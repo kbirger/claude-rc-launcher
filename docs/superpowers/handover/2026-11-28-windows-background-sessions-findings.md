@@ -600,3 +600,36 @@ Result: pass. The two values are equal.
 - `Win32_Process.CreationDate` has microseconds only. Do not compare it with `procStart` for equality.
 - `startedAt` is the time when Claude Code wrote the file. It is about 340 ms later than the process start.
 - A `procStart` older than `LastBootUpTime` shows a pid from before a reboot.
+
+## What is left
+
+### Failed checks
+
+No check failed. W6 was not run, because W3 passed.
+
+The results of W4 steps 4 to 7 and of W5 come from an elevated client. The node runs its sessions with a restricted token.
+
+### Open questions
+
+1. A daemon in a WinSW service of an admin account makes pipes that restricted clients cannot open. Can the service daemon run with a restricted token? Options are the token code of the agent, or a non-admin account.
+2. W3 shows that the on-demand daemon survives an agent restart. Is the on-demand path enough for the node, with no daemon service?
+3. After a reboot, nothing starts the on-demand daemon. The node must run `claude respawn <short id>` for each session that it owns. W5 shows that this works.
+4. `claude agents --json --all` does not start a daemon. The plain `claude agents` needs a terminal. Is there a command for scripts that starts the daemon and adopts live sessions?
+5. When the service daemon is unreachable, the CLI says `not running`. Can a client then start a second daemon next to the service daemon? This is not tested.
+6. WinSW 2.12 did not kill the children at a stop. The cause is not proven. What happens when the daemon does not exit in the `stoptimeout`?
+7. `stopparentprocessfirst` and `stopexecutable` are not tested.
+8. Do W4 and W5 give the same results from a restricted shell? An on-demand daemon from a restricted caller had pipes for the user SID in W2 and W3.
+9. The help text says that idle background sessions stop after about an hour. How does the node show such a session? Does `claude respawn` bring it back?
+10. The claude.ai title of a new session is its first prompt, not its job name. Claude Code renames it after the first turn. The node must find sessions by `bridgeSessionId`, not by title.
+11. The idle text of the resume output has an em-dash character. A parser must accept it.
+12. A restricted session cannot send a message to an elevated session of the same user. This can matter for agents that talk to each other.
+
+### Cleanup steps for the owner
+
+1. The test service `claude-daemon-test` is already removed. The spike ran `claude-daemon-test.exe uninstall` with the owner's yes.
+2. Delete the folder `C:\Users\kir\rc-bg-spike`. It has the WinSW copy, its XML and its logs.
+3. Delete the scratch folder `C:\Users\kir\git\rc-bg-spike`.
+4. Delete the transcripts in `%USERPROFILE%\.claude\projects\C--Users-kir-git-rc-bg-spike`, if you do not need them.
+5. Archive or delete the test sessions on claude.ai. Their titles start with `Reply with the single word SEED` or `single word seed reply`.
+6. The roster still lists the old session `76cab2dc` of the owner as `stopped`. Run `claude rm 76cab2dc` if you do not need it.
+7. No daemon is live now. `claude daemon status` prints `not running`, with 0 workers in `roster.json`.
