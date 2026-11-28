@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
-import { GITHUB_IDLE_TIMEOUT_SECONDS, UPDATE_IDLE_TIMEOUT_SECONDS, withLongUpdates } from "../src/serve";
+import { BACKGROUND_IDLE_TIMEOUT_SECONDS, GITHUB_IDLE_TIMEOUT_SECONDS, UPDATE_IDLE_TIMEOUT_SECONDS, withLongUpdates } from "../src/serve";
 import { REPOS_TIMEOUT_MS, UPDATE_TIMEOUT_MS } from "../src/hosts";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
@@ -124,6 +124,35 @@ describe("withLongUpdates: instance settings routes", () => {
       ["GET", `/api/instances/${ID}/logs`], ["POST", `/api/instances/${ID}/pause`], ["PATCH", `/api/instances/${ID}/logs`],
       ["PATCH", "/api/instances/zz"], ["PATCH", "/api/instances/0123456789abc"], ["POST", "/api/instances/ABCDEF012345/restart"], ["POST", "/api/instances/zz/restart"],
       ["PATCH", `/api/hosts/a/b/instances/${ID}`], ["PATCH", `/other/api/instances/${ID}`],
+    ]) expect([m, p, await timeouts(m!, p!)]).toEqual([m, p, []]);
+  });
+});
+
+describe("withLongUpdates: background route", () => {
+  const ID = "0123456789ab";
+  const SID = "11111111-2222-3333-4444-555555555555";
+  const timeouts = async (method: string, p: string) => {
+    const seen: [string, number][] = [];
+    const server = { timeout: (req: Request, s: number) => void seen.push([new URL(req.url).pathname, s]) };
+    await withLongUpdates({ fetch: () => new Response("ok") }, 190, 125)(new Request(`http://x${p}`, { method }), server as any);
+    return seen;
+  };
+
+  test("the limit is above the hub's 150 s wait and within Bun's maximum", () => {
+    expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeGreaterThan(150);
+    expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeLessThanOrEqual(255);
+  });
+
+  test("POST gets the limit on the hub paths and the node path", async () => {
+    for (const p of [`/api/hosts/nas/instances/${ID}/sessions/${SID}/background`, `/cli/api/hosts/nas/instances/${ID}/sessions/${SID}/background`, `/api/instances/${ID}/sessions/${SID}/background`])
+      expect([p, await timeouts("POST", p)]).toEqual([p, [[p, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
+  });
+
+  test("other methods, paths and ids are left alone", async () => {
+    for (const [m, p] of [
+      ["GET", `/api/instances/${ID}/sessions/${SID}/background`], ["PATCH", `/api/instances/${ID}/sessions/${SID}/background`],
+      ["POST", `/api/instances/${ID}/sessions/${SID}/blocked`], ["POST", `/api/instances/${ID}/sessions/nope/background`],
+      ["POST", `/api/instances/zz/sessions/${SID}/background`], ["POST", `/api/hosts/a/b/instances/${ID}/sessions/${SID}/background`],
     ]) expect([m, p, await timeouts(m!, p!)]).toEqual([m, p, []]);
   });
 });
