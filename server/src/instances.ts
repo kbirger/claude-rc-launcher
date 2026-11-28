@@ -2,6 +2,7 @@ import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "nod
 import { join } from "node:path";
 import type { Identity } from "./asuser";
 import { asUser } from "./asuser";
+import type { ClaudeRun } from "./bglinux";
 import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "./bgstart";
 import type { Config } from "./config";
 import {
@@ -106,6 +107,8 @@ export interface Instances {
   ensureDaemon?(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }>;
   /** Trusts an absolute folder for the user of the instance. A no-op for a trusted folder. */
   trustInstanceFolder?(id: string, absPath: string): Promise<void>;
+  /** Runs Claude Code commands for background sessions. Windows only: Linux uses `userRunner`. */
+  backgroundRunner?(): ClaudeRun;
 }
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */
@@ -291,6 +294,7 @@ export class InstanceService implements Instances {
 
     if (this.cfg.scope === "user") {
       const linger = await this.run("loginctl", ["show-user", runAs.user, "-p", "Linger"]);
+
       if (!/^Linger=yes$/m.test(linger.stdout)) {
         return fail(501, "Lingering is off for the instance user, so a user unit cannot run without a login.");
       }
@@ -309,6 +313,7 @@ export class InstanceService implements Instances {
       await writeFile(file, renderDaemonUnit({ scope: this.cfg.scope, ...runAs }), { mode: 0o644 });
       const reloaded = await this.sysctl(["daemon-reload"]);
       const enabled = reloaded.code === 0 ? await this.sysctl(["enable", "--now", unit]) : reloaded;
+
       if (enabled.code !== 0) {
         // Remove the file, so that the next call starts over and enables the unit.
         await unlink(file).catch(() => {});

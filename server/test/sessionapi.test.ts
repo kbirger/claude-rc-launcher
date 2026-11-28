@@ -1,7 +1,7 @@
-import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Hono } from "hono";
 import { existsSync } from "node:fs";
-import { link, mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onError } from "../src/app";
@@ -40,6 +40,10 @@ function build(
     live?: Parameters<typeof sessionApi>[0]["live"];
     run?: Parameters<typeof sessionApi>[0]["run"];
     identity?: object;
+    claudeBin?: string | false;
+    background?: Parameters<typeof sessionApi>[0]["background"];
+    platform?: NodeJS.Platform;
+    instance?: object;
   } = {},
 ) {
   const inst = {
@@ -49,8 +53,10 @@ function build(
         path: opts.path ?? root,
         home: "/home/x",
         ...(opts.identity ? { identity: opts.identity } : {}),
+        ...(opts.claudeBin === false ? {} : { claudeBin: opts.claudeBin ?? "/usr/bin/claude" }),
       });
     },
+    ...(opts.instance ?? {}),
   } as unknown as Instances;
   if (opts.home === false) delete (inst as { claudeHome?: unknown }).claudeHome;
   const app = new Hono();
@@ -61,6 +67,9 @@ function build(
       fs: transcripts(opts.roots ?? { [SID]: root }),
       ...(opts.live ? { live: opts.live } : {}),
       ...(opts.run ? { run: opts.run } : {}),
+      ...(opts.background ? { background: opts.background } : {}),
+      log: () => {},
+      ...(opts.platform ? { platform: opts.platform } : {}),
     }),
   );
   app.onError(onError);
@@ -860,5 +869,105 @@ describe("touched files outside the session folder (abs)", () => {
     const response = await get(app([out]), `/${SID}/files?${helper(out)}`);
     expect(response.status).toBe(400);
     await response.arrayBuffer();
+  });
+});
+
+describe("background", () => {
+  const post = (app: Hono, sid: string, body?: string) =>
+    get(app, `/${sid}/background`, { method: "POST", ...(body === undefined ? {} : { body }) });
+  const linux = {
+    ensureDaemon: () => Promise.resolve({ ok: true }),
+    trustInstanceFolder: () => Promise.resolve(),
+  };
+
+  const identity = { home: "/home/x", path: "/usr/bin" };
+  test("passes the real root and restart", async () => {
+    const calls: { cwd: string; sessionId: string; restart: boolean }[] = [];
+
+    const background = (deps: { cwd: string; sessionId: string; restart: boolean }) => {
+      calls.push(deps);
+      return Promise.resolve({ ok: true as const, short: SID.slice(0, 8) });
+    };
+
+    const app = build({ background, platform: "linux", instance: linux, identity });
+    const response = await post(app, SID, '{"restart":true}');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ short: "11111111" });
+    expect(calls).toEqual([{ ...calls[0], restart: true, sessionId: SID, cwd: await realpath(root) }]);
+  });
+  test("a missing body means no restart", async () => {
+    const restarts: boolean[] = [];
+
+    const background = (deps: { restart: boolean }) => {
+      restarts.push(deps.restart);
+      return Promise.resolve({ ok: true as const, short: "11111111" });
+    };
+
+    const app = build({ background, platform: "linux", instance: linux, identity });
+    expect((await post(app, SID)).status).toBe(200);
+    expect((await post(app, SID, "{}")).status).toBe(200);
+    expect(restarts).toEqual([false, false]);
+  });
+  test("the Windows pieces need no daemon step", async () => {
+    let seen: { ensureDaemon?: unknown; ownDaemonFails?: boolean } = {};
+
+    const background = (deps: typeof seen) => {
+      seen = deps;
+      return Promise.resolve({ ok: true as const, short: "11111111" });
+    };
+
+    const instance = {
+      backgroundRunner: () => () => Promise.resolve({}),
+      trustInstanceFolder: () => Promise.resolve(),
+    };
+    expect((await post(build({ background, platform: "win32", instance }), SID)).status).toBe(200);
+    expect(seen.ensureDaemon).toBeUndefined();
+    expect(seen.ownDaemonFails).toBe(false);
+  });
+  test("maps a refusal", async () => {
+    const background = () => Promise.resolve({ ok: false as const, status: 409 as const, error: "x" });
+    const response = await post(build({ background, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "x" });
+  });
+  test("refuses a bad body", async () => {
+    let called = false;
+
+    const background = () => {
+      called = true;
+      return Promise.resolve({ ok: true as const, short: "11111111" });
+    };
+
+    const app = build({ background, platform: "linux", instance: linux, identity });
+
+    for (const body of ['{"restart":"yes"}', "[]", "null", "nope"]) {
+      const response = await post(app, SID, body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "restart must be true or false" });
+    }
+
+    expect(called).toBe(false);
+  });
+  test("for an unknown session is 404", async () => {
+    expect((await post(build({ platform: "linux", instance: linux, identity }), SID2)).status).toBe(404);
+  });
+  test("without a claude program is 501", async () => {
+    const response = await post(build({ claudeBin: false, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({ error: "Background sessions are not available on this host." });
+  });
+  test("on another platform or without the instance methods is 501", async () => {
+    const text = { error: "Background sessions are not available on this host." };
+
+    for (const app of [
+      build({ platform: "darwin", instance: linux }),
+      build({ platform: "linux", identity }),
+      build({ platform: "linux", identity, instance: { trustInstanceFolder: linux.trustInstanceFolder } }),
+      build({ platform: "win32", instance: linux }),
+    ]) {
+      const response = await post(app, SID);
+      expect(response.status).toBe(501);
+      expect(await response.json()).toEqual(text);
+    }
   });
 });

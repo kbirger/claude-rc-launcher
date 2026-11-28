@@ -9,6 +9,8 @@
  */
 import { realpath, stat } from "node:fs/promises";
 import { dirname, join, posix, resolve, win32 as win32Path } from "node:path";
+import { startBackground } from "./bgstart";
+import type { BackgroundDeps, BackgroundResult } from "./bgstart";
 import { changedIn } from "./gitchanges";
 import type { ChangedFile, GitDeps } from "./gitchanges";
 import { HttpError } from "./instances";
@@ -103,6 +105,15 @@ export class PinnedRoot {
   /** The files that git shows as changed in the session folder since `since`. See gitchanges.ts. */
   changed(gitDeps: GitDeps, since: string): Promise<ChangedFile[]> {
     return changedIn({ ...gitDeps, real: this.real, label: this.session.root, since });
+  }
+
+  /** Resumes the session in the background, in its real root. See bgstart.ts. */
+  background(
+    options: Omit<BackgroundDeps, "cwd" | "sessionId" | "trust"> & { trust: (real: string) => Promise<void> },
+    start: typeof startBackground = startBackground,
+  ): Promise<BackgroundResult> {
+    const real = this.real;
+    return start({ ...options, cwd: real, sessionId: this.session.id, trust: () => options.trust(real) });
   }
 
   /** A preview of a file inside the session folder. */
