@@ -82,6 +82,56 @@ describe("hub session JSON routes", () => {
     expect((await app.request(`${base}/nope/permissions`)).status).toBe(400);
     expect((await app.request(`${base}/nope/blocked`)).status).toBe(400);
   });
+  describe("background route", () => {
+    const url = `${base}/${SID}/background`;
+    const send = (app: Hono, body: unknown) =>
+      app.request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    test("background forwards restart and writes an audit line", async () => {
+      const calls: any[] = [];
+      const logs: string[] = [];
+      const orig = console.log;
+      console.log = (...args: unknown[]) => void logs.push(args.join(" "));
+
+      try {
+        const app = build({
+          call: ((item: string, entry: string, value: any) =>
+            Promise.resolve((calls.push([item, entry, value]), { status: 200, body: { short: "11111111" } }))) as any,
+        });
+        const outer = new Hono();
+        outer.use("*", async (context, next) => {
+          context.set("user" as never, { sub: "u1", username: "ann", role: "write" } as never);
+          await next();
+        });
+        outer.route("/", app);
+        const response = await send(outer, { restart: true });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ short: "11111111" });
+      } finally {
+        console.log = orig;
+      }
+
+      expect(calls[0][0]).toBe("POST");
+      expect(calls[0][1]).toBe(`/api/instances/${ID}/sessions/${SID}/background`);
+      expect(calls[0][2].json).toEqual({ restart: true });
+      expect(calls[0][2].timeoutMs).toBe(150_000);
+      const audit = logs.filter((log) => log.includes("action=background"));
+      expect(audit).toHaveLength(1);
+      expect(audit[0]).toMatch(
+        new RegExp(
+          `^audit user=\\S+ role=write host=\\S+ action=background instance=${ID} session=${SID} restart=on status=200$`,
+        ),
+      );
+    });
+    test("background refuses a bad body at the hub", async () => {
+      const calls: any[] = [];
+      const app = build({
+        call: ((...args: any[]) => Promise.resolve((calls.push(args), { status: 200, body: {} }))) as any,
+      });
+      expect((await send(app, { restart: 1 })).status).toBe(400);
+      expect((await send(app, [])).status).toBe(400);
+      expect(calls).toEqual([]);
+    });
+  });
   describe("rule edit routes", () => {
     const sbase = `/api/hosts/nas/instances/${ID}`;
     const post = (app: Hono, method: string, item: string, body: unknown) =>
