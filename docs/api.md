@@ -63,6 +63,19 @@ Event route of a node. The hub opens it for each node, with the same authenticat
   event, and each line sends a `log` event. The node sends keepalive comments. A node accepts 8 open connections.
   The ninth gets 429.
 
+### Start a session in the background
+
+`POST /api/hosts/<id>/instances/<instance>/sessions/<session id>/background` on the hub (and the same path under `/cli/api` for the CLI) starts a session as a Claude Code background session with Remote Control on. The role `write` is needed. The body is `{ "restart": true }` or `{}`. Send `restart: true` when a process holds the session. The node then stops that process first. Without it, the node refuses a session that a process holds. The hub writes an audit line with `action=background`.
+
+A node serves the same route at `POST /api/instances/<instance>/sessions/<session id>/background`. The call can take about 120 seconds, so the hub waits up to 155 seconds for the node.
+
+The answer is 200 `{ "short": "<8 hex>" }` when the session runs in the background. The short id is the first 8 characters of the session id. Any other answer is a status with `{ "error": "<text>" }`:
+
+- 400 for a body that is not valid.
+- 409 when the session belongs to a Remote Control server, is already remote controlled, or has a start in progress. It is also 409 when a process holds the session and `restart` is not set.
+- 501 when the node cannot do it. Examples are a user-scope node without lingering, and a platform other than Linux and Windows.
+- 502 or 500 when a step failed.
+
 ## The list of all sessions
 
 `GET /api/sessions` on the hub (and `GET /cli/api/sessions` for the CLI) lists the sessions of every instance on every host. The role `read` is enough. The hub answers from its own store, which holds the last list of each host. It calls no node, so a node that is down does not slow the answer. The hub does not sort the rows. The answer is:

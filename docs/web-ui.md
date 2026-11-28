@@ -209,6 +209,39 @@ To restart a server, press Restart on the instance card. The button asks you fir
 
 If the setting "Create a session at start" is off, the unit has `--no-create-session-in-dir`. In that case claude.ai archives the sessions at each stop, and none of them comes back. A server with that flag also refuses to start while its folder holds a recoverable session. To recover sessions, turn the setting on in the settings of the instance. The change restarts the instance.
 
+## Start a session in the background
+
+A session that is not remote controlled has the action "Start in background with Remote Control" in the session view. The node then runs the session as a Claude Code background session with Remote Control on. After that, you can reach the session from claude.ai or the Claude app. The session keeps its id and its history. You need the role `write`.
+
+The action has two cases:
+
+- The session is inactive. No process holds it. The node starts it at once and asks nothing.
+- The session is active. A process holds it, and that process is not remote controlled. The dialog warns you first. The node must stop that process and start the session again. A reply in progress stops, and work that the process did not save is lost. If the session is busy, the dialog says so. Press "Stop and restart" to go on.
+
+These sessions do not get the action:
+
+- A session that a `claude remote-control` server created. Its id has `5` as the first digit of the third group. If you open such a session on claude.ai, its server brings it back. A second process for the same transcript would compete with the server.
+- A session that is already remote controlled.
+
+Every other session gets the action. This includes an inactive session that had Remote Control before.
+
+The node needs the folder of the session to be trusted. If the folder is not trusted, the node adds it. A trusted instance folder covers the session folders below it.
+
+### Platforms
+
+On Linux, the node writes one persistent unit for each instance user. Its name is `claude-rc-daemon-<user>.service`. The unit has `KillMode=process`, so background sessions survive a node restart or an Update. The unit is the Claude Code daemon for all `claude --bg` work of that user on the host, not only for the sessions of the node. A node in user scope needs lingering for the instance user. If lingering is off, the action answers 501.
+
+On Windows, no unit is needed. Claude Code starts its own daemon outside the agent service. Suppose the service account of the Windows node is an administrator. Then background sessions always run with the restricted token, also for `(admin)` instances. The reason is that one daemon serves the account.
+
+### After a reboot
+
+A reboot ends the background sessions. Afterwards, each one shows as inactive. Press the same action to start it again. It comes back with the same claude.ai URL and its history.
+
+### Limits
+
+- SSH delegation does not work in these sessions. The daemon is shared by all instances of one user, so a background session does not get the SSH control socket of an instance.
+- After you run `claude stop` on a background session, claude.ai cannot reach it. It can reach it again after the next resume, for example with this action.
+
 ## Sessions and files
 
 Open Sessions in the bottom bar. The page lists the sessions that Claude Code recorded for the folders of all instances. Tap Sessions on an instance card to see only the sessions of that instance. This list reads that one node only, so another node that is down does not slow it. The heading then reads, for example, "Sessions: blog on hub", and the node filter and the node and instance on each row are left out.

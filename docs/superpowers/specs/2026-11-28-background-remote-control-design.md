@@ -84,6 +84,7 @@ On Windows:
 - `claude daemon stop` ends all background sessions of the user, unless `--keep-workers` is given. This is from the help text and not tested with sessions running.
 - The node keeps a daemon unit after the last instance of its user goes away.
 - The daemon unit becomes the daemon for all `claude --bg` work of that user on the host, not only for the node's sessions. On aihub that user is root, so it also serves the owner's own background agents.
+- On a Windows node whose service account is an administrator, background sessions always run with the restricted token, also for `(admin)` instances, because one daemon serves the account.
 
 ## Not proven yet
 
