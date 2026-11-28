@@ -1,8 +1,7 @@
 import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ClaudeRun } from "../bglinux";
-import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "../bgstart";
 import type { Config } from "../config";
+import type { ClaudeRun } from "../sessions";
 import { asUser } from "../shared/asuser";
 import type { Identity } from "../shared/asuser";
 import { HttpError } from "../shared/HttpError";
@@ -21,6 +20,7 @@ import {
   waitSettled,
 } from "./ChangeLock";
 import type { ProbeResult } from "./ChangeLock";
+import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "./daemonunit";
 import { repoKind } from "./repokind";
 import type { RepoKind } from "./repokind";
 import { settingsFromArgs } from "./settings";

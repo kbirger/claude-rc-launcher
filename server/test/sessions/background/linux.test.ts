@@ -7,11 +7,11 @@ import {
   linuxStopper,
   userRunner,
   userSignal,
-} from "../src/bglinux";
-import type { ProcOwnerReads } from "../src/bglinux";
-import { startBackground } from "../src/bgstart";
-import type { LiveProcess } from "../src/sessions/live";
-import type { RunResult, Runner } from "../src/shared/runner";
+} from "../../../src/sessions/background/linux";
+import type { ProcOwnerReads } from "../../../src/sessions/background/linux";
+import { startBackground } from "../../../src/sessions/background/start";
+import type { LiveProcess } from "../../../src/sessions/live";
+import type { RunResult, Runner } from "../../../src/shared/runner";
 
 const proc: LiveProcess = { pid: 7, procStart: "42", kind: "bg", remoteControl: true };
 
