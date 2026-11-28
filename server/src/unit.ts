@@ -44,13 +44,13 @@ function safe(label: string, text: string): string {
 }
 
 /** Escape for unquoted-or-quoted ExecStart words: %, $, \ and ". */
-function execWord(arg: string): string {
+export function execWord(arg: string): string {
   safe("ExecStart argument", arg);
   const esc = arg.replace(/%/g, "%%").replace(/\$/g, "$$$$").replace(/[\\]/g, "\\\\").replace(/"/g, '\\"');
   return /^[A-Za-z0-9_@:,./=+-]+$/.test(arg) ? esc : `"${esc}"`;
 }
 
-function envLine(key: string, value: string): string {
+export function envLine(key: string, value: string): string {
   safe(`Environment ${key}`, value);
   const esc = value.replace(/%/g, "%%").replace(/[\\]/g, "\\\\").replace(/"/g, '\\"');
   return `Environment="${key}=${esc}"`;
