@@ -11,13 +11,13 @@
 
 | Check | Result | One line |
 |---|---|---|
-| W1 | not run | In progress. |
-| W2 | not run | In progress. |
+| W1 | pass | The resume backgrounds the session with Remote Control, and it answers a message from the app. |
+| W2 | pass | The daemon is a child of `WmiPrvSE.exe`, outside the agent and outside any job. |
 | W3 | not run | In progress. |
 | W4 | not run | In progress. |
 | W5 | not run | In progress. |
 | W6 | not run | In progress. |
-| W7 | not run | In progress. |
+| W7 | pass | `procStart` is the FILETIME of the process start, equal to `StartTime.ToFileTimeUtc()`. |
 
 ## Setup
 
@@ -72,7 +72,7 @@ backgrounded · dd5e5d91 (idle — send a prompt to start)
   claude stop dd5e5d91      stop this session
 ```
 
-The idle text uses an em-dash character on Windows. The handover says that Linux uses a dash. A parser must accept both.
+The idle text uses an em-dash character. The handover shows a dash for Linux, but its style rule bans em-dashes. So Linux probably prints the same character. A parser must accept both.
 
 Entry in `claude agents --json --all`:
 
@@ -108,7 +108,21 @@ The file is in the same folder as the files of interactive sessions. The `kind` 
 
 The daemon log has `bg spawned dd5e5d91 (shell)`.
 
-Message from the Claude app: pending.
+The claude.ai record of the session (`session_01Tgv7uxnqyiD2bixqtLD5JK`) has these values:
+
+- `connection_status` is `connected`, and `environment_kind` is `bridge`.
+- The title is `Reply with the single word SEED.`. That is the first prompt, not the job name `dd5e5d91`. So the owner did not find the session at first.
+
+The owner sent `test` from the Claude app at 16:51:45Z. The transcript has the answer one second later:
+
+```
+16:51:45 user       test
+16:51:46 assistant  Hi, I got your "test" message. ...
+```
+
+Result: pass.
+
+Cleanup: `claude stop dd5e5d91` printed `stopped dd5e5d91`, and `claude rm dd5e5d91` printed `removed dd5e5d91`. The session pid and the pty host pid were gone after the stop. With the owner's permission, the spike also stopped the owner's old test session `76cab2dc`. The daemon 13908 then logged `idle 5s with no clients — exiting` and exited.
 
 ## W2: process tree of the session
 
@@ -146,6 +160,55 @@ The daemon is not in a job, but its pty hosts and sessions are. This suggests tw
 - The daemon breaks away from the job of the process that starts it.
 - The daemon puts its sessions in a job of its own. If that job kills on close, the sessions die with the daemon. That is different from Linux. W4 step 7 tests it.
 
+### A new daemon from a shell inside the agent
+
+When no daemon was live, the spike started a new test session `6758f215` from its clean child shell. That shell is in the tree of the agent. The resume printed one new line first:
+
+```
+Starting background service…
+backgrounded · 6758f215 (idle — send a prompt to start)
+```
+
+`claude daemon status`:
+
+```
+pid:     69584
+origin:  transient — started on-demand by `claude --bg` (pid 67328) in C:\Users\kir\git\rc-bg-spike
+```
+
+Chain of the new session, with `IsProcessInJob`:
+
+```
+64436 claude.exe    job=yes  --resume 6758f215-63a9-4541-b10f-7bfa89b75a1f --remote-control
+25508 claude.exe    job=yes  --bg-pty-host \\.\pipe\cc-daemon-a9d9ac3ef8604dcf-pty-6758f215 200 50 -- C:...
+69584 claude.exe    job=no   daemon run --origin transient --spawned-by "{\"label\":\"claude --bg\",...,\"pid\":67328}"
+72832 WmiPrvSE.exe
+2096  svchost.exe
+1964  services.exe
+```
+
+Result: the parent of the daemon is `WmiPrvSE.exe`, the WMI provider host. Claude Code starts the on-demand daemon through WMI (`Win32_Process.Create`). This is the same method that W6 proposes.
+
+- The daemon is not in the tree of the agent, even when a process of the agent starts it.
+- The daemon is not in a job.
+- The caller `claude --bg` (pid 67328) and the clean shell (pid 65000) exited at once. The daemon stayed.
+- A tree kill by WinSW follows `ParentProcessId` from the service. It cannot reach this daemon.
+
+## W3: survival of an agent restart
+
+The state before the restart:
+
+| Process | Pid | Start time |
+|---|---|---|
+| Daemon | 69584 | 2026-11-28T11:52:16.19-05:00 |
+| pty host of `6758f215` | 25508 | 2026-11-28T11:52:16.42-05:00 |
+| Session `6758f215` | 64436 | 2026-11-28T11:52:16.49-05:00 |
+| WMI host, parent of the daemon | 72832 | 2026-11-28T11:35:37-05:00 |
+| Agent `claude-rc-launcher.exe` | 32872 | 2026-11-27T16:28:27-05:00 |
+| WinSW | 62224 | 2026-11-27T16:28:26-05:00 |
+
+The owner restarts the service with `Restart-Service claude-rc-launcher`. The result is pending.
+
 ## W7: process start time and boot time
 
 Commands and results, for the live session pid 69048:
@@ -159,7 +222,7 @@ Win32_Process CreationDate                               2026-11-28T11:37:57.803
 startedAt in 69048.json (Unix ms)                        2026-11-28T16:37:58.144Z
 ```
 
-Result: pass.
+Result: pass. The two values are equal.
 
 - `procStart` is the Windows FILETIME of the process creation. That is UTC, in 100 ns units since 1601.
 - `StartTime.ToFileTimeUtc()` gives the same number exactly. The difference is 0.
