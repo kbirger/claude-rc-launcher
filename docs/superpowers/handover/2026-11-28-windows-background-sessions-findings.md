@@ -317,6 +317,8 @@ The spike shell also cannot stop the service daemon. It runs at High integrity.
 
 Steps 4 to 7 then go through an elevated peer session.
 
+The same problem blocks messages between sessions. The spike session sent a message to the elevated peer `elevated-spike` at `\\.\pipe\LOCAL\cc-msg-...`. The send failed with `connect ECONNREFUSED`. `ListAgents` also does not show the elevated peer. A restricted session and an elevated session of the same user cannot reach each other in this direction.
+
 
 Not run. W3 shows that an on-demand daemon survives the agent. Claude Code already starts the daemon through WMI, so its parent is `WmiPrvSE.exe` (see W2).
 
