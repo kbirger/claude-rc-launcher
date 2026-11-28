@@ -14,7 +14,7 @@
 | W1 | pass | The resume backgrounds the session with Remote Control, and it answers a message from the app. |
 | W2 | pass | The daemon is a child of `WmiPrvSE.exe`, outside the agent and outside any job. |
 | W3 | pass | The daemon, the pty host and the session survive `Restart-Service claude-rc-launcher`, and the session answers. |
-| W4 | not run | In progress. |
+| W4 | pass, elevated | Sessions survive a service restart and a daemon kill. Restricted clients cannot reach a service daemon with an admin token. |
 | W5 | not run | In progress. |
 | W6 | not run | Skipped, because W3 passed. Claude Code already starts the daemon through WMI. |
 | W7 | pass | `procStart` is the FILETIME of the process start, equal to `StartTime.ToFileTimeUtc()`. |
@@ -473,6 +473,24 @@ Remote Control after the kill: at the owner's request, the spike sent `test` its
 ```
 
 The session kept Remote Control through the hard kill of its daemon and the adoption by the new daemon.
+
+### Cleanup of W4
+
+1. The spike ran `claude stop` and `claude rm` for `6758f215`, `693b477f` and `0ada570a`. All six pids were gone after that.
+2. With the owner's yes, the spike ran `claude-daemon-test.exe stop` and `claude-daemon-test.exe uninstall` at 17:45Z.
+3. WinSW logged `Service ... was uninstalled successfully`. The daemon 27936 exited with code 0.
+4. `claude daemon status` then printed `not running`.
+
+The files in `C:\Users\kir\rc-bg-spike\daemon-svc` stay. The owner can delete the folder.
+
+### Result of W4
+
+Pass, with one blocker. Every result of steps 4 to 7 is elevated.
+
+- The service daemon has `origin: foreground`, and an on-demand daemon yields to it.
+- Its sessions survive a service restart and a hard kill of the daemon. They keep Remote Control.
+- WinSW 2.12 needs no extra setting for this.
+- The blocker: a service that runs with the full admin token makes pipes that the restricted instances of the node cannot open.
 
 ## W6: a process start outside the agent
 
