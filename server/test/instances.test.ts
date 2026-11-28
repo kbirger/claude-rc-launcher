@@ -1169,11 +1169,47 @@ describe("background daemon", () => {
     expect(n).toBe(2);
   });
   test("ensureDaemon answers 502 when the daemon never answers", async () => {
-    hook = (_cmd, args) => (isStatus(args) ? { code: 1, stdout: "", stderr: "" } : undefined);
-    expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toEqual({
+    let clock = 0;
+    const timeouts: (number | undefined)[] = [];
+    hook = (_cmd, args, opts) => {
+      if (!isStatus(args)) return undefined;
+      timeouts.push(opts?.timeoutMs);
+      clock += 2000;
+      return { code: 1, stdout: "", stderr: "" };
+    };
+    const fakeTime = { sleep: (ms: number) => Promise.resolve(void (clock += ms)), now: () => clock };
+    expect(await svc({ serviceUser: "u" }, fakeTime).ensureDaemon()).toEqual({
       ok: false,
       status: 502,
       error: "The daemon unit runs, but the daemon did not answer.",
+    });
+    expect(clock).toBeLessThanOrEqual(12_250);
+    expect(Math.max(...timeouts.map((ms) => ms ?? Infinity))).toBeLessThanOrEqual(2000);
+  });
+  test("ensureDaemon removes the unit file when enable fails, and the next call enables again", async () => {
+    failEnable = true;
+    const service = svc({ serviceUser: "u" }, noSleep);
+    expect(await service.ensureDaemon()).toEqual({ ok: false, status: 502, error: "The daemon unit did not start." });
+    expect(await readdir(dir)).toEqual([]);
+    failEnable = false;
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+    const enables = calls.filter((call) => call.args.includes("enable"));
+    expect(enables.length).toBe(2);
+  });
+  test("ensureDaemon removes the unit file when daemon-reload fails", async () => {
+    hook = (_cmd, args) => (args.includes("daemon-reload") ? { code: 1, stdout: "", stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toMatchObject({ ok: false, status: 502 });
+    expect(await readdir(dir)).toEqual([]);
+    expect(calls.some((call) => call.args.includes("enable"))).toBe(false);
+  });
+  test("ensureDaemon answers 502 when start fails", async () => {
+    hook = (_cmd, args) => (args.includes("start") ? { code: 1, stdout: "", stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toEqual({
+      ok: false,
+      status: 502,
+      error: "The daemon unit did not start.",
     });
   });
   test("ensureDaemon refuses a user unit without lingering", async () => {

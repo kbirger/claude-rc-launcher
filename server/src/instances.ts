@@ -177,6 +177,7 @@ export class InstanceService implements Instances {
   private changes = new ChangeLock();
   private repoKind: (dir: string) => Promise<RepoKind | undefined>;
   private sleep?: (ms: number) => Promise<void>;
+  private now: () => number;
 
   constructor(
     private cfg: Config,
@@ -189,8 +190,10 @@ export class InstanceService implements Instances {
       isRoot?: () => boolean;
       repoKind?: (dir: string) => Promise<RepoKind | undefined>;
       sleep?: (ms: number) => Promise<void>;
+      now?: () => number;
     } = {},
   ) {
+    this.now = deps.now ?? Date.now;
     this.repoKind = deps.repoKind ?? repoKind;
     this.sleep = deps.sleep;
     this.userDir = deps.users ?? passwdDirectory();
@@ -304,9 +307,13 @@ export class InstanceService implements Instances {
     ) {
       await mkdir(this.cfg.unitDir, { recursive: true });
       await writeFile(file, renderDaemonUnit({ scope: this.cfg.scope, ...runAs }), { mode: 0o644 });
-      await this.sysctl(["daemon-reload"]);
-      const enabled = await this.sysctl(["enable", "--now", unit]);
-      if (enabled.code !== 0) return fail(502, "The daemon unit did not start.");
+      const reloaded = await this.sysctl(["daemon-reload"]);
+      const enabled = reloaded.code === 0 ? await this.sysctl(["enable", "--now", unit]) : reloaded;
+      if (enabled.code !== 0) {
+        // Remove the file, so that the next call starts over and enables the unit.
+        await unlink(file).catch(() => {});
+        return fail(502, "The daemon unit did not start.");
+      }
     }
 
     const started = await this.sysctl(["start", unit]);
@@ -316,8 +323,16 @@ export class InstanceService implements Instances {
     const wrapped = asUser(identity, runAs.claudeBin, ["daemon", "status"]);
     const sleep = this.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const status = await this.run(wrapped.cmd, wrapped.args, { cwd: runAs.home, env: wrapped.env, timeoutMs: 5000 });
+    const deadline = this.now() + 10_000;
+
+    for (;;) {
+      const left = deadline - this.now();
+      if (left <= 0) break;
+      const status = await this.run(wrapped.cmd, wrapped.args, {
+        cwd: runAs.home,
+        env: wrapped.env,
+        timeoutMs: Math.min(2000, left),
+      });
       if (parseDaemonOrigin(status.stdout) === "foreground") return { ok: true };
       await sleep(250);
     }
