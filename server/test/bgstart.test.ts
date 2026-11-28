@@ -213,6 +213,28 @@ describe("startBackground", () => {
     expect(calls.indexOf("rm 14fc543e")).toBeLessThan(calls.indexOf(resume));
   });
 
+  test("a failed agents call gives 502 and no resume", async () => {
+    for (const failure of [
+      { code: 1, stdout: "", stderr: "" },
+      { code: 124, stdout: "", stderr: "", timedOut: true },
+    ]) {
+      const { deps, calls } = setup({ lockKey: "agents" }, { job: true });
+      const run = deps.run;
+      deps.run = async (args, options) => (args[0] === "agents" ? (calls.push("agents"), failure) : run(args, options));
+      expect(await startBackground(deps)).toEqual({
+        ok: false,
+        status: 502,
+        error: "Claude Code could not list the background jobs.",
+      });
+      expect(calls).not.toContain("rm 14fc543e");
+      expect(calls).not.toContain(resume);
+    }
+
+    // The lock is free again after each call.
+    const { deps } = setup({ lockKey: "agents" });
+    expect((await startBackground(deps)).ok).toBe(true);
+  });
+
   test("the daemon step runs before the resume", async () => {
     const { deps, calls } = setup({}, { job: true });
     deps.ensureDaemon = async () => {

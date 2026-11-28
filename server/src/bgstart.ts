@@ -147,7 +147,9 @@ export async function startBackground(deps: BackgroundDeps): Promise<BackgroundR
       if (stopped === "stuck") return fail(500, "The session did not stop.");
     }
 
+    // Fail closed: without the job list, an old job could stay, and the resume would then start a lasting copy.
     const agents = await command(["agents", "--json", "--all"]);
+    if (agents.failed) return fail(502, "Claude Code could not list the background jobs.");
 
     if (hasJob(agents.stdout, deps.sessionId) && (await command(["rm", short])).failed) {
       return fail(502, "Claude Code could not remove the old background job.");
