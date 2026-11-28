@@ -42,12 +42,13 @@ import type { Context } from "hono";
 import { posix, win32 as win32Path } from "node:path";
 import { linuxStopper, userRunner } from "./bglinux";
 import type { ClaudeRun } from "./bglinux";
-import type { startBackground as startBackgroundDefault } from "./bgstart";
+import type { BackgroundResult, startBackground as startBackgroundDefault } from "./bgstart";
 import { downloadHeaders } from "./disposition";
 import { HttpError } from "./instances";
 import type { Instances } from "./instances";
 import { findSessionProcess } from "./livesessions";
 import type { LiveInfo } from "./livesessions";
+import { PathError } from "./paths";
 import type { PinnedRoot } from "./pinnedroot";
 import { bunRunner } from "./runner";
 import type { Runner } from "./runner";
@@ -190,7 +191,25 @@ export function sessionApi(deps: SessionApiDeps): Hono {
   });
 
   // Resumes the session in the background with Remote Control. The pieces depend on the platform of the node.
+  // One log line for every outcome, also a refusal before the start and a throw. A bad session id is logged as "-".
   hono.post("/:sid/background", async (context) => {
+    const sid = context.req.param("sid");
+
+    const log = (status: number) => {
+      (deps.log ?? console.log)(`background session=${SESSION_ID.test(sid) ? sid : "-"} status=${status}`);
+    };
+
+    try {
+      const result = await startInBackground(context);
+      log(result.ok ? 200 : result.status);
+      return result.ok ? context.json({ short: result.short }) : context.json({ error: result.error }, result.status);
+    } catch (error) {
+      log(error instanceof HttpError || error instanceof PathError ? error.status : 500);
+      throw error;
+    }
+  });
+
+  async function startInBackground(context: Context): Promise<BackgroundResult> {
     const unavailable = new HttpError(501, "Background sessions are not available on this host.");
     const text = (await context.req.text()).trim();
     let body: unknown = {};
@@ -263,10 +282,8 @@ export function sessionApi(deps: SessionApiDeps): Hono {
       throw unavailable;
     }
 
-    const result = await pinnedRoot.background(options, deps.background);
-    (deps.log ?? console.log)(`background session=${sessionId} status=${result.ok ? 200 : result.status}`);
-    return result.ok ? context.json({ short: result.short }) : context.json({ error: result.error }, result.status);
-  });
+    return pinnedRoot.background(options, deps.background);
+  }
 
   hono.get("/:sid/files", async (context) => {
     if (context.req.query("abs") !== undefined) throw new HttpError(400, "abs is not accepted here");

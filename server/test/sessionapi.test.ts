@@ -47,6 +47,7 @@ function build(
     platform?: NodeJS.Platform;
     instance?: object;
     homeDir?: string;
+    log?: (line: string) => void;
   } = {},
 ) {
   const inst = {
@@ -71,7 +72,7 @@ function build(
       ...(opts.live ? { live: opts.live } : {}),
       ...(opts.run ? { run: opts.run } : {}),
       ...(opts.background ? { background: opts.background } : {}),
-      log: () => {},
+      log: opts.log ?? (() => {}),
       ...(opts.platform ? { platform: opts.platform } : {}),
     }),
   );
@@ -1039,6 +1040,48 @@ describe("background", () => {
         }
       });
     }
+  });
+  test("every outcome writes the log line, also a throw", async () => {
+    const lines: string[] = [];
+    const log = (line: string) => void lines.push(line);
+    const throwing = (error: Error) => () => Promise.reject(error);
+    const cases: [Hono, string, string | undefined, number][] = [
+      [
+        build({ background: throwing(new HttpError(502, "x")), platform: "linux", instance: linux, identity, log }),
+        SID,
+        undefined,
+        502,
+      ],
+      [
+        build({ background: throwing(new Error("boom")), platform: "linux", instance: linux, identity, log }),
+        SID,
+        undefined,
+        500,
+      ],
+      [build({ platform: "linux", instance: linux, identity, log }), SID, "nope", 400],
+      [build({ platform: "linux", instance: linux, identity, log }), SID2, undefined, 404],
+      [build({ platform: "darwin", instance: linux, log }), SID, undefined, 501],
+      [build({ platform: "linux", instance: linux, identity, log }), "not-a-session-id", undefined, 400],
+    ];
+
+    // The app's error handler prints the plain Error. Keep the test output clean.
+    const printError = console.error;
+    console.error = () => {};
+
+    try {
+      for (const [app, sid, body, status] of cases) expect((await post(app, sid, body)).status).toBe(status);
+    } finally {
+      console.error = printError;
+    }
+
+    expect(lines).toEqual([
+      `background session=${SID} status=502`,
+      `background session=${SID} status=500`,
+      `background session=${SID} status=400`,
+      `background session=${SID2} status=404`,
+      `background session=${SID} status=501`,
+      "background session=- status=400",
+    ]);
   });
   test("for an unknown session is 404", async () => {
     expect((await post(build({ platform: "linux", instance: linux, identity }), SID2)).status).toBe(404);
