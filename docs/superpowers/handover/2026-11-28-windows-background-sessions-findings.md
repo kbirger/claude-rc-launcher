@@ -319,6 +319,60 @@ Steps 4 to 7 then go through an elevated peer session.
 
 The same problem blocks messages between sessions. The spike session sent a message to the elevated peer `elevated-spike` at `\\.\pipe\LOCAL\cc-msg-...`. The send failed with `connect ECONNREFUSED`. `ListAgents` also does not show the elevated peer. A restricted session and an elevated session of the same user cannot reach each other in this direction.
 
+### Steps 4 to 7 from an elevated session (all results elevated)
+
+The rest of W4 runs from the elevated peer session. Every result in this part comes from an elevated client. The sessions of the node run restricted.
+
+The token of the elevated session, from `whoami /groups`:
+
+```
+Mandatory Label\High Mandatory Level
+BUILTIN\Administrators                                         Enabled group, Group owner
+NT AUTHORITY\Local account and member of Administrators group  Enabled group
+```
+
+### Step 4: origin of the service daemon (elevated)
+
+`claude daemon status` in a clean child shell:
+
+```
+pid:     84196
+version: 2.1.332
+uptime:  1017s
+origin:  foreground
+  control.sock: reachable
+  bg workers:   1 running (control.sock), 1 in roster.json
+```
+
+Result: pass (elevated). The origin is `foreground`, as expected. The elevated client reaches the control pipe.
+
+### Step 5: a new session under the service daemon (elevated)
+
+Commands, in a clean `pwsh -NoProfile` child shell, in `C:\Users\kir\git\rc-bg-spike`:
+
+```
+claude -p --session-id 693b477f-6144-46f4-9e5c-e7244169f978 "Reply with the single word SEED. Do not call any tools."
+claude --bg --remote-control --resume 693b477f-6144-46f4-9e5c-e7244169f978
+```
+
+The resume printed `backgrounded · 693b477f (idle — send a prompt to start)` with exit code 0. It did not print `Starting background service…`, because the service daemon was live.
+
+The daemon log has `bg spawned 693b477f (shell)`. The session file `83444.json` has `kind` `bg`, `status` `idle` and a `bridgeSessionId` (`session_01Tgv7uxVCLNdNmqXwgicwug`).
+
+Chain of the new session, with `IsProcessInJob`:
+
+```
+83444  claude.exe              job=yes  --resume 693b477f-6144-46f4-9e5c-e7244169f978 --remote-control
+57604  claude.exe              job=yes  --bg-pty-host \\.\pipe\cc-daemon-a9d9ac3ef8604dcf-pty-693b477f 200 50 -- C:...
+84196  claude.exe              job=no   daemon run
+83572  claude-daemon-test.exe  job=no   (WinSW)
+1964   services.exe            job=no
+1880   wininit.exe             job=no
+```
+
+Result: pass (elevated). The parent of the pty host is the service daemon. So a tree kill by WinSW can reach this session. The daemon is not in a job, but the pty host and the session are.
+
+## W6: a process start outside the agent
 
 Not run. W3 shows that an on-demand daemon survives the agent. Claude Code already starts the daemon through WMI, so its parent is `WmiPrvSE.exe` (see W2).
 
