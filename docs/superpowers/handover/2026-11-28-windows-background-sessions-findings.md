@@ -13,10 +13,10 @@
 |---|---|---|
 | W1 | pass | The resume backgrounds the session with Remote Control, and it answers a message from the app. |
 | W2 | pass | The daemon is a child of `WmiPrvSE.exe`, outside the agent and outside any job. |
-| W3 | not run | In progress. |
+| W3 | pass | The daemon, the pty host and the session survive `Restart-Service claude-rc-launcher`, and the session answers. |
 | W4 | not run | In progress. |
 | W5 | not run | In progress. |
-| W6 | not run | In progress. |
+| W6 | not run | Skipped, because W3 passed. Claude Code already starts the daemon through WMI. |
 | W7 | pass | `procStart` is the FILETIME of the process start, equal to `StartTime.ToFileTimeUtc()`. |
 
 ## Setup
@@ -207,7 +207,32 @@ The state before the restart:
 | Agent `claude-rc-launcher.exe` | 32872 | 2026-11-27T16:28:27-05:00 |
 | WinSW | 62224 | 2026-11-27T16:28:26-05:00 |
 
-The owner restarts the service with `Restart-Service claude-rc-launcher`. The result is pending.
+The owner restarted the service with `Restart-Service claude-rc-launcher` at about 16:57:05Z. The restart ended the spike session, and the owner opened it again.
+
+The state after the restart:
+
+| Process | Pid | State |
+|---|---|---|
+| Daemon | 69584 | alive, same start time, uptime 608 s |
+| pty host | 25508 | alive, same start time |
+| Session `6758f215` | 64436 | alive, same start time |
+| Old agent | 32872 | gone |
+| Old WinSW | 62224 | gone |
+| New WinSW | 17944 | started 11:57:05 |
+| New agent | 71700 | started 11:57:05 |
+
+The claude.ai record of the session (`session_01Tgv7v2YBnQnfv3m5v9nJBq`) shows `connection_status: connected`. The owner sent `test` from the Claude app at 16:57:42Z, after the restart. The transcript has the answer at 16:57:46Z.
+
+Result: pass. The on-demand daemon survives a restart of the agent service. Its sessions keep Remote Control. The reason is the WMI start of the daemon (see W2).
+
+Other notes:
+
+- Claude Code renamed the job after the first turn. `claude agents` now shows the name `single word seed reply`, and claude.ai shows the same title.
+- The daemon log has no line for the restart. The daemon did not notice it.
+
+## W6: a process start outside the agent
+
+Not run. W3 shows that an on-demand daemon survives the agent. Claude Code already starts the daemon through WMI, so its parent is `WmiPrvSE.exe` (see W2).
 
 ## W7: process start time and boot time
 
