@@ -627,10 +627,14 @@ export function hostsApi(options: {
   remote.post(
     "/instances/:id/sessions/:sid/background",
     forwardJson(async (context, hostClient) => {
-      const body = await readJson(context);
-      if (typeof body !== "object" || body === null || Array.isArray(body)) throw new HttpError(400, "invalid body");
+      // Every bad body gets the text of the node.
+      const badBody = new HttpError(400, "restart must be true or false");
+      const body = await readJson(context).catch(() => {
+        throw badBody;
+      });
+      if (typeof body !== "object" || body === null || Array.isArray(body)) throw badBody;
       const restart = (body as { restart?: unknown }).restart;
-      if (restart !== undefined && typeof restart !== "boolean") throw new HttpError(400, "restart must be a boolean");
+      if (restart !== undefined && typeof restart !== "boolean") throw badBody;
       const response = context.get("user" as never) as User | undefined;
       const rawUser = response?.username ?? response?.sub ?? "unknown";
       const who = /^[\w.@:-]+$/.test(rawUser) ? rawUser : JSON.stringify(rawUser);

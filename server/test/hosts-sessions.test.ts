@@ -127,8 +127,21 @@ describe("hub session JSON routes", () => {
       const app = build({
         call: ((...args: any[]) => Promise.resolve((calls.push(args), { status: 200, body: {} }))) as any,
       });
-      expect((await send(app, { restart: 1 })).status).toBe(400);
-      expect((await send(app, [])).status).toBe(400);
+      const text = { error: "restart must be true or false" };
+
+      for (const body of [{ restart: 1 }, [], null, "yes"]) {
+        const response = await send(app, body);
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual(text);
+      }
+
+      const notJson = await app.request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "nope",
+      });
+      expect(notJson.status).toBe(400);
+      expect(await notJson.json()).toEqual(text);
       expect(calls).toEqual([]);
     });
   });
