@@ -420,6 +420,51 @@ What the spike found about a setting like `KillMode=process`:
 - Why WinSW did not kill the children is not proven. A probable cause is that WinSW looks for children only after the parent exits. The daemon exits in less than the `stoptimeout`.
 - A daemon that does not exit in the `stoptimeout` is not tested. WinSW then may kill the whole tree.
 
+### Step 7: hard kill of the daemon (elevated)
+
+After step 6, no session was a child of the live daemon 66352. So the spike started a third test session `0ada570a` first:
+
+```
+83068  claude.exe              job=yes  --resume 0ada570a-842a-4167-aa76-ef38bf164033 --remote-control
+83380  claude.exe              job=yes  --bg-pty-host \\.\pipe\cc-daemon-a9d9ac3ef8604dcf-pty-0ada570a 200 50 -- C:...
+66352  claude.exe              job=no   daemon run
+85560  claude-daemon-test.exe  job=no   (WinSW)
+1964   services.exe
+```
+
+Then the spike ran `Stop-Process -Id 66352 -Force` at 17:37:43.670Z.
+
+What happened next:
+
+1. WinSW 85560 exited with the daemon.
+2. Windows logged event 7031: `The Claude daemon test (spike) service terminated unexpectedly. ... Restart the service.`
+3. After 5 seconds, a new WinSW 43552 started a new daemon 27936.
+
+The daemon log:
+
+```
+17:37:30.929Z bg spawned 0ada570a (shell)
+17:37:49.216Z ─── daemon start ─── version=2.1.332 pid=27936 origin=foreground
+17:37:49.360Z bg adopt: adopted=3 respawned=0 dead=0
+```
+
+The old daemon wrote no `shutting down` line, because the kill gave it no chance.
+
+The state after the kill:
+
+| Process | Pid | State |
+|---|---|---|
+| Killed daemon | 66352 | gone |
+| pty host of `0ada570a` | 83380 | alive, same start time |
+| Session `0ada570a` | 83068 | alive, `status` `idle` |
+| pty host and session of `693b477f` | 57604, 83444 | alive |
+| pty host and session of `6758f215` | 25508, 64436 | alive |
+
+Result: pass (elevated). All three sessions survived, and the new daemon adopted them.
+
+- This disproves the guess of W2. The job of the pty host does not kill the session when the daemon dies.
+- The restart of the daemon takes about 5 seconds, from the `onfailure` delay.
+
 ## W6: a process start outside the agent
 
 Not run. W3 shows that an on-demand daemon survives the agent. Claude Code already starts the daemon through WMI, so its parent is `WmiPrvSE.exe` (see W2).
