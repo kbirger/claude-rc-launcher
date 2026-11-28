@@ -372,6 +372,54 @@ Chain of the new session, with `IsProcessInJob`:
 
 Result: pass (elevated). The parent of the pty host is the service daemon. So a tree kill by WinSW can reach this session. The daemon is not in a job, but the pty host and the session are.
 
+### Step 6: restart of the test service (elevated)
+
+With the owner's yes, the spike ran `Restart-Service claude-daemon-test` once at 17:36:35Z. The XML was not changed. It has no stop setting.
+
+The state after the restart:
+
+| Process | Pid | State |
+|---|---|---|
+| Old daemon | 84196 | gone |
+| Old WinSW | 83572 | gone |
+| New WinSW | 85560 | started 12:36:35 |
+| New daemon | 66352 | started, `origin: foreground` |
+| pty host of `693b477f` (child of the daemon) | 57604 | alive, same start time |
+| Session `693b477f` | 83444 | alive, same start time, `status` `idle` |
+| pty host of `6758f215` (orphan) | 25508 | alive |
+| Session `6758f215` | 64436 | alive |
+
+The daemon log:
+
+```
+17:36:35.131Z shutting down (cause=signal, uptime=1152s, leases=0, live_workers=2)
+17:36:36.171Z ─── daemon start ─── version=2.1.332 pid=66352 origin=foreground
+17:36:36.209Z bg adopt: adopted=2 respawned=0 dead=0
+```
+
+The WinSW log:
+
+```
+12:36:35,123 DEBUG - ProcessKill 84196
+12:36:35,128 DEBUG - Stopping process 84196...
+12:36:35,473 DEBUG - Process 84196 canceled with code 0.
+12:36:35,475 INFO  - Finished claude-daemon-test
+```
+
+Result: pass (elevated). The session that was a child of the daemon survived. The restart took about 1 second.
+
+- The daemon got the stop signal and shut down cleanly in 350 ms. It left its workers alive, as in the yield case.
+- The WinSW log has no line for a child process. WinSW stopped only the daemon.
+- The pty host now has the dead pid 84196 as its parent, as the orphan of the handover had.
+
+What the spike found about a setting like `KillMode=process`:
+
+- The WinSW 2.12 program has the strings `stopParentProcessFirst`, `stoparguments`, `stopTimeout` and `StopProcessTree`. It has no setting to turn off the kill of child processes.
+- No setting was necessary in this test. The default stop did not kill the children.
+- The spike did not test `stopparentprocessfirst` or `stopexecutable`. The owner allowed one restart.
+- Why WinSW did not kill the children is not proven. A probable cause is that WinSW looks for children only after the parent exits. The daemon exits in less than the `stoptimeout`.
+- A daemon that does not exit in the `stoptimeout` is not tested. WinSW then may kill the whole tree.
+
 ## W6: a process start outside the agent
 
 Not run. W3 shows that an on-demand daemon survives the agent. Claude Code already starts the daemon through WMI, so its parent is `WmiPrvSE.exe` (see W2).
