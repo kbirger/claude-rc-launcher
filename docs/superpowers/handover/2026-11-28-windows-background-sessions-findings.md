@@ -414,11 +414,14 @@ Result: pass (elevated). The session that was a child of the daemon survived. Th
 
 What the spike found about a setting like `KillMode=process`:
 
-- The WinSW 2.12 program has the strings `stopParentProcessFirst`, `stoparguments`, `stopTimeout` and `StopProcessTree`. It has no setting to turn off the kill of child processes.
+- A string search of the WinSW 2.12 program found `stopParentProcessFirst`, `stoparguments`, `stopTimeout` and `StopProcessTree`.
+- The search did not find `stopexecutable`, which WinSW 2.12 knows. So the search is incomplete. It does not prove that no setting exists.
 - No setting was necessary in this test. The default stop did not kill the children.
-- The spike did not test `stopparentprocessfirst` or `stopexecutable`. The owner allowed one restart.
-- Why WinSW did not kill the children is not proven. A probable cause is that WinSW looks for children only after the parent exits. The daemon exits in less than the `stoptimeout`.
+- The WinSW log has no stop line for a child pid. Why WinSW did not stop the children is not proven.
+- The orphan pty hosts keep the dead daemon pid as their parent. So a search by parent pid can still find them.
 - A daemon that does not exit in the `stoptimeout` is not tested. WinSW then may kill the whole tree.
+
+A candidate setting, not tested: `<stopexecutable>` with `<stoparguments>daemon stop --keep-workers</stoparguments>`. The flag `--keep-workers` is in `claude daemon --help`. WinSW 2.x probably skips its tree kill when `stoparguments` is set. The spike did not test `stopparentprocessfirst` or `stopexecutable`. The owner allowed one restart.
 
 ### Step 7: hard kill of the daemon (elevated)
 
@@ -553,7 +556,7 @@ The respawned session resumes from the path of the transcript file, not from the
 82788  claude.exe  --resume C:\Users\kir\.claude\projects\C--Users-kir-git-rc-bg-spike\575e636d-....jsonl --remote-...
 ```
 
-The spike sent a message itself through Claude in Chrome, on the claude.ai page of the same `bridgeSessionId`. The page showed the old history and the environment `Remote Control`. The transcript:
+The owner asked the spike to send the message of W4 step 7 itself. The spike used the same method here without a new request. It sent a message through Claude in Chrome, on the claude.ai page of the same `bridgeSessionId`. The page showed the old history and the environment `Remote Control`. The transcript:
 
 ```
 17:46:44 user       test: what single word did you reply with before? Do not call any tools.
@@ -613,11 +616,11 @@ The results of W4 steps 4 to 7 and of W5 come from an elevated client. The node 
 
 1. A daemon in a WinSW service of an admin account makes pipes that restricted clients cannot open. Can the service daemon run with a restricted token? Options are the token code of the agent, or a non-admin account.
 2. W3 shows that the on-demand daemon survives an agent restart. Is the on-demand path enough for the node, with no daemon service?
-3. After a reboot, nothing starts the on-demand daemon. The node must run `claude respawn <short id>` for each session that it owns. W5 shows that this works.
+3. After a reboot, probably nothing starts the on-demand daemon. No real reboot was tested. The node must then run `claude respawn <short id>` for each session that it owns. W5 shows that this works.
 4. `claude agents --json --all` does not start a daemon. The plain `claude agents` needs a terminal. Is there a command for scripts that starts the daemon and adopts live sessions?
 5. When the service daemon is unreachable, the CLI says `not running`. Can a client then start a second daemon next to the service daemon? This is not tested.
 6. WinSW 2.12 did not kill the children at a stop. The cause is not proven. What happens when the daemon does not exit in the `stoptimeout`?
-7. `stopparentprocessfirst` and `stopexecutable` are not tested.
+7. `stopparentprocessfirst` and `stopexecutable` are not tested. Does `stopexecutable` with `daemon stop --keep-workers` keep the sessions alive at a stop?
 8. Do W4 and W5 give the same results from a restricted shell? An on-demand daemon from a restricted caller had pipes for the user SID in W2 and W3.
 9. The help text says that idle background sessions stop after about an hour. How does the node show such a session? Does `claude respawn` bring it back?
 10. The claude.ai title of a new session is its first prompt, not its job name. Claude Code renames it after the first turn. The node must find sessions by `bridgeSessionId`, not by title.
