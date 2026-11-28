@@ -980,9 +980,9 @@ describe("background", () => {
         try {
           const commands: string[] = [];
 
-          const run: Runner = async (cmd, args) => {
+          const run: Runner = (cmd, args) => {
             commands.push([cmd, ...args].join(" "));
-            return { code: 0, stdout: "", stderr: "" };
+            return Promise.resolve({ code: 0, stdout: "", stderr: "" });
           };
 
           const app = build({
@@ -1017,9 +1017,9 @@ describe("background", () => {
           const procStart = statStartTime(await readFile(`/proc/${child.pid}/stat`, "utf8"));
           const commands: string[] = [];
 
-          const run: Runner = async (cmd) => {
+          const run: Runner = (cmd) => {
             commands.push(cmd);
-            return { code: 0, stdout: JSON.stringify({ start: procStart, path, owner }), stderr: "" };
+            return Promise.resolve({ code: 0, stdout: JSON.stringify({ start: procStart, path, owner }), stderr: "" });
           };
 
           const instance = {
@@ -1066,6 +1066,7 @@ describe("background", () => {
 
     // The app's error handler prints the plain Error. Keep the test output clean.
     const printError = console.error;
+
     console.error = () => {};
 
     try {
