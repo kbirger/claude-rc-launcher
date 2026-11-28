@@ -225,6 +225,8 @@ These sessions do not get the action:
 
 Every other session gets the action. This includes an inactive session that had Remote Control before.
 
+For a session that a process holds, the action always opens the restart dialog first. Without the restart from that dialog, the node answers 409.
+
 The node needs the folder of the session to be trusted. If the folder is not trusted, the node adds it. A trusted instance folder covers the session folders below it.
 
 ### Platforms

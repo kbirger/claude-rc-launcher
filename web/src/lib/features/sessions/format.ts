@@ -160,7 +160,7 @@ export function sessionState(session: Session): {
   };
 }
 
-/** The background action of a session. `undefined`: none (it has Remote Control, or it is a version 5 id, which a background session has). `restart`: a live session, which the launcher must stop first. */
+/** The background action of a session. `undefined`: none (it has Remote Control, or it has a version 5 id, which is the id of a session that a Remote Control server created). `restart`: a live session, which the launcher must stop first. */
 export function backgroundOffer(session: Session): "start" | "restart" | undefined {
   if (session.live?.remoteControl || /^[0-9a-f]{8}-[0-9a-f]{4}-5/.test(session.id)) return undefined;
   return session.live ? "restart" : "start";
