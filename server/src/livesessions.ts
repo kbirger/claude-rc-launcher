@@ -170,6 +170,9 @@ interface Entry {
   info: LiveInfo;
   updatedAt: number;
   socketPath?: string;
+  pid: number;
+  procStart?: string;
+  kind: "interactive" | "bg" | "other";
 }
 
 /** The socket path of a session file, only when it is a usable absolute path (a string, under 1025 characters, no NUL). */
@@ -249,6 +252,7 @@ async function liveEntries(options: {
       procStart,
       pidDomain,
       messagingSocketPath,
+      kind,
     } = record;
     // pid 0 and negative pids name process groups, and kill(0) or kill(-1) would succeed.
     if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || name !== `${pid}.json`) continue;
@@ -274,7 +278,15 @@ async function liveEntries(options: {
     const first = await proc.firstSession(pid);
     if (first !== undefined && first !== sessionId) info.firstSessionId = first;
     if (info.name !== undefined && nameSource === "derived") info.nameIsDefault = true;
-    out.push({ sessionId, info, updatedAt: at, socketPath: socketOf(messagingSocketPath) });
+    out.push({
+      sessionId,
+      info,
+      updatedAt: at,
+      socketPath: socketOf(messagingSocketPath),
+      pid,
+      procStart: typeof procStart === "string" ? procStart : undefined,
+      kind: kind === "interactive" || kind === "bg" ? kind : "other",
+    });
   }
 
   return out;
@@ -317,4 +329,29 @@ export async function findSessionSocket(options: {
   proc?: ProcReads;
 }): Promise<string | undefined> {
   return newest(await liveEntries(options)).get(options.sessionId)?.socketPath;
+}
+
+/** The live process of a session, for the code that stops it. It stays inside the server. */
+export interface LiveProcess {
+  pid: number;
+  procStart?: string;
+  kind: "interactive" | "bg" | "other";
+  status?: "busy" | "idle";
+  remoteControl: boolean;
+}
+
+/** The pid, start time and kind of the newest live file of a session, or undefined. Same checks as readLiveSessions. */
+export async function findSessionProcess(options: {
+  home: string;
+  sessionId: string;
+  fs?: LiveFs;
+  alive?: (pid: number) => boolean;
+  proc?: ProcReads;
+}): Promise<LiveProcess | undefined> {
+  const entry = newest(await liveEntries(options)).get(options.sessionId);
+  if (!entry) return undefined;
+  const out: LiveProcess = { pid: entry.pid, kind: entry.kind, remoteControl: entry.info.remoteControl };
+  if (entry.procStart !== undefined) out.procStart = entry.procStart;
+  if (entry.info.status !== undefined) out.status = entry.info.status;
+  return out;
 }
