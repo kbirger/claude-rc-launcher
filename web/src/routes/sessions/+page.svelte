@@ -28,6 +28,7 @@
       file={params.get("file") ?? ""}
       abs={params.get("abs") ?? ""}
       {now}
+      canWrite={shell.can("write")}
     />
   {/key}
 {:else if session}

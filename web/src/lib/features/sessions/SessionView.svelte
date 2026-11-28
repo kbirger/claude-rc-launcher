@@ -8,13 +8,16 @@
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
+  import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
+  import { ApiError } from "../../shared/http";
   import FileBrowser from "./FileBrowser.svelte";
   import FilePreview from "./FilePreview.svelte";
   import TouchedList from "./TouchedList.svelte";
   import { SessionPermissions } from "../permissions";
   import { connectSessions } from "../../realtime/sessions";
-  import { ago, hostNotice, sessionsHref, sessionTitle, worktreeName } from "./format";
+  import { ago, backgroundOffer, hostNotice, sessionsHref, sessionTitle, worktreeName } from "./format";
   import { allSessionsQuery } from "./queries";
+  import { startBackground } from "./api";
 
   // `touched`, `changed` and `folder` are the tabs of the Files section. `permissions` and `blocked` are the tabs of the Permissions section.
   type View = "touched" | "changed" | "folder" | "permissions" | "blocked";
@@ -30,8 +33,9 @@
     file: string;
     abs?: string;
     now: number;
+    canWrite?: boolean;
   };
-  let { host, instance, session, view, path, hidden, file, abs = "", now }: Props = $props();
+  let { host, instance, session, view, path, hidden, file, abs = "", now, canWrite = false }: Props = $props();
 
   // useQueryClient reads the Svelte context, so it runs at setup. The page holds the sessions stream while it is open.
   const client = useQueryClient();
@@ -65,6 +69,45 @@
     current = next;
     replaceState(href(next, next === "folder" ? { path } : {}), {});
   };
+  // The background action: a live session needs a confirmation first, because the launcher stops its process.
+  const offer = $derived(summary && canWrite ? backgroundOffer(summary) : undefined);
+  let ask = $state<Ask | null>(null);
+  let starting = $state(false);
+  let outcome = $state<{ ok: boolean; text: string } | null>(null);
+  async function runBackground(restart: boolean) {
+    starting = true;
+    outcome = null;
+    try {
+      await startBackground(host, instance, session, restart);
+      outcome = {
+        ok: true,
+        text: "The session runs in the background with Remote Control. Open it on claude.ai or in the Claude app.",
+      };
+    } catch (error) {
+      // An older node has no such route: its 404 has no `error` field.
+      const text =
+        error instanceof ApiError && error.status === 404 && typeof error.body.error !== "string"
+          ? "This node cannot start background sessions yet. Update the node first."
+          : error instanceof Error
+            ? error.message
+            : "The request failed.";
+      outcome = { ok: false, text };
+    } finally {
+      starting = false;
+    }
+  }
+  function startClick() {
+    if (offer === "start") return void runBackground(false);
+    ask = {
+      title: "Restart this session in the background?",
+      body:
+        "This session runs in another process now. The launcher must stop that process first, and then start the session again in the background with Remote Control. A reply in progress stops, and work that the process did not save is lost. The conversation itself is kept." +
+        (summary?.live?.status === "busy" ? " The session is busy now." : ""),
+      label: "Stop and restart",
+      destructive: true,
+      run: () => void runBackground(true),
+    };
+  }
   const inPermissions = $derived(current === "permissions" || current === "blocked");
   // The file tabs only render in the Files section, where `current` is one of the three file views.
   const fileView = $derived(current === "changed" || current === "folder" ? current : "touched");
@@ -98,6 +141,20 @@
             </span>{/if}
         </div>
       </header>
+      {#if offer}
+        <Button variant="outline" class="w-fit" disabled={starting} onclick={startClick}>
+          Start in background with Remote Control
+        </Button>
+      {/if}
+      {#if outcome}
+        {#if outcome.ok}
+          <Alert.Root role="status"><Alert.Description>{outcome.text}</Alert.Description></Alert.Root>
+        {:else}
+          <Alert.Root variant="destructive" role="alert">
+            <Alert.Description>{outcome.text}</Alert.Description>
+          </Alert.Root>
+        {/if}
+      {/if}
     {/if}
     <!-- The tabs are page state, and a pick replaces the address. -->
     <Tabs.Root
@@ -172,3 +229,5 @@
     </Tabs.Root>
   {/if}
 </div>
+
+<ConfirmDialog bind:ask />
