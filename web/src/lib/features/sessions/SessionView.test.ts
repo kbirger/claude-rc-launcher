@@ -182,8 +182,11 @@ test("a busy session says so", async () => {
   );
 });
 
-test("a 404 shows the update text", async () => {
-  startBackground.mockRejectedValue(new ApiError(404, "Not Found"));
+test.each([
+  ["the catch-all of an older node", new ApiError(404, "not found", { error: "not found" })],
+  ["an empty body", new ApiError(404, "Not Found")],
+])("a 404 shows the update text: %s", async (_name, failure) => {
+  startBackground.mockRejectedValue(failure);
   show(withSession({}), client(), true);
   byText(START)!.click();
   await settle();

@@ -84,9 +84,11 @@
         text: "The session runs in the background with Remote Control. Open it on claude.ai or in the Claude app.",
       };
     } catch (error) {
-      // An older node has no such route: its 404 has no `error` field.
+      // An older node has no such route. Its catch-all answers 404 `not found`, and a body with no `error` also means no route.
       const text =
-        error instanceof ApiError && error.status === 404 && typeof error.body.error !== "string"
+        error instanceof ApiError &&
+        error.status === 404 &&
+        (error.body.error === undefined || error.body.error === "not found")
           ? "This node cannot start background sessions yet. Update the node first."
           : error instanceof Error
             ? error.message
