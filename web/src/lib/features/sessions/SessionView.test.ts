@@ -134,6 +134,7 @@ const withSession = (extra: Partial<GlobalSession>) => ({
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const byText = (text: string) =>
   [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === text);
+
 const settle = async () => {
   for (let turn = 0; turn < 5; turn++) await Promise.resolve();
   flushSync();

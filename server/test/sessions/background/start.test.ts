@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  type BackgroundDeps,
   hasJob,
   isServerSessionId,
   parseBackgrounded,
@@ -8,6 +7,7 @@ import {
   shortId,
   startBackground,
 } from "../../../src/sessions/background/start";
+import type { BackgroundDeps } from "../../../src/sessions/background/start";
 import type { LiveProcess } from "../../../src/sessions/live";
 
 const V5 = "2c82c1e2-c87f-5ad0-8721-058760173de5";
@@ -25,7 +25,9 @@ describe("start helpers", () => {
   });
 
   test("parseBackgrounded accepts the short id", () => {
-    expect(parseBackgrounded("backgrounded · 14fc543e (idle — send a prompt to start)\n", V4, false)).toEqual({ ok: true });
+    expect(parseBackgrounded("backgrounded · 14fc543e (idle — send a prompt to start)\n", V4, false)).toEqual({
+      ok: true,
+    });
   });
 
   test("parseBackgrounded refuses a copy", () => {
@@ -62,30 +64,36 @@ describe("start helpers", () => {
 
 describe("startBackground", () => {
   const OK_OUT = "backgrounded · 14fc543e (idle)\n";
+
   const setup = (over: Partial<BackgroundDeps> = {}, opts: { job?: boolean; live?: LiveProcess } = {}) => {
     const calls: string[] = [];
-    const run: BackgroundDeps["run"] = async (args) => {
+
+    const run: BackgroundDeps["run"] = (args) => {
       calls.push(args.join(" "));
+
       if (args[0] === "agents") {
-        return { code: 0, stdout: JSON.stringify(opts.job ? [{ sessionId: V4 }] : []), stderr: "" };
+        return Promise.resolve({ code: 0, stdout: JSON.stringify(opts.job ? [{ sessionId: V4 }] : []), stderr: "" });
       }
-      if (args[0] === "--bg") return { code: 0, stdout: OK_OUT, stderr: "" };
-      return { code: 0, stdout: "", stderr: "" };
+
+      if (args[0] === "--bg") return Promise.resolve({ code: 0, stdout: OK_OUT, stderr: "" });
+      return Promise.resolve({ code: 0, stdout: "", stderr: "" });
     };
+
     let live = opts.live;
     const deps: BackgroundDeps = {
       sessionId: V4,
       cwd: "/work",
       restart: false,
       run,
-      findProcess: async () => live,
-      stopPid: async () => {
+      findProcess: () => Promise.resolve(live),
+      stopPid: () => {
         calls.push("stopPid");
         live = undefined;
-        return "stopped";
+        return Promise.resolve("stopped" as const);
       },
-      trust: async () => {
+      trust: () => {
         calls.push("trust");
+        return Promise.resolve();
       },
       ownDaemonFails: false,
       lockKey: `k-${Math.random()}`,
@@ -94,6 +102,7 @@ describe("startBackground", () => {
     };
     return { deps, calls };
   };
+
   const resume = "--bg --remote-control --resume " + V4;
   const term: LiveProcess = { pid: 5, procStart: "1", kind: "interactive", remoteControl: false };
 
@@ -106,8 +115,8 @@ describe("startBackground", () => {
 
   test("a server session is refused", async () => {
     const { deps, calls } = setup({ sessionId: V5 });
-    const r = await startBackground(deps);
-    expect(r).toMatchObject({ ok: false, status: 409 });
+    const result = await startBackground(deps);
+    expect(result).toMatchObject({ ok: false, status: 409 });
     expect(calls).toEqual([]);
   });
 
@@ -128,14 +137,22 @@ describe("startBackground", () => {
   });
 
   test("a changed process is refused", async () => {
-    const { deps, calls } = setup({ restart: true, stopPid: async () => "changed" }, { live: term });
-    expect(await startBackground(deps)).toEqual({ ok: false, status: 409, error: "The session's process changed. Try again." });
+    const { deps, calls } = setup({ restart: true, stopPid: () => Promise.resolve("changed") }, { live: term });
+    expect(await startBackground(deps)).toEqual({
+      ok: false,
+      status: 409,
+      error: "The session's process changed. Try again.",
+    });
     expect(calls).not.toContain(resume);
   });
 
   test("a live process without procStart is refused", async () => {
     const { deps, calls } = setup({ restart: true }, { live: { pid: 5, kind: "interactive", remoteControl: false } });
-    expect(await startBackground(deps)).toEqual({ ok: false, status: 409, error: "The session's process changed. Try again." });
+    expect(await startBackground(deps)).toEqual({
+      ok: false,
+      status: 409,
+      error: "The session's process changed. Try again.",
+    });
     expect(calls).not.toContain("stopPid");
     expect(calls).not.toContain(resume);
   });
@@ -144,7 +161,7 @@ describe("startBackground", () => {
     const bg: LiveProcess = { pid: 6, procStart: "1", kind: "bg", remoteControl: false };
     const { deps, calls } = setup({ restart: true }, { live: bg });
     let polls = 0;
-    deps.findProcess = async () => (polls++ < 2 ? bg : undefined);
+    deps.findProcess = () => Promise.resolve(polls++ < 2 ? bg : undefined);
     expect((await startBackground(deps)).ok).toBe(true);
     expect(calls).toContain("stop 14fc543e");
     expect(calls).not.toContain("stopPid");
@@ -187,24 +204,28 @@ describe("startBackground", () => {
 
   test("the daemon step runs before the resume", async () => {
     const { deps, calls } = setup({}, { job: true });
-    deps.ensureDaemon = async () => {
+
+    deps.ensureDaemon = () => {
       calls.push("daemon");
-      return { ok: true };
+      return Promise.resolve({ ok: true as const });
     };
+
     await startBackground(deps);
     expect(calls.indexOf("daemon")).toBeGreaterThan(calls.indexOf("rm 14fc543e"));
     expect(calls.indexOf("daemon")).toBeLessThan(calls.indexOf(resume));
   });
 
   test("a daemon failure stops the start", async () => {
-    const { deps, calls } = setup({ ensureDaemon: async () => ({ ok: false, status: 502, error: "no daemon" }) });
+    const { deps, calls } = setup({
+      ensureDaemon: () => Promise.resolve({ ok: false, status: 502, error: "no daemon" }),
+    });
     expect(await startBackground(deps)).toEqual({ ok: false, status: 502, error: "no daemon" });
     expect(calls).not.toContain(resume);
   });
 
   test("a second start for the same session gets 409", async () => {
     let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
+    const gate = new Promise<void>((resolve) => (release = resolve));
     const { deps } = setup({ lockKey: "same" });
     const slow: BackgroundDeps = {
       ...deps,

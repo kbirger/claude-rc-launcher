@@ -1,3 +1,4 @@
+import type { Server } from "bun";
 import { Hono } from "hono";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
@@ -162,10 +163,18 @@ describe("withLongUpdates: the approve of an SSH grant", () => {
 describe("withLongUpdates: background route", () => {
   const ID = "0123456789ab";
   const SID = "11111111-2222-3333-4444-555555555555";
-  const timeouts = async (method: string, p: string) => {
+
+  const timeouts = async (method: string, path: string) => {
     const seen: [string, number][] = [];
-    const server = { timeout: (req: Request, s: number) => void seen.push([new URL(req.url).pathname, s]) };
-    await withLongUpdates({ fetch: () => new Response("ok") }, 190, 125)(new Request(`http://x${p}`, { method }), server as any);
+
+    const server = {
+      timeout: (req: Request, seconds: number) => {
+        seen.push([new URL(req.url).pathname, seconds]);
+      },
+    } as unknown as Server<undefined>;
+
+    const fetch = withLongUpdates({ fetch: () => new Response("ok") }, 190, 125);
+    await fetch(new Request(`http://x${path}`, { method }), server);
     return seen;
   };
 
@@ -175,15 +184,23 @@ describe("withLongUpdates: background route", () => {
   });
 
   test("POST gets the limit on the hub paths and the node path", async () => {
-    for (const p of [`/api/hosts/nas/instances/${ID}/sessions/${SID}/background`, `/cli/api/hosts/nas/instances/${ID}/sessions/${SID}/background`, `/api/instances/${ID}/sessions/${SID}/background`])
-      expect([p, await timeouts("POST", p)]).toEqual([p, [[p, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
+    for (const path of [
+      `/api/hosts/nas/instances/${ID}/sessions/${SID}/background`,
+      `/cli/api/hosts/nas/instances/${ID}/sessions/${SID}/background`,
+      `/api/instances/${ID}/sessions/${SID}/background`,
+    ])
+      expect([path, await timeouts("POST", path)]).toEqual([path, [[path, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
   });
 
   test("other methods, paths and ids are left alone", async () => {
-    for (const [m, p] of [
-      ["GET", `/api/instances/${ID}/sessions/${SID}/background`], ["PATCH", `/api/instances/${ID}/sessions/${SID}/background`],
-      ["POST", `/api/instances/${ID}/sessions/${SID}/blocked`], ["POST", `/api/instances/${ID}/sessions/nope/background`],
-      ["POST", `/api/instances/zz/sessions/${SID}/background`], ["POST", `/api/hosts/a/b/instances/${ID}/sessions/${SID}/background`],
-    ]) expect([m, p, await timeouts(m!, p!)]).toEqual([m, p, []]);
+    for (const [method, path] of [
+      ["GET", `/api/instances/${ID}/sessions/${SID}/background`],
+      ["PATCH", `/api/instances/${ID}/sessions/${SID}/background`],
+      ["POST", `/api/instances/${ID}/sessions/${SID}/blocked`],
+      ["POST", `/api/instances/${ID}/sessions/nope/background`],
+      ["POST", `/api/instances/zz/sessions/${SID}/background`],
+      ["POST", `/api/hosts/a/b/instances/${ID}/sessions/${SID}/background`],
+    ] as const)
+      expect([method, path, await timeouts(method, path)]).toEqual([method, path, []]);
   });
 });

@@ -26,17 +26,18 @@ function deps(
     signals,
     slept: () => slept,
     deps: {
-      startTime: async () => {
+      startTime: () => {
         starts++;
-        return typeof over.start === "function" ? over.start(starts) : (over.start ?? "42");
+        return Promise.resolve(typeof over.start === "function" ? over.start(starts) : (over.start ?? "42"));
       },
-      isClaude: async () => over.claude ?? true,
+      isClaude: () => Promise.resolve(over.claude ?? true),
       signal: (pid: number, sig: "SIGTERM" | "SIGKILL") => {
         signals.push(`${sig} ${pid}`);
       },
-      stillLive: async () => over.live?.(++checks) ?? false,
-      sleep: async (ms: number) => {
+      stillLive: () => Promise.resolve(over.live?.(++checks) ?? false),
+      sleep: (ms: number) => {
         slept += ms;
+        return Promise.resolve();
       },
     },
   };
@@ -44,47 +45,47 @@ function deps(
 
 describe("linuxStopPid", () => {
   test("linuxStopPid stops with SIGTERM", async () => {
-    const d = deps({ live: (n) => n === 1 });
-    expect(await linuxStopPid(proc, d.deps)).toBe("stopped");
-    expect(d.signals).toEqual(["SIGTERM 7"]);
+    const stop = deps({ live: (count) => count === 1 });
+    expect(await linuxStopPid(proc, stop.deps)).toBe("stopped");
+    expect(stop.signals).toEqual(["SIGTERM 7"]);
   });
   test("linuxStopPid falls back to SIGKILL", async () => {
-    const d = deps({ live: (n) => n <= 40 });
-    expect(await linuxStopPid(proc, d.deps)).toBe("stopped");
-    expect(d.signals).toEqual(["SIGTERM 7", "SIGKILL 7"]);
-    expect(d.slept()).toBeGreaterThanOrEqual(10_000);
+    const stop = deps({ live: (count) => count <= 40 });
+    expect(await linuxStopPid(proc, stop.deps)).toBe("stopped");
+    expect(stop.signals).toEqual(["SIGTERM 7", "SIGKILL 7"]);
+    expect(stop.slept()).toBeGreaterThanOrEqual(10_000);
   });
   test("linuxStopPid refuses a changed start time", async () => {
-    const d = deps({ start: "43" });
-    expect(await linuxStopPid(proc, d.deps)).toBe("changed");
-    expect(d.signals).toEqual([]);
+    const stop = deps({ start: "43" });
+    expect(await linuxStopPid(proc, stop.deps)).toBe("changed");
+    expect(stop.signals).toEqual([]);
   });
   test("linuxStopPid refuses a process that is not Claude Code of the user", async () => {
-    const d = deps({ claude: false });
-    expect(await linuxStopPid(proc, d.deps)).toBe("changed");
-    expect(d.signals).toEqual([]);
+    const stop = deps({ claude: false });
+    expect(await linuxStopPid(proc, stop.deps)).toBe("changed");
+    expect(stop.signals).toEqual([]);
   });
   test("linuxStopPid checks the identity also without a start time", async () => {
-    const d = deps({ claude: false });
-    expect(await linuxStopPid({ ...proc, procStart: undefined }, d.deps)).toBe("changed");
-    expect(d.signals).toEqual([]);
+    const stop = deps({ claude: false });
+    expect(await linuxStopPid({ ...proc, procStart: undefined }, stop.deps)).toBe("changed");
+    expect(stop.signals).toEqual([]);
   });
   test("linuxStopPid refuses a process that changed before SIGKILL", async () => {
-    const d = deps({ live: () => true, start: (n) => (n === 1 ? "42" : "43") });
-    expect(await linuxStopPid(proc, d.deps)).toBe("changed");
-    expect(d.signals).toEqual(["SIGTERM 7"]);
+    const stop = deps({ live: () => true, start: (count) => (count === 1 ? "42" : "43") });
+    expect(await linuxStopPid(proc, stop.deps)).toBe("changed");
+    expect(stop.signals).toEqual(["SIGTERM 7"]);
   });
   test("linuxStopPid checks the identity again before SIGKILL", async () => {
     let checks = 0;
-    const d = deps({ live: () => true });
-    const result = await linuxStopPid(proc, { ...d.deps, isClaude: async () => ++checks === 1 });
+    const stop = deps({ live: () => true });
+    const result = await linuxStopPid(proc, { ...stop.deps, isClaude: () => Promise.resolve(++checks === 1) });
     expect(result).toBe("changed");
-    expect(d.signals).toEqual(["SIGTERM 7"]);
+    expect(stop.signals).toEqual(["SIGTERM 7"]);
   });
   test("linuxStopPid reports stuck", async () => {
-    const d = deps({ live: () => true });
-    expect(await linuxStopPid(proc, d.deps)).toBe("stuck");
-    expect(d.signals).toEqual(["SIGTERM 7", "SIGKILL 7"]);
+    const stop = deps({ live: () => true });
+    expect(await linuxStopPid(proc, stop.deps)).toBe("stuck");
+    expect(stop.signals).toEqual(["SIGTERM 7", "SIGKILL 7"]);
   });
 });
 
@@ -92,38 +93,38 @@ describe("claudeProcessCheck", () => {
   const BIN = "/home/u/.local/bin/claude";
   const REAL = "/home/u/.local/share/claude/versions/2.1.5";
   const reads = (over: Partial<ProcOwnerReads> = {}): ProcOwnerReads => ({
-    ownerOf: async () => 1000,
-    exeOf: async () => "/home/u/.local/share/claude/versions/2.1.3",
-    realpath: async (path) => (path === BIN ? REAL : undefined),
+    ownerOf: () => Promise.resolve(1000),
+    exeOf: () => Promise.resolve("/home/u/.local/share/claude/versions/2.1.3"),
+    realpath: (path) => Promise.resolve(path === BIN ? REAL : undefined),
     ...over,
   });
 
   test("accepts Claude Code of the user, also an older version", async () => {
     expect(await claudeProcessCheck({ uid: 1000, claudeBin: BIN, reads: reads() })(7)).toBe(true);
-    const current = reads({ exeOf: async () => REAL });
+    const current = reads({ exeOf: () => Promise.resolve(REAL) });
     expect(await claudeProcessCheck({ uid: 1000, claudeBin: BIN, reads: current })(7)).toBe(true);
   });
   test("refuses another uid", async () => {
-    const other = reads({ ownerOf: async () => 0 });
+    const other = reads({ ownerOf: () => Promise.resolve(0) });
     expect(await claudeProcessCheck({ uid: 1000, claudeBin: BIN, reads: other })(7)).toBe(false);
   });
   test("refuses a program outside the folder of the claude program", async () => {
     for (const exe of ["/usr/bin/bash", "/home/u/.local/share/claude/versions-evil/x", "/home/u/.local/share/claude"]) {
-      const other = reads({ exeOf: async () => exe });
+      const other = reads({ exeOf: () => Promise.resolve(exe) });
       expect([exe, await claudeProcessCheck({ uid: 1000, claudeBin: BIN, reads: other })(7)]).toEqual([exe, false]);
     }
   });
   test("refuses when a read fails", async () => {
     for (const over of [
-      { ownerOf: async () => undefined },
-      { exeOf: async () => undefined },
-      { realpath: async () => undefined },
+      { ownerOf: () => Promise.resolve(undefined) },
+      { exeOf: () => Promise.resolve(undefined) },
+      { realpath: () => Promise.resolve(undefined) },
     ] satisfies Partial<ProcOwnerReads>[]) {
       expect(await claudeProcessCheck({ uid: 1000, claudeBin: BIN, reads: reads(over) })(7)).toBe(false);
     }
   });
   test("without a uid only the program decides", async () => {
-    const other = reads({ ownerOf: async () => 0 });
+    const other = reads({ ownerOf: () => Promise.resolve(0) });
     expect(await claudeProcessCheck({ claudeBin: BIN, reads: other })(7)).toBe(true);
   });
   test("the exe link loses the deleted mark of an updated program", () => {
@@ -149,9 +150,9 @@ describe("userSignal", () => {
   test("a node that switches user runs kill as the user, from a fixed path", async () => {
     const seen: { cmd: string; args: string[]; env?: Record<string, string>; timeoutMs?: number }[] = [];
 
-    const run: Runner = async (cmd, args, opts = {}) => {
+    const run: Runner = (cmd, args, opts = {}) => {
       seen.push({ cmd, args, env: opts.env, timeoutMs: opts.timeoutMs });
-      return { code: 0, stdout: "", stderr: "" };
+      return Promise.resolve({ code: 0, stdout: "", stderr: "" });
     };
 
     const signal = userSignal(
@@ -189,9 +190,9 @@ describe("a forged live file", () => {
   async function start(reads: ProcOwnerReads) {
     const sent: string[] = [];
 
-    const run: Runner = async (cmd, args) => {
+    const run: Runner = (cmd, args) => {
       sent.push([cmd, ...args].join(" "));
-      return { code: 0, stdout: "", stderr: "" };
+      return Promise.resolve({ code: 0, stdout: "", stderr: "" });
     };
 
     const stopPid = linuxStopper({
@@ -200,16 +201,16 @@ describe("a forged live file", () => {
       run,
       reads,
       kill: "/usr/bin/kill",
-      startTime: async () => "42",
-      stillLive: async () => true,
+      startTime: () => Promise.resolve("42"),
+      stillLive: () => Promise.resolve(true),
       sleep: async () => {},
     });
     const result = await startBackground({
       sessionId: "14fc543e-92c1-4df4-bd9d-676d81368707",
       cwd: "/work",
       restart: true,
-      run: async () => ({ code: 0, stdout: "", stderr: "" }),
-      findProcess: async () => forged,
+      run: () => Promise.resolve({ code: 0, stdout: "", stderr: "" }),
+      findProcess: () => Promise.resolve(forged),
       stopPid,
       trust: async () => {},
       ownDaemonFails: true,
@@ -219,9 +220,9 @@ describe("a forged live file", () => {
   }
 
   const claudeOf = (exe: string, owner: number): ProcOwnerReads => ({
-    ownerOf: async () => owner,
-    exeOf: async () => exe,
-    realpath: async () => "/home/u/.local/share/claude/versions/2.1.5",
+    ownerOf: () => Promise.resolve(owner),
+    exeOf: () => Promise.resolve(exe),
+    realpath: () => Promise.resolve("/home/u/.local/share/claude/versions/2.1.5"),
   });
 
   test("a process of another uid gives 409 and no signal", async () => {
@@ -245,13 +246,13 @@ describe("userRunner", () => {
   test("userRunner runs as the user", async () => {
     const seen: { cmd: string; args: string[]; cwd?: string; env?: Record<string, string>; timeoutMs?: number }[] = [];
 
-    const run = async (
+    const run = (
       cmd: string,
       args: string[],
       opts: { cwd?: string; env?: Record<string, string>; timeoutMs?: number } = {},
     ) => {
       seen.push({ cmd, args, ...opts });
-      return { code: 0, stdout: "ok", stderr: "" } satisfies RunResult;
+      return Promise.resolve({ code: 0, stdout: "ok", stderr: "" } satisfies RunResult);
     };
 
     const id = { home: "/home/u", path: "/usr/bin", uid: 1000, gid: 1001 };

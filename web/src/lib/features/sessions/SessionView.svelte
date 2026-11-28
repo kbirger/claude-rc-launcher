@@ -77,6 +77,7 @@
   async function runBackground(restart: boolean) {
     starting = true;
     outcome = null;
+
     try {
       await startBackground(host, instance, session, restart);
       outcome = {
