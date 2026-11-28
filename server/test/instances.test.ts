@@ -23,11 +23,17 @@ const SHOW = "ActiveState=active\nSubState=running\nActiveEnterTimestamp=@173088
 let showOverride: string | null = null;
 let journalFail = false;
 /** A test can answer a call itself. Undefined falls through to the default answers. */
-let hook: ((cmd: string, args: string[]) => Promise<RunResult | undefined> | RunResult | undefined) | null = null;
+let hook:
+  | ((
+      cmd: string,
+      args: string[],
+      opts?: { timeoutMs?: number },
+    ) => Promise<RunResult | undefined> | RunResult | undefined)
+  | null = null;
 
-const fake: Runner = async (cmd, args) => {
+const fake: Runner = async (cmd, args, opts) => {
   calls.push({ cmd, args });
-  const runResult = hook ? await hook(cmd, args) : undefined;
+  const runResult = hook ? await hook(cmd, args, opts) : undefined;
   if (runResult) return runResult;
   events.push(
     args.filter((arg) => !arg.startsWith("--user")).join(" ") +
