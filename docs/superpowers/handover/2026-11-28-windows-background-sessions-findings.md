@@ -15,7 +15,7 @@
 | W2 | pass | The daemon is a child of `WmiPrvSE.exe`, outside the agent and outside any job. |
 | W3 | pass | The daemon, the pty host and the session survive `Restart-Service claude-rc-launcher`, and the session answers. |
 | W4 | pass, elevated | Sessions survive a service restart and a daemon kill. Restricted clients cannot reach a service daemon with an admin token. |
-| W5 | not run | In progress. |
+| W5 | pass, elevated | After a kill of all processes, the new daemon logs `dead=1`. `claude respawn` restores the session with the same URL and history. |
 | W6 | not run | Skipped, because W3 passed. Claude Code already starts the daemon through WMI. |
 | W7 | pass | `procStart` is the FILETIME of the process start, equal to `StartTime.ToFileTimeUtc()`. |
 
@@ -491,6 +491,90 @@ Pass, with one blocker. Every result of steps 4 to 7 is elevated.
 - Its sessions survive a service restart and a hard kill of the daemon. They keep Remote Control.
 - WinSW 2.12 needs no extra setting for this.
 - The blocker: a service that runs with the full admin token makes pipes that the restricted instances of the node cannot open.
+
+## W5: respawn after a simulated reboot (all results elevated)
+
+W5 uses the on-demand path, because W3 shows that the node uses it. The owner allowed an elevated run. So the daemon of this check has the full admin token. The node starts it with a restricted token.
+
+### Steps
+
+1. In a clean child shell, the spike made the test session `575e636d-e0f4-4e34-b007-8317eeaad481` and ran `claude --bg --remote-control --resume` on it.
+2. The output had `Starting background service…` and `backgrounded · 575e636d`. The new daemon 43676 had `origin: transient`.
+3. The spike killed the daemon 43676, the pty host 63416 and the session 18376 in one `Stop-Process` call at 17:45:49Z.
+4. The spike ran `claude respawn 575e636d`. This started a new on-demand daemon and the session.
+
+The chain before the kill:
+
+```
+18376  claude.exe    job=yes  --resume 575e636d-e0f4-4e34-b007-8317eeaad481 --remote-control
+63416  claude.exe    job=yes  --bg-pty-host \\.\pipe\cc-daemon-a9d9ac3ef8604dcf-pty-575e636d 200 50 -- C:...
+43676  claude.exe    job=no   daemon run --origin transient --spawned-by "{\"label\":\"claude --bg\",...}"
+80964  WmiPrvSE.exe  job=yes
+```
+
+### Restart of the daemon
+
+The handover says to let a new on-demand daemon start. The spike found no command that only starts it:
+
+- `claude daemon --help` has no start command.
+- `claude agents --json --all` did not start the daemon. It showed the session with `state` `failed`.
+- `claude daemon status` says that `claude agents` restarts the daemon. But the plain `claude agents` needs a terminal. It exits with code 1 when its output goes to a pipe.
+
+So `claude respawn` started the new daemon. Its output:
+
+```
+Starting background service…
+restarted 575e636d
+exit=0
+```
+
+The daemon log:
+
+```
+17:46:13.805Z ─── daemon start ─── version=2.1.332 pid=85644 origin=transient
+17:46:13.961Z bg adopt: adopted=0 respawned=0 dead=1
+17:46:14.056Z bg spawned 575e636d (fleet)
+```
+
+The `bg adopt` line has `dead=1`, as on Linux. The new daemon did not restart the session by itself. The `respawn` did.
+
+### The respawned session
+
+| Item | Before the kill | After the respawn |
+|---|---|---|
+| Session pid | 18376 | 82788 |
+| pty host pid | 63416 | 14720 |
+| Daemon pid | 43676 | 85644 |
+| `bridgeSessionId` | `session_01Tgv7v2MSNmbiXBY1ZC8k9v` | `session_01Tgv7v2MSNmbiXBY1ZC8k9v` |
+
+The respawned session resumes from the path of the transcript file, not from the session id:
+
+```
+82788  claude.exe  --resume C:\Users\kir\.claude\projects\C--Users-kir-git-rc-bg-spike\575e636d-....jsonl --remote-...
+```
+
+The spike sent a message itself through Claude in Chrome, on the claude.ai page of the same `bridgeSessionId`. The page showed the old history and the environment `Remote Control`. The transcript:
+
+```
+17:46:44 user       test: what single word did you reply with before? Do not call any tools.
+17:46:47 assistant  SEED
+```
+
+Result: pass (elevated). The session came back with the same URL and its history. It answered from the Claude app page.
+
+### Cleanup of W5
+
+`claude stop 575e636d` and `claude rm 575e636d` worked. The daemon then logged `idle 5s with no clients — exiting`. The pids 82788, 14720 and 85644 were gone after that.
+
+### A note from the help text
+
+`claude daemon --help` says this:
+
+```
+Idle background sessions usually stop after about an hour.
+```
+
+The spike did not test it. The node must expect that an idle session stops by itself.
 
 ## W6: a process start outside the agent
 
