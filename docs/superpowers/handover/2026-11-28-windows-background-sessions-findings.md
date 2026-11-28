@@ -465,6 +465,15 @@ Result: pass (elevated). All three sessions survived, and the new daemon adopted
 - This disproves the guess of W2. The job of the pty host does not kill the session when the daemon dies.
 - The restart of the daemon takes about 5 seconds, from the `onfailure` delay.
 
+Remote Control after the kill: at the owner's request, the spike sent `test` itself. It used Claude in Chrome on the claude.ai page of `session_01Tgv7v2XsvPYWhhB2Z1CEuU`. The page showed the environment `Remote Control`. The transcript of `0ada570a`:
+
+```
+17:41:00 user       test
+17:41:04 assistant  I'm here and working. What should I work on?
+```
+
+The session kept Remote Control through the hard kill of its daemon and the adoption by the new daemon.
+
 ## W6: a process start outside the agent
 
 Not run. W3 shows that an on-demand daemon survives the agent. Claude Code already starts the daemon through WMI, so its parent is `WmiPrvSE.exe` (see W2).
