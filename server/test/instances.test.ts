@@ -1164,6 +1164,80 @@ describe("background daemon", () => {
     const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
     expect(sysCalls.filter((line) => line === `enable --now ${daemonUnit}`).length).toBe(1);
     expect(sysCalls.filter((line) => line === `start ${daemonUnit}`).length).toBe(2);
+    expect(sysCalls.filter((line) => line.startsWith("restart")).length).toBe(0);
+  });
+  test("two ensureDaemon calls at the same time write the unit once and enable it once", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    const service = svc({ serviceUser: "u", serviceHome: "/home/u" }, noSleep);
+    expect(await Promise.all([service.ensureDaemon(), service.ensureDaemon()])).toEqual([{ ok: true }, { ok: true }]);
+    const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+    expect(sysCalls.filter((line) => line === "daemon-reload").length).toBe(1);
+    expect(sysCalls.filter((line) => line === `enable --now ${daemonUnit}`).length).toBe(1);
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+  });
+  test("ensureDaemon rewrites a changed unit file and restarts the unit", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    const first = svc({ serviceUser: "u", serviceHome: "/home/u", claudeBin: "/opt/old/claude" }, noSleep);
+    expect(await first.ensureDaemon()).toEqual({ ok: true });
+    const before = await readFile(join(dir, daemonUnit), "utf8");
+    calls = [];
+    const service = svc({ serviceUser: "u", serviceHome: "/home/u", claudeBin: "/opt/new/claude" }, noSleep);
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    const after = await readFile(join(dir, daemonUnit), "utf8");
+    expect(after).not.toBe(before);
+    expect(after).toContain("ExecStart=/opt/new/claude daemon run");
+    const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+    expect(sysCalls).toEqual(["daemon-reload", `restart ${daemonUnit}`, `start ${daemonUnit}`]);
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+    // The same content again: no write, no reload, no restart.
+    calls = [];
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    expect(calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "))).toEqual([
+      `start ${daemonUnit}`,
+    ]);
+  });
+  test("ensureDaemon puts the old unit file back when the restart after a rewrite fails", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u", claudeBin: "/opt/old/claude" }, noSleep).ensureDaemon()).toEqual({ ok: true });
+    const before = await readFile(join(dir, daemonUnit), "utf8");
+    hook = (_cmd, args) => (args[0] === "restart" ? { code: 1, stdout: "", stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u", claudeBin: "/opt/new/claude" }, noSleep).ensureDaemon()).toEqual({
+      ok: false,
+      status: 502,
+      error: "The daemon unit did not start.",
+    });
+    expect(await readFile(join(dir, daemonUnit), "utf8")).toBe(before);
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+  });
+  test("ensureDaemon answers 502 when the unit cannot be rendered or written", async () => {
+    const bad = await svc({ serviceUser: "u", serviceHome: "/home/u\nx" }, noSleep)
+      .ensureDaemon()
+      .catch((error: unknown) => error);
+    expect(bad).toEqual({ ok: false, status: 502, error: "The daemon unit did not start." });
+    const blocker = join(dir, "not-a-folder");
+    await writeFile(blocker, "");
+    const unwritable = await svc({ serviceUser: "u", unitDir: join(blocker, "units") }, noSleep)
+      .ensureDaemon()
+      .catch((error: unknown) => error);
+    expect(unwritable).toEqual({ ok: false, status: 502, error: "The daemon unit did not start." });
+    expect(calls.some((call) => call.cmd === "systemctl")).toBe(false);
+  });
+  test("ensureDaemon gives systemctl and loginctl a 10 s timeout", async () => {
+    const timeouts: string[] = [];
+
+    hook = (cmd, args, opts) => {
+      if (cmd === "systemctl" || cmd === "loginctl") timeouts.push(`${cmd} ${args.at(-1)} ${opts?.timeoutMs}`);
+      if (cmd === "loginctl") return { code: 0, stdout: "Linger=yes\n", stderr: "" };
+      return isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined;
+    };
+
+    expect(await svc({ serviceUser: "u", scope: "user" }, noSleep).ensureDaemon()).toEqual({ ok: true });
+    expect(timeouts).toEqual([
+      "loginctl Linger 10000",
+      "systemctl daemon-reload 10000",
+      `systemctl ${daemonUnit} 10000`,
+      `systemctl ${daemonUnit} 10000`,
+    ]);
   });
   test("ensureDaemon waits for the foreground daemon", async () => {
     let n = 0;

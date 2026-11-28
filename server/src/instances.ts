@@ -133,6 +133,8 @@ export class HttpError extends Error {
 }
 
 const ID_RE = /^[0-9a-f]{12}$/;
+/** The limit for each systemctl and loginctl call of ensureDaemon. */
+const DAEMON_COMMAND_TIMEOUT_MS = 10_000;
 const UNIT_FILE_RE = /^claude-rc-([0-9a-f]{12})\.service$/;
 
 function nameFromUnit(content: string): string {
@@ -180,6 +182,8 @@ export class InstanceService implements Instances {
   private canSwitchUser: boolean;
   private isRoot: () => boolean;
   private changes = new ChangeLock();
+  /** The last ensureDaemon run per daemon unit file. A new run waits for it. */
+  private daemonRuns = new Map<string, Promise<unknown>>();
   private repoKind: (dir: string) => Promise<RepoKind | undefined>;
   private sleep?: (ms: number) => Promise<void>;
   private now: () => number;
@@ -287,15 +291,34 @@ export class InstanceService implements Instances {
 
   /**
    * Makes sure that the persistent daemon unit of the user exists, runs, and has made the foreground daemon answer.
-   * The unit file is written once. `start` runs on every call, so that a stopped unit comes back.
+   * The unit file is written when it is missing or differs from the rendered unit. `start` runs on every call, so that a
+   * stopped unit comes back. One run at a time per unit file: two runs could both see no file, and the cleanup of one
+   * could remove the file that the other had just enabled.
    */
   async ensureDaemon(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }> {
     const target = await this.target(user);
+    const file = join(this.cfg.unitDir, daemonUnitName(target.runAs.user));
+    const run = (this.daemonRuns.get(file) ?? Promise.resolve()).then(() => this.ensureDaemonOnce(target, file));
+    const tail = run.catch(() => {});
+    this.daemonRuns.set(file, tail);
+    void tail.then(() => {
+      if (this.daemonRuns.get(file) === tail) this.daemonRuns.delete(file);
+    });
+    return run;
+  }
+
+  private async ensureDaemonOnce(
+    target: Target,
+    file: string,
+  ): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }> {
     const runAs = target.runAs;
     const fail = (status: 501 | 502, error: string) => ({ ok: false as const, status, error });
+    const notStarted = () => fail(502, "The daemon unit did not start.");
+    // A hung call must not hold the start lock past the wait of the hub.
+    const timeout = { timeoutMs: DAEMON_COMMAND_TIMEOUT_MS };
 
     if (this.cfg.scope === "user") {
-      const linger = await this.run("loginctl", ["show-user", runAs.user, "-p", "Linger"]);
+      const linger = await this.run("loginctl", ["show-user", runAs.user, "-p", "Linger"], timeout);
 
       if (!/^Linger=yes$/m.test(linger.stdout)) {
         return fail(501, "Lingering is off for the instance user, so a user unit cannot run without a login.");
@@ -303,28 +326,42 @@ export class InstanceService implements Instances {
     }
 
     const unit = daemonUnitName(runAs.user);
-    const file = join(this.cfg.unitDir, unit);
+    let content: string;
+    let old: string | undefined;
 
-    if (
-      !(await access(file).then(
-        () => true,
-        () => false,
-      ))
-    ) {
-      await mkdir(this.cfg.unitDir, { recursive: true });
-      await writeFile(file, renderDaemonUnit({ scope: this.cfg.scope, ...runAs }), { mode: 0o644 });
-      const reloaded = await this.sysctl(["daemon-reload"]);
-      const enabled = reloaded.code === 0 ? await this.sysctl(["enable", "--now", unit]) : reloaded;
+    try {
+      content = renderDaemonUnit({ scope: this.cfg.scope, ...runAs });
+      old = await readFile(file, "utf8").catch(() => undefined);
+      if (old === undefined) await mkdir(this.cfg.unitDir, { recursive: true });
+      // A temp file and a rename, so that systemd never reads half a unit.
+      if (old !== content) await this.replaceFile(file, content);
+    } catch {
+      return notStarted();
+    }
+
+    if (old === undefined) {
+      const reloaded = await this.sysctl(["daemon-reload"], timeout);
+      const enabled = reloaded.code === 0 ? await this.sysctl(["enable", "--now", unit], timeout) : reloaded;
 
       if (enabled.code !== 0) {
         // Remove the file, so that the next call starts over and enables the unit.
         await unlink(file).catch(() => {});
-        return fail(502, "The daemon unit did not start.");
+        return notStarted();
+      }
+    } else if (old !== content) {
+      // A changed claude program, PATH or template. KillMode=process keeps the background sessions over the restart.
+      const reloaded = await this.sysctl(["daemon-reload"], timeout);
+      const restarted = reloaded.code === 0 ? await this.sysctl(["restart", unit], timeout) : reloaded;
+
+      if (restarted.code !== 0) {
+        // Put the old bytes back, so that the next call sees the difference and tries again.
+        await this.replaceFile(file, old).catch(() => {});
+        return notStarted();
       }
     }
 
-    const started = await this.sysctl(["start", unit]);
-    if (started.code !== 0) return fail(502, "The daemon unit did not start.");
+    const started = await this.sysctl(["start", unit], timeout);
+    if (started.code !== 0) return notStarted();
 
     const identity = await this.identityOf(target);
     const wrapped = asUser(identity, runAs.claudeBin, ["daemon", "status"]);
@@ -347,8 +384,8 @@ export class InstanceService implements Instances {
     return fail(502, "The daemon unit runs, but the daemon did not answer.");
   }
 
-  private sysctl(args: string[]) {
-    return this.run("systemctl", [...(this.cfg.scope === "user" ? ["--user"] : []), ...args]);
+  private sysctl(args: string[], options?: { timeoutMs: number }) {
+    return this.run("systemctl", [...(this.cfg.scope === "user" ? ["--user"] : []), ...args], options);
   }
 
   private file(id: string): string {
