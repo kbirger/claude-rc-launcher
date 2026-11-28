@@ -7,7 +7,7 @@ import { HttpError, InstanceService } from "../src/instances";
 import type { RunResult, Runner } from "../src/instances";
 import { PathError } from "../src/paths";
 import type { TrustStore } from "../src/trust";
-import { instanceId, renderUnit, unitName } from "../src/unit";
+import { instanceId, renderUnit, runAsFor, unitName } from "../src/unit";
 import type { SystemUser, UserDirectory } from "../src/users";
 import { allTrusted } from "./helpers";
 import { defined } from "./support";
@@ -1139,5 +1139,74 @@ describe("update", () => {
     const updateResult = await instanceService.update(inst.id, { createSession: false });
     expect(updateResult.instance).toMatchObject({ user: "alice", name: "al" });
     expect(await readFile(join(dir, unitName(inst.id)), "utf8")).toContain("User=alice");
+  });
+});
+
+describe("background daemon", () => {
+  const daemonUnit = "claude-rc-daemon-u.service";
+  const isStatus = (args: string[]) => args.includes("daemon") && args.includes("status");
+  const FOREGROUND = "pid: 5\norigin:  foreground\n";
+  const noSleep = { sleep: () => Promise.resolve() };
+
+  test("ensureDaemon writes and enables the unit once", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    const service = svc({ serviceUser: "u", serviceHome: "/home/u" }, noSleep);
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+    expect((await readFile(join(dir, daemonUnit), "utf8")).includes("ExecStart=")).toBe(true);
+    const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+    expect(sysCalls.filter((line) => line === `enable --now ${daemonUnit}`).length).toBe(1);
+    expect(sysCalls.filter((line) => line === `start ${daemonUnit}`).length).toBe(2);
+  });
+  test("ensureDaemon waits for the foreground daemon", async () => {
+    let n = 0;
+    hook = (_cmd, args) =>
+      isStatus(args)
+        ? { code: 0, stdout: n++ === 0 ? "pid: 5\norigin:  transient\n" : FOREGROUND, stderr: "" }
+        : undefined;
+    expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toEqual({ ok: true });
+    expect(n).toBe(2);
+  });
+  test("ensureDaemon answers 502 when the daemon never answers", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 1, stdout: "", stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toEqual({
+      ok: false,
+      status: 502,
+      error: "The daemon unit runs, but the daemon did not answer.",
+    });
+  });
+  test("ensureDaemon refuses a user unit without lingering", async () => {
+    hook = (cmd) => (cmd === "loginctl" ? { code: 0, stdout: "Linger=no\n", stderr: "" } : undefined);
+    const result = await svc({ serviceUser: "u", scope: "user" }, noSleep).ensureDaemon();
+    expect(result).toMatchObject({ ok: false, status: 501 });
+    expect(await readdir(dir)).toEqual([]);
+  });
+  test("trustFolder adds an untrusted folder to the instance user's trust", async () => {
+    trustLog = [];
+    addFail = null;
+    trusted = new Set();
+    const id = instanceId("/srv/proj");
+    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my", runAsFor(cfg(), USERS[1])));
+    await tsvc().trustInstanceFolder(id, "/srv/proj/sub");
+    expect(trustLog).toEqual(["check /home/alice", "add /home/alice 1000 1001 /srv/proj/sub"]);
+  });
+  test("trustFolder writes nothing for a trusted folder", async () => {
+    trustLog = [];
+    addFail = null;
+    trusted = new Set(["/srv/proj/sub"]);
+    const id = instanceId("/srv/proj");
+    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my", runAsFor(cfg(), USERS[1])));
+    await tsvc().trustInstanceFolder(id, "/srv/proj/sub");
+    expect(trustLog).toEqual(["check /home/alice"]);
+  });
+  test("claudeHome names the claude binary, the user and the scope", async () => {
+    const id = instanceId("/srv/proj");
+    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my"));
+    expect(await svc().claudeHome(id)).toMatchObject({
+      claudeBin: "/root/.local/bin/claude",
+      user: "root",
+      scope: "system",
+    });
   });
 });
