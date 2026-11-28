@@ -471,6 +471,11 @@ export class WinInstances implements Instances {
     });
   }
 
+  /** The account that owns the session processes: the service account. A live process of anyone else is never killed. */
+  backgroundOwner(): string {
+    return this.o.serviceUser;
+  }
+
   async stop(id: string): Promise<void> {
     if (this.inflight.has(id)) throw new HttpError(409, "operation in progress");
     const entry = this.requireEntry(id);

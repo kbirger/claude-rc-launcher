@@ -3,7 +3,8 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WinInstances } from "../src/win/instances";
-import { winRunner, winStopPid } from "../src/win/bgwin";
+import type { Runner } from "../src/runner";
+import { powershellProcess, winRunner, winStopPid } from "../src/win/bgwin";
 import type { WinDeps } from "../src/win/instances";
 
 let dir: string;
@@ -55,43 +56,118 @@ describe("winRunner", () => {
   });
 });
 
+describe("powershellProcess", () => {
+  const answer = (stdout: string, code = 0) => {
+    const seen: { cmd: string; args: string[]; timeoutMs?: number }[] = [];
+
+    const run: Runner = (cmd, args, opts = {}) => {
+      seen.push({ cmd, args, timeoutMs: opts.timeoutMs });
+      return Promise.resolve({ code, stdout, stderr: "" });
+    };
+
+    return { run, seen };
+  };
+
+  test("reads the start time, the program and the owner in one call", async () => {
+    const { run, seen } = answer(
+      `${JSON.stringify({ start: "134403574778031049", path: "C:\\Users\\svc\\.local\\bin\\claude.exe", owner: "HOST\\svc" })}\r\n`,
+    );
+    expect(await powershellProcess(run)(5)).toEqual({
+      start: "134403574778031049",
+      path: "C:\\Users\\svc\\.local\\bin\\claude.exe",
+      owner: "HOST\\svc",
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].cmd).toBe("powershell.exe");
+    expect(seen[0].args.at(-1)).toContain("Get-Process -Id 5;");
+    expect(seen[0].args.at(-1)).toContain("ProcessId=5");
+    expect(seen[0].timeoutMs).toBe(10_000);
+  });
+  test("a start time that is a JSON number, bad JSON or a failed call gives undefined", async () => {
+    for (const [stdout, code] of [
+      ['{"start":134403574778031049,"path":"C:\\\\claude.exe","owner":"svc"}', 0],
+      ["not json", 0],
+      ['{"start":"1","path":"C:\\\\claude.exe","owner":"svc"}', 1],
+      ['{"start":"1","owner":"svc"}', 0],
+      ["[]", 0],
+    ] as const) {
+      expect(await powershellProcess(answer(stdout, code).run)(5)).toBeUndefined();
+    }
+  });
+  test("a bad pid runs nothing", async () => {
+    const { run, seen } = answer("");
+    expect(await powershellProcess(run)(0)).toBeUndefined();
+    expect(seen).toEqual([]);
+  });
+});
+
 describe("winStopPid", () => {
   const proc = { pid: 5, procStart: "134403574778031049", kind: "bg", remoteControl: true } as const;
+
   const sleep = async () => {};
 
-  test("winStopPid refuses a changed start time", async () => {
+  const CLAUDE = { start: "134403574778031049", path: "C:\\Users\\svc\\.local\\bin\\claude.exe", owner: "HOST\\svc" };
+
+  async function refused(info: Partial<typeof CLAUDE> | undefined, account: { owner?: string } = { owner: "svc" }) {
     const kills: number[] = [];
     const result = await winStopPid(proc, {
-      fileTime: async () => "134403574778031050",
+      query: async () => (info === undefined ? undefined : { ...CLAUDE, ...info }),
+      owner: account.owner,
       kill: (pid) => kills.push(pid),
       stillLive: async () => true,
       sleep,
     });
-    expect(result).toBe("changed");
-    expect(kills).toEqual([]);
+    return { result, kills };
+  }
+
+  test("winStopPid refuses a changed start time", async () => {
+    expect(await refused({ start: "134403574778031050" })).toEqual({ result: "changed", kills: [] });
   });
 
-  test("winStopPid stops a matching process", async () => {
-    const kills: number[] = [];
-    let live = true;
-    const result = await winStopPid(proc, {
-      fileTime: async () => "134403574778031049",
-      kill: (pid) => {
-        kills.push(pid);
-        live = false;
-      },
-      stillLive: async () => live,
-      sleep,
-    });
-    expect(result).toBe("stopped");
-    expect(kills).toEqual([5]);
+  test("winStopPid refuses a process that is not claude.exe", async () => {
+    expect(await refused({ path: "C:\\Windows\\System32\\svchost.exe" })).toEqual({ result: "changed", kills: [] });
+    expect(await refused({ path: "" })).toEqual({ result: "changed", kills: [] });
+  });
+
+  test("winStopPid refuses a process of another owner", async () => {
+    expect(await refused({ owner: "HOST\\other" })).toEqual({ result: "changed", kills: [] });
+    expect(await refused({ owner: "" })).toEqual({ result: "changed", kills: [] });
+    expect(await refused({ owner: "OTHER\\svc" }, { owner: "HOST\\svc" })).toEqual({ result: "changed", kills: [] });
+    expect(await refused({}, {})).toEqual({ result: "changed", kills: [] });
+  });
+
+  test("winStopPid refuses when the query fails", async () => {
+    expect(await refused(undefined)).toEqual({ result: "changed", kills: [] });
+  });
+
+  test("winStopPid matches the owner with or without the machine prefix, in any case", async () => {
+    for (const [owner, user] of [
+      ["HOST\\svc", "svc"],
+      ["host\\SVC", "HOST\\svc"],
+      ["svc", "SVC"],
+    ]) {
+      const kills: number[] = [];
+      let live = true;
+      const result = await winStopPid(proc, {
+        query: async () => ({ ...CLAUDE, owner, path: "C:\\x\\CLAUDE.EXE" }),
+        owner: user,
+        kill: (pid) => {
+          kills.push(pid);
+          live = false;
+        },
+        stillLive: async () => live,
+        sleep,
+      });
+      expect([owner, user, result, kills]).toEqual([owner, user, "stopped", [5]]);
+    }
   });
 
   test("winStopPid reports stuck", async () => {
     const kills: number[] = [];
     let sleeps = 0;
     const result = await winStopPid(proc, {
-      fileTime: async () => "134403574778031049",
+      query: async () => CLAUDE,
+      owner: "svc",
       kill: (pid) => kills.push(pid),
       stillLive: async () => true,
       sleep: async () => {
@@ -135,6 +211,10 @@ describe("WinInstances.backgroundRunner", () => {
     const result = await instances.backgroundRunner()([], { cwd: dir, timeoutMs: 1000 });
     expect(used).toEqual(["restricted"]);
     expect(result.stdout).toBe("restricted");
+  });
+
+  test("backgroundOwner names the service account", () => {
+    expect(make(false).instances.backgroundOwner()).toBe("svc");
   });
 
   test("a service that is not an admin uses the plain spawn", async () => {

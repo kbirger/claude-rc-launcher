@@ -85,6 +85,7 @@ On Windows:
 - The node keeps a daemon unit after the last instance of its user goes away.
 - The daemon unit becomes the daemon for all `claude --bg` work of that user on the host, not only for the node's sessions. On aihub that user is root, so it also serves the owner's own background agents.
 - One daemon serves the whole Windows account. So on a node whose service account is an administrator, background sessions always run with the restricted token. This holds for `(admin)` instances too.
+- On Linux, the restart of a live session needs the native install of Claude Code. Before the node stops a process, it checks that the program of the process is in the folder of the instance user's `claude` program. The node refuses a process of another install with 409.
 
 ## Not proven yet
 

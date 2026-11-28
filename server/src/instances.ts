@@ -109,6 +109,8 @@ export interface Instances {
   trustInstanceFolder?(id: string, absPath: string): Promise<void>;
   /** Runs Claude Code commands for background sessions. Windows only: Linux uses `userRunner`. */
   backgroundRunner?(): ClaudeRun;
+  /** The account that owns the session processes. Windows only. A live process of another owner is never stopped. */
+  backgroundOwner?(): string;
 }
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */

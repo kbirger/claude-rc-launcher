@@ -40,7 +40,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { posix, win32 as win32Path } from "node:path";
-import { linuxStopPid, userRunner } from "./bglinux";
+import { linuxStopper, userRunner } from "./bglinux";
 import type { ClaudeRun } from "./bglinux";
 import type { startBackground as startBackgroundDefault } from "./bgstart";
 import { downloadHeaders } from "./disposition";
@@ -55,7 +55,7 @@ import { SessionCatalog } from "./sessioncatalog";
 import type { Session, SessionCatalogOptions } from "./sessioncatalog";
 import type { openDownload as openDownloadDefault, previewIn as previewInDefault } from "./sessionfs";
 import type { TranscriptFs } from "./transcriptfs";
-import { winStopPid } from "./win/bgwin";
+import { powershellProcess, winStopPid } from "./win/bgwin";
 
 /** An instance id: exactly 12 lowercase hex characters, for example "0123456789ab". */
 const ID_RE = /^[0-9a-f]{12}$/;
@@ -231,23 +231,32 @@ export function sessionApi(deps: SessionApiDeps): Hono {
       options = {
         ...base,
         run: userRunner(target.identity, claudeBin),
-        stopPid: (proc) => linuxStopPid(proc, { signal: (pid, sig) => process.kill(pid, sig), stillLive, sleep }),
+        // The signal goes as the instance user, and only to Claude Code of that user.
+        stopPid: linuxStopper({ identity: target.identity, claudeBin, run, stillLive, sleep }),
         ensureDaemon: () => ensure(user),
         ownDaemonFails: true,
       };
     } else if (platform === "win32" && instances.backgroundRunner) {
-      let run: ClaudeRun;
+      let claudeRun: ClaudeRun;
 
       try {
-        run = instances.backgroundRunner();
+        claudeRun = instances.backgroundRunner();
       } catch {
         throw unavailable;
       }
 
       options = {
         ...base,
-        run,
-        stopPid: (proc) => winStopPid(proc, { kill: (pid) => process.kill(pid), stillLive, sleep }),
+        run: claudeRun,
+        // Only claude.exe of the service account, with the start time of the live file, is killed.
+        stopPid: (proc) =>
+          winStopPid(proc, {
+            query: powershellProcess(run),
+            owner: instances.backgroundOwner?.(),
+            kill: (pid) => process.kill(pid),
+            stillLive,
+            sleep,
+          }),
         ownDaemonFails: false,
       };
     } else {

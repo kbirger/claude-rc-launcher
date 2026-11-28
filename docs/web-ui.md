@@ -241,6 +241,7 @@ A reboot ends the background sessions. Afterwards, each one shows as inactive. P
 
 - SSH delegation does not work in these sessions. The daemon is shared by all instances of one user, so a background session does not get the SSH control socket of an instance.
 - After you run `claude stop` on a background session, claude.ai cannot reach it. It can reach it again after the next resume, for example with this action.
+- On Linux, the restart of a live session needs the native install of Claude Code. Before the node stops a process, it checks that the program of the process is in the folder of the instance user's `claude` program. The node refuses a process of another install with 409.
 
 ## Sessions and files
 

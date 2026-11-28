@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { existsSync } from "node:fs";
-import { link, mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onError } from "../src/app";
 import { HttpError } from "../src/instances";
 import type { Instances } from "../src/instances";
+import { statStartTime } from "../src/livesessions";
+import type { Runner } from "../src/runner";
 import { sessionApi } from "../src/sessionapi";
 import type { TranscriptFs } from "../src/transcriptfs";
 import { defined } from "./support";
@@ -44,6 +46,7 @@ function build(
     background?: Parameters<typeof sessionApi>[0]["background"];
     platform?: NodeJS.Platform;
     instance?: object;
+    homeDir?: string;
   } = {},
 ) {
   const inst = {
@@ -51,7 +54,7 @@ function build(
       if (id !== ID) return Promise.reject(new HttpError(404, "instance not found"));
       return Promise.resolve({
         path: opts.path ?? root,
-        home: "/home/x",
+        home: opts.homeDir ?? "/home/x",
         ...(opts.identity ? { identity: opts.identity } : {}),
         ...(opts.claudeBin === false ? {} : { claudeBin: opts.claudeBin ?? "/usr/bin/claude" }),
       });
@@ -947,6 +950,95 @@ describe("background", () => {
     }
 
     expect(called).toBe(false);
+  });
+  describe.skipIf(process.platform !== "linux")("a forged live file", () => {
+    // The instance user writes the live file. Here it names a real process that is not Claude Code of the user.
+    async function forge() {
+      const child = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+      const home = join(dir, "home");
+      await mkdir(join(home, ".claude", "sessions"), { recursive: true });
+      const procStart = statStartTime(await readFile(`/proc/${child.pid}/stat`, "utf8"));
+      const file = { pid: child.pid, sessionId: SID, procStart, kind: "interactive", updatedAt: 1 };
+      await writeFile(join(home, ".claude", "sessions", `${child.pid}.json`), JSON.stringify(file));
+      const versions = join(dir, "versions");
+      await mkdir(versions);
+      await writeFile(join(versions, "2.1.5"), "");
+      return { child, home, claudeBin: join(versions, "2.1.5") };
+    }
+
+    const uid = process.getuid?.() ?? 0;
+    const gid = process.getgid?.() ?? 0;
+
+    for (const [name, identityUid] of [
+      ["another uid", uid + 1],
+      ["a program that is not Claude Code", uid],
+    ] as const) {
+      test(`${name} gives 409 and no signal`, async () => {
+        const { child, home, claudeBin } = await forge();
+
+        try {
+          const commands: string[] = [];
+
+          const run: Runner = async (cmd, args) => {
+            commands.push([cmd, ...args].join(" "));
+            return { code: 0, stdout: "", stderr: "" };
+          };
+
+          const app = build({
+            platform: "linux",
+            instance: linux,
+            identity: { home, path: "/usr/bin:/bin", uid: identityUid, gid },
+            homeDir: home,
+            claudeBin,
+            run,
+          });
+          const response = await post(app, SID, '{"restart":true}');
+          expect(response.status).toBe(409);
+          expect(await response.json()).toEqual({ error: "The session's process changed. Try again." });
+          expect(commands).toEqual([]);
+          expect(child.exitCode).toBeNull();
+          expect(child.signalCode).toBeNull();
+        } finally {
+          child.kill();
+          await child.exited;
+        }
+      });
+    }
+
+    for (const [name, path, owner] of [
+      ["a program that is not claude.exe", "C:\\Program Files\\nodejs\\node.exe", "HOST\\svc"],
+      ["a process of another owner", "C:\\Users\\svc\\.local\\bin\\claude.exe", "HOST\\other"],
+    ] as const) {
+      test(`on Windows, ${name} gives 409 and no kill`, async () => {
+        const { child, home, claudeBin } = await forge();
+
+        try {
+          const procStart = statStartTime(await readFile(`/proc/${child.pid}/stat`, "utf8"));
+          const commands: string[] = [];
+
+          const run: Runner = async (cmd) => {
+            commands.push(cmd);
+            return { code: 0, stdout: JSON.stringify({ start: procStart, path, owner }), stderr: "" };
+          };
+
+          const instance = {
+            backgroundRunner: () => () => Promise.resolve({ code: 0, stdout: "", stderr: "" }),
+            backgroundOwner: () => "svc",
+            trustInstanceFolder: () => Promise.resolve(),
+          };
+          const app = build({ platform: "win32", instance, homeDir: home, claudeBin, run });
+          const response = await post(app, SID, '{"restart":true}');
+          expect(response.status).toBe(409);
+          expect(await response.json()).toEqual({ error: "The session's process changed. Try again." });
+          expect(commands).toEqual(["powershell.exe"]);
+          expect(child.exitCode).toBeNull();
+          expect(child.signalCode).toBeNull();
+        } finally {
+          child.kill();
+          await child.exited;
+        }
+      });
+    }
   });
   test("for an unknown session is 404", async () => {
     expect((await post(build({ platform: "linux", instance: linux, identity }), SID2)).status).toBe(404);
