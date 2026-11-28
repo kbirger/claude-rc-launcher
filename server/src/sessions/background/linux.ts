@@ -1,15 +1,15 @@
 import { existsSync } from "node:fs";
 import { readFile, readlink, realpath, stat } from "node:fs/promises";
 import { posix } from "node:path";
-import { asUser } from "./shared/asuser";
-import type { Identity } from "./shared/asuser";
-import { statStartTime } from "./sessions/live";
-import type { LiveProcess } from "./sessions/live";
-import { within } from "./shared/paths";
-import { bunRunner } from "./shared/runner";
-import type { RunResult, Runner } from "./shared/runner";
+import { asUser } from "../../shared/asuser";
+import type { Identity } from "../../shared/asuser";
+import { within } from "../../shared/paths";
+import { bunRunner } from "../../shared/runner";
+import type { Runner } from "../../shared/runner";
+import { statStartTime } from "../live";
+import type { LiveProcess } from "../live";
+import type { ClaudeRun, StopResult } from "./types";
 
-export type StopResult = "stopped" | "changed" | "stuck";
 export type StopSignal = "SIGTERM" | "SIGKILL";
 
 export interface StopDeps {
@@ -196,8 +196,6 @@ export function linuxStopper(options: {
     });
   };
 }
-
-export type ClaudeRun = (args: string[], options: { cwd: string; timeoutMs: number }) => Promise<RunResult>;
 
 /** Runs `claude` as the identity's user, with the clean environment of `asUser`. */
 export const userRunner =

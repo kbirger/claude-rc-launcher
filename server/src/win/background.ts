@@ -3,8 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join, win32 } from "node:path";
-import type { ClaudeRun, StopResult } from "../bglinux";
-import type { LiveProcess } from "../sessions/live";
+import type { ClaudeRun, LiveProcess, StopResult } from "../sessions";
 import { bunRunner } from "../shared/runner";
 import type { Runner } from "../shared/runner";
 import type { WinDeps } from "./WinInstances";

@@ -9,10 +9,10 @@
  */
 import { realpath, stat } from "node:fs/promises";
 import { dirname, join, posix, resolve, win32 as win32Path } from "node:path";
-import { startBackground } from "../bgstart";
-import type { BackgroundDeps, BackgroundResult } from "../bgstart";
 import { HttpError } from "../shared/HttpError";
 import { absRefused, PathError, within } from "../shared/paths";
+import { startBackground } from "./background/start";
+import type { BackgroundDeps, BackgroundResult } from "./background/start";
 import { ClaudeSettings } from "./ClaudeSettings";
 import { listIn } from "./files";
 import type { Download, Listing, Preview } from "./files";
@@ -108,7 +108,7 @@ export class PinnedRoot {
     return changedIn({ ...gitDeps, real: this.real, label: this.session.root, since });
   }
 
-  /** Resumes the session in the background, in its real root. See bgstart.ts. */
+  /** Resumes the session in the background, in its real root. See background/start.ts. */
   background(
     options: Omit<BackgroundDeps, "cwd" | "sessionId" | "trust"> & { trust: (real: string) => Promise<void> },
     start: typeof startBackground = startBackground,

@@ -1,6 +1,5 @@
-import type { ClaudeRun, StopResult } from "./bglinux";
-import type { LiveProcess } from "./sessions/live";
-import { envLine, execWord } from "./instances/unit";
+import type { LiveProcess } from "../live";
+import type { ClaudeRun, StopResult } from "./types";
 
 /** A session id that a server created is a v5 uuid. Claude Code made the others. */
 export const isServerSessionId = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-5/.test(id);
@@ -8,8 +7,6 @@ export const isServerSessionId = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]
 export const shortId = (sessionId: string): string => sessionId.slice(0, 8);
 
 export const resumeArgs = (sessionId: string): string[] => ["--bg", "--remote-control", "--resume", sessionId];
-
-export const daemonUnitName = (user: string): string => `claude-rc-daemon-${user}.service`;
 
 export function parseBackgrounded(
   stdout: string,
@@ -36,46 +33,6 @@ export function hasJob(agentsJson: string, sessionId: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Read the origin line of `claude daemon status`. No pid line means the daemon does not run. */
-export function parseDaemonOrigin(statusStdout: string): "foreground" | "transient" | "other" | undefined {
-  if (!/^pid:/m.test(statusStdout)) return undefined;
-  const match = /^origin:\s*(\S+)/m.exec(statusStdout);
-  if (!match) return undefined;
-  if (match[1] === "foreground") return "foreground";
-  if (match[1] === "transient") return "transient";
-  return "other";
-}
-
-export function renderDaemonUnit(unit: {
-  scope: "system" | "user";
-  user: string;
-  home: string;
-  path: string;
-  claudeBin: string;
-}): string {
-  const userScope = unit.scope === "user";
-  return [
-    "[Unit]",
-    "Description=Claude Code background daemon",
-    "After=network-online.target",
-    "Wants=network-online.target",
-    "",
-    "[Service]",
-    "Type=simple",
-    ...(userScope ? [] : [`User=${unit.user}`]),
-    envLine("HOME", unit.home),
-    envLine("PATH", unit.path),
-    `ExecStart=${[unit.claudeBin, "daemon", "run"].map(execWord).join(" ")}`,
-    "KillMode=process",
-    "Restart=always",
-    "RestartSec=5",
-    "",
-    "[Install]",
-    userScope ? "WantedBy=default.target" : "WantedBy=multi-user.target",
-    "",
-  ].join("\n");
 }
 
 export interface BackgroundDeps {
