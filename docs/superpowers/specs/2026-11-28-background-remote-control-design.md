@@ -98,3 +98,13 @@ On Windows:
 - The `remoteControlAtStartup` setting and any settings file.
 - The daemon's own Remote Control servers (`claude daemon remote-control add`). They are behind a feature flag that is off. Check again with new versions.
 - Showing or managing background agents in general.
+
+## Task 1 results
+
+Date: 2026-11-28, on aihub, with Claude Code 2.1.332. No non-root user on aihub has Claude Code signed in, so the unit ran with `User=root`.
+
+- Step 1 passed. With `claude-rc-daemon-root.service` enabled, `claude daemon status` printed `origin:  foreground`. The resume printed `backgrounded · b4a7d587` and no `Starting background service`. The session ran in `0::/system.slice/claude-rc-daemon-root.service`.
+- Step 2 was skipped. The session was outside the node's cgroup, and Task 10 restarts the node.
+- Step 3 passed. After `systemctl restart claude-rc-daemon-root`, the session was still alive, and the log had `bg adopt: adopted=1 respawned=0 dead=0`.
+- Step 4 passed. A child folder of the trusted `/opt/rctest-tmp`, with no trust entry of its own, took a background resume. Claude Code added no entry for it. So a trusted instance folder covers its session folders.
+- Step 5 passed. The sessions, the unit file and the unit are removed.
