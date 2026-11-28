@@ -37,7 +37,11 @@ export function winRunner(deps: {
         await deps.killTree(child.pid).catch(() => {});
         const code = await Promise.race([
           child.exited,
-          new Promise<number>((resolve) => setTimeout(() => resolve(124), 2000)),
+          new Promise<number>((resolve) =>
+            setTimeout(() => {
+              resolve(124);
+            }, 2000),
+          ),
         ]);
         const stdout = await readFile(logFile, "utf8").catch(() => "");
         return { code: code || 124, stdout, stderr: "", timedOut: true };
@@ -74,7 +78,7 @@ export function powershellFileTime(run: Runner = bunRunner): (pid: number) => Pr
 
 /** Ends a live session process once. It kills only a pid that still has the start time that the caller saw. */
 export async function winStopPid(
-  p: LiveProcess,
+  proc: LiveProcess,
   deps: {
     fileTime?: (pid: number) => Promise<string | undefined>;
     kill: (pid: number) => void;
@@ -83,8 +87,8 @@ export async function winStopPid(
   },
 ): Promise<StopResult> {
   const fileTime = deps.fileTime ?? powershellFileTime();
-  if (p.procStart !== undefined && (await fileTime(p.pid)) !== p.procStart) return "changed";
-  deps.kill(p.pid);
+  if (proc.procStart !== undefined && (await fileTime(proc.pid)) !== proc.procStart) return "changed";
+  deps.kill(proc.pid);
 
   for (let waited = 0; waited < WAIT_MS; waited += POLL_MS) {
     await deps.sleep(POLL_MS);

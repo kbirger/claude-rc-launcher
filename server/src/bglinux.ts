@@ -28,30 +28,31 @@ export const procStartTime = async (pid: number): Promise<string | undefined> =>
 };
 
 /** True while the pid still has the start time that the caller saw: a reused pid is a different process. */
-async function sameProcess(p: LiveProcess, startTime: StopDeps["startTime"]): Promise<boolean> {
-  return p.procStart === undefined || (await startTime(p.pid)) === p.procStart;
+async function sameProcess(proc: LiveProcess, startTime: StopDeps["startTime"]): Promise<boolean> {
+  return proc.procStart === undefined || (await startTime(proc.pid)) === proc.procStart;
 }
 
-async function waitGone(d: StopDeps, ms: number): Promise<boolean> {
+async function waitGone(stopDeps: StopDeps, ms: number): Promise<boolean> {
   for (let waited = 0; waited < ms; waited += POLL_MS) {
-    await d.sleep(POLL_MS);
-    if (!(await d.stillLive())) return true;
+    await stopDeps.sleep(POLL_MS);
+    if (!(await stopDeps.stillLive())) return true;
   }
+
   return false;
 }
 
 /** SIGTERM, then SIGKILL after 10 s. It signals only a pid that still has the start time that the caller saw. */
 export async function linuxStopPid(
-  p: LiveProcess,
+  proc: LiveProcess,
   deps: Partial<StopDeps> & Pick<StopDeps, "signal" | "stillLive" | "sleep">,
 ): Promise<StopResult> {
-  const d: StopDeps = { startTime: procStartTime, ...deps };
-  if (!(await sameProcess(p, d.startTime))) return "changed";
-  d.signal(p.pid, "SIGTERM");
-  if (await waitGone(d, TERM_WAIT_MS)) return "stopped";
-  if (!(await sameProcess(p, d.startTime))) return "changed";
-  d.signal(p.pid, "SIGKILL");
-  return (await waitGone(d, KILL_WAIT_MS)) ? "stopped" : "stuck";
+  const stopDeps: StopDeps = { startTime: procStartTime, ...deps };
+  if (!(await sameProcess(proc, stopDeps.startTime))) return "changed";
+  stopDeps.signal(proc.pid, "SIGTERM");
+  if (await waitGone(stopDeps, TERM_WAIT_MS)) return "stopped";
+  if (!(await sameProcess(proc, stopDeps.startTime))) return "changed";
+  stopDeps.signal(proc.pid, "SIGKILL");
+  return (await waitGone(stopDeps, KILL_WAIT_MS)) ? "stopped" : "stuck";
 }
 
 export type ClaudeRun = (args: string[], options: { cwd: string; timeoutMs: number }) => Promise<RunResult>;

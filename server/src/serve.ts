@@ -59,7 +59,8 @@ export function withLongUpdates(
       (pathname.endsWith("/restart") ? req.method === "POST" : req.method === "PATCH")
     )
       server.timeout(req, seconds);
-    else if (req.method === "POST" && BACKGROUND_PATH_RE.test(pathname)) server.timeout(req, BACKGROUND_IDLE_TIMEOUT_SECONDS);
+    else if (req.method === "POST" && BACKGROUND_PATH_RE.test(pathname))
+      server.timeout(req, BACKGROUND_IDLE_TIMEOUT_SECONDS);
     else if (
       GITHUB_PATH_RE.test(pathname) &&
       ((req.method === "GET" && pathname.endsWith("/repos")) || (req.method === "POST" && pathname.endsWith("/login")))

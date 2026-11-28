@@ -220,7 +220,7 @@ The action has two cases:
 
 These sessions do not get the action:
 
-- A session that a `claude remote-control` server created. Its id has `5` as the first digit of the third group. If you open such a session on claude.ai, its server brings it back. A second process for the same transcript would compete with the server.
+- A session that a `claude remote-control` server created. Its id has `5` as the first digit of the third group. If you open such a session on claude.ai, its server brings it back. A second process for the same transcript competes with the server.
 - A session that is already remote controlled.
 
 Every other session gets the action. This includes an inactive session that had Remote Control before.

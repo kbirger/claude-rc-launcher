@@ -1,6 +1,7 @@
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { ClaudeRun } from "../bglinux";
 import {
   ChangeLock,
   isValidPatch,
@@ -22,7 +23,6 @@ import type { RepoKind } from "../repokind";
 import type { Runner } from "../runner";
 import type { TrustStore } from "../trust";
 import { defaultName, instanceId, isValidName } from "../unit";
-import type { ClaudeRun } from "../bglinux";
 import { winRunner } from "./bgwin";
 import { RestrictedTokenError } from "./token";
 import { windowsTrust } from "./trust";

@@ -19,9 +19,11 @@ export function parseBackgrounded(
   if (stdout.includes("started a copy as")) {
     return { ok: false, error: "Claude Code started a copy of the session instead of the session itself." };
   }
+
   if (ownDaemonFails && stdout.includes("Starting background service")) {
     return { ok: false, error: "The session started outside the daemon unit. A node restart stops it." };
   }
+
   if (stdout.includes(`backgrounded · ${shortId(sessionId)}`)) return { ok: true };
   return { ok: false, error: "Claude Code did not start the session in the background." };
 }
@@ -30,7 +32,7 @@ export function parseBackgrounded(
 export function hasJob(agentsJson: string, sessionId: string): boolean {
   try {
     const jobs: unknown = JSON.parse(agentsJson);
-    return Array.isArray(jobs) && jobs.some((job) => (job as { sessionId?: unknown })?.sessionId === sessionId);
+    return Array.isArray(jobs) && jobs.some((job) => (job as { sessionId?: unknown } | null)?.sessionId === sessionId);
   } catch {
     return false;
   }
@@ -46,14 +48,14 @@ export function parseDaemonOrigin(statusStdout: string): "foreground" | "transie
   return "other";
 }
 
-export function renderDaemonUnit(o: {
+export function renderDaemonUnit(unit: {
   scope: "system" | "user";
   user: string;
   home: string;
   path: string;
   claudeBin: string;
 }): string {
-  const userScope = o.scope === "user";
+  const userScope = unit.scope === "user";
   return [
     "[Unit]",
     "Description=Claude Code background daemon",
@@ -62,10 +64,10 @@ export function renderDaemonUnit(o: {
     "",
     "[Service]",
     "Type=simple",
-    ...(userScope ? [] : [`User=${o.user}`]),
-    envLine("HOME", o.home),
-    envLine("PATH", o.path),
-    `ExecStart=${[o.claudeBin, "daemon", "run"].map(execWord).join(" ")}`,
+    ...(userScope ? [] : [`User=${unit.user}`]),
+    envLine("HOME", unit.home),
+    envLine("PATH", unit.path),
+    `ExecStart=${[unit.claudeBin, "daemon", "run"].map(execWord).join(" ")}`,
     "KillMode=process",
     "Restart=always",
     "RestartSec=5",
@@ -92,8 +94,7 @@ export interface BackgroundDeps {
 }
 
 export type BackgroundResult =
-  | { ok: true; short: string }
-  | { ok: false; status: 409 | 500 | 501 | 502; error: string };
+  { ok: true; short: string } | { ok: false; status: 409 | 500 | 501 | 502; error: string };
 
 const COMMAND_TIMEOUT_MS = 10_000;
 const RESUME_TIMEOUT_MS = 45_000;
@@ -109,12 +110,14 @@ export async function startBackground(deps: BackgroundDeps): Promise<BackgroundR
   if (isServerSessionId(deps.sessionId)) return fail(409, "A Remote Control server owns this session.");
   if (running.has(deps.lockKey)) return fail(409, "A start for this session is already running.");
   running.add(deps.lockKey);
+
   try {
     const short = shortId(deps.sessionId);
     const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
     const command = async (args: string[]) => {
-      const r = await deps.run(args, { cwd: deps.cwd, timeoutMs: COMMAND_TIMEOUT_MS });
-      return { ...r, failed: r.code !== 0 || r.timedOut === true };
+      const result = await deps.run(args, { cwd: deps.cwd, timeoutMs: COMMAND_TIMEOUT_MS });
+      return { ...result, failed: result.code !== 0 || result.timedOut === true };
     };
 
     const live = await deps.findProcess();
@@ -128,8 +131,10 @@ export async function startBackground(deps: BackgroundDeps): Promise<BackgroundR
     }
 
     if (live?.kind === "bg") {
-      if ((await command(["stop", short])).failed) return fail(502, "Claude Code could not stop the background session.");
+      if ((await command(["stop", short])).failed)
+        return fail(502, "Claude Code could not stop the background session.");
       let waited = 0;
+
       while ((await deps.findProcess()) !== undefined) {
         if (waited >= STOP_WAIT_MS) return fail(500, "The session did not stop.");
         await sleep(STOP_STEP_MS);
@@ -143,6 +148,7 @@ export async function startBackground(deps: BackgroundDeps): Promise<BackgroundR
     }
 
     const agents = await command(["agents", "--json", "--all"]);
+
     if (hasJob(agents.stdout, deps.sessionId) && (await command(["rm", short])).failed) {
       return fail(502, "Claude Code could not remove the old background job.");
     }

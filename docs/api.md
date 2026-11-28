@@ -65,16 +65,16 @@ Event route of a node. The hub opens it for each node, with the same authenticat
 
 ### Start a session in the background
 
-`POST /api/hosts/<id>/instances/<instance>/sessions/<session id>/background` on the hub (and the same path under `/cli/api` for the CLI) starts a session as a Claude Code background session with Remote Control on. The role `write` is needed. The body is `{ "restart": true }` or `{}`. Send `restart: true` when a process holds the session. The node then stops that process first. Without it, the node refuses a session that a process holds. The hub writes an audit line with `action=background`.
+`POST /api/hosts/<id>/instances/<instance>/sessions/<session id>/background` on the hub starts a session as a Claude Code background session with Remote Control on. The CLI uses the same path under `/cli/api`. The role `write` is needed. The body is `{ "restart": true }` or `{}`. If a process holds the session, send `restart: true`. The node then stops that process first. Without it, the node refuses a session that a process holds. The hub writes an audit line with `action=background`.
 
 A node serves the same route at `POST /api/instances/<instance>/sessions/<session id>/background`. The call can take about 120 seconds, so the hub waits up to 155 seconds for the node.
 
-The answer is 200 `{ "short": "<8 hex>" }` when the session runs in the background. The short id is the first 8 characters of the session id. Any other answer is a status with `{ "error": "<text>" }`:
+If the session runs in the background, the answer is 200 `{ "short": "<8 hex>" }`. The short id is the first 8 characters of the session id. Any other answer is a status with `{ "error": "<text>" }`:
 
 - 400 for a body that is not valid.
-- 409 when the session belongs to a Remote Control server, is already remote controlled, or has a start in progress. It is also 409 when a process holds the session and `restart` is not set.
+- 409 when the session belongs to a Remote Control server, is already remote controlled, or has a start in progress. A session that a process holds also gets 409 unless `restart` is true.
 - 501 when the node cannot do it. Examples are a user-scope node without lingering, and a platform other than Linux and Windows.
-- 502 or 500 when a step failed.
+- 502 or 500 after a failed step.
 
 ## The list of all sessions
 
