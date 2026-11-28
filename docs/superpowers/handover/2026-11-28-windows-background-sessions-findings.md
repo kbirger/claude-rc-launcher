@@ -230,7 +230,93 @@ Other notes:
 - Claude Code renamed the job after the first turn. `claude agents` now shows the name `single word seed reply`, and claude.ai shows the same title.
 - The daemon log has no line for the restart. The daemon did not notice it.
 
-## W6: a process start outside the agent
+## W4: the daemon in its own WinSW service
+
+### Setup
+
+The files are in `C:\Users\kir\rc-bg-spike\daemon-svc`:
+
+- `claude-daemon-test.exe` is a copy of the WinSW 2.12 program of the agent.
+- `claude-daemon-test.xml` has the id `claude-daemon-test`, the program `C:\Users\kir\.local\bin\claude.exe` and the arguments `daemon run`.
+- The XML has `<onfailure action="restart" delay="5 sec"/>`, `<stoptimeout>15 sec</stoptimeout>` and `<startmode>Manual</startmode>`.
+
+The owner installed it with `claude-daemon-test.exe install /p` and started it. The service runs as `.\kir`. The WinSW log shows two failed tries before the install worked:
+
+```
+FATAL - Failed to create service. The account name is invalid or does not exist, or the password is invalid ...
+FATAL - Failed to create service. The specified domain either does not exist or could not be contacted.
+INFO  - Service 'Claude daemon test (spike) (claude-daemon-test)' was installed successfully.
+```
+
+The account must have the form `.\kir`.
+
+### Handover from the on-demand daemon
+
+The on-demand daemon 69584 and the session `6758f215` of W3 were live at the start. The daemon log:
+
+```
+17:17:23.024Z ─── daemon start ─── version=2.1.332 pid=84196 origin=foreground
+17:17:23.053Z transient daemon running (pid=69584, origin=transient) — asking it to yield to origin=foreground
+17:17:23.061Z yielding to a foreground/service daemon — bg workers will be re-adopted
+17:17:23.069Z shutting down (cause=yield, uptime=1507s, leases=0, live_workers=1)
+17:17:23.197Z bg adopt: adopted=1 respawned=0 dead=0
+```
+
+- The new daemon 84196 is a child of WinSW 83572.
+- The old daemon 69584 exited. Its pty host 25508 and session 64436 stayed alive.
+- The claude.ai record of the session still shows `connection_status: connected`.
+- The pty host 25508 still has the dead pid 69584 as its parent. A tree kill from WinSW cannot reach it. So this session cannot test step 6.
+
+Result: the handover works as on Linux.
+
+### The service daemon cannot be reached from a restricted token
+
+`claude daemon status` from the shell of the spike:
+
+```
+not running
+  control.sock: unreachable (connect ECONNREFUSED \\.\pipe\cc-daemon-*-control)
+  bg workers:   1 in roster.json (control unreachable)
+  warning:      supervisor not running but 1 worker in roster — running `claude agents` restarts the daemon ...
+```
+
+The pipe `\\.\pipe\cc-daemon-a9d9ac3ef8604dcf-control` exists. A direct connect from .NET gives `Access to the path is denied.` The CLI reports this as `ECONNREFUSED` and `not running`.
+
+The security descriptors of the pipes:
+
+```
+control (made by the service daemon):
+  O:BA D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;BA)(A;;FR;;;WD)(A;;FR;;;AN)
+rv-6758f215 (made by the on-demand daemon):
+  O:<user SID> D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;<user SID>)(A;;FR;;;WD)(A;;FR;;;AN)
+```
+
+The token of the shell of the spike:
+
+```
+Mandatory Label\Medium Mandatory Level
+BUILTIN\Administrators                                         Group used for deny only
+NT AUTHORITY\Local account and member of Administrators group  Group used for deny only
+NT AUTHORITY\SERVICE                                           Enabled group
+```
+
+The account `kir` is an administrator. The agent starts each instance with a restricted token (see `server/src/win/token.ts` and `docs/install.md`). The shell of the spike has that restricted token.
+
+The daemon in the WinSW service has the full admin token of the account. So it makes its pipes with the owner `BUILTIN\Administrators`. The user SID gets no full access. A restricted client gets read access only and cannot connect.
+
+The on-demand daemon of W2 and W3 had the restricted token of its caller. Its pipes give full access to the user SID, so it worked.
+
+Consequences:
+
+- A daemon in a service of an admin account cannot serve the restricted instances of the node.
+- The CLI then says `not running`. A node that reads this would think that no daemon exists.
+- The warning says that `claude agents` would start a daemon again. That can make a second daemon next to the service daemon. The spike did not test this.
+- A normal non-elevated desktop shell probably fails in the same way. This is inferred and not tested.
+
+The spike shell also cannot stop the service daemon. It runs at High integrity.
+
+Steps 4 to 7 then go through an elevated peer session.
+
 
 Not run. W3 shows that an on-demand daemon survives the agent. Claude Code already starts the daemon through WMI, so its parent is `WmiPrvSE.exe` (see W2).
 
