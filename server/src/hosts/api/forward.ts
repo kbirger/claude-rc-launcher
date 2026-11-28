@@ -102,6 +102,8 @@ function staleness(
 
 /** A node's update downloads two release assets and checks them before it answers. */
 export const UPDATE_TIMEOUT_MS = 180_000;
+/** The node call to start a background session takes up to about 120 s. */
+const BACKGROUND_TIMEOUT_MS = 150_000;
 
 /** `gh repo list` over many organizations can be slow. */
 export const REPOS_TIMEOUT_MS = 120_000;
@@ -617,6 +619,39 @@ export function hostsApi(options: {
     forwardJson((context, hostClient) =>
       hostClient.call("GET", `${sessionsBase(context)}/${sessionId(context)}/blocked`, { timeoutMs: requestTimeoutMs }),
     ),
+  );
+  // Background Remote Control. The node call takes up to about 120 s, so the hub waits longer than for other routes.
+  remote.post(
+    "/instances/:id/sessions/:sid/background",
+    forwardJson(async (context, hostClient) => {
+      // Every bad body gets the text of the node.
+      const badBody = new HttpError(400, "restart must be true or false");
+      const body = await readJson(context).catch(() => {
+        throw badBody;
+      });
+      if (typeof body !== "object" || body === null || Array.isArray(body)) throw badBody;
+      const restart = (body as { restart?: unknown }).restart;
+      if (restart !== undefined && typeof restart !== "boolean") throw badBody;
+      const response = context.get("user" as never) as User | undefined;
+      const rawUser = response?.username ?? response?.sub ?? "unknown";
+      const who = /^[\w.@:-]+$/.test(rawUser) ? rawUser : JSON.stringify(rawUser);
+      const iid = instanceId(context);
+      const sid = sessionId(context);
+      const line = (status: number) =>
+        `audit user=${who} role=${response?.role ?? "read"} host=${clientOf(context).id} action=background instance=${iid} session=${sid} restart=${restart === true ? "on" : "off"} status=${status}`;
+
+      try {
+        const reply = await hostClient.call("POST", `${sessionsBase(context)}/${sid}/background`, {
+          json: restart === undefined ? {} : { restart },
+          timeoutMs: BACKGROUND_TIMEOUT_MS,
+        });
+        console.log(line(reply.status === 200 || (reply.status >= 400 && reply.status <= 599) ? reply.status : 502));
+        return reply;
+      } catch (err) {
+        console.log(line(err instanceof HostError ? 502 : 500));
+        throw err;
+      }
+    }),
   );
   remote.get(
     "/instances/:id/sessions/:sid/changed",

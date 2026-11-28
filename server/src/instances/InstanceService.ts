@@ -1,6 +1,9 @@
 import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { ClaudeRun } from "../bglinux";
+import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "../bgstart";
 import type { Config } from "../config";
+import { asUser } from "../shared/asuser";
 import type { Identity } from "../shared/asuser";
 import { HttpError } from "../shared/HttpError";
 import { resolveWithinRoots } from "../shared/paths";
@@ -93,7 +96,22 @@ export interface Instances {
   trustFilter(user?: string): Promise<(absPath: string) => boolean>;
   dirOwnerFor(user?: string): Promise<{ uid: number; gid: number } | undefined>;
   /** The instance folder and the home of the user it runs as: where its Claude transcripts live. */
-  claudeHome?(id: string): Promise<{ path: string; home: string; identity?: Identity }>;
+  claudeHome?(id: string): Promise<{
+    path: string;
+    home: string;
+    identity?: Identity;
+    claudeBin?: string;
+    user?: string;
+    scope?: "system" | "user";
+  }>;
+  /** Makes sure that the persistent Claude Code daemon of the user runs. Linux only. */
+  ensureDaemon?(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }>;
+  /** Trusts an absolute folder for the user of the instance. A no-op for a trusted folder. */
+  trustInstanceFolder?(id: string, absPath: string): Promise<void>;
+  /** Runs Claude Code commands for background sessions. Windows only: Linux uses `userRunner`. */
+  backgroundRunner?(): ClaudeRun;
+  /** The account that owns the session processes. Windows only. A live process of another owner is never stopped. */
+  backgroundOwner?(): string;
 }
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */
@@ -105,6 +123,8 @@ interface Target {
 }
 
 const ID_RE = /^[0-9a-f]{12}$/;
+/** The limit for each systemctl and loginctl call of ensureDaemon. */
+const DAEMON_COMMAND_TIMEOUT_MS = 10_000;
 const UNIT_FILE_RE = /^claude-rc-([0-9a-f]{12})\.service$/;
 
 function nameFromUnit(content: string): string {
@@ -153,8 +173,11 @@ export class InstanceService implements Instances {
   private canSwitchUser: boolean;
   private isRoot: () => boolean;
   private changes = new ChangeLock();
+  /** The last ensureDaemon run per daemon unit file. A new run waits for it. */
+  private daemonRuns = new Map<string, Promise<unknown>>();
   private repoKind: (dir: string) => Promise<RepoKind | undefined>;
   private sleep?: (ms: number) => Promise<void>;
+  private now: () => number;
 
   constructor(
     private cfg: Config,
@@ -167,8 +190,10 @@ export class InstanceService implements Instances {
       isRoot?: () => boolean;
       repoKind?: (dir: string) => Promise<RepoKind | undefined>;
       sleep?: (ms: number) => Promise<void>;
+      now?: () => number;
     } = {},
   ) {
+    this.now = deps.now ?? Date.now;
     this.repoKind = deps.repoKind ?? repoKind;
     this.sleep = deps.sleep;
     this.userDir = deps.users ?? passwdDirectory();
@@ -245,8 +270,113 @@ export class InstanceService implements Instances {
     await this.trust.add({ home: target.runAs.home, uid, gid }, absPath);
   }
 
-  private sysctl(args: string[]) {
-    return this.run("systemctl", [...(this.cfg.scope === "user" ? ["--user"] : []), ...args]);
+  /** Trusts `absPath` for the user of the instance, as `trustFolder` does for a user. A no-op for a trusted folder. */
+  async trustInstanceFolder(id: string, absPath: string): Promise<void> {
+    const home = await this.claudeHome(id);
+    const isTrusted = await this.trust.checker(home.home);
+    if (isTrusted(absPath)) return;
+    const target = await this.target(home.user);
+    const { uid, gid } = await this.trustIds(target);
+    await this.trust.add({ home: home.home, uid, gid }, absPath);
+  }
+
+  /**
+   * Makes sure that the persistent daemon unit of the user exists, runs, and has made the foreground daemon answer.
+   * The unit file is written when it is missing or differs from the rendered unit. `start` runs on every call, so that a
+   * stopped unit comes back. One run at a time per unit file: two runs could both see no file, and the cleanup of one
+   * could remove the file that the other had just enabled.
+   */
+  async ensureDaemon(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }> {
+    const target = await this.target(user);
+    const file = join(this.cfg.unitDir, daemonUnitName(target.runAs.user));
+    const run = (this.daemonRuns.get(file) ?? Promise.resolve()).then(() => this.ensureDaemonOnce(target, file));
+    const tail = run.catch(() => {});
+    this.daemonRuns.set(file, tail);
+    void tail.then(() => {
+      if (this.daemonRuns.get(file) === tail) this.daemonRuns.delete(file);
+    });
+    return run;
+  }
+
+  private async ensureDaemonOnce(
+    target: Target,
+    file: string,
+  ): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }> {
+    const runAs = target.runAs;
+    const fail = (status: 501 | 502, error: string) => ({ ok: false as const, status, error });
+    const notStarted = () => fail(502, "The daemon unit did not start.");
+    // A hung call must not hold the start lock past the wait of the hub.
+    const timeout = { timeoutMs: DAEMON_COMMAND_TIMEOUT_MS };
+
+    if (this.cfg.scope === "user") {
+      const linger = await this.run("loginctl", ["show-user", runAs.user, "-p", "Linger"], timeout);
+
+      if (!/^Linger=yes$/m.test(linger.stdout)) {
+        return fail(501, "Lingering is off for the instance user, so a user unit cannot run without a login.");
+      }
+    }
+
+    const unit = daemonUnitName(runAs.user);
+    let content: string;
+    let old: string | undefined;
+
+    try {
+      content = renderDaemonUnit({ scope: this.cfg.scope, ...runAs });
+      old = await readFile(file, "utf8").catch(() => undefined);
+      if (old === undefined) await mkdir(this.cfg.unitDir, { recursive: true });
+      // A temp file and a rename, so that systemd never reads half a unit.
+      if (old !== content) await this.replaceFile(file, content);
+    } catch {
+      return notStarted();
+    }
+
+    if (old === undefined) {
+      const reloaded = await this.sysctl(["daemon-reload"], timeout);
+      const enabled = reloaded.code === 0 ? await this.sysctl(["enable", "--now", unit], timeout) : reloaded;
+
+      if (enabled.code !== 0) {
+        // Remove the file, so that the next call starts over and enables the unit.
+        await unlink(file).catch(() => {});
+        return notStarted();
+      }
+    } else if (old !== content) {
+      // A changed claude program, PATH or template. KillMode=process keeps the background sessions over the restart.
+      const reloaded = await this.sysctl(["daemon-reload"], timeout);
+      const restarted = reloaded.code === 0 ? await this.sysctl(["restart", unit], timeout) : reloaded;
+
+      if (restarted.code !== 0) {
+        // Put the old bytes back, so that the next call sees the difference and tries again.
+        await this.replaceFile(file, old).catch(() => {});
+        return notStarted();
+      }
+    }
+
+    const started = await this.sysctl(["start", unit], timeout);
+    if (started.code !== 0) return notStarted();
+
+    const identity = await this.identityOf(target);
+    const wrapped = asUser(identity, runAs.claudeBin, ["daemon", "status"]);
+    const sleep = this.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+    const deadline = this.now() + 10_000;
+
+    for (;;) {
+      const left = deadline - this.now();
+      if (left <= 0) break;
+      const status = await this.run(wrapped.cmd, wrapped.args, {
+        cwd: runAs.home,
+        env: wrapped.env,
+        timeoutMs: Math.min(2000, left),
+      });
+      if (parseDaemonOrigin(status.stdout) === "foreground") return { ok: true };
+      await sleep(250);
+    }
+
+    return fail(502, "The daemon unit runs, but the daemon did not answer.");
+  }
+
+  private sysctl(args: string[], options?: { timeoutMs: number }) {
+    return this.run("systemctl", [...(this.cfg.scope === "user" ? ["--user"] : []), ...args], options);
   }
 
   private file(id: string): string {
@@ -287,7 +417,34 @@ export class InstanceService implements Instances {
     };
   }
 
-  async claudeHome(id: string): Promise<{ path: string; home: string; identity?: Identity }> {
+  /** The identity to run Claude Code as the target user. A root node also needs the ids of the default user. */
+  private async identityOf(target: Target): Promise<Identity> {
+    const identity: Identity = { home: target.runAs.home, path: target.runAs.path };
+    if (target.uid !== undefined) identity.uid = target.uid;
+    if (target.gid !== undefined) identity.gid = target.gid;
+
+    // The default user has no uid in the target. A root node still needs it: a file written for this user must be owned by
+    // it, never by root, and the owner check on a real file behind a symlink needs it too. Same lookup as trustIds().
+    if (identity.uid === undefined && target.isDefault && this.isRoot()) {
+      const ids = await this.trustIds(target);
+
+      if (ids.uid !== undefined && ids.gid !== undefined) {
+        identity.uid = ids.uid;
+        identity.gid = ids.gid;
+      }
+    }
+
+    return identity;
+  }
+
+  async claudeHome(id: string): Promise<{
+    path: string;
+    home: string;
+    identity?: Identity;
+    claudeBin: string;
+    user: string;
+    scope: "system" | "user";
+  }> {
     if (typeof id !== "string" || !ID_RE.test(id)) throw new HttpError(404, "instance not found");
     let content: string;
 
@@ -309,22 +466,16 @@ export class InstanceService implements Instances {
       throw error;
     }
 
-    const identity: Identity = { home: target.runAs.home, path: target.runAs.path };
-    if (target.uid !== undefined) identity.uid = target.uid;
-    if (target.gid !== undefined) identity.gid = target.gid;
+    const identity = await this.identityOf(target);
 
-    // The default user has no uid in the target. A root node still needs it: a file written for this user must be owned by
-    // it, never by root, and the owner check on a real file behind a symlink needs it too. Same lookup as trustIds().
-    if (identity.uid === undefined && target.isDefault && this.isRoot()) {
-      const ids = await this.trustIds(target);
-
-      if (ids.uid !== undefined && ids.gid !== undefined) {
-        identity.uid = ids.uid;
-        identity.gid = ids.gid;
-      }
-    }
-
-    return { path: managed.path, home: target.runAs.home, identity };
+    return {
+      path: managed.path,
+      home: target.runAs.home,
+      identity,
+      claudeBin: target.runAs.claudeBin,
+      user: target.runAs.user,
+      scope: this.cfg.scope,
+    };
   }
 
   /** Validate id and require an existing managed unit file; otherwise 400/404. Runner is never touched. */

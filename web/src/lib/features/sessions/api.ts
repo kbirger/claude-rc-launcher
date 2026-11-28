@@ -45,6 +45,10 @@ export type HostPart = { host: HostSessions; rows: GlobalSession[] };
 /** The sessions of every node and instance, from the hub (each node answers from its own cached list). */
 export const listAllSessions = () => request<AllSessions>("GET", "/api/sessions");
 
+/** Starts the session in the background with Remote Control. `restart`: the launcher stops the live process first. */
+export const startBackground = (host: string, instance: string, session: string, restart: boolean) =>
+  request<{ short: string }>("POST", `${sessionBase(host, instance, session)}/background`, { restart });
+
 export const getTouched = (host: string, instance: string, session: string) =>
   request<TouchedFile[]>("GET", `${sessionBase(host, instance, session)}/touched`);
 

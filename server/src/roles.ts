@@ -98,6 +98,7 @@ const RULES: Rule[] = [
     "/hosts/:host/instances/:id/restart",
     "/hosts/:host/instances/:id/permissions/rules",
     `${SESSION}/permissions/rules`,
+    `${SESSION}/background`,
   ]),
   ...rows("write", "DELETE", [
     "/hosts/:host/instances/:id",
