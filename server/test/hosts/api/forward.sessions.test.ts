@@ -88,15 +88,17 @@ describe("hub session JSON routes", () => {
     const send = (app: Hono, body: unknown) =>
       app.request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     test("background forwards restart and writes an audit line", async () => {
-      const calls: any[] = [];
+      const calls: Parameters<HostClient["call"]>[] = [];
       const logs: string[] = [];
       const orig = console.log;
       console.log = (...args: unknown[]) => void logs.push(args.join(" "));
 
       try {
         const app = build({
-          call: ((item: string, entry: string, value: any) =>
-            Promise.resolve((calls.push([item, entry, value]), { status: 200, body: { short: "11111111" } }))) as any,
+          call: (...args) => {
+            calls.push(args);
+            return Promise.resolve({ status: 200, body: { short: "11111111" } });
+          },
         });
         const outer = new Hono();
         outer.use("*", async (context, next) => {
@@ -111,10 +113,11 @@ describe("hub session JSON routes", () => {
         console.log = orig;
       }
 
-      expect(calls[0][0]).toBe("POST");
-      expect(calls[0][1]).toBe(`/api/instances/${ID}/sessions/${SID}/background`);
-      expect(calls[0][2].json).toEqual({ restart: true });
-      expect(calls[0][2].timeoutMs).toBe(150_000);
+      const [method, path, options] = defined(calls[0]);
+      expect(method).toBe("POST");
+      expect(path).toBe(`/api/instances/${ID}/sessions/${SID}/background`);
+      expect(options?.json).toEqual({ restart: true });
+      expect(options?.timeoutMs).toBe(150_000);
       const audit = logs.filter((log) => log.includes("action=background"));
       expect(audit).toHaveLength(1);
       expect(audit[0]).toMatch(
@@ -124,9 +127,12 @@ describe("hub session JSON routes", () => {
       );
     });
     test("background refuses a bad body at the hub", async () => {
-      const calls: any[] = [];
+      const calls: Parameters<HostClient["call"]>[] = [];
       const app = build({
-        call: ((...args: any[]) => Promise.resolve((calls.push(args), { status: 200, body: {} }))) as any,
+        call: (...args) => {
+          calls.push(args);
+          return Promise.resolve({ status: 200, body: {} });
+        },
       });
       const text = { error: "restart must be true or false" };
 

@@ -1270,23 +1270,25 @@ describe("background daemon", () => {
     ]);
   });
   test("ensureDaemon waits for the foreground daemon", async () => {
-    let n = 0;
+    let polls = 0;
     hook = (_cmd, args) =>
       isStatus(args)
-        ? { code: 0, stdout: n++ === 0 ? "pid: 5\norigin:  transient\n" : FOREGROUND, stderr: "" }
+        ? { code: 0, stdout: polls++ === 0 ? "pid: 5\norigin:  transient\n" : FOREGROUND, stderr: "" }
         : undefined;
     expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toEqual({ ok: true });
-    expect(n).toBe(2);
+    expect(polls).toBe(2);
   });
   test("ensureDaemon answers 502 when the daemon never answers", async () => {
     let clock = 0;
     const timeouts: (number | undefined)[] = [];
+
     hook = (_cmd, args, opts) => {
       if (!isStatus(args)) return undefined;
       timeouts.push(opts?.timeoutMs);
       clock += 2000;
       return { code: 1, stdout: "", stderr: "" };
     };
+
     const fakeTime = { sleep: (ms: number) => Promise.resolve(void (clock += ms)), now: () => clock };
     expect(await svc({ serviceUser: "u" }, fakeTime).ensureDaemon()).toEqual({
       ok: false,

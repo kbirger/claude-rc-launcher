@@ -26,6 +26,7 @@ describe("daemon unit", () => {
 
   test("renderDaemonUnit has the kill mode", () => {
     const lines = unit().split("\n");
+
     for (const line of [
       "User=u",
       "ExecStart=/home/u/.local/bin/claude daemon run",
@@ -43,7 +44,7 @@ describe("daemon unit", () => {
 
   test("renderDaemonUnit for user scope", () => {
     const lines = unit({ scope: "user" }).split("\n");
-    expect(lines.some((l) => l.startsWith("User="))).toBe(false);
+    expect(lines.some((line) => line.startsWith("User="))).toBe(false);
     expect(lines).toContain("WantedBy=default.target");
   });
 

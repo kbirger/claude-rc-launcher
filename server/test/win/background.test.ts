@@ -10,16 +10,20 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "win-background-"));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe("winRunner", () => {
   test("winRunner returns the log file as stdout", async () => {
     const calls: { cmd: string; args: string[]; cwd: string }[] = [];
-    const spawn: WinDeps["spawn"] = (cmd, args, o) => {
-      calls.push({ cmd, args, cwd: o.cwd });
-      appendFileSync(o.logFile, "hello\n");
+
+    const spawn: WinDeps["spawn"] = (cmd, args, options) => {
+      calls.push({ cmd, args, cwd: options.cwd });
+      appendFileSync(options.logFile, "hello\n");
       return { pid: 7, exited: Promise.resolve(0) };
     };
+
     const run = winRunner({ spawn, killTree: async () => {}, claudeBin: "claude.exe", logDir: join(dir, "bg") });
     const result = await run(["--bg", "x"], { cwd: "C:\\work", timeoutMs: 1000 });
     expect(result).toEqual({ code: 0, stdout: "hello\n", stderr: "" });
@@ -30,14 +34,18 @@ describe("winRunner", () => {
   test("winRunner kills the tree at the timeout", async () => {
     const killed: number[] = [];
     let release!: (code: number) => void;
-    const spawn: WinDeps["spawn"] = (_c, _a, o) => {
-      appendFileSync(o.logFile, "partial");
+
+    const spawn: WinDeps["spawn"] = (_c, _a, options) => {
+      appendFileSync(options.logFile, "partial");
       return { pid: 9, exited: new Promise<number>((resolve) => (release = resolve)) };
     };
-    const killTree = async (pid: number) => {
+
+    const killTree = (pid: number) => {
       killed.push(pid);
       release(1);
+      return Promise.resolve();
     };
+
     const run = winRunner({ spawn, killTree, claudeBin: "claude.exe", logDir: join(dir, "bg") });
     const result = await run([], { cwd: dir, timeoutMs: 20 });
     expect(killed).toEqual([9]);
@@ -50,6 +58,7 @@ describe("winRunner", () => {
     const spawn: WinDeps["spawn"] = () => {
       throw new Error("nope");
     };
+
     const run = winRunner({ spawn, killTree: async () => {}, claudeBin: "x", logDir: join(dir, "bg") });
     expect((await run([], { cwd: dir, timeoutMs: 100 })).code).toBe(127);
   });
@@ -110,10 +119,10 @@ describe("winStopPid", () => {
   async function refused(info: Partial<typeof CLAUDE> | undefined, account: { owner?: string } = { owner: "svc" }) {
     const kills: number[] = [];
     const result = await winStopPid(proc, {
-      query: async () => (info === undefined ? undefined : { ...CLAUDE, ...info }),
+      query: () => Promise.resolve(info === undefined ? undefined : { ...CLAUDE, ...info }),
       owner: account.owner,
       kill: (pid) => kills.push(pid),
-      stillLive: async () => true,
+      stillLive: () => Promise.resolve(true),
       sleep,
     });
     return { result, kills };
@@ -148,13 +157,13 @@ describe("winStopPid", () => {
       const kills: number[] = [];
       let live = true;
       const result = await winStopPid(proc, {
-        query: async () => ({ ...CLAUDE, owner, path: "C:\\x\\CLAUDE.EXE" }),
+        query: () => Promise.resolve({ ...CLAUDE, owner, path: "C:\\x\\CLAUDE.EXE" }),
         owner: user,
         kill: (pid) => {
           kills.push(pid);
           live = false;
         },
-        stillLive: async () => live,
+        stillLive: () => Promise.resolve(live),
         sleep,
       });
       expect([owner, user, result, kills]).toEqual([owner, user, "stopped", [5]]);
@@ -165,12 +174,13 @@ describe("winStopPid", () => {
     const kills: number[] = [];
     let sleeps = 0;
     const result = await winStopPid(proc, {
-      query: async () => CLAUDE,
+      query: () => Promise.resolve(CLAUDE),
       owner: "svc",
       kill: (pid) => kills.push(pid),
-      stillLive: async () => true,
-      sleep: async () => {
+      stillLive: () => Promise.resolve(true),
+      sleep: () => {
         sleeps++;
+        return Promise.resolve();
       },
     });
     expect(result).toBe("stuck");

@@ -9,18 +9,22 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "win-background-"));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe("WinInstances.backgroundRunner", () => {
   function make(admin: boolean) {
     const used: string[] = [];
+
     const fake =
       (name: string): WinDeps["spawn"] =>
-      (_c, _a, o) => {
+      (_c, _a, options) => {
         used.push(name);
-        appendFileSync(o.logFile, name);
+        appendFileSync(options.logFile, name);
         return { pid: 1, exited: Promise.resolve(0) };
       };
+
     const instances = new WinInstances(
       {
         roots: [dir],
