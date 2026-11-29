@@ -519,6 +519,26 @@ describe("live sessions", () => {
   });
 });
 
+describe("scan entrypoint", () => {
+  const scanOne = async (extra: object) => {
+    const file = `${proj("-work-proj")}/${ID1}.jsonl`;
+    const found = await scan({ home: HOME, path: PATH, fs: fakeFs({ [file]: { lines: [user(PATH, extra)] } }) });
+    return found.at(0);
+  };
+
+  test("scan keeps the entrypoint of the first record", async () => {
+    expect((await scanOne({ entrypoint: "sdk-cli" }))?.entrypoint).toBe("sdk-cli");
+  });
+
+  test("scan drops an entrypoint that is not a short string", async () => {
+    expect((await scanOne({}))?.entrypoint).toBeUndefined();
+    expect((await scanOne({ entrypoint: "" }))?.entrypoint).toBeUndefined();
+    expect((await scanOne({ entrypoint: 5 }))?.entrypoint).toBeUndefined();
+    expect((await scanOne({ entrypoint: "x".repeat(33) }))?.entrypoint).toBeUndefined();
+    expect((await scanOne({ entrypoint: "x".repeat(32) }))?.entrypoint).toBe("x".repeat(32));
+  });
+});
+
 describe("session names", () => {
   test("custom-title beats ai-title beats agent-name beats the first prompt", async () => {
     const entry = prompt("hello");

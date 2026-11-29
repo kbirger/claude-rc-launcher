@@ -73,4 +73,20 @@ describe("SessionChains", () => {
     ]);
     expect((await sessionChains.chainOf("00000000-0000-0000-0000-000000001001")).length).toBe(1);
   });
+
+  test("bridgeOf finds the bridge of an observed session", async () => {
+    const sessionChains = new SessionChains();
+    expect(await sessionChains.bridgeOf(item)).toBeUndefined();
+    await sessionChains.observe([
+      ["cse_1", item],
+      ["cse_1", entry],
+      ["cse_2", item],
+    ]);
+    await sessionChains.link(value, entry);
+    expect(await sessionChains.bridgeOf(entry)).toBe("cse_1");
+    // The id is in two bridges: the one added last wins.
+    expect(await sessionChains.bridgeOf(item)).toBe("cse_2");
+    // A link key is not a bridge id.
+    expect(await sessionChains.bridgeOf(value)).toBeUndefined();
+  });
 });

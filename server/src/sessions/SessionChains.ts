@@ -102,6 +102,21 @@ export class SessionChains {
     return ordered.length ? ordered : [id];
   }
 
+  /**
+   * The bridge id that the store holds for session `id`, or undefined. The `link:` keys of `link` are not bridge ids.
+   * When several bridges hold the id, the one that the store added last wins (the newest pair).
+   */
+  async bridgeOf(id: string): Promise<string | undefined> {
+    await this.load();
+    let found: string | undefined;
+
+    for (const [bridge, ids] of this.data) {
+      if (!bridge.startsWith("link:") && ids.includes(id)) found = bridge;
+    }
+
+    return found;
+  }
+
   private save(): Promise<void> {
     const file = this.file;
     if (!file) return Promise.resolve();
