@@ -51,7 +51,7 @@
 <Card.Root size="sm" class="relative min-h-11 min-w-0 gap-1 *:px-4">
   {@const title = sessionTitle(session)}
   {@const st = sessionState(session)}
-  <Card.Header class="grid-cols-[minmax(0,1fr)] gap-1">
+  <Card.Header class="grid-cols-[minmax(0,1fr)] gap-1 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
     <!-- The name has the first line and is cut with an ellipsis when it is too long (the full name is the tooltip). At the end of the line: the status dot (green when live, gray when offline; it pulses while busy). A Remote Control session shows a desktop icon with the dot on its corner. -->
     <div class="flex items-start justify-between gap-2">
       <span
@@ -97,25 +97,13 @@
     {#if where}<div class="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-session-where>
         {session.host.name} · {session.instance.name}
       </div>{/if}
-  </Card.Header>
-  <Card.Content class="flex items-end justify-between gap-2">
-    <div class="flex min-w-0 flex-wrap gap-x-2 text-muted-foreground">
-      {#each sessionDetail(session, now) as part, i (i)}
-        <span class={i === 0 ? "font-mono" : "min-w-0 [overflow-wrap:anywhere]"}>{part}</span>
-      {/each}
-      {#if branch}<span data-session-branch class="inline-flex min-w-0 items-center gap-1">
-          <GitBranch size={14} class="flex-none" aria-hidden="true" /><span class="min-w-0 [overflow-wrap:anywhere]">
-            {branch}
-          </span>
-        </span>{/if}
-      {#if wt}<span class="min-w-0 [overflow-wrap:anywhere]">work tree: {wt}</span>{/if}
-    </div>
     {#if play || stop}
-      <Card.Action class="relative z-10 col-auto row-auto flex flex-none gap-1">
+      <Card.Action class="relative z-10 flex gap-1">
         {#if play}
           <Button
             variant="outline"
             size="icon"
+            class="disabled:pointer-events-auto"
             disabled={busy}
             onclick={() => onstart?.(session)}
             aria-label={PLAY}
@@ -128,6 +116,7 @@
           <Button
             variant="outline"
             size="icon"
+            class="disabled:pointer-events-auto"
             disabled={busy}
             onclick={() => onstop?.(session)}
             aria-label={stopLabel}
@@ -138,5 +127,18 @@
         {/if}
       </Card.Action>
     {/if}
+  </Card.Header>
+  <Card.Content>
+    <div class="flex flex-wrap gap-x-2 text-muted-foreground">
+      {#each sessionDetail(session, now) as part, i (i)}
+        <span class={i === 0 ? "font-mono" : "min-w-0 [overflow-wrap:anywhere]"}>{part}</span>
+      {/each}
+      {#if branch}<span data-session-branch class="inline-flex min-w-0 items-center gap-1">
+          <GitBranch size={14} class="flex-none" aria-hidden="true" /><span class="min-w-0 [overflow-wrap:anywhere]">
+            {branch}
+          </span>
+        </span>{/if}
+      {#if wt}<span class="min-w-0 [overflow-wrap:anywhere]">work tree: {wt}</span>{/if}
+    </div>
   </Card.Content>
 </Card.Root>

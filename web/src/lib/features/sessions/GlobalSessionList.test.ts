@@ -483,3 +483,42 @@ test("the row still opens the session view", () => {
   expect(link.getAttribute("href")).toBe("/sessions?host=local&instance=0123456789ab&session=s1");
   expect(link.textContent).toContain("title-s1");
 });
+
+test("the buttons sit in the card header action cell, before the node line", () => {
+  const item = show(one(), { canWrite: true });
+  const header = item.querySelector('[data-slot="card-header"]')!;
+  const action = header.querySelector('[data-slot="card-action"]')!;
+  expect(action.querySelector(`button[aria-label="${PLAY}"]`)).not.toBeNull();
+  expect(action.className).toContain("z-10");
+  expect(item.querySelector('[data-slot="card"]')!.className).toContain("relative");
+});
+
+test("a disabled button keeps pointer events, so a click on it never reaches the row link", async () => {
+  let release!: () => void;
+  startBackground.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
+  const item = show(one(), { canWrite: true });
+  const link = item.querySelector("ul a")!;
+  const reached = vi.fn();
+  link.addEventListener("click", reached);
+  const play = button(item, PLAY)!;
+  play.click();
+  await settle();
+  expect(play.disabled).toBe(true);
+  expect(play.className).toContain("disabled:pointer-events-auto");
+  play.click();
+  await settle();
+  expect(reached).not.toHaveBeenCalled();
+  expect(startBackground).toHaveBeenCalledTimes(1);
+  release();
+  await settle();
+});
+
+test("a server session shows the stop label that says it starts again", () => {
+  const item = show(
+    one({ id: "aaaaaaaa-bbbb-5ccc-8ddd-eeeeeeeeeeee", live: { status: "idle", remoteControl: true } }),
+    {
+      canWrite: true,
+    },
+  );
+  expect(button(item, "Stop this session. It starts again when someone opens it.")).not.toBeNull();
+});
