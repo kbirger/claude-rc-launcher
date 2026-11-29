@@ -84,7 +84,7 @@ describe("SessionCatalog", () => {
     expect(new SessionCatalog().names).not.toBe(new SessionCatalog().names);
   });
 
-  test.skipIf(win)("list() returns plain records with only the old keys", async () => {
+  test.skipIf(win)("list() returns plain records with only the known keys", async () => {
     const live = () =>
       Promise.resolve(new Map([[ID1, { status: "busy" as const, remoteControl: true, name: "Live name" }]]));
     const list = await new SessionCatalog({ fs: fakeFs(none()), live }).instance({ path: PATH, home: HOME }).list();
@@ -92,7 +92,7 @@ describe("SessionCatalog", () => {
     expect(list[0] instanceof Session).toBe(false);
     expect(Object.getPrototypeOf(list[0])).toBe(Object.prototype);
     const json = JSON.parse(JSON.stringify(list));
-    expect(Object.keys(json[0])).toEqual(["id", "root", "startedAt", "lastActiveAt", "name", "live", "branch"]);
+    expect(Object.keys(json[0])).toEqual(["id", "root", "startedAt", "lastActiveAt", "remoteControl", "name", "live", "branch"]);
     expect(Object.keys(json[0].live)).toEqual(["remoteControl", "status"]);
   });
 

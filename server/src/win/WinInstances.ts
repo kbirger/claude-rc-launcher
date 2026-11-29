@@ -29,9 +29,11 @@ import type {
   SpawnMode,
   TrustStore,
 } from "../instances";
+import type { ClaudeRun } from "../sessions";
 import { HttpError } from "../shared/HttpError";
 import { resolveWithinRoots } from "../shared/paths";
 import type { Runner } from "../shared/runner";
+import { winRunner } from "./background";
 import { RestrictedTokenError } from "./token";
 import { windowsTrust } from "./trust";
 
@@ -482,12 +484,42 @@ export class WinInstances implements Instances {
     return entry;
   }
 
-  claudeHome(id: string): Promise<{ path: string; home: string }> {
+  claudeHome(id: string): Promise<{ path: string; home: string; claudeBin: string; scope: "system" }> {
     try {
-      return Promise.resolve({ path: this.requireEntry(id).path, home: this.o.serviceHome });
+      return Promise.resolve({
+        path: this.requireEntry(id).path,
+        home: this.o.serviceHome,
+        claudeBin: this.o.claudeBin,
+        scope: "system",
+      });
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
+  }
+
+  /** Trusts `absPath` for the service account. A no-op for a trusted folder. */
+  async trustInstanceFolder(id: string, absPath: string): Promise<void> {
+    const home = await this.claudeHome(id);
+    const isTrusted = await this.deps.trust.checker(home.home);
+    if (isTrusted(absPath)) return;
+    await this.deps.trust.add({ home: home.home }, absPath);
+  }
+
+  /** The runner for background commands. On an admin service it always uses the restricted token. */
+  backgroundRunner(): ClaudeRun {
+    const spawn = this.o.serviceIsAdmin ? this.deps.spawnRestricted : this.deps.spawn;
+    if (!spawn) throw new Error("this node cannot start a restricted process");
+    return winRunner({
+      spawn,
+      killTree: this.deps.killTree,
+      claudeBin: this.o.claudeBin,
+      logDir: join(this.o.instanceDir, "bg-logs"),
+    });
+  }
+
+  /** The account that owns the session processes: the service account. A live process of anyone else is never killed. */
+  backgroundOwner(): string {
+    return this.o.serviceUser;
   }
 
   async stop(id: string): Promise<void> {

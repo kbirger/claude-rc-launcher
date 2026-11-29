@@ -4,11 +4,15 @@ import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import type { HostInfo } from "../hosts";
 import type { AllSessions, GlobalSession } from "./api";
+import { ApiError } from "../../shared/http";
 import Harness from "./GlobalSessionListHarness.svelte";
 
 const release = vi.hoisted(() => vi.fn());
 const connect = vi.hoisted(() => vi.fn(() => release));
 vi.mock("../../realtime/sessions", () => ({ connectSessions: connect }));
+const startBackground = vi.hoisted(() => vi.fn());
+const stopSession = vi.hoisted(() => vi.fn());
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), startBackground, stopSession }));
 
 const hosts: HostInfo[] = [
   { id: "local", name: "hub", status: "ok" },
@@ -37,6 +41,8 @@ afterEach(() => {
   document.body.innerHTML = "";
   connect.mockClear();
   release.mockClear();
+  startBackground.mockReset();
+  stopSession.mockReset();
 });
 
 function show(
@@ -365,4 +371,275 @@ test("the filter bar sticks to the top on a phone, where the header is hidden, a
   expect(bar.className).toContain("top-[env(safe-area-inset-top)]");
   expect(bar.className).toContain("min-[481px]:top-[61px]");
   expect(bar.className).not.toMatch(/(^|\s)top-\[61px\]/);
+});
+
+const PLAY = "Start in background with Remote Control";
+const STOP = "Stop this session";
+const button = (item: ParentNode, label: string) =>
+  item.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+const settle = async () => {
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  flushSync();
+};
+
+const one = (over: Partial<GlobalSession> = {}) => ({
+  sessions: [row("s1", "local", over)],
+  hosts: [status("local", "ok")],
+});
+
+test("a writer sees play on an inactive session", async () => {
+  startBackground.mockResolvedValue({ short: "s1" });
+  const item = show(one(), { canWrite: true });
+  expect(button(item, STOP)).toBeNull();
+  button(item, PLAY)!.click();
+  await settle();
+  expect(startBackground).toHaveBeenCalledWith("local", "0123456789ab", "s1", false);
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(item.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("play on a live session asks first", async () => {
+  startBackground.mockResolvedValue({ short: "s1" });
+  const item = show(one({ live: { status: "idle", remoteControl: false } }), { canWrite: true });
+  button(item, PLAY)!.click();
+  await settle();
+  expect(startBackground).not.toHaveBeenCalled();
+  const dialog = document.querySelector('[role="alertdialog"]')!;
+  expect(dialog.textContent).toContain("Restart this session in the background?");
+  expect(dialog.textContent).not.toContain("The session is busy now.");
+  [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "Cancel")!.click();
+  await settle();
+  expect(startBackground).not.toHaveBeenCalled();
+  button(item, PLAY)!.click();
+  await settle();
+  [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "Stop and restart")!.click();
+  await settle();
+  expect(startBackground).toHaveBeenCalledTimes(1);
+  expect(startBackground).toHaveBeenCalledWith("local", "0123456789ab", "s1", true);
+});
+
+test("a writer sees stop on a background session", async () => {
+  stopSession.mockResolvedValue({});
+  const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }), { canWrite: true });
+  expect(button(item, PLAY)).toBeNull();
+  button(item, STOP)!.click();
+  await settle();
+  expect(stopSession).toHaveBeenCalledWith("local", "0123456789ab", "s1");
+});
+
+test("a button click does not open the session", async () => {
+  startBackground.mockResolvedValue({});
+  stopSession.mockResolvedValue({});
+  const item = show(
+    {
+      sessions: [
+        row("s1", "local"),
+        row("s2", "local", { live: { status: "idle", remoteControl: true, background: true } }),
+      ],
+      hosts: [status("local", "ok")],
+    },
+    { canWrite: true },
+  );
+  const links = [...item.querySelectorAll("ul a")];
+  expect(links).toHaveLength(2);
+  const reached = vi.fn();
+  for (const link of links) link.addEventListener("click", reached);
+
+  for (const label of [PLAY, STOP]) {
+    const target = button(item, label)!;
+    expect(target.closest("a")).toBeNull();
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    expect(event.composedPath().some((node) => node instanceof HTMLAnchorElement)).toBe(false);
+  }
+
+  await settle();
+  expect(reached).not.toHaveBeenCalled();
+  expect(startBackground).toHaveBeenCalledTimes(1);
+  expect(stopSession).toHaveBeenCalledTimes(1);
+});
+
+test("a failed action shows an alert above the list", async () => {
+  startBackground.mockRejectedValue(new ApiError(404, "not found", { error: "not found" }));
+  const item = show(one(), { canWrite: true });
+  button(item, PLAY)!.click();
+  await settle();
+  const alert = item.querySelector('[role="alert"]')!;
+  expect(alert.textContent?.trim()).toBe(
+    "title-s1: This node cannot start background sessions yet. Update the node first.",
+  );
+  expect(alert.compareDocumentPosition(item.querySelector("ul")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("a failed stop of a session without a name names it by its short id", async () => {
+  stopSession.mockRejectedValue(new ApiError(500, "The session did not stop.", { error: "The session did not stop." }));
+  const id = "14fc543e-92c1-4df4-bd9d-676d81368707";
+  const item = show(one({ id, name: undefined, live: { status: "idle", remoteControl: true, background: true } }), {
+    canWrite: true,
+  });
+  button(item, STOP)!.click();
+  await settle();
+  expect(item.querySelector('[role="alert"]')!.textContent?.trim()).toBe("14fc543e: The session did not stop.");
+});
+
+test("a reader sees no buttons", () => {
+  const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
+  expect(item.querySelector("ul button")).toBeNull();
+  const inactive = show(one());
+  expect(inactive.querySelector("ul button")).toBeNull();
+});
+
+test("the row still opens the session view", () => {
+  const item = show(one(), { canWrite: true });
+  const link = item.querySelector("ul a") as HTMLAnchorElement;
+  expect(link.getAttribute("href")).toBe("/sessions?host=local&instance=0123456789ab&session=s1");
+  expect(link.textContent).toContain("title-s1");
+});
+
+test("the buttons sit in the card action strip, and the link covers the card above it", () => {
+  const item = show(one(), { canWrite: true });
+  const card = item.querySelector('[data-slot="entity-card"]')!;
+  const strip = card.querySelector('[data-slot="entity-card-actions"]')!;
+  expect(strip.querySelector(`button[aria-label="${PLAY}"]`)).not.toBeNull();
+  expect(strip.className).toContain("z-10");
+  expect(card.className).toContain("relative");
+  expect(strip.closest("a")).toBeNull();
+  expect(card.querySelector("a")!.getAttribute("href")).toBe("/sessions?host=local&instance=0123456789ab&session=s1");
+});
+
+test("a row with no button has no strip, and neither has a reader's row", () => {
+  expect(show(one(), { canWrite: true }).querySelector('[data-slot="entity-card-actions"]')).not.toBeNull();
+  const reader = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
+  expect(reader.querySelector('[data-slot="entity-card-actions"]')).toBeNull();
+  const none = show(one({ live: { status: "idle", remoteControl: true } }), { canWrite: true });
+  expect(none.querySelector("ul button")).toBeNull();
+  expect(none.querySelector('[data-slot="entity-card-actions"]')).toBeNull();
+});
+
+test("the Remote Control icon lets a tap through to the row link and keeps its label", () => {
+  const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
+  const icon = item.querySelector('[role="img"][aria-label^="Remote Control."]')!;
+  expect(icon.closest(".pointer-events-none")).not.toBeNull();
+  expect(icon.getAttribute("aria-label")).toBe("Remote Control. Running, idle");
+});
+
+test("a disabled button keeps pointer events, so a click on it never reaches the row link", async () => {
+  let release!: () => void;
+  startBackground.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
+  const item = show(one(), { canWrite: true });
+  const link = item.querySelector("ul a")!;
+  const reached = vi.fn();
+  link.addEventListener("click", reached);
+  const play = button(item, PLAY)!;
+  play.click();
+  await settle();
+  expect(play.disabled).toBe(true);
+  expect(play.closest('[data-slot="entity-card-actions"]')!.className).toContain(
+    "[&_button:disabled]:pointer-events-auto",
+  );
+  play.click();
+  await settle();
+  expect(reached).not.toHaveBeenCalled();
+  expect(startBackground).toHaveBeenCalledTimes(1);
+  release();
+  await settle();
+});
+
+test("a server session shows the stop label that says it starts again", () => {
+  const item = show(
+    one({ id: "aaaaaaaa-bbbb-5ccc-8ddd-eeeeeeeeeeee", live: { status: "idle", remoteControl: true } }),
+    {
+      canWrite: true,
+    },
+  );
+  expect(button(item, "Stop this session. It starts again when someone opens it.")).not.toBeNull();
+});
+
+const menuButton = (item: HTMLElement) =>
+  item.querySelector('button[aria-label="More actions"]') as HTMLButtonElement | null;
+
+const openMenu = (item: HTMLElement) => {
+  menuButton(item)!.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }),
+  );
+  flushSync();
+};
+
+const infoButton = (item: HTMLElement) =>
+  item.querySelector('button[aria-label="Why no action"]') as HTMLButtonElement | null;
+
+test("the origin icon has its label", () => {
+  const item = show(one({ origin: "background" }));
+  const icon = item.querySelector('[role="img"][aria-label="Background session"]')!;
+  expect(icon).not.toBeNull();
+  expect(icon.getAttribute("title")).toBe("Background session");
+  expect(item.querySelector('[role="img"][aria-label$="session"], [role="img"][aria-label="Script"]')).not.toBeNull();
+  expect(item.querySelector("[data-session-title]")!.parentElement!.contains(icon)).toBe(true);
+  expect(show(one()).querySelector('[aria-label="Server session"]')).toBeNull();
+});
+
+test("a stopped server session shows the Remote Control icon with a gray dot", () => {
+  const item = show(one({ origin: "server", remoteControl: true }));
+  const icon = item.querySelector('[role="img"][aria-label^="Remote Control."]')!;
+  expect(icon.getAttribute("aria-label")).toBe("Remote Control. Not running");
+  expect(icon.querySelector("span")!.className).toContain("bg-muted-foreground/50");
+});
+
+test("Open in Claude is in the overflow menu", () => {
+  const spy = vi.spyOn(window, "open").mockReturnValue(null);
+  const item = show(one({ claudeUrl: "https://claude.ai/code/session_abcdefghij" }));
+  openMenu(item);
+  const entry = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (node) => node.textContent?.trim() === "Open in Claude",
+  ) as HTMLElement;
+  expect(entry).toBeDefined();
+  expect(entry.getAttribute("aria-label")).toBe("Open in Claude (opens in a new tab)");
+  entry.click();
+  expect(spy).toHaveBeenCalledWith("https://claude.ai/code/session_abcdefghij", "_blank", "noopener,noreferrer");
+  spy.mockRestore();
+});
+
+test("no overflow menu without an address", () => {
+  expect(menuButton(show(one()))).toBeNull();
+});
+
+test("no overflow menu for an address that is not a claude.ai session", () => {
+  expect(menuButton(show(one({ claudeUrl: "javascript:alert(1)" })))).toBeNull();
+  document.body.innerHTML = "";
+  expect(menuButton(show(one({ claudeUrl: "https://evil.example/code/session_abcdefghij" })))).toBeNull();
+});
+
+const reasonOf = async (item: HTMLElement) => {
+  const info = infoButton(item)!;
+  info.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }),
+  );
+  info.click();
+  await settle();
+  return document.body.textContent;
+};
+
+test("the info button gives the reason", async () => {
+  const item = show(one({ origin: "terminal", remoteControl: true, live: { status: "idle", remoteControl: true } }), {
+    canWrite: true,
+  });
+  expect(infoButton(item)).not.toBeNull();
+  expect(await reasonOf(item)).toContain("It runs in a terminal. Stop it there.");
+});
+
+test("a reader sees no info button", () => {
+  expect(
+    infoButton(show(one({ origin: "terminal", remoteControl: true, live: { status: "idle", remoteControl: true } }))),
+  ).toBeNull();
+});
+
+test("a new node's row without an origin gets the generic reason", async () => {
+  const item = show(one({ remoteControl: true, live: { status: "idle", remoteControl: true } }), { canWrite: true });
+  expect(infoButton(item)).not.toBeNull();
+  expect(await reasonOf(item)).toContain("This session has no action here.");
+});
+
+test("an older node's row (no remoteControl) gets no info button", () => {
+  expect(infoButton(show(one({ live: { status: "idle", remoteControl: true } }), { canWrite: true }))).toBeNull();
 });

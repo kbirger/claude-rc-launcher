@@ -36,6 +36,18 @@ export const SSH_APPROVE_IDLE_TIMEOUT_SECONDS = 90;
 const SSH_APPROVE_RE = /^\/(?:cli\/)?api\/ssh\/grants\/[^/]+\/approve$/;
 
 /**
+ * Starting a background session takes up to about 120 s on the node, and the hub waits up to 150 s for it
+ * (`BACKGROUND_TIMEOUT_MS` in hosts/api/forward.ts). So `POST .../sessions/<id>/background` gets 155 s, above that wait and below Bun's
+ * maximum of 255 s. It applies to the browser-to-hub request and to the hub-to-node request.
+ * Stopping a session (`.../sessions/<id>/stop`) takes up to about 15 s on the node, and the hub waits 60 s for it
+ * (`STOP_TIMEOUT_MS`). It reuses the same limit, which is above that wait.
+ */
+export const BACKGROUND_IDLE_TIMEOUT_SECONDS = 155;
+
+const BACKGROUND_PATH_RE =
+  /^\/(?:cli\/)?api\/(?:hosts\/[^/]+\/)?instances\/[0-9a-f]{12}\/sessions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:background|stop)$/;
+
+/**
  * An event stream sends nothing between events (only a keepalive every 15 s), so it must not hit the idle limit.
  * `/api/events` and `/cli/api/events` carry the update stream. `/api/sessions/events` carries the browser session list.
  * The CLI has no sessions stream.
@@ -59,6 +71,8 @@ export function withLongUpdates(
       (pathname.endsWith("/restart") ? req.method === "POST" : req.method === "PATCH")
     )
       server.timeout(req, seconds);
+    else if (req.method === "POST" && BACKGROUND_PATH_RE.test(pathname))
+      server.timeout(req, BACKGROUND_IDLE_TIMEOUT_SECONDS);
     else if (
       GITHUB_PATH_RE.test(pathname) &&
       ((req.method === "GET" && pathname.endsWith("/repos")) || (req.method === "POST" && pathname.endsWith("/login")))

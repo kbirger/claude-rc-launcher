@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { GlobalSession } from "./api";
 import {
   ago,
+  backgroundOffer,
   humanSize,
   joinPath,
   lastSegments,
@@ -12,6 +13,10 @@ import {
   sessionState,
   sessionTitle,
   sessionsHref,
+  stopOffer,
+  noActionReason,
+  originLabel,
+  safeClaudeUrl,
   showHidden,
   touchedRows,
   worktreeName,
@@ -258,4 +263,91 @@ test("globalMatches also matches the node name and the instance name", async () 
   expect(globalMatches(text, "proj")).toBe(true);
   expect(globalMatches(text, "zzz")).toBe(false);
   expect(globalMatches(text, "")).toBe(true);
+});
+
+test("backgroundOffer", () => {
+  const base = { id: "s1", root: "/p", startedAt: "", lastActiveAt: "" };
+  expect(backgroundOffer(base)).toBe("start");
+  expect(backgroundOffer({ ...base, live: { remoteControl: false } })).toBe("restart");
+  expect(backgroundOffer({ ...base, live: { remoteControl: true } })).toBeUndefined();
+  expect(backgroundOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5" })).toBeUndefined();
+});
+
+test("stopOffer", () => {
+  const base = { id: "s1", root: "/p", startedAt: "", lastActiveAt: "" };
+  expect(stopOffer({ ...base, live: { remoteControl: true, background: true } })).toBe("background");
+  expect(stopOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5", live: { remoteControl: true } })).toBe(
+    "server",
+  );
+  expect(stopOffer({ ...base, live: { remoteControl: false } })).toBeUndefined();
+  expect(
+    stopOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5", live: { remoteControl: false } }),
+  ).toBeUndefined();
+  expect(stopOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5" })).toBeUndefined();
+  expect(stopOffer(base)).toBeUndefined();
+});
+
+const plain = { id: "s1", root: "/p", startedAt: "", lastActiveAt: "" };
+const v5 = "2c82c1e2-c87f-5ad0-8721-058760173de5";
+
+test("without origin the id rule decides", () => {
+  expect(backgroundOffer({ ...plain, id: v5 })).toBeUndefined();
+  expect(backgroundOffer(plain)).toBe("start");
+  expect(stopOffer({ ...plain, id: v5, live: { remoteControl: true } })).toBe("server");
+});
+
+test("origin server decides the offers", () => {
+  const server = { ...plain, origin: "server" as const };
+  expect(backgroundOffer(server)).toBeUndefined();
+  expect(stopOffer({ ...server, live: { remoteControl: true } })).toBe("server");
+  // A version 5 id does not decide when the origin says otherwise.
+  expect(backgroundOffer({ ...plain, id: v5, origin: "terminal" })).toBe("start");
+  expect(stopOffer({ ...plain, id: v5, origin: "terminal", live: { remoteControl: true } })).toBeUndefined();
+});
+
+test("noActionReason: a server session that is not running", () => {
+  expect(noActionReason({ ...plain, origin: "server" })).toBe(
+    "Its server starts it when you open it in the Claude app.",
+  );
+});
+
+test("noActionReason: a live terminal session with Remote Control", () => {
+  expect(noActionReason({ ...plain, origin: "terminal", live: { remoteControl: true } })).toBe(
+    "It runs in a terminal. Stop it there.",
+  );
+});
+
+test("noActionReason: any other case", () => {
+  expect(noActionReason({ ...plain, origin: "script", live: { remoteControl: true } })).toBe(
+    "This session has no action here.",
+  );
+  expect(noActionReason({ ...plain, origin: "server", live: { remoteControl: true } })).toBe(
+    "This session has no action here.",
+  );
+});
+
+test("originLabel names the four origins", () => {
+  expect(originLabel("server")).toBe("Server session");
+  expect(originLabel("background")).toBe("Background session");
+  expect(originLabel("terminal")).toBe("Terminal session");
+  expect(originLabel("script")).toBe("Script");
+  expect(originLabel(undefined)).toBeUndefined();
+});
+
+test("safeClaudeUrl accepts only a claude.ai session address", () => {
+  const good = "https://claude.ai/code/session_abcdefghij123";
+  expect(safeClaudeUrl(good)).toBe(good);
+  expect(safeClaudeUrl(`https://claude.ai/code/session_${"a".repeat(64)}`)).toBeDefined();
+  expect(safeClaudeUrl("javascript:alert(1)")).toBeUndefined();
+  expect(safeClaudeUrl("https://evil.example/code/session_abcdefghij123")).toBeUndefined();
+  expect(safeClaudeUrl("https://claude.ai.evil.com/code/session_abcdefghij123")).toBeUndefined();
+  expect(safeClaudeUrl(`${good}/x`)).toBeUndefined();
+  expect(safeClaudeUrl(`${good}?next=x`)).toBeUndefined();
+  expect(safeClaudeUrl(`${good}\n`)).toBeUndefined();
+  expect(safeClaudeUrl("http://claude.ai/code/session_abcdefghij123")).toBeUndefined();
+  expect(safeClaudeUrl("https://claude.ai/code/session_short")).toBeUndefined();
+  expect(safeClaudeUrl(`https://claude.ai/code/session_${"a".repeat(65)}`)).toBeUndefined();
+  expect(safeClaudeUrl(undefined)).toBeUndefined();
+  expect(safeClaudeUrl(42)).toBeUndefined();
+  expect(safeClaudeUrl({ toString: () => good })).toBeUndefined();
 });

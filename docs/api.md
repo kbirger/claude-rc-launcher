@@ -63,6 +63,41 @@ Event route of a node. The hub opens it for each node, with the same authenticat
   event, and each line sends a `log` event. The node sends keepalive comments. A node accepts 8 open connections.
   The ninth gets 429.
 
+### Start a session in the background
+
+`POST /api/hosts/<id>/instances/<instance>/sessions/<session id>/background` on the hub starts a session as a Claude Code background session with Remote Control on. The CLI uses the same path under `/cli/api`. The role `write` is needed. The body is `{ "restart": true }` or `{}`. If a process holds the session, send `restart: true`. The node then stops that process first. Without it, the node refuses a session that a process holds. The hub writes an audit line with `action=background`.
+
+A node serves the same route at `POST /api/instances/<instance>/sessions/<session id>/background`. The call can take about 120 seconds, so the hub waits up to 150 seconds for the node.
+
+If the session runs in the background, the answer is 200 `{ "short": "<8 hex>" }`. The short id is the first 8 characters of the session id. Any other answer is a status with `{ "error": "<text>" }`:
+
+- 400 for a body that is not valid.
+- 409 when the session belongs to a Remote Control server, is already remote controlled, or has a start or a stop in progress. A session that a process holds also gets 409 unless `restart` is true.
+- 501 when the node cannot do it. These are the cases:
+  - A user-scope node without lingering.
+  - An instance without a `claude` program.
+  - A node whose instance backend does not have the methods for background sessions.
+  - A platform other than Linux and Windows.
+- 502 or 500 after a failed step.
+
+### Stop a session
+
+`POST /api/hosts/<id>/instances/<instance>/sessions/<session id>/stop` on the hub stops one live session. The CLI uses the same path under `/cli/api`. The role `write` is needed. The call has no body. The hub writes an audit line with `action=stop`. The hub waits up to 60 seconds for the node.
+
+A node serves the same route at `POST /api/instances/<instance>/sessions/<session id>/stop`. The node decides from the live session file. For a background session (`kind: bg`), it runs `claude stop`. For a session of a `claude remote-control` server, it sends SIGTERM to the process, and SIGKILL after 10 seconds. Before any signal, it checks the process start time, the owner and the program. The node writes one log line, `stop session=<id> status=<n>`, for every outcome.
+
+If the process is gone, the answer is 200 `{ "stopped": true }`. Any other answer is a status with `{ "error": "<text>" }`:
+
+- If the session is not live, 409 `This session is not running.`
+- If the session is a live terminal session, 409 `This session cannot be stopped from here.`
+- If an identity check fails, 409 `The session's process changed. Try again.` A live process without a start time gets this answer too.
+- If a start or a stop of the same session runs, 409 `Another action for this session is already running.` Start and stop share one lock for each session.
+- If the process is still live after the waits, 500 `The session did not stop.` After `claude stop`, the wait is 15 seconds. After the signals, the waits are 10 plus 5 seconds.
+- If `claude stop` fails, 502 `Claude Code could not stop the background session.`
+- For a platform other than Linux and Windows, or for an instance without a `claude` program, 501 `Background sessions are not available on this host.`
+
+The live part of each session in the session list has the field `background`. It is `true` for a live session whose session file has `kind: bg`. The web uses it to show the stop button.
+
 ## The list of all sessions
 
 `GET /api/sessions` on the hub (and `GET /cli/api/sessions` for the CLI) lists the sessions of every instance on every host. The role `read` is enough. The hub answers from its own store, which holds the last list of each host. It calls no node, so a node that is down does not slow the answer. The hub does not sort the rows. The answer is:
@@ -74,7 +109,13 @@ Event route of a node. The hub opens it for each node, with the same authenticat
 }
 ```
 
-The fields of a session are the fields of `GET /instances/:id/sessions`, plus `instance` and `host`. The `status` of a host is one of these:
+The fields of a session are the fields of `GET /instances/:id/sessions`, plus `instance` and `host`. The node adds three fields to each session. The hub passes them on without a change. The list of one instance, `GET /instances/:id/sessions`, has the same three fields.
+
+- `origin` says how the session started. It is `server` for a session of a `claude remote-control` server (a version 5 id). For a live session with a version 5 id, the live file decides. With `entrypoint: sdk-cli` the session is `server`, the same fact that the stop checks. With another entrypoint, or none, a terminal resumed the session, and it is `terminal`. It is `background` for a background session. Its live file has `kind: bg`, or `~/.claude/jobs` has a job with its id. It is `terminal` for a session that a terminal started (first transcript record with `entrypoint: cli`). It is `script` for a script (`entrypoint: sdk-cli` and a version 4 id). If none of these applies, the field is absent. An older node does not send it.
+- `remoteControl` is `true` for every server session, running or not, and for a live session that has a connection. Otherwise it is `false`.
+- `claudeUrl` is `https://claude.ai/code/session_<id>`. If the node does not know a valid claude.ai id, it sends no link. The web shows a link only for an address of exactly this form. A server session that the node never saw running has no link.
+
+The `status` of a host is one of these:
 
 - `ok`: the list of the host is in the rows.
 - `offline`: the node watcher says the node is not online. The host has no rows, and `error` gives the reason.

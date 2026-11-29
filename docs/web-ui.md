@@ -31,6 +31,27 @@ What you see depends on your role. A `read` user sees the lists, logs and files,
 
 The Sessions view is the first page. It lists the sessions of every instance on every host. Running sessions come first (busy before idle), and the other sessions follow, newest first. Each row shows the name of the session, its state, the host and the instance, and the details.
 
+Each row has an icon before the name. It shows how the session started. Hold the pointer over it to read the word, or let a screen reader say it. The session view shows the same icon and the word.
+
+- A server icon means a server session, one that a `claude remote-control` server created.
+- A stack icon means a background session.
+- A terminal icon means a terminal session.
+- A code icon means a script.
+
+An older node does not send the origin. Its rows have no icon.
+
+A session with Remote Control shows a computer icon with a status dot. Every server session shows it. If the session is not running, the dot is gray.
+
+If Claude knows the claude.ai address of a session, the row has the menu item "Open in Claude" in its overflow menu. The session view has a link with the same words. Both open the session on claude.ai in a new tab. Every role sees it.
+
+A writer sees an info button on a row that has no play and no stop button. A tap shows one sentence that says why:
+
+- A server session that is not running gets `Its server starts it when you open it in the Claude app.`
+- A terminal session with Remote Control gets `It runs in a terminal. Stop it there.`
+- Any other session gets `This session has no action here.`
+
+The session view shows the same sentence in the place of the buttons.
+
 If you have more than one host, a Nodes button shows above the list on the Sessions view and on the Instances view. It says "Nodes: all", the name of the one selected host, or a count such as "Nodes: 2 of 5". A tap opens a menu with a checkbox for each host. The menu stays open while you tick hosts, and it scrolls if the list is long. "All nodes" clears the selection. With no host ticked, the views show all hosts. The tab keeps the selection, and both views use it. Each host has a status dot: green for ok, yellow for restarting, and red for a host that does not answer. Such a host stays in the menu.
 
 The Sessions page does not poll. When it opens, it opens a sessions stream (a server-sent event stream) to the hub. The stream sends the stored lists at once, and then each change as it happens. A session that starts, ends or turns busy shows up within seconds. A pull to refresh reads the list from the hub again. A return to the tab does not, because the stream keeps the data.
@@ -210,6 +231,64 @@ If a server starts without `--no-create-session-in-dir`, its sessions survive a 
 To restart a server, press Restart on the instance card. The button asks you first. A paused instance has no Restart button, so resume it first. Open the session on claude.ai after the restart.
 
 If the setting "Create a session at start" is off, the unit has `--no-create-session-in-dir`. In that case claude.ai archives the sessions at each stop, and none of them comes back. A server with that flag also refuses to start while its folder holds a recoverable session. To recover sessions, turn the setting on in the settings of the instance. The change restarts the instance.
+
+## Start a session in the background
+
+A session that is not remote controlled has the action "Start in background with Remote Control". The action is a play button in the session view and on each row of the session list. The node then runs the session as a Claude Code background session with Remote Control on. After that, you can reach the session from claude.ai or the Claude app. The session keeps its id and its history. You need the role `write`.
+
+The action has two cases:
+
+- The session is inactive. No process holds it. The node starts it at once and asks nothing.
+- The session is active. A process holds it, and that process is not remote controlled. The dialog warns you first. The node must stop that process and start the session again. A reply in progress stops, and work that the process did not save is lost. If the session is busy, the dialog says so. Press "Stop and restart" to go on.
+
+These sessions do not get the action:
+
+- A session that a `claude remote-control` server created. Its id has `5` as the first digit of the third group. If you open such a session on claude.ai, its server brings it back. A second process for the same transcript competes with the server.
+- A session that is already remote controlled.
+
+Every other session gets the action. This includes an inactive session that had Remote Control before.
+
+For a session that a process holds, the action always opens the restart dialog first. Without the restart from that dialog, the node answers 409.
+
+The node needs the folder of the session to be trusted. If the folder is not trusted, the node adds it. A trusted instance folder covers the session folders below it.
+
+### Platforms
+
+On Linux, the node writes one persistent unit for each instance user. Its name is `claude-rc-daemon-<user>.service`. The unit has `KillMode=process`, so background sessions survive a node restart or an Update. The unit is the Claude Code daemon for all `claude --bg` work of that user on the host, not only for the sessions of the node. A node in user scope needs lingering for the instance user. If lingering is off, the action answers 501.
+
+On Windows, no unit is needed. Claude Code starts its own daemon outside the agent service. Suppose the service account of the Windows node is an administrator. Then background sessions always run with the restricted token, also for `(admin)` instances. The reason is that one daemon serves the account.
+
+### After a reboot
+
+A reboot ends the background sessions. Afterwards, each one shows as inactive. Press the same action to start it again. It comes back with the same claude.ai URL and its history.
+
+### Limits
+
+- SSH delegation does not work in these sessions. The daemon is shared by all instances of one user, so a background session does not get the SSH control socket of an instance.
+- After you run `claude stop` on a background session, claude.ai cannot reach it. It can reach it again after the next resume, for example with this action.
+- On Linux, the restart of a live session needs the native install of Claude Code. Before the node stops a process, it checks that the program of the process is in the folder of the instance user's `claude` program. The node refuses a process of another install with 409.
+
+## Stop a session
+
+A live background session and a live server session have a stop button. The button is in the session view and on each row of the session list. You need the role `write`. There is no dialog before Stop. The transcript is kept. A reply in progress stops. The play button or the next use brings the session back. While a call runs, its button is disabled. After a success, the session list updates the row by itself.
+
+These live sessions get a stop button:
+
+- A background session. Its tooltip is "Stop this session".
+- A session of a `claude remote-control` server. Its tooltip tells you that someone who opens the session starts it again.
+
+A terminal session gets no stop button. That includes a terminal that resumed a session of a server. The same holds for a session that is not live.
+
+What Stop does:
+
+- For a background session, the node runs `claude stop`. The process ends, and claude.ai archives the session record. The transcript stays. Press play to start the session again. It comes back with the same claude.ai URL and its history.
+- For a server session, the node ends its process. The server starts the session again the next time someone opens it or sends it a message on claude.ai. Only an archive on claude.ai keeps the session down, and the node cannot archive.
+
+The session view shows the result in the same alert as the start button. The text is "The session is stopped." A server session adds a note that it starts again on the next use.
+
+A start and a stop for the same session share one lock. If one of them runs, the other one fails with the text "Another action for this session is already running."
+
+Stop works on one session. To end all sessions of a server, stop the instance.
 
 ## Sessions and files
 

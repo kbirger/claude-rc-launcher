@@ -1,5 +1,7 @@
+import { isServerSessionId } from "./background/stop";
+import { claudeUrlOf } from "./claudeurl";
 import type { LiveInfo } from "./live";
-import { chooseName, nameInfoOf, tidy } from "./names";
+import { chooseName, nameInfoOf, tidy, transcriptBridgeId } from "./names";
 import type { NameInfo } from "./names";
 import { scan } from "./scan";
 import type { Found } from "./scan";
@@ -7,13 +9,17 @@ import { Session } from "./Session";
 import type { SessionCatalog, SessionSummary } from "./SessionCatalog";
 import { SESSION_ID } from "./transcript";
 
+/** A version 4 uuid: the id that Claude Code gives a session it starts itself. */
+const V4_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4/;
+
 /** At most this many transcripts are read for names at once, so that a big folder stays under the open-file limit. */
 const NAME_READS = 8;
 
 /** The `live` field of a session summary, copied field by field: nothing else from the running-session file reaches the answer. */
-export function liveOf(info: LiveInfo): { status?: string; remoteControl: boolean } {
-  const live: { status?: string; remoteControl: boolean } = { remoteControl: info.remoteControl };
+export function liveOf(info: LiveInfo): { status?: string; remoteControl: boolean; background?: true } {
+  const live: { status?: string; remoteControl: boolean; background?: true } = { remoteControl: info.remoteControl };
   if (info.status !== undefined) live.status = info.status;
+  if (info.background === true) live.background = true;
   return live;
 }
 
@@ -74,6 +80,7 @@ export class InstanceSessions {
   /** List the sessions of the folder, newest first. All are listed. Only a running session (`live`) shows whether it uses Remote Control. */
   async list(): Promise<SessionSummary[]> {
     const live = await this.catalog.readLive(this.home).catch(() => undefined);
+    const jobs = await this.catalog.readJobs(this.home).catch(() => new Map<string, never>());
     const fs = this.catalog.fs;
     const found = await scan({ home: this.home, path: this.path, fs });
 
@@ -119,8 +126,10 @@ export class InstanceSessions {
           root: item.root,
           startedAt: first?.startedAt ?? item.startedAt ?? lastActiveAt,
           lastActiveAt,
+          remoteControl: false,
         };
         const liveInfo = live?.get(item.id);
+        const job = jobs.get(item.id);
         // The order of the sources is chooseName (names.ts). The name memory then decides: a name that the launcher
         // learned from a better source stays, also after `/compact`.
         const liveName = tidy(liveInfo?.name);
@@ -153,6 +162,32 @@ export class InstanceSessions {
 
         // Field by field: nothing else from the running-session file reaches the answer.
         if (liveInfo) sessionSummary.live = liveOf(liveInfo);
+
+        // The first fact that applies decides the origin. A server session always uses Remote Control. A live v5
+        // session counts as a server session only with the live entrypoint "sdk-cli", the fact that the stop checks
+        // (background/stop.ts): a terminal that ran `claude --resume <v5 id>` has the same id.
+        const origin = isServerSessionId(item.id)
+          ? liveInfo && liveInfo.entrypoint !== "sdk-cli"
+            ? "terminal"
+            : "server"
+          : liveInfo?.background === true || job
+            ? "background"
+            : item.entrypoint === "cli"
+              ? "terminal"
+              : item.entrypoint === "sdk-cli" && V4_ID.test(item.id)
+                ? "script"
+                : undefined;
+        if (origin) sessionSummary.origin = origin;
+        sessionSummary.remoteControl = origin === "server" || liveInfo?.remoteControl === true;
+
+        // The first source whose bridge id gives an address wins: the running file, the chain store, the job, the
+        // transcript. A bad id in one source does not hide a good one in the next. The transcript is read only when needed.
+        const claudeUrl =
+          claudeUrlOf(liveInfo?.bridgeId) ??
+          claudeUrlOf(await this.catalog.chains.bridgeOf(item.id)) ??
+          claudeUrlOf(job?.bridgeId) ??
+          claudeUrlOf(await transcriptBridgeId(fs, item, this.catalog.names));
+        if (claudeUrl) sessionSummary.claudeUrl = claudeUrl;
 
         if (item.branch) sessionSummary.branch = item.branch;
         if (earlier?.length)

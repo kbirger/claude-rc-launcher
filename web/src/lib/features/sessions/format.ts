@@ -148,7 +148,14 @@ export function sessionState(session: Session): {
   title: string;
   remoteControl: boolean;
 } {
-  if (!session.live) return { live: false, busy: false, label: "offline", title: "Not running", remoteControl: false };
+  if (!session.live)
+    return {
+      live: false,
+      busy: false,
+      label: "offline",
+      title: "Not running",
+      remoteControl: session.remoteControl === true,
+    };
   // Only the two known statuses are named. No status, or any other value (another node version), is "Running" alone.
   const status = session.live.status === "busy" ? "busy" : session.live.status === "idle" ? "idle" : "";
   return {
@@ -156,6 +163,47 @@ export function sessionState(session: Session): {
     busy: status === "busy",
     label: "live",
     title: status ? `Running, ${status}` : "Running",
-    remoteControl: session.live.remoteControl,
+    remoteControl: session.remoteControl ?? session.live.remoteControl,
   };
 }
+
+const V5_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5/;
+/** A server session: the origin says so. A node that sends no origin (older) is judged by the id: a version 5 id is the id of a session that a Remote Control server created. */
+const isServerSession = (session: Session): boolean =>
+  session.origin ? session.origin === "server" : V5_ID.test(session.id);
+
+/** The background action of a session. `undefined`: none (it has Remote Control, or it is a server session). `restart`: a live session, which the launcher must stop first. */
+export function backgroundOffer(session: Session): "start" | "restart" | undefined {
+  if (session.live?.remoteControl || isServerSession(session)) return undefined;
+  return session.live ? "restart" : "start";
+}
+
+/** The stop action of a session. `background`: a live session that the launcher started in the background. `server`: a live server session with Remote Control, which the server starts again when someone opens it. `undefined`: none. */
+export function stopOffer(session: Session): "background" | "server" | undefined {
+  if (!session.live) return undefined;
+  if (session.live.background) return "background";
+  return session.live.remoteControl && isServerSession(session) ? "server" : undefined;
+}
+
+/** Why a session has neither a play nor a stop action. Call it only when `backgroundOffer` and `stopOffer` are both `undefined`. */
+export function noActionReason(session: Session): string {
+  if (session.origin === "server" && !session.live) return "Its server starts it when you open it in the Claude app.";
+  if (session.origin === "terminal" && session.live?.remoteControl) return "It runs in a terminal. Stop it there.";
+  return "This session has no action here.";
+}
+
+const ORIGIN_LABELS = {
+  server: "Server session",
+  background: "Background session",
+  terminal: "Terminal session",
+  script: "Script",
+} as const;
+
+/** The name of an origin for a tooltip and a screen reader, or undefined without an origin. */
+export const originLabel = (origin: Session["origin"]): string | undefined =>
+  origin ? ORIGIN_LABELS[origin] : undefined;
+
+const CLAUDE_URL = /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{10,64}$/;
+/** The claude.ai address of a session, only when it is exactly `https://claude.ai/code/session_<id>`. The hub passes node rows on unchanged, so any other value (`javascript:`, another host) gives undefined. */
+export const safeClaudeUrl = (value: unknown): string | undefined =>
+  typeof value === "string" && CLAUDE_URL.test(value) ? value : undefined;

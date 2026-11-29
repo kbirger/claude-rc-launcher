@@ -6,7 +6,7 @@ import { fakeTimers } from "../faketimers";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
-const sess = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({ id, root: "/r", startedAt: iso(T0), lastActiveAt: iso(T0), ...over });
+const sess = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({ id, root: "/r", startedAt: iso(T0), lastActiveAt: iso(T0), remoteControl: false, ...over });
 const inst = (id: string) => ({ id, path: `/srv/${id}`, name: `n-${id}`, state: "active", startedAt: null });
 
 type Parts = {

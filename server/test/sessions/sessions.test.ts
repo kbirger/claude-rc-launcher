@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { JobInfo } from "../../src/sessions/jobs";
 import type { LiveInfo } from "../../src/sessions/live";
 import { newNameCache } from "../../src/sessions/names";
 import type { NameCache } from "../../src/sessions/names";
@@ -191,6 +192,7 @@ describe("sessions", () => {
         branch: "main",
         startedAt: "2026-01-01T00:00:00.000Z",
         lastActiveAt: "2026-01-02T00:00:00.000Z",
+        remoteControl: false,
       },
     ]);
   });
@@ -516,6 +518,184 @@ describe("live sessions", () => {
 
   test("without the live option no session is live", async () => {
     expect((await list()).every((sessionSummary) => sessionSummary.live === undefined)).toBe(true);
+  });
+});
+
+describe("origin, Remote Control and claude.ai address", () => {
+  const V5 = "33333333-3333-5333-8333-333333333333";
+  const V4 = "44444444-4444-4444-8444-444444444444";
+  const BRIDGE = "cse_abcdefghij123";
+  const URL_OF = "https://claude.ai/code/session_abcdefghij123";
+
+  const one = async (
+    id: string,
+    options: { lines?: string[]; live?: LiveInfo; jobs?: [string, JobInfo][]; chain?: string } = {},
+    entrypoint?: string,
+  ) => {
+    const file = `${proj("-work-proj")}/${id}.jsonl`;
+    const catalog = new SessionCatalog({
+      fs: fakeFs({ [file]: { lines: [user(PATH, entrypoint ? { entrypoint } : {}), ...(options.lines ?? [])] } }),
+      names: newNameCache(),
+      live: () => Promise.resolve(options.live ? new Map([[id, options.live]]) : new Map()),
+      jobs: () => Promise.resolve(new Map(options.jobs ?? [])),
+    });
+    if (options.chain) await catalog.chains.observe([[options.chain, id]]);
+    return defined((await catalog.instance({ home: HOME, path: PATH }).list())[0]);
+  };
+
+  test("a v5 session is a server session with Remote Control", async () => {
+    const out = await one(V5, {}, "sdk-cli");
+    expect(out.origin).toBe("server");
+    expect(out.remoteControl).toBe(true);
+  });
+
+  test("a live v5 session that a terminal resumed is a terminal session", async () => {
+    const out = await one(V5, { live: { remoteControl: true, entrypoint: "cli" } }, "sdk-cli");
+    expect(out.origin).toBe("terminal");
+    expect(out.remoteControl).toBe(true);
+    // The stop needs the live entrypoint "sdk-cli": without one the session is not a server child either.
+    expect((await one(V5, { live: { remoteControl: true } }, "sdk-cli")).origin).toBe("terminal");
+    expect((await one(V5, { live: { remoteControl: false, entrypoint: "cli" } })).remoteControl).toBe(false);
+  });
+
+  test("a live v5 server child and a v5 session that is not live are server sessions", async () => {
+    expect((await one(V5, { live: { remoteControl: true, entrypoint: "sdk-cli" } }, "sdk-cli")).origin).toBe("server");
+    expect((await one(V5, {}, "cli")).origin).toBe("server");
+  });
+
+  test("the live entrypoint does not reach the answer", async () => {
+    const out = await one(V5, { live: { remoteControl: true, entrypoint: "cli" } }, "sdk-cli");
+    expect(Object.keys(defined(out.live)).sort()).toEqual(["remoteControl"]);
+    expect(JSON.stringify(out)).not.toContain("entrypoint");
+  });
+
+  test("a background job wins over a terminal entrypoint", async () => {
+    const out = await one(V4, { jobs: [[V4, {}]] }, "cli");
+    expect(out.origin).toBe("background");
+    const live = await one(V4, { live: { remoteControl: false, background: true } }, "cli");
+    expect(live.origin).toBe("background");
+    expect(live.remoteControl).toBe(false);
+  });
+
+  test("a cli session is a terminal session", async () => {
+    const out = await one(V4, { live: { remoteControl: true } }, "cli");
+    expect(out.origin).toBe("terminal");
+    expect(out.remoteControl).toBe(true);
+    expect((await one(V4, {}, "cli")).remoteControl).toBe(false);
+  });
+
+  test("an sdk-cli v4 session is a script", async () => {
+    expect((await one(V4, {}, "sdk-cli")).origin).toBe("script");
+  });
+
+  test("an sdk-cli session with an id that is not v4 or v5 has no origin", async () => {
+    expect("origin" in (await one("11111111-1111-1111-8111-111111111111", {}, "sdk-cli"))).toBe(false);
+  });
+
+  test("a session with no facts has no origin", async () => {
+    const out = await one(V4);
+    expect("origin" in out).toBe(false);
+    expect(out.remoteControl).toBe(false);
+  });
+
+  test("the live bridge id gives the address", async () => {
+    const out = await one(V4, {
+      live: { remoteControl: true, bridgeId: BRIDGE },
+      jobs: [[V4, { bridgeId: "cse_zzzzzzzzzz1" }]],
+    });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("the chains store gives the address of a stopped server session", async () => {
+    expect((await one(V5, { chain: BRIDGE })).claudeUrl).toBe(URL_OF);
+  });
+
+  test("a job gives the address", async () => {
+    expect((await one(V4, { jobs: [[V4, { bridgeId: BRIDGE }]] })).claudeUrl).toBe(URL_OF);
+    const bridged = rec({ type: "bridge-session", sessionId: V4, bridgeSessionId: "session_abcdefghij123" });
+    expect((await one(V4, { lines: [bridged] })).claudeUrl).toBe(URL_OF);
+  });
+
+  test("a junk live bridge id does not hide the address of the chains store", async () => {
+    const out = await one(V4, { live: { remoteControl: true, bridgeId: "bad" }, chain: BRIDGE });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("a junk bridge id in the chains store does not hide the address of a job", async () => {
+    const out = await one(V4, { chain: "cse_bad", jobs: [[V4, { bridgeId: BRIDGE }]] });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("a junk job bridge id does not hide the address of the transcript", async () => {
+    const bridged = rec({ type: "bridge-session", sessionId: V4, bridgeSessionId: "session_abcdefghij123" });
+    const out = await one(V4, { lines: [bridged], jobs: [[V4, { bridgeId: "junk" }]] });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("the chains store beats a job for the address", async () => {
+    const out = await one(V5, { chain: BRIDGE, jobs: [[V5, { bridgeId: "cse_zzzzzzzzzz1" }]] });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("a jobs reader that rejects leaves the list working", async () => {
+    const file = `${proj("-work-proj")}/${V4}.jsonl`;
+    const catalog = new SessionCatalog({
+      fs: fakeFs({ [file]: { lines: [user(PATH, { entrypoint: "cli" })] } }),
+      names: newNameCache(),
+      live: () => Promise.resolve(new Map()),
+      jobs: () => Promise.reject(new Error("EACCES")),
+    });
+    const out = await catalog.instance({ home: HOME, path: PATH }).list();
+    expect(out.map((session) => [session.id, session.origin])).toEqual([[V4, "terminal"]]);
+  });
+
+  test("the jobs are read once per list", async () => {
+    const files = Object.fromEntries(
+      [V4, V5, "55555555-5555-4555-8555-555555555555"].map((id) => [
+        `${proj("-work-proj")}/${id}.jsonl`,
+        { lines: [user(PATH, { entrypoint: "cli" })] },
+      ]),
+    );
+    let reads = 0;
+    const catalog = new SessionCatalog({
+      fs: fakeFs(files),
+      names: newNameCache(),
+      live: () => Promise.resolve(new Map()),
+      jobs: () => {
+        reads++;
+        return Promise.resolve(new Map([[V4, { bridgeId: BRIDGE }]]));
+      },
+    });
+    const out = await catalog.instance({ home: HOME, path: PATH }).list();
+    expect(out.length).toBe(3);
+    expect(reads).toBe(1);
+    await catalog.instance({ home: HOME, path: PATH }).list();
+    expect(reads).toBe(2);
+  });
+
+  test("no address without a source", async () => {
+    expect("claudeUrl" in (await one(V4))).toBe(false);
+    expect("claudeUrl" in (await one(V4, { live: { remoteControl: true, bridgeId: "bad" } }))).toBe(false);
+  });
+});
+
+describe("scan entrypoint", () => {
+  const scanOne = async (extra: object) => {
+    const file = `${proj("-work-proj")}/${ID1}.jsonl`;
+    const found = await scan({ home: HOME, path: PATH, fs: fakeFs({ [file]: { lines: [user(PATH, extra)] } }) });
+    return found.at(0);
+  };
+
+  test("scan keeps the entrypoint of the first record", async () => {
+    expect((await scanOne({ entrypoint: "sdk-cli" }))?.entrypoint).toBe("sdk-cli");
+  });
+
+  test("scan drops an entrypoint that is not a short string", async () => {
+    expect((await scanOne({}))?.entrypoint).toBeUndefined();
+    expect((await scanOne({ entrypoint: "" }))?.entrypoint).toBeUndefined();
+    expect((await scanOne({ entrypoint: 5 }))?.entrypoint).toBeUndefined();
+    expect((await scanOne({ entrypoint: "x".repeat(33) }))?.entrypoint).toBeUndefined();
+    expect((await scanOne({ entrypoint: "x".repeat(32) }))?.entrypoint).toBe("x".repeat(32));
   });
 });
 

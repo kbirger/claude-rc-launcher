@@ -10,6 +10,7 @@
     nodes?: string[];
     host?: string;
     instance?: string;
+    canWrite?: boolean;
     ontoggle?: (id: string) => void;
     onclear?: () => void;
   };
@@ -19,11 +20,21 @@
     nodes = [],
     host = "",
     instance = "",
+    canWrite = false,
     ontoggle = () => {},
     onclear = () => {},
   }: Props = $props();
 </script>
 
 <QueryClientProvider {client}>
-  <GlobalSessionList {hosts} {nodes} {host} {instance} now={Date.parse("2026-11-19T12:00:00Z")} {ontoggle} {onclear} />
+  <GlobalSessionList
+    {hosts}
+    {nodes}
+    {host}
+    {instance}
+    now={Date.parse("2026-11-19T12:00:00Z")}
+    {ontoggle}
+    {onclear}
+    {canWrite}
+  />
 </QueryClientProvider>

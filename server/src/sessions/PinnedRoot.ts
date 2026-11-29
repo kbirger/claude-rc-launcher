@@ -11,6 +11,10 @@ import { realpath, stat } from "node:fs/promises";
 import { dirname, join, posix, resolve, win32 as win32Path } from "node:path";
 import { HttpError } from "../shared/HttpError";
 import { absRefused, PathError, within } from "../shared/paths";
+import { startBackground } from "./background/start";
+import type { BackgroundDeps, BackgroundResult } from "./background/start";
+import { stopSession } from "./background/stop";
+import type { StopSessionDeps, StopSessionResult } from "./background/stop";
 import { ClaudeSettings } from "./ClaudeSettings";
 import { listIn } from "./files";
 import type { Download, Listing, Preview } from "./files";
@@ -104,6 +108,23 @@ export class PinnedRoot {
   /** The files that git shows as changed in the session folder since `since`. See gitchanges.ts. */
   changed(gitDeps: GitDeps, since: string): Promise<ChangedFile[]> {
     return changedIn({ ...gitDeps, real: this.real, label: this.session.root, since });
+  }
+
+  /** Resumes the session in the background, in its real root. See background/start.ts. */
+  background(
+    options: Omit<BackgroundDeps, "cwd" | "sessionId" | "trust"> & { trust: (real: string) => Promise<void> },
+    start: typeof startBackground = startBackground,
+  ): Promise<BackgroundResult> {
+    const real = this.real;
+    return start({ ...options, cwd: real, sessionId: this.session.id, trust: () => options.trust(real) });
+  }
+
+  /** Stops the live session, with its real root as the working folder. See background/stop.ts. */
+  stop(
+    options: Omit<StopSessionDeps, "cwd" | "sessionId">,
+    stop: typeof stopSession = stopSession,
+  ): Promise<StopSessionResult> {
+    return stop({ ...options, cwd: this.real, sessionId: this.session.id });
   }
 
   /** A preview of a file inside the session folder. */

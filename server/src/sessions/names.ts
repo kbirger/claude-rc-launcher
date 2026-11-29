@@ -23,6 +23,8 @@ interface CacheValue {
   mtimeMs: number;
   name: string | undefined;
   source?: NameSource;
+  /** The last `bridgeSessionId` of a `bridge-session` record in the head or tail window. */
+  bridgeId?: string;
 }
 export interface NameCache {
   get(file: string): CacheValue | undefined;
@@ -113,6 +115,16 @@ interface Titles {
   agent?: string;
 }
 const TITLE_KINDS = ['"custom-title"', '"ai-title"', '"agent-name"'];
+const BRIDGE_KIND = '"bridge-session"';
+const MAX_BRIDGE_ID = 256;
+
+/** The `bridgeSessionId` of a `bridge-session` record, only when it is a string of 1 to 256 characters. */
+function bridgeIdOf(record: Record<string, unknown>): string | undefined {
+  const id = record.bridgeSessionId;
+  return record.type === "bridge-session" && typeof id === "string" && id.length > 0 && id.length <= MAX_BRIDGE_ID
+    ? id
+    : undefined;
+}
 
 /** A title that is empty once whitespace is collapsed is ignored on purpose, so the next kind of name is used. */
 function takeTitle(titles: Titles, record: Record<string, unknown>): void {
@@ -125,10 +137,15 @@ function takeTitle(titles: Titles, record: Record<string, unknown>): void {
 }
 
 /** Read the head (to the first real prompt, at most 256 KB) and the tail (last 256 KB). Tail titles beat head titles of the same kind. */
-async function readName(fs: TranscriptFs, file: string): Promise<NameInfo | undefined> {
+async function readName(
+  fs: TranscriptFs,
+  file: string,
+): Promise<{ info: NameInfo | undefined; bridgeId: string | undefined }> {
   const head: Titles = {};
   const tail: Titles = {};
   let first: string | undefined;
+  let headBridge: string | undefined;
+  let tailBridge: string | undefined;
 
   try {
     let bytes = 0;
@@ -140,6 +157,7 @@ async function readName(fs: TranscriptFs, file: string): Promise<NameInfo | unde
 
       if (record) {
         takeTitle(head, record);
+        headBridge = bridgeIdOf(record) ?? headBridge;
         if (isCompactSummary(record)) limit = Math.max(limit, bytes + COMPACT_WINDOW);
         first = promptText(record);
       }
@@ -153,9 +171,13 @@ async function readName(fs: TranscriptFs, file: string): Promise<NameInfo | unde
   try {
     for (const line of (await fs.tail?.(file, NAME_WINDOW)) ?? []) {
       // Most tail lines are tool calls and results: skip them before the costly parse.
-      if (!TITLE_KINDS.some((item) => line.includes(item))) continue;
+      if (!TITLE_KINDS.some((item) => line.includes(item)) && !line.includes(BRIDGE_KIND)) continue;
       const record = parse(line);
-      if (record) takeTitle(tail, record);
+
+      if (record) {
+        takeTitle(tail, record);
+        tailBridge = bridgeIdOf(record) ?? tailBridge;
+      }
     }
   } catch {
     // keep what was found
@@ -166,22 +188,45 @@ async function readName(fs: TranscriptFs, file: string): Promise<NameInfo | unde
     return name ? { name, source } : undefined;
   };
 
-  return (
-    pick(tail.custom ?? head.custom, "custom") ??
-    pick(tail.ai ?? head.ai, "ai") ??
-    pick(tail.agent ?? head.agent, "agent") ??
-    pick(first, "prompt")
-  );
+  return {
+    info:
+      pick(tail.custom ?? head.custom, "custom") ??
+      pick(tail.ai ?? head.ai, "ai") ??
+      pick(tail.agent ?? head.agent, "agent") ??
+      pick(first, "prompt"),
+    bridgeId: tailBridge ?? headBridge,
+  };
+}
+
+/** The cache entry of a transcript: read once per file size and modification time. */
+async function entryOf(fs: TranscriptFs, found: Found, cache: NameCache): Promise<CacheValue> {
+  const hit = cache.get(found.file);
+  if (hit && hit.size === found.size && hit.mtimeMs === found.mtimeMs) return hit;
+  const { info, bridgeId } = await readName(fs, found.file);
+  const value: CacheValue = {
+    size: found.size,
+    mtimeMs: found.mtimeMs,
+    name: info?.name,
+    source: info?.source,
+    bridgeId,
+  };
+  cache.set(found.file, value);
+  return value;
 }
 
 /** The name of the transcript and where it came from. Cached by file size and modification time. */
 export async function nameInfoOf(fs: TranscriptFs, found: Found, cache: NameCache): Promise<NameInfo | undefined> {
-  const hit = cache.get(found.file);
-  if (hit && hit.size === found.size && hit.mtimeMs === found.mtimeMs)
-    return hit.name && hit.source ? { name: hit.name, source: hit.source } : undefined;
-  const info = await readName(fs, found.file);
-  cache.set(found.file, { size: found.size, mtimeMs: found.mtimeMs, name: info?.name, source: info?.source });
-  return info;
+  const value = await entryOf(fs, found, cache);
+  return value.name && value.source ? { name: value.name, source: value.source } : undefined;
+}
+
+/** The last Remote Control bridge id that a `bridge-session` record of the transcript names (the tail wins over the head). Same cache entry as `nameInfoOf`. */
+export async function transcriptBridgeId(
+  fs: TranscriptFs,
+  found: Found,
+  cache: NameCache,
+): Promise<string | undefined> {
+  return (await entryOf(fs, found, cache)).bridgeId;
 }
 
 /** The names that one session can have, from the places that know them. Each one is already tidy. */

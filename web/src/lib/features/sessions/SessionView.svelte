@@ -4,17 +4,35 @@
   import { onMount } from "svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import ArrowLeft from "@tabler/icons-svelte/icons/arrow-left";
+  import ExternalLink from "@tabler/icons-svelte/icons/external-link";
   import GitBranch from "@tabler/icons-svelte/icons/git-branch";
   import { Badge } from "#lib/components/ui/badge/index.js";
-  import { Button } from "#lib/components/ui/button/index.js";
+  import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
+  import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
+  import Play from "@tabler/icons-svelte/icons/player-play";
+  import Stop from "@tabler/icons-svelte/icons/player-stop";
   import FileBrowser from "./FileBrowser.svelte";
   import FilePreview from "./FilePreview.svelte";
+  import OriginIcon from "./OriginIcon.svelte";
   import TouchedList from "./TouchedList.svelte";
   import { SessionPermissions } from "../permissions";
   import { connectSessions } from "../../realtime/sessions";
-  import { ago, hostNotice, sessionsHref, sessionTitle, worktreeName } from "./format";
+  import {
+    ago,
+    backgroundOffer,
+    hostNotice,
+    noActionReason,
+    originLabel,
+    safeClaudeUrl,
+    sessionsHref,
+    sessionTitle,
+    stopOffer,
+    worktreeName,
+  } from "./format";
   import { allSessionsQuery } from "./queries";
+  import { startBackground, stopSession } from "./api";
+  import { actionError, restartAsk, stopSuccess } from "./actions";
 
   // `touched`, `changed` and `folder` are the tabs of the Files section. `permissions` and `blocked` are the tabs of the Permissions section.
   type View = "touched" | "changed" | "folder" | "permissions" | "blocked";
@@ -30,8 +48,9 @@
     file: string;
     abs?: string;
     now: number;
+    canWrite?: boolean;
   };
-  let { host, instance, session, view, path, hidden, file, abs = "", now }: Props = $props();
+  let { host, instance, session, view, path, hidden, file, abs = "", now, canWrite = false }: Props = $props();
 
   // useQueryClient reads the Svelte context, so it runs at setup. The page holds the sessions stream while it is open.
   const client = useQueryClient();
@@ -65,6 +84,55 @@
     current = next;
     replaceState(href(next, next === "folder" ? { path } : {}), {});
   };
+  // The background action: a live session needs a confirmation first, because the launcher stops its process.
+  const offer = $derived(summary && canWrite ? backgroundOffer(summary) : undefined);
+  const stopping = $derived(summary && canWrite ? stopOffer(summary) : undefined);
+  const stopLabel = $derived(
+    stopping === "server" ? "Stop this session. It starts again when someone opens it." : "Stop this session",
+  );
+  // A reason shows only on a node that sends remoteControl: an older node does not, and then the view cannot say why.
+  // A new node can leave out the origin of a session it cannot place: that session gets the generic reason.
+  const reason = $derived(
+    summary && canWrite && !offer && !stopping && summary.remoteControl !== undefined
+      ? noActionReason(summary)
+      : undefined,
+  );
+  // Only a checked claude.ai address gets the link: the hub passes the node's value on unchanged.
+  const claudeUrl = $derived(safeClaudeUrl(summary?.claudeUrl));
+  let ask = $state<Ask | null>(null);
+  // One call runs at a time: both buttons are disabled meanwhile.
+  let busy = $state(false);
+  let outcome = $state<{ ok: boolean; text: string } | null>(null);
+  async function run(kind: "start" | "stop", call: () => Promise<unknown>, success: string) {
+    busy = true;
+    outcome = null;
+
+    try {
+      await call();
+      outcome = { ok: true, text: success };
+    } catch (error) {
+      outcome = { ok: false, text: actionError(error, kind) };
+    } finally {
+      busy = false;
+    }
+  }
+  const runBackground = (restart: boolean) =>
+    run(
+      "start",
+      () => startBackground(host, instance, session, restart),
+      "The session runs in the background with Remote Control. Open it on claude.ai or in the Claude app.",
+    );
+  function startClick() {
+    if (offer === "start") return void runBackground(false);
+    ask = {
+      ...restartAsk(summary?.live?.status === "busy"),
+      destructive: true,
+      run: () => void runBackground(true),
+    };
+  }
+  function stopClick() {
+    if (stopping) void run("stop", () => stopSession(host, instance, session), stopSuccess(stopping));
+  }
   const inPermissions = $derived(current === "permissions" || current === "blocked");
   // The file tabs only render in the Files section, where `current` is one of the three file views.
   const fileView = $derived(current === "changed" || current === "folder" ? current : "touched");
@@ -83,6 +151,9 @@
           {sessionTitle(summary) ?? "Untitled session"}
         </h2>
         <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+          {#if originLabel(summary.origin)}<span class="inline-flex items-center">
+              <OriginIcon origin={summary.origin} size={16} decorative />{originLabel(summary.origin)}
+            </span><span aria-hidden="true">·</span>{/if}
           {#if summary.branch}<span data-session-branch class="inline-flex min-w-0 items-center gap-1">
               <GitBranch size={14} class="flex-none" aria-hidden="true" /><span
                 class="min-w-0 [overflow-wrap:anywhere]"
@@ -98,6 +169,50 @@
             </span>{/if}
         </div>
       </header>
+      {#if offer || stopping || claudeUrl || reason}
+        <div class="flex flex-wrap items-center gap-2">
+          {#if reason}<p data-session-reason class="text-sm text-muted-foreground">{reason}</p>{/if}
+          {#if offer}
+            <Button variant="outline" class="w-fit" disabled={busy} onclick={startClick}>
+              <Play aria-hidden="true" />Start in background with Remote Control
+            </Button>
+          {/if}
+          {#if claudeUrl}
+            <!-- eslint-disable svelte/no-navigation-without-resolve -- an external address, not a route of this app -->
+            <a
+              class={buttonVariants({ variant: "outline" }) + " w-fit"}
+              href={claudeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open in Claude (opens in a new tab)"
+            >
+              <ExternalLink aria-hidden="true" />Open in Claude
+            </a>
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
+          {/if}
+          {#if stopping}
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={busy}
+              onclick={stopClick}
+              aria-label={stopLabel}
+              title={stopLabel}
+            >
+              <Stop aria-hidden="true" />
+            </Button>
+          {/if}
+        </div>
+      {/if}
+      {#if outcome}
+        {#if outcome.ok}
+          <Alert.Root role="status"><Alert.Description>{outcome.text}</Alert.Description></Alert.Root>
+        {:else}
+          <Alert.Root variant="destructive" role="alert">
+            <Alert.Description>{outcome.text}</Alert.Description>
+          </Alert.Root>
+        {/if}
+      {/if}
     {/if}
     <!-- The tabs are page state, and a pick replaces the address. -->
     <Tabs.Root
@@ -181,3 +296,5 @@
     </Tabs.Root>
   {/if}
 </div>
+
+<ConfirmDialog bind:ask />

@@ -72,11 +72,12 @@ async function show(which: "touched" | "folder" | "list", path = "") {
 }
 
 const bad = (event: Element) => /\b(truncate|whitespace-nowrap|line-clamp-\d)\b/.test(event.className.toString());
-// A badge holds one short fixed word (live, offline), never text from the user, so it may stay on one line. The session name in the list is cut with an ellipsis on purpose.
+// A badge holds one short fixed word (live, offline), never text from the user, so it may stay on one line. The session name in the list is cut with an ellipsis on purpose: it is the card heading (h3) of EntityCard.
 const noClip = (item: HTMLElement) =>
   expect(
     [...item.querySelectorAll("*")].filter(
-      (event) => bad(event) && event.getAttribute("data-slot") !== "badge" && !event.hasAttribute("data-session-title"),
+      (event) =>
+        bad(event) && event.getAttribute("data-slot") !== "badge" && !event.matches('[data-slot="entity-card"] h3'),
     ),
   ).toEqual([]);
 
@@ -124,7 +125,7 @@ test("Session rows cut the title to one line and wrap the details", async () => 
   const item = await show("list");
   noClip(item);
   expect(item.textContent).toContain(long);
-  const title = item.querySelector("[data-session-title]")!;
+  const title = item.querySelector("[data-session-title]")!.closest("h3")!;
   expect(title.className).toContain("truncate");
   expect(title.getAttribute("title")).toBe(long);
 });

@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { existsSync } from "node:fs";
-import { link, mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onError } from "../../../src/app";
 import type { Instances } from "../../../src/instances/InstanceService";
 import { sessionApi } from "../../../src/sessions/api/session";
+import { statStartTime } from "../../../src/sessions/live";
 import type { TranscriptFs } from "../../../src/sessions/transcriptfs";
 import { HttpError } from "../../../src/shared/HttpError";
+import type { Runner } from "../../../src/shared/runner";
 import { defined } from "../../support";
 
 const ID = "0123456789ab";
@@ -40,6 +42,13 @@ function build(
     live?: Parameters<typeof sessionApi>[0]["live"];
     run?: Parameters<typeof sessionApi>[0]["run"];
     identity?: object;
+    claudeBin?: string | false;
+    background?: Parameters<typeof sessionApi>[0]["background"];
+    stop?: Parameters<typeof sessionApi>[0]["stop"];
+    platform?: NodeJS.Platform;
+    instance?: object;
+    homeDir?: string;
+    log?: (line: string) => void;
   } = {},
 ) {
   const inst = {
@@ -47,10 +56,12 @@ function build(
       if (id !== ID) return Promise.reject(new HttpError(404, "instance not found"));
       return Promise.resolve({
         path: opts.path ?? root,
-        home: "/home/x",
+        home: opts.homeDir ?? "/home/x",
         ...(opts.identity ? { identity: opts.identity } : {}),
+        ...(opts.claudeBin === false ? {} : { claudeBin: opts.claudeBin ?? "/usr/bin/claude" }),
       });
     },
+    ...(opts.instance ?? {}),
   } as unknown as Instances;
   if (opts.home === false) delete (inst as { claudeHome?: unknown }).claudeHome;
   const app = new Hono();
@@ -61,6 +72,10 @@ function build(
       fs: transcripts(opts.roots ?? { [SID]: root }),
       ...(opts.live ? { live: opts.live } : {}),
       ...(opts.run ? { run: opts.run } : {}),
+      ...(opts.background ? { background: opts.background } : {}),
+      ...(opts.stop ? { stop: opts.stop } : {}),
+      log: opts.log ?? (() => {}),
+      ...(opts.platform ? { platform: opts.platform } : {}),
     }),
   );
   app.onError(onError);
@@ -860,5 +875,309 @@ describe("touched files outside the session folder (abs)", () => {
     const response = await get(app([out]), `/${SID}/files?${helper(out)}`);
     expect(response.status).toBe(400);
     await response.arrayBuffer();
+  });
+});
+
+describe("background", () => {
+  const post = (app: Hono, sid: string, body?: string) =>
+    get(app, `/${sid}/background`, { method: "POST", ...(body === undefined ? {} : { body }) });
+  const linux = {
+    ensureDaemon: () => Promise.resolve({ ok: true }),
+    trustInstanceFolder: () => Promise.resolve(),
+  };
+
+  const identity = { home: "/home/x", path: "/usr/bin" };
+  test("passes the real root and restart", async () => {
+    const calls: { cwd: string; sessionId: string; restart: boolean }[] = [];
+
+    const background = (deps: { cwd: string; sessionId: string; restart: boolean }) => {
+      calls.push(deps);
+      return Promise.resolve({ ok: true as const, short: SID.slice(0, 8) });
+    };
+
+    const app = build({ background, platform: "linux", instance: linux, identity });
+    const response = await post(app, SID, '{"restart":true}');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ short: "11111111" });
+    expect(calls).toEqual([{ ...calls[0], restart: true, sessionId: SID, cwd: await realpath(root) }]);
+  });
+  test("a missing body means no restart", async () => {
+    const restarts: boolean[] = [];
+
+    const background = (deps: { restart: boolean }) => {
+      restarts.push(deps.restart);
+      return Promise.resolve({ ok: true as const, short: "11111111" });
+    };
+
+    const app = build({ background, platform: "linux", instance: linux, identity });
+    expect((await post(app, SID)).status).toBe(200);
+    expect((await post(app, SID, "{}")).status).toBe(200);
+    expect(restarts).toEqual([false, false]);
+  });
+  test("the Windows pieces need no daemon step", async () => {
+    let seen: { ensureDaemon?: unknown; ownDaemonFails?: boolean } = {};
+
+    const background = (deps: typeof seen) => {
+      seen = deps;
+      return Promise.resolve({ ok: true as const, short: "11111111" });
+    };
+
+    const instance = {
+      backgroundRunner: () => () => Promise.resolve({}),
+      trustInstanceFolder: () => Promise.resolve(),
+    };
+    expect((await post(build({ background, platform: "win32", instance }), SID)).status).toBe(200);
+    expect(seen.ensureDaemon).toBeUndefined();
+    expect(seen.ownDaemonFails).toBe(false);
+  });
+  test("maps a refusal", async () => {
+    const background = () => Promise.resolve({ ok: false as const, status: 409 as const, error: "x" });
+    const response = await post(build({ background, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "x" });
+  });
+  test("refuses a bad body", async () => {
+    let called = false;
+
+    const background = () => {
+      called = true;
+      return Promise.resolve({ ok: true as const, short: "11111111" });
+    };
+
+    const app = build({ background, platform: "linux", instance: linux, identity });
+
+    for (const body of ['{"restart":"yes"}', "[]", "null", "nope"]) {
+      const response = await post(app, SID, body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "restart must be true or false" });
+    }
+
+    expect(called).toBe(false);
+  });
+  describe.skipIf(process.platform !== "linux")("a forged live file", () => {
+    // The instance user writes the live file. Here it names a real process that is not Claude Code of the user.
+    async function forge() {
+      const child = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+      const home = join(dir, "home");
+      await mkdir(join(home, ".claude", "sessions"), { recursive: true });
+      const procStart = statStartTime(await readFile(`/proc/${child.pid}/stat`, "utf8"));
+      const file = { pid: child.pid, sessionId: SID, procStart, kind: "interactive", updatedAt: 1 };
+      await writeFile(join(home, ".claude", "sessions", `${child.pid}.json`), JSON.stringify(file));
+      const versions = join(dir, "versions");
+      await mkdir(versions);
+      await writeFile(join(versions, "2.1.5"), "");
+      return { child, home, claudeBin: join(versions, "2.1.5") };
+    }
+
+    const uid = process.getuid?.() ?? 0;
+    const gid = process.getgid?.() ?? 0;
+
+    for (const [name, identityUid] of [
+      ["another uid", uid + 1],
+      ["a program that is not Claude Code", uid],
+    ] as const) {
+      test(`${name} gives 409 and no signal`, async () => {
+        const { child, home, claudeBin } = await forge();
+
+        try {
+          const commands: string[] = [];
+
+          const run: Runner = (cmd, args) => {
+            commands.push([cmd, ...args].join(" "));
+            return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+          };
+
+          const app = build({
+            platform: "linux",
+            instance: linux,
+            identity: { home, path: "/usr/bin:/bin", uid: identityUid, gid },
+            homeDir: home,
+            claudeBin,
+            run,
+          });
+          const response = await post(app, SID, '{"restart":true}');
+          expect(response.status).toBe(409);
+          expect(await response.json()).toEqual({ error: "The session's process changed. Try again." });
+          expect(commands).toEqual([]);
+          expect(child.exitCode).toBeNull();
+          expect(child.signalCode).toBeNull();
+        } finally {
+          child.kill();
+          await child.exited;
+        }
+      });
+    }
+
+    for (const [name, path, owner] of [
+      ["a program that is not claude.exe", "C:\\Program Files\\nodejs\\node.exe", "HOST\\svc"],
+      ["a process of another owner", "C:\\Users\\svc\\.local\\bin\\claude.exe", "HOST\\other"],
+    ] as const) {
+      test(`on Windows, ${name} gives 409 and no kill`, async () => {
+        const { child, home, claudeBin } = await forge();
+
+        try {
+          const procStart = statStartTime(await readFile(`/proc/${child.pid}/stat`, "utf8"));
+          const commands: string[] = [];
+
+          const run: Runner = (cmd) => {
+            commands.push(cmd);
+            return Promise.resolve({ code: 0, stdout: JSON.stringify({ start: procStart, path, owner }), stderr: "" });
+          };
+
+          const instance = {
+            backgroundRunner: () => () => Promise.resolve({ code: 0, stdout: "", stderr: "" }),
+            backgroundOwner: () => "svc",
+            trustInstanceFolder: () => Promise.resolve(),
+          };
+          const app = build({ platform: "win32", instance, homeDir: home, claudeBin, run });
+          const response = await post(app, SID, '{"restart":true}');
+          expect(response.status).toBe(409);
+          expect(await response.json()).toEqual({ error: "The session's process changed. Try again." });
+          expect(commands).toEqual(["powershell.exe"]);
+          expect(child.exitCode).toBeNull();
+          expect(child.signalCode).toBeNull();
+        } finally {
+          child.kill();
+          await child.exited;
+        }
+      });
+    }
+  });
+  test("every outcome writes the log line, also a throw", async () => {
+    const lines: string[] = [];
+    const log = (line: string) => void lines.push(line);
+    const throwing = (error: Error) => () => Promise.reject(error);
+    const cases: [Hono, string, string | undefined, number][] = [
+      [
+        build({ background: throwing(new HttpError(502, "x")), platform: "linux", instance: linux, identity, log }),
+        SID,
+        undefined,
+        502,
+      ],
+      [
+        build({ background: throwing(new Error("boom")), platform: "linux", instance: linux, identity, log }),
+        SID,
+        undefined,
+        500,
+      ],
+      [build({ platform: "linux", instance: linux, identity, log }), SID, "nope", 400],
+      [build({ platform: "linux", instance: linux, identity, log }), SID2, undefined, 404],
+      [build({ platform: "darwin", instance: linux, log }), SID, undefined, 501],
+      [build({ platform: "linux", instance: linux, identity, log }), "not-a-session-id", undefined, 400],
+    ];
+
+    // The app's error handler prints the plain Error. Keep the test output clean.
+    const printError = console.error;
+
+    console.error = () => {};
+
+    try {
+      for (const [app, sid, body, status] of cases) expect((await post(app, sid, body)).status).toBe(status);
+    } finally {
+      console.error = printError;
+    }
+
+    expect(lines).toEqual([
+      `background session=${SID} status=502`,
+      `background session=${SID} status=500`,
+      `background session=${SID} status=400`,
+      `background session=${SID2} status=404`,
+      `background session=${SID} status=501`,
+      "background session=- status=400",
+    ]);
+  });
+  test("for an unknown session is 404", async () => {
+    expect((await post(build({ platform: "linux", instance: linux, identity }), SID2)).status).toBe(404);
+  });
+  test("without a claude program is 501", async () => {
+    const response = await post(build({ claudeBin: false, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({ error: "Background sessions are not available on this host." });
+  });
+  test("on another platform or without the instance methods is 501", async () => {
+    const text = { error: "Background sessions are not available on this host." };
+
+    for (const app of [
+      build({ platform: "darwin", instance: linux }),
+      build({ platform: "linux", identity }),
+      build({ platform: "linux", identity, instance: { trustInstanceFolder: linux.trustInstanceFolder } }),
+      build({ platform: "win32", instance: linux }),
+    ]) {
+      const response = await post(app, SID);
+      expect(response.status).toBe(501);
+      expect(await response.json()).toEqual(text);
+    }
+  });
+});
+
+describe("stop", () => {
+  const post = (app: Hono, sid: string) => get(app, `/${sid}/stop`, { method: "POST" });
+
+  const linux = {
+    ensureDaemon: () => Promise.resolve({ ok: true }),
+    trustInstanceFolder: () => Promise.resolve(),
+  };
+
+  const identity = { home: "/home/x", path: "/usr/bin" };
+  test("stop passes the real root and the session id", async () => {
+    const calls: { cwd: string; sessionId: string }[] = [];
+
+    const stop = (deps: { cwd: string; sessionId: string }) => {
+      calls.push(deps);
+      return Promise.resolve({ ok: true as const });
+    };
+
+    const response = await post(build({ stop, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ stopped: true });
+    expect(calls).toEqual([{ ...calls[0], sessionId: SID, cwd: await realpath(root) }]);
+  });
+  test("stop maps a refusal", async () => {
+    const stop = () => Promise.resolve({ ok: false as const, status: 409 as const, error: "x" });
+    const response = await post(build({ stop, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "x" });
+  });
+  test("stop for an unknown session", async () => {
+    expect((await post(build({ platform: "linux", instance: linux, identity }), SID2)).status).toBe(404);
+  });
+  test("stop without a claude program", async () => {
+    const response = await post(build({ claudeBin: false, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({ error: "Background sessions are not available on this host." });
+  });
+  test("stop writes a log line for every outcome", async () => {
+    const lines: string[] = [];
+    const log = (line: string) => void lines.push(line);
+    const ok = () => Promise.resolve({ ok: true as const });
+    const refuse = () => Promise.resolve({ ok: false as const, status: 502 as const, error: "x" });
+    const boom = () => Promise.reject(new Error("boom"));
+    const cases: [Hono, string, number][] = [
+      [build({ stop: ok, platform: "linux", instance: linux, identity, log }), SID, 200],
+      [build({ stop: refuse, platform: "linux", instance: linux, identity, log }), SID, 502],
+      [build({ stop: boom, platform: "linux", instance: linux, identity, log }), SID, 500],
+      [build({ platform: "linux", instance: linux, identity, log }), SID2, 404],
+      [build({ platform: "darwin", instance: linux, log }), SID, 501],
+      [build({ platform: "linux", instance: linux, identity, log }), "not-a-session-id", 400],
+    ];
+
+    const printError = console.error;
+
+    console.error = () => {};
+
+    try {
+      for (const [app, sid, status] of cases) expect((await post(app, sid)).status).toBe(status);
+    } finally {
+      console.error = printError;
+    }
+
+    expect(lines).toEqual([
+      `stop session=${SID} status=200`,
+      `stop session=${SID} status=502`,
+      `stop session=${SID} status=500`,
+      `stop session=${SID2} status=404`,
+      `stop session=${SID} status=501`,
+      "stop session=- status=400",
+    ]);
   });
 });

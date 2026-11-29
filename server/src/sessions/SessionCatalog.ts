@@ -7,6 +7,8 @@
 import { realpath } from "node:fs/promises";
 import { openDownload, previewIn } from "./files";
 import { InstanceSessions } from "./InstanceSessions";
+import { readJobs } from "./jobs";
+import type { JobInfo } from "./jobs";
 import { readLiveSessions } from "./live";
 import type { LiveInfo } from "./live";
 import { NameMemory } from "./NameMemory";
@@ -24,17 +26,27 @@ export interface SessionSummary {
   branch?: string;
   startedAt: string;
   lastActiveAt: string;
-  live?: { status?: string; remoteControl: boolean };
+  live?: { status?: string; remoteControl: boolean; background?: true };
+  /** How the session started. Absent when no fact tells (a transcript from a tool that is not Claude Code, say). */
+  origin?: "server" | "background" | "terminal" | "script";
+  /** True when the session uses Remote Control: a server session always, any other one while it runs with it. */
+  remoteControl: boolean;
+  /** The claude.ai address of the session, when one of the sources names its Remote Control connection. */
+  claudeUrl?: string;
   /** Set when `/clear` made this session out of earlier ones (same Remote Control connection): their ids, oldest first. */
   earlier?: string[];
 }
 
 export type LiveReader = (home: string) => Promise<ReadonlyMap<string, LiveInfo>>;
 
+export type JobsReader = (home: string) => Promise<ReadonlyMap<string, JobInfo>>;
+
 export interface SessionCatalogOptions {
   fs?: TranscriptFs;
   names?: NameCache;
   live?: LiveReader;
+  /** Reads the background jobs of a home folder. The default reads `<home>/.claude/jobs` (see jobs.ts). */
+  jobs?: JobsReader;
   /** Where the session chains are kept (a JSON file). Without it they live in memory only. */
   chainFile?: string;
   /** Where the remembered session names are kept (a JSON file). Without it they live in memory only. */
@@ -55,6 +67,7 @@ export class SessionCatalog {
   readonly openDownload: typeof openDownload;
   readonly previewIn: typeof previewIn;
   private readonly live: LiveReader;
+  private readonly jobs: JobsReader;
   private readonly refuseDirs?: readonly string[];
 
   constructor(sessionCatalogOptions: SessionCatalogOptions = {}) {
@@ -67,6 +80,7 @@ export class SessionCatalog {
     this.openDownload = sessionCatalogOptions.openDownload ?? openDownload;
     this.previewIn = sessionCatalogOptions.previewIn ?? previewIn;
     this.live = sessionCatalogOptions.live ?? ((home) => readLiveSessions({ home }));
+    this.jobs = sessionCatalogOptions.jobs ?? ((home) => readJobs(home));
     this.refuseDirs = sessionCatalogOptions.refuseDirs;
   }
 
@@ -78,6 +92,11 @@ export class SessionCatalog {
   /** The running sessions by session id. It rejects as the reader rejects. */
   readLive(home: string): Promise<ReadonlyMap<string, LiveInfo>> {
     return this.live(home);
+  }
+
+  /** The background jobs by session id. It rejects as the reader rejects. */
+  readJobs(home: string): Promise<ReadonlyMap<string, JobInfo>> {
+    return this.jobs(home);
   }
 
   /** The state folders, as given and as real paths (a state folder reached through a link). */

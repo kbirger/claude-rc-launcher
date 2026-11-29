@@ -6,7 +6,7 @@ import type { Config } from "../../src/config/parse";
 import { InstanceService } from "../../src/instances/InstanceService";
 import type { RunResult, Runner } from "../../src/instances/InstanceService";
 import type { TrustStore } from "../../src/instances/trust";
-import { instanceId, renderUnit, unitName } from "../../src/instances/unit";
+import { instanceId, renderUnit, runAsFor, unitName } from "../../src/instances/unit";
 import { HttpError } from "../../src/shared/HttpError";
 import { PathError } from "../../src/shared/paths";
 import type { SystemUser, UserDirectory } from "../../src/shared/users";
@@ -24,11 +24,17 @@ const SHOW = "ActiveState=active\nSubState=running\nActiveEnterTimestamp=@173088
 let showOverride: string | null = null;
 let journalFail = false;
 /** A test can answer a call itself. Undefined falls through to the default answers. */
-let hook: ((cmd: string, args: string[]) => Promise<RunResult | undefined> | RunResult | undefined) | null = null;
+let hook:
+  | ((
+      cmd: string,
+      args: string[],
+      opts?: { timeoutMs?: number },
+    ) => Promise<RunResult | undefined> | RunResult | undefined)
+  | null = null;
 
-const fake: Runner = async (cmd, args) => {
+const fake: Runner = async (cmd, args, opts) => {
   calls.push({ cmd, args });
-  const runResult = hook ? await hook(cmd, args) : undefined;
+  const runResult = hook ? await hook(cmd, args, opts) : undefined;
   if (runResult) return runResult;
   events.push(
     args.filter((arg) => !arg.startsWith("--user")).join(" ") +
@@ -1169,5 +1175,186 @@ describe("update", () => {
     const updateResult = await instanceService.update(inst.id, { createSession: false });
     expect(updateResult.instance).toMatchObject({ user: "alice", name: "al" });
     expect(await readFile(join(dir, unitName(inst.id)), "utf8")).toContain("User=alice");
+  });
+});
+
+describe("background daemon", () => {
+  const daemonUnit = "claude-rc-daemon-u.service";
+  const isStatus = (args: string[]) => args.includes("daemon") && args.includes("status");
+  const FOREGROUND = "pid: 5\norigin:  foreground\n";
+  const noSleep = { sleep: () => Promise.resolve() };
+
+  test("ensureDaemon writes and enables the unit once", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    const service = svc({ serviceUser: "u", serviceHome: "/home/u" }, noSleep);
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+    expect((await readFile(join(dir, daemonUnit), "utf8")).includes("ExecStart=")).toBe(true);
+    const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+    expect(sysCalls.filter((line) => line === `enable --now ${daemonUnit}`).length).toBe(1);
+    expect(sysCalls.filter((line) => line === `start ${daemonUnit}`).length).toBe(2);
+    expect(sysCalls.filter((line) => line.startsWith("restart")).length).toBe(0);
+  });
+  test("two ensureDaemon calls at the same time write the unit once and enable it once", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    const service = svc({ serviceUser: "u", serviceHome: "/home/u" }, noSleep);
+    expect(await Promise.all([service.ensureDaemon(), service.ensureDaemon()])).toEqual([{ ok: true }, { ok: true }]);
+    const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+    expect(sysCalls.filter((line) => line === "daemon-reload").length).toBe(1);
+    expect(sysCalls.filter((line) => line === `enable --now ${daemonUnit}`).length).toBe(1);
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+  });
+  test("ensureDaemon rewrites a changed unit file and restarts the unit", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    const first = svc({ serviceUser: "u", serviceHome: "/home/u", claudeBin: "/opt/old/claude" }, noSleep);
+    expect(await first.ensureDaemon()).toEqual({ ok: true });
+    const before = await readFile(join(dir, daemonUnit), "utf8");
+    calls = [];
+    const service = svc({ serviceUser: "u", serviceHome: "/home/u", claudeBin: "/opt/new/claude" }, noSleep);
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    const after = await readFile(join(dir, daemonUnit), "utf8");
+    expect(after).not.toBe(before);
+    expect(after).toContain("ExecStart=/opt/new/claude daemon run");
+    const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+    expect(sysCalls).toEqual(["daemon-reload", `restart ${daemonUnit}`, `start ${daemonUnit}`]);
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+    // The same content again: no write, no reload, no restart.
+    calls = [];
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    expect(calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "))).toEqual([
+      `start ${daemonUnit}`,
+    ]);
+  });
+  test("ensureDaemon puts the old unit file back when the restart after a rewrite fails", async () => {
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u", claudeBin: "/opt/old/claude" }, noSleep).ensureDaemon()).toEqual({ ok: true });
+    const before = await readFile(join(dir, daemonUnit), "utf8");
+    hook = (_cmd, args) => (args[0] === "restart" ? { code: 1, stdout: "", stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u", claudeBin: "/opt/new/claude" }, noSleep).ensureDaemon()).toEqual({
+      ok: false,
+      status: 502,
+      error: "The daemon unit did not start.",
+    });
+    expect(await readFile(join(dir, daemonUnit), "utf8")).toBe(before);
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+  });
+  test("ensureDaemon answers 502 when the unit cannot be rendered or written", async () => {
+    const bad = await svc({ serviceUser: "u", serviceHome: "/home/u\nx" }, noSleep)
+      .ensureDaemon()
+      .catch((error: unknown) => error);
+    expect(bad).toEqual({ ok: false, status: 502, error: "The daemon unit did not start." });
+    const blocker = join(dir, "not-a-folder");
+    await writeFile(blocker, "");
+    const unwritable = await svc({ serviceUser: "u", unitDir: join(blocker, "units") }, noSleep)
+      .ensureDaemon()
+      .catch((error: unknown) => error);
+    expect(unwritable).toEqual({ ok: false, status: 502, error: "The daemon unit did not start." });
+    expect(calls.some((call) => call.cmd === "systemctl")).toBe(false);
+  });
+  test("ensureDaemon gives systemctl and loginctl a 10 s timeout", async () => {
+    const timeouts: string[] = [];
+
+    hook = (cmd, args, opts) => {
+      if (cmd === "systemctl" || cmd === "loginctl") timeouts.push(`${cmd} ${args.at(-1)} ${opts?.timeoutMs}`);
+      if (cmd === "loginctl") return { code: 0, stdout: "Linger=yes\n", stderr: "" };
+      return isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined;
+    };
+
+    expect(await svc({ serviceUser: "u", scope: "user" }, noSleep).ensureDaemon()).toEqual({ ok: true });
+    expect(timeouts).toEqual([
+      "loginctl Linger 10000",
+      "systemctl daemon-reload 10000",
+      `systemctl ${daemonUnit} 10000`,
+      `systemctl ${daemonUnit} 10000`,
+    ]);
+  });
+  test("ensureDaemon waits for the foreground daemon", async () => {
+    let polls = 0;
+    hook = (_cmd, args) =>
+      isStatus(args)
+        ? { code: 0, stdout: polls++ === 0 ? "pid: 5\norigin:  transient\n" : FOREGROUND, stderr: "" }
+        : undefined;
+    expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toEqual({ ok: true });
+    expect(polls).toBe(2);
+  });
+  test("ensureDaemon answers 502 when the daemon never answers", async () => {
+    let clock = 0;
+    const timeouts: (number | undefined)[] = [];
+
+    hook = (_cmd, args, opts) => {
+      if (!isStatus(args)) return undefined;
+      timeouts.push(opts?.timeoutMs);
+      clock += 2000;
+      return { code: 1, stdout: "", stderr: "" };
+    };
+
+    const fakeTime = { sleep: (ms: number) => Promise.resolve(void (clock += ms)), now: () => clock };
+    expect(await svc({ serviceUser: "u" }, fakeTime).ensureDaemon()).toEqual({
+      ok: false,
+      status: 502,
+      error: "The daemon unit runs, but the daemon did not answer.",
+    });
+    expect(clock).toBeLessThanOrEqual(12_250);
+    expect(Math.max(...timeouts.map((ms) => ms ?? Infinity))).toBeLessThanOrEqual(2000);
+  });
+  test("ensureDaemon removes the unit file when enable fails, and the next call enables again", async () => {
+    failEnable = true;
+    const service = svc({ serviceUser: "u" }, noSleep);
+    expect(await service.ensureDaemon()).toEqual({ ok: false, status: 502, error: "The daemon unit did not start." });
+    expect(await readdir(dir)).toEqual([]);
+    failEnable = false;
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    expect(await readdir(dir)).toEqual([daemonUnit]);
+    const enables = calls.filter((call) => call.args.includes("enable"));
+    expect(enables.length).toBe(2);
+  });
+  test("ensureDaemon removes the unit file when daemon-reload fails", async () => {
+    hook = (_cmd, args) => (args.includes("daemon-reload") ? { code: 1, stdout: "", stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toMatchObject({ ok: false, status: 502 });
+    expect(await readdir(dir)).toEqual([]);
+    expect(calls.some((call) => call.args.includes("enable"))).toBe(false);
+  });
+  test("ensureDaemon answers 502 when start fails", async () => {
+    hook = (_cmd, args) => (args.includes("start") ? { code: 1, stdout: "", stderr: "" } : undefined);
+    expect(await svc({ serviceUser: "u" }, noSleep).ensureDaemon()).toEqual({
+      ok: false,
+      status: 502,
+      error: "The daemon unit did not start.",
+    });
+  });
+  test("ensureDaemon refuses a user unit without lingering", async () => {
+    hook = (cmd) => (cmd === "loginctl" ? { code: 0, stdout: "Linger=no\n", stderr: "" } : undefined);
+    const result = await svc({ serviceUser: "u", scope: "user" }, noSleep).ensureDaemon();
+    expect(result).toMatchObject({ ok: false, status: 501 });
+    expect(await readdir(dir)).toEqual([]);
+  });
+  test("trustFolder adds an untrusted folder to the instance user's trust", async () => {
+    trustLog = [];
+    addFail = null;
+    trusted = new Set();
+    const id = instanceId("/srv/proj");
+    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my", runAsFor(cfg(), USERS[1])));
+    await tsvc().trustInstanceFolder(id, "/srv/proj/sub");
+    expect(trustLog).toEqual(["check /home/alice", "add /home/alice 1000 1001 /srv/proj/sub"]);
+  });
+  test("trustFolder writes nothing for a trusted folder", async () => {
+    trustLog = [];
+    addFail = null;
+    trusted = new Set(["/srv/proj/sub"]);
+    const id = instanceId("/srv/proj");
+    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my", runAsFor(cfg(), USERS[1])));
+    await tsvc().trustInstanceFolder(id, "/srv/proj/sub");
+    expect(trustLog).toEqual(["check /home/alice"]);
+  });
+  test("claudeHome names the claude binary, the user and the scope", async () => {
+    const id = instanceId("/srv/proj");
+    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my"));
+    expect(await svc().claudeHome(id)).toMatchObject({
+      claudeBin: "/root/.local/bin/claude",
+      user: "root",
+      scope: "system",
+    });
   });
 });

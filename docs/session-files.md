@@ -17,6 +17,8 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `sessions/SessionCatalog.ts`, `sessions/InstanceSessions.ts`, `sessions/Session.ts` | The session classes. One `SessionCatalog` for each app holds the seams and the name cache. `catalog.instance()` gives an `InstanceSessions`, whose `list()` gives plain records and whose `find(id)` gives a `Session`. These classes never open a project file. |
 | `sessions/PinnedRoot.ts` | `PinnedRoot` and `PinnedFile`. `Session.open()` runs the real-root check and gives a `PinnedRoot`. Only a `PinnedRoot` lists a folder, makes a preview or opens a download. Only its `touchedFile` method gives a file outside the session folder (the `abs` gate). |
 | `sessions/live.ts` | Reads the running-session files. It tells which sessions run now, their status, their name in the Claude app, and whether they use Remote Control. |
+| `sessions/jobs.ts` | Reads the background jobs in `<home>/.claude/jobs`. It gives the session id and the bridge id of each job. Read [The background jobs](#the-background-jobs). |
+| `sessions/claudeurl.ts` | Makes the claude.ai address of a session from a bridge id. A bad id gives no address. |
 | `sessions/files.ts` | Opens project files safely inside one root folder. It lists a folder, makes a preview of a file and opens a file for download. It never reads a transcript. |
 | `shared/paths.ts` | Path checks. `within` checks that a path is inside a folder. `absRefused` checks that a full path is in a refused place. |
 | `sessions/SessionIndex.ts` | `SessionIndex`. It keeps the sessions of all instances of the node in memory. It compares each new result with the last event. If the list changed, it emits a `sessions` event. Read [The list of all sessions](#the-list-of-all-sessions). |
@@ -32,7 +34,7 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `hosts/client.ts` | The hub client for one node. Its `download` call streams the bytes. |
 | `shared/disposition.ts` | Makes the download headers (the file name). |
 | `api.ts` (web) | The browser calls and the types. |
-| `format.ts` (web) | Small pure helpers for the screens, such as the rows of the Touched list and the live badges. |
+| `format.ts` (web) | Small pure helpers for the screens, such as the rows of the Touched list and the live badges. `safeClaudeUrl` checks the claude.ai address from the node before a screen uses it. |
 | `viewkind.ts` (web) | Pure. Decides how a preview shows a text file: markdown, code or plain, and the language. It holds the file name map and the size rules. |
 | `formatted.ts` (web) | Renders markdown for the preview. It loads `markdown.ts` by dynamic import, and it falls back to plain text with a note when anything fails or the file is too complex. |
 | `markdown.ts`, `sanitize.ts` (web) | `markdown.ts` is layer 1 (`markdown-it`, strict renderer, and the complexity guard) and runs both layers. `sanitize.ts` is the DOMPurify layer. Both load as one lazy chunk, only for a markdown file. |
@@ -88,7 +90,9 @@ A transcript has one JSON record on each line. These short examples show the rec
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok","is_error":false}]}}
 ```
 
-- The first record with a `cwd` gives the session folder, the branch and the start time.
+- The first record with a `cwd` gives the session folder, the branch and the start time. Its `entrypoint` (for
+  example `cli` or `sdk-cli`) helps to find the origin of the session. If it is a string of 1 to 32 characters, `scan`
+  keeps it.
 - The title records give the name. A custom title comes first, then an AI title, then an agent name, then the first
   real prompt. A record that Claude Code wrote is not a prompt. This includes the summary that `/compact` puts at the
   start of a transcript (`isCompactSummary`).
@@ -106,6 +110,9 @@ Each function reads only what it needs:
 - The name code reads from the start up to the first real prompt (at most 256 KB). After a `/compact` summary it reads
   up to 2 MB more, because the first prompt of a compacted transcript can come far below the summary. It also reads the
   last 256 KB for title records. A cache keeps the name until the size or the modification time of the file changes.
+  In the same two windows it also looks for the last `bridgeSessionId` of a `bridge-session` record. If it is a
+  string of 1 to 256 characters, the code keeps it. The tail wins over the head. This id can give the claude.ai
+  address of the session.
 - `touchedIn` reads the whole transcript line by line. It parses only lines that contain `"tool_use"` or
   `"tool_result"`.
 
@@ -151,9 +158,12 @@ with a secret token.
   be equal to `procStart` in the file. A different start time means that the system gave the pid to a new process.
   The `pidDomain` of the file must also name this machine and this pid namespace. If `/proc` cannot be read, and on
   Windows, the check is `process.kill(pid, 0)`.
-- It returns only the status, the Remote Control state, the name, `nameIsDefault` and `bridgeId`. No other field
-  leaves the module. Only `sessions/InstanceSessions.ts` reads `bridgeId`. It gives the pairs of bridge id and
-  session id to the chain store in `sessions/SessionChains.ts`. The bridge id never reaches the web.
+- It returns only the status, the Remote Control state, the name, `nameIsDefault`, `bridgeId`, `background`
+  (for `kind: bg`), the first session of the process and `entrypoint`. No other field leaves the module. Only
+  `sessions/InstanceSessions.ts` reads `bridgeId`. It gives the pairs of bridge id and session id to the chain store
+  in `sessions/SessionChains.ts`. It also makes the claude.ai address from the id. The raw id stays in the node. Only
+  a checked `https://claude.ai/code/session_<id>` address leaves it. The node uses `entrypoint` for the stop and for
+  the origin. It never reaches the web.
   `nameIsDefault` is true only when the file has `nameSource: "derived"`. Claude Code then made the name itself, from
   the folder name and two characters. A missing or unknown `nameSource` counts as a name that someone set. The value
   `derived` comes from reading the Claude binary (2.1.323). It is not documented and can change.
@@ -161,6 +171,26 @@ with a secret token.
 If a session runs, the list shows a "live" badge with its status. If it uses Remote Control, the list also shows a
 "Remote Control" badge. A name that someone set comes before the names in the transcript. A default name comes after them: it is used only
 when the transcript has no title and no first prompt.
+
+## The background jobs
+
+Each Claude Code background job keeps a small file:
+
+```text
+<home>/.claude/jobs/<folder>/state.json
+```
+
+The file has the session id of the job. When the job uses Remote Control, it also has `bridgeSessionId`. The
+instance user owns these files, so `sessions/jobs.ts` treats them as untrusted. It follows these rules:
+
+- The real place of the jobs folder must be inside the real home folder.
+- It follows no link. A job folder that is a link is skipped. It opens `state.json` without following a final link,
+  and it skips a file that is not a regular file, such as a FIFO.
+- It takes at most 5000 names from the jobs folder and reads at most 500 job folders. It reads at most 64 KB of each
+  file. It skips a file that is larger or that is not valid JSON.
+- Only the session id and the bridge id leave the module. The bridge id gives the claude.ai address, as above.
+
+A job makes the origin of its session `background`.
 
 ## The Changed list
 

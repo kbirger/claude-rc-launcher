@@ -661,7 +661,21 @@ describe("claudeHome", () => {
   test("returns the entry path and the service home", async () => {
     const winInstances = make();
     const inst = await winInstances.start({ path: P1 });
-    expect(await winInstances.claudeHome(inst.id)).toEqual({ path: P1, home: "C:\\Users\\svc" });
+    expect(await winInstances.claudeHome(inst.id)).toEqual({
+      path: P1,
+      home: "C:\\Users\\svc",
+      claudeBin: "C:\\Users\\svc\\.local\\bin\\claude.exe",
+      scope: "system",
+    });
+  });
+  test("trustInstanceFolder adds an untrusted folder once", async () => {
+    const winInstances = make();
+    const inst = await winInstances.start({ path: P1 });
+    const other = "D:\\other\\folder";
+    trustAdds.length = 0;
+    await winInstances.trustInstanceFolder(inst.id, other);
+    await winInstances.trustInstanceFolder(inst.id, other);
+    expect(trustAdds).toEqual([other]);
   });
   test("an unknown or bad id is 404", async () => {
     const winInstances = make();

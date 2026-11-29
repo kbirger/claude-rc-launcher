@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findSessionSocket, readLiveSessions, statStartTime } from "../../src/sessions/live";
+import { findSessionProcess, findSessionSocket, readLiveSessions, statStartTime } from "../../src/sessions/live";
 import type { LiveFs, ProcReads } from "../../src/sessions/live";
 import { defined } from "../support";
 
@@ -71,8 +71,18 @@ describe("readLiveSessions", () => {
     };
     const item = await live(files, [100, 200]);
     expect([...item.entries()]).toEqual([
-      [S1, { status: "busy", remoteControl: true, name: "proj-1", nameIsDefault: true, bridgeId: "cse_abc" }],
-      [S2, { status: "idle", remoteControl: false, name: "other", nameIsDefault: true }],
+      [
+        S1,
+        {
+          status: "busy",
+          remoteControl: true,
+          name: "proj-1",
+          nameIsDefault: true,
+          bridgeId: "cse_abc",
+          entrypoint: "sdk-cli",
+        },
+      ],
+      [S2, { status: "idle", remoteControl: false, name: "other", nameIsDefault: true, entrypoint: "sdk-cli" }],
     ]);
   });
 
@@ -110,10 +120,27 @@ describe("readLiveSessions", () => {
       [100],
     );
     const liveInfo = defined(item.get(S1));
-    expect(Object.keys(liveInfo).sort()).toEqual(["bridgeId", "name", "nameIsDefault", "remoteControl", "status"]);
+    expect(Object.keys(liveInfo).sort()).toEqual([
+      "bridgeId",
+      "entrypoint",
+      "name",
+      "nameIsDefault",
+      "remoteControl",
+      "status",
+    ]);
     expect(JSON.stringify(liveInfo)).not.toContain("SECRET");
     expect(JSON.stringify(liveInfo)).not.toContain("sock");
     expect(liveInfo.bridgeId).toBe("cse_1");
+  });
+
+  test("the entrypoint reaches LiveInfo only when it is a short string", async () => {
+    const at = async (entrypoint: unknown) =>
+      (await live({ "100.json": file(100, { entrypoint }) }, [100])).get(S1)?.entrypoint;
+    expect(await at("cli")).toBe("cli");
+    expect(await at(undefined)).toBeUndefined();
+    expect(await at("")).toBeUndefined();
+    expect(await at(5)).toBeUndefined();
+    expect(await at("x".repeat(65))).toBeUndefined();
   });
 
   test("nameIsDefault is true only for nameSource derived", async () => {
@@ -171,8 +198,8 @@ describe("readLiveSessions", () => {
     };
     const item = await live(files, [100, 101]);
     expect([...item.entries()]).toEqual([
-      [S1, { remoteControl: false, name: "proj-1", nameIsDefault: true }],
-      [S2, { remoteControl: false, name: "proj-1", nameIsDefault: true }],
+      [S1, { remoteControl: false, name: "proj-1", nameIsDefault: true, entrypoint: "sdk-cli" }],
+      [S2, { remoteControl: false, name: "proj-1", nameIsDefault: true, entrypoint: "sdk-cli" }],
     ]);
     expect("status" in defined(item.get(S1))).toBe(false);
   });
@@ -181,6 +208,7 @@ describe("readLiveSessions", () => {
     expect((await live({ "100.json": file(100, { name: 7 }) }, [100])).get(S1)).toEqual({
       status: "busy",
       remoteControl: false,
+      entrypoint: "sdk-cli",
     });
   });
 
@@ -208,6 +236,20 @@ describe("readLiveSessions", () => {
     await readLiveSessions({ home: HOME, fs: fakeFs(files, asked, listed), alive: alive([1]), proc: NO_PROC });
     expect(listed.count).toBe(5000);
     expect(asked).toEqual([]);
+  });
+
+  test("readLiveSessions marks a background session", async () => {
+    const liveInfo = defined((await live({ "100.json": file(100, { kind: "bg" }) }, [100])).get(S1));
+    expect(liveInfo.background).toBe(true);
+  });
+
+  test("readLiveSessions leaves other kinds unmarked", async () => {
+    const liveSessions = await live(
+      { "100.json": file(100, { kind: "interactive" }), "200.json": file(200, { kind: "other", sessionId: S2 }) },
+      [100, 200],
+    );
+    expect("background" in defined(liveSessions.get(S1))).toBe(false);
+    expect("background" in defined(liveSessions.get(S2))).toBe(false);
   });
 });
 
@@ -380,5 +422,49 @@ describe("readLiveSessions and the socket path", () => {
     const item = await live({ "100.json": file(100, { messagingSocketPath: "/run/secret-place.sock" }) }, [100]);
     expect(item.size).toBe(1);
     expect(JSON.stringify([...item.entries()])).not.toContain("secret-place");
+  });
+});
+
+describe("findSessionProcess", () => {
+  const ticks = (start: string | undefined): ProcReads => ({ ...NO_PROC, startTime: () => Promise.resolve(start) });
+  const find = (files: Record<string, string>, proc: ProcReads, pids: number[] = [123]) =>
+    findSessionProcess({ home: HOME, sessionId: S1, fs: fakeFs(files), alive: alive(pids), proc });
+
+  test("findSessionProcess gives pid, kind and procStart", async () => {
+    const files = { "123.json": file(123, { kind: "bg", procStart: "42", status: "idle" }) };
+    expect(await find(files, ticks("42"))).toEqual({
+      pid: 123,
+      procStart: "42",
+      kind: "bg",
+      entrypoint: "sdk-cli",
+      status: "idle",
+      remoteControl: false,
+    });
+  });
+
+  test("findSessionProcess gives the entrypoint only when it is a short string", async () => {
+    const at = async (entrypoint: unknown) =>
+      (await find({ "123.json": file(123, { procStart: "42", entrypoint }) }, ticks("42")))?.entrypoint;
+    expect(await at("cli")).toBe("cli");
+    expect(await at(7)).toBeUndefined();
+    expect(await at("")).toBeUndefined();
+    expect(await at("x".repeat(65))).toBeUndefined();
+  });
+
+  test("findSessionProcess maps an unknown kind to other", async () => {
+    const files = { "123.json": file(123, { kind: "sdk", procStart: "42" }) };
+    expect((await find(files, ticks("42")))?.kind).toBe("other");
+  });
+
+  test("findSessionProcess skips a reused pid", async () => {
+    const files = { "123.json": file(123, { kind: "bg", procStart: "42" }) };
+    expect(await find(files, ticks("43"))).toBeUndefined();
+  });
+
+  test("findSessionProcess keeps a Windows FILETIME", async () => {
+    const files = {
+      "123.json": file(123, { procStart: "134403574778031049", pidDomain: "win32:HOST" }),
+    };
+    expect((await find(files, NO_PROC))?.procStart).toBe("134403574778031049");
   });
 });

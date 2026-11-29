@@ -18,6 +18,7 @@ Start, watch and stop Claude Code Remote Control servers on your own machines, f
 - Clone a GitHub repository into a new folder and start an instance in it, with a device login to GitHub from your phone.
 - Restart, pause, resume and stop instances, and read their logs.
 - Recover the sessions of a server after a crash or a restart.
+- Start a session in the background with Remote Control, so that you can reach it from claude.ai or the Claude app.
 - Choose per instance whether the server makes a session at start, and whether each session gets its own git worktree.
 - See the sessions of an instance, the files that Claude touched, the files that git shows as changed, and the whole folder. Markdown files show rendered and code shows with colors.
 - See the tool calls that Claude Code blocked, and add an allow, ask or deny rule from your phone. The session can then try again at once.
@@ -80,7 +81,7 @@ The hub has no passwords. An OIDC identity provider logs the user in, and the hu
 | Role | Can do |
 |---|---|
 | `read` | See instances, logs, files, sessions and update status. |
-| `write` | Also start, stop, pause, resume and restart instances, make folders, clone repositories, and change permission rules. |
+| `write` | Also start, stop, pause, resume and restart instances, make folders, clone repositories, change permission rules, and start a session in the background with Remote Control. |
 | `admin` | Also add and remove nodes, run updates, start a GitHub login on a host, and start an instance as a user other than `instance.service_user`. |
 
 The web login is the authorization code flow with PKCE, with a confidential client and an `https` issuer. The provider must put one custom claim in the ID token. Any OIDC provider that can do this works. The claim name, the scope that asks for it, and a map from group names to roles are all configurable. A user with no claim gets `user_auth.default_role`, which is `read` by default.

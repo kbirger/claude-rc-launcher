@@ -28,6 +28,7 @@
       file={params.get("file") ?? ""}
       abs={params.get("abs") ?? ""}
       {now}
+      canWrite={shell.can("write")}
     />
   {/key}
 {:else if session}
@@ -39,6 +40,7 @@
     {host}
     {instance}
     {now}
+    canWrite={shell.can("write")}
     ontoggle={shell.nodes.toggle}
     onclear={shell.nodes.clear}
   />

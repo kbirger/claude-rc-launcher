@@ -1,3 +1,4 @@
+import type { Server } from "bun";
 import { Hono } from "hono";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
@@ -5,7 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { REPOS_TIMEOUT_MS, UPDATE_TIMEOUT_MS } from "../src/hosts/api/forward";
 import { ensureNodeCert } from "../src/hosts/tls";
-import { GITHUB_IDLE_TIMEOUT_SECONDS, SSH_APPROVE_IDLE_TIMEOUT_SECONDS, UPDATE_IDLE_TIMEOUT_SECONDS, withLongUpdates } from "../src/serve";
+import {
+  BACKGROUND_IDLE_TIMEOUT_SECONDS,
+  GITHUB_IDLE_TIMEOUT_SECONDS,
+  SSH_APPROVE_IDLE_TIMEOUT_SECONDS,
+  UPDATE_IDLE_TIMEOUT_SECONDS,
+  withLongUpdates,
+} from "../src/serve";
 
 // Bun checks idle requests on a coarse tick (about 4 s), so with idleTimeout 1 a request silent for 9 s is surely closed.
 // TLS, as on a node: Bun 1.4.4 does not time out a plain-HTTP POST that has a body, but it does over TLS.
@@ -150,5 +157,68 @@ describe("withLongUpdates: the approve of an SSH grant", () => {
       ["POST", "/api/ssh/grants/a/b/approve"],
       ["POST", "/x/api/ssh/grants/g1/approve"],
     ]) expect([m, p, await timeouts(m!, p!)]).toEqual([m, p, []]);
+  });
+});
+
+describe("withLongUpdates: background route", () => {
+  const ID = "0123456789ab";
+  const SID = "11111111-2222-3333-4444-555555555555";
+
+  const timeouts = async (method: string, path: string) => {
+    const seen: [string, number][] = [];
+
+    const server = {
+      timeout: (req: Request, seconds: number) => {
+        seen.push([new URL(req.url).pathname, seconds]);
+      },
+    } as unknown as Server<undefined>;
+
+    const fetch = withLongUpdates({ fetch: () => new Response("ok") }, 190, 125);
+    await fetch(new Request(`http://x${path}`, { method }), server);
+    return seen;
+  };
+
+  test("the limit is above the hub's 150 s wait and within Bun's maximum", () => {
+    expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeGreaterThan(150);
+    expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeLessThanOrEqual(255);
+  });
+
+  test("POST gets the limit on the hub paths and the node path", async () => {
+    for (const path of [
+      `/api/hosts/nas/instances/${ID}/sessions/${SID}/background`,
+      `/cli/api/hosts/nas/instances/${ID}/sessions/${SID}/background`,
+      `/api/instances/${ID}/sessions/${SID}/background`,
+    ])
+      expect([path, await timeouts("POST", path)]).toEqual([path, [[path, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
+  });
+
+  test("POST on a stop path gets the long limit, other methods and leaves do not", async () => {
+    expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeGreaterThan(60);
+
+    for (const path of [
+      `/api/hosts/nas/instances/${ID}/sessions/${SID}/stop`,
+      `/cli/api/hosts/nas/instances/${ID}/sessions/${SID}/stop`,
+      `/api/instances/${ID}/sessions/${SID}/stop`,
+    ])
+      expect([path, await timeouts("POST", path)]).toEqual([path, [[path, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
+
+    for (const [method, path] of [
+      ["GET", `/api/instances/${ID}/sessions/${SID}/stop`],
+      ["POST", `/api/instances/${ID}/sessions/${SID}/stopped`],
+      ["POST", `/api/instances/${ID}/sessions/nope/stop`],
+    ] as const)
+      expect([method, path, await timeouts(method, path)]).toEqual([method, path, []]);
+  });
+
+  test("other methods, paths and ids are left alone", async () => {
+    for (const [method, path] of [
+      ["GET", `/api/instances/${ID}/sessions/${SID}/background`],
+      ["PATCH", `/api/instances/${ID}/sessions/${SID}/background`],
+      ["POST", `/api/instances/${ID}/sessions/${SID}/blocked`],
+      ["POST", `/api/instances/${ID}/sessions/nope/background`],
+      ["POST", `/api/instances/zz/sessions/${SID}/background`],
+      ["POST", `/api/hosts/a/b/instances/${ID}/sessions/${SID}/background`],
+    ] as const)
+      expect([method, path, await timeouts(method, path)]).toEqual([method, path, []]);
   });
 });

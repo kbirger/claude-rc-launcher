@@ -7,7 +7,7 @@ import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { SessionsStore } from "../../../src/sessions/SessionsStore";
 
 const cfgHost = (id: string): HostConfig => ({ id, name: `name-${id}`, url: "https://x:1", ca: "PEM", auth: { type: "secret", secret: "s" } });
-const row = (id: string) => ({ id, root: "/r", startedAt: "2026-01-01T00:00:00.000Z", lastActiveAt: "2026-01-01T00:00:00.000Z", instance: { id: "0123456789ab", name: "inst", path: "/p", state: "active" } });
+const row = (id: string) => ({ id, root: "/r", startedAt: "2026-01-01T00:00:00.000Z", lastActiveAt: "2026-01-01T00:00:00.000Z", remoteControl: false, instance: { id: "0123456789ab", name: "inst", path: "/p", state: "active" } });
 const list = (...ids: string[]) => ({ scannedAt: "2026-01-02T00:00:00.000Z", available: true, sessions: ids.map(row) });
 
 const user = { sub: "u1", name: "Ann", username: "kir", role: "admin" };

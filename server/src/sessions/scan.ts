@@ -46,6 +46,8 @@ export interface Found {
   branch?: string;
   startedAt?: string;
   clearedAt?: number;
+  /** The `entrypoint` of the first record with a cwd ("cli", "sdk-cli", ...), only a string of 1 to 32 characters. */
+  entrypoint?: string;
 }
 
 /**
@@ -138,6 +140,9 @@ export async function scan(options: { home: string; path: string; fs: Transcript
         branch: typeof first.gitBranch === "string" && first.gitBranch ? first.gitBranch : undefined,
         startedAt: typeof first.timestamp === "string" ? first.timestamp : undefined,
         ...(clearedAt !== undefined ? { clearedAt } : {}),
+        ...(typeof first.entrypoint === "string" && first.entrypoint.length > 0 && first.entrypoint.length <= 32
+          ? { entrypoint: first.entrypoint }
+          : {}),
       });
     }
   }
