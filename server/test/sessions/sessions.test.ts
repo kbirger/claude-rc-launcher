@@ -616,6 +616,63 @@ describe("origin, Remote Control and claude.ai address", () => {
     expect((await one(V4, { lines: [bridged] })).claudeUrl).toBe(URL_OF);
   });
 
+  test("a junk live bridge id does not hide the address of the chains store", async () => {
+    const out = await one(V4, { live: { remoteControl: true, bridgeId: "bad" }, chain: BRIDGE });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("a junk bridge id in the chains store does not hide the address of a job", async () => {
+    const out = await one(V4, { chain: "cse_bad", jobs: [[V4, { bridgeId: BRIDGE }]] });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("a junk job bridge id does not hide the address of the transcript", async () => {
+    const bridged = rec({ type: "bridge-session", sessionId: V4, bridgeSessionId: "session_abcdefghij123" });
+    const out = await one(V4, { lines: [bridged], jobs: [[V4, { bridgeId: "junk" }]] });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("the chains store beats a job for the address", async () => {
+    const out = await one(V5, { chain: BRIDGE, jobs: [[V5, { bridgeId: "cse_zzzzzzzzzz1" }]] });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("a jobs reader that rejects leaves the list working", async () => {
+    const file = `${proj("-work-proj")}/${V4}.jsonl`;
+    const catalog = new SessionCatalog({
+      fs: fakeFs({ [file]: { lines: [user(PATH, { entrypoint: "cli" })] } }),
+      names: newNameCache(),
+      live: () => Promise.resolve(new Map()),
+      jobs: () => Promise.reject(new Error("EACCES")),
+    });
+    const out = await catalog.instance({ home: HOME, path: PATH }).list();
+    expect(out.map((session) => [session.id, session.origin])).toEqual([[V4, "terminal"]]);
+  });
+
+  test("the jobs are read once per list", async () => {
+    const files = Object.fromEntries(
+      [V4, V5, "55555555-5555-4555-8555-555555555555"].map((id) => [
+        `${proj("-work-proj")}/${id}.jsonl`,
+        { lines: [user(PATH, { entrypoint: "cli" })] },
+      ]),
+    );
+    let reads = 0;
+    const catalog = new SessionCatalog({
+      fs: fakeFs(files),
+      names: newNameCache(),
+      live: () => Promise.resolve(new Map()),
+      jobs: () => {
+        reads++;
+        return Promise.resolve(new Map([[V4, { bridgeId: BRIDGE }]]));
+      },
+    });
+    const out = await catalog.instance({ home: HOME, path: PATH }).list();
+    expect(out.length).toBe(3);
+    expect(reads).toBe(1);
+    await catalog.instance({ home: HOME, path: PATH }).list();
+    expect(reads).toBe(2);
+  });
+
   test("no address without a source", async () => {
     expect("claudeUrl" in (await one(V4))).toBe(false);
     expect("claudeUrl" in (await one(V4, { live: { remoteControl: true, bridgeId: "bad" } }))).toBe(false);

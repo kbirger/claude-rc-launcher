@@ -78,15 +78,53 @@ describe("SessionChains", () => {
     const sessionChains = new SessionChains();
     expect(await sessionChains.bridgeOf(item)).toBeUndefined();
     await sessionChains.observe([
-      ["cse_1", item],
-      ["cse_1", entry],
-      ["cse_2", item],
+      ["cse_1111111111", item],
+      ["cse_1111111111", entry],
+      ["cse_2222222222", item],
     ]);
     await sessionChains.link(value, entry);
-    expect(await sessionChains.bridgeOf(entry)).toBe("cse_1");
+    expect(await sessionChains.bridgeOf(entry)).toBe("cse_1111111111");
     // The id is in two bridges: the one added last wins.
-    expect(await sessionChains.bridgeOf(item)).toBe("cse_2");
+    expect(await sessionChains.bridgeOf(item)).toBe("cse_2222222222");
     // A link key is not a bridge id.
     expect(await sessionChains.bridgeOf(value)).toBeUndefined();
+  });
+
+  test("bridgeOf skips a bridge id that names no claude.ai session", async () => {
+    const sessionChains = new SessionChains();
+    await sessionChains.observe([
+      ["cse_1111111111", item],
+      ["bad", item],
+      ["cse_x", entry],
+    ]);
+    expect(await sessionChains.bridgeOf(item)).toBe("cse_1111111111");
+    expect(await sessionChains.bridgeOf(entry)).toBeUndefined();
+  });
+
+  test("bridgeOf sees a pair that came after an earlier call", async () => {
+    const sessionChains = new SessionChains();
+    await sessionChains.observe([["cse_1111111111", item]]);
+    expect(await sessionChains.bridgeOf(item)).toBe("cse_1111111111");
+    expect(await sessionChains.bridgeOf(entry)).toBeUndefined();
+    await sessionChains.observe([
+      ["cse_2222222222", item],
+      ["cse_2222222222", entry],
+    ]);
+    expect(await sessionChains.bridgeOf(item)).toBe("cse_2222222222");
+    expect(await sessionChains.bridgeOf(entry)).toBe("cse_2222222222");
+  });
+
+  test("bridgeOf reads the stored file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "chains-"));
+
+    try {
+      const file = join(dir, "chains.json");
+      await writeFile(file, JSON.stringify({ cse_1111111111: [item], "link:x": [entry] }));
+      const sessionChains = new SessionChains(file);
+      expect(await sessionChains.bridgeOf(item)).toBe("cse_1111111111");
+      expect(await sessionChains.bridgeOf(entry)).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

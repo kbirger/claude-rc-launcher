@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { claudeUrlOf } from "./claudeurl";
 import { SESSION_ID } from "./transcript";
 
 // Session chains. `/clear` starts a new transcript with a new session id, but the process keeps its Remote Control
@@ -17,6 +18,8 @@ type Data = Map<string, string[]>;
 
 export class SessionChains {
   private data: Data = new Map();
+  /** Session id to bridge id, built from `data` when `bridgeOf` needs it. Every change of `data` drops it. */
+  private bridges?: Map<string, string>;
   private loaded?: Promise<void>;
   private writing: Promise<void> = Promise.resolve();
 
@@ -65,6 +68,7 @@ export class SessionChains {
     }
 
     if (!changed) return;
+    this.bridges = undefined;
     const keys = [...this.data.keys()];
     // Object keys keep insertion order, so the first keys are the oldest bridges.
     for (const key of keys.slice(0, Math.max(0, keys.length - MAX_BRIDGES))) this.data.delete(key);
@@ -103,18 +107,23 @@ export class SessionChains {
   }
 
   /**
-   * The bridge id that the store holds for session `id`, or undefined. The `link:` keys of `link` are not bridge ids.
-   * When several bridges hold the id, the one that the store added last wins (the newest pair).
+   * The bridge id that the store holds for session `id`, or undefined. Only a bridge id that names a claude.ai session
+   * counts (claudeurl.ts), so the `link:` keys of `link` and a bad id are left out. When several bridges hold the id,
+   * the one that the store added last wins (the newest pair). The store is read once per change, not once per call.
    */
   async bridgeOf(id: string): Promise<string | undefined> {
     await this.load();
-    let found: string | undefined;
 
-    for (const [bridge, ids] of this.data) {
-      if (!bridge.startsWith("link:") && ids.includes(id)) found = bridge;
+    if (!this.bridges) {
+      this.bridges = new Map();
+
+      for (const [bridge, ids] of this.data) {
+        if (claudeUrlOf(bridge) === undefined) continue;
+        for (const item of ids) this.bridges.set(item, bridge);
+      }
     }
 
-    return found;
+    return this.bridges.get(id);
   }
 
   private save(): Promise<void> {

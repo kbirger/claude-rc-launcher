@@ -180,13 +180,13 @@ export class InstanceSessions {
         if (origin) sessionSummary.origin = origin;
         sessionSummary.remoteControl = origin === "server" || liveInfo?.remoteControl === true;
 
-        // The first source that names a bridge id wins: the running file, the chain store, the job, the transcript.
-        const claudeUrl = claudeUrlOf(
-          liveInfo?.bridgeId ??
-            (await this.catalog.chains.bridgeOf(item.id)) ??
-            job?.bridgeId ??
-            (await transcriptBridgeId(fs, item, this.catalog.names)),
-        );
+        // The first source whose bridge id gives an address wins: the running file, the chain store, the job, the
+        // transcript. A bad id in one source does not hide a good one in the next. The transcript is read only when needed.
+        const claudeUrl =
+          claudeUrlOf(liveInfo?.bridgeId) ??
+          claudeUrlOf(await this.catalog.chains.bridgeOf(item.id)) ??
+          claudeUrlOf(job?.bridgeId) ??
+          claudeUrlOf(await transcriptBridgeId(fs, item, this.catalog.names));
         if (claudeUrl) sessionSummary.claudeUrl = claudeUrl;
 
         if (item.branch) sessionSummary.branch = item.branch;
