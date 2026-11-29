@@ -112,7 +112,16 @@
   {/if}
 
   {#if abs}
-    <FilePreview {host} {instance} {session} file={abs} abs back={href("touched")} backLabel="Back to touched files" />
+    <FilePreview
+      {host}
+      {instance}
+      {session}
+      file={abs}
+      abs
+      root={summary?.root}
+      back={href("touched")}
+      backLabel="Back to touched files"
+    />
   {:else if file}
     <FilePreview
       {host}
