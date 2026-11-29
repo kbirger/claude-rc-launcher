@@ -1,6 +1,6 @@
 import { hostUrl, request } from "../../shared/http";
 
-/** `live`: set only while the session runs. `status` is "busy" or "idle", or absent for a status the node does not know. `remoteControl`: attached to Remote Control. */
+/** `live`: set only while the session runs. `background`: the launcher started it in the background. `status` is "busy" or "idle", or absent for a status the node does not know. `remoteControl`: attached to Remote Control. */
 export type Session = {
   id: string;
   root: string;
@@ -8,7 +8,7 @@ export type Session = {
   branch?: string;
   startedAt: string;
   lastActiveAt: string;
-  live?: { status?: string; remoteControl: boolean };
+  live?: { status?: string; remoteControl: boolean; background?: true };
   earlier?: string[];
 };
 /** `confirmed`: the write succeeded. A denied, failed or unanswered call is false. A node older than this field sends none. */
@@ -44,6 +44,10 @@ export type HostPart = { host: HostSessions; rows: GlobalSession[] };
 
 /** The sessions of every node and instance, from the hub (each node answers from its own cached list). */
 export const listAllSessions = () => request<AllSessions>("GET", "/api/sessions");
+
+/** Stops the live process of the session. */
+export const stopSession = (host: string, instance: string, session: string) =>
+  request<{ stopped: true }>("POST", `${sessionBase(host, instance, session)}/stop`);
 
 /** Starts the session in the background with Remote Control. `restart`: the launcher stops the live process first. */
 export const startBackground = (host: string, instance: string, session: string, restart: boolean) =>

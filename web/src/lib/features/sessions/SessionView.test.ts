@@ -11,9 +11,11 @@ const release = vi.hoisted(() => vi.fn());
 const connect = vi.hoisted(() => vi.fn(() => release));
 vi.mock("../../realtime/sessions", () => ({ connectSessions: connect }));
 const startBackground = vi.hoisted(() => vi.fn());
+const stopSession = vi.hoisted(() => vi.fn());
 vi.mock("./api", async (orig) => ({
   ...(await orig<typeof import("./api")>()),
   startBackground,
+  stopSession,
   getTouched: async () => [
     { path: "/proj/src/a.ts", inside: true, tool: "write", at: "2026-11-12T10:00:00Z", confirmed: true },
   ],
@@ -26,6 +28,7 @@ afterEach(() => {
   connect.mockClear();
   release.mockClear();
   startBackground.mockReset();
+  stopSession.mockReset();
 });
 
 // The harness shows host "h", instance "i", session "s1".
@@ -43,11 +46,12 @@ function show(
   data: AllSessions | undefined,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   canWrite = false,
+  session = "s1",
 ) {
   if (data) client.setQueryData(["all-sessions"], data);
   const target = document.createElement("div");
   document.body.append(target);
-  const item = mount(SessionViewHarness, { target, props: { view: "touched", client, canWrite } });
+  const item = mount(SessionViewHarness, { target, props: { view: "touched", client, canWrite, session } });
   open.push(() => unmount(item));
   flushSync();
   return target;
@@ -214,4 +218,46 @@ test("no button for a reader", () => {
 test("no button for a remote controlled session", () => {
   show(withSession({ live: { status: "idle", remoteControl: true } }), client(), true);
   expect(byText(START)).toBeUndefined();
+});
+
+const STOP = "Stop this session";
+const STOP_SERVER = "Stop this session. It starts again when someone opens it.";
+const stopButton = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+test("a background session can be stopped", async () => {
+  stopSession.mockResolvedValue({ stopped: true });
+  show(withSession({ live: { status: "idle", remoteControl: true, background: true } }), client(), true);
+  stopButton(STOP)!.click();
+  await settle();
+  expect(stopSession).toHaveBeenCalledWith("h", "i", "s1");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(document.querySelector('[role="status"]')!.textContent).toContain("The session is stopped.");
+});
+
+test("a server session shows the starts-again label", async () => {
+  stopSession.mockResolvedValue({ stopped: true });
+  const id = "2c82c1e2-c87f-5ad0-8721-058760173de5";
+  show(withSession({ id, live: { status: "idle", remoteControl: true } }), client(), true, id);
+  expect(stopButton(STOP)).toBeNull();
+  expect(stopButton(STOP_SERVER)!.title).toBe(STOP_SERVER);
+});
+
+test("no stop button on a terminal session", () => {
+  show(withSession({ live: { status: "idle", remoteControl: false } }), client(), true);
+  expect(document.querySelector('button[aria-label^="Stop this session"]')).toBeNull();
+});
+
+test("no stop button for a reader", () => {
+  show(withSession({ live: { status: "idle", remoteControl: true, background: true } }), client(), false);
+  expect(document.querySelector('button[aria-label^="Stop this session"]')).toBeNull();
+});
+
+test("a stop on an older node shows the update text", async () => {
+  stopSession.mockRejectedValue(new ApiError(404, "not found", { error: "not found" }));
+  show(withSession({ live: { status: "idle", remoteControl: true, background: true } }), client(), true);
+  stopButton(STOP)!.click();
+  await settle();
+  expect(document.querySelector('[role="alert"]')!.textContent).toContain(
+    "This node cannot stop sessions yet. Update the node first.",
+  );
 });

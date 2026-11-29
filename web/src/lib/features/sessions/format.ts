@@ -165,3 +165,10 @@ export function backgroundOffer(session: Session): "start" | "restart" | undefin
   if (session.live?.remoteControl || /^[0-9a-f]{8}-[0-9a-f]{4}-5/.test(session.id)) return undefined;
   return session.live ? "restart" : "start";
 }
+
+/** The stop action of a session. `background`: a live session that the launcher started in the background. `server`: a live session with a version 5 id, which a Remote Control server starts again when someone opens it. `undefined`: none. */
+export function stopOffer(session: Session): "background" | "server" | undefined {
+  if (!session.live) return undefined;
+  if (session.live.background) return "background";
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-5/.test(session.id) ? "server" : undefined;
+}

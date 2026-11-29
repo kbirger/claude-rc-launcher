@@ -13,6 +13,7 @@ import {
   sessionState,
   sessionTitle,
   sessionsHref,
+  stopOffer,
   showHidden,
   touchedRows,
   worktreeName,
@@ -267,4 +268,15 @@ test("backgroundOffer", () => {
   expect(backgroundOffer({ ...base, live: { remoteControl: false } })).toBe("restart");
   expect(backgroundOffer({ ...base, live: { remoteControl: true } })).toBeUndefined();
   expect(backgroundOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5" })).toBeUndefined();
+});
+
+test("stopOffer", () => {
+  const base = { id: "s1", root: "/p", startedAt: "", lastActiveAt: "" };
+  expect(stopOffer({ ...base, live: { remoteControl: true, background: true } })).toBe("background");
+  expect(stopOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5", live: { remoteControl: true } })).toBe(
+    "server",
+  );
+  expect(stopOffer({ ...base, live: { remoteControl: false } })).toBeUndefined();
+  expect(stopOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5" })).toBeUndefined();
+  expect(stopOffer(base)).toBeUndefined();
 });

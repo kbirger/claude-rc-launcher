@@ -8,15 +8,16 @@
     client: QueryClient;
     path?: string;
     canWrite?: boolean;
+    session?: string;
   };
-  let { view, client, path = "", canWrite = false }: Props = $props();
+  let { view, client, path = "", canWrite = false, session = "s1" }: Props = $props();
 </script>
 
 <QueryClientProvider {client}>
   <SessionView
     host="h"
     instance="i"
-    session="s1"
+    {session}
     {view}
     {path}
     {canWrite}

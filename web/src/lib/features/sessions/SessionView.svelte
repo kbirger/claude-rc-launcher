@@ -9,15 +9,17 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
-  import { ApiError } from "../../shared/http";
+  import Play from "@tabler/icons-svelte/icons/player-play";
+  import Stop from "@tabler/icons-svelte/icons/player-stop";
   import FileBrowser from "./FileBrowser.svelte";
   import FilePreview from "./FilePreview.svelte";
   import TouchedList from "./TouchedList.svelte";
   import { SessionPermissions } from "../permissions";
   import { connectSessions } from "../../realtime/sessions";
-  import { ago, backgroundOffer, hostNotice, sessionsHref, sessionTitle, worktreeName } from "./format";
+  import { ago, backgroundOffer, hostNotice, sessionsHref, sessionTitle, stopOffer, worktreeName } from "./format";
   import { allSessionsQuery } from "./queries";
-  import { startBackground } from "./api";
+  import { startBackground, stopSession } from "./api";
+  import { actionError, restartAsk, stopSuccess } from "./actions";
 
   // `touched`, `changed` and `folder` are the tabs of the Files section. `permissions` and `blocked` are the tabs of the Permissions section.
   type View = "touched" | "changed" | "folder" | "permissions" | "blocked";
@@ -71,45 +73,43 @@
   };
   // The background action: a live session needs a confirmation first, because the launcher stops its process.
   const offer = $derived(summary && canWrite ? backgroundOffer(summary) : undefined);
+  const stopping = $derived(summary && canWrite ? stopOffer(summary) : undefined);
+  const stopLabel = $derived(
+    stopping === "server" ? "Stop this session. It starts again when someone opens it." : "Stop this session",
+  );
   let ask = $state<Ask | null>(null);
-  let starting = $state(false);
+  // One call runs at a time: both buttons are disabled meanwhile.
+  let busy = $state(false);
   let outcome = $state<{ ok: boolean; text: string } | null>(null);
-  async function runBackground(restart: boolean) {
-    starting = true;
+  async function run(kind: "start" | "stop", call: () => Promise<unknown>, success: string) {
+    busy = true;
     outcome = null;
 
     try {
-      await startBackground(host, instance, session, restart);
-      outcome = {
-        ok: true,
-        text: "The session runs in the background with Remote Control. Open it on claude.ai or in the Claude app.",
-      };
+      await call();
+      outcome = { ok: true, text: success };
     } catch (error) {
-      // An older node has no such route. Its catch-all answers 404 `not found`, and a body with no `error` also means no route.
-      const text =
-        error instanceof ApiError &&
-        error.status === 404 &&
-        (error.body.error === undefined || error.body.error === "not found")
-          ? "This node cannot start background sessions yet. Update the node first."
-          : error instanceof Error
-            ? error.message
-            : "The request failed.";
-      outcome = { ok: false, text };
+      outcome = { ok: false, text: actionError(error, kind) };
     } finally {
-      starting = false;
+      busy = false;
     }
   }
+  const runBackground = (restart: boolean) =>
+    run(
+      "start",
+      () => startBackground(host, instance, session, restart),
+      "The session runs in the background with Remote Control. Open it on claude.ai or in the Claude app.",
+    );
   function startClick() {
     if (offer === "start") return void runBackground(false);
     ask = {
-      title: "Restart this session in the background?",
-      body:
-        "This session runs in another process now. The launcher must stop that process first, and then start the session again in the background with Remote Control. A reply in progress stops, and work that the process did not save is lost. The conversation itself is kept." +
-        (summary?.live?.status === "busy" ? " The session is busy now." : ""),
-      label: "Stop and restart",
+      ...restartAsk(summary?.live?.status === "busy"),
       destructive: true,
       run: () => void runBackground(true),
     };
+  }
+  function stopClick() {
+    if (stopping) void run("stop", () => stopSession(host, instance, session), stopSuccess(stopping));
   }
   const inPermissions = $derived(current === "permissions" || current === "blocked");
   // The file tabs only render in the Files section, where `current` is one of the three file views.
@@ -144,10 +144,26 @@
             </span>{/if}
         </div>
       </header>
-      {#if offer}
-        <Button variant="outline" class="w-fit" disabled={starting} onclick={startClick}>
-          Start in background with Remote Control
-        </Button>
+      {#if offer || stopping}
+        <div class="flex flex-wrap items-center gap-2">
+          {#if offer}
+            <Button variant="outline" class="w-fit" disabled={busy} onclick={startClick}>
+              <Play aria-hidden="true" />Start in background with Remote Control
+            </Button>
+          {/if}
+          {#if stopping}
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={busy}
+              onclick={stopClick}
+              aria-label={stopLabel}
+              title={stopLabel}
+            >
+              <Stop aria-hidden="true" />
+            </Button>
+          {/if}
+        </div>
       {/if}
       {#if outcome}
         {#if outcome.ok}
