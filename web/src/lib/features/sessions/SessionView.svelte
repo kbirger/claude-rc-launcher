@@ -152,7 +152,7 @@
         </h2>
         <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
           {#if originLabel(summary.origin)}<span class="inline-flex items-center">
-              <OriginIcon origin={summary.origin} size={16} />{originLabel(summary.origin)}
+              <OriginIcon origin={summary.origin} size={16} decorative />{originLabel(summary.origin)}
             </span><span aria-hidden="true">·</span>{/if}
           {#if summary.branch}<span data-session-branch class="inline-flex min-w-0 items-center gap-1">
               <GitBranch size={14} class="flex-none" aria-hidden="true" /><span
@@ -184,6 +184,7 @@
               href={claudeUrl}
               target="_blank"
               rel="noopener noreferrer"
+              aria-label="Open in Claude (opens in a new tab)"
             >
               <ExternalLink aria-hidden="true" />Open in Claude
             </a>

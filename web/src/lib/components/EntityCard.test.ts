@@ -122,6 +122,19 @@ test("the overflow button has the label and opens a menu with the items", () => 
   expect(items()[1].getAttribute("data-variant")).toBe("destructive");
 });
 
+test("an item's ariaLabel names the menu item, and the visible text stays the label", () => {
+  show({
+    overflow: [
+      { label: "Open", ariaLabel: "Open (opens in a new tab)", onselect() {} },
+      { label: "Rename", onselect() {} },
+    ],
+  });
+  openMenu();
+  expect(items()[0].getAttribute("aria-label")).toBe("Open (opens in a new tab)");
+  expect(items()[0].textContent?.trim()).toBe("Open");
+  expect(items()[1].hasAttribute("aria-label")).toBe(false);
+});
+
 test("the overflow label defaults to More actions", () => {
   show({ overflow: [{ label: "Rename", onselect() {} }] });
   expect(menuButton()).not.toBeNull();

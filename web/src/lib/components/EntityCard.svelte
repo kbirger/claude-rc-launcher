@@ -10,6 +10,8 @@
     onselect: () => void;
     destructive?: boolean;
     disabled?: boolean;
+    /** The name for a screen reader, when it must say more than `label` (for example that it opens a new tab). The visible text stays `label`. */
+    ariaLabel?: string;
   };
 </script>
 
@@ -137,6 +139,7 @@
                     class="min-h-11"
                     variant={action.destructive ? "destructive" : "default"}
                     disabled={action.disabled}
+                    aria-label={action.ariaLabel}
                     onSelect={action.onselect}
                   >
                     {#if action.icon}{@const Icon = action.icon}<Icon aria-hidden="true" />{/if}

@@ -268,11 +268,14 @@ test("a stop on an older node shows the update text", async () => {
   );
 });
 
-test("the view names the origin", () => {
+test("the view names the origin once: the icon next to the word is decorative", () => {
   const item = show(withSession({ origin: "server" }), client(), true);
-  const icon = item.querySelector('header [role="img"][aria-label="Server session"]');
-  expect(icon).not.toBeNull();
-  expect(item.querySelector("header")!.textContent).toContain("Server session");
+  const header = item.querySelector("header")!;
+  expect(header.querySelector('[aria-label="Server session"]')).toBeNull();
+  expect(header.querySelector('[role="img"]')).toBeNull();
+  const icon = header.querySelector("svg")!;
+  expect(icon.closest('[aria-hidden="true"]')).not.toBeNull();
+  expect(header.textContent!.split("Server session").length - 1).toBe(1);
 });
 
 test("the view links to claude.ai", () => {
@@ -282,6 +285,7 @@ test("the view links to claude.ai", () => {
   expect(link.getAttribute("href")).toBe(url);
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(link.getAttribute("aria-label")).toBe("Open in Claude (opens in a new tab)");
 });
 
 test("the view has no claude.ai link for an address that is not a claude.ai session", () => {

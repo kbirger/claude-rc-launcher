@@ -594,6 +594,7 @@ test("Open in Claude is in the overflow menu", () => {
     (node) => node.textContent?.trim() === "Open in Claude",
   ) as HTMLElement;
   expect(entry).toBeDefined();
+  expect(entry.getAttribute("aria-label")).toBe("Open in Claude (opens in a new tab)");
   entry.click();
   expect(spy).toHaveBeenCalledWith("https://claude.ai/code/session_abcdefghij", "_blank", "noopener,noreferrer");
   spy.mockRestore();

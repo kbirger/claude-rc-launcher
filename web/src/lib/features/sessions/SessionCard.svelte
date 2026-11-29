@@ -62,6 +62,7 @@
       ? [
           {
             label: "Open in Claude",
+            ariaLabel: "Open in Claude (opens in a new tab)",
             icon: ExternalLink,
             onselect: () => window.open(claudeUrl, "_blank", "noopener,noreferrer"),
           },

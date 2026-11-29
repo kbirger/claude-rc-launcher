@@ -7,14 +7,23 @@
   import { originLabel } from "./format";
 
   // The icon of how a session started. Nothing shows for a node that sends no origin.
-  let { origin, size = 16 }: { origin?: Session["origin"]; size?: number } = $props();
+  // `decorative`: the word shows next to the icon, so a screen reader skips the icon and reads the word once.
+  let {
+    origin,
+    size = 16,
+    decorative = false,
+  }: { origin?: Session["origin"]; size?: number; decorative?: boolean } = $props();
   const label = $derived(originLabel(origin));
   const Icon = $derived(
     origin === "server" ? Server : origin === "background" ? Stack2 : origin === "terminal" ? Terminal2 : Code,
   );
 </script>
 
-{#if label}
+{#if label && decorative}
+  <span class="mr-1.5 inline-block align-text-bottom text-muted-foreground" aria-hidden="true">
+    <Icon {size} aria-hidden="true" />
+  </span>
+{:else if label}
   <span class="mr-1.5 inline-block align-text-bottom text-muted-foreground" role="img" aria-label={label} title={label}>
     <Icon {size} aria-hidden="true" />
   </span>
