@@ -9,7 +9,7 @@
   import { NodeFilter, inFilter, type HostInfo } from "../hosts";
   import { instancesQuery } from "../instances/queries";
   import { actionError, restartAsk } from "./actions";
-  import { backgroundOffer, globalMatches, hostNotice } from "./format";
+  import { backgroundOffer, globalMatches, hostNotice, sessionTitle } from "./format";
   import { startBackground, stopSession, type GlobalSession } from "./api";
   import { allSessionsQuery } from "./queries";
   import SessionCard from "./SessionCard.svelte";
@@ -58,7 +58,7 @@
       filtered ? entry.host.id === host && entry.instance.id === instance : inFilter(nodes, entry.host.id),
     ),
   );
-  // The play and stop buttons of the rows. A row's button is disabled while its own call runs. A success shows no text: the sessions stream updates the row. A failure shows an alert above the list.
+  // The play and stop buttons of the rows. A row's button is disabled while its own call runs. A success shows no text: the sessions stream updates the row. A failure shows an alert above the list. The alert starts with the name of the session (its short id when it has no name).
   let ask = $state<Ask | null>(null);
   let running = $state<string[]>([]);
   let failures = $state<Array<{ key: string; text: string }>>([]);
@@ -70,7 +70,10 @@
     try {
       await call();
     } catch (error) {
-      failures = [...failures, { key, text: actionError(error, kind) }];
+      failures = [
+        ...failures,
+        { key, text: `${sessionTitle(entry) ?? entry.id.slice(0, 8)}: ${actionError(error, kind)}` },
+      ];
     } finally {
       running = running.filter((item) => item !== key);
     }

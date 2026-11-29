@@ -466,8 +466,21 @@ test("a failed action shows an alert above the list", async () => {
   button(item, PLAY)!.click();
   await settle();
   const alert = item.querySelector('[role="alert"]')!;
-  expect(alert.textContent).toContain("This node cannot start background sessions yet. Update the node first.");
+  expect(alert.textContent?.trim()).toBe(
+    "title-s1: This node cannot start background sessions yet. Update the node first.",
+  );
   expect(alert.compareDocumentPosition(item.querySelector("ul")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("a failed stop of a session without a name names it by its short id", async () => {
+  stopSession.mockRejectedValue(new ApiError(500, "The session did not stop.", { error: "The session did not stop." }));
+  const id = "14fc543e-92c1-4df4-bd9d-676d81368707";
+  const item = show(one({ id, name: undefined, live: { status: "idle", remoteControl: true, background: true } }), {
+    canWrite: true,
+  });
+  button(item, STOP)!.click();
+  await settle();
+  expect(item.querySelector('[role="alert"]')!.textContent?.trim()).toBe("14fc543e: The session did not stop.");
 });
 
 test("a reader sees no buttons", () => {
