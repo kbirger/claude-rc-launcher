@@ -136,3 +136,39 @@ Left to the builder: how `EntityCard` places the overlay and the strip, and the 
 ## Verified on Windows
 
 On 2026-11-28 the owner checked KIRSTATION4 with Claude Code 2.1.332. All five server children had kind `interactive`, entrypoint `sdk-cli`, a `bridgeSessionId` and a version 5 id. The pidDomain was `win32:kirstation4`. The three `claude remote-control` server parents had no session file of their own. A background session had kind `bg` and entrypoint `cli`. A terminal session had kind `interactive` and entrypoint `cli`. Both had version 4 ids. So the stop gate (version 5 id, entrypoint `sdk-cli` and Remote Control) works on Windows as on Linux.
+
+## Revision 2026-11-28: session type, origin icons and the claude.ai link
+
+A row without play or stop gave no reason, and a server session that was not running showed no Remote Control icon. The owner approved these changes.
+
+The node sends the type of each session. Each session summary gains three fields, and the node decides each one:
+
+| Field | Value |
+|---|---|
+| `origin` | `server` for a version 5 id. `background` for a live file with `kind: bg`, or for a job in `~/.claude/jobs` with this session id. `terminal` for a first transcript record with `entrypoint: cli`. `script` for `entrypoint: sdk-cli` with a version 4 id. If none applies, the field is absent. |
+| `remoteControl` | True for every server session, and for a live session with a connection. False otherwise. |
+| `claudeUrl` | If the node knows the claude.ai id: `https://claude.ai/code/session_<id>`. Otherwise absent. |
+
+The node takes the claude.ai id from these sources, in this order:
+
+1. The live session file (`bridgeSessionId`).
+2. The chains store (`session-chains.json`).
+3. The job file (`~/.claude/jobs/<short id>/state.json`, field `bridgeSessionId`).
+4. A `bridge-session` row in the head or tail window that the name reader already reads and caches.
+ A `cse_` id and a `session_` id with the same suffix name the same session. A server session that the node never saw running and that has no such row gets no link.
+
+The web uses these fields and no longer reads ids. On an older node without `origin`, the web keeps the version 5 id rule.
+
+In the UI:
+
+- An origin icon sits before the title, muted, with a tooltip and an accessible label: `server` for a server session, `stack-2` for a background session, `terminal-2` for a terminal session, `code` for a script. The session view also shows the word, such as `Server session`.
+- The computer icon with the status dot shows for every session with `remoteControl`. If the session is not running, the dot is gray.
+- `Open in Claude` is an item of the card's overflow menu and a link in the session view. It opens `claudeUrl` in a new tab. Readers see it too.
+- A writer's row with neither play nor stop gets an info button in the strip. A tap opens a popover with one sentence. A server session that is not running gets `Its server starts it when you open it in the Claude app.`. A running terminal session with Remote Control gets `It runs in a terminal. Stop it there.`. Any other case gets `This session has no action here.`. The session view shows the same sentence in the place of the buttons.
+- The node's own checks for start and stop stay as they are. They never trust the web.
+
+Approaches:
+
+- A, chosen: the node sends `origin`, `remoteControl` and `claudeUrl`. The rules live in one place, and the node can use facts that the id cannot show.
+- B: the web keeps reading the id. The owner rejected it as a guess.
+- C: the node also sends the allowed actions. This moves more logic to the node than the owner asked for.
