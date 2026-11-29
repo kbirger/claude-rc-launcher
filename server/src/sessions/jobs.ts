@@ -6,12 +6,13 @@ import { SESSION_ID } from "./transcript";
 
 // The background jobs. Each job keeps `<home>/.claude/jobs/<folder>/state.json` with the session id of the job and, when
 // it is attached to Remote Control, `bridgeSessionId`. The instance user owns these files, so they are untrusted: the
-// jobs folder must really be inside the real home, no link is followed, at most 500 folders are read, at most 64 KB of
-// each file, and only the bridge id of a job leaves this module.
+// jobs folder must really be inside the real home, a job folder must be a real folder (not a link), no link is followed
+// to `state.json`, at most 5000 names are taken from the folder and at most 500 job folders are read, at most 64 KB of
+// each file, and only the session id and the bridge id of a job leave this module.
 
 export interface JobsFs {
-  /** The names in a folder, one at a time, so that the caller can stop early. */
-  entries(dir: string): AsyncIterable<string>;
+  /** The names in a folder, one at a time, so that the caller can stop early. `folder` is true only for a real folder (not a link to one). */
+  entries(dir: string): AsyncIterable<{ name: string; folder: boolean }>;
   /** At most `max` bytes from the start of the file. */
   readHead(path: string, max: number): Promise<Uint8Array>;
   realpath(path: string): Promise<string>;
@@ -23,6 +24,8 @@ export interface JobInfo {
 
 const MAX_BYTES = 64 * 1024;
 const MAX_FOLDERS = 500;
+/** At most this many names are taken from the jobs folder, of any kind. */
+const MAX_ENTRIES = 5000;
 const MAX_BRIDGE = 256;
 
 /** Opens without following a final link and without blocking (a FIFO named `state.json` must not hang the node). */
@@ -46,8 +49,9 @@ async function readHead(path: string, max: number): Promise<Uint8Array> {
   }
 }
 
-async function* entries(dir: string): AsyncIterable<string> {
-  for await (const dirent of await opendir(dir)) yield dirent.name;
+/** A link reports as a link, not as a folder, so a job folder that is a link (it could lead out of home) is not a folder. */
+async function* entries(dir: string): AsyncIterable<{ name: string; folder: boolean }> {
+  for await (const dirent of await opendir(dir)) yield { name: dirent.name, folder: dirent.isDirectory() };
 }
 
 const defaultFs: JobsFs = { entries, readHead, realpath: (path) => realpath(path) };
@@ -68,9 +72,11 @@ export async function readJobs(home: string, fs: JobsFs = defaultFs): Promise<Ma
   const names: string[] = [];
 
   try {
-    for await (const name of fs.entries(dir)) {
-      names.push(name);
-      if (names.length >= MAX_FOLDERS) break;
+    let seen = 0;
+
+    for await (const { name, folder } of fs.entries(dir)) {
+      if (folder) names.push(name);
+      if (++seen >= MAX_ENTRIES || names.length >= MAX_FOLDERS) break;
     }
   } catch {
     return out;

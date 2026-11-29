@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,15 +17,20 @@ const state = (extra: object = {}) =>
     ...extra,
   });
 
-function inMemory(files: Record<string, string>, listed = { count: 0 }): JobsFs {
+function inMemory(files: Record<string, string>, listed = { count: 0 }, others: string[] = []): JobsFs {
   return {
     entries: () =>
       (function* () {
+        for (const name of others) {
+          listed.count++;
+          yield { name, folder: false };
+        }
+
         for (const name of Object.keys(files)) {
           listed.count++;
-          yield name;
+          yield { name, folder: true };
         }
-      })() as unknown as AsyncIterable<string>,
+      })() as unknown as AsyncIterable<{ name: string; folder: boolean }>,
     readHead: (path, max) => {
       const text = files[path.split("/").at(-2) ?? ""] as string | undefined;
       if (text === undefined) return Promise.reject(new Error("ENOENT"));
@@ -60,6 +66,14 @@ describe("readJobs", () => {
     const listed = { count: 0 };
     await readJobs("/h", inMemory(files, listed));
     expect(listed.count).toBe(500);
+  });
+
+  test("readJobs takes at most 5000 names of any kind from the folder", async () => {
+    const others = Array.from({ length: 6000 }, (_, index) => `file${index}`);
+    const listed = { count: 0 };
+    const jobs = await readJobs("/h", inMemory({ late: state() }, listed, others));
+    expect(listed.count).toBe(5000);
+    expect(jobs.size).toBe(0);
   });
 
   test("readJobs gives an empty map without the folder", async () => {
@@ -102,6 +116,38 @@ describe("readJobs", () => {
       expect((await readJobs(home)).size).toBe(0);
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+  test("readJobs skips a job folder that is a link out of home", async () => {
+    const root = await mkdtemp(join(tmpdir(), "jobs-"));
+
+    try {
+      const home = join(root, "home");
+      const outside = join(root, "outside");
+      const jobs = join(home, ".claude", "jobs");
+      await mkdir(join(jobs, "good"), { recursive: true });
+      await writeFile(join(jobs, "good", "state.json"), state());
+      await mkdir(outside, { recursive: true });
+      await writeFile(join(outside, "state.json"), state({ sessionId: S2 }));
+      await symlink(outside, join(jobs, "linked"));
+      expect([...(await readJobs(home)).keys()]).toEqual([S1]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("readJobs skips a FIFO named state.json without a hang", async () => {
+    const home = await mkdtemp(join(tmpdir(), "jobs-"));
+
+    try {
+      const jobs = join(home, ".claude", "jobs");
+      await mkdir(join(jobs, "good"), { recursive: true });
+      await writeFile(join(jobs, "good", "state.json"), state());
+      await mkdir(join(jobs, "fifo"), { recursive: true });
+      execFileSync("mkfifo", [join(jobs, "fifo", "state.json")]);
+      expect([...(await readJobs(home)).keys()]).toEqual([S1]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
     }
   });
 });
