@@ -254,3 +254,49 @@ test("an overflow item with a Tabler icon draws the svg inside the menu item", (
   openMenu();
   expect(items()[0].querySelector("svg")).not.toBeNull();
 });
+
+test("with href the title is a link to it", () => {
+  show({ href: "/x" });
+  const link = helper("h3 a[href='/x']");
+  expect(link).not.toBeNull();
+  expect(link!.textContent).toBe("Card name");
+  expect(link!.className).toContain("after:absolute");
+  expect(link!.className).toContain("after:inset-0");
+});
+
+test("without href the title is a plain heading", () => {
+  show({ slots: ["actions", "actionsEnd", "status"] });
+  expect(document.querySelector("a")).toBeNull();
+  expect(helper("h3")!.textContent).toBe("Card name");
+});
+
+test("the root is the positioned ancestor of the overlay", () => {
+  show({ href: "/x" });
+  expect(helper('[data-slot="entity-card"]')!.className).toMatch(/(^|\s)relative(\s|$)/);
+  document.body.innerHTML = "";
+  show();
+  expect(helper('[data-slot="entity-card"]')!.className).not.toMatch(/(^|\s)relative(\s|$)/);
+});
+
+test("a disabled strip button stays above the overlay", () => {
+  show({ href: "/x", slots: ["actionsEnd", "status"] });
+  const htmlElement = strip()!;
+  expect(htmlElement.className).toMatch(/(^|\s)relative(\s|$)/);
+  expect(htmlElement.className).toContain("z-10");
+  expect(htmlElement.className).toContain("[&_button:disabled]:pointer-events-auto");
+  expect(helper('[data-testid="status"]')!.parentElement!.className).toContain("pointer-events-none");
+});
+
+test("the strip buttons are not inside the link", () => {
+  show({ href: "/x", slots: ["actions", "actionsEnd"], overflow: [{ label: "Rename", onselect() {} }] });
+  const buttons = [...strip()!.querySelectorAll("button")];
+  expect(buttons).toHaveLength(3);
+  for (const button of buttons) expect(button.closest("a")).toBeNull();
+});
+
+test("without href the strip and status carry no overlay classes", () => {
+  show({ slots: ["actions", "status"] });
+  expect(strip()!.className).not.toContain("z-10");
+  expect(strip()!.className).not.toContain("pointer-events");
+  expect(helper('[data-testid="status"]')!.parentElement!.className).not.toContain("pointer-events");
+});

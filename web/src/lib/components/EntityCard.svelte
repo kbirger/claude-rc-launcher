@@ -22,10 +22,12 @@
   import { cn } from "#lib/utils.js";
 
   // The common card of the list screens. The header has the title (left) and the status (right). Under it come the subtitle, the content, the action strip, and the footer.
-  // `actions` sits on the left of the strip. `actionsEnd` and the overflow menu sit on the right.
+  // With `href`, the title is a link whose ::after covers the whole card, so a click anywhere outside the strip opens it. The card is not one link, because a button inside a link is invalid.
+  // The strip sits above the overlay (z-10), and the status lets clicks through (pointer-events-none). `actions` sits on the left of the strip. `actionsEnd` and the overflow menu sit on the right.
   let {
     title,
     titleText,
+    href,
     titleAside,
     titleEditor,
     subtitle,
@@ -43,6 +45,7 @@
   }: {
     title: Snippet;
     titleText?: string;
+    href?: string;
     titleAside?: Snippet;
     titleEditor?: Snippet;
     subtitle?: Snippet;
@@ -69,6 +72,7 @@
   class={cn(
     "gap-2 *:px-4",
     selected && "ring-2 ring-primary",
+    href && "relative",
     pending && "opacity-60",
     pending === "starting" && "ring-0 border border-dashed border-muted-foreground/50",
     className,
@@ -82,19 +86,39 @@
           <div class="min-w-0 flex-1">{@render titleEditor()}</div>
         {:else}
           <h3 class="font-heading min-w-0 truncate text-base leading-tight font-semibold" title={titleText}>
-            {@render title()}
+            {#if href}
+              <!-- eslint-disable svelte/no-navigation-without-resolve -- the caller passes an address that is already resolved -->
+              <a
+                {href}
+                class="no-underline outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+              >
+                {@render title()}
+              </a>
+              <!-- eslint-enable svelte/no-navigation-without-resolve -->
+            {:else}
+              {@render title()}
+            {/if}
           </h3>
         {/if}
         {#if titleAside}<span class="flex flex-none items-center">{@render titleAside()}</span>{/if}
       </div>
-      {#if status}<div class="flex min-h-7 flex-none items-center">{@render status()}</div>{/if}
+      {#if status}<div class={cn("flex min-h-7 flex-none items-center", href && "pointer-events-none")}>
+          {@render status()}
+        </div>{/if}
     </div>
     {#if subtitle}<div class="text-xs text-muted-foreground [overflow-wrap:anywhere]">{@render subtitle()}</div>{/if}
     {#if children}<div class="flex flex-wrap items-center gap-1.5">{@render children()}</div>{/if}
     {#if hasStrip}
       <!-- h-11: the strip is as high as its buttons (app.css gives a button a 44px touch height), so it never grows or wraps. -->
       <!-- -mx-2 cancels the ghost buttons' inner padding, so the first and last buttons line up with the text edges. -->
-      <div data-slot="entity-card-actions" class="@container/strip -mx-2 mt-1 flex h-11 flex-nowrap items-center gap-1">
+      <!-- With href the strip is above the link's overlay, and its disabled buttons keep pointer events, so a tap on one does not open the link. -->
+      <div
+        data-slot="entity-card-actions"
+        class={cn(
+          "@container/strip -mx-2 mt-1 flex h-11 flex-nowrap items-center gap-1",
+          href && "relative z-10 [&_button:disabled]:pointer-events-auto",
+        )}
+      >
         {#if actions}<div class="flex min-w-0 flex-nowrap items-center gap-1">{@render actions()}</div>{/if}
         <div class="ml-auto flex flex-none items-center gap-1">
           {#if actionsEnd}{@render actionsEnd()}{/if}
