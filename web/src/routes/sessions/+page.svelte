@@ -40,6 +40,7 @@
     {host}
     {instance}
     {now}
+    canWrite={shell.can("write")}
     ontoggle={shell.nodes.toggle}
     onclear={shell.nodes.clear}
   />

@@ -1,14 +1,16 @@
 <script lang="ts">
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { onMount } from "svelte";
+  import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import Search from "@tabler/icons-svelte/icons/search";
   import { Input } from "#lib/components/ui/input/index.js";
   import { connectSessions } from "../../realtime/sessions";
   import { NodeFilter, inFilter, type HostInfo } from "../hosts";
   import { instancesQuery } from "../instances/queries";
-  import { globalMatches, hostNotice } from "./format";
-  import type { GlobalSession } from "./api";
+  import { actionError, restartAsk } from "./actions";
+  import { backgroundOffer, globalMatches, hostNotice } from "./format";
+  import { startBackground, stopSession, type GlobalSession } from "./api";
   import { allSessionsQuery } from "./queries";
   import SessionCard from "./SessionCard.svelte";
   import { sessionKey, sortSessions } from "./sessionorder";
@@ -21,6 +23,7 @@
     host,
     instance,
     now,
+    canWrite = false,
     ontoggle,
     onclear,
   }: {
@@ -29,6 +32,7 @@
     host: string;
     instance: string;
     now: number;
+    canWrite?: boolean;
     ontoggle: (id: string) => void;
     onclear: () => void;
   } = $props();
@@ -54,6 +58,36 @@
       filtered ? entry.host.id === host && entry.instance.id === instance : inFilter(nodes, entry.host.id),
     ),
   );
+  // The play and stop buttons of the rows. A row's button is disabled while its own call runs. A success shows no text: the sessions stream updates the row. A failure shows an alert above the list.
+  let ask = $state<Ask | null>(null);
+  let running = $state<string[]>([]);
+  let failures = $state<Array<{ key: string; text: string }>>([]);
+  async function run(entry: GlobalSession, kind: "start" | "stop", call: () => Promise<unknown>) {
+    const key = sessionKey(entry);
+    running = [...running, key];
+    failures = failures.filter((item) => item.key !== key);
+
+    try {
+      await call();
+    } catch (error) {
+      failures = [...failures, { key, text: actionError(error, kind) }];
+    } finally {
+      running = running.filter((item) => item !== key);
+    }
+  }
+  const runBackground = (entry: GlobalSession, restart: boolean) =>
+    run(entry, "start", () => startBackground(entry.host.id, entry.instance.id, entry.id, restart));
+  function startClick(entry: GlobalSession) {
+    if (backgroundOffer(entry) === "start") return void runBackground(entry, false);
+    ask = {
+      ...restartAsk(entry.live?.status === "busy"),
+      destructive: true,
+      run: () => void runBackground(entry, true),
+    };
+  }
+  const stopClick = (entry: GlobalSession) =>
+    void run(entry, "stop", () => stopSession(entry.host.id, entry.instance.id, entry.id));
+
   const shown = $derived(sortSessions(scoped.filter((entry) => globalMatches(entry, filter))));
   // A node that did not answer is named, so that a missing node is not mistaken for "no sessions". One instance names its own node only.
   const notices = $derived(
@@ -105,6 +139,11 @@
   {#each notices as n (n.id)}
     <Alert.Root class="mb-3"><Alert.Description>{n.text}</Alert.Description></Alert.Root>
   {/each}
+  {#each failures as failure (failure.key)}
+    <Alert.Root variant="destructive" role="alert" class="mb-3">
+      <Alert.Description>{failure.text}</Alert.Description>
+    </Alert.Root>
+  {/each}
   {#if !scoped.length}
     {#if !notices.length}<p class="text-muted-foreground">No sessions yet.</p>{/if}
   {:else if !shown.length}
@@ -112,8 +151,20 @@
   {:else}
     <ul class="grid grid-cols-[minmax(0,1fr)] gap-3">
       {#each shown as s (sessionKey(s))}
-        <li class="min-w-0"><SessionCard session={s} {now} where={!filtered} /></li>
+        <li class="min-w-0">
+          <SessionCard
+            session={s}
+            {now}
+            where={!filtered}
+            {canWrite}
+            busy={running.includes(sessionKey(s))}
+            onstart={startClick}
+            onstop={stopClick}
+          />
+        </li>
       {/each}
     </ul>
   {/if}
 {/if}
+
+<ConfirmDialog bind:ask />

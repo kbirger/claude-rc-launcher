@@ -4,11 +4,15 @@ import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import type { HostInfo } from "../hosts";
 import type { AllSessions, GlobalSession } from "./api";
+import { ApiError } from "../../shared/http";
 import Harness from "./GlobalSessionListHarness.svelte";
 
 const release = vi.hoisted(() => vi.fn());
 const connect = vi.hoisted(() => vi.fn(() => release));
 vi.mock("../../realtime/sessions", () => ({ connectSessions: connect }));
+const startBackground = vi.hoisted(() => vi.fn());
+const stopSession = vi.hoisted(() => vi.fn());
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), startBackground, stopSession }));
 
 const hosts: HostInfo[] = [
   { id: "local", name: "hub", status: "ok" },
@@ -37,6 +41,8 @@ afterEach(() => {
   document.body.innerHTML = "";
   connect.mockClear();
   release.mockClear();
+  startBackground.mockReset();
+  stopSession.mockReset();
 });
 
 function show(
@@ -365,4 +371,115 @@ test("the filter bar sticks to the top on a phone, where the header is hidden, a
   expect(bar.className).toContain("top-[env(safe-area-inset-top)]");
   expect(bar.className).toContain("min-[481px]:top-[61px]");
   expect(bar.className).not.toMatch(/(^|\s)top-\[61px\]/);
+});
+
+const PLAY = "Start in background with Remote Control";
+const STOP = "Stop this session";
+const button = (item: ParentNode, label: string) =>
+  item.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+const settle = async () => {
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  flushSync();
+};
+
+const one = (over: Partial<GlobalSession> = {}) => ({
+  sessions: [row("s1", "local", over)],
+  hosts: [status("local", "ok")],
+});
+
+test("a writer sees play on an inactive session", async () => {
+  startBackground.mockResolvedValue({ short: "s1" });
+  const item = show(one(), { canWrite: true });
+  expect(button(item, STOP)).toBeNull();
+  button(item, PLAY)!.click();
+  await settle();
+  expect(startBackground).toHaveBeenCalledWith("local", "0123456789ab", "s1", false);
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(item.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("play on a live session asks first", async () => {
+  startBackground.mockResolvedValue({ short: "s1" });
+  const item = show(one({ live: { status: "idle", remoteControl: false } }), { canWrite: true });
+  button(item, PLAY)!.click();
+  await settle();
+  expect(startBackground).not.toHaveBeenCalled();
+  const dialog = document.querySelector('[role="alertdialog"]')!;
+  expect(dialog.textContent).toContain("Restart this session in the background?");
+  expect(dialog.textContent).not.toContain("The session is busy now.");
+  [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "Cancel")!.click();
+  await settle();
+  expect(startBackground).not.toHaveBeenCalled();
+  button(item, PLAY)!.click();
+  await settle();
+  [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "Stop and restart")!.click();
+  await settle();
+  expect(startBackground).toHaveBeenCalledTimes(1);
+  expect(startBackground).toHaveBeenCalledWith("local", "0123456789ab", "s1", true);
+});
+
+test("a writer sees stop on a background session", async () => {
+  stopSession.mockResolvedValue({});
+  const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }), { canWrite: true });
+  expect(button(item, PLAY)).toBeNull();
+  button(item, STOP)!.click();
+  await settle();
+  expect(stopSession).toHaveBeenCalledWith("local", "0123456789ab", "s1");
+});
+
+test("a button click does not open the session", async () => {
+  startBackground.mockResolvedValue({});
+  stopSession.mockResolvedValue({});
+  const item = show(
+    {
+      sessions: [
+        row("s1", "local"),
+        row("s2", "local", { live: { status: "idle", remoteControl: true, background: true } }),
+      ],
+      hosts: [status("local", "ok")],
+    },
+    { canWrite: true },
+  );
+  const links = [...item.querySelectorAll("ul a")];
+  expect(links).toHaveLength(2);
+  const reached = vi.fn();
+  for (const link of links) link.addEventListener("click", reached);
+
+  for (const label of [PLAY, STOP]) {
+    const target = button(item, label)!;
+    expect(target.closest("a")).toBeNull();
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    expect(event.composedPath().some((node) => node instanceof HTMLAnchorElement)).toBe(false);
+  }
+
+  await settle();
+  expect(reached).not.toHaveBeenCalled();
+  expect(startBackground).toHaveBeenCalledTimes(1);
+  expect(stopSession).toHaveBeenCalledTimes(1);
+});
+
+test("a failed action shows an alert above the list", async () => {
+  startBackground.mockRejectedValue(new ApiError(404, "not found", { error: "not found" }));
+  const item = show(one(), { canWrite: true });
+  button(item, PLAY)!.click();
+  await settle();
+  const alert = item.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toContain("This node cannot start background sessions yet. Update the node first.");
+  expect(alert.compareDocumentPosition(item.querySelector("ul")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("a reader sees no buttons", () => {
+  const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
+  expect(item.querySelector("ul button")).toBeNull();
+  const inactive = show(one());
+  expect(inactive.querySelector("ul button")).toBeNull();
+});
+
+test("the row still opens the session view", () => {
+  const item = show(one(), { canWrite: true });
+  const link = item.querySelector("ul a") as HTMLAnchorElement;
+  expect(link.getAttribute("href")).toBe("/sessions?host=local&instance=0123456789ab&session=s1");
+  expect(link.textContent).toContain("title-s1");
 });
