@@ -156,3 +156,34 @@ test("a file that is not markdown, opened while a markdown job runs, keeps its o
   expect(target.querySelector("[data-preview=code]")).not.toBeNull();
   expect(target.querySelector("[data-preview=rendered]")).toBeNull();
 });
+
+async function showAbs(file: string, root?: string) {
+  const target = document.createElement("div");
+  document.body.append(target);
+  const mounted = mount(FilePreviewHarness, { target, props: { file, abs: true, root } });
+  open.push({
+    unmount: () => {
+      unmount(mounted);
+      target.remove();
+    },
+  });
+  await vi.waitFor(() => expect(target.querySelector("[data-marquee]")).not.toBeNull());
+  return target;
+}
+
+test("a file inside the session folder shows its path", async () => {
+  const target = await show("s.txt");
+  expect(target.querySelector("[data-marquee]")?.textContent?.trim()).toBe("s.txt");
+});
+
+test("an absolute path below the session root shows relative to it", async () => {
+  files["/work/app/docs/s.txt"] = { name: "s.txt", size: 1, kind: "text", text: "small" };
+  const target = await showAbs("/work/app/docs/s.txt", "/work/app");
+  expect(target.querySelector("[data-marquee]")?.textContent?.trim()).toBe("docs/s.txt");
+});
+
+test("an absolute path outside the session root keeps its full path", async () => {
+  files["/etc/s.txt"] = { name: "s.txt", size: 1, kind: "text", text: "small" };
+  const target = await showAbs("/etc/s.txt", "/work/app");
+  expect(target.querySelector("[data-marquee]")?.textContent?.trim()).toBe("/etc/s.txt");
+});

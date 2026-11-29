@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ResolvedPathname } from "$app/types";
+  import * as Accordion from "#lib/components/ui/accordion/index.js";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { createQuery } from "@tanstack/svelte-query";
   import Code from "@tabler/icons-svelte/icons/code";
@@ -12,7 +13,8 @@
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import { downloadUrl } from "./api";
   import CodeView from "./CodeView.svelte";
-  import { baseName, humanSize } from "./format";
+  import { baseName, humanSize, relativeTo } from "./format";
+  import Marquee from "./Marquee.svelte";
   import { formatText } from "./formatted";
   import FormattedText from "./FormattedText.svelte";
   import { previewQuery } from "./queries";
@@ -25,21 +27,28 @@
     session: string;
     file: string;
     abs?: boolean;
+    /** The root folder of the session. An absolute path below it shows relative to it. */
+    root?: string;
     back: ResolvedPathname;
     backLabel?: string;
   };
-  let { host, instance, session, file, abs = false, back, backLabel = "Back" }: Props = $props();
+  let { host, instance, session, file, abs = false, root, back, backLabel = "Back" }: Props = $props();
 
   const query = createQuery(() => previewQuery(host, instance, session, file, abs));
   const name = $derived(baseName(file));
+  // A file inside the session folder already has a relative path. An absolute path shows relative to the session root when it is below it.
+  const shownPath = $derived((abs && root ? relativeTo(root, file) : undefined) ?? file);
   // Markdown opens rendered. Code and large plain text open wrapped, as the plain view always did.
   let rendered = $state(true);
   let wrap = $state(true);
 
   // The preview pane fills the screen below the controls and scrolls inside itself, so the page never gets a scroll bar of
   // its own. --pane-top is the distance from the top of the page to the pane. --pane-max is what is left of the screen
-  // under it, less the room of the fixed bottom navigation (the same 6.5rem that the page column keeps free). In a very low
-  // window (a phone on its side) the pane keeps 150 px and the page scrolls instead.
+  // under it: the pane reaches the bottom of the screen and the fixed bottom navigation floats over it, as on the other
+  // screens. --pane-end is the room of the navigation (the same 6.5rem that the page column keeps free). It is padding at the
+  // end of the pane, so the last line can scroll clear of the navigation. The wrapper takes back the bottom padding of the
+  // page column, so the page does not scroll. In a very low window (a phone on its side) the pane keeps 150 px and the page
+  // scrolls instead.
   let anchor: HTMLElement | undefined = $state.raw();
   let paneTop = $state(0);
   function track(node: HTMLElement) {
@@ -77,7 +86,7 @@
       if (frame) cancelAnimationFrame(frame);
     };
   });
-  const PANE = "min-w-0 max-h-[var(--pane-max)] overflow-auto overscroll-contain";
+  const PANE = "min-w-0 h-[var(--pane-max)] overflow-auto overscroll-contain pb-[calc(var(--pane-end)+0.75rem)]";
 </script>
 
 <!-- One small row of controls above the pane, all as tall as each other: Rendered or Source (markdown) with the Wrap switch next to it, and Download on the right. -->
@@ -141,23 +150,27 @@
 {/snippet}
 
 <div
-  class="grid gap-3"
-  style="--pane-max: max(150px, calc(100dvh - {paneTop}px - 6.5rem - env(safe-area-inset-bottom) - 1px))"
+  class="-mb-[calc(6.5rem+env(safe-area-inset-bottom))] grid gap-3"
+  style="--pane-end: calc(6.5rem + env(safe-area-inset-bottom)); --pane-max: max(150px, calc(100dvh - {paneTop}px - 1px))"
 >
-  <!-- Back on a row of its own, then the name and the size under it. -->
+  <!-- Back on a row of its own, then the name. Open the name for the path and the size. -->
   <Button class="-ml-2 h-8 w-fit px-2 text-muted-foreground" variant="ghost" size="sm" href={back}>
     <ArrowLeft aria-hidden="true" />{backLabel}
   </Button>
   {#if query.data}
     {@const preview = query.data}
-    <div class="grid min-w-0 gap-0.5">
-      <div class="font-semibold [overflow-wrap:anywhere]">{preview.name}</div>
-      {#if abs}
-        <div class="text-sm text-muted-foreground [overflow-wrap:anywhere]">{file}</div>
-        <div class="text-sm text-muted-foreground">outside the session folder</div>
-      {/if}
-      <div class="text-sm text-muted-foreground">{humanSize(preview.size)}</div>
-    </div>
+    <!-- The name is the header. Open it for the path and the size. -->
+    <Accordion.Root type="single" class="min-w-0">
+      <Accordion.Item value="details" class="border-b-0">
+        <Accordion.Trigger class="min-h-9 py-1 font-semibold [overflow-wrap:anywhere]">
+          {preview.name}
+        </Accordion.Trigger>
+        <Accordion.Content class="grid min-w-0 gap-0.5 pb-1 text-muted-foreground">
+          <Marquee text={shownPath} />
+          <div>{humanSize(preview.size)}</div>
+        </Accordion.Content>
+      </Accordion.Item>
+    </Accordion.Root>
   {/if}
   {#if query.isPending}
     <p class="text-muted-foreground">Loading file...</p>

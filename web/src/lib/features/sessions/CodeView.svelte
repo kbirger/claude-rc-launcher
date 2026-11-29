@@ -88,7 +88,7 @@
   {/if}
   {#if failed}
     <pre
-      class="max-h-[calc(var(--pane-max,100dvh)-var(--code-note,0rem))] overflow-auto overscroll-contain rounded-lg border bg-card p-3 font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</pre>
+      class="h-[calc(var(--pane-max,100dvh)-var(--code-note,0rem))] overflow-auto overscroll-contain rounded-lg border bg-card p-3 font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</pre>
   {:else}
     <div bind:this={host} class="code-view min-w-0 max-w-full rounded-lg border bg-card"></div>
   {/if}

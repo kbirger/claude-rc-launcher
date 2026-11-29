@@ -4,11 +4,11 @@
   import { createQueryClient } from "#lib/shared/query";
   import FilePreview from "./FilePreview.svelte";
 
-  type Props = { file: string };
-  let { file }: Props = $props();
+  type Props = { file: string; abs?: boolean; root?: string };
+  let { file, abs = false, root }: Props = $props();
   const client = createQueryClient();
 </script>
 
 <QueryClientProvider {client}>
-  <FilePreview host="h" instance="i" session="s" {file} back="/" />
+  <FilePreview host="h" instance="i" session="s" {file} {abs} {root} back="/" />
 </QueryClientProvider>
