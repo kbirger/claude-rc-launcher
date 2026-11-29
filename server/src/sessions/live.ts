@@ -6,10 +6,11 @@ import { OPEN_READ_NO_FOLLOW } from "./openflags";
 // The running-session files. Each running Claude Code session keeps `<home>/.claude/sessions/<pid>.json` with its
 // session id, its status ("idle" or "busy"), the name the Claude app shows, and `bridgeSessionId` when it is attached
 // to Remote Control. The same folder holds `<pid>.<hash>.key` files with a peer token: this module never opens them.
-// Only files that end in `.json` are opened, at most 64 KB of each is read, and only the fields of LiveInfo leave it
-// (`bridgeId` is the Remote Control connection id. Only InstanceSessions.ts reads it, for the session chain store,
-// and it never reaches the web). The `entrypoint` of the file goes only into LiveProcess, for the stop: it is not part
-// of LiveInfo.
+// Only files that end in `.json` are opened, at most 64 KB of each is read, and only the fields of LiveInfo leave it.
+// `bridgeId` is the Remote Control connection id. Only InstanceSessions.ts reads it, for the session chain store and
+// for the claude.ai address: the raw id stays in the node, and only a checked `https://claude.ai/code/session_<id>`
+// address reaches the web. The `entrypoint` of the file goes into LiveProcess, for the stop, and into LiveInfo, for the
+// origin. It never reaches the web.
 // The instance user owns this folder, so the folder must really be inside home, and the listing is bounded.
 
 /**
@@ -26,6 +27,11 @@ export interface LiveInfo {
   firstSessionId?: string;
   /** True only when the file says `kind: "bg"`: a background session. */
   background?: true;
+  /**
+   * The `entrypoint` of the file, for example "cli" or "sdk-cli". InstanceSessions.ts reads it for the origin (a child
+   * of a Remote Control server has "sdk-cli"). It never reaches the web.
+   */
+  entrypoint?: string;
 }
 export interface LiveFs {
   /** The names in a folder, one at a time, so that the caller can stop early. */
@@ -178,7 +184,6 @@ interface Entry {
   pid: number;
   procStart?: string;
   kind: "interactive" | "bg" | "other";
-  entrypoint?: string;
 }
 
 /** The socket path of a session file, only when it is a usable absolute path (a string, under 1025 characters, no NUL). */
@@ -286,6 +291,8 @@ async function liveEntries(options: {
     if (first !== undefined && first !== sessionId) info.firstSessionId = first;
     if (info.name !== undefined && nameSource === "derived") info.nameIsDefault = true;
     if (kind === "bg") info.background = true;
+    if (typeof entrypoint === "string" && entrypoint.length > 0 && entrypoint.length <= MAX_ENTRYPOINT)
+      info.entrypoint = entrypoint;
     out.push({
       sessionId,
       info,
@@ -294,10 +301,6 @@ async function liveEntries(options: {
       pid,
       procStart: typeof procStart === "string" ? procStart : undefined,
       kind: kind === "interactive" || kind === "bg" ? kind : "other",
-      entrypoint:
-        typeof entrypoint === "string" && entrypoint.length > 0 && entrypoint.length <= MAX_ENTRYPOINT
-          ? entrypoint
-          : undefined,
     });
   }
 
@@ -366,7 +369,7 @@ export async function findSessionProcess(options: {
   if (!entry) return undefined;
   const out: LiveProcess = { pid: entry.pid, kind: entry.kind, remoteControl: entry.info.remoteControl };
   if (entry.procStart !== undefined) out.procStart = entry.procStart;
-  if (entry.entrypoint !== undefined) out.entrypoint = entry.entrypoint;
+  if (entry.info.entrypoint !== undefined) out.entrypoint = entry.info.entrypoint;
   if (entry.info.status !== undefined) out.status = entry.info.status;
   return out;
 }

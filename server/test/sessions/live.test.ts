@@ -71,8 +71,18 @@ describe("readLiveSessions", () => {
     };
     const item = await live(files, [100, 200]);
     expect([...item.entries()]).toEqual([
-      [S1, { status: "busy", remoteControl: true, name: "proj-1", nameIsDefault: true, bridgeId: "cse_abc" }],
-      [S2, { status: "idle", remoteControl: false, name: "other", nameIsDefault: true }],
+      [
+        S1,
+        {
+          status: "busy",
+          remoteControl: true,
+          name: "proj-1",
+          nameIsDefault: true,
+          bridgeId: "cse_abc",
+          entrypoint: "sdk-cli",
+        },
+      ],
+      [S2, { status: "idle", remoteControl: false, name: "other", nameIsDefault: true, entrypoint: "sdk-cli" }],
     ]);
   });
 
@@ -110,10 +120,27 @@ describe("readLiveSessions", () => {
       [100],
     );
     const liveInfo = defined(item.get(S1));
-    expect(Object.keys(liveInfo).sort()).toEqual(["bridgeId", "name", "nameIsDefault", "remoteControl", "status"]);
+    expect(Object.keys(liveInfo).sort()).toEqual([
+      "bridgeId",
+      "entrypoint",
+      "name",
+      "nameIsDefault",
+      "remoteControl",
+      "status",
+    ]);
     expect(JSON.stringify(liveInfo)).not.toContain("SECRET");
     expect(JSON.stringify(liveInfo)).not.toContain("sock");
     expect(liveInfo.bridgeId).toBe("cse_1");
+  });
+
+  test("the entrypoint reaches LiveInfo only when it is a short string", async () => {
+    const at = async (entrypoint: unknown) =>
+      (await live({ "100.json": file(100, { entrypoint }) }, [100])).get(S1)?.entrypoint;
+    expect(await at("cli")).toBe("cli");
+    expect(await at(undefined)).toBeUndefined();
+    expect(await at("")).toBeUndefined();
+    expect(await at(5)).toBeUndefined();
+    expect(await at("x".repeat(65))).toBeUndefined();
   });
 
   test("nameIsDefault is true only for nameSource derived", async () => {
@@ -171,8 +198,8 @@ describe("readLiveSessions", () => {
     };
     const item = await live(files, [100, 101]);
     expect([...item.entries()]).toEqual([
-      [S1, { remoteControl: false, name: "proj-1", nameIsDefault: true }],
-      [S2, { remoteControl: false, name: "proj-1", nameIsDefault: true }],
+      [S1, { remoteControl: false, name: "proj-1", nameIsDefault: true, entrypoint: "sdk-cli" }],
+      [S2, { remoteControl: false, name: "proj-1", nameIsDefault: true, entrypoint: "sdk-cli" }],
     ]);
     expect("status" in defined(item.get(S1))).toBe(false);
   });
@@ -181,6 +208,7 @@ describe("readLiveSessions", () => {
     expect((await live({ "100.json": file(100, { name: 7 }) }, [100])).get(S1)).toEqual({
       status: "busy",
       remoteControl: false,
+      entrypoint: "sdk-cli",
     });
   });
 

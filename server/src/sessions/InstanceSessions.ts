@@ -9,6 +9,9 @@ import { Session } from "./Session";
 import type { SessionCatalog, SessionSummary } from "./SessionCatalog";
 import { SESSION_ID } from "./transcript";
 
+/** A version 4 uuid: the id that Claude Code gives a session it starts itself. */
+const V4_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4/;
+
 /** At most this many transcripts are read for names at once, so that a big folder stays under the open-file limit. */
 const NAME_READS = 8;
 
@@ -160,14 +163,18 @@ export class InstanceSessions {
         // Field by field: nothing else from the running-session file reaches the answer.
         if (liveInfo) sessionSummary.live = liveOf(liveInfo);
 
-        // The first fact that applies decides the origin. A server session always uses Remote Control.
+        // The first fact that applies decides the origin. A server session always uses Remote Control. A live v5
+        // session counts as a server session only with the live entrypoint "sdk-cli", the fact that the stop checks
+        // (background/stop.ts): a terminal that ran `claude --resume <v5 id>` has the same id.
         const origin = isServerSessionId(item.id)
-          ? "server"
+          ? liveInfo && liveInfo.entrypoint !== "sdk-cli"
+            ? "terminal"
+            : "server"
           : liveInfo?.background === true || job
             ? "background"
             : item.entrypoint === "cli"
               ? "terminal"
-              : item.entrypoint === "sdk-cli"
+              : item.entrypoint === "sdk-cli" && V4_ID.test(item.id)
                 ? "script"
                 : undefined;
         if (origin) sessionSummary.origin = origin;

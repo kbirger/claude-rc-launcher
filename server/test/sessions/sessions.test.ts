@@ -549,6 +549,26 @@ describe("origin, Remote Control and claude.ai address", () => {
     expect(out.remoteControl).toBe(true);
   });
 
+  test("a live v5 session that a terminal resumed is a terminal session", async () => {
+    const out = await one(V5, { live: { remoteControl: true, entrypoint: "cli" } }, "sdk-cli");
+    expect(out.origin).toBe("terminal");
+    expect(out.remoteControl).toBe(true);
+    // The stop needs the live entrypoint "sdk-cli": without one the session is not a server child either.
+    expect((await one(V5, { live: { remoteControl: true } }, "sdk-cli")).origin).toBe("terminal");
+    expect((await one(V5, { live: { remoteControl: false, entrypoint: "cli" } })).remoteControl).toBe(false);
+  });
+
+  test("a live v5 server child and a v5 session that is not live are server sessions", async () => {
+    expect((await one(V5, { live: { remoteControl: true, entrypoint: "sdk-cli" } }, "sdk-cli")).origin).toBe("server");
+    expect((await one(V5, {}, "cli")).origin).toBe("server");
+  });
+
+  test("the live entrypoint does not reach the answer", async () => {
+    const out = await one(V5, { live: { remoteControl: true, entrypoint: "cli" } }, "sdk-cli");
+    expect(Object.keys(defined(out.live)).sort()).toEqual(["remoteControl"]);
+    expect(JSON.stringify(out)).not.toContain("entrypoint");
+  });
+
   test("a background job wins over a terminal entrypoint", async () => {
     const out = await one(V4, { jobs: [[V4, {}]] }, "cli");
     expect(out.origin).toBe("background");
@@ -566,6 +586,10 @@ describe("origin, Remote Control and claude.ai address", () => {
 
   test("an sdk-cli v4 session is a script", async () => {
     expect((await one(V4, {}, "sdk-cli")).origin).toBe("script");
+  });
+
+  test("an sdk-cli session with an id that is not v4 or v5 has no origin", async () => {
+    expect("origin" in (await one("11111111-1111-1111-8111-111111111111", {}, "sdk-cli"))).toBe(false);
   });
 
   test("a session with no facts has no origin", async () => {
