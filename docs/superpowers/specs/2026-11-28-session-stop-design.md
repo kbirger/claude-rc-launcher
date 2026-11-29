@@ -132,3 +132,7 @@ Approaches:
 - C: wrap `EntityCard` in a link. A button inside a link is invalid HTML, and its clicks conflict with the link.
 
 Left to the builder: how `EntityCard` places the overlay and the strip, and the tests. The real-browser click checks of the first version must pass again on the session list. They cover the title, the details line, the icon, empty space, play, stop and disabled buttons. The instance list must not change.
+
+## Verified on Windows
+
+On 2026-11-28 the owner checked KIRSTATION4 with Claude Code 2.1.332. All five server children had kind `interactive`, entrypoint `sdk-cli`, a `bridgeSessionId` and a version 5 id. The pidDomain was `win32:kirstation4`. The three `claude remote-control` server parents had no session file of their own. A background session had kind `bg` and entrypoint `cli`. A terminal session had kind `interactive` and entrypoint `cli`. Both had version 4 ids. So the stop gate (version 5 id, entrypoint `sdk-cli` and Remote Control) works on Windows as on Linux.
