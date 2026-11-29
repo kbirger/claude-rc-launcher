@@ -69,7 +69,7 @@ describe("readJobs", () => {
   });
 
   test("readJobs takes at most 5000 names of any kind from the folder", async () => {
-    const others = Array.from({ length: 6000 }, (_, index) => `file${index}`);
+    const others = Array.from({ length: 6000 }, (_unused, index) => `file${index}`);
     const listed = { count: 0 };
     const jobs = await readJobs("/h", inMemory({ late: state() }, listed, others));
     expect(listed.count).toBe(5000);

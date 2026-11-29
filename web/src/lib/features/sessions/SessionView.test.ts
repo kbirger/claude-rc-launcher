@@ -316,6 +316,10 @@ test("a reader and an older node see no reason", () => {
 });
 
 test("a new node's session without an origin gets the generic reason", () => {
-  const item = show(withSession({ remoteControl: true, live: { status: "idle", remoteControl: true } }), client(), true);
+  const item = show(
+    withSession({ remoteControl: true, live: { status: "idle", remoteControl: true } }),
+    client(),
+    true,
+  );
   expect(item.querySelector("[data-session-reason]")!.textContent).toBe("This session has no action here.");
 });
