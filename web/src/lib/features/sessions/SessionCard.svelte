@@ -1,13 +1,18 @@
 <script lang="ts">
   import Desktop from "@tabler/icons-svelte/icons/device-desktop";
+  import ExternalLink from "@tabler/icons-svelte/icons/external-link";
   import GitBranch from "@tabler/icons-svelte/icons/git-branch";
+  import InfoCircle from "@tabler/icons-svelte/icons/info-circle";
   import Play from "@tabler/icons-svelte/icons/player-play";
   import Stop from "@tabler/icons-svelte/icons/player-stop";
   import { Button } from "#lib/components/ui/button/index.js";
-  import EntityCard from "#lib/components/EntityCard.svelte";
+  import EntityCard, { type OverflowItem } from "#lib/components/EntityCard.svelte";
+  import * as Popover from "#lib/components/ui/popover/index.js";
+  import OriginIcon from "./OriginIcon.svelte";
   import type { GlobalSession } from "./api";
   import {
     backgroundOffer,
+    noActionReason,
     sessionBranch,
     sessionDetail,
     sessionState,
@@ -44,6 +49,19 @@
   const stopLabel = $derived(
     stop === "server" ? "Stop this session. It starts again when someone opens it." : "Stop this session",
   );
+  // A reason shows only when the node sent the origin: without it (an older node) the card cannot say why.
+  const reason = $derived(canWrite && !play && !stop && session.origin ? noActionReason(session) : undefined);
+  const overflow = $derived<OverflowItem[]>(
+    session.claudeUrl
+      ? [
+          {
+            label: "Open in Claude",
+            icon: ExternalLink,
+            onselect: () => window.open(session.claudeUrl, "_blank", "noopener,noreferrer"),
+          },
+        ]
+      : [],
+  );
   const PLAY = "Start in background with Remote Control";
   const title = $derived(sessionTitle(session));
   const st = $derived(sessionState(session));
@@ -51,6 +69,7 @@
 
 <!-- The row is not one link, because a button inside a link is invalid. EntityCard makes the name a link whose overlay covers the card, and puts the buttons above it. -->
 {#snippet titleSnippet()}
+  <OriginIcon origin={session.origin} size={16} />
   <span data-session-title class={title ? "" : "font-normal text-muted-foreground"}>{title ?? "Untitled session"}</span>
 {/snippet}
 {#snippet statusSnippet()}
@@ -97,6 +116,18 @@
   </div>
 {/snippet}
 {#snippet buttons()}
+  {#if reason}
+    <Popover.Root>
+      <Popover.Trigger>
+        {#snippet child({ props })}
+          <Button {...props} variant="ghost" size="icon" aria-label="Why no action" title="Why no action">
+            <InfoCircle aria-hidden="true" />
+          </Button>
+        {/snippet}
+      </Popover.Trigger>
+      <Popover.Content align="end" class="w-64">{reason}</Popover.Content>
+    </Popover.Root>
+  {/if}
   {#if play}
     <Button
       variant="ghost"
@@ -129,7 +160,8 @@
   titleText={title}
   status={statusSnippet}
   subtitle={where ? subtitleSnippet : undefined}
-  actionsEnd={play || stop ? buttons : undefined}
+  actionsEnd={play || stop || reason ? buttons : undefined}
+  {overflow}
   class="min-w-0"
 >
   {@render detailSnippet()}

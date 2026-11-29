@@ -14,6 +14,8 @@ import {
   sessionTitle,
   sessionsHref,
   stopOffer,
+  noActionReason,
+  originLabel,
   showHidden,
   touchedRows,
   worktreeName,
@@ -282,4 +284,51 @@ test("stopOffer", () => {
   ).toBeUndefined();
   expect(stopOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5" })).toBeUndefined();
   expect(stopOffer(base)).toBeUndefined();
+});
+
+const plain = { id: "s1", root: "/p", startedAt: "", lastActiveAt: "" };
+const v5 = "2c82c1e2-c87f-5ad0-8721-058760173de5";
+
+test("without origin the id rule decides", () => {
+  expect(backgroundOffer({ ...plain, id: v5 })).toBeUndefined();
+  expect(backgroundOffer(plain)).toBe("start");
+  expect(stopOffer({ ...plain, id: v5, live: { remoteControl: true } })).toBe("server");
+});
+
+test("origin server decides the offers", () => {
+  const server = { ...plain, origin: "server" as const };
+  expect(backgroundOffer(server)).toBeUndefined();
+  expect(stopOffer({ ...server, live: { remoteControl: true } })).toBe("server");
+  // A version 5 id does not decide when the origin says otherwise.
+  expect(backgroundOffer({ ...plain, id: v5, origin: "terminal" })).toBe("start");
+  expect(stopOffer({ ...plain, id: v5, origin: "terminal", live: { remoteControl: true } })).toBeUndefined();
+});
+
+test("noActionReason: a server session that is not running", () => {
+  expect(noActionReason({ ...plain, origin: "server" })).toBe(
+    "Its server starts it when you open it in the Claude app.",
+  );
+});
+
+test("noActionReason: a live terminal session with Remote Control", () => {
+  expect(noActionReason({ ...plain, origin: "terminal", live: { remoteControl: true } })).toBe(
+    "It runs in a terminal. Stop it there.",
+  );
+});
+
+test("noActionReason: any other case", () => {
+  expect(noActionReason({ ...plain, origin: "script", live: { remoteControl: true } })).toBe(
+    "This session has no action here.",
+  );
+  expect(noActionReason({ ...plain, origin: "server", live: { remoteControl: true } })).toBe(
+    "This session has no action here.",
+  );
+});
+
+test("originLabel names the four origins", () => {
+  expect(originLabel("server")).toBe("Server session");
+  expect(originLabel("background")).toBe("Background session");
+  expect(originLabel("terminal")).toBe("Terminal session");
+  expect(originLabel("script")).toBe("Script");
+  expect(originLabel(undefined)).toBeUndefined();
 });

@@ -555,3 +555,66 @@ test("a server session shows the stop label that says it starts again", () => {
   );
   expect(button(item, "Stop this session. It starts again when someone opens it.")).not.toBeNull();
 });
+
+const menuButton = (item: HTMLElement) =>
+  item.querySelector('button[aria-label="More actions"]') as HTMLButtonElement | null;
+
+const openMenu = (item: HTMLElement) => {
+  menuButton(item)!.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }),
+  );
+  flushSync();
+};
+
+const infoButton = (item: HTMLElement) =>
+  item.querySelector('button[aria-label="Why no action"]') as HTMLButtonElement | null;
+
+test("the origin icon has its label", () => {
+  const item = show(one({ origin: "background" }));
+  const icon = item.querySelector('[role="img"][aria-label="Background session"]')!;
+  expect(icon).not.toBeNull();
+  expect(icon.getAttribute("title")).toBe("Background session");
+  expect(item.querySelector('[role="img"][aria-label$="session"], [role="img"][aria-label="Script"]')).not.toBeNull();
+  expect(item.querySelector("[data-session-title]")!.parentElement!.contains(icon)).toBe(true);
+  expect(show(one()).querySelector('[aria-label="Server session"]')).toBeNull();
+});
+
+test("a stopped server session shows the Remote Control icon with a gray dot", () => {
+  const item = show(one({ origin: "server", remoteControl: true }));
+  const icon = item.querySelector('[role="img"][aria-label^="Remote Control."]')!;
+  expect(icon.getAttribute("aria-label")).toBe("Remote Control. Not running");
+  expect(icon.querySelector("span")!.className).toContain("bg-muted-foreground/50");
+});
+
+test("Open in Claude is in the overflow menu", () => {
+  const spy = vi.spyOn(window, "open").mockReturnValue(null);
+  const item = show(one({ claudeUrl: "https://claude.ai/code/session_abcdefghij" }));
+  openMenu(item);
+  const entry = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (node) => node.textContent?.trim() === "Open in Claude",
+  ) as HTMLElement;
+  expect(entry).toBeDefined();
+  entry.click();
+  expect(spy).toHaveBeenCalledWith("https://claude.ai/code/session_abcdefghij", "_blank", "noopener,noreferrer");
+  spy.mockRestore();
+});
+
+test("no overflow menu without an address", () => {
+  expect(menuButton(show(one()))).toBeNull();
+});
+
+test("the info button gives the reason", async () => {
+  const item = show(one({ origin: "terminal", live: { status: "idle", remoteControl: true } }), { canWrite: true });
+  const info = infoButton(item)!;
+  expect(info).not.toBeNull();
+  info.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }),
+  );
+  info.click();
+  await settle();
+  expect(document.body.textContent).toContain("It runs in a terminal. Stop it there.");
+});
+
+test("a reader sees no info button", () => {
+  expect(infoButton(show(one({ origin: "terminal", live: { status: "idle", remoteControl: true } })))).toBeNull();
+});

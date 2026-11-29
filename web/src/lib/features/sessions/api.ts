@@ -1,5 +1,8 @@
 import { hostUrl, request } from "../../shared/http";
 
+/** How the session started: a Remote Control server (`server`), the launcher in the background, a terminal, or a script. A node older than this field sends none. */
+export type SessionOrigin = "server" | "background" | "terminal" | "script";
+
 /** `live`: set only while the session runs. `background`: the launcher started it in the background. `status` is "busy" or "idle", or absent for a status the node does not know. `remoteControl`: attached to Remote Control. */
 export type Session = {
   id: string;
@@ -9,6 +12,11 @@ export type Session = {
   startedAt: string;
   lastActiveAt: string;
   live?: { status?: string; remoteControl: boolean; background?: true };
+  origin?: SessionOrigin;
+  /** The session can be reached through Remote Control (also while it is not running). */
+  remoteControl?: boolean;
+  /** The address of the session on claude.ai. */
+  claudeUrl?: string;
   earlier?: string[];
 };
 /** `confirmed`: the write succeeded. A denied, failed or unanswered call is false. A node older than this field sends none. */
