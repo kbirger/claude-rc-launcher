@@ -236,7 +236,7 @@ describe("startBackground", () => {
     };
     const first = startBackground(slow);
     const second = await startBackground({ ...deps, lockKey: "same" });
-    expect(second).toEqual({ ok: false, status: 409, error: "A start for this session is already running." });
+    expect(second).toEqual({ ok: false, status: 409, error: "Another action for this session is already running." });
     release();
     expect((await first).ok).toBe(true);
   });

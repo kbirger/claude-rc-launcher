@@ -1,10 +1,9 @@
 import type { LiveProcess } from "../live";
+import { withSessionLock } from "./lock";
+import { STOP_FAILURES, isServerSessionId, shortId, stopLive } from "./stop";
 import type { ClaudeRun, StopResult } from "./types";
 
-/** A session id that a server created is a v5 uuid. Claude Code made the others. */
-export const isServerSessionId = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-5/.test(id);
-
-export const shortId = (sessionId: string): string => sessionId.slice(0, 8);
+export { isServerSessionId, shortId };
 
 export const resumeArgs = (sessionId: string): string[] => ["--bg", "--remote-control", "--resume", sessionId];
 
@@ -55,20 +54,14 @@ export type BackgroundResult =
 
 const COMMAND_TIMEOUT_MS = 10_000;
 const RESUME_TIMEOUT_MS = 45_000;
-const STOP_WAIT_MS = 15_000;
-const STOP_STEP_MS = 250;
-
-const running = new Set<string>();
 
 const fail = (status: 409 | 500 | 501 | 502, error: string): BackgroundResult => ({ ok: false, status, error });
 
 /** Trust the folder, stop a live process if allowed, remove an old job and resume the session in the background. */
 export async function startBackground(deps: BackgroundDeps): Promise<BackgroundResult> {
   if (isServerSessionId(deps.sessionId)) return fail(409, "A Remote Control server owns this session.");
-  if (running.has(deps.lockKey)) return fail(409, "A start for this session is already running.");
-  running.add(deps.lockKey);
 
-  try {
+  return withSessionLock(deps.lockKey, fail(409, "Another action for this session is already running."), async () => {
     const short = shortId(deps.sessionId);
     const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
@@ -87,21 +80,9 @@ export async function startBackground(deps: BackgroundDeps): Promise<BackgroundR
       return fail(500, "The folder of the session could not be trusted.");
     }
 
-    if (live?.kind === "bg") {
-      if ((await command(["stop", short])).failed)
-        return fail(502, "Claude Code could not stop the background session.");
-      let waited = 0;
-
-      while ((await deps.findProcess()) !== undefined) {
-        if (waited >= STOP_WAIT_MS) return fail(500, "The session did not stop.");
-        await sleep(STOP_STEP_MS);
-        waited += STOP_STEP_MS;
-      }
-    } else if (live) {
-      if (live.procStart === undefined) return fail(409, "The session's process changed. Try again.");
-      const stopped = await deps.stopPid(live);
-      if (stopped === "changed") return fail(409, "The session's process changed. Try again.");
-      if (stopped === "stuck") return fail(500, "The session did not stop.");
+    if (live) {
+      const outcome = await stopLive(live, { ...deps, sleep });
+      if (outcome !== "stopped") return fail(STOP_FAILURES[outcome].status, STOP_FAILURES[outcome].error);
     }
 
     // Fail closed: without the job list, an old job could stay, and the resume would then start a lasting copy.
@@ -121,7 +102,5 @@ export async function startBackground(deps: BackgroundDeps): Promise<BackgroundR
     const parsed = parseBackgrounded(resumed.stdout, deps.sessionId, deps.ownDaemonFails);
     if (!parsed.ok) return fail(502, parsed.error);
     return { ok: true, short };
-  } finally {
-    running.delete(deps.lockKey);
-  }
+  });
 }
