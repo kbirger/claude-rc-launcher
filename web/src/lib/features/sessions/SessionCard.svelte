@@ -68,9 +68,9 @@
       </span>
       <span class="flex h-6 flex-none items-center gap-2">
         {#if st.remoteControl}
-          <!-- The icon has the text color. The status dot sits on its lower right corner. -->
+          <!-- The icon has the text color. The status dot sits on its lower right corner. It is positioned, so it paints above the link's ::after: pointer-events-none lets a tap on it reach the link. -->
           <span
-            class="relative inline-flex"
+            class="pointer-events-none relative inline-flex"
             title={`Remote Control. ${st.title}`}
             role="img"
             aria-label={`Remote Control. ${st.title}`}

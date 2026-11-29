@@ -493,6 +493,13 @@ test("the buttons sit in the card header action cell, before the node line", () 
   expect(item.querySelector('[data-slot="card"]')!.className).toContain("relative");
 });
 
+test("the Remote Control icon lets a tap through to the row link and keeps its label", () => {
+  const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
+  const icon = item.querySelector('[role="img"][aria-label^="Remote Control."]')!;
+  expect(icon.className).toContain("pointer-events-none");
+  expect(icon.getAttribute("aria-label")).toBe("Remote Control. Running, idle");
+});
+
 test("a disabled button keeps pointer events, so a click on it never reaches the row link", async () => {
   let release!: () => void;
   startBackground.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
