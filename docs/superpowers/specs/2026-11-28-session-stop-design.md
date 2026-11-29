@@ -110,3 +110,25 @@ Calls made by the designer (not decided by the owner):
 
 - `claude stop <short id>` ends a background session, archives the claude.ai record and keeps the transcript. A later resume brings the record back (2026-11-27 and 2026-11-28).
 - A server child is `claude --print --sdk-url .../cse_<id>`. Its session file has `kind: interactive`, `entrypoint: sdk-cli` and a `bridgeSessionId`. After a SIGTERM, the server logged `Session failed: Process exited with error` and did not restart it. claude.ai showed the record idle and disconnected. The next claude.ai message made the server start a new process for the same transcript, and the session answered (2026-11-28).
+
+## Revision 2026-11-28: the list buttons through EntityCard
+
+The owner wants the session list buttons built like the resume, restart and pause buttons of the instance list. The shared card component must support this.
+
+What changes:
+
+- A session row uses the shared `EntityCard` (`web/src/lib/components/EntityCard.svelte`), not its own card. `SessionCard` keeps its role as the row of the session list, but it renders `EntityCard`.
+- Play and stop go in the `actionsEnd` snippet of `EntityCard`, as ghost icon buttons (`variant="ghost" size="icon"`). They use the aria-label and title pattern of the instance list. Nothing goes in `actions` or the overflow menu.
+- `EntityCard` gains an optional `href`. With it, the title is a link to that address, and the link's overlay covers the whole card. The action strip sits above the overlay, so a click on a button never follows the link. A click anywhere else on the card opens the address. Without `href`, the card works as today. The instance list and the node list pass no `href`.
+- The status dot and the Remote Control icon go in `status`. The node and instance line goes in `subtitle`. The details line (id, times, branch, work tree) goes in the card's content.
+- If `EntityCard` has no buttons, it draws no strip. So a row with no button has no strip. This is the case for a reader, and for a session with no action.
+- The `Card.Action` placement of the first version goes away. The "Stop and restart" warning, the disabled state while a call runs and the error alerts above the list stay as they are.
+- The session view keeps its own buttons.
+
+Approaches:
+
+- A, chosen: `EntityCard` with an optional `href` and the buttons in `actionsEnd`. One card component and one button pattern for all lists.
+- B: keep the own session card with `Card.Action`. The owner rejected it, because the lists then differ.
+- C: wrap `EntityCard` in a link. A button inside a link is invalid HTML, and its clicks conflict with the link.
+
+Left to the builder: how `EntityCard` places the overlay and the strip, and the tests. The real-browser click checks of the first version must pass again on the session list. They cover the title, the details line, the icon, empty space, play, stop and disabled buttons. The instance list must not change.
