@@ -277,6 +277,9 @@ test("stopOffer", () => {
     "server",
   );
   expect(stopOffer({ ...base, live: { remoteControl: false } })).toBeUndefined();
+  expect(
+    stopOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5", live: { remoteControl: false } }),
+  ).toBeUndefined();
   expect(stopOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5" })).toBeUndefined();
   expect(stopOffer(base)).toBeUndefined();
 });

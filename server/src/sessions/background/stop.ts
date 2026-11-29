@@ -63,13 +63,20 @@ export const STOP_FAILURES: Record<Exclude<StopOutcome, "stopped">, { status: 40
 
 const fail = (status: 409 | 500 | 502, error: string): StopSessionResult => ({ ok: false, status, error });
 
+/**
+ * A child of a Remote Control server: a v5 id, the entrypoint "sdk-cli" and a Remote Control connection. The id alone
+ * is not enough: a terminal that ran `claude --resume <v5 id>` has the same id, with the entrypoint "cli".
+ */
+const isServerChild = (sessionId: string, live: LiveProcess): boolean =>
+  isServerSessionId(sessionId) && live.entrypoint === "sdk-cli" && live.remoteControl;
+
 /** Stop one live background session or one live server session. */
 export function stopSession(deps: StopSessionDeps): Promise<StopSessionResult> {
   return withSessionLock(deps.lockKey, fail(409, "Another action for this session is already running."), async () => {
     const live = await deps.findProcess();
     if (!live) return fail(409, "This session is not running.");
 
-    if (live.kind !== "bg" && !isServerSessionId(deps.sessionId)) {
+    if (live.kind !== "bg" && !isServerChild(deps.sessionId, live)) {
       return fail(409, "This session cannot be stopped from here.");
     }
 

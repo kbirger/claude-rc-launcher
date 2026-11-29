@@ -408,9 +408,19 @@ describe("findSessionProcess", () => {
       pid: 123,
       procStart: "42",
       kind: "bg",
+      entrypoint: "sdk-cli",
       status: "idle",
       remoteControl: false,
     });
+  });
+
+  test("findSessionProcess gives the entrypoint only when it is a short string", async () => {
+    const at = async (entrypoint: unknown) =>
+      (await find({ "123.json": file(123, { procStart: "42", entrypoint }) }, ticks("42")))?.entrypoint;
+    expect(await at("cli")).toBe("cli");
+    expect(await at(7)).toBeUndefined();
+    expect(await at("")).toBeUndefined();
+    expect(await at("x".repeat(65))).toBeUndefined();
   });
 
   test("findSessionProcess maps an unknown kind to other", async () => {

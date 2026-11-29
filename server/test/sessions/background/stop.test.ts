@@ -9,6 +9,9 @@ const V4 = "14fc543e-92c1-4df4-bd9d-676d81368707";
 
 const proc = (over: Partial<LiveProcess> = {}): LiveProcess =>
   ({ pid: 4242, kind: "bg", procStart: "100", ...over }) as LiveProcess;
+/** A child of a Remote Control server: kind interactive, entrypoint sdk-cli and a Remote Control connection. */
+const serverChild = (over: Partial<LiveProcess> = {}): LiveProcess =>
+  proc({ kind: "interactive", entrypoint: "sdk-cli", remoteControl: true, ...over });
 
 const setup = (opts: {
   sessionId?: string;
@@ -50,13 +53,13 @@ describe("stopSession", () => {
   });
 
   test("a server session is stopped with the checked stop", async () => {
-    const { deps, calls } = setup({ sessionId: V5, lives: [proc({ kind: "interactive" })] });
+    const { deps, calls } = setup({ sessionId: V5, lives: [serverChild()] });
     expect(await stopSession(deps)).toEqual({ ok: true });
     expect(calls).toEqual(["stopPid"]);
   });
 
   test("a server session with a changed process is refused", async () => {
-    const { deps } = setup({ sessionId: V5, lives: [proc({ kind: "interactive" })], stopped: "changed" });
+    const { deps } = setup({ sessionId: V5, lives: [serverChild()], stopped: "changed" });
     expect(await stopSession(deps)).toEqual({
       ok: false,
       status: 409,
@@ -65,7 +68,7 @@ describe("stopSession", () => {
   });
 
   test("a server session without procStart is refused", async () => {
-    const { deps, calls } = setup({ sessionId: V5, lives: [proc({ kind: "interactive", procStart: undefined })] });
+    const { deps, calls } = setup({ sessionId: V5, lives: [serverChild({ procStart: undefined })] });
     expect(await stopSession(deps)).toEqual({
       ok: false,
       status: 409,
@@ -82,6 +85,48 @@ describe("stopSession", () => {
       error: "This session cannot be stopped from here.",
     });
     expect(calls).toEqual([]);
+  });
+
+  test("a v5 id with a terminal entrypoint is refused", async () => {
+    const { deps, calls } = setup({ sessionId: V5, lives: [serverChild({ entrypoint: "cli" })] });
+    expect(await stopSession(deps)).toEqual({
+      ok: false,
+      status: 409,
+      error: "This session cannot be stopped from here.",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("a v5 id without an entrypoint is refused", async () => {
+    const { deps, calls } = setup({ sessionId: V5, lives: [serverChild({ entrypoint: undefined })] });
+    expect(await stopSession(deps)).toEqual({
+      ok: false,
+      status: 409,
+      error: "This session cannot be stopped from here.",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("a v5 id with sdk-cli and Remote Control is stopped", async () => {
+    const { deps, calls } = setup({ sessionId: V5, lives: [serverChild()] });
+    expect(await stopSession(deps)).toEqual({ ok: true });
+    expect(calls).toEqual(["stopPid"]);
+  });
+
+  test("a v5 id without Remote Control is refused", async () => {
+    const { deps, calls } = setup({ sessionId: V5, lives: [serverChild({ remoteControl: false })] });
+    expect(await stopSession(deps)).toEqual({
+      ok: false,
+      status: 409,
+      error: "This session cannot be stopped from here.",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("stopPid gives stuck gives 500", async () => {
+    const { deps, calls } = setup({ sessionId: V5, lives: [serverChild()], stopped: "stuck" });
+    expect(await stopSession(deps)).toEqual({ ok: false, status: 500, error: "The session did not stop." });
+    expect(calls).toEqual(["stopPid"]);
   });
 
   test("a session that is not live is refused", async () => {

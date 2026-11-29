@@ -8,7 +8,8 @@ import { OPEN_READ_NO_FOLLOW } from "./openflags";
 // to Remote Control. The same folder holds `<pid>.<hash>.key` files with a peer token: this module never opens them.
 // Only files that end in `.json` are opened, at most 64 KB of each is read, and only the fields of LiveInfo leave it
 // (`bridgeId` is the Remote Control connection id. Only InstanceSessions.ts reads it, for the session chain store,
-// and it never reaches the web).
+// and it never reaches the web). The `entrypoint` of the file goes only into LiveProcess, for the stop: it is not part
+// of LiveInfo.
 // The instance user owns this folder, so the folder must really be inside home, and the listing is bounded.
 
 /**
@@ -61,6 +62,7 @@ const MAX_FILES = 500;
 const MAX_ENTRIES = 5000;
 const MAX_NAME = 1024;
 const MAX_BRIDGE = 256;
+const MAX_ENTRYPOINT = 64;
 /** `linux:<machine id>:pid:[<pid namespace inode>]`, for example "linux:9b88...cc:pid:[4026532689]". */
 const PID_DOMAIN = /^linux:([0-9a-f]+):pid:\[(\d+)\]$/;
 
@@ -176,6 +178,7 @@ interface Entry {
   pid: number;
   procStart?: string;
   kind: "interactive" | "bg" | "other";
+  entrypoint?: string;
 }
 
 /** The socket path of a session file, only when it is a usable absolute path (a string, under 1025 characters, no NUL). */
@@ -256,6 +259,7 @@ async function liveEntries(options: {
       pidDomain,
       messagingSocketPath,
       kind,
+      entrypoint,
     } = record;
     // pid 0 and negative pids name process groups, and kill(0) or kill(-1) would succeed.
     if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || name !== `${pid}.json`) continue;
@@ -290,6 +294,10 @@ async function liveEntries(options: {
       pid,
       procStart: typeof procStart === "string" ? procStart : undefined,
       kind: kind === "interactive" || kind === "bg" ? kind : "other",
+      entrypoint:
+        typeof entrypoint === "string" && entrypoint.length > 0 && entrypoint.length <= MAX_ENTRYPOINT
+          ? entrypoint
+          : undefined,
     });
   }
 
@@ -340,11 +348,13 @@ export interface LiveProcess {
   pid: number;
   procStart?: string;
   kind: "interactive" | "bg" | "other";
+  /** The `entrypoint` of the session file, for example "cli" or "sdk-cli". A child of a Remote Control server has "sdk-cli". */
+  entrypoint?: string;
   status?: "busy" | "idle";
   remoteControl: boolean;
 }
 
-/** The pid, start time and kind of the newest live file of a session, or undefined. Same checks as readLiveSessions. */
+/** The pid, start time, kind and entrypoint of the newest live file of a session, or undefined. Same checks as readLiveSessions. */
 export async function findSessionProcess(options: {
   home: string;
   sessionId: string;
@@ -356,6 +366,7 @@ export async function findSessionProcess(options: {
   if (!entry) return undefined;
   const out: LiveProcess = { pid: entry.pid, kind: entry.kind, remoteControl: entry.info.remoteControl };
   if (entry.procStart !== undefined) out.procStart = entry.procStart;
+  if (entry.entrypoint !== undefined) out.entrypoint = entry.entrypoint;
   if (entry.info.status !== undefined) out.status = entry.info.status;
   return out;
 }
