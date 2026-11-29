@@ -24,6 +24,7 @@
     hostNotice,
     noActionReason,
     originLabel,
+    safeClaudeUrl,
     sessionsHref,
     sessionTitle,
     stopOffer,
@@ -93,6 +94,8 @@
   const reason = $derived(
     summary && canWrite && !offer && !stopping && summary.origin ? noActionReason(summary) : undefined,
   );
+  // Only a checked claude.ai address gets the link: the hub passes the node's value on unchanged.
+  const claudeUrl = $derived(safeClaudeUrl(summary?.claudeUrl));
   let ask = $state<Ask | null>(null);
   // One call runs at a time: both buttons are disabled meanwhile.
   let busy = $state(false);
@@ -163,7 +166,7 @@
             </span>{/if}
         </div>
       </header>
-      {#if offer || stopping || summary.claudeUrl || reason}
+      {#if offer || stopping || claudeUrl || reason}
         <div class="flex flex-wrap items-center gap-2">
           {#if reason}<p data-session-reason class="text-sm text-muted-foreground">{reason}</p>{/if}
           {#if offer}
@@ -171,11 +174,11 @@
               <Play aria-hidden="true" />Start in background with Remote Control
             </Button>
           {/if}
-          {#if summary.claudeUrl}
+          {#if claudeUrl}
             <!-- eslint-disable svelte/no-navigation-without-resolve -- an external address, not a route of this app -->
             <a
               class={buttonVariants({ variant: "outline" }) + " w-fit"}
-              href={summary.claudeUrl}
+              href={claudeUrl}
               target="_blank"
               rel="noopener noreferrer"
             >

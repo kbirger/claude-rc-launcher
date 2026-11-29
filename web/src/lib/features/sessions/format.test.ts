@@ -16,6 +16,7 @@ import {
   stopOffer,
   noActionReason,
   originLabel,
+  safeClaudeUrl,
   showHidden,
   touchedRows,
   worktreeName,
@@ -331,4 +332,22 @@ test("originLabel names the four origins", () => {
   expect(originLabel("terminal")).toBe("Terminal session");
   expect(originLabel("script")).toBe("Script");
   expect(originLabel(undefined)).toBeUndefined();
+});
+
+test("safeClaudeUrl accepts only a claude.ai session address", () => {
+  const good = "https://claude.ai/code/session_abcdefghij123";
+  expect(safeClaudeUrl(good)).toBe(good);
+  expect(safeClaudeUrl(`https://claude.ai/code/session_${"a".repeat(64)}`)).toBeDefined();
+  expect(safeClaudeUrl("javascript:alert(1)")).toBeUndefined();
+  expect(safeClaudeUrl("https://evil.example/code/session_abcdefghij123")).toBeUndefined();
+  expect(safeClaudeUrl("https://claude.ai.evil.com/code/session_abcdefghij123")).toBeUndefined();
+  expect(safeClaudeUrl(`${good}/x`)).toBeUndefined();
+  expect(safeClaudeUrl(`${good}?next=x`)).toBeUndefined();
+  expect(safeClaudeUrl(`${good}\n`)).toBeUndefined();
+  expect(safeClaudeUrl("http://claude.ai/code/session_abcdefghij123")).toBeUndefined();
+  expect(safeClaudeUrl("https://claude.ai/code/session_short")).toBeUndefined();
+  expect(safeClaudeUrl(`https://claude.ai/code/session_${"a".repeat(65)}`)).toBeUndefined();
+  expect(safeClaudeUrl(undefined)).toBeUndefined();
+  expect(safeClaudeUrl(42)).toBeUndefined();
+  expect(safeClaudeUrl({ toString: () => good })).toBeUndefined();
 });

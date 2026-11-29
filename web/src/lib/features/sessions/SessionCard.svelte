@@ -13,6 +13,7 @@
   import {
     backgroundOffer,
     noActionReason,
+    safeClaudeUrl,
     sessionBranch,
     sessionDetail,
     sessionState,
@@ -51,13 +52,15 @@
   );
   // A reason shows only when the node sent the origin: without it (an older node) the card cannot say why.
   const reason = $derived(canWrite && !play && !stop && session.origin ? noActionReason(session) : undefined);
+  // Only a checked claude.ai address gets the menu item: the hub passes the node's value on unchanged.
+  const claudeUrl = $derived(safeClaudeUrl(session.claudeUrl));
   const overflow = $derived<OverflowItem[]>(
-    session.claudeUrl
+    claudeUrl
       ? [
           {
             label: "Open in Claude",
             icon: ExternalLink,
-            onselect: () => window.open(session.claudeUrl, "_blank", "noopener,noreferrer"),
+            onselect: () => window.open(claudeUrl, "_blank", "noopener,noreferrer"),
           },
         ]
       : [],

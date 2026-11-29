@@ -603,6 +603,12 @@ test("no overflow menu without an address", () => {
   expect(menuButton(show(one()))).toBeNull();
 });
 
+test("no overflow menu for an address that is not a claude.ai session", () => {
+  expect(menuButton(show(one({ claudeUrl: "javascript:alert(1)" })))).toBeNull();
+  document.body.innerHTML = "";
+  expect(menuButton(show(one({ claudeUrl: "https://evil.example/code/session_abcdefghij" })))).toBeNull();
+});
+
 test("the info button gives the reason", async () => {
   const item = show(one({ origin: "terminal", live: { status: "idle", remoteControl: true } }), { canWrite: true });
   const info = infoButton(item)!;

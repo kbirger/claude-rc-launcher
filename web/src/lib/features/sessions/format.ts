@@ -202,3 +202,8 @@ const ORIGIN_LABELS = {
 /** The name of an origin for a tooltip and a screen reader, or undefined without an origin. */
 export const originLabel = (origin: Session["origin"]): string | undefined =>
   origin ? ORIGIN_LABELS[origin] : undefined;
+
+const CLAUDE_URL = /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{10,64}$/;
+/** The claude.ai address of a session, only when it is exactly `https://claude.ai/code/session_<id>`. The hub passes node rows on unchanged, so any other value (`javascript:`, another host) gives undefined. */
+export const safeClaudeUrl = (value: unknown): string | undefined =>
+  typeof value === "string" && CLAUDE_URL.test(value) ? value : undefined;

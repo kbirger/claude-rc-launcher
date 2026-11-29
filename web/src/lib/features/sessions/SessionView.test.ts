@@ -284,6 +284,17 @@ test("the view links to claude.ai", () => {
   expect(link.getAttribute("rel")).toBe("noopener noreferrer");
 });
 
+test("the view has no claude.ai link for an address that is not a claude.ai session", () => {
+  const openLink = () =>
+    [...document.querySelectorAll("a")].find((entry) => entry.textContent?.trim() === "Open in Claude");
+  show(withSession({ origin: "server", claudeUrl: "javascript:alert(1)" }), client(), true);
+  expect(openLink()).toBeUndefined();
+  expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
+  document.body.innerHTML = "";
+  show(withSession({ origin: "server", claudeUrl: "https://evil.example/code/session_abcdefghij" }), client(), true);
+  expect(openLink()).toBeUndefined();
+});
+
 test("the view says why there is no action", () => {
   const item = show(withSession({ origin: "server" }), client(), true);
   expect(item.textContent).toContain("Its server starts it when you open it in the Claude app.");
