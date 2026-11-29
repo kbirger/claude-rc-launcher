@@ -90,7 +90,7 @@
               <!-- eslint-disable svelte/no-navigation-without-resolve -- the caller passes an address that is already resolved -->
               <a
                 {href}
-                class="no-underline outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+                class="no-underline outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-inset focus-visible:after:ring-ring/50"
               >
                 {@render title()}
               </a>

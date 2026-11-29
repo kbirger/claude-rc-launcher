@@ -497,19 +497,30 @@ test("the row still opens the session view", () => {
   expect(link.textContent).toContain("title-s1");
 });
 
-test("the buttons sit in the card header action cell, before the node line", () => {
+test("the buttons sit in the card action strip, and the link covers the card above it", () => {
   const item = show(one(), { canWrite: true });
-  const header = item.querySelector('[data-slot="card-header"]')!;
-  const action = header.querySelector('[data-slot="card-action"]')!;
-  expect(action.querySelector(`button[aria-label="${PLAY}"]`)).not.toBeNull();
-  expect(action.className).toContain("z-10");
-  expect(item.querySelector('[data-slot="card"]')!.className).toContain("relative");
+  const card = item.querySelector('[data-slot="entity-card"]')!;
+  const strip = card.querySelector('[data-slot="entity-card-actions"]')!;
+  expect(strip.querySelector(`button[aria-label="${PLAY}"]`)).not.toBeNull();
+  expect(strip.className).toContain("z-10");
+  expect(card.className).toContain("relative");
+  expect(strip.closest("a")).toBeNull();
+  expect(card.querySelector("a")!.getAttribute("href")).toBe("/sessions?host=local&instance=0123456789ab&session=s1");
+});
+
+test("a row with no button has no strip, and neither has a reader's row", () => {
+  expect(show(one(), { canWrite: true }).querySelector('[data-slot="entity-card-actions"]')).not.toBeNull();
+  const reader = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
+  expect(reader.querySelector('[data-slot="entity-card-actions"]')).toBeNull();
+  const none = show(one({ live: { status: "idle", remoteControl: true } }), { canWrite: true });
+  expect(none.querySelector("ul button")).toBeNull();
+  expect(none.querySelector('[data-slot="entity-card-actions"]')).toBeNull();
 });
 
 test("the Remote Control icon lets a tap through to the row link and keeps its label", () => {
   const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
   const icon = item.querySelector('[role="img"][aria-label^="Remote Control."]')!;
-  expect(icon.className).toContain("pointer-events-none");
+  expect(icon.closest(".pointer-events-none")).not.toBeNull();
   expect(icon.getAttribute("aria-label")).toBe("Remote Control. Running, idle");
 });
 
@@ -524,7 +535,9 @@ test("a disabled button keeps pointer events, so a click on it never reaches the
   play.click();
   await settle();
   expect(play.disabled).toBe(true);
-  expect(play.className).toContain("disabled:pointer-events-auto");
+  expect(play.closest('[data-slot="entity-card-actions"]')!.className).toContain(
+    "[&_button:disabled]:pointer-events-auto",
+  );
   play.click();
   await settle();
   expect(reached).not.toHaveBeenCalled();
