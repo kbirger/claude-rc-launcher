@@ -17,6 +17,8 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `sessions/SessionCatalog.ts`, `sessions/InstanceSessions.ts`, `sessions/Session.ts` | The session classes. One `SessionCatalog` for each app holds the seams and the name cache. `catalog.instance()` gives an `InstanceSessions`, whose `list()` gives plain records and whose `find(id)` gives a `Session`. These classes never open a project file. |
 | `sessions/PinnedRoot.ts` | `PinnedRoot` and `PinnedFile`. `Session.open()` runs the real-root check and gives a `PinnedRoot`. Only a `PinnedRoot` lists a folder, makes a preview or opens a download. Only its `touchedFile` method gives a file outside the session folder (the `abs` gate). |
 | `sessions/live.ts` | Reads the running-session files. It tells which sessions run now, their status, their name in the Claude app, and whether they use Remote Control. |
+| `sessions/jobs.ts` | Reads the background jobs in `<home>/.claude/jobs`. It gives the session id and the bridge id of each job. Read [The background jobs](#the-background-jobs). |
+| `sessions/claudeurl.ts` | Makes the claude.ai address of a session from a bridge id. A bad id gives no address. |
 | `sessions/files.ts` | Opens project files safely inside one root folder. It lists a folder, makes a preview of a file and opens a file for download. It never reads a transcript. |
 | `shared/paths.ts` | Path checks. `within` checks that a path is inside a folder. `absRefused` checks that a full path is in a refused place. |
 | `sessions/SessionIndex.ts` | `SessionIndex`. It keeps the sessions of all instances of the node in memory. It compares each new result with the last event. If the list changed, it emits a `sessions` event. Read [The list of all sessions](#the-list-of-all-sessions). |
@@ -32,7 +34,7 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `hosts/client.ts` | The hub client for one node. Its `download` call streams the bytes. |
 | `shared/disposition.ts` | Makes the download headers (the file name). |
 | `api.ts` (web) | The browser calls and the types. |
-| `format.ts` (web) | Small pure helpers for the screens, such as the rows of the Touched list and the live badges. |
+| `format.ts` (web) | Small pure helpers for the screens, such as the rows of the Touched list and the live badges. `safeClaudeUrl` checks the claude.ai address from the node before a screen uses it. |
 | `viewkind.ts` (web) | Pure. Decides how a preview shows a text file: markdown, code or plain, and the language. It holds the file name map and the size rules. |
 | `formatted.ts` (web) | Renders markdown for the preview. It loads `markdown.ts` by dynamic import, and it falls back to plain text with a note when anything fails or the file is too complex. |
 | `markdown.ts`, `sanitize.ts` (web) | `markdown.ts` is layer 1 (`markdown-it`, strict renderer, and the complexity guard) and runs both layers. `sanitize.ts` is the DOMPurify layer. Both load as one lazy chunk, only for a markdown file. |
