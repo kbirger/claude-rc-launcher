@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { JobInfo } from "../../src/sessions/jobs";
 import type { LiveInfo } from "../../src/sessions/live";
 import { newNameCache } from "../../src/sessions/names";
 import type { NameCache } from "../../src/sessions/names";
@@ -191,6 +192,7 @@ describe("sessions", () => {
         branch: "main",
         startedAt: "2026-01-01T00:00:00.000Z",
         lastActiveAt: "2026-01-02T00:00:00.000Z",
+        remoteControl: false,
       },
     ]);
   });
@@ -516,6 +518,83 @@ describe("live sessions", () => {
 
   test("without the live option no session is live", async () => {
     expect((await list()).every((sessionSummary) => sessionSummary.live === undefined)).toBe(true);
+  });
+});
+
+describe("origin, Remote Control and claude.ai address", () => {
+  const V5 = "33333333-3333-5333-8333-333333333333";
+  const V4 = "44444444-4444-4444-8444-444444444444";
+  const BRIDGE = "cse_abcdefghij123";
+  const URL_OF = "https://claude.ai/code/session_abcdefghij123";
+
+  const one = async (
+    id: string,
+    options: { lines?: string[]; live?: LiveInfo; jobs?: [string, JobInfo][]; chain?: string } = {},
+    entrypoint?: string,
+  ) => {
+    const file = `${proj("-work-proj")}/${id}.jsonl`;
+    const catalog = new SessionCatalog({
+      fs: fakeFs({ [file]: { lines: [user(PATH, entrypoint ? { entrypoint } : {}), ...(options.lines ?? [])] } }),
+      names: newNameCache(),
+      live: () => Promise.resolve(options.live ? new Map([[id, options.live]]) : new Map()),
+      jobs: () => Promise.resolve(new Map(options.jobs ?? [])),
+    });
+    if (options.chain) await catalog.chains.observe([[options.chain, id]]);
+    return defined((await catalog.instance({ home: HOME, path: PATH }).list())[0]);
+  };
+
+  test("a v5 session is a server session with Remote Control", async () => {
+    const out = await one(V5, {}, "sdk-cli");
+    expect(out.origin).toBe("server");
+    expect(out.remoteControl).toBe(true);
+  });
+
+  test("a background job wins over a terminal entrypoint", async () => {
+    const out = await one(V4, { jobs: [[V4, {}]] }, "cli");
+    expect(out.origin).toBe("background");
+    const live = await one(V4, { live: { remoteControl: false, background: true } }, "cli");
+    expect(live.origin).toBe("background");
+    expect(live.remoteControl).toBe(false);
+  });
+
+  test("a cli session is a terminal session", async () => {
+    const out = await one(V4, { live: { remoteControl: true } }, "cli");
+    expect(out.origin).toBe("terminal");
+    expect(out.remoteControl).toBe(true);
+    expect((await one(V4, {}, "cli")).remoteControl).toBe(false);
+  });
+
+  test("an sdk-cli v4 session is a script", async () => {
+    expect((await one(V4, {}, "sdk-cli")).origin).toBe("script");
+  });
+
+  test("a session with no facts has no origin", async () => {
+    const out = await one(V4);
+    expect("origin" in out).toBe(false);
+    expect(out.remoteControl).toBe(false);
+  });
+
+  test("the live bridge id gives the address", async () => {
+    const out = await one(V4, {
+      live: { remoteControl: true, bridgeId: BRIDGE },
+      jobs: [[V4, { bridgeId: "cse_zzzzzzzzzz1" }]],
+    });
+    expect(out.claudeUrl).toBe(URL_OF);
+  });
+
+  test("the chains store gives the address of a stopped server session", async () => {
+    expect((await one(V5, { chain: BRIDGE })).claudeUrl).toBe(URL_OF);
+  });
+
+  test("a job gives the address", async () => {
+    expect((await one(V4, { jobs: [[V4, { bridgeId: BRIDGE }]] })).claudeUrl).toBe(URL_OF);
+    const bridged = rec({ type: "bridge-session", sessionId: V4, bridgeSessionId: "session_abcdefghij123" });
+    expect((await one(V4, { lines: [bridged] })).claudeUrl).toBe(URL_OF);
+  });
+
+  test("no address without a source", async () => {
+    expect("claudeUrl" in (await one(V4))).toBe(false);
+    expect("claudeUrl" in (await one(V4, { live: { remoteControl: true, bridgeId: "bad" } }))).toBe(false);
   });
 });
 

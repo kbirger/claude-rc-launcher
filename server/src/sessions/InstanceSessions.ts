@@ -1,5 +1,7 @@
+import { isServerSessionId } from "./background/stop";
+import { claudeUrlOf } from "./claudeurl";
 import type { LiveInfo } from "./live";
-import { chooseName, nameInfoOf, tidy } from "./names";
+import { chooseName, nameInfoOf, tidy, transcriptBridgeId } from "./names";
 import type { NameInfo } from "./names";
 import { scan } from "./scan";
 import type { Found } from "./scan";
@@ -75,6 +77,7 @@ export class InstanceSessions {
   /** List the sessions of the folder, newest first. All are listed. Only a running session (`live`) shows whether it uses Remote Control. */
   async list(): Promise<SessionSummary[]> {
     const live = await this.catalog.readLive(this.home).catch(() => undefined);
+    const jobs = await this.catalog.readJobs(this.home).catch(() => new Map<string, never>());
     const fs = this.catalog.fs;
     const found = await scan({ home: this.home, path: this.path, fs });
 
@@ -120,8 +123,10 @@ export class InstanceSessions {
           root: item.root,
           startedAt: first?.startedAt ?? item.startedAt ?? lastActiveAt,
           lastActiveAt,
+          remoteControl: false,
         };
         const liveInfo = live?.get(item.id);
+        const job = jobs.get(item.id);
         // The order of the sources is chooseName (names.ts). The name memory then decides: a name that the launcher
         // learned from a better source stays, also after `/compact`.
         const liveName = tidy(liveInfo?.name);
@@ -154,6 +159,28 @@ export class InstanceSessions {
 
         // Field by field: nothing else from the running-session file reaches the answer.
         if (liveInfo) sessionSummary.live = liveOf(liveInfo);
+
+        // The first fact that applies decides the origin. A server session always uses Remote Control.
+        const origin = isServerSessionId(item.id)
+          ? "server"
+          : liveInfo?.background === true || job
+            ? "background"
+            : item.entrypoint === "cli"
+              ? "terminal"
+              : item.entrypoint === "sdk-cli"
+                ? "script"
+                : undefined;
+        if (origin) sessionSummary.origin = origin;
+        sessionSummary.remoteControl = origin === "server" || liveInfo?.remoteControl === true;
+
+        // The first source that names a bridge id wins: the running file, the chain store, the job, the transcript.
+        const claudeUrl = claudeUrlOf(
+          liveInfo?.bridgeId ??
+            (await this.catalog.chains.bridgeOf(item.id)) ??
+            job?.bridgeId ??
+            (await transcriptBridgeId(fs, item, this.catalog.names)),
+        );
+        if (claudeUrl) sessionSummary.claudeUrl = claudeUrl;
 
         if (item.branch) sessionSummary.branch = item.branch;
         if (earlier?.length)

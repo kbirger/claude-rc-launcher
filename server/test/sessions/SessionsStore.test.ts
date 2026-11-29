@@ -5,6 +5,7 @@ import type { Presence } from "../../src/shared/presence";
 
 const row = (id: string): SessionRow => ({
   id,
+  remoteControl: false,
   root: "/r",
   startedAt: "2026-01-01T00:00:00.000Z",
   lastActiveAt: "2026-01-01T00:00:00.000Z",
