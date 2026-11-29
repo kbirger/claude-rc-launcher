@@ -7,8 +7,9 @@
     view: "touched" | "changed" | "folder" | "permissions" | "blocked";
     client: QueryClient;
     path?: string;
+    canWrite?: boolean;
   };
-  let { view, client, path = "" }: Props = $props();
+  let { view, client, path = "", canWrite = false }: Props = $props();
 </script>
 
 <QueryClientProvider {client}>
@@ -18,6 +19,7 @@
     session="s1"
     {view}
     {path}
+    {canWrite}
     hidden={false}
     file=""
     now={Date.parse("2026-11-12T11:00:00Z")}

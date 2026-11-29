@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findSessionSocket, readLiveSessions, statStartTime } from "../../src/sessions/live";
+import { findSessionProcess, findSessionSocket, readLiveSessions, statStartTime } from "../../src/sessions/live";
 import type { LiveFs, ProcReads } from "../../src/sessions/live";
 import { defined } from "../support";
 
@@ -380,5 +380,39 @@ describe("readLiveSessions and the socket path", () => {
     const item = await live({ "100.json": file(100, { messagingSocketPath: "/run/secret-place.sock" }) }, [100]);
     expect(item.size).toBe(1);
     expect(JSON.stringify([...item.entries()])).not.toContain("secret-place");
+  });
+});
+
+describe("findSessionProcess", () => {
+  const ticks = (start: string | undefined): ProcReads => ({ ...NO_PROC, startTime: () => Promise.resolve(start) });
+  const find = (files: Record<string, string>, proc: ProcReads, pids: number[] = [123]) =>
+    findSessionProcess({ home: HOME, sessionId: S1, fs: fakeFs(files), alive: alive(pids), proc });
+
+  test("findSessionProcess gives pid, kind and procStart", async () => {
+    const files = { "123.json": file(123, { kind: "bg", procStart: "42", status: "idle" }) };
+    expect(await find(files, ticks("42"))).toEqual({
+      pid: 123,
+      procStart: "42",
+      kind: "bg",
+      status: "idle",
+      remoteControl: false,
+    });
+  });
+
+  test("findSessionProcess maps an unknown kind to other", async () => {
+    const files = { "123.json": file(123, { kind: "sdk", procStart: "42" }) };
+    expect((await find(files, ticks("42")))?.kind).toBe("other");
+  });
+
+  test("findSessionProcess skips a reused pid", async () => {
+    const files = { "123.json": file(123, { kind: "bg", procStart: "42" }) };
+    expect(await find(files, ticks("43"))).toBeUndefined();
+  });
+
+  test("findSessionProcess keeps a Windows FILETIME", async () => {
+    const files = {
+      "123.json": file(123, { procStart: "134403574778031049", pidDomain: "win32:HOST" }),
+    };
+    expect((await find(files, NO_PROC))?.procStart).toBe("134403574778031049");
   });
 });

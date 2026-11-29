@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { GlobalSession } from "./api";
 import {
   ago,
+  backgroundOffer,
   humanSize,
   joinPath,
   lastSegments,
@@ -258,4 +259,12 @@ test("globalMatches also matches the node name and the instance name", async () 
   expect(globalMatches(text, "proj")).toBe(true);
   expect(globalMatches(text, "zzz")).toBe(false);
   expect(globalMatches(text, "")).toBe(true);
+});
+
+test("backgroundOffer", () => {
+  const base = { id: "s1", root: "/p", startedAt: "", lastActiveAt: "" };
+  expect(backgroundOffer(base)).toBe("start");
+  expect(backgroundOffer({ ...base, live: { remoteControl: false } })).toBe("restart");
+  expect(backgroundOffer({ ...base, live: { remoteControl: true } })).toBeUndefined();
+  expect(backgroundOffer({ ...base, id: "2c82c1e2-c87f-5ad0-8721-058760173de5" })).toBeUndefined();
 });

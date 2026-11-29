@@ -3,13 +3,15 @@
  * SessionCatalog.ts (which read transcripts) and PinnedRoot.ts (which checks the real root and opens files through
  * files.ts). This file never holds a checked root as a string. See docs/session-files.md for the whole picture.
  *
- * The five routes, mounted at /instances/:id/sessions:
+ * The routes, mounted at /instances/:id/sessions:
  *   GET /                 the sessions of the instance folder, newest first (InstanceSessions.list, plus live status).
  *   GET /:sid/touched     the files the session wrote or edited (Session.touched), without refused places.
  *   GET /:sid/files       one folder of the session folder (PinnedRoot.list). ?path=sub/folder, ?hidden=1 shows
  *                         dot names.
  *   GET /:sid/file        a preview of one file (PinnedRoot.preview). ?path=rel/file or ?abs=/full/path.
  *   GET /:sid/download    the bytes of one file (PinnedRoot.download). ?path= or ?abs=, as for /file.
+ *   POST /:sid/background resumes the session in the background with Remote Control (PinnedRoot.background).
+ *                         Body { restart?: boolean }. 200 { short }, or the refusal status with { error }.
  *
  * Every /:sid route first finds the session again from its transcript (sessionOf, with InstanceSessions.find). Then
  * Session.open runs the real-root check in PinnedRoot.pin. It takes the first cwd of the transcript as the lexical
@@ -38,13 +40,18 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { posix, win32 as win32Path } from "node:path";
+import { linuxStopper, userRunner } from "../../bglinux";
+import type { ClaudeRun } from "../../bglinux";
+import type { BackgroundResult, startBackground as startBackgroundDefault } from "../../bgstart";
 import type { Instances } from "../../instances";
-import type { Identity } from "../../shared/asuser";
 import { downloadHeaders } from "../../shared/disposition";
 import { HttpError } from "../../shared/HttpError";
+import { PathError } from "../../shared/paths";
 import { bunRunner } from "../../shared/runner";
 import type { Runner } from "../../shared/runner";
+import { powershellProcess, winStopPid } from "../../win/bgwin";
 import type { openDownload as openDownloadDefault, previewIn as previewInDefault } from "../files";
+import { findSessionProcess } from "../live";
 import type { LiveInfo } from "../live";
 import type { PinnedRoot } from "../PinnedRoot";
 import type { Session } from "../Session";
@@ -81,6 +88,10 @@ export interface SessionApiDeps {
   run?: Runner;
   /** One catalog for the whole app, so that every router shares one name cache. Without it, the options above build one. */
   sessions?: SessionCatalog;
+  /** Replace the background start sequence (tests). Defaults to startBackground. */
+  background?: typeof startBackgroundDefault;
+  /** Where the one log line of a background start goes (tests replace it). Defaults to console.log. */
+  log?: (line: string) => void;
 }
 
 /** The catalog options that `deps` sets. An option that `deps` does not set is left out, so the catalog default applies. */
@@ -103,7 +114,7 @@ type Target = { path: string } | { abs: string };
  * host without sessions) and the session found again from its transcript (400 for a bad id, 404 when there is none).
  */
 export function sessionLookup(instances: Instances, catalog: SessionCatalog) {
-  async function home(context: Context): Promise<{ path: string; home: string; identity?: Identity }> {
+  async function home(context: Context): Promise<Awaited<ReturnType<NonNullable<Instances["claudeHome"]>>>> {
     const id = context.req.param("id") ?? "";
     if (!ID_RE.test(id)) throw new HttpError(400, "invalid instance id");
     if (!instances.claudeHome) throw new HttpError(501, "sessions are not available on this host");
@@ -179,6 +190,101 @@ export function sessionApi(deps: SessionApiDeps): Hono {
       starts.filter((start): start is string => typeof start === "string").sort()[0] ?? new Date(0).toISOString();
     return context.json(await pinnedRoot.changed({ run, identity }, since));
   });
+
+  // Resumes the session in the background with Remote Control. The pieces depend on the platform of the node.
+  // One log line for every outcome, also a refusal before the start and a throw. A bad session id is logged as "-".
+  hono.post("/:sid/background", async (context) => {
+    const sid = context.req.param("sid");
+
+    const log = (status: number) => {
+      (deps.log ?? console.log)(`background session=${SESSION_ID.test(sid) ? sid : "-"} status=${status}`);
+    };
+
+    try {
+      const result = await startInBackground(context);
+      log(result.ok ? 200 : result.status);
+      return result.ok ? context.json({ short: result.short }) : context.json({ error: result.error }, result.status);
+    } catch (error) {
+      log(error instanceof HttpError || error instanceof PathError ? error.status : 500);
+      throw error;
+    }
+  });
+
+  async function startInBackground(context: Context): Promise<BackgroundResult> {
+    const unavailable = new HttpError(501, "Background sessions are not available on this host.");
+    const text = (await context.req.text()).trim();
+    let body: unknown = {};
+
+    try {
+      if (text !== "") body = JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
+
+    const object = typeof body === "object" && body !== null && !Array.isArray(body);
+    const restart = object ? (body as { restart?: unknown }).restart : undefined;
+    if (!object || (restart !== undefined && typeof restart !== "boolean"))
+      throw new HttpError(400, "restart must be true or false");
+
+    const target = await home(context);
+    const pinnedRoot = await pinnedOf(context);
+    const sessionId = pinnedRoot.session.id;
+    const { claudeBin } = target;
+    const trustInstanceFolder = instances.trustInstanceFolder?.bind(instances);
+    if (!claudeBin || !trustInstanceFolder) throw unavailable;
+    const id = context.req.param("id") ?? "";
+    const findProcess = () => findSessionProcess({ home: target.home, sessionId });
+    const stillLive = async () => (await findProcess()) !== undefined;
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const base = {
+      restart: restart === true,
+      findProcess,
+      trust: (real: string) => trustInstanceFolder(id, real),
+      lockKey: `${target.home}\u0000${sessionId}`,
+    };
+
+    let options: Parameters<PinnedRoot["background"]>[0];
+
+    if (platform === "linux" && target.identity && instances.ensureDaemon) {
+      const user = target.user;
+      const ensure = instances.ensureDaemon.bind(instances);
+      options = {
+        ...base,
+        run: userRunner(target.identity, claudeBin),
+        // The signal goes as the instance user, and only to Claude Code of that user.
+        stopPid: linuxStopper({ identity: target.identity, claudeBin, run, stillLive, sleep }),
+        ensureDaemon: () => ensure(user),
+        ownDaemonFails: true,
+      };
+    } else if (platform === "win32" && instances.backgroundRunner) {
+      let claudeRun: ClaudeRun;
+
+      try {
+        claudeRun = instances.backgroundRunner();
+      } catch {
+        throw unavailable;
+      }
+
+      options = {
+        ...base,
+        run: claudeRun,
+        // Only claude.exe of the service account, with the start time of the live file, is killed.
+        stopPid: (proc) =>
+          winStopPid(proc, {
+            query: powershellProcess(run),
+            owner: instances.backgroundOwner?.(),
+            kill: (pid) => process.kill(pid),
+            stillLive,
+            sleep,
+          }),
+        ownDaemonFails: false,
+      };
+    } else {
+      throw unavailable;
+    }
+
+    return pinnedRoot.background(options, deps.background);
+  }
 
   hono.get("/:sid/files", async (context) => {
     if (context.req.query("abs") !== undefined) throw new HttpError(400, "abs is not accepted here");

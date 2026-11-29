@@ -63,6 +63,23 @@ Event route of a node. The hub opens it for each node, with the same authenticat
   event, and each line sends a `log` event. The node sends keepalive comments. A node accepts 8 open connections.
   The ninth gets 429.
 
+### Start a session in the background
+
+`POST /api/hosts/<id>/instances/<instance>/sessions/<session id>/background` on the hub starts a session as a Claude Code background session with Remote Control on. The CLI uses the same path under `/cli/api`. The role `write` is needed. The body is `{ "restart": true }` or `{}`. If a process holds the session, send `restart: true`. The node then stops that process first. Without it, the node refuses a session that a process holds. The hub writes an audit line with `action=background`.
+
+A node serves the same route at `POST /api/instances/<instance>/sessions/<session id>/background`. The call can take about 120 seconds, so the hub waits up to 150 seconds for the node.
+
+If the session runs in the background, the answer is 200 `{ "short": "<8 hex>" }`. The short id is the first 8 characters of the session id. Any other answer is a status with `{ "error": "<text>" }`:
+
+- 400 for a body that is not valid.
+- 409 when the session belongs to a Remote Control server, is already remote controlled, or has a start in progress. A session that a process holds also gets 409 unless `restart` is true.
+- 501 when the node cannot do it. These are the cases:
+  - A user-scope node without lingering.
+  - An instance without a `claude` program.
+  - A node whose instance backend does not have the methods for background sessions.
+  - A platform other than Linux and Windows.
+- 502 or 500 after a failed step.
+
 ## The list of all sessions
 
 `GET /api/sessions` on the hub (and `GET /cli/api/sessions` for the CLI) lists the sessions of every instance on every host. The role `read` is enough. The hub answers from its own store, which holds the last list of each host. It calls no node, so a node that is down does not slow the answer. The hub does not sort the rows. The answer is:

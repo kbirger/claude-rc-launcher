@@ -2,6 +2,7 @@
 import { QueryClient } from "@tanstack/svelte-query";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, test, vi } from "vitest";
+import { ApiError } from "../../shared/http";
 import type { AllSessions, GlobalSession } from "./api";
 import SessionViewHarness from "./SessionViewHarness.svelte";
 
@@ -9,8 +10,10 @@ vi.mock("$app/navigation", () => ({ goto: vi.fn(async () => {}), replaceState: v
 const release = vi.hoisted(() => vi.fn());
 const connect = vi.hoisted(() => vi.fn(() => release));
 vi.mock("../../realtime/sessions", () => ({ connectSessions: connect }));
+const startBackground = vi.hoisted(() => vi.fn());
 vi.mock("./api", async (orig) => ({
   ...(await orig<typeof import("./api")>()),
+  startBackground,
   getTouched: async () => [
     { path: "/proj/src/a.ts", inside: true, tool: "write", at: "2026-11-12T10:00:00Z", confirmed: true },
   ],
@@ -22,6 +25,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   connect.mockClear();
   release.mockClear();
+  startBackground.mockReset();
 });
 
 // The harness shows host "h", instance "i", session "s1".
@@ -38,11 +42,12 @@ const row = (id: string, host: string, inst: string, name: string): GlobalSessio
 function show(
   data: AllSessions | undefined,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  canWrite = false,
 ) {
   if (data) client.setQueryData(["all-sessions"], data);
   const target = document.createElement("div");
   document.body.append(target);
-  const item = mount(SessionViewHarness, { target, props: { view: "touched", client } });
+  const item = mount(SessionViewHarness, { target, props: { view: "touched", client, canWrite } });
   open.push(() => unmount(item));
   flushSync();
   return target;
@@ -118,4 +123,94 @@ test("SessionView keeps the session when a refresh fails", async () => {
   } finally {
     globalThis.fetch = real;
   }
+});
+
+const START = "Start in background with Remote Control";
+const hosts = [{ id: "h", name: "box", status: "ok" as const }];
+const withSession = (extra: Partial<GlobalSession>) => ({
+  sessions: [{ ...row("s1", "h", "i", "the one"), ...extra }],
+  hosts,
+});
+const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const byText = (text: string) =>
+  [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === text);
+const settle = async () => {
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  flushSync();
+};
+
+test("an inactive session starts without a dialog", async () => {
+  startBackground.mockResolvedValue({ short: "s1" });
+  show(withSession({}), client(), true);
+  byText(START)!.click();
+  await settle();
+  expect(startBackground).toHaveBeenCalledWith("h", "i", "s1", false);
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  const status = document.querySelector('[role="status"]')!;
+  expect(status.textContent).toContain(
+    "The session runs in the background with Remote Control. Open it on claude.ai or in the Claude app.",
+  );
+});
+
+test("a live session asks first", async () => {
+  startBackground.mockResolvedValue({ short: "s1" });
+  show(withSession({ live: { status: "idle", remoteControl: false } }), client(), true);
+  byText(START)!.click();
+  await settle();
+  expect(startBackground).not.toHaveBeenCalled();
+  const dialog = document.querySelector('[role="alertdialog"]')!;
+  expect(dialog.textContent).toContain("Restart this session in the background?");
+  expect(dialog.textContent).toContain("The conversation itself is kept.");
+  expect(dialog.textContent).not.toContain("The session is busy now.");
+  byText("Cancel")!.click();
+  await settle();
+  expect(startBackground).not.toHaveBeenCalled();
+  byText(START)!.click();
+  await settle();
+  byText("Stop and restart")!.click();
+  await settle();
+  expect(startBackground).toHaveBeenCalledTimes(1);
+  expect(startBackground).toHaveBeenCalledWith("h", "i", "s1", true);
+});
+
+test("a busy session says so", async () => {
+  show(withSession({ live: { status: "busy", remoteControl: false } }), client(), true);
+  byText(START)!.click();
+  await settle();
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
+    "The conversation itself is kept. The session is busy now.",
+  );
+});
+
+test.each([
+  ["the catch-all of an older node", new ApiError(404, "not found", { error: "not found" })],
+  ["an empty body", new ApiError(404, "Not Found")],
+])("a 404 shows the update text: %s", async (_name, failure) => {
+  startBackground.mockRejectedValue(failure);
+  show(withSession({}), client(), true);
+  byText(START)!.click();
+  await settle();
+  expect(document.querySelector('[role="alert"]')!.textContent).toContain(
+    "This node cannot start background sessions yet. Update the node first.",
+  );
+});
+
+test("a missing session shows its own text", async () => {
+  startBackground.mockRejectedValue(new ApiError(404, "session not found", { error: "session not found" }));
+  show(withSession({}), client(), true);
+  byText(START)!.click();
+  await settle();
+  const alert = document.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toContain("session not found");
+  expect(alert.textContent).not.toContain("Update the node");
+});
+
+test("no button for a reader", () => {
+  show(withSession({}));
+  expect(byText(START)).toBeUndefined();
+});
+
+test("no button for a remote controlled session", () => {
+  show(withSession({ live: { status: "idle", remoteControl: true } }), client(), true);
+  expect(byText(START)).toBeUndefined();
 });
