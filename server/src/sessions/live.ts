@@ -23,6 +23,8 @@ export interface LiveInfo {
   nameIsDefault?: boolean;
   bridgeId?: string;
   firstSessionId?: string;
+  /** True only when the file says `kind: "bg"`: a background session. */
+  background?: true;
 }
 export interface LiveFs {
   /** The names in a folder, one at a time, so that the caller can stop early. */
@@ -279,6 +281,7 @@ async function liveEntries(options: {
     const first = await proc.firstSession(pid);
     if (first !== undefined && first !== sessionId) info.firstSessionId = first;
     if (info.name !== undefined && nameSource === "derived") info.nameIsDefault = true;
+    if (kind === "bg") info.background = true;
     out.push({
       sessionId,
       info,

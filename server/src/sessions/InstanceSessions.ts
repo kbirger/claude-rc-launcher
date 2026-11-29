@@ -11,9 +11,10 @@ import { SESSION_ID } from "./transcript";
 const NAME_READS = 8;
 
 /** The `live` field of a session summary, copied field by field: nothing else from the running-session file reaches the answer. */
-export function liveOf(info: LiveInfo): { status?: string; remoteControl: boolean } {
-  const live: { status?: string; remoteControl: boolean } = { remoteControl: info.remoteControl };
+export function liveOf(info: LiveInfo): { status?: string; remoteControl: boolean; background?: true } {
+  const live: { status?: string; remoteControl: boolean; background?: true } = { remoteControl: info.remoteControl };
   if (info.status !== undefined) live.status = info.status;
+  if (info.background === true) live.background = true;
   return live;
 }
 

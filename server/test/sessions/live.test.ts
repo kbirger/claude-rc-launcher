@@ -209,6 +209,20 @@ describe("readLiveSessions", () => {
     expect(listed.count).toBe(5000);
     expect(asked).toEqual([]);
   });
+
+  test("readLiveSessions marks a background session", async () => {
+    const liveInfo = defined((await live({ "100.json": file(100, { kind: "bg" }) }, [100])).get(S1));
+    expect(liveInfo.background).toBe(true);
+  });
+
+  test("readLiveSessions leaves other kinds unmarked", async () => {
+    const liveSessions = await live(
+      { "100.json": file(100, { kind: "interactive" }), "200.json": file(200, { kind: "other", sessionId: S2 }) },
+      [100, 200],
+    );
+    expect("background" in defined(liveSessions.get(S1))).toBe(false);
+    expect("background" in defined(liveSessions.get(S2))).toBe(false);
+  });
 });
 
 describe("pid reuse", () => {
