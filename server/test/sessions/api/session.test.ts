@@ -44,6 +44,7 @@ function build(
     identity?: object;
     claudeBin?: string | false;
     background?: Parameters<typeof sessionApi>[0]["background"];
+    stop?: Parameters<typeof sessionApi>[0]["stop"];
     platform?: NodeJS.Platform;
     instance?: object;
     homeDir?: string;
@@ -72,6 +73,7 @@ function build(
       ...(opts.live ? { live: opts.live } : {}),
       ...(opts.run ? { run: opts.run } : {}),
       ...(opts.background ? { background: opts.background } : {}),
+      ...(opts.stop ? { stop: opts.stop } : {}),
       log: opts.log ?? (() => {}),
       ...(opts.platform ? { platform: opts.platform } : {}),
     }),
@@ -1105,5 +1107,77 @@ describe("background", () => {
       expect(response.status).toBe(501);
       expect(await response.json()).toEqual(text);
     }
+  });
+});
+
+describe("stop", () => {
+  const post = (app: Hono, sid: string) => get(app, `/${sid}/stop`, { method: "POST" });
+
+  const linux = {
+    ensureDaemon: () => Promise.resolve({ ok: true }),
+    trustInstanceFolder: () => Promise.resolve(),
+  };
+
+  const identity = { home: "/home/x", path: "/usr/bin" };
+  test("stop passes the real root and the session id", async () => {
+    const calls: { cwd: string; sessionId: string }[] = [];
+
+    const stop = (deps: { cwd: string; sessionId: string }) => {
+      calls.push(deps);
+      return Promise.resolve({ ok: true as const });
+    };
+
+    const response = await post(build({ stop, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ stopped: true });
+    expect(calls).toEqual([{ ...calls[0], sessionId: SID, cwd: await realpath(root) }]);
+  });
+  test("stop maps a refusal", async () => {
+    const stop = () => Promise.resolve({ ok: false as const, status: 409 as const, error: "x" });
+    const response = await post(build({ stop, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "x" });
+  });
+  test("stop for an unknown session", async () => {
+    expect((await post(build({ platform: "linux", instance: linux, identity }), SID2)).status).toBe(404);
+  });
+  test("stop without a claude program", async () => {
+    const response = await post(build({ claudeBin: false, platform: "linux", instance: linux, identity }), SID);
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({ error: "Background sessions are not available on this host." });
+  });
+  test("stop writes a log line for every outcome", async () => {
+    const lines: string[] = [];
+    const log = (line: string) => void lines.push(line);
+    const ok = () => Promise.resolve({ ok: true as const });
+    const refuse = () => Promise.resolve({ ok: false as const, status: 502 as const, error: "x" });
+    const boom = () => Promise.reject(new Error("boom"));
+    const cases: [Hono, string, number][] = [
+      [build({ stop: ok, platform: "linux", instance: linux, identity, log }), SID, 200],
+      [build({ stop: refuse, platform: "linux", instance: linux, identity, log }), SID, 502],
+      [build({ stop: boom, platform: "linux", instance: linux, identity, log }), SID, 500],
+      [build({ platform: "linux", instance: linux, identity, log }), SID2, 404],
+      [build({ platform: "darwin", instance: linux, log }), SID, 501],
+      [build({ platform: "linux", instance: linux, identity, log }), "not-a-session-id", 400],
+    ];
+
+    const printError = console.error;
+
+    console.error = () => {};
+
+    try {
+      for (const [app, sid, status] of cases) expect((await post(app, sid)).status).toBe(status);
+    } finally {
+      console.error = printError;
+    }
+
+    expect(lines).toEqual([
+      `stop session=${SID} status=200`,
+      `stop session=${SID} status=502`,
+      `stop session=${SID} status=500`,
+      `stop session=${SID2} status=404`,
+      `stop session=${SID} status=501`,
+      "stop session=- status=400",
+    ]);
   });
 });

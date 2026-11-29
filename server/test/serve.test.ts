@@ -192,6 +192,24 @@ describe("withLongUpdates: background route", () => {
       expect([path, await timeouts("POST", path)]).toEqual([path, [[path, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
   });
 
+  test("POST on a stop path gets the long limit, other methods and leaves do not", async () => {
+    expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeGreaterThan(60);
+
+    for (const path of [
+      `/api/hosts/nas/instances/${ID}/sessions/${SID}/stop`,
+      `/cli/api/hosts/nas/instances/${ID}/sessions/${SID}/stop`,
+      `/api/instances/${ID}/sessions/${SID}/stop`,
+    ])
+      expect([path, await timeouts("POST", path)]).toEqual([path, [[path, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
+
+    for (const [method, path] of [
+      ["GET", `/api/instances/${ID}/sessions/${SID}/stop`],
+      ["POST", `/api/instances/${ID}/sessions/${SID}/stopped`],
+      ["POST", `/api/instances/${ID}/sessions/nope/stop`],
+    ] as const)
+      expect([method, path, await timeouts(method, path)]).toEqual([method, path, []]);
+  });
+
   test("other methods, paths and ids are left alone", async () => {
     for (const [method, path] of [
       ["GET", `/api/instances/${ID}/sessions/${SID}/background`],

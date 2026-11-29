@@ -12,6 +12,8 @@
  *   GET /:sid/download    the bytes of one file (PinnedRoot.download). ?path= or ?abs=, as for /file.
  *   POST /:sid/background resumes the session in the background with Remote Control (PinnedRoot.background).
  *                         Body { restart?: boolean }. 200 { short }, or the refusal status with { error }.
+ *   POST /:sid/stop       stops the live session (PinnedRoot.stop). No body. 200 { stopped: true }, or the refusal
+ *                         status with { error }.
  *
  * Every /:sid route first finds the session again from its transcript (sessionOf, with InstanceSessions.find). Then
  * Session.open runs the real-root check in PinnedRoot.pin. It takes the first cwd of the transcript as the lexical
@@ -49,10 +51,11 @@ import type { Runner } from "../../shared/runner";
 import { powershellProcess, winStopPid } from "../../win/background";
 import { linuxStopper, userRunner } from "../background/linux";
 import type { BackgroundResult, startBackground as startBackgroundDefault } from "../background/start";
+import type { stopSession as stopSessionDefault } from "../background/stop";
 import type { ClaudeRun } from "../background/types";
 import type { openDownload as openDownloadDefault, previewIn as previewInDefault } from "../files";
 import { findSessionProcess } from "../live";
-import type { LiveInfo } from "../live";
+import type { LiveInfo, LiveProcess } from "../live";
 import type { PinnedRoot } from "../PinnedRoot";
 import type { Session } from "../Session";
 import { SessionCatalog } from "../SessionCatalog";
@@ -90,6 +93,8 @@ export interface SessionApiDeps {
   sessions?: SessionCatalog;
   /** Replace the background start sequence (tests). Defaults to startBackground. */
   background?: typeof startBackgroundDefault;
+  /** Replace the background stop sequence (tests). Defaults to stopSession. */
+  stop?: typeof stopSessionDefault;
   /** Where the one log line of a background start goes (tests replace it). Defaults to console.log. */
   log?: (line: string) => void;
 }
@@ -191,7 +196,65 @@ export function sessionApi(deps: SessionApiDeps): Hono {
     return context.json(await pinnedRoot.changed({ run, identity }, since));
   });
 
-  // Resumes the session in the background with Remote Control. The pieces depend on the platform of the node.
+  /**
+   * The pieces that the start and the stop of a background session share. They depend on the platform of the node:
+   * the Claude Code runner, the live process lookup, the checked signal stop and the lock key. 501 when this host
+   * has no Claude Code program or no way to run it. `ensureDaemon` is set on Linux only.
+   */
+  function backgroundPieces(target: Awaited<ReturnType<typeof home>>, sessionId: string) {
+    const unavailable = new HttpError(501, "Background sessions are not available on this host.");
+    const { claudeBin } = target;
+    if (!claudeBin) throw unavailable;
+    const findProcess = () => findSessionProcess({ home: target.home, sessionId });
+    const stillLive = async () => (await findProcess()) !== undefined;
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const lockKey = `${target.home}\u0000${sessionId}`;
+
+    if (platform === "linux" && target.identity && instances.ensureDaemon) {
+      const user = target.user;
+      const ensure = instances.ensureDaemon.bind(instances);
+
+      return {
+        findProcess,
+        lockKey,
+        run: userRunner(target.identity, claudeBin),
+        // The signal goes as the instance user, and only to Claude Code of that user.
+        stopPid: linuxStopper({ identity: target.identity, claudeBin, run, stillLive, sleep }),
+        ensureDaemon: () => ensure(user),
+        ownDaemonFails: true,
+      };
+    }
+
+    if (platform === "win32" && instances.backgroundRunner) {
+      let claudeRun: ClaudeRun;
+
+      try {
+        claudeRun = instances.backgroundRunner();
+      } catch {
+        throw unavailable;
+      }
+
+      return {
+        findProcess,
+        lockKey,
+        run: claudeRun,
+        // Only claude.exe of the service account, with the start time of the live file, is killed.
+        stopPid: (proc: LiveProcess) =>
+          winStopPid(proc, {
+            query: powershellProcess(run),
+            owner: instances.backgroundOwner?.(),
+            kill: (pid) => process.kill(pid),
+            stillLive,
+            sleep,
+          }),
+        ownDaemonFails: false,
+      };
+    }
+
+    throw unavailable;
+  }
+
+  // Resumes the session in the background with Remote Control.
   // One log line for every outcome, also a refusal before the start and a throw. A bad session id is logged as "-".
   hono.post("/:sid/background", async (context) => {
     const sid = context.req.param("sid");
@@ -211,7 +274,6 @@ export function sessionApi(deps: SessionApiDeps): Hono {
   });
 
   async function startInBackground(context: Context): Promise<BackgroundResult> {
-    const unavailable = new HttpError(501, "Background sessions are not available on this host.");
     const text = (await context.req.text()).trim();
     let body: unknown = {};
 
@@ -228,63 +290,41 @@ export function sessionApi(deps: SessionApiDeps): Hono {
 
     const target = await home(context);
     const pinnedRoot = await pinnedOf(context);
-    const sessionId = pinnedRoot.session.id;
-    const { claudeBin } = target;
     const trustInstanceFolder = instances.trustInstanceFolder?.bind(instances);
-    if (!claudeBin || !trustInstanceFolder) throw unavailable;
+    if (!target.claudeBin || !trustInstanceFolder)
+      throw new HttpError(501, "Background sessions are not available on this host.");
     const id = context.req.param("id") ?? "";
-    const findProcess = () => findSessionProcess({ home: target.home, sessionId });
-    const stillLive = async () => (await findProcess()) !== undefined;
-    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-    const base = {
-      restart: restart === true,
-      findProcess,
-      trust: (real: string) => trustInstanceFolder(id, real),
-      lockKey: `${target.home}\u0000${sessionId}`,
+
+    return pinnedRoot.background(
+      {
+        ...backgroundPieces(target, pinnedRoot.session.id),
+        restart: restart === true,
+        trust: (real: string) => trustInstanceFolder(id, real),
+      },
+      deps.background,
+    );
+  }
+
+  // Stops the live session. No body. One log line for every outcome, as for the start.
+  hono.post("/:sid/stop", async (context) => {
+    const sid = context.req.param("sid");
+
+    const log = (status: number) => {
+      (deps.log ?? console.log)(`stop session=${SESSION_ID.test(sid) ? sid : "-"} status=${status}`);
     };
 
-    let options: Parameters<PinnedRoot["background"]>[0];
-
-    if (platform === "linux" && target.identity && instances.ensureDaemon) {
-      const user = target.user;
-      const ensure = instances.ensureDaemon.bind(instances);
-      options = {
-        ...base,
-        run: userRunner(target.identity, claudeBin),
-        // The signal goes as the instance user, and only to Claude Code of that user.
-        stopPid: linuxStopper({ identity: target.identity, claudeBin, run, stillLive, sleep }),
-        ensureDaemon: () => ensure(user),
-        ownDaemonFails: true,
-      };
-    } else if (platform === "win32" && instances.backgroundRunner) {
-      let claudeRun: ClaudeRun;
-
-      try {
-        claudeRun = instances.backgroundRunner();
-      } catch {
-        throw unavailable;
-      }
-
-      options = {
-        ...base,
-        run: claudeRun,
-        // Only claude.exe of the service account, with the start time of the live file, is killed.
-        stopPid: (proc) =>
-          winStopPid(proc, {
-            query: powershellProcess(run),
-            owner: instances.backgroundOwner?.(),
-            kill: (pid) => process.kill(pid),
-            stillLive,
-            sleep,
-          }),
-        ownDaemonFails: false,
-      };
-    } else {
-      throw unavailable;
+    try {
+      const target = await home(context);
+      const pinnedRoot = await pinnedOf(context);
+      const { run: claudeRun, findProcess, stopPid, lockKey } = backgroundPieces(target, pinnedRoot.session.id);
+      const result = await pinnedRoot.stop({ run: claudeRun, findProcess, stopPid, lockKey }, deps.stop);
+      log(result.ok ? 200 : result.status);
+      return result.ok ? context.json({ stopped: true }) : context.json({ error: result.error }, result.status);
+    } catch (error) {
+      log(error instanceof HttpError || error instanceof PathError ? error.status : 500);
+      throw error;
     }
-
-    return pinnedRoot.background(options, deps.background);
-  }
+  });
 
   hono.get("/:sid/files", async (context) => {
     if (context.req.query("abs") !== undefined) throw new HttpError(400, "abs is not accepted here");

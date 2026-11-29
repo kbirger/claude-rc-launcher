@@ -13,6 +13,8 @@ import { HttpError } from "../shared/HttpError";
 import { absRefused, PathError, within } from "../shared/paths";
 import { startBackground } from "./background/start";
 import type { BackgroundDeps, BackgroundResult } from "./background/start";
+import { stopSession } from "./background/stop";
+import type { StopSessionDeps, StopSessionResult } from "./background/stop";
 import { ClaudeSettings } from "./ClaudeSettings";
 import { listIn } from "./files";
 import type { Download, Listing, Preview } from "./files";
@@ -115,6 +117,14 @@ export class PinnedRoot {
   ): Promise<BackgroundResult> {
     const real = this.real;
     return start({ ...options, cwd: real, sessionId: this.session.id, trust: () => options.trust(real) });
+  }
+
+  /** Stops the live session, with its real root as the working folder. See background/stop.ts. */
+  stop(
+    options: Omit<StopSessionDeps, "cwd" | "sessionId">,
+    stop: typeof stopSession = stopSession,
+  ): Promise<StopSessionResult> {
+    return stop({ ...options, cwd: this.real, sessionId: this.session.id });
   }
 
   /** A preview of a file inside the session folder. */

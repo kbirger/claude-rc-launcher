@@ -134,6 +134,11 @@ describe("enforcement", () => {
     expect(await status("POST", entry, "read", {})).toBe(403);
     expect(await status("POST", entry, "write", {})).not.toBe(403);
   });
+  test("stop needs the write role", async () => {
+    const entry = "/api/hosts/nas/instances/0123456789ab/sessions/11111111-2222-3333-4444-555555555555/stop";
+    expect(await status("POST", entry, "read", {})).toBe(403);
+    expect(await status("POST", entry, "write", {})).not.toBe(403);
+  });
   test("write cannot use the admin routes", async () => {
     for (const [item, entry] of [
       ["POST", "/api/hosts/local/update"],

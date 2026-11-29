@@ -126,6 +126,42 @@ describe("hub session JSON routes", () => {
         ),
       );
     });
+    test("stop forwards and writes an audit line", async () => {
+      const calls: Parameters<HostClient["call"]>[] = [];
+      const logs: string[] = [];
+      const orig = console.log;
+      console.log = (...args: unknown[]) => void logs.push(args.join(" "));
+
+      try {
+        const app = build({
+          call: (...args) => {
+            calls.push(args);
+            return Promise.resolve({ status: 200, body: { stopped: true } });
+          },
+        });
+        const outer = new Hono();
+        outer.use("*", async (context, next) => {
+          context.set("user" as never, { sub: "u1", username: "ann", role: "write" } as never);
+          await next();
+        });
+        outer.route("/", app);
+        const response = await outer.request(`${base}/${SID}/stop`, { method: "POST" });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ stopped: true });
+      } finally {
+        console.log = orig;
+      }
+
+      const [method, path, options] = defined(calls[0]);
+      expect(method).toBe("POST");
+      expect(path).toBe(`/api/instances/${ID}/sessions/${SID}/stop`);
+      expect(options?.timeoutMs).toBe(60000);
+      const audit = logs.filter((log) => log.includes("action=stop"));
+      expect(audit).toHaveLength(1);
+      expect(audit[0]).toMatch(
+        new RegExp(`^audit user=\\S+ role=write host=\\S+ action=stop instance=${ID} session=${SID} status=200$`),
+      );
+    });
     test("background refuses a bad body at the hub", async () => {
       const calls: Parameters<HostClient["call"]>[] = [];
       const app = build({

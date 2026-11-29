@@ -104,6 +104,8 @@ function staleness(
 export const UPDATE_TIMEOUT_MS = 180_000;
 /** The node call to start a background session takes up to about 120 s. */
 const BACKGROUND_TIMEOUT_MS = 150_000;
+/** The node call to stop a session waits up to about 15 s for the process to end, and the checked kill takes more. */
+const STOP_TIMEOUT_MS = 60_000;
 
 /** `gh repo list` over many organizations can be slow. */
 export const REPOS_TIMEOUT_MS = 120_000;
@@ -644,6 +646,30 @@ export function hostsApi(options: {
         const reply = await hostClient.call("POST", `${sessionsBase(context)}/${sid}/background`, {
           json: restart === undefined ? {} : { restart },
           timeoutMs: BACKGROUND_TIMEOUT_MS,
+        });
+        console.log(line(reply.status === 200 || (reply.status >= 400 && reply.status <= 599) ? reply.status : 502));
+        return reply;
+      } catch (err) {
+        console.log(line(err instanceof HostError ? 502 : 500));
+        throw err;
+      }
+    }),
+  );
+  // Stops the live session. No body.
+  remote.post(
+    "/instances/:id/sessions/:sid/stop",
+    forwardJson(async (context, hostClient) => {
+      const response = context.get("user" as never) as User | undefined;
+      const rawUser = response?.username ?? response?.sub ?? "unknown";
+      const who = /^[\w.@:-]+$/.test(rawUser) ? rawUser : JSON.stringify(rawUser);
+      const iid = instanceId(context);
+      const sid = sessionId(context);
+      const line = (status: number) =>
+        `audit user=${who} role=${response?.role ?? "read"} host=${clientOf(context).id} action=stop instance=${iid} session=${sid} status=${status}`;
+
+      try {
+        const reply = await hostClient.call("POST", `${sessionsBase(context)}/${sid}/stop`, {
+          timeoutMs: STOP_TIMEOUT_MS,
         });
         console.log(line(reply.status === 200 || (reply.status >= 400 && reply.status <= 599) ? reply.status : 502));
         return reply;
