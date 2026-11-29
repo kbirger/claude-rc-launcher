@@ -4,19 +4,31 @@
   import { onMount } from "svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import ArrowLeft from "@tabler/icons-svelte/icons/arrow-left";
+  import ExternalLink from "@tabler/icons-svelte/icons/external-link";
   import GitBranch from "@tabler/icons-svelte/icons/git-branch";
   import { Badge } from "#lib/components/ui/badge/index.js";
-  import { Button } from "#lib/components/ui/button/index.js";
+  import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import Play from "@tabler/icons-svelte/icons/player-play";
   import Stop from "@tabler/icons-svelte/icons/player-stop";
   import FileBrowser from "./FileBrowser.svelte";
   import FilePreview from "./FilePreview.svelte";
+  import OriginIcon from "./OriginIcon.svelte";
   import TouchedList from "./TouchedList.svelte";
   import { SessionPermissions } from "../permissions";
   import { connectSessions } from "../../realtime/sessions";
-  import { ago, backgroundOffer, hostNotice, sessionsHref, sessionTitle, stopOffer, worktreeName } from "./format";
+  import {
+    ago,
+    backgroundOffer,
+    hostNotice,
+    noActionReason,
+    originLabel,
+    sessionsHref,
+    sessionTitle,
+    stopOffer,
+    worktreeName,
+  } from "./format";
   import { allSessionsQuery } from "./queries";
   import { startBackground, stopSession } from "./api";
   import { actionError, restartAsk, stopSuccess } from "./actions";
@@ -77,6 +89,10 @@
   const stopLabel = $derived(
     stopping === "server" ? "Stop this session. It starts again when someone opens it." : "Stop this session",
   );
+  // A reason shows only when the node sent the origin: without it the view cannot say why.
+  const reason = $derived(
+    summary && canWrite && !offer && !stopping && summary.origin ? noActionReason(summary) : undefined,
+  );
   let ask = $state<Ask | null>(null);
   // One call runs at a time: both buttons are disabled meanwhile.
   let busy = $state(false);
@@ -129,6 +145,9 @@
           {sessionTitle(summary) ?? "Untitled session"}
         </h2>
         <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+          {#if originLabel(summary.origin)}<span class="inline-flex items-center">
+              <OriginIcon origin={summary.origin} size={16} />{originLabel(summary.origin)}
+            </span><span aria-hidden="true">·</span>{/if}
           {#if summary.branch}<span data-session-branch class="inline-flex min-w-0 items-center gap-1">
               <GitBranch size={14} class="flex-none" aria-hidden="true" /><span
                 class="min-w-0 [overflow-wrap:anywhere]"
@@ -144,12 +163,25 @@
             </span>{/if}
         </div>
       </header>
-      {#if offer || stopping}
+      {#if offer || stopping || summary.claudeUrl || reason}
         <div class="flex flex-wrap items-center gap-2">
+          {#if reason}<p data-session-reason class="text-sm text-muted-foreground">{reason}</p>{/if}
           {#if offer}
             <Button variant="outline" class="w-fit" disabled={busy} onclick={startClick}>
               <Play aria-hidden="true" />Start in background with Remote Control
             </Button>
+          {/if}
+          {#if summary.claudeUrl}
+            <!-- eslint-disable svelte/no-navigation-without-resolve -- an external address, not a route of this app -->
+            <a
+              class={buttonVariants({ variant: "outline" }) + " w-fit"}
+              href={summary.claudeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLink aria-hidden="true" />Open in Claude
+            </a>
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
           {/if}
           {#if stopping}
             <Button

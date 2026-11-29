@@ -109,7 +109,13 @@ The live part of each session in the session list has the field `background`. It
 }
 ```
 
-The fields of a session are the fields of `GET /instances/:id/sessions`, plus `instance` and `host`. The `status` of a host is one of these:
+The fields of a session are the fields of `GET /instances/:id/sessions`, plus `instance` and `host`. The node adds three fields to each session. The hub passes them on without a change.
+
+- `origin` says how the session started. It is `server` for a session of a `claude remote-control` server (a version 5 id). It is `background` for a background session. Its live file has `kind: bg`, or `~/.claude/jobs` has a job with its id. It is `terminal` for a session that a terminal started (first transcript record with `entrypoint: cli`). It is `script` for a script (`entrypoint: sdk-cli` and a version 4 id). If none of these applies, the field is absent. An older node does not send it.
+- `remoteControl` is `true` for every server session, running or not. It is `true` for a live session that has a connection. Otherwise it is `false`.
+- `claudeUrl` is `https://claude.ai/code/session_<id>`. If the node does not know the claude.ai id, it sends no link. A server session that the node never saw running has no link.
+
+The `status` of a host is one of these:
 
 - `ok`: the list of the host is in the rows.
 - `offline`: the node watcher says the node is not online. The host has no rows, and `error` gives the reason.

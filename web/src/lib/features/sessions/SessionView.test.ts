@@ -267,3 +267,31 @@ test("a stop on an older node shows the update text", async () => {
     "This node cannot stop sessions yet. Update the node first.",
   );
 });
+
+test("the view names the origin", () => {
+  const item = show(withSession({ origin: "server" }), client(), true);
+  const icon = item.querySelector('header [role="img"][aria-label="Server session"]');
+  expect(icon).not.toBeNull();
+  expect(item.querySelector("header")!.textContent).toContain("Server session");
+});
+
+test("the view links to claude.ai", () => {
+  const url = "https://claude.ai/code/session_abcdefghij";
+  const item = show(withSession({ origin: "server", claudeUrl: url }), client(), true);
+  const link = [...item.querySelectorAll("a")].find((entry) => entry.textContent?.trim() === "Open in Claude")!;
+  expect(link.getAttribute("href")).toBe(url);
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+});
+
+test("the view says why there is no action", () => {
+  const item = show(withSession({ origin: "server" }), client(), true);
+  expect(item.textContent).toContain("Its server starts it when you open it in the Claude app.");
+  expect(byText(START)).toBeUndefined();
+});
+
+test("a reader and an older node see no reason", () => {
+  expect(show(withSession({ origin: "server" }), client(), false).textContent).not.toContain("Its server starts it");
+  document.body.innerHTML = "";
+  expect(show(withSession({}), client(), true).textContent).not.toContain("This session has no action here.");
+});

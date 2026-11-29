@@ -31,6 +31,27 @@ What you see depends on your role. A `read` user sees the lists, logs and files,
 
 The Sessions view is the first page. It lists the sessions of every instance on every host. Running sessions come first (busy before idle), and the other sessions follow, newest first. Each row shows the name of the session, its state, the host and the instance, and the details.
 
+Each row has an icon before the name. It shows how the session started. Hold the pointer over it to read the word, or let a screen reader say it. The session view shows the same icon and the word.
+
+- A server icon means a server session, one that a `claude remote-control` server created.
+- A stack icon means a background session.
+- A terminal icon means a terminal session.
+- A code icon means a script.
+
+An older node does not send the origin. Its rows have no icon.
+
+A session with Remote Control shows a computer icon with a status dot. Every server session shows it. If the session is not running, the dot is gray.
+
+If Claude knows the claude.ai address of a session, the row has the menu item "Open in Claude" in its overflow menu. The session view has a link with the same words. Both open the session on claude.ai in a new tab. Every role sees it.
+
+A writer sees an info button on a row that has no play and no stop button. A tap shows one sentence that says why:
+
+- A server session that is not running gets `Its server starts it when you open it in the Claude app.`
+- A terminal session with Remote Control gets `It runs in a terminal. Stop it there.`
+- Any other session gets `This session has no action here.`
+
+The session view shows the same sentence in the place of the buttons.
+
 If you have more than one host, a Nodes button shows above the list on the Sessions view and on the Instances view. It says "Nodes: all", the name of the one selected host, or a count such as "Nodes: 2 of 5". A tap opens a menu with a checkbox for each host. The menu stays open while you tick hosts, and it scrolls if the list is long. "All nodes" clears the selection. With no host ticked, the views show all hosts. The tab keeps the selection, and both views use it. Each host has a status dot: green for ok, yellow for restarting, and red for a host that does not answer. Such a host stays in the menu.
 
 The Sessions page does not poll. When it opens, it opens a sessions stream (a server-sent event stream) to the hub. The stream sends the stored lists at once, and then each change as it happens. A session that starts, ends or turns busy shows up within seconds. A pull to refresh reads the list from the hub again. A return to the tab does not, because the stream keeps the data.
