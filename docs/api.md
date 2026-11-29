@@ -72,13 +72,31 @@ A node serves the same route at `POST /api/instances/<instance>/sessions/<sessio
 If the session runs in the background, the answer is 200 `{ "short": "<8 hex>" }`. The short id is the first 8 characters of the session id. Any other answer is a status with `{ "error": "<text>" }`:
 
 - 400 for a body that is not valid.
-- 409 when the session belongs to a Remote Control server, is already remote controlled, or has a start in progress. A session that a process holds also gets 409 unless `restart` is true.
+- 409 when the session belongs to a Remote Control server, is already remote controlled, or has a start or a stop in progress. A session that a process holds also gets 409 unless `restart` is true.
 - 501 when the node cannot do it. These are the cases:
   - A user-scope node without lingering.
   - An instance without a `claude` program.
   - A node whose instance backend does not have the methods for background sessions.
   - A platform other than Linux and Windows.
 - 502 or 500 after a failed step.
+
+### Stop a session
+
+`POST /api/hosts/<id>/instances/<instance>/sessions/<session id>/stop` on the hub stops one live session. The CLI uses the same path under `/cli/api`. The role `write` is needed. The call has no body. The hub writes an audit line with `action=stop`. The hub waits up to 60 seconds for the node.
+
+A node serves the same route at `POST /api/instances/<instance>/sessions/<session id>/stop`. The node decides from the live session file. For a background session (`kind: bg`), it runs `claude stop`. For a session of a `claude remote-control` server, it sends SIGTERM to the process, and SIGKILL after 10 seconds. Before any signal, it checks the process start time, the owner and the program. The node writes one log line, `stop session=<id> status=<n>`, for every outcome.
+
+If the process is gone, the answer is 200 `{ "stopped": true }`. Any other answer is a status with `{ "error": "<text>" }`:
+
+- If the session is not live, 409 `This session is not running.`
+- If the session is a live terminal session, 409 `This session cannot be stopped from here.`
+- If an identity check fails, 409 `The session's process changed. Try again.` A live process without a start time gets this answer too.
+- If a start or a stop of the same session runs, 409 `Another action for this session is already running.` Start and stop share one lock for each session.
+- If the process is still live after the waits, 500 `The session did not stop.` After `claude stop`, the wait is 15 seconds. After the signals, the waits are 10 plus 5 seconds.
+- If `claude stop` fails, 502 `Claude Code could not stop the background session.`
+- For a platform other than Linux and Windows, or for an instance without a `claude` program, 501 `Background sessions are not available on this host.`
+
+The live part of each session in the session list has the field `background`. It is `true` for a live session whose session file has `kind: bg`. The web uses it to show the stop button.
 
 ## The list of all sessions
 

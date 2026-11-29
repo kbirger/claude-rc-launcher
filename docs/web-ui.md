@@ -213,7 +213,7 @@ If the setting "Create a session at start" is off, the unit has `--no-create-ses
 
 ## Start a session in the background
 
-A session that is not remote controlled has the action "Start in background with Remote Control" in the session view. The node then runs the session as a Claude Code background session with Remote Control on. After that, you can reach the session from claude.ai or the Claude app. The session keeps its id and its history. You need the role `write`.
+A session that is not remote controlled has the action "Start in background with Remote Control". The action is a play button in the session view and on each row of the session list. The node then runs the session as a Claude Code background session with Remote Control on. After that, you can reach the session from claude.ai or the Claude app. The session keeps its id and its history. You need the role `write`.
 
 The action has two cases:
 
@@ -246,6 +246,28 @@ A reboot ends the background sessions. Afterwards, each one shows as inactive. P
 - SSH delegation does not work in these sessions. The daemon is shared by all instances of one user, so a background session does not get the SSH control socket of an instance.
 - After you run `claude stop` on a background session, claude.ai cannot reach it. It can reach it again after the next resume, for example with this action.
 - On Linux, the restart of a live session needs the native install of Claude Code. Before the node stops a process, it checks that the program of the process is in the folder of the instance user's `claude` program. The node refuses a process of another install with 409.
+
+## Stop a session
+
+A live session has a stop button next to the play button. The button is in the session view and on each row of the session list. You need the role `write`. There is no dialog before Stop, because nothing is lost. The play button or the next use brings the session back. While a call runs, its button is disabled. After a success, the session list updates the row by itself.
+
+These live sessions get a stop button:
+
+- A background session. Its tooltip is "Stop this session".
+- A session of a `claude remote-control` server. Its tooltip tells you that someone who opens the session starts it again.
+
+A terminal session gets no stop button. The same holds for a session that is not live.
+
+What Stop does:
+
+- For a background session, the node runs `claude stop`. The process ends, and claude.ai archives the session record. The transcript stays. Press play to start the session again. It comes back with the same claude.ai URL and its history.
+- For a server session, the node ends its process. The server starts the session again the next time someone opens it or sends it a message on claude.ai. Only an archive on claude.ai keeps the session down, and the node cannot archive.
+
+The session view shows the result in the same alert as the start button. The text is "The session is stopped." A server session adds a note that it starts again on the next use.
+
+A start and a stop for the same session share one lock. If one of them runs, the other one fails with the text "Another action for this session is already running."
+
+Stop works on one session. To end all sessions of a server, stop the instance.
 
 ## Sessions and files
 
