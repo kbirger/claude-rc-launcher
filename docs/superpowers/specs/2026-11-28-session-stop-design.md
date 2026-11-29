@@ -26,8 +26,8 @@ The node decides from the live session file, not from what the web shows.
 | Session | What the node does | Afterwards |
 |---|---|---|
 | Live background session (`kind: bg` in the session file) | `claude stop <short id>` as the instance user | The process ends. claude.ai archives the session record. The transcript stays. The play button starts the session again with the same URL and history. |
-| Live server session (a version 5 id: the third group of the id starts with `5`) | SIGTERM to its process, then SIGKILL after 10 seconds, with the same identity checks as the restart in the start action | The process ends. The server logs `Session failed` and does not restart it. The next time someone opens or messages the session on claude.ai, the server starts it again with its history (tested 2026-11-28). |
-| Any other live session (a terminal session) | Nothing | 409 |
+| Live server session (a version 5 id: the third group of the id starts with `5`. The session file also has `entrypoint: sdk-cli` and a `bridgeSessionId`) | SIGTERM to its process, then SIGKILL after 10 seconds, with the same identity checks as the restart in the start action | The process ends. The server logs `Session failed` and does not restart it. The next time someone opens or messages the session on claude.ai, the server starts it again with its history (tested 2026-11-28). |
+| Any other live session (a terminal session, also one that resumed a version 5 id) | Nothing | 409 |
 | A session that is not live | Nothing | 409 |
 
 The identity checks are the ones that the restart in the start action uses: the process start time equals `procStart`, the process belongs to the instance user, and it is Claude Code (Linux: the real path of `/proc/<pid>/exe` is inside the folder of the real path of the user's `claude`. Windows: the process is `claude.exe` and the owner is the service account). On Linux, the signal goes out as the instance user through `asUser`, with `kill` from a fixed path. A live process without `procStart` gets 409.
@@ -55,7 +55,7 @@ The route writes one log line, `stop session=<id> status=<n>`, for every outcome
 
 ## The session list data
 
-The node adds one field to the live part of each session summary: `background: true` for a live session whose session file has `kind: bg`. Nothing else from the session file reaches the web. The web already knows a server session from its id.
+The node adds one field to the live part of each session summary: `background: true` for a live session whose session file has `kind: bg`. Nothing else from the session file reaches the web. The web knows a server session from its id and from `live.remoteControl`. The node also checks the entrypoint, which stays inside the server.
 
 ## The buttons
 
@@ -70,7 +70,7 @@ Labels (exact):
 - Play: aria-label and tooltip `Start in background with Remote Control`, icon `player-play`.
 - Stop on a background session: aria-label and tooltip `Stop this session`, icon `player-stop`.
 - Stop on a server session: aria-label and tooltip `Stop this session. It starts again when someone opens it.`, icon `player-stop`.
-- No dialog before Stop. Nothing is lost, and play or the next use brings the session back.
+- No dialog before Stop. The transcript is kept. A reply in progress stops. Play or the next use brings the session back.
 
 On the session list:
 

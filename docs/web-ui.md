@@ -249,14 +249,14 @@ A reboot ends the background sessions. Afterwards, each one shows as inactive. P
 
 ## Stop a session
 
-A live session has a stop button next to the play button. The button is in the session view and on each row of the session list. You need the role `write`. There is no dialog before Stop, because nothing is lost. The play button or the next use brings the session back. While a call runs, its button is disabled. After a success, the session list updates the row by itself.
+A live background session and a live server session have a stop button. The button is in the session view and on each row of the session list. You need the role `write`. There is no dialog before Stop. The transcript is kept. A reply in progress stops. The play button or the next use brings the session back. While a call runs, its button is disabled. After a success, the session list updates the row by itself.
 
 These live sessions get a stop button:
 
 - A background session. Its tooltip is "Stop this session".
 - A session of a `claude remote-control` server. Its tooltip tells you that someone who opens the session starts it again.
 
-A terminal session gets no stop button. The same holds for a session that is not live.
+A terminal session gets no stop button. That includes a terminal that resumed a session of a server. The same holds for a session that is not live.
 
 What Stop does:
 
