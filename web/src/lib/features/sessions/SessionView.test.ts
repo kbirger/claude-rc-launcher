@@ -296,13 +296,22 @@ test("the view has no claude.ai link for an address that is not a claude.ai sess
 });
 
 test("the view says why there is no action", () => {
-  const item = show(withSession({ origin: "server" }), client(), true);
+  const item = show(withSession({ origin: "server", remoteControl: true }), client(), true);
   expect(item.textContent).toContain("Its server starts it when you open it in the Claude app.");
   expect(byText(START)).toBeUndefined();
 });
 
 test("a reader and an older node see no reason", () => {
-  expect(show(withSession({ origin: "server" }), client(), false).textContent).not.toContain("Its server starts it");
+  expect(show(withSession({ origin: "server", remoteControl: true }), client(), false).textContent).not.toContain(
+    "Its server starts it",
+  );
   document.body.innerHTML = "";
-  expect(show(withSession({}), client(), true).textContent).not.toContain("This session has no action here.");
+  // An older node sends no remoteControl: the view cannot say why.
+  const older = show(withSession({ live: { status: "idle", remoteControl: true } }), client(), true);
+  expect(older.querySelector("[data-session-reason]")).toBeNull();
+});
+
+test("a new node's session without an origin gets the generic reason", () => {
+  const item = show(withSession({ remoteControl: true, live: { status: "idle", remoteControl: true } }), client(), true);
+  expect(item.querySelector("[data-session-reason]")!.textContent).toBe("This session has no action here.");
 });

@@ -609,18 +609,36 @@ test("no overflow menu for an address that is not a claude.ai session", () => {
   expect(menuButton(show(one({ claudeUrl: "https://evil.example/code/session_abcdefghij" })))).toBeNull();
 });
 
-test("the info button gives the reason", async () => {
-  const item = show(one({ origin: "terminal", live: { status: "idle", remoteControl: true } }), { canWrite: true });
+const reasonOf = async (item: HTMLElement) => {
   const info = infoButton(item)!;
-  expect(info).not.toBeNull();
   info.dispatchEvent(
     new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }),
   );
   info.click();
   await settle();
-  expect(document.body.textContent).toContain("It runs in a terminal. Stop it there.");
+  return document.body.textContent;
+};
+
+test("the info button gives the reason", async () => {
+  const item = show(one({ origin: "terminal", remoteControl: true, live: { status: "idle", remoteControl: true } }), {
+    canWrite: true,
+  });
+  expect(infoButton(item)).not.toBeNull();
+  expect(await reasonOf(item)).toContain("It runs in a terminal. Stop it there.");
 });
 
 test("a reader sees no info button", () => {
-  expect(infoButton(show(one({ origin: "terminal", live: { status: "idle", remoteControl: true } })))).toBeNull();
+  expect(
+    infoButton(show(one({ origin: "terminal", remoteControl: true, live: { status: "idle", remoteControl: true } }))),
+  ).toBeNull();
+});
+
+test("a new node's row without an origin gets the generic reason", async () => {
+  const item = show(one({ remoteControl: true, live: { status: "idle", remoteControl: true } }), { canWrite: true });
+  expect(infoButton(item)).not.toBeNull();
+  expect(await reasonOf(item)).toContain("This session has no action here.");
+});
+
+test("an older node's row (no remoteControl) gets no info button", () => {
+  expect(infoButton(show(one({ live: { status: "idle", remoteControl: true } }), { canWrite: true }))).toBeNull();
 });

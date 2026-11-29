@@ -90,9 +90,12 @@
   const stopLabel = $derived(
     stopping === "server" ? "Stop this session. It starts again when someone opens it." : "Stop this session",
   );
-  // A reason shows only when the node sent the origin: without it the view cannot say why.
+  // A reason shows only on a node that sends remoteControl: an older node does not, and then the view cannot say why.
+  // A new node can leave out the origin of a session it cannot place: that session gets the generic reason.
   const reason = $derived(
-    summary && canWrite && !offer && !stopping && summary.origin ? noActionReason(summary) : undefined,
+    summary && canWrite && !offer && !stopping && summary.remoteControl !== undefined
+      ? noActionReason(summary)
+      : undefined,
   );
   // Only a checked claude.ai address gets the link: the hub passes the node's value on unchanged.
   const claudeUrl = $derived(safeClaudeUrl(summary?.claudeUrl));

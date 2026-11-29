@@ -50,8 +50,11 @@
   const stopLabel = $derived(
     stop === "server" ? "Stop this session. It starts again when someone opens it." : "Stop this session",
   );
-  // A reason shows only when the node sent the origin: without it (an older node) the card cannot say why.
-  const reason = $derived(canWrite && !play && !stop && session.origin ? noActionReason(session) : undefined);
+  // A reason shows only on a node that sends remoteControl: an older node does not, and then the card cannot say why.
+  // A new node can leave out the origin of a session it cannot place: that row gets the generic reason.
+  const reason = $derived(
+    canWrite && !play && !stop && session.remoteControl !== undefined ? noActionReason(session) : undefined,
+  );
   // Only a checked claude.ai address gets the menu item: the hub passes the node's value on unchanged.
   const claudeUrl = $derived(safeClaudeUrl(session.claudeUrl));
   const overflow = $derived<OverflowItem[]>(
