@@ -284,6 +284,8 @@ test("a disabled strip button stays above the overlay", () => {
   expect(htmlElement.className).toMatch(/(^|\s)relative(\s|$)/);
   expect(htmlElement.className).toContain("z-10");
   expect(htmlElement.className).toContain("[&_button:disabled]:pointer-events-auto");
+  expect(htmlElement.className).toContain("pointer-events-none");
+  expect(htmlElement.className).toContain("*:pointer-events-auto");
   expect(helper('[data-testid="status"]')!.parentElement!.className).toContain("pointer-events-none");
 });
 

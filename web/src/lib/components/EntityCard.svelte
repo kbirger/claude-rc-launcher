@@ -22,7 +22,7 @@
   import { cn } from "#lib/utils.js";
 
   // The common card of the list screens. The header has the title (left) and the status (right). Under it come the subtitle, the content, the action strip, and the footer.
-  // With `href`, the title is a link whose ::after covers the whole card, so a click anywhere outside the strip opens it. The card is not one link, because a button inside a link is invalid.
+  // With `href`, the title is a link whose ::after covers the whole card, so a click anywhere outside the strip's buttons opens it. With href, controls belong only in the strip: the overlay covers titleAside, subtitle, children and footer. titleEditor replaces the linked title. The card is not one link, because a button inside a link is invalid.
   // The strip sits above the overlay (z-10), and the status lets clicks through (pointer-events-none). `actions` sits on the left of the strip. `actionsEnd` and the overflow menu sit on the right.
   let {
     title,
@@ -111,12 +111,12 @@
     {#if hasStrip}
       <!-- h-11: the strip is as high as its buttons (app.css gives a button a 44px touch height), so it never grows or wraps. -->
       <!-- -mx-2 cancels the ghost buttons' inner padding, so the first and last buttons line up with the text edges. -->
-      <!-- With href the strip is above the link's overlay, and its disabled buttons keep pointer events, so a tap on one does not open the link. -->
+      <!-- With href the strip is above the link's overlay but lets clicks through (pointer-events-none), so its empty part opens the link. Its groups and its disabled buttons take pointer events again, so a tap on a button never opens the link. -->
       <div
         data-slot="entity-card-actions"
         class={cn(
           "@container/strip -mx-2 mt-1 flex h-11 flex-nowrap items-center gap-1",
-          href && "relative z-10 [&_button:disabled]:pointer-events-auto",
+          href && "pointer-events-none relative z-10 *:pointer-events-auto [&_button:disabled]:pointer-events-auto",
         )}
       >
         {#if actions}<div class="flex min-w-0 flex-nowrap items-center gap-1">{@render actions()}</div>{/if}
