@@ -145,11 +145,11 @@ The node sends the type of each session. Each session summary gains three fields
 
 | Field | Value |
 |---|---|
-| `origin` | `server` for a version 5 id. `background` for a live file with `kind: bg`, or for a job in `~/.claude/jobs` with this session id. `terminal` for a first transcript record with `entrypoint: cli`. `script` for `entrypoint: sdk-cli` with a version 4 id. If none applies, the field is absent. |
+| `origin` | `server` for a version 5 id. For a live session with a version 5 id, the live file decides. With `entrypoint: sdk-cli` it is `server`, the same fact that the stop checks. With another live entrypoint, or none, it is `terminal`: a terminal resumed it. A version 5 session that is not live stays `server`. `background` for a live file with `kind: bg`, or for a job in `~/.claude/jobs` with this session id. `terminal` for a first transcript record with `entrypoint: cli`. `script` for `entrypoint: sdk-cli` with a version 4 id. If none applies, the field is absent. |
 | `remoteControl` | True for every server session, and for a live session with a connection. False otherwise. |
 | `claudeUrl` | If the node knows the claude.ai id: `https://claude.ai/code/session_<id>`. Otherwise absent. |
 
-The node takes the claude.ai id from these sources, in this order:
+The node takes the claude.ai id from these sources, in this order. The first id that gives a valid address wins. A bad id in one source does not hide a good id in the next one:
 
 1. The live session file (`bridgeSessionId`).
 2. The chains store (`session-chains.json`).
