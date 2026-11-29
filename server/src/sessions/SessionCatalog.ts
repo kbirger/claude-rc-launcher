@@ -24,7 +24,7 @@ export interface SessionSummary {
   branch?: string;
   startedAt: string;
   lastActiveAt: string;
-  live?: { status?: string; remoteControl: boolean };
+  live?: { status?: string; remoteControl: boolean; background?: true };
   /** Set when `/clear` made this session out of earlier ones (same Remote Control connection): their ids, oldest first. */
   earlier?: string[];
 }

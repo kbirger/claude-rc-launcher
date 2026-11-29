@@ -234,12 +234,18 @@ test("a background session can be stopped", async () => {
   expect(document.querySelector('[role="status"]')!.textContent).toContain("The session is stopped.");
 });
 
-test("a server session shows the starts-again label", async () => {
+test("a server session shows the starts-again label and success text", async () => {
   stopSession.mockResolvedValue({ stopped: true });
   const id = "2c82c1e2-c87f-5ad0-8721-058760173de5";
   show(withSession({ id, live: { status: "idle", remoteControl: true } }), client(), true, id);
   expect(stopButton(STOP)).toBeNull();
   expect(stopButton(STOP_SERVER)!.title).toBe(STOP_SERVER);
+  stopButton(STOP_SERVER)!.click();
+  await settle();
+  expect(stopSession).toHaveBeenCalledWith("h", "i", id);
+  expect(document.querySelector('[role="status"]')!.textContent).toContain(
+    "The session is stopped. It starts again when someone opens it.",
+  );
 });
 
 test("no stop button on a terminal session", () => {
