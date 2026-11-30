@@ -22,7 +22,7 @@ const rules = new ESLint({
       plugins: { "server-layout": serverLayout },
       rules: { "server-layout/file-names": "error" },
     },
-    { files: ["server/src/**/*.ts"], ignores: COMPOSITION_ROOT, rules: { "server-layout/imports": "error" } },
+    { files: ["server/src/**/*.ts"], rules: { "server-layout/imports": "error" } },
   ],
 });
 
@@ -164,6 +164,40 @@ describe("rule (d): hub and node code stay apart in ssh/", () => {
   });
 });
 
+describe("rules (i) and (j): the platform folders", () => {
+  const ENTRY = "Only index.ts imports platform/linux";
+  const CROSS = "never import each other";
+
+  test("a composition root file other than the entry points cannot import a platform folder", async () => {
+    await fails("server/src/nodemain.ts", 'import { A } from "./platform/linux";', imports, ENTRY);
+    await fails("server/src/hubmain.ts", 'import { A } from "./platform/windows";', imports, ENTRY);
+    await fails("server/src/app.ts", 'import type { A } from "./platform/linux/index";', imports, ENTRY);
+  });
+
+  test("an entry point imports only the index of its own folder", async () => {
+    await fails("server/src/index.ts", 'import { A } from "./platform/linux/ssh";', imports, ENTRY);
+    await fails("server/src/index.ts", 'import { A } from "./platform/windows";', imports, ENTRY);
+    await fails("server/src/index.win.ts", 'import { A } from "./platform/linux";', imports, ENTRY);
+    await fails("server/src/index.win.ts", 'import { A } from "./platform/windows/ssh";', imports, ENTRY);
+    await passes("server/src/index.ts", 'import { A } from "./platform/linux";');
+    await passes("server/src/index.ts", 'import { A } from "./platform/linux/index";');
+    await passes("server/src/index.win.ts", 'import { A } from "./platform/windows";');
+  });
+
+  test("platform/driver is for the composition root and platform/ only", async () => {
+    await passes("server/src/nodemain.ts", 'import type { PlatformDriver } from "./platform/driver";');
+    await passes("server/src/platform/linux/a.ts", 'import type { PlatformDriver } from "../driver";');
+    await fails("server/src/sessions/x.ts", 'import { A } from "../platform/driver";', imports, ENTRY);
+    await fails("server/src/sessions/x.ts", 'import { A } from "../platform/linux";', imports, ENTRY);
+  });
+
+  test("a platform folder never imports the other one, and may import its own files", async () => {
+    await fails("server/src/platform/linux/a.ts", 'import { A } from "../windows/b";', imports, CROSS);
+    await fails("server/src/platform/windows/a.ts", 'import { A } from "../linux";', imports, CROSS);
+    await passes("server/src/platform/linux/a.ts", 'import { A } from "./b";');
+  });
+});
+
 describe("rule (e): class files have the PascalCase name of their class", () => {
   test("a PascalCase file without its class fails", async () => {
     await fails("server/src/ssh/Foo.ts", "export interface Foo { a: number }", names, "must export the class Foo");
@@ -221,8 +255,8 @@ describe("the real eslint.config.js", () => {
     }
   });
 
-  test("skips the import rules for the composition root only", async () => {
-    expect(await level("server/src/app.ts", imports)).toBeUndefined();
+  test("turns the import rules on for the composition root too, which exempts itself from (a) to (d)", async () => {
+    expect(await level("server/src/app.ts", imports)).toBe(2);
     expect(await level("server/src/app.ts", "import-x/no-cycle")).toBe(2);
   });
 

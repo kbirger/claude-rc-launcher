@@ -10,6 +10,10 @@
 //   (b) shared/ imports nothing outside shared/.
 //   (c) Only the api/ folder of the same feature and the composition root import an api/ file.
 //   (d) In ssh/, hub/ and api/hub.ts never import node/, and node/ and api/node.ts never import hub/.
+//   (i) Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through the folder's
+//       index.ts. The rest of the composition root (nodemain.ts, hubmain.ts, app.ts) is no longer exempt: it imports
+//       platform/driver only. No other file imports platform/driver, except the files of platform/.
+//   (j) platform/linux never imports platform/windows, and platform/windows never imports platform/linux.
 // - server-layout/file-names, in the same file:
 //   (e) A PascalCase file exports a class of that name. Every other class of the file is an *Error class.
 //       A lowercase file holds no class other than *Error classes.
@@ -99,8 +103,8 @@ export default tseslint.config(
     },
     rules: { "server-layout/file-names": "error", "import-x/no-cycle": "error" },
   },
-  // The composition root imports what it wires, so the import rules skip it.
-  { files: ["server/src/**/*.ts"], ignores: COMPOSITION_ROOT, rules: { "server-layout/imports": "error" } },
+  // The composition root imports what it wires. The imports rule skips (a) to (d) for it by itself and applies (i), (j).
+  { files: ["server/src/**/*.ts"], rules: { "server-layout/imports": "error" } },
   // Platform rules (g) and (h). no-restricted-properties and no-restricted-imports carry both, and a later block
   // replaces the options of an earlier one, so each block below lists all the entries that stay restricted for its
   // files. no-restricted-syntax carries rule (h) only.
