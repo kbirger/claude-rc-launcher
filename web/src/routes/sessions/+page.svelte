@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { GlobalSessionList, SessionView, showHidden } from "#lib/features/sessions";
+  import { mediaQuery } from "#lib/shared/media.svelte";
   import { getShell } from "#lib/shell/context";
 
   const shell = getShell();
@@ -14,10 +15,17 @@
   const path = $derived(params.get("path") ?? "");
   const hidden = $derived(showHidden(params.get("hidden"), path));
   const now = $derived(shell.now.getTime());
+  // From 1280px wide the list stays on the left of the open session. Where `matchMedia` is missing (the tests), this is false.
+  const wide = mediaQuery("min-width: 1280px");
+  const file = $derived(params.get("file") ?? "");
+  const abs = $derived(params.get("abs") ?? "");
+  const open = $derived(!!session && !!host && !!instance);
+  const key = $derived(`${host}|${instance}|${session}`);
 </script>
 
-{#if session && host && instance}
-  {#key `${host}|${instance}`}
+{#snippet sessionView(back: boolean, split: boolean)}
+  <!-- A new session gets a new view, so no state of the last one stays. -->
+  {#key key}
     <SessionView
       {host}
       {instance}
@@ -25,12 +33,41 @@
       {view}
       {path}
       {hidden}
-      file={params.get("file") ?? ""}
-      abs={params.get("abs") ?? ""}
+      {file}
+      {abs}
       {now}
+      {back}
+      {split}
       canWrite={shell.can("write")}
     />
   {/key}
+{/snippet}
+
+{#if open && wide.current && (file || abs)}
+  {@render sessionView(true, true)}
+{:else if open && wide.current}
+  <!-- The list stays mounted when the open session changes: it is outside the key of the view. -->
+  <div class="grid grid-cols-[24rem_minmax(0,1fr)] gap-6">
+    <div
+      class="sticky top-[max(env(safe-area-inset-top),var(--header-h))] max-h-[calc(100dvh-var(--header-h)-2rem)] min-w-0 self-start overflow-y-auto"
+    >
+      <GlobalSessionList
+        pane
+        selected={key}
+        hosts={shell.hosts}
+        nodes={shell.nodes.selected}
+        host=""
+        instance=""
+        {now}
+        canWrite={shell.can("write")}
+        ontoggle={shell.nodes.toggle}
+        onclear={shell.nodes.clear}
+      />
+    </div>
+    <div class="min-w-0">{@render sessionView(false, false)}</div>
+  </div>
+{:else if open}
+  <div class="mx-auto w-full max-w-[720px]">{@render sessionView(true, false)}</div>
 {:else if session}
   <p class="text-muted-foreground">This address has no node or instance. Open the session from the list.</p>
 {:else}

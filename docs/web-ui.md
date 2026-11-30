@@ -320,6 +320,8 @@ Open Sessions in the bottom bar. The page lists the sessions that Claude Code re
 
 <img src="images/screens/sessions.png" alt="The session list of an instance" width="300">
 
+From 1280 px wide, the session list stays on the left when you open a session, and the session shows on the right. When you open a file, the file list stays on the left of the preview.
+
 - The filter box finds a session by name, id, branch or folder. On a desktop screen, the / key puts the cursor in the filter. It does nothing while you type in a field or while a dialog is open.
 - A session that runs now has a green dot on its icon. The desktop icon marks a Remote Control session.
 - A session in a git worktree shows "work tree" and the name of the worktree.
