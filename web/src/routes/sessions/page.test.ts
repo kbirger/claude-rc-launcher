@@ -80,18 +80,21 @@ test("a wide screen shows the list and the open session", () => {
   expect(links(item)).not.toContain("Back to sessions");
 });
 
-test("the list pane has room on its sides for the card borders and the selection ring", () => {
+test("the list pane has room on its left and bottom for the card borders and the selection ring", () => {
   wide();
   const pane = filter(show())!.closest(".overflow-y-auto")!;
-  expect(pane.classList).toContain("px-1");
+  expect(pane.classList).toContain("pl-1");
   expect(pane.classList).toContain("pb-1");
 });
 
-test("a scroll bar that takes room gets the same room on the left, so the cards stay centered", () => {
+test("the cards keep a gap to a scroll bar that takes room, and the pane reaches into the column gap for it", () => {
   wide();
   const pane = filter(show())!.closest(".overflow-y-auto")!;
-  expect(pane.classList).toContain("[scrollbar-gutter:stable_both-edges]");
+  expect(pane.classList).toContain("pr-3");
+  expect(pane.classList).toContain("-mr-3");
+  expect(pane.classList).toContain("[scrollbar-gutter:stable]");
   expect(pane.classList).toContain("[scrollbar-width:thin]");
+  expect(pane.classList).not.toContain("[scrollbar-gutter:stable_both-edges]");
 });
 
 test("a narrow screen shows only the open session", () => {
