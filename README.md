@@ -27,7 +27,7 @@ Start, watch and stop Claude Code Remote Control servers on your own machines, f
 - Update the hub, every node and every client from the web UI or with one command.
 - Log in with any OIDC provider, or behind a forward-auth proxy that sends a signed JWT. Three roles: `read`, `write` and `admin`.
 - A command-line client, `claude-rc`, for instances, folders, clones, nodes and updates.
-- A phone-first web UI that you can install as an app. It has four color themes with light and dark modes.
+- A phone-first web UI that you can install as an app. On a desktop screen, the lists show their cards in columns. It has four color themes with light and dark modes.
 
 Read [Using the web UI](docs/web-ui.md) for a tour of every screen.
 

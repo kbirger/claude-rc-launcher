@@ -1,6 +1,6 @@
 # Using the web UI
 
-The web UI is the main way to use Claude RC Launcher. It is made for a phone screen, and it also works in a desktop browser. This page explains each screen.
+The web UI is the main way to use Claude RC Launcher. It is made for a phone screen, and it also uses the extra width of a desktop screen. This page explains each screen.
 
 An instance is one `claude remote-control` server that runs in one folder on one host. You open its sessions in the Claude app or on claude.ai. The launcher starts, stops and watches the server. It does not show the chat.
 
@@ -16,6 +16,17 @@ The header has two parts:
 - The account menu. It shows your name and the Log out entry.
 
 On a phone (480 px wide or less) the header is hidden to give the lists more room. The bottom bar has Sessions, and the menu sheet shows your name and has Log out. The thin line that shows a refresh moves to the top edge of the screen.
+
+On a wider screen, the Sessions list, the Instances page and the Nodes page use a column of up to 1536 px. Their cards are in columns. The number of columns follows the width of the list:
+
+| Width of the list | Columns |
+|---|---|
+| Less than 640 px | 1 |
+| 640 px to 1023 px | 2 |
+| 1024 px to 1439 px | 3 |
+| 1440 px or more | 4 |
+
+All cards in a row have the same height, and the buttons of each card are on its bottom edge. The other pages, and the page of one session, keep a column of 720 px.
 
 The bar at the bottom has three buttons: Sessions, the Menu button in the middle, and Instances. The menu opens a sheet with these entries: Sessions, Instances, Nodes, Updates, Appearance, SSH access (for an admin only), a link to the GitHub repository, and Log out with your name.
 
@@ -90,9 +101,11 @@ Stop removes the instance. On Linux, the node runs `disable --now` and deletes t
 
 A Windows node has no pause. Its instances run while the node service runs.
 
-<img src="images/screens/instance-logs.png" alt="The logs of an instance under its card" width="300"> <img src="images/screens/instance-menu.png" alt="The More menu with Settings and Stop" width="300">
+Logs opens a dialog with the last 100 lines of the journal. On a phone the dialog fills the screen. On a larger screen it is in the middle of the screen. The log text is in a box that scrolls. The dialog reads the logs again each time that you open it. To close it, tap the arrow before the title or press Escape.
 
-When a card is wide, its buttons also show their names.
+<img src="images/screens/instance-logs.png" alt="The logs of an instance in a dialog" width="300"> <img src="images/screens/instance-menu.png" alt="The More menu with Settings and Stop" width="300">
+
+When a card is wide, its buttons also show their names. In a grid of three or four columns, the cards are narrow, and the buttons show only their icons. Hold the pointer over a button to see its name.
 
 ![The instance list in a desktop browser](images/screens/desktop.png)
 
