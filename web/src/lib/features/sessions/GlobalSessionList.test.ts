@@ -214,6 +214,7 @@ const groupButtons = (item: HTMLElement) =>
   [...item.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].filter((button) =>
     button.querySelector("[data-group-name]"),
   );
+const countLine = (item: HTMLElement) => item.querySelector('p[aria-live="polite"]')!.textContent!.trim();
 const nodeHeadings = (item: HTMLElement) =>
   [...item.querySelectorAll("[data-node-heading]")].map((el) => el.textContent!.trim());
 
@@ -332,13 +333,36 @@ test("stale instance selection: a saved instance with no sessions shows all rows
   sessionStorage.setItem("claude-rc-instances", JSON.stringify(["gone|zzzzzzzzzzzz"]));
   const item = show(threeInstances());
   expect(titles(item)).toEqual(["title-a", "title-b", "title-c"]);
-  expect(item.textContent).toContain("3 sessions");
+  expect(countLine(item)).toBe("3 sessions");
 });
 
 test("node filter wins: a saved instance on a hidden node does not narrow the list", () => {
   sessionStorage.setItem("claude-rc-instances", JSON.stringify(["local|010000000000"]));
   const item = show(threeInstances(), { nodes: ["nas"] });
   expect(titles(item)).toEqual(["title-c"]);
+});
+
+test("a saved instance that is the only option left does not narrow the count", () => {
+  sessionStorage.setItem("claude-rc-instances", JSON.stringify(["nas|dddddddddddd"]));
+  const item = show(threeInstances(), { nodes: ["nas"] });
+  expect(item.querySelector('button[aria-label="Filter by instance"]')).toBeNull();
+  expect(titles(item)).toEqual(["title-c"]);
+  expect(countLine(item)).toBe("1 session");
+});
+
+test("text filter with a collapsed group: the group goes away and the count is right", () => {
+  const item = show(threeInstances());
+  groupButtons(item)[0]!.click();
+  flushSync();
+  const input = item.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
+  input.value = "title-c";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  expect(groupButtons(item).map((button) => button.querySelector("[data-group-name]")!.textContent)).toEqual([
+    "inst-dd",
+  ]);
+  expect(titles(item)).toEqual(["title-c"]);
+  expect(countLine(item)).toBe("1 of 3 sessions");
 });
 
 test("one instance in the list: there is no Instances button", () => {

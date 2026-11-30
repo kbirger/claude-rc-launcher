@@ -129,7 +129,8 @@
   const options = $derived(filtered ? [] : groupSessions(sorted, hostOrder));
   const instanceCount = $derived(options.reduce((count, node) => count + node.instances.length, 0));
   let instances = $state(readKeys(INSTANCE_FILTER_KEY));
-  const active = $derived(pruneKeys(instances, options));
+  // With one instance on offer there is no Instances button, so a saved choice must not narrow the list either.
+  const active = $derived(instanceCount > 1 ? pruneKeys(instances, options) : []);
   function saveInstances(keys: string[]) {
     instances = keys;
     writeKeys(INSTANCE_FILTER_KEY, keys);
