@@ -17,6 +17,7 @@
   import { sessionKey, sortSessions } from "./sessionorder";
   import { isFilterShortcut } from "../../shell/keys";
 
+  // `pane` is the mode of a narrow list beside an open session: the bar sticks at the top of the pane. `selected` is the `sessionKey` of the open session.
   // The sessions of all nodes. `nodes` is the node selection (empty: all). `host` and `instance` narrow the list to one instance (from the address):
   // the heading then names the instance and its node, and the node filter is gone, because the choice is made.
   let {
@@ -26,6 +27,8 @@
     instance,
     now,
     canWrite = false,
+    pane = false,
+    selected = "",
     ontoggle,
     onclear,
   }: {
@@ -35,6 +38,8 @@
     instance: string;
     now: number;
     canWrite?: boolean;
+    pane?: boolean;
+    selected?: string;
     ontoggle: (id: string) => void;
     onclear: () => void;
   } = $props();
@@ -122,7 +127,8 @@
 {:else}
   <!-- The node chips and the filter are a bar of their own, with a line between it and the list. It sticks under the header (--header-h) so it stays in view while the list scrolls. Up to 480px wide the header is hidden (--header-h is 0), so it sticks to the top there. -->
   <div
-    class="sticky top-[max(env(safe-area-inset-top),var(--header-h))] z-30 -mx-4 mb-3 grid gap-2 border-b bg-background px-4 pt-3 pb-3"
+    class={"sticky z-30 mb-3 grid gap-2 border-b bg-background pt-3 pb-3 " +
+      (pane ? "top-0" : "top-[max(env(safe-area-inset-top),var(--header-h))] -mx-4 px-4")}
   >
     <!-- The node filter is one button, so it takes the same room for any number of nodes. It shares the row with the text filter. -->
     <div class="flex gap-2">
@@ -181,6 +187,7 @@
             {now}
             where={!filtered}
             {canWrite}
+            selected={sessionKey(s) === selected}
             busy={running.includes(sessionKey(s))}
             onstart={startClick}
             onstop={stopClick}

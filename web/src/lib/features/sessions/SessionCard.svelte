@@ -32,6 +32,7 @@
     where = true,
     canWrite = false,
     busy = false,
+    selected = false,
     onstart,
     onstop,
   }: {
@@ -40,6 +41,7 @@
     where?: boolean;
     canWrite?: boolean;
     busy?: boolean;
+    selected?: boolean;
     onstart?: (session: GlobalSession) => void;
     onstop?: (session: GlobalSession) => void;
   } = $props();
@@ -169,6 +171,7 @@
   subtitle={where ? subtitleSnippet : undefined}
   actionsEnd={play || stop || reason ? buttons : undefined}
   {overflow}
+  {selected}
   class="min-w-0"
 >
   {@render detailSnippet()}

@@ -372,6 +372,34 @@ test("the filter bar sticks to the top on a phone, where the header is hidden, a
   expect(bar.className).not.toMatch(/(^|\s)top-\[61px\]/);
 });
 
+test("in pane mode the filter bar sticks at the top of the pane", () => {
+  const item = show({ sessions: [row("a", "local")], hosts: [status("local", "ok")] }, { pane: true });
+  const bar = item.querySelector("input[type=search]")!.closest(".sticky") as HTMLElement;
+  expect(bar.classList.contains("top-0")).toBe(true);
+  expect(bar.classList.contains("-mx-4")).toBe(false);
+});
+
+test("without pane mode the bar is as before", () => {
+  const item = show({ sessions: [row("a", "local")], hosts: [status("local", "ok")] });
+  const bar = item.querySelector("input[type=search]")!.closest(".sticky") as HTMLElement;
+  expect(bar.className).toContain("top-[max(env(safe-area-inset-top),var(--header-h))]");
+  expect(bar.classList.contains("-mx-4")).toBe(true);
+});
+
+test("the selected session has a ring", () => {
+  const item = show(
+    { sessions: [row("a", "local"), row("b", "local")], hosts: [status("local", "ok")] },
+    { selected: "local|0123456789ab|b" },
+  );
+  const rings = [...item.querySelectorAll('[data-slot="entity-card"]')].map((card) =>
+    card.classList.contains("ring-2"),
+  );
+  const names = titles(item);
+  expect(rings.filter(Boolean)).toHaveLength(1);
+  const cards = [...item.querySelectorAll('[data-slot="entity-card"]')];
+  expect(cards[names.indexOf("title-b")].classList.contains("ring-2")).toBe(true);
+});
+
 const PLAY = "Start in background with Remote Control";
 const STOP = "Stop this session";
 const button = (item: ParentNode, label: string) =>
