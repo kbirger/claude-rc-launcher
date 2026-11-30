@@ -45,7 +45,7 @@
   // The preview pane fills the screen below the controls and scrolls inside itself, so the page never gets a scroll bar of
   // its own. --pane-top is the distance from the top of the page to the pane. --pane-max is what is left of the screen
   // under it: the pane reaches the bottom of the screen and the fixed bottom navigation floats over it, as on the other
-  // screens. --pane-end is the room of the navigation (the same 6.5rem that the page column keeps free). It is padding at the
+  // screens. --pane-end is the room of the navigation (--nav-room, the same room that the page column keeps free). It is padding at the
   // end of the pane, so the last line can scroll clear of the navigation. The wrapper takes back the bottom padding of the
   // page column, so the page does not scroll. In a very low window (a phone on its side) the pane keeps 150 px and the page
   // scrolls instead.
@@ -150,8 +150,8 @@
 {/snippet}
 
 <div
-  class="-mb-[calc(6.5rem+env(safe-area-inset-bottom))] grid gap-3"
-  style="--pane-end: calc(6.5rem + env(safe-area-inset-bottom)); --pane-max: max(150px, calc(100dvh - {paneTop}px - 1px))"
+  class="-mb-(--nav-room) grid gap-3"
+  style="--pane-end: var(--nav-room); --pane-max: max(150px, calc(100dvh - {paneTop}px - 1px))"
 >
   <!-- Back on a row of its own, then the name. Open the name for the path and the size. -->
   <Button class="-ml-2 h-8 w-fit px-2 text-muted-foreground" variant="ghost" size="sm" href={back}>

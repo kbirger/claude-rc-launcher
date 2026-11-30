@@ -192,7 +192,7 @@
 
 <!-- Up to 480px wide the header is hidden: the bottom bar has Sessions, and the menu sheet has the name and Log out. The refresh bar moves to the top of the screen. -->
 <div class="sticky top-0 z-40 h-0 min-[481px]:hidden"><div class="relative h-0.5"><RefreshBar /></div></div>
-<header class="sticky top-0 z-40 flex items-center gap-3 border-b bg-card px-4 py-2 max-[480px]:hidden">
+<header class="sticky top-0 z-40 flex h-(--header-h) items-center gap-3 border-b bg-card px-4 py-2 max-[480px]:hidden">
   <h1 class="flex min-h-0 min-w-11 flex-none flex-col items-center self-stretch">
     <a
       class="flex min-h-0 min-w-11 flex-[1_1_0] flex-col items-center rounded-lg"

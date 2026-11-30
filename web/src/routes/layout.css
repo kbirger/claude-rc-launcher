@@ -12,6 +12,20 @@
 /* Every shadcn token (colors) is set by each palette block in src/app.css. Only the radius lives here. */
 :root {
   --radius: 0.5rem;
+  /* The height of the sticky header: the header is hidden up to 480px. */
+  --header-h: 0px;
+  /* The room that the page keeps free at its end for the bottom bar (hidden from 1024px). */
+  --nav-room: calc(6.5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 481px) {
+  :root {
+    --header-h: 61px;
+  }
+}
+@media (min-width: 1024px) {
+  :root {
+    --nav-room: 1rem;
+  }
 }
 
 @theme inline {
@@ -61,7 +75,10 @@
 
 @layer base {
   /* The browser's own pull-to-refresh would reload the page. PullToRefresh.svelte refetches the data instead. */
-  html, body { overscroll-behavior-y: none; }
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
 
   * {
     @apply border-border outline-ring/50;

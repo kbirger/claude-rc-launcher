@@ -110,9 +110,9 @@
 {:else if allSessions.error && !allSessions.data}
   <Alert.Root variant="destructive"><Alert.Description>{allSessions.error.message}</Alert.Description></Alert.Root>
 {:else}
-  <!-- The node chips and the filter are a bar of their own, with a line between it and the list. It sticks under the header (61px) so it stays in view while the list scrolls. Up to 480px wide the header is hidden, so it sticks to the top there. -->
+  <!-- The node chips and the filter are a bar of their own, with a line between it and the list. It sticks under the header (--header-h) so it stays in view while the list scrolls. Up to 480px wide the header is hidden (--header-h is 0), so it sticks to the top there. -->
   <div
-    class="sticky top-[env(safe-area-inset-top)] min-[481px]:top-[61px] z-30 -mx-4 mb-3 grid gap-2 border-b bg-background px-4 pt-3 pb-3"
+    class="sticky top-[max(env(safe-area-inset-top),var(--header-h))] z-30 -mx-4 mb-3 grid gap-2 border-b bg-background px-4 pt-3 pb-3"
   >
     <!-- The node filter is one button, so it takes the same room for any number of nodes. It shares the row with the text filter. -->
     <div class="flex gap-2">
