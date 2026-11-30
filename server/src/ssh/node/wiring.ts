@@ -19,6 +19,7 @@ import { WinSshControl } from "../../win/WinSshControl";
 import { MANAGED_KEY_FILE } from "../constants";
 import { defaultSshdReads } from "./commands";
 import type { AgentTransport } from "./GrantAgent";
+import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
 import { LinuxSshdMachine } from "./LinuxSshdMachine";
 import { SSH_SKILL, ensureSkill, skillVersion } from "./skill";
 import type { SkillResult, SkillUser } from "./skill";
@@ -26,6 +27,7 @@ import { SshBroker } from "./SshBroker";
 import { SshControl } from "./SshControl";
 import { SshdDropin } from "./SshdDropin";
 import type { SshManagedOptions, SshNodeOptions } from "./types";
+import { WindowsGrantPlatform } from "./WindowsGrantPlatform";
 
 // The SSH parts of a node, wired together: the broker, the grant routes, the managed target routes and one control
 // socket for each instance that opted in. The node does not remember grants across a restart, so a start removes the
@@ -362,6 +364,11 @@ export function createNodeSsh(options: NodeSshOptions): NodeSsh {
     broker,
     resolveUser: (instanceId) => owners.get(instanceId),
     ...(options.chown ? { chown: options.chown } : {}),
+    grantPlatform: new LinuxGrantPlatform({
+      dir,
+      resolveUser: (instanceId) => owners.get(instanceId),
+      ...(options.chown ? { chown: options.chown } : {}),
+    }),
   };
 
   return {
@@ -520,7 +527,7 @@ function createWindowsSsh(
     dir,
     events,
     broker,
-    windows: {
+    grantPlatform: new WindowsGrantPlatform(dir, {
       get sid() {
         return sid();
       },
@@ -531,7 +538,7 @@ function createWindowsSsh(
       },
       agentTransport: (grantId) => transports.agent(grantId),
       ...(options.winIcacls ? { runIcacls: options.winIcacls } : {}),
-    },
+    }),
   };
 
   return {

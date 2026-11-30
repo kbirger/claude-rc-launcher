@@ -1,8 +1,8 @@
 import type { NodeEvents } from "../../hosts";
 import type { IdentityFor } from "../../shared/asuser";
+import type { GrantPlatform } from "./GrantPlatform";
 import type { RunAs, SshdReads } from "./ManagedKeyInstaller";
 import type { SshBroker } from "./SshBroker";
-import type { WindowsGrantOptions } from "./WindowsGrantPlatform";
 
 // The options of the grant routes (`sshNodeApi`) and of the managed target routes (`sshManagedApi`). The node wiring
 // builds them, so they sit with the node code and not in the route file.
@@ -20,8 +20,8 @@ export interface SshNodeOptions {
   signTimeoutMs?: number;
   /** Changes the owner of a path. For tests. */
   chown?: (path: string, uid: number, gid: number) => Promise<void>;
-  /** Set on a Windows node. */
-  windows?: WindowsGrantOptions;
+  /** The platform part of the grants. The wiring builds it. */
+  grantPlatform: GrantPlatform;
 }
 
 export interface SshManagedOptions {

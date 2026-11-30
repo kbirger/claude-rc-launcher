@@ -19,6 +19,7 @@ import { sshNodeApi, unsupportedSshApi } from "../../../src/ssh/api/node";
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { grantConfig, knownHostsLine } from "../../../src/ssh/node/grantconfig";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
+import { LinuxGrantPlatform } from "../../../src/ssh/node/LinuxGrantPlatform";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
 
@@ -125,13 +126,22 @@ let app: ReturnType<typeof createNodeApp>;
 let probes: { config: string; targetId: string }[];
 let extra: Partial<SshNodeOptions>;
 
+/** The platform of today for a Linux node: the folder, and the user and chown of the test. */
+function linuxPlatform(options: Partial<SshNodeOptions>, folder = dir): LinuxGrantPlatform {
+  return new LinuxGrantPlatform({
+    dir: folder,
+    ...(options.resolveUser ? { resolveUser: options.resolveUser } : {}),
+    ...(options.chown ? { chown: options.chown } : {}),
+  });
+}
+
 function build(): void {
   app = createNodeApp({
     cfg,
     instances,
     auth,
     events,
-    ssh: { dir, events, broker, signTimeoutMs: 300, ...extra },
+    ssh: { dir, events, broker, signTimeoutMs: 300, grantPlatform: linuxPlatform(extra), ...extra },
   });
 }
 
@@ -475,7 +485,7 @@ describe("ssh node routes: one folder for each instance", () => {
 describe("ssh node routes: validation", () => {
   test("a socket path longer than 100 bytes gives 400", async () => {
     const longDir = join(dir, "d".repeat(75));
-    app = createNodeApp({ cfg, instances, auth, ssh: { dir: longDir, events, broker } });
+    app = createNodeApp({ cfg, instances, auth, ssh: { dir: longDir, events, broker, grantPlatform: linuxPlatform({}, longDir) } });
     const refused = await call("POST", "/grants", grantBody());
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as { error: string }).error).toContain("100 bytes");
@@ -541,7 +551,7 @@ describe("ssh node routes: validation", () => {
 
 describe("sshNodeApi alone", () => {
   test("the router is usable without createNodeApp", async () => {
-    const router = sshNodeApi({ dir, events, broker });
+    const router = sshNodeApi({ dir, events, broker, grantPlatform: linuxPlatform({}) });
     const response = await router.request("/status");
     expect(response.status).toBe(200);
   });

@@ -9,6 +9,7 @@ import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
 import { sshNodeApi } from "../../../src/ssh/api/node";
 import { createPrivateFile, writeNewFile } from "../../../src/ssh/node/files";
+import { LinuxGrantPlatform } from "../../../src/ssh/node/LinuxGrantPlatform";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import { SshControl } from "../../../src/ssh/node/SshControl";
 import { rejection } from "../../support";
@@ -73,6 +74,7 @@ describe("POST /grants never follows a link in the instance folder", () => {
       broker: new SshBroker({ events }),
       chown,
       resolveUser: () => OWNER,
+      grantPlatform: new LinuxGrantPlatform({ dir, chown, resolveUser: () => OWNER }),
       probe: () => Promise.resolve({ code: 0, stderr: "" }),
     });
   }
