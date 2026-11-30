@@ -118,6 +118,8 @@ const openMenu = () => {
 };
 
 const items = () => [...document.querySelectorAll('[role="menuitem"]')] as HTMLElement[];
+const item = (label: string) => items().find((element) => element.textContent?.trim() === label);
+const strip = () => document.querySelector('[data-slot="entity-card-actions"]')!;
 
 test("the card shows the name, state, path, and user with uptime", async () => {
   const shown = await show();
@@ -138,34 +140,42 @@ test("Pause and Resume stay in the strip", async () => {
 const RESTART_ASK =
   "The sessions of this folder stop. After the restart, open a session on claude.ai to bring it back. This works for about four hours.";
 
-test("a running instance shows Restart in the strip, and Restart is not in the overflow menu", async () => {
-  const shown = await show();
-  expect(btn("Restart alpha")).not.toBeNull();
-  expect(shown.querySelector('[data-slot="entity-card-actions"]')!.contains(btn("Restart alpha"))).toBe(true);
+test("Logs and Restart are in the More menu, not in the strip", async () => {
+  await show();
+  expect(btn("Restart alpha")).toBeNull();
+  expect([...strip().querySelectorAll("button, a")].some((element) => element.textContent?.includes("Logs"))).toBe(
+    false,
+  );
   openMenu();
-  expect(items().map((htmlElement) => htmlElement.textContent?.trim())).toEqual(["Stop"]);
+  expect(items().map((htmlElement) => htmlElement.textContent?.trim())).toEqual(["Logs", "Restart", "Stop"]);
 });
 
 test("a paused instance gets no Restart", async () => {
   list = [inst({ state: "inactive" })];
   await show();
   expect(btn("Restart alpha")).toBeNull();
+  openMenu();
+  expect(items().map((htmlElement) => htmlElement.textContent?.trim())).toEqual(["Logs", "Stop"]);
 });
 
-test("a reader gets no Restart", async () => {
+test("a reader gets no Restart, and a More menu with Logs only", async () => {
   await show({ canWrite: false });
   expect(btn("Restart alpha")).toBeNull();
+  openMenu();
+  expect(items().map((htmlElement) => htmlElement.textContent?.trim())).toEqual(["Logs"]);
 });
 
 test("Restart asks first and sends one request only after yes", async () => {
   await show();
-  btn("Restart alpha")!.click();
+  openMenu();
+  item("Restart")!.click();
   await until(() => dialogText() !== null);
   expect(dialogText()).toContain("Restart alpha?");
   expect(dialogText()).toContain(RESTART_ASK);
   await answer("Cancel");
   expect(restarts).toEqual([]);
-  btn("Restart alpha")!.click();
+  openMenu();
+  item("Restart")!.click();
   await until(() => dialogText() !== null);
   await answer("Restart");
   await until(() => restarts.length === 1);
@@ -175,7 +185,8 @@ test("Restart asks first and sends one request only after yes", async () => {
 test("the Restart text adds a warning when the instance starts with no session", async () => {
   list = [inst({ settings: { createSession: false, spawnMode: "same-dir" } })];
   await show();
-  btn("Restart alpha")!.click();
+  openMenu();
+  item("Restart")!.click();
   await until(() => dialogText() !== null);
   expect(dialogText()).toContain(
     `${RESTART_ASK} This instance starts with no session. Its sessions are archived at each stop and do not come back.`,
@@ -193,20 +204,20 @@ test("Stop is not in the strip but in the overflow menu", async () => {
   await show();
   expect(btn("Stop alpha")).toBeNull();
   openMenu();
-  expect(items().map((htmlElement) => htmlElement.textContent?.trim())).toEqual(["Stop"]);
+  expect(items().map((htmlElement) => htmlElement.textContent?.trim())).toEqual(["Logs", "Restart", "Stop"]);
 });
 
 test("choosing Stop asks to confirm and calls stop only after yes", async () => {
   await show();
   openMenu();
-  items()[0]!.click();
+  item("Stop")!.click();
   await until(() => dialogText() !== null);
   expect(dialogText()).toContain("Stop alpha?");
   expect(dialogText()).toContain("This removes it from the list. Use Pause to keep it.");
   await answer("Cancel");
   expect(stops).toEqual([]);
   openMenu();
-  items()[0]!.click();
+  item("Stop")!.click();
   await until(() => dialogText() !== null);
   await answer("Stop");
   await until(() => stops.length === 1);
@@ -217,28 +228,29 @@ test("a pending instance has the overflow item disabled", async () => {
   stopHangs = true;
   await show();
   openMenu();
-  items()[0]!.click();
+  item("Stop")!.click();
   await until(() => dialogText() !== null);
   await answer("Stop");
   await until(() => stops.length === 1);
   await until(() => !!btn("More actions for alpha"));
   openMenu();
-  await until(() => items().length === 1);
-  expect(items()[0]!.hasAttribute("data-disabled")).toBe(true);
-  items()[0]!.click();
+  await until(() => items().length === 3);
+  for (const element of items()) expect(element.hasAttribute("data-disabled")).toBe(true);
+  item("Stop")!.click();
   flushSync();
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(stops).toEqual(["a"]);
 });
 
-const logsButton = () =>
-  [...document.querySelectorAll("button")].find((element) =>
-    element.textContent?.includes("Logs"),
-  ) as HTMLButtonElement;
+const logsItem = () => {
+  openMenu();
+  return item("Logs")!;
+};
+
 const logsDialog = () => document.querySelector('[role="dialog"]');
 
 async function openLogs() {
-  logsButton().click();
+  logsItem().click();
   flushSync();
   await until(() => !!logsDialog()?.querySelector("pre"));
 }
@@ -252,10 +264,8 @@ async function refreshList(client: QueryClient) {
   flushSync();
 }
 
-test("the Logs button opens a dialog with the logs of the instance", async () => {
+test("Logs in the More menu opens a dialog with the logs of the instance", async () => {
   await show();
-  expect(logsButton().getAttribute("aria-haspopup")).toBe("dialog");
-  expect(logsButton().hasAttribute("aria-expanded")).toBe(false);
   await openLogs();
   expect(logsDialog()!.querySelector('[data-slot="dialog-title"]')!.textContent!.trim()).toBe("Logs of alpha");
   expect(logsDialog()!.querySelector("pre")!.textContent).toBe("LOG LINE");
@@ -379,7 +389,7 @@ test("a strip label is screen-reader text at narrow width, and the button keeps 
   await until(() => [...shown.querySelectorAll("span")].some((span) => span.textContent === "Sessions"));
   const label = [...shown.querySelectorAll("span")].find((span) => span.textContent === "Sessions")!;
   expect(label.className).toContain("sr-only");
-  expect(label.className).toContain("@md/strip:not-sr-only");
+  expect(label.className).toContain("@min-[18rem]/strip:not-sr-only");
   expect(label.closest("a")!.getAttribute("title")).toBe("Sessions");
   expect(label.closest("a")!.textContent).toBe("Sessions");
 });
@@ -445,7 +455,7 @@ test("an old node (help 404) shows no Settings action and no error banner", asyn
   await new Promise((resolve) => setTimeout(resolve, 50));
   flushSync();
   openMenu();
-  expect(menuLabels()).toEqual(["Stop"]);
+  expect(menuLabels()).toEqual(["Logs", "Restart", "Stop"]);
   expect(shown.querySelector(".error")).toBeNull();
   expect(document.body.textContent).not.toContain("Settings");
 });
@@ -456,7 +466,7 @@ test("an instance without settings (an old node) has no Settings action", async 
   await new Promise((resolve) => setTimeout(resolve, 50));
   flushSync();
   openMenu();
-  expect(menuLabels()).toEqual(["Stop"]);
+  expect(menuLabels()).toEqual(["Logs", "Restart", "Stop"]);
 });
 
 test("a user who cannot write gets no Settings action", async () => {
@@ -465,7 +475,8 @@ test("a user who cannot write gets no Settings action", async () => {
   await show({ canWrite: false });
   await new Promise((resolve) => setTimeout(resolve, 50));
   flushSync();
-  expect(btn("More actions for alpha")).toBeNull();
+  openMenu();
+  expect(menuLabels()).toEqual(["Logs"]);
   expect(document.body.textContent).not.toContain("Settings");
 });
 
