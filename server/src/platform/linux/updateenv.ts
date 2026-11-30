@@ -1,37 +1,14 @@
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Config } from "../config";
-import { HostPlatform } from "../shared/HostPlatform";
-import { VERSION } from "../shared/version";
+import type { Config } from "../../config";
+import { HostPlatform } from "../../shared/HostPlatform";
+import { run, runAsync, SYSTEM_PATH } from "../../shared/runner";
+import { VERSION } from "../../shared/version";
 import { readRegisteredClients } from "./installs";
-import type { RunResult } from "./release";
-import type { UpdateEnv } from "./serviceupdate";
+import type { UpdateEnv } from "./update";
 
 const TEMP_PREFIX = "claude-rc-update-";
-/** Added after the service's own PATH, so that install, cp, mv, systemctl and systemd-run are always found. */
-const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
-const commandPath = () => [process.env.PATH, SYSTEM_PATH].filter(Boolean).join(":");
-
-export function run(args: string[], opts?: { timeoutMs?: number }): RunResult {
-  try {
-    const syncSubprocess = Bun.spawnSync(args, {
-      env: { ...process.env, PATH: commandPath() },
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      ...(opts?.timeoutMs ? { timeout: opts.timeoutMs, killSignal: "SIGKILL" as const } : {}),
-    });
-    return {
-      code: exitCodeOf(syncSubprocess.exitCode),
-      stdout: syncSubprocess.stdout.toString(),
-      stderr: syncSubprocess.stderr.toString(),
-    };
-  } catch (error) {
-    return { code: 127, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
-  }
-}
 
 type Lstat = (value: string) => { uid: number; mode: number };
 
@@ -56,9 +33,6 @@ export function registryStat(lstat: Lstat): (value: string) => { uid: number; mo
     }
   };
 }
-
-/** The exit code is null when a signal ended the process, although the types say number. */
-const exitCodeOf = (code: number | null): number => code ?? 1;
 
 /**
  * Whether the updater may run and rewrite a registered client as root: on POSIX the real file is a regular file owned
@@ -93,44 +67,6 @@ export function trustedClientCheck(lstat: Lstat, warn: (line: string) => void): 
       return reject(realPath, error instanceof Error ? error.message : String(error));
     }
   };
-}
-
-/** After a timeout kill, how long the output pipes get to close. A grandchild can hold them open. */
-const KILL_GRACE_MS = 500;
-
-export async function runAsync(args: string[], opts?: { timeoutMs?: number }): Promise<RunResult> {
-  const timers: ReturnType<typeof setTimeout>[] = [];
-
-  try {
-    const proc = Bun.spawn(args, {
-      env: { ...process.env, PATH: commandPath() },
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const done = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]).then(
-      ([stdout, stderr, code]): RunResult => ({ code, stdout, stderr }),
-    );
-    done.catch(() => {});
-    if (!opts?.timeoutMs) return await done;
-    const deadline = new Promise<RunResult>((resolve) => {
-      timers.push(
-        setTimeout(() => {
-          proc.kill("SIGKILL");
-          timers.push(
-            setTimeout(() => {
-              resolve({ code: 124, stdout: "", stderr: `timed out after ${opts.timeoutMs} ms` });
-            }, KILL_GRACE_MS),
-          );
-        }, opts.timeoutMs),
-      );
-    });
-    return await Promise.race([done, deadline]);
-  } catch (error) {
-    return { code: 127, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
-  } finally {
-    timers.forEach(clearTimeout);
-  }
 }
 
 /**

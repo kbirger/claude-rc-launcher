@@ -9,8 +9,8 @@ import {
   WIN_REG_VALUE,
 } from "../../../src/platform/windows/clients";
 import type { RegQueryResult } from "../../../src/platform/windows/clients";
-import { createClientVersions } from "../../../src/updates/serviceupdate";
-import type { UpdateEnv } from "../../../src/updates/serviceupdate";
+import { createClientVersions } from "../../../src/updates/updater";
+import type { ClientVersionIo } from "../../../src/updates/updater";
 
 beforeEach(() => {
   resetWindowsRegistryLog();
@@ -203,7 +203,7 @@ describe("createClientVersions with the Windows lookup", () => {
         calls.push(args);
         return Promise.resolve({ code: 0, stdout: "claude-rc 0.9.1\n", stderr: "" });
       },
-    } as unknown as UpdateEnv;
+    } as unknown as ClientVersionIo;
     const clients = () =>
       findWindowsClients({
         pathEnv: "",

@@ -5,12 +5,13 @@ import type { Config } from "../../config";
 import { LinuxBackground } from "../../sessions";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
-import { clientsOf, createClientVersions, realUpdateEnv } from "../../updates";
-import { createServiceUpdater } from "../../updates/serviceupdate";
+import { createClientVersions } from "../../updates";
 import type { PlatformDriver } from "../driver";
 import { LinuxInstances } from "./LinuxInstances";
 import { resolveDirOwner } from "./owner";
 import { createLinuxSsh } from "./ssh";
+import { clientsOf, createServiceUpdater } from "./update";
+import { realUpdateEnv } from "./updateenv";
 
 export { sshdDropinMain } from "./sshdcommand";
 

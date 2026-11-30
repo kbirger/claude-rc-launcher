@@ -10,7 +10,7 @@ import {
 } from "../../../src/platform/windows/update";
 import type { WinUpdateEnv } from "../../../src/platform/windows/update";
 import { sha256 } from "../../../src/updates/release";
-import { UpdateRefused } from "../../../src/updates/serviceupdate";
+import { UpdateRefused } from "../../../src/updates/updater";
 import { rejection, defined } from "../../support";
 
 const DIR = "C:\\Program Files\\claude-rc-launcher";

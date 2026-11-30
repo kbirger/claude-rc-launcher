@@ -12,7 +12,7 @@ import { windowsClientLookup } from "./clients";
  * `<exe>` becomes `<exe>.prev`, then `<exe>.new` becomes `<exe>`. Then the agent writes `update-pending.json` and
  * exits with a non-zero code, and WinSW restarts it (restart on failure). deploy/windows/claude-rc-launcher-run.ps1
  * starts the agent and puts `<exe>.prev` back if the new agent does not stay up. The new agent deletes the file
- * after STAY_ACTIVE_SECONDS: the update is kept. The Linux updater (serviceupdate.ts) is not used here.
+ * after STAY_ACTIVE_SECONDS: the update is kept. The Linux updater (platform/linux/update.ts) is not used here.
  *
  * The client copies (`claude-rc.exe`) are updated first, the same way. This works only when the service account may
  * write the client folder (an administrator account can). When a write is refused, the client stays as it was and

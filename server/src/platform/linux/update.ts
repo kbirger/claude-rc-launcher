@@ -1,14 +1,16 @@
 import path from "node:path";
-import { downloadAsset, installWithBackup, ReleaseError, RELEASE_TAG_RE, restorePrevious, sha256 } from "./release";
-import type { ReleaseIo, RunResult } from "./release";
-
-export type StepName =
-  "downloading" | "verifying" | "installing-client" | "installing" | "restarting" | "failed" | "up-to-date";
-
-export interface UpdateHooks {
-  onStep?(options: { step: StepName; to?: string; client?: string; detail?: string }): void;
-  onLog?(line: string): void;
-}
+import type { RunResult } from "../../shared/runner";
+import {
+  downloadAsset,
+  installWithBackup,
+  parseVersion,
+  ReleaseError,
+  RELEASE_TAG_RE,
+  restorePrevious,
+  sha256,
+  UpdateRefused,
+} from "../../updates";
+import type { ClientResult, ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
 
 /** The installed service. The updater works on this layout only. */
 export const SERVICE_BIN = "/usr/local/bin/claude-rc-launcher";
@@ -19,24 +21,6 @@ export const STAY_ACTIVE_SECONDS = 30;
 
 const CLIENT = "claude-rc";
 const VERSION_TIMEOUT_MS = 10_000;
-/** The host poll asks for client versions, so a hung client must not hold it for long. */
-const CLIENT_VERSION_TIMEOUT_MS = 2_000;
-
-export interface ClientResult {
-  path: string;
-  status: "updated" | "up-to-date" | "failed";
-  from?: string;
-  to?: string;
-  error?: string;
-}
-
-export interface UpdateReport {
-  status: "restarting" | "up-to-date" | "clients-only" | "failed";
-  from: string;
-  to?: string;
-  clients: ClientResult[];
-  error?: string;
-}
 
 /** What the updater needs from the machine. Commands in `run` already run as root, because the service does. */
 export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered"> {
@@ -52,17 +36,6 @@ export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered
   runAsync?(args: string[], opts?: { timeoutMs?: number }): Promise<RunResult>;
   /** Starts the watchdog script outside this service, so that it survives the restart. */
   startWatchdog(script: string): void;
-}
-
-/** A request the updater does not take: 409 (not an installed service, or an update runs) or 400 (bad release). */
-export class UpdateRefused extends Error {
-  constructor(
-    public readonly status: 409 | 400,
-    message: string,
-  ) {
-    super(message);
-    this.name = "UpdateRefused";
-  }
 }
 
 export interface FindClientsInput {
@@ -171,83 +144,6 @@ exit 1
 /** The version a binary reports with `--version` (`<prefix> <version>`), or undefined when it does not answer. */
 function binaryVersion(env: Pick<UpdateEnv, "run">, binary: string, prefix: string): string | undefined {
   return parseVersion(env.run([binary, "--version"], { timeoutMs: VERSION_TIMEOUT_MS }), prefix);
-}
-
-function parseVersion(runResult: RunResult, prefix: string): string | undefined {
-  const line = runResult.stdout.trim().split("\n")[0] ?? "";
-  return runResult.code === 0 && line.startsWith(`${prefix} `) ? line.slice(prefix.length + 1).trim() : undefined;
-}
-
-/** The paths of the client copies on this machine. */
-export type ClientLookup = () => string[];
-
-export interface ClientVersion {
-  path: string;
-  version?: string;
-}
-/** A lookup of the client versions. `reset` drops the cached list and any lookup in flight, so the next call asks again. */
-export type ClientVersionsLookup = (() => Promise<ClientVersion[]>) & { reset?: () => void };
-
-// A change in the registry shows within the cache time (60 s), unless `reset()` is called.
-/**
- * The client copies on this machine with the version each one reports. The copies are asked in parallel without
- * blocking the event loop, and concurrent callers share one lookup. The list is cached for `ttlMs`, so a host poll
- * does not start a process each time. A copy that does not answer has no `version`.
- */
-export function createClientVersions(
-  env: Pick<UpdateEnv, "run" | "runAsync">,
-  options: { clients: ClientLookup; ttlMs?: number; now?: () => number },
-): ClientVersionsLookup & { reset: () => void } {
-  const ttlMs = options.ttlMs ?? 60_000;
-  const now = options.now ?? Date.now;
-  let cached: { at: number; list: ClientVersion[] } | undefined;
-  let inflight: Promise<ClientVersion[]> | undefined;
-  // Counts the resets. A lookup that started before a reset does not store its answer.
-  let generation = 0;
-
-  const ask = async (path: string): Promise<ClientVersion> => {
-    try {
-      const opts = { timeoutMs: CLIENT_VERSION_TIMEOUT_MS };
-      const runResult = env.runAsync
-        ? await env.runAsync([path, "--version"], opts)
-        : env.run([path, "--version"], opts);
-      const version = parseVersion(runResult, CLIENT);
-      return version !== undefined ? { path, version } : { path };
-    } catch {
-      return { path };
-    }
-  };
-
-  const get = () => {
-    if (cached && now() - cached.at < ttlMs) return Promise.resolve(cached.list);
-
-    if (!inflight) {
-      // Run the body from a microtask, so that a synchronous throw is a rejection of `p` and `inflight` is set first.
-      const gen = generation;
-      const promise: Promise<ClientVersion[]> = Promise.resolve().then(async () => {
-        const list = await Promise.all(options.clients().map(ask));
-        if (gen === generation) cached = { at: now(), list };
-        return list;
-      });
-      inflight = promise;
-
-      const clear = () => {
-        if (inflight === promise) inflight = undefined;
-      };
-
-      promise.then(clear, clear);
-    }
-
-    return inflight;
-  };
-
-  const reset = () => {
-    generation++;
-    cached = undefined;
-    inflight = undefined;
-  };
-
-  return Object.assign(get, { reset });
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
