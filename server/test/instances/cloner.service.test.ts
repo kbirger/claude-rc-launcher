@@ -4,14 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/parse";
 import { instanceCloner, serviceCloner } from "../../src/instances/cloner";
+import type { Instances, TrustStore } from "../../src/instances/types";
 import { LinuxInstances } from "../../src/platform/linux/LinuxInstances";
-import type { Instances } from "../../src/instances/types";
-import type { TrustStore } from "../../src/instances/types";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, Runner } from "../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../src/shared/users";
-import { defined } from "../support";
 import { allTrusted } from "../platform/linux/alltrusted";
+import { defined } from "../support";
 
 const USERS: SystemUser[] = [
   { name: "root", uid: 0, gid: 0, home: "/root" },
@@ -71,7 +70,9 @@ async function firstCall(
     trust: allTrusted,
     canSwitchUser,
   });
-  const cloner = defined(instanceCloner(config, instances, (who) => instances.identityFor(who), dirOwner, { run: harness.run }));
+  const cloner = defined(
+    instanceCloner(config, instances, (who) => instances.identityFor(who), dirOwner, { run: harness.run }),
+  );
   await cloner.repos(user).catch((error) => {
     if (!(error instanceof HttpError) || error.status !== 502) throw error;
   });
