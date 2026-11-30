@@ -18,6 +18,7 @@ import {
   defaultSshdReads,
   ensureSkill,
   skillVersion,
+  serialSync,
   withSync,
 } from "../../ssh";
 import type { NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
@@ -117,7 +118,6 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   const broker = new SshBroker({ events });
   const owners = new Map<string, { uid: number; gid: number }>();
   const controls = new Map<string, LinuxSshControl>();
-  let chain: Promise<void> = Promise.resolve();
   let skillChain: Promise<void> = Promise.resolve();
   /** The sshd check of the start. It runs in the background: a slow `sshd -T` must not delay the listener. */
   let sshdCheck: Promise<void> = Promise.resolve();
@@ -252,17 +252,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   }
 
   /** One reconcile at a time. It never throws: a failure is one log line. */
-  function sync(): Promise<void> {
-    chain = chain.then(async () => {
-      try {
-        await reconcile();
-      } catch (error) {
-        log(`ssh controls: cannot update: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    });
-
-    return chain;
-  }
+  const { sync, settled } = serialSync(reconcile, log);
 
   // A change that works updates the control sockets before the answer goes out.
   const instances = withSync(options.instances, sync);
@@ -301,7 +291,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
       sshdCheck = checkSshd();
     },
     async stop() {
-      await chain;
+      await settled();
       await sshdCheck;
 
       for (const [id, control] of controls) {
