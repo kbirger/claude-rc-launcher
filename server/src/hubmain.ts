@@ -26,11 +26,13 @@ import { PushService } from "./push/PushService";
 import { logToken, rolesFrom } from "./roles";
 import { withLongUpdates } from "./serve";
 import type { ServeLimits } from "./serve";
+import { LinuxBackground } from "./sessions";
 import { createBeatLoop } from "./sessions/beat";
 import { SessionIndex } from "./sessions/SessionIndex";
 import { SessionsStore } from "./sessions/SessionsStore";
 import { WatchFlag } from "./sessions/WatchFlag";
 import { LOCAL_HOST } from "./shared/hostid";
+import { HostPlatform } from "./shared/HostPlatform";
 import type { Timers } from "./shared/PollSource";
 import type { Presence } from "./shared/presence";
 import { stopServer } from "./shared/sse";
@@ -427,6 +429,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     },
     ...(cloner ? { cloner } : {}),
     ...(cli ? { cli } : {}),
+    ...(HostPlatform.current().procfs ? { backgroundPlatform: new LinuxBackground() } : {}),
   });
   // The folders of the instances that opted in get their sockets now, and the broker gets the targets of `local`.
   await localSsh.start();

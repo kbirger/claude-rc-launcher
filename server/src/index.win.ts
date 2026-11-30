@@ -13,6 +13,7 @@ import { checkServiceAccount } from "./win/account";
 import { definitionStatus } from "./win/definition";
 import { planSessions, serviceAdminState } from "./win/token";
 import { confirmPendingUpdate, createWindowsUpdater, realWinUpdateEnv, UPDATE_EXIT_CODE } from "./win/update";
+import { WinBackground } from "./win/WinBackground";
 import { taskkillTree, WinInstances } from "./win/WinInstances";
 import { WinSshBridge } from "./win/WinSshBridge";
 
@@ -112,6 +113,10 @@ try {
     update,
     events,
     winSshBridge: sshBridge,
+    backgroundPlatform: new WinBackground({
+      runner: () => instances.backgroundRunner(),
+      owner: () => instances.backgroundOwner(),
+    }),
     definition: () => definitionStatus({ exePath: process.execPath, readFile: (path) => readFileSync(path, "utf8") }),
   });
   const restored = await instances.restore();

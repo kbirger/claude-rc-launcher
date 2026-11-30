@@ -1,7 +1,6 @@
 import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../config";
-import type { ClaudeRun } from "../sessions";
 import { asUser } from "../shared/asuser";
 import type { Identity } from "../shared/asuser";
 import { HttpError } from "../shared/HttpError";
@@ -108,10 +107,6 @@ export interface Instances {
   ensureDaemon?(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }>;
   /** Trusts an absolute folder for the user of the instance. A no-op for a trusted folder. */
   trustInstanceFolder?(id: string, absPath: string): Promise<void>;
-  /** Runs Claude Code commands for background sessions. Windows only: Linux uses `userRunner`. */
-  backgroundRunner?(): ClaudeRun;
-  /** The account that owns the session processes. Windows only. A live process of another owner is never stopped. */
-  backgroundOwner?(): string;
 }
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */

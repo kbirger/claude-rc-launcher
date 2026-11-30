@@ -11,6 +11,9 @@ import type { Instances } from "./instances/InstanceService";
 import { resolveDirOwner } from "./instances/owner";
 import { withLongUpdates } from "./serve";
 import type { ServeLimits } from "./serve";
+import { LinuxBackground } from "./sessions";
+import type { BackgroundPlatform } from "./sessions";
+import { HostPlatform } from "./shared/HostPlatform";
 import { stopServer } from "./shared/sse";
 import { createNodeSsh } from "./ssh/node/wiring";
 import type { NodeSshOptions } from "./ssh/node/wiring";
@@ -25,6 +28,8 @@ export interface NodeDeps {
   limits?: ServeLimits;
   events?: NodeEvents;
   definition?: () => DefinitionStatus | undefined;
+  /** The platform pieces of background sessions. Default: Linux ones where the host has procfs, else none. */
+  backgroundPlatform?: BackgroundPlatform;
   /** The top folder for the SSH sockets and grant files. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
   sshDir?: string;
   /** Default: `process.platform`. */
@@ -79,6 +84,8 @@ export async function startNode(
   const update = deps.update ?? createServiceUpdater(updateEnv, events.hooks());
   const clientVersions = createClientVersions(updateEnv);
   const cloner = serviceCloner(cfg, baseInstances, dirOwner);
+  const backgroundPlatform =
+    deps.backgroundPlatform ?? (HostPlatform.current().procfs ? new LinuxBackground() : undefined);
   const app = createNodeApp({
     cfg,
     instances,
@@ -92,6 +99,7 @@ export async function startNode(
     ...(sshNode.sshUsable ? { sshUsable: sshNode.sshUsable } : {}),
     sshManaged: sshNode.sshManaged,
     ...(cloner ? { cloner } : {}),
+    ...(backgroundPlatform ? { backgroundPlatform } : {}),
   });
   await sshNode.start();
   const server = Bun.serve({

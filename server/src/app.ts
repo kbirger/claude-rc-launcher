@@ -26,6 +26,7 @@ import { settingsFromArgs, settingsHelpFor } from "./instances/settings";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
 import { enforceRoles, logToken } from "./roles";
+import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
 import { permissionsApi } from "./sessions/api/permissions";
 import { sessionApi } from "./sessions/api/session";
@@ -106,6 +107,8 @@ export interface Deps {
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
   sessionsStore?: SessionsStore;
+  /** The platform pieces of background sessions of this machine. Without it, the background routes answer 501. */
+  backgroundPlatform?: BackgroundPlatform;
   /** The timers of the local watch flag and of the beat loop. Default: real timers. */
   watchTimers?: Timers;
   /** The hub passes the beat loop it built, so that its stop() can end it. */
@@ -168,6 +171,8 @@ export interface InstanceApiDeps {
   definition?: () => DefinitionStatus | undefined;
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
+  /** The platform pieces of background sessions. Without it, the background routes answer 501. */
+  backgroundPlatform?: BackgroundPlatform;
 }
 
 /** The session catalog of one app. Each app factory builds one, so that all its session routes share one name cache. */
@@ -374,7 +379,14 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
     });
   }
 
-  hono.route("/instances/:id/sessions", sessionApi({ instances, sessions: sessionCatalog }));
+  hono.route(
+    "/instances/:id/sessions",
+    sessionApi({
+      instances,
+      sessions: sessionCatalog,
+      ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
+    }),
+  );
   hono.route("/instances/:id", permissionsApi({ instances, sessions: sessionCatalog }));
 
   hono.all("*", (context) => context.json({ error: "not found" }, 404));
@@ -419,6 +431,8 @@ export function createNodeApp(deps: {
   sshUsable?: () => Promise<boolean>;
   /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
   sshManaged?: SshManagedOptions;
+  /** The platform pieces of background sessions. Without it, the background routes answer 501. */
+  backgroundPlatform?: BackgroundPlatform;
 }): Hono {
   const { cfg, instances, auth, dirOwner, update, cloner, clientVersions, events } = deps;
   const app = new Hono();
@@ -524,6 +538,7 @@ export function createNodeApp(deps: {
       ...(cloner ? { cloner } : {}),
       ...(clientVersions ? { clientVersions } : {}),
       ...(deps.sshUsable ? { sshUsable: deps.sshUsable } : {}),
+      ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
     }),
   );
   app.route("/api", api);
@@ -630,6 +645,7 @@ export function createApp(deps: Deps): Hono {
     ...(cloner ? { cloner } : {}),
     ...(adoptDir ? { adoptDir } : {}),
     ...(clientVersions ? { clientVersions } : {}),
+    ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
   });
   const forwarding = () =>
     hostsApi({

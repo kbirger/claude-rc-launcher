@@ -43,4 +43,5 @@ jobs:
           server/test/sessions/files.test.ts server/test/sessions/SessionCatalog.test.ts server/test/sessions/PinnedRoot.test.ts
           server/test/instances/ChangeLock.test.ts server/test/instances/settings.test.ts
           server/test/shared/PathRules.test.ts
+          server/test/win/WinBackground.test.ts
       - run: bun run build:win

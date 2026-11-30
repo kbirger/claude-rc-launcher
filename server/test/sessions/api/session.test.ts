@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { onError } from "../../../src/app";
 import type { Instances } from "../../../src/instances/InstanceService";
 import { sessionApi } from "../../../src/sessions/api/session";
+import { LinuxBackground } from "../../../src/sessions/background/LinuxBackground";
+import type { BackgroundPlatform } from "../../../src/sessions/background/types";
 import { statStartTime } from "../../../src/sessions/live";
 import type { TranscriptFs } from "../../../src/sessions/transcriptfs";
 import { HttpError } from "../../../src/shared/HttpError";
@@ -46,6 +48,7 @@ function build(
     background?: Parameters<typeof sessionApi>[0]["background"];
     stop?: Parameters<typeof sessionApi>[0]["stop"];
     platform?: NodeJS.Platform;
+    backgroundPlatform?: BackgroundPlatform;
     instance?: object;
     homeDir?: string;
     log?: (line: string) => void;
@@ -76,6 +79,7 @@ function build(
       ...(opts.stop ? { stop: opts.stop } : {}),
       log: opts.log ?? (() => {}),
       ...(opts.platform ? { platform: opts.platform } : {}),
+      ...(opts.backgroundPlatform ? { backgroundPlatform: opts.backgroundPlatform } : {}),
     }),
   );
   app.onError(onError);
@@ -189,7 +193,8 @@ describe("files", () => {
     // setpriv switches to the instance user, and git is told not to run a program that the repository names.
     expect(
       calls.every(
-        (call) => call.cmd.endsWith("/setpriv") && call.args.includes("1001") && call.args.includes("core.fsmonitor=false"),
+        (call) =>
+          call.cmd.endsWith("/setpriv") && call.args.includes("1001") && call.args.includes("core.fsmonitor=false"),
       ),
     ).toBe(true);
     expect(calls.every((call) => call.cwd === calls[0].cwd && defined(call.cwd).endsWith("work"))).toBe(true);
@@ -895,7 +900,13 @@ describe("background", () => {
       return Promise.resolve({ ok: true as const, short: SID.slice(0, 8) });
     };
 
-    const app = build({ background, platform: "linux", instance: linux, identity });
+    const app = build({
+      background,
+      platform: "linux",
+      backgroundPlatform: new LinuxBackground(),
+      instance: linux,
+      identity,
+    });
     const response = await post(app, SID, '{"restart":true}');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ short: "11111111" });
@@ -909,30 +920,23 @@ describe("background", () => {
       return Promise.resolve({ ok: true as const, short: "11111111" });
     };
 
-    const app = build({ background, platform: "linux", instance: linux, identity });
+    const app = build({
+      background,
+      platform: "linux",
+      backgroundPlatform: new LinuxBackground(),
+      instance: linux,
+      identity,
+    });
     expect((await post(app, SID)).status).toBe(200);
     expect((await post(app, SID, "{}")).status).toBe(200);
     expect(restarts).toEqual([false, false]);
   });
-  test("the Windows pieces need no daemon step", async () => {
-    let seen: { ensureDaemon?: unknown; ownDaemonFails?: boolean } = {};
-
-    const background = (deps: typeof seen) => {
-      seen = deps;
-      return Promise.resolve({ ok: true as const, short: "11111111" });
-    };
-
-    const instance = {
-      backgroundRunner: () => () => Promise.resolve({}),
-      trustInstanceFolder: () => Promise.resolve(),
-    };
-    expect((await post(build({ background, platform: "win32", instance }), SID)).status).toBe(200);
-    expect(seen.ensureDaemon).toBeUndefined();
-    expect(seen.ownDaemonFails).toBe(false);
-  });
   test("maps a refusal", async () => {
     const background = () => Promise.resolve({ ok: false as const, status: 409 as const, error: "x" });
-    const response = await post(build({ background, platform: "linux", instance: linux, identity }), SID);
+    const response = await post(
+      build({ background, platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity }),
+      SID,
+    );
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "x" });
   });
@@ -944,7 +948,13 @@ describe("background", () => {
       return Promise.resolve({ ok: true as const, short: "11111111" });
     };
 
-    const app = build({ background, platform: "linux", instance: linux, identity });
+    const app = build({
+      background,
+      platform: "linux",
+      backgroundPlatform: new LinuxBackground(),
+      instance: linux,
+      identity,
+    });
 
     for (const body of ['{"restart":"yes"}', "[]", "null", "nope"]) {
       const response = await post(app, SID, body);
@@ -989,6 +999,7 @@ describe("background", () => {
 
           const app = build({
             platform: "linux",
+            backgroundPlatform: new LinuxBackground(),
             instance: linux,
             identity: { home, path: "/usr/bin:/bin", uid: identityUid, gid },
             homeDir: home,
@@ -1007,41 +1018,6 @@ describe("background", () => {
         }
       });
     }
-
-    for (const [name, path, owner] of [
-      ["a program that is not claude.exe", "C:\\Program Files\\nodejs\\node.exe", "HOST\\svc"],
-      ["a process of another owner", "C:\\Users\\svc\\.local\\bin\\claude.exe", "HOST\\other"],
-    ] as const) {
-      test(`on Windows, ${name} gives 409 and no kill`, async () => {
-        const { child, home, claudeBin } = await forge();
-
-        try {
-          const procStart = statStartTime(await readFile(`/proc/${child.pid}/stat`, "utf8"));
-          const commands: string[] = [];
-
-          const run: Runner = (cmd) => {
-            commands.push(cmd);
-            return Promise.resolve({ code: 0, stdout: JSON.stringify({ start: procStart, path, owner }), stderr: "" });
-          };
-
-          const instance = {
-            backgroundRunner: () => () => Promise.resolve({ code: 0, stdout: "", stderr: "" }),
-            backgroundOwner: () => "svc",
-            trustInstanceFolder: () => Promise.resolve(),
-          };
-          const app = build({ platform: "win32", instance, homeDir: home, claudeBin, run });
-          const response = await post(app, SID, '{"restart":true}');
-          expect(response.status).toBe(409);
-          expect(await response.json()).toEqual({ error: "The session's process changed. Try again." });
-          expect(commands).toEqual(["powershell.exe"]);
-          expect(child.exitCode).toBeNull();
-          expect(child.signalCode).toBeNull();
-        } finally {
-          child.kill();
-          await child.exited;
-        }
-      });
-    }
   });
   test("every outcome writes the log line, also a throw", async () => {
     const lines: string[] = [];
@@ -1049,21 +1025,50 @@ describe("background", () => {
     const throwing = (error: Error) => () => Promise.reject(error);
     const cases: [Hono, string, string | undefined, number][] = [
       [
-        build({ background: throwing(new HttpError(502, "x")), platform: "linux", instance: linux, identity, log }),
+        build({
+          background: throwing(new HttpError(502, "x")),
+          platform: "linux",
+          backgroundPlatform: new LinuxBackground(),
+          instance: linux,
+          identity,
+          log,
+        }),
         SID,
         undefined,
         502,
       ],
       [
-        build({ background: throwing(new Error("boom")), platform: "linux", instance: linux, identity, log }),
+        build({
+          background: throwing(new Error("boom")),
+          platform: "linux",
+          backgroundPlatform: new LinuxBackground(),
+          instance: linux,
+          identity,
+          log,
+        }),
         SID,
         undefined,
         500,
       ],
-      [build({ platform: "linux", instance: linux, identity, log }), SID, "nope", 400],
-      [build({ platform: "linux", instance: linux, identity, log }), SID2, undefined, 404],
+      [
+        build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity, log }),
+        SID,
+        "nope",
+        400,
+      ],
+      [
+        build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity, log }),
+        SID2,
+        undefined,
+        404,
+      ],
       [build({ platform: "darwin", instance: linux, log }), SID, undefined, 501],
-      [build({ platform: "linux", instance: linux, identity, log }), "not-a-session-id", undefined, 400],
+      [
+        build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity, log }),
+        "not-a-session-id",
+        undefined,
+        400,
+      ],
     ];
 
     // The app's error handler prints the plain Error. Keep the test output clean.
@@ -1087,10 +1092,31 @@ describe("background", () => {
     ]);
   });
   test("for an unknown session is 404", async () => {
-    expect((await post(build({ platform: "linux", instance: linux, identity }), SID2)).status).toBe(404);
+    expect(
+      (
+        await post(
+          build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity }),
+          SID2,
+        )
+      ).status,
+    ).toBe(404);
   });
   test("without a claude program is 501", async () => {
-    const response = await post(build({ claudeBin: false, platform: "linux", instance: linux, identity }), SID);
+    const response = await post(
+      build({
+        claudeBin: false,
+        platform: "linux",
+        backgroundPlatform: new LinuxBackground(),
+        instance: linux,
+        identity,
+      }),
+      SID,
+    );
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({ error: "Background sessions are not available on this host." });
+  });
+  test("without a background platform is 501", async () => {
+    const response = await post(build({ platform: "linux", instance: linux, identity }), SID);
     expect(response.status).toBe(501);
     expect(await response.json()).toEqual({ error: "Background sessions are not available on this host." });
   });
@@ -1099,9 +1125,14 @@ describe("background", () => {
 
     for (const app of [
       build({ platform: "darwin", instance: linux }),
-      build({ platform: "linux", identity }),
-      build({ platform: "linux", identity, instance: { trustInstanceFolder: linux.trustInstanceFolder } }),
-      build({ platform: "win32", instance: linux }),
+      build({ platform: "linux", backgroundPlatform: new LinuxBackground(), identity }),
+      build({
+        platform: "linux",
+        backgroundPlatform: new LinuxBackground(),
+        identity,
+        instance: { trustInstanceFolder: linux.trustInstanceFolder },
+      }),
+      build({ platform: "linux", identity, instance: linux }),
     ]) {
       const response = await post(app, SID);
       expect(response.status).toBe(501);
@@ -1127,22 +1158,44 @@ describe("stop", () => {
       return Promise.resolve({ ok: true as const });
     };
 
-    const response = await post(build({ stop, platform: "linux", instance: linux, identity }), SID);
+    const response = await post(
+      build({ stop, platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity }),
+      SID,
+    );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ stopped: true });
     expect(calls).toEqual([{ ...calls[0], sessionId: SID, cwd: await realpath(root) }]);
   });
   test("stop maps a refusal", async () => {
     const stop = () => Promise.resolve({ ok: false as const, status: 409 as const, error: "x" });
-    const response = await post(build({ stop, platform: "linux", instance: linux, identity }), SID);
+    const response = await post(
+      build({ stop, platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity }),
+      SID,
+    );
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "x" });
   });
   test("stop for an unknown session", async () => {
-    expect((await post(build({ platform: "linux", instance: linux, identity }), SID2)).status).toBe(404);
+    expect(
+      (
+        await post(
+          build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity }),
+          SID2,
+        )
+      ).status,
+    ).toBe(404);
   });
   test("stop without a claude program", async () => {
-    const response = await post(build({ claudeBin: false, platform: "linux", instance: linux, identity }), SID);
+    const response = await post(
+      build({
+        claudeBin: false,
+        platform: "linux",
+        backgroundPlatform: new LinuxBackground(),
+        instance: linux,
+        identity,
+      }),
+      SID,
+    );
     expect(response.status).toBe(501);
     expect(await response.json()).toEqual({ error: "Background sessions are not available on this host." });
   });
@@ -1153,12 +1206,53 @@ describe("stop", () => {
     const refuse = () => Promise.resolve({ ok: false as const, status: 502 as const, error: "x" });
     const boom = () => Promise.reject(new Error("boom"));
     const cases: [Hono, string, number][] = [
-      [build({ stop: ok, platform: "linux", instance: linux, identity, log }), SID, 200],
-      [build({ stop: refuse, platform: "linux", instance: linux, identity, log }), SID, 502],
-      [build({ stop: boom, platform: "linux", instance: linux, identity, log }), SID, 500],
-      [build({ platform: "linux", instance: linux, identity, log }), SID2, 404],
+      [
+        build({
+          stop: ok,
+          platform: "linux",
+          backgroundPlatform: new LinuxBackground(),
+          instance: linux,
+          identity,
+          log,
+        }),
+        SID,
+        200,
+      ],
+      [
+        build({
+          stop: refuse,
+          platform: "linux",
+          backgroundPlatform: new LinuxBackground(),
+          instance: linux,
+          identity,
+          log,
+        }),
+        SID,
+        502,
+      ],
+      [
+        build({
+          stop: boom,
+          platform: "linux",
+          backgroundPlatform: new LinuxBackground(),
+          instance: linux,
+          identity,
+          log,
+        }),
+        SID,
+        500,
+      ],
+      [
+        build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity, log }),
+        SID2,
+        404,
+      ],
       [build({ platform: "darwin", instance: linux, log }), SID, 501],
-      [build({ platform: "linux", instance: linux, identity, log }), "not-a-session-id", 400],
+      [
+        build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity, log }),
+        "not-a-session-id",
+        400,
+      ],
     ];
 
     const printError = console.error;
