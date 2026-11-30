@@ -22,7 +22,6 @@ interface Over {
 function io(over: Over = {}): RegistryIo {
   const stats: Record<string, St> = over.stats ?? { [FILE]: REG, [DIR]: DIRST };
   return {
-    env: {},
     readFile: () => {
       if (over.text instanceof Error) throw over.text;
       return over.text ?? "";

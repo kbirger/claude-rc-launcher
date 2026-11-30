@@ -12,7 +12,6 @@ export function registryPath(): string {
  * ENOENT. `mode` carries the file-type bits.
  */
 export interface RegistryIo {
-  env: Record<string, string | undefined>;
   readFile(path: string): string;
   stat(path: string): { uid: number; mode: number } | undefined;
 }

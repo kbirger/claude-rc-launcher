@@ -29,6 +29,20 @@ export interface Updater {
   run(release?: string): Promise<UpdateReport>;
 }
 
+/**
+ * Wraps the builder of an updater so that it runs once per process. The second call throws, so a process never holds
+ * two update locks.
+ */
+export function oneUpdater(build: (hooks: UpdateHooks) => Updater): (hooks: UpdateHooks) => Updater {
+  let built = false;
+
+  return (hooks) => {
+    if (built) throw new Error("the updater of this process exists already");
+    built = true;
+    return build(hooks);
+  };
+}
+
 /** A request the updater does not take: 409 (not an installed service, or an update runs) or 400 (bad release). */
 export class UpdateRefused extends Error {
   constructor(

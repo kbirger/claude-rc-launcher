@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../config";
 import { bunRunner, run, runAsync } from "../../shared/runner";
-import { createClientVersions } from "../../updates";
+import { createClientVersions, oneUpdater } from "../../updates";
 import type { PlatformDriver } from "../driver";
 import { windowsClientLookup } from "./clients";
 import { definitionStatus } from "./definition";
@@ -63,7 +63,7 @@ export function windowsDriver(
 
   return {
     instances,
-    updater: (hooks) =>
+    updater: oneUpdater((hooks) =>
       createWindowsUpdater(
         realWinUpdateEnv({
           dataDir,
@@ -73,6 +73,7 @@ export function windowsDriver(
         }),
         hooks,
       ),
+    ),
     clientVersions: createClientVersions({ run, runAsync }, { clients: windowsClientLookup() }),
     ssh: (sshOptions) =>
       createWindowsSsh({ ...sshOptions, bridge: sshBridge, dir: sshOptions.dir ?? join(dataDir, "ssh") }),

@@ -34,7 +34,6 @@ describe("realUpdateEnv", () => {
 
   test("registeredClients is empty when the registry file is missing", () => {
     const env = realUpdateEnv(cfg, {
-      env: {},
       lstat: () => {
         throw enoent();
       },
@@ -48,7 +47,6 @@ describe("realUpdateEnv", () => {
   test("registeredClients reads a trusted registry file", () => {
     const dirs = new Set(["/etc", "/etc/claude-rc-launcher"]);
     const env = realUpdateEnv(cfg, {
-      env: {},
       lstat: (file) => ({ uid: 0, mode: dirs.has(file) ? 0o040755 : 0o100644 }),
       readFile: () => "client /opt/claude-rc\n",
     });

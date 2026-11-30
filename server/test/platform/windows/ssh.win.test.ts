@@ -313,7 +313,6 @@ describe("a Windows node with SSH turned off", () => {
     });
     app.onError(onError);
     expect(ssh.ssh).toBeUndefined();
-    expect(ssh.sshManaged.identityFor).toBeUndefined();
     expect((await app.request("/api/ssh/status", { headers: { authorization: "Bearer ok" } })).status).toBe(501);
     // The managed routes work: a missing host key file is a 404 of the route, not a 501.
     const hostkey = await app.request("/api/ssh/hostkey", { headers: { authorization: "Bearer ok" } });

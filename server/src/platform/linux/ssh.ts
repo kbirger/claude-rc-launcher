@@ -90,10 +90,10 @@ export async function removeGrantFiles(dir: string): Promise<void> {
 export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   // `start` removes grant files below the folder. A test that forgets the folder would reach the live one of the machine.
   if (process.env.NODE_ENV === "test" && options.dir === undefined)
-    throw new Error("createNodeSsh needs a dir under test: the default folder is the live one of the machine");
+    throw new Error("createLinuxSsh needs a dir under test: the default folder is the live one of the machine");
   // The default deployer writes into the home of a real user. A test that forgets to inject one would reach it.
   if (process.env.NODE_ENV === "test" && options.deploySkill === undefined && options.cfg.installSkill !== false)
-    throw new Error("createNodeSsh needs a deploySkill under test: the default writes into a real home");
+    throw new Error("createLinuxSsh needs a deploySkill under test: the default writes into a real home");
   const { cfg, events } = options;
   const dir = options.dir ?? SSH_RUN_DIR;
   const users = options.users ?? passwdDirectory();
@@ -109,7 +109,6 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   // The managed routes have no defaults, so the wiring gives what a Linux node used: the user switch of the
   // instances, the sshd check of the drop-in and the host key of sshd.
   const sshManaged: SshManagedRoutes = {
-    identityFor: managedIdentity,
     runAs: defaultRunAs(managedIdentity),
     sshdReads: defaultSshdReads(managedIdentity, isRoot, sshd),
     hostKeyFile: HostPlatform.current().sshHostKeyFile,
