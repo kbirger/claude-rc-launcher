@@ -73,7 +73,9 @@ async function show() {
   return target;
 }
 
-const toggle = (target: HTMLElement) => target.querySelector<HTMLInputElement>('input[role="switch"]')!;
+// The switch is the shadcn Switch: a bits-ui button with role="switch". Its state is in aria-checked.
+const toggle = (target: HTMLElement) => target.querySelector<HTMLButtonElement>('[data-slot="switch"]')!;
+const isOn = (target: HTMLElement) => toggle(target).getAttribute("aria-checked") === "true";
 
 test("NotifySwitch is hidden without PushManager", async () => {
   vi.stubGlobal("PushManager", undefined);
@@ -85,14 +87,14 @@ test("NotifySwitch is hidden without PushManager", async () => {
   flushSync();
   await Promise.resolve();
   expect(target.textContent?.trim()).toBe("");
-  expect(target.querySelector("input")).toBeNull();
+  expect(target.querySelector('[data-slot="switch"]')).toBeNull();
 });
 
 test("NotifySwitch is off when permission is denied and says how to allow it", async () => {
   permission = "denied";
   const target = await show();
   expect(toggle(target).disabled).toBe(true);
-  expect(toggle(target).checked).toBe(false);
+  expect(isOn(target)).toBe(false);
   expect(target.textContent?.replace(/\s+/g, " ")).toContain("browser settings");
 });
 
@@ -108,21 +110,21 @@ test("turning on asks permission, subscribes with the hub key and posts the subs
   const post = calls.find((call) => call.url === "/api/push/subscribe")!;
   expect(post.method).toBe("POST");
   expect(post.body).toEqual({ endpoint: "https://push.example/1", keys: { p256dh: "a", auth: "b" } });
-  await vi.waitFor(() => expect(toggle(target).checked).toBe(true));
+  await vi.waitFor(() => expect(isOn(target)).toBe(true));
 });
 
 test("turning off unsubscribes the browser and calls the hub", async () => {
   permission = "granted";
   existing = fakeSub("https://push.example/1");
   const target = await show();
-  await vi.waitFor(() => expect(toggle(target).checked).toBe(true));
+  await vi.waitFor(() => expect(isOn(target)).toBe(true));
   toggle(target).click();
   await vi.waitFor(() => expect(existing!.unsubscribe).toHaveBeenCalled());
   await vi.waitFor(() => expect(calls.some((call) => call.url === "/api/push/unsubscribe")).toBe(true));
   expect(calls.find((call) => call.url === "/api/push/unsubscribe")!.body).toEqual({
     endpoint: "https://push.example/1",
   });
-  await vi.waitFor(() => expect(toggle(target).checked).toBe(false));
+  await vi.waitFor(() => expect(isOn(target)).toBe(false));
 });
 
 test("NotifySwitch shows an error text when the hub refuses", async () => {
@@ -130,26 +132,26 @@ test("NotifySwitch shows an error text when the hub refuses", async () => {
   const target = await show();
   toggle(target).click();
   await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain("the hub refused"));
-  expect(toggle(target).checked).toBe(false);
+  expect(isOn(target)).toBe(false);
 });
 
 test("a hub failure on turn off keeps the browser subscription, keeps the switch on and shows the error", async () => {
   permission = "granted";
   existing = fakeSub("https://push.example/1");
   const target = await show();
-  await vi.waitFor(() => expect(toggle(target).checked).toBe(true));
+  await vi.waitFor(() => expect(isOn(target)).toBe(true));
   hubFails = true;
   toggle(target).click();
   await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain("the hub refused"));
   expect(existing.unsubscribe).not.toHaveBeenCalled();
-  expect(toggle(target).checked).toBe(true);
+  expect(isOn(target)).toBe(true);
 });
 
 test("on mount, an existing subscription with granted permission is posted to the hub again", async () => {
   permission = "granted";
   existing = fakeSub("https://push.example/1");
   const target = await show();
-  await vi.waitFor(() => expect(toggle(target).checked).toBe(true));
+  await vi.waitFor(() => expect(isOn(target)).toBe(true));
   await vi.waitFor(() => expect(calls.some((call) => call.url === "/api/push/subscribe")).toBe(true));
   expect(calls.find((call) => call.url === "/api/push/subscribe")!.body).toEqual({
     endpoint: "https://push.example/1",
@@ -162,11 +164,11 @@ test("on mount, a refused re-register is ignored and the switch stays on", async
   existing = fakeSub("https://push.example/1");
   hubFails = true;
   const target = await show();
-  await vi.waitFor(() => expect(toggle(target).checked).toBe(true));
+  await vi.waitFor(() => expect(isOn(target)).toBe(true));
   await vi.waitFor(() => expect(calls.some((call) => call.url === "/api/push/subscribe")).toBe(true));
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(target.querySelector('[role="alert"]')).toBeNull();
-  expect(toggle(target).checked).toBe(true);
+  expect(isOn(target)).toBe(true);
 });
 
 test("on mount, nothing is posted when there is no subscription or the permission is not granted", async () => {
@@ -175,4 +177,12 @@ test("on mount, nothing is posted when there is no subscription or the permissio
   await show();
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(calls.some((call) => call.url === "/api/push/subscribe")).toBe(false);
+});
+
+test("the switch is the shadcn Switch, named by its label", async () => {
+  const target = await show();
+  expect(toggle(target).tagName).toBe("BUTTON");
+  expect(toggle(target).getAttribute("role")).toBe("switch");
+  expect(toggle(target).closest("label")?.textContent).toContain("Notify this device");
+  expect(target.querySelector('input[type="checkbox"]')).toBeNull();
 });

@@ -81,7 +81,8 @@ const type = (selector: string, text: string) => {
 };
 
 const pick = (value: string) => {
-  document.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!.click();
+  // The shadcn RadioGroup: each choice is a bits-ui button with role="radio" and its value in data-value.
+  document.querySelector<HTMLButtonElement>(`[data-slot="radio-group-item"][data-value="${value}"]`)!.click();
   flushSync();
 };
 

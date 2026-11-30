@@ -8,15 +8,19 @@ import NodeAccessHarness from "./NodeAccessHarness.svelte";
 type Call = { method: string; url: string; body: unknown };
 let calls: Call[];
 let putFails = false;
+// A held save never answers, so a test can look at the switch while the save runs.
+let hold = false;
 const open: Array<() => void> = [];
 
 beforeEach(() => {
   calls = [];
   putFails = false;
+  hold = false;
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url);
     const method = init?.method ?? "GET";
     calls.push({ method, url: path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (method === "PUT" && hold) return new Promise<Response>(() => {});
     if (method === "PUT" && putFails)
       return new Response(JSON.stringify({ error: "the source address is not valid" }), {
         status: 400,
@@ -43,7 +47,9 @@ async function show(nodes: NodeStatus[]) {
 }
 
 const puts = () => calls.filter((call) => call.method === "PUT");
-const toggle = (target: HTMLElement) => target.querySelector<HTMLInputElement>('input[role="switch"]')!;
+// The switch is the shadcn Switch: a bits-ui button with role="switch". Its state is in aria-checked.
+const toggle = (target: HTMLElement) => target.querySelector<HTMLButtonElement>('[data-slot="switch"]')!;
+const isOn = (target: HTMLElement) => toggle(target).getAttribute("aria-checked") === "true";
 const address = (target: HTMLElement) => target.querySelector<HTMLInputElement>('input[type="text"]')!;
 
 function type(input: HTMLInputElement, value: string) {
@@ -58,7 +64,7 @@ test("NodeAccess requires a source address before it turns on", async () => {
   flushSync();
   expect(puts()).toHaveLength(0);
   expect(target.textContent).toContain("Enter the source address");
-  expect(toggle(target).checked).toBe(false);
+  expect(isOn(target)).toBe(false);
 });
 
 test("NodeAccess sends enabled and the source address", async () => {
@@ -76,7 +82,7 @@ test("NodeAccess sends enabled and the source address", async () => {
 
 test("NodeAccess turning off sends enabled false and keeps the address", async () => {
   const target = await show([{ host: "node1", enabled: true, sourceAddress: "192.168.1.10" }]);
-  expect(toggle(target).checked).toBe(true);
+  expect(isOn(target)).toBe(true);
   toggle(target).click();
   flushSync();
   await vi.waitFor(() => expect(puts()).toHaveLength(1));
@@ -122,4 +128,15 @@ test("NodeAccess shows no Save for a node that is off", async () => {
 test("the source address field keeps autocomplete off", async () => {
   const target = await show([{ host: "node1", enabled: false, sourceAddress: "" }]);
   expect(address(target).autocomplete).toBe("off");
+});
+
+test("NodeAccess uses the shadcn Switch, and a turn on shows at once while the save runs", async () => {
+  hold = true;
+  const target = await show([{ host: "node1", enabled: false, sourceAddress: "192.168.1.10" }]);
+  expect(toggle(target).getAttribute("role")).toBe("switch");
+  expect(target.querySelector('input[type="checkbox"]')).toBeNull();
+  toggle(target).click();
+  flushSync();
+  await vi.waitFor(() => expect(puts()).toHaveLength(1));
+  expect(isOn(target)).toBe(true);
 });
