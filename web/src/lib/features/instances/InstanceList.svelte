@@ -4,20 +4,18 @@
   import CardGrid from "#lib/components/CardGrid.svelte";
   import EntityCard, { stripLabel } from "#lib/components/EntityCard.svelte";
   import StatusDot from "#lib/components/StatusDot.svelte";
-  import ChevronDown from "@tabler/icons-svelte/icons/chevron-down";
   import FileText from "@tabler/icons-svelte/icons/file-text";
   import Pause from "@tabler/icons-svelte/icons/player-pause";
   import Play from "@tabler/icons-svelte/icons/player-play";
   import Stop from "@tabler/icons-svelte/icons/player-stop";
   import SettingsIcon from "@tabler/icons-svelte/icons/settings";
-  import { cn } from "#lib/utils.js";
   import { untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import { PermissionsLink } from "#lib/features/permissions";
   import { SessionsLink } from "#lib/features/sessions";
   import ActionIcon from "../../shared/ui/ActionIcon.svelte";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
-  import InstanceLogs from "./InstanceLogs.svelte";
+  import InstanceLogsDialog from "./InstanceLogsDialog.svelte";
   import InstanceSettingsDialog from "./InstanceSettingsDialog.svelte";
   import { createInstancesModel } from "./model.svelte";
   import { isPaused, stateLabel, stateTone } from "./state";
@@ -39,8 +37,9 @@
     client: useQueryClient(),
     startError: () => startError,
   });
-  // The instances whose logs are open in the card.
-  let open = $state<Record<string, true>>({});
+  // The instance whose logs dialog shows. It stays set after a close, so the dialog can animate out.
+  let logsFor = $state<Instance | null>(null);
+  let logsOpen = $state(false);
   const now = $derived(model.now);
 
   // A paused instance is idle (grey). Any other state that is not active or failed is a warning.
@@ -60,11 +59,9 @@
     return `up ${minutes}m`;
   }
 
-  function toggleLogs(id: string) {
-    if (id in open) {
-      const { [id]: _unused, ...rest } = open;
-      open = rest;
-    } else open = { ...open, [id]: true };
+  function showLogs(instance: Instance) {
+    logsFor = instance;
+    logsOpen = true;
   }
 
   // The instance whose settings dialog is open. The dialog mounts fresh for each open.
@@ -154,14 +151,11 @@
           size="sm"
           class="h-8 px-2"
           disabled={!!row.pending}
-          onclick={() => toggleLogs(instance.id)}
-          aria-expanded={instance.id in open}
+          onclick={() => showLogs(instance)}
+          aria-haspopup="dialog"
           title="Logs"
         >
-          <FileText aria-hidden="true" /><span class={stripLabel}>Logs</span><ChevronDown
-            class={cn("transition-transform", instance.id in open && "rotate-180")}
-            aria-hidden="true"
-          />
+          <FileText aria-hidden="true" /><span class={stripLabel}>Logs</span>
         </Button>
         <SessionsLink {host} instance={instance.id} />
         <PermissionsLink {host} instance={instance.id} />
@@ -204,9 +198,6 @@
         {/if}
       {/if}
     {/snippet}
-    {#snippet logs()}
-      {#if instance}<div class="w-full"><InstanceLogs {host} id={instance.id} /></div>{/if}
-    {/snippet}
     <li class="min-w-0">
       <!-- A starting row has no instance yet: it passes no subtitle, strip, or menu, so the card draws none. -->
       <EntityCard
@@ -217,13 +208,15 @@
         subtitle={instance ? subtitle : undefined}
         actions={instance ? actions : undefined}
         actionsEnd={instance ? actionsEnd : undefined}
-        footer={instance && instance.id in open ? logs : undefined}
         overflowLabel="More actions for {row.name}"
         overflow={instance ? overflowFor(instance, !!row.pending) : []}
       />
     </li>
   {/each}
 </CardGrid>
+{#if logsFor}
+  <InstanceLogsDialog bind:open={logsOpen} {host} id={logsFor.id} name={logsFor.name} />
+{/if}
 {#if editing && model.settingsHelp}
   {#key opens}
     <InstanceSettingsDialog bind:open={editOpen} {host} instance={editing} help={model.settingsHelp} />

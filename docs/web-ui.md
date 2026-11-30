@@ -78,7 +78,7 @@ The row of buttons on each card:
 
 | Button | What it does |
 |---|---|
-| Logs | Opens the last lines of the journal of the instance under the card. |
+| Logs | Opens the last lines of the journal of the instance in a dialog. |
 | Sessions | Opens the [sessions](#sessions-and-files) of the instance. |
 | Permissions | Opens the [permission rules](#permissions) of the user of the instance. |
 | Restart | Stops and starts the server. The button asks you first. |
@@ -90,7 +90,7 @@ Stop removes the instance. On Linux, the node runs `disable --now` and deletes t
 
 A Windows node has no pause. Its instances run while the node service runs.
 
-<img src="images/screens/instance-logs.png" alt="The logs of an instance under its card" width="300"> <img src="images/screens/instance-menu.png" alt="The More menu with Settings and Stop" width="300">
+<img src="images/screens/instance-logs.png" alt="The logs of an instance in a dialog" width="300"> <img src="images/screens/instance-menu.png" alt="The More menu with Settings and Stop" width="300">
 
 On a wide screen the buttons also show their names.
 
