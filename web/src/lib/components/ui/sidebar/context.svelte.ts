@@ -32,7 +32,7 @@ class SidebarState {
   }
 
   // Local change: the app never uses the mobile sheet of the sidebar.
-  // Below 1024px the CSS hides the sidebar and the bottom bar takes over.
+  // Below 1024px a wrapper in AppSidebar.svelte hides the sidebar, and the bottom bar takes over.
   get isMobile() {
     return false;
   }

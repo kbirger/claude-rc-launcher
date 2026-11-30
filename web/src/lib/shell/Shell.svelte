@@ -197,7 +197,10 @@
   });
 </script>
 
+<!-- The sidebar is 12rem wide (shadcn: 16rem), so four card columns still fit at 1680px. The width comes from here, so the
+     shadcn files stay as they are. -->
 <Sidebar.Provider
+  style="--sidebar-width: 12rem"
   bind:open={
     () => sidebarOpen,
     (value) => {

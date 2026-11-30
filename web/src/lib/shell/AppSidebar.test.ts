@@ -54,6 +54,13 @@ const grant = (id: string, state: string) => ({
   requestedAt: 1,
 });
 
+test("the sidebar is hidden below 1024px by a wrapper, so the shadcn files keep their md breakpoint", () => {
+  const item = show("write");
+  const wrapper = item.querySelector('[data-slot="sidebar"]')!.closest(".lg\\:contents")!;
+  expect(wrapper).not.toBeNull();
+  expect(wrapper.classList).toContain("hidden");
+});
+
 test("the sidebar lists the pages in menu order", () => {
   const item = show("write");
   expect(pages(item).map(text)).toEqual(["Sessions", "Instances", "Nodes", "Updates", "Appearance"]);
