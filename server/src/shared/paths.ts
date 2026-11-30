@@ -63,7 +63,7 @@ export async function resolveWithinRoots(input: string, roots: string[]): Promis
 /** Pseudo file systems of the node itself: reading there shows its memory, environment and devices. */
 const PSEUDO = ["/proc", "/sys", "/dev"];
 
-/** True when `p` is `dir` or inside it, with the path rules of `platform` (no case on Windows). */
+/** True when `child` is `dir` or inside it, with the path rules in `rules` (no case on Windows). */
 function under(child: string, dir: string, rules: PathRules): boolean {
   return rules.within(child, rules.resolve(dir));
 }

@@ -363,7 +363,7 @@ export function confirmPendingUpdate(options: {
 
 /** The real machine. `scheduleExit` is the caller's, so that it can end the instances first. */
 export function realWinUpdateEnv(options: { dataDir: string; scheduleExit: () => void }): WinUpdateEnv {
-  // The one client lookup: index.win.ts gives the same one to the node for `clients` of `GET /node`.
+  // index.win.ts builds its own lookup with the same function for `clients` of `GET /node`.
   return {
     clients: windowsClientLookup(),
     fetch: globalThis.fetch,

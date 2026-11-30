@@ -287,10 +287,10 @@ function parseHosts(tbl: Tbl): HostConfig[] {
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
-/** What an entry point supplies to the parser: the defaults and the refusals of the platform the config is for. */
 /** The state folder of a hub. A hub runs on Linux only, so this value does not depend on the platform defaults. */
 const HUB_STATE_DIR = "/var/lib/claude-rc-launcher";
 
+/** What an entry point supplies to the parser: the defaults and the refusals of the platform the config is for. */
 export interface ConfigDefaults {
   /** The name in error messages, for example "Windows". */
   readonly name: string;
