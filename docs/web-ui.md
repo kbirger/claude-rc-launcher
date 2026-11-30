@@ -326,7 +326,7 @@ Open a session to see two tabs: Files and Permissions. The Files tab has three v
 
 <img src="images/screens/session-touched.png" alt="The Touched view" width="250"> <img src="images/screens/session-changed.png" alt="The Changed view" width="250"> <img src="images/screens/session-folder.png" alt="The Folder view" width="250">
 
-Tap a file to open a preview. A markdown file shows rendered, and the Source switch shows the text. A code file shows with colors, and the Wrap switch turns line wrapping on and off. Download gives the whole file.
+Tap a file to open a preview. The name of the file is at the top. Tap it to see the path and the size. A path in the session folder shows relative to that folder. A long path stays on one line. It slides to its last character and back. A markdown file shows rendered, and the Source switch shows the text. A code file shows with colors, and the Wrap switch turns line wrapping on and off. Download gives the whole file.
 
 <img src="images/screens/preview-markdown.png" alt="A rendered markdown preview" width="300"> <img src="images/screens/preview-code.png" alt="A code preview with colors" width="300">
 

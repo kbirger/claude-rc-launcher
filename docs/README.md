@@ -4,7 +4,7 @@ These pages explain how to install, configure and use Claude RC Launcher. Start 
 
 ## Use it
 
-- [Using the web UI](web-ui.md): instances, the New dialog, clone, settings, sessions and files, permissions, nodes, updates and appearance.
+- [Using the web UI](web-ui.md): instances, the New dialog, clone, settings, session recovery, starting and stopping sessions, sessions and files, permissions, nodes, SSH access, updates and appearance.
 - [Command-line client](cli.md): every `claude-rc` command and flag.
 - [Updates](updates.md): version checks and updates of the hub, the nodes and the clients.
 
