@@ -3,7 +3,7 @@ import { nodeAuth } from "./auth/node";
 import type { Config } from "./config/parse";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { ensureNodeCert } from "./hosts/tls";
-import { serviceCloner } from "./instances/cloner";
+import { instanceCloner } from "./instances/cloner";
 import type { PlatformDriver } from "./platform/driver";
 import { withLongUpdates } from "./serve";
 import type { ServeLimits } from "./serve";
@@ -57,9 +57,7 @@ export async function startNode(
   const instances = sshNode.instances;
   // One updater for the process: it holds the lock that refuses a second update while one runs.
   const update = driver.updater(events.hooks());
-  const cloner = serviceCloner(cfg, driver.identityFor, dirOwner, {
-    ...(baseInstances.trustFolder ? { trustFolder: baseInstances.trustFolder.bind(baseInstances) } : {}),
-  });
+  const cloner = instanceCloner(cfg, baseInstances, driver.identityFor, dirOwner);
   const { backgroundPlatform } = driver;
   const definition = driver.definition?.bind(driver);
   const app = createNodeApp({

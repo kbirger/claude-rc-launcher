@@ -18,7 +18,7 @@ import type { Authorizer, HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { createNodeWatchers } from "./hosts/nodewatcher";
-import { serviceCloner } from "./instances/cloner";
+import { instanceCloner } from "./instances/cloner";
 import type { PlatformDriver } from "./platform/driver";
 import { PushService } from "./push/PushService";
 import { logToken, rolesFrom } from "./roles";
@@ -215,9 +215,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
   };
   // One updater for the process: it holds the lock that refuses a second update while one runs.
   const update = driver.updater(localHooks);
-  const cloner = serviceCloner(cfg, driver.identityFor, dirOwner, {
-    ...(instances.trustFolder ? { trustFolder: instances.trustFolder.bind(instances) } : {}),
-  });
+  const cloner = instanceCloner(cfg, instances, driver.identityFor, dirOwner);
   const latest = createLatestRelease({
     fetch: globalThis.fetch,
     onError: (item) => {

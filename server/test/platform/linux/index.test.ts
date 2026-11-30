@@ -30,6 +30,12 @@ describe("linuxDriver", () => {
     expect(typeof linuxDriver(cfg).identityFor).toBe("function");
   });
 
+  test("its instances can trust a folder, so its cloner has a trust step", () => {
+    const { instances } = linuxDriver(cfg);
+
+    expect(typeof instances.trustFolder).toBe("function");
+  });
+
   test("it has no Windows service definition", () => {
     expect("definition" in linuxDriver(cfg)).toBe(false);
   });

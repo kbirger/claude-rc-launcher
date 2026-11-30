@@ -3,8 +3,9 @@ import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/parse";
-import { serviceCloner } from "../../src/instances/cloner";
+import { instanceCloner, serviceCloner } from "../../src/instances/cloner";
 import { InstanceService } from "../../src/instances/InstanceService";
+import type { Instances } from "../../src/instances/InstanceService";
 import type { TrustStore } from "../../src/instances/trust";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, Runner } from "../../src/shared/runner";
@@ -70,7 +71,7 @@ async function firstCall(
     trust: allTrusted,
     canSwitchUser,
   });
-  const cloner = defined(serviceCloner(config, (who) => instances.identityFor(who), dirOwner, { run: harness.run }));
+  const cloner = defined(instanceCloner(config, instances, (who) => instances.identityFor(who), dirOwner, { run: harness.run }));
   await cloner.repos(user).catch((error) => {
     if (!(error instanceof HttpError) || error.status !== 502) throw error;
   });
@@ -109,9 +110,9 @@ describe("serviceCloner trust", () => {
         trust,
         canSwitchUser: true,
       });
+      // The wiring of startNode and startHub: the trust step comes from the instances.
       const cloner = defined(
-        serviceCloner(cc, (who) => instances.identityFor(who), dirOwner, {
-          trustFolder: (who, path) => instances.trustFolder(who, path),
+        instanceCloner(cc, instances, (who) => instances.identityFor(who), dirOwner, {
           run: () => Promise.resolve(ok),
           adoptDir,
         }),
@@ -183,7 +184,9 @@ describe("serviceCloner", () => {
       trust: allTrusted,
       canSwitchUser: true,
     });
-    const cloner = defined(serviceCloner(config, (who) => instances.identityFor(who), undefined, { run: harness.run }));
+    const cloner = defined(
+      instanceCloner(config, instances, (who) => instances.identityFor(who), undefined, { run: harness.run }),
+    );
     const entry = await cloner.repos("alice").then(
       () => undefined,
       (value) => value,
@@ -195,5 +198,14 @@ describe("serviceCloner", () => {
 
   test("a driver that cannot run commands as an instance user gives no cloner", () => {
     expect(serviceCloner(cfg(), undefined)).toBeUndefined();
+  });
+
+  test("a cloner is never built without its trust step", () => {
+    const identityFor = () => Promise.resolve({ home: "/root", path: "/usr/bin" });
+    const noTrust = { list: () => Promise.resolve([]) } as unknown as Instances;
+    const refusal = "the node can run commands as an instance user but cannot trust a cloned folder";
+
+    expect(() => serviceCloner(cfg(), identityFor)).toThrow(refusal);
+    expect(() => instanceCloner(cfg(), noTrust, identityFor, undefined)).toThrow(refusal);
   });
 });
