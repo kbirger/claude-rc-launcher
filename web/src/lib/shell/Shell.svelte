@@ -26,6 +26,7 @@
   import { createStartFlow } from "../startflow.svelte";
   import ActionIcon from "../shared/ui/ActionIcon.svelte";
   import BottomNav from "./BottomNav.svelte";
+  import SideNav from "./SideNav.svelte";
   import PullToRefresh from "./PullToRefresh.svelte";
   import RefreshBar from "./RefreshBar.svelte";
   import { columnClass } from "./width";
@@ -224,25 +225,33 @@
   </DropdownMenu.Root>
   <RefreshBar />
 </header>
-<div class={columnClass(page.data.width)}>
-  {#if reloadBar}
-    <Alert.Root role="status" class="border-l-[3px] border-l-warning">
-      <Alert.Description class="text-foreground">The hub was updated. Reload to get the new page.</Alert.Description>
-      <Alert.Action class="top-1/2 -translate-y-1/2">
-        <Button size="icon-touch" aria-label="Reload" title="Reload" onclick={() => location.reload()}>
-          <ActionIcon name="refresh" />
-        </Button>
-      </Alert.Action>
-    </Alert.Root>
-  {/if}
-  <!-- The Updates page shows the whole panel itself. Only an admin can act on an update, so everyone else gets the small
+<!-- From 1024px the sidebar sits left of the page column. Below that the SideNav is hidden. -->
+<div class="lg:flex">
+  <SideNav />
+  <div class="min-w-0 flex-1">
+    <div class={columnClass(page.data.width)}>
+      {#if reloadBar}
+        <Alert.Root role="status" class="border-l-[3px] border-l-warning">
+          <Alert.Description class="text-foreground">
+            The hub was updated. Reload to get the new page.
+          </Alert.Description>
+          <Alert.Action class="top-1/2 -translate-y-1/2">
+            <Button size="icon-touch" aria-label="Reload" title="Reload" onclick={() => location.reload()}>
+              <ActionIcon name="refresh" />
+            </Button>
+          </Alert.Action>
+        </Alert.Root>
+      {/if}
+      <!-- The Updates page shows the whole panel itself. Only an admin can act on an update, so everyone else gets the small
        indicators (the arrow in the host picker, the node list) and no banner. -->
-  {#if page.url.pathname !== "/updates" && can(meQ.data?.role, "admin", meQ.data !== undefined)}
-    <UpdateBanner {hosts} updates={updatesQ.data ?? []} latestError={latestQ.isError} />
-  {/if}
-  <main>
-    {@render children()}
-  </main>
+      {#if page.url.pathname !== "/updates" && can(meQ.data?.role, "admin", meQ.data !== undefined)}
+        <UpdateBanner {hosts} updates={updatesQ.data ?? []} latestError={latestQ.isError} />
+      {/if}
+      <main>
+        {@render children()}
+      </main>
+    </div>
+  </div>
 </div>
 <BottomNav />
 <PullToRefresh />

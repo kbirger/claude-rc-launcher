@@ -17,6 +17,8 @@ The header has two parts:
 
 On a phone (480 px wide or less) the header is hidden to give the lists more room. The bottom bar has Sessions, and the menu sheet shows your name and has Log out. The thin line that shows a refresh moves to the top edge of the screen.
 
+From 1024 px, a sidebar on the left lists the pages. The bottom bar is hidden, so the menu sheet does not open. Log out is in the account menu of the header.
+
 On a wider screen, the Sessions list, the Instances page and the Nodes page use a column of up to 1536 px. Their cards are in columns. The number of columns follows the width of the list:
 
 | Width of the list | Columns |
