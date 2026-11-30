@@ -63,7 +63,7 @@ test("titleAside does not shrink and the editor fills the row", () => {
 
 test("the strip has a fixed height and never wraps", () => {
   show({ slots: ["actions", "actionsEnd"] });
-  expect(strip()!.className).toContain("h-11");
+  expect(strip()!.className).toContain("h-12");
   expect(strip()!.className).toContain("flex-nowrap");
   expect(strip()!.className).not.toMatch(/(^|\s)flex-wrap/);
   expect(strip()!.className).toContain("@container/strip");
@@ -314,4 +314,10 @@ test("without href the strip and status carry no overlay classes", () => {
   expect(strip()!.className).not.toContain("z-10");
   expect(strip()!.className).not.toContain("pointer-events");
   expect(helper('[data-testid="status"]')!.parentElement!.className).not.toContain("pointer-events");
+});
+
+test("the card fills its grid cell and keeps the strip at the bottom", () => {
+  show({ slots: ["actions"] });
+  expect(helper('[data-slot="entity-card"]')!.classList).toContain("h-full");
+  expect(strip()!.classList).toContain("mt-auto");
 });

@@ -1,6 +1,7 @@
 <script lang="ts">
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
+  import CardGrid from "#lib/components/CardGrid.svelte";
   import EntityCard, { stripLabel } from "#lib/components/EntityCard.svelte";
   import StatusDot from "#lib/components/StatusDot.svelte";
   import ChevronDown from "@tabler/icons-svelte/icons/chevron-down";
@@ -127,7 +128,7 @@
 {#if model.loaded && model.rows.length === 0}
   <p class="text-muted-foreground">No running instances. Tap New to start one.</p>
 {/if}
-<ul class="grid gap-3">
+<CardGrid>
   {#each model.rows as row (row.key)}
     {@const instance = row.instance}
     {#snippet title()}{row.name}{/snippet}
@@ -222,7 +223,7 @@
       />
     </li>
   {/each}
-</ul>
+</CardGrid>
 {#if editing && model.settingsHelp}
   {#key opens}
     <InstanceSettingsDialog bind:open={editOpen} {host} instance={editing} help={model.settingsHelp} />

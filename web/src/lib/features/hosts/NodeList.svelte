@@ -6,6 +6,7 @@
   import Close from "@tabler/icons-svelte/icons/x";
   import Check from "@tabler/icons-svelte/icons/circle-check";
   import Pencil from "@tabler/icons-svelte/icons/pencil";
+  import CardGrid from "#lib/components/CardGrid.svelte";
   import EntityCard from "#lib/components/EntityCard.svelte";
   import StatusDot from "#lib/components/StatusDot.svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -80,7 +81,7 @@
     host.status === "ok" || (editing === host.id && !!error) || !!updateError[host.id] || !!host.error;
 </script>
 
-<ul class="grid gap-3" aria-label="Nodes">
+<CardGrid aria-label="Nodes">
   {#each hosts as h (h.id)}
     {#snippet title()}{h.name}{/snippet}
     {#snippet titleEditor()}
@@ -212,5 +213,5 @@
       />
     </li>
   {/each}
-</ul>
+</CardGrid>
 <ConfirmDialog bind:ask />

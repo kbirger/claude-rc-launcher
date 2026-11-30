@@ -208,3 +208,8 @@ test("Cancel in the dialog does not call onupdate", async () => {
   flushSync();
   expect(onupdate).not.toHaveBeenCalled();
 });
+
+test("the node cards sit in a card grid", () => {
+  const item = show({});
+  expect(item.querySelector('ul[aria-label="Nodes"]')!.parentElement!.classList).toContain("@container/cards");
+});
