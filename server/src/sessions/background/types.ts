@@ -19,7 +19,6 @@ export interface BackgroundTarget {
 
 /** The steps that every platform shares and that a platform may need for its own pieces. */
 export interface BackgroundCommon {
-  findProcess: () => Promise<LiveProcess | undefined>;
   stillLive: () => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
   run: Runner;

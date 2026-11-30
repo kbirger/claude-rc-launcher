@@ -140,8 +140,6 @@ describe("the SSH parts of a node on Linux", () => {
     const { ssh } = build([instance(ID1, true)]);
     await ssh.start();
     expect(chowns).toContainEqual([join(dir, ID1), 999, 998]);
-    expect(defined(ssh.ssh).resolveUser?.(ID1)).toEqual({ uid: 999, gid: 998 });
-    expect(defined(ssh.ssh).resolveUser?.("ffffffffffff")).toBeUndefined();
     await ssh.stop();
   });
 

@@ -15,7 +15,7 @@ export interface LocalSshOptions extends NodeSshOptions {
 }
 
 export interface LocalSsh extends NodeSsh {
-  /** The in-process client for the host `local`. Missing only for a wiring with no grant routes. The Linux one has them. */
+  /** The in-process client for the host `local`. `createLocalSsh` always sets it. */
   client?: HostClient;
 }
 
@@ -56,7 +56,6 @@ export function localHostClient(router: Hono, host = LOCAL_HOST): HostClient {
 export function createLocalSsh(options: LocalSshOptions): LocalSsh {
   // The folder guard for tests is in `createNodeSsh`.
   const node = createNodeSsh(options);
-  if (!node.ssh) return node;
   const api = new Hono();
   // The same order as a node: the managed routes first, and a path they do not know falls through to the grant router.
   api.route("/ssh", sshManagedApi(node.sshManaged));

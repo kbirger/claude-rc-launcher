@@ -1,4 +1,3 @@
-import { SSH_RUN_DIR } from "../../instances";
 import { bunRunner } from "../../shared/runner";
 import { newPipeName, pipeTransport, currentUserSid } from "../../win/pipe";
 import { checkSshClientHere } from "../../win/sshclient";
@@ -20,6 +19,8 @@ import type { NodeSsh, NodeSshOptions } from "./wiring";
 // do not contain it or the win/ files that it imports.
 
 export interface WindowsSshOptions extends NodeSshOptions {
+  /** The top folder for SSH files. index.win.ts gives a folder in the data folder of the node. */
+  dir: string;
   /** The link to the instances. The wiring fills it in. */
   bridge: WinSshBridge;
   /** The SSH client check. Default: the real check. */
@@ -54,8 +55,7 @@ export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
       sshdSettled: () => Promise.resolve(),
     };
 
-  const { bridge, events } = options;
-  const dir = options.dir ?? SSH_RUN_DIR;
+  const { bridge, events, dir } = options;
   const log =
     options.log ??
     ((line: string) => {

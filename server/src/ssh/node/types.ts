@@ -12,8 +12,6 @@ export interface SshNodeOptions {
   dir: string;
   events: NodeEvents;
   broker: SshBroker;
-  /** The user and group of an instance. When both are known, the files of its grants belong to them. */
-  resolveUser?: (instanceId: string) => { uid: number; gid: number } | undefined;
   /** The host keys of a server as `<type> <base64>` lines. */
   keyscan?: (address: string, port: number) => Promise<string[]>;
   probe?: (config: string, targetId: string) => Promise<{ code: number; stderr: string }>;

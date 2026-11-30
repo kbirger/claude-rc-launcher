@@ -20,6 +20,7 @@ import { FrameReader } from "../../../src/ssh/FrameReader";
 import { grantConfig, knownHostsLine } from "../../../src/ssh/node/grantconfig";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import { LinuxGrantPlatform } from "../../../src/ssh/node/LinuxGrantPlatform";
+import type { LinuxGrantPlatformOptions } from "../../../src/ssh/node/LinuxGrantPlatform";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
 
@@ -127,10 +128,12 @@ let seen: NodeEvent[];
 let broker: SshBroker;
 let app: ReturnType<typeof createNodeApp>;
 let probes: { config: string; targetId: string }[];
-let extra: Partial<SshNodeOptions>;
+/** Options of the grant routes, and the owner lookup that goes to the Linux grant platform. */
+type Extra = Partial<SshNodeOptions> & Pick<LinuxGrantPlatformOptions, "resolveUser">;
+let extra: Extra;
 
 /** The platform of today for a Linux node: the folder, and the user and chown of the test. */
-function linuxPlatform(options: Partial<SshNodeOptions>, folder = dir): LinuxGrantPlatform {
+function linuxPlatform(options: Extra, folder = dir): LinuxGrantPlatform {
   return new LinuxGrantPlatform({
     dir: folder,
     ...(options.resolveUser ? { resolveUser: options.resolveUser } : {}),

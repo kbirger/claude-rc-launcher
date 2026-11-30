@@ -5,7 +5,6 @@ import type { BackgroundCommon } from "../../../src/sessions/background/types";
 import { HostPlatform } from "../../../src/shared/HostPlatform";
 
 const common: BackgroundCommon = {
-  findProcess: () => Promise.resolve(undefined),
   stillLive: () => Promise.resolve(false),
   sleep: () => Promise.resolve(),
   run: () => Promise.resolve({ code: 0, stdout: "", stderr: "" }),

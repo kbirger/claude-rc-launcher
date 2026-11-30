@@ -82,6 +82,9 @@ export interface NodeSsh {
 /** Builds the SSH parts of a node. The entry point picks one: `createNodeSsh` on Linux, `createWindowsSsh` on Windows. */
 export type NodeSshFactory = (options: NodeSshOptions) => NodeSsh;
 
+/** The SSH parts of a Linux node. It always has the grant routes. */
+export type LinuxNodeSsh = NodeSsh & { ssh: SshNodeOptions };
+
 /** The identity of an account of the machine: its home and a uid and gid that are always set. Rejects an unknown account with a 400. */
 export function accountIdentity(
   cfg: Config,
@@ -129,7 +132,7 @@ export async function removeGrantFiles(dir: string): Promise<void> {
 }
 
 /** The SSH wiring of a Linux node. SSH requests always work there, so `sshUsable` always resolves true. */
-export function createNodeSsh(options: NodeSshOptions): NodeSsh {
+export function createNodeSsh(options: NodeSshOptions): LinuxNodeSsh {
   // `start` removes grant files below the folder. A test that forgets the folder would reach the live one of the machine.
   if (process.env.NODE_ENV === "test" && options.dir === undefined)
     throw new Error("createNodeSsh needs a dir under test: the default folder is the live one of the machine");
@@ -310,7 +313,6 @@ export function createNodeSsh(options: NodeSshOptions): NodeSsh {
     dir,
     events,
     broker,
-    resolveUser: (instanceId) => owners.get(instanceId),
     ...(options.chown ? { chown: options.chown } : {}),
     grantPlatform: new LinuxGrantPlatform({
       dir,

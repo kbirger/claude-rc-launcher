@@ -217,7 +217,7 @@ export function sessionApi(deps: SessionApiDeps): Hono {
         ...(target.identity ? { identity: target.identity } : {}),
       },
       instances,
-      { findProcess, stillLive, sleep, run },
+      { stillLive, sleep, run },
     );
     if (pieces) return { ...pieces, findProcess, lockKey };
     throw unavailable;

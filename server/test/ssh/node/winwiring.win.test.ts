@@ -296,13 +296,10 @@ describe("a Windows node with SSH turned off", () => {
       events: new NodeEvents(),
       bridge: new WinSshBridge(),
       winEnabled: false,
+      dir,
       ...extra,
     });
   }
-
-  test("needs no dir", () => {
-    expect(() => build()).not.toThrow();
-  });
 
   test("has no grant routes and answers 501, but keeps the managed routes", async () => {
     const ssh = build([], { dir });

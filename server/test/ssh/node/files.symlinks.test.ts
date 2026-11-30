@@ -73,7 +73,6 @@ describe("POST /grants never follows a link in the instance folder", () => {
       events,
       broker: new SshBroker({ events }),
       chown,
-      resolveUser: () => OWNER,
       grantPlatform: new LinuxGrantPlatform({ dir, chown, resolveUser: () => OWNER }),
       probe: () => Promise.resolve({ code: 0, stderr: "" }),
     });
