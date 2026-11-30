@@ -91,7 +91,7 @@ describe("Windows node config", () => {
     expect(winProblems(node({ instance: { nope: 1 } }))).toContain("unknown key instance.nope");
   });
 
-  test("the same file without the windows option keeps the Linux behavior", () => {
+  test("the same file without defaults keeps the Linux behavior", () => {
     const config = parseConfig(node({ instance: { scope: "user", service_user: "alice" } }), io);
     expect(config.scope).toBe("user");
     expect(config.serviceHome).toBe("/home/alice");

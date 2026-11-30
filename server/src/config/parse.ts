@@ -288,6 +288,9 @@ function parseHosts(tbl: Tbl): HostConfig[] {
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /** What an entry point supplies to the parser: the defaults and the refusals of the platform the config is for. */
+/** The state folder of a hub. A hub runs on Linux only, so this value does not depend on the platform defaults. */
+const HUB_STATE_DIR = "/var/lib/claude-rc-launcher";
+
 export interface ConfigDefaults {
   /** The name in error messages, for example "Windows". */
   readonly name: string;
@@ -295,6 +298,7 @@ export interface ConfigDefaults {
   readonly hubAllowed: boolean;
   /** [instance] keys that are an error on this platform. */
   readonly refusedInstanceKeys: readonly string[];
+  /** The node state folder, the default of tls.state_dir. */
   readonly stateDir: string;
   serviceUser(): string;
   serviceHome(user: string): string;
@@ -311,7 +315,7 @@ export const LINUX_CONFIG_DEFAULTS: ConfigDefaults = {
   mode: "hub",
   hubAllowed: true,
   refusedInstanceKeys: [],
-  stateDir: "/var/lib/claude-rc-launcher",
+  stateDir: HUB_STATE_DIR,
   serviceUser: () => "root",
   serviceHome: (user) => (user === "root" ? "/root" : `/home/${user}`),
   claudeBin: (home) => `${home}/.local/bin/claude`,
@@ -444,7 +448,7 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions = {})
     tbl.skip("hub_auth");
   }
 
-  const stateDir = (mode === "hub" ? tbl.absStr("state_dir") : undefined) ?? defaults.stateDir;
+  const stateDir = (mode === "hub" ? tbl.absStr("state_dir") : undefined) ?? HUB_STATE_DIR;
   const cliAuth = mode === "hub" ? parseCliAuth(tbl) : undefined;
   const hosts = mode === "hub" ? parseHosts(tbl) : [];
   const ua = mode === "hub" ? tbl.table("user_auth") : undefined;
