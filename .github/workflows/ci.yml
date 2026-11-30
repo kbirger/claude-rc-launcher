@@ -25,6 +25,17 @@ jobs:
       - run: bun run --cwd web check
       - run: bun run test
       - run: bun run build
+      # The Linux binary must hold no Windows code. reg.exe comes from win/clients.ts, and openssh-ssh-agent is a value
+      # in win/pipe.ts. server/test/platform-boundary.test.ts checks the imports, and this step checks the binary.
+      - name: The Linux binary holds no Windows code
+        run: |
+          test -s dist/claude-rc-launcher || { echo "dist/claude-rc-launcher is missing"; exit 1; }
+          for marker in reg.exe openssh-ssh-agent; do
+            if grep -aqF "$marker" dist/claude-rc-launcher; then
+              echo "dist/claude-rc-launcher contains $marker, a string of the Windows code in server/src/win/"
+              exit 1
+            fi
+          done
 
   # The Windows node: its PowerShell scripts (installer, launcher) only run on Windows, and the build must work there.
   windows:
@@ -44,5 +55,5 @@ jobs:
           server/test/instances/ChangeLock.test.ts server/test/instances/settings.test.ts
           server/test/shared/PathRules.test.ts
           server/test/win/WinBackground.test.ts server/test/win/clients.test.ts
-          server/test/ssh/node/winwiring.win.test.ts
+          server/test/ssh/node/winwiring.win.test.ts server/test/platform-boundary.test.ts
       - run: bun run build:win

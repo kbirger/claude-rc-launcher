@@ -10,7 +10,7 @@ Inside a feature folder:
 - `api/` holds the route files. A route file parses a request, calls one method of a service and maps the result to a status. It holds no business logic.
 - The service classes, the stores and the domain types sit in the feature folder. When a feature has more than one part of the system, use a subfolder named after the part, such as `hub/` and `node/`.
 - Platform code that differs by operating system sits behind an interface, in its own folder or files.
-- `index.ts` lists what other features may import.
+- `index.ts` lists what other features can import.
 
 These files stay at the top of `server/src/`:
 
@@ -19,11 +19,13 @@ These files stay at the top of `server/src/`:
 
 `win/` is a platform folder, not a feature. It holds the code that runs only on Windows. It has no `index.ts`: a feature imports a `win/` file directly. In `ssh/node/`, only `winwiring.ts` and `WindowsGrantPlatform.ts` import `win/` files. Only `index.win.ts` imports `winwiring.ts`, so the Linux binaries do not contain the Windows SSH code. Never export a Windows wiring file from `ssh/index.ts`.
 
+Code outside `win/` reads the platform only through `shared/HostPlatform.ts` and `shared/PathRules.ts`. The lint checks this. It also lets the composition root read `process.platform`. `server/test/platform-boundary.test.ts` checks that `index.ts` reaches no Windows file through value imports. When it fails, it prints the import chain.
+
 When you add a file, look for its feature folder first. Create a new feature folder only for a new feature.
 
 ## File names
 
-- A file holds one main class. Name the file after the class, in PascalCase: `SshTargetService.ts` holds `SshTargetService`. A small type, an error type or an options type for that class may stay in the same file.
+- A file holds one main class. Name the file after the class, in PascalCase: `SshTargetService.ts` holds `SshTargetService`. A small type, an error type or an options type for that class can stay in the same file.
 - If a file needs two classes, make two files.
 - A file with no class is named for what it holds, in lowercase: `addresses.ts`, `grammar.ts`. One function that serves one class stays in that class file.
 - These generic names are allowed: `index.ts`, `types.ts`, `errors.ts` and `constants.ts`. A feature folder has at most one of each.
@@ -36,7 +38,7 @@ When you add a file, look for its feature folder first. Create a new feature fol
 - `shared/` never imports a feature.
 - Hub-only code never imports node-only code, and node-only code never imports hub-only code. In `ssh/`, this means `hub/` and `node/`.
 
-Put code in `shared/` only when two features need it and it knows nothing about either of them.
+If fewer than two features need the code, or the code knows about one of them, keep it out of `shared/`.
 
 `eslint.config.js` checks the import rules and the main file name rules. In the lint, `shared/` imports nothing outside `shared/`. The lint also stops import cycles with `import-x/no-cycle`. That rule ignores type-only imports. The config lists three exceptions, each with its reason.
 

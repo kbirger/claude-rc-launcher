@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { readFile, readlink, realpath, stat } from "node:fs/promises";
-import { posix } from "node:path";
 import { asUser } from "../../shared/asuser";
 import type { Identity } from "../../shared/asuser";
+import { PathRules } from "../../shared/PathRules";
 import { within } from "../../shared/paths";
 import { bunRunner } from "../../shared/runner";
 import type { Runner } from "../../shared/runner";
@@ -118,7 +118,7 @@ export function claudeProcessCheck(options: {
     if (options.uid !== undefined && (await reads.ownerOf(pid)) !== options.uid) return false;
     const [exe, bin] = await Promise.all([reads.exeOf(pid), reads.realpath(options.claudeBin)]);
     if (exe === undefined || bin === undefined) return false;
-    const dir = posix.dirname(bin);
+    const dir = PathRules.for("posix").dirname(bin);
     return exe !== dir && within(exe, dir);
   };
 }

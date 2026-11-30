@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from "node:os";
 import path from "node:path";
 import type { Config } from "../config";
+import { HostPlatform } from "../shared/HostPlatform";
 import { VERSION } from "../shared/version";
 import { readRegisteredClients } from "./installs";
 import type { RunResult } from "./release";
@@ -154,7 +155,7 @@ export function realUpdateEnv(cfg: Pick<Config, "serviceHome" | "scope">, fs: Re
       const dir = path.dirname(item);
       if (path.basename(dir).startsWith(TEMP_PREFIX)) rmSync(dir, { recursive: true, force: true });
     },
-    platform: process.platform,
+    platform: HostPlatform.current().name,
     arch: process.arch,
     execPath: process.execPath,
     version: VERSION,

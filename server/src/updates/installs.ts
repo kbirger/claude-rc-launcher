@@ -1,4 +1,6 @@
-import path from "node:path";
+import { PathRules } from "../shared/PathRules";
+
+const POSIX = PathRules.for("posix");
 
 /** Where the Linux installers record the claude-rc clients they put on this machine. Windows uses a registry value. */
 export function registryPath(_platform?: string, _env?: Record<string, string | undefined>): string {
@@ -50,7 +52,7 @@ export function readRegisteredClients(io: RegistryIo, log: (line: string) => voi
   try {
     const st = io.stat(file);
     if (!st) return [];
-    const dir = path.posix.dirname(file);
+    const dir = POSIX.dirname(file);
     const dst = io.stat(dir);
     const bad =
       untrusted(file, st, S_IFREG, "a regular file") ??
@@ -109,8 +111,8 @@ function parse(text: string): string[] {
 /** Whether `entry` is an acceptable client path: no control characters, absolute, no `..`, named claude-rc. */
 function validEntry(entry: string): boolean {
   if (!entry || /[^\P{Cc}\u007f-\u009f]/u.test(entry)) return false;
-  if (!path.posix.isAbsolute(entry)) return false;
+  if (!POSIX.isAbsolute(entry)) return false;
   if (entry.endsWith("/")) return false;
   if (entry.split("/").includes("..")) return false;
-  return path.posix.basename(entry) === "claude-rc";
+  return POSIX.basename(entry) === "claude-rc";
 }
