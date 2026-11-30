@@ -323,3 +323,38 @@ test("a new node's session without an origin gets the generic reason", () => {
   );
   expect(item.querySelector("[data-session-reason]")!.textContent).toBe("This session has no action here.");
 });
+
+const FILES = '[aria-label="Session files"]';
+const links = (item: HTMLElement) => [...item.querySelectorAll("a")].map((link) => link.textContent!.trim());
+
+function showWith(props: { back?: boolean; split?: boolean; file?: string }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["all-sessions"], {
+    sessions: [row("s1", "h", "i", "one")],
+    hosts: [{ id: "h", name: "h", status: "ok" }],
+  });
+  const target = document.createElement("div");
+  document.body.append(target);
+  const item = mount(SessionViewHarness, { target, props: { view: "touched", client, ...props } });
+  open.push(() => unmount(item));
+  flushSync();
+  return target;
+}
+
+test("back=false hides Back to sessions", () => {
+  expect(links(showWith({ back: true }))).toContain("Back to sessions");
+  document.body.innerHTML = "";
+  expect(links(showWith({ back: false }))).not.toContain("Back to sessions");
+});
+
+test("split with an open file shows the file tabs next to the preview", () => {
+  const item = showWith({ split: true, file: "src/a.ts" });
+  expect(item.querySelector(FILES)).not.toBeNull();
+  expect(links(item)).toContain("Back to touched files");
+});
+
+test("without split an open file hides the file tabs", () => {
+  const item = showWith({ file: "src/a.ts" });
+  expect(item.querySelector(FILES)).toBeNull();
+  expect(links(item)).toContain("Back to touched files");
+});
