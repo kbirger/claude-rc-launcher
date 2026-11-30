@@ -1,4 +1,5 @@
 // What other features may import from updates. A feature imports updates/ only through this file.
+export type { DefinitionStatus } from "./definition";
 export type { LatestRelease } from "./latest";
 export { realUpdateEnv } from "./realupdate";
 export { downloadAsset, RELEASE_TAG_RE, ReleaseError, sha256 } from "./release";

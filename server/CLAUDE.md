@@ -17,9 +17,13 @@ These files stay at the top of `server/src/`:
 - The entry points `index.ts`, `index.win.ts`, `hubmain.ts` and `nodemain.ts`, and `app.ts`, which mounts the routers. Together they are the composition root.
 - `roles.ts` and `serve.ts`. Many features use them, so they are in no feature.
 
-`win/` is a platform folder, not a feature. It holds the code that runs only on Windows. It has no `index.ts`: a feature imports a `win/` file directly. In `ssh/node/`, only `winwiring.ts` and `WindowsGrantPlatform.ts` import `win/` files. Only `index.win.ts` imports `winwiring.ts`, so the Linux binaries do not contain the Windows SSH code. Never export a Windows wiring file from `ssh/index.ts`.
+`platform/linux/` and `platform/windows/` are driver folders, not features. Each holds the code that runs only on one operating system. Each has an `index.ts`, and the entry point of the platform picks the driver: `index.ts` for Linux and `index.win.ts` for Windows. These rules hold for the folders:
 
-Code outside `win/` reads the platform only through `shared/HostPlatform.ts` and `shared/PathRules.ts`. The lint checks this. It also lets the composition root read `process.platform`. `server/test/platform-boundary.test.ts` checks that `index.ts` reaches no Windows file through value imports. When it fails, it prints the import chain.
+- (i) Only `index.ts` imports `platform/linux/`, and only `index.win.ts` imports `platform/windows/`. Each imports the folder only through its `index.ts`. Type imports count too. Tests are exempt. The Linux binaries then do not contain the Windows code.
+- (j) `platform/linux/` never imports `platform/windows/`, and `platform/windows/` never imports `platform/linux/`.
+- (k) A platform folder imports a feature only through the `index.ts` of the feature. It can import `shared/` files and `platform/driver.ts`.
+
+Code outside `platform/` reads the platform only through `shared/HostPlatform.ts` and `shared/PathRules.ts`. The lint checks this. It also lets the composition root read `process.platform`. `server/test/platform-boundary.test.ts` walks the value imports from both entry points. It checks that `index.ts` reaches no Windows file and that `index.win.ts` reaches no file under `platform/linux/`. When it fails, it prints the import chain.
 
 When you add a file, look for its feature folder first. Create a new feature folder only for a new feature.
 
@@ -34,7 +38,7 @@ When you add a file, look for its feature folder first. Create a new feature fol
 ## Imports
 
 - `api/` can import services. A service must never import `api/`. Only the `api/` folder of the same feature and the composition root import an `api/` file.
-- A feature imports another feature only through its `index.ts`. `win/`, `roles.ts` and `serve.ts` also import a feature only through its `index.ts`. The composition root and the tests are exempt. `cli/` is a separate package, and these rules do not apply to it.
+- A feature imports another feature only through its `index.ts`. The platform folders, `roles.ts` and `serve.ts` also import a feature only through its `index.ts`. The composition root and the tests are exempt. `cli/` is a separate package, and these rules do not apply to it.
 - `shared/` never imports a feature.
 - Hub-only code never imports node-only code, and node-only code never imports hub-only code. In `ssh/`, this means `hub/` and `node/`.
 

@@ -43,7 +43,7 @@ import { defaultRunner } from "./ssh/hub/maintenance";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "./ssh/hub/notify";
 import { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import { SshService } from "./ssh/hub/SshService";
-import type { NodeSshOptions } from "./ssh/node/wiring";
+import type { NodeSshOptions } from "./ssh/node/types";
 import { TargetStore } from "./ssh/TargetStore";
 import { updateJournal } from "./updates/journal";
 import { createLatestRelease } from "./updates/latest";

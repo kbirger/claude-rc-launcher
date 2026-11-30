@@ -62,7 +62,7 @@ describe("rule (a): another feature only through its index.ts", () => {
     await fails("server/src/sessions/x.ts", 'export * from "../auth/user";', imports, FEATURE);
     await fails("server/src/ssh/node/x.ts", 'import { A } from "../../sessions/Session";', imports, FEATURE);
     await fails("server/src/hosts/api/x.ts", 'import { A } from "../../sessions/api/all";', imports, FEATURE);
-    await fails("server/src/win/x.ts", 'import { A } from "../ssh/node/wiring";', imports, FEATURE);
+    await fails("server/src/platform/windows/x.ts", 'import { A } from "../../ssh/node/wiring";', imports, FEATURE);
     await fails("server/src/roles.ts", 'import type { A } from "./auth/user";', imports, FEATURE);
   });
 
@@ -90,14 +90,13 @@ describe("rule (a): another feature only through its index.ts", () => {
     await fails("server/src/ssh/hub/stores/deep/X.ts", 'import { A } from "../../../../auth/user";', imports, FEATURE);
   });
 
-  test("an index, shared/, win/, roles.ts and the own feature pass", async () => {
+  test("an index, shared/, roles.ts and the own feature pass", async () => {
     await passes(
       "server/src/sessions/x.ts",
       [
         'import { A } from "../ssh";',
         'import { B } from "../ssh/index";',
         'import { C } from "../shared/HttpError";',
-        'import { D } from "../win/pipe";',
         'import { E } from "../roles";',
         'import { F } from "./Session";',
         'import { G } from "node:fs";',
@@ -328,9 +327,9 @@ describe("platform rules (g) and (h) with the real eslint.config.js", () => {
     expect(await platformProblems("server/src/shared/PathRules.ts")).toEqual(ALL_PLATFORM);
   });
 
-  test("win/ may do both", async () => {
-    expect(await platformProblems("server/src/win/pipe.ts")).toEqual([]);
-    expect(await platformProblems("server/src/win/WinInstances.ts")).toEqual([]);
+  test("platform/windows/ may do both", async () => {
+    expect(await platformProblems("server/src/platform/windows/pipe.ts")).toEqual([]);
+    expect(await platformProblems("server/src/platform/windows/WinInstances.ts")).toEqual([]);
   });
 });
 
@@ -425,9 +424,9 @@ describe("platform rules (g) and (h): other import names and other object names"
     expect(await platformProblems("server/src/shared/PathRules.ts")).toEqual(PLATFORM_FORMS);
   });
 
-  test("win/ may do both", async () => {
-    expect(await platformProblems("server/src/win/pipe.ts")).toEqual([]);
-    expect(await platformProblems("server/src/win/WinInstances.ts")).toEqual([]);
+  test("platform/windows/ may do both", async () => {
+    expect(await platformProblems("server/src/platform/windows/pipe.ts")).toEqual([]);
+    expect(await platformProblems("server/src/platform/windows/WinInstances.ts")).toEqual([]);
   });
 });
 

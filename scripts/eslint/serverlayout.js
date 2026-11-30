@@ -13,7 +13,7 @@ const SRC = "server/src";
 export const COMPOSITION_ROOT = ["index", "index.win", "hubmain", "nodemain", "app"].map((name) => `${SRC}/${name}.ts`);
 
 // Folders that have no index.ts. A feature imports their files directly.
-const OPEN_FOLDERS = new Set(["shared", "win"]);
+const OPEN_FOLDERS = new Set(["shared"]);
 
 // The path of a file below server/src as segments, or null for a file outside server/src.
 function srcSegments(filename) {
