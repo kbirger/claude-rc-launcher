@@ -129,7 +129,51 @@ describe("the import walk", () => {
   });
 });
 
+/** True for a file under platform/linux/. */
+function isLinuxPlatformFile(file: SrcFile): boolean {
+  return file.startsWith("platform/linux/");
+}
+
+/** The chains of the files under platform/linux/ that the walk reaches, one line each. */
+function linuxChains(entry: SrcFile): string[] {
+  return [...walk(entry)]
+    .filter(([file]) => isLinuxPlatformFile(file))
+    .map(([, chain]) => chain.join(" -> "))
+    .sort();
+}
+
+// The Linux files that index.win.ts still reaches. Each task of the platform-folders refactor that moves one of
+// them under platform/linux/ or cuts its import from the Windows side removes its entry. The list ends empty and
+// then goes away. Until then this test fails when a file leaves the walk, so no entry stays by mistake.
+const LINUX_DEBT: readonly string[] = [
+  "instances/InstanceService.ts",
+  "instances/daemonunit.ts",
+  "instances/owner.ts",
+  "instances/trust.ts",
+  "instances/unit.ts",
+  "sessions/background/LinuxBackground.ts",
+  "sessions/background/linux.ts",
+  "ssh/node/LinuxGrantPlatform.ts",
+  "ssh/node/LinuxSshdMachine.ts",
+  "ssh/node/SshControl.ts",
+  "ssh/node/sshdcommand.ts",
+  "ssh/node/wiring.ts",
+  "updates/installs.ts",
+  "updates/realupdate.ts",
+  "updates/serviceupdate.ts",
+];
+
 describe("the platform boundary", () => {
+  test("index.win.ts reaches no file under platform/linux/", () => {
+    expect(linuxChains("index.win.ts")).toEqual([]);
+  });
+
+  test("index.win.ts still reaches exactly the listed Linux debt", () => {
+    const reached = [...walk("index.win.ts").keys()].filter((file) => LINUX_DEBT.includes(file));
+
+    expect(reached.sort()).toEqual([...LINUX_DEBT].sort());
+  });
+
   test("index.ts reaches no Windows file through value imports", () => {
     expect(windowsChains("index.ts")).toEqual([]);
   });
