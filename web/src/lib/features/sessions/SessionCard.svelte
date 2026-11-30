@@ -22,6 +22,7 @@
     stopOffer,
     worktreeName,
   } from "./format";
+  import { STOP_RED } from "./actions";
 
   // One row of the session list: the name, the state, the node and the instance, and the details.
   // `where` shows the node and the instance. The list of one instance turns it off: its heading already says it.
@@ -155,6 +156,7 @@
       size="icon"
       disabled={busy}
       onclick={() => onstop?.(session)}
+      class={STOP_RED}
       aria-label={stopLabel}
       title={stopLabel}
     >

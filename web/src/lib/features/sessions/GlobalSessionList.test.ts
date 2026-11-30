@@ -446,6 +446,11 @@ test("play on a live session asks first", async () => {
   expect(startBackground).toHaveBeenCalledWith("local", "0123456789ab", "s1", true);
 });
 
+test("the stop button is red, as Stop of an instance is", () => {
+  const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }), { canWrite: true });
+  expect(button(item, STOP)!.classList).toContain("text-destructive");
+});
+
 test("a writer sees stop on a background session", async () => {
   stopSession.mockResolvedValue({});
   const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }), { canWrite: true });

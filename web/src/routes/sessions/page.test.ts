@@ -80,6 +80,13 @@ test("a wide screen shows the list and the open session", () => {
   expect(links(item)).not.toContain("Back to sessions");
 });
 
+test("the list pane has room on its sides for the card borders and the selection ring", () => {
+  wide();
+  const pane = filter(show())!.closest(".overflow-y-auto")!;
+  expect(pane.classList).toContain("px-1");
+  expect(pane.classList).toContain("pb-1");
+});
+
 test("a narrow screen shows only the open session", () => {
   vi.stubGlobal("matchMedia", undefined);
   const item = show();

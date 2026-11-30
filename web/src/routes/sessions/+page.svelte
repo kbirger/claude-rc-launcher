@@ -49,7 +49,7 @@
   <!-- The list stays mounted when the open session changes: it is outside the key of the view. -->
   <div class="grid grid-cols-[24rem_minmax(0,1fr)] gap-6">
     <div
-      class="sticky top-[max(env(safe-area-inset-top),var(--header-h))] max-h-[calc(100dvh-var(--header-h)-2rem)] min-w-0 self-start overflow-y-auto"
+      class="sticky top-[max(env(safe-area-inset-top),var(--header-h))] max-h-[calc(100dvh-var(--header-h)-2rem)] min-w-0 self-start overflow-y-auto px-1 pb-1"
     >
       <GlobalSessionList
         pane

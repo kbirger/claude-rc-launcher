@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import ArrowLeft from "@tabler/icons-svelte/icons/arrow-left";
+  import CloseIcon from "@tabler/icons-svelte/icons/x";
   import ExternalLink from "@tabler/icons-svelte/icons/external-link";
   import GitBranch from "@tabler/icons-svelte/icons/git-branch";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -32,7 +33,7 @@
   } from "./format";
   import { allSessionsQuery } from "./queries";
   import { startBackground, stopSession } from "./api";
-  import { actionError, restartAsk, stopSuccess } from "./actions";
+  import { STOP_RED, actionError, restartAsk, stopSuccess } from "./actions";
 
   // `touched`, `changed` and `folder` are the tabs of the Files section. `permissions` and `blocked` are the tabs of the Permissions section.
   type View = "touched" | "changed" | "folder" | "permissions" | "blocked";
@@ -218,17 +219,29 @@
   </Tabs.Root>
 {/snippet}
 
-<div class="grid grid-cols-[minmax(0,1fr)] gap-3">
+<div class="relative grid grid-cols-[minmax(0,1fr)] gap-3">
   <!-- A file preview needs the room: it has its own Back button, so the session header is left out while a file is open. -->
   {#if !abs && !file}
     {#if back}
       <Button variant="ghost" size="sm" class="-ml-2 h-8 w-fit px-2 text-muted-foreground" href="/sessions">
         <ArrowLeft aria-hidden="true" />Back to sessions
       </Button>
+    {:else}
+      <!-- On a wide screen the list stays on the left, so the session closes instead of going back. -->
+      <Button
+        variant="ghost"
+        size="icon-touch"
+        class="absolute -top-2 right-0"
+        href="/sessions"
+        aria-label="Close session"
+        title="Close session"
+      >
+        <CloseIcon aria-hidden="true" />
+      </Button>
     {/if}
     {#if summary}
       {@const wt = worktreeName(summary.root)}
-      <header class="grid gap-1">
+      <header class="grid gap-1 {back ? '' : 'pr-12'}">
         <h2 class="font-heading text-xl leading-tight font-semibold [overflow-wrap:anywhere]">
           {sessionTitle(summary) ?? "Untitled session"}
         </h2>
@@ -278,6 +291,7 @@
               size="icon"
               disabled={busy}
               onclick={stopClick}
+              class={STOP_RED}
               aria-label={stopLabel}
               title={stopLabel}
             >

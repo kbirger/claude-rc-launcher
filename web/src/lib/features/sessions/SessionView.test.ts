@@ -224,6 +224,11 @@ const STOP = "Stop this session";
 const STOP_SERVER = "Stop this session. It starts again when someone opens it.";
 const stopButton = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
+test("the stop button is red, as Stop of an instance is", () => {
+  show(withSession({ live: { status: "idle", remoteControl: true, background: true } }), client(), true);
+  expect(stopButton(STOP)!.classList).toContain("text-destructive");
+});
+
 test("a background session can be stopped", async () => {
   stopSession.mockResolvedValue({ stopped: true });
   show(withSession({ live: { status: "idle", remoteControl: true, background: true } }), client(), true);
@@ -345,6 +350,15 @@ test("back=false hides Back to sessions", () => {
   expect(links(showWith({ back: true }))).toContain("Back to sessions");
   document.body.innerHTML = "";
   expect(links(showWith({ back: false }))).not.toContain("Back to sessions");
+});
+
+test("back=false shows a Close button that leads to the session list", () => {
+  const close = showWith({ back: false }).querySelector<HTMLAnchorElement>('a[aria-label="Close session"]');
+  expect(close).not.toBeNull();
+  expect(close!.getAttribute("href")).toBe("/sessions");
+  expect(close!.getAttribute("title")).toBe("Close session");
+  document.body.innerHTML = "";
+  expect(showWith({ back: true }).querySelector('a[aria-label="Close session"]')).toBeNull();
 });
 
 test("split with an open file shows the file tabs next to the preview", () => {
