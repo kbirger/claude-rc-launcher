@@ -5,7 +5,7 @@ export { downloadAsset, installWithBackup, RELEASE_TAG_RE, ReleaseError, restore
 export type { ReleaseIo } from "./release";
 export { parseUpdateRequest } from "./requests";
 export type { UpdateTracker } from "./tracker";
-export { createClientVersions, parseVersion, UpdateRefused } from "./updater";
+export { CLIENT, createClientVersions, parseVersion, UpdateRefused } from "./updater";
 export type {
   ClientLookup,
   ClientResult,

@@ -82,7 +82,7 @@ describe("node app", () => {
     release();
     expect((await (await n1).json()).clients).toEqual([{ path: "/p", version: "1.0.0" }]);
     expect((await (await n2).json()).clients).toEqual([{ path: "/p", version: "1.0.0" }]);
-    expect(starts).toBe(2); // sharing one lookup is createClientVersions' job (see platform/linux/update.test.ts)
+    expect(starts).toBe(2); // sharing one lookup is createClientVersions' job (see updates/updater.test.ts)
   });
   test("a throwing client lookup gives 200 and no clients field", async () => {
     const a = createNodeApp({ sshUsable, cfg, instances, auth, clientVersions: async () => { throw new Error("boom"); } });

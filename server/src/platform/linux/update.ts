@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { RunResult } from "../../shared/runner";
 import {
+  CLIENT,
   downloadAsset,
   installWithBackup,
   parseVersion,
@@ -19,7 +20,6 @@ export const SERVICE_UNIT_PATH = `/etc/systemd/system/${SERVICE_UNIT}.service`;
 /** The new service must stay active this long, otherwise the watchdog puts the old binary back. */
 export const STAY_ACTIVE_SECONDS = 30;
 
-const CLIENT = "claude-rc";
 const VERSION_TIMEOUT_MS = 10_000;
 
 /** What the updater needs from the machine. Commands in `run` already run as root, because the service does. */
