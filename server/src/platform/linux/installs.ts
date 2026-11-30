@@ -1,9 +1,9 @@
-import { PathRules } from "../shared/PathRules";
+import { PathRules } from "../../shared/PathRules";
 
 const POSIX = PathRules.for("posix");
 
 /** Where the Linux installers record the claude-rc clients they put on this machine. Windows uses a registry value. */
-export function registryPath(_platform?: string, _env?: Record<string, string | undefined>): string {
+export function registryPath(): string {
   return "/etc/claude-rc-launcher/installs";
 }
 
@@ -47,7 +47,7 @@ export function readRegisteredClients(io: RegistryIo, log: (line: string) => voi
     }
   };
 
-  const file = registryPath(undefined, io.env);
+  const file = registryPath();
 
   try {
     const st = io.stat(file);

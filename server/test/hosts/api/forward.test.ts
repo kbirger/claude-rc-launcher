@@ -14,7 +14,7 @@ import { ensureNodeCert } from "../../../src/hosts/tls";
 import type { Cloner } from "../../../src/instances/cloner";
 import { HttpError } from "../../../src/shared/HttpError";
 import { VERSION } from "../../../src/shared/version";
-import type { UpdateReport } from "../../../src/updates/serviceupdate";
+import type { UpdateReport } from "../../../src/updates/updater";
 import { UpdateRecord } from "../../../src/updates/UpdateRecord";
 
 /** SSH requests work on the node of these tests. */

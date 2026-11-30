@@ -4,8 +4,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../config";
-import { bunRunner } from "../../shared/runner";
-import { createClientVersions, run, runAsync } from "../../updates";
+import { bunRunner, run, runAsync } from "../../shared/runner";
+import { createClientVersions } from "../../updates";
 import type { PlatformDriver } from "../driver";
 import { windowsClientLookup } from "./clients";
 import { definitionStatus } from "./definition";

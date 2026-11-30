@@ -1,6 +1,6 @@
 import type { Presence } from "../shared/presence";
 import { normalizeVersion } from "../shared/versions";
-import type { UpdateReport } from "./serviceupdate";
+import type { UpdateReport } from "./updater";
 import type { UpdateEntry, UpdateRecord } from "./UpdateRecord";
 
 export interface UpdateTracker {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { readRegisteredClients, registryPath, resetRegistryLog } from "../../src/updates/installs";
-import type { RegistryIo } from "../../src/updates/installs";
-import { defined } from "../support";
+import { readRegisteredClients, registryPath, resetRegistryLog } from "../../../src/platform/linux/installs";
+import type { RegistryIo } from "../../../src/platform/linux/installs";
+import { defined } from "../../support";
 
 beforeEach(() => {
   resetRegistryLog();
@@ -50,8 +50,7 @@ const refused = (over: Over) => {
 
 describe("registryPath", () => {
   test("it is the Linux path", () => {
-    expect(registryPath("linux", {})).toBe(FILE);
-    expect(registryPath("darwin", {})).toBe(FILE);
+    expect(registryPath()).toBe(FILE);
   });
 });
 

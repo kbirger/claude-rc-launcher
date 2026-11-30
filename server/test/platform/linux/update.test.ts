@@ -2,18 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { sha256 } from "../../src/updates/release";
-import type { RunResult } from "../../src/updates/release";
-import {
-  clientsOf,
-  createClientVersions,
-  createServiceUpdater,
-  findClients,
-  UpdateRefused,
-  watchdogScript,
-} from "../../src/updates/serviceupdate";
-import type { UpdateEnv } from "../../src/updates/serviceupdate";
-import { rejection, defined } from "../support";
+import { clientsOf, createServiceUpdater, findClients, watchdogScript } from "../../../src/platform/linux/update";
+import type { UpdateEnv } from "../../../src/platform/linux/update";
+import { sha256 } from "../../../src/updates/release";
+import type { RunResult } from "../../../src/updates/release";
+import { createClientVersions, UpdateRefused } from "../../../src/updates/updater";
+import { rejection, defined } from "../../support";
 
 const BASE = "https://github.com/kbirger/claude-rc-launcher/releases";
 const BIN = "/usr/local/bin/claude-rc-launcher";
