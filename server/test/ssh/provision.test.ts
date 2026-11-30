@@ -96,6 +96,7 @@ describe("provisionScript", () => {
   });
 
   const hasPwsh = Bun.which("pwsh") !== null;
+  // A cold pwsh start can take seconds on a CI runner, so these tests get a longer timeout.
   test.skipIf(!hasPwsh)("the windows script parses as PowerShell", async () => {
     const nasty = `a'b $x \`n "q" ${LINE}`;
 
@@ -113,7 +114,7 @@ describe("provisionScript", () => {
       const out = await new Response(proc.stdout).text();
       expect({ code: await proc.exited, out }).toEqual({ code: 0, out: "" });
     }
-  });
+  }, 30_000);
 
   /** Run a script the way Tasks 9 and 13 deliver it: on stdin, `-Command -`. */
   async function runPwsh(
@@ -590,6 +591,7 @@ describe("provisionScript replaces an older line of the same key", () => {
     expect(provisionScript("windows", "ssh-ed25519 AAAA laptop").script).not.toContain("$matched");
   });
 
+  // A cold pwsh start can take seconds on a CI runner, so these tests get a longer timeout.
   test.skipIf(Bun.which("pwsh") === null)("the windows replace script parses as PowerShell", async () => {
     for (const options of [{}, { account: "dev.user-1" }]) {
       const { script } = provisionScript("windows", newLine, options);
@@ -605,5 +607,5 @@ describe("provisionScript replaces an older line of the same key", () => {
       const out = await new Response(proc.stdout).text();
       expect({ code: await proc.exited, out }).toEqual({ code: 0, out: "" });
     }
-  });
+  }, 30_000);
 });
