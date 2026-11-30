@@ -48,8 +48,11 @@
 {:else if open && wide.current}
   <!-- The list stays mounted when the open session changes: it is outside the key of the view. -->
   <div class="grid grid-cols-[24rem_minmax(0,1fr)] gap-6">
+    <!-- The pane scrolls on its own, which cuts off what draws outside its box: px-1 and pb-1 leave room for the card
+         borders and the selection ring. A scroll bar that takes room (Windows, Linux) gets the same room on the left
+         (scrollbar-gutter both-edges), so the cards stay centered. A scroll bar that floats (macOS, phones) takes none. -->
     <div
-      class="sticky top-[max(env(safe-area-inset-top),var(--header-h))] max-h-[calc(100dvh-var(--header-h)-2rem)] min-w-0 self-start overflow-y-auto px-1 pb-1"
+      class="sticky top-[max(env(safe-area-inset-top),var(--header-h))] max-h-[calc(100dvh-var(--header-h)-2rem)] min-w-0 self-start overflow-y-auto px-1 pb-1 [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"
     >
       <GlobalSessionList
         pane

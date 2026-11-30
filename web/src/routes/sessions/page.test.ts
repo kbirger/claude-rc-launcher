@@ -87,6 +87,13 @@ test("the list pane has room on its sides for the card borders and the selection
   expect(pane.classList).toContain("pb-1");
 });
 
+test("a scroll bar that takes room gets the same room on the left, so the cards stay centered", () => {
+  wide();
+  const pane = filter(show())!.closest(".overflow-y-auto")!;
+  expect(pane.classList).toContain("[scrollbar-gutter:stable_both-edges]");
+  expect(pane.classList).toContain("[scrollbar-width:thin]");
+});
+
 test("a narrow screen shows only the open session", () => {
   vi.stubGlobal("matchMedia", undefined);
   const item = show();
