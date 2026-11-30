@@ -1,6 +1,6 @@
 // Checks a compiled binary for the strings of the Windows code. Usage: bun scripts/ci/binary-markers.ts absent|present <binary>
 // The Linux binary must hold none of them, and the Windows binary must hold all of them. reg.exe comes from
-// server/src/win/clients.ts, and openssh-ssh-agent is a value in server/src/win/pipe.ts. The Windows check proves that
+// server/src/platform/windows/clients.ts, and openssh-ssh-agent is a value in server/src/platform/windows/pipe.ts. The Windows check proves that
 // the markers are still in the compiled code, so the Linux check cannot pass because a marker was renamed.
 // server/test/platform-boundary.test.ts checks the imports. This script checks the binary.
 import { readFileSync, statSync } from "node:fs";
@@ -26,9 +26,9 @@ export function checkMarkers(mode: Mode, file: string): string[] {
   for (const marker of WINDOWS_MARKERS) {
     const found = content.includes(marker);
     if (mode === "absent" && found)
-      problems.push(`${file} contains ${marker}, a string of the Windows code in server/src/win/`);
+      problems.push(`${file} contains ${marker}, a string of the Windows code in server/src/platform/windows/`);
     if (mode === "present" && !found)
-      problems.push(`${file} does not contain ${marker}, a string of the Windows code in server/src/win/`);
+      problems.push(`${file} does not contain ${marker}, a string of the Windows code in server/src/platform/windows/`);
   }
 
   return problems;

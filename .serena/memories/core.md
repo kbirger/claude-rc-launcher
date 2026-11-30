@@ -4,7 +4,7 @@ Web service that runs `claude remote-control` per folder as a systemd unit (Linu
 
 ## Source map
 - `server/src/` Hono server, flat files. Hub: `hubmain.ts`, `hosts.ts` (forwarding + audit), `hostclient.ts`, `hostregistry.ts`, `roles.ts`, `userauth.ts`, `jwt.ts`, `proxyauth.ts`. Node: `nodemain.ts`, `instances.ts`, `unit.ts` (systemd unit text), `instancesettings.ts`, `instancechange.ts` (restart with undo), `session*.ts` (transcript scan, names, chains, files), `permissionsapi.ts`, `cloner.ts`. Updates: `realupdate.ts`, `update*.ts`.
-- `server/src/win/` Windows node (`instances.ts`, `definition.ts`, `update.ts`); entry `index.win.ts`. Must keep feature parity with the Linux node.
+- `server/src/platform/windows/` Windows node (`instances.ts`, `definition.ts`, `update.ts`); entry `index.win.ts`. Must keep feature parity with the Linux node.
 - `server/test/` tests, `*.test.ts`, plain bun test.
 - `cli/src/` the `claude-rc` CLI (`commands.ts`, `hostcmd.ts`, `nodecmd.ts`, `update*.ts`).
 - `web/` SvelteKit static app (adapter-static), embedded into the binary by `scripts/gen-embed.ts`.

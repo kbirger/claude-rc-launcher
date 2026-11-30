@@ -1,8 +1,7 @@
 import { lstat, mkdir, chmod, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../../config";
-import type { NodeEvents } from "../../hosts";
-import type { Instance, Instances } from "../../instances";
+import type { Instance } from "../../instances";
 import { SSH_RUN_DIR, runAsFor } from "../../instances";
 import type { IdentityFor } from "../../shared/asuser";
 import { HttpError } from "../../shared/HttpError";
@@ -14,73 +13,23 @@ import { defaultSshdReads } from "./commands";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
 import { LinuxSshdMachine } from "./LinuxSshdMachine";
 import { SSH_SKILL, ensureSkill, skillVersion } from "./skill";
-import type { SkillResult, SkillUser } from "./skill";
+import type { SkillUser } from "./skill";
 import { SshBroker } from "./SshBroker";
 import { SshControl } from "./SshControl";
 import { SshdDropin } from "./SshdDropin";
 import { syncingInstances } from "./syncing";
-import type { SshManagedOptions, SshNodeOptions } from "./types";
+import type { NodeSsh, NodeSshOptions, SshManagedOptions, SshNodeOptions } from "./types";
 
 // The SSH parts of a Linux node, wired together: the broker, the grant routes, the managed target routes and one
 // control socket for each instance that opted in. The node does not remember grants across a restart, so a start
 // removes the files that a grant left in the folders of the instances. A Windows node has its own wiring in
-// winwiring.ts, which only the Windows entry point imports.
+// platform/windows/ssh.ts, which only the Windows entry point reaches.
 
 /**
  * The files of a grant, and the sockets left in the staging folder `.stage`. The control socket of an instance also ends
  * in `.sock`, but it is made after the clean-up.
  */
 const GRANT_FILE_RE = /\.(sock|config|known_hosts|pub)$/;
-
-export interface NodeSshOptions {
-  cfg: Config;
-  instances: Instances;
-  events: NodeEvents;
-  /** The top folder for SSH files. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
-  dir?: string;
-  /** The accounts of the machine. Default: `/etc/passwd`. */
-  users?: UserDirectory;
-  /** Whether the node runs as root, so it can switch to another user. Default: the uid is 0. */
-  isRoot?: () => boolean;
-  /** Changes the owner of a path. For tests. */
-  chown?: (path: string, uid: number, gid: number) => Promise<void>;
-  /** One line for each failure. Default: `console.error`. */
-  log?: (line: string) => void;
-  /**
-   * Puts the `ssh-access` skill into the home of a user. Default: `ensureSkill` with the real runner. Under test it has
-   * no default, because the default writes into a real home. `skillContent` names its version, for tests.
-   */
-  deploySkill?: (user: SkillUser) => Promise<SkillResult>;
-  /** The text of the skill. A change makes the node deploy it again. Default: the skill of the launcher. */
-  skillContent?: () => string;
-  /**
-   * Linux only: the sshd drop-in, for the check at start and before a managed install. Default: the sshd of the
-   * machine. Under test it has no default: the start does not check, and the managed routes refuse the check.
-   */
-  sshd?: SshdDropin;
-}
-
-export interface NodeSsh {
-  /** The grant routes. Missing on a Windows node that has SSH turned off: the routes answer 501 there. */
-  ssh?: SshNodeOptions;
-  /** Whether SSH requests work now. The settings help follows it. */
-  sshUsable: () => Promise<boolean>;
-  /** The managed target routes. Every node has them. */
-  sshManaged: SshManagedOptions;
-  /** The instances of the node. A change to one of them updates the control sockets before the call returns. */
-  instances: Instances;
-  /** Removes the files that a grant left and opens the control sockets of the opted-in instances. */
-  start(): Promise<void>;
-  /** Closes the control sockets. */
-  stop(): Promise<void>;
-  /** Resolves when the skill deployments that are queued now are done. For tests and shutdown. */
-  skillsSettled(): Promise<void>;
-  /** Resolves when the sshd check of the start is done. The start does not wait for it. For tests and shutdown. */
-  sshdSettled(): Promise<void>;
-}
-
-/** Builds the SSH parts of a node. The entry point picks one: `createNodeSsh` on Linux, `createWindowsSsh` on Windows. */
-export type NodeSshFactory = (options: NodeSshOptions) => NodeSsh;
 
 /** The SSH parts of a Linux node. It always has the grant routes. */
 export type LinuxNodeSsh = NodeSsh & { ssh: SshNodeOptions };

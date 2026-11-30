@@ -4,9 +4,9 @@
 // Server layout rules (server/CLAUDE.md). They apply to server/src only. The tests and cli/ are exempt.
 // - server-layout/imports, in scripts/eslint/serverlayout.js. It resolves each relative import, so the rules hold at
 //   any folder depth and for import(), require() and type import("...") too:
-//   (a) A feature imports another feature only through its index.ts. shared/ and win/ have no index, so
-//       their files are imported directly. The composition root (index.ts, index.win.ts, hubmain.ts,
-//       nodemain.ts, app.ts) is exempt. roles.ts, serve.ts and win/ follow the rule.
+//   (a) A feature imports another feature only through its index.ts. shared/ has no index, so its files are
+//       imported directly. The composition root (index.ts, index.win.ts, hubmain.ts, nodemain.ts, app.ts) is
+//       exempt. roles.ts, serve.ts and the platform folders follow the rule (rule (k) of server/CLAUDE.md).
 //   (b) shared/ imports nothing outside shared/.
 //   (c) Only the api/ folder of the same feature and the composition root import an api/ file.
 //   (d) In ssh/, hub/ and api/hub.ts never import node/, and node/ and api/node.ts never import hub/.
@@ -22,9 +22,9 @@
 //
 // Platform rules. They keep the differences between operating systems behind shared/HostPlatform.ts and
 // shared/PathRules.ts. server/test/platform-boundary.test.ts checks the other side: index.ts reaches no Windows file.
-//   (g) Only the composition root, shared/HostPlatform.ts and win/ read process.platform or os.platform, or import
+//   (g) Only the composition root, shared/HostPlatform.ts and platform/ read process.platform or os.platform, or import
 //       platform from os or process, with or without "node:" (no-restricted-properties and no-restricted-imports).
-//   (h) Only shared/PathRules.ts and win/ use path.win32 or path.posix, or import win32 or posix from path or
+//   (h) Only shared/PathRules.ts and platform/ use path.win32 or path.posix, or import win32 or posix from path or
 //       node:path (no-restricted-properties and no-restricted-imports). .win32 and .posix on an object of another
 //       name count too (no-restricted-syntax).
 // Tests: server/test/eslint-layout.test.ts (it lints with this file, so it fails if a rule or setting goes).
@@ -134,19 +134,13 @@ export default tseslint.config(
       "no-restricted-syntax": "off",
     },
   },
-  // win/ is the Windows code. It runs only on Windows and uses the Windows path rules directly.
+  // platform/ holds the code of one operating system each. It may read the platform and use the path families.
   {
-    files: ["server/src/win/**/*.ts"],
+    files: ["server/src/platform/**/*.ts"],
     rules: { "no-restricted-properties": "off", "no-restricted-imports": "off", "no-restricted-syntax": "off" },
   },
   // Explicit exceptions to the layout rules. Each one names the file and the reason.
   //
-  // Exception 1, win/ (rule a): win/ is a platform folder with no index.ts. ssh/node/winwiring.ts and
-  // ssh/node/WindowsGrantPlatform.ts import win/ files directly. Only index.win.ts imports winwiring.ts.
-  // win/sshclient.ts imports values from ssh/index.ts, and win/pipe.ts and WinSshControl.ts import types from it. So
-  // ssh and win depend on each other. This is safe only while ssh/index.ts exports nothing that loads
-  // ssh/node/winwiring.ts, ssh/node/WindowsGrantPlatform.ts or a win/ file: that would make a cycle at run time. Never
-  // export a Windows wiring file from ssh/index.ts. OPEN_FOLDERS in scripts/eslint/serverlayout.js holds this exception.
   {
     // Exception 2: PinnedRoot.ts holds PinnedFile next to PinnedRoot (rule e). PinnedRoot.ts exports PinnedFile
     // as a type only, so that only PinnedRoot.touchedFile builds one after its checks. A test proves that.

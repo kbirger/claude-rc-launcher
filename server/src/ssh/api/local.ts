@@ -3,8 +3,8 @@ import type { ErrorHandler } from "hono";
 import { HostError } from "../../hosts";
 import type { HostClient } from "../../hosts";
 import { LOCAL_HOST } from "../../shared/hostid";
+import type { NodeSsh, NodeSshOptions } from "../node/types";
 import { createNodeSsh } from "../node/wiring";
-import type { NodeSsh, NodeSshOptions } from "../node/wiring";
 import { sshManagedApi, sshNodeApi } from "./node";
 
 // The SSH routes of the host `local`, in the hub process: the same routers as a node has, and an in-process client.

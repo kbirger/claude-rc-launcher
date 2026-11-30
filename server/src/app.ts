@@ -53,6 +53,7 @@ import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import type { SshService } from "./ssh/hub/SshService";
 import type { SshManagedOptions, SshNodeOptions } from "./ssh/node/types";
 import type { TargetStore } from "./ssh/TargetStore";
+import type { DefinitionStatus } from "./updates";
 import { LatestError } from "./updates/latest";
 import type { createLatestRelease } from "./updates/latest";
 import type { createReleaseList } from "./updates/releaselist";
@@ -64,7 +65,6 @@ import type { UpdateHistory } from "./updates/UpdateHistory";
 import type { UpdateLog } from "./updates/UpdateLog";
 import type { UpdateRecord } from "./updates/UpdateRecord";
 import { isPwaFile } from "./web/static";
-import type { DefinitionStatus } from "./win/definition";
 
 /** The command-line client's surface: bearer-authenticated, mounted under `/cli`. */
 export interface CliDeps {

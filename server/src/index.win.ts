@@ -5,27 +5,33 @@ import { generateSecret } from "./auth/node";
 import { loadConfigFile, resolveConfigPath } from "./config/file";
 import type { Config } from "./config/parse";
 import { NodeEvents } from "./hosts/NodeEvents";
-import { bunRunner } from "./instances/InstanceService";
 import { startNode } from "./nodemain";
+import {
+  checkServiceAccount,
+  confirmPendingUpdate,
+  createWindowsSsh,
+  createWindowsUpdater,
+  definitionStatus,
+  planSessions,
+  realWinUpdateEnv,
+  serviceAdminState,
+  taskkillTree,
+  UPDATE_EXIT_CODE,
+  windowsClientLookup,
+  windowsDataDir,
+  WINDOWS_CONFIG_DEFAULTS,
+  WinBackground,
+  WinInstances,
+  WinSshBridge,
+} from "./platform/windows";
+import { bunRunner } from "./shared/runner";
 import { VERSION } from "./shared/version";
-import { createWindowsSsh } from "./ssh/node/winwiring";
 import { run, runAsync } from "./updates/realupdate";
 import { createClientVersions } from "./updates/serviceupdate";
-import { checkServiceAccount } from "./win/account";
-import { windowsClientLookup } from "./win/clients";
-import { windowsDataDir, WINDOWS_CONFIG_DEFAULTS } from "./win/config";
-import { definitionStatus } from "./win/definition";
-import { planSessions, serviceAdminState } from "./win/token";
-import { confirmPendingUpdate, createWindowsUpdater, realWinUpdateEnv, UPDATE_EXIT_CODE } from "./win/update";
-import { WinBackground } from "./win/WinBackground";
-import { taskkillTree, WinInstances } from "./win/WinInstances";
-import { WinSshBridge } from "./win/WinSshBridge";
 
-// The Windows node. Only this file imports the Windows instance, token, update and account code of ./win, so the
-// Linux binaries never contain that code. The SSH code of a Windows node is in ssh/node/winwiring.ts and
-// WindowsGrantPlatform.ts. They are the ssh/node files that import win/pipe, sshclient, sshfiles and WinSshControl.
-// Only this file imports winwiring.ts, and in server/src only winwiring.ts imports WindowsGrantPlatform.ts. So the
-// Linux binaries do not contain these SSH files either.
+// The Windows node. Only this file imports ./platform/windows, so the Linux binaries never contain the Windows
+// instance, token, update, account and SSH code. The folder has one entry, platform/windows/index.ts. The Windows SSH
+// files are platform/windows/ssh.ts and WindowsGrantPlatform.ts.
 
 if (process.argv.includes("--version")) {
   console.log(`claude-rc-launcher ${VERSION}`);
@@ -100,7 +106,7 @@ const shutdown = async (code = 0) => {
   process.exit(code);
 };
 
-// After an update the agent ends itself with a non-zero code, so that WinSW starts the new binary (see win/update.ts).
+// After an update the agent ends itself with a non-zero code, so that WinSW starts the new binary (see platform/windows/update.ts).
 const dataDir = nodeConfig.tls.stateDir;
 const events = new NodeEvents();
 const update = createWindowsUpdater(

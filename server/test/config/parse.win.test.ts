@@ -4,8 +4,8 @@ import path from "node:path";
 import { resolveConfigPath } from "../../src/config/file";
 import { ConfigError, parseConfig } from "../../src/config/parse";
 import type { ConfigIo } from "../../src/config/parse";
-import { WINDOWS_CONFIG_DEFAULTS, windowsDataDir } from "../../src/win/config";
-import { accountName, checkServiceAccount } from "../../src/win/account";
+import { accountName, checkServiceAccount } from "../../src/platform/windows/account";
+import { WINDOWS_CONFIG_DEFAULTS, windowsDataDir } from "../../src/platform/windows/config";
 import { defined } from "../support";
 
 const io: ConfigIo = { readFile: () => "x".repeat(40) };

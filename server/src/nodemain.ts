@@ -14,12 +14,12 @@ import { LinuxBackground } from "./sessions";
 import type { BackgroundPlatform } from "./sessions";
 import { HostPlatform } from "./shared/HostPlatform";
 import { stopServer } from "./shared/sse";
+import type { NodeSshFactory, NodeSshOptions } from "./ssh/node/types";
 import { createNodeSsh } from "./ssh/node/wiring";
-import type { NodeSshFactory, NodeSshOptions } from "./ssh/node/wiring";
+import type { DefinitionStatus } from "./updates";
 import { realUpdateEnv } from "./updates/realupdate";
 import { clientsOf, createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
 import type { ClientVersionsLookup } from "./updates/serviceupdate";
-import type { DefinitionStatus } from "./win/definition";
 
 export interface NodeDeps {
   instances?: Instances;
