@@ -9,7 +9,7 @@ import { createNodeApp, onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
-import type { Instance, Instances } from "../../../src/instances/InstanceService";
+import type { Instance, Instances } from "../../../src/instances/types";
 import { createWindowsSsh } from "../../../src/platform/windows/ssh";
 import type { SshClientCheck } from "../../../src/platform/windows/sshclient";
 import { WinSshBridge } from "../../../src/platform/windows/WinSshBridge";

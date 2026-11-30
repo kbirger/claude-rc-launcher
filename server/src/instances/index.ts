@@ -11,7 +11,6 @@ export {
 } from "./ChangeLock";
 export type { ProbeResult } from "./ChangeLock";
 export type { DirOwner } from "./folders";
-export type { Instance, Instances, UpdateResult, UsersInfo } from "./InstanceService";
 export { repoKind } from "./repokind";
 export type { RepoKind } from "./repokind";
 export {
@@ -23,5 +22,5 @@ export {
 } from "./requests";
 export { argsWith, settingsFromArgs } from "./settings";
 export type { InstanceSettings, SettingsPatch, SpawnMode } from "./settings";
-export type { TrustOwner, TrustStore } from "./trust";
-export { defaultName, instanceId, isValidName, runAsFor, SSH_RUN_DIR } from "./unit";
+export { defaultName, instanceId, isValidName } from "./naming";
+export type { Instance, Instances, TrustOwner, TrustStore, UpdateResult, UsersInfo } from "./types";

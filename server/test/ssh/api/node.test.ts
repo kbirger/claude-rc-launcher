@@ -7,7 +7,7 @@ import { createNodeApp, onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
-import type { Instances } from "../../../src/instances/InstanceService";
+import type { Instances } from "../../../src/instances/types";
 import {
   failureAnswer,
   identitiesAnswer,

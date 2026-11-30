@@ -7,7 +7,7 @@ import { createNodeApp, onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
-import type { Instance, Instances } from "../../../src/instances/InstanceService";
+import type { Instance, Instances } from "../../../src/instances/types";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";

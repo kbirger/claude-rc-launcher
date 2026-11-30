@@ -10,10 +10,10 @@ import { hostsApi } from "./hosts/api/forward";
 import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import type { NodeEvents } from "./hosts/NodeEvents";
+import type { Instances } from "./instances";
 import type { Cloner } from "./instances/cloner";
 import { listDirs, makeDir, resolveChecked } from "./instances/folders";
 import type { DirOwner } from "./instances/folders";
-import type { Instances } from "./instances/InstanceService";
 import type { AdoptDir } from "./instances/ownedir";
 import {
   parseCloneRequest,

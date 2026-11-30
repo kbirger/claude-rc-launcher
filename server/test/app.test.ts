@@ -8,7 +8,7 @@ import { oidcUserAuth } from "../src/auth/api/oidc";
 import { mintSessionCookie, type OidcClient, type User } from "../src/auth/oidc";
 import type { UserAuthStrategy } from "../src/auth/user";
 import type { Config } from "../src/config/parse";
-import type { Instance } from "../src/instances/InstanceService";
+import type { Instance } from "../src/instances/types";
 import { SETTINGS_HELP } from "../src/instances/settings";
 import { HttpError } from "../src/shared/HttpError";
 import { PathError } from "../src/shared/paths";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Instances } from "../../../src/instances/InstanceService";
+import type { Instances } from "../../../src/instances/types";
 import { CHANGING, serialSync, withSync } from "../../../src/ssh/node/syncing";
 
 /** Instances whose methods each record their name and resolve at once. */

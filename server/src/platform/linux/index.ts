@@ -1,14 +1,15 @@
 // What index.ts may import from the Linux platform folder. Only index.ts imports this file, so the Windows binary does
-// not contain the Linux driver. Until the Linux files move into this folder, this file imports them from their feature
-// folders. Exception T in eslint.config.js allows that, and it goes away when they have moved.
+// not contain the Linux driver. Until the rest of the Linux files move into this folder, this file imports them from
+// their feature folders. Exception T in eslint.config.js allows that, and it goes away when they have moved.
 import type { Config } from "../../config";
-import { bunRunner, InstanceService } from "../../instances/InstanceService";
-import { resolveDirOwner } from "../../instances/owner";
 import { LinuxBackground } from "../../sessions";
 import { HostPlatform } from "../../shared/HostPlatform";
+import { bunRunner } from "../../shared/runner";
 import { clientsOf, createClientVersions, realUpdateEnv } from "../../updates";
 import { createServiceUpdater } from "../../updates/serviceupdate";
 import type { PlatformDriver } from "../driver";
+import { LinuxInstances } from "./LinuxInstances";
+import { resolveDirOwner } from "./owner";
 import { createLinuxSsh } from "./ssh";
 
 export { sshdDropinMain } from "./sshdcommand";
@@ -18,7 +19,7 @@ export { sshdDropinMain } from "./sshdcommand";
  * file and starts no process. `host` decides the background sessions: a host without procfs, such as macOS, has none.
  */
 export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.current()): PlatformDriver {
-  const instances = new InstanceService(cfg, bunRunner);
+  const instances = new LinuxInstances(cfg, bunRunner);
   // One environment for the updater and the client versions, as the node and the hub had before the driver.
   const updateEnv = realUpdateEnv(cfg);
   const backgroundPlatform = LinuxBackground.forHost(host);

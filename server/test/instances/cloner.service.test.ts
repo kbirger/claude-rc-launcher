@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/parse";
 import { instanceCloner, serviceCloner } from "../../src/instances/cloner";
-import { InstanceService } from "../../src/instances/InstanceService";
-import type { Instances } from "../../src/instances/InstanceService";
-import type { TrustStore } from "../../src/instances/trust";
+import { LinuxInstances } from "../../src/platform/linux/LinuxInstances";
+import type { Instances } from "../../src/instances/types";
+import type { TrustStore } from "../../src/instances/types";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, Runner } from "../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../src/shared/users";
 import { defined } from "../support";
-import { allTrusted } from "./alltrusted";
+import { allTrusted } from "../platform/linux/alltrusted";
 
 const USERS: SystemUser[] = [
   { name: "root", uid: 0, gid: 0, home: "/root" },
@@ -66,7 +66,7 @@ async function firstCall(
   canSwitchUser = true,
 ) {
   const harness = recorder();
-  const instances = new InstanceService(config, harness.run, (entry) => Promise.resolve(entry), {
+  const instances = new LinuxInstances(config, harness.run, (entry) => Promise.resolve(entry), {
     users,
     trust: allTrusted,
     canSwitchUser,
@@ -105,7 +105,7 @@ describe("serviceCloner trust", () => {
       };
 
       const cc = { ...config, roots: [base] };
-      const instances = new InstanceService(cc, () => Promise.resolve(ok), undefined, {
+      const instances = new LinuxInstances(cc, () => Promise.resolve(ok), undefined, {
         users,
         trust,
         canSwitchUser: true,
@@ -179,7 +179,7 @@ describe("serviceCloner", () => {
   test("user scope cannot switch: a named user gives 400 and runs nothing", async () => {
     const config = cfg({ scope: "user" });
     const harness = recorder();
-    const instances = new InstanceService(config, harness.run, (value) => Promise.resolve(value), {
+    const instances = new LinuxInstances(config, harness.run, (value) => Promise.resolve(value), {
       users,
       trust: allTrusted,
       canSwitchUser: true,

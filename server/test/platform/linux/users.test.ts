@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { passwdDirectory, USER_NAME_RE } from "../../src/shared/users";
+import { passwdDirectory } from "../../../src/platform/linux/users";
+import { USER_NAME_RE } from "../../../src/shared/users";
 
 const PASSWD = [
   "# comment",

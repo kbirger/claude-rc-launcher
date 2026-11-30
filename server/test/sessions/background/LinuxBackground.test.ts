@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Instances } from "../../../src/instances/InstanceService";
+import type { Instances } from "../../../src/instances/types";
 import { LinuxBackground } from "../../../src/sessions/background/LinuxBackground";
 import type { BackgroundCommon } from "../../../src/sessions/background/types";
 import { HostPlatform } from "../../../src/shared/HostPlatform";
