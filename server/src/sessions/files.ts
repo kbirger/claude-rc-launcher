@@ -334,6 +334,7 @@ export async function listIn(root: string, rel: string, showHidden: boolean, hoo
   try {
     if (!(await stat(dir)).isDirectory()) throw new PathError(400, "not a directory");
     await hooks?.beforeOpen?.(dir);
+    // fdLister reads the folder through /proc/self/fd, so it needs a host with procfs.
     const fdPath = (hooks?.host ?? HostPlatform.current()).fdPath;
     lister = fdPath ? await fdLister(dir, top, fdPath) : pathLister(dir, top, await readdir(dir));
   } catch (error) {

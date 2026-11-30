@@ -628,7 +628,7 @@ describe("the host decides how the opened handle is checked", () => {
     const download = await openDownload(root, "a.txt", { host });
     download.close();
   });
-  test("listIn gives the fd of the opened folder to host.fdPath", async () => {
+  test.skipIf(!linux)("listIn gives the fd of the opened folder to host.fdPath", async () => {
     const seen: number[] = [];
 
     const host = HostPlatform.of("linux").with({
@@ -641,7 +641,7 @@ describe("the host decides how the opened handle is checked", () => {
     await listIn(root, "", false, { host });
     expect(seen.length).toBe(1);
   });
-  test("listIn refuses with 403 when host.fdPath names a place outside the root", async () => {
+  test.skipIf(!linux)("listIn refuses with 403 when host.fdPath names a place outside the root", async () => {
     const host = HostPlatform.of("linux").with({ fdPath: () => Promise.resolve(outside) });
     expect(await status(listIn(root, "", false, { host }))).toBe(403);
   });
