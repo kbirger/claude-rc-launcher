@@ -41,10 +41,10 @@
  */
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { posix, win32 as win32Path } from "node:path";
 import type { Instances } from "../../instances";
 import { downloadHeaders } from "../../shared/disposition";
 import { HttpError } from "../../shared/HttpError";
+import { PathRules } from "../../shared/PathRules";
 import { PathError } from "../../shared/paths";
 import { bunRunner } from "../../shared/runner";
 import type { Runner } from "../../shared/runner";
@@ -145,8 +145,7 @@ export function sessionApi(deps: SessionApiDeps): Hono {
   const catalog = deps.sessions ?? new SessionCatalog(catalogOptions(deps));
   const platform = catalog.platform;
   const run = deps.run ?? bunRunner;
-  const win = platform === "win32";
-  const pathApi = win ? win32Path : posix;
+  const pathApi = PathRules.for(platform);
   const hono = new Hono();
 
   const { home, sessionOf } = sessionLookup(instances, catalog);

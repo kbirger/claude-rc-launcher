@@ -4,7 +4,7 @@
  * touchedIn reads the WHOLE transcript line by line (streamed), but parses only the lines that contain
  * "tool_use" or "tool_result".
  */
-import { posix, win32 } from "node:path";
+import { PathRules } from "../shared/PathRules";
 import { absRefused, within } from "../shared/paths";
 import { dig, isRecord, parse } from "./transcript";
 import type { TranscriptFs } from "./transcriptfs";
@@ -77,7 +77,7 @@ export async function touchedIn(options: {
   const fs = options.fs;
   const file = options.file;
   const platform = options.platform ?? process.platform;
-  const path = platform === "win32" ? win32 : posix;
+  const path = PathRules.for(platform);
   const root = path.resolve(options.root);
   // tool_use id -> the call and its tool name, or null when the id was seen with two different calls (no result may
   // confirm it then).

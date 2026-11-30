@@ -9,6 +9,7 @@ import { constants } from "node:fs";
 import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { PathRules } from "../shared/PathRules";
 import { PathError, within } from "../shared/paths";
 import { OPEN_READ_NO_FOLLOW } from "./openflags";
 
@@ -60,8 +61,6 @@ export const PREVIEW_JSON_LIMIT = 900_000;
 const SNIFF_BYTES = 8 * 1024;
 const CHUNK = 64 * 1024;
 
-const win = process.platform === "win32";
-
 // A control character: the C0 controls and DEL (the C1 range is left out of \p{Cc}).
 const CONTROL = /[^\P{Cc}\u0080-\u009f]/u;
 // O_NOFOLLOW and O_NONBLOCK do not exist on Windows; there the real path and dev/ino checks carry the load.
@@ -77,8 +76,10 @@ function segments(rel: string): string[] {
   }
 
   // A colon on Windows names a drive or an alternate data stream.
-  if (win && rel.includes(":")) throw new PathError(400, "invalid characters in path");
-  const parts = rel.split(win ? /[\\/]/ : "/").filter((part) => part !== "" && part !== ".");
+  // TODO(Task 2): the host platform comes from HostPlatform.current().
+  const rules = PathRules.for(process.platform);
+  if (rules.family === "win32" && rel.includes(":")) throw new PathError(400, "invalid characters in path");
+  const parts = rules.split(rel).filter((part) => part !== "" && part !== ".");
   if (parts.includes("..")) throw new PathError(403, "path outside the session folder");
   return parts;
 }
@@ -132,7 +133,9 @@ interface Ident {
 
 /** Same dev and ino, compared as bigints. On Windows an ino of 0 means the identity is unknown, so it is not refused there. */
 function sameFile(ident: Ident, right: Ident): boolean {
-  if (ident.ino === 0n || right.ino === 0n) return win && ident.ino === right.ino && ident.dev === right.dev;
+  // TODO(Task 2): the host platform comes from HostPlatform.current().
+  if (ident.ino === 0n || right.ino === 0n)
+    return PathRules.for(process.platform).family === "win32" && ident.ino === right.ino && ident.dev === right.dev;
   return ident.dev === right.dev && ident.ino === right.ino;
 }
 

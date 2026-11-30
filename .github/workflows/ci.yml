@@ -42,4 +42,5 @@ jobs:
           server/test/hosts/NodeEvents.test.ts server/test/app.node.test.ts server/test/win/definition.test.ts
           server/test/sessions/files.test.ts server/test/sessions/SessionCatalog.test.ts server/test/sessions/PinnedRoot.test.ts
           server/test/instances/ChangeLock.test.ts server/test/instances/settings.test.ts
+          server/test/shared/PathRules.test.ts
       - run: bun run build:win

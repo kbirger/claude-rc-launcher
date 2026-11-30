@@ -1,5 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, posix, resolve, sep, win32 } from "node:path";
+import { isAbsolute, resolve } from "node:path";
+import { PathRules } from "./PathRules";
 
 export class PathError extends Error {
   status: 400 | 403 | 404;
@@ -13,17 +14,10 @@ export class PathError extends Error {
 // A control character: the C0 controls and DEL (the C1 range is left out of \p{Cc}).
 const CONTROL = /[^\P{Cc}\u0080-\u009f]/u;
 
-function norm(path: string): string {
-  return process.platform === "win32" ? path.toLowerCase() : path;
-}
-
 /** True when `target` is `root` or inside it. Both must be resolved paths. */
 export function within(target: string, root: string): boolean {
-  const normTarget = norm(target);
-  const normRoot = norm(root);
-  if (normTarget === normRoot) return true;
-  const prefix = normRoot.endsWith(sep) ? normRoot : normRoot + sep;
-  return normTarget.startsWith(prefix);
+  // TODO(Task 2): the host platform comes from HostPlatform.current().
+  return PathRules.for(process.platform).within(target, root);
 }
 
 /** Resolve `input` to its realpath and require it to be an existing directory inside one of `roots`. */
@@ -70,14 +64,8 @@ export async function resolveWithinRoots(input: string, roots: string[]): Promis
 const PSEUDO = ["/proc", "/sys", "/dev"];
 
 /** True when `p` is `dir` or inside it, with the path rules of `platform` (no case on Windows). */
-function under(child: string, dir: string, platform: NodeJS.Platform): boolean {
-  const path = platform === "win32" ? win32 : posix;
-  const fold = (text: string) => (platform === "win32" ? text.toLowerCase() : text);
-  const foldedDir = fold(path.resolve(dir));
-  const foldedChild = fold(child);
-  return (
-    foldedChild === foldedDir || foldedChild.startsWith(foldedDir.endsWith(path.sep) ? foldedDir : foldedDir + path.sep)
-  );
+function under(child: string, dir: string, rules: PathRules): boolean {
+  return rules.within(child, rules.resolve(dir));
 }
 
 /**
@@ -92,17 +80,18 @@ export function absRefused(
   options: { platform?: NodeJS.Platform; dirs?: readonly string[] } = {},
 ): boolean {
   const platform = options.platform ?? process.platform;
+  const rules = PathRules.for(platform);
   let full: string;
 
-  if (platform === "win32") {
+  if (rules.family === "win32") {
     // Two separators of any kind at the start: UNC, or a device path. Checked on the text before it is resolved.
     if (/^[\\/]{2}/.test(target)) return true;
-    full = win32.resolve(target);
+    full = rules.resolve(target);
     if (!/^[A-Za-z]:\\/.test(full) || full.slice(2).includes(":")) return true;
   } else {
-    full = posix.resolve(target);
-    if (PSEUDO.some((pseudo) => under(full, pseudo, platform))) return true;
+    full = rules.resolve(target);
+    if (PSEUDO.some((pseudo) => under(full, pseudo, rules))) return true;
   }
 
-  return (options.dirs ?? []).some((dir) => under(full, dir, platform));
+  return (options.dirs ?? []).some((dir) => under(full, dir, rules));
 }
