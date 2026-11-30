@@ -352,6 +352,13 @@ test("back=false hides Back to sessions", () => {
   expect(links(showWith({ back: false }))).not.toContain("Back to sessions");
 });
 
+test("the selected tab has the card color, so it stands out on the off-white light page", () => {
+  const item = showWith({ back: true });
+  const selected = item.querySelector<HTMLElement>('[data-slot="tabs-trigger"][aria-selected="true"]')!;
+  expect(selected.className).toContain("data-active:bg-card");
+  expect(selected.className).not.toContain("data-active:bg-background");
+});
+
 test("back=false shows a Close button that leads to the session list", () => {
   const close = showWith({ back: false }).querySelector<HTMLAnchorElement>('a[aria-label="Close session"]');
   expect(close).not.toBeNull();
