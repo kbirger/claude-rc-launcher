@@ -278,6 +278,13 @@ test("the logs dialog closes with a chevron before the title, not a Close text b
   );
 });
 
+test("the log text sits in a contained box that scrolls on its own", async () => {
+  await show();
+  await openLogs();
+  const box = logsDialog()!.querySelector("pre")!;
+  for (const name of ["border", "bg-card", "rounded-lg", "overflow-auto"]) expect(box.classList).toContain(name);
+});
+
 test("Close closes the logs dialog, and a second open reads the logs again", async () => {
   await show();
   await openLogs();
