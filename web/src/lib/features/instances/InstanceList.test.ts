@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { QueryClient } from "@tanstack/svelte-query";
 import { createQueryClient } from "#lib/shared/query";
 import InstanceListHarness from "./InstanceListHarness.svelte";
 
@@ -20,6 +21,9 @@ let stops: string[];
 let pauses: string[];
 let restarts: string[];
 let stopHangs: boolean;
+// How often the list and the logs were read.
+let listReads: number;
+let logReads: number;
 // The settings help answer. Null is an old node: the hub answers 404.
 let help: unknown;
 let patches: { url: string; body: unknown }[];
@@ -33,6 +37,8 @@ beforeEach(() => {
   pauses = [];
   restarts = [];
   stopHangs = false;
+  listReads = 0;
+  logReads = 0;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const text = String(url);
     if (text.endsWith("/instance-settings") && help) return new Response(JSON.stringify(help), { status: 200 });
@@ -59,8 +65,8 @@ beforeEach(() => {
     }
 
     if (text.includes("/sessions") || text.includes("/permissions")) return new Response("[]", { status: 200 });
-    if (text.includes("/logs")) return new Response(JSON.stringify({ log: "LOG LINE" }), { status: 200 });
-    if (/\/instances(\?|$)/.test(text)) return new Response(JSON.stringify(list), { status: 200 });
+    if (text.includes("/logs")) return (logReads++, new Response(JSON.stringify({ log: "LOG LINE" }), { status: 200 }));
+    if (/\/instances(\?|$)/.test(text)) return (listReads++, new Response(JSON.stringify(list), { status: 200 }));
     return new Response(JSON.stringify({ error: "no" }), { status: 404 });
   });
 });
@@ -92,7 +98,7 @@ const answer = async (label: string) => {
   flushSync();
 };
 
-async function show(props: { canWrite?: boolean } = {}) {
+async function show(props: { canWrite?: boolean; client?: QueryClient } = {}) {
   const target = document.createElement("div");
   document.body.append(target);
   const mounted = mount(InstanceListHarness, { target, props: { host: "h", client: createQueryClient(), ...props } });
@@ -225,21 +231,71 @@ test("a pending instance has the overflow item disabled", async () => {
   expect(stops).toEqual(["a"]);
 });
 
-test("Logs opens the log panel", async () => {
-  const shown = await show();
-  const logs = [...shown.querySelectorAll("button")].find((htmlButtonElement) =>
-    htmlButtonElement.textContent?.includes("Logs"),
-  )!;
-  logs.click();
+const logsButton = () =>
+  [...document.querySelectorAll("button")].find((element) =>
+    element.textContent?.includes("Logs"),
+  ) as HTMLButtonElement;
+const logsDialog = () => document.querySelector('[role="dialog"]');
+
+async function openLogs() {
+  logsButton().click();
   flushSync();
-  await until(() => !!shown.querySelector("pre"));
-  expect(shown.querySelector("pre")!.textContent).toBe("LOG LINE");
-  expect(shown.querySelector('[data-slot="entity-card"]')!.contains(shown.querySelector("pre"))).toBe(true);
-  // The panel sits under the action strip, so opening it does not push the buttons down.
-  expect(
-    shown.querySelector('[data-slot="entity-card-actions"]')!.compareDocumentPosition(shown.querySelector("pre")!) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  await until(() => !!logsDialog()?.querySelector("pre"));
+}
+
+// A list refresh, as the 5-second poll does it.
+async function refreshList(client: QueryClient) {
+  const before = listReads;
+  await client.invalidateQueries({ queryKey: ["instances", "h"] });
+  await until(() => listReads > before);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  flushSync();
+}
+
+test("the Logs button opens a dialog with the logs of the instance", async () => {
+  await show();
+  expect(logsButton().getAttribute("aria-haspopup")).toBe("dialog");
+  expect(logsButton().hasAttribute("aria-expanded")).toBe(false);
+  await openLogs();
+  expect(logsDialog()!.querySelector('[data-slot="dialog-title"]')!.textContent!.trim()).toBe("Logs of alpha");
+  expect(logsDialog()!.querySelector("pre")!.textContent).toBe("LOG LINE");
+  for (const card of document.querySelectorAll('[data-slot="entity-card"]'))
+    expect(card.querySelector("pre")).toBeNull();
+});
+
+test("Close closes the logs dialog, and a second open reads the logs again", async () => {
+  await show();
+  await openLogs();
+  expect(logReads).toBe(1);
+  const close = [...logsDialog()!.querySelectorAll("button")].find(
+    (element) => element.textContent?.trim() === "Close",
+  )!;
+  close.click();
+  flushSync();
+  await until(() => !logsDialog());
+  await openLogs();
+  expect(logReads).toBe(2);
+});
+
+test("a list refresh keeps the logs dialog open and does not read the logs again", async () => {
+  const client = createQueryClient();
+  await show({ client });
+  await openLogs();
+  await refreshList(client);
+  expect(logsDialog()?.querySelector("pre")?.textContent).toBe("LOG LINE");
+  expect(logReads).toBe(1);
+});
+
+test("the logs dialog stays open after its instance leaves the list", async () => {
+  const errors = vi.spyOn(console, "error");
+  const client = createQueryClient();
+  await show({ client });
+  await openLogs();
+  list = [];
+  await refreshList(client);
+  await until(() => !document.querySelector('[data-slot="entity-card"]'));
+  expect(logsDialog()?.querySelector("pre")?.textContent).toBe("LOG LINE");
+  expect(errors).not.toHaveBeenCalled();
 });
 
 test("a starting row has no subtitle, no action strip, and no menu", async () => {
