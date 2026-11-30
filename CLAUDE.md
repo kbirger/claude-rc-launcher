@@ -19,6 +19,13 @@ Area-specific guidance is in `server/CLAUDE.md`, `web/CLAUDE.md` and `.claude/ru
   - `build:cli` makes the `claude-rc` client. `build:win` makes the Windows node binary.
   - `build:web` alone does not embed the UI in a binary.
 
+## Editing code
+
+- Read and change code with the Read, Edit and Write tools, or with Serena. Do not change code files with `sed`, `awk`, Python or heredocs in Bash. The rules in `.claude/rules/` and the guidance in `web/CLAUDE.md` load only when a file tool opens a matching file.
+- After you change a `.svelte`, `.svelte.ts` or `.svelte.js` file, run the Svelte autofixer on it. Use the `mcp__svelte__svelte-autofixer` tool, or run `npx @sveltejs/mcp svelte-autofixer <file>` in `web/`. Fix every issue that it reports.
+- A Stop hook (`.claude/hooks/svelte-autofix.sh`) runs the autofixer on the Svelte files that the branch changed. If it finds an issue, it blocks the end of the turn once and shows the issue.
+- If you give Svelte work to a subagent, use the `svelte:svelte-file-editor` agent type.
+
 ## Install and deploy scripts
 
 To install, deploy or set up a service, read `docs/install.md` first. Do not run these scripts on your own initiative. They change the host, and most need root or administrator rights. Ask before you run one.
