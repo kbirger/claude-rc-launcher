@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ResolvedPathname } from "$app/types";
+  import type { Attachment } from "svelte/attachments";
   import * as Accordion from "#lib/components/ui/accordion/index.js";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { createQuery } from "@tanstack/svelte-query";
@@ -49,25 +50,16 @@
   // end of the pane, so the last line can scroll clear of the navigation. The wrapper takes back the bottom padding of the
   // page column, so the page does not scroll. In a very low window (a phone on its side) the pane keeps 150 px and the page
   // scrolls instead.
-  let anchor: HTMLElement | undefined = $state.raw();
   let paneTop = $state(0);
-  function track(node: HTMLElement) {
-    anchor = node;
-    return {
-      destroy() {
-        if (anchor === node) anchor = undefined;
-      },
-    };
-  }
-  $effect(() => {
-    const node = anchor;
-    if (!node) return;
+  // Measures the top of the pane now, and again when the window or the rows above it change size. Only one pane shows
+  // at a time, so the pane that mounts takes over the measuring.
+  const measurePane: Attachment<HTMLElement> = (node) => {
     let frame = 0;
 
     const measure = () => {
       frame = 0;
-      const top = Math.round(node.getBoundingClientRect().top + window.scrollY);
-      if (top !== paneTop) paneTop = top;
+      // Only a write: a read of paneTop here would make the attachment run again for each new value.
+      paneTop = Math.round(node.getBoundingClientRect().top + window.scrollY);
     };
 
     const schedule = () => {
@@ -85,7 +77,7 @@
       window.removeEventListener("resize", schedule);
       if (frame) cancelAnimationFrame(frame);
     };
-  });
+  };
   const PANE = "min-w-0 h-[var(--pane-max)] overflow-auto overscroll-contain pb-[calc(var(--pane-end)+0.75rem)]";
 </script>
 
@@ -140,12 +132,12 @@
   {#if !code && showsInPre(text)}
     {@render controls(false, false)}
     <pre
-      use:track
+      {@attach measurePane}
       data-preview="plain"
       class="{PANE} rounded-lg border bg-card p-3 font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</pre>
   {:else}
     {@render controls(false, true)}
-    <div use:track data-preview="plain" class="min-w-0"><CodeView {text} {wrap} /></div>
+    <div {@attach measurePane} data-preview="plain" class="min-w-0"><CodeView {text} {wrap} /></div>
   {/if}
 {/snippet}
 
@@ -193,11 +185,13 @@
           {#if result.kind === "markdown"}
             {@render controls(true, !rendered)}
             {#if rendered}
-              <div use:track data-preview="rendered" class="{PANE} rounded-lg border bg-card p-3">
+              <div {@attach measurePane} data-preview="rendered" class="{PANE} rounded-lg border bg-card p-3">
                 <FormattedText html={result.html} />
               </div>
             {:else}
-              <div use:track data-preview="source" class="min-w-0"><CodeView {text} language="markdown" {wrap} /></div>
+              <div {@attach measurePane} data-preview="source" class="min-w-0">
+                <CodeView {text} language="markdown" {wrap} />
+              </div>
             {/if}
           {:else}
             {#if result.note}<p class="text-sm text-muted-foreground">{result.note}</p>{/if}
@@ -206,7 +200,9 @@
         {/await}
       {:else if plan.kind === "code"}
         {@render controls(false, true)}
-        <div use:track data-preview="code" class="min-w-0"><CodeView {text} language={plan.language} {wrap} /></div>
+        <div {@attach measurePane} data-preview="code" class="min-w-0">
+          <CodeView {text} language={plan.language} {wrap} />
+        </div>
       {:else}
         {#if plan.note}<p class="text-sm text-muted-foreground">{plan.note}</p>{/if}
         {@render plain(text)}
