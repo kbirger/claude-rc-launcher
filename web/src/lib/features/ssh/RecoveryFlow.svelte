@@ -5,6 +5,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as RadioGroup from "#lib/components/ui/radio-group/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
+  import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import { onDestroy } from "svelte";
   import type { SshStatus } from "./api";
@@ -36,10 +37,7 @@
     if (!value && !model.busy) model.close();
   }}
 >
-  <Sheet.Content
-    side="bottom"
-    class="mx-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border-x pb-[calc(1rem+env(safe-area-inset-bottom))]"
-  >
+  <ResponsiveSheetContent>
     <Sheet.Header>
       <Sheet.Title>Recover SSH access</Sheet.Title>
       <Sheet.Description class="sr-only">Use the recovery code to choose a new unlock method.</Sheet.Description>
@@ -220,5 +218,5 @@
         <Button type="button" variant="outline" size="touch" disabled={model.busy} onclick={model.close}>Close</Button>
       {/if}
     </Sheet.Footer>
-  </Sheet.Content>
+  </ResponsiveSheetContent>
 </Sheet.Root>

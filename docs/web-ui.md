@@ -34,6 +34,8 @@ The bar at the bottom has three buttons: Sessions, the Menu button in the middle
 
 <img src="images/screens/menu.png" alt="The menu sheet" width="300">
 
+From 640 px wide, the settings of an instance, the rule sheet and the SSH panels open as a panel on the right side. The page stays visible next to it. On a narrower screen, they slide up from the bottom.
+
 To load the data again, pull the page down. The page does not reload. It asks the hub again for the data on the screen. A thin line under the header shows that a refresh runs. From 481 px wide, a Refresh button in the header does the same.
 
 You can install the page as an app (a PWA, a web page that runs like an app). In the browser menu of your phone, choose "Add to Home screen" or "Install app".

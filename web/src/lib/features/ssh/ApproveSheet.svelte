@@ -6,6 +6,7 @@
   import UsernameHint from "./UsernameHint.svelte";
   import { PASSPHRASE_NAME } from "./passphrase";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
+  import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import type { Grant, Maintenance, SshStatus } from "./api";
@@ -53,10 +54,7 @@
     if (!value && !model.busy) onclose();
   }}
 >
-  <Sheet.Content
-    side="bottom"
-    class="mx-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border-x pb-[calc(1rem+env(safe-area-inset-bottom))]"
-  >
+  <ResponsiveSheetContent>
     <Sheet.Header>
       <Sheet.Title>{work ? "Approve SSH maintenance" : "Approve SSH access"}</Sheet.Title>
       <Sheet.Description class="sr-only">Check the request, unlock, and approve it.</Sheet.Description>
@@ -196,5 +194,5 @@
         {model.finished ? "Close" : "Cancel"}
       </Button>
     </Sheet.Footer>
-  </Sheet.Content>
+  </ResponsiveSheetContent>
 </Sheet.Root>

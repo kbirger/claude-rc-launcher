@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import ResponsiveSheetHarness from "./ResponsiveSheetHarness.svelte";
@@ -53,5 +55,22 @@ test("the content and the close button render on both sides", () => {
     expect(document.querySelector('[data-slot="sheet-close"]')).not.toBeNull();
     for (const close of open.splice(0)) close();
     document.body.innerHTML = "";
+  }
+});
+
+test("no panel keeps its own bottom sheet classes", () => {
+  const files = [
+    "features/instances/InstanceSettingsDialog.svelte",
+    "features/permissions/RuleSheet.svelte",
+    "features/ssh/ApproveSheet.svelte",
+    "features/ssh/TargetWizard.svelte",
+    "features/ssh/RecoveryFlow.svelte",
+    "features/ssh/ProvisionerKey.svelte",
+  ];
+
+  for (const file of files) {
+    const source = readFileSync(resolve(import.meta.dirname, "..", file), "utf8");
+    expect(source, file).not.toContain("rounded-t-2xl");
+    expect(source, file).toContain("ResponsiveSheetContent");
   }
 });
