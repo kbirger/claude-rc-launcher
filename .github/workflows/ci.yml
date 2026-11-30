@@ -57,3 +57,14 @@ jobs:
           server/test/win/WinBackground.test.ts server/test/win/clients.test.ts
           server/test/ssh/node/winwiring.win.test.ts server/test/platform-boundary.test.ts
       - run: bun run build:win
+      # The other side of the Linux check: the Windows binary must hold the Windows code, so both markers must be in it.
+      - name: The Windows binary holds the Windows code
+        shell: bash
+        run: |
+          test -s dist/claude-rc-launcher-win-x64.exe || { echo "dist/claude-rc-launcher-win-x64.exe is missing"; exit 1; }
+          for marker in reg.exe openssh-ssh-agent; do
+            if ! grep -aqF "$marker" dist/claude-rc-launcher-win-x64.exe; then
+              echo "dist/claude-rc-launcher-win-x64.exe does not contain $marker, a string of the Windows code in server/src/win/"
+              exit 1
+            fi
+          done
