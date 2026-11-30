@@ -1,4 +1,4 @@
-import type { RunResult } from "./release";
+import type { RunResult } from "../shared/runner";
 
 export type StepName =
   "downloading" | "verifying" | "installing-client" | "installing" | "restarting" | "failed" | "up-to-date";
@@ -40,7 +40,8 @@ export class UpdateRefused extends Error {
   }
 }
 
-const CLIENT = "claude-rc";
+/** The name of the claude-rc client binary, and the prefix of its `--version` line. */
+export const CLIENT = "claude-rc";
 /** The host poll asks for client versions, so a hung client must not hold it for long. */
 const CLIENT_VERSION_TIMEOUT_MS = 2_000;
 

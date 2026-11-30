@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
+import type { RunResult } from "../shared/runner";
 
 /** The GitHub repository that publishes the release assets and SHA256SUMS. */
 export const RELEASE_REPO = "kbirger/claude-rc-launcher";
@@ -9,11 +10,7 @@ export const RELEASE_TAG_RE = /^v?\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?$/;
 
 const RELEASE_BASE = `https://github.com/${RELEASE_REPO}/releases`;
 
-export interface RunResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
+export type { RunResult };
 
 /**
  * The side effects the release code needs. The caller decides whether `run` uses sudo. Tests replace all of it.
