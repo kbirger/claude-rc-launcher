@@ -21,21 +21,21 @@ afterEach(() => {
 describe("checkBinary", () => {
   test("the markers are the strings of the code of each platform", () => {
     expect(WINDOWS_MARKERS).toEqual(["reg.exe", "openssh-ssh-agent"]);
-    expect(LINUX_MARKERS).toEqual(["systemd-run", "loginctl"]);
+    expect(LINUX_MARKERS).toEqual(["--collect", "loginctl"]);
   });
 
   test("a Linux binary with every Linux marker and no Windows marker passes", () => {
-    expect(checkBinary("linux", binary("systemd-run and loginctl"))).toEqual([]);
+    expect(checkBinary("linux", binary("--collect and loginctl"))).toEqual([]);
   });
 
   test("a Linux binary names each Windows marker that it holds", () => {
-    expect(checkBinary("linux", binary("systemd-run loginctl x reg.exe y"))).toEqual([
+    expect(checkBinary("linux", binary("--collect loginctl x reg.exe y"))).toEqual([
       expect.stringContaining("contains reg.exe"),
     ]);
   });
 
   test("a Linux binary names each Linux marker that is missing", () => {
-    expect(checkBinary("linux", binary("only systemd-run"))).toEqual([
+    expect(checkBinary("linux", binary("only --collect"))).toEqual([
       expect.stringContaining("does not contain loginctl"),
     ]);
   });

@@ -22,7 +22,7 @@ pull request. A second job builds the Windows node on Windows and runs `bun run 
 Windows code, add its file to the `test:win` script in `package.json`.
 
 After each build, CI checks the binary with `scripts/ci/binary-markers.ts`. The script looks for the marker strings of
-each platform. A Linux binary must hold every Linux marker (`systemd-run`, `loginctl`) and no Windows marker. A
+each platform. A Linux binary must hold every Linux marker (`--collect`, `loginctl`) and no Windows marker. A
 Windows binary must hold every Windows marker (`reg.exe`, `openssh-ssh-agent`) and no Linux marker. To run the check on
 your own machine:
 

@@ -5,13 +5,14 @@
 // So the check for the markers of the other platform cannot pass only because a marker was renamed.
 // Windows markers: reg.exe comes from server/src/platform/windows/clients.ts, and openssh-ssh-agent is a value in
 // server/src/platform/windows/pipe.ts.
-// Linux markers: server/src/platform/linux/updateenv.ts runs systemd-run, and
-// server/src/platform/linux/LinuxInstances.ts runs loginctl.
+// Linux markers: --collect is an argument of systemd-run in server/src/platform/linux/updateenv.ts, and
+// loginctl comes from server/src/platform/linux/LinuxInstances.ts. The marker is --collect and not systemd-run,
+// because the web UI, which the Linux binary embeds, also holds the text systemd-run.
 // server/test/platform-boundary.test.ts checks the imports. This script checks the binary.
 import { readFileSync, statSync } from "node:fs";
 
 export const WINDOWS_MARKERS = ["reg.exe", "openssh-ssh-agent"] as const;
-export const LINUX_MARKERS = ["systemd-run", "loginctl"] as const;
+export const LINUX_MARKERS = ["--collect", "loginctl"] as const;
 
 export type Kind = "linux" | "windows";
 

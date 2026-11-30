@@ -54,7 +54,8 @@ console.log(`claude-rc-launcher ${VERSION} (Windows node), running as ${userInfo
 const { node: nodeConfig } = cfg;
 if (!nodeConfig) throw new Error("the configuration has no node section");
 
-// After an update the agent ends itself with a non-zero code, so that WinSW starts the new binary (see platform/windows/update.ts).
+// After an update the agent ends itself with a non-zero code, so that WinSW starts the new binary
+// (see platform/windows/update.ts).
 const driver = windowsDriver(cfg, {
   // Wait a moment so that the answer to the update request is sent first.
   exitForUpdate: () => void setTimeout(() => void shutdown(UPDATE_EXIT_CODE), 2000),

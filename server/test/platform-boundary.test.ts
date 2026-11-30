@@ -128,7 +128,7 @@ describe("the import walk", () => {
     expect(chains.some((chain) => chain.endsWith(" -> platform/windows/ssh.ts"))).toBe(true);
   });
 
-  // The lint cannot tell a type import from a value import, so this walk keeps platform/driver.ts types-only.
+  // The lint rule does not tell a type import from a value import, so this walk keeps platform/driver.ts types-only.
   test("the walk from index.win.ts reaches platform/windows/index.ts and nodemain.ts, and never platform/driver.ts as a value", () => {
     const reached = walk("index.win.ts");
 
@@ -137,7 +137,7 @@ describe("the import walk", () => {
     expect(reached.has("platform/driver.ts")).toBe(false);
   });
 
-  // The lint cannot tell a type import from a value import, so this walk keeps platform/driver.ts types-only.
+  // The lint rule does not tell a type import from a value import, so this walk keeps platform/driver.ts types-only.
   test("the walk from index.ts reaches platform/linux/index.ts and nodemain.ts, and never platform/driver.ts as a value", () => {
     const reached = walk("index.ts");
 
