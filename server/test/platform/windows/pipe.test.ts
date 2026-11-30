@@ -22,6 +22,13 @@ const BLOB = publicKeyBlob(RAW_KEY);
 const SIGNATURE = new Uint8Array(64).fill(9);
 const SID = "S-1-5-21-1-2-3-1001";
 
+// Windows writes the local Administrator and Guest accounts as two-letter aliases in SDDL text.
+function sddlTrustee(sid: string): string {
+  if (/^S-1-5-21-.*-500$/.test(sid)) return "LA";
+  if (/^S-1-5-21-.*-501$/.test(sid)) return "LG";
+  return sid;
+}
+
 function u32(value: number): Uint8Array {
   const out = new Uint8Array(4);
   new DataView(out.buffer).setUint32(0, value);
@@ -290,7 +297,7 @@ describe("the agent on a real named pipe", () => {
     await agent.start();
     const sddl = await readSddl(name);
     expect(sddl).toContain("(A;;FA;;;SY)");
-    expect(sddl).toContain(`(A;;FA;;;${sid})`);
+    expect(sddl).toContain(`(A;;FA;;;${sddlTrustee(sid)})`);
     expect(sddl).not.toContain(";;;WD)");
     expect(sddl).not.toContain(";;;AN)");
     expect(sddl).not.toContain(";;;BA)");
