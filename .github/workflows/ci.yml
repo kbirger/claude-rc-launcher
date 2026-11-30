@@ -13,58 +13,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup-bun
         with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: web
+          web: "true"
       - run: bun run typecheck
       # The backend test files still have lint errors, so they are left out until they are typed.
       - run: bun run lint:source
       - run: bun run --cwd web check
       - run: bun run test
       - run: bun run build
-      # The Linux binary must hold no Windows code. reg.exe comes from win/clients.ts, and openssh-ssh-agent is a value
-      # in win/pipe.ts. server/test/platform-boundary.test.ts checks the imports, and this step checks the binary.
       - name: The Linux binary holds no Windows code
-        run: |
-          test -s dist/claude-rc-launcher || { echo "dist/claude-rc-launcher is missing"; exit 1; }
-          for marker in reg.exe openssh-ssh-agent; do
-            if grep -aqF "$marker" dist/claude-rc-launcher; then
-              echo "dist/claude-rc-launcher contains $marker, a string of the Windows code in server/src/win/"
-              exit 1
-            fi
-          done
+        run: bun scripts/ci/binary-markers.ts absent dist/claude-rc-launcher
 
   # The Windows node: its PowerShell scripts (installer, launcher) only run on Windows, and the build must work there.
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: >-
-          bun test server/test/config/parse.win.test.ts server/test/win/WinInstances.test.ts server/test/win/trust.test.ts
-          server/test/win/update.test.ts server/test/win-install.test.ts server/test/win-launcher.test.ts
-          server/test/win-path.test.ts server/test/win-bootstrap.test.ts server/test/win/token.test.ts
-          server/test/hosts/NodeEvents.test.ts server/test/app.node.test.ts server/test/win/definition.test.ts
-          server/test/sessions/files.test.ts server/test/sessions/SessionCatalog.test.ts server/test/sessions/PinnedRoot.test.ts
-          server/test/instances/ChangeLock.test.ts server/test/instances/settings.test.ts
-          server/test/shared/PathRules.test.ts
-          server/test/win/WinBackground.test.ts server/test/win/clients.test.ts
-          server/test/ssh/node/winwiring.win.test.ts server/test/platform-boundary.test.ts
+      - uses: ./.github/actions/setup-bun
+      - run: bun run test:win
       - run: bun run build:win
-      # The other side of the Linux check: the Windows binary must hold the Windows code, so both markers must be in it.
       - name: The Windows binary holds the Windows code
-        shell: bash
-        run: |
-          test -s dist/claude-rc-launcher-win-x64.exe || { echo "dist/claude-rc-launcher-win-x64.exe is missing"; exit 1; }
-          for marker in reg.exe openssh-ssh-agent; do
-            if ! grep -aqF "$marker" dist/claude-rc-launcher-win-x64.exe; then
-              echo "dist/claude-rc-launcher-win-x64.exe does not contain $marker, a string of the Windows code in server/src/win/"
-              exit 1
-            fi
-          done
+        run: bun scripts/ci/binary-markers.ts present dist/claude-rc-launcher-win-x64.exe
