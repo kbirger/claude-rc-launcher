@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { createNodeApp } from "./app";
 import type { Updater } from "./app";
 import { nodeAuth } from "./auth/node";
@@ -16,11 +15,10 @@ import type { BackgroundPlatform } from "./sessions";
 import { HostPlatform } from "./shared/HostPlatform";
 import { stopServer } from "./shared/sse";
 import { createNodeSsh } from "./ssh/node/wiring";
-import type { NodeSshOptions } from "./ssh/node/wiring";
+import type { NodeSshFactory, NodeSshOptions } from "./ssh/node/wiring";
 import { realUpdateEnv } from "./updates/realupdate";
 import { createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
 import type { DefinitionStatus } from "./win/definition";
-import type { WinSshBridge } from "./win/WinSshBridge";
 
 export interface NodeDeps {
   instances?: Instances;
@@ -30,14 +28,13 @@ export interface NodeDeps {
   definition?: () => DefinitionStatus | undefined;
   /** The platform pieces of background sessions. Default: Linux ones where the host has procfs, else none. */
   backgroundPlatform?: BackgroundPlatform;
-  /** The top folder for the SSH sockets and grant files. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
+  /**
+   * The top folder for the SSH sockets and grant files. Default: `/run/claude-rc-ssh` on Linux, and the `ssh` folder in
+   * the data folder on Windows. Tests give a temporary folder.
+   */
   sshDir?: string;
-  /** Default: `process.platform`. */
-  platform?: NodeJS.Platform;
-  /** Windows only: the link to the instances. A `win32` node without it has no SSH grants. */
-  winSshBridge?: WinSshBridge;
-  /** Windows only: more options for the SSH wiring. For tests. */
-  winSsh?: Partial<NodeSshOptions>;
+  /** Builds the SSH parts of the node. Default: `createNodeSsh`, the Linux wiring. The Windows entry point gives its own. */
+  ssh?: NodeSshFactory;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];
 }
@@ -63,19 +60,13 @@ export async function startNode(
   const dirOwner = await resolveDirOwner(cfg);
   const baseInstances = deps.instances ?? new InstanceService(cfg, bunRunner);
   const events = deps.events ?? new NodeEvents();
-  // The SSH routes, and a control socket for each instance that opted in. Windows gets the managed target routes only.
-  const sshNode = createNodeSsh({
+  // The SSH routes, the managed target routes and the SSH link of each instance that opted in.
+  const createSsh = deps.ssh ?? createNodeSsh;
+  const sshNode = createSsh({
     cfg,
     instances: baseInstances,
     events,
-    ...(deps.sshDir
-      ? { dir: deps.sshDir }
-      : (deps.platform ?? process.platform) === "win32"
-        ? { dir: join(node.tls.stateDir, "ssh") }
-        : {}),
-    ...(deps.platform ? { platform: deps.platform } : {}),
-    ...(deps.winSshBridge ? { bridge: deps.winSshBridge } : {}),
-    ...deps.winSsh,
+    ...(deps.sshDir ? { dir: deps.sshDir } : {}),
     ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
   });
   const instances = sshNode.instances;
@@ -96,7 +87,7 @@ export async function startNode(
     events,
     ...(deps.definition ? { definition: deps.definition } : {}),
     ...(sshNode.ssh ? { ssh: sshNode.ssh } : {}),
-    ...(sshNode.sshUsable ? { sshUsable: sshNode.sshUsable } : {}),
+    sshUsable: sshNode.sshUsable,
     sshManaged: sshNode.sshManaged,
     ...(cloner ? { cloner } : {}),
     ...(backgroundPlatform ? { backgroundPlatform } : {}),

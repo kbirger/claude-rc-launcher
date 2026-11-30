@@ -74,11 +74,12 @@ export default tseslint.config(
   { files: ["server/src/**/*.ts"], ignores: COMPOSITION_ROOT, rules: { "server-layout/imports": "error" } },
   // Explicit exceptions to the layout rules. Each one names the file and the reason.
   //
-  // Exception 1, win/ (rule a): win/ is a platform folder with no index.ts. ssh/node/wiring.ts and
-  // ssh/node/WindowsGrantPlatform.ts import win/ files directly. win/sshclient.ts imports values from ssh/index.ts,
-  // and win/pipe.ts and WinSshControl.ts import types from it. So ssh and win depend on each other. This is safe only while
-  // ssh/index.ts exports nothing that loads ssh/node/wiring.ts or a win/ file: that would make a cycle at run time.
-  // Never re-export the wiring from ssh/index.ts. OPEN_FOLDERS in scripts/eslint/serverlayout.js holds this exception.
+  // Exception 1, win/ (rule a): win/ is a platform folder with no index.ts. ssh/node/winwiring.ts and
+  // ssh/node/WindowsGrantPlatform.ts import win/ files directly. Only index.win.ts imports winwiring.ts.
+  // win/sshclient.ts imports values from ssh/index.ts, and win/pipe.ts and WinSshControl.ts import types from it. So
+  // ssh and win depend on each other. This is safe only while ssh/index.ts exports nothing that loads
+  // ssh/node/winwiring.ts, ssh/node/WindowsGrantPlatform.ts or a win/ file: that would make a cycle at run time. Never
+  // export a Windows wiring file from ssh/index.ts. OPEN_FOLDERS in scripts/eslint/serverlayout.js holds this exception.
   {
     // Exception 2: PinnedRoot.ts holds PinnedFile next to PinnedRoot (rule e). PinnedRoot.ts exports PinnedFile
     // as a type only, so that only PinnedRoot.touchedFile builds one after its checks. A test proves that.

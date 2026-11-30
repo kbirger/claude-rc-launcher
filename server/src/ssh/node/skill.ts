@@ -73,8 +73,6 @@ export type SkillUser = Identity & { name: string };
 export interface SkillDeps {
   /** Runs the command as the user, for a node that switches users. */
   run: Runner;
-  /** Default: `process.platform`. */
-  platform?: NodeJS.Platform;
   /** One line for each failure and for a foreign file. Default: `console.error`. */
   log?: (line: string) => void;
   /** The file content. Default: the skill text. A test gives another text to simulate an update. */

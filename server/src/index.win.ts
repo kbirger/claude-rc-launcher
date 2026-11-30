@@ -9,6 +9,7 @@ import { NodeEvents } from "./hosts/NodeEvents";
 import { bunRunner } from "./instances/InstanceService";
 import { startNode } from "./nodemain";
 import { VERSION } from "./shared/version";
+import { createWindowsSsh } from "./ssh/node/winwiring";
 import { checkServiceAccount } from "./win/account";
 import { definitionStatus } from "./win/definition";
 import { planSessions, serviceAdminState } from "./win/token";
@@ -18,8 +19,10 @@ import { taskkillTree, WinInstances } from "./win/WinInstances";
 import { WinSshBridge } from "./win/WinSshBridge";
 
 // The Windows node. Only this file imports the Windows instance, token, update and account code of ./win, so the
-// Linux binaries never contain that code. The SSH code of a node (ssh/node/wiring.ts and WindowsGrantPlatform.ts)
-// imports win/pipe, sshclient, sshfiles and WinSshControl, so the Linux binaries do contain those four files.
+// Linux binaries never contain that code. The SSH code of a Windows node is in ssh/node/winwiring.ts and
+// WindowsGrantPlatform.ts. They are the ssh/node files that import win/pipe, sshclient, sshfiles and WinSshControl.
+// Only this file imports winwiring.ts, and in server/src only winwiring.ts imports WindowsGrantPlatform.ts. So the
+// Linux binaries do not contain these SSH files either.
 
 if (process.argv.includes("--version")) {
   console.log(`claude-rc-launcher ${VERSION}`);
@@ -112,7 +115,7 @@ try {
     instances,
     update,
     events,
-    winSshBridge: sshBridge,
+    ssh: (options) => createWindowsSsh({ ...options, bridge: sshBridge, dir: options.dir ?? join(dataDir, "ssh") }),
     backgroundPlatform: new WinBackground({
       runner: () => instances.backgroundRunner(),
       owner: () => instances.backgroundOwner(),

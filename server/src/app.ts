@@ -161,7 +161,7 @@ function csrf(cfg: Config): MiddlewareHandler {
 export interface InstanceApiDeps {
   cfg: Config;
   instances: Instances;
-  /** Windows only: tells if the node has a usable SSH client. */
+  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. Missing means yes. */
   sshUsable?: () => Promise<boolean>;
   clientVersions?: ClientVersionsLookup;
   dirOwner?: DirOwner;
@@ -309,7 +309,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   // The defaults are what a start that names no settings gets: the operator list claude_rc_args decides them.
   hono.get("/instance-settings", async (context) =>
     context.json({
-      ...settingsHelpFor(process.platform, (await sshUsable?.()) === true),
+      ...settingsHelpFor(sshUsable ? await sshUsable() : true),
       defaults: settingsFromArgs(cfg.claudeRcArgs),
     }),
   );
@@ -427,7 +427,7 @@ export function createNodeApp(deps: {
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
   ssh?: SshNodeOptions;
-  /** Windows only: tells if the node has a usable SSH client. The settings help offers the SSH setting only then. */
+  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. Missing means yes. */
   sshUsable?: () => Promise<boolean>;
   /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
   sshManaged?: SshManagedOptions;

@@ -9,16 +9,8 @@ import { HttpError } from "../../shared/HttpError";
 import { bunRunner } from "../../shared/runner";
 import { passwdDirectory } from "../../shared/users";
 import type { UserDirectory } from "../../shared/users";
-import { newPipeName, pipeTransport, currentUserSid } from "../../win/pipe";
-import { checkSshClientHere } from "../../win/sshclient";
-import type { SshClientCheck } from "../../win/sshclient";
-import { ensurePrivateFolder, removeStaleGrantFiles } from "../../win/sshfiles";
-import type { RunIcacls } from "../../win/sshfiles";
-import type { WinSshBridge } from "../../win/WinSshBridge";
-import { WinSshControl } from "../../win/WinSshControl";
 import { MANAGED_KEY_FILE } from "../constants";
 import { defaultSshdReads } from "./commands";
-import type { AgentTransport } from "./GrantAgent";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
 import { LinuxSshdMachine } from "./LinuxSshdMachine";
 import { SSH_SKILL, ensureSkill, skillVersion } from "./skill";
@@ -26,20 +18,19 @@ import type { SkillResult, SkillUser } from "./skill";
 import { SshBroker } from "./SshBroker";
 import { SshControl } from "./SshControl";
 import { SshdDropin } from "./SshdDropin";
+import { syncingInstances } from "./syncing";
 import type { SshManagedOptions, SshNodeOptions } from "./types";
-import { WindowsGrantPlatform } from "./WindowsGrantPlatform";
 
-// The SSH parts of a node, wired together: the broker, the grant routes, the managed target routes and one control
-// socket for each instance that opted in. The node does not remember grants across a restart, so a start removes the
-// files that a grant left in the folders of the instances.
+// The SSH parts of a Linux node, wired together: the broker, the grant routes, the managed target routes and one
+// control socket for each instance that opted in. The node does not remember grants across a restart, so a start
+// removes the files that a grant left in the folders of the instances. A Windows node has its own wiring in
+// winwiring.ts, which only the Windows entry point imports.
 
 /**
  * The files of a grant, and the sockets left in the staging folder `.stage`. The control socket of an instance also ends
  * in `.sock`, but it is made after the clean-up.
  */
 const GRANT_FILE_RE = /\.(sock|config|known_hosts|pub)$/;
-/** The methods that start, stop or change an instance. A control socket follows each of them. */
-const CHANGING = new Set(["start", "stop", "pause", "resume", "restart", "update"]);
 
 export interface NodeSshOptions {
   cfg: Config;
@@ -47,8 +38,6 @@ export interface NodeSshOptions {
   events: NodeEvents;
   /** The top folder for SSH files. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
   dir?: string;
-  /** Default: `process.platform`. The grant routes and the sockets exist only on a node that is not `win32`. */
-  platform?: NodeJS.Platform;
   /** The accounts of the machine. Default: `/etc/passwd`. */
   users?: UserDirectory;
   /** Whether the node runs as root, so it can switch to another user. Default: the uid is 0. */
@@ -64,18 +53,6 @@ export interface NodeSshOptions {
   deploySkill?: (user: SkillUser) => Promise<SkillResult>;
   /** The text of the skill. A change makes the node deploy it again. Default: the skill of the launcher. */
   skillContent?: () => string;
-  /** Windows only: the link to the instances. The wiring fills it in. */
-  bridge?: WinSshBridge;
-  /** Windows only: the SSH client check. Default: the real check. */
-  winClient?: () => Promise<SshClientCheck>;
-  /** Windows only: the SID of the service user. Default: read from `whoami`. */
-  winSid?: () => string;
-  /** Windows only: runs icacls. For tests. */
-  winIcacls?: RunIcacls;
-  /** Windows only: the transport of the control pipe and of the agent pipe of a grant. For tests. */
-  winTransports?: { control: () => AgentTransport; agent: (grantId: string) => AgentTransport };
-  /** Windows only: whether the node may offer SSH requests at all. Default: true. */
-  winEnabled?: boolean;
   /**
    * Linux only: the sshd drop-in, for the check at start and before a managed install. Default: the sshd of the
    * machine. Under test it has no default: the start does not check, and the managed routes refuse the check.
@@ -86,8 +63,8 @@ export interface NodeSshOptions {
 export interface NodeSsh {
   /** The grant routes. Missing on a Windows node that has SSH turned off: the routes answer 501 there. */
   ssh?: SshNodeOptions;
-  /** Windows only: tells if SSH requests work now. The settings help follows it. */
-  sshUsable?: () => Promise<boolean>;
+  /** Whether SSH requests work now. The settings help follows it. */
+  sshUsable: () => Promise<boolean>;
   /** The managed target routes. Every node has them. */
   sshManaged: SshManagedOptions;
   /** The instances of the node. A change to one of them updates the control sockets before the call returns. */
@@ -101,6 +78,9 @@ export interface NodeSsh {
   /** Resolves when the sshd check of the start is done. The start does not wait for it. For tests and shutdown. */
   sshdSettled(): Promise<void>;
 }
+
+/** Builds the SSH parts of a node. The entry point picks one: `createNodeSsh` on Linux, `createWindowsSsh` on Windows. */
+export type NodeSshFactory = (options: NodeSshOptions) => NodeSsh;
 
 /** The identity of an account of the machine: its home and a uid and gid that are always set. Rejects an unknown account with a 400. */
 export function accountIdentity(
@@ -148,20 +128,15 @@ export async function removeGrantFiles(dir: string): Promise<void> {
   }
 }
 
+/** The SSH wiring of a Linux node. SSH requests always work there, so `sshUsable` always resolves true. */
 export function createNodeSsh(options: NodeSshOptions): NodeSsh {
   // `start` removes grant files below the folder. A test that forgets the folder would reach the live one of the machine.
-  if (process.env.NODE_ENV === "test" && options.dir === undefined && options.platform !== "win32")
+  if (process.env.NODE_ENV === "test" && options.dir === undefined)
     throw new Error("createNodeSsh needs a dir under test: the default folder is the live one of the machine");
   // The default deployer writes into the home of a real user. A test that forgets to inject one would reach it.
-  if (
-    process.env.NODE_ENV === "test" &&
-    options.deploySkill === undefined &&
-    options.platform !== "win32" &&
-    options.cfg.installSkill !== false
-  )
+  if (process.env.NODE_ENV === "test" && options.deploySkill === undefined && options.cfg.installSkill !== false)
     throw new Error("createNodeSsh needs a deploySkill under test: the default writes into a real home");
   const { cfg, events } = options;
-  const platform = options.platform ?? process.platform;
   const dir = options.dir ?? SSH_RUN_DIR;
   const users = options.users ?? passwdDirectory();
   const isRoot = options.isRoot ?? (() => process.getuid?.() === 0);
@@ -170,26 +145,13 @@ export function createNodeSsh(options: NodeSshOptions): NodeSsh {
     ((line: string) => {
       console.error(line);
     });
-  const linux = platform !== "win32";
-  const sshd =
-    options.sshd ?? (process.env.NODE_ENV === "test" || !linux ? undefined : new SshdDropin(new LinuxSshdMachine()));
+  const sshd = options.sshd ?? (process.env.NODE_ENV === "test" ? undefined : new SshdDropin(new LinuxSshdMachine()));
   const managedIdentity = accountIdentity(cfg, users, isRoot, () => process.getuid?.());
 
-  const sshManaged: SshManagedOptions = linux
-    ? { identityFor: managedIdentity, sshdReads: defaultSshdReads(managedIdentity, isRoot, sshd) }
-    : {};
-
-  if (!linux && options.winEnabled !== false && options.bridge) return createWindowsSsh(options, dir, events, log);
-
-  if (!linux)
-    return {
-      sshManaged,
-      instances: options.instances,
-      start: () => Promise.resolve(),
-      stop: () => Promise.resolve(),
-      skillsSettled: () => Promise.resolve(),
-      sshdSettled: () => Promise.resolve(),
-    };
+  const sshManaged: SshManagedOptions = {
+    identityFor: managedIdentity,
+    sshdReads: defaultSshdReads(managedIdentity, isRoot, sshd),
+  };
 
   const broker = new SshBroker({ events });
   const owners = new Map<string, { uid: number; gid: number }>();
@@ -202,8 +164,7 @@ export function createNodeSsh(options: NodeSshOptions): NodeSsh {
   const skillDone = new Map<string, string>();
   const skillText = options.skillContent ?? (() => SSH_SKILL);
   const deploySkill =
-    options.deploySkill ??
-    ((user: SkillUser) => ensureSkill(user, { run: bunRunner, platform, log, content: skillText() }));
+    options.deploySkill ?? ((user: SkillUser) => ensureSkill(user, { run: bunRunner, log, content: skillText() }));
   const identityOf = accountIdentity(cfg, users, isRoot, () => process.getuid?.());
 
   /** The uid and gid of the user that an instance runs as. Undefined when the account is not in the passwd file. */
@@ -342,21 +303,8 @@ export function createNodeSsh(options: NodeSshOptions): NodeSsh {
     return chain;
   }
 
-  // A decorator, not polling: a change that works is followed by a reconcile before the answer goes out.
-  const instances = new Proxy(options.instances, {
-    get(target, property) {
-      const value: unknown = Reflect.get(target, property, target);
-      if (typeof value !== "function") return value;
-      const method = (value as (...args: unknown[]) => unknown).bind(target);
-      if (typeof property !== "string" || !CHANGING.has(property)) return method;
-
-      return async (...args: unknown[]) => {
-        const result = await method(...args);
-        await sync();
-        return result;
-      };
-    },
-  });
+  // A change that works updates the control sockets before the answer goes out.
+  const instances = syncingInstances(options.instances, sync);
 
   const ssh: SshNodeOptions = {
     dir,
@@ -374,6 +322,7 @@ export function createNodeSsh(options: NodeSshOptions): NodeSsh {
   return {
     ssh,
     sshManaged,
+    sshUsable: () => Promise.resolve(true),
     instances,
     skillsSettled: () => skillChain,
     sshdSettled: () => sshdCheck,
@@ -399,174 +348,6 @@ export function createNodeSsh(options: NodeSshOptions): NodeSsh {
         controls.delete(id);
         await control.stop().catch(() => {});
       }
-    },
-  };
-}
-
-/** How long the result of the client check stays valid for the settings help and for a change of the setting. */
-const CLIENT_CACHE_MS = 30_000;
-
-/**
- * The SSH wiring of a Windows node. The agent of a grant is a named pipe, the files have access lists, and the control
- * channel is one named pipe with a token for each instance (win/WinSshControl.ts). Every grant checks the client again.
- */
-function createWindowsSsh(
-  options: NodeSshOptions,
-  dir: string,
-  events: NodeEvents,
-  log: (line: string) => void,
-): NodeSsh {
-  const bridge = options.bridge;
-  if (!bridge) throw new Error("a Windows node needs the bridge");
-  const check = options.winClient ?? (() => checkSshClientHere());
-  let sidText: string | undefined;
-  const sid = () => (sidText ??= (options.winSid ?? currentUserSid)());
-  const broker = new SshBroker({ events });
-  let cached: { at: number; result: SshClientCheck } | undefined;
-
-  const reasonOf = (result: SshClientCheck) => (result.ok ? undefined : result.reason);
-
-  const cachedCheck = async (): Promise<SshClientCheck> => {
-    if (cached && Date.now() - cached.at < CLIENT_CACHE_MS) return cached.result;
-    const result = await check();
-    cached = { at: Date.now(), result };
-    return result;
-  };
-
-  const transports = options.winTransports ?? {
-    control: () => pipeTransport({ name: newPipeName("control"), sid: sid() }),
-    agent: (_grantId: string) => pipeTransport({ name: newPipeName("agent"), sid: sid() }),
-  };
-  const control = new WinSshControl({
-    transport: transports.control(),
-    targets: () => broker.targets(),
-    request: (input) => broker.request(input),
-  });
-  /** The instances that have a token, so that one that turns the setting off can be reported. */
-  const withToken = new Set<string>();
-  let pipe = "";
-
-  /** Set only after the control pipe is open, so no instance gets an empty pipe name. */
-  const issueEnv = (instanceId: string): Record<string, string> => {
-    withToken.add(instanceId);
-    return { CLAUDE_RC_SSH_CONTROL: pipe, CLAUDE_RC_SSH_TOKEN: control.register(instanceId) };
-  };
-
-  bridge.refusal = async () => {
-    if (pipe === "") return "SSH requests are not ready on this node";
-    return reasonOf(await cachedCheck());
-  };
-
-  const reconcile = async () => {
-    const list = await options.instances.list();
-    const wanted = new Set(list.filter((item) => item.settings?.sshRequests === true).map((item) => item.id));
-
-    for (const id of [...withToken]) {
-      if (wanted.has(id)) continue;
-      withToken.delete(id);
-      control.unregister(id);
-      events.emit({ type: "ssh.instance-off", instanceId: id });
-    }
-  };
-
-  let chain: Promise<void> = Promise.resolve();
-
-  /**
-   * The skill goes into the home of the service user, which is the user of every session. It is written only when the
-   * client works, because the skill sends a session to a feature that needs it. A test must give its own deployer.
-   */
-  const deployWindowsSkill = async (): Promise<void> => {
-    if (options.cfg.installSkill === false) return;
-    if (options.deploySkill === undefined && process.env.NODE_ENV === "test") return;
-    if (!(await cachedCheck()).ok) return;
-    const deploy =
-      options.deploySkill ??
-      ((user: SkillUser) =>
-        ensureSkill(user, {
-          run: bunRunner,
-          platform: "win32",
-          log,
-          content: (options.skillContent ?? (() => SSH_SKILL))(),
-        }));
-
-    try {
-      await deploy({ home: options.cfg.serviceHome, path: options.cfg.servicePath, name: options.cfg.serviceUser });
-    } catch (error) {
-      log(`ssh skill: cannot install: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  };
-
-  const sync = (): Promise<void> => {
-    chain = chain.then(async () => {
-      try {
-        await reconcile();
-      } catch (error) {
-        log(`ssh controls: cannot update: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    });
-
-    return chain;
-  };
-
-  const instances = new Proxy(options.instances, {
-    get(target, property) {
-      const value: unknown = Reflect.get(target, property, target);
-      if (typeof value !== "function") return value;
-      const method = (value as (...args: unknown[]) => unknown).bind(target);
-      if (typeof property !== "string" || !CHANGING.has(property)) return method;
-
-      return async (...args: unknown[]) => {
-        const result = await method(...args);
-        await sync();
-        return result;
-      };
-    },
-  });
-
-  const ssh: SshNodeOptions = {
-    dir,
-    events,
-    broker,
-    grantPlatform: new WindowsGrantPlatform(dir, {
-      get sid() {
-        return sid();
-      },
-      checkClient: async () => {
-        const result = await check();
-        cached = { at: Date.now(), result };
-        return result.ok ? { ok: true, sshPath: result.sshPath } : { ok: false, reason: result.reason };
-      },
-      agentTransport: (grantId) => transports.agent(grantId),
-      ...(options.winIcacls ? { runIcacls: options.winIcacls } : {}),
-    }),
-  };
-
-  return {
-    ssh,
-    sshManaged: {},
-    sshUsable: async () => pipe !== "" && (await cachedCheck()).ok,
-    instances,
-    skillsSettled: () => Promise.resolve(),
-    sshdSettled: () => Promise.resolve(),
-    async start() {
-      try {
-        await ensurePrivateFolder(dir, sid(), options.winIcacls);
-        const removed = await removeStaleGrantFiles(dir);
-        if (removed > 0) log(`ssh: removed ${removed} old grant files`);
-        pipe = await control.start();
-        bridge.env = issueEnv;
-      } catch (error) {
-        log(`ssh: cannot start on this node: ${error instanceof Error ? error.message : String(error)}`);
-        bridge.env = undefined;
-        return;
-      }
-
-      await sync();
-      await deployWindowsSkill();
-    },
-    async stop() {
-      await chain;
-      await control.stop().catch(() => {});
     },
   };
 }

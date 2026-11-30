@@ -17,7 +17,7 @@ These files stay at the top of `server/src/`:
 - The entry points `index.ts`, `index.win.ts`, `hubmain.ts` and `nodemain.ts`, and `app.ts`, which mounts the routers. Together they are the composition root.
 - `roles.ts` and `serve.ts`. Many features use them, so they are in no feature.
 
-`win/` is a platform folder, not a feature. It holds the code that runs only on Windows. It has no `index.ts`: a feature imports a `win/` file directly.
+`win/` is a platform folder, not a feature. It holds the code that runs only on Windows. It has no `index.ts`: a feature imports a `win/` file directly. In `ssh/node/`, only `winwiring.ts` and `WindowsGrantPlatform.ts` import `win/` files. Only `index.win.ts` imports `winwiring.ts`, so the Linux binaries do not contain the Windows SSH code. Never export a Windows wiring file from `ssh/index.ts`.
 
 When you add a file, look for its feature folder first. Create a new feature folder only for a new feature.
 

@@ -70,8 +70,6 @@ export interface HubDeps {
   watchTimers?: Timers;
   /** The top folder for the SSH sockets and grant files of the host `local`. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
   sshDir?: string;
-  /** Default: `process.platform`. A `win32` hub has no SSH grants for the host `local`. */
-  platform?: NodeJS.Platform;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];
 }
@@ -299,7 +297,6 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     instances,
     events: localEvents,
     ...(deps.sshDir ? { dir: deps.sshDir } : {}),
-    ...(deps.platform ? { platform: deps.platform } : {}),
     ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
     onError,
   });

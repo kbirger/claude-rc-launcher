@@ -98,7 +98,6 @@ function build(
     dir,
     users,
     isRoot: () => true,
-    platform: "linux",
     deploySkill: noSkill,
     chown: (path, uid, gid) => {
       chowns.push([path, uid, gid]);
@@ -207,6 +206,11 @@ describe("the SSH parts of a node on Linux", () => {
     await ssh.stop();
   });
 
+  test("a Linux node always reports SSH as usable", async () => {
+    const { ssh } = build([]);
+    expect(await ssh.sshUsable()).toBe(true);
+  });
+
   test("the methods that are not there stay missing and the others pass through", () => {
     const { ssh } = build([]);
     expect(Reflect.get(ssh.instances, "pause")).toBeUndefined();
@@ -216,26 +220,20 @@ describe("the SSH parts of a node on Linux", () => {
 
 describe("the folder guard under test", () => {
   test("createNodeSsh without a dir on Linux is refused, so that the live folder is never touched", () => {
-    expect(() =>
-      createNodeSsh({ cfg, instances: fakeInstances([]).instances, events: new NodeEvents(), platform: "linux" }),
-    ).toThrow("needs a dir under test");
-  });
-
-  test("a Windows node needs no dir", () => {
-    expect(() =>
-      createNodeSsh({ cfg, instances: fakeInstances([]).instances, events: new NodeEvents(), platform: "win32" }),
-    ).not.toThrow();
+    expect(() => createNodeSsh({ cfg, instances: fakeInstances([]).instances, events: new NodeEvents() })).toThrow(
+      "needs a dir under test",
+    );
   });
 });
 
-describe("a Windows node", () => {
+describe("the grant routes of a Linux node", () => {
   const auth: MiddlewareHandler = async (context, next) => {
     if (context.req.header("authorization") !== "Bearer ok") return context.json({ error: "unauthorized" }, 401);
     await next();
   };
 
-  const appFor = (platform: NodeJS.Platform) => {
-    const { ssh } = build([], { platform });
+  const appFor = () => {
+    const { ssh } = build([]);
     const app = createNodeApp({
       cfg,
       instances: ssh.instances,
@@ -250,26 +248,9 @@ describe("a Windows node", () => {
   const get = (app: ReturnType<typeof createNodeApp>) =>
     app.request("/api/ssh/status", { headers: { authorization: "Bearer ok" } });
 
-  test("has no grant routes and answers 501, but keeps the managed routes", async () => {
-    const { app, ssh } = appFor("win32");
-    expect(ssh.ssh).toBeUndefined();
-    expect(ssh.sshManaged.identityFor).toBeUndefined();
-    expect((await get(app)).status).toBe(501);
-    // The managed routes work: a missing host key file is a 404 of the route, not a 501.
-    const hostkey = await app.request("/api/ssh/hostkey", { headers: { authorization: "Bearer ok" } });
-    expect(hostkey.status).not.toBe(501);
-  });
-
   test("a node on Linux answers on the grant routes", async () => {
-    const { app } = appFor("linux");
+    const { app } = appFor();
     expect((await get(app)).status).toBe(200);
-  });
-
-  test("opens no socket and touches no folder", async () => {
-    const { ssh } = build([instance(ID1, true, "alice")], { platform: "win32" });
-    await ssh.start();
-    expect(existsSync(dir)).toBe(false);
-    await ssh.stop();
   });
 });
 
@@ -519,7 +500,6 @@ describe("the skill of the node", () => {
       dir,
       users,
       isRoot: () => true,
-      platform: "linux",
       deploySkill: (user) => {
         calls.push(user.name);
         return Promise.resolve("written");
@@ -541,7 +521,6 @@ describe("the skill of the node", () => {
       dir,
       users,
       isRoot: () => false,
-      platform: "linux",
       deploySkill: (user) => {
         calls.push({ name: user.name, home: user.home, ...(user.uid !== undefined ? { uid: user.uid } : {}) });
         return Promise.resolve("written");
@@ -553,27 +532,10 @@ describe("the skill of the node", () => {
     await ssh.stop();
   });
 
-  test("a Windows node deploys nothing", async () => {
-    const calls: string[] = [];
-    const ssh = createNodeSsh({
-      cfg,
-      instances: fakeInstances([instance(ID1, false, "alice")]).instances,
-      events: new NodeEvents(),
-      platform: "win32",
-      deploySkill: (user) => {
-        calls.push(user.name);
-        return Promise.resolve("written");
-      },
-    });
-    await ssh.start();
-    await ssh.skillsSettled();
-    expect(calls).toEqual([]);
-  });
-
   test("under test the default deployer is refused, so that no test writes into a real home", () => {
-    expect(() =>
-      createNodeSsh({ cfg, instances: fakeInstances([]).instances, events: new NodeEvents(), dir, platform: "linux" }),
-    ).toThrow("needs a deploySkill under test");
+    expect(() => createNodeSsh({ cfg, instances: fakeInstances([]).instances, events: new NodeEvents(), dir })).toThrow(
+      "needs a deploySkill under test",
+    );
   });
 });
 
@@ -611,15 +573,6 @@ describe("the sshd check at the start of a node", () => {
     expect(fake.calls).toEqual([]);
     // A node that is not root cannot switch to svc, so only the skill logs.
     expect(logged.filter((line) => line.includes("sshd"))).toEqual([]);
-    await ssh.stop();
-  });
-
-  test("start does not check on Windows", async () => {
-    const fake = new FakeSshd();
-    const { ssh } = build([], { sshd: new SshdDropin(fake), platform: "win32" });
-    await ssh.start();
-    await ssh.sshdSettled();
-    expect(fake.calls).toEqual([]);
     await ssh.stop();
   });
 
@@ -695,16 +648,6 @@ describe("the sshd check at the start of a node", () => {
     expect(logged[0]).not.toContain("Nothing was changed");
     expect(logged[0]).toMatch(/sudo claude-rc node sshd check$/);
     await ssh.stop();
-  });
-
-  test("the Windows and no-SSH wiring settle the sshd check at once", async () => {
-    const ssh = createNodeSsh({
-      cfg,
-      instances: fakeInstances([]).instances,
-      events: new NodeEvents(),
-      platform: "win32",
-    });
-    await ssh.sshdSettled();
   });
 
   test("under test without sshd the start checks nothing", async () => {

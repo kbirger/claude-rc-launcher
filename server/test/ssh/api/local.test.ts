@@ -50,7 +50,7 @@ async function until(check: () => boolean | Promise<boolean>, what: string): Pro
 }
 
 /** A hub with one instance that opted in. Every folder is below a temporary folder. */
-async function boot(options: { platform?: NodeJS.Platform; sshRequests?: boolean; readyTarget?: boolean } = {}) {
+async function boot(options: { sshRequests?: boolean; readyTarget?: boolean } = {}) {
   const root = tmp();
   cleanups.push(() => {
     rmSync(root, { recursive: true, force: true });
@@ -105,7 +105,6 @@ async function boot(options: { platform?: NodeJS.Platform; sshRequests?: boolean
     oidc: stubOidc,
     sshDir,
     deploySkill: noSkill,
-    ...(options.platform ? { platform: options.platform } : {}),
   });
   cleanups.push(() => {
     hub.stop();
@@ -283,7 +282,6 @@ describe("SSH for the hub-local host", () => {
       instances: { list: () => Promise.resolve([]) } as never,
       events: new NodeEvents(),
       dir: path.join(root, "ssh"),
-      platform: "linux",
       deploySkill: noSkill,
       onError,
     });
@@ -391,19 +389,8 @@ describe("SSH for the hub-local host", () => {
         cfg: {} as Config,
         instances: {} as never,
         events: new NodeEvents(),
-        platform: "linux",
         onError,
       }),
     ).toThrow("needs a dir under test");
-  });
-
-  test("the Windows guard leaves the local host without grant routes", async () => {
-    const hub = await boot({ platform: "win32" });
-    // No folder, no socket and no local node among the nodes.
-    await Bun.sleep(100);
-    expect(existsSync(hub.sshDir)).toBe(false);
-    expect((await hub.call("GET", "/status")).body.nodes).toEqual([]);
-    expect((await hub.call("POST", "/setup", { method: "passphrase" })).status).toBe(200);
-    expect((await hub.call("PUT", "/nodes/local", { enabled: true, sourceAddress: "10.9.9.9" })).status).toBe(404);
   });
 });
