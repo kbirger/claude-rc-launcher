@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkMarkers, WINDOWS_MARKERS } from "../../scripts/ci/binary-markers";
+import { checkBinary, LINUX_MARKERS, WINDOWS_MARKERS } from "../../scripts/ci/binary-markers";
 
 const dirs: string[] = [];
 
@@ -18,39 +18,53 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-describe("checkMarkers", () => {
-  test("the markers are the strings of the Windows code", () => {
+describe("checkBinary", () => {
+  test("the markers are the strings of the code of each platform", () => {
     expect(WINDOWS_MARKERS).toEqual(["reg.exe", "openssh-ssh-agent"]);
+    expect(LINUX_MARKERS).toEqual(["systemd-run", "loginctl"]);
   });
 
-  test("absent passes for a binary without the markers", () => {
-    expect(checkMarkers("absent", binary("plain linux code"))).toEqual([]);
+  test("a Linux binary with every Linux marker and no Windows marker passes", () => {
+    expect(checkBinary("linux", binary("systemd-run and loginctl"))).toEqual([]);
   });
 
-  test("absent names each marker that is in the binary", () => {
-    expect(checkMarkers("absent", binary("x reg.exe y"))).toEqual([
+  test("a Linux binary names each Windows marker that it holds", () => {
+    expect(checkBinary("linux", binary("systemd-run loginctl x reg.exe y"))).toEqual([
       expect.stringContaining("contains reg.exe"),
     ]);
   });
 
-  test("present passes for a binary with every marker", () => {
-    expect(checkMarkers("present", binary("reg.exe and openssh-ssh-agent"))).toEqual([]);
+  test("a Linux binary names each Linux marker that is missing", () => {
+    expect(checkBinary("linux", binary("only systemd-run"))).toEqual([
+      expect.stringContaining("does not contain loginctl"),
+    ]);
   });
 
-  test("present names each marker that is missing", () => {
-    expect(checkMarkers("present", binary("only reg.exe"))).toEqual([
+  test("a Windows binary with every Windows marker and no Linux marker passes", () => {
+    expect(checkBinary("windows", binary("reg.exe and openssh-ssh-agent"))).toEqual([]);
+  });
+
+  test("a Windows binary names each Windows marker that is missing", () => {
+    expect(checkBinary("windows", binary("only reg.exe"))).toEqual([
       expect.stringContaining("does not contain openssh-ssh-agent"),
     ]);
   });
 
-  test("a missing or empty file fails in both modes", () => {
+  test("a Windows binary names each Linux marker that it holds", () => {
+    expect(checkBinary("windows", binary("reg.exe openssh-ssh-agent loginctl"))).toEqual([
+      expect.stringContaining("contains loginctl"),
+    ]);
+  });
+
+  test("a missing or empty file fails for both kinds", () => {
     const empty = binary("");
     writeFileSync(empty, "");
-    for (const mode of ["absent", "present"] as const) {
-      expect(checkMarkers(mode, join(tmpdir(), "no-such-binary-markers-file"))).toEqual([
+
+    for (const kind of ["linux", "windows"] as const) {
+      expect(checkBinary(kind, join(tmpdir(), "no-such-binary-markers-file"))).toEqual([
         expect.stringContaining("is missing or empty"),
       ]);
-      expect(checkMarkers(mode, empty)).toEqual([expect.stringContaining("is missing or empty")]);
+      expect(checkBinary(kind, empty)).toEqual([expect.stringContaining("is missing or empty")]);
     }
   });
 });

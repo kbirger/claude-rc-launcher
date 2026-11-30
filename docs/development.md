@@ -21,6 +21,22 @@ CI (`.github/workflows/ci.yml`) runs the typecheck, tests and build on Linux for
 pull request. A second job builds the Windows node on Windows and runs `bun run test:win`. If you add a test of
 Windows code, add its file to the `test:win` script in `package.json`.
 
+After each build, CI checks the binary with `scripts/ci/binary-markers.ts`. The script looks for the marker strings of
+each platform. A Linux binary must hold every Linux marker (`systemd-run`, `loginctl`) and no Windows marker. A
+Windows binary must hold every Windows marker (`reg.exe`, `openssh-ssh-agent`) and no Linux marker. To run the check on
+your own machine:
+
+```sh
+bun run build && bun scripts/ci/binary-markers.ts linux dist/claude-rc-launcher
+bun run build:win && bun scripts/ci/binary-markers.ts windows dist/claude-rc-launcher-win-x64.exe
+```
+
+The exit code of the script is one of these:
+
+- 0: the check passes.
+- 1: the check finds a problem.
+- 2: the arguments are wrong.
+
 The workflows hold no scripts of their own. The steps call the files in `scripts/ci/`, and the jobs install Bun
 and the dependencies with the local action `.github/actions/setup-bun`. You can run each script on your own
 machine. The release and prune scripts read GitHub through `gh`, so they need a GitHub token or a `gh` login.
@@ -29,8 +45,9 @@ Linux with systemd, or a Windows node, at runtime.
 
 ## Server layout
 
-The server code in `server/src/` is grouped by feature. The rules for folders, file names and imports are in
-[server/CLAUDE.md](../server/CLAUDE.md). `bun run lint` checks these rules.
+The server code in `server/src/` is grouped by feature. The code that runs only on Linux is in
+`server/src/platform/linux/`, and the code that runs only on Windows is in `server/src/platform/windows/`. The rules
+for folders, file names and imports are in [server/CLAUDE.md](../server/CLAUDE.md). `bun run lint` checks these rules.
 
 ## Run from a checkout
 

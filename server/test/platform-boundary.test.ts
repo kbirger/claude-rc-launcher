@@ -7,8 +7,7 @@ import { join, posix } from "node:path";
 // Bun.Transpiler.scanImports skips "import type", "export type" and an import whose specifiers are all inline "type"
 // specifiers, as the bundler does. The Linux binary must hold no Windows code: if the walk from index.ts reaches a file
 // under platform/windows/, the test fails and prints the import chain. The Windows binary must hold no Linux driver
-// code: the walk from index.win.ts must reach no file under platform/linux/. Linux files that the Windows walk still
-// reaches are listed in LINUX_DEBT until a task moves them.
+// code: the walk from index.win.ts must reach no file under platform/linux/.
 
 const SRC = join(import.meta.dir, "..", "src");
 const transpiler = new Bun.Transpiler({ loader: "ts" });
@@ -111,7 +110,7 @@ describe("the import walk", () => {
     expect(isWindowsFile("platform/windows/ssh.ts")).toBe(true);
     expect(isWindowsFile("platform/windows/WindowsGrantPlatform.ts")).toBe(true);
     expect(isWindowsFile("platform/linux/ssh.ts")).toBe(false);
-    expect(isWindowsFile("sessions/background/linux.ts")).toBe(false);
+    expect(isWindowsFile("platform/linux/background.ts")).toBe(false);
   });
 
   // A walker that reaches nothing would pass the real check below, so these tests prove that it walks.
@@ -128,6 +127,24 @@ describe("the import walk", () => {
     expect(chains.some((chain) => chain.endsWith(" -> platform/windows/pipe.ts"))).toBe(true);
     expect(chains.some((chain) => chain.endsWith(" -> platform/windows/ssh.ts"))).toBe(true);
   });
+
+  // The lint cannot tell a type import from a value import, so this walk keeps platform/driver.ts types-only.
+  test("the walk from index.win.ts reaches platform/windows/index.ts and nodemain.ts, and never platform/driver.ts as a value", () => {
+    const reached = walk("index.win.ts");
+
+    expect(reached.has("platform/windows/index.ts")).toBe(true);
+    expect(reached.has("nodemain.ts")).toBe(true);
+    expect(reached.has("platform/driver.ts")).toBe(false);
+  });
+
+  // The lint cannot tell a type import from a value import, so this walk keeps platform/driver.ts types-only.
+  test("the walk from index.ts reaches platform/linux/index.ts and nodemain.ts, and never platform/driver.ts as a value", () => {
+    const reached = walk("index.ts");
+
+    expect(reached.has("platform/linux/index.ts")).toBe(true);
+    expect(reached.has("nodemain.ts")).toBe(true);
+    expect(reached.has("platform/driver.ts")).toBe(false);
+  });
 });
 
 /** True for a file under platform/linux/. */
@@ -143,20 +160,9 @@ function linuxChains(entry: SrcFile): string[] {
     .sort();
 }
 
-// The Linux files that index.win.ts still reaches. Each task of the platform-folders refactor that moves one of
-// them under platform/linux/ or cuts its import from the Windows side removes its entry. The list ends empty and
-// then goes away. Until then this test fails when a file leaves the walk, so no entry stays by mistake.
-const LINUX_DEBT: readonly string[] = [];
-
 describe("the platform boundary", () => {
   test("index.win.ts reaches no file under platform/linux/", () => {
     expect(linuxChains("index.win.ts")).toEqual([]);
-  });
-
-  test("index.win.ts still reaches exactly the listed Linux debt", () => {
-    const reached = [...walk("index.win.ts").keys()].filter((file) => LINUX_DEBT.includes(file));
-
-    expect(reached.sort()).toEqual([...LINUX_DEBT].sort());
   });
 
   test("index.ts reaches no Windows file through value imports", () => {

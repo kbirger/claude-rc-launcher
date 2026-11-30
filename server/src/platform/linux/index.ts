@@ -1,6 +1,5 @@
 // What index.ts may import from the Linux platform folder. Only index.ts imports this file, so the Windows binary does
-// not contain the Linux driver. Until the rest of the Linux files move into this folder, this file imports them from
-// their feature folders. Exception T in eslint.config.js allows that, and it goes away when they have moved.
+// not contain the Linux driver. Like every file of platform/, it imports a feature only through its index.ts.
 import type { Config } from "../../config";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
