@@ -2,7 +2,7 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import { Button } from "#lib/components/ui/button/index.js";
   import IconRefresh from "@tabler/icons-svelte/icons/refresh";
-  import { refreshScreen } from "./refresh";
+  import { refreshWithMinimum } from "./refresh";
 
   const client = useQueryClient();
   let busy = $state(false);
@@ -13,7 +13,7 @@
     busy = true;
 
     try {
-      await refreshScreen(client);
+      await refreshWithMinimum(client);
     } finally {
       busy = false;
     }

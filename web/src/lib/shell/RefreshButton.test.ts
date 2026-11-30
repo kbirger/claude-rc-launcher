@@ -2,6 +2,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { QueryClient } from "@tanstack/svelte-query";
 import { afterEach, expect, test, vi } from "vitest";
+import { MIN_REFRESH_MS } from "./refresh";
 import RefreshButtonHarness from "./RefreshButtonHarness.svelte";
 
 const open: Array<() => void> = [];
@@ -45,4 +46,23 @@ test("a click refreshes once, and a second click during the refresh does nothing
 
   finish();
   await vi.waitFor(() => expect(button.disabled).toBe(false));
+});
+
+test("the button stays busy for the minimum time, also when the refetch is instant", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+
+  try {
+    const button = show(new QueryClient());
+    button.click();
+    flushSync();
+
+    await vi.advanceTimersByTimeAsync(MIN_REFRESH_MS - 1);
+    flushSync();
+    expect(button.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    flushSync();
+    expect(button.disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });
