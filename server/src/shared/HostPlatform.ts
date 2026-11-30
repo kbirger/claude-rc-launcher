@@ -1,0 +1,112 @@
+import { statSync } from "node:fs";
+import { chmod, mkdir, readlink } from "node:fs/promises";
+import { PathRules } from "./PathRules";
+
+/** The facts about an operating system that code outside this file may need. */
+export interface HostFacts {
+  /** The value that a node reports as `platform`. */
+  readonly name: NodeJS.Platform;
+  /** POSIX permission bits exist. False on win32: chmod and mode checks are skipped. */
+  readonly fileModes: boolean;
+  /** /proc exists. True on linux only. */
+  readonly procfs: boolean;
+  /** The real path of an open file descriptor, read from /proc/self/fd. Undefined without procfs. */
+  readonly fdPath?: (fd: number) => Promise<string>;
+  /** The machine-wide Claude Code settings file. Set on linux only. */
+  readonly managedSettingsPath?: string;
+  /** The public Ed25519 host key of sshd on this machine. */
+  readonly sshHostKeyFile: string;
+}
+
+const MANAGED_PATH_LINUX = "/etc/claude-code/managed-settings.json";
+
+function factsOf(name: NodeJS.Platform): HostFacts {
+  if (name === "win32") {
+    return { name, fileModes: false, procfs: false, sshHostKeyFile: "C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub" };
+  }
+
+  const sshHostKeyFile = "/etc/ssh/ssh_host_ed25519_key.pub";
+
+  if (name === "linux") {
+    return {
+      name,
+      fileModes: true,
+      procfs: true,
+      fdPath: (fd) => readlink(`/proc/self/fd/${fd}`),
+      managedSettingsPath: MANAGED_PATH_LINUX,
+      sshHostKeyFile,
+    };
+  }
+
+  return { name, fileModes: true, procfs: false, sshHostKeyFile };
+}
+
+/** The facts and the file system calls that differ by operating system. Use `of(name)` or `current()`. */
+export class HostPlatform implements HostFacts {
+  private static readonly cache = new Map<string, HostPlatform>();
+
+  static of(name: NodeJS.Platform): HostPlatform {
+    let host = HostPlatform.cache.get(name);
+
+    if (host === undefined) {
+      host = new HostPlatform(factsOf(name));
+      HostPlatform.cache.set(name, host);
+    }
+
+    return host;
+  }
+
+  /** The platform of this process. The only read of `process.platform` in shared code. */
+  static current(): HostPlatform {
+    return HostPlatform.of(process.platform);
+  }
+
+  readonly name: NodeJS.Platform;
+  readonly fileModes: boolean;
+  readonly procfs: boolean;
+  readonly fdPath?: (fd: number) => Promise<string>;
+  readonly managedSettingsPath?: string;
+  readonly sshHostKeyFile: string;
+  readonly paths: PathRules;
+
+  private constructor(facts: HostFacts) {
+    this.name = facts.name;
+    this.fileModes = facts.fileModes;
+    this.procfs = facts.procfs;
+    if (facts.fdPath !== undefined) this.fdPath = facts.fdPath;
+    if (facts.managedSettingsPath !== undefined) this.managedSettingsPath = facts.managedSettingsPath;
+    this.sshHostKeyFile = facts.sshHostKeyFile;
+    this.paths = PathRules.for(facts.name);
+  }
+
+  /** A copy with some facts replaced. For tests. */
+  with(overrides: Partial<HostFacts>): HostPlatform {
+    const facts: HostFacts = {
+      name: this.name,
+      fileModes: this.fileModes,
+      procfs: this.procfs,
+      sshHostKeyFile: this.sshHostKeyFile,
+      ...(this.fdPath !== undefined ? { fdPath: this.fdPath } : {}),
+      ...(this.managedSettingsPath !== undefined ? { managedSettingsPath: this.managedSettingsPath } : {}),
+    };
+    return new HostPlatform({ ...facts, ...overrides });
+  }
+
+  /** mkdir with mode 0o700, then chmod 0o700 if it made the folder and fileModes is true. */
+  async makePrivateDir(dir: string): Promise<void> {
+    const created = await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (created && this.fileModes) await chmod(dir, 0o700);
+  }
+
+  /** chmod if fileModes is true, else nothing. */
+  async chmod(path: string, mode: number): Promise<void> {
+    if (this.fileModes) await chmod(path, mode);
+  }
+
+  /** If fileModes is true and the mode has a group or other bit, throws. */
+  assertOwnerOnly(file: string): void {
+    if (this.fileModes && statSync(file).mode & 0o077) {
+      throw new Error(`${file} must not be accessible by group or others (chmod 600)`);
+    }
+  }
+}

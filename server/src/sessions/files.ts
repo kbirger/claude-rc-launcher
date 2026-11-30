@@ -9,7 +9,7 @@ import { constants } from "node:fs";
 import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { PathRules } from "../shared/PathRules";
+import { HostPlatform } from "../shared/HostPlatform";
 import { PathError, within } from "../shared/paths";
 import { OPEN_READ_NO_FOLLOW } from "./openflags";
 
@@ -76,8 +76,7 @@ function segments(rel: string): string[] {
   }
 
   // A colon on Windows names a drive or an alternate data stream.
-  // TODO(Task 2): the host platform comes from HostPlatform.current().
-  const rules = PathRules.for(process.platform);
+  const rules = HostPlatform.current().paths;
   if (rules.family === "win32" && rel.includes(":")) throw new PathError(400, "invalid characters in path");
   const parts = rules.split(rel).filter((part) => part !== "" && part !== ".");
   if (parts.includes("..")) throw new PathError(403, "path outside the session folder");
@@ -133,9 +132,8 @@ interface Ident {
 
 /** Same dev and ino, compared as bigints. On Windows an ino of 0 means the identity is unknown, so it is not refused there. */
 function sameFile(ident: Ident, right: Ident): boolean {
-  // TODO(Task 2): the host platform comes from HostPlatform.current().
   if (ident.ino === 0n || right.ino === 0n)
-    return PathRules.for(process.platform).family === "win32" && ident.ino === right.ino && ident.dev === right.dev;
+    return HostPlatform.current().paths.family === "win32" && ident.ino === right.ino && ident.dev === right.dev;
   return ident.dev === right.dev && ident.ino === right.ino;
 }
 

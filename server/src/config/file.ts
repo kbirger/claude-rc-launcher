@@ -1,5 +1,6 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+import { HostPlatform } from "../shared/HostPlatform";
 import { ConfigError, parseConfig } from "./parse";
 import type { Config, ConfigIo, ParseOptions } from "./parse";
 
@@ -32,10 +33,7 @@ export function makeIo(dir: string): ConfigIo {
       let text: string;
 
       try {
-        if (kind === "secret" && process.platform !== "win32") {
-          const mode = statSync(full).mode;
-          if (mode & 0o077) throw new Error(`${full} must not be accessible by group or others (chmod 600)`);
-        }
+        if (kind === "secret") HostPlatform.current().assertOwnerOnly(full);
 
         text = readFileSync(full, "utf8");
       } catch (error) {

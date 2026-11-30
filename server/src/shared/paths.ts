@@ -1,5 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
+import { HostPlatform } from "./HostPlatform";
 import { PathRules } from "./PathRules";
 
 export class PathError extends Error {
@@ -16,8 +17,7 @@ const CONTROL = /[^\P{Cc}\u0080-\u009f]/u;
 
 /** True when `target` is `root` or inside it. Both must be resolved paths. */
 export function within(target: string, root: string): boolean {
-  // TODO(Task 2): the host platform comes from HostPlatform.current().
-  return PathRules.for(process.platform).within(target, root);
+  return HostPlatform.current().paths.within(target, root);
 }
 
 /** Resolve `input` to its realpath and require it to be an existing directory inside one of `roots`. */

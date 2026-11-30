@@ -45,8 +45,6 @@ export interface PermissionLayers {
   layers: Layer[];
 }
 
-export const MANAGED_PATH_LINUX = "/etc/claude-code/managed-settings.json";
-
 /** A failed edit. `status` is the HTTP status that a route maps it to. */
 export class SettingsError extends Error {
   constructor(

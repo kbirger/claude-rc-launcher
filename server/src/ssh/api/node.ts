@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { HOST_ID_RE } from "../../shared/hostid";
+import { HostPlatform } from "../../shared/HostPlatform";
 import { HttpError } from "../../shared/HttpError";
 import { isObject, readObject } from "../../shared/requests";
 import { keyFingerprint } from "../agentproto";
@@ -206,8 +207,7 @@ export function sshNodeApi(options: SshNodeOptions): Hono {
 
 const MAX_LINE = 2000;
 
-const defaultHostKeyFile = () =>
-  process.platform === "win32" ? "C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub" : "/etc/ssh/ssh_host_ed25519_key.pub";
+const defaultHostKeyFile = () => HostPlatform.current().sshHostKeyFile;
 
 /**
  * The line of `/authorize`. An OpenSSH line starts with `from="` or `ssh-ed25519 `. The line of a `dropbear` target

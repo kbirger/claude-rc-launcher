@@ -5,6 +5,7 @@
  * See docs/session-files.md.
  */
 import { realpath } from "node:fs/promises";
+import { HostPlatform } from "../shared/HostPlatform";
 import { openDownload, previewIn } from "./files";
 import { InstanceSessions } from "./InstanceSessions";
 import { readJobs } from "./jobs";
@@ -76,7 +77,7 @@ export class SessionCatalog {
     this.chains = new SessionChains(sessionCatalogOptions.chainFile);
     this.nameMemory = new NameMemory(sessionCatalogOptions.nameFile);
     this.nameMemory.useFs(this.fs);
-    this.platform = sessionCatalogOptions.platform ?? process.platform;
+    this.platform = sessionCatalogOptions.platform ?? HostPlatform.current().name;
     this.openDownload = sessionCatalogOptions.openDownload ?? openDownload;
     this.previewIn = sessionCatalogOptions.previewIn ?? previewIn;
     this.live = sessionCatalogOptions.live ?? ((home) => readLiveSessions({ home }));
