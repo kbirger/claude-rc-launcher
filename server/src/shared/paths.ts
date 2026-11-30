@@ -79,7 +79,7 @@ export function absRefused(
   target: string,
   options: { platform?: NodeJS.Platform; dirs?: readonly string[] } = {},
 ): boolean {
-  const platform = options.platform ?? process.platform;
+  const platform = options.platform ?? HostPlatform.current().name;
   const rules = PathRules.for(platform);
   let full: string;
 

@@ -41,7 +41,7 @@ test("with replaces facts and keeps the rest", () => {
   expect([host.fileModes, host.procfs, host.name]).toEqual([false, true, "linux"]);
 });
 
-test("fdPath names the file of an open descriptor", async () => {
+test.skipIf(process.platform !== "linux")("fdPath names the file of an open descriptor", async () => {
   const file = join(dir, "a.txt");
   writeFileSync(file, "x");
   const { open } = await import("node:fs/promises");

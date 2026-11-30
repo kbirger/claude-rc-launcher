@@ -81,15 +81,17 @@ export class ClaudeSettings {
     ownerUid?: number;
     isRoot?: () => boolean;
     platform?: NodeJS.Platform;
+    host?: HostPlatform;
     managedPath?: string;
   }): Promise<ClaudeSettings> {
     const { home, root, ownerUid } = options;
-    const platform = options.platform ?? process.platform;
+    const host = options.host ?? (options.platform ? HostPlatform.of(options.platform) : HostPlatform.current());
     const found = await findGitRoot(root, home, ownerUid);
     const files: SettingsFile[] = [];
     const own = { ownerUid, ...(options.isRoot ? { isRoot: options.isRoot } : {}) };
-    const managedPath = options.managedPath ?? HostPlatform.of(platform).managedSettingsPath;
-    if (platform === "linux" && managedPath !== undefined) files.push(new SettingsFile("managed", managedPath, {}));
+    const managedPath =
+      host.managedSettingsPath === undefined ? undefined : (options.managedPath ?? host.managedSettingsPath);
+    if (managedPath !== undefined) files.push(new SettingsFile("managed", managedPath, {}));
     files.push(
       "root" in found
         ? new SettingsFile("local", join(found.root, ".claude", "settings.local.json"), own)

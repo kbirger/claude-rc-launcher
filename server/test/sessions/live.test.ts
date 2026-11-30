@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HostPlatform } from "../../src/shared/HostPlatform";
 import { findSessionProcess, findSessionSocket, readLiveSessions, statStartTime } from "../../src/sessions/live";
 import type { LiveFs, ProcReads } from "../../src/sessions/live";
 import { defined } from "../support";
@@ -276,6 +277,21 @@ describe("pid reuse", () => {
       proc: proc({ startTime: () => Promise.resolve("gone") }),
     });
     expect(item.size).toBe(0);
+  });
+
+  test.skipIf(process.platform !== "linux")("a host with procfs compares the start time", async () => {
+    const item = { [`${process.pid}.json`]: file(process.pid, { procStart: "1" }) };
+    const withProc = await live(item, [process.pid], { host: HostPlatform.of("linux"), proc: undefined });
+    expect(withProc.size).toBe(0);
+  });
+
+  test("a host without procfs lets kill(pid, 0) decide", async () => {
+    const item = { [`${process.pid}.json`]: file(process.pid, { procStart: "1" }) };
+    const without = await live(item, [process.pid], {
+      host: HostPlatform.of("linux").with({ procfs: false }),
+      proc: undefined,
+    });
+    expect(without.size).toBe(1);
   });
 
   test("when /proc cannot be read, kill(pid, 0) decides", async () => {

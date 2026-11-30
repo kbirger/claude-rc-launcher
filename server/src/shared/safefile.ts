@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readlink, realpath, rename, rm } from "node:fs/promises";
+import { lstat, open, realpath, rename, rm } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { HostPlatform } from "./HostPlatform";
 
 /** Larger than any real settings file. A bigger file is refused, not read. */
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -22,8 +23,8 @@ export type FileRead =
  * As root, such a file is in another user's home, so the user decides what is at this path. This function reads bytes only.
  * Each caller parses them.
  *
- * `expectedPath` is the real path (no symlink in it) that the caller worked out before the open. On Linux the opened handle
- * must really be at that path (/proc/self/fd). This closes the gap between the caller's check of the folder and the open: a
+ * `expectedPath` is the real path (no symlink in it) that the caller worked out before the open. Where the host can name the path of an open handle
+ * (Linux, through /proc/self/fd), the opened handle must really be at that path. This closes the gap between the caller's check of the folder and the open: a
  * folder that the user swaps for a symlink in that gap gives `invalid`. O_NOFOLLOW only covers the last name.
  *
  * `follow` reads through symlinks, in the file name or in a folder (a settings file kept in a dotfiles repo is a common
@@ -34,7 +35,7 @@ export type FileRead =
  */
 export async function readUserFile(
   file: string,
-  options: { expectedPath?: string; ownerUid?: number; follow?: boolean } = {},
+  options: { expectedPath?: string; ownerUid?: number; follow?: boolean; host?: HostPlatform } = {},
 ): Promise<FileRead> {
   let target = file;
   let expectedPath = options.expectedPath;
@@ -63,11 +64,13 @@ export async function readUserFile(
   }
 
   try {
-    if (expectedPath !== undefined && process.platform === "linux") {
+    const fdPath = (options.host ?? HostPlatform.current()).fdPath;
+
+    if (expectedPath !== undefined && fdPath) {
       let opened: string;
 
       try {
-        opened = await readlink(`/proc/self/fd/${fh.fd}`);
+        opened = await fdPath(fh.fd);
       } catch {
         return { kind: "invalid", reason: "it cannot be verified" };
       }

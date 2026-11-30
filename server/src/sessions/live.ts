@@ -1,5 +1,6 @@
 import { open, opendir, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { HostPlatform } from "../shared/HostPlatform";
 import { within } from "../shared/paths";
 import { OPEN_READ_NO_FOLLOW } from "./openflags";
 
@@ -205,10 +206,11 @@ async function liveEntries(options: {
   fs?: LiveFs;
   alive?: (pid: number) => boolean;
   proc?: ProcReads;
+  host?: HostPlatform;
 }): Promise<Entry[]> {
   const fs = options.fs ?? defaultFs;
   const alive = options.alive ?? pidAlive;
-  const proc = options.proc ?? (process.platform === "linux" ? linuxProc : noProc);
+  const proc = options.proc ?? ((options.host ?? HostPlatform.current()).procfs ? linuxProc : noProc);
   let dir: string;
 
   try {
@@ -325,6 +327,7 @@ export async function readLiveSessions(options: {
   fs?: LiveFs;
   alive?: (pid: number) => boolean;
   proc?: ProcReads;
+  host?: HostPlatform;
 }): Promise<Map<string, LiveInfo>> {
   const result = new Map<string, LiveInfo>();
   for (const [id, entry] of newest(await liveEntries(options))) result.set(id, entry.info);
@@ -342,6 +345,7 @@ export async function findSessionSocket(options: {
   fs?: LiveFs;
   alive?: (pid: number) => boolean;
   proc?: ProcReads;
+  host?: HostPlatform;
 }): Promise<string | undefined> {
   return newest(await liveEntries(options)).get(options.sessionId)?.socketPath;
 }
@@ -364,6 +368,7 @@ export async function findSessionProcess(options: {
   fs?: LiveFs;
   alive?: (pid: number) => boolean;
   proc?: ProcReads;
+  host?: HostPlatform;
 }): Promise<LiveProcess | undefined> {
   const entry = newest(await liveEntries(options)).get(options.sessionId);
   if (!entry) return undefined;

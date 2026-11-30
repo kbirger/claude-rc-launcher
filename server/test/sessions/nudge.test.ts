@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HostPlatform } from "../../src/shared/HostPlatform";
 import { checkSocket, nudge, nudgeMessage, runNudgeSend, sendAsUser, sendLine } from "../../src/sessions/nudge";
 import { rejection, defined } from "../support";
 
@@ -221,6 +222,37 @@ describe("nudge", () => {
     });
     expect(nudgeResult).toEqual({ sent: false, reason: "unsupported" });
     expect(called).toBe(false);
+  });
+  test("nudge gives unsupported for a host without procfs and never calls find", async () => {
+    let called = false;
+    const host = HostPlatform.of("linux").with({ procfs: false });
+
+    const nudgeResult = await nudge({
+      ...base,
+      host,
+      find: () => {
+        called = true;
+        return Promise.resolve(undefined);
+      },
+    });
+
+    expect(nudgeResult).toEqual({ sent: false, reason: "unsupported" });
+    expect(called).toBe(false);
+  });
+  test("nudge looks for the socket on a host with procfs", async () => {
+    let called = false;
+
+    const nudgeResult = await nudge({
+      ...base,
+      host: HostPlatform.of("win32").with({ procfs: true }),
+      find: () => {
+        called = true;
+        return Promise.resolve(undefined);
+      },
+    });
+
+    expect(nudgeResult).toEqual({ sent: false, reason: "not_live" });
+    expect(called).toBe(true);
   });
   test("nudge gives unsupported on darwin", async () => {
     expect(await nudge({ ...base, platform: "darwin", find: () => Promise.resolve(sock) })).toEqual({

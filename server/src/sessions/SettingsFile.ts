@@ -15,9 +15,10 @@
  * The layers are listed with the highest precedence first: managed, local, legacy-local, project, user.
  */
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readlink, realpath, rmdir } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rmdir } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { HostPlatform } from "../shared/HostPlatform";
 import { FileConflict, FileRefused, readUserFile, writeUserFile } from "../shared/safefile";
 import { parseRule, rulesOf, withRule, withoutRule } from "./permrules";
 import type { MarkedRule, RuleList } from "./permrules";
@@ -80,6 +81,8 @@ export class SettingsFile {
       isRoot?: () => boolean;
       chown?: (fh: FileHandle, uid: number, gid: number) => Promise<void>;
       verifyPath?: (fh: FileHandle) => Promise<string>;
+      /** Tests: the host facts. Defaults to the host of this process. */
+      host?: HostPlatform;
     } = {},
   ) {}
 
@@ -140,7 +143,7 @@ export class SettingsFile {
   /**
    * Makes the `.claude` folder of a new file, one level only. The parent must be a real folder (lstat: not a symlink) of the
    * instance user. The new folder is opened with O_DIRECTORY|O_NOFOLLOW and checked through the handle: a folder, made by
-   * this process, at the expected place (/proc/self/fd on Linux). Only then does a root node chown it, through the handle,
+   * this process, at the expected place (through the host, /proc/self/fd on Linux). Only then does a root node chown it, through the handle,
    * so a path that the user swaps for a symlink in between is never followed. Anything wrong gives 403. Nothing that this
    * function did not create is removed or changed. A parent that is swapped after its check is a gap that we accept.
    */
@@ -176,11 +179,11 @@ export class SettingsFile {
       const st = await fh.stat();
       if (!st.isDirectory() || st.uid !== process.getuid?.()) throw new Error("not the folder that was made");
 
-      if (process.platform === "linux") {
+      const fdPath = (this.opts.host ?? HostPlatform.current()).fdPath;
+
+      if (fdPath) {
         const expected = join(await realpath(dirname(dir)), basename(dir));
-        const opened = await (
-          this.opts.verifyPath ?? ((fileHandle: FileHandle) => readlink(`/proc/self/fd/${fileHandle.fd}`))
-        )(fh);
+        const opened = await (this.opts.verifyPath ?? ((fileHandle: FileHandle) => fdPath(fileHandle.fd)))(fh);
         if (opened !== expected) throw new Error("not at the expected place");
       }
 
