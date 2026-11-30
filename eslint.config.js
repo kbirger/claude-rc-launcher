@@ -18,9 +18,11 @@
 //
 // Platform rules. They keep the differences between operating systems behind shared/HostPlatform.ts and
 // shared/PathRules.ts. server/test/platform-boundary.test.ts checks the other side: index.ts reaches no Windows file.
-//   (g) Only the composition root, shared/HostPlatform.ts and win/ read process.platform (no-restricted-properties).
-//   (h) Only shared/PathRules.ts and win/ use path.win32 or path.posix, or import win32 or posix from node:path
-//       (no-restricted-properties and no-restricted-imports).
+//   (g) Only the composition root, shared/HostPlatform.ts and win/ read process.platform or os.platform, or import
+//       platform from os or process, with or without "node:" (no-restricted-properties and no-restricted-imports).
+//   (h) Only shared/PathRules.ts and win/ use path.win32 or path.posix, or import win32 or posix from path or
+//       node:path (no-restricted-properties and no-restricted-imports). .win32 and .posix on an object of another
+//       name count too (no-restricted-syntax).
 // Tests: server/test/eslint-layout.test.ts (it lints with this file, so it fails if a rule or setting goes).
 import honoConfig from "@hono/eslint-config";
 import stylistic from "@stylistic/eslint-plugin";
@@ -32,8 +34,24 @@ import serverLayout, { COMPOSITION_ROOT } from "./scripts/eslint/serverlayout.js
 
 const PLATFORM_MESSAGE = "Read the platform through shared/HostPlatform.ts or shared/PathRules.ts.";
 const PATH_MESSAGE = "Use PathRules.";
-const READ_PLATFORM = { object: "process", property: "platform", message: PLATFORM_MESSAGE };
+const READ_PLATFORM = ["process", "os"].map((object) => ({ object, property: "platform", message: PLATFORM_MESSAGE }));
 const PATH_FAMILIES = ["win32", "posix"].map((property) => ({ object: "path", property, message: PATH_MESSAGE }));
+const PLATFORM_IMPORTS = ["node:os", "os", "node:process", "process"].map((name) => ({
+  name,
+  importNames: ["platform"],
+  message: PLATFORM_MESSAGE,
+}));
+const PATH_IMPORTS = ["node:path", "path"].map((name) => ({
+  name,
+  importNames: ["win32", "posix"],
+  message: PATH_MESSAGE,
+}));
+// .win32 and .posix on an object that is not named path, for example `import nodePath from "node:path"`. The object
+// path is left out here, because no-restricted-properties reports it already.
+const OTHER_PATH_FAMILIES = {
+  selector: "MemberExpression[computed=false][property.name=/^(win32|posix)$/]:not([object.name='path'])",
+  message: PATH_MESSAGE,
+};
 
 const importX = honoConfig.find((block) => block.plugins?.["import-x"])?.plugins["import-x"];
 
@@ -83,33 +101,39 @@ export default tseslint.config(
   },
   // The composition root imports what it wires, so the import rules skip it.
   { files: ["server/src/**/*.ts"], ignores: COMPOSITION_ROOT, rules: { "server-layout/imports": "error" } },
-  // Platform rules (g) and (h). no-restricted-properties carries both, and a later block replaces the options of an
-  // earlier one, so each block below lists all the properties that stay restricted for its files.
+  // Platform rules (g) and (h). no-restricted-properties and no-restricted-imports carry both, and a later block
+  // replaces the options of an earlier one, so each block below lists all the entries that stay restricted for its
+  // files. no-restricted-syntax carries rule (h) only.
   {
     files: ["server/src/**/*.ts"],
     rules: {
-      "no-restricted-properties": ["error", READ_PLATFORM, ...PATH_FAMILIES],
-      "no-restricted-imports": [
-        "error",
-        { paths: [{ name: "node:path", importNames: ["win32", "posix"], message: PATH_MESSAGE }] },
-      ],
+      "no-restricted-properties": ["error", ...READ_PLATFORM, ...PATH_FAMILIES],
+      "no-restricted-imports": ["error", { paths: [...PLATFORM_IMPORTS, ...PATH_IMPORTS] }],
+      "no-restricted-syntax": ["error", OTHER_PATH_FAMILIES],
     },
   },
   // The composition root picks the wiring for the platform, and HostPlatform.ts is the one shared reader of the
-  // platform. Both may read process.platform. Rule (h) still holds for them.
+  // platform. Both may read the platform. Rule (h) still holds for them.
   {
     files: [...COMPOSITION_ROOT, "server/src/shared/HostPlatform.ts"],
-    rules: { "no-restricted-properties": ["error", ...PATH_FAMILIES] },
+    rules: {
+      "no-restricted-properties": ["error", ...PATH_FAMILIES],
+      "no-restricted-imports": ["error", { paths: PATH_IMPORTS }],
+    },
   },
   // PathRules.ts holds the path rules of both families, so it imports them. Rule (g) still holds for it.
   {
     files: ["server/src/shared/PathRules.ts"],
-    rules: { "no-restricted-properties": ["error", READ_PLATFORM], "no-restricted-imports": "off" },
+    rules: {
+      "no-restricted-properties": ["error", ...READ_PLATFORM],
+      "no-restricted-imports": ["error", { paths: PLATFORM_IMPORTS }],
+      "no-restricted-syntax": "off",
+    },
   },
   // win/ is the Windows code. It runs only on Windows and uses the Windows path rules directly.
   {
     files: ["server/src/win/**/*.ts"],
-    rules: { "no-restricted-properties": "off", "no-restricted-imports": "off" },
+    rules: { "no-restricted-properties": "off", "no-restricted-imports": "off", "no-restricted-syntax": "off" },
   },
   // Explicit exceptions to the layout rules. Each one names the file and the reason.
   //

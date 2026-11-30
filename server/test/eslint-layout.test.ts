@@ -300,6 +300,103 @@ describe("platform rules (g) and (h) with the real eslint.config.js", () => {
   });
 });
 
+describe("platform rules (g) and (h): other import names and other object names", () => {
+  // The forms that the first list of rules missed: os.platform, the platform import of os and process, the path
+  // families from the bare path module, and .win32 or .posix on an object that is not named path.
+  const code = [
+    'import os from "node:os";',
+    'import { platform as osPlatform } from "node:os";',
+    'import { platform as bareOsPlatform } from "os";',
+    'import { platform as processPlatform } from "node:process";',
+    'import { platform as bareProcessPlatform } from "process";',
+    'import { posix as barePosix, win32 as bareWin32 } from "path";',
+    'import nodePath from "node:path";',
+    "",
+    "export const forms = [",
+    "  os.platform(),",
+    "  osPlatform(),",
+    "  bareOsPlatform(),",
+    "  processPlatform,",
+    "  bareProcessPlatform,",
+    "  barePosix.sep,",
+    "  bareWin32.sep,",
+    "  nodePath.posix.sep,",
+    "  nodePath.win32.sep,",
+    "];",
+    "",
+  ].join("\n");
+  const lines = code.split("\n");
+
+  const PLATFORM = "Read the platform through shared/HostPlatform.ts or shared/PathRules.ts.";
+  const PATH = "Use PathRules.";
+  const RULES = ["no-restricted-properties", "no-restricted-imports", "no-restricted-syntax"];
+
+  // Each problem of the three rules as a short name and the family of its message. no-restricted-syntax has no name in
+  // its message, so its name is the code that it reports.
+  const platformProblems = async (file: string): Promise<string[]> => {
+    const [result] = await real.lintText(code, { filePath: join(root, file) });
+    const messages = result.messages;
+
+    expect(messages.filter((message) => message.ruleId === null)).toEqual([]);
+
+    return messages
+      .filter((message) => message.ruleId !== null && RULES.includes(message.ruleId))
+      .map((message) => {
+        const family = message.message.endsWith(PLATFORM)
+          ? "platform"
+          : message.message.endsWith(PATH)
+            ? "path"
+            : "other text";
+
+        if (message.ruleId === "no-restricted-syntax") {
+          const text = lines[message.line - 1].slice(message.column - 1, (message.endColumn ?? 0) - 1);
+
+          return `member ${text} [${family}]`;
+        }
+
+        const name = /^'([\w.]+)'/.exec(message.message)?.[1] ?? message.message;
+
+        return `${message.ruleId === "no-restricted-imports" ? "import " : ""}${name} [${family}]`;
+      })
+      .sort();
+  };
+
+  const PLATFORM_FORMS = [
+    "import platform [platform]",
+    "import platform [platform]",
+    "import platform [platform]",
+    "import platform [platform]",
+    "os.platform [platform]",
+  ];
+  const PATH_FORMS = [
+    "import posix [path]",
+    "import win32 [path]",
+    "member nodePath.posix [path]",
+    "member nodePath.win32 [path]",
+  ];
+
+  test("a feature file gets an error for each form", async () => {
+    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/wiring.ts", "server/src/roles.ts"]) {
+      expect(await platformProblems(file)).toEqual([...PLATFORM_FORMS, ...PATH_FORMS].sort());
+    }
+  });
+
+  test("the composition root and HostPlatform.ts may read the platform, but not use the path families", async () => {
+    for (const file of [...COMPOSITION_ROOT, "server/src/shared/HostPlatform.ts"]) {
+      expect(await platformProblems(file)).toEqual(PATH_FORMS);
+    }
+  });
+
+  test("PathRules.ts may use the path families, but not read the platform", async () => {
+    expect(await platformProblems("server/src/shared/PathRules.ts")).toEqual(PLATFORM_FORMS);
+  });
+
+  test("win/ may do both", async () => {
+    expect(await platformProblems("server/src/win/pipe.ts")).toEqual([]);
+    expect(await platformProblems("server/src/win/WinInstances.ts")).toEqual([]);
+  });
+});
+
 describe("import-x/no-cycle with the real eslint.config.js", () => {
   // Real files, because no-cycle reads the files that a file imports. The folders exist only during these tests.
   const tag = `zzcycle${String(process.pid)}`;
