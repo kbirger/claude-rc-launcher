@@ -24,6 +24,8 @@
 }
 @media (min-width: 1024px) {
   :root {
+    /* From 1024px there is no top bar: the sidebar replaces it. */
+    --header-h: 0px;
     --nav-room: 1rem;
   }
 }

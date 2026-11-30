@@ -1,17 +1,18 @@
 <script lang="ts">
-  // Test helper: the sidebar reads the role from the shell in its context.
+  // Test helper: the sidebar reads the shell from its context and must sit in a Sidebar.Provider.
   import type { Role } from "#lib/features/auth";
+  import * as Sidebar from "#lib/components/ui/sidebar/index.js";
   import { createQueryClient } from "#lib/shared/query";
   import { QueryClientProvider, type QueryClient } from "@tanstack/svelte-query";
   import { setShell } from "./context";
-  import SideNav from "./SideNav.svelte";
+  import AppSidebar from "./AppSidebar.svelte";
 
   let { role, client = createQueryClient() }: { role: Role; client?: QueryClient } = $props();
   // The role of a test does not change while the harness is mounted.
   // svelte-ignore state_referenced_locally
   const mine = role;
   setShell({
-    user: "owner",
+    user: "Ada Owner",
     email: undefined,
     role: mine,
     logoutUrl: "/auth/logout",
@@ -20,5 +21,7 @@
 </script>
 
 <QueryClientProvider {client}>
-  <SideNav />
+  <Sidebar.Provider>
+    <AppSidebar />
+  </Sidebar.Provider>
 </QueryClientProvider>

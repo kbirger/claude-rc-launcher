@@ -26,7 +26,9 @@
   import { createStartFlow } from "../startflow.svelte";
   import ActionIcon from "../shared/ui/ActionIcon.svelte";
   import BottomNav from "./BottomNav.svelte";
-  import SideNav from "./SideNav.svelte";
+  import * as Sidebar from "#lib/components/ui/sidebar/index.js";
+  import AppSidebar from "./AppSidebar.svelte";
+  import { readSidebarOpen, writeSidebarOpen } from "./sidebarstate";
   import RefreshButton from "./RefreshButton.svelte";
   import PullToRefresh from "./PullToRefresh.svelte";
   import RefreshBar from "./RefreshBar.svelte";
@@ -53,6 +55,9 @@
   }
 
   let { children }: { children: Snippet } = $props();
+
+  // The sidebar (from 1024px) is open or collapsed to icons. The choice is kept in localStorage.
+  let sidebarOpen = $state(readSidebarOpen());
 
   const client = useQueryClient();
   const meQ = createQuery(meQuery);
@@ -192,69 +197,81 @@
   });
 </script>
 
-<!-- Up to 480px wide the header is hidden (Tailwind max-[481px] is width < 481px, the same edge as --header-h): the bottom bar has Sessions, and the menu sheet has the name and Log out. The refresh bar moves to the top of the screen. -->
-<div class="sticky top-0 z-40 h-0 min-[481px]:hidden"><div class="relative h-0.5"><RefreshBar /></div></div>
-<header class="sticky top-0 z-40 flex h-(--header-h) items-center gap-3 border-b bg-card px-4 py-2 max-[481px]:hidden">
-  <h1 class="flex min-h-0 min-w-11 flex-none flex-col items-center self-stretch">
-    <a
-      class="flex min-h-0 min-w-11 flex-[1_1_0] flex-col items-center rounded-lg"
-      href={resolve("/sessions")}
-      aria-label="Claude RC: home"
+<Sidebar.Provider
+  bind:open={
+    () => sidebarOpen,
+    (value) => {
+      sidebarOpen = value;
+      writeSidebarOpen(value);
+    }
+  }
+>
+  <AppSidebar />
+  <Sidebar.Inset class="min-w-0">
+    <!-- Up to 480px wide the header is hidden (Tailwind max-[481px] is width < 481px, the same edge as --header-h): the bottom bar has Sessions, and the menu sheet has the name and Log out. The refresh bar moves to the top of the screen. From 1024px there is no header (the sidebar has Refresh and the account), so the bar sits at the top edge again. -->
+    <div class="sticky top-0 z-40 h-0 min-[481px]:max-lg:hidden"><div class="relative h-0.5"><RefreshBar /></div></div>
+    <header
+      class="sticky top-0 z-40 flex h-(--header-h) items-center gap-3 border-b bg-card px-4 py-2 max-[481px]:hidden lg:hidden"
     >
-      <Logo />
-    </a>
-  </h1>
-  <RefreshButton />
-  <DropdownMenu.Root>
-    <DropdownMenu.Trigger
-      class="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-[0.9rem] text-muted-foreground"
-      aria-label={`Account menu${meQ.data?.name ? `: ${meQ.data.name}` : ""}`}
-    >
-      <Avatar name={meQ.data?.name ?? ""} email={meQ.data?.email} size={28} />
-      <span class="hidden truncate min-[481px]:inline">{meQ.data?.name ?? ""}</span>
-    </DropdownMenu.Trigger>
-    <DropdownMenu.Content align="end" class="w-auto min-w-40">
-      {#if meQ.data?.name}
-        <DropdownMenu.Label class="font-normal">
-          {meQ.data.name}{#if meQ.data.role}<span class="ml-1.5 text-muted-foreground">· {meQ.data.role}</span>{/if}
-        </DropdownMenu.Label>
-        <DropdownMenu.Separator />
-      {/if}
-      <DropdownMenu.Item class="min-h-11" onSelect={() => (location.href = meQ.data?.logoutUrl ?? "/auth/logout")}>
-        <LogOut size={20} aria-hidden="true" />Log out
-      </DropdownMenu.Item>
-    </DropdownMenu.Content>
-  </DropdownMenu.Root>
-  <RefreshBar />
-</header>
-<!-- From 1024px the sidebar sits left of the page column. Below that the SideNav is hidden. -->
-<div class="lg:flex">
-  <SideNav />
-  <div class="min-w-0 flex-1">
-    <div class={columnClass(page.data.width)}>
-      {#if reloadBar}
-        <Alert.Root role="status" class="border-l-[3px] border-l-warning">
-          <Alert.Description class="text-foreground">
-            The hub was updated. Reload to get the new page.
-          </Alert.Description>
-          <Alert.Action class="top-1/2 -translate-y-1/2">
-            <Button size="icon-touch" aria-label="Reload" title="Reload" onclick={() => location.reload()}>
-              <ActionIcon name="refresh" />
-            </Button>
-          </Alert.Action>
-        </Alert.Root>
-      {/if}
-      <!-- The Updates page shows the whole panel itself. Only an admin can act on an update, so everyone else gets the small
+      <h1 class="flex min-h-0 min-w-11 flex-none flex-col items-center self-stretch">
+        <a
+          class="flex min-h-0 min-w-11 flex-[1_1_0] flex-col items-center rounded-lg"
+          href={resolve("/sessions")}
+          aria-label="Claude RC: home"
+        >
+          <Logo />
+        </a>
+      </h1>
+      <RefreshButton />
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger
+          class="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-[0.9rem] text-muted-foreground"
+          aria-label={`Account menu${meQ.data?.name ? `: ${meQ.data.name}` : ""}`}
+        >
+          <Avatar name={meQ.data?.name ?? ""} email={meQ.data?.email} size={28} />
+          <span class="hidden truncate min-[481px]:inline">{meQ.data?.name ?? ""}</span>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end" class="w-auto min-w-40">
+          {#if meQ.data?.name}
+            <DropdownMenu.Label class="font-normal">
+              {meQ.data.name}{#if meQ.data.role}<span class="ml-1.5 text-muted-foreground">· {meQ.data.role}</span>{/if}
+            </DropdownMenu.Label>
+            <DropdownMenu.Separator />
+          {/if}
+          <DropdownMenu.Item class="min-h-11" onSelect={() => (location.href = meQ.data?.logoutUrl ?? "/auth/logout")}>
+            <LogOut size={20} aria-hidden="true" />Log out
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+      <RefreshBar />
+    </header>
+    <div class="min-w-0 flex-1">
+      <div class={columnClass(page.data.width)}>
+        {#if reloadBar}
+          <Alert.Root role="status" class="border-l-[3px] border-l-warning">
+            <Alert.Description class="text-foreground">
+              The hub was updated. Reload to get the new page.
+            </Alert.Description>
+            <Alert.Action class="top-1/2 -translate-y-1/2">
+              <Button size="icon-touch" aria-label="Reload" title="Reload" onclick={() => location.reload()}>
+                <ActionIcon name="refresh" />
+              </Button>
+            </Alert.Action>
+          </Alert.Root>
+        {/if}
+        <!-- The Updates page shows the whole panel itself. Only an admin can act on an update, so everyone else gets the small
        indicators (the arrow in the host picker, the node list) and no banner. -->
-      {#if page.url.pathname !== "/updates" && can(meQ.data?.role, "admin", meQ.data !== undefined)}
-        <UpdateBanner {hosts} updates={updatesQ.data ?? []} latestError={latestQ.isError} />
-      {/if}
-      <main>
-        {@render children()}
-      </main>
+        {#if page.url.pathname !== "/updates" && can(meQ.data?.role, "admin", meQ.data !== undefined)}
+          <UpdateBanner {hosts} updates={updatesQ.data ?? []} latestError={latestQ.isError} />
+        {/if}
+        <!-- The Sidebar.Inset around the page is the main landmark. -->
+        <div>
+          {@render children()}
+        </div>
+      </div>
     </div>
-  </div>
-</div>
+  </Sidebar.Inset>
+</Sidebar.Provider>
 <BottomNav />
 <PullToRefresh />
 {#if flow.showNew}
