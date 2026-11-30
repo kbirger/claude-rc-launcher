@@ -1,10 +1,10 @@
 {
   "mcpServers": {
-    "shadcn": {
+    "shadcn-svelte": {
       "command": "npx",
       "args": [
-        "shadcn@latest",
-        "mcp"
+        "-y",
+        "shadcn-svelte-mcp@1.14.0"
       ]
     },
     "serena": {

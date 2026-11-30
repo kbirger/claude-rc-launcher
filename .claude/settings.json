@@ -11,7 +11,7 @@
     "svelte@svelte": true
   },
   "enabledMcpjsonServers": [
-    "shadcn"
+    "shadcn-svelte"
   ],
   "enableAllProjectMcpServers": true,
   "hooks": {

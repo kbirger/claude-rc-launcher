@@ -20,12 +20,13 @@ You MUST use this tool whenever writing Svelte code before sending it to the use
 ### 4. playground-link
 
 Generates a Svelte Playground link with the provided code.
-When the code is complete, ask the user whether they want a playground link. Call this tool only if the user says yes. Never call it for code that you wrote to files of the project.
+When the code is complete, ask the user whether they want a playground link. If the user says yes, call this tool. Never call it for code that you wrote to files of the project.
 
 ## Other MCPs 
 
-### shadcn MCP
-The shadcn MCP serves only the React registry. It cannot read the shadcn-svelte registry: the item formats differ. Use it to find a component, not for Svelte code.
+### shadcn-svelte MCP
+Use it whenever you write or change components. `shadcn-svelte-search` finds the component that fits. `shadcn-svelte-get` (with `type: "component"`) gives Svelte usage, examples and the install command. `bits-ui-get` gives the props, events and data attributes of the Bits UI primitive. `shadcn-svelte-icons` finds Lucide icons. Add a component with `bun run shadcn-svelte add <name>` in `web/`.
 
-### shadcn-svelte docs
-For Svelte code and examples, read the page of the component at `https://shadcn-svelte.com/docs/components/<name>.md`. The index of all pages is `https://shadcn-svelte.com/llms.txt`. Add a component with `bun run shadcn-svelte add <name>` in `web/`.
+The server is the community package `shadcn-svelte-mcp`, pinned in `.mcp.json`. Read the code of a new version before you change the pin.
+
+If the MCP is not available, read `https://shadcn-svelte.com/docs/components/<name>.md`. The index of all pages is `https://shadcn-svelte.com/llms.txt`.
