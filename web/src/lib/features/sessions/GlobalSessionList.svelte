@@ -5,6 +5,7 @@
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import Search from "@tabler/icons-svelte/icons/search";
+  import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { connectSessions } from "../../realtime/sessions";
   import { NodeFilter, inFilter, type HostInfo } from "../hosts";
@@ -273,9 +274,12 @@
           {@const panel = `${uid}-group-${ni}-${ii}`}
           <div class="mb-3">
             <svelte:element this={hosts.length > 1 ? "h4" : "h3"} class="mb-2 border-b pb-1">
-              <button
-                type="button"
-                class="flex min-h-11 w-full items-center gap-2 rounded-md px-1 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              <!-- The ghost button marks an open menu with a background. A group heading is open most of the time, so
+                   it keeps the background for hover only. -->
+              <Button
+                variant="ghost"
+                size="touch"
+                class="h-auto min-h-11 w-full justify-start px-1 text-left text-base whitespace-normal aria-expanded:bg-transparent hover:aria-expanded:bg-muted"
                 aria-expanded={open}
                 aria-controls={panel}
                 onclick={() => toggleGroup(inst.key)}
@@ -284,14 +288,14 @@
                     size={18}
                     aria-hidden="true"
                   />{/if}
-                <span data-group-name class="min-w-0 flex-1 truncate font-medium">{inst.name}</span>
+                <span data-group-name class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{inst.name}</span>
                 {#if inst.running}<span data-group-running class="text-xs font-medium text-success">
                     {inst.running} running
                   </span>{/if}
                 <span data-group-total class="rounded-full bg-muted px-2 text-xs text-muted-foreground tabular-nums">
                   {inst.rows.length}
                 </span>
-              </button>
+              </Button>
             </svelte:element>
             <div id={panel}>
               {#if open}{@render grid(inst.rows)}{/if}

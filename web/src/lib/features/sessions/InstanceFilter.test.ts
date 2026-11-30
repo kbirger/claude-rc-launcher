@@ -35,17 +35,21 @@ function show(props: Partial<ComponentProps<typeof InstanceFilter>>) {
 }
 
 const trigger = () => document.querySelector('button[aria-label="Filter by instance"]') as HTMLButtonElement | null;
+
 // bits-ui opens a menu on pointer down and selects an item on pointer up, so the test sends the events of a mouse click.
 const send = (el: Element, ...types: string[]) => {
   for (const type of types)
     el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", button: 0 }));
 };
+
 async function openMenu() {
   send(trigger()!, "pointerdown");
   await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
 }
+
 const items = () => [...document.querySelectorAll('[role="menuitemcheckbox"]')] as HTMLElement[];
 const item = (text: string) => items().find((entry) => entry.textContent?.includes(text))!;
+
 const pick = (el: HTMLElement) => {
   send(el, "pointermove", "pointerdown", "pointerup");
   el.click();

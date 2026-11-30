@@ -303,10 +303,12 @@ const threeInstances = (): AllSessions => ({
 
 test("instance filter: a ticked instance leaves only its group, and the count says so", async () => {
   const item = show(threeInstances());
+
   const mouse = (el: Element, ...types: string[]) => {
     for (const type of types)
       el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", button: 0 }));
   };
+
   mouse(item.querySelector('button[aria-label="Filter by instance"]')!, "pointerdown");
   await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
   const el = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((entry) =>
