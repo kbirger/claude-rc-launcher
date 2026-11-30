@@ -92,7 +92,7 @@ A Windows node has no pause. Its instances run while the node service runs.
 
 <img src="images/screens/instance-logs.png" alt="The logs of an instance in a dialog" width="300"> <img src="images/screens/instance-menu.png" alt="The More menu with Settings and Stop" width="300">
 
-On a wide screen the buttons also show their names.
+When a card is wide, its buttons also show their names.
 
 ![The instance list in a desktop browser](images/screens/desktop.png)
 
