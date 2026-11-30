@@ -1,5 +1,6 @@
-// The platform seam of background sessions. A BackgroundPlatform class (LinuxBackground.ts, and WinBackground.ts in
-// platform/windows/) gives a ClaudeRun and a stop of a live process. start.ts runs the shared steps with them.
+// The platform seam of background sessions. A BackgroundPlatform class (platform/linux/LinuxBackground.ts, and
+// WinBackground.ts in platform/windows/) gives a ClaudeRun and a stop of a live process. start.ts runs the shared steps
+// with them.
 import type { Instances } from "../../instances";
 import type { Identity } from "../../shared/asuser";
 import type { Runner, RunResult } from "../../shared/runner";

@@ -1,5 +1,4 @@
 // What other features may import from sessions. A feature imports sessions/ only through this file.
-export { LinuxBackground } from "./background/LinuxBackground";
 export type {
   BackgroundCommon,
   BackgroundPieces,
@@ -8,6 +7,7 @@ export type {
   ClaudeRun,
   StopResult,
 } from "./background/types";
+export { statStartTime } from "./live";
 export type { LiveProcess } from "./live";
 export { parseRuleEdit } from "./requests";
 export type { SessionsEvent, SessionsPayload } from "./SessionIndex";

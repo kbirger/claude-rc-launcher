@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { onError } from "../../../src/app";
 import type { Instances } from "../../../src/instances/types";
 import { sessionApi } from "../../../src/sessions/api/session";
-import { LinuxBackground } from "../../../src/sessions/background/LinuxBackground";
+import { LinuxBackground } from "../../../src/platform/linux/LinuxBackground";
 import type { BackgroundPlatform } from "../../../src/sessions/background/types";
 import { statStartTime } from "../../../src/sessions/live";
 import type { TranscriptFs } from "../../../src/sessions/transcriptfs";

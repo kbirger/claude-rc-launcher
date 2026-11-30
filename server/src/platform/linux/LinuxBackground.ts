@@ -1,7 +1,7 @@
 import type { Instances } from "../../instances";
+import type { BackgroundCommon, BackgroundPieces, BackgroundPlatform, BackgroundTarget } from "../../sessions";
 import type { HostPlatform } from "../../shared/HostPlatform";
-import { linuxStopper, userRunner } from "./linux";
-import type { BackgroundCommon, BackgroundPieces, BackgroundPlatform, BackgroundTarget } from "./types";
+import { linuxStopper, userRunner } from "./background";
 
 /** Background sessions on Linux: Claude Code runs as the instance user, and the signal goes as that user. */
 export class LinuxBackground implements BackgroundPlatform {

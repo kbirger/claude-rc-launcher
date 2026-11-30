@@ -7,8 +7,8 @@ import {
   linuxStopper,
   userRunner,
   userSignal,
-} from "../../../src/sessions/background/linux";
-import type { ProcOwnerReads } from "../../../src/sessions/background/linux";
+} from "../../../src/platform/linux/background";
+import type { ProcOwnerReads } from "../../../src/platform/linux/background";
 import { startBackground } from "../../../src/sessions/background/start";
 import type { LiveProcess } from "../../../src/sessions/live";
 import type { RunResult, Runner } from "../../../src/shared/runner";

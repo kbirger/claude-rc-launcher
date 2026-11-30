@@ -2,11 +2,11 @@
 // not contain the Linux driver. Until the rest of the Linux files move into this folder, this file imports them from
 // their feature folders. Exception T in eslint.config.js allows that, and it goes away when they have moved.
 import type { Config } from "../../config";
-import { LinuxBackground } from "../../sessions";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
 import { createClientVersions } from "../../updates";
 import type { PlatformDriver } from "../driver";
+import { LinuxBackground } from "./LinuxBackground";
 import { LinuxInstances } from "./LinuxInstances";
 import { resolveDirOwner } from "./owner";
 import { createLinuxSsh } from "./ssh";

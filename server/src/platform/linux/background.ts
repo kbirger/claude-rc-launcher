@@ -1,14 +1,13 @@
 import { existsSync } from "node:fs";
 import { readFile, readlink, realpath, stat } from "node:fs/promises";
+import { statStartTime } from "../../sessions";
+import type { ClaudeRun, LiveProcess, StopResult } from "../../sessions";
 import { asUser } from "../../shared/asuser";
 import type { Identity } from "../../shared/asuser";
 import { PathRules } from "../../shared/PathRules";
 import { within } from "../../shared/paths";
 import { bunRunner } from "../../shared/runner";
 import type { Runner } from "../../shared/runner";
-import { statStartTime } from "../live";
-import type { LiveProcess } from "../live";
-import type { ClaudeRun, StopResult } from "./types";
 
 export type StopSignal = "SIGTERM" | "SIGKILL";
 
