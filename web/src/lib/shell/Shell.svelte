@@ -28,6 +28,7 @@
   import BottomNav from "./BottomNav.svelte";
   import PullToRefresh from "./PullToRefresh.svelte";
   import RefreshBar from "./RefreshBar.svelte";
+  import { columnClass } from "./width";
   import { setShell } from "./context";
   import Avatar from "./Avatar.svelte";
 
@@ -223,9 +224,7 @@
   </DropdownMenu.Root>
   <RefreshBar />
 </header>
-<div
-  class="mx-auto flex max-w-[720px] flex-col gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))]"
->
+<div class={columnClass(page.data.width)}>
   {#if reloadBar}
     <Alert.Root role="status" class="border-l-[3px] border-l-warning">
       <Alert.Description class="text-foreground">The hub was updated. Reload to get the new page.</Alert.Description>

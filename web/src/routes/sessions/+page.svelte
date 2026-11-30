@@ -32,7 +32,7 @@
     />
   {/key}
 {:else if session}
-  <params class="text-muted-foreground">This address has no node or instance. Open the session from the list.</params>
+  <p class="text-muted-foreground">This address has no node or instance. Open the session from the list.</p>
 {:else}
   <GlobalSessionList
     hosts={shell.hosts}
