@@ -46,7 +46,7 @@ export function makeIo(dir: string): ConfigIo {
   };
 }
 
-export function loadConfigFile(file: string, opts: ParseOptions = {}): Config {
+export function loadConfigFile(file: string, opts: ParseOptions): Config {
   let text: string;
 
   try {

@@ -4,7 +4,7 @@ import { ConfigError } from "./config/parse";
 import type { Config } from "./config/parse";
 import { startHub } from "./hubmain";
 import { startNode } from "./nodemain";
-import { linuxDriver, sshdDropinMain } from "./platform/linux";
+import { LINUX_CONFIG_DEFAULTS, linuxDriver, sshdDropinMain } from "./platform/linux";
 import { runNudgeSend } from "./sessions/nudge";
 import { VERSION } from "./shared/version";
 
@@ -37,7 +37,10 @@ if (process.argv[2] === "sshd-dropin") {
 let cfg: Config;
 
 try {
-  cfg = applyLocal(loadConfigFile(resolveConfigPath(process.argv, process.env)), process.argv);
+  cfg = applyLocal(
+    loadConfigFile(resolveConfigPath(process.argv, process.env), { defaults: LINUX_CONFIG_DEFAULTS }),
+    process.argv,
+  );
 } catch (caught) {
   if (caught instanceof ConfigError) {
     console.error(caught.message);

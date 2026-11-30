@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseConfig } from "../../../src/config/parse";
 import { instanceId } from "../../../src/instances/naming";
+import { LINUX_CONFIG_DEFAULTS } from "../../../src/platform/linux/config";
 import {
   parseManaged,
   execWords,
@@ -38,6 +39,7 @@ const cfg = (extra: Record<string, string> = {}) => {
       },
     },
     { readFile: () => "x".repeat(32) },
+    { defaults: LINUX_CONFIG_DEFAULTS },
   );
 };
 

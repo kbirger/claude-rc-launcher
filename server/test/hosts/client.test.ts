@@ -10,6 +10,7 @@ import { parseConfig } from "../../src/config/parse";
 import type { ConfigIo, HostConfig } from "../../src/config/parse";
 import { HostError, createHostClient, hubAuthorizer, secretAuthorizer } from "../../src/hosts/client";
 import { ensureNodeCert } from "../../src/hosts/tls";
+import { LINUX_CONFIG_DEFAULTS } from "../../src/platform/linux/config";
 import { rejection, defined } from "../support";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "rc-host-"));
@@ -19,6 +20,7 @@ describe("[[hosts]] config", () => {
   let pem = "";
   const files: Record<string, string> = {};
   const io: ConfigIo = { readFile: (file) => files[file] ?? "x".repeat(40) };
+  const linux = { defaults: LINUX_CONFIG_DEFAULTS };
   const hubBase = () => ({
     public_url: "https://rc.example.com",
     user_auth: {
@@ -38,7 +40,7 @@ describe("[[hosts]] config", () => {
 
   const fails = (item: unknown) => {
     try {
-      parseConfig(item, io);
+      parseConfig(item, io, linux);
     } catch (error) {
       return (error as Error).message;
     }
@@ -56,6 +58,7 @@ describe("[[hosts]] config", () => {
     const config = parseConfig(
       cfgWith([host(), host({ id: "pi", name: "Pi", server_name: "pi.internal", auth: { type: "hub_key" } })]),
       io,
+      { defaults: LINUX_CONFIG_DEFAULTS },
     );
     expect(config.hosts).toEqual([
       {
@@ -76,7 +79,7 @@ describe("[[hosts]] config", () => {
     ]);
   });
   test("no [[hosts]] means an empty list", () => {
-    expect(parseConfig(hubBase(), io).hosts).toEqual([]);
+    expect(parseConfig(hubBase(), io, linux).hosts).toEqual([]);
   });
   test("each mistake is rejected naming the key", () => {
     expect(fails(cfgWith([host({ id: "Bad_ID" })]))).toContain("hosts[0].id");
@@ -95,7 +98,9 @@ describe("[[hosts]] config", () => {
   });
   test("auth.type = oidc is rejected and names hub_key; a hub_key host needs nothing else", () => {
     expect(fails(cfgWith([host({ auth: { type: "oidc" } })]))).toContain("hub_key");
-    expect(parseConfig({ ...hubBase(), hosts: [host({ auth: { type: "hub_key" } })] }, io).hosts[0].auth).toEqual({
+    expect(
+      parseConfig({ ...hubBase(), hosts: [host({ auth: { type: "hub_key" } })] }, io, linux).hosts[0].auth,
+    ).toEqual({
       type: "hub_key",
     });
   });
@@ -106,7 +111,7 @@ describe("[[hosts]] config", () => {
         return files[file] ?? "x".repeat(40);
       },
     };
-    expect(() => parseConfig(cfgWith([host()]), strict)).toThrow(/hosts\[0\]\.auth\.secret_file/);
+    expect(() => parseConfig(cfgWith([host()]), strict, linux)).toThrow(/hosts\[0\]\.auth\.secret_file/);
   });
   test("[[hosts]] in a node file is rejected", () => {
     expect(

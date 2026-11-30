@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseConfig } from "../../server/src/config/parse";
+import { LINUX_CONFIG_DEFAULTS } from "../../server/src/platform/linux/config";
 import { saveCreds } from "../src/creds";
 import { main } from "../src/index";
 import type { Env } from "../src/index";
@@ -18,7 +19,8 @@ afterAll(() => {
 });
 const key = (count: number) => Buffer.alloc(32, count).toString("base64url"); // valid: 32 raw bytes
 const enrollment = { hub_keys: [{ public_key: key(1) }, { public_key: key(2) }] };
-const parse = (toml: string) => parseConfig(Bun.TOML.parse(toml), { readFile: () => "x" });
+const parse = (toml: string) =>
+  parseConfig(Bun.TOML.parse(toml), { readFile: () => "x" }, { defaults: LINUX_CONFIG_DEFAULTS });
 
 describe("renderNodeConfig", () => {
   const base = {

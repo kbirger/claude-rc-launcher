@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseConfig } from "../../server/src/config/parse";
 import { ensureNodeCert } from "../../server/src/hosts/tls";
+import { LINUX_CONFIG_DEFAULTS } from "../../server/src/platform/linux/config";
 import { ExitError } from "../src/creds";
 import type { HubClient } from "../src/hub";
 import { UNIT, nodeSetup, realSys } from "../src/nodesetup";
@@ -21,7 +22,8 @@ const ASSET = "claude-rc-launcher-linux-x64";
 const RELEASE = "https://github.com/kbirger/claude-rc-launcher/releases";
 const BINARY = new TextEncoder().encode("#!fake-binary");
 const sha = (uint8Array: Uint8Array) => createHash("sha256").update(uint8Array).digest("hex");
-const parse = (toml: string) => parseConfig(Bun.TOML.parse(toml), { readFile: () => "x" });
+const parse = (toml: string) =>
+  parseConfig(Bun.TOML.parse(toml), { readFile: () => "x" }, { defaults: LINUX_CONFIG_DEFAULTS });
 
 let certPem = "";
 let fingerprint = "";
