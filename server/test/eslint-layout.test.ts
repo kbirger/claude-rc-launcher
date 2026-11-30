@@ -197,6 +197,15 @@ describe("rules (i) and (j): the platform folders", () => {
     await fails("server/src/sessions/x.ts", 'import { A } from "../platform/linux";', imports, ENTRY);
   });
 
+  test("a new folder under platform/ is refused from every file outside it", async () => {
+    await fails("server/src/sessions/x.ts", 'import { A } from "../platform/macos";', imports, ENTRY);
+    await fails("server/src/index.ts", 'import { A } from "./platform/macos";', imports, ENTRY);
+    await fails("server/src/index.ts", 'import { A } from "./platform";', imports, ENTRY);
+    await fails("server/src/platform/linux/a.ts", 'import { A } from "../macos";', imports, ENTRY);
+    await passes("server/src/platform/linux/a.ts", 'import type { PlatformDriver } from "../driver";');
+    await passes("server/src/nodemain.ts", 'import type { PlatformDriver } from "./platform/driver";');
+  });
+
   test("rule (k): a platform folder imports a feature only through its index.ts", async () => {
     await fails("server/src/platform/linux/x.ts", 'import { A } from "../../instances/types";', imports, FEATURE);
     await passes("server/src/platform/linux/x.ts", 'import { A } from "../../instances";');
