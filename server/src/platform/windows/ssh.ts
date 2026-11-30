@@ -1,6 +1,7 @@
+import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
-import { SSH_SKILL, SshBroker, ensureSkill, syncingInstances } from "../../ssh";
-import type { AgentTransport, NodeSsh, NodeSshOptions, SkillUser, SshNodeOptions } from "../../ssh";
+import { SSH_SKILL, SshBroker, defaultRunAs, ensureSkill, withSync } from "../../ssh";
+import type { AgentTransport, NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
 import { newPipeName, pipeTransport, currentUserSid } from "./pipe";
 import { checkSshClientHere } from "./sshclient";
 import type { SshClientCheck } from "./sshclient";
@@ -39,9 +40,17 @@ export const CLIENT_CACHE_MS = 30_000;
  * With `winEnabled` false, the node has the managed target routes only, and SSH requests do not work.
  */
 export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
+  // The node is not root on Windows. So the sshd check answers `skipped`, and `defaultRunAs` without a user switch runs
+  // a PowerShell script but refuses an `sh` script with 501.
+  const sshManaged: SshManagedRoutes = {
+    runAs: defaultRunAs(undefined),
+    sshdReads: () => Promise.resolve("skipped"),
+    hostKeyFile: HostPlatform.current().sshHostKeyFile,
+  };
+
   if (options.winEnabled === false)
     return {
-      sshManaged: {},
+      sshManaged,
       sshUsable: () => Promise.resolve(false),
       instances: options.instances,
       start: () => Promise.resolve(),
@@ -145,7 +154,7 @@ export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
     return chain;
   };
 
-  const instances = syncingInstances(options.instances, sync);
+  const instances = withSync(options.instances, sync);
 
   const ssh: SshNodeOptions = {
     dir,
@@ -167,7 +176,7 @@ export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
 
   return {
     ssh,
-    sshManaged: {},
+    sshManaged,
     sshUsable: async () => pipe !== "" && (await cachedCheck()).ok,
     instances,
     skillsSettled: () => Promise.resolve(),

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { runSshdCommand } from "../../../src/ssh/node/sshdcommand";
+import { runSshdCommand, sshdDropinMain } from "../../../src/platform/linux/sshdcommand";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
-import { FakeSshd } from "./fakesshd";
+import { FakeSshd } from "../../ssh/node/fakesshd";
 
 const COMMAND = "claude-rc-launcher sshd-dropin";
 const NEW_LIST = ".ssh/authorized_keys .ssh/authorized_keys2 .ssh/authorized_keys.claude-rc";
@@ -129,6 +129,35 @@ describe("runSshdCommand", () => {
       out: [],
       err: ["the sshd drop-in works on Linux only"],
     });
+    expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("sshdDropinMain", () => {
+  // The entry function of `claude-rc-launcher sshd-dropin`. Each test gives a fake drop-in, so no test reaches /etc.
+  test("an unknown word exits 2, as runSshdCommand does", async () => {
+    const fake = new FakeSshd();
+    const err: string[] = [];
+    const code = await sshdDropinMain("bogus", {
+      dropin: new SshdDropin(fake, { command: COMMAND }),
+      err: (line) => err.push(line),
+      platform: "linux",
+    });
+    expect(code).toBe(2);
+    expect(err).toEqual(["usage: claude-rc-launcher sshd-dropin install|check|remove"]);
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("another platform exits 1 with the Linux only text and touches nothing", async () => {
+    const fake = new FakeSshd();
+    const err: string[] = [];
+    const code = await sshdDropinMain("install", {
+      dropin: new SshdDropin(fake, { command: COMMAND }),
+      err: (line) => err.push(line),
+      platform: "darwin",
+    });
+    expect(code).toBe(1);
+    expect(err).toEqual(["the sshd drop-in works on Linux only"]);
     expect(fake.calls).toEqual([]);
   });
 });

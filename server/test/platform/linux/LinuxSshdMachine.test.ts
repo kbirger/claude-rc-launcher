@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LinuxSshdMachine } from "../../../src/ssh/node/LinuxSshdMachine";
+import { LinuxSshdMachine } from "../../../src/platform/linux/LinuxSshdMachine";
 import type { CommandResult } from "../../../src/ssh/node/SshdDropin";
 
 const SSHD = "/usr/sbin/sshd";

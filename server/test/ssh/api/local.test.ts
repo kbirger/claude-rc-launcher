@@ -12,7 +12,7 @@ import type { Instance } from "../../../src/instances/InstanceService";
 import { DEFAULT_ROLES } from "../../../src/roles";
 import { identitiesAnswer, publicKeyBlob } from "../../../src/ssh/agentproto";
 import { FrameReader } from "../../../src/ssh/FrameReader";
-import { createNodeSsh } from "../../../src/ssh/node/wiring";
+import { createLinuxSsh } from "../../../src/platform/linux/ssh";
 import { TargetStore } from "../../../src/ssh/TargetStore";
 import { noSkill } from "../../support";
 import { testDriver } from "../../testdriver";
@@ -280,7 +280,7 @@ describe("SSH for the hub-local host", () => {
       rmSync(root, { recursive: true, force: true });
     });
     const local = createLocalSsh({
-      nodeSsh: createNodeSsh,
+      nodeSsh: createLinuxSsh,
       cfg: { scope: "user" } as Config,
       instances: { list: () => Promise.resolve([]) } as never,
       events: new NodeEvents(),
@@ -389,7 +389,7 @@ describe("SSH for the hub-local host", () => {
     const { onError } = await import("../../../src/app");
     expect(() =>
       createLocalSsh({
-        nodeSsh: createNodeSsh,
+        nodeSsh: createLinuxSsh,
         cfg: {} as Config,
         instances: {} as never,
         events: new NodeEvents(),

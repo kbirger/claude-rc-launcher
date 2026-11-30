@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SshControl } from "../../../src/ssh/node/SshControl";
+import { LinuxSshControl } from "../../../src/platform/linux/LinuxSshControl";
 import { rejection } from "../../support";
 
 const stops: (() => Promise<void> | void)[] = [];
@@ -10,11 +10,11 @@ afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
 });
 
-async function setup(overrides: Partial<ConstructorParameters<typeof SshControl>[0]> = {}) {
+async function setup(overrides: Partial<ConstructorParameters<typeof LinuxSshControl>[0]> = {}) {
   const dir = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-ctl-")), "ssh");
   const calls: unknown[] = [];
   const chowns: [string, number, number][] = [];
-  const control = new SshControl({
+  const control = new LinuxSshControl({
     dir,
     instanceId: "inst-1",
     targets: () => [{ id: "nas", account: "root", address: "10.0.0.5" }],
@@ -74,7 +74,7 @@ async function talk(socketPath: string, texts: string[], lines: number) {
   return { parsed, closed: () => closed, socket };
 }
 
-describe("SshControl", () => {
+describe("LinuxSshControl", () => {
   test("targets lists names, accounts and addresses and no key", async () => {
     const { socketPath, dir, chowns } = await setup({ uid: 1234, gid: 1234 });
     const answer = await talk(socketPath, ['{"op":"targets"}\n'], 1);
@@ -147,7 +147,7 @@ describe("SshControl", () => {
       rmSync(dir, { recursive: true, force: true });
     });
     const make = (instanceId: string, base = dir) =>
-      new SshControl({ dir: base, instanceId, targets: () => [], request: () => Promise.reject(new Error("x")) });
+      new LinuxSshControl({ dir: base, instanceId, targets: () => [], request: () => Promise.reject(new Error("x")) });
     expect((await rejection(make("../x").start())).message).toContain("unsafe instance id");
     expect((await rejection(make("a.b").start())).message).toContain("unsafe instance id");
     expect((await rejection(make("inst", path.join(dir, "d".repeat(100))).start())).message).toContain("too long");

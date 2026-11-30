@@ -13,7 +13,7 @@ import { join, posix } from "node:path";
 const SRC = join(import.meta.dir, "..", "src");
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 
-/** A file below server/src, as a path with forward slashes, such as "ssh/node/wiring.ts". */
+/** A file below server/src, as a path with forward slashes, such as "platform/linux/ssh.ts". */
 type SrcFile = string;
 
 /** True for a file that only the Windows entry point may reach. */
@@ -110,7 +110,7 @@ describe("the import walk", () => {
     expect(isWindowsFile("platform/windows/pipe.ts")).toBe(true);
     expect(isWindowsFile("platform/windows/ssh.ts")).toBe(true);
     expect(isWindowsFile("platform/windows/WindowsGrantPlatform.ts")).toBe(true);
-    expect(isWindowsFile("ssh/node/wiring.ts")).toBe(false);
+    expect(isWindowsFile("platform/linux/ssh.ts")).toBe(false);
     expect(isWindowsFile("sessions/background/linux.ts")).toBe(false);
   });
 
@@ -119,7 +119,7 @@ describe("the import walk", () => {
     const reached = walk("index.ts");
 
     expect(reached.has("nodemain.ts")).toBe(true);
-    expect(reached.has("ssh/node/wiring.ts")).toBe(true);
+    expect(reached.has("platform/linux/ssh.ts")).toBe(true);
   });
 
   test("reaches the Windows files from index.win.ts", () => {
@@ -150,8 +150,6 @@ const LINUX_DEBT: readonly string[] = [
   "instances/unit.ts",
   "sessions/background/LinuxBackground.ts",
   "sessions/background/linux.ts",
-  "ssh/node/LinuxSshdMachine.ts",
-  "ssh/node/sshdcommand.ts",
   "updates/installs.ts",
   "updates/realupdate.ts",
   "updates/serviceupdate.ts",

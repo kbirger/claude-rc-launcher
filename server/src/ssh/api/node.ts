@@ -1,17 +1,14 @@
 import { Hono } from "hono";
 import { HOST_ID_RE } from "../../shared/hostid";
-import { HostPlatform } from "../../shared/HostPlatform";
 import { HttpError } from "../../shared/HttpError";
 import { isObject, readObject } from "../../shared/requests";
 import { keyFingerprint } from "../agentproto";
-import { defaultRunAs, defaultSshdReads, keyscanDefault, probeDefault } from "../node/commands";
-import { LinuxSshdMachine } from "../node/LinuxSshdMachine";
+import { keyscanDefault, probeDefault } from "../node/commands";
 import { ManagedKeyError, ManagedKeyInstaller } from "../node/ManagedKeyInstaller";
 import { NodeGrantError, NodeGrantManager } from "../node/NodeGrantManager";
 import type { GrantRequest, SignOutcome } from "../node/NodeGrantManager";
 import { PendingSigns } from "../node/PendingSigns";
 import type { TargetSummary } from "../node/SshBroker";
-import { SshdDropin } from "../node/SshdDropin";
 import type { SshManagedOptions, SshNodeOptions } from "../node/types";
 import { DROPBEAR_OPTIONS, HOST_KEY_RE, isAccount, isSystemType, keyFileProblem } from "../TargetStore";
 import type { SystemType } from "../TargetStore";
@@ -198,8 +195,6 @@ export function sshNodeApi(options: SshNodeOptions): Hono {
 
 const MAX_LINE = 2000;
 
-const defaultHostKeyFile = () => HostPlatform.current().sshHostKeyFile;
-
 /**
  * The line of `/authorize`. An OpenSSH line starts with `from="` or `ssh-ed25519 `. The line of a `dropbear` target
  * starts with the Dropbear flags and then `ssh-ed25519 `. Only a `dropbear` target takes that form.
@@ -243,20 +238,16 @@ function keyFileOf(value: unknown, systemType: SystemType): string | undefined {
 }
 
 /**
- * The default sshd check: the sshd of the machine, as root. Under test there is no drop-in, so the check refuses to
- * run: a test that sends a key file injects `sshdReads`.
+ * The managed target routes: `GET /hostkey`, `POST /authorize` and `POST /deauthorize`. They work on every node. They
+ * have no defaults: the wiring of the platform gives `runAs`, `sshdReads` and `hostKeyFile`.
  */
-function defaultReads(options: SshManagedOptions): ReturnType<typeof defaultSshdReads> {
-  const dropin = process.env.NODE_ENV === "test" ? undefined : new SshdDropin(new LinuxSshdMachine());
-  return defaultSshdReads(options.identityFor, () => process.getuid?.() === 0, dropin);
-}
-
-/** The managed target routes: `GET /hostkey`, `POST /authorize` and `POST /deauthorize`. They work on every node. */
-export function sshManagedApi(options: SshManagedOptions = {}): Hono {
+export function sshManagedApi(
+  options: Required<Pick<SshManagedOptions, "runAs" | "sshdReads" | "hostKeyFile">> & SshManagedOptions,
+): Hono {
   const installer = new ManagedKeyInstaller({
-    runAs: options.runAs ?? defaultRunAs(options.identityFor),
-    hostKeyFile: options.hostKeyFile ?? defaultHostKeyFile(),
-    sshdReads: options.sshdReads ?? defaultReads(options),
+    runAs: options.runAs,
+    hostKeyFile: options.hostKeyFile,
+    sshdReads: options.sshdReads,
   });
   const app = new Hono();
 

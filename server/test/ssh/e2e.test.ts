@@ -30,7 +30,7 @@ import { GrantStore } from "../../src/ssh/hub/GrantStore";
 import { SshKeyStore } from "../../src/ssh/hub/SshKeyStore";
 import { SshService } from "../../src/ssh/hub/SshService";
 import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
-import { createNodeSsh } from "../../src/ssh/node/wiring";
+import { createLinuxSsh } from "../../src/platform/linux/ssh";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
 import { noSkill } from "../support";
@@ -541,7 +541,7 @@ describe("SSH maintenance with a real sshd", () => {
       } as never;
       const events = new NodeEvents();
       const local = createLocalSsh({
-        nodeSsh: createNodeSsh,
+        nodeSsh: createLinuxSsh,
         cfg,
         instances,
         events,

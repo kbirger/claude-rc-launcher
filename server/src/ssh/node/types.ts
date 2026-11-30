@@ -28,15 +28,19 @@ export interface SshNodeOptions {
 }
 
 export interface SshManagedOptions {
-  /** The sshd host key file. Default: the Ed25519 key of sshd on Linux and on Windows. */
+  /** The sshd host key file. The wirings give the Ed25519 key of sshd of `HostPlatform.current()`. */
   hostKeyFile?: string;
-  /** Runs a provisioning script as the account. For tests. The default runs `sh -s` or PowerShell with the script on stdin. */
+  /** Runs a provisioning script as the account. The wirings give `defaultRunAs`, which runs `sh -s` or PowerShell with the script on stdin. */
   runAs?: RunAs;
-  /** The user switch for the default `runAs` on Linux. It rejects an account that does not exist with a 400. */
+  /** The user switch of `defaultRunAs` on Linux. It rejects an account that does not exist with a 400. */
   identityFor?: IdentityFor;
-  /** Asks sshd whether it reads a key file. For tests. The default: `defaultSshdReads` with the sshd of the machine. */
+  /** Asks sshd whether it reads a key file. The Linux wiring gives `defaultSshdReads` with its drop-in. */
   sshdReads?: SshdReads;
 }
+
+/** The managed options with the parts that `sshManagedApi` needs. It has no defaults, so each wiring gives them. */
+export type SshManagedRoutes = Required<Pick<SshManagedOptions, "runAs" | "sshdReads" | "hostKeyFile">> &
+  SshManagedOptions;
 
 export interface NodeSshOptions {
   cfg: Config;
@@ -72,7 +76,7 @@ export interface NodeSsh {
   /** Whether SSH requests work now. The settings help follows it. */
   sshUsable: () => Promise<boolean>;
   /** The managed target routes. Every node has them. */
-  sshManaged: SshManagedOptions;
+  sshManaged: SshManagedRoutes;
   /** The instances of the node. A change to one of them updates the control sockets before the call returns. */
   instances: Instances;
   /** Removes the files that a grant left and opens the control sockets of the opted-in instances. */
@@ -85,5 +89,5 @@ export interface NodeSsh {
   sshdSettled(): Promise<void>;
 }
 
-/** Builds the SSH parts of a node. The entry point picks one: `createNodeSsh` on Linux, `createWindowsSsh` on Windows. */
+/** Builds the SSH parts of a node. The entry point picks one: `createLinuxSsh` on Linux, `createWindowsSsh` on Windows. */
 export type NodeSshFactory = (options: NodeSshOptions) => NodeSsh;

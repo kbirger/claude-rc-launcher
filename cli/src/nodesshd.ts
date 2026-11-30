@@ -1,4 +1,6 @@
-import { LinuxSshdMachine, runSshdCommand, SshdDropin } from "../../server/src/ssh";
+import { LinuxSshdMachine } from "../../server/src/platform/linux/LinuxSshdMachine";
+import { runSshdCommand } from "../../server/src/platform/linux/sshdcommand";
+import { SshdDropin } from "../../server/src/ssh";
 import { ExitError } from "./creds";
 
 export const SSHD_USAGE = "usage: claude-rc node sshd install|check|remove";

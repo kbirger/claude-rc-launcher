@@ -13,11 +13,12 @@ import type { Instance, Instances } from "../../../src/instances/InstanceService
 import { createWindowsSsh } from "../../../src/platform/windows/ssh";
 import type { SshClientCheck } from "../../../src/platform/windows/sshclient";
 import { WinSshBridge } from "../../../src/platform/windows/WinSshBridge";
+import { HttpError } from "../../../src/shared/HttpError";
 import { sshNodeApi } from "../../../src/ssh/api/node";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { FakeSshd } from "../../ssh/node/fakesshd";
-import { defined } from "../../support";
+import { defined, rejection } from "../../support";
 
 const cfg = { mode: "node", name: "win", roots: ["C:\\srv"], scope: "system", serviceUser: "svc" } as unknown as Config;
 const ID1 = "0123456789ab";
@@ -355,4 +356,47 @@ describe("a Windows node with SSH turned off", () => {
   test("settles the sshd check at once", async () => {
     await build().sshdSettled();
   });
+});
+
+// A Windows node is not root, so the managed routes skip the sshd check and refuse an `sh` script: the node has no
+// user switch. Both forms of the wiring give these options.
+describe("the managed routes of a Windows node", () => {
+  const forms = {
+    "with SSH turned off": () =>
+      createWindowsSsh({
+        cfg,
+        instances: fakeInstances([]),
+        events: new NodeEvents(),
+        bridge: new WinSshBridge(),
+        winEnabled: false,
+        dir,
+      }),
+    "with SSH requests": () =>
+      createWindowsSsh({
+        cfg,
+        instances: fakeInstances([]),
+        events: new NodeEvents(),
+        bridge: new WinSshBridge(),
+        dir,
+        winSid: () => "S-1-5-18",
+        winTransports: {
+          control: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
+          agent: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
+        },
+        log: () => {},
+      }),
+  };
+
+  for (const [name, make] of Object.entries(forms)) {
+    test(`${name}: the sshd check answers skipped`, async () => {
+      expect(await make().sshManaged.sshdReads("alice", ".ssh/authorized_keys")).toBe("skipped");
+    });
+
+    test(`${name}: an sh script is refused with 501`, async () => {
+      const error = await rejection(make().sshManaged.runAs("alice", { shell: "sh", script: "true" }, 1000));
+      expect(error).toBeInstanceOf(HttpError);
+      expect((error as HttpError).status).toBe(501);
+      expect(error.message).toBe("the node has no user switch");
+    });
+  }
 });

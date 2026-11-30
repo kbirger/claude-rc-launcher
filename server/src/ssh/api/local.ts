@@ -54,7 +54,7 @@ export function localHostClient(router: Hono, host = LOCAL_HOST): HostClient {
  * hub.
  */
 export function createLocalSsh(options: LocalSshOptions & { nodeSsh: NodeSshFactory }): LocalSsh {
-  // The folder guard for tests is in the factory: `createNodeSsh` on Linux.
+  // The folder guard for tests is in the factory: `createLinuxSsh` on Linux.
   const { nodeSsh, ...nodeOptions } = options;
   const node = nodeSsh(nodeOptions);
   const api = new Hono();

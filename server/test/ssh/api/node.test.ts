@@ -19,8 +19,8 @@ import { sshNodeApi, unsupportedSshApi } from "../../../src/ssh/api/node";
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { grantConfig, knownHostsLine } from "../../../src/ssh/node/grantconfig";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
-import { LinuxGrantPlatform } from "../../../src/ssh/node/LinuxGrantPlatform";
-import type { LinuxGrantPlatformOptions } from "../../../src/ssh/node/LinuxGrantPlatform";
+import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
+import type { LinuxGrantPlatformOptions } from "../../../src/platform/linux/LinuxGrantPlatform";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
 
