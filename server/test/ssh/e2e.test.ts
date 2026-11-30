@@ -30,9 +30,11 @@ import { GrantStore } from "../../src/ssh/hub/GrantStore";
 import { SshKeyStore } from "../../src/ssh/hub/SshKeyStore";
 import { SshService } from "../../src/ssh/hub/SshService";
 import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
+import { createNodeSsh } from "../../src/ssh/node/wiring";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
 import { noSkill } from "../support";
+import { testDriver } from "../testdriver";
 
 const INSTANCE_ID = "0123456789ab";
 const TARGET = "lab";
@@ -264,7 +266,12 @@ describe("SSH delegation with a real sshd", () => {
         },
         hosts: [],
       } as unknown as Config;
-      const hub = await startHub(cfg, { instances: fake, oidc: stubOidc, sshDir, deploySkill: noSkill });
+      const hub = await startHub(cfg, {
+        driver: testDriver(cfg, { instances: fake, identityFor: undefined }),
+        oidc: stubOidc,
+        sshDir,
+        deploySkill: noSkill,
+      });
 
       hubStop = () => {
         hub.stop();
@@ -533,7 +540,15 @@ describe("SSH maintenance with a real sshd", () => {
         trustFilter: () => Promise.resolve(() => false),
       } as never;
       const events = new NodeEvents();
-      const local = createLocalSsh({ cfg, instances, events, dir: sshDir, deploySkill: noSkill, onError });
+      const local = createLocalSsh({
+        nodeSsh: createNodeSsh,
+        cfg,
+        instances,
+        events,
+        dir: sshDir,
+        deploySkill: noSkill,
+        onError,
+      });
       stopLocal = () => local.stop();
       const hook: { service?: SshService } = {};
       const grants = new GrantStore({

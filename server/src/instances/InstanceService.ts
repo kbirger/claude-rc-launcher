@@ -107,6 +107,8 @@ export interface Instances {
   ensureDaemon?(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }>;
   /** Trusts an absolute folder for the user of the instance. A no-op for a trusted folder. */
   trustInstanceFolder?(id: string, absPath: string): Promise<void>;
+  /** Adds an absolute folder to the trust list of `user`. A no-op for a trusted folder. The cloner calls it. */
+  trustFolder?(user: string | undefined, absPath: string): Promise<void>;
 }
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */

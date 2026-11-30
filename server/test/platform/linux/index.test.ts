@@ -1,0 +1,36 @@
+import { describe, expect, test } from "bun:test";
+import type { Config } from "../../../src/config/parse";
+import { linuxDriver } from "../../../src/platform/linux";
+import { HostPlatform } from "../../../src/shared/HostPlatform";
+
+const cfg = {
+  mode: "node",
+  name: "n",
+  scope: "system",
+  serviceUser: "root",
+  serviceHome: "/root",
+  servicePath: "/usr/bin",
+  claudeBin: "/bin/claude",
+  claudeRcArgs: [],
+  namePrefix: "",
+  roots: ["/srv"],
+  unitDir: "/tmp/none",
+} as unknown as Config;
+
+describe("linuxDriver", () => {
+  test("a host without procfs, such as macOS, has no background platform", () => {
+    expect(linuxDriver(cfg, HostPlatform.of("darwin")).backgroundPlatform).toBeUndefined();
+  });
+
+  test("a Linux host has a background platform", () => {
+    expect(linuxDriver(cfg, HostPlatform.of("linux")).backgroundPlatform).toBeDefined();
+  });
+
+  test("it can run commands as an instance user", () => {
+    expect(typeof linuxDriver(cfg).identityFor).toBe("function");
+  });
+
+  test("it has no Windows service definition", () => {
+    expect("definition" in linuxDriver(cfg)).toBe(false);
+  });
+});

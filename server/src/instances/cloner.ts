@@ -4,13 +4,12 @@ import type { Config } from "../config";
 import { asUser } from "../shared/asuser";
 import type { IdentityFor } from "../shared/asuser";
 import { HttpError } from "../shared/HttpError";
+import { bunRunner } from "../shared/runner";
 import type { Runner } from "../shared/runner";
 import { resolveChecked } from "./folders";
 import type { DirOwner } from "./folders";
 import { createLoginManager } from "./ghlogin";
 import type { LoginClock, LoginSpawner } from "./ghlogin";
-import { bunRunner, InstanceService } from "./InstanceService";
-import type { Instances } from "./InstanceService";
 import { adoptNewDir, DirChanged } from "./ownedir";
 import type { AdoptDir, AdoptedDir } from "./ownedir";
 import { parseRepoLink } from "./repolink";
@@ -418,29 +417,31 @@ export function createCloner(deps: {
 }
 
 /**
- * The cloner of a real service host, or `undefined` for any other `Instances` (the Windows backend has none).
- * When the launcher runs as root for a non-root service user, the default identity is that user, not root.
+ * The cloner of a node that can run commands as an instance user, or `undefined` for a node that cannot (the Windows
+ * driver has no `identityFor`). When the launcher runs as root for a non-root service user, the default identity is
+ * that user, not root.
  */
 export function serviceCloner(
   cfg: Config,
-  instances: Instances,
-  dirOwner: DirOwner | undefined,
-  run: Runner = bunRunner,
-  /** Extra `createCloner` deps, for tests. Production call sites pass none. */
-  extra: { adoptDir?: AdoptDir } = {},
+  identityFor: IdentityFor | undefined,
+  dirOwner?: DirOwner,
+  options: {
+    /** Adds the new folder to the trust list of the clone's user. The composition root passes the one of the instances. */
+    trustFolder?: (user: string | undefined, path: string) => Promise<void>;
+    /** For tests. Production call sites pass none. */
+    run?: Runner;
+    /** For tests. Production call sites pass none. */
+    adoptDir?: AdoptDir;
+  } = {},
 ): Cloner | undefined {
-  if (!(instances instanceof InstanceService)) return undefined;
+  if (!identityFor) return undefined;
 
-  const identityFor: IdentityFor = async (user) => {
-    const id = await instances.identityFor(user);
+  const ownerIdentity: IdentityFor = async (user) => {
+    const id = await identityFor(user);
     return id.uid !== undefined ? id : { ...id, ...(dirOwner ?? {}) };
   };
 
-  return createCloner({
-    cfg,
-    run,
-    identityFor,
-    ...extra,
-    trustFolder: (path, uid) => instances.trustFolder(path, uid),
-  });
+  const { run = bunRunner, ...extra } = options;
+
+  return createCloner({ cfg, run, identityFor: ownerIdentity, ...extra });
 }

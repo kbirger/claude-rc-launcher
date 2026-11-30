@@ -1,50 +1,32 @@
 import { createNodeApp } from "./app";
-import type { Updater } from "./app";
 import { nodeAuth } from "./auth/node";
 import type { Config } from "./config/parse";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { ensureNodeCert } from "./hosts/tls";
 import { serviceCloner } from "./instances/cloner";
-import { bunRunner, InstanceService } from "./instances/InstanceService";
-import type { Instances } from "./instances/InstanceService";
-import { resolveDirOwner } from "./instances/owner";
+import type { PlatformDriver } from "./platform/driver";
 import { withLongUpdates } from "./serve";
 import type { ServeLimits } from "./serve";
-import { LinuxBackground } from "./sessions";
-import type { BackgroundPlatform } from "./sessions";
-import { HostPlatform } from "./shared/HostPlatform";
 import { stopServer } from "./shared/sse";
-import type { NodeSshFactory, NodeSshOptions } from "./ssh/node/types";
-import { createNodeSsh } from "./ssh/node/wiring";
-import type { DefinitionStatus } from "./updates";
-import { realUpdateEnv } from "./updates/realupdate";
-import { clientsOf, createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
-import type { ClientVersionsLookup } from "./updates/serviceupdate";
+import type { NodeSshOptions } from "./ssh/node/types";
 
 export interface NodeDeps {
-  instances?: Instances;
-  update?: Updater;
-  /** The client versions of this machine. A node on Windows passes its own lookup. */
-  clientVersions?: ClientVersionsLookup;
+  /** The parts that differ by operating system. The entry point of the platform builds it. */
+  driver: PlatformDriver;
   limits?: ServeLimits;
   events?: NodeEvents;
-  definition?: () => DefinitionStatus | undefined;
-  /** The platform pieces of background sessions. Default: Linux ones where the host has procfs, else none. */
-  backgroundPlatform?: BackgroundPlatform;
   /**
    * The top folder for the SSH sockets and grant files. Default: `/run/claude-rc-ssh` on Linux, and the `ssh` folder in
    * the data folder on Windows. Tests give a temporary folder.
    */
   sshDir?: string;
-  /** Builds the SSH parts of the node. Default: `createNodeSsh`, the Linux wiring. The Windows entry point gives its own. */
-  ssh?: NodeSshFactory;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];
 }
 
 export async function startNode(
   cfg: Config,
-  deps: NodeDeps = {},
+  deps: NodeDeps,
 ): Promise<{ port: number; fingerprint: string; stop(): void }> {
   const node = cfg.node;
   if (cfg.mode !== "node" || !node) throw new Error("startNode needs mode = node with [tls] and [node_auth]");
@@ -60,12 +42,12 @@ export async function startNode(
     selfFingerprint: "sha256:" + cert.fingerprintSha256,
     secretHashes: node.auth.secretHashes,
   });
-  const dirOwner = await resolveDirOwner(cfg);
-  const baseInstances = deps.instances ?? new InstanceService(cfg, bunRunner);
+  const { driver } = deps;
+  const dirOwner = await driver.dirOwner();
+  const baseInstances = driver.instances;
   const events = deps.events ?? new NodeEvents();
   // The SSH routes, the managed target routes and the SSH link of each instance that opted in.
-  const createSsh = deps.ssh ?? createNodeSsh;
-  const sshNode = createSsh({
+  const sshNode = driver.ssh({
     cfg,
     instances: baseInstances,
     events,
@@ -74,27 +56,21 @@ export async function startNode(
   });
   const instances = sshNode.instances;
   // One updater for the process: it holds the lock that refuses a second update while one runs.
-  // The default machine is the Linux one. A node that passes both pieces never builds it.
-  let update = deps.update;
-  let clientVersions = deps.clientVersions;
-
-  if (!update || !clientVersions) {
-    const updateEnv = realUpdateEnv(cfg);
-    update ??= createServiceUpdater(updateEnv, events.hooks());
-    clientVersions ??= createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) });
-  }
-
-  const cloner = serviceCloner(cfg, baseInstances, dirOwner);
-  const backgroundPlatform = deps.backgroundPlatform ?? LinuxBackground.forHost(HostPlatform.current());
+  const update = driver.updater(events.hooks());
+  const cloner = serviceCloner(cfg, driver.identityFor, dirOwner, {
+    ...(baseInstances.trustFolder ? { trustFolder: baseInstances.trustFolder.bind(baseInstances) } : {}),
+  });
+  const { backgroundPlatform } = driver;
+  const definition = driver.definition?.bind(driver);
   const app = createNodeApp({
     cfg,
     instances,
     auth,
     dirOwner,
     update,
-    clientVersions,
+    clientVersions: driver.clientVersions,
     events,
-    ...(deps.definition ? { definition: deps.definition } : {}),
+    ...(definition ? { definition } : {}),
     ...(sshNode.ssh ? { ssh: sshNode.ssh } : {}),
     sshUsable: sshNode.sshUsable,
     sshManaged: sshNode.sshManaged,

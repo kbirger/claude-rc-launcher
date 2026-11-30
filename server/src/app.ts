@@ -53,7 +53,7 @@ import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import type { SshService } from "./ssh/hub/SshService";
 import type { SshManagedOptions, SshNodeOptions } from "./ssh/node/types";
 import type { TargetStore } from "./ssh/TargetStore";
-import type { DefinitionStatus } from "./updates";
+import type { DefinitionStatus, Updater } from "./updates";
 import { LatestError } from "./updates/latest";
 import type { createLatestRelease } from "./updates/latest";
 import type { createReleaseList } from "./updates/releaselist";
@@ -74,11 +74,6 @@ export interface CliDeps {
   auth: MiddlewareHandler;
   makeClient: (hostConfig: HostConfig) => HostClient;
   enrollment: { hubKeys: string[] };
-}
-
-/** Updates this machine. One instance per process: it holds the lock that refuses a second run. */
-export interface Updater {
-  run(release?: string): Promise<UpdateReport>;
 }
 
 export interface Deps {
