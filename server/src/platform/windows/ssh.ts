@@ -14,7 +14,7 @@ import { WinSshControl } from "./WinSshControl";
 // do not contain it or the other files of platform/windows/.
 
 export interface WindowsSshOptions extends NodeSshOptions {
-  /** The top folder for SSH files. index.win.ts gives a folder in the data folder of the node. */
+  /** The top folder for SSH files. windowsDriver gives a folder in the data folder of the node. */
   dir: string;
   /** The link to the instances. The wiring fills it in. */
   bridge: WinSshBridge;

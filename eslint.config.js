@@ -157,6 +157,13 @@ export default tseslint.config(
     files: ["server/src/ssh/node/GrantPlatform.ts"],
     rules: { "server-layout/file-names": "off" },
   },
+  {
+    // Exception T (temporary): platform/linux/index.ts builds the Linux driver from the Linux files that are still in
+    // their feature folders, so it imports them by their own paths and not through the index.ts of the feature. Each
+    // later task of the platform-folders plan moves some of them into platform/linux/. Task 9 removes this exception.
+    files: ["server/src/platform/linux/index.ts"],
+    rules: { "server-layout/imports": "off" },
+  },
   // The config files are plain JavaScript, outside any tsconfig, so they get no type-aware rules.
   { files: ["**/*.js"], extends: [tseslint.configs.disableTypeChecked] },
   prettier,

@@ -10,6 +10,7 @@ export {
   waitSettled,
 } from "./ChangeLock";
 export type { ProbeResult } from "./ChangeLock";
+export type { DirOwner } from "./folders";
 export type { Instance, Instances, UpdateResult, UsersInfo } from "./InstanceService";
 export { repoKind } from "./repokind";
 export type { RepoKind } from "./repokind";

@@ -4,6 +4,7 @@ import { ConfigError } from "./config/parse";
 import type { Config } from "./config/parse";
 import { startHub } from "./hubmain";
 import { startNode } from "./nodemain";
+import { linuxDriver } from "./platform/linux";
 import { runNudgeSend } from "./sessions/nudge";
 import { VERSION } from "./shared/version";
 import { LinuxSshdMachine, runSshdCommand, SshdDropin } from "./ssh";
@@ -62,7 +63,8 @@ try {
 let running: { stop(): void };
 
 try {
-  running = cfg.mode === "node" ? await startNode(cfg) : await startHub(cfg);
+  const driver = linuxDriver(cfg);
+  running = cfg.mode === "node" ? await startNode(cfg, { driver }) : await startHub(cfg, { driver });
 } catch (caught) {
   console.error(`startup failed: ${(caught as Error).message}`);
   // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code

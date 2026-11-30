@@ -5,7 +5,6 @@ import { join } from "node:path";
 import type { Config } from "../../src/config/parse";
 import { serviceCloner } from "../../src/instances/cloner";
 import { InstanceService } from "../../src/instances/InstanceService";
-import type { Instances } from "../../src/instances/InstanceService";
 import type { TrustStore } from "../../src/instances/trust";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, Runner } from "../../src/shared/runner";
@@ -71,7 +70,7 @@ async function firstCall(
     trust: allTrusted,
     canSwitchUser,
   });
-  const cloner = defined(serviceCloner(config, instances, dirOwner, harness.run));
+  const cloner = defined(serviceCloner(config, (who) => instances.identityFor(who), dirOwner, { run: harness.run }));
   await cloner.repos(user).catch((error) => {
     if (!(error instanceof HttpError) || error.status !== 502) throw error;
   });
@@ -110,7 +109,13 @@ describe("serviceCloner trust", () => {
         trust,
         canSwitchUser: true,
       });
-      const cloner = defined(serviceCloner(cc, instances, dirOwner, () => Promise.resolve(ok), { adoptDir }));
+      const cloner = defined(
+        serviceCloner(cc, (who) => instances.identityFor(who), dirOwner, {
+          trustFolder: (who, path) => instances.trustFolder(who, path),
+          run: () => Promise.resolve(ok),
+          adoptDir,
+        }),
+      );
       const started = await cloner.cloneStart({ repo: `octo/${name}`, parent: base, user });
       let st = await cloner.cloneStatus(started.id);
 
@@ -173,18 +178,12 @@ describe("serviceCloner", () => {
   test("user scope cannot switch: a named user gives 400 and runs nothing", async () => {
     const config = cfg({ scope: "user" });
     const harness = recorder();
-    const cloner = defined(
-      serviceCloner(
-        config,
-        new InstanceService(config, harness.run, (value) => Promise.resolve(value), {
-          users,
-          trust: allTrusted,
-          canSwitchUser: true,
-        }),
-        undefined,
-        harness.run,
-      ),
-    );
+    const instances = new InstanceService(config, harness.run, (value) => Promise.resolve(value), {
+      users,
+      trust: allTrusted,
+      canSwitchUser: true,
+    });
+    const cloner = defined(serviceCloner(config, (who) => instances.identityFor(who), undefined, { run: harness.run }));
     const entry = await cloner.repos("alice").then(
       () => undefined,
       (value) => value,
@@ -194,8 +193,7 @@ describe("serviceCloner", () => {
     expect(harness.calls).toEqual([]);
   });
 
-  test("a backend that is not InstanceService gives no cloner", () => {
-    const instances = { list: () => Promise.resolve([]) } as unknown as Instances;
-    expect(serviceCloner(cfg(), instances, undefined)).toBeUndefined();
+  test("a driver that cannot run commands as an instance user gives no cloner", () => {
+    expect(serviceCloner(cfg(), undefined)).toBeUndefined();
   });
 });

@@ -1,0 +1,26 @@
+import type { DirOwner, Instances } from "../instances";
+import type { BackgroundPlatform } from "../sessions";
+import type { IdentityFor } from "../shared/asuser";
+import type { NodeSshFactory } from "../ssh";
+import type { ClientVersionsLookup, DefinitionStatus, Updater, UpdateHooks } from "../updates";
+
+// The parts of a node or a hub that differ by operating system. The entry point of each platform builds one
+// (linuxDriver in platform/linux/, windowsDriver in platform/windows/) and gives it to startNode or startHub.
+// The composition root imports this file only as types.
+
+export interface PlatformDriver {
+  /** The instance backend: systemd units on Linux, managed processes on Windows. */
+  instances: Instances;
+  /** Builds the one updater of the process. startNode and startHub call it exactly once. */
+  updater(hooks: UpdateHooks): Updater;
+  clientVersions: ClientVersionsLookup;
+  /** Missing: background sessions answer 501, for example on macOS. */
+  backgroundPlatform?: BackgroundPlatform;
+  ssh: NodeSshFactory;
+  /** The owner of folders made through the UI. Missing or undefined: the service's own user. */
+  dirOwner(): Promise<DirOwner | undefined>;
+  /** Missing: the node cannot run commands as an instance user, so it has no cloner. */
+  identityFor?: IdentityFor;
+  /** The state of the Windows service definition. Missing on Linux. */
+  definition?(): DefinitionStatus | undefined;
+}

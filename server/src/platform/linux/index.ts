@@ -1,0 +1,33 @@
+// What index.ts may import from the Linux platform folder. Only index.ts imports this file, so the Windows binary does
+// not contain the Linux driver. Until the Linux files move into this folder, this file imports them from their feature
+// folders. Exception T in eslint.config.js allows that, and it goes away when they have moved.
+import type { Config } from "../../config";
+import { bunRunner, InstanceService } from "../../instances/InstanceService";
+import { resolveDirOwner } from "../../instances/owner";
+import { LinuxBackground } from "../../sessions";
+import { HostPlatform } from "../../shared/HostPlatform";
+import { createNodeSsh } from "../../ssh/node/wiring";
+import { clientsOf, createClientVersions, realUpdateEnv } from "../../updates";
+import { createServiceUpdater } from "../../updates/serviceupdate";
+import type { PlatformDriver } from "../driver";
+
+/**
+ * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring. Building it reads no
+ * file and starts no process. `host` decides the background sessions: a host without procfs, such as macOS, has none.
+ */
+export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.current()): PlatformDriver {
+  const instances = new InstanceService(cfg, bunRunner);
+  // One environment for the updater and the client versions, as the node and the hub had before the driver.
+  const updateEnv = realUpdateEnv(cfg);
+  const backgroundPlatform = LinuxBackground.forHost(host);
+
+  return {
+    instances,
+    updater: (hooks) => createServiceUpdater(updateEnv, hooks),
+    clientVersions: createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) }),
+    ...(backgroundPlatform ? { backgroundPlatform } : {}),
+    ssh: createNodeSsh,
+    dirOwner: () => resolveDirOwner(cfg),
+    identityFor: (user) => instances.identityFor(user),
+  };
+}
