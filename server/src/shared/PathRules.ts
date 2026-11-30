@@ -55,8 +55,9 @@ export class PathRules {
     return this.fold(left) === this.fold(right);
   }
 
-  /** True when `target` is `root` or inside it. Both are resolved paths. */
+  /** True when `target` is `root` or inside it. Both are resolved paths. An empty target is within no root. */
   within(target: string, root: string): boolean {
+    if (target === "") return false;
     const foldedTarget = this.fold(target);
     const foldedRoot = this.fold(root);
     if (foldedTarget === foldedRoot) return true;

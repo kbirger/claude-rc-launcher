@@ -34,3 +34,23 @@ test("the rules name the separator and the family", () => {
   expect(PathRules.for("win32").join("a", "b")).toBe("a\\b");
   expect(PathRules.for("linux").basename("/a/b")).toBe("b");
 });
+
+test("an empty target is within no root", () => {
+  for (const name of ["linux", "win32"] as const) {
+    const rules = PathRules.for(name);
+    expect(rules.within("", rules.sep)).toBe(false);
+    expect(rules.within("", "")).toBe(false);
+  }
+
+  expect(PathRules.for("linux").within("", "/home/a")).toBe(false);
+  expect(PathRules.for("win32").within("", "C:\\")).toBe(false);
+});
+
+test("a win32 root with a trailing separator holds itself and its children", () => {
+  const rules = PathRules.for("win32");
+  expect(rules.within("C:\\a\\x", "C:\\a\\")).toBe(true);
+  expect(rules.within("C:\\a", "C:\\a\\")).toBe(true);
+  expect(rules.within("C:\\", "C:\\")).toBe(true);
+  expect(rules.within("C:\\a", "C:\\")).toBe(true);
+  expect(rules.within("D:\\a", "C:\\")).toBe(false);
+});
