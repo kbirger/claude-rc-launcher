@@ -74,7 +74,7 @@ test("the strip has a fixed height and never wraps", () => {
 });
 
 test("stripLabel hides the text but keeps the accessible name", () => {
-  expect(stripLabel).toBe("sr-only @md/strip:not-sr-only");
+  expect(stripLabel).toBe("sr-only @min-[18rem]/strip:not-sr-only");
 });
 
 test("the overflow trigger draws the vertical dots icon", () => {
