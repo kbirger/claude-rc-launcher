@@ -2,9 +2,8 @@ import { constants, existsSync } from "node:fs";
 import { chmod, lstat, mkdir, open, readFile, rename } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
-import { runCommand } from "./commands";
-import { removeEntry, removeQuietly } from "./files";
-import type { CommandResult, SshdMachine } from "./SshdDropin";
+import { removeEntry, removeQuietly, runCommand } from "../../ssh";
+import type { CommandResult, SshdMachine } from "../../ssh";
 
 // The real machine of the sshd drop-in. The drop-in folder belongs to root, but the writes still never follow a link:
 // a link at the drop-in path or a folder that is a link is refused, and the file is written to a temporary file in

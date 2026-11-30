@@ -4,21 +4,26 @@ import type { Config } from "../../config";
 import type { Instance } from "../../instances";
 import { SSH_RUN_DIR, runAsFor } from "../../instances";
 import type { IdentityFor } from "../../shared/asuser";
+import { HostPlatform } from "../../shared/HostPlatform";
 import { HttpError } from "../../shared/HttpError";
 import { bunRunner } from "../../shared/runner";
 import { passwdDirectory } from "../../shared/users";
 import type { UserDirectory } from "../../shared/users";
-import { MANAGED_KEY_FILE } from "../constants";
-import { defaultSshdReads } from "./commands";
+import {
+  MANAGED_KEY_FILE,
+  SSH_SKILL,
+  SshBroker,
+  SshdDropin,
+  defaultRunAs,
+  defaultSshdReads,
+  ensureSkill,
+  skillVersion,
+  withSync,
+} from "../../ssh";
+import type { NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
+import { LinuxSshControl } from "./LinuxSshControl";
 import { LinuxSshdMachine } from "./LinuxSshdMachine";
-import { SSH_SKILL, ensureSkill, skillVersion } from "./skill";
-import type { SkillUser } from "./skill";
-import { SshBroker } from "./SshBroker";
-import { SshControl } from "./SshControl";
-import { SshdDropin } from "./SshdDropin";
-import { syncingInstances } from "./syncing";
-import type { NodeSsh, NodeSshOptions, SshManagedOptions, SshNodeOptions } from "./types";
 
 // The SSH parts of a Linux node, wired together: the broker, the grant routes, the managed target routes and one
 // control socket for each instance that opted in. The node does not remember grants across a restart, so a start
@@ -81,7 +86,7 @@ export async function removeGrantFiles(dir: string): Promise<void> {
 }
 
 /** The SSH wiring of a Linux node. SSH requests always work there, so `sshUsable` always resolves true. */
-export function createNodeSsh(options: NodeSshOptions): LinuxNodeSsh {
+export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   // `start` removes grant files below the folder. A test that forgets the folder would reach the live one of the machine.
   if (process.env.NODE_ENV === "test" && options.dir === undefined)
     throw new Error("createNodeSsh needs a dir under test: the default folder is the live one of the machine");
@@ -100,14 +105,18 @@ export function createNodeSsh(options: NodeSshOptions): LinuxNodeSsh {
   const sshd = options.sshd ?? (process.env.NODE_ENV === "test" ? undefined : new SshdDropin(new LinuxSshdMachine()));
   const managedIdentity = accountIdentity(cfg, users, isRoot, () => process.getuid?.());
 
-  const sshManaged: SshManagedOptions = {
+  // The managed routes have no defaults, so the wiring gives what a Linux node used: the user switch of the
+  // instances, the sshd check of the drop-in and the host key of sshd.
+  const sshManaged: SshManagedRoutes = {
     identityFor: managedIdentity,
+    runAs: defaultRunAs(managedIdentity),
     sshdReads: defaultSshdReads(managedIdentity, isRoot, sshd),
+    hostKeyFile: HostPlatform.current().sshHostKeyFile,
   };
 
   const broker = new SshBroker({ events });
   const owners = new Map<string, { uid: number; gid: number }>();
-  const controls = new Map<string, SshControl>();
+  const controls = new Map<string, LinuxSshControl>();
   let chain: Promise<void> = Promise.resolve();
   let skillChain: Promise<void> = Promise.resolve();
   /** The sshd check of the start. It runs in the background: a slow `sshd -T` must not delay the listener. */
@@ -194,13 +203,13 @@ export function createNodeSsh(options: NodeSshOptions): LinuxNodeSsh {
     for (const id of wanted.keys()) {
       if (controls.has(id)) continue;
       const owner = owners.get(id);
-      let control: SshControl | undefined;
+      let control: LinuxSshControl | undefined;
 
       try {
         // The top folder belongs to the node: an instance user can enter it but cannot list it.
         await mkdir(dir, { recursive: true });
         await chmod(dir, 0o711);
-        control = new SshControl({
+        control = new LinuxSshControl({
           dir,
           instanceId: id,
           ...(owner ?? {}),
@@ -256,7 +265,7 @@ export function createNodeSsh(options: NodeSshOptions): LinuxNodeSsh {
   }
 
   // A change that works updates the control sockets before the answer goes out.
-  const instances = syncingInstances(options.instances, sync);
+  const instances = withSync(options.instances, sync);
 
   const ssh: SshNodeOptions = {
     dir,

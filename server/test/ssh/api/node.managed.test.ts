@@ -9,7 +9,7 @@ import type { Instances } from "../../../src/instances/InstanceService";
 import { HttpError } from "../../../src/shared/HttpError";
 import { keyFingerprint } from "../../../src/ssh/agentproto";
 import { sshManagedApi } from "../../../src/ssh/api/node";
-import { defaultSshdReads } from "../../../src/ssh/node/commands";
+import { defaultRunAs, defaultSshdReads } from "../../../src/ssh/node/commands";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshManagedOptions } from "../../../src/ssh/node/types";
 import type { Script } from "../../../src/ssh/provision";
@@ -63,6 +63,20 @@ function build(options: Partial<SshManagedOptions> = {}): void {
     },
   });
   app.onError(onError);
+}
+
+/**
+ * The managed routes on their own, with the commands of the node and no drop-in: `defaultRunAs` and
+ * `defaultSshdReads` with the user switch of the test, as root when the test process is root.
+ */
+function standaloneApi(
+  options: Partial<SshManagedOptions> & { hostKeyFile: string },
+): ReturnType<typeof sshManagedApi> {
+  return sshManagedApi({
+    runAs: defaultRunAs(options.identityFor),
+    sshdReads: defaultSshdReads(options.identityFor, () => process.getuid?.() === 0),
+    ...options,
+  });
 }
 
 const call = (method: string, path: string, body?: unknown) =>
@@ -221,10 +235,8 @@ describe("managed SSH targets on the node", () => {
   });
 
   test("POST /authorize answers 400 when the account does not exist on the node", async () => {
-    build({
-      runAs: undefined,
-      identityFor: () => Promise.reject(new HttpError(400, "unknown user")),
-    });
+    const identityFor = () => Promise.reject(new HttpError(400, "unknown user"));
+    build({ runAs: defaultRunAs(identityFor), identityFor });
     const response = await authorize({ account: "nobody-here" });
     expect(response.status).toBe(400);
     expect(await response.text()).toContain("unknown user");
@@ -236,7 +248,7 @@ describe("managed SSH targets on the node", () => {
   });
 
   test("POST /authorize answers 501 and runs nothing for a shell script when the node has no user switch", async () => {
-    const standalone = sshManagedApi({ hostKeyFile: keyFile });
+    const standalone = standaloneApi({ hostKeyFile: keyFile });
     standalone.onError(onError);
     const response = await standalone.request("/authorize", {
       method: "POST",
@@ -257,7 +269,7 @@ describe("managed SSH targets on the node", () => {
 
   test("under test the default runAs refuses to run the provision script", async () => {
     // HOME is a folder of the test: a run that the guard misses still writes nowhere else.
-    const standalone = sshManagedApi({
+    const standalone = standaloneApi({
       hostKeyFile: keyFile,
       identityFor: () => Promise.resolve({ home: dir, path: "/usr/bin:/bin" }),
     });
@@ -273,7 +285,7 @@ describe("managed SSH targets on the node", () => {
   });
 
   test("sshManagedApi works on its own", async () => {
-    const standalone = sshManagedApi({ hostKeyFile: keyFile });
+    const standalone = standaloneApi({ hostKeyFile: keyFile });
     standalone.onError(onError);
     expect((await standalone.request("/hostkey")).status).toBe(200);
   });
@@ -356,7 +368,7 @@ describe("POST /deauthorize on the node", () => {
   });
 
   test("it answers 501 and runs nothing for a shell script when the node has no user switch", async () => {
-    const standalone = sshManagedApi({ hostKeyFile: keyFile });
+    const standalone = standaloneApi({ hostKeyFile: keyFile });
     standalone.onError(onError);
     const response = await standalone.request("/deauthorize", {
       method: "POST",
@@ -368,7 +380,7 @@ describe("POST /deauthorize on the node", () => {
   });
 
   test("under test the default runAs refuses to run the removal script", async () => {
-    const standalone = sshManagedApi({
+    const standalone = standaloneApi({
       hostKeyFile: keyFile,
       identityFor: () => Promise.resolve({ home: dir, path: "/usr/bin:/bin" }),
     });
@@ -498,7 +510,7 @@ describe("key file on the node routes", () => {
   });
 
   test("under test the default sshd check refuses to run", async () => {
-    const standalone = sshManagedApi({
+    const standalone = standaloneApi({
       hostKeyFile: keyFile,
       runAs: (account, script) => {
         calls.push({ account, script });

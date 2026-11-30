@@ -1,5 +1,5 @@
-import { MANAGED_KEY_FILE } from "../constants";
-import type { SshdDropin } from "./SshdDropin";
+import { MANAGED_KEY_FILE, SshdDropin } from "../../ssh";
+import { LinuxSshdMachine } from "./LinuxSshdMachine";
 
 // The `install`, `check` and `remove` words of the sshd drop-in, as a command: `claude-rc-launcher sshd-dropin` on a
 // node. The command prints the reload state after an install and a removal.
@@ -38,6 +38,28 @@ export async function runSshdCommand(sub: string | undefined, deps: SshdCommandD
     err(error instanceof Error ? error.message : String(error));
     return 1;
   }
+}
+
+/**
+ * The entry of `claude-rc-launcher sshd-dropin`: runs the word in `sub` and gives the exit code. Each missing part of
+ * `deps` is the real one: the drop-in of the sshd of this machine, the console and the platform of the process. A
+ * test gives a fake drop-in, so it never touches /etc or the real sshd.
+ */
+export function sshdDropinMain(sub: string | undefined, deps: Partial<SshdCommandDeps> = {}): Promise<number> {
+  return runSshdCommand(sub, {
+    dropin: deps.dropin ?? new SshdDropin(new LinuxSshdMachine(), { command: "claude-rc-launcher sshd-dropin" }),
+    out:
+      deps.out ??
+      ((line) => {
+        console.log(line);
+      }),
+    err:
+      deps.err ??
+      ((line) => {
+        console.error(line);
+      }),
+    platform: deps.platform ?? process.platform,
+  });
 }
 
 async function runWord(word: Word, dropin: SshdDropin, out: (line: string) => void): Promise<number> {

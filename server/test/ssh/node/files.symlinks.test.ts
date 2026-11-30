@@ -9,9 +9,9 @@ import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
 import { sshNodeApi } from "../../../src/ssh/api/node";
 import { createPrivateFile, writeNewFile } from "../../../src/ssh/node/files";
-import { LinuxGrantPlatform } from "../../../src/ssh/node/LinuxGrantPlatform";
+import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
-import { SshControl } from "../../../src/ssh/node/SshControl";
+import { LinuxSshControl } from "../../../src/platform/linux/LinuxSshControl";
 import { rejection } from "../../support";
 
 const BLOB = publicKeyBlob(new Uint8Array(32).fill(7));
@@ -160,8 +160,8 @@ describe("the safe file helpers", () => {
 });
 
 describe("the control socket never follows a link in the instance folder", () => {
-  function control(overrides: Partial<ConstructorParameters<typeof SshControl>[0]> = {}) {
-    return new SshControl({
+  function control(overrides: Partial<ConstructorParameters<typeof LinuxSshControl>[0]> = {}) {
+    return new LinuxSshControl({
       dir,
       instanceId: "inst1",
       ...OWNER,

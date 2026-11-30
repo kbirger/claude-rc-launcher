@@ -51,7 +51,7 @@ import { sshManagedApi, sshNodeApi, unsupportedSshApi } from "./ssh/api/node";
 import type { GrantStore } from "./ssh/hub/GrantStore";
 import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import type { SshService } from "./ssh/hub/SshService";
-import type { SshManagedOptions, SshNodeOptions } from "./ssh/node/types";
+import type { SshManagedRoutes, SshNodeOptions } from "./ssh/node/types";
 import type { TargetStore } from "./ssh/TargetStore";
 import type { DefinitionStatus, Updater } from "./updates";
 import { LatestError } from "./updates/latest";
@@ -427,7 +427,7 @@ export function createNodeApp(deps: {
   /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
   sshUsable: () => Promise<boolean>;
   /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
-  sshManaged?: SshManagedOptions;
+  sshManaged?: SshManagedRoutes;
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
 }): Hono {

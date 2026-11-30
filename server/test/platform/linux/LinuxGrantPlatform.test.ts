@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LinuxGrantPlatform } from "../../../src/ssh/node/LinuxGrantPlatform";
+import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
 
 let dir: string;
 

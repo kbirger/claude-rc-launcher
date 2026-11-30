@@ -9,7 +9,7 @@ export const CHANGING = new Set(["start", "stop", "pause", "resume", "restart", 
  * The instances with a sync after each method in `CHANGING`. A decorator, not polling: a change that works is followed
  * by a sync before the answer goes out. A method that is missing stays missing, and the others pass through.
  */
-export function syncingInstances(instances: Instances, sync: () => Promise<void>): Instances {
+export function withSync(instances: Instances, sync: () => Promise<void>): Instances {
   return new Proxy(instances, {
     get(target, property) {
       const value: unknown = Reflect.get(target, property, target);

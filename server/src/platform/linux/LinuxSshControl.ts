@@ -1,7 +1,7 @@
 import { chown as chownDefault } from "node:fs/promises";
 import { join } from "node:path";
-import { ensureInstanceFolder, listenStaged, MAX_SOCKET_PATH, removeQuietly, stageFits } from "./files";
-import type { AccessResult, TargetSummary } from "./SshBroker";
+import { ensureInstanceFolder, listenStaged, MAX_SOCKET_PATH, removeQuietly, stageFits } from "../../ssh";
+import type { AccessResult, TargetSummary } from "../../ssh";
 
 // The control socket of one instance. A session on the node runs `claude-rc ssh targets` or `claude-rc ssh request`
 // and the command talks to this socket. The socket lives in the folder of the instance (mode 700, owned by the
@@ -45,7 +45,7 @@ interface Connection {
 
 type Handler = (message: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
-export class SshControl {
+export class LinuxSshControl {
   private readonly options: SshControlOptions;
   private listener: ReturnType<typeof Bun.listen<Connection>> | undefined;
   private path = "";

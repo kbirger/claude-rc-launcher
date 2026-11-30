@@ -1,7 +1,6 @@
 import { chown as chownDefault } from "node:fs/promises";
-import { createPrivateFile, ensureInstanceFolder, ensureTopFolder, MAX_SOCKET_PATH, stageFits } from "./files";
-import type { Chown } from "./files";
-import type { ClientStatus, GrantPlatform, GrantSetup, Owner } from "./GrantPlatform";
+import { createPrivateFile, ensureInstanceFolder, ensureTopFolder, MAX_SOCKET_PATH, stageFits } from "../../ssh";
+import type { Chown, ClientStatus, GrantPlatform, GrantSetup, Owner } from "../../ssh";
 
 export interface LinuxGrantPlatformOptions {
   /** The top folder of the grants. */

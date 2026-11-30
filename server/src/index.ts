@@ -4,10 +4,9 @@ import { ConfigError } from "./config/parse";
 import type { Config } from "./config/parse";
 import { startHub } from "./hubmain";
 import { startNode } from "./nodemain";
-import { linuxDriver } from "./platform/linux";
+import { linuxDriver, sshdDropinMain } from "./platform/linux";
 import { runNudgeSend } from "./sessions/nudge";
 import { VERSION } from "./shared/version";
-import { LinuxSshdMachine, runSshdCommand, SshdDropin } from "./ssh";
 
 if (process.argv.includes("--version")) {
   console.log(`claude-rc-launcher ${VERSION}`);
@@ -31,19 +30,8 @@ if (process.argv[2] === "gen-secret") {
 }
 
 if (process.argv[2] === "sshd-dropin") {
-  const dropin = new SshdDropin(new LinuxSshdMachine(), { command: "claude-rc-launcher sshd-dropin" });
-  const code = await runSshdCommand(process.argv[3], {
-    dropin,
-    out: (line) => {
-      console.log(line);
-    },
-    err: (line) => {
-      console.error(line);
-    },
-    platform: process.platform,
-  });
   // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
-  process.exit(code);
+  process.exit(await sshdDropinMain(process.argv[3]));
 }
 
 let cfg: Config;

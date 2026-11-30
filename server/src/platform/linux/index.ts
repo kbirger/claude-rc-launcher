@@ -6,10 +6,12 @@ import { bunRunner, InstanceService } from "../../instances/InstanceService";
 import { resolveDirOwner } from "../../instances/owner";
 import { LinuxBackground } from "../../sessions";
 import { HostPlatform } from "../../shared/HostPlatform";
-import { createNodeSsh } from "../../ssh/node/wiring";
 import { clientsOf, createClientVersions, realUpdateEnv } from "../../updates";
 import { createServiceUpdater } from "../../updates/serviceupdate";
 import type { PlatformDriver } from "../driver";
+import { createLinuxSsh } from "./ssh";
+
+export { sshdDropinMain } from "./sshdcommand";
 
 /**
  * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring. Building it reads no
@@ -26,7 +28,7 @@ export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.curre
     updater: (hooks) => createServiceUpdater(updateEnv, hooks),
     clientVersions: createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) }),
     ...(backgroundPlatform ? { backgroundPlatform } : {}),
-    ssh: createNodeSsh,
+    ssh: createLinuxSsh,
     dirOwner: () => resolveDirOwner(cfg),
     identityFor: (user) => instances.identityFor(user),
   };

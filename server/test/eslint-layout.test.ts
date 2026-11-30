@@ -304,7 +304,7 @@ describe("platform rules (g) and (h) with the real eslint.config.js", () => {
   const ALL_PLATFORM = ["process.platform", "process.platform"];
 
   test("a feature file gets an error for each form, at any depth", async () => {
-    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/wiring.ts", "server/src/roles.ts"]) {
+    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/SshBroker.ts", "server/src/roles.ts"]) {
       expect(await platformProblems(file)).toEqual([...ALL_PATH, ...ALL_PLATFORM].sort());
     }
   });
@@ -409,7 +409,7 @@ describe("platform rules (g) and (h): other import names and other object names"
   ];
 
   test("a feature file gets an error for each form", async () => {
-    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/wiring.ts", "server/src/roles.ts"]) {
+    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/SshBroker.ts", "server/src/roles.ts"]) {
       expect(await platformProblems(file)).toEqual([...PLATFORM_FORMS, ...PATH_FORMS].sort());
     }
   });
