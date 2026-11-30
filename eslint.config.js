@@ -6,14 +6,16 @@
 //   any folder depth and for import(), require() and type import("...") too:
 //   (a) A feature imports another feature only through its index.ts. shared/ has no index, so its files are
 //       imported directly. The composition root (index.ts, index.win.ts, hubmain.ts, nodemain.ts, app.ts) is
-//       exempt. roles.ts, serve.ts and the platform folders follow the rule (rule (k) of server/CLAUDE.md).
+//       exempt. roles.ts and serve.ts follow the rule.
 //   (b) shared/ imports nothing outside shared/.
 //   (c) Only the api/ folder of the same feature and the composition root import an api/ file.
 //   (d) In ssh/, hub/ and api/hub.ts never import node/, and node/ and api/node.ts never import hub/.
 //   (i) Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through the folder's
-//       index.ts. The rest of the composition root (nodemain.ts, hubmain.ts, app.ts) is no longer exempt: it imports
-//       platform/driver only. No other file imports platform/driver, except the files of platform/.
+//       index.ts. The rest of the composition root (nodemain.ts, hubmain.ts, app.ts) imports only platform/driver.
+//       No other file imports platform/driver, except the files of platform/.
 //   (j) platform/linux never imports platform/windows, and platform/windows never imports platform/linux.
+//   (k) A platform folder imports a feature only through its index.ts. It can import shared/ files and
+//       platform/driver. The rule for (a) checks this, because a file of platform/ counts as a feature there.
 // - server-layout/file-names, in the same file:
 //   (e) A PascalCase file exports a class of that name. Every other class of the file is an *Error class.
 //       A lowercase file holds no class other than *Error classes.
@@ -21,7 +23,8 @@
 // - import-x/no-cycle: no import cycle of values in server/src. Type-only imports do not count.
 //
 // Platform rules. They keep the differences between operating systems behind shared/HostPlatform.ts and
-// shared/PathRules.ts. server/test/platform-boundary.test.ts checks the other side: index.ts reaches no Windows file.
+// shared/PathRules.ts. server/test/platform-boundary.test.ts checks the other side: index.ts reaches no Windows file,
+// index.win.ts reaches no file under platform/linux/, and neither reaches platform/driver.ts as a value.
 //   (g) Only the composition root, shared/HostPlatform.ts and platform/ read process.platform or os.platform, or import
 //       platform from os or process, with or without "node:" (no-restricted-properties and no-restricted-imports).
 //   (h) Only shared/PathRules.ts and platform/ use path.win32 or path.posix, or import win32 or posix from path or
@@ -142,27 +145,20 @@ export default tseslint.config(
   // Explicit exceptions to the layout rules. Each one names the file and the reason.
   //
   {
-    // Exception 2: PinnedRoot.ts holds PinnedFile next to PinnedRoot (rule e). PinnedRoot.ts exports PinnedFile
+    // Exception 1: PinnedRoot.ts holds PinnedFile next to PinnedRoot (rule e). PinnedRoot.ts exports PinnedFile
     // as a type only, so that only PinnedRoot.touchedFile builds one after its checks. A test proves that.
     // A file of its own must export the class as a value, and then any file can build one. That is a design change.
     files: ["server/src/sessions/PinnedRoot.ts"],
     rules: { "server-layout/file-names": "off" },
   },
   {
-    // Exception 3:
+    // Exception 2:
     // GrantPlatform.ts holds the GrantPlatform interface, the platform seam of the grant code. The Linux and
     // Windows classes implement it in their own files. It has no class, so rule (e) fails. A rename to a
     // lowercase name or a rule for interface files is an owner decision. The file also breaks the rule of
     // server/CLAUDE.md that a file with no class has a lowercase name.
     files: ["server/src/ssh/node/GrantPlatform.ts"],
     rules: { "server-layout/file-names": "off" },
-  },
-  {
-    // Exception T (temporary): platform/linux/index.ts builds the Linux driver from the Linux files that are still in
-    // their feature folders, so it imports them by their own paths and not through the index.ts of the feature. Each
-    // later task of the platform-folders plan moves some of them into platform/linux/. Task 9 removes this exception.
-    files: ["server/src/platform/linux/index.ts"],
-    rules: { "server-layout/imports": "off" },
   },
   // The config files are plain JavaScript, outside any tsconfig, so they get no type-aware rules.
   { files: ["**/*.js"], extends: [tseslint.configs.disableTypeChecked] },

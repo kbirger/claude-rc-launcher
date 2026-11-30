@@ -22,8 +22,8 @@ jobs:
       - run: bun run --cwd web check
       - run: bun run test
       - run: bun run build
-      - name: The Linux binary holds no Windows code
-        run: bun scripts/ci/binary-markers.ts absent dist/claude-rc-launcher
+      - name: The Linux binary holds the Linux code and no Windows code
+        run: bun scripts/ci/binary-markers.ts linux dist/claude-rc-launcher
 
   # The Windows node: its PowerShell scripts (installer, launcher) only run on Windows, and the build must work there.
   windows:
@@ -33,5 +33,5 @@ jobs:
       - uses: ./.github/actions/setup-bun
       - run: bun run test:win
       - run: bun run build:win
-      - name: The Windows binary holds the Windows code
-        run: bun scripts/ci/binary-markers.ts present dist/claude-rc-launcher-win-x64.exe
+      - name: The Windows binary holds the Windows code and no Linux code
+        run: bun scripts/ci/binary-markers.ts windows dist/claude-rc-launcher-win-x64.exe

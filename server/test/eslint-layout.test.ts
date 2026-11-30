@@ -62,7 +62,7 @@ describe("rule (a): another feature only through its index.ts", () => {
     await fails("server/src/sessions/x.ts", 'export * from "../auth/user";', imports, FEATURE);
     await fails("server/src/ssh/node/x.ts", 'import { A } from "../../sessions/Session";', imports, FEATURE);
     await fails("server/src/hosts/api/x.ts", 'import { A } from "../../sessions/api/all";', imports, FEATURE);
-    await fails("server/src/platform/windows/x.ts", 'import { A } from "../../ssh/node/wiring";', imports, FEATURE);
+    await fails("server/src/platform/windows/x.ts", 'import { A } from "../../ssh/node/files";', imports, FEATURE);
     await fails("server/src/roles.ts", 'import type { A } from "./auth/user";', imports, FEATURE);
   });
 
@@ -181,13 +181,27 @@ describe("rules (i) and (j): the platform folders", () => {
     await passes("server/src/index.ts", 'import { A } from "./platform/linux";');
     await passes("server/src/index.ts", 'import { A } from "./platform/linux/index";');
     await passes("server/src/index.win.ts", 'import { A } from "./platform/windows";');
+    await passes("server/src/index.win.ts", 'import { A } from "./platform/windows/index";');
   });
 
   test("platform/driver is for the composition root and platform/ only", async () => {
     await passes("server/src/nodemain.ts", 'import type { PlatformDriver } from "./platform/driver";');
     await passes("server/src/platform/linux/a.ts", 'import type { PlatformDriver } from "../driver";');
     await fails("server/src/sessions/x.ts", 'import { A } from "../platform/driver";', imports, ENTRY);
+    await fails(
+      "server/src/sessions/x.ts",
+      'import { A } from "../platform/driver";',
+      imports,
+      "Only the composition root and the files of platform/ import platform/driver",
+    );
     await fails("server/src/sessions/x.ts", 'import { A } from "../platform/linux";', imports, ENTRY);
+  });
+
+  test("rule (k): a platform folder imports a feature only through its index.ts", async () => {
+    await fails("server/src/platform/linux/x.ts", 'import { A } from "../../instances/types";', imports, FEATURE);
+    await passes("server/src/platform/linux/x.ts", 'import { A } from "../../instances";');
+    await passes("server/src/platform/linux/x.ts", 'import type { A } from "../driver";');
+    await passes("server/src/platform/linux/x.ts", 'import { A } from "../../shared/runner";');
   });
 
   test("a platform folder never imports the other one, and may import its own files", async () => {
@@ -247,6 +261,8 @@ describe("the real eslint.config.js", () => {
       "server/src/roles.ts",
       "server/src/ssh/hub/SshService.ts",
       "server/src/ssh/hub/stores/deep/X.ts",
+      "server/src/platform/linux/index.ts",
+      "server/src/platform/windows/index.ts",
     ]) {
       expect(await level(file, imports)).toBe(2);
       expect(await level(file, names)).toBe(2);
