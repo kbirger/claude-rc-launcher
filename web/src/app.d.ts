@@ -1,6 +1,13 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
+import type { PageWidth } from "$lib/shell/width";
+
 declare global {
-  namespace App {}
+  namespace App {
+    interface PageData {
+      // Set by a page that wants the wide column. See `columnClass` in `$lib/shell/width`.
+      width?: PageWidth;
+    }
+  }
 }
 
 export {};
