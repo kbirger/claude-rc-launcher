@@ -642,3 +642,39 @@ test("a new node's row without an origin gets the generic reason", async () => {
 test("an older node's row (no remoteControl) gets no info button", () => {
   expect(infoButton(show(one({ live: { status: "idle", remoteControl: true } }), { canWrite: true }))).toBeNull();
 });
+
+const filterInput = () => document.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
+
+const slash = (target: EventTarget) => {
+  const event = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event;
+};
+
+const oneSession = (): AllSessions => ({ sessions: [row("a1", "local")], hosts: [status("local", "ok")] });
+
+test("/ puts the cursor in the filter", () => {
+  show(oneSession());
+  const event = slash(window);
+  expect(document.activeElement).toBe(filterInput());
+  expect(event.defaultPrevented).toBe(true);
+});
+
+test("/ typed into the filter does not move the focus", () => {
+  show(oneSession());
+  filterInput().focus();
+  const event = slash(filterInput());
+  expect(document.activeElement).toBe(filterInput());
+  expect(event.defaultPrevented).toBe(false);
+});
+
+test("the filter names its shortcut", () => {
+  show(oneSession());
+  expect(filterInput().getAttribute("aria-keyshortcuts")).toBe("/");
+});
+
+test("the / listener goes away when the list unmounts", () => {
+  show(oneSession());
+  for (const stop of open.splice(0)) stop();
+  expect(slash(window).defaultPrevented).toBe(false);
+});

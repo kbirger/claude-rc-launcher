@@ -34,7 +34,7 @@ The bar at the bottom has three buttons: Sessions, the Menu button in the middle
 
 <img src="images/screens/menu.png" alt="The menu sheet" width="300">
 
-To load the data again, pull the page down. The page does not reload. It asks the hub again for the data on the screen. A thin line under the header shows that a refresh runs.
+To load the data again, pull the page down. The page does not reload. It asks the hub again for the data on the screen. A thin line under the header shows that a refresh runs. From 481 px wide, a Refresh button in the header does the same.
 
 You can install the page as an app (a PWA, a web page that runs like an app). In the browser menu of your phone, choose "Add to Home screen" or "Install app".
 
@@ -318,7 +318,7 @@ Open Sessions in the bottom bar. The page lists the sessions that Claude Code re
 
 <img src="images/screens/sessions.png" alt="The session list of an instance" width="300">
 
-- The filter box finds a session by name, id, branch or folder.
+- The filter box finds a session by name, id, branch or folder. On a desktop screen, the / key puts the cursor in the filter. It does nothing while you type in a field or while a dialog is open.
 - A session that runs now has a green dot on its icon. The desktop icon marks a Remote Control session.
 - A session in a git worktree shows "work tree" and the name of the worktree.
 - The line under the name shows the short id, the last activity, the start time and the branch.

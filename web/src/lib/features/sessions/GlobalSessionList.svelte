@@ -15,6 +15,7 @@
   import { allSessionsQuery } from "./queries";
   import SessionCard from "./SessionCard.svelte";
   import { sessionKey, sortSessions } from "./sessionorder";
+  import { isFilterShortcut } from "../../shell/keys";
 
   // The sessions of all nodes. `nodes` is the node selection (empty: all). `host` and `instance` narrow the list to one instance (from the address):
   // the heading then names the instance and its node, and the node filter is gone, because the choice is made.
@@ -43,6 +44,13 @@
   onMount(() => connectSessions(client));
 
   let filter = $state("");
+  let filterInput = $state<HTMLInputElement | null>(null);
+  // The / key puts the cursor in the filter. The listener lives as long as this list does.
+  function onkeydown(event: KeyboardEvent) {
+    if (!filterInput || !isFilterShortcut(event, document)) return;
+    event.preventDefault();
+    filterInput.focus();
+  }
   // The instance filter needs both: an address with only an instance gives no filter.
   const filtered = $derived(!!host && !!instance);
 
@@ -101,6 +109,8 @@
   );
 </script>
 
+<svelte:window {onkeydown} />
+
 <h2 class="font-heading mb-3 text-lg font-bold [overflow-wrap:anywhere]">
   {filtered ? `Sessions: ${instanceName} on ${nodeName}` : "Sessions"}
 </h2>
@@ -127,11 +137,21 @@
         />
         <Input
           type="search"
+          bind:ref={filterInput}
           bind:value={filter}
           placeholder="Filter sessions"
           aria-label="Filter sessions"
-          class="h-11 pl-10"
+          aria-keyshortcuts="/"
+          class="h-11 pl-10 lg:pr-9"
         />
+        {#if !filter}
+          <kbd
+            aria-hidden="true"
+            class="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 rounded border px-1.5 text-xs text-muted-foreground lg:block"
+          >
+            /
+          </kbd>
+        {/if}
       </div>
     </div>
     <p class="text-xs text-muted-foreground" aria-live="polite">
