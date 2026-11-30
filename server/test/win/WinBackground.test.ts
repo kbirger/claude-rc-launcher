@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onError } from "../../src/app";
@@ -71,7 +71,9 @@ const post = (app: Hono, body?: string) =>
   });
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "winbg-"));
+  // The real path: on a Windows runner tmpdir() can be a short 8.3 name (RUNNER~1), and the session lookup refuses an
+  // instance folder that is not its own real path.
+  dir = await realpath(await mkdtemp(join(tmpdir(), "winbg-")));
   root = join(dir, "work");
   await mkdir(root);
 });
