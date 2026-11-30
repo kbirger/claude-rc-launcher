@@ -2,7 +2,9 @@
   import type { Icon as TablerIcon } from "@tabler/icons-svelte";
 
   // The class of a strip button label: only the icon shows in a narrow strip, and the text stays as the accessible name. The strip is the @container/strip.
-  export const stripLabel = "sr-only @md/strip:not-sr-only";
+  // 18rem: the names of Sessions and Permissions with Pause and More need about 278px. Logs and Restart sit in the More menu
+  // of an instance, so the names fit in a card of a grid with four columns and on a phone.
+  export const stripLabel = "sr-only @min-[18rem]/strip:not-sr-only";
 
   export type OverflowItem = {
     label: string;
@@ -129,7 +131,7 @@
             <DropdownMenu.Root>
               <DropdownMenu.Trigger>
                 {#snippet child({ props })}
-                  <Button {...props} variant="ghost" size="icon" aria-label={overflowLabel}>
+                  <Button {...props} variant="ghost" size="icon" aria-label={overflowLabel} title={overflowLabel}>
                     <DotsVertical aria-hidden="true" />
                   </Button>
                 {/snippet}

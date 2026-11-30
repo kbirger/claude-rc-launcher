@@ -1,4 +1,4 @@
-You are able to use the Svelte MCP server, where you have access to comprehensive Svelte 5 and SvelteKit documentation. Here's how to use the available tools effectively:
+The Svelte MCP server gives you the Svelte 5 and SvelteKit documentation. Use its tools as follows.
 
 ## Available Svelte MCP Tools:
 
@@ -10,7 +10,7 @@ When asked about Svelte or SvelteKit topics, ALWAYS use this tool at the start o
 ### 2. get-documentation
 
 Retrieves full documentation content for specific sections. Accepts single or multiple sections.
-After calling the list-sections tool, you MUST analyze the returned documentation sections (especially the use_cases field) and then use the get-documentation tool to fetch ALL documentation sections that are relevant for the user's task.
+After list-sections, read the sections that it returns, especially their use_cases field. Then fetch every section that applies to the task with get-documentation.
 
 ### 3. svelte-autofixer
 
@@ -20,9 +20,13 @@ You MUST use this tool whenever writing Svelte code before sending it to the use
 ### 4. playground-link
 
 Generates a Svelte Playground link with the provided code.
-After completing the code, ask the user if they want a playground link. Only call this tool after user confirmation and NEVER if code was written to files in their project.
+When the code is complete, ask the user whether they want a playground link. If the user says yes, call this tool. Never call it for code that you wrote to files of the project.
 
 ## Other MCPs 
 
-### ShadCDN MCP
-Use this whenever writing or updating components.
+### shadcn-svelte MCP
+Use it whenever you write or change components. `shadcn-svelte-search` finds the component that fits. `shadcn-svelte-get` (with `type: "component"`) gives Svelte usage, examples and the install command. `bits-ui-get` gives the props, events and data attributes of the Bits UI primitive. `shadcn-svelte-icons` finds Lucide icons. Add a component with `bun run shadcn-svelte add <name>` in `web/`.
+
+The server is the community package `shadcn-svelte-mcp`, pinned in `.mcp.json`. Read the code of a new version before you change the pin.
+
+If the MCP is not available, read `https://shadcn-svelte.com/docs/components/<name>.md`. The index of all pages is `https://shadcn-svelte.com/llms.txt`.

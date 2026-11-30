@@ -2,9 +2,10 @@
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import CardGrid from "#lib/components/CardGrid.svelte";
-  import EntityCard, { stripLabel } from "#lib/components/EntityCard.svelte";
+  import EntityCard from "#lib/components/EntityCard.svelte";
   import StatusDot from "#lib/components/StatusDot.svelte";
   import FileText from "@tabler/icons-svelte/icons/file-text";
+  import Refresh from "@tabler/icons-svelte/icons/refresh";
   import Pause from "@tabler/icons-svelte/icons/player-pause";
   import Play from "@tabler/icons-svelte/icons/player-play";
   import Stop from "@tabler/icons-svelte/icons/player-stop";
@@ -13,7 +14,6 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import { PermissionsLink } from "#lib/features/permissions";
   import { SessionsLink } from "#lib/features/sessions";
-  import ActionIcon from "../../shared/ui/ActionIcon.svelte";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import InstanceLogsDialog from "./InstanceLogsDialog.svelte";
   import InstanceSettingsDialog from "./InstanceSettingsDialog.svelte";
@@ -78,9 +78,16 @@
     editOpen = true;
   }
 
+  // Logs and Restart are in the menu, not in the strip: with them in the strip, the names of the other buttons did not fit
+  // in a card of a grid with three or four columns. A reader also gets the menu, with Logs only.
   function overflowFor(instance: Instance, pending: boolean) {
-    if (!canWrite) return [];
+    const logs = { label: "Logs", icon: FileText, disabled: pending, onselect: () => showLogs(instance) };
+    if (!canWrite) return [logs];
     return [
+      logs,
+      ...(isPaused(instance.state)
+        ? []
+        : [{ label: "Restart", icon: Refresh, disabled: pending, onselect: () => restart(instance) }]),
       ...(canEditSettings(instance)
         ? [{ label: "Settings", icon: SettingsIcon, disabled: pending, onselect: () => openSettings(instance) }]
         : []),
@@ -146,17 +153,6 @@
     {/snippet}
     {#snippet actions()}
       {#if instance}
-        <Button
-          variant="ghost"
-          size="sm"
-          class="h-8 px-2"
-          disabled={!!row.pending}
-          onclick={() => showLogs(instance)}
-          aria-haspopup="dialog"
-          title="Logs"
-        >
-          <FileText aria-hidden="true" /><span class={stripLabel}>Logs</span>
-        </Button>
         <SessionsLink {host} instance={instance.id} />
         <PermissionsLink {host} instance={instance.id} />
       {/if}
@@ -175,16 +171,6 @@
             <Play aria-hidden="true" />
           </Button>
         {:else}
-          <Button
-            variant="ghost"
-            size="icon"
-            disabled={!!row.pending}
-            onclick={() => restart(instance)}
-            aria-label="Restart {row.name}"
-            title="Restart: stops and starts the server"
-          >
-            <ActionIcon name="refresh" />
-          </Button>
           <Button
             variant="ghost"
             size="icon"

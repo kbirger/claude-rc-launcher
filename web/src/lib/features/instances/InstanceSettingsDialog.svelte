@@ -2,6 +2,7 @@
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
+  import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import type { Instance, SettingsHelp } from "./api";
@@ -34,10 +35,7 @@
     }
   }
 >
-  <Sheet.Content
-    side="bottom"
-    class="mx-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border-x pb-[calc(1rem+env(safe-area-inset-bottom))]"
-  >
+  <ResponsiveSheetContent>
     <Sheet.Header>
       <Sheet.Title class={wrap}>Settings of {instance.name}</Sheet.Title>
       <Sheet.Description class="sr-only">Choose the settings, then press Apply.</Sheet.Description>
@@ -70,5 +68,5 @@
         Cancel
       </Button>
     </Sheet.Footer>
-  </Sheet.Content>
+  </ResponsiveSheetContent>
 </Sheet.Root>

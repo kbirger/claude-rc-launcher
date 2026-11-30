@@ -49,3 +49,13 @@ test("marks the link of the current path with aria-current", () => {
   expect(item.querySelector('a[href="/instances"]')!.getAttribute("aria-current")).toBe("page");
   expect(item.querySelector('a[href="/sessions"]')!.hasAttribute("aria-current")).toBe(false);
 });
+
+test("the bottom bar is hidden from 1024px, where the sidebar takes over", () => {
+  const item = show("/sessions");
+  expect(item.querySelector('nav[aria-label="Main"]')!.classList.contains("lg:hidden")).toBe(true);
+});
+
+test("the Menu button has a tooltip", () => {
+  const item = show("/sessions");
+  expect(item.querySelector('button[aria-label="Menu"]')!.getAttribute("title")).toBe("Menu");
+});

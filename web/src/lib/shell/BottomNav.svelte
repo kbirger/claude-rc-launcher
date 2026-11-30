@@ -29,10 +29,10 @@
   </a>
 {/snippet}
 
-<!-- Fixed to the bottom of the screen, above the page (z-40) and below the sheet and the New dialog (z-50). -->
+<!-- Hidden from 1024px, where the sidebar takes over. Fixed to the bottom of the screen, above the page (z-40) and below the sheet and the New dialog (z-50). -->
 <nav
   aria-label="Main"
-  class="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+  class="fixed inset-x-0 bottom-0 z-40 flex justify-center lg:hidden px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
 >
   <div class="flex w-full max-w-md items-center gap-1 rounded-2xl border bg-card/90 p-1.5 shadow-lg backdrop-blur">
     {#each left as it (it.href)}
@@ -42,6 +42,7 @@
       size="icon-touch"
       class="size-14 flex-none rounded-full shadow-md active:scale-95"
       aria-label="Menu"
+      title="Menu"
       aria-haspopup="dialog"
       aria-expanded={menuOpen}
       onclick={() => (menuOpen = true)}

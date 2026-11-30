@@ -11,7 +11,33 @@
     "svelte@svelte": true
   },
   "enabledMcpjsonServers": [
-    "shadcn"
+    "shadcn-svelte"
   ],
-  "enableAllProjectMcpServers": true
+  "enableAllProjectMcpServers": true,
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/svelte-autofix.sh",
+            "timeout": 300,
+            "statusMessage": "Svelte autofixer"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/svelte-autofix.sh",
+            "timeout": 300,
+            "statusMessage": "Svelte autofixer"
+          }
+        ]
+      }
+    ]
+  }
 }

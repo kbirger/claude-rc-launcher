@@ -15,7 +15,9 @@
   import { allSessionsQuery } from "./queries";
   import SessionCard from "./SessionCard.svelte";
   import { sessionKey, sortSessions } from "./sessionorder";
+  import { isFilterShortcut } from "../../shell/keys";
 
+  // `pane` is the mode of a narrow list beside an open session: the bar sticks at the top of the pane. `selected` is the `sessionKey` of the open session.
   // The sessions of all nodes. `nodes` is the node selection (empty: all). `host` and `instance` narrow the list to one instance (from the address):
   // the heading then names the instance and its node, and the node filter is gone, because the choice is made.
   let {
@@ -25,6 +27,8 @@
     instance,
     now,
     canWrite = false,
+    pane = false,
+    selected = "",
     ontoggle,
     onclear,
   }: {
@@ -34,6 +38,8 @@
     instance: string;
     now: number;
     canWrite?: boolean;
+    pane?: boolean;
+    selected?: string;
     ontoggle: (id: string) => void;
     onclear: () => void;
   } = $props();
@@ -43,6 +49,13 @@
   onMount(() => connectSessions(client));
 
   let filter = $state("");
+  let filterInput = $state<HTMLInputElement | null>(null);
+  // The / key puts the cursor in the filter. The listener lives as long as this list does.
+  function onkeydown(event: KeyboardEvent) {
+    if (!filterInput || !isFilterShortcut(event, document)) return;
+    event.preventDefault();
+    filterInput.focus();
+  }
   // The instance filter needs both: an address with only an instance gives no filter.
   const filtered = $derived(!!host && !!instance);
 
@@ -101,6 +114,8 @@
   );
 </script>
 
+<svelte:window {onkeydown} />
+
 <h2 class="font-heading mb-3 text-lg font-bold [overflow-wrap:anywhere]">
   {filtered ? `Sessions: ${instanceName} on ${nodeName}` : "Sessions"}
 </h2>
@@ -110,9 +125,10 @@
 {:else if allSessions.error && !allSessions.data}
   <Alert.Root variant="destructive"><Alert.Description>{allSessions.error.message}</Alert.Description></Alert.Root>
 {:else}
-  <!-- The node chips and the filter are a bar of their own, with a line between it and the list. It sticks under the header (61px) so it stays in view while the list scrolls. Up to 480px wide the header is hidden, so it sticks to the top there. -->
+  <!-- The node chips and the filter are a bar of their own, with a line between it and the list. It sticks under the header (--header-h) so it stays in view while the list scrolls. Up to 480px wide the header is hidden (--header-h is 0), so it sticks to the top there. -->
   <div
-    class="sticky top-[env(safe-area-inset-top)] min-[481px]:top-[61px] z-30 -mx-4 mb-3 grid gap-2 border-b bg-background px-4 pt-3 pb-3"
+    class={"sticky z-30 mb-3 grid gap-2 border-b bg-background pt-3 pb-3 " +
+      (pane ? "top-0" : "top-[max(env(safe-area-inset-top),var(--header-h))] -mx-4 px-4")}
   >
     <!-- The node filter is one button, so it takes the same room for any number of nodes. It shares the row with the text filter. -->
     <div class="flex gap-2">
@@ -127,11 +143,21 @@
         />
         <Input
           type="search"
+          bind:ref={filterInput}
           bind:value={filter}
           placeholder="Filter sessions"
           aria-label="Filter sessions"
-          class="h-11 pl-10"
+          aria-keyshortcuts="/"
+          class="h-11 pl-10 lg:pr-9"
         />
+        {#if !filter}
+          <kbd
+            aria-hidden="true"
+            class="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 rounded border px-1.5 text-xs text-muted-foreground lg:block"
+          >
+            /
+          </kbd>
+        {/if}
       </div>
     </div>
     <p class="text-xs text-muted-foreground" aria-live="polite">
@@ -161,6 +187,7 @@
             {now}
             where={!filtered}
             {canWrite}
+            selected={sessionKey(s) === selected}
             busy={running.includes(sessionKey(s))}
             onstart={startClick}
             onstop={stopClick}

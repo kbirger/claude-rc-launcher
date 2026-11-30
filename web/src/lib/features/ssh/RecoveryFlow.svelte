@@ -3,7 +3,9 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
+  import * as RadioGroup from "#lib/components/ui/radio-group/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
+  import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import { onDestroy } from "svelte";
   import type { SshStatus } from "./api";
@@ -17,6 +19,13 @@
 
   const model = createRecoveryModel({ client: useQueryClient(), onclose: () => onclose() });
   const uid = $props.id();
+
+  // A new method choice forgets the passkey that was made for the other one.
+  function pickMethod(next: string) {
+    if (next !== "prf" && next !== "passphrase") return;
+    model.choice = next;
+    model.forgetPasskey();
+  }
   const wrap = "min-w-0 [overflow-wrap:anywhere]";
 
   onDestroy(model.wipe);
@@ -28,10 +37,7 @@
     if (!value && !model.busy) model.close();
   }}
 >
-  <Sheet.Content
-    side="bottom"
-    class="mx-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border-x pb-[calc(1rem+env(safe-area-inset-bottom))]"
-  >
+  <ResponsiveSheetContent>
     <Sheet.Header>
       <Sheet.Title>Recover SSH access</Sheet.Title>
       <Sheet.Description class="sr-only">Use the recovery code to choose a new unlock method.</Sheet.Description>
@@ -70,36 +76,29 @@
         </div>
         <fieldset class="grid gap-2" disabled={model.busy}>
           <legend class="sr-only">New unlock method</legend>
-          <Label class="flex min-h-11 items-start gap-3 rounded-lg border p-3">
-            <input
-              type="radio"
-              name="{uid}-method"
-              value="prf"
-              bind:group={model.choice}
-              onchange={model.forgetPasskey}
-              class="mt-1"
-            />
-            <span class="grid gap-0.5">
-              <span class="font-medium">Passkey</span>
-              <span class="text-xs font-normal text-muted-foreground">
-                A new passkey. It must support the PRF extension.
+          <RadioGroup.Root
+            class="grid gap-2"
+            disabled={model.busy}
+            aria-label="New unlock method"
+            bind:value={() => model.choice, pickMethod}
+          >
+            <Label for="{uid}-prf" class="flex min-h-11 items-start gap-3 rounded-lg border p-3">
+              <RadioGroup.Item value="prf" id="{uid}-prf" class="mt-1" />
+              <span class="grid gap-0.5">
+                <span class="font-medium">Passkey</span>
+                <span class="text-xs font-normal text-muted-foreground">
+                  A new passkey. It must support the PRF extension.
+                </span>
               </span>
-            </span>
-          </Label>
-          <Label class="flex min-h-11 items-start gap-3 rounded-lg border p-3">
-            <input
-              type="radio"
-              name="{uid}-method"
-              value="passphrase"
-              bind:group={model.choice}
-              onchange={model.forgetPasskey}
-              class="mt-1"
-            />
-            <span class="grid gap-0.5">
-              <span class="font-medium">Passphrase</span>
-              <span class="text-xs font-normal text-muted-foreground">You type it for each unlock.</span>
-            </span>
-          </Label>
+            </Label>
+            <Label for="{uid}-passphrase" class="flex min-h-11 items-start gap-3 rounded-lg border p-3">
+              <RadioGroup.Item value="passphrase" id="{uid}-passphrase" class="mt-1" />
+              <span class="grid gap-0.5">
+                <span class="font-medium">Passphrase</span>
+                <span class="text-xs font-normal text-muted-foreground">You type it for each unlock.</span>
+              </span>
+            </Label>
+          </RadioGroup.Root>
         </fieldset>
         {#if model.choice === "passphrase"}
           <div class="grid gap-1">
@@ -219,5 +218,5 @@
         <Button type="button" variant="outline" size="touch" disabled={model.busy} onclick={model.close}>Close</Button>
       {/if}
     </Sheet.Footer>
-  </Sheet.Content>
+  </ResponsiveSheetContent>
 </Sheet.Root>

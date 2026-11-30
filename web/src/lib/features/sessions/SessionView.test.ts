@@ -224,6 +224,11 @@ const STOP = "Stop this session";
 const STOP_SERVER = "Stop this session. It starts again when someone opens it.";
 const stopButton = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
+test("the stop button is red, as Stop of an instance is", () => {
+  show(withSession({ live: { status: "idle", remoteControl: true, background: true } }), client(), true);
+  expect(stopButton(STOP)!.classList).toContain("text-destructive");
+});
+
 test("a background session can be stopped", async () => {
   stopSession.mockResolvedValue({ stopped: true });
   show(withSession({ live: { status: "idle", remoteControl: true, background: true } }), client(), true);
@@ -322,4 +327,55 @@ test("a new node's session without an origin gets the generic reason", () => {
     true,
   );
   expect(item.querySelector("[data-session-reason]")!.textContent).toBe("This session has no action here.");
+});
+
+const FILES = '[aria-label="Session files"]';
+const links = (item: HTMLElement) => [...item.querySelectorAll("a")].map((link) => link.textContent!.trim());
+
+function showWith(props: { back?: boolean; split?: boolean; file?: string }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["all-sessions"], {
+    sessions: [row("s1", "h", "i", "one")],
+    hosts: [{ id: "h", name: "h", status: "ok" }],
+  });
+  const target = document.createElement("div");
+  document.body.append(target);
+  const item = mount(SessionViewHarness, { target, props: { view: "touched", client, ...props } });
+  open.push(() => unmount(item));
+  flushSync();
+  return target;
+}
+
+test("back=false hides Back to sessions", () => {
+  expect(links(showWith({ back: true }))).toContain("Back to sessions");
+  document.body.innerHTML = "";
+  expect(links(showWith({ back: false }))).not.toContain("Back to sessions");
+});
+
+test("the selected tab has the card color, so it stands out on the off-white light page", () => {
+  const item = showWith({ back: true });
+  const selected = item.querySelector<HTMLElement>('[data-slot="tabs-trigger"][aria-selected="true"]')!;
+  expect(selected.className).toContain("data-active:bg-card");
+  expect(selected.className).not.toContain("data-active:bg-background");
+});
+
+test("back=false shows a Close button that leads to the session list", () => {
+  const close = showWith({ back: false }).querySelector<HTMLAnchorElement>('a[aria-label="Close session"]');
+  expect(close).not.toBeNull();
+  expect(close!.getAttribute("href")).toBe("/sessions");
+  expect(close!.getAttribute("title")).toBe("Close session");
+  document.body.innerHTML = "";
+  expect(showWith({ back: true }).querySelector('a[aria-label="Close session"]')).toBeNull();
+});
+
+test("split with an open file shows the file tabs next to the preview", () => {
+  const item = showWith({ split: true, file: "src/a.ts" });
+  expect(item.querySelector(FILES)).not.toBeNull();
+  expect(links(item)).toContain("Back to touched files");
+});
+
+test("without split an open file hides the file tabs", () => {
+  const item = showWith({ file: "src/a.ts" });
+  expect(item.querySelector(FILES)).toBeNull();
+  expect(links(item)).toContain("Back to touched files");
 });

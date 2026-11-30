@@ -1,4 +1,4 @@
 import type { PageLoad } from "./$types";
 
-// The session list is wide. A single session keeps the narrow column until the list and the session show side by side.
-export const load: PageLoad = ({ url }) => (url.searchParams.has("session") ? {} : { width: "wide" as const });
+// The page is always wide. In the narrow mode the page puts a single session in a column of its own.
+export const load: PageLoad = () => ({ width: "wide" as const });

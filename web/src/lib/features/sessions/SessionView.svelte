@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import ArrowLeft from "@tabler/icons-svelte/icons/arrow-left";
+  import CloseIcon from "@tabler/icons-svelte/icons/x";
   import ExternalLink from "@tabler/icons-svelte/icons/external-link";
   import GitBranch from "@tabler/icons-svelte/icons/git-branch";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -32,7 +33,7 @@
   } from "./format";
   import { allSessionsQuery } from "./queries";
   import { startBackground, stopSession } from "./api";
-  import { actionError, restartAsk, stopSuccess } from "./actions";
+  import { STOP_RED, actionError, restartAsk, stopSuccess } from "./actions";
 
   // `touched`, `changed` and `folder` are the tabs of the Files section. `permissions` and `blocked` are the tabs of the Permissions section.
   type View = "touched" | "changed" | "folder" | "permissions" | "blocked";
@@ -49,8 +50,24 @@
     abs?: string;
     now: number;
     canWrite?: boolean;
+    // `back` shows the way back to the list. `split` puts the file list next to an open file.
+    back?: boolean;
+    split?: boolean;
   };
-  let { host, instance, session, view, path, hidden, file, abs = "", now, canWrite = false }: Props = $props();
+  let {
+    host,
+    instance,
+    session,
+    view,
+    path,
+    hidden,
+    file,
+    abs = "",
+    now,
+    canWrite = false,
+    back = true,
+    split = false,
+  }: Props = $props();
 
   // useQueryClient reads the Svelte context, so it runs at setup. The page holds the sessions stream while it is open.
   const client = useQueryClient();
@@ -138,15 +155,93 @@
   const fileView = $derived(current === "changed" || current === "folder" ? current : "touched");
 </script>
 
-<div class="grid grid-cols-[minmax(0,1fr)] gap-3">
+{#snippet preview()}
+  {#if abs}
+    <FilePreview
+      {host}
+      {instance}
+      {session}
+      file={abs}
+      abs
+      root={summary?.root}
+      back={href("touched")}
+      backLabel="Back to touched files"
+    />
+  {:else}
+    <FilePreview
+      {host}
+      {instance}
+      {session}
+      {file}
+      back={current === "folder" ? href("folder", { path }) : href(current)}
+      backLabel={current === "folder"
+        ? "Back to folder"
+        : current === "changed"
+          ? "Back to changed files"
+          : "Back to touched files"}
+    />
+  {/if}
+{/snippet}
+
+{#snippet filesSection()}
+  <h3 class="font-heading text-sm font-semibold">Files</h3>
+  <Tabs.Root value={current} onValueChange={pick}>
+    <Tabs.List aria-label="Session files" class="group-data-horizontal/tabs:h-auto w-full">
+      <Tabs.Trigger value="touched" class="h-11 text-sm">Touched</Tabs.Trigger>
+      <Tabs.Trigger value="changed" class="h-11 text-sm">Changed</Tabs.Trigger>
+      <Tabs.Trigger value="folder" class="h-11 text-sm">Folder</Tabs.Trigger>
+    </Tabs.List>
+    <p class="mt-2 mb-3 text-xs text-muted-foreground">{help[fileView]}</p>
+    <Tabs.Content value={current} class="min-w-0">
+      {#if allSessions.isPending}
+        <p class="text-muted-foreground">Loading session...</p>
+      {:else if allSessions.error && !allSessions.data}
+        <Alert.Root variant="destructive">
+          <Alert.Description>Could not load the session: {allSessions.error.message}</Alert.Description>
+        </Alert.Root>
+      {:else if !summary && hostState && hostState.status !== "ok"}
+        <Alert.Root><Alert.Description>{hostNotice(hostState)}</Alert.Description></Alert.Root>
+      {:else if !summary}
+        <Alert.Root variant="destructive"><Alert.Description>Session not found.</Alert.Description></Alert.Root>
+      {:else if current === "folder"}
+        <FileBrowser {host} {instance} {session} {path} {hidden} {now} />
+      {:else}
+        <TouchedList
+          {host}
+          {instance}
+          {session}
+          root={summary.root}
+          {now}
+          kind={current === "changed" ? "changed" : "touched"}
+        />
+      {/if}
+    </Tabs.Content>
+  </Tabs.Root>
+{/snippet}
+
+<div class="relative grid grid-cols-[minmax(0,1fr)] gap-3">
   <!-- A file preview needs the room: it has its own Back button, so the session header is left out while a file is open. -->
   {#if !abs && !file}
-    <Button variant="ghost" size="sm" class="-ml-2 h-8 w-fit px-2 text-muted-foreground" href="/sessions">
-      <ArrowLeft aria-hidden="true" />Back to sessions
-    </Button>
+    {#if back}
+      <Button variant="ghost" size="sm" class="-ml-2 h-8 w-fit px-2 text-muted-foreground" href="/sessions">
+        <ArrowLeft aria-hidden="true" />Back to sessions
+      </Button>
+    {:else}
+      <!-- On a wide screen the list stays on the left, so the session closes instead of going back. -->
+      <Button
+        variant="ghost"
+        size="icon-touch"
+        class="absolute -top-2 right-0"
+        href="/sessions"
+        aria-label="Close session"
+        title="Close session"
+      >
+        <CloseIcon aria-hidden="true" />
+      </Button>
+    {/if}
     {#if summary}
       {@const wt = worktreeName(summary.root)}
-      <header class="grid gap-1">
+      <header class="grid gap-1 {back ? '' : 'pr-12'}">
         <h2 class="font-heading text-xl leading-tight font-semibold [overflow-wrap:anywhere]">
           {sessionTitle(summary) ?? "Untitled session"}
         </h2>
@@ -196,6 +291,7 @@
               size="icon"
               disabled={busy}
               onclick={stopClick}
+              class={STOP_RED}
               aria-label={stopLabel}
               title={stopLabel}
             >
@@ -226,30 +322,20 @@
     </Tabs.Root>
   {/if}
 
-  {#if abs}
-    <FilePreview
-      {host}
-      {instance}
-      {session}
-      file={abs}
-      abs
-      root={summary?.root}
-      back={href("touched")}
-      backLabel="Back to touched files"
-    />
-  {:else if file}
-    <FilePreview
-      {host}
-      {instance}
-      {session}
-      {file}
-      back={current === "folder" ? href("folder", { path }) : href(current)}
-      backLabel={current === "folder"
-        ? "Back to folder"
-        : current === "changed"
-          ? "Back to changed files"
-          : "Back to touched files"}
-    />
+  {#if abs || file}
+    {#if split}
+      <!-- The file list stays on the left and scrolls on its own. The preview takes the rest. -->
+      <div class="grid grid-cols-[24rem_minmax(0,1fr)] gap-6">
+        <div
+          class="sticky top-[max(env(safe-area-inset-top),var(--header-h))] max-h-[calc(100dvh-var(--header-h)-2rem)] min-w-0 self-start overflow-y-auto"
+        >
+          {@render filesSection()}
+        </div>
+        <div class="min-w-0">{@render preview()}</div>
+      </div>
+    {:else}
+      {@render preview()}
+    {/if}
   {:else if inPermissions}
     <SessionPermissions
       {host}
@@ -261,39 +347,7 @@
       onpick={pick}
     />
   {:else}
-    <h3 class="font-heading text-sm font-semibold">Files</h3>
-    <Tabs.Root value={current} onValueChange={pick}>
-      <Tabs.List aria-label="Session files" class="group-data-horizontal/tabs:h-auto w-full">
-        <Tabs.Trigger value="touched" class="h-11 text-sm">Touched</Tabs.Trigger>
-        <Tabs.Trigger value="changed" class="h-11 text-sm">Changed</Tabs.Trigger>
-        <Tabs.Trigger value="folder" class="h-11 text-sm">Folder</Tabs.Trigger>
-      </Tabs.List>
-      <p class="mt-2 mb-3 text-xs text-muted-foreground">{help[fileView]}</p>
-      <Tabs.Content value={current} class="min-w-0">
-        {#if allSessions.isPending}
-          <p class="text-muted-foreground">Loading session...</p>
-        {:else if allSessions.error && !allSessions.data}
-          <Alert.Root variant="destructive">
-            <Alert.Description>Could not load the session: {allSessions.error.message}</Alert.Description>
-          </Alert.Root>
-        {:else if !summary && hostState && hostState.status !== "ok"}
-          <Alert.Root><Alert.Description>{hostNotice(hostState)}</Alert.Description></Alert.Root>
-        {:else if !summary}
-          <Alert.Root variant="destructive"><Alert.Description>Session not found.</Alert.Description></Alert.Root>
-        {:else if current === "folder"}
-          <FileBrowser {host} {instance} {session} {path} {hidden} {now} />
-        {:else}
-          <TouchedList
-            {host}
-            {instance}
-            {session}
-            root={summary.root}
-            {now}
-            kind={current === "changed" ? "changed" : "touched"}
-          />
-        {/if}
-      </Tabs.Content>
-    </Tabs.Root>
+    {@render filesSection()}
   {/if}
 </div>
 

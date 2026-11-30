@@ -136,6 +136,7 @@
             {:else}
               <Breadcrumb.Link>
                 {#snippet child({ props })}
+                  <!-- eslint-disable-next-line svelte/no-restricted-html-elements -- the child snippet of a bits-ui component renders its own element (documented bits-ui pattern) -->
                   <button
                     {...props as Record<string, unknown>}
                     type="button"
@@ -230,6 +231,7 @@
                   : ''}"
               >
                 {#snippet child({ props })}
+                  <!-- eslint-disable-next-line svelte/no-restricted-html-elements -- the child snippet of a bits-ui component renders its own element (documented bits-ui pattern) -->
                   <button
                     {...props}
                     type="button"

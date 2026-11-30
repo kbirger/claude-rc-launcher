@@ -3,6 +3,7 @@
   // finds a user name next to the passphrase. It is not `hidden` and not `display:none`, because managers skip those.
 </script>
 
+<!-- eslint-disable-next-line svelte/no-restricted-html-elements -- a hidden username field for password managers, not a visible control -->
 <input
   type="text"
   name="username"

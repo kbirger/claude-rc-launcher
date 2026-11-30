@@ -6,6 +6,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
+  import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import type { SshStatus } from "./api";
@@ -96,10 +97,7 @@
     if (!value) onclose();
   }}
 >
-  <Sheet.Content
-    side="bottom"
-    class="mx-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border-x pb-[calc(1rem+env(safe-area-inset-bottom))]"
-  >
+  <ResponsiveSheetContent>
     <Sheet.Header>
       <Sheet.Title>{target ? `Set up ${target.id}` : "Add a target"}</Sheet.Title>
       <Sheet.Description class="text-xs">
@@ -310,5 +308,5 @@
         {step === "done" ? "Close" : "Cancel"}
       </Button>
     </Sheet.Footer>
-  </Sheet.Content>
+  </ResponsiveSheetContent>
 </Sheet.Root>

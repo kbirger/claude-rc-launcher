@@ -11,6 +11,8 @@
     host?: string;
     instance?: string;
     canWrite?: boolean;
+    pane?: boolean;
+    selected?: string;
     ontoggle?: (id: string) => void;
     onclear?: () => void;
   };
@@ -21,6 +23,8 @@
     host = "",
     instance = "",
     canWrite = false,
+    pane = false,
+    selected = "",
     ontoggle = () => {},
     onclear = () => {},
   }: Props = $props();
@@ -36,5 +40,7 @@
     {ontoggle}
     {onclear}
     {canWrite}
+    {pane}
+    {selected}
   />
 </QueryClientProvider>

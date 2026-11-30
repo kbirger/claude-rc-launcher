@@ -21,6 +21,7 @@
         size="icon-touch"
         class="-ml-2 flex-none"
         aria-label="Close"
+        title="Close"
         onclick={() => (open = false)}
       >
         <ChevronLeft class="size-6" aria-hidden="true" />

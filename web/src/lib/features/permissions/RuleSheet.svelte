@@ -8,6 +8,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
+  import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { untrack } from "svelte";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "../../shared/http";
@@ -139,10 +140,7 @@
 </script>
 
 <Sheet.Root bind:open>
-  <Sheet.Content
-    side="bottom"
-    class="mx-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border-x pb-[calc(1rem+env(safe-area-inset-bottom))]"
-  >
+  <ResponsiveSheetContent>
     <Sheet.Header>
       <Sheet.Title>{mode === "add" ? "Add a rule" : "Remove a rule"}</Sheet.Title>
       <Sheet.Description class="sr-only">Choose the file and the list, then confirm the change.</Sheet.Description>
@@ -270,5 +268,5 @@
         <Button type="button" variant="outline" size="touch" onclick={() => (open = false)}>Cancel</Button>
       {/if}
     </Sheet.Footer>
-  </Sheet.Content>
+  </ResponsiveSheetContent>
 </Sheet.Root>

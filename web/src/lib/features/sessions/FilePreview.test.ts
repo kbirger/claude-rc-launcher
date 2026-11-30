@@ -187,3 +187,19 @@ test("an absolute path outside the session root keeps its full path", async () =
   const target = await showAbs("/etc/s.txt", "/work/app");
   expect(target.querySelector("[data-marquee]")?.textContent?.trim()).toBe("/etc/s.txt");
 });
+
+test("the pane height follows the measured top of the preview, also after a resize", async () => {
+  // jsdom has no layout: the preview reports the top that the test sets.
+  let top = 200;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const edge = this.hasAttribute("data-preview") ? top : 0;
+    return { top: edge, bottom: edge, left: 0, right: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+  });
+  const target = await show("s.txt");
+  const pane = () => target.querySelector<HTMLElement>('[style*="--pane-max"]')!.getAttribute("style");
+  await vi.waitFor(() => expect(pane()).toContain("calc(100dvh - 200px - 1px)"));
+  top = 260;
+  window.dispatchEvent(new Event("resize"));
+  await vi.waitFor(() => expect(pane()).toContain("calc(100dvh - 260px - 1px)"));
+  vi.restoreAllMocks();
+});

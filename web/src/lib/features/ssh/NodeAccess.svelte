@@ -2,6 +2,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { hostsQuery } from "../hosts";
   import type { NodeStatus } from "./api";
@@ -44,25 +45,31 @@
     }
   }
 
-  async function change(node: NodeStatus, box: HTMLInputElement) {
-    const enabled = box.checked;
+  // The state that a switch shows while its save runs, by host id. Absent: the state from the status. The save waits
+  // for the status to load again, so the switch then shows the state that stays.
+  let saving = $state<Record<string, boolean>>({});
+  const shownOn = (node: NodeStatus) => saving[node.host] ?? node.enabled;
+
+  async function change(node: NodeStatus, enabled: boolean) {
     const typed = addressOf(node).trim();
     // Turning off sends the address that is known, so that a cleared field does not erase it.
     const sourceAddress = enabled ? typed : typed || node.sourceAddress;
     problems[node.host] = "";
 
     if (enabled && sourceAddress === "") {
-      box.checked = false;
       problems[node.host] = "Enter the source address before you turn this node on.";
       return;
     }
+
+    saving[node.host] = enabled;
 
     try {
       await save.mutateAsync({ host: node.host, enabled, sourceAddress });
       delete drafts[node.host];
     } catch (error) {
-      box.checked = node.enabled;
       problems[node.host] = error instanceof Error ? error.message : "The change failed.";
+    } finally {
+      delete saving[node.host];
     }
   }
 </script>
@@ -76,14 +83,7 @@
       <li data-node class="grid min-w-0 gap-2 rounded-lg border bg-card p-3">
         <Label class="flex min-h-11 items-center justify-between gap-3">
           <span class="min-w-0 font-medium [overflow-wrap:anywhere]">{hostLabel(node.host, hosts.data)}</span>
-          <input
-            type="checkbox"
-            role="switch"
-            class="size-5 shrink-0"
-            checked={node.enabled}
-            disabled={save.isPending}
-            onchange={(event) => change(node, event.currentTarget)}
-          />
+          <Switch bind:checked={() => shownOn(node), (want) => void change(node, want)} disabled={save.isPending} />
         </Label>
         <div class="grid gap-1">
           <Label for="{uid}-{node.host}" class="text-xs text-muted-foreground">

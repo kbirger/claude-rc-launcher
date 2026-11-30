@@ -17,6 +17,8 @@ The header has two parts:
 
 On a phone (480 px wide or less) the header is hidden to give the lists more room. The bottom bar has Sessions, and the menu sheet shows your name and has Log out. The thin line that shows a refresh moves to the top edge of the screen.
 
+From 1024 px there is no top bar. The sidebar on the left has the logo, the pages, Refresh, GitHub and your name with Log out. The arrow button next to the logo, or Cmd+B or Ctrl+B, collapses it to icons. The app remembers the choice. The bottom bar is hidden, so the menu sheet does not open.
+
 On a wider screen, the Sessions list, the Instances page and the Nodes page use a column of up to 1536 px. Their cards are in columns. The number of columns follows the width of the list:
 
 | Width of the list | Columns |
@@ -32,7 +34,9 @@ The bar at the bottom has three buttons: Sessions, the Menu button in the middle
 
 <img src="images/screens/menu.png" alt="The menu sheet" width="300">
 
-To load the data again, pull the page down. The page does not reload. It asks the hub again for the data on the screen. A thin line under the header shows that a refresh runs.
+From 640 px wide, the settings of an instance, the rule sheet and the SSH panels open as a panel on the right side. The page stays visible next to it. On a narrower screen, they slide up from the bottom.
+
+To load the data again, pull the page down. The page does not reload. It asks the hub again for the data on the screen. A thin line under the header shows that a refresh runs. From 481 px wide, a Refresh button in the header does the same.
 
 You can install the page as an app (a PWA, a web page that runs like an app). In the browser menu of your phone, choose "Add to Home screen" or "Install app".
 
@@ -89,23 +93,30 @@ The row of buttons on each card:
 
 | Button | What it does |
 |---|---|
-| Logs | Opens the last lines of the journal of the instance in a dialog. |
 | Sessions | Opens the [sessions](#sessions-and-files) of the instance. |
 | Permissions | Opens the [permission rules](#permissions) of the user of the instance. |
-| Restart | Stops and starts the server. The button asks you first. |
 | Pause | Stops the server and keeps the instance. A paused instance does not start after a reboot. |
 | Resume | Starts a paused instance again. |
-| More (three dots) | Opens the menu with Settings and Stop. |
+| More (three dots) | Opens the menu of the instance. |
+
+The More menu of each card:
+
+| Item | What it does |
+|---|---|
+| Logs | Opens the last lines of the journal of the instance in a dialog. A `read` user also has this item. |
+| Restart | Stops and starts the server. It asks you first. A paused instance has no Restart. |
+| Settings | Opens the [settings](#instance-settings) of the instance. |
+| Stop | Removes the instance. |
 
 Stop removes the instance. On Linux, the node runs `disable --now` and deletes the unit file. The instance does not come back after a reboot. Stop asks you first. Stop does not delete the folder or the sessions.
 
 A Windows node has no pause. Its instances run while the node service runs.
 
-Logs opens a dialog with the last 100 lines of the journal. On a phone the dialog fills the screen. On a larger screen it is in the middle of the screen. The log text is in a box that scrolls. The dialog reads the logs again each time that you open it. To close it, tap the arrow before the title or press Escape.
+Logs in the More menu opens a dialog with the last 100 lines of the journal. On a phone the dialog fills the screen. On a larger screen it is in the middle of the screen. The log text is in a box that scrolls. The dialog reads the logs again each time that you open it. To close it, tap the arrow before the title or press Escape.
 
-<img src="images/screens/instance-logs.png" alt="The logs of an instance in a dialog" width="300"> <img src="images/screens/instance-menu.png" alt="The More menu with Settings and Stop" width="300">
+<img src="images/screens/instance-logs.png" alt="The logs of an instance in a dialog" width="300"> <img src="images/screens/instance-menu.png" alt="The More menu with Logs, Restart, Settings and Stop" width="300">
 
-When a card is wide, its buttons also show their names. In a grid of three or four columns, the cards are narrow, and the buttons show only their icons. Hold the pointer over a button to see its name.
+The Sessions and Permissions buttons show their names on a phone and in a grid with up to four columns. Hold the pointer over an icon button to see its name.
 
 ![The instance list in a desktop browser](images/screens/desktop.png)
 
@@ -241,7 +252,7 @@ The CLI page has the full rules: [Instance settings](cli.md#instance-settings).
 
 If a server starts without `--no-create-session-in-dir`, its sessions survive a stop. This holds for a crash, an out-of-memory kill and a restart. When the server starts again, it runs one session. The other sessions have no process yet. When you open one of them on claude.ai, the server starts a process for it. This works for about four hours after the server stopped. The four hours come from the Claude Code documentation. The launcher does not test them.
 
-To restart a server, press Restart on the instance card. The button asks you first. A paused instance has no Restart button, so resume it first. Open the session on claude.ai after the restart.
+To restart a server, open the More menu of the instance card and choose Restart. It asks you first. A paused instance has no Restart, so resume it first. Open the session on claude.ai after the restart.
 
 If the setting "Create a session at start" is off, the unit has `--no-create-session-in-dir`. In that case claude.ai archives the sessions at each stop, and none of them comes back. A server with that flag also refuses to start while its folder holds a recoverable session. To recover sessions, turn the setting on in the settings of the instance. The change restarts the instance.
 
@@ -309,7 +320,9 @@ Open Sessions in the bottom bar. The page lists the sessions that Claude Code re
 
 <img src="images/screens/sessions.png" alt="The session list of an instance" width="300">
 
-- The filter box finds a session by name, id, branch or folder.
+From 1280 px wide, the session list stays on the left when you open a session, and the session shows on the right. When you open a file, the file list stays on the left of the preview.
+
+- The filter box finds a session by name, id, branch or folder. On a desktop screen, the / key puts the cursor in the filter. It does nothing while you type in a field or while a dialog is open.
 - A session that runs now has a green dot on its icon. The desktop icon marks a Remote Control session.
 - A session in a git worktree shows "work tree" and the name of the worktree.
 - The line under the name shows the short id, the last activity, the start time and the branch.

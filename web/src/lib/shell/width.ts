@@ -3,9 +3,8 @@
 export type PageWidth = "wide";
 
 const NARROW =
-  "mx-auto flex max-w-[720px] flex-col gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))]";
-const WIDE =
-  "mx-auto flex max-w-[96rem] flex-col gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))]";
+  "mx-auto flex max-w-[720px] flex-col gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-(--nav-room)";
+const WIDE = "mx-auto flex max-w-[96rem] flex-col gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-(--nav-room)";
 
 export function columnClass(width: PageWidth | undefined): string {
   return width === "wide" ? WIDE : NARROW;

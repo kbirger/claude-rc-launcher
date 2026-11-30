@@ -20,6 +20,9 @@ export function stopSuccess(offer: "background" | "server"): string {
     : "The session is stopped.";
 }
 
+/** The color of a session Stop button: the same destructive red as Stop in the menu of an instance. */
+export const STOP_RED = "text-destructive hover:text-destructive";
+
 /** The dialog of "Stop and restart": the launcher stops the live process of a session before it starts the session in the background. */
 export function restartAsk(busy: boolean): { title: string; body: string; label: string } {
   return {

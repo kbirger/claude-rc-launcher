@@ -22,6 +22,7 @@
     stopOffer,
     worktreeName,
   } from "./format";
+  import { STOP_RED } from "./actions";
 
   // One row of the session list: the name, the state, the node and the instance, and the details.
   // `where` shows the node and the instance. The list of one instance turns it off: its heading already says it.
@@ -32,6 +33,7 @@
     where = true,
     canWrite = false,
     busy = false,
+    selected = false,
     onstart,
     onstop,
   }: {
@@ -40,6 +42,7 @@
     where?: boolean;
     canWrite?: boolean;
     busy?: boolean;
+    selected?: boolean;
     onstart?: (session: GlobalSession) => void;
     onstop?: (session: GlobalSession) => void;
   } = $props();
@@ -153,6 +156,7 @@
       size="icon"
       disabled={busy}
       onclick={() => onstop?.(session)}
+      class={STOP_RED}
       aria-label={stopLabel}
       title={stopLabel}
     >
@@ -169,6 +173,7 @@
   subtitle={where ? subtitleSnippet : undefined}
   actionsEnd={play || stop || reason ? buttons : undefined}
   {overflow}
+  {selected}
   class="min-w-0"
 >
   {@render detailSnippet()}

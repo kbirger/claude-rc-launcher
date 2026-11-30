@@ -11,6 +11,10 @@ test("the session list of one instance is wide", () => {
   expect(run("http://x/sessions?host=local&instance=a")).toEqual({ width: "wide" });
 });
 
-test("a single session keeps the narrow column", () => {
-  expect(run("http://x/sessions?host=local&instance=a&session=s1")).toEqual({});
+test("a single session is wide too", () => {
+  expect(run("http://x/sessions?host=local&instance=a&session=s1")).toEqual({ width: "wide" });
+});
+
+test("an empty session value is wide", () => {
+  expect(run("http://x/sessions?session=")).toEqual({ width: "wide" });
 });

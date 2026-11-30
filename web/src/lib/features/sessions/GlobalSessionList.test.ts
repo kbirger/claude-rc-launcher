@@ -368,9 +368,36 @@ test("an address with an instance and no host shows no instance chip and no filt
 test("the filter bar sticks to the top on a phone, where the header is hidden, and under the header from 481 px", () => {
   const item = show({ sessions: [row("a", "local")], hosts: [status("local", "ok")] });
   const bar = item.querySelector("input[type=search]")!.closest(".sticky") as HTMLElement;
-  expect(bar.className).toContain("top-[env(safe-area-inset-top)]");
-  expect(bar.className).toContain("min-[481px]:top-[61px]");
+  expect(bar.className).toContain("top-[max(env(safe-area-inset-top),var(--header-h))]");
   expect(bar.className).not.toMatch(/(^|\s)top-\[61px\]/);
+});
+
+test("in pane mode the filter bar sticks at the top of the pane", () => {
+  const item = show({ sessions: [row("a", "local")], hosts: [status("local", "ok")] }, { pane: true });
+  const bar = item.querySelector("input[type=search]")!.closest(".sticky") as HTMLElement;
+  expect(bar.classList.contains("top-0")).toBe(true);
+  expect(bar.classList.contains("-mx-4")).toBe(false);
+});
+
+test("without pane mode the bar is as before", () => {
+  const item = show({ sessions: [row("a", "local")], hosts: [status("local", "ok")] });
+  const bar = item.querySelector("input[type=search]")!.closest(".sticky") as HTMLElement;
+  expect(bar.className).toContain("top-[max(env(safe-area-inset-top),var(--header-h))]");
+  expect(bar.classList.contains("-mx-4")).toBe(true);
+});
+
+test("the selected session has a ring", () => {
+  const item = show(
+    { sessions: [row("a", "local"), row("b", "local")], hosts: [status("local", "ok")] },
+    { selected: "local|0123456789ab|b" },
+  );
+  const rings = [...item.querySelectorAll('[data-slot="entity-card"]')].map((card) =>
+    card.classList.contains("ring-2"),
+  );
+  const names = titles(item);
+  expect(rings.filter(Boolean)).toHaveLength(1);
+  const cards = [...item.querySelectorAll('[data-slot="entity-card"]')];
+  expect(cards[names.indexOf("title-b")].classList.contains("ring-2")).toBe(true);
 });
 
 const PLAY = "Start in background with Remote Control";
@@ -417,6 +444,11 @@ test("play on a live session asks first", async () => {
   await settle();
   expect(startBackground).toHaveBeenCalledTimes(1);
   expect(startBackground).toHaveBeenCalledWith("local", "0123456789ab", "s1", true);
+});
+
+test("the stop button is red, as Stop of an instance is", () => {
+  const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }), { canWrite: true });
+  expect(button(item, STOP)!.classList).toContain("text-destructive");
 });
 
 test("a writer sees stop on a background session", async () => {
@@ -642,4 +674,40 @@ test("a new node's row without an origin gets the generic reason", async () => {
 
 test("an older node's row (no remoteControl) gets no info button", () => {
   expect(infoButton(show(one({ live: { status: "idle", remoteControl: true } }), { canWrite: true }))).toBeNull();
+});
+
+const filterInput = () => document.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
+
+const slash = (target: EventTarget) => {
+  const event = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event;
+};
+
+const oneSession = (): AllSessions => ({ sessions: [row("a1", "local")], hosts: [status("local", "ok")] });
+
+test("/ puts the cursor in the filter", () => {
+  show(oneSession());
+  const event = slash(window);
+  expect(document.activeElement).toBe(filterInput());
+  expect(event.defaultPrevented).toBe(true);
+});
+
+test("/ typed into the filter does not move the focus", () => {
+  show(oneSession());
+  filterInput().focus();
+  const event = slash(filterInput());
+  expect(document.activeElement).toBe(filterInput());
+  expect(event.defaultPrevented).toBe(false);
+});
+
+test("the filter names its shortcut", () => {
+  show(oneSession());
+  expect(filterInput().getAttribute("aria-keyshortcuts")).toBe("/");
+});
+
+test("the / listener goes away when the list unmounts", () => {
+  show(oneSession());
+  for (const stop of open.splice(0)) stop();
+  expect(slash(window).defaultPrevented).toBe(false);
 });
