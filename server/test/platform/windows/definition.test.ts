@@ -16,8 +16,9 @@ const text = (item: string) => readFileSync(resolve(DEPLOY, item), "utf8").repla
 // src/platform/windows/definition.ts and the marker in claude-rc-launcher.xml. In both cases, put the new hash here.
 // (The launcher change that replaced Start-Process by System.Diagnostics.Process fixed a rare lost exit code and did not
 // raise the version: an installation that has the old script works, except for an agent that ends within milliseconds.
-// The move of the Windows code to platform/windows changed a path in a comment of the XML and did not raise it either.)
-const DEFINITION_FILES_SHA256 = "44ea1fe7d62d32cefb801e93e9b6fa8c3786a709e077b57c3a06dfc1e778416d";
+// The move of the Windows code to platform/windows changed a path in a comment of the XML and did not raise it either.
+// The move of the Linux updater to platform/linux changed a path in a comment of the launcher script and did not raise it.)
+const DEFINITION_FILES_SHA256 = "6748fbb8bfa46459c58da3243994c58d595c2e0bfe69ace42a403e6ec81201c6";
 
 describe("service definition version", () => {
   test("the marker in the XML template is the version that this release requires", () => {

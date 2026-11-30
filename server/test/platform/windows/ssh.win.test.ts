@@ -398,5 +398,14 @@ describe("the managed routes of a Windows node", () => {
       expect((error as HttpError).status).toBe(501);
       expect(error.message).toBe("the node has no user switch");
     });
+
+    // Under test the PowerShell branch of defaultRunAs stops at refuseUnderTest, so this proves that the branch is reached
+    // and that the 501 refusal of the sh branch is not.
+    test(`${name}: a powershell script reaches the PowerShell branch`, async () => {
+      const error = await rejection(make().sshManaged.runAs("alice", { shell: "powershell", script: "x" }, 1000));
+      expect(error).toBeInstanceOf(HttpError);
+      expect((error as HttpError).status).toBe(500);
+      expect(error.message).toBe("the provision script does not run under test: inject runAs in sshManaged");
+    });
   }
 });

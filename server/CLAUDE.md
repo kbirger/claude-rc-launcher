@@ -40,7 +40,7 @@ These rules hold for the folders:
 
 Code outside `platform/` reads the platform only through `shared/HostPlatform.ts` and `shared/PathRules.ts`. The lint checks this. It also lets the composition root read `process.platform`.
 
-`server/test/platform-boundary.test.ts` walks the value imports from both entry points. It checks that `index.ts` reaches no Windows file. It checks that `index.win.ts` reaches no file under `platform/linux/`. When it fails, it prints the import chain. It also checks that neither walk reaches `platform/driver.ts`, so that file stays types-only. The lint cannot check that, because it cannot tell a type import from a value import.
+`server/test/platform-boundary.test.ts` walks the value imports from both entry points. It checks that `index.ts` reaches no Windows file. It checks that `index.win.ts` reaches no file under `platform/linux/`. When it fails, it prints the import chain. It also checks that neither walk reaches `platform/driver.ts`, so that file stays types-only. The lint cannot check that, because the lint rule does not tell a type import from a value import.
 
 CI checks the compiled binaries too, with `scripts/ci/binary-markers.ts`. The Linux binary must hold the Linux markers and no Windows marker. The Windows binary must hold the Windows markers and no Linux marker.
 
