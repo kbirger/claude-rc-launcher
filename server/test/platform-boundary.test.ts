@@ -147,7 +147,6 @@ function linuxChains(entry: SrcFile): string[] {
 // them under platform/linux/ or cuts its import from the Windows side removes its entry. The list ends empty and
 // then goes away. Until then this test fails when a file leaves the walk, so no entry stays by mistake.
 const LINUX_DEBT: readonly string[] = [
-  "instances/unit.ts",
   "sessions/background/LinuxBackground.ts",
   "sessions/background/linux.ts",
   "updates/installs.ts",

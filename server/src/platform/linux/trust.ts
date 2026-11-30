@@ -1,20 +1,9 @@
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { HttpError } from "../shared/HttpError";
-import { hasOwn } from "../shared/requests";
-import { FileConflict, FileRefused, readUserFile, writeUserFile } from "../shared/safefile";
-import type { SystemUser } from "../shared/users";
-
-export type TrustOwner = Pick<SystemUser, "home"> & { uid?: number; gid?: number };
-
-export interface TrustStore {
-  checker(home: string): Promise<(absPath: string) => boolean>;
-  /**
-   * uid/gid are the owner of the written file (new or replaced); undefined when the user is not in passwd
-   * (the file is then not chowned). A `.claude.json` that is a symlink, a hard link or not a regular file is refused.
-   */
-  add(user: TrustOwner, absPath: string): Promise<void>;
-}
+import type { TrustOwner, TrustStore } from "../../instances";
+import { HttpError } from "../../shared/HttpError";
+import { hasOwn } from "../../shared/requests";
+import { FileConflict, FileRefused, readUserFile, writeUserFile } from "../../shared/safefile";
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

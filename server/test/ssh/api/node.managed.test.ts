@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNodeApp, onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
-import type { Instances } from "../../../src/instances/InstanceService";
+import type { Instances } from "../../../src/instances/types";
 import { HttpError } from "../../../src/shared/HttpError";
 import { keyFingerprint } from "../../../src/ssh/agentproto";
 import { sshManagedApi } from "../../../src/ssh/api/node";

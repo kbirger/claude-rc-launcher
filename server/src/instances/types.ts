@@ -1,0 +1,82 @@
+import type { Identity } from "../shared/asuser";
+import type { SystemUser } from "../shared/users";
+import type { InstanceSettings, SettingsPatch } from "./settings";
+
+export interface Instance {
+  id: string;
+  path: string;
+  name: string;
+  state: string;
+  startedAt: string | null;
+  user?: string;
+  settings?: InstanceSettings;
+}
+/** The answer of a settings change. `applied` is false when the change was only saved (a paused instance). */
+export interface UpdateResult {
+  instance: Instance;
+  previous: InstanceSettings;
+  applied: boolean;
+}
+
+export interface UsersInfo {
+  selectable: boolean;
+  default: string;
+  users: { name: string }[];
+}
+
+/**
+ * What the HTTP layer needs from an instance backend. The systemd one is `LinuxInstances`;
+ * another platform supplies its own and passes it in at start-up.
+ */
+export interface Instances {
+  list(): Promise<Instance[]>;
+  start(input: {
+    path: string;
+    name?: string;
+    user?: string;
+    addTrust?: boolean;
+    settings?: SettingsPatch;
+  }): Promise<Instance>;
+  stop(id: string): Promise<void>;
+  /** Restarts the instance with its current settings. Not every backend has it. */
+  restart?(id: string): Promise<void>;
+  /**
+   * Changes the settings and restarts the instance. If the instance does not stay up, the old settings come back
+   * and the call throws 409 with `code` and the old `settings`. A patch equal to the current settings does nothing.
+   * `applied` is false when the instance is paused: the change is only saved, and nothing checks it before the resume.
+   */
+  update?(id: string, patch: SettingsPatch): Promise<UpdateResult>;
+  /** Stops the service but keeps the instance, so `resume` can start it again. Not every backend has it. */
+  pause?(id: string): Promise<void>;
+  resume?(id: string): Promise<void>;
+  logs(id: string, lines: number): Promise<string>;
+  users(): Promise<UsersInfo>;
+  trustFilter(user?: string): Promise<(absPath: string) => boolean>;
+  dirOwnerFor(user?: string): Promise<{ uid: number; gid: number } | undefined>;
+  /** The instance folder and the home of the user it runs as: where its Claude transcripts live. */
+  claudeHome?(id: string): Promise<{
+    path: string;
+    home: string;
+    identity?: Identity;
+    claudeBin?: string;
+    user?: string;
+    scope?: "system" | "user";
+  }>;
+  /** Makes sure that the persistent Claude Code daemon of the user runs. Linux only. */
+  ensureDaemon?(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }>;
+  /** Trusts an absolute folder for the user of the instance. A no-op for a trusted folder. */
+  trustInstanceFolder?(id: string, absPath: string): Promise<void>;
+  /** Adds an absolute folder to the trust list of `user`. A no-op for a trusted folder. The cloner calls it. */
+  trustFolder?(user: string | undefined, absPath: string): Promise<void>;
+}
+
+export type TrustOwner = Pick<SystemUser, "home"> & { uid?: number; gid?: number };
+
+export interface TrustStore {
+  checker(home: string): Promise<(absPath: string) => boolean>;
+  /**
+   * uid/gid are the owner of the written file (new or replaced); undefined when the user is not in passwd
+   * (the file is then not chowned). A `.claude.json` that is a symlink, a hard link or not a regular file is refused.
+   */
+  add(user: TrustOwner, absPath: string): Promise<void>;
+}

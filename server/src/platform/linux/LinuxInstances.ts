@@ -1,115 +1,43 @@
 import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Config } from "../config";
-import { asUser } from "../shared/asuser";
-import type { Identity } from "../shared/asuser";
-import { HttpError } from "../shared/HttpError";
-import { resolveWithinRoots } from "../shared/paths";
-import type { Runner } from "../shared/runner";
-import { passwdDirectory } from "../shared/users";
-import type { UserDirectory } from "../shared/users";
+import type { Config } from "../../config";
 import {
   ChangeLock,
+  defaultName,
+  instanceId,
+  isValidName,
   isValidPatch,
   PROBE_INTERVAL_MS,
   REFUSED_EXIT_CODE,
+  repoKind,
   sameSettings,
   SETTLE_MS,
+  settingsFromArgs,
   settleReason,
   waitSettled,
-} from "./ChangeLock";
-import type { ProbeResult } from "./ChangeLock";
+} from "../../instances";
+import type {
+  Instance,
+  Instances,
+  InstanceSettings,
+  ProbeResult,
+  RepoKind,
+  SettingsPatch,
+  TrustStore,
+  UpdateResult,
+  UsersInfo,
+} from "../../instances";
+import { asUser } from "../../shared/asuser";
+import type { Identity } from "../../shared/asuser";
+import { HttpError } from "../../shared/HttpError";
+import { resolveWithinRoots } from "../../shared/paths";
+import type { Runner } from "../../shared/runner";
+import type { UserDirectory } from "../../shared/users";
 import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "./daemonunit";
-import { repoKind } from "./repokind";
-import type { RepoKind } from "./repokind";
-import { settingsFromArgs } from "./settings";
-import type { InstanceSettings, SettingsPatch } from "./settings";
 import { fileTrust } from "./trust";
-import type { TrustStore } from "./trust";
-import {
-  defaultName,
-  defaultRunAs,
-  instanceId,
-  isValidName,
-  parseManaged,
-  parseUnitSettings,
-  parseUnitUser,
-  renderUnit,
-  runAsFor,
-  unitName,
-} from "./unit";
+import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
 import type { RunAs } from "./unit";
-
-export type { RunResult, Runner } from "../shared/runner";
-export { bunRunner } from "../shared/runner";
-
-export interface Instance {
-  id: string;
-  path: string;
-  name: string;
-  state: string;
-  startedAt: string | null;
-  user?: string;
-  settings?: InstanceSettings;
-}
-/** The answer of a settings change. `applied` is false when the change was only saved (a paused instance). */
-export interface UpdateResult {
-  instance: Instance;
-  previous: InstanceSettings;
-  applied: boolean;
-}
-
-export interface UsersInfo {
-  selectable: boolean;
-  default: string;
-  users: { name: string }[];
-}
-
-/**
- * What the HTTP layer needs from an instance backend. `InstanceService` is the systemd one;
- * another platform supplies its own and passes it in at start-up.
- */
-export interface Instances {
-  list(): Promise<Instance[]>;
-  start(input: {
-    path: string;
-    name?: string;
-    user?: string;
-    addTrust?: boolean;
-    settings?: SettingsPatch;
-  }): Promise<Instance>;
-  stop(id: string): Promise<void>;
-  /** Restarts the instance with its current settings. Not every backend has it. */
-  restart?(id: string): Promise<void>;
-  /**
-   * Changes the settings and restarts the instance. If the instance does not stay up, the old settings come back
-   * and the call throws 409 with `code` and the old `settings`. A patch equal to the current settings does nothing.
-   * `applied` is false when the instance is paused: the change is only saved, and nothing checks it before the resume.
-   */
-  update?(id: string, patch: SettingsPatch): Promise<UpdateResult>;
-  /** Stops the service but keeps the instance, so `resume` can start it again. Not every backend has it. */
-  pause?(id: string): Promise<void>;
-  resume?(id: string): Promise<void>;
-  logs(id: string, lines: number): Promise<string>;
-  users(): Promise<UsersInfo>;
-  trustFilter(user?: string): Promise<(absPath: string) => boolean>;
-  dirOwnerFor(user?: string): Promise<{ uid: number; gid: number } | undefined>;
-  /** The instance folder and the home of the user it runs as: where its Claude transcripts live. */
-  claudeHome?(id: string): Promise<{
-    path: string;
-    home: string;
-    identity?: Identity;
-    claudeBin?: string;
-    user?: string;
-    scope?: "system" | "user";
-  }>;
-  /** Makes sure that the persistent Claude Code daemon of the user runs. Linux only. */
-  ensureDaemon?(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }>;
-  /** Trusts an absolute folder for the user of the instance. A no-op for a trusted folder. */
-  trustInstanceFolder?(id: string, absPath: string): Promise<void>;
-  /** Adds an absolute folder to the trust list of `user`. A no-op for a trusted folder. The cloner calls it. */
-  trustFolder?(user: string | undefined, absPath: string): Promise<void>;
-}
+import { passwdDirectory } from "./users";
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */
 interface Target {
@@ -162,7 +90,7 @@ function parseUnixTimestamp(text: string | undefined): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-export class InstanceService implements Instances {
+export class LinuxInstances implements Instances {
   /** In-flight ids, with the user of an in-flight start when known (for the 409 message). */
   private inflight = new Map<string, string | undefined>();
   private userDir: UserDirectory;

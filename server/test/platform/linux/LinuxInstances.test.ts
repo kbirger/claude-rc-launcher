@@ -2,15 +2,16 @@ import { describe, expect, test, beforeEach, afterEach } from "bun:test";
 import { mkdtemp, readdir, readFile, writeFile, rm, mkdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Config } from "../../src/config/parse";
-import { InstanceService } from "../../src/instances/InstanceService";
-import type { RunResult, Runner } from "../../src/instances/InstanceService";
-import type { TrustStore } from "../../src/instances/trust";
-import { instanceId, renderUnit, runAsFor, unitName } from "../../src/instances/unit";
-import { HttpError } from "../../src/shared/HttpError";
-import { PathError } from "../../src/shared/paths";
-import type { SystemUser, UserDirectory } from "../../src/shared/users";
-import { defined } from "../support";
+import type { Config } from "../../../src/config/parse";
+import { LinuxInstances } from "../../../src/platform/linux/LinuxInstances";
+import type { RunResult, Runner } from "../../../src/shared/runner";
+import type { TrustStore } from "../../../src/instances/types";
+import { instanceId } from "../../../src/instances/naming";
+import { renderUnit, runAsFor, unitName } from "../../../src/platform/linux/unit";
+import { HttpError } from "../../../src/shared/HttpError";
+import { PathError } from "../../../src/shared/paths";
+import type { SystemUser, UserDirectory } from "../../../src/shared/users";
+import { defined } from "../../support";
 import { allTrusted } from "./alltrusted";
 
 let dir: string;
@@ -94,9 +95,9 @@ const users: UserDirectory = {
   get: (name) => Promise.resolve(USERS.find((systemUser) => systemUser.name === name)),
   lookup: (name) => Promise.resolve([...USERS, SERVICE_ACCOUNT].find((systemUser) => systemUser.name === name)),
 };
-type Deps = ConstructorParameters<typeof InstanceService>[3];
+type Deps = ConstructorParameters<typeof LinuxInstances>[3];
 const svc = (over: Partial<Config> = {}, deps: Deps = {}) =>
-  new InstanceService(cfg(over), fake, fakeResolve, { trust: allTrusted, users, canSwitchUser: true, ...deps });
+  new LinuxInstances(cfg(over), fake, fakeResolve, { trust: allTrusted, users, canSwitchUser: true, ...deps });
 const sc = (...args: string[]) => ({ cmd: "systemctl", args: args });
 
 async function status(promise: Promise<unknown>): Promise<number | string> {
@@ -210,7 +211,7 @@ describe("start", () => {
     expect(calls.every((call) => call.args[0] === "--user")).toBe(true);
   });
   test.skipIf(process.platform === "win32")("real resolver works with temp dir", async () => {
-    const real = new InstanceService(cfg({ roots: [dir] }), fake, undefined, {
+    const real = new LinuxInstances(cfg({ roots: [dir] }), fake, undefined, {
       trust: allTrusted,
       users,
       canSwitchUser: true,
@@ -581,7 +582,7 @@ describe("start as a user, with trust", () => {
 
 describe("users", () => {
   test("users(): selectable is false in user scope", async () => {
-    const instanceService = new InstanceService(cfg({ scope: "user", serviceUser: "me" }), fake, fakeResolve, {
+    const instanceService = new LinuxInstances(cfg({ scope: "user", serviceUser: "me" }), fake, fakeResolve, {
       trust: allTrusted,
       users,
       canSwitchUser: true,

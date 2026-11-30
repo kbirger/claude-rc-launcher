@@ -2,12 +2,10 @@ import { lstat, mkdir, chmod, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../../config";
 import type { Instance } from "../../instances";
-import { SSH_RUN_DIR, runAsFor } from "../../instances";
 import type { IdentityFor } from "../../shared/asuser";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { HttpError } from "../../shared/HttpError";
 import { bunRunner } from "../../shared/runner";
-import { passwdDirectory } from "../../shared/users";
 import type { UserDirectory } from "../../shared/users";
 import {
   MANAGED_KEY_FILE,
@@ -25,6 +23,8 @@ import type { NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptio
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
 import { LinuxSshControl } from "./LinuxSshControl";
 import { LinuxSshdMachine } from "./LinuxSshdMachine";
+import { runAsFor, SSH_RUN_DIR } from "./unit";
+import { passwdDirectory } from "./users";
 
 // The SSH parts of a Linux node, wired together: the broker, the grant routes, the managed target routes and one
 // control socket for each instance that opted in. The node does not remember grants across a restart, so a start

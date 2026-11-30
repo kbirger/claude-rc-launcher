@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onError } from "../../../src/app";
-import type { Instances } from "../../../src/instances/InstanceService";
+import type { Instances } from "../../../src/instances/types";
 import { WinBackground } from "../../../src/platform/windows/WinBackground";
 import { sessionApi } from "../../../src/sessions/api/session";
 import { statStartTime } from "../../../src/sessions/live";

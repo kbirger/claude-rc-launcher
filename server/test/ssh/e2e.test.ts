@@ -23,7 +23,7 @@ import type { OidcClient } from "../../src/auth/oidc";
 import type { Config } from "../../src/config/parse";
 import { NodeEvents } from "../../src/hosts/NodeEvents";
 import { startHub } from "../../src/hubmain";
-import type { Instance } from "../../src/instances/InstanceService";
+import type { Instance } from "../../src/instances/types";
 import { DEFAULT_ROLES } from "../../src/roles";
 import { createLocalSsh } from "../../src/ssh/api/local";
 import { GrantStore } from "../../src/ssh/hub/GrantStore";

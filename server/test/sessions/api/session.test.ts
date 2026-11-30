@@ -5,7 +5,7 @@ import { link, mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onError } from "../../../src/app";
-import type { Instances } from "../../../src/instances/InstanceService";
+import type { Instances } from "../../../src/instances/types";
 import { sessionApi } from "../../../src/sessions/api/session";
 import { LinuxBackground } from "../../../src/sessions/background/LinuxBackground";
 import type { BackgroundPlatform } from "../../../src/sessions/background/types";

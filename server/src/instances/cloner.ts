@@ -10,10 +10,10 @@ import { resolveChecked } from "./folders";
 import type { DirOwner } from "./folders";
 import { createLoginManager } from "./ghlogin";
 import type { LoginClock, LoginSpawner } from "./ghlogin";
-import type { Instances } from "./InstanceService";
 import { adoptNewDir, DirChanged } from "./ownedir";
 import type { AdoptDir, AdoptedDir } from "./ownedir";
 import { parseRepoLink } from "./repolink";
+import type { Instances } from "./types";
 
 export interface RepoGroup {
   owner: string;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "../../src/instances/daemonunit";
-import { envLine } from "../../src/instances/unit";
+import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "../../../src/platform/linux/daemonunit";
+import { envLine } from "../../../src/platform/linux/unit";
 
 const unit = (over: Partial<Parameters<typeof renderDaemonUnit>[0]> = {}) =>
   renderDaemonUnit({

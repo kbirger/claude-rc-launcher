@@ -1,12 +1,10 @@
-import { createHash } from "node:crypto";
-import type { Config } from "../config";
-import { USER_NAME_RE } from "../shared/users";
-import type { SystemUser } from "../shared/users";
-import { argsWith, settingsFromArgs } from "./settings";
-import type { InstanceSettings } from "./settings";
+import type { Config } from "../../config";
+import { argsWith, instanceId, isValidName, settingsFromArgs } from "../../instances";
+import type { InstanceSettings } from "../../instances";
+import { USER_NAME_RE } from "../../shared/users";
+import type { SystemUser } from "../../shared/users";
 
 const MARKER = "# managed-by: claude-rc-launcher path=";
-const NAME_RE = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/; // no leading "-": it would be parsed as a CLI flag
 
 /** The top folder of the node for SSH sockets and grant files. Each instance has a folder of its own in it. */
 export const SSH_RUN_DIR = "/run/claude-rc-ssh";
@@ -14,32 +12,8 @@ const SSH_CONTROL_KEY = "CLAUDE_RC_SSH_CONTROL";
 
 const CONTROL_RE = /[\p{Cc}\u2028\u2029]/u;
 
-export function instanceId(absPath: string): string {
-  return createHash("sha256").update(absPath).digest("hex").slice(0, 12);
-}
-
 export function unitName(id: string): string {
   return `claude-rc-${id}.service`;
-}
-
-export function isValidName(name: string): boolean {
-  return NAME_RE.test(name);
-}
-
-export function defaultName(cfg: Pick<Config, "namePrefix">, absPath: string): string {
-  // A drive-letter or UNC path uses "\" as well as "/"; a POSIX path only "/".
-  const windowsStyle = /^([A-Za-z]:|\\\\)/.test(absPath);
-  const rest = windowsStyle ? absPath.replace(/^[A-Za-z]:/, "") : absPath;
-  const base =
-    rest
-      .split(windowsStyle ? /[\\/]/ : "/")
-      .filter(Boolean)
-      .pop() ?? "";
-  const raw = (cfg.namePrefix + base)
-    .replace(/[^A-Za-z0-9._-]/gu, "-")
-    .replace(/^-+/, "")
-    .slice(0, 64);
-  return raw || "claude";
 }
 
 function safe(label: string, text: string): string {
