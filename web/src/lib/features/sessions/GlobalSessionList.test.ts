@@ -39,6 +39,7 @@ const open: Array<() => void> = [];
 afterEach(() => {
   for (const url of open.splice(0)) url();
   document.body.innerHTML = "";
+  sessionStorage.clear();
   connect.mockClear();
   release.mockClear();
   startBackground.mockReset();
@@ -87,7 +88,7 @@ const mixed = (mine: GlobalSession[], over: Partial<AllSessions> = {}): AllSessi
 const titles = (item: HTMLElement) =>
   [...item.querySelectorAll("[data-session-title]")].map((event) => event.textContent);
 
-test("shows sessions from all nodes with the running one first", () => {
+test("shows sessions from all nodes, in node groups, with the running one first in its group", () => {
   const item = show({
     sessions: [
       row("old", "local", { lastActiveAt: "2026-11-01T00:00:00.000Z" }),
@@ -96,7 +97,7 @@ test("shows sessions from all nodes with the running one first", () => {
     ],
     hosts: [status("local", "ok"), status("nas", "ok")],
   });
-  expect(titles(item)).toEqual(["title-busy", "title-nas1", "title-old"]);
+  expect(titles(item)).toEqual(["title-old", "title-busy", "title-nas1"]);
 });
 
 test("a row shows the node name and the instance name, and links to the session", () => {
@@ -203,10 +204,176 @@ test("for one instance the heading names the instance and the node, and there is
   expect(item.querySelector("input[type=search]")).not.toBeNull();
 });
 
-test("rows show the node and instance in the all-sessions list, but not for one instance", () => {
+test("rows do not repeat the node and instance: the group headings name them", () => {
   const data = { sessions: [row("a", "local", {}, "aaaaaaaaaaaa")], hosts: [status("local", "ok")] };
-  expect(show(data).querySelector("[data-session-where]")!.textContent).toContain("hub");
+  expect(show(data).querySelector("[data-session-where]")).toBeNull();
   expect(showOne(mixed([row("a", "local", {}, INST)])).querySelector("[data-session-where]")).toBeNull();
+});
+
+const groupButtons = (item: HTMLElement) =>
+  [...item.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].filter((button) =>
+    button.querySelector("[data-group-name]"),
+  );
+const countLine = (item: HTMLElement) => item.querySelector('p[aria-live="polite"]')!.textContent!.trim();
+const nodeHeadings = (item: HTMLElement) =>
+  [...item.querySelectorAll("[data-node-heading]")].map((el) => el.textContent!.trim());
+
+test("groups: node headings follow the host order, instances sort by name", () => {
+  const item = show({
+    sessions: [
+      row("n1", "nas", {}, "dddddddddddd"),
+      row("l2", "local", {}, "020000000000"),
+      row("l1", "local", {}, "010000000000"),
+    ],
+    hosts: [status("local", "ok"), status("nas", "ok")],
+  });
+  expect(nodeHeadings(item)).toEqual(["hub", "Basement NAS"]);
+  expect(groupButtons(item).map((button) => button.querySelector("[data-group-name]")!.textContent)).toEqual([
+    "inst-01",
+    "inst-02",
+    "inst-dd",
+  ]);
+  expect(titles(item)).toEqual(["title-l1", "title-l2", "title-n1"]);
+});
+
+test("one node: there is no node heading", () => {
+  const item = show({ sessions: [row("a", "local")], hosts: [status("local", "ok")] }, { hosts: [hosts[0]!] });
+  expect(nodeHeadings(item)).toEqual([]);
+  expect(groupButtons(item)).toHaveLength(1);
+});
+
+test("running count: the heading counts the live rows and the total", () => {
+  const item = show({
+    sessions: [row("a", "local", { live: { status: "busy", remoteControl: true } }), row("b", "local")],
+    hosts: [status("local", "ok")],
+  });
+  const button = groupButtons(item)[0]!;
+  expect(button.querySelector("[data-group-running]")!.textContent!.trim()).toBe("1 running");
+  expect(button.querySelector("[data-group-total]")!.textContent!.trim()).toBe("2");
+});
+
+test("running count: a collapsed group updates its count when a row starts", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const item = show({ sessions: [row("a", "local")], hosts: [status("local", "ok")] }, {}, client);
+  groupButtons(item)[0]!.click();
+  flushSync();
+  client.setQueryData(["all-sessions"], {
+    sessions: [row("a", "local", { live: { status: "busy", remoteControl: true } })],
+    hosts: [status("local", "ok")],
+  });
+  flushSync();
+  const button = groupButtons(item)[0]!;
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(button.querySelector("[data-group-running]")!.textContent!.trim()).toBe("1 running");
+});
+
+test("no running rows: the heading shows no running count", () => {
+  const item = show({ sessions: [row("a", "local")], hosts: [status("local", "ok")] });
+  expect(groupButtons(item)[0]!.querySelector("[data-group-running]")).toBeNull();
+});
+
+test("collapse: a click on the heading hides the cards and the choice is saved", () => {
+  const data = {
+    sessions: [row("a", "local"), row("b", "nas", {}, "dddddddddddd")],
+    hosts: [status("local", "ok"), status("nas", "ok")],
+  };
+  const item = show(data);
+  const button = groupButtons(item)[0]!;
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(document.getElementById(button.getAttribute("aria-controls")!)).not.toBeNull();
+  button.click();
+  flushSync();
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(titles(item)).toEqual(["title-b"]);
+  expect(JSON.parse(sessionStorage.getItem("claude-rc-session-groups")!)).toEqual(["local|0123456789ab"]);
+  for (const close of open.splice(0)) close();
+  document.body.innerHTML = "";
+  const again = show(data);
+  expect(groupButtons(again)[0]!.getAttribute("aria-expanded")).toBe("false");
+  expect(titles(again)).toEqual(["title-b"]);
+});
+
+const threeInstances = (): AllSessions => ({
+  sessions: [
+    row("a", "local", {}, "010000000000"),
+    row("b", "local", {}, "020000000000"),
+    row("c", "nas", {}, "dddddddddddd"),
+  ],
+  hosts: [status("local", "ok"), status("nas", "ok")],
+});
+
+test("instance filter: a ticked instance leaves only its group, and the count says so", async () => {
+  const item = show(threeInstances());
+
+  const mouse = (el: Element, ...types: string[]) => {
+    for (const type of types)
+      el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", button: 0 }));
+  };
+
+  mouse(item.querySelector('button[aria-label="Filter by instance"]')!, "pointerdown");
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+  const el = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((entry) =>
+    entry.textContent?.includes("inst-02"),
+  ) as HTMLElement;
+  mouse(el, "pointermove", "pointerdown", "pointerup");
+  el.click();
+  await vi.waitFor(() => expect(titles(item)).toEqual(["title-b"]));
+  expect(item.textContent).toContain("1 of 3 sessions");
+  expect(JSON.parse(sessionStorage.getItem("claude-rc-instances")!)).toEqual(["local|020000000000"]);
+});
+
+test("instance filter: a saved choice applies at mount", () => {
+  sessionStorage.setItem("claude-rc-instances", JSON.stringify(["nas|dddddddddddd"]));
+  const item = show(threeInstances());
+  expect(titles(item)).toEqual(["title-c"]);
+  expect(item.querySelector('button[aria-label="Filter by instance"]')!.textContent).toContain("Instances: inst-dd");
+});
+
+test("stale instance selection: a saved instance with no sessions shows all rows", () => {
+  sessionStorage.setItem("claude-rc-instances", JSON.stringify(["gone|zzzzzzzzzzzz"]));
+  const item = show(threeInstances());
+  expect(titles(item)).toEqual(["title-a", "title-b", "title-c"]);
+  expect(countLine(item)).toBe("3 sessions");
+});
+
+test("node filter wins: a saved instance on a hidden node does not narrow the list", () => {
+  sessionStorage.setItem("claude-rc-instances", JSON.stringify(["local|010000000000"]));
+  const item = show(threeInstances(), { nodes: ["nas"] });
+  expect(titles(item)).toEqual(["title-c"]);
+});
+
+test("a saved instance that is the only option left does not narrow the count", () => {
+  sessionStorage.setItem("claude-rc-instances", JSON.stringify(["nas|dddddddddddd"]));
+  const item = show(threeInstances(), { nodes: ["nas"] });
+  expect(item.querySelector('button[aria-label="Filter by instance"]')).toBeNull();
+  expect(titles(item)).toEqual(["title-c"]);
+  expect(countLine(item)).toBe("1 session");
+});
+
+test("text filter with a collapsed group: the group goes away and the count is right", () => {
+  const item = show(threeInstances());
+  groupButtons(item)[0]!.click();
+  flushSync();
+  const input = item.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
+  input.value = "title-c";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  expect(groupButtons(item).map((button) => button.querySelector("[data-group-name]")!.textContent)).toEqual([
+    "inst-dd",
+  ]);
+  expect(titles(item)).toEqual(["title-c"]);
+  expect(countLine(item)).toBe("1 of 3 sessions");
+});
+
+test("one instance in the list: there is no Instances button", () => {
+  const item = show({ sessions: [row("a", "local"), row("b", "local")], hosts: [status("local", "ok")] });
+  expect(item.querySelector('button[aria-label="Filter by instance"]')).toBeNull();
+});
+
+test("one-instance page: no Instances button and no group heading", () => {
+  const item = showOne(mixed([row("a", "local", {}, INST)]));
+  expect(item.querySelector('button[aria-label="Filter by instance"]')).toBeNull();
+  expect(groupButtons(item)).toHaveLength(0);
 });
 
 test("for one instance the node selection is ignored", () => {

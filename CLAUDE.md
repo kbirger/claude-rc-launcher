@@ -2,6 +2,10 @@
 
 Bun server (`server/`), command-line client (`cli/`) and SvelteKit web UI (`web/`). Only [Bun](https://bun.sh) is needed. The version is pinned in `.bun-version`. Runtime is Linux with systemd, or a Windows node.
 
+## First task
+
+Before any other work, read the Serena instructions. Call the Serena `initial_instructions` tool. If its schema is deferred, load it with tool search first. The project uses the Serena REPL interface (`agent_interface: REPL` in `.serena/project.yml`).
+
 Area-specific guidance is in `server/CLAUDE.md`, `web/CLAUDE.md` and `.claude/rules/`. Full development notes, including releases, are in `docs/development.md`.
 
 ## Commands

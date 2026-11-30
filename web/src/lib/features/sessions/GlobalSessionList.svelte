@@ -5,6 +5,7 @@
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import Search from "@tabler/icons-svelte/icons/search";
+  import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { connectSessions } from "../../realtime/sessions";
   import { NodeFilter, inFilter, type HostInfo } from "../hosts";
@@ -13,7 +14,21 @@
   import { backgroundOffer, globalMatches, hostNotice, sessionTitle } from "./format";
   import { startBackground, stopSession, type GlobalSession } from "./api";
   import { allSessionsQuery } from "./queries";
+  import ChevronDown from "@tabler/icons-svelte/icons/chevron-down";
+  import ChevronRight from "@tabler/icons-svelte/icons/chevron-right";
+  import Server from "@tabler/icons-svelte/icons/server";
+  import InstanceFilter from "./InstanceFilter.svelte";
+  import {
+    GROUPS_KEY,
+    INSTANCE_FILTER_KEY,
+    inInstances,
+    pruneKeys,
+    readKeys,
+    toggleKey,
+    writeKeys,
+  } from "./instancefilter";
   import SessionCard from "./SessionCard.svelte";
+  import { groupKey, groupSessions } from "./sessiongroups";
   import { sessionKey, sortSessions } from "./sessionorder";
   import { isFilterShortcut } from "../../shell/keys";
 
@@ -105,7 +120,36 @@
   const stopClick = (entry: GlobalSession) =>
     void run(entry, "stop", () => stopSession(entry.host.id, entry.instance.id, entry.id));
 
-  const shown = $derived(sortSessions(scoped.filter((entry) => globalMatches(entry, filter))));
+  // The groups: by node in the order of the Nodes menu, then by instance name. The Instances menu offers the instances
+  // that have sessions within the node filter. A saved choice that is not an option is ignored, so it cannot empty the
+  // list. Both choices are saved per tab, like the node filter.
+  const uid = $props.id();
+  const hostOrder = $derived(hosts.map((entry) => entry.id));
+  const sorted = $derived(sortSessions(scoped));
+  const options = $derived(filtered ? [] : groupSessions(sorted, hostOrder));
+  const instanceCount = $derived(options.reduce((count, node) => count + node.instances.length, 0));
+  let instances = $state(readKeys(INSTANCE_FILTER_KEY));
+  // With one instance on offer there is no Instances button, so a saved choice must not narrow the list either.
+  const active = $derived(instanceCount > 1 ? pruneKeys(instances, options) : []);
+  function saveInstances(keys: string[]) {
+    instances = keys;
+    writeKeys(INSTANCE_FILTER_KEY, keys);
+  }
+  let closed = $state(readKeys(GROUPS_KEY));
+  function toggleGroup(key: string) {
+    closed = toggleKey(closed, key);
+    writeKeys(GROUPS_KEY, closed);
+  }
+
+  const shown = $derived(
+    sorted.filter(
+      (entry) => inInstances(active, groupKey(entry.host.id, entry.instance.id)) && globalMatches(entry, filter),
+    ),
+  );
+  const groups = $derived(groupSessions(shown, hostOrder));
+  const narrowed = $derived(!!filter || active.length > 0);
+  const showNodes = $derived(hosts.length > 1 && !filtered);
+  const showInstances = $derived(instanceCount > 1);
   // A node that did not answer is named, so that a missing node is not mistaken for "no sessions". One instance names its own node only.
   const notices = $derived(
     (allSessions.data?.hosts ?? [])
@@ -115,6 +159,26 @@
 </script>
 
 <svelte:window {onkeydown} />
+
+<!-- The cards do not name the node and the instance: the group headings or the page heading do. -->
+{#snippet grid(rows: GlobalSession[])}
+  <CardGrid>
+    {#each rows as s (sessionKey(s))}
+      <li class="min-w-0">
+        <SessionCard
+          session={s}
+          {now}
+          where={false}
+          {canWrite}
+          selected={sessionKey(s) === selected}
+          busy={running.includes(sessionKey(s))}
+          onstart={startClick}
+          onstop={stopClick}
+        />
+      </li>
+    {/each}
+  </CardGrid>
+{/snippet}
 
 <h2 class="font-heading mb-3 text-lg font-bold [overflow-wrap:anywhere]">
   {filtered ? `Sessions: ${instanceName} on ${nodeName}` : "Sessions"}
@@ -130,12 +194,25 @@
     class={"sticky z-30 mb-3 grid gap-2 border-b bg-background pt-3 pb-3 " +
       (pane ? "top-0" : "top-[max(env(safe-area-inset-top),var(--header-h))] -mx-4 px-4")}
   >
-    <!-- The node filter is one button, so it takes the same room for any number of nodes. It shares the row with the text filter. -->
-    <div class="flex gap-2">
-      {#if hosts.length > 1 && !filtered}<div class="min-w-0 max-w-[50%] shrink-0">
+    <!-- The node and instance filters are one button each, so they take the same room for any number of nodes. From the
+         sm breakpoint they share the row with the text filter. On a phone and in the narrow pane the text filter has a
+         row of its own. -->
+    <div class="flex flex-wrap gap-2">
+      {#if showNodes}<div class={"min-w-0 shrink-0 " + (showInstances ? "max-w-[calc(50%-0.25rem)]" : "max-w-[50%]")}>
           <NodeFilter {hosts} selected={nodes} {ontoggle} {onclear} />
         </div>{/if}
-      <div class="relative min-w-0 flex-1">
+      {#if showInstances}<div class={"min-w-0 shrink-0 " + (showNodes ? "max-w-[calc(50%-0.25rem)]" : "max-w-[50%]")}>
+          <InstanceFilter
+            groups={options}
+            selected={active}
+            ontoggle={(key) => saveInstances(toggleKey(active, key))}
+            onclear={() => saveInstances([])}
+          />
+        </div>{/if}
+      <div
+        class={"relative min-w-0 " +
+          (pane || !(showNodes || showInstances) ? "basis-full" : "basis-full sm:basis-0 sm:flex-1")}
+      >
         <Search
           size={18}
           class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
@@ -161,7 +238,7 @@
       </div>
     </div>
     <p class="text-xs text-muted-foreground" aria-live="polite">
-      {filter
+      {narrowed
         ? `${shown.length} of ${scoped.length} sessions`
         : `${scoped.length} ${scoped.length === 1 ? "session" : "sessions"}`}
     </p>
@@ -178,23 +255,56 @@
     {#if !notices.length}<p class="text-muted-foreground">No sessions yet.</p>{/if}
   {:else if !shown.length}
     <p class="text-muted-foreground">No session matches "{filter}".</p>
+  {:else if filtered}
+    {@render grid(shown)}
   {:else}
-    <CardGrid>
-      {#each shown as s (sessionKey(s))}
-        <li class="min-w-0">
-          <SessionCard
-            session={s}
-            {now}
-            where={!filtered}
-            {canWrite}
-            selected={sessionKey(s) === selected}
-            busy={running.includes(sessionKey(s))}
-            onstart={startClick}
-            onstop={stopClick}
-          />
-        </li>
-      {/each}
-    </CardGrid>
+    <!-- One section per node, one collapsible group per instance. The node heading shows only with more than one node.
+         The line under an instance heading is on the heading element, so it stays straight under the rounded button. -->
+    {#each groups as node, ni (node.id)}
+      <section class="mb-5">
+        {#if hosts.length > 1}
+          <h3
+            data-node-heading
+            class="mb-2 flex items-center gap-2 text-sm font-semibold tracking-wide text-muted-foreground uppercase"
+          >
+            <Server size={16} aria-hidden="true" /><span class="[overflow-wrap:anywhere]">{node.name}</span>
+          </h3>
+        {/if}
+        {#each node.instances as inst, ii (inst.key)}
+          {@const open = !closed.includes(inst.key)}
+          {@const panel = `${uid}-group-${ni}-${ii}`}
+          <div class="mb-3">
+            <svelte:element this={hosts.length > 1 ? "h4" : "h3"} class="mb-2 border-b pb-1">
+              <!-- The ghost button marks an open menu with a background. A group heading is open most of the time, so
+                   it keeps the background for hover only. -->
+              <Button
+                variant="ghost"
+                size="touch"
+                class="h-auto min-h-11 w-full justify-start px-1 text-left text-base whitespace-normal aria-expanded:bg-transparent hover:aria-expanded:bg-muted"
+                aria-expanded={open}
+                aria-controls={panel}
+                onclick={() => toggleGroup(inst.key)}
+              >
+                {#if open}<ChevronDown size={18} aria-hidden="true" />{:else}<ChevronRight
+                    size={18}
+                    aria-hidden="true"
+                  />{/if}
+                <span data-group-name class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{inst.name}</span>
+                {#if inst.running}<span data-group-running class="text-xs font-medium text-success">
+                    {inst.running} running
+                  </span>{/if}
+                <span data-group-total class="rounded-full bg-muted px-2 text-xs text-muted-foreground tabular-nums">
+                  {inst.rows.length}
+                </span>
+              </Button>
+            </svelte:element>
+            <div id={panel}>
+              {#if open}{@render grid(inst.rows)}{/if}
+            </div>
+          </div>
+        {/each}
+      </section>
+    {/each}
   {/if}
 {/if}
 
