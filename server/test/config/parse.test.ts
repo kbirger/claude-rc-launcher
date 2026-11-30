@@ -3,12 +3,14 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { applyLocal, loadConfigFile, resolveConfigPath } from "../../src/config/file";
-import { ConfigError, LINUX_CONFIG_DEFAULTS, parseConfig } from "../../src/config/parse";
+import { ConfigError, HUB_STATE_DIR, parseConfig } from "../../src/config/parse";
 import type { Config, ConfigIo, OidcUserAuth } from "../../src/config/parse";
+import { LINUX_CONFIG_DEFAULTS } from "../../src/platform/linux/config";
 import { defined } from "../support";
 
 const oa = (config: Config) => config.userAuth as OidcUserAuth;
 const io: ConfigIo = { readFile: () => "x".repeat(40) };
+const linux = { defaults: LINUX_CONFIG_DEFAULTS };
 
 const base = () => ({
   public_url: "https://rc.example.com",
@@ -26,7 +28,7 @@ const withOidc = (record: Record<string, unknown>) => {
 
 const problems = (raw: unknown): string => {
   try {
-    parseConfig(raw, io);
+    parseConfig(raw, io, linux);
   } catch (error) {
     expect(error).toBeInstanceOf(ConfigError);
     return (error as Error).message;
@@ -37,7 +39,7 @@ const problems = (raw: unknown): string => {
 
 describe("parseConfig", () => {
   test("defaults", () => {
-    const config = parseConfig(base(), io);
+    const config = parseConfig(base(), io, linux);
     expect(config.mode).toBe("hub");
     expect(config.name).toBe(os.hostname());
     expect(config.port).toBe(8080);
@@ -74,6 +76,7 @@ describe("parseConfig", () => {
         },
       },
       io,
+      { defaults: LINUX_CONFIG_DEFAULTS },
     );
     expect(config).toMatchObject({
       name: "box",
@@ -93,9 +96,9 @@ describe("parseConfig", () => {
   });
 
   test("instance.install_skill is on by default, can be turned off, and must be a boolean", () => {
-    expect(parseConfig(base(), io).installSkill).toBe(true);
-    expect(parseConfig({ ...base(), instance: { install_skill: false } }, io).installSkill).toBe(false);
-    expect(parseConfig({ ...base(), instance: { install_skill: true } }, io).installSkill).toBe(true);
+    expect(parseConfig(base(), io, linux).installSkill).toBe(true);
+    expect(parseConfig({ ...base(), instance: { install_skill: false } }, io, linux).installSkill).toBe(false);
+    expect(parseConfig({ ...base(), instance: { install_skill: true } }, io, linux).installSkill).toBe(true);
     expect(problems({ ...base(), instance: { install_skill: "no" } })).toContain(
       "instance.install_skill must be true or false",
     );
@@ -129,16 +132,17 @@ describe("parseConfig", () => {
   test("allowed_users: array of strings; empty array rejected naming the key", () => {
     const harness = base();
     expect(
-      oa(parseConfig({ ...harness, user_auth: { ...harness.user_auth, allowed_users: ["kir"] } }, io)).allowedUsers,
+      oa(parseConfig({ ...harness, user_auth: { ...harness.user_auth, allowed_users: ["kir"] } }, io, linux))
+        .allowedUsers,
     ).toEqual(["kir"]);
     expect(problems({ ...harness, user_auth: { ...harness.user_auth, allowed_users: [] } })).toContain(
       "user_auth.allowed_users",
     );
-    expect(oa(parseConfig(harness, io)).allowedUsers).toBeUndefined();
+    expect(oa(parseConfig(harness, io, linux)).allowedUsers).toBeUndefined();
   });
 
   test("role keys have defaults", () => {
-    const oidcUserAuth = oa(parseConfig(base(), io));
+    const oidcUserAuth = oa(parseConfig(base(), io, linux));
     expect(oidcUserAuth.roles).toEqual({ claim: "clauderc_role", scope: "clauderc", defaultRole: "read", map: {} });
     expect(oidcUserAuth.sessionTtlHours).toBe(12);
   });
@@ -159,6 +163,7 @@ describe("parseConfig", () => {
           },
         },
         io,
+        { defaults: LINUX_CONFIG_DEFAULTS },
       ),
     );
     expect(oidcUserAuth.roles).toEqual({
@@ -184,7 +189,7 @@ describe("parseConfig", () => {
 
   test("short session secret", () => {
     const short: ConfigIo = { readFile: (file) => (file.includes("session") ? "short" : "x".repeat(40)) };
-    expect(() => parseConfig(base(), short)).toThrow(/session_secret_file.*32/);
+    expect(() => parseConfig(base(), short, linux)).toThrow(/session_secret_file.*32/);
   });
 
   test("OIDC issuer transport", () => {
@@ -193,8 +198,8 @@ describe("parseConfig", () => {
     );
     expect(problems(withOidc({ issuer: "ftp://auth.example.com" }))).toContain("issuer");
     for (const item of ["http://localhost:9000", "http://127.0.0.1:9000/x", "http://[::1]:9000"])
-      expect(oa(parseConfig(withOidc({ issuer: item }), io)).oidc.issuer).toBe(item);
-    const config = parseConfig(withOidc({ issuer: "http://auth.example.com", allow_insecure: true }), io);
+      expect(oa(parseConfig(withOidc({ issuer: item }), io, linux)).oidc.issuer).toBe(item);
+    const config = parseConfig(withOidc({ issuer: "http://auth.example.com", allow_insecure: true }), io, linux);
     expect(oa(config).oidc.allowInsecure).toBe(true);
     expect(problems(withOidc({ issuer: "http://localhost.evil.com" }))).toContain("issuer");
   });
@@ -225,6 +230,17 @@ describe("LINUX_CONFIG_DEFAULTS", () => {
   });
 });
 
+describe("explicit defaults", () => {
+  test("parseConfig needs the defaults of a platform", () => {
+    // @ts-expect-error defaults is required
+    expect(() => parseConfig({}, io)).toThrow();
+  });
+
+  test("a hub parsed with the Linux defaults has the hub state folder", () => {
+    expect(parseConfig(base(), io, { defaults: LINUX_CONFIG_DEFAULTS }).stateDir).toBe(HUB_STATE_DIR);
+  });
+});
+
 describe("node mode config", () => {
   const nodeBase = () => ({
     mode: "node",
@@ -239,6 +255,7 @@ describe("node mode config", () => {
     const config = parseConfig(
       node({ node_auth: { hub_key: [{ public_key: K1 }, { public_key: K2 }], secret: [{ sha256: "b".repeat(64) }] } }),
       io,
+      { defaults: LINUX_CONFIG_DEFAULTS },
     );
     expect(config.mode).toBe("node");
     expect(config.publicUrl).toBe("");
@@ -250,7 +267,7 @@ describe("node mode config", () => {
   });
   test("state_dir defaults to /var/lib/claude-rc-launcher", () => {
     const harness = nodeBase();
-    expect(defined(parseConfig({ ...harness, tls: { names: ["x"] } }, io).node).tls.stateDir).toBe(
+    expect(defined(parseConfig({ ...harness, tls: { names: ["x"] } }, io, linux).node).tls.stateDir).toBe(
       "/var/lib/claude-rc-launcher",
     );
   });
@@ -279,10 +296,10 @@ describe("node mode config", () => {
     ).toContain("node_auth.hub_key");
   });
   test("a node needs a hub_key or a secret", () => {
-    expect(defined(parseConfig(node({ node_auth: { hub_key: [{ public_key: K1 }] } }), io).node).auth.hubKeys).toEqual([
-      K1,
-    ]);
-    expect(defined(parseConfig(node(), io).node).auth.secretHashes).toHaveLength(1);
+    expect(
+      defined(parseConfig(node({ node_auth: { hub_key: [{ public_key: K1 }] } }), io, linux).node).auth.hubKeys,
+    ).toEqual([K1]);
+    expect(defined(parseConfig(node(), io, linux).node).auth.secretHashes).toHaveLength(1);
   });
   test("hub-only keys in a node file name each key", () => {
     for (const [key, value] of [
@@ -332,21 +349,21 @@ client_secret_file = "oidc.secret"
 
   test("parses TOML, resolves relative files against the config dir, trims one trailing newline", () => {
     const harness = setup();
-    const config = loadConfigFile(path.join(harness, "config.toml"));
+    const config = loadConfigFile(path.join(harness, "config.toml"), linux);
     expect(oa(config).oidc.clientSecret).toBe("client-secret");
     expect(oa(config).sessionSecret).toBe("s".repeat(40));
   });
 
   test.skipIf(process.platform === "win32")("rejects a group-readable secret file naming that file", () => {
     const harness = setup(0o640);
-    expect(() => loadConfigFile(path.join(harness, "config.toml"))).toThrow(/oidc\.secret|session\.secret/);
+    expect(() => loadConfigFile(path.join(harness, "config.toml"), linux)).toThrow(/oidc\.secret|session\.secret/);
   });
 
   test("invalid TOML and missing file are ConfigErrors", () => {
     const tmp = dir();
     writeFileSync(path.join(tmp, "bad.toml"), "this is = = not toml [");
-    expect(() => loadConfigFile(path.join(tmp, "bad.toml"))).toThrow(ConfigError);
-    expect(() => loadConfigFile(path.join(tmp, "missing.toml"))).toThrow(ConfigError);
+    expect(() => loadConfigFile(path.join(tmp, "bad.toml"), linux)).toThrow(ConfigError);
+    expect(() => loadConfigFile(path.join(tmp, "missing.toml"), linux)).toThrow(ConfigError);
   });
 });
 
@@ -359,7 +376,7 @@ describe("resolveConfigPath", () => {
 });
 
 describe("applyLocal", () => {
-  const hub = () => parseConfig({ ...base(), port: 8181 }, io);
+  const hub = () => parseConfig({ ...base(), port: 8181 }, io, linux);
   test("without --local the config is unchanged", () => {
     const cfg = hub();
     expect(applyLocal(cfg, ["bun", "x"])).toBe(cfg);
@@ -368,7 +385,9 @@ describe("applyLocal", () => {
     expect(applyLocal(hub(), ["bun", "x", "--local"]).publicUrl).toBe("http://localhost:8181");
   });
   test("--local follows the configured port", () => {
-    expect(applyLocal(parseConfig({ ...base(), port: 9000 }, io), ["--local"]).publicUrl).toBe("http://localhost:9000");
+    expect(applyLocal(parseConfig({ ...base(), port: 9000 }, io, linux), ["--local"]).publicUrl).toBe(
+      "http://localhost:9000",
+    );
   });
   test("--local on a node is an error", () => {
     expect(() => applyLocal({ ...hub(), mode: "node" }, ["--local"])).toThrow(ConfigError);
@@ -388,15 +407,15 @@ describe("hub state_dir and [cli_auth]", () => {
     },
   });
   test("state_dir defaults to /var/lib/claude-rc-launcher and is read when set", () => {
-    expect(parseConfig(base(), io).stateDir).toBe("/var/lib/claude-rc-launcher");
-    expect(parseConfig({ ...base(), state_dir: "/x" }, io).stateDir).toBe("/x");
+    expect(parseConfig(base(), io, linux).stateDir).toBe("/var/lib/claude-rc-launcher");
+    expect(parseConfig({ ...base(), state_dir: "/x" }, io, linux).stateDir).toBe("/x");
   });
   test("a relative state_dir is a problem naming state_dir", () => {
     expect(problems({ ...base(), state_dir: "rel" })).toContain("state_dir must be an absolute path");
   });
   test("[cli_auth.oidc] parses issuer, client_id and jwks_url; absent means undefined", () => {
-    expect(parseConfig(base(), io).cliAuth).toBeUndefined();
-    expect(parseConfig(cli(), io).cliAuth).toEqual({
+    expect(parseConfig(base(), io, linux).cliAuth).toBeUndefined();
+    expect(parseConfig(cli(), io, linux).cliAuth).toEqual({
       issuer: "https://auth.example.com/application/o/cli/",
       clientId: "cli",
       jwksUrl: "https://auth.example.com/application/o/cli/jwks/",
@@ -419,10 +438,12 @@ describe("hub state_dir and [cli_auth]", () => {
   });
   test("cli_auth.oidc.issuer must be https; loopback http and allow_insecure are the only exceptions", () => {
     expect(problems(cli({ issuer: "http://auth.example.com/o/" }))).toContain("cli_auth.oidc.issuer must be https");
-    expect(parseConfig(cli({ issuer: "http://127.0.0.1:9000/o/" }), io).cliAuth?.issuer).toBe(
+    expect(parseConfig(cli({ issuer: "http://127.0.0.1:9000/o/" }), io, linux).cliAuth?.issuer).toBe(
       "http://127.0.0.1:9000/o/",
     );
-    expect(parseConfig(cli({ issuer: "http://auth.example.com/o/", allow_insecure: true }), io).cliAuth).toBeDefined();
+    expect(
+      parseConfig(cli({ issuer: "http://auth.example.com/o/", allow_insecure: true }), io, linux).cliAuth,
+    ).toBeDefined();
   });
   test("cli_auth.oidc.jwks_url must be https", () => {
     expect(problems(cli({ jwks_url: "http://auth.example.com/jwks/" }))).toContain(

@@ -13,6 +13,7 @@ import { createLinuxSsh } from "./ssh";
 import { clientsOf, createServiceUpdater } from "./update";
 import { realUpdateEnv } from "./updateenv";
 
+export { LINUX_CONFIG_DEFAULTS } from "./config";
 export { sshdDropinMain } from "./sshdcommand";
 
 /**

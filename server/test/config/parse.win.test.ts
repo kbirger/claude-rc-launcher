@@ -4,11 +4,13 @@ import path from "node:path";
 import { resolveConfigPath } from "../../src/config/file";
 import { ConfigError, parseConfig } from "../../src/config/parse";
 import type { ConfigIo } from "../../src/config/parse";
+import { LINUX_CONFIG_DEFAULTS } from "../../src/platform/linux/config";
 import { accountName, checkServiceAccount } from "../../src/platform/windows/account";
 import { WINDOWS_CONFIG_DEFAULTS, windowsDataDir } from "../../src/platform/windows/config";
 import { defined } from "../support";
 
 const io: ConfigIo = { readFile: () => "x".repeat(40) };
+const linux = { defaults: LINUX_CONFIG_DEFAULTS };
 const node = (extra: Record<string, unknown> = {}) => ({
   mode: "node",
   tls: { names: ["win.example.com"] },
@@ -43,6 +45,20 @@ describe("Windows node config", () => {
     expect(config.unitDir).toBe("");
     expect(config.servicePath).toBe("");
     expect(config.sshAuthSock).toBeUndefined();
+  });
+
+  test("a full hub config under the Windows defaults gets the mode error, not the hub state folder", () => {
+    const hub = {
+      public_url: "https://rc.example.com",
+      user_auth: {
+        mode: "oidc",
+        session_secret_file: "session.secret",
+        oidc: { issuer: "https://auth.example.com/o/rc/", client_id: "id", client_secret_file: "oidc.secret" },
+      },
+    };
+    expect(winProblems({ ...hub, mode: "hub" })).toContain(
+      'mode must be "node": a Windows machine runs as a node only',
+    );
   });
 
   test("the mode may be left out, and a hub is refused", () => {
@@ -91,8 +107,8 @@ describe("Windows node config", () => {
     expect(winProblems(node({ instance: { nope: 1 } }))).toContain("unknown key instance.nope");
   });
 
-  test("the same file without defaults keeps the Linux behavior", () => {
-    const config = parseConfig(node({ instance: { scope: "user", service_user: "alice" } }), io);
+  test("the same file with the Linux defaults keeps the Linux behavior", () => {
+    const config = parseConfig(node({ instance: { scope: "user", service_user: "alice" } }), io, linux);
     expect(config.scope).toBe("user");
     expect(config.serviceHome).toBe("/home/alice");
     expect(config.unitDir).toBe("/home/alice/.config/systemd/user");
