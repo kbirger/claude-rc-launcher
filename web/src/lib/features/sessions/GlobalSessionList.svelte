@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as Alert from "#lib/components/ui/alert/index.js";
+  import CardGrid from "#lib/components/CardGrid.svelte";
   import { onMount } from "svelte";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -152,7 +153,7 @@
   {:else if !shown.length}
     <p class="text-muted-foreground">No session matches "{filter}".</p>
   {:else}
-    <ul class="grid grid-cols-[minmax(0,1fr)] gap-3">
+    <CardGrid>
       {#each shown as s (sessionKey(s))}
         <li class="min-w-0">
           <SessionCard
@@ -166,7 +167,7 @@
           />
         </li>
       {/each}
-    </ul>
+    </CardGrid>
   {/if}
 {/if}
 

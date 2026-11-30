@@ -34,7 +34,7 @@
         onclear={shell.nodes.clear}
       />
     </div>{/if}
-  {#if shell.can("write")}<Button size="touch" class="min-w-0 flex-1" onclick={openNew}>+ New</Button>{/if}
+  {#if shell.can("write")}<Button size="touch" class="min-w-0 flex-1 sm:flex-none" onclick={openNew}>+ New</Button>{/if}
 </div>
 {#each shown as h (h.id)}
   {#if !host && shown.length > 1}<h3 class="font-heading mt-4 mb-2 text-base font-bold [overflow-wrap:anywhere]">

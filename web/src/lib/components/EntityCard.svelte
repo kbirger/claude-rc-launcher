@@ -72,7 +72,7 @@
   {size}
   data-slot="entity-card"
   class={cn(
-    "gap-2 *:px-4",
+    "h-full gap-2 *:px-4",
     selected && "ring-2 ring-primary",
     href && "relative",
     pending && "opacity-60",
@@ -80,7 +80,7 @@
     className,
   )}
 >
-  <Card.Content class="flex flex-col gap-1.5">
+  <Card.Content class="flex flex-1 flex-col gap-1.5">
     <div class="flex items-start justify-between gap-2">
       <!-- titleEditor replaces the heading (a rename form). titleAside sits next to it, outside the heading (a role pill). -->
       <div class="flex min-h-7 min-w-0 flex-1 items-center gap-2">
@@ -111,13 +111,14 @@
     {#if subtitle}<div class="text-xs text-muted-foreground [overflow-wrap:anywhere]">{@render subtitle()}</div>{/if}
     {#if children}<div class="flex flex-wrap items-center gap-1.5">{@render children()}</div>{/if}
     {#if hasStrip}
-      <!-- h-11: the strip is as high as its buttons (app.css gives a button a 44px touch height), so it never grows or wraps. -->
+      <!-- h-12 with pt-1: 44px for the buttons (app.css gives a button a 44px touch height) under a 4px gap, so the strip never grows or wraps. -->
+      <!-- mt-auto: in a grid row of cards with different heights, the strip sits at the bottom edge of the card. -->
       <!-- -mx-2 cancels the ghost buttons' inner padding, so the first and last buttons line up with the text edges. -->
       <!-- With href the strip is above the link's overlay but lets clicks through (pointer-events-none), so its empty part opens the link. Its groups and its disabled buttons take pointer events again, so a tap on a button never opens the link. -->
       <div
         data-slot="entity-card-actions"
         class={cn(
-          "@container/strip -mx-2 mt-1 flex h-11 flex-nowrap items-center gap-1",
+          "@container/strip -mx-2 mt-auto flex h-12 flex-nowrap items-center gap-1 pt-1",
           href && "pointer-events-none relative z-10 *:pointer-events-auto [&_button:disabled]:pointer-events-auto",
         )}
       >
