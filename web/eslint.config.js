@@ -53,6 +53,22 @@ export default tseslint.config(
       },
     },
   },
+  {
+    // shadcn: the app uses the components in #lib/components/ui, not plain HTML controls. Only those components may use them.
+    files: ["src/**/*.svelte"],
+    // Test helpers (*Harness.svelte) render plain markers on purpose.
+    ignores: ["src/lib/components/ui/**", "src/**/*Harness.svelte"],
+    rules: {
+      "svelte/no-restricted-html-elements": [
+        "error",
+        {
+          elements: ["button", "input", "select", "textarea", "dialog"],
+          message:
+            "Use the shadcn component from #lib/components/ui (Button, Input, Select, Textarea, Dialog). Add a missing one with `bun run shadcn-svelte add <name>`.",
+        },
+      ],
+    },
+  },
   prettier,
   ...svelte.configs.prettier,
 );

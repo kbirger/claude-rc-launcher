@@ -71,6 +71,7 @@
         <fieldset class="grid gap-2" disabled={model.busy}>
           <legend class="sr-only">New unlock method</legend>
           <Label class="flex min-h-11 items-start gap-3 rounded-lg border p-3">
+            <!-- eslint-disable-next-line svelte/no-restricted-html-elements -- TODO: replace with the shadcn RadioGroup from #lib/components/ui/radio-group -->
             <input
               type="radio"
               name="{uid}-method"
@@ -87,6 +88,7 @@
             </span>
           </Label>
           <Label class="flex min-h-11 items-start gap-3 rounded-lg border p-3">
+            <!-- eslint-disable-next-line svelte/no-restricted-html-elements -- TODO: replace with the shadcn RadioGroup from #lib/components/ui/radio-group -->
             <input
               type="radio"
               name="{uid}-method"

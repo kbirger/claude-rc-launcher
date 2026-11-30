@@ -6,7 +6,7 @@ Area-specific guidance is in `server/CLAUDE.md`, `web/CLAUDE.md` and `.claude/ru
 
 ## Commands
 
-- Setup: `./install.sh`. It installs Bun if needed, then the dependencies. Add `--build` to also build.
+- Setup: `./install.sh`. If Bun is missing, it installs Bun. Then it installs the dependencies. Add `--build` to also build.
 - Before you finish, run all of these:
   - `bun run test`: server and CLI tests, then the web tests.
   - `bun run typecheck`
@@ -21,10 +21,12 @@ Area-specific guidance is in `server/CLAUDE.md`, `web/CLAUDE.md` and `.claude/ru
 
 ## Editing code
 
-- Read and change code with the Read, Edit and Write tools, or with Serena. Do not change code files with `sed`, `awk`, Python or heredocs in Bash. The rules in `.claude/rules/` and the guidance in `web/CLAUDE.md` load only when a file tool opens a matching file.
+- Read and change code with the Read, Edit and Write tools, or with Serena. Do not change code files with `sed`, `awk`, Python or heredocs in Bash. A file tool must open a matching file before the rules in `.claude/rules/` and the guidance in `web/CLAUDE.md` load.
 - After you change a `.svelte`, `.svelte.ts` or `.svelte.js` file, run the Svelte autofixer on it. Use the `mcp__svelte__svelte-autofixer` tool, or run `npx @sveltejs/mcp svelte-autofixer <file>` in `web/`. Fix every issue that it reports.
 - A Stop hook (`.claude/hooks/svelte-autofix.sh`) runs the autofixer on the Svelte files that the branch changed. If it finds an issue, it blocks the end of the turn once and shows the issue.
 - If you give Svelte work to a subagent, use the `svelte:svelte-file-editor` agent type.
+- Build the UI from the shadcn components in `web/src/lib/components/ui/`. Before you build a new UI pattern, search the shadcn registry with the shadcn MCP tools and read its examples. Add a missing component with `bun run shadcn-svelte add <name>` in `web/`, not by hand.
+- Lint (`svelte/no-restricted-html-elements` in `web/eslint.config.js`) refuses a plain `button`, `input`, `select`, `textarea` or `dialog` outside `components/ui/`. If a plain element is correct, for example in the `child` snippet of a bits-ui component, add a disable comment with the reason.
 
 ## Install and deploy scripts
 
@@ -33,7 +35,7 @@ To install, deploy or set up a service, read `docs/install.md` first. Do not run
 - `./install.sh [--build]`: dev setup. No root needed. Safe to run.
 - `deploy/install-binary.sh [--service [--node]]`: Linux, root. Installs the binary and the systemd unit.
 - `install-cli.sh`: end-user installer for the `claude-rc` client. It downloads a release.
-- `deploy/windows/install.ps1`: Windows node service. Needs an elevated shell.
+- `deploy/windows/install.ps1`: Windows node service. It needs a shell with administrator rights.
 - `deploy/windows/claude-rc-launcher-run.ps1`: the service wrapper that WinSW runs. Never run it by hand.
 
 ## Releases

@@ -76,6 +76,7 @@
       <li data-node class="grid min-w-0 gap-2 rounded-lg border bg-card p-3">
         <Label class="flex min-h-11 items-center justify-between gap-3">
           <span class="min-w-0 font-medium [overflow-wrap:anywhere]">{hostLabel(node.host, hosts.data)}</span>
+          <!-- eslint-disable-next-line svelte/no-restricted-html-elements -- TODO: replace with the shadcn Switch (bun run shadcn-svelte add switch) -->
           <input
             type="checkbox"
             role="switch"

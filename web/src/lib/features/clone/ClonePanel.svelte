@@ -131,6 +131,7 @@
               class="min-h-11 rounded-none border-0 hover:bg-muted {model.repo === repo.name ? 'text-primary' : ''}"
             >
               {#snippet child({ props })}
+                <!-- eslint-disable-next-line svelte/no-restricted-html-elements -- the child snippet of a bits-ui component renders its own element (documented bits-ui pattern) -->
                 <button
                   {...props}
                   type="button"

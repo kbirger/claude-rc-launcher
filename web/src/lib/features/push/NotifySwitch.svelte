@@ -19,6 +19,7 @@
   <section class="grid gap-1 rounded-lg border bg-card p-3">
     <Label class="flex min-h-11 items-center justify-between gap-3">
       <span class="font-medium">Notify this device</span>
+      <!-- eslint-disable-next-line svelte/no-restricted-html-elements -- TODO: replace with the shadcn Switch (bun run shadcn-svelte add switch) -->
       <input
         type="checkbox"
         role="switch"
