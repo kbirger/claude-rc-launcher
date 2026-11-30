@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import IconRefresh from "@tabler/icons-svelte/icons/refresh";
+  import { refreshScreen } from "./refresh";
   import { canStartPull, pullDistance, shouldRefresh, THRESHOLD } from "./pullrefresh";
 
   const client = useQueryClient();
@@ -15,10 +16,7 @@
     pull = THRESHOLD;
 
     try {
-      await Promise.all([
-        client.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "me" }),
-        new Promise((resolve) => setTimeout(resolve, 400)),
-      ]);
+      await Promise.all([refreshScreen(client), new Promise((resolve) => setTimeout(resolve, 400))]);
     } finally {
       busy = false;
       pull = 0;

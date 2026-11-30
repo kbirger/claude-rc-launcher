@@ -27,6 +27,7 @@
   import ActionIcon from "../shared/ui/ActionIcon.svelte";
   import BottomNav from "./BottomNav.svelte";
   import SideNav from "./SideNav.svelte";
+  import RefreshButton from "./RefreshButton.svelte";
   import PullToRefresh from "./PullToRefresh.svelte";
   import RefreshBar from "./RefreshBar.svelte";
   import { columnClass } from "./width";
@@ -203,9 +204,10 @@
       <Logo />
     </a>
   </h1>
+  <RefreshButton />
   <DropdownMenu.Root>
     <DropdownMenu.Trigger
-      class="ml-auto inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-[0.9rem] text-muted-foreground"
+      class="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-[0.9rem] text-muted-foreground"
       aria-label={`Account menu${meQ.data?.name ? `: ${meQ.data.name}` : ""}`}
     >
       <Avatar name={meQ.data?.name ?? ""} email={meQ.data?.email} size={28} />
