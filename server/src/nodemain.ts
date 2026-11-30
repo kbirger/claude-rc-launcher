@@ -17,12 +17,15 @@ import { stopServer } from "./shared/sse";
 import { createNodeSsh } from "./ssh/node/wiring";
 import type { NodeSshFactory, NodeSshOptions } from "./ssh/node/wiring";
 import { realUpdateEnv } from "./updates/realupdate";
-import { createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
+import { clientsOf, createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
+import type { ClientVersionsLookup } from "./updates/serviceupdate";
 import type { DefinitionStatus } from "./win/definition";
 
 export interface NodeDeps {
   instances?: Instances;
   update?: Updater;
+  /** The client versions of this machine. A node on Windows passes its own lookup. */
+  clientVersions?: ClientVersionsLookup;
   limits?: ServeLimits;
   events?: NodeEvents;
   definition?: () => DefinitionStatus | undefined;
@@ -71,9 +74,16 @@ export async function startNode(
   });
   const instances = sshNode.instances;
   // One updater for the process: it holds the lock that refuses a second update while one runs.
-  const updateEnv = realUpdateEnv(cfg);
-  const update = deps.update ?? createServiceUpdater(updateEnv, events.hooks());
-  const clientVersions = createClientVersions(updateEnv);
+  // The default machine is the Linux one. A node that passes both pieces never builds it.
+  let update = deps.update;
+  let clientVersions = deps.clientVersions;
+
+  if (!update || !clientVersions) {
+    const updateEnv = realUpdateEnv(cfg);
+    update ??= createServiceUpdater(updateEnv, events.hooks());
+    clientVersions ??= createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) });
+  }
+
   const cloner = serviceCloner(cfg, baseInstances, dirOwner);
   const backgroundPlatform =
     deps.backgroundPlatform ?? (HostPlatform.current().procfs ? new LinuxBackground() : undefined);

@@ -10,7 +10,10 @@ import { bunRunner } from "./instances/InstanceService";
 import { startNode } from "./nodemain";
 import { VERSION } from "./shared/version";
 import { createWindowsSsh } from "./ssh/node/winwiring";
+import { run, runAsync } from "./updates/realupdate";
+import { createClientVersions } from "./updates/serviceupdate";
 import { checkServiceAccount } from "./win/account";
+import { windowsClientLookup } from "./win/clients";
 import { definitionStatus } from "./win/definition";
 import { planSessions, serviceAdminState } from "./win/token";
 import { confirmPendingUpdate, createWindowsUpdater, realWinUpdateEnv, UPDATE_EXIT_CODE } from "./win/update";
@@ -103,7 +106,6 @@ const events = new NodeEvents();
 const update = createWindowsUpdater(
   realWinUpdateEnv({
     dataDir,
-    cfg,
     // Wait a moment so that the answer to the update request is sent first.
     scheduleExit: () => void setTimeout(() => void shutdown(UPDATE_EXIT_CODE), 2000),
   }),
@@ -114,6 +116,7 @@ try {
   running = await startNode(cfg, {
     instances,
     update,
+    clientVersions: createClientVersions({ run, runAsync }, { clients: windowsClientLookup() }),
     events,
     ssh: (options) => createWindowsSsh({ ...options, bridge: sshBridge, dir: options.dir ?? join(dataDir, "ssh") }),
     backgroundPlatform: new WinBackground({

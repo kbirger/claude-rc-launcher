@@ -50,7 +50,7 @@ import { createLatestRelease } from "./updates/latest";
 import { realUpdateEnv } from "./updates/realupdate";
 import { createReleaseList } from "./updates/releaselist";
 import type { UpdateHooks } from "./updates/serviceupdate";
-import { createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
+import { clientsOf, createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
 import { UpdateHistory } from "./updates/UpdateHistory";
 import { UpdateLog } from "./updates/UpdateLog";
 import { UpdateRecord } from "./updates/UpdateRecord";
@@ -221,7 +221,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     },
   };
   const update = deps.update ?? createServiceUpdater(updateEnv, localHooks);
-  const clientVersions = createClientVersions(updateEnv);
+  const clientVersions = createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) });
   const cloner = serviceCloner(cfg, instances, dirOwner);
   const latest = createLatestRelease({
     fetch: globalThis.fetch,

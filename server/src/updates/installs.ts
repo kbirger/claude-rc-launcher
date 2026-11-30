@@ -5,24 +5,14 @@ export function registryPath(_platform?: string, _env?: Record<string, string | 
   return "/etc/claude-rc-launcher/installs";
 }
 
-/** The Windows registry key and value that hold the path of the client. */
-export const WIN_REG_KEY = "HKLM\\SOFTWARE\\claude-rc";
-export const WIN_REG_VALUE = "Client";
-
-export type RegQueryResult =
-  { status: "ok"; data: string } | { status: "missing" } | { status: "error"; message: string };
-
 /**
  * `stat` MUST NOT follow symlinks (use `lstatSync`). It returns `undefined` for a missing path and never throws for
  * ENOENT. `mode` carries the file-type bits.
  */
 export interface RegistryIo {
-  platform: string;
   env: Record<string, string | undefined>;
   readFile(path: string): string;
   stat(path: string): { uid: number; mode: number } | undefined;
-  /** Windows only: reads one string value of the registry. */
-  regQuery?(key: string, value: string): RegQueryResult;
 }
 
 const MAX_BYTES = 64 * 1024;
@@ -39,8 +29,7 @@ export function resetRegistryLog(): void {
 }
 
 /**
- * The client paths in the client registry, in order, or `[]`. On Windows it is the registry value HKLM\SOFTWARE\claude-rc, Client.
- * On Linux it is a file that must be a regular file and its
+ * The client paths in the client registry, in order, or `[]`. It is a file that must be a regular file and its
  * directory a directory, both owned by root and not writable by group or others (setgid and sticky bits are
  * allowed), else nothing is trusted and one line is logged (once per process for the same message). Never throws.
  */
@@ -56,8 +45,7 @@ export function readRegisteredClients(io: RegistryIo, log: (line: string) => voi
     }
   };
 
-  if (io.platform === "win32") return readWindows(io, say);
-  const file = registryPath(io.platform, io.env);
+  const file = registryPath(undefined, io.env);
 
   try {
     const st = io.stat(file);
@@ -85,37 +73,9 @@ export function readRegisteredClients(io: RegistryIo, log: (line: string) => voi
       return [];
     }
 
-    return parse(text.replace(/^\uFEFF/, ""), false); // an old Notepad adds a BOM
+    return parse(text.replace(/^\uFEFF/, "")); // an old Notepad adds a BOM
   } catch (error) {
     say(`client registry ${file} ignored: cannot read it (${(error as Error).message})`);
-    return [];
-  }
-}
-
-function readWindows(io: RegistryIo, say: (line: string) => void): string[] {
-  const where = `${WIN_REG_KEY}\\${WIN_REG_VALUE}`;
-
-  try {
-    if (!io.regQuery) return [];
-    const regQueryResult = io.regQuery(WIN_REG_KEY, WIN_REG_VALUE);
-    if (regQueryResult.status === "missing") return [];
-
-    if (regQueryResult.status === "error") {
-      say(`client registry ${where} ignored: ${regQueryResult.message}`);
-      return [];
-    }
-
-    if (typeof regQueryResult.data !== "string") {
-      say(`client registry ${where} ignored: it is not text`);
-      return [];
-    }
-
-    const trimmed = regQueryResult.data.trim();
-    if (validEntry(trimmed, true)) return [trimmed];
-    say(`client registry ${where} ignored: the value is not a local path to claude-rc.exe`);
-    return [];
-  } catch (error) {
-    say(`client registry ${where} ignored: cannot read it (${(error as Error).message})`);
     return [];
   }
 }
@@ -128,8 +88,7 @@ function untrusted(item: string, st: { uid: number; mode: number }, type: number
   return undefined;
 }
 
-function parse(text: string, win: boolean): string[] {
-  const _item = win ? path.win32 : path.posix;
+function parse(text: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
 
@@ -138,24 +97,20 @@ function parse(text: string, win: boolean): string[] {
     const line = raw.trim();
     if (!line.startsWith("client ")) continue; // blank lines, comments and unknown kinds
     const entry = line.slice("client ".length).trim();
-    if (!validEntry(entry, win)) continue;
-    const key = win ? entry.toLowerCase() : entry;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (!validEntry(entry)) continue;
+    if (seen.has(entry)) continue;
+    seen.add(entry);
     out.push(entry);
   }
 
   return out;
 }
 
-/** Whether `entry` is an acceptable client path: no control characters, absolute, no `..`, named claude-rc(.exe). */
-function validEntry(entry: string, win: boolean): boolean {
-  const pathApi = win ? path.win32 : path.posix;
+/** Whether `entry` is an acceptable client path: no control characters, absolute, no `..`, named claude-rc. */
+function validEntry(entry: string): boolean {
   if (!entry || /[^\P{Cc}\u007f-\u009f]/u.test(entry)) return false;
-  // win32: a local drive path only, no UNC, device, rooted or drive-relative path
-  if (win ? !/^[A-Za-z]:[\\/]/.test(entry) : !pathApi.isAbsolute(entry)) return false;
-  if (win ? /[\\/]$/.test(entry) : entry.endsWith("/")) return false;
-  if (entry.split(win ? /[\\/]/ : "/").includes("..")) return false;
-  const base = pathApi.basename(entry);
-  return win ? base.toLowerCase() === "claude-rc.exe" : base === "claude-rc";
+  if (!path.posix.isAbsolute(entry)) return false;
+  if (entry.endsWith("/")) return false;
+  if (entry.split("/").includes("..")) return false;
+  return path.posix.basename(entry) === "claude-rc";
 }

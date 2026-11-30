@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readRegisteredClients, registryPath, resetRegistryLog } from "../../src/updates/installs";
-import type { RegQueryResult, RegistryIo } from "../../src/updates/installs";
+import type { RegistryIo } from "../../src/updates/installs";
 import { defined } from "../support";
 
 beforeEach(() => {
@@ -17,22 +17,17 @@ const DIRST: St = { uid: 0, mode: 0o040755 };
 interface Over {
   text?: any;
   stats?: Record<string, St>;
-  platform?: string;
-  reg?: RegQueryResult;
 }
 
 function io(over: Over = {}): RegistryIo {
-  const platform = over.platform ?? "linux";
   const stats: Record<string, St> = over.stats ?? { [FILE]: REG, [DIR]: DIRST };
   return {
-    platform,
     env: {},
     readFile: () => {
       if (over.text instanceof Error) throw over.text;
       return over.text ?? "";
     },
     stat: (path) => stats[path],
-    regQuery: over.reg ? () => defined(over.reg) : undefined,
   };
 }
 
@@ -188,72 +183,6 @@ describe("readRegisteredClients on linux", () => {
 
   test("spaces inside the path are kept", () => {
     expect(run({ text: "client   /opt/my dir/claude-rc  \n" }).registeredClients).toEqual(["/opt/my dir/claude-rc"]);
-  });
-});
-
-describe("readRegisteredClients on win32", () => {
-  const win = (reg: RegQueryResult) => run({ platform: "win32", reg });
-  const okv = (data: string): RegQueryResult => ({ status: "ok", data });
-
-  test("it asks for HKLM\\SOFTWARE\\claude-rc and Client", () => {
-    const calls: string[][] = [];
-    const registryIo: RegistryIo = {
-      ...io({ platform: "win32" }),
-      regQuery: (key, value) => (calls.push([key, value]), okv("C:\\x\\claude-rc.exe")),
-    };
-    expect(readRegisteredClients(registryIo)).toEqual(["C:\\x\\claude-rc.exe"]);
-    expect(calls).toEqual([["HKLM\\SOFTWARE\\claude-rc", "Client"]]);
-  });
-
-  test("an ok value gives its path", () => {
-    expect(win(okv("C:\\Program Files\\claude-rc\\bin\\claude-rc.exe")).registeredClients).toEqual([
-      "C:\\Program Files\\claude-rc\\bin\\claude-rc.exe",
-    ]);
-  });
-
-  test("a missing value gives [] and no log", () => {
-    const { registeredClients: item, logs } = win({ status: "missing" });
-    expect(item).toEqual([]);
-    expect(logs).toEqual([]);
-  });
-
-  test("an error gives [] and one log line, once for repeated calls", () => {
-    const logs: string[] = [];
-    const registryIo = io({ platform: "win32", reg: { status: "error", message: "reg.exe exit 5" } });
-    for (let index = 0; index < 3; index++)
-      expect(readRegisteredClients(registryIo, (item) => logs.push(item))).toEqual([]);
-    expect(logs.length).toBe(1);
-    expect(logs[0]).toContain("reg.exe exit 5");
-  });
-
-  test("a value that fails validation gives [] and one log line", () => {
-    const { registeredClients: item, logs } = win(okv("\\\\server\\share\\claude-rc.exe"));
-    expect(item).toEqual([]);
-    expect(logs.length).toBe(1);
-    expect(logs[0]).toContain("not a local path to claude-rc.exe");
-  });
-
-  test("no regQuery gives []", () => {
-    expect(readRegisteredClients({ ...io({ platform: "win32" }), regQuery: undefined })).toEqual([]);
-  });
-
-  test("UNC, relative, .. , wrong name and control characters give []", () => {
-    for (const value of [
-      "\\\\srv\\share\\claude-rc.exe",
-      "C:\\a\\..\\claude-rc.exe",
-      "claude-rc.exe",
-      "C:\\x\\other.exe",
-      "C:\\x\\claude-rc.exe\u0001",
-      "C:\\x\\a\nb\\claude-rc.exe",
-      "C:claude-rc.exe",
-      "C:\\x\\",
-    ]) {
-      expect(win(okv(value)).registeredClients).toEqual([]);
-    }
-  });
-
-  test("another letter case of claude-rc.exe is accepted", () => {
-    expect(win(okv("C:\\x\\CLAUDE-RC.EXE")).registeredClients).toEqual(["C:\\x\\CLAUDE-RC.EXE"]);
   });
 });
 

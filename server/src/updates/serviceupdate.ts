@@ -70,10 +70,6 @@ export interface FindClientsInput {
   homes: string[];
   exists(path: string): boolean;
   realpath(path: string): string;
-  /** `process.platform`. Anything but `win32` is scanned as POSIX. */
-  platform?: string;
-  /** Windows only: the Program Files directory, where the installer puts `claude-rc\\claude-rc.exe`. */
-  programFiles?: string;
   /** Paths from the client registry. They come first, in the order given. */
   registered?: string[];
   /** Whether a registered client (by its real path) may be updated as root. A missing check allows it. Scanned entries are not checked. */
@@ -82,51 +78,25 @@ export interface FindClientsInput {
 
 /**
  * The client copies on this machine: the registered ones first, then the first `claude-rc` on `pathEnv` (as `which`
- * finds it) and `~/.local/bin/claude-rc` of each home. On Windows the scan looks for `claude-rc.exe` on `pathEnv`
- * (split on `;`) and in Program Files, and skips the homes. Each entry is a real path, and each real file is listed
+ * finds it) and `~/.local/bin/claude-rc` of each home. Each entry is a real path, and each real file is listed
  * once. A registered entry that `trustedClient` refuses is dropped, and the scan may still find the same file.
  */
 export function findClients(findClientsInput: FindClientsInput): string[] {
-  const win = findClientsInput.platform === "win32";
   const candidates: { path: string; registered: boolean }[] = (findClientsInput.registered ?? [])
     .filter((item) => findClientsInput.exists(item))
     .map((path) => ({ path, registered: true }));
   const scanned: string[] = [];
 
-  if (win) {
-    const onPath = findClientsInput.pathEnv
-      .split(";")
-      .map((part) =>
-        part
-          .trim()
-          .replace(/^"(.*)"$/, "$1")
-          .trim(),
-      )
-      .filter((item) => item !== "")
-      .map((item) => path.win32.join(item, `${CLIENT}.exe`))
-      .find((item) => findClientsInput.exists(item));
-    if (onPath) scanned.push(onPath);
+  const onPath = findClientsInput.pathEnv
+    .split(":")
+    .filter((part) => part !== "")
+    .map((part) => `${part.replace(/\/+$/, "")}/${CLIENT}`)
+    .find((item) => findClientsInput.exists(item));
+  if (onPath) scanned.push(onPath);
 
-    if (findClientsInput.programFiles) {
-      for (const item of [
-        path.win32.join(findClientsInput.programFiles, CLIENT, "bin", `${CLIENT}.exe`),
-        path.win32.join(findClientsInput.programFiles, CLIENT, `${CLIENT}.exe`),
-      ]) {
-        if (findClientsInput.exists(item)) scanned.push(item);
-      }
-    }
-  } else {
-    const onPath = findClientsInput.pathEnv
-      .split(":")
-      .filter((part) => part !== "")
-      .map((part) => `${part.replace(/\/+$/, "")}/${CLIENT}`)
-      .find((item) => findClientsInput.exists(item));
-    if (onPath) scanned.push(onPath);
-
-    for (const home of findClientsInput.homes) {
-      const userBin = `${home.replace(/\/+$/, "")}/.local/bin/${CLIENT}`;
-      if (findClientsInput.exists(userBin)) scanned.push(userBin);
-    }
+  for (const home of findClientsInput.homes) {
+    const userBin = `${home.replace(/\/+$/, "")}/.local/bin/${CLIENT}`;
+    if (findClientsInput.exists(userBin)) scanned.push(userBin);
   }
 
   for (const item of scanned) candidates.push({ path: item, registered: false });
@@ -143,9 +113,8 @@ export function findClients(findClientsInput: FindClientsInput): string[] {
     }
 
     if (candidate.registered && findClientsInput.trustedClient && !findClientsInput.trustedClient(real)) continue;
-    const key = win ? real.toLowerCase() : real;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(real)) continue;
+    seen.add(real);
     found.push(real);
   }
 
@@ -209,6 +178,9 @@ function parseVersion(runResult: RunResult, prefix: string): string | undefined 
   return runResult.code === 0 && line.startsWith(`${prefix} `) ? line.slice(prefix.length + 1).trim() : undefined;
 }
 
+/** The paths of the client copies on this machine. */
+export type ClientLookup = () => string[];
+
 export interface ClientVersion {
   path: string;
   version?: string;
@@ -223,8 +195,8 @@ export type ClientVersionsLookup = (() => Promise<ClientVersion[]>) & { reset?: 
  * does not start a process each time. A copy that does not answer has no `version`.
  */
 export function createClientVersions(
-  env: UpdateEnv,
-  options: { ttlMs?: number; now?: () => number } = {},
+  env: Pick<UpdateEnv, "run" | "runAsync">,
+  options: { clients: ClientLookup; ttlMs?: number; now?: () => number },
 ): ClientVersionsLookup & { reset: () => void } {
   const ttlMs = options.ttlMs ?? 60_000;
   const now = options.now ?? Date.now;
@@ -253,7 +225,7 @@ export function createClientVersions(
       // Run the body from a microtask, so that a synchronous throw is a rejection of `p` and `inflight` is set first.
       const gen = generation;
       const promise: Promise<ClientVersion[]> = Promise.resolve().then(async () => {
-        const list = await Promise.all(clientsOf(env).map(ask));
+        const list = await Promise.all(options.clients().map(ask));
         if (gen === generation) cached = { at: now(), list };
         return list;
       });
