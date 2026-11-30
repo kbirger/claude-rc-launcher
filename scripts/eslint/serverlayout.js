@@ -131,7 +131,7 @@ const imports = {
       hubToNode: "Hub-only code never imports node-only code (server/CLAUDE.md, Imports).",
       nodeToHub: "Node-only code never imports hub-only code (server/CLAUDE.md, Imports).",
       platformEntry:
-        "Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through its index.ts. Only the composition root and the files of platform/ import platform/driver (server/CLAUDE.md, Imports).",
+        "Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through its index.ts. Only the composition root and the files of platform/ import platform/driver. Any other folder under platform/ is refused until it has a rule (server/CLAUDE.md, Imports).",
       platformCross: "platform/linux and platform/windows never import each other (server/CLAUDE.md, Imports).",
     },
   },

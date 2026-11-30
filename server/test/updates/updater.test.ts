@@ -150,4 +150,18 @@ describe("oneUpdater", () => {
     expect(() => guarded({})).toThrow("the updater of this process exists already");
     expect(builds).toBe(1);
   });
+
+  test("a build that throws on its first call lets a second call build again", () => {
+    const updater = { run: async () => ({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
+    let builds = 0;
+    const guarded = oneUpdater(() => {
+      builds++;
+      if (builds === 1) throw new Error("build failed");
+      return updater;
+    });
+
+    expect(() => guarded({})).toThrow("build failed");
+    expect(guarded({})).toBe(updater);
+    expect(builds).toBe(2);
+  });
 });

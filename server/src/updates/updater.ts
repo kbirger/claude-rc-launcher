@@ -30,16 +30,18 @@ export interface Updater {
 }
 
 /**
- * Wraps the builder of an updater so that it runs once per process. The second call throws, so a process never holds
- * two update locks.
+ * Wraps the builder of an updater so that it runs once per driver, and a process builds one driver. The second call
+ * throws, so a process never holds two update locks. A build that throws does not count, so a retry builds again and
+ * shows its own error.
  */
 export function oneUpdater(build: (hooks: UpdateHooks) => Updater): (hooks: UpdateHooks) => Updater {
   let built = false;
 
   return (hooks) => {
     if (built) throw new Error("the updater of this process exists already");
+    const updater = build(hooks);
     built = true;
-    return build(hooks);
+    return updater;
   };
 }
 

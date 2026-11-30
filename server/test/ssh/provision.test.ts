@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { deprovisionScript, provisionScript } from "../../src/ssh/provision";
 
 const LINE = 'from="192.168.1.103",restrict ssh-ed25519 AAAAC3Nza claude-rc:nas';
+// A cold pwsh start can take seconds on a CI runner.
+const PWSH_TIMEOUT = 30_000;
 const made: string[] = [];
 
 async function home(): Promise<string> {
@@ -96,7 +98,6 @@ describe("provisionScript", () => {
   });
 
   const hasPwsh = Bun.which("pwsh") !== null;
-  // A cold pwsh start can take seconds on a CI runner, so these tests get a longer timeout.
   test.skipIf(!hasPwsh)("the windows script parses as PowerShell", async () => {
     const nasty = `a'b $x \`n "q" ${LINE}`;
 
@@ -114,7 +115,7 @@ describe("provisionScript", () => {
       const out = await new Response(proc.stdout).text();
       expect({ code: await proc.exited, out }).toEqual({ code: 0, out: "" });
     }
-  }, 30_000);
+  }, PWSH_TIMEOUT);
 
   /** Run a script the way Tasks 9 and 13 deliver it: on stdin, `-Command -`. */
   async function runPwsh(
@@ -142,7 +143,7 @@ describe("provisionScript", () => {
     expect(result).toEqual({ code: 0, out: nasty, err: "" });
     // The account name is quoted by the same function.
     expect(script).not.toContain("INJECTED; \u2018 y\u201A \u201B z' $x");
-  });
+ }, PWSH_TIMEOUT);
 
   test.skipIf(!hasPwsh)("a failing step gives a non-zero exit code in stdin mode", async () => {
     for (const options of [{}, { account: "nobody-here" }]) {
@@ -151,7 +152,7 @@ describe("provisionScript", () => {
       expect(result.code).not.toBe(0);
       expect(result.err).not.toBe("");
     }
-  });
+ }, PWSH_TIMEOUT);
 
   test("the windows script ends with a blank line and wraps its body in try and catch", () => {
     const { script } = provisionScript("windows", LINE);
@@ -387,7 +388,7 @@ describe("deprovisionScript", () => {
     });
     const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     expect({ code: await proc.exited, out: out + err }).toEqual({ code: 0, out: "" });
-  });
+  }, PWSH_TIMEOUT);
 });
 
 describe("key file", () => {
@@ -591,7 +592,6 @@ describe("provisionScript replaces an older line of the same key", () => {
     expect(provisionScript("windows", "ssh-ed25519 AAAA laptop").script).not.toContain("$matched");
   });
 
-  // A cold pwsh start can take seconds on a CI runner, so these tests get a longer timeout.
   test.skipIf(Bun.which("pwsh") === null)("the windows replace script parses as PowerShell", async () => {
     for (const options of [{}, { account: "dev.user-1" }]) {
       const { script } = provisionScript("windows", newLine, options);
@@ -607,5 +607,5 @@ describe("provisionScript replaces an older line of the same key", () => {
       const out = await new Response(proc.stdout).text();
       expect({ code: await proc.exited, out }).toEqual({ code: 0, out: "" });
     }
-  }, 30_000);
+  }, PWSH_TIMEOUT);
 });
