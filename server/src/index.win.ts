@@ -3,7 +3,6 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { generateSecret } from "./auth/node";
 import { loadConfigFile, resolveConfigPath } from "./config/file";
-import { windowsDataDir } from "./config/parse";
 import type { Config } from "./config/parse";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { bunRunner } from "./instances/InstanceService";
@@ -14,6 +13,7 @@ import { run, runAsync } from "./updates/realupdate";
 import { createClientVersions } from "./updates/serviceupdate";
 import { checkServiceAccount } from "./win/account";
 import { windowsClientLookup } from "./win/clients";
+import { windowsDataDir, WINDOWS_CONFIG_DEFAULTS } from "./win/config";
 import { definitionStatus } from "./win/definition";
 import { planSessions, serviceAdminState } from "./win/token";
 import { confirmPendingUpdate, createWindowsUpdater, realWinUpdateEnv, UPDATE_EXIT_CODE } from "./win/update";
@@ -47,7 +47,7 @@ let cfg: Config;
 
 try {
   cfg = loadConfigFile(resolveConfigPath(process.argv, process.env, join(windowsDataDir(), "config.toml")), {
-    windows: true,
+    defaults: WINDOWS_CONFIG_DEFAULTS,
   });
   checkServiceAccount(cfg.serviceUser, userInfo().username);
 } catch (caught) {
