@@ -1,6 +1,6 @@
 import path from "node:path";
 import { createApp, onError, sessionCatalogFor } from "./app";
-import type { CliDeps, Updater } from "./app";
+import type { CliDeps } from "./app";
 import { oidcUserAuth } from "./auth/api/oidc";
 import { cliBearerAuth } from "./auth/cli";
 import { loadOrCreateHubKey } from "./auth/hubproof";
@@ -18,21 +18,17 @@ import type { Authorizer, HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { createNodeWatchers } from "./hosts/nodewatcher";
-import { serviceCloner } from "./instances/cloner";
-import { bunRunner, InstanceService } from "./instances/InstanceService";
-import type { Instances } from "./instances/InstanceService";
-import { resolveDirOwner } from "./instances/owner";
+import { instanceCloner } from "./instances/cloner";
+import type { PlatformDriver } from "./platform/driver";
 import { PushService } from "./push/PushService";
 import { logToken, rolesFrom } from "./roles";
 import { withLongUpdates } from "./serve";
 import type { ServeLimits } from "./serve";
-import { LinuxBackground } from "./sessions";
 import { createBeatLoop } from "./sessions/beat";
 import { SessionIndex } from "./sessions/SessionIndex";
 import { SessionsStore } from "./sessions/SessionsStore";
 import { WatchFlag } from "./sessions/WatchFlag";
 import { LOCAL_HOST } from "./shared/hostid";
-import { HostPlatform } from "./shared/HostPlatform";
 import type { Timers } from "./shared/PollSource";
 import type { Presence } from "./shared/presence";
 import { stopServer } from "./shared/sse";
@@ -43,14 +39,12 @@ import { defaultRunner } from "./ssh/hub/maintenance";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "./ssh/hub/notify";
 import { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import { SshService } from "./ssh/hub/SshService";
-import type { NodeSshOptions } from "./ssh/node/wiring";
+import type { NodeSshOptions } from "./ssh/node/types";
 import { TargetStore } from "./ssh/TargetStore";
+import type { UpdateHooks } from "./updates";
 import { updateJournal } from "./updates/journal";
 import { createLatestRelease } from "./updates/latest";
-import { realUpdateEnv } from "./updates/realupdate";
 import { createReleaseList } from "./updates/releaselist";
-import type { UpdateHooks } from "./updates/serviceupdate";
-import { clientsOf, createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
 import { UpdateHistory } from "./updates/UpdateHistory";
 import { UpdateLog } from "./updates/UpdateLog";
 import { UpdateRecord } from "./updates/UpdateRecord";
@@ -58,12 +52,12 @@ import { loadWebFiles } from "./web/files";
 import { staticHandler } from "./web/static";
 
 export interface HubDeps {
-  instances?: Instances;
+  /** The parts that differ by operating system. The entry point of the platform builds it. */
+  driver: PlatformDriver;
   oidc?: OidcClient;
   verify?: JwtVerifier;
   peer?: PeerResolver;
   cliVerify?: JwtVerifier;
-  update?: Updater;
   limits?: ServeLimits;
   watcher?: { sleep?: (ms: number) => Promise<void>; random?: () => number };
   /** The timers of the local watch flag and of the beat loop. Default: real timers. */
@@ -177,7 +171,7 @@ export function stepWriter(record: UpdateRecord): (host: string, value: StepEven
   };
 }
 
-export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port: number; stop(): void }> {
+export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: number; stop(): void }> {
   if (cfg.mode !== "hub") throw new Error("startHub needs mode = hub");
   const hubKey = await loadOrCreateHubKey(cfg.stateDir);
   console.log(`hub key ${hubKey.kid} public_key=${hubKey.publicKey}`);
@@ -191,8 +185,9 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     );
   }
 
-  const dirOwner = await resolveDirOwner(cfg);
-  const instances = deps.instances ?? new InstanceService(cfg, bunRunner);
+  const { driver } = deps;
+  const dirOwner = await driver.dirOwner();
+  const instances = driver.instances;
   const userAuth = buildUserAuth(cfg, deps);
   // Forwarded headers are not consulted: the secure-cookie decision comes from public_url (https: => Secure).
   const makeClient = (hostConfig: HostConfig): HostClient =>
@@ -204,8 +199,6 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     clients: buildHostClients(cfg, hubKey),
     makeClient,
   });
-  // One updater for the process: it holds the lock that refuses a second update while one runs.
-  const updateEnv = realUpdateEnv(cfg);
   const updateLog = new UpdateLog();
 
   // Written once the record is loaded; the hooks of the hub's own updater only run after the server starts.
@@ -220,9 +213,9 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
       updateLog.add("local", line);
     },
   };
-  const update = deps.update ?? createServiceUpdater(updateEnv, localHooks);
-  const clientVersions = createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) });
-  const cloner = serviceCloner(cfg, instances, dirOwner);
+  // One updater for the process: it holds the lock that refuses a second update while one runs.
+  const update = driver.updater(localHooks);
+  const cloner = instanceCloner(cfg, instances, driver.identityFor, dirOwner);
   const latest = createLatestRelease({
     fetch: globalThis.fetch,
     onError: (item) => {
@@ -293,6 +286,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
   // The host `local` has the SSH wiring of a node, in this process: no network and no node authentication in between.
   const localEvents = new NodeEvents();
   const localSsh = createLocalSsh({
+    nodeSsh: driver.ssh,
     cfg,
     instances,
     events: localEvents,
@@ -397,7 +391,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     if (updateEntry.host !== "local" && (updateEntry.status === "unknown" || updateEntry.status === "rolled back"))
       watchers.endRestarting(updateEntry.host);
   });
-  const backgroundPlatform = LinuxBackground.forHost(HostPlatform.current());
+  const { backgroundPlatform } = driver;
   const app = createApp({
     cfg,
     instances: localSsh.instances,
@@ -409,7 +403,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     update,
     latest,
     releaseList,
-    clientVersions,
+    clientVersions: driver.clientVersions,
     updates: record,
     history,
     updateLog,

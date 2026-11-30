@@ -9,7 +9,7 @@ Inside a feature folder:
 
 - `api/` holds the route files. A route file parses a request, calls one method of a service and maps the result to a status. It holds no business logic.
 - The service classes, the stores and the domain types sit in the feature folder. When a feature has more than one part of the system, use a subfolder named after the part, such as `hub/` and `node/`.
-- Platform code that differs by operating system sits behind an interface, in its own folder or files.
+- Code that runs only on one operating system does not sit in the feature folder. The feature holds an interface for it, and a platform folder holds the code. Read "Platform drivers" below.
 - `index.ts` lists what other features can import.
 
 These files stay at the top of `server/src/`:
@@ -17,11 +17,32 @@ These files stay at the top of `server/src/`:
 - The entry points `index.ts`, `index.win.ts`, `hubmain.ts` and `nodemain.ts`, and `app.ts`, which mounts the routers. Together they are the composition root.
 - `roles.ts` and `serve.ts`. Many features use them, so they are in no feature.
 
-`win/` is a platform folder, not a feature. It holds the code that runs only on Windows. It has no `index.ts`: a feature imports a `win/` file directly. In `ssh/node/`, only `winwiring.ts` and `WindowsGrantPlatform.ts` import `win/` files. Only `index.win.ts` imports `winwiring.ts`, so the Linux binaries do not contain the Windows SSH code. Never export a Windows wiring file from `ssh/index.ts`.
-
-Code outside `win/` reads the platform only through `shared/HostPlatform.ts` and `shared/PathRules.ts`. The lint checks this. It also lets the composition root read `process.platform`. `server/test/platform-boundary.test.ts` checks that `index.ts` reaches no Windows file through value imports. When it fails, it prints the import chain.
-
 When you add a file, look for its feature folder first. Create a new feature folder only for a new feature.
+
+## Platform drivers
+
+`platform/linux/` and `platform/windows/` are driver folders, not features. Each holds the code that runs only on one operating system. Each has an `index.ts`. The entry point of the platform picks the driver: `index.ts` for Linux and `index.win.ts` for Windows.
+
+`platform/driver.ts` holds the `PlatformDriver` interface. It lists the parts of a node or a hub that differ by operating system. Examples are the instances, the updater and the SSH wiring. `linuxDriver()` in `platform/linux/index.ts` builds the Linux driver. `windowsDriver()` in `platform/windows/index.ts` builds the Windows driver. The entry point gives the driver to `startNode` or `startHub`. The composition root imports `platform/driver.ts` only as types.
+
+To add a piece of code that differs by operating system:
+
+1. Put an interface for the piece in the feature that uses it. Export the interface from the `index.ts` of the feature.
+2. Put one file that implements the interface in `platform/linux/` and one in `platform/windows/`.
+3. Add a field for the piece to `PlatformDriver`. Set the field in `linuxDriver()` and `windowsDriver()`. If one platform has no such piece, make the field optional. Then leave it out on that platform.
+4. The feature gets the piece from the driver, through `startNode` or `startHub`. It never imports a platform folder.
+
+These rules hold for the folders:
+
+- (i) Only `index.ts` imports `platform/linux/`, and only `index.win.ts` imports `platform/windows/`. Each imports the folder only through its `index.ts`. Type imports count too. Tests are exempt. The Linux binaries then do not contain the Windows code.
+- (j) `platform/linux/` never imports `platform/windows/`, and `platform/windows/` never imports `platform/linux/`.
+- (k) A platform folder imports a feature only through the `index.ts` of the feature. It can import `shared/` files and `platform/driver.ts`.
+
+Code outside `platform/` reads the platform only through `shared/HostPlatform.ts` and `shared/PathRules.ts`. The lint checks this. It also lets the composition root read `process.platform`.
+
+`server/test/platform-boundary.test.ts` walks the value imports from both entry points. It checks that `index.ts` reaches no Windows file. It checks that `index.win.ts` reaches no file under `platform/linux/`. When it fails, it prints the import chain. It also checks that neither walk reaches `platform/driver.ts`, so that file stays types-only. The lint cannot check that, because the lint rule does not tell a type import from a value import.
+
+CI checks the compiled binaries too, with `scripts/ci/binary-markers.ts`. The Linux binary must hold the Linux markers and no Windows marker. The Windows binary must hold the Windows markers and no Linux marker.
 
 ## File names
 
@@ -34,13 +55,13 @@ When you add a file, look for its feature folder first. Create a new feature fol
 ## Imports
 
 - `api/` can import services. A service must never import `api/`. Only the `api/` folder of the same feature and the composition root import an `api/` file.
-- A feature imports another feature only through its `index.ts`. `win/`, `roles.ts` and `serve.ts` also import a feature only through its `index.ts`. The composition root and the tests are exempt. `cli/` is a separate package, and these rules do not apply to it.
+- A feature imports another feature only through its `index.ts`. The platform folders, `roles.ts` and `serve.ts` also import a feature only through its `index.ts`. The composition root and the tests are exempt. `cli/` is a separate package, and these rules do not apply to it.
 - `shared/` never imports a feature.
 - Hub-only code never imports node-only code, and node-only code never imports hub-only code. In `ssh/`, this means `hub/` and `node/`.
 
 If fewer than two features need the code, or the code knows about one of them, keep it out of `shared/`.
 
-`eslint.config.js` checks the import rules and the main file name rules. In the lint, `shared/` imports nothing outside `shared/`. The lint also stops import cycles with `import-x/no-cycle`. That rule ignores type-only imports. The config lists three exceptions, each with its reason.
+`eslint.config.js` checks the import rules and the main file name rules. In the lint, `shared/` imports nothing outside `shared/`. The lint also stops import cycles with `import-x/no-cycle`. That rule ignores type-only imports. The config lists two exceptions, each with its reason.
 
 ## Tests
 

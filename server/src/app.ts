@@ -10,10 +10,10 @@ import { hostsApi } from "./hosts/api/forward";
 import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import type { NodeEvents } from "./hosts/NodeEvents";
+import type { Instances } from "./instances";
 import type { Cloner } from "./instances/cloner";
 import { listDirs, makeDir, resolveChecked } from "./instances/folders";
 import type { DirOwner } from "./instances/folders";
-import type { Instances } from "./instances/InstanceService";
 import type { AdoptDir } from "./instances/ownedir";
 import {
   parseCloneRequest,
@@ -51,20 +51,19 @@ import { sshManagedApi, sshNodeApi, unsupportedSshApi } from "./ssh/api/node";
 import type { GrantStore } from "./ssh/hub/GrantStore";
 import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import type { SshService } from "./ssh/hub/SshService";
-import type { SshManagedOptions, SshNodeOptions } from "./ssh/node/types";
+import type { SshManagedRoutes, SshNodeOptions } from "./ssh/node/types";
 import type { TargetStore } from "./ssh/TargetStore";
+import { UpdateRefused } from "./updates";
+import type { ClientVersion, ClientVersionsLookup, DefinitionStatus, Updater, UpdateReport } from "./updates";
 import { LatestError } from "./updates/latest";
 import type { createLatestRelease } from "./updates/latest";
 import type { createReleaseList } from "./updates/releaselist";
 import { parseUpdateRequest } from "./updates/requests";
-import { UpdateRefused } from "./updates/serviceupdate";
-import type { ClientVersion, ClientVersionsLookup, UpdateReport } from "./updates/serviceupdate";
 import { createUpdateTracker } from "./updates/tracker";
 import type { UpdateHistory } from "./updates/UpdateHistory";
 import type { UpdateLog } from "./updates/UpdateLog";
 import type { UpdateRecord } from "./updates/UpdateRecord";
 import { isPwaFile } from "./web/static";
-import type { DefinitionStatus } from "./win/definition";
 
 /** The command-line client's surface: bearer-authenticated, mounted under `/cli`. */
 export interface CliDeps {
@@ -74,11 +73,6 @@ export interface CliDeps {
   auth: MiddlewareHandler;
   makeClient: (hostConfig: HostConfig) => HostClient;
   enrollment: { hubKeys: string[] };
-}
-
-/** Updates this machine. One instance per process: it holds the lock that refuses a second run. */
-export interface Updater {
-  run(release?: string): Promise<UpdateReport>;
 }
 
 export interface Deps {
@@ -432,7 +426,7 @@ export function createNodeApp(deps: {
   /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
   sshUsable: () => Promise<boolean>;
   /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
-  sshManaged?: SshManagedOptions;
+  sshManaged?: SshManagedRoutes;
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
 }): Hono {

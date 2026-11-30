@@ -8,7 +8,7 @@ import { oidcUserAuth } from "../src/auth/api/oidc";
 import { mintSessionCookie, type OidcClient, type User } from "../src/auth/oidc";
 import type { UserAuthStrategy } from "../src/auth/user";
 import type { Config } from "../src/config/parse";
-import type { Instance } from "../src/instances/InstanceService";
+import type { Instance } from "../src/instances/types";
 import { SETTINGS_HELP } from "../src/instances/settings";
 import { HttpError } from "../src/shared/HttpError";
 import { PathError } from "../src/shared/paths";
@@ -16,8 +16,8 @@ import type { Presence } from "../src/shared/presence";
 import { closeStreams } from "../src/shared/sse";
 import { VERSION } from "../src/shared/version";
 import { LatestError, type createLatestRelease } from "../src/updates/latest";
-import { UpdateRefused, type UpdateReport } from "../src/updates/serviceupdate";
 import { UpdateLog } from "../src/updates/UpdateLog";
+import { UpdateRefused, type UpdateReport } from "../src/updates/updater";
 import type { UpdateEntry, UpdateRecord } from "../src/updates/UpdateRecord";
 import { staticHandler } from "../src/web/static";
 

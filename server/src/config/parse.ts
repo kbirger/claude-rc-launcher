@@ -288,7 +288,7 @@ function parseHosts(tbl: Tbl): HostConfig[] {
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /** The state folder of a hub. A hub runs on Linux only, so this value does not depend on the platform defaults. */
-const HUB_STATE_DIR = "/var/lib/claude-rc-launcher";
+export const HUB_STATE_DIR = "/var/lib/claude-rc-launcher";
 
 /** What an entry point supplies to the parser: the defaults and the refusals of the platform the config is for. */
 export interface ConfigDefaults {
@@ -309,21 +309,6 @@ export interface ConfigDefaults {
     servicePath(home: string): string;
   };
 }
-
-export const LINUX_CONFIG_DEFAULTS: ConfigDefaults = {
-  name: "Linux",
-  mode: "hub",
-  hubAllowed: true,
-  refusedInstanceKeys: [],
-  stateDir: HUB_STATE_DIR,
-  serviceUser: () => "root",
-  serviceHome: (user) => (user === "root" ? "/root" : `/home/${user}`),
-  claudeBin: (home) => `${home}/.local/bin/claude`,
-  systemd: {
-    unitDir: (scope, home) => (scope === "user" ? `${home}/.config/systemd/user` : "/etc/systemd/system"),
-    servicePath: (home) => `${home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
-  },
-};
 
 function parseNode(tbl: Tbl, defaults: ConfigDefaults): NodeConfig | undefined {
   const tls = tbl.table("tls");
@@ -386,11 +371,11 @@ function parseNode(tbl: Tbl, defaults: ConfigDefaults): NodeConfig | undefined {
  * same wherever the code runs.
  */
 export interface ParseOptions {
-  defaults?: ConfigDefaults;
+  defaults: ConfigDefaults;
 }
 
-export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions = {}): Config {
-  const defaults = opts.defaults ?? LINUX_CONFIG_DEFAULTS;
+export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Config {
+  const { defaults } = opts;
   const problems: string[] = [];
   if (!isObject(raw)) throw new ConfigError(["config must be a TOML table"]);
   const tbl = new Tbl(raw, "", problems, io);

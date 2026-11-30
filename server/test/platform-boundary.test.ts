@@ -2,22 +2,22 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 
-// The Linux binary must hold no Windows code. This test starts at server/src/index.ts and follows each relative value
-// import, re-export, import() and require(). Bun.Transpiler.scanImports skips "import type", "export type" and an
-// import whose specifiers are all inline "type" specifiers, as the bundler does. If the walk reaches a file under win/,
-// a winwiring.ts or a Windows*.ts file, the test fails and prints the import chain.
+// The two entry points must not reach the code of the other platform. This test starts at server/src/index.ts or at
+// server/src/index.win.ts and follows each relative value import, re-export, import() and require().
+// Bun.Transpiler.scanImports skips "import type", "export type" and an import whose specifiers are all inline "type"
+// specifiers, as the bundler does. The Linux binary must hold no Windows code: if the walk from index.ts reaches a file
+// under platform/windows/, the test fails and prints the import chain. The Windows binary must hold no Linux driver
+// code: the walk from index.win.ts must reach no file under platform/linux/.
 
 const SRC = join(import.meta.dir, "..", "src");
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 
-/** A file below server/src, as a path with forward slashes, such as "ssh/node/wiring.ts". */
+/** A file below server/src, as a path with forward slashes, such as "platform/linux/ssh.ts". */
 type SrcFile = string;
 
 /** True for a file that only the Windows entry point may reach. */
 function isWindowsFile(file: SrcFile): boolean {
-  const name = posix.basename(file);
-
-  return file.startsWith("win/") || name === "winwiring.ts" || /^Windows.*\.ts$/.test(name);
+  return file.startsWith("platform/windows/");
 }
 
 /** The relative specifiers of the value imports in the code of a file. */
@@ -105,12 +105,12 @@ describe("the import walk", () => {
     expect(valueImports(code)).toEqual([]);
   });
 
-  test("finds a Windows file by its folder or its name", () => {
-    expect(isWindowsFile("win/pipe.ts")).toBe(true);
-    expect(isWindowsFile("ssh/node/winwiring.ts")).toBe(true);
-    expect(isWindowsFile("ssh/node/WindowsGrantPlatform.ts")).toBe(true);
-    expect(isWindowsFile("ssh/node/wiring.ts")).toBe(false);
-    expect(isWindowsFile("sessions/background/linux.ts")).toBe(false);
+  test("finds a Windows file by its folder", () => {
+    expect(isWindowsFile("platform/windows/pipe.ts")).toBe(true);
+    expect(isWindowsFile("platform/windows/ssh.ts")).toBe(true);
+    expect(isWindowsFile("platform/windows/WindowsGrantPlatform.ts")).toBe(true);
+    expect(isWindowsFile("platform/linux/ssh.ts")).toBe(false);
+    expect(isWindowsFile("platform/linux/background.ts")).toBe(false);
   });
 
   // A walker that reaches nothing would pass the real check below, so these tests prove that it walks.
@@ -118,18 +118,53 @@ describe("the import walk", () => {
     const reached = walk("index.ts");
 
     expect(reached.has("nodemain.ts")).toBe(true);
-    expect(reached.has("ssh/node/wiring.ts")).toBe(true);
+    expect(reached.has("platform/linux/ssh.ts")).toBe(true);
   });
 
   test("reaches the Windows files from index.win.ts", () => {
     const chains = windowsChains("index.win.ts");
 
-    expect(chains.some((chain) => chain.endsWith(" -> win/pipe.ts"))).toBe(true);
-    expect(chains.some((chain) => chain.endsWith(" -> ssh/node/winwiring.ts"))).toBe(true);
+    expect(chains.some((chain) => chain.endsWith(" -> platform/windows/pipe.ts"))).toBe(true);
+    expect(chains.some((chain) => chain.endsWith(" -> platform/windows/ssh.ts"))).toBe(true);
+  });
+
+  // The lint rule does not tell a type import from a value import, so this walk keeps platform/driver.ts types-only.
+  test("the walk from index.win.ts reaches platform/windows/index.ts and nodemain.ts, and never platform/driver.ts as a value", () => {
+    const reached = walk("index.win.ts");
+
+    expect(reached.has("platform/windows/index.ts")).toBe(true);
+    expect(reached.has("nodemain.ts")).toBe(true);
+    expect(reached.has("platform/driver.ts")).toBe(false);
+  });
+
+  // The lint rule does not tell a type import from a value import, so this walk keeps platform/driver.ts types-only.
+  test("the walk from index.ts reaches platform/linux/index.ts and nodemain.ts, and never platform/driver.ts as a value", () => {
+    const reached = walk("index.ts");
+
+    expect(reached.has("platform/linux/index.ts")).toBe(true);
+    expect(reached.has("nodemain.ts")).toBe(true);
+    expect(reached.has("platform/driver.ts")).toBe(false);
   });
 });
 
+/** True for a file under platform/linux/. */
+function isLinuxPlatformFile(file: SrcFile): boolean {
+  return file.startsWith("platform/linux/");
+}
+
+/** The chains of the files under platform/linux/ that the walk reaches, one line each. */
+function linuxChains(entry: SrcFile): string[] {
+  return [...walk(entry)]
+    .filter(([file]) => isLinuxPlatformFile(file))
+    .map(([, chain]) => chain.join(" -> "))
+    .sort();
+}
+
 describe("the platform boundary", () => {
+  test("index.win.ts reaches no file under platform/linux/", () => {
+    expect(linuxChains("index.win.ts")).toEqual([]);
+  });
+
   test("index.ts reaches no Windows file through value imports", () => {
     expect(windowsChains("index.ts")).toEqual([]);
   });

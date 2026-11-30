@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { onError } from "../../../src/app";
-import type { Instances } from "../../../src/instances/InstanceService";
+import type { Instances } from "../../../src/instances/types";
 import { permissionsApi } from "../../../src/sessions/api/permissions";
 import type { nudge as nudgeFn } from "../../../src/sessions/nudge";
 import { SessionCatalog } from "../../../src/sessions/SessionCatalog";

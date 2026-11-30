@@ -5,6 +5,7 @@ import { createJwtVerifier } from "../../src/auth/jwt";
 import { proxyJwtUserAuth } from "../../src/auth/proxy";
 import { parseConfig } from "../../src/config/parse";
 import type { Config, ProxyJwtUserAuth } from "../../src/config/parse";
+import { LINUX_CONFIG_DEFAULTS } from "../../src/platform/linux/config";
 import { DEFAULT_ROLES } from "../../src/roles";
 
 const ISS = "https://auth.example.com/o/proxy/";
@@ -40,7 +41,10 @@ async function mk(over: Partial<ProxyJwtUserAuth> = {}, peer?: () => string | un
   };
   const userAuth = proxyJwtUserAuth({ settings, verify: key.verify, ...(peer ? { peer } : {}) });
   const staticHandler = withStatic ? (item: any) => Promise.resolve(item.text("index")) : undefined;
-  return { ...key, app: createApp({ sshUsable: () => Promise.resolve(true), cfg, instances, userAuth, staticHandler }) };
+  return {
+    ...key,
+    app: createApp({ sshUsable: () => Promise.resolve(true), cfg, instances, userAuth, staticHandler }),
+  };
 }
 
 const get = (app: any, path: string, headers: Record<string, string> = {}) => app.request(path, { headers });
@@ -130,6 +134,7 @@ describe("CSRF stays mandatory", () => {
 
 describe("proxy-jwt config", () => {
   const io = { readFile: () => "x".repeat(40) };
+  const linux = { defaults: LINUX_CONFIG_DEFAULTS };
   const pj = (record: Record<string, unknown> = {}) => ({
     header: "X-authentik-jwt",
     jwks_url: "https://a/jwks",
@@ -144,7 +149,7 @@ describe("proxy-jwt config", () => {
 
   const fails = (item: unknown) => {
     try {
-      parseConfig(item, io);
+      parseConfig(item, io, linux);
     } catch (error) {
       return (error as Error).message;
     }
@@ -159,6 +164,7 @@ describe("proxy-jwt config", () => {
         proxy_jwt: pj({ trusted_peers: ["127.0.0.1", "10.0.0.0/24"], logout_url: "https://rc/out" }),
       }),
       io,
+      { defaults: LINUX_CONFIG_DEFAULTS },
     );
     expect(config.userAuth).toEqual({
       mode: "proxy-jwt",
@@ -182,7 +188,7 @@ describe("proxy-jwt config", () => {
     expect(fails(raw({ proxy_jwt: pj({ jwks_url: "http://a.example.com/jwks" }) }))).toContain(
       "user_auth.proxy_jwt.jwks_url",
     );
-    expect(parseConfig(raw({ proxy_jwt: pj({ jwks_url: "http://127.0.0.1:9/jwks" }) }), io).userAuth?.mode).toBe(
+    expect(parseConfig(raw({ proxy_jwt: pj({ jwks_url: "http://127.0.0.1:9/jwks" }) }), io, linux).userAuth?.mode).toBe(
       "proxy-jwt",
     );
     expect(fails(raw({ proxy_jwt: pj({ trusted_peers: ["10.0.0.0/99"] }) }))).toContain(

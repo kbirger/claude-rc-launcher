@@ -1,9 +1,35 @@
-// What other features may import from SSH access. A feature imports ssh/ only through this file.
+// What other features may import from SSH access. A feature imports ssh/ only through this file. The platform folders
+// do too: platform/linux/ and platform/windows/ build their SSH wiring from these parts.
 export { publicKeyBlob, publicKeyLine } from "./agentproto";
 export { GrantAgent } from "./node/GrantAgent";
 export type { AgentTransport, ConnectionHandler, RawConnection } from "./node/GrantAgent";
 export type { AccessResult, TargetSummary } from "./node/SshBroker";
 export { MANAGED_KEY_FILE } from "./constants";
-export { LinuxSshdMachine } from "./node/LinuxSshdMachine";
-export { runSshdCommand } from "./node/sshdcommand";
+export { defaultRunAs, defaultSshdReads, runCommand } from "./node/commands";
+export {
+  createPrivateFile,
+  ensureInstanceFolder,
+  ensureTopFolder,
+  listenStaged,
+  MAX_SOCKET_PATH,
+  removeEntry,
+  removeQuietly,
+  stageFits,
+} from "./node/files";
+export type { Chown } from "./node/files";
 export { SshdDropin } from "./node/SshdDropin";
+export type { CommandResult, SshdMachine } from "./node/SshdDropin";
+export type {
+  NodeSsh,
+  NodeSshFactory,
+  NodeSshOptions,
+  SshManagedOptions,
+  SshManagedRoutes,
+  SshNodeOptions,
+} from "./node/types";
+export type { ClientStatus, GrantPlatform, GrantSetup, Owner } from "./node/GrantPlatform";
+export { SSH_SKILL, ensureSkill, skillVersion } from "./node/skill";
+export type { SkillUser } from "./node/skill";
+export { SshBroker } from "./node/SshBroker";
+export { serialSync, withSync } from "./node/syncing";
+export type { SerialSync } from "./node/syncing";

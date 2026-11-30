@@ -3,9 +3,8 @@ import type { ErrorHandler } from "hono";
 import { HostError } from "../../hosts";
 import type { HostClient } from "../../hosts";
 import { LOCAL_HOST } from "../../shared/hostid";
-import { createNodeSsh } from "../node/wiring";
-import type { NodeSsh, NodeSshOptions } from "../node/wiring";
-import { sshManagedApi, sshNodeApi } from "./node";
+import type { NodeSsh, NodeSshFactory, NodeSshOptions } from "../node/types";
+import { sshManagedApi, sshNodeApi, unsupportedSshApi } from "./node";
 
 // The SSH routes of the host `local`, in the hub process: the same routers as a node has, and an in-process client.
 
@@ -50,16 +49,19 @@ export function localHostClient(router: Hono, host = LOCAL_HOST): HostClient {
 }
 
 /**
- * The SSH wiring of the host `local`, for the hub process: `createNodeSsh`, plus a router with the same SSH routes as a
- * node has and an in-process client for them. Linux only: a Windows machine cannot be a hub.
+ * The SSH wiring of the host `local`, for the hub process: the `nodeSsh` factory of the platform driver, plus a router
+ * with the same SSH routes as a node has and an in-process client for them. Linux only: a Windows machine cannot be a
+ * hub.
  */
-export function createLocalSsh(options: LocalSshOptions): LocalSsh {
-  // The folder guard for tests is in `createNodeSsh`.
-  const node = createNodeSsh(options);
+export function createLocalSsh(options: LocalSshOptions & { nodeSsh: NodeSshFactory }): LocalSsh {
+  // The folder guard for tests is in the factory: `createLinuxSsh` on Linux.
+  const { nodeSsh, ...nodeOptions } = options;
+  const node = nodeSsh(nodeOptions);
   const api = new Hono();
   // The same order as a node: the managed routes first, and a path they do not know falls through to the grant router.
   api.route("/ssh", sshManagedApi(node.sshManaged));
-  api.route("/ssh", sshNodeApi(node.ssh));
+  // The Linux factory always gives the grant routes. Without them the routes answer 501, as on a node.
+  api.route("/ssh", node.ssh ? sshNodeApi(node.ssh) : unsupportedSshApi());
   const router = new Hono();
   router.route("/api", api);
   router.onError(options.onError);

@@ -22,7 +22,7 @@ const rules = new ESLint({
       plugins: { "server-layout": serverLayout },
       rules: { "server-layout/file-names": "error" },
     },
-    { files: ["server/src/**/*.ts"], ignores: COMPOSITION_ROOT, rules: { "server-layout/imports": "error" } },
+    { files: ["server/src/**/*.ts"], rules: { "server-layout/imports": "error" } },
   ],
 });
 
@@ -62,7 +62,7 @@ describe("rule (a): another feature only through its index.ts", () => {
     await fails("server/src/sessions/x.ts", 'export * from "../auth/user";', imports, FEATURE);
     await fails("server/src/ssh/node/x.ts", 'import { A } from "../../sessions/Session";', imports, FEATURE);
     await fails("server/src/hosts/api/x.ts", 'import { A } from "../../sessions/api/all";', imports, FEATURE);
-    await fails("server/src/win/x.ts", 'import { A } from "../ssh/node/wiring";', imports, FEATURE);
+    await fails("server/src/platform/windows/x.ts", 'import { A } from "../../ssh/node/files";', imports, FEATURE);
     await fails("server/src/roles.ts", 'import type { A } from "./auth/user";', imports, FEATURE);
   });
 
@@ -90,14 +90,13 @@ describe("rule (a): another feature only through its index.ts", () => {
     await fails("server/src/ssh/hub/stores/deep/X.ts", 'import { A } from "../../../../auth/user";', imports, FEATURE);
   });
 
-  test("an index, shared/, win/, roles.ts and the own feature pass", async () => {
+  test("an index, shared/, roles.ts and the own feature pass", async () => {
     await passes(
       "server/src/sessions/x.ts",
       [
         'import { A } from "../ssh";',
         'import { B } from "../ssh/index";',
         'import { C } from "../shared/HttpError";',
-        'import { D } from "../win/pipe";',
         'import { E } from "../roles";',
         'import { F } from "./Session";',
         'import { G } from "node:fs";',
@@ -164,6 +163,54 @@ describe("rule (d): hub and node code stay apart in ssh/", () => {
   });
 });
 
+describe("rules (i) and (j): the platform folders", () => {
+  const ENTRY = "Only index.ts imports platform/linux";
+  const CROSS = "never import each other";
+
+  test("a composition root file other than the entry points cannot import a platform folder", async () => {
+    await fails("server/src/nodemain.ts", 'import { A } from "./platform/linux";', imports, ENTRY);
+    await fails("server/src/hubmain.ts", 'import { A } from "./platform/windows";', imports, ENTRY);
+    await fails("server/src/app.ts", 'import type { A } from "./platform/linux/index";', imports, ENTRY);
+  });
+
+  test("an entry point imports only the index of its own folder", async () => {
+    await fails("server/src/index.ts", 'import { A } from "./platform/linux/ssh";', imports, ENTRY);
+    await fails("server/src/index.ts", 'import { A } from "./platform/windows";', imports, ENTRY);
+    await fails("server/src/index.win.ts", 'import { A } from "./platform/linux";', imports, ENTRY);
+    await fails("server/src/index.win.ts", 'import { A } from "./platform/windows/ssh";', imports, ENTRY);
+    await passes("server/src/index.ts", 'import { A } from "./platform/linux";');
+    await passes("server/src/index.ts", 'import { A } from "./platform/linux/index";');
+    await passes("server/src/index.win.ts", 'import { A } from "./platform/windows";');
+    await passes("server/src/index.win.ts", 'import { A } from "./platform/windows/index";');
+  });
+
+  test("platform/driver is for the composition root and platform/ only", async () => {
+    await passes("server/src/nodemain.ts", 'import type { PlatformDriver } from "./platform/driver";');
+    await passes("server/src/platform/linux/a.ts", 'import type { PlatformDriver } from "../driver";');
+    await fails("server/src/sessions/x.ts", 'import { A } from "../platform/driver";', imports, ENTRY);
+    await fails(
+      "server/src/sessions/x.ts",
+      'import { A } from "../platform/driver";',
+      imports,
+      "Only the composition root and the files of platform/ import platform/driver",
+    );
+    await fails("server/src/sessions/x.ts", 'import { A } from "../platform/linux";', imports, ENTRY);
+  });
+
+  test("rule (k): a platform folder imports a feature only through its index.ts", async () => {
+    await fails("server/src/platform/linux/x.ts", 'import { A } from "../../instances/types";', imports, FEATURE);
+    await passes("server/src/platform/linux/x.ts", 'import { A } from "../../instances";');
+    await passes("server/src/platform/linux/x.ts", 'import type { A } from "../driver";');
+    await passes("server/src/platform/linux/x.ts", 'import { A } from "../../shared/runner";');
+  });
+
+  test("a platform folder never imports the other one, and may import its own files", async () => {
+    await fails("server/src/platform/linux/a.ts", 'import { A } from "../windows/b";', imports, CROSS);
+    await fails("server/src/platform/windows/a.ts", 'import { A } from "../linux";', imports, CROSS);
+    await passes("server/src/platform/linux/a.ts", 'import { A } from "./b";');
+  });
+});
+
 describe("rule (e): class files have the PascalCase name of their class", () => {
   test("a PascalCase file without its class fails", async () => {
     await fails("server/src/ssh/Foo.ts", "export interface Foo { a: number }", names, "must export the class Foo");
@@ -214,6 +261,8 @@ describe("the real eslint.config.js", () => {
       "server/src/roles.ts",
       "server/src/ssh/hub/SshService.ts",
       "server/src/ssh/hub/stores/deep/X.ts",
+      "server/src/platform/linux/index.ts",
+      "server/src/platform/windows/index.ts",
     ]) {
       expect(await level(file, imports)).toBe(2);
       expect(await level(file, names)).toBe(2);
@@ -221,8 +270,8 @@ describe("the real eslint.config.js", () => {
     }
   });
 
-  test("skips the import rules for the composition root only", async () => {
-    expect(await level("server/src/app.ts", imports)).toBeUndefined();
+  test("turns the import rules on for the composition root too, which exempts itself from (a) to (d)", async () => {
+    expect(await level("server/src/app.ts", imports)).toBe(2);
     expect(await level("server/src/app.ts", "import-x/no-cycle")).toBe(2);
   });
 
@@ -271,13 +320,13 @@ describe("platform rules (g) and (h) with the real eslint.config.js", () => {
   const ALL_PLATFORM = ["process.platform", "process.platform"];
 
   test("a feature file gets an error for each form, at any depth", async () => {
-    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/wiring.ts", "server/src/roles.ts"]) {
+    for (const file of ["server/src/updates/release.ts", "server/src/ssh/node/SshBroker.ts", "server/src/roles.ts"]) {
       expect(await platformProblems(file)).toEqual([...ALL_PATH, ...ALL_PLATFORM].sort());
     }
   });
 
   test("the messages name HostPlatform and PathRules", async () => {
-    const [result] = await real.lintText(code, { filePath: join(root, "server/src/updates/installs.ts") });
+    const [result] = await real.lintText(code, { filePath: join(root, "server/src/updates/release.ts") });
     const texts = result.messages.map((message) => message.message);
 
     expect(texts.filter((text) => text.endsWith(PLATFORM))).toHaveLength(2);
@@ -294,9 +343,9 @@ describe("platform rules (g) and (h) with the real eslint.config.js", () => {
     expect(await platformProblems("server/src/shared/PathRules.ts")).toEqual(ALL_PLATFORM);
   });
 
-  test("win/ may do both", async () => {
-    expect(await platformProblems("server/src/win/pipe.ts")).toEqual([]);
-    expect(await platformProblems("server/src/win/WinInstances.ts")).toEqual([]);
+  test("platform/windows/ may do both", async () => {
+    expect(await platformProblems("server/src/platform/windows/pipe.ts")).toEqual([]);
+    expect(await platformProblems("server/src/platform/windows/WinInstances.ts")).toEqual([]);
   });
 });
 
@@ -376,7 +425,7 @@ describe("platform rules (g) and (h): other import names and other object names"
   ];
 
   test("a feature file gets an error for each form", async () => {
-    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/wiring.ts", "server/src/roles.ts"]) {
+    for (const file of ["server/src/updates/release.ts", "server/src/ssh/node/SshBroker.ts", "server/src/roles.ts"]) {
       expect(await platformProblems(file)).toEqual([...PLATFORM_FORMS, ...PATH_FORMS].sort());
     }
   });
@@ -391,9 +440,9 @@ describe("platform rules (g) and (h): other import names and other object names"
     expect(await platformProblems("server/src/shared/PathRules.ts")).toEqual(PLATFORM_FORMS);
   });
 
-  test("win/ may do both", async () => {
-    expect(await platformProblems("server/src/win/pipe.ts")).toEqual([]);
-    expect(await platformProblems("server/src/win/WinInstances.ts")).toEqual([]);
+  test("platform/windows/ may do both", async () => {
+    expect(await platformProblems("server/src/platform/windows/pipe.ts")).toEqual([]);
+    expect(await platformProblems("server/src/platform/windows/WinInstances.ts")).toEqual([]);
   });
 });
 

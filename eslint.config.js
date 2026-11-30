@@ -4,12 +4,18 @@
 // Server layout rules (server/CLAUDE.md). They apply to server/src only. The tests and cli/ are exempt.
 // - server-layout/imports, in scripts/eslint/serverlayout.js. It resolves each relative import, so the rules hold at
 //   any folder depth and for import(), require() and type import("...") too:
-//   (a) A feature imports another feature only through its index.ts. shared/ and win/ have no index, so
-//       their files are imported directly. The composition root (index.ts, index.win.ts, hubmain.ts,
-//       nodemain.ts, app.ts) is exempt. roles.ts, serve.ts and win/ follow the rule.
+//   (a) A feature imports another feature only through its index.ts. shared/ has no index, so its files are
+//       imported directly. The composition root (index.ts, index.win.ts, hubmain.ts, nodemain.ts, app.ts) is
+//       exempt. roles.ts and serve.ts follow the rule.
 //   (b) shared/ imports nothing outside shared/.
 //   (c) Only the api/ folder of the same feature and the composition root import an api/ file.
 //   (d) In ssh/, hub/ and api/hub.ts never import node/, and node/ and api/node.ts never import hub/.
+//   (i) Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through the folder's
+//       index.ts. The rest of the composition root (nodemain.ts, hubmain.ts, app.ts) imports only platform/driver.
+//       No other file imports platform/driver, except the files of platform/.
+//   (j) platform/linux never imports platform/windows, and platform/windows never imports platform/linux.
+//   (k) A platform folder imports a feature only through its index.ts. It can import shared/ files and
+//       platform/driver. The rule for (a) checks this, because a file of platform/ counts as a feature there.
 // - server-layout/file-names, in the same file:
 //   (e) A PascalCase file exports a class of that name. Every other class of the file is an *Error class.
 //       A lowercase file holds no class other than *Error classes.
@@ -17,10 +23,11 @@
 // - import-x/no-cycle: no import cycle of values in server/src. Type-only imports do not count.
 //
 // Platform rules. They keep the differences between operating systems behind shared/HostPlatform.ts and
-// shared/PathRules.ts. server/test/platform-boundary.test.ts checks the other side: index.ts reaches no Windows file.
-//   (g) Only the composition root, shared/HostPlatform.ts and win/ read process.platform or os.platform, or import
+// shared/PathRules.ts. server/test/platform-boundary.test.ts checks the other side: index.ts reaches no Windows file,
+// index.win.ts reaches no file under platform/linux/, and neither reaches platform/driver.ts as a value.
+//   (g) Only the composition root, shared/HostPlatform.ts and platform/ read process.platform or os.platform, or import
 //       platform from os or process, with or without "node:" (no-restricted-properties and no-restricted-imports).
-//   (h) Only shared/PathRules.ts and win/ use path.win32 or path.posix, or import win32 or posix from path or
+//   (h) Only shared/PathRules.ts and platform/ use path.win32 or path.posix, or import win32 or posix from path or
 //       node:path (no-restricted-properties and no-restricted-imports). .win32 and .posix on an object of another
 //       name count too (no-restricted-syntax).
 // Tests: server/test/eslint-layout.test.ts (it lints with this file, so it fails if a rule or setting goes).
@@ -99,8 +106,8 @@ export default tseslint.config(
     },
     rules: { "server-layout/file-names": "error", "import-x/no-cycle": "error" },
   },
-  // The composition root imports what it wires, so the import rules skip it.
-  { files: ["server/src/**/*.ts"], ignores: COMPOSITION_ROOT, rules: { "server-layout/imports": "error" } },
+  // The composition root imports what it wires. The imports rule skips (a) to (d) for it by itself and applies (i), (j).
+  { files: ["server/src/**/*.ts"], rules: { "server-layout/imports": "error" } },
   // Platform rules (g) and (h). no-restricted-properties and no-restricted-imports carry both, and a later block
   // replaces the options of an earlier one, so each block below lists all the entries that stay restricted for its
   // files. no-restricted-syntax carries rule (h) only.
@@ -130,28 +137,22 @@ export default tseslint.config(
       "no-restricted-syntax": "off",
     },
   },
-  // win/ is the Windows code. It runs only on Windows and uses the Windows path rules directly.
+  // platform/ holds the code of one operating system each. It may read the platform and use the path families.
   {
-    files: ["server/src/win/**/*.ts"],
+    files: ["server/src/platform/**/*.ts"],
     rules: { "no-restricted-properties": "off", "no-restricted-imports": "off", "no-restricted-syntax": "off" },
   },
   // Explicit exceptions to the layout rules. Each one names the file and the reason.
   //
-  // Exception 1, win/ (rule a): win/ is a platform folder with no index.ts. ssh/node/winwiring.ts and
-  // ssh/node/WindowsGrantPlatform.ts import win/ files directly. Only index.win.ts imports winwiring.ts.
-  // win/sshclient.ts imports values from ssh/index.ts, and win/pipe.ts and WinSshControl.ts import types from it. So
-  // ssh and win depend on each other. This is safe only while ssh/index.ts exports nothing that loads
-  // ssh/node/winwiring.ts, ssh/node/WindowsGrantPlatform.ts or a win/ file: that would make a cycle at run time. Never
-  // export a Windows wiring file from ssh/index.ts. OPEN_FOLDERS in scripts/eslint/serverlayout.js holds this exception.
   {
-    // Exception 2: PinnedRoot.ts holds PinnedFile next to PinnedRoot (rule e). PinnedRoot.ts exports PinnedFile
+    // Exception 1: PinnedRoot.ts holds PinnedFile next to PinnedRoot (rule e). PinnedRoot.ts exports PinnedFile
     // as a type only, so that only PinnedRoot.touchedFile builds one after its checks. A test proves that.
     // A file of its own must export the class as a value, and then any file can build one. That is a design change.
     files: ["server/src/sessions/PinnedRoot.ts"],
     rules: { "server-layout/file-names": "off" },
   },
   {
-    // Exception 3:
+    // Exception 2:
     // GrantPlatform.ts holds the GrantPlatform interface, the platform seam of the grant code. The Linux and
     // Windows classes implement it in their own files. It has no class, so rule (e) fails. A rename to a
     // lowercase name or a rule for interface files is an owner decision. The file also breaks the rule of

@@ -1,7 +1,7 @@
 // Lint rules for the server layout in server/CLAUDE.md. eslint.config.js turns them on for server/src.
 //
-// - "imports" checks the import rules (a) to (d). It resolves each relative import against the folder of the file,
-//   so the rules hold at any depth and for any spelling of the path ("./../x", "../../src/x").
+// - "imports" checks the import rules (a) to (d), (i), (j) and (k). It resolves each relative import against the
+//   folder of the file, so the rules hold at any depth and for any spelling of the path ("./../x", "../../src/x").
 //   It reads import and export declarations, import(), require(), import x = require() and type import("...").
 // - "file-names" checks the names of the files: rules (e) and (f).
 
@@ -9,11 +9,15 @@ import { posix } from "node:path";
 
 const SRC = "server/src";
 
-// The files of the composition root. The import rules do not apply to them.
+// The files of the composition root. Rules (a) to (d) do not apply to them. The platform rules (i) and (j) do.
 export const COMPOSITION_ROOT = ["index", "index.win", "hubmain", "nodemain", "app"].map((name) => `${SRC}/${name}.ts`);
 
+// True for a file of the composition root, given as segments below server/src.
+const isRootFile = (fileSegments) =>
+  fileSegments.length === 1 && COMPOSITION_ROOT.some((file) => file.endsWith(`/${fileSegments[0]}`));
+
 // Folders that have no index.ts. A feature imports their files directly.
-const OPEN_FOLDERS = new Set(["shared", "win"]);
+const OPEN_FOLDERS = new Set(["shared"]);
 
 // The path of a file below server/src as segments, or null for a file outside server/src.
 function srcSegments(filename) {
@@ -51,12 +55,41 @@ function sshPart(segments) {
   return null;
 }
 
-// The broken rules for one import, as message ids.
+// The driver folders and the one entry point that may import each of them, through the folder's index.ts.
+const PLATFORM_ENTRY = { linux: "index.ts", windows: "index.win.ts" };
+
+const isOsFolder = (name) => name === "linux" || name === "windows";
+
+// The rules (i) and (j) for one import: the platform folders and platform/driver.ts.
+function platformProblems(fileSegments, target) {
+  const os = isOsFolder(target[1]) ? target[1] : null;
+  const root = isRootFile(fileSegments);
+  const fileOs = fileSegments[0] === "platform" && isOsFolder(fileSegments[1]) ? fileSegments[1] : null;
+
+  if (os) {
+    if (fileOs === os) return [];
+    if (fileOs) return ["platformCross"];
+
+    return fileSegments.length === 1 && fileSegments[0] === PLATFORM_ENTRY[os] && target.length === 2
+      ? []
+      : ["platformEntry"];
+  }
+
+  if (target[1] === "driver" && target.length === 2 && !root && fileSegments[0] !== "platform")
+    return ["platformEntry"];
+
+  return [];
+}
+
+// The broken rules for one import, as message ids. A file of platform/ counts as a feature named platform here, so the
+// feature rule (a) also gives rule (k): a platform folder imports a feature only through its index.ts.
 export function importProblems(fileSegments, specifier) {
   if (!specifier.startsWith(".")) return [];
   const target = targetSegments(fileSegments, specifier);
 
   if (!target) return [];
+  if (target[0] === "platform") return platformProblems(fileSegments, target);
+  if (isRootFile(fileSegments)) return [];
   const own = fileSegments.length > 1 ? fileSegments[0] : null;
   const folder = target[0];
   const problems = [];
@@ -84,7 +117,8 @@ const imports = {
   meta: {
     type: "problem",
     docs: {
-      description: "Import rules of server/CLAUDE.md: features, shared/, api/ and the hub and node parts of ssh/.",
+      description:
+        "Import rules of server/CLAUDE.md: features, shared/, api/, the hub and node parts of ssh/ and the platform folders.",
     },
     schema: [],
     messages: {
@@ -93,6 +127,9 @@ const imports = {
       api: "Only the api/ folder of the same feature and the composition root import an api/ file (server/CLAUDE.md, Imports).",
       hubToNode: "Hub-only code never imports node-only code (server/CLAUDE.md, Imports).",
       nodeToHub: "Node-only code never imports hub-only code (server/CLAUDE.md, Imports).",
+      platformEntry:
+        "Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through its index.ts. Only the composition root and the files of platform/ import platform/driver (server/CLAUDE.md, Imports).",
+      platformCross: "platform/linux and platform/windows never import each other (server/CLAUDE.md, Imports).",
     },
   },
   create(context) {

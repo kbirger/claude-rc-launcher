@@ -8,12 +8,14 @@ import type { OidcClient } from "../../../src/auth/oidc";
 import type { Config } from "../../../src/config/parse";
 import type { HostClient } from "../../../src/hosts/client";
 import { sshHostClient, startHub } from "../../../src/hubmain";
-import type { Instance } from "../../../src/instances/InstanceService";
+import type { Instance } from "../../../src/instances/types";
 import { DEFAULT_ROLES } from "../../../src/roles";
 import { identitiesAnswer, publicKeyBlob } from "../../../src/ssh/agentproto";
 import { FrameReader } from "../../../src/ssh/FrameReader";
+import { createLinuxSsh } from "../../../src/platform/linux/ssh";
 import { TargetStore } from "../../../src/ssh/TargetStore";
 import { noSkill } from "../../support";
+import { testDriver } from "../../testdriver";
 
 const INSTANCE_ID = "0123456789ab";
 const unlock = { method: "passphrase", secret: Buffer.from("correct horse").toString("base64url") };
@@ -101,7 +103,7 @@ async function boot(options: { sshRequests?: boolean; readyTarget?: boolean } = 
     hosts: [],
   } as unknown as Config;
   const hub = await startHub(cfg, {
-    instances: fake,
+    driver: testDriver(cfg, { instances: fake, identityFor: undefined }),
     oidc: stubOidc,
     sshDir,
     deploySkill: noSkill,
@@ -278,6 +280,7 @@ describe("SSH for the hub-local host", () => {
       rmSync(root, { recursive: true, force: true });
     });
     const local = createLocalSsh({
+      nodeSsh: createLinuxSsh,
       cfg: { scope: "user" } as Config,
       instances: { list: () => Promise.resolve([]) } as never,
       events: new NodeEvents(),
@@ -386,6 +389,7 @@ describe("SSH for the hub-local host", () => {
     const { onError } = await import("../../../src/app");
     expect(() =>
       createLocalSsh({
+        nodeSsh: createLinuxSsh,
         cfg: {} as Config,
         instances: {} as never,
         events: new NodeEvents(),
