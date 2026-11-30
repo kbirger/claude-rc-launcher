@@ -146,7 +146,7 @@ function linuxChains(entry: SrcFile): string[] {
 // The Linux files that index.win.ts still reaches. Each task of the platform-folders refactor that moves one of
 // them under platform/linux/ or cuts its import from the Windows side removes its entry. The list ends empty and
 // then goes away. Until then this test fails when a file leaves the walk, so no entry stays by mistake.
-const LINUX_DEBT: readonly string[] = ["sessions/background/LinuxBackground.ts", "sessions/background/linux.ts"];
+const LINUX_DEBT: readonly string[] = [];
 
 describe("the platform boundary", () => {
   test("index.win.ts reaches no file under platform/linux/", () => {
