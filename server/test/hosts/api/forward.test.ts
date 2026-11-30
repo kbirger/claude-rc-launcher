@@ -17,6 +17,9 @@ import { VERSION } from "../../../src/shared/version";
 import type { UpdateReport } from "../../../src/updates/serviceupdate";
 import { UpdateRecord } from "../../../src/updates/UpdateRecord";
 
+/** SSH requests work on the node of these tests. */
+const sshUsable = () => Promise.resolve(true);
+
 const ID = "0123456789ab";
 const inst = { id: ID, path: "/srv/p", name: "n", state: "active", startedAt: null };
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "rc-hosts-"));
@@ -68,7 +71,7 @@ async function startNode(id: string, over: { secret?: string; cloner?: Cloner; c
     logs: async (_id: string, n: number) => `${id} log ${n}`,
   };
   const up = fakeUpdater();
-  const app = createNodeApp({ cfg: { name: id, roots: [root] } as unknown as Config, instances: svc, auth: nodeAuth({ hubKeys: [], selfFingerprint: "sha256:test", secretHashes: [sec.sha256] }), update: up.update, ...(over.cloner ? { cloner: over.cloner } : {}), ...(over.clientVersions ? { clientVersions: over.clientVersions } : {}) });
+  const app = createNodeApp({ sshUsable, cfg: { name: id, roots: [root] } as unknown as Config, instances: svc, auth: nodeAuth({ hubKeys: [], selfFingerprint: "sha256:test", secretHashes: [sec.sha256] }), update: up.update, ...(over.cloner ? { cloner: over.cloner } : {}), ...(over.clientVersions ? { clientVersions: over.clientVersions } : {}) });
   const seen: Headers[] = [];
   const delayNodeMs = { value: 0 };
   const server = Bun.serve({
@@ -90,7 +93,7 @@ async function startNode(id: string, over: { secret?: string; cloner?: Cloner; c
 
 function hub(hosts: HostConfig[], clients: Map<string, HostClient>, o: { probeTimeoutMs?: number; requestTimeoutMs?: number; clientVersions?: () => Promise<{ path: string; version?: string }[]>; update?: { run(release?: string): Promise<UpdateReport> }; updates?: UpdateRecord } = {}) {
   const cfg = { name: "box", hosts, roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config;
-  return createApp({ cfg, instances: localSvc, userAuth, hostClients: clients, ...o });
+  return createApp({ sshUsable, cfg, instances: localSvc, userAuth, hostClients: clients, ...o });
 }
 const get = (app: any, p: string, headers: Record<string, string> = {}) => app.request(p, { headers });
 
@@ -204,7 +207,7 @@ describe("live host registry", () => {
     const b = await startNode("pi");
     const registry = await HostRegistry.load({ stateDir: tmp(), hosts: [a.host], clients: new Map([["nas", a.client]]), makeClient: () => b.client });
     const cfg = { name: "box", hosts: [a.host], roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config;
-    const app = createApp({ cfg, instances: localSvc, userAuth, hosts: registry });
+    const app = createApp({ sshUsable, cfg, instances: localSvc, userAuth, hosts: registry });
     expect((await (await get(app, "/api/hosts")).json()).map((h: any) => [h.id, h.source])).toEqual([["local", undefined], ["nas", "config"]]);
     expect((await get(app, "/api/hosts/pi/instances")).status).toBe(404);
     await registry.add(b.host);
@@ -457,7 +460,7 @@ describe("audit", () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "hub-local-"));
     const cfg = { name: "box", hosts: [], roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config;
     const instances = { ...localSvc, claudeHome: async () => ({ path: "/srv/p", home, identity: { home, path: "/usr/bin", uid: process.getuid?.(), gid: process.getgid?.() } }) };
-    const app = createApp({ cfg, instances, userAuth, hostClients: new Map() });
+    const app = createApp({ sshUsable, cfg, instances, userAuth, hostClients: new Map() });
     const r = await app.request(`/api/hosts/local/instances/${ID}/permissions/rules`, { method: "POST", headers: JSON_H, body: JSON.stringify({ scope: "user", list: "allow", rule: "Bash(git *)", expectedHash: null }) });
     expect(r.status).toBe(200);
     expect(logged.filter((l) => l.includes("rule="))).toEqual([`audit caller=kir instance=${ID} scope=user action=add list=allow rule="Bash(git *)" status=200 nudge=off`]);
@@ -667,7 +670,7 @@ describe("clone, repo list and login forwarding", () => {
       const n = await startNode("nas", { cloner: f.cloner });
       const registry = await HostRegistry.load({ stateDir: tmp(), hosts: [n.host], clients: new Map([["nas", n.client]]), makeClient: () => n.client });
       const cli = { issuer: "i", clientId: "c", auth: (async (c: any, next: any) => (c.set("user", { sub: "u1", username: "kir", role: "admin" }), next())) as MiddlewareHandler, makeClient: () => n.client, enrollment: { hubKeys: [] } };
-      const app = createApp({ cfg: { name: "box", hosts: [n.host], roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config, instances: localSvc, userAuth, hosts: registry, cli: cli as any });
+      const app = createApp({ sshUsable, cfg: { name: "box", hosts: [n.host], roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config, instances: localSvc, userAuth, hosts: registry, cli: cli as any });
       const base = `${prefix}/nas`;
       const clone = await send(app, "POST", `${base}/clone`, { repo: "o/r", parent: "/p", user: "alice", evil: 1 });
       expect(clone.status).toBe(202);
@@ -734,7 +737,7 @@ describe("clone, repo list and login forwarding", () => {
 
   test("local rejects a bad clone body the same way", async () => {
     const f = fakeCloner();
-    const app = createApp({ cfg: { name: "box", hosts: [], roots: ["/srv"] } as unknown as Config, instances: localSvc, userAuth, cloner: f.cloner });
+    const app = createApp({ sshUsable, cfg: { name: "box", hosts: [], roots: ["/srv"] } as unknown as Config, instances: localSvc, userAuth, cloner: f.cloner });
     const bad = JSON.stringify({ repo: "o/r" });
     const local = await send(app, "POST", "/api/hosts/local/clone", bad);
     const remote = await send(hub([hostCfg("nas")], new Map([["nas", recorder().client]])), "POST", "/api/hosts/nas/clone", bad);

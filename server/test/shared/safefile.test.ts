@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HostPlatform } from "../../src/shared/HostPlatform";
 import { FileConflict, FileRefused, MAX_FILE_BYTES, readUserFile, writeUserFile } from "../../src/shared/safefile";
 import { rejection, defined } from "../support";
 
@@ -110,6 +111,40 @@ describe("readUserFile with an expected place", () => {
       expect(fileRead).toEqual({ kind: "invalid", reason: "it is not at the expected place" });
     },
   );
+});
+
+describe("readUserFile asks the host for the place of the handle", () => {
+  test("the fd of the opened file goes to host.fdPath", async () => {
+    const file = join(await realpath(dir), "a.json");
+    await writeFile(file, "{}");
+    const seen: number[] = [];
+
+    const host = HostPlatform.of("linux").with({
+      fdPath: (fd) => {
+        seen.push(fd);
+        return Promise.resolve(file);
+      },
+    });
+
+    expect((await readUserFile(file, { expectedPath: file, host })).kind).toBe("ok");
+    expect(seen.length).toBe(1);
+    expect(seen[0]).toBeGreaterThan(2);
+  });
+  test("another path from host.fdPath is invalid", async () => {
+    const file = join(await realpath(dir), "a.json");
+    await writeFile(file, "{}");
+    const host = HostPlatform.of("linux").with({ fdPath: () => Promise.resolve("/elsewhere") });
+    expect(await readUserFile(file, { expectedPath: file, host })).toEqual({
+      kind: "invalid",
+      reason: "it is not at the expected place",
+    });
+  });
+  test("a host without fdPath does not check the place", async () => {
+    const file = join(await realpath(dir), "a.json");
+    await writeFile(file, "{}");
+    const host = HostPlatform.of("darwin");
+    expect((await readUserFile(file, { expectedPath: "/elsewhere", host })).kind).toBe("ok");
+  });
 });
 
 describe("readUserFile with follow", () => {

@@ -5,6 +5,7 @@ import path from "node:path";
 import { sha256 } from "../../src/updates/release";
 import type { RunResult } from "../../src/updates/release";
 import {
+  clientsOf,
   createClientVersions,
   createServiceUpdater,
   findClients,
@@ -56,12 +57,6 @@ describe("findClients", () => {
     const sys = fs(["/usr/bin/claude-rc"]);
     expect(findClients({ ...sys, pathEnv: "/usr/bin", homes: [], registered: [] })).toEqual(["/usr/bin/claude-rc"]);
   });
-  test("Windows: a quoted PATH segment is unquoted", () => {
-    const item = "C:\\Program Files\\x\\claude-rc.exe";
-    expect(
-      findClients({ ...fs([item]), platform: "win32", pathEnv: 'C:\\Windows; "C:\\Program Files\\x" ', homes: [] }),
-    ).toEqual([item]);
-  });
   test("registered paths come first, then scanned ones, each real file once", () => {
     const sys = fs(["/opt/a/claude-rc", "/usr/bin/claude-rc", "/root/.local/bin/claude-rc"]);
     expect(
@@ -72,44 +67,6 @@ describe("findClients", () => {
         registered: ["/opt/a/claude-rc", "/usr/bin/claude-rc", "/gone/claude-rc"],
       }),
     ).toEqual(["/opt/a/claude-rc", "/usr/bin/claude-rc", "/root/.local/bin/claude-rc"]);
-  });
-  test("Windows: PATH is split on ; and claude-rc.exe is looked up in each directory", () => {
-    const sys = fs(["C:\\tools\\claude-rc.exe"]);
-    expect(findClients({ ...sys, platform: "win32", pathEnv: "C:\\Windows;C:\\tools", homes: ["/root"] })).toEqual([
-      "C:\\tools\\claude-rc.exe",
-    ]);
-  });
-  test("Windows: Program Files is searched without a PATH entry", () => {
-    const item = "C:\\Program Files\\claude-rc\\claude-rc.exe";
-    expect(
-      findClients({ ...fs([item]), platform: "win32", pathEnv: "", homes: [], programFiles: "C:\\Program Files" }),
-    ).toEqual([item]);
-  });
-  test("Windows: both Program Files defaults are found without a PATH entry, each real file once", () => {
-    const item = "C:\\Program Files\\claude-rc\\bin\\claude-rc.exe";
-    const entry = "C:\\Program Files\\claude-rc\\claude-rc.exe";
-    const base = { platform: "win32", pathEnv: "", homes: [], programFiles: "C:\\Program Files" };
-    expect(findClients({ ...fs([item]), ...base })).toEqual([item]);
-    expect(findClients({ ...fs([entry]), ...base })).toEqual([entry]);
-    expect(findClients({ ...fs([item, entry]), ...base })).toEqual([item, entry]);
-    expect(findClients({ ...fs([item, entry]), ...base, registered: [item] })).toEqual([item, entry]);
-  });
-  test("Windows: registered paths are deduplicated without regard to case", () => {
-    const item = "C:\\Program Files\\claude-rc\\claude-rc.exe";
-    const entry = {
-      exists: (file: string) => file.toLowerCase() === item.toLowerCase(),
-      realpath: (file: string) => file,
-    };
-    expect(
-      findClients({
-        ...entry,
-        platform: "win32",
-        pathEnv: "",
-        homes: [],
-        programFiles: "C:\\Program Files",
-        registered: ["c:\\program files\\claude-rc\\CLAUDE-RC.exe"],
-      }),
-    ).toEqual(["c:\\program files\\claude-rc\\CLAUDE-RC.exe"]);
   });
   test("finds the first copy on PATH, like which", () => {
     const sys = fs(["/usr/bin/claude-rc", "/bin/claude-rc"]);
@@ -585,6 +542,9 @@ describe("watchdogScript in a real shell", () => {
 });
 
 describe("createClientVersions", () => {
+  const create = (env: UpdateEnv, options: { now?: () => number } = {}) =>
+    createClientVersions(env, { clients: () => clientsOf(env), ...options });
+
   const make = (answers: Record<string, string | null>) => {
     const calls: string[][] = [];
     const env = {
@@ -606,48 +566,25 @@ describe("createClientVersions", () => {
   const item = "/usr/local/bin/claude-rc";
   const entry = "/root/.local/bin/claude-rc";
 
-  test("a registered path with spaces is passed to the run as one argument", async () => {
-    const value = "C:\\Program Files\\claude-rc\\claude-rc.exe";
-    const calls: string[][] = [];
-    const env = {
-      platform: "win32",
-      pathEnv: "",
-      homes: [],
-      exists: (file: string) => file === value,
-      realpath: (file: string) => file,
-      registeredClients: () => [value],
-      run: () => ({ code: 1, stdout: "", stderr: "" }),
-      runAsync: (args: string[]) => {
-        calls.push(args);
-        return Promise.resolve({ code: 0, stdout: "claude-rc 0.9.1\n", stderr: "" });
-      },
-    } as unknown as UpdateEnv;
-    expect(await createClientVersions(env)()).toEqual([{ path: value, version: "0.9.1" }]);
-    expect(calls).toEqual([[value, "--version"]]);
-  });
   test("one copy gives its version", async () => {
-    expect(await createClientVersions(make({ [item]: "claude-rc 0.8.2\n" }).env)()).toEqual([
-      { path: item, version: "0.8.2" },
-    ]);
+    expect(await create(make({ [item]: "claude-rc 0.8.2\n" }).env)()).toEqual([{ path: item, version: "0.8.2" }]);
   });
   test("a copy that exits 1 has no version", async () => {
-    expect(await createClientVersions(make({ [item]: null }).env)()).toEqual([{ path: item }]);
+    expect(await create(make({ [item]: null }).env)()).toEqual([{ path: item }]);
   });
   test("two copies give two entries", async () => {
-    expect(
-      await createClientVersions(make({ [item]: "claude-rc 0.8.2\n", [entry]: "claude-rc 0.8.0\n" }).env)(),
-    ).toEqual([
+    expect(await create(make({ [item]: "claude-rc 0.8.2\n", [entry]: "claude-rc 0.8.0\n" }).env)()).toEqual([
       { path: item, version: "0.8.2" },
       { path: entry, version: "0.8.0" },
     ]);
   });
   test("no copy gives an empty list", async () => {
-    expect(await createClientVersions(make({}).env)()).toEqual([]);
+    expect(await create(make({}).env)()).toEqual([]);
   });
   test("a second call within the ttl runs no command, and one after it does", async () => {
     const { env, calls } = make({ [item]: "claude-rc 0.8.2\n" });
     let value = 1_000;
-    const get = createClientVersions(env, { now: () => value });
+    const get = create(env, { now: () => value });
     await get();
     expect(calls.length).toBe(1);
     value += 59_000;
@@ -673,7 +610,7 @@ describe("createClientVersions", () => {
         return new Promise((res) => (release = res));
       },
     } as unknown as UpdateEnv;
-    const get = createClientVersions(env);
+    const get = create(env);
     const p1 = get();
     const p2 = get();
     await Bun.sleep(0);
@@ -684,7 +621,7 @@ describe("createClientVersions", () => {
   });
   test("reset makes the next call ask again", async () => {
     const { env, calls } = make({ [item]: "claude-rc 0.8.2\n" });
-    const get = createClientVersions(env, { now: () => 1_000 });
+    const get = create(env, { now: () => 1_000 });
     await get();
     get.reset();
     await get();
@@ -707,7 +644,7 @@ describe("createClientVersions", () => {
           : Promise.resolve({ code: 0, stdout: answer, stderr: "" });
       },
     } as unknown as UpdateEnv;
-    const get = createClientVersions(env, { now: () => 1_000 });
+    const get = create(env, { now: () => 1_000 });
     const old = get();
     await Bun.sleep(0);
     get.reset();
@@ -729,7 +666,7 @@ describe("createClientVersions", () => {
       realpath: (file: string) => file,
       run: () => ({ code: 0, stdout: "claude-rc 1.0.0\n", stderr: "" }),
     } as unknown as UpdateEnv;
-    const get = createClientVersions(env);
+    const get = create(env);
     expect((await rejection(get())).message).toContain("fs broke");
     expect(await get()).toEqual([{ path: item, version: "1.0.0" }]);
   });

@@ -5,6 +5,9 @@ import type { UserAuthStrategy } from "../src/auth/user";
 import type { Config } from "../src/config/parse";
 import { requiredRole } from "../src/roles";
 
+/** SSH requests work on the node of these tests. */
+const sshUsable = () => Promise.resolve(true);
+
 const cfg = {
   mode: "hub",
   name: "h",
@@ -38,6 +41,7 @@ const byHeader: UserAuthStrategy = {
 
 const mk = () =>
   createApp({
+    sshUsable,
     cfg,
     instances,
     userAuth: byHeader,
@@ -210,6 +214,7 @@ describe("enforcement", () => {
   });
   test("the page itself loads for any role", async () => {
     const app = createApp({
+      sshUsable,
       cfg,
       instances,
       userAuth: byHeader,

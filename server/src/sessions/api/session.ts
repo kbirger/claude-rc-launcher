@@ -41,21 +41,19 @@
  */
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { posix, win32 as win32Path } from "node:path";
 import type { Instances } from "../../instances";
 import { downloadHeaders } from "../../shared/disposition";
 import { HttpError } from "../../shared/HttpError";
+import { PathRules } from "../../shared/PathRules";
 import { PathError } from "../../shared/paths";
 import { bunRunner } from "../../shared/runner";
 import type { Runner } from "../../shared/runner";
-import { powershellProcess, winStopPid } from "../../win/background";
-import { linuxStopper, userRunner } from "../background/linux";
 import type { BackgroundResult, startBackground as startBackgroundDefault } from "../background/start";
 import type { stopSession as stopSessionDefault } from "../background/stop";
-import type { ClaudeRun } from "../background/types";
+import type { BackgroundPlatform } from "../background/types";
 import type { openDownload as openDownloadDefault, previewIn as previewInDefault } from "../files";
 import { findSessionProcess } from "../live";
-import type { LiveInfo, LiveProcess } from "../live";
+import type { LiveInfo } from "../live";
 import type { PinnedRoot } from "../PinnedRoot";
 import type { Session } from "../Session";
 import { SessionCatalog } from "../SessionCatalog";
@@ -91,6 +89,8 @@ export interface SessionApiDeps {
   run?: Runner;
   /** One catalog for the whole app, so that every router shares one name cache. Without it, the options above build one. */
   sessions?: SessionCatalog;
+  /** The platform pieces of background sessions. Without it, the background routes answer 501. */
+  backgroundPlatform?: BackgroundPlatform;
   /** Replace the background start sequence (tests). Defaults to startBackground. */
   background?: typeof startBackgroundDefault;
   /** Replace the background stop sequence (tests). Defaults to stopSession. */
@@ -145,8 +145,7 @@ export function sessionApi(deps: SessionApiDeps): Hono {
   const catalog = deps.sessions ?? new SessionCatalog(catalogOptions(deps));
   const platform = catalog.platform;
   const run = deps.run ?? bunRunner;
-  const win = platform === "win32";
-  const pathApi = win ? win32Path : posix;
+  const pathApi = PathRules.for(platform);
   const hono = new Hono();
 
   const { home, sessionOf } = sessionLookup(instances, catalog);
@@ -199,7 +198,7 @@ export function sessionApi(deps: SessionApiDeps): Hono {
   /**
    * The pieces that the start and the stop of a background session share. They depend on the platform of the node:
    * the Claude Code runner, the live process lookup, the checked signal stop and the lock key. 501 when this host
-   * has no Claude Code program or no way to run it. `ensureDaemon` is set on Linux only.
+   * has no Claude Code program or no BackgroundPlatform that can run it. `ensureDaemon` is set on Linux only.
    */
   function backgroundPieces(target: Awaited<ReturnType<typeof home>>, sessionId: string) {
     const unavailable = new HttpError(501, "Background sessions are not available on this host.");
@@ -210,47 +209,17 @@ export function sessionApi(deps: SessionApiDeps): Hono {
     const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
     const lockKey = `${target.home}\u0000${sessionId}`;
 
-    if (platform === "linux" && target.identity && instances.ensureDaemon) {
-      const user = target.user;
-      const ensure = instances.ensureDaemon.bind(instances);
-
-      return {
-        findProcess,
-        lockKey,
-        run: userRunner(target.identity, claudeBin),
-        // The signal goes as the instance user, and only to Claude Code of that user.
-        stopPid: linuxStopper({ identity: target.identity, claudeBin, run, stillLive, sleep }),
-        ensureDaemon: () => ensure(user),
-        ownDaemonFails: true,
-      };
-    }
-
-    if (platform === "win32" && instances.backgroundRunner) {
-      let claudeRun: ClaudeRun;
-
-      try {
-        claudeRun = instances.backgroundRunner();
-      } catch {
-        throw unavailable;
-      }
-
-      return {
-        findProcess,
-        lockKey,
-        run: claudeRun,
-        // Only claude.exe of the service account, with the start time of the live file, is killed.
-        stopPid: (proc: LiveProcess) =>
-          winStopPid(proc, {
-            query: powershellProcess(run),
-            owner: instances.backgroundOwner?.(),
-            kill: (pid) => process.kill(pid),
-            stillLive,
-            sleep,
-          }),
-        ownDaemonFails: false,
-      };
-    }
-
+    const pieces = deps.backgroundPlatform?.pieces(
+      {
+        home: target.home,
+        claudeBin,
+        ...(target.user ? { user: target.user } : {}),
+        ...(target.identity ? { identity: target.identity } : {}),
+      },
+      instances,
+      { stillLive, sleep, run },
+    );
+    if (pieces) return { ...pieces, findProcess, lockKey };
     throw unavailable;
   }
 

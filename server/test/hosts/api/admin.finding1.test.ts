@@ -93,6 +93,7 @@ describe("finding 1: a credential sent to a new host cannot be replayed against 
       logs: () => Promise.resolve(""),
     };
     const nodeApp = createNodeApp({
+      sshUsable: () => Promise.resolve(true),
       cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,
       instances: svc,
       auth: nodeAuth({

@@ -22,11 +22,17 @@ describe("sshRequests", () => {
 });
 
 describe("settingsHelpFor", () => {
-  test("a Linux node offers the SSH setting", () => {
-    expect(settingsHelpFor("linux")).toEqual(SETTINGS_HELP);
+  test("a node where SSH works offers the SSH setting", () => {
+    expect(settingsHelpFor(true)).toEqual(SETTINGS_HELP);
   });
-  test("a Windows node leaves the SSH setting out, because the hub refuses it there", () => {
-    expect(settingsHelpFor("win32").settings.map((setting) => setting.key)).toEqual(["createSession", "spawnMode"]);
+  test("a node where SSH does not work leaves the SSH setting out, because the hub refuses it there", () => {
+    expect(settingsHelpFor(false).settings.map((setting) => setting.key)).toEqual(["createSession", "spawnMode"]);
+  });
+  test("the help offers sshRequests when SSH works", () => {
+    expect(settingsHelpFor(true).settings.some((setting) => setting.key === "sshRequests")).toBe(true);
+  });
+  test("the help hides sshRequests when SSH does not work", () => {
+    expect(settingsHelpFor(false).settings.some((setting) => setting.key === "sshRequests")).toBe(false);
   });
 });
 

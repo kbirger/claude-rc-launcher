@@ -1,21 +1,24 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sshRequest, sshTargets } from "../../../../cli/src/sshcmd";
-import { onError } from "../../../src/app";
+import { createNodeApp, onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instance, Instances } from "../../../src/instances/InstanceService";
 import { sshNodeApi } from "../../../src/ssh/api/node";
+import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
-import { createNodeSsh } from "../../../src/ssh/node/wiring";
+import { createWindowsSsh } from "../../../src/ssh/node/winwiring";
 import type { SshClientCheck } from "../../../src/win/sshclient";
 import { WinSshBridge } from "../../../src/win/WinSshBridge";
 import { defined } from "../../support";
+import { FakeSshd } from "./fakesshd";
 
 const cfg = { mode: "node", name: "win", roots: ["C:\\srv"], scope: "system", serviceUser: "svc" } as unknown as Config;
 const ID1 = "0123456789ab";
@@ -107,12 +110,11 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
   function make(client: () => Promise<SshClientCheck>) {
     const bridge = new WinSshBridge();
     const events = new NodeEvents();
-    const node = createNodeSsh({
+    const node = createWindowsSsh({
       cfg,
       instances: fakeInstances([instance(ID1, true), instance(ID2, false)]),
       events,
       dir,
-      platform: "win32",
       bridge,
       winClient: client,
       log: () => {},
@@ -239,12 +241,11 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
       [off("No SSH client is installed"), 0],
     ] as const) {
       const deployed: string[] = [];
-      const node = createNodeSsh({
+      const node = createWindowsSsh({
         cfg: { ...cfg, serviceHome: "C:/Users/svc", servicePath: "" } as Config,
         instances: fakeInstances([]),
         events: new NodeEvents(),
         dir,
-        platform: "win32",
         bridge: new WinSshBridge(),
         winClient: client,
         deploySkill: (user) => {
@@ -261,12 +262,11 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
 
   test("a failed start offers no setting and hands out no variables", async () => {
     const bridge = new WinSshBridge();
-    const node = createNodeSsh({
+    const node = createWindowsSsh({
       cfg,
       instances: fakeInstances([instance(ID1, true)]),
       events: new NodeEvents(),
       dir,
-      platform: "win32",
       bridge,
       winClient: good,
       winTransports: {
@@ -280,5 +280,80 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
     expect(await defined(node.sshUsable)()).toBe(false);
     expect(await bridge.refusal()).toBe("SSH requests are not ready on this node");
     await node.stop();
+  });
+});
+
+describe("a Windows node with SSH turned off", () => {
+  const auth: MiddlewareHandler = async (context, next) => {
+    if (context.req.header("authorization") !== "Bearer ok") return context.json({ error: "unauthorized" }, 401);
+    await next();
+  };
+
+  function build(list: Instance[] = [], extra: Partial<Parameters<typeof createWindowsSsh>[0]> = {}) {
+    return createWindowsSsh({
+      cfg,
+      instances: fakeInstances(list),
+      events: new NodeEvents(),
+      bridge: new WinSshBridge(),
+      winEnabled: false,
+      dir,
+      ...extra,
+    });
+  }
+
+  test("has no grant routes and answers 501, but keeps the managed routes", async () => {
+    const ssh = build([], { dir });
+    const app = createNodeApp({
+      cfg,
+      instances: ssh.instances,
+      sshUsable: ssh.sshUsable,
+      auth,
+      ...(ssh.ssh ? { ssh: ssh.ssh } : {}),
+      sshManaged: ssh.sshManaged,
+    });
+    app.onError(onError);
+    expect(ssh.ssh).toBeUndefined();
+    expect(ssh.sshManaged.identityFor).toBeUndefined();
+    expect((await app.request("/api/ssh/status", { headers: { authorization: "Bearer ok" } })).status).toBe(501);
+    // The managed routes work: a missing host key file is a 404 of the route, not a 501.
+    const hostkey = await app.request("/api/ssh/hostkey", { headers: { authorization: "Bearer ok" } });
+    expect(hostkey.status).not.toBe(501);
+  });
+
+  test("opens no socket and touches no folder", async () => {
+    const ssh = build([instance(ID1, true)], { dir });
+    await ssh.start();
+    expect(existsSync(dir)).toBe(false);
+    await ssh.stop();
+  });
+
+  test("reports SSH as not usable", async () => {
+    expect(await build().sshUsable()).toBe(false);
+  });
+
+  test("deploys nothing", async () => {
+    const calls: string[] = [];
+    const ssh = build([instance(ID1, false)], {
+      deploySkill: (user) => {
+        calls.push(user.name);
+        return Promise.resolve("written");
+      },
+    });
+    await ssh.start();
+    await ssh.skillsSettled();
+    expect(calls).toEqual([]);
+  });
+
+  test("start does not check sshd", async () => {
+    const fake = new FakeSshd();
+    const ssh = build([], { dir, sshd: new SshdDropin(fake) });
+    await ssh.start();
+    await ssh.sshdSettled();
+    expect(fake.calls).toEqual([]);
+    await ssh.stop();
+  });
+
+  test("settles the sshd check at once", async () => {
+    await build().sshdSettled();
   });
 });

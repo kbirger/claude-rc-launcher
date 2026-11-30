@@ -7,7 +7,8 @@ import serverLayout, { COMPOSITION_ROOT } from "../../scripts/eslint/serverlayou
 
 // The layout rules of eslint.config.js. The rule cases lint virtual files with the plugin alone, which is fast and
 // needs no type information. The config cases read the real eslint.config.js, and the cycle cases lint real files
-// through it, so a test fails when a rule or a setting goes from that file.
+// through it, so a test fails when a rule or a setting goes from that file. The platform cases lint new code under the
+// path of a file that exists, through the real config, because the type-aware parser needs a file of the project.
 
 const root = join(import.meta.dir, "..", "..");
 
@@ -229,6 +230,170 @@ describe("the real eslint.config.js", () => {
     expect(await level("server/src/sessions/PinnedRoot.ts", names)).toBe(0);
     expect(await level("server/src/ssh/node/GrantPlatform.ts", names)).toBe(0);
     expect(await level("server/src/sessions/PinnedRoot.ts", imports)).toBe(2);
+  });
+});
+
+describe("platform rules (g) and (h) with the real eslint.config.js", () => {
+  // Each form that the two rules forbid, once.
+  const code = [
+    'import path from "node:path";',
+    'import { posix, win32 } from "node:path";',
+    "",
+    "export const platformName = process.platform;",
+    "const { platform } = process;",
+    "export const separators = [platform, path.posix.sep, path.win32.sep, posix.sep, win32.sep];",
+    "",
+  ].join("\n");
+
+  const PLATFORM = "Read the platform through shared/HostPlatform.ts or shared/PathRules.ts.";
+  const PATH = "Use PathRules.";
+
+  // The broken platform rules, as short names. A parse error fails the test, so an empty list means no error.
+  const platformProblems = async (file: string): Promise<string[]> => {
+    const [result] = await real.lintText(code, { filePath: join(root, file) });
+    const messages = result.messages;
+
+    expect(messages.filter((message) => message.ruleId === null)).toEqual([]);
+
+    return messages
+      .filter((message) => message.ruleId === "no-restricted-properties" || message.ruleId === "no-restricted-imports")
+      .map((message) => {
+        const name = /^'([\w.]+)'/.exec(message.message)?.[1] ?? message.message;
+        const text = message.message.endsWith(PLATFORM) || message.message.endsWith(PATH) ? "" : " (other text)";
+
+        return `${message.ruleId === "no-restricted-imports" ? "import " : ""}${name}${text}`;
+      })
+      .sort();
+  };
+
+  const ALL_PATH = ["import posix", "import win32", "path.posix", "path.win32"];
+  // process.platform and the destructured { platform } of process.
+  const ALL_PLATFORM = ["process.platform", "process.platform"];
+
+  test("a feature file gets an error for each form, at any depth", async () => {
+    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/wiring.ts", "server/src/roles.ts"]) {
+      expect(await platformProblems(file)).toEqual([...ALL_PATH, ...ALL_PLATFORM].sort());
+    }
+  });
+
+  test("the messages name HostPlatform and PathRules", async () => {
+    const [result] = await real.lintText(code, { filePath: join(root, "server/src/updates/installs.ts") });
+    const texts = result.messages.map((message) => message.message);
+
+    expect(texts.filter((text) => text.endsWith(PLATFORM))).toHaveLength(2);
+    expect(texts.filter((text) => text.endsWith(PATH))).toHaveLength(4);
+  });
+
+  test("the composition root and HostPlatform.ts may read process.platform, but not the path families", async () => {
+    for (const file of [...COMPOSITION_ROOT, "server/src/shared/HostPlatform.ts"]) {
+      expect(await platformProblems(file)).toEqual(ALL_PATH);
+    }
+  });
+
+  test("PathRules.ts may use the path families, but not read process.platform", async () => {
+    expect(await platformProblems("server/src/shared/PathRules.ts")).toEqual(ALL_PLATFORM);
+  });
+
+  test("win/ may do both", async () => {
+    expect(await platformProblems("server/src/win/pipe.ts")).toEqual([]);
+    expect(await platformProblems("server/src/win/WinInstances.ts")).toEqual([]);
+  });
+});
+
+describe("platform rules (g) and (h): other import names and other object names", () => {
+  // The forms that the first list of rules missed: os.platform, the platform import of os and process, the path
+  // families from the bare path module, and .win32 or .posix on an object that is not named path.
+  const code = [
+    'import os from "node:os";',
+    'import { platform as osPlatform } from "node:os";',
+    'import { platform as bareOsPlatform } from "os";',
+    'import { platform as processPlatform } from "node:process";',
+    'import { platform as bareProcessPlatform } from "process";',
+    'import { posix as barePosix, win32 as bareWin32 } from "path";',
+    'import nodePath from "node:path";',
+    "",
+    "export const forms = [",
+    "  os.platform(),",
+    "  osPlatform(),",
+    "  bareOsPlatform(),",
+    "  processPlatform,",
+    "  bareProcessPlatform,",
+    "  barePosix.sep,",
+    "  bareWin32.sep,",
+    "  nodePath.posix.sep,",
+    "  nodePath.win32.sep,",
+    "];",
+    "",
+  ].join("\n");
+  const lines = code.split("\n");
+
+  const PLATFORM = "Read the platform through shared/HostPlatform.ts or shared/PathRules.ts.";
+  const PATH = "Use PathRules.";
+  const RULES = ["no-restricted-properties", "no-restricted-imports", "no-restricted-syntax"];
+
+  // Each problem of the three rules as a short name and the family of its message. no-restricted-syntax has no name in
+  // its message, so its name is the code that it reports.
+  const platformProblems = async (file: string): Promise<string[]> => {
+    const [result] = await real.lintText(code, { filePath: join(root, file) });
+    const messages = result.messages;
+
+    expect(messages.filter((message) => message.ruleId === null)).toEqual([]);
+
+    return messages
+      .filter((message) => message.ruleId !== null && RULES.includes(message.ruleId))
+      .map((message) => {
+        const family = message.message.endsWith(PLATFORM)
+          ? "platform"
+          : message.message.endsWith(PATH)
+            ? "path"
+            : "other text";
+
+        if (message.ruleId === "no-restricted-syntax") {
+          const text = lines[message.line - 1].slice(message.column - 1, (message.endColumn ?? 0) - 1);
+
+          return `member ${text} [${family}]`;
+        }
+
+        const name = /^'([\w.]+)'/.exec(message.message)?.[1] ?? message.message;
+
+        return `${message.ruleId === "no-restricted-imports" ? "import " : ""}${name} [${family}]`;
+      })
+      .sort();
+  };
+
+  const PLATFORM_FORMS = [
+    "import platform [platform]",
+    "import platform [platform]",
+    "import platform [platform]",
+    "import platform [platform]",
+    "os.platform [platform]",
+  ];
+  const PATH_FORMS = [
+    "import posix [path]",
+    "import win32 [path]",
+    "member nodePath.posix [path]",
+    "member nodePath.win32 [path]",
+  ];
+
+  test("a feature file gets an error for each form", async () => {
+    for (const file of ["server/src/updates/installs.ts", "server/src/ssh/node/wiring.ts", "server/src/roles.ts"]) {
+      expect(await platformProblems(file)).toEqual([...PLATFORM_FORMS, ...PATH_FORMS].sort());
+    }
+  });
+
+  test("the composition root and HostPlatform.ts may read the platform, but not use the path families", async () => {
+    for (const file of [...COMPOSITION_ROOT, "server/src/shared/HostPlatform.ts"]) {
+      expect(await platformProblems(file)).toEqual(PATH_FORMS);
+    }
+  });
+
+  test("PathRules.ts may use the path families, but not read the platform", async () => {
+    expect(await platformProblems("server/src/shared/PathRules.ts")).toEqual(PLATFORM_FORMS);
+  });
+
+  test("win/ may do both", async () => {
+    expect(await platformProblems("server/src/win/pipe.ts")).toEqual([]);
+    expect(await platformProblems("server/src/win/WinInstances.ts")).toEqual([]);
   });
 });
 

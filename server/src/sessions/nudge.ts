@@ -2,6 +2,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { connect } from "node:net";
 import { asUser } from "../shared/asuser";
 import type { Identity } from "../shared/asuser";
+import { HostPlatform } from "../shared/HostPlatform";
 import { findSessionSocket } from "./live";
 
 /**
@@ -115,6 +116,7 @@ export async function nudge(options: {
   message: string;
   identity?: Identity;
   platform?: NodeJS.Platform;
+  host?: HostPlatform;
   find?: typeof findSessionSocket;
   send?: (socket: string, line: string, identity?: Identity) => Promise<void>;
   /** Tests: replace the root check. */
@@ -122,7 +124,8 @@ export async function nudge(options: {
   /** Where the fixed child failure line goes. Defaults to console.log. */
   log?: (line: string) => void;
 }): Promise<NudgeResult> {
-  if ((options.platform ?? process.platform) !== "linux") return { sent: false, reason: "unsupported" };
+  const host = options.host ?? (options.platform ? HostPlatform.of(options.platform) : HostPlatform.current());
+  if (!host.procfs) return { sent: false, reason: "unsupported" };
   // On a root node a missing uid must never fall back to connecting as root in this process.
   if ((options.isRoot ?? (() => process.getuid?.() === 0))() && options.identity?.uid === undefined)
     return { sent: false, reason: "send_failed" };

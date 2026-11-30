@@ -1,6 +1,7 @@
-import { chmod, mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeAtomic } from "../shared/atomicwrite";
+import { HostPlatform } from "../shared/HostPlatform";
 import { isObject } from "../shared/requests";
 
 export type UpdateStatus = "running" | "updated" | "up-to-date" | "failed" | "rolled back" | "unknown";
@@ -117,8 +118,7 @@ export class UpdateRecord {
   private async apply(updateEntry: UpdateEntry): Promise<void> {
     updateEntry = clean(updateEntry);
     const next = [...this.entries.filter((existing) => existing.host !== updateEntry.host), updateEntry];
-    const created = await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    if (created && process.platform !== "win32") await chmod(this.dir, 0o700);
+    await HostPlatform.current().makePrivateDir(this.dir);
     await writeAtomic(path.join(this.dir, FILE), JSON.stringify({ updates: next }, null, 2) + "\n", 0o600);
     this.entries = next;
 

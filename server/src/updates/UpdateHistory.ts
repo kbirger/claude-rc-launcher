@@ -1,6 +1,7 @@
-import { chmod, mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeAtomic } from "../shared/atomicwrite";
+import { HostPlatform } from "../shared/HostPlatform";
 import { isObject } from "../shared/requests";
 import { cutLine } from "./UpdateLog";
 import type { LogLine } from "./UpdateLog";
@@ -125,8 +126,7 @@ export class UpdateHistory {
       next = next.filter((historyItem) => !drop.has(historyItem));
     }
 
-    const created = await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    if (created && process.platform !== "win32") await chmod(this.dir, 0o700);
+    await HostPlatform.current().makePrivateDir(this.dir);
     await writeAtomic(path.join(this.dir, FILE), JSON.stringify({ items: next }) + "\n", 0o600);
     this.items = next;
   }

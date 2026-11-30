@@ -2,9 +2,9 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from "node:os";
 import path from "node:path";
 import type { Config } from "../config";
+import { HostPlatform } from "../shared/HostPlatform";
 import { VERSION } from "../shared/version";
 import { readRegisteredClients } from "./installs";
-import type { RegQueryResult } from "./installs";
 import type { RunResult } from "./release";
 import type { UpdateEnv } from "./serviceupdate";
 
@@ -14,7 +14,7 @@ const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 
 const commandPath = () => [process.env.PATH, SYSTEM_PATH].filter(Boolean).join(":");
 
-function run(args: string[], opts?: { timeoutMs?: number }): RunResult {
+export function run(args: string[], opts?: { timeoutMs?: number }): RunResult {
   try {
     const syncSubprocess = Bun.spawnSync(args, {
       env: { ...process.env, PATH: commandPath() },
@@ -39,8 +39,6 @@ type Lstat = (value: string) => { uid: number; mode: number };
 export interface RegistryFs {
   lstat?: Lstat;
   readFile?: (path: string) => string;
-  regQuery?: (key: string, value: string) => RegQueryResult;
-  platform?: string;
   env?: Record<string, string | undefined>;
   warn?: (line: string) => void;
 }
@@ -59,84 +57,15 @@ export function registryStat(lstat: Lstat): (value: string) => { uid: number; mo
   };
 }
 
-/**
- * Reads the output of `reg query <key> /v <value>`: the line `    Client    REG_SZ    <path>` gives the path (it may
- * hold spaces). Exit 1 with nothing on stdout and no error text (or the "unable to find" text) means the key or value does not exist. Anything else is an error.
- */
-export function parseRegQuery(
-  code: number | null | undefined,
-  stdout: string,
-  stderr: string,
-  value: string,
-): RegQueryResult {
-  // reg.exe also exits 1 with empty stdout for access denied and other failures: only its "unable to find" message
-  // (or no message at all) means missing.
-  if (code === 1 && stdout.trim() === "" && (stderr.trim() === "" || /unable to find/i.test(stderr)))
-    return { status: "missing" };
-  if (code !== 0)
-    return {
-      status: "error",
-      message: `reg.exe ${code === null || code === undefined ? "did not finish (timeout or signal)" : `exit ${code}`}${stderr.trim() ? `: ${stderr.trim()}` : ""}`,
-    };
-
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = /^\s+(\S+)\s+REG_SZ\s+(.*)$/.exec(line);
-    if (match?.[1].toLowerCase() === value.toLowerCase()) return { status: "ok", data: match[2].trim() };
-  }
-
-  return { status: "error", message: `no ${value} string value in the reg.exe output` };
-}
-
-type Spawn = (
-  args: string[],
-  opts: { timeout: number },
-) => { exitCode: number | null; stdout: { toString(): string }; stderr: { toString(): string } };
-
 /** The exit code is null when a signal ended the process, although the types say number. */
 const exitCodeOf = (code: number | null): number => code ?? 1;
-
-/** A `regQuery` that runs `%SystemRoot%\System32\reg.exe` (no shell) and reads the 64-bit registry view. */
-export function makeRegQuery(
-  env: Record<string, string | undefined>,
-  spawn?: Spawn,
-): (key: string, value: string) => RegQueryResult {
-  const systemRoot = env.SystemRoot;
-  const exe = path.win32.join(
-    systemRoot === undefined || systemRoot === "" ? "C:\\Windows" : systemRoot,
-    "System32",
-    "reg.exe",
-  );
-  const go: Spawn =
-    spawn ??
-    ((args, opts) =>
-      Bun.spawnSync(args, {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: opts.timeout,
-        killSignal: "SIGKILL",
-      }));
-
-  return (key, value) => {
-    try {
-      const harness = go([exe, "query", key, "/v", value, "/reg:64"], { timeout: 2000 });
-      return parseRegQuery(harness.exitCode, harness.stdout.toString(), harness.stderr.toString(), value);
-    } catch (error) {
-      return { status: "error", message: error instanceof Error ? error.message : String(error) };
-    }
-  };
-}
 
 /**
  * Whether the updater may run and rewrite a registered client as root: on POSIX the real file is a regular file owned
  * by root that no one else can write, in a directory that is owned by root and that no one else can write. Any
  * error means no. Each refused path is logged once.
  */
-export function trustedClientCheck(
-  lstat: Lstat,
-  platform: string,
-  warn: (line: string) => void,
-): (realPath: string) => boolean {
+export function trustedClientCheck(lstat: Lstat, warn: (line: string) => void): (realPath: string) => boolean {
   const warned = new Set<string>();
 
   const reject = (item: string, why: string) => {
@@ -149,8 +78,6 @@ export function trustedClientCheck(
   };
 
   return (realPath) => {
-    if (platform === "win32") return true;
-
     try {
       const stats = lstat(realPath);
       if ((stats.mode & 0o170000) !== 0o100000) return reject(realPath, "not a regular file");
@@ -171,7 +98,7 @@ export function trustedClientCheck(
 /** After a timeout kill, how long the output pipes get to close. A grandchild can hold them open. */
 const KILL_GRACE_MS = 500;
 
-async function runAsync(args: string[], opts?: { timeoutMs?: number }): Promise<RunResult> {
+export async function runAsync(args: string[], opts?: { timeoutMs?: number }): Promise<RunResult> {
   const timers: ReturnType<typeof setTimeout>[] = [];
 
   try {
@@ -211,11 +138,9 @@ async function runAsync(args: string[], opts?: { timeoutMs?: number }): Promise<
  * runs in a transient systemd unit, which is not part of the service and so survives its restart.
  */
 export function realUpdateEnv(cfg: Pick<Config, "serviceHome" | "scope">, fs: RegistryFs = {}): UpdateEnv {
-  const platform = fs.platform ?? process.platform;
   const lstat: Lstat = fs.lstat ?? ((item) => lstatSync(item));
   const warn = fs.warn ?? console.warn;
   const env = fs.env ?? process.env;
-  const regQuery = platform === "win32" ? (fs.regQuery ?? makeRegQuery(env)) : undefined;
   return {
     fetch: globalThis.fetch,
     run,
@@ -230,7 +155,7 @@ export function realUpdateEnv(cfg: Pick<Config, "serviceHome" | "scope">, fs: Re
       const dir = path.dirname(item);
       if (path.basename(dir).startsWith(TEMP_PREFIX)) rmSync(dir, { recursive: true, force: true });
     },
-    platform: process.platform,
+    platform: HostPlatform.current().name,
     arch: process.arch,
     execPath: process.execPath,
     version: VERSION,
@@ -239,19 +164,16 @@ export function realUpdateEnv(cfg: Pick<Config, "serviceHome" | "scope">, fs: Re
     readFile: (file) => readFileSync(file),
     realpath: (file) => realpathSync(file),
     pathEnv: process.env.PATH ?? process.env.Path ?? "",
-    programFiles: process.env.ProgramFiles,
     registeredClients: () =>
       readRegisteredClients(
         {
-          platform,
           env,
           readFile: fs.readFile ?? ((item) => readFileSync(item, "utf8")),
           stat: registryStat(lstat),
-          ...(regQuery ? { regQuery } : {}),
         },
         warn,
       ),
-    trustedClient: trustedClientCheck(lstat, platform, warn),
+    trustedClient: trustedClientCheck(lstat, warn),
     homes: [cfg.serviceHome, "/root"],
     startWatchdog(script) {
       const unit = `claude-rc-update-${Date.now()}`;

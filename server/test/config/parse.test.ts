@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { applyLocal, loadConfigFile, resolveConfigPath } from "../../src/config/file";
-import { ConfigError, parseConfig } from "../../src/config/parse";
+import { ConfigError, LINUX_CONFIG_DEFAULTS, parseConfig } from "../../src/config/parse";
 import type { Config, ConfigIo, OidcUserAuth } from "../../src/config/parse";
 import { defined } from "../support";
 
@@ -204,6 +204,24 @@ describe("parseConfig", () => {
     expect(problems({ ...base(), instance: { claude_bin: "claude" } })).toContain("instance.claude_bin");
     expect(problems({ ...base(), instance: { claude_rc_args: "--a --b" } })).toContain("instance.claude_rc_args");
     expect(problems({ ...base(), instance: { claude_rc_args: [1] } })).toContain("instance.claude_rc_args");
+  });
+});
+
+describe("LINUX_CONFIG_DEFAULTS", () => {
+  test("derive the systemd paths from the service user and scope", () => {
+    const config = parseConfig(
+      {
+        mode: "node",
+        tls: { names: ["pi.internal"] },
+        node_auth: { secret: [{ sha256: "a".repeat(64) }] },
+        instance: { scope: "user", service_user: "kim" },
+      },
+      io,
+      { defaults: LINUX_CONFIG_DEFAULTS },
+    );
+
+    expect(config.unitDir).toBe("/home/kim/.config/systemd/user");
+    expect(config.servicePath.startsWith("/home/kim/.local/bin:")).toBe(true);
   });
 });
 

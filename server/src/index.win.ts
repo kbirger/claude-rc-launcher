@@ -3,22 +3,29 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { generateSecret } from "./auth/node";
 import { loadConfigFile, resolveConfigPath } from "./config/file";
-import { windowsDataDir } from "./config/parse";
 import type { Config } from "./config/parse";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { bunRunner } from "./instances/InstanceService";
 import { startNode } from "./nodemain";
 import { VERSION } from "./shared/version";
+import { createWindowsSsh } from "./ssh/node/winwiring";
+import { run, runAsync } from "./updates/realupdate";
+import { createClientVersions } from "./updates/serviceupdate";
 import { checkServiceAccount } from "./win/account";
+import { windowsClientLookup } from "./win/clients";
+import { windowsDataDir, WINDOWS_CONFIG_DEFAULTS } from "./win/config";
 import { definitionStatus } from "./win/definition";
 import { planSessions, serviceAdminState } from "./win/token";
 import { confirmPendingUpdate, createWindowsUpdater, realWinUpdateEnv, UPDATE_EXIT_CODE } from "./win/update";
+import { WinBackground } from "./win/WinBackground";
 import { taskkillTree, WinInstances } from "./win/WinInstances";
 import { WinSshBridge } from "./win/WinSshBridge";
 
 // The Windows node. Only this file imports the Windows instance, token, update and account code of ./win, so the
-// Linux binaries never contain that code. The SSH code of a node (ssh/node/wiring.ts and WindowsGrantPlatform.ts)
-// imports win/pipe, sshclient, sshfiles and WinSshControl, so the Linux binaries do contain those four files.
+// Linux binaries never contain that code. The SSH code of a Windows node is in ssh/node/winwiring.ts and
+// WindowsGrantPlatform.ts. They are the ssh/node files that import win/pipe, sshclient, sshfiles and WinSshControl.
+// Only this file imports winwiring.ts, and in server/src only winwiring.ts imports WindowsGrantPlatform.ts. So the
+// Linux binaries do not contain these SSH files either.
 
 if (process.argv.includes("--version")) {
   console.log(`claude-rc-launcher ${VERSION}`);
@@ -40,7 +47,7 @@ let cfg: Config;
 
 try {
   cfg = loadConfigFile(resolveConfigPath(process.argv, process.env, join(windowsDataDir(), "config.toml")), {
-    windows: true,
+    defaults: WINDOWS_CONFIG_DEFAULTS,
   });
   checkServiceAccount(cfg.serviceUser, userInfo().username);
 } catch (caught) {
@@ -99,7 +106,6 @@ const events = new NodeEvents();
 const update = createWindowsUpdater(
   realWinUpdateEnv({
     dataDir,
-    cfg,
     // Wait a moment so that the answer to the update request is sent first.
     scheduleExit: () => void setTimeout(() => void shutdown(UPDATE_EXIT_CODE), 2000),
   }),
@@ -110,8 +116,13 @@ try {
   running = await startNode(cfg, {
     instances,
     update,
+    clientVersions: createClientVersions({ run, runAsync }, { clients: windowsClientLookup() }),
     events,
-    winSshBridge: sshBridge,
+    ssh: (options) => createWindowsSsh({ ...options, bridge: sshBridge, dir: options.dir ?? join(dataDir, "ssh") }),
+    backgroundPlatform: new WinBackground({
+      runner: () => instances.backgroundRunner(),
+      owner: () => instances.backgroundOwner(),
+    }),
     definition: () => definitionStatus({ exePath: process.execPath, readFile: (path) => readFileSync(path, "utf8") }),
   });
   const restored = await instances.restore();

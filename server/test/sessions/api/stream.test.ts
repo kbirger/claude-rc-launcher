@@ -12,6 +12,9 @@ import type { Presence } from "../../../src/shared/presence";
 import { trackStreams } from "../../../src/shared/sse";
 import { fakeTimers } from "../../faketimers";
 
+/** SSH requests work on the node of these tests. */
+const sshUsable = () => Promise.resolve(true);
+
 const tick = async (n = 3) => {
   for (let i = 0; i < n; i++) await new Promise<void>((r) => setImmediate(r));
 };
@@ -147,6 +150,7 @@ describe("the sessions stream in createApp", () => {
     const presence = { list: (): Presence[] => [], onChange: (f: (p: Presence) => void) => (presenceSubs.add(f), () => void presenceSubs.delete(f)) };
     const updates = { list: () => [], onChange: () => () => {} };
     const app = createApp({
+      sshUsable,
       cfg,
       instances,
       userAuth,
@@ -163,7 +167,7 @@ describe("the sessions stream in createApp", () => {
     const presenceSubs = new Set<(p: Presence) => void>();
     const presence = { list: (): Presence[] => [], onChange: (f: (p: Presence) => void) => (presenceSubs.add(f), () => void presenceSubs.delete(f)) };
     const nas = { id: "nas", name: "NAS", url: "https://nas:1", auth: { type: "secret", secret: "x" } };
-    const app = createApp({ cfg: { ...cfg, hosts: [nas] } as Config, instances, userAuth, presence, hostClients: new Map([["nas", { call: async () => ({ status: 204, body: null }) } as never]]) });
+    const app = createApp({ sshUsable, cfg: { ...cfg, hosts: [nas] } as Config, instances, userAuth, presence, hostClients: new Map([["nas", { call: async () => ({ status: 204, body: null }) } as never]]) });
     const reader = (await app.request("/api/sessions/events")).body!.getReader();
     await readUntil(reader, /\n\n/);
     const p: Presence = { host: "nas", status: "offline", at: "t" };

@@ -8,8 +8,9 @@
  * touched list.
  */
 import { realpath, stat } from "node:fs/promises";
-import { dirname, join, posix, resolve, win32 as win32Path } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { HttpError } from "../shared/HttpError";
+import { PathRules } from "../shared/PathRules";
 import { absRefused, PathError, within } from "../shared/paths";
 import { startBackground } from "./background/start";
 import type { BackgroundDeps, BackgroundResult } from "./background/start";
@@ -150,10 +151,9 @@ export class PinnedRoot {
     const session = this.session;
     const catalog = session.instance.catalog;
     const platform = catalog.platform;
-    const win = platform === "win32";
-    const path = win ? win32Path : posix;
+    const path = PathRules.for(platform);
     const want = path.resolve(abs);
-    const key = (item: string) => (win ? item.toLowerCase() : item);
+    const key = (item: string) => path.fold(item);
     const dirs = await catalog.refusedDirs();
     // Never served, even when written: UNC and device paths on Windows, /proc, /sys, /dev, the node's state folders.
     if (absRefused(abs, { platform, dirs }) || absRefused(want, { platform, dirs }))

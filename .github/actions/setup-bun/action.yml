@@ -1,0 +1,21 @@
+name: Set up Bun
+description: >-
+  Installs the Bun version that .bun-version names and the backend dependencies. With web set to true, it also
+  installs the dependencies of web/. Run actions/checkout first.
+inputs:
+  web:
+    description: Also install the dependencies of web/.
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - run: bun install --frozen-lockfile
+      shell: bash
+    - if: inputs.web == 'true'
+      run: bun install --frozen-lockfile
+      shell: bash
+      working-directory: web

@@ -1,9 +1,10 @@
-import path from "node:path";
+import { PathRules } from "../shared/PathRules";
 import type { ConfigIo } from "./parse";
 
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-export const isAbs = (file: string) => path.isAbsolute(file) || path.win32.isAbsolute(file);
+export const isAbs = (file: string) =>
+  PathRules.for("linux").isAbsolute(file) || PathRules.for("win32").isAbsolute(file);
 
 /** A TOML table being validated: tracks consumed keys so unknown ones are reported by dotted path. */
 export class Tbl {

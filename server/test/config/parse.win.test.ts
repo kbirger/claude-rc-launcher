@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import os from "node:os";
 import path from "node:path";
 import { resolveConfigPath } from "../../src/config/file";
-import { ConfigError, parseConfig, windowsDataDir } from "../../src/config/parse";
+import { ConfigError, parseConfig } from "../../src/config/parse";
 import type { ConfigIo } from "../../src/config/parse";
+import { WINDOWS_CONFIG_DEFAULTS, windowsDataDir } from "../../src/win/config";
 import { accountName, checkServiceAccount } from "../../src/win/account";
 import { defined } from "../support";
 
@@ -14,7 +15,7 @@ const node = (extra: Record<string, unknown> = {}) => ({
   node_auth: { secret: [{ sha256: "a".repeat(64) }] },
   ...extra,
 });
-const win = (raw: unknown) => parseConfig(raw, io, { windows: true });
+const win = (raw: unknown) => parseConfig(raw, io, { defaults: WINDOWS_CONFIG_DEFAULTS });
 
 const winProblems = (raw: unknown): string => {
   try {
@@ -90,7 +91,7 @@ describe("Windows node config", () => {
     expect(winProblems(node({ instance: { nope: 1 } }))).toContain("unknown key instance.nope");
   });
 
-  test("the same file without the windows option keeps the Linux behavior", () => {
+  test("the same file without defaults keeps the Linux behavior", () => {
     const config = parseConfig(node({ instance: { scope: "user", service_user: "alice" } }), io);
     expect(config.scope).toBe("user");
     expect(config.serviceHome).toBe("/home/alice");

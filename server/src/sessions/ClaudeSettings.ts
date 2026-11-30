@@ -1,7 +1,8 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { HostPlatform } from "../shared/HostPlatform";
 import { markShadowed } from "./permrules";
-import { MANAGED_PATH_LINUX, SettingsFile } from "./SettingsFile";
+import { SettingsFile } from "./SettingsFile";
 import type { LayerScope, PermissionLayers } from "./SettingsFile";
 
 type GitRoot = { root: string } | { reason: string };
@@ -80,14 +81,17 @@ export class ClaudeSettings {
     ownerUid?: number;
     isRoot?: () => boolean;
     platform?: NodeJS.Platform;
+    host?: HostPlatform;
     managedPath?: string;
   }): Promise<ClaudeSettings> {
     const { home, root, ownerUid } = options;
-    const platform = options.platform ?? process.platform;
+    const host = options.host ?? (options.platform ? HostPlatform.of(options.platform) : HostPlatform.current());
     const found = await findGitRoot(root, home, ownerUid);
     const files: SettingsFile[] = [];
     const own = { ownerUid, ...(options.isRoot ? { isRoot: options.isRoot } : {}) };
-    if (platform === "linux") files.push(new SettingsFile("managed", options.managedPath ?? MANAGED_PATH_LINUX, {}));
+    const managedPath =
+      host.managedSettingsPath === undefined ? undefined : (options.managedPath ?? host.managedSettingsPath);
+    if (managedPath !== undefined) files.push(new SettingsFile("managed", managedPath, {}));
     files.push(
       "root" in found
         ? new SettingsFile("local", join(found.root, ".claude", "settings.local.json"), own)

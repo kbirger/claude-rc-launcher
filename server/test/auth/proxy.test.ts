@@ -40,7 +40,7 @@ async function mk(over: Partial<ProxyJwtUserAuth> = {}, peer?: () => string | un
   };
   const userAuth = proxyJwtUserAuth({ settings, verify: key.verify, ...(peer ? { peer } : {}) });
   const staticHandler = withStatic ? (item: any) => Promise.resolve(item.text("index")) : undefined;
-  return { ...key, app: createApp({ cfg, instances, userAuth, staticHandler }) };
+  return { ...key, app: createApp({ sshUsable: () => Promise.resolve(true), cfg, instances, userAuth, staticHandler }) };
 }
 
 const get = (app: any, path: string, headers: Record<string, string> = {}) => app.request(path, { headers });

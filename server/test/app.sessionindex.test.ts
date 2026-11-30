@@ -12,7 +12,7 @@ function build() {
   const sessionIndex: any = { get: async () => (calls.get++, { scannedAt: "2026-01-01T00:00:00.000Z", sessions: [] }), trigger: (t: unknown) => void calls.triggers.push(t) };
   const app = new Hono();
   app.onError(onError);
-  app.route("/", instanceApi({ cfg, instances, sessionIndex }));
+  app.route("/", instanceApi({ sshUsable: () => Promise.resolve(true), cfg, instances, sessionIndex }));
   return { app, calls };
 }
 

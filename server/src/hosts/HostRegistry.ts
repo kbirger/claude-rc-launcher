@@ -1,8 +1,9 @@
-import { chmod, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { HostConfig } from "../config";
 import { writeAtomic } from "../shared/atomicwrite";
 import { HOST_ID_RE } from "../shared/hostid";
+import { HostPlatform } from "../shared/HostPlatform";
 import { HttpError } from "../shared/HttpError";
 import { isObject } from "../shared/requests";
 import type { HostClient } from "./client";
@@ -240,8 +241,8 @@ function staticEntries(hosts: HostConfig[], clients: Map<string, HostClient>): H
 }
 
 async function ensureDirs(dir: string): Promise<void> {
-  const created = await mkdir(dir, { recursive: true, mode: 0o700 });
-  if (created && process.platform !== "win32") await chmod(dir, 0o700);
+  const host = HostPlatform.current();
+  await host.makePrivateDir(dir);
   await mkdir(path.join(dir, "pins"), { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") await chmod(path.join(dir, "pins"), 0o700);
+  await host.chmod(path.join(dir, "pins"), 0o700);
 }

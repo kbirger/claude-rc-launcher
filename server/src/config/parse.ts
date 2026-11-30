@@ -1,6 +1,5 @@
 import { X509Certificate } from "node:crypto";
 import os from "node:os";
-import path from "node:path";
 import { DEFAULT_ROLES, isRole, isRoleValue } from "../roles";
 import type { RoleSettings, RoleValue } from "../roles";
 import { HOST_ID_RE } from "../shared/hostid";
@@ -288,14 +287,48 @@ function parseHosts(tbl: Tbl): HostConfig[] {
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
-/** Where a Windows node keeps its certificate and instance state, when `tls.state_dir` is not set. */
-export const windowsDataDir = (): string =>
-  path.win32.join(process.env.ProgramData ?? "C:\ProgramData", "claude-rc-launcher");
+/** The state folder of a hub. A hub runs on Linux only, so this value does not depend on the platform defaults. */
+const HUB_STATE_DIR = "/var/lib/claude-rc-launcher";
 
-function parseNode(tbl: Tbl, windows: boolean): NodeConfig | undefined {
+/** What an entry point supplies to the parser: the defaults and the refusals of the platform the config is for. */
+export interface ConfigDefaults {
+  /** The name in error messages, for example "Windows". */
+  readonly name: string;
+  readonly mode: "hub" | "node";
+  readonly hubAllowed: boolean;
+  /** [instance] keys that are an error on this platform. */
+  readonly refusedInstanceKeys: readonly string[];
+  /** The node state folder, the default of tls.state_dir. */
+  readonly stateDir: string;
+  serviceUser(): string;
+  serviceHome(user: string): string;
+  claudeBin(home: string): string;
+  /** The systemd values. Undefined: unitDir and servicePath are "", scope is "system" and sshAuthSock is undefined. */
+  readonly systemd?: {
+    unitDir(scope: "system" | "user", home: string): string;
+    servicePath(home: string): string;
+  };
+}
+
+export const LINUX_CONFIG_DEFAULTS: ConfigDefaults = {
+  name: "Linux",
+  mode: "hub",
+  hubAllowed: true,
+  refusedInstanceKeys: [],
+  stateDir: HUB_STATE_DIR,
+  serviceUser: () => "root",
+  serviceHome: (user) => (user === "root" ? "/root" : `/home/${user}`),
+  claudeBin: (home) => `${home}/.local/bin/claude`,
+  systemd: {
+    unitDir: (scope, home) => (scope === "user" ? `${home}/.config/systemd/user` : "/etc/systemd/system"),
+    servicePath: (home) => `${home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+  },
+};
+
+function parseNode(tbl: Tbl, defaults: ConfigDefaults): NodeConfig | undefined {
   const tls = tbl.table("tls");
   if (!tls) tbl.problems.push("tls is required in node mode");
-  const stateDir = tls?.absStr("state_dir") ?? (windows ? windowsDataDir() : "/var/lib/claude-rc-launcher");
+  const stateDir = tls?.absStr("state_dir") ?? defaults.stateDir;
   const names = tls?.strs("names", { nonEmpty: true });
   if (tls && !tls.has("names")) tbl.problems.push("tls.names is required (certificate SANs, at least one)");
   tls?.finish();
@@ -349,24 +382,24 @@ function parseNode(tbl: Tbl, windows: boolean): NodeConfig | undefined {
 }
 
 /**
- * `windows: true` reads the file as the config of a Windows node: node mode only, Windows defaults, and the
- * systemd-only instance keys are errors. It is explicit, not read from the host, so a Linux config parses the
+ * `defaults` is the platform the file is read for. It is explicit, not read from the host, so a config parses the
  * same wherever the code runs.
  */
 export interface ParseOptions {
-  windows?: boolean;
+  defaults?: ConfigDefaults;
 }
 
 export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions = {}): Config {
-  const windows = opts.windows === true;
+  const defaults = opts.defaults ?? LINUX_CONFIG_DEFAULTS;
   const problems: string[] = [];
   if (!isObject(raw)) throw new ConfigError(["config must be a TOML table"]);
   const tbl = new Tbl(raw, "", problems, io);
 
-  const modeRaw = tbl.str("mode") ?? (windows ? "node" : "hub");
+  const modeRaw = tbl.str("mode") ?? defaults.mode;
   if (modeRaw !== "hub" && modeRaw !== "node") problems.push(`mode must be "hub" or "node"`);
   const mode: "hub" | "node" = modeRaw === "node" ? "node" : "hub";
-  if (windows && modeRaw === "hub") problems.push('mode must be "node": a Windows machine runs as a node only');
+  if (!defaults.hubAllowed && modeRaw === "hub")
+    problems.push(`mode must be "node": a ${defaults.name} machine runs as a node only`);
 
   const name = tbl.str("name") ?? os.hostname();
   const port = tbl.port("port") ?? 8080;
@@ -376,34 +409,23 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions = {})
 
   const inst = tbl.table("instance");
 
-  // These keys describe a systemd unit. A Windows node has none: an error stops a copied Linux config.
-  if (windows) {
-    for (const key of ["scope", "unit_dir", "service_path", "ssh_auth_sock"]) {
-      if (inst?.has(key)) problems.push(`instance.${key} is not supported on Windows`);
-      inst?.skip(key);
-    }
+  // These keys describe a systemd unit. A node on another platform has none: an error stops a copied Linux config.
+  for (const key of defaults.refusedInstanceKeys) {
+    if (inst?.has(key)) problems.push(`instance.${key} is not supported on ${defaults.name}`);
+    inst?.skip(key);
   }
 
-  const scopeRaw = (windows ? undefined : inst?.str("scope")) ?? "system";
+  const scopeRaw = (defaults.systemd ? inst?.str("scope") : undefined) ?? "system";
   if (scopeRaw !== "system" && scopeRaw !== "user") problems.push(`instance.scope must be "system" or "user"`);
   const scope = scopeRaw === "user" ? "user" : "system";
-  const serviceUser = inst?.str("service_user") ?? (windows ? os.userInfo().username : "root");
-  const serviceHome =
-    inst?.absStr("service_home") ??
-    (windows ? os.homedir() : serviceUser === "root" ? "/root" : `/home/${serviceUser}`);
-  const unitDir = windows
-    ? ""
-    : (inst?.absStr("unit_dir") ?? (scope === "user" ? `${serviceHome}/.config/systemd/user` : "/etc/systemd/system"));
+  const serviceUser = inst?.str("service_user") ?? defaults.serviceUser();
+  const serviceHome = inst?.absStr("service_home") ?? defaults.serviceHome(serviceUser);
+  const unitDir = defaults.systemd ? (inst?.absStr("unit_dir") ?? defaults.systemd.unitDir(scope, serviceHome)) : "";
   const roots = inst?.strs("roots", { abs: true, nonEmpty: true }) ?? [serviceHome];
-  const claudeBin =
-    inst?.absStr("claude_bin") ??
-    (windows ? path.win32.join(serviceHome, ".local", "bin", "claude.exe") : `${serviceHome}/.local/bin/claude`);
+  const claudeBin = inst?.absStr("claude_bin") ?? defaults.claudeBin(serviceHome);
   const claudeRcArgs = inst?.strs("claude_rc_args") ?? ["--spawn", "same-dir"];
-  const servicePath = windows
-    ? ""
-    : (inst?.str("service_path") ??
-      `${serviceHome}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`);
-  const sshAuthSock = windows ? undefined : inst?.str("ssh_auth_sock");
+  const servicePath = defaults.systemd ? (inst?.str("service_path") ?? defaults.systemd.servicePath(serviceHome)) : "";
+  const sshAuthSock = defaults.systemd ? inst?.str("ssh_auth_sock") : undefined;
   const namePrefix = inst?.str("name_prefix") ?? "";
   const installSkill = inst?.bool("install_skill") ?? true;
   inst?.finish();
@@ -415,7 +437,7 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions = {})
     for (const key of ["user_auth", "hub_auth", "hosts", "cli_auth", "state_dir"])
       if (tbl.has(key)) problems.push(`${key} is not allowed in node mode`);
     tbl.skip("user_auth", "hub_auth", "hosts", "cli_auth", "state_dir");
-    node = parseNode(tbl, windows);
+    node = parseNode(tbl, defaults);
   } else {
     for (const key of ["tls", "node_auth"]) if (tbl.has(key)) problems.push(`${key} is only allowed in node mode`);
     tbl.skip("tls", "node_auth");
@@ -426,7 +448,7 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions = {})
     tbl.skip("hub_auth");
   }
 
-  const stateDir = (mode === "hub" ? tbl.absStr("state_dir") : undefined) ?? "/var/lib/claude-rc-launcher";
+  const stateDir = (mode === "hub" ? tbl.absStr("state_dir") : undefined) ?? HUB_STATE_DIR;
   const cliAuth = mode === "hub" ? parseCliAuth(tbl) : undefined;
   const hosts = mode === "hub" ? parseHosts(tbl) : [];
   const ua = mode === "hub" ? tbl.table("user_auth") : undefined;

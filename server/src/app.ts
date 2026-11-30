@@ -26,6 +26,7 @@ import { settingsFromArgs, settingsHelpFor } from "./instances/settings";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
 import { enforceRoles, logToken } from "./roles";
+import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
 import { permissionsApi } from "./sessions/api/permissions";
 import { sessionApi } from "./sessions/api/session";
@@ -106,6 +107,10 @@ export interface Deps {
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
   sessionsStore?: SessionsStore;
+  /** The platform pieces of background sessions of this machine. Without it, the background routes answer 501. */
+  backgroundPlatform?: BackgroundPlatform;
+  /** Whether SSH requests work on this machine, the host `local`. The settings help offers the SSH setting only then. */
+  sshUsable: () => Promise<boolean>;
   /** The timers of the local watch flag and of the beat loop. Default: real timers. */
   watchTimers?: Timers;
   /** The hub passes the beat loop it built, so that its stop() can end it. */
@@ -158,8 +163,8 @@ function csrf(cfg: Config): MiddlewareHandler {
 export interface InstanceApiDeps {
   cfg: Config;
   instances: Instances;
-  /** Windows only: tells if the node has a usable SSH client. */
-  sshUsable?: () => Promise<boolean>;
+  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
+  sshUsable: () => Promise<boolean>;
   clientVersions?: ClientVersionsLookup;
   dirOwner?: DirOwner;
   update?: Updater;
@@ -168,6 +173,8 @@ export interface InstanceApiDeps {
   definition?: () => DefinitionStatus | undefined;
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
+  /** The platform pieces of background sessions. Without it, the background routes answer 501. */
+  backgroundPlatform?: BackgroundPlatform;
 }
 
 /** The session catalog of one app. Each app factory builds one, so that all its session routes share one name cache. */
@@ -304,7 +311,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   // The defaults are what a start that names no settings gets: the operator list claude_rc_args decides them.
   hono.get("/instance-settings", async (context) =>
     context.json({
-      ...settingsHelpFor(process.platform, (await sshUsable?.()) === true),
+      ...settingsHelpFor(await sshUsable()),
       defaults: settingsFromArgs(cfg.claudeRcArgs),
     }),
   );
@@ -374,7 +381,14 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
     });
   }
 
-  hono.route("/instances/:id/sessions", sessionApi({ instances, sessions: sessionCatalog }));
+  hono.route(
+    "/instances/:id/sessions",
+    sessionApi({
+      instances,
+      sessions: sessionCatalog,
+      ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
+    }),
+  );
   hono.route("/instances/:id", permissionsApi({ instances, sessions: sessionCatalog }));
 
   hono.all("*", (context) => context.json({ error: "not found" }, 404));
@@ -415,10 +429,12 @@ export function createNodeApp(deps: {
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
   ssh?: SshNodeOptions;
-  /** Windows only: tells if the node has a usable SSH client. The settings help offers the SSH setting only then. */
-  sshUsable?: () => Promise<boolean>;
+  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
+  sshUsable: () => Promise<boolean>;
   /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
   sshManaged?: SshManagedOptions;
+  /** The platform pieces of background sessions. Without it, the background routes answer 501. */
+  backgroundPlatform?: BackgroundPlatform;
 }): Hono {
   const { cfg, instances, auth, dirOwner, update, cloner, clientVersions, events } = deps;
   const app = new Hono();
@@ -523,7 +539,8 @@ export function createNodeApp(deps: {
       ...(update ? { update } : {}),
       ...(cloner ? { cloner } : {}),
       ...(clientVersions ? { clientVersions } : {}),
-      ...(deps.sshUsable ? { sshUsable: deps.sshUsable } : {}),
+      sshUsable: deps.sshUsable,
+      ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
     }),
   );
   app.route("/api", api);
@@ -626,10 +643,12 @@ export function createApp(deps: Deps): Hono {
     dirOwner,
     sessions,
     sessionIndex,
+    sshUsable: deps.sshUsable,
     ...(update ? { update } : {}),
     ...(cloner ? { cloner } : {}),
     ...(adoptDir ? { adoptDir } : {}),
     ...(clientVersions ? { clientVersions } : {}),
+    ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
   });
   const forwarding = () =>
     hostsApi({

@@ -1,19 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { win32 } from "node:path";
-import type { Config } from "../config";
 import { isObject } from "../shared/requests";
 import { VERSION } from "../shared/version";
-import {
-  realUpdateEnv,
-  downloadAsset,
-  ReleaseError,
-  RELEASE_TAG_RE,
-  sha256,
-  clientsOf,
-  UpdateRefused,
-} from "../updates";
+import { downloadAsset, ReleaseError, RELEASE_TAG_RE, sha256, UpdateRefused } from "../updates";
 import type { ReleaseIo, ClientResult, UpdateHooks, UpdateReport } from "../updates";
+import { windowsClientLookup } from "./clients";
 
 /**
  * Self-update of a Windows node. A running .exe can be renamed but not overwritten, so the swap is two renames:
@@ -370,15 +362,10 @@ export function confirmPendingUpdate(options: {
 }
 
 /** The real machine. `scheduleExit` is the caller's, so that it can end the instances first. */
-export function realWinUpdateEnv(options: {
-  dataDir: string;
-  cfg: Pick<Config, "serviceHome" | "scope">;
-  scheduleExit: () => void;
-}): WinUpdateEnv {
-  // The one client lookup: the same one that fills `clients` of `GET /node` (nodemain.ts).
-  const lookup = realUpdateEnv(options.cfg);
+export function realWinUpdateEnv(options: { dataDir: string; scheduleExit: () => void }): WinUpdateEnv {
+  // index.win.ts builds its own lookup with the same function for `clients` of `GET /node`.
   return {
-    clients: () => clientsOf(lookup),
+    clients: windowsClientLookup(),
     fetch: globalThis.fetch,
     platform: process.platform,
     arch: process.arch,

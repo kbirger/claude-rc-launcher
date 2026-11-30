@@ -294,17 +294,11 @@ describe("the node switches to the user (root path)", () => {
 
 describe("Windows", () => {
   test("it writes the skill into the home of the service user with no runner", async () => {
-    const result = await ensureSkill(
-      { name: "w", home, path: "" },
-      { run: noRun, isRoot: notRoot, log, platform: "win32" },
-    );
+    const result = await ensureSkill({ name: "w", home, path: "" }, { run: noRun, isRoot: notRoot, log });
     expect(result).toBe("written");
     expect(existsSync(join(home, ".claude", "skills", "ssh-access", "SKILL.md"))).toBe(true);
     expect(logged).toEqual([]);
-    const again = await ensureSkill(
-      { name: "w", home, path: "" },
-      { run: noRun, isRoot: notRoot, log, platform: "win32" },
-    );
+    const again = await ensureSkill({ name: "w", home, path: "" }, { run: noRun, isRoot: notRoot, log });
     expect(again).toBe("unchanged");
   });
 });

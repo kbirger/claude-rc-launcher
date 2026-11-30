@@ -1,8 +1,8 @@
 import type { NodeEvents } from "../../hosts";
 import type { IdentityFor } from "../../shared/asuser";
+import type { GrantPlatform } from "./GrantPlatform";
 import type { RunAs, SshdReads } from "./ManagedKeyInstaller";
 import type { SshBroker } from "./SshBroker";
-import type { WindowsGrantOptions } from "./WindowsGrantPlatform";
 
 // The options of the grant routes (`sshNodeApi`) and of the managed target routes (`sshManagedApi`). The node wiring
 // builds them, so they sit with the node code and not in the route file.
@@ -12,16 +12,14 @@ export interface SshNodeOptions {
   dir: string;
   events: NodeEvents;
   broker: SshBroker;
-  /** The user and group of an instance. When both are known, the files of its grants belong to them. */
-  resolveUser?: (instanceId: string) => { uid: number; gid: number } | undefined;
   /** The host keys of a server as `<type> <base64>` lines. */
   keyscan?: (address: string, port: number) => Promise<string[]>;
   probe?: (config: string, targetId: string) => Promise<{ code: number; stderr: string }>;
   signTimeoutMs?: number;
   /** Changes the owner of a path. For tests. */
   chown?: (path: string, uid: number, gid: number) => Promise<void>;
-  /** Set on a Windows node. */
-  windows?: WindowsGrantOptions;
+  /** The platform part of the grants. The wiring builds it. */
+  grantPlatform: GrantPlatform;
 }
 
 export interface SshManagedOptions {

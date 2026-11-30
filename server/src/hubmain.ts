@@ -26,11 +26,13 @@ import { PushService } from "./push/PushService";
 import { logToken, rolesFrom } from "./roles";
 import { withLongUpdates } from "./serve";
 import type { ServeLimits } from "./serve";
+import { LinuxBackground } from "./sessions";
 import { createBeatLoop } from "./sessions/beat";
 import { SessionIndex } from "./sessions/SessionIndex";
 import { SessionsStore } from "./sessions/SessionsStore";
 import { WatchFlag } from "./sessions/WatchFlag";
 import { LOCAL_HOST } from "./shared/hostid";
+import { HostPlatform } from "./shared/HostPlatform";
 import type { Timers } from "./shared/PollSource";
 import type { Presence } from "./shared/presence";
 import { stopServer } from "./shared/sse";
@@ -48,7 +50,7 @@ import { createLatestRelease } from "./updates/latest";
 import { realUpdateEnv } from "./updates/realupdate";
 import { createReleaseList } from "./updates/releaselist";
 import type { UpdateHooks } from "./updates/serviceupdate";
-import { createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
+import { clientsOf, createClientVersions, createServiceUpdater } from "./updates/serviceupdate";
 import { UpdateHistory } from "./updates/UpdateHistory";
 import { UpdateLog } from "./updates/UpdateLog";
 import { UpdateRecord } from "./updates/UpdateRecord";
@@ -68,8 +70,6 @@ export interface HubDeps {
   watchTimers?: Timers;
   /** The top folder for the SSH sockets and grant files of the host `local`. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
   sshDir?: string;
-  /** Default: `process.platform`. A `win32` hub has no SSH grants for the host `local`. */
-  platform?: NodeJS.Platform;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];
 }
@@ -221,7 +221,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     },
   };
   const update = deps.update ?? createServiceUpdater(updateEnv, localHooks);
-  const clientVersions = createClientVersions(updateEnv);
+  const clientVersions = createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) });
   const cloner = serviceCloner(cfg, instances, dirOwner);
   const latest = createLatestRelease({
     fetch: globalThis.fetch,
@@ -297,7 +297,6 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     instances,
     events: localEvents,
     ...(deps.sshDir ? { dir: deps.sshDir } : {}),
-    ...(deps.platform ? { platform: deps.platform } : {}),
     ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
     onError,
   });
@@ -398,9 +397,11 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     if (updateEntry.host !== "local" && (updateEntry.status === "unknown" || updateEntry.status === "rolled back"))
       watchers.endRestarting(updateEntry.host);
   });
+  const backgroundPlatform = LinuxBackground.forHost(HostPlatform.current());
   const app = createApp({
     cfg,
     instances: localSsh.instances,
+    sshUsable: localSsh.sshUsable,
     userAuth,
     staticHandler: staticHandler(files),
     dirOwner,
@@ -427,6 +428,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     },
     ...(cloner ? { cloner } : {}),
     ...(cli ? { cli } : {}),
+    ...(backgroundPlatform ? { backgroundPlatform } : {}),
   });
   // The folders of the instances that opted in get their sockets now, and the broker gets the targets of `local`.
   await localSsh.start();

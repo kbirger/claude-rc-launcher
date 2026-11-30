@@ -3,6 +3,7 @@ import { link, mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listIn, openDownload, previewIn, PREVIEW_LIMIT, resolveIn } from "../../src/sessions/files";
+import { HostPlatform } from "../../src/shared/HostPlatform";
 import { PathError } from "../../src/shared/paths";
 import { defined } from "../support";
 
@@ -599,5 +600,53 @@ describe("hard links for a touched file outside the session folder (exactPath)",
     } finally {
       await rm(join(outside, "race.txt"));
     }
+  });
+});
+
+describe("the host decides how the opened handle is checked", () => {
+  test("openDownload gives the fd of the opened file to host.fdPath", async () => {
+    const seen: number[] = [];
+
+    const host = HostPlatform.of("linux").with({
+      fdPath: (fd) => {
+        seen.push(fd);
+        return Promise.resolve(join(root, "a.txt"));
+      },
+    });
+
+    const download = await openDownload(root, "a.txt", { host });
+    download.close();
+    expect(seen.length).toBe(1);
+    expect(seen[0]).toBeGreaterThan(2);
+  });
+  test("openDownload refuses with 403 when host.fdPath names a place outside the root", async () => {
+    const host = HostPlatform.of("linux").with({ fdPath: () => Promise.resolve(join(outside, "secret.txt")) });
+    expect(await status(openDownload(root, "a.txt", { host }))).toBe(403);
+  });
+  test("openDownload does not check the handle when the host has no fdPath", async () => {
+    const host = HostPlatform.of("darwin");
+    const download = await openDownload(root, "a.txt", { host });
+    download.close();
+  });
+  test.skipIf(!linux)("listIn gives the fd of the opened folder to host.fdPath", async () => {
+    const seen: number[] = [];
+
+    const host = HostPlatform.of("linux").with({
+      fdPath: (fd) => {
+        seen.push(fd);
+        return Promise.resolve(root);
+      },
+    });
+
+    await listIn(root, "", false, { host });
+    expect(seen.length).toBe(1);
+  });
+  test.skipIf(!linux)("listIn refuses with 403 when host.fdPath names a place outside the root", async () => {
+    const host = HostPlatform.of("linux").with({ fdPath: () => Promise.resolve(outside) });
+    expect(await status(listIn(root, "", false, { host }))).toBe(403);
+  });
+  test("listIn reads by path when the host has no fdPath", async () => {
+    const host = HostPlatform.of("darwin");
+    expect((await listIn(root, "", false, { host })).entries.length).toBeGreaterThan(0);
   });
 });

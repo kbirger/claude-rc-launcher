@@ -1,5 +1,6 @@
 import { mkdir, readdir, realpath, rmdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { HostPlatform } from "../shared/HostPlatform";
 import { HttpError } from "../shared/HttpError";
 import { PathError, resolveWithinRoots } from "../shared/paths";
 import { adoptNewDir } from "./ownedir";
@@ -54,7 +55,7 @@ async function realRoots(roots: string[]): Promise<string[]> {
 }
 
 function sameDir(path: string, right: string): boolean {
-  return process.platform === "win32" ? path.toLowerCase() === right.toLowerCase() : path === right;
+  return HostPlatform.current().paths.same(path, right);
 }
 
 export async function listDirs(

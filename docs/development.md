@@ -18,7 +18,12 @@ bun run build                   # web build, embed, bun build --compile -> dist/
 `server/src/embedded.ts`. The build deletes that old file, and Git and ESLint still ignore it.
 
 CI (`.github/workflows/ci.yml`) runs the typecheck, tests and build on Linux for every push and
-pull request.
+pull request. A second job builds the Windows node on Windows and runs `bun run test:win`. If you add a test of
+Windows code, add its file to the `test:win` script in `package.json`.
+
+The workflows hold no scripts of their own. The steps call the files in `scripts/ci/`, and the jobs install Bun
+and the dependencies with the local action `.github/actions/setup-bun`. You can run each script on your own
+machine. The release and prune scripts read GitHub through `gh`, so they need a GitHub token or a `gh` login.
 
 Linux with systemd, or a Windows node, at runtime.
 

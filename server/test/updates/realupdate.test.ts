@@ -4,13 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../src/config/parse";
 import { VERSION } from "../../src/shared/version";
-import {
-  makeRegQuery,
-  parseRegQuery,
-  realUpdateEnv,
-  registryStat,
-  trustedClientCheck,
-} from "../../src/updates/realupdate";
+import { realUpdateEnv, registryStat, trustedClientCheck } from "../../src/updates/realupdate";
 import { defined } from "../support";
 
 describe("realUpdateEnv", () => {
@@ -40,7 +34,6 @@ describe("realUpdateEnv", () => {
 
   test("registeredClients is empty when the registry file is missing", () => {
     const env = realUpdateEnv(cfg, {
-      platform: "linux",
       env: {},
       lstat: () => {
         throw enoent();
@@ -50,70 +43,16 @@ describe("realUpdateEnv", () => {
       },
     });
     expect(env.registeredClients?.()).toEqual([]);
-    expect(env.programFiles).toBe(process.env.ProgramFiles);
   });
 
   test("registeredClients reads a trusted registry file", () => {
     const dirs = new Set(["/etc", "/etc/claude-rc-launcher"]);
     const env = realUpdateEnv(cfg, {
-      platform: "linux",
       env: {},
       lstat: (file) => ({ uid: 0, mode: dirs.has(file) ? 0o040755 : 0o100644 }),
       readFile: () => "client /opt/claude-rc\n",
     });
     expect(env.registeredClients?.()).toEqual(["/opt/claude-rc"]);
-  });
-
-  describe("registry value on Windows", () => {
-    const SAMPLE =
-      "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\claude-rc\r\n    Client    REG_SZ    C:\\Program Files\\claude-rc\\bin\\claude-rc.exe\r\n\r\n";
-    const sp = (item: any) => () => item;
-    test("parseRegQuery reads a path with spaces", () => {
-      expect(parseRegQuery(0, SAMPLE, "", "Client")).toEqual({
-        status: "ok",
-        data: "C:\\Program Files\\claude-rc\\bin\\claude-rc.exe",
-      });
-    });
-    test("exit 1 with no output is missing; other failures are errors", () => {
-      expect(
-        parseRegQuery(1, "", "ERROR: The system was unable to find the specified registry key or value.", "Client"),
-      ).toEqual({ status: "missing" });
-      expect(parseRegQuery(1, "", "", "Client")).toEqual({ status: "missing" });
-      expect(parseRegQuery(1, "", "ERROR: Access is denied.", "Client").status).toBe("error");
-      expect(parseRegQuery(2, "", "boom", "Client").status).toBe("error");
-      expect(parseRegQuery(null, "", "", "Client").status).toBe("error");
-      expect(parseRegQuery(0, "garbage", "", "Client").status).toBe("error");
-    });
-    test("makeRegQuery runs reg.exe from SystemRoot with an argument array and a 2 s timeout", () => {
-      const calls: any[] = [];
-      const regQuery = makeRegQuery(
-        { SystemRoot: "D:\\Win" },
-        (item, entry) => (calls.push([item, entry]), { exitCode: 0, stdout: SAMPLE, stderr: "" }),
-      );
-      expect(regQuery("HKLM\\SOFTWARE\\claude-rc", "Client").status).toBe("ok");
-      expect(calls).toEqual([
-        [
-          ["D:\\Win\\System32\\reg.exe", "query", "HKLM\\SOFTWARE\\claude-rc", "/v", "Client", "/reg:64"],
-          { timeout: 2000 },
-        ],
-      ]);
-      makeRegQuery({}, (item) => (calls.push(item), { exitCode: 1, stdout: "", stderr: "" }))("k", "v");
-      expect(calls[1][0]).toBe("C:\\Windows\\System32\\reg.exe");
-    });
-    test("a thrown spawn is an error", () => {
-      const regQuery = makeRegQuery({}, () => {
-        throw new Error("spawn failed");
-      });
-      expect(regQuery("k", "v")).toEqual({ status: "error", message: "spawn failed" });
-    });
-    test("realUpdateEnv on win32 feeds regQuery to the registry reader", () => {
-      const env = realUpdateEnv(cfg, {
-        platform: "win32",
-        env: {},
-        regQuery: sp({ status: "ok", data: "C:\\x\\claude-rc.exe" }),
-      });
-      expect(env.registeredClients?.()).toEqual(["C:\\x\\claude-rc.exe"]);
-    });
   });
 
   describe("registryStat", () => {
@@ -156,9 +95,9 @@ describe("realUpdateEnv", () => {
 
     const good = { "/opt/c": { uid: 0, mode: 0o100755 }, "/opt": { uid: 0, mode: 0o040755 } };
 
-    const check = (item: Record<string, { uid: number; mode: number }>, platform = "linux") => {
+    const check = (item: Record<string, { uid: number; mode: number }>) => {
       const lines: string[] = [];
-      return { ok: trustedClientCheck(fake(item), platform, (line) => lines.push(line)), lines };
+      return { ok: trustedClientCheck(fake(item), (line) => lines.push(line)), lines };
     };
 
     test("a root-owned file in a root-owned directory is trusted", () => {
@@ -181,9 +120,6 @@ describe("realUpdateEnv", () => {
       expect(result.lines).toHaveLength(1);
       expect(result.lines[0]).toContain("/opt/c");
       expect(check({ ...good, "/opt": { uid: 1000, mode: 0o040755 } }).ok("/opt/c")).toBe(false);
-    });
-    test("win32 always trusts", () => {
-      expect(check({}, "win32").ok("C:\\x\\claude-rc.exe")).toBe(true);
     });
   });
 

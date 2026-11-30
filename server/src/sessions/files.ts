@@ -6,9 +6,10 @@
  * this file to open.
  */
 import { constants } from "node:fs";
-import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { HostPlatform } from "../shared/HostPlatform";
 import { PathError, within } from "../shared/paths";
 import { OPEN_READ_NO_FOLLOW } from "./openflags";
 
@@ -52,6 +53,8 @@ export interface OpenHooks {
   beforeOpen?: (real: string) => Promise<void>;
   exactRoot?: boolean;
   exactPath?: boolean;
+  /** Tests: the host facts. Defaults to the host of this process. */
+  host?: HostPlatform;
 }
 
 export const PREVIEW_LIMIT = 512 * 1024;
@@ -59,8 +62,6 @@ export const PREVIEW_LIMIT = 512 * 1024;
 export const PREVIEW_JSON_LIMIT = 900_000;
 const SNIFF_BYTES = 8 * 1024;
 const CHUNK = 64 * 1024;
-
-const win = process.platform === "win32";
 
 // A control character: the C0 controls and DEL (the C1 range is left out of \p{Cc}).
 const CONTROL = /[^\P{Cc}\u0080-\u009f]/u;
@@ -77,8 +78,9 @@ function segments(rel: string): string[] {
   }
 
   // A colon on Windows names a drive or an alternate data stream.
-  if (win && rel.includes(":")) throw new PathError(400, "invalid characters in path");
-  const parts = rel.split(win ? /[\\/]/ : "/").filter((part) => part !== "" && part !== ".");
+  const rules = HostPlatform.current().paths;
+  if (rules.family === "win32" && rel.includes(":")) throw new PathError(400, "invalid characters in path");
+  const parts = rules.split(rel).filter((part) => part !== "" && part !== ".");
   if (parts.includes("..")) throw new PathError(403, "path outside the session folder");
   return parts;
 }
@@ -132,7 +134,8 @@ interface Ident {
 
 /** Same dev and ino, compared as bigints. On Windows an ino of 0 means the identity is unknown, so it is not refused there. */
 function sameFile(ident: Ident, right: Ident): boolean {
-  if (ident.ino === 0n || right.ino === 0n) return win && ident.ino === right.ino && ident.dev === right.dev;
+  if (ident.ino === 0n || right.ino === 0n)
+    return HostPlatform.current().paths.family === "win32" && ident.ino === right.ino && ident.dev === right.dev;
   return ident.dev === right.dev && ident.ino === right.ino;
 }
 
@@ -197,11 +200,13 @@ async function openChecked(
 
     if (!sameFile(now, st)) throw new PathError(403, "path outside the session folder");
 
-    if (process.platform === "linux") {
+    const fdPath = (hooks?.host ?? HostPlatform.current()).fdPath;
+
+    if (fdPath) {
       let opened: string;
 
       try {
-        opened = await readlink(`/proc/self/fd/${handle.fd}`);
+        opened = await fdPath(handle.fd);
       } catch {
         throw new PathError(403, "cannot verify the opened file");
       }
@@ -237,7 +242,7 @@ interface Lister {
   close(): Promise<void>;
 }
 
-/** By path: off Linux, where there is no /proc/self/fd. */
+/** By path: where the host has no /proc/self/fd. */
 function pathLister(dir: string, top: string, names: string[]): Lister {
   return {
     names,
@@ -256,8 +261,8 @@ function pathLister(dir: string, top: string, names: string[]): Lister {
   };
 }
 
-/** On Linux: open the folder without following a link, prove where the handle is, and read through the handle. */
-async function fdLister(dir: string, top: string): Promise<Lister> {
+/** With procfs: open the folder without following a link, prove where the handle is, and read through the handle. */
+async function fdLister(dir: string, top: string, fdPath: (fd: number) => Promise<string>): Promise<Lister> {
   let fileHandle: FileHandle;
 
   try {
@@ -285,7 +290,7 @@ async function fdLister(dir: string, top: string): Promise<Lister> {
     let opened: string;
 
     try {
-      opened = await readlink(fdDir);
+      opened = await fdPath(fileHandle.fd);
     } catch {
       throw new PathError(403, "cannot verify the opened folder");
     }
@@ -329,7 +334,9 @@ export async function listIn(root: string, rel: string, showHidden: boolean, hoo
   try {
     if (!(await stat(dir)).isDirectory()) throw new PathError(400, "not a directory");
     await hooks?.beforeOpen?.(dir);
-    lister = process.platform === "linux" ? await fdLister(dir, top) : pathLister(dir, top, await readdir(dir));
+    // fdLister reads the folder through /proc/self/fd, so it needs a host with procfs.
+    const fdPath = (hooks?.host ?? HostPlatform.current()).fdPath;
+    lister = fdPath ? await fdLister(dir, top, fdPath) : pathLister(dir, top, await readdir(dir));
   } catch (error) {
     if (error instanceof PathError) throw error;
     throw notFoundOr(error, new PathError(400, "cannot read directory"));

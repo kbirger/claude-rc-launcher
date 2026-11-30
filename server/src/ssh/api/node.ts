@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { HOST_ID_RE } from "../../shared/hostid";
+import { HostPlatform } from "../../shared/HostPlatform";
 import { HttpError } from "../../shared/HttpError";
 import { isObject, readObject } from "../../shared/requests";
 import { keyFingerprint } from "../agentproto";
 import { defaultRunAs, defaultSshdReads, keyscanDefault, probeDefault } from "../node/commands";
-import { LinuxGrantPlatform } from "../node/LinuxGrantPlatform";
 import { LinuxSshdMachine } from "../node/LinuxSshdMachine";
 import { ManagedKeyError, ManagedKeyInstaller } from "../node/ManagedKeyInstaller";
 import { NodeGrantError, NodeGrantManager } from "../node/NodeGrantManager";
@@ -13,7 +13,6 @@ import { PendingSigns } from "../node/PendingSigns";
 import type { TargetSummary } from "../node/SshBroker";
 import { SshdDropin } from "../node/SshdDropin";
 import type { SshManagedOptions, SshNodeOptions } from "../node/types";
-import { WindowsGrantPlatform } from "../node/WindowsGrantPlatform";
 import { DROPBEAR_OPTIONS, HOST_KEY_RE, isAccount, isSystemType, keyFileProblem } from "../TargetStore";
 import type { SystemType } from "../TargetStore";
 
@@ -114,18 +113,11 @@ export function sshNodeApi(options: SshNodeOptions): Hono {
   const { dir, events, broker } = options;
   const keyscan = options.keyscan ?? keyscanDefault;
   const signTimeoutMs = options.signTimeoutMs ?? DEFAULT_SIGN_TIMEOUT_MS;
-  const platform = options.windows
-    ? new WindowsGrantPlatform(dir, options.windows)
-    : new LinuxGrantPlatform({
-        dir,
-        ...(options.resolveUser ? { resolveUser: options.resolveUser } : {}),
-        ...(options.chown ? { chown: options.chown } : {}),
-      });
   const grants = new NodeGrantManager({
     dir,
     broker,
     signs: new PendingSigns(events, signTimeoutMs),
-    platform,
+    platform: options.grantPlatform,
     probe: options.probe ?? probeDefault,
     signTimeoutMs,
     ...(options.chown ? { chown: options.chown } : {}),
@@ -206,8 +198,7 @@ export function sshNodeApi(options: SshNodeOptions): Hono {
 
 const MAX_LINE = 2000;
 
-const defaultHostKeyFile = () =>
-  process.platform === "win32" ? "C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub" : "/etc/ssh/ssh_host_ed25519_key.pub";
+const defaultHostKeyFile = () => HostPlatform.current().sshHostKeyFile;
 
 /**
  * The line of `/authorize`. An OpenSSH line starts with `from="` or `ssh-ed25519 `. The line of a `dropbear` target

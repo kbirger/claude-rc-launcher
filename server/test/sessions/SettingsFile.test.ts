@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ClaudeSettings } from "../../src/sessions/ClaudeSettings";
+import { HostPlatform } from "../../src/shared/HostPlatform";
 import { SettingsError, SettingsFile } from "../../src/sessions/SettingsFile";
 import { defined } from "../support";
 
@@ -235,6 +236,24 @@ describe("ClaudeSettings.forSession", () => {
     const { layers } = await claudeSettings.layers();
     expect(layers[0]).toMatchObject({ scope: "managed", state: "ok", writable: false, path: managed });
     expect(layers.map((layer) => layer.scope)).toEqual(["managed", "local", "project", "user"]);
+  });
+
+  test("a host with a managed settings path reads that file", async () => {
+    const root = join(home, "proj");
+    await mkdir(join(root, ".git"), { recursive: true });
+    const managed = join(home, "managed", "managed-settings.json");
+    await put(managed, perms({ deny: ["Bash(curl *)"] }));
+    const host = HostPlatform.of("win32").with({ managedSettingsPath: managed });
+    const { layers } = await (await ClaudeSettings.forSession({ home, root, host })).layers();
+    expect(layers[0]).toMatchObject({ scope: "managed", state: "ok", writable: false, path: managed });
+  });
+
+  test("a host without a managed settings path has no managed layer", async () => {
+    const root = join(home, "proj");
+    await mkdir(join(root, ".git"), { recursive: true });
+    const host = HostPlatform.of("linux").with({ managedSettingsPath: undefined });
+    const { layers } = await (await ClaudeSettings.forSession({ home, root, host })).layers();
+    expect(layers.some((layer) => layer.scope === "managed")).toBe(false);
   });
 
   test("on another platform there is no managed layer", async () => {
@@ -490,6 +509,43 @@ describe("SettingsFile folder step", () => {
     });
     expect(await status(add(settingsFile))).toBe(403);
     expect(count).toBe(0);
+  });
+
+  test("the new folder is checked with host.fdPath, and the fd goes there", async () => {
+    const seen: number[] = [];
+    const expected = join(await realpath(home), ".claude");
+
+    const host = HostPlatform.of("linux").with({
+      fdPath: (fd) => {
+        seen.push(fd);
+        return Promise.resolve(expected);
+      },
+    });
+
+    await add(new SettingsFile("user", join(home, ".claude", "settings.json"), { ownerUid: me, host }));
+    expect(seen.length).toBe(1);
+  });
+
+  test("another path from host.fdPath refuses the write and removes the folder", async () => {
+    const host = HostPlatform.of("linux").with({ fdPath: () => Promise.resolve("/elsewhere") });
+    expect(
+      await status(add(new SettingsFile("user", join(home, ".claude", "settings.json"), { ownerUid: me, host }))),
+    ).toBe(403);
+    expect(await lstat(join(home, ".claude")).catch(() => null)).toBeNull();
+  });
+
+  test("a host without fdPath does not check the folder", async () => {
+    const host = HostPlatform.of("darwin");
+
+    await add(
+      new SettingsFile("user", join(home, ".claude", "settings.json"), {
+        ownerUid: me,
+        host,
+        verifyPath: () => Promise.resolve("/elsewhere"),
+      }),
+    );
+
+    expect((await lstat(join(home, ".claude"))).isDirectory()).toBe(true);
   });
 
   test("a failed check after mkdir removes the folder it made, and only that one", async () => {
