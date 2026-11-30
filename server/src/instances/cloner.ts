@@ -10,6 +10,7 @@ import { resolveChecked } from "./folders";
 import type { DirOwner } from "./folders";
 import { createLoginManager } from "./ghlogin";
 import type { LoginClock, LoginSpawner } from "./ghlogin";
+import type { Instances } from "./InstanceService";
 import { adoptNewDir, DirChanged } from "./ownedir";
 import type { AdoptDir, AdoptedDir } from "./ownedir";
 import { parseRepoLink } from "./repolink";
@@ -416,18 +417,22 @@ export function createCloner(deps: {
   };
 }
 
+/** Adds a folder to the trust list of a user. A no-op for a trusted folder. */
+type TrustFolder = (user: string | undefined, path: string) => Promise<void>;
+
 /**
  * The cloner of a node that can run commands as an instance user, or `undefined` for a node that cannot (the Windows
  * driver has no `identityFor`). When the launcher runs as root for a non-root service user, the default identity is
- * that user, not root.
+ * that user, not root. A node with `identityFor` must also give `trustFolder`: a cloner never runs without its trust
+ * step, so a missing one fails the start.
  */
 export function serviceCloner(
   cfg: Config,
   identityFor: IdentityFor | undefined,
   dirOwner?: DirOwner,
   options: {
-    /** Adds the new folder to the trust list of the clone's user. The composition root passes the one of the instances. */
-    trustFolder?: (user: string | undefined, path: string) => Promise<void>;
+    /** Adds the new folder to the trust list of the clone's user. Required when `identityFor` is given. */
+    trustFolder?: TrustFolder;
     /** For tests. Production call sites pass none. */
     run?: Runner;
     /** For tests. Production call sites pass none. */
@@ -435,13 +440,30 @@ export function serviceCloner(
   } = {},
 ): Cloner | undefined {
   if (!identityFor) return undefined;
+  const { run = bunRunner, trustFolder, ...extra } = options;
+  if (!trustFolder) throw new Error("the node can run commands as an instance user but cannot trust a cloned folder");
 
   const ownerIdentity: IdentityFor = async (user) => {
     const id = await identityFor(user);
     return id.uid !== undefined ? id : { ...id, ...(dirOwner ?? {}) };
   };
 
-  const { run = bunRunner, ...extra } = options;
+  return createCloner({ cfg, run, identityFor: ownerIdentity, trustFolder, ...extra });
+}
 
-  return createCloner({ cfg, run, identityFor: ownerIdentity, ...extra });
+/**
+ * The cloner that `startNode` and `startHub` build: `serviceCloner` with the trust step of the instances. Give the base
+ * instances of the driver, not a wrapper. `options` is for tests.
+ */
+export function instanceCloner(
+  cfg: Config,
+  instances: Instances,
+  identityFor: IdentityFor | undefined,
+  dirOwner: DirOwner | undefined,
+  options: { run?: Runner; adoptDir?: AdoptDir } = {},
+): Cloner | undefined {
+  return serviceCloner(cfg, identityFor, dirOwner, {
+    ...options,
+    ...(instances.trustFolder ? { trustFolder: instances.trustFolder.bind(instances) } : {}),
+  });
 }
