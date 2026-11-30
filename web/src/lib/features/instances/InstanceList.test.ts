@@ -263,14 +263,26 @@ test("the Logs button opens a dialog with the logs of the instance", async () =>
     expect(card.querySelector("pre")).toBeNull();
 });
 
+const closeLogs = () => logsDialog()!.querySelector('button[aria-label="Close"]') as HTMLButtonElement | null;
+
+test("the logs dialog closes with a chevron before the title, not a Close text button", async () => {
+  await show();
+  await openLogs();
+  const close = closeLogs()!;
+  expect(close.textContent!.trim()).toBe("");
+  expect(close.querySelector("svg")!.classList).toContain("tabler-icon-chevron-left");
+  const title = logsDialog()!.querySelector('[data-slot="dialog-title"]')!;
+  expect(close.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect([...logsDialog()!.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Close")).toBe(
+    false,
+  );
+});
+
 test("Close closes the logs dialog, and a second open reads the logs again", async () => {
   await show();
   await openLogs();
   expect(logReads).toBe(1);
-  const close = [...logsDialog()!.querySelectorAll("button")].find(
-    (element) => element.textContent?.trim() === "Close",
-  )!;
-  close.click();
+  closeLogs()!.click();
   flushSync();
   await until(() => !logsDialog());
   await openLogs();
