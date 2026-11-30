@@ -619,3 +619,9 @@ test("the instance settings fields show Allow SSH requests off by default", asyn
   await until(() => patches.length === 1);
   expect(patches[0]!.body).toEqual({ sshRequests: true });
 });
+
+test("the back chevron of the logs dialog has a tooltip", async () => {
+  await show();
+  await openLogs();
+  expect(logsDialog()!.querySelector('button[aria-label="Close"]')!.getAttribute("title")).toBe("Close");
+});

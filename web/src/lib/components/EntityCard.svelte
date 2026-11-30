@@ -131,7 +131,7 @@
             <DropdownMenu.Root>
               <DropdownMenu.Trigger>
                 {#snippet child({ props })}
-                  <Button {...props} variant="ghost" size="icon" aria-label={overflowLabel}>
+                  <Button {...props} variant="ghost" size="icon" aria-label={overflowLabel} title={overflowLabel}>
                     <DotsVertical aria-hidden="true" />
                   </Button>
                 {/snippet}

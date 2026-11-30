@@ -321,3 +321,9 @@ test("the card fills its grid cell and keeps the strip at the bottom", () => {
   expect(helper('[data-slot="entity-card"]')!.classList).toContain("h-full");
   expect(strip()!.classList).toContain("mt-auto");
 });
+
+test("the overflow button has a tooltip equal to its label", () => {
+  show({ overflow: [{ label: "Rename", onselect() {} }] });
+  const element = menuButton()!;
+  expect(element.getAttribute("title")).toBe(element.getAttribute("aria-label"));
+});

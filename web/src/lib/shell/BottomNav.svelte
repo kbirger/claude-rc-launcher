@@ -42,6 +42,7 @@
       size="icon-touch"
       class="size-14 flex-none rounded-full shadow-md active:scale-95"
       aria-label="Menu"
+      title="Menu"
       aria-haspopup="dialog"
       aria-expanded={menuOpen}
       onclick={() => (menuOpen = true)}
