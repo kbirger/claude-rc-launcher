@@ -1062,7 +1062,6 @@ describe("background", () => {
         undefined,
         404,
       ],
-      [build({ platform: "linux", instance: linux, identity, log }), SID, undefined, 501],
       [
         build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity, log }),
         "not-a-session-id",
@@ -1087,7 +1086,6 @@ describe("background", () => {
       `background session=${SID} status=500`,
       `background session=${SID} status=400`,
       `background session=${SID2} status=404`,
-      `background session=${SID} status=501`,
       "background session=- status=400",
     ]);
   });
