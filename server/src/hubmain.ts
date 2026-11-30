@@ -397,6 +397,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     if (updateEntry.host !== "local" && (updateEntry.status === "unknown" || updateEntry.status === "rolled back"))
       watchers.endRestarting(updateEntry.host);
   });
+  const backgroundPlatform = LinuxBackground.forHost(HostPlatform.current());
   const app = createApp({
     cfg,
     instances: localSsh.instances,
@@ -426,7 +427,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
     },
     ...(cloner ? { cloner } : {}),
     ...(cli ? { cli } : {}),
-    ...(HostPlatform.current().procfs ? { backgroundPlatform: new LinuxBackground() } : {}),
+    ...(backgroundPlatform ? { backgroundPlatform } : {}),
   });
   // The folders of the instances that opted in get their sockets now, and the broker gets the targets of `local`.
   await localSsh.start();

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Instances } from "../../../src/instances/InstanceService";
 import { LinuxBackground } from "../../../src/sessions/background/LinuxBackground";
 import type { BackgroundCommon } from "../../../src/sessions/background/types";
+import { HostPlatform } from "../../../src/shared/HostPlatform";
 
 const common: BackgroundCommon = {
   findProcess: () => Promise.resolve(undefined),
@@ -13,6 +14,12 @@ const common: BackgroundCommon = {
 const identity = { home: "/home/x", path: "/usr/bin" };
 
 describe("LinuxBackground", () => {
+  test("forHost gives an instance on a host with /proc only", () => {
+    expect(LinuxBackground.forHost(HostPlatform.of("linux"))).toBeInstanceOf(LinuxBackground);
+    expect(LinuxBackground.forHost(HostPlatform.of("darwin"))).toBeUndefined();
+    expect(LinuxBackground.forHost(HostPlatform.of("win32"))).toBeUndefined();
+  });
+
   test("pieces is undefined for a target with no identity", () => {
     const instances = { ensureDaemon: () => Promise.resolve({ ok: true as const }) } as unknown as Instances;
     expect(

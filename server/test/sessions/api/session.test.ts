@@ -1062,7 +1062,7 @@ describe("background", () => {
         undefined,
         404,
       ],
-      [build({ platform: "darwin", instance: linux, log }), SID, undefined, 501],
+      [build({ platform: "linux", instance: linux, identity, log }), SID, undefined, 501],
       [
         build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity, log }),
         "not-a-session-id",
@@ -1120,11 +1120,10 @@ describe("background", () => {
     expect(response.status).toBe(501);
     expect(await response.json()).toEqual({ error: "Background sessions are not available on this host." });
   });
-  test("on another platform or without the instance methods is 501", async () => {
+  test("without the instance methods is 501", async () => {
     const text = { error: "Background sessions are not available on this host." };
 
     for (const app of [
-      build({ platform: "darwin", instance: linux }),
       build({ platform: "linux", backgroundPlatform: new LinuxBackground(), identity }),
       build({
         platform: "linux",
@@ -1132,7 +1131,6 @@ describe("background", () => {
         identity,
         instance: { trustInstanceFolder: linux.trustInstanceFolder },
       }),
-      build({ platform: "linux", identity, instance: linux }),
     ]) {
       const response = await post(app, SID);
       expect(response.status).toBe(501);
@@ -1247,7 +1245,7 @@ describe("stop", () => {
         SID2,
         404,
       ],
-      [build({ platform: "darwin", instance: linux, log }), SID, 501],
+      [build({ platform: "linux", instance: linux, identity, log }), SID, 501],
       [
         build({ platform: "linux", backgroundPlatform: new LinuxBackground(), instance: linux, identity, log }),
         "not-a-session-id",

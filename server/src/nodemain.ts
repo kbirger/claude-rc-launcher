@@ -85,8 +85,7 @@ export async function startNode(
   }
 
   const cloner = serviceCloner(cfg, baseInstances, dirOwner);
-  const backgroundPlatform =
-    deps.backgroundPlatform ?? (HostPlatform.current().procfs ? new LinuxBackground() : undefined);
+  const backgroundPlatform = deps.backgroundPlatform ?? LinuxBackground.forHost(HostPlatform.current());
   const app = createNodeApp({
     cfg,
     instances,
