@@ -401,6 +401,7 @@ export async function startHub(cfg: Config, deps: HubDeps = {}): Promise<{ port:
   const app = createApp({
     cfg,
     instances: localSsh.instances,
+    sshUsable: localSsh.sshUsable,
     userAuth,
     staticHandler: staticHandler(files),
     dirOwner,

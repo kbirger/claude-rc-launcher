@@ -109,6 +109,8 @@ export interface Deps {
   sessionsStore?: SessionsStore;
   /** The platform pieces of background sessions of this machine. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
+  /** Whether SSH requests work on this machine, the host `local`. The settings help offers the SSH setting only then. */
+  sshUsable: () => Promise<boolean>;
   /** The timers of the local watch flag and of the beat loop. Default: real timers. */
   watchTimers?: Timers;
   /** The hub passes the beat loop it built, so that its stop() can end it. */
@@ -161,8 +163,8 @@ function csrf(cfg: Config): MiddlewareHandler {
 export interface InstanceApiDeps {
   cfg: Config;
   instances: Instances;
-  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. Missing means yes. */
-  sshUsable?: () => Promise<boolean>;
+  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
+  sshUsable: () => Promise<boolean>;
   clientVersions?: ClientVersionsLookup;
   dirOwner?: DirOwner;
   update?: Updater;
@@ -309,7 +311,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   // The defaults are what a start that names no settings gets: the operator list claude_rc_args decides them.
   hono.get("/instance-settings", async (context) =>
     context.json({
-      ...settingsHelpFor(sshUsable ? await sshUsable() : true),
+      ...settingsHelpFor(await sshUsable()),
       defaults: settingsFromArgs(cfg.claudeRcArgs),
     }),
   );
@@ -427,8 +429,8 @@ export function createNodeApp(deps: {
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
   ssh?: SshNodeOptions;
-  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. Missing means yes. */
-  sshUsable?: () => Promise<boolean>;
+  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
+  sshUsable: () => Promise<boolean>;
   /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
   sshManaged?: SshManagedOptions;
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
@@ -537,7 +539,7 @@ export function createNodeApp(deps: {
       ...(update ? { update } : {}),
       ...(cloner ? { cloner } : {}),
       ...(clientVersions ? { clientVersions } : {}),
-      ...(deps.sshUsable ? { sshUsable: deps.sshUsable } : {}),
+      sshUsable: deps.sshUsable,
       ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
     }),
   );
@@ -641,6 +643,7 @@ export function createApp(deps: Deps): Hono {
     dirOwner,
     sessions,
     sessionIndex,
+    sshUsable: deps.sshUsable,
     ...(update ? { update } : {}),
     ...(cloner ? { cloner } : {}),
     ...(adoptDir ? { adoptDir } : {}),

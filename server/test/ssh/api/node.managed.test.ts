@@ -45,6 +45,7 @@ let app: ReturnType<typeof createNodeApp>;
 
 function build(options: Partial<SshManagedOptions> = {}): void {
   app = createNodeApp({
+    sshUsable: () => Promise.resolve(true),
     cfg,
     instances,
     auth,

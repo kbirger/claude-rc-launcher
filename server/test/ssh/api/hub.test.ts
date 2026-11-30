@@ -162,6 +162,7 @@ async function setup(
     ]),
   );
   const app = createApp({
+    sshUsable: () => Promise.resolve(true),
     cfg,
     instances,
     userAuth: byHeader,

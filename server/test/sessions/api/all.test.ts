@@ -6,6 +6,9 @@ import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { SessionsStore } from "../../../src/sessions/SessionsStore";
 
+/** SSH requests work on the node of these tests. */
+const sshUsable = () => Promise.resolve(true);
+
 const cfgHost = (id: string): HostConfig => ({ id, name: `name-${id}`, url: "https://x:1", ca: "PEM", auth: { type: "secret", secret: "s" } });
 const row = (id: string) => ({ id, root: "/r", startedAt: "2026-01-01T00:00:00.000Z", lastActiveAt: "2026-01-01T00:00:00.000Z", remoteControl: false, instance: { id: "0123456789ab", name: "inst", path: "/p", state: "active" } });
 const list = (...ids: string[]) => ({ scannedAt: "2026-01-02T00:00:00.000Z", available: true, sessions: ids.map(row) });
@@ -30,7 +33,7 @@ describe("hub all-sessions route", () => {
     const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
     store.set("local", list("l1"));
     store.set("nas", list("r1", "r2"));
-    const app = createApp({ cfg, instances: { list: async () => [] } as any, userAuth, hosts: registry, sessionsStore: store, sessionIndex: { subscribe: () => () => {}, trigger: () => {} } as any });
+    const app = createApp({ sshUsable, cfg, instances: { list: async () => [] } as any, userAuth, hosts: registry, sessionsStore: store, sessionIndex: { subscribe: () => () => {}, trigger: () => {} } as any });
     const res = await app.request("/api/sessions");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(store.answer() as any);
@@ -43,7 +46,7 @@ describe("hub all-sessions route", () => {
     const { calls, registry } = registryThatMustNotBeCalled(["nas"]);
     const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
     store.set("nas", list("r1"));
-    const app = createApp({ cfg, instances: { list: async () => [] } as any, userAuth, hosts: registry, sessionsStore: store, sessionIndex: { subscribe: () => () => {}, trigger: () => {} } as any, cli });
+    const app = createApp({ sshUsable, cfg, instances: { list: async () => [] } as any, userAuth, hosts: registry, sessionsStore: store, sessionIndex: { subscribe: () => () => {}, trigger: () => {} } as any, cli });
     const browser = await (await app.request("/api/sessions")).json();
     const res = await app.request("/cli/api/sessions");
     expect(res.status).toBe(200);
@@ -56,13 +59,13 @@ describe("hub all-sessions route", () => {
     const registry = HostRegistry.memory([], new Map());
     const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
     // No claudeHome: the index emits one unavailable list as soon as it starts, with no timer and no scan.
-    createApp({ cfg, instances: { list: async () => [] } as any, userAuth, hosts: registry, sessionsStore: store });
+    createApp({ sshUsable, cfg, instances: { list: async () => [] } as any, userAuth, hosts: registry, sessionsStore: store });
     expect(store.answer().hosts).toEqual([{ id: "local", name: "the-hub", status: "unavailable" }]);
     expect(store.available("local")).toBe(false);
   });
 
   test("createApp with no store and no presence answers the local list from its own store", async () => {
-    const app = createApp({ cfg, instances: { list: async () => [] } as any, userAuth });
+    const app = createApp({ sshUsable, cfg, instances: { list: async () => [] } as any, userAuth });
     const body = (await (await app.request("/api/sessions")).json()) as any;
     expect(body).toEqual({ sessions: [], hosts: [{ id: "local", name: "the-hub", status: "unavailable" }] });
   });

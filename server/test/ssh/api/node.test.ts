@@ -23,6 +23,9 @@ import { LinuxGrantPlatform } from "../../../src/ssh/node/LinuxGrantPlatform";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
 
+/** SSH requests work on the node of these tests. */
+const sshUsable = () => Promise.resolve(true);
+
 function noop(): void {
   // The test ignores socket errors.
 }
@@ -137,6 +140,7 @@ function linuxPlatform(options: Partial<SshNodeOptions>, folder = dir): LinuxGra
 
 function build(): void {
   app = createNodeApp({
+    sshUsable,
     cfg,
     instances,
     auth,
@@ -431,7 +435,7 @@ describe("ssh node routes", () => {
 
   test("a Windows node answers 501", async () => {
     // The Windows node passes no `ssh` option to createNodeApp, so every route under /ssh is the unsupported router.
-    const windows = createNodeApp({ cfg, instances, auth });
+    const windows = createNodeApp({ sshUsable, cfg, instances, auth });
     const response = await windows.request("/api/ssh/status", { headers });
     expect(response.status).toBe(501);
     const post = await windows.request("/api/ssh/grants", { method: "POST", headers, body: "{}" });
@@ -485,7 +489,7 @@ describe("ssh node routes: one folder for each instance", () => {
 describe("ssh node routes: validation", () => {
   test("a socket path longer than 100 bytes gives 400", async () => {
     const longDir = join(dir, "d".repeat(75));
-    app = createNodeApp({ cfg, instances, auth, ssh: { dir: longDir, events, broker, grantPlatform: linuxPlatform({}, longDir) } });
+    app = createNodeApp({ sshUsable, cfg, instances, auth, ssh: { dir: longDir, events, broker, grantPlatform: linuxPlatform({}, longDir) } });
     const refused = await call("POST", "/grants", grantBody());
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as { error: string }).error).toContain("100 bytes");

@@ -15,6 +15,9 @@ import { ensureNodeCert } from "../src/hosts/tls";
 import { DEFAULT_ROLES } from "../src/roles";
 import { SessionCatalog } from "../src/sessions/SessionCatalog";
 
+/** SSH requests work on the node of these tests. */
+const sshUsable = () => Promise.resolve(true);
+
 const ISS = "https://auth.example.com/o/cli/";
 const AUD = "cli-client";
 const ID = "0123456789ab";
@@ -63,6 +66,7 @@ async function startNode() {
     logs: () => Promise.resolve("node log"),
   };
   const app = createNodeApp({
+    sshUsable,
     cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,
     instances: svc,
     auth: nodeAuth({ hubKeys: [], selfFingerprint: "sha256:test", secretHashes: [sec.sha256] }),
@@ -108,6 +112,7 @@ async function setup(
     enrollment,
   };
   const app = createApp({
+    sshUsable,
     cfg,
     instances: local,
     userAuth: browserAuth,

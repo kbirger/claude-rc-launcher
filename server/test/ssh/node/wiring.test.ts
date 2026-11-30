@@ -237,6 +237,7 @@ describe("the grant routes of a Linux node", () => {
     const app = createNodeApp({
       cfg,
       instances: ssh.instances,
+      sshUsable: ssh.sshUsable,
       auth,
       ...(ssh.ssh ? { ssh: ssh.ssh } : {}),
       sshManaged: ssh.sshManaged,

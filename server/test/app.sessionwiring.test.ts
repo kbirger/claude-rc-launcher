@@ -85,7 +85,7 @@ function app() {
         identity: { home: join(dir, "home"), path: "/usr/bin", uid: process.getuid?.(), gid: process.getgid?.() },
       }),
   };
-  return createNodeApp({ cfg, instances, auth });
+  return createNodeApp({ sshUsable: () => Promise.resolve(true), cfg, instances, auth });
 }
 
 const both = async (abs: string) => {

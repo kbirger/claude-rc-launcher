@@ -39,7 +39,7 @@ describe("a node with a session list over the SSE cap", () => {
     const catalog: any = { instance: () => ({ list: async () => summaries }), readLive: async () => new Map() };
     const events = new NodeEvents();
     const source = { start: () => {}, stop: () => {}, setActive: () => {} };
-    const app = createNodeApp({ cfg, instances, auth, events, sessionSource: source, sessions: catalog });
+    const app = createNodeApp({ sshUsable: () => Promise.resolve(true), cfg, instances, auth, events, sessionSource: source, sessions: catalog });
     for (let i = 0; i < 100 && !events.latestSessions(); i++) await new Promise<void>((r) => setImmediate(r));
     expect(events.latestSessions()).not.toBeNull();
 

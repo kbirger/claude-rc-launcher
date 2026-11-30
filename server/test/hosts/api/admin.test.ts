@@ -32,6 +32,7 @@ async function startNode() {
     logs: () => Promise.resolve(""),
   };
   const app = createNodeApp({
+    sshUsable: () => Promise.resolve(true),
     cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,
     instances: svc,
     auth: nodeAuth({ hubKeys: [], selfFingerprint: "sha256:test", secretHashes: [sec.sha256] }),

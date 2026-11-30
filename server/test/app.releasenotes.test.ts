@@ -6,6 +6,9 @@ import type { OidcClient, User } from "../src/auth/oidc";
 import type { Config } from "../src/config/parse";
 import type { createReleaseList, ReleaseNotes } from "../src/updates/releaselist";
 
+/** SSH requests work on the node of these tests. */
+const sshUsable = () => Promise.resolve(true);
+
 const user: User = { sub: "u1", name: "Ann", email: "a@x.io" };
 const oidc: OidcClient = {
   authorizationUrl() {
@@ -42,6 +45,7 @@ describe("GET /api/release-notes", () => {
   };
   const withList = (releaseList?: ReturnType<typeof createReleaseList>) =>
     createApp({
+      sshUsable,
       cfg,
       instances: {} as any,
       userAuth: oidcUserAuth(cfg, oidc),
@@ -79,6 +83,7 @@ describe("GET /api/release-notes", () => {
 
   test("needs the same login as /api/latest", async () => {
     const app = createApp({
+      sshUsable,
       cfg,
       instances: {} as any,
       userAuth: oidcUserAuth(cfg, oidc),
