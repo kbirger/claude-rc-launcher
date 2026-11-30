@@ -1,6 +1,6 @@
 import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
-import { SSH_SKILL, SshBroker, defaultRunAs, ensureSkill, withSync } from "../../ssh";
+import { SSH_SKILL, SshBroker, defaultRunAs, ensureSkill, serialSync, withSync } from "../../ssh";
 import type { AgentTransport, NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
 import { newPipeName, pipeTransport, currentUserSid } from "./pipe";
 import { checkSshClientHere } from "./sshclient";
@@ -116,8 +116,6 @@ export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
     }
   };
 
-  let chain: Promise<void> = Promise.resolve();
-
   /**
    * The skill goes into the home of the service user, which is the user of every session. It is written only when the
    * client works, because the skill sends a session to a feature that needs it. A test must give its own deployer.
@@ -142,17 +140,7 @@ export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
     }
   };
 
-  const sync = (): Promise<void> => {
-    chain = chain.then(async () => {
-      try {
-        await reconcile();
-      } catch (error) {
-        log(`ssh controls: cannot update: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    });
-
-    return chain;
-  };
+  const { sync, settled } = serialSync(reconcile, log);
 
   const instances = withSync(options.instances, sync);
 
@@ -198,7 +186,7 @@ export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
       await deployWindowsSkill();
     },
     async stop() {
-      await chain;
+      await settled();
       await control.stop().catch(() => {});
     },
   };

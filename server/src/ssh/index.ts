@@ -31,4 +31,5 @@ export type { ClientStatus, GrantPlatform, GrantSetup, Owner } from "./node/Gran
 export { SSH_SKILL, ensureSkill, skillVersion } from "./node/skill";
 export type { SkillUser } from "./node/skill";
 export { SshBroker } from "./node/SshBroker";
-export { withSync } from "./node/syncing";
+export { serialSync, withSync } from "./node/syncing";
+export type { SerialSync } from "./node/syncing";
