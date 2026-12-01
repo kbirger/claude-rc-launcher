@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- the answer bodies are loose JSON that the tests check */
 import type { MiddlewareHandler } from "hono";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createApp } from "../../../src/app";
@@ -49,9 +48,45 @@ const byHeader: UserAuthStrategy = {
   }) satisfies MiddlewareHandler,
 };
 
-/** A parsed answer body. The tests check its shape, so it is loose here. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Body = any;
+/** The maintenance record in an answer. */
+interface MaintenanceAnswer {
+  id: string;
+}
+
+/** The result of a retire step in an answer. */
+interface RetiredAnswer {
+  line?: unknown;
+  detail?: unknown;
+  comments?: unknown;
+}
+
+/** A parsed answer body: the fields that the tests read. Each one is optional, because an answer holds only some. */
+interface Body {
+  error?: unknown;
+  detail?: unknown;
+  script?: unknown;
+  installLine?: unknown;
+  publicLine?: string;
+  fingerprint?: string;
+  salt?: unknown;
+  recoveryCode?: unknown;
+  hasKeys?: unknown;
+  setUp?: unknown;
+  state?: unknown;
+  shell?: unknown;
+  notes?: unknown;
+  targets?: unknown;
+  nodes?: unknown[];
+  lineUpdated?: unknown;
+  pushed?: unknown;
+  pendingRewrap?: unknown;
+  pendingProvisionerRewrap?: unknown;
+  staleProvisioners?: unknown;
+  maintenance?: MaintenanceAnswer;
+  retired?: RetiredAnswer;
+  /** Answers also hold other fields, which the tests compare as a whole. */
+  [key: string]: unknown;
+}
 
 interface Call {
   method: string;
@@ -193,7 +228,8 @@ async function setup(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : ({} as Body), text };
+    // The one place that gives the parsed answer its type.
+    return { status: response.status, body: (text ? JSON.parse(text) : {}) as Body, text };
   };
 
   /** A target that is ready for a grant: node access, a key, a pinned host key. */
@@ -397,7 +433,7 @@ describe("setup", () => {
     expect(done.status).toBe(200);
     expect(targets.nodeAccess("node1")).toEqual({ enabled: true, sourceAddress: "192.168.1.10" });
     expect(node1.paths()).toEqual(["PUT /api/ssh/targets"]);
-    expect((await call("GET", "/status")).body.nodes[0]).toEqual({
+    expect(defined((await call("GET", "/status")).body.nodes)[0]).toEqual({
       host: "node1",
       enabled: true,
       sourceAddress: "192.168.1.10",
@@ -537,7 +573,7 @@ describe("targets", () => {
     );
     expect(made.body.publicLine).toMatch(/^ssh-ed25519 \S+ claude-rc:nas$/);
     expect(made.body.fingerprint).toMatch(/^SHA256:/);
-    expect(targets.get("nas")?.keyFingerprint).toBe(made.body.fingerprint as unknown as string);
+    expect(targets.get("nas")?.keyFingerprint).toBe(made.body.fingerprint);
     expect(made.text).not.toContain(SECRET);
     // A second key for the same target is refused.
     expect((await call("POST", "/targets/nas/key", "admin", { unlock })).status).toBe(409);
@@ -686,7 +722,7 @@ describe("targets", () => {
     expect(grants.get(grant.id)?.endReason).toBe("target-disabled");
     expect(() => keys.publicLine("nas")).toThrow();
     expect((await call("GET", "/targets/nas")).status).toBe(404);
-    expect((await call("GET", "/targets")).body).toEqual([]);
+    expect((await call("GET", "/targets")).text).toBe("[]");
     expect((await call("GET", "/targets/nas/salt")).status).toBe(404);
     expect(node1.calls.filter((item) => item.method === "PUT").at(-1)?.json).toEqual({ targets: [] });
     expect([...node1.paths(), ...node2.paths()].filter((path) => path.includes("deauthorize"))).toEqual([]);
@@ -1045,11 +1081,12 @@ describe("grants", () => {
     await readyTarget();
     const grant = await request();
     const listed = await call("GET", "/grants");
-    expect(listed.body).toHaveLength(1);
-    expect(Object.keys(listed.body[0]).sort()).toEqual(
+    const items = JSON.parse(listed.text) as Record<string, unknown>[];
+    expect(items).toHaveLength(1);
+    expect(Object.keys(items[0]).sort()).toEqual(
       ["id", "instanceId", "minutes", "nodeId", "requestedAt", "state", "targetId", "test"].sort(),
     );
-    expect(listed.body[0]).toMatchObject({ id: grant.id, nodeId: "node1", instanceId: "inst1", state: "pending" });
+    expect(items[0]).toMatchObject({ id: grant.id, nodeId: "node1", instanceId: "inst1", state: "pending" });
   });
 
   test("GET /grants shows the maintenance field with plain lists only", async () => {
@@ -1068,7 +1105,9 @@ describe("grants", () => {
       },
     });
     const listed = await call("GET", "/grants");
-    const item = (listed.body as { id: string; maintenance: unknown }[]).find((entry) => entry.id === made.id);
+    const item = (JSON.parse(listed.text) as { id: string; maintenance: unknown }[]).find(
+      (entry) => entry.id === made.id,
+    );
     expect(item?.maintenance).toEqual({
       action: "sources",
       fromNodes: ["node1"],
@@ -1843,13 +1882,13 @@ describe("the provisioner key", () => {
     expect(made.body.publicLine).toMatch(/^ssh-ed25519 \S+ claude-rc-provisioner:nas$/);
     expect(made.body.fingerprint).not.toBe(targets.get("nas")?.keyFingerprint);
     expect(Object.keys(made.body).sort()).toEqual(["fingerprint", "publicLine"]);
-    expect(keys.publicLine("nas", "provisioner")).toBe(made.body.publicLine);
+    expect(keys.publicLine("nas", "provisioner")).toBe(defined(made.body.publicLine));
     expect(keys.publicLine("nas")).toContain("claude-rc:nas");
     expect((await call("POST", "/targets/nas/provisioner-key", "admin", { unlock })).status).toBe(409);
     // A wrong passphrase gives 403 and not 409, and the key stays.
     const wrongOne = await call("POST", "/targets/nas/provisioner-key", "admin", { unlock: wrongUnlock });
     expect(wrongOne.status).toBe(403);
-    expect(keys.publicLine("nas", "provisioner")).toBe(made.body.publicLine);
+    expect(keys.publicLine("nas", "provisioner")).toBe(defined(made.body.publicLine));
     expect((await call("POST", "/targets/nope/provisioner-key", "admin", { unlock })).status).toBe(404);
 
     // A grant is made with the main key only: the provisioner key never signs for a grant.
@@ -2184,7 +2223,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       provisionerScript: SCRIPT_PATH,
       provisionerSource: LOCAL_SOURCE,
     });
-    expect(keys.publicLine("nas", "provisioner")).toBe(made.body.publicLine);
+    expect(keys.publicLine("nas", "provisioner")).toBe(defined(made.body.publicLine));
   });
 
   test("provisioner-installed refuses a path that SCRIPT_PATH_RE refuses", async () => {
@@ -2234,7 +2273,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       maintenance: { action: "install" },
     });
     expect(runner.commands()).toEqual([]);
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(200);
     expect(approved.body).toMatchObject({ state: "ended", endReason: "done", maintenance: { result: "done" } });
     expect(runner.commands()).toEqual(["sources 192.168.1.10", "on", "status"]);
@@ -2247,7 +2286,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     await provisionerTarget();
     const before = targets.get("nas");
     const started = await call("POST", "/targets/nas/reinstall");
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(502);
     expect(approved.text).toContain("the key line was not put back on the machine");
     expect(approved.text).toContain("guard");
@@ -2324,10 +2363,10 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     expect((await call("POST", `/grants/${session?.id}/approve`, "admin", { unlock })).status).toBe(200);
     const started = await call("PATCH", "/targets/nas", "admin", { nodes: ["node2"] });
     const pushedBefore = node2.paths().filter((path) => path === "PUT /api/ssh/targets").length;
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(200);
     expect(approved.body).toMatchObject({
-      id: started.body.maintenance.id,
+      id: defined(started.body.maintenance).id,
       state: "ended",
       endReason: "done",
       maintenance: { result: "done", changed: true },
@@ -2353,14 +2392,14 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const { call, provisionerTarget, targets, grants } = await setup({ local: { runner } });
     await provisionerTarget();
     const started = await call("PATCH", "/targets/nas", "admin", { nodes: ["node2"] });
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(502);
     expect(approved.body.error).toStartWith(
       "the key line on the machine was not updated, so the node list is as it was: ",
     );
     expect(runner.commands()).toEqual(["sources 192.168.1.20", "sources 192.168.1.10,192.168.1.20"]);
     expect(targets.get("nas")?.nodes).toEqual(["node1", "node2"]);
-    expect(grants.get(str(started.body.maintenance.id))?.maintenance).toMatchObject({
+    expect(grants.get(str(defined(started.body.maintenance).id))?.maintenance).toMatchObject({
       result: "failed",
       changed: false,
     });
@@ -2373,7 +2412,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const { call, provisionerTarget, targets } = await setup({ local: { runner } });
     await provisionerTarget();
     const started = await call("PATCH", "/targets/nas", "admin", { nodes: ["node2"] });
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(502);
     expect(approved.body.error).toContain("does not hold the list after the run");
     expect(runner.commands()).toEqual(["sources 192.168.1.20", "status", "sources 192.168.1.10,192.168.1.20"]);
@@ -2385,12 +2424,12 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     await provisionerTarget();
     const started = await call("PATCH", "/targets/nas", "admin", { nodes: ["node2"] });
     const spy = spyOn(targets, "setNodes").mockImplementation(() => Promise.reject(new Error("disk full")));
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     spy.mockRestore();
     expect(approved.status).toBe(500);
     expect(runner.commands()).toEqual(["sources 192.168.1.20", "status", "sources 192.168.1.10,192.168.1.20"]);
     expect(targets.get("nas")?.nodes).toEqual(["node1", "node2"]);
-    expect(grants.get(str(started.body.maintenance.id))?.maintenance).toMatchObject({
+    expect(grants.get(str(defined(started.body.maintenance).id))?.maintenance).toMatchObject({
       result: "failed",
       changed: false,
       detail: "the change was not stored: disk full",
@@ -2412,7 +2451,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       });
       await real(id, list);
     });
-    const approving = approveCall(call, str(started.body.maintenance.id));
+    const approving = approveCall(call, str(defined(started.body.maintenance).id));
     for (let round = 0; round < 500 && !release; round++) await Bun.sleep(10);
     expect(release).toBeDefined();
     await timers.advance(5_000);
@@ -2421,7 +2460,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     expect(approved.body.error).toBe("the change could not be stored in time");
     expect(runner.commands()).toEqual(["sources 192.168.1.20", "status", "sources 192.168.1.10,192.168.1.20"]);
     // The stalled write still holds the lock: no new change starts before the store is final.
-    expect(service.maintenanceFor("nas")?.id).toBe(started.body.maintenance.id);
+    expect(service.maintenanceFor("nas")?.id).toBe(defined(started.body.maintenance).id);
     const second = await call("PATCH", "/targets/nas", "admin", { nodes: ["node1"] });
     expect(second.status).toBe(409);
     expect(second.body.error).toBe("a maintenance request waits for this target");
@@ -2459,7 +2498,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const undo = spyOn(targets, "setNodesIf").mockImplementation(() =>
       Promise.reject(new Error("EACCES /var/lib/secret/targets.json")),
     );
-    const approving = approveCall(call, str(started.body.maintenance.id));
+    const approving = approveCall(call, str(defined(started.body.maintenance).id));
     for (let round = 0; round < 500 && !release; round++) await Bun.sleep(10);
     await timers.advance(5_000);
     expect((await approving).status).toBe(502);
@@ -2501,7 +2540,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const { call, provisionerTarget, targets, keys, grants, local, runner } = await setup({ local: {} });
     await provisionerTarget();
     const started = await call("DELETE", "/targets/nas");
-    const id = str(started.body.maintenance.id);
+    const id = str(defined(started.body.maintenance).id);
     const realCall = local.client.call.bind(local.client);
 
     local.client.call = (method, path, options) => {
@@ -2533,7 +2572,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     box.grants = made.grants;
     await made.provisionerTarget();
     const started = await made.call("DELETE", "/targets/nas");
-    const approved = await approveCall(made.call, str(started.body.maintenance.id));
+    const approved = await approveCall(made.call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(200);
     expect(approved.body).toMatchObject({ endReason: "revoked", maintenance: { started: true } });
     expect(approved.body.retired).toMatchObject({ line: "failed" });
@@ -2668,7 +2707,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     );
     // The approve sheet still gets the salt of the provisioner key.
     expect((await call("GET", "/targets/nas/salt?key=provisioner")).status).toBe(200);
-    expect((await call("POST", `/grants/${started.body.maintenance.id}/deny`)).status).toBe(200);
+    expect((await call("POST", `/grants/${defined(started.body.maintenance).id}/deny`)).status).toBe(200);
     expect((await call("PATCH", "/targets/nas", "admin", { nodes: ["node1"] })).status).toBe(202);
   });
 
@@ -2697,10 +2736,10 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     await provisionerTarget();
     const started = await call("PATCH", "/targets/nas", "admin", { nodes: ["node2"] });
     await keys.removeSlot("nas", "provisioner");
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(409);
     expect(approved.body.error).toBe("this target has no provisioner");
-    expect(grants.get(str(started.body.maintenance.id))?.state).toBe("ended");
+    expect(grants.get(str(defined(started.body.maintenance).id))?.state).toBe("ended");
     expect(runner.commands()).toEqual([]);
   });
 
@@ -2722,7 +2761,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     expect(keys.publicLine("nas", "provisioner")).toBeTruthy();
     // The session grant ends as today, and the maintenance grant survives the disable.
     expect(grants.get(str(session?.id))).toMatchObject({ state: "ended", endReason: "target-disabled" });
-    expect(grants.get(str(answer.body.maintenance.id))?.state).toBe("pending");
+    expect(grants.get(str(defined(answer.body.maintenance).id))?.state).toBe("pending");
     expect(runner.commands()).toEqual([]);
     expect((await call("DELETE", "/targets/nas")).status).toBe(409);
   });
@@ -2731,15 +2770,15 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const { call, provisionerTarget, targets, keys, runner, node1 } = await setup({ local: {} });
     await provisionerTarget();
     const started = await call("DELETE", "/targets/nas");
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(200);
     expect(approved.body).toMatchObject({
-      id: started.body.maintenance.id,
+      id: defined(started.body.maintenance).id,
       state: "ended",
       maintenance: { result: "done" },
       retired: { id: "nas", account: "u", address: "10.0.0.5", managed: false, line: "removed" },
     });
-    expect(approved.body.retired.comments).toBeUndefined();
+    expect(defined(approved.body.retired).comments).toBeUndefined();
     expect(runner.commands()).toEqual(["uninstall"]);
     expect(targets.get("nas")).toBeUndefined();
     expect(() => keys.publicLine("nas")).toThrow();
@@ -2753,7 +2792,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const { call, provisionerTarget, targets, keys } = await setup({ local: { runner } });
     await provisionerTarget();
     const started = await call("DELETE", "/targets/nas");
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(200);
     expect(approved.body.maintenance).toMatchObject({ result: "failed" });
     expect(approved.body.retired).toMatchObject({
@@ -2762,8 +2801,8 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       comments: ["claude-rc:nas", "claude-rc-provisioner:nas"],
       script: SCRIPT_PATH,
     });
-    expect(str(approved.body.retired.detail)).toContain("claude-rc:nas");
-    expect(str(approved.body.retired.detail)).toContain("claude-rc-provisioner:nas");
+    expect(str(defined(approved.body.retired).detail)).toContain("claude-rc:nas");
+    expect(str(defined(approved.body.retired).detail)).toContain("claude-rc-provisioner:nas");
     expect(targets.get("nas")).toBeUndefined();
     expect(() => keys.publicLine("nas", "provisioner")).toThrow();
   });
@@ -2774,10 +2813,10 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     });
     await provisionerTarget();
     const started = await call("DELETE", "/targets/nas");
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(200);
     expect(approved.body.retired).toMatchObject({ line: "failed" });
-    expect(str(approved.body.retired.detail)).toContain("the agent did not start");
+    expect(str(defined(approved.body.retired).detail)).toContain("the agent did not start");
     expect(runner.commands()).toEqual([]);
     expect(targets.get("nas")).toBeUndefined();
   });
@@ -2786,19 +2825,19 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const { call, provisionerTarget, targets, grants } = await setup({ local: {} });
     await provisionerTarget();
     const started = await call("DELETE", "/targets/nas");
-    const wrong = await call("POST", `/grants/${started.body.maintenance.id}/approve`, "admin", {
+    const wrong = await call("POST", `/grants/${defined(started.body.maintenance).id}/approve`, "admin", {
       unlock: wrongUnlock,
     });
     expect(wrong.status).toBe(403);
     expect(targets.get("nas")?.state).toBe("disabled");
-    expect(grants.get(str(started.body.maintenance.id))?.state).toBe("pending");
+    expect(grants.get(str(defined(started.body.maintenance).id))?.state).toBe("pending");
   });
 
   test("a denied uninstall keeps the target, and cleanup=none retires with line manual", async () => {
     const { call, provisionerTarget, targets, keys, runner } = await setup({ local: {} });
     await provisionerTarget();
     const started = await call("DELETE", "/targets/nas");
-    expect((await call("POST", `/grants/${started.body.maintenance.id}/deny`)).status).toBe(200);
+    expect((await call("POST", `/grants/${defined(started.body.maintenance).id}/deny`)).status).toBe(200);
     expect(targets.get("nas")?.state).toBe("disabled");
     expect(keys.publicLine("nas", "provisioner")).toBeTruthy();
     expect((await call("DELETE", "/targets/nas?cleanup=all")).status).toBe(400);
@@ -2843,15 +2882,15 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     await provisionerTarget("nas", ["local", "node1"]);
     const started = await call("PATCH", "/targets/nas", "admin", { nodes: ["node1"] });
     expect(started.status).toBe(202);
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(200);
     expect(approved.body).toMatchObject({ endReason: "done", maintenance: { result: "done" } });
     expect(targets.get("nas")?.nodes).toEqual(["node1"]);
 
     // The disable of a retire runs while the uninstall grant waits.
     const retire = await call("DELETE", "/targets/nas");
-    expect(grants.get(str(retire.body.maintenance.id))?.state).toBe("pending");
-    const done = await approveCall(call, str(retire.body.maintenance.id));
+    expect(grants.get(str(defined(retire.body.maintenance).id))?.state).toBe("pending");
+    const done = await approveCall(call, str(defined(retire.body.maintenance).id));
     expect(done.body).toMatchObject({ endReason: "done", retired: { line: "removed" } });
   });
 
@@ -2874,7 +2913,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const { call, provisionerTarget, runner } = await setup({ local: {} });
     await provisionerTarget();
     const started = await call("PATCH", "/targets/nas", "admin", { nodes: ["node2"] });
-    const approved = await approveCall(call, str(started.body.maintenance.id));
+    const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     const text = [started.text, approved.text, ...logs].join("\n");
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain("ok sources");
