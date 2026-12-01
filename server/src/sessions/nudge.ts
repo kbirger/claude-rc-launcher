@@ -96,10 +96,19 @@ export async function sendAsUser(
     timer = setTimeout(() => {
       child.kill("SIGKILL");
     }, options.timeoutMs ?? 3000);
-    void child.stdin.write(socket + "\n" + line + "\n");
-    await child.stdin.end();
+    // A child that ends before it has read its input leaves a broken pipe (EPIPE) on the write. It is not a different
+    // failure: the exit code of the child, read next, says why it ended, and the log line has it. The send fails anyway.
+    let inputLost = false;
+
+    try {
+      await child.stdin.write(socket + "\n" + line + "\n");
+      await child.stdin.end();
+    } catch {
+      inputLost = true;
+    }
+
     code = await child.exited;
-    if (code !== 0) throw new Error("send failed");
+    if (code !== 0 || inputLost) throw new Error("send failed");
   } catch (error) {
     log(code === undefined ? "nudge child failed" : `nudge child failed exit=${code}`);
     throw error;
