@@ -7,6 +7,6 @@ import base from "./eslint.config.js";
 export default [
   ...base,
   {
-    ignores: ["server/test/hosts/**", "server/test/app.test.ts"],
+    ignores: ["server/test/hosts/**"],
   },
 ];
