@@ -11,7 +11,6 @@ export default [
       "cli/test/**",
       "server/test/auth/**",
       "server/test/hosts/**",
-      "server/test/instances/**",
       "server/test/platform/**",
       "server/test/sessions/**",
       "server/test/app.cli.test.ts",

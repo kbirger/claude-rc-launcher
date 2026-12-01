@@ -156,7 +156,7 @@ describe("clone", () => {
       return ok;
     });
     const started = await cloner.cloneStart({ repo: "octo/gate", parent: root });
-    expect(started).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), path: join(root, "gate") });
+    expect(started).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/) as string, path: join(root, "gate") });
     expect(await exists(join(root, "gate"))).toBe(true);
     expect(await cloner.cloneStatus(started.id)).toEqual({ state: "running" });
     release();
