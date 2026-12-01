@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, symlink, writeFile, mkdir, chmod, chown } from "node:fs/promises";
 import { createServer } from "node:net";
-import type { Server } from "node:net";
+import type { Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkSocket, nudge, nudgeMessage, runNudgeSend, sendAsUser, sendLine } from "../../src/sessions/nudge";
@@ -104,7 +104,7 @@ describe("sendLine", () => {
   });
   test("sendLine rejects at the timeout", async () => {
     const file = join(dir, "slow.sock");
-    const conns: import("node:net").Socket[] = [];
+    const conns: Socket[] = [];
     const server = createServer((socket) => {
       socket.pause();
       conns.push(socket);

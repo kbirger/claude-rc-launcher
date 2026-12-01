@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { findSessionProcess, findSessionSocket, readLiveSessions, statStartTime } from "../../src/sessions/live";
 import type { LiveFs, ProcReads } from "../../src/sessions/live";
 import { HostPlatform } from "../../src/shared/HostPlatform";
-import { defined } from "../support";
+import { asyncItems, defined } from "../support";
 
 const HOME = "/h";
 const DIR = join(HOME, ".claude", "sessions");
@@ -31,18 +31,25 @@ const file = (pid: number, extra: object = {}) =>
 /** A sessions folder in memory. `asked` records every path the reader opened, `listed` counts the names it took. */
 function fakeFs(files: Record<string, string>, asked: string[] = [], listed = { count: 0 }): LiveFs {
   return {
-    entries: async function* (dir) {
-      if (dir !== DIR) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-
-      for (const name of Object.keys(files)) {
-        listed.count++;
-        yield name;
+    entries: (dir) => {
+      if (dir !== DIR) {
+        const failure = Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(failure) }) };
       }
+
+      function* names() {
+        for (const name of Object.keys(files)) {
+          listed.count++;
+          yield name;
+        }
+      }
+
+      return asyncItems(names());
     },
     readHead: (path, max) => {
       asked.push(path);
       const name = path.slice(DIR.length + 1);
-      const text = files[name];
+      const text = files[name] as string | undefined;
       if (text === undefined) return Promise.reject(new Error("ENOENT"));
       return Promise.resolve(Buffer.from(text).subarray(0, max));
     },

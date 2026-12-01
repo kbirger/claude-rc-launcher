@@ -10,10 +10,16 @@ import type { nudge as nudgeFn } from "../../../src/sessions/nudge";
 import { SessionCatalog } from "../../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../../src/sessions/transcriptfs";
 import { HttpError } from "../../../src/shared/HttpError";
-import { defined } from "../../support";
+import { asyncItems, defined } from "../../support";
 
 const ID = "0123456789ab";
 const SID = "11111111-2222-3333-4444-555555555555";
+
+type NudgeInput = Parameters<typeof nudgeFn>[0];
+
+/** The permission lists of a settings file. */
+const permissionsOf = async (file: string) =>
+  (JSON.parse(await readFile(file, "utf8")) as { permissions: { allow?: string[]; deny?: string[] } }).permissions;
 
 let dir: string;
 let root: string;
@@ -25,10 +31,9 @@ function transcripts(sessions: Record<string, { cwd: string; extra?: string[] }>
   return {
     readdir: () => Promise.resolve(Object.keys(sessions).map((key) => `${key}.jsonl`)),
     stat: () => Promise.resolve({ mtimeMs: 1000 }),
-    lines: async function* (path: string) {
+    lines: (path: string) => {
       const sid = defined(Object.keys(sessions).find((key) => path.endsWith(`${key}.jsonl`)));
-      yield first(sessions[sid].cwd);
-      for (const entry of sessions[sid].extra ?? []) yield entry;
+      return asyncItems([first(sessions[sid].cwd), ...(sessions[sid].extra ?? [])]);
     },
   };
 }
@@ -196,7 +201,7 @@ describe("rule edit routes", () => {
     const layer = (await response.json()) as { scope: string; rules: { raw: string }[]; hash: string };
     expect(layer.scope).toBe("user");
     expect(layer.rules.map((rule) => rule.raw)).toContain("Bash(git *)");
-    expect(JSON.parse(await readFile(userFile(), "utf8")).permissions.allow).toContain("Bash(git *)");
+    expect((await permissionsOf(userFile())).allow).toContain("Bash(git *)");
     const reply = await send(app, "DELETE", "/permissions/rules", {
       scope: "user",
       list: "allow",
@@ -204,7 +209,7 @@ describe("rule edit routes", () => {
       expectedHash: layer.hash,
     });
     expect(reply.status).toBe(200);
-    expect(JSON.parse(await readFile(userFile(), "utf8")).permissions.allow).not.toContain("Bash(git *)");
+    expect((await permissionsOf(userFile())).allow).not.toContain("Bash(git *)");
   });
   test("the user route takes only scope user", async () => {
     const app = build();
@@ -229,9 +234,7 @@ describe("rule edit routes", () => {
       expectedHash: await hashOf(app, `/sessions/${SID}/permissions`, "local"),
     });
     expect(response.status).toBe(200);
-    expect(JSON.parse(await readFile(join(root, ".claude", "settings.local.json"), "utf8")).permissions.deny).toEqual([
-      "Bash(curl *)",
-    ]);
+    expect((await permissionsOf(join(root, ".claude", "settings.local.json"))).deny).toEqual(["Bash(curl *)"]);
     const user = await send(app, "POST", item, {
       scope: "user",
       list: "ask",
@@ -419,8 +422,9 @@ describe("the nudge flag", () => {
   });
 
   const fake = () => {
-    const calls: any[] = [];
-    const fn = ((entry: any) => Promise.resolve((calls.push(entry), { sent: true }))) as unknown as typeof nudgeFn;
+    const calls: NudgeInput[] = [];
+    const fn = ((entry: NudgeInput) =>
+      Promise.resolve((calls.push(entry), { sent: true }))) as unknown as typeof nudgeFn;
     return { calls, fn };
   };
 
@@ -433,7 +437,7 @@ describe("the nudge flag", () => {
     expect(body.nudge).toEqual({ sent: true });
     expect(body.rules).toBeArray();
     expect(harness.calls.length).toBe(1);
-    expect(JSON.parse(await readFile(userFile(), "utf8")).permissions.allow).toContain("Bash(git *)");
+    expect((await permissionsOf(userFile())).allow).toContain("Bash(git *)");
     expect(harness.calls[0].sessionId).toBe(SID);
     expect(harness.calls[0].home).toBe(dir);
   });
@@ -450,7 +454,7 @@ describe("the nudge flag", () => {
     const harness = fake();
     const app = build({ nudge: harness.fn });
     await send(app, "POST", item, await edit(app, { nudge: true, rule: "Bash(zzmarker9 *)" }));
-    const entry = harness.calls[0].message as string;
+    const entry = harness.calls[0].message;
     expect(entry).not.toContain("zzmarker9");
     expect(entry).toContain("allow list");
     expect(entry).toContain(JSON.stringify(userFile()));
@@ -534,7 +538,7 @@ describe("the nudge flag", () => {
     const lines: string[] = [];
     // The real nudge runs, with a fake find and a fake send. A fake send that fails would leak a path only if the code did.
     const { nudge } = await import("../../../src/sessions/nudge");
-    const fn = ((entry: any) =>
+    const fn = ((entry: NudgeInput) =>
       nudge({
         ...entry,
         platform: "linux",

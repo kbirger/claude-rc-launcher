@@ -3,9 +3,11 @@ import { describe, expect, test } from "bun:test";
 import { createNodeApp } from "../../src/app";
 import type { Config, HostConfig } from "../../src/config/parse";
 import { createHostClient } from "../../src/hosts/client";
-import type { HostEntry, HostRegistry } from "../../src/hosts/HostRegistry";
+import type { HostEntry } from "../../src/hosts/HostRegistry";
 import { NodeEvents } from "../../src/hosts/NodeEvents";
 import { createNodeWatchers } from "../../src/hosts/nodewatcher";
+import type { Instances } from "../../src/instances/types";
+import type { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { SessionsPayload } from "../../src/sessions/SessionIndex";
 import type { Presence } from "../../src/shared/presence";
 import { UpdateLog } from "../../src/updates/UpdateLog";
@@ -15,30 +17,34 @@ import { UpdateLog } from "../../src/updates/UpdateLog";
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const ID = "0123456789ab";
 
-const auth: MiddlewareHandler = async (c, next) => {
-  if (c.req.header("authorization") !== "Bearer ok") return c.json({ error: "unauthorized" }, 401);
-  c.set("caller" as never, "hub" as never);
+const auth: MiddlewareHandler = async (context, next) => {
+  if (context.req.header("authorization") !== "Bearer ok") return context.json({ error: "unauthorized" }, 401);
+  context.set("caller" as never, "hub" as never);
   await next();
 };
 
 const cfg = { mode: "node", name: "pi", roots: ["/srv"] } as unknown as Config;
 const ROWS = 5_000;
-const summaries = Array.from({ length: ROWS }, (_, i) => ({
-  id: `00000000-0000-0000-0000-${String(i).padStart(12, "0")}`,
+const summaries = Array.from({ length: ROWS }, (_item, index) => ({
+  id: `00000000-0000-0000-0000-${String(index).padStart(12, "0")}`,
   root: "/srv/p",
-  name: `a session with a long enough name to look real, number ${i}`,
+  name: `a session with a long enough name to look real, number ${index}`,
   branch: "feat/some-branch",
   startedAt: new Date(T0).toISOString(),
-  lastActiveAt: new Date(T0 + i * 1_000).toISOString(),
+  lastActiveAt: new Date(T0 + index * 1_000).toISOString(),
 }));
 
 describe("a node with a session list over the SSE cap", () => {
   test("the snapshot fits, the watcher stays online and gets the newest rows with truncated", async () => {
-    const instances: any = {
-      list: async () => [{ id: ID, path: "/srv/p", name: "p", state: "active", startedAt: null }],
-      claudeHome: async () => ({ path: "/srv/p", home: "/home/p" }),
-    };
-    const catalog: any = { instance: () => ({ list: async () => summaries }), readLive: async () => new Map() };
+    const instances = {
+      list: () => Promise.resolve([{ id: ID, path: "/srv/p", name: "p", state: "active", startedAt: null }]),
+      claudeHome: () => Promise.resolve({ path: "/srv/p", home: "/home/p" }),
+    } as unknown as Instances;
+
+    const catalog = {
+      instance: () => ({ list: () => Promise.resolve(summaries) }),
+      readLive: () => Promise.resolve(new Map()),
+    } as unknown as SessionCatalog;
     const events = new NodeEvents();
     const source = { start: () => {}, stop: () => {}, setActive: () => {} };
     const app = createNodeApp({
@@ -50,11 +56,12 @@ describe("a node with a session list over the SSE cap", () => {
       sessionSource: source,
       sessions: catalog,
     });
-    for (let i = 0; i < 100 && !events.latestSessions(); i++) await new Promise<void>((r) => setImmediate(r));
+    for (let step = 0; step < 100 && !events.latestSessions(); step++)
+      await new Promise<void>((resolve) => setImmediate(resolve));
     expect(events.latestSessions()).not.toBeNull();
 
     const host: HostConfig = { id: "pi", name: "pi", url: "https://pi.test:8443", ca: "", auth: { type: "hub_key" } };
-    const client = createHostClient(host, async () => "Bearer ok", {
+    const client = createHostClient(host, () => Promise.resolve("Bearer ok"), {
       fetch: (async (url: URL, init: RequestInit) =>
         app.request(url.pathname, {
           headers: init.headers,
@@ -67,19 +74,19 @@ describe("a node with a session list over the SSE cap", () => {
       get: (id: string) => (id === "pi" ? entry : undefined),
       onChange: () => () => {},
     };
-    let first!: (p: Presence) => void;
-    const firstPresence = new Promise<Presence>((r) => (first = r));
-    let gotSessions!: (e: SessionsPayload) => void;
-    const sessions = new Promise<SessionsPayload>((r) => (gotSessions = r));
-    const w = createNodeWatchers({
+    let first!: (presence: Presence) => void;
+    const firstPresence = new Promise<Presence>((resolve) => (first = resolve));
+    let gotSessions!: (payload: SessionsPayload) => void;
+    const sessions = new Promise<SessionsPayload>((resolve) => (gotSessions = resolve));
+    const watchers = createNodeWatchers({
       registry: registry,
       log: new UpdateLog(),
-      onPresence: (p) => {
-        first(p);
+      onPresence: (presence) => {
+        first(presence);
       },
       onStep: () => {},
-      onSessions: (_h, e) => {
-        gotSessions(e);
+      onSessions: (_host, payload) => {
+        gotSessions(payload);
       },
       // No real time passes: the silence timer and the retry waits never end.
       sleep: () => new Promise<void>(() => {}),
@@ -87,17 +94,17 @@ describe("a node with a session list over the SSE cap", () => {
     });
 
     try {
-      const p = await firstPresence;
-      expect(p.status).toBe("online");
+      const presence = await firstPresence;
+      expect(presence.status).toBe("online");
       const got = await sessions;
       expect(got.truncated).toBe(true);
       expect(got.sessions.length).toBeGreaterThan(1_000);
       expect(got.sessions.length).toBeLessThan(ROWS);
-      expect(got.sessions.map((s) => s.id)).toContain(summaries[ROWS - 1].id);
-      expect(got.sessions.map((s) => s.id)).not.toContain(summaries[0].id);
-      expect(w.presence().map((x) => x.status)).toEqual(["online"]);
+      expect(got.sessions.map((session) => session.id)).toContain(summaries[ROWS - 1].id);
+      expect(got.sessions.map((session) => session.id)).not.toContain(summaries[0].id);
+      expect(watchers.presence().map((item) => item.status)).toEqual(["online"]);
     } finally {
-      w.stop();
+      watchers.stop();
     }
   });
 });

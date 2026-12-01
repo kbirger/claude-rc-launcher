@@ -33,6 +33,22 @@ export function asyncItems<Item>(items: Iterable<Item>): AsyncIterable<Item> {
   };
 }
 
+/** Like `asyncItems`, and after the last item the next read rejects with `error`. A fake uses it for a read that fails half way. */
+export function asyncItemsThenFail<Item>(items: Iterable<Item>, error: Error): AsyncIterable<Item> {
+  return {
+    [Symbol.asyncIterator]() {
+      const iterator = items[Symbol.iterator]() as Iterator<Item, undefined>;
+
+      return {
+        next: () => {
+          const step = iterator.next();
+          return step.done ? Promise.reject(error) : Promise.resolve(step);
+        },
+      };
+    },
+  };
+}
+
 /** Like `rejection`, and the error must be an instance of `errorClass`. The result has that type. */
 export async function rejectionOf<ErrorType extends Error>(
   promise: Promise<unknown>,

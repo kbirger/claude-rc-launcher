@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { NameMemory } from "../../src/sessions/NameMemory";
 import { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
+import { asyncItems } from "../support";
 
 const item = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const entry = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
@@ -74,7 +75,7 @@ describe("NameMemory", () => {
         candidate: { name: "Kept", source: "ai" },
         file: "/t/a.jsonl",
       });
-      const raw = JSON.parse(await readFile(file, "utf8"));
+      const raw = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
       expect(raw[item]).toMatchObject({ name: "Kept", source: "ai", file: "/t/a.jsonl" });
       expect((await new NameMemory(file).resolve({ id: item, chain: [item] }))?.name).toBe("Kept");
       const bad = join(dir, "bad.json");
@@ -134,7 +135,9 @@ describe("NameMemory", () => {
         if (!present.has(path)) return Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" }));
         return Promise.resolve({ mtimeMs: 1 });
       },
-      async *lines() {},
+      lines() {
+        return asyncItems<string>([]);
+      },
     });
 
     test("it deletes the name of a missing transcript at the first call, then at most once a day", async () => {
@@ -156,7 +159,7 @@ describe("NameMemory", () => {
         nameMemory.useFs(fsOf(present));
         expect(await nameMemory.resolve({ id: item, chain: [item] })).toBeUndefined();
         expect((await nameMemory.resolve({ id: entry, chain: [entry] }))?.name).toBe("Stays");
-        expect(JSON.parse(await readFile(file, "utf8"))[item]).toBeUndefined();
+        expect((JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>)[item]).toBeUndefined();
         // within a day a new gap is not swept; after a day it is
         present.delete("/t/b.jsonl");
         value += DAY / 2;
@@ -177,7 +180,7 @@ describe("NameMemory", () => {
         file: "/t/a.jsonl",
       });
       nameMemory.useFs(fsOf(new Set(), { "/t/a.jsonl": "EACCES" }));
-      (nameMemory as any).lastSweep = 0;
+      Reflect.set(nameMemory, "lastSweep", 0);
       expect((await nameMemory.resolve({ id: item, chain: [item] }))?.name).toBe("Kept");
     });
   });
@@ -197,8 +200,8 @@ describe("the catalog uses the name memory", () => {
         if (path !== FILE) return Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" }));
         return Promise.resolve({ mtimeMs: Date.now(), size: lines().join("\n").length });
       },
-      async *lines() {
-        for (const line of lines()) yield line;
+      lines() {
+        return asyncItems(lines());
       },
       tail() {
         return Promise.resolve(lines());

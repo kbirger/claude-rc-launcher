@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import * as pinnedroot from "../../src/sessions/PinnedRoot";
 import { PinnedRoot } from "../../src/sessions/PinnedRoot";
-import type { PinnedFile } from "../../src/sessions/PinnedRoot";
 import { Session } from "../../src/sessions/Session";
 import { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { SessionCatalogOptions } from "../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 import { HttpError } from "../../src/shared/HttpError";
+import { asyncItems } from "../support";
 
 // The real-root cases use symlinks and POSIX folders, so they skip on Windows. The two type tests never run their bodies.
 const win = process.platform === "win32";
@@ -49,20 +49,19 @@ describe("PinnedRoot", () => {
     // Never called: the line below only has to fail to compile while the constructor stays private.
     const never = (session: Session) => {
       // @ts-expect-error the constructor is private
-      return new PinnedRoot(session, "/real");
+      const built: unknown = new PinnedRoot(session, "/real");
+      return built;
     };
 
     expect(typeof never).toBe("function");
   });
 
   test("PinnedFile cannot be built outside PinnedRoot.ts", () => {
-    // Never called: PinnedRoot.ts exports PinnedFile as a type only, so the module has no value here to build.
-    const never = (sessionCatalog: SessionCatalog): PinnedFile => {
-      // @ts-expect-error PinnedFile is a type only outside PinnedRoot.ts
-      return new pinnedroot.PinnedFile(sessionCatalog, "/dir", "name");
-    };
+    // PinnedRoot.ts exports PinnedFile as a type only, so the module has no value here to build.
+    // @ts-expect-error PinnedFile is a type only outside PinnedRoot.ts
+    const built: unknown = pinnedroot.PinnedFile;
 
-    expect(typeof never).toBe("function");
+    expect(built).toBeUndefined();
   });
 
   test.skipIf(win)("open() refuses a session root outside the instance folder with 404", async () => {
@@ -112,9 +111,7 @@ describe("the opener result", () => {
     return {
       readdir: () => Promise.resolve([]),
       stat: () => Promise.resolve({ mtimeMs: 1 }),
-      lines: async function* () {
-        yield* lines;
-      },
+      lines: () => asyncItems(lines),
     };
   };
 

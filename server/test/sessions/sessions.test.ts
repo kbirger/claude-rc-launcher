@@ -12,7 +12,7 @@ import { touchedIn } from "../../src/sessions/touched";
 import { encodeProjectDir, SESSION_ID } from "../../src/sessions/transcript";
 import { defaultTranscriptFs } from "../../src/sessions/transcriptfs";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
-import { defined } from "../support";
+import { asyncItems, asyncItemsThenFail, defined } from "../support";
 
 interface Query {
   home: string;
@@ -63,10 +63,12 @@ const proj = (name: string) => `/h/.claude/projects/${name}`;
 type Files = Record<string, { mtimeMs?: number; size?: number; lines: string[]; tail?: string[] }>;
 
 function fakeFs(files: Files, calls?: { lines: number; tail: number }): TranscriptFs {
+  const fileAt = (path: string) => files[path] as Files[string] | undefined;
+
   return {
     tail(path) {
       if (calls) calls.tail++;
-      return Promise.resolve(files[path]?.tail ?? files[path]?.lines ?? []);
+      return Promise.resolve(fileAt(path)?.tail ?? fileAt(path)?.lines ?? []);
     },
     readdir(dir) {
       const prefix = dir.endsWith("/") ? dir : dir + "/";
@@ -80,13 +82,13 @@ function fakeFs(files: Files, calls?: { lines: number; tail: number }): Transcri
       return Promise.resolve([...names]);
     },
     stat(path) {
-      const file = files[path];
+      const file = fileAt(path);
       if (!file) return Promise.reject(new Error("ENOENT"));
       return Promise.resolve({ mtimeMs: file.mtimeMs ?? 1000, size: file.size });
     },
-    async *lines(path) {
+    lines(path) {
       if (calls) calls.lines++;
-      for (const value of files[path]?.lines ?? []) yield value;
+      return asyncItems(fileAt(path)?.lines ?? []);
     },
   };
 }
@@ -476,11 +478,11 @@ describe("sessions", () => {
     const fs: TranscriptFs = {
       readdir: (dir) => Promise.resolve(dir.endsWith("projects") ? [] : [`${ID1}.jsonl`]),
       stat: () => Promise.resolve({ mtimeMs: 1 }),
-      async *lines() {
-        yield user(PATH);
-        yield* wrote("Write", { file_path: "/work/proj/a.txt" }, "2026-01-01T00:00:01.000Z");
-        throw new Error("EIO");
-      },
+      lines: () =>
+        asyncItemsThenFail(
+          [user(PATH), ...wrote("Write", { file_path: "/work/proj/a.txt" }, "2026-01-01T00:00:01.000Z")],
+          new Error("EIO"),
+        ),
     };
     const out = await touchedFiles({ home: HOME, path: PATH, sessionId: ID1, root: PATH, fs });
     expect(out.map((touchedFile) => [touchedFile.path, touchedFile.confirmed])).toEqual([["/work/proj/a.txt", true]]);
@@ -844,7 +846,7 @@ describe("session names", () => {
     let calls = 0;
     JSON.parse = ((...parameters: Parameters<typeof JSON.parse>) => (
       calls++,
-      orig(...parameters)
+      orig(...parameters) as unknown
     )) as typeof JSON.parse;
     let name: string | undefined;
 
@@ -881,7 +883,7 @@ describe("session names", () => {
         max = Math.max(max, now);
         await new Promise((resolve) => setTimeout(resolve, 2));
         now--;
-        return defined(base.tail)(path, value);
+        return defined(base.tail?.(path, value));
       },
     };
     const out = await listSessions({ home: HOME, path: PATH, fs, names: newNameCache() });

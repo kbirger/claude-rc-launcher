@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { blockedIn, classifyDenial } from "../../src/sessions/blocked";
 import type { BlockReason } from "../../src/sessions/blocked";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
+import { asyncItems } from "../support";
 
 const fixture = (name: string): string[] =>
   readFileSync(join(import.meta.dir, "fixtures", "blocked", `${name}.jsonl`), "utf8")
@@ -14,9 +15,7 @@ function fsOf(lines: string[]): TranscriptFs {
   return {
     readdir: () => Promise.resolve([]),
     stat: () => Promise.resolve({ mtimeMs: 0 }),
-    lines: async function* () {
-      for (const line of lines) yield line;
-    },
+    lines: () => asyncItems(lines),
   };
 }
 
@@ -39,7 +38,7 @@ describe("classifyDenial", () => {
 
   for (const reason of reasons) {
     test(`the ${reason} fixture text gives ${reason}`, () => {
-      const rec = JSON.parse(fixture(reason)[1]);
+      const rec = JSON.parse(fixture(reason)[1]) as { message: { content: { content: string }[] } };
       expect(classifyDenial(rec.message.content[0].content)).toBe(reason);
     });
   }

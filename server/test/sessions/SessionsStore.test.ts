@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { HostEntry } from "../../src/hosts/HostRegistry";
 import type { SessionRow, SessionsPayload } from "../../src/sessions/SessionIndex";
 import { SessionsStore } from "../../src/sessions/SessionsStore";
 import type { StoreChange } from "../../src/sessions/SessionsStore";
@@ -27,10 +28,14 @@ interface RegEvent {
 function fakeRegistry(ids: string[]) {
   const hosts = new Map(ids.map((id) => [id, { id, name: `name-${id}` }]));
   const subs = new Set<(e: RegEvent) => void>();
-  const entry = (h: { id: string; name: string }) => ({ host: h, client: {}, source: "config" }) as any;
+  const entry = (host: { id: string; name: string }) =>
+    ({ host, client: {}, source: "config" }) as unknown as HostEntry;
   return {
     list: () => [...hosts.values()].map(entry),
-    get: (id: string) => (hosts.has(id) ? entry(hosts.get(id)!) : undefined),
+    get: (id: string) => {
+      const host = hosts.get(id);
+      return host ? entry(host) : undefined;
+    },
     onChange: (fn: (e: RegEvent) => void) => (subs.add(fn), () => void subs.delete(fn)),
     add(id: string) {
       hosts.set(id, { id, name: `name-${id}` });
@@ -56,9 +61,9 @@ function fakePresence() {
     list: () => (listCalls++, [...map.values()]),
     onChange: (fn: (p: Presence) => void) => (subs.add(fn), () => void subs.delete(fn)),
     publish(host: string, status: Presence["status"], reason?: string) {
-      const p: Presence = { host, status, at: "2026-01-01T00:00:00.000Z", ...(reason ? { reason } : {}) };
-      map.set(host, p);
-      for (const fn of subs) fn(p);
+      const presence: Presence = { host, status, at: "2026-01-01T00:00:00.000Z", ...(reason ? { reason } : {}) };
+      map.set(host, presence);
+      for (const fn of subs) fn(presence);
     },
     get listCalls() {
       return listCalls;
@@ -72,12 +77,13 @@ function build(ids: string[] = ["nas"]) {
   const presence = fakePresence();
   const store = new SessionsStore({ localName: "the-hub", registry, presence });
   const changes: StoreChange[] = [];
-  store.subscribe((c) => changes.push(c));
+  store.subscribe((change) => changes.push(change));
   return { registry, presence, store, changes };
 }
 
-const hostOf = (store: SessionsStore, id: string) => store.answer().hosts.find((h) => h.id === id);
-const rowsOf = (store: SessionsStore, id: string) => store.answer().sessions.filter((s) => s.host.id === id);
+const hostOf = (store: SessionsStore, id: string) => store.answer().hosts.find((host) => host.id === id);
+const rowsOf = (store: SessionsStore, id: string) =>
+  store.answer().sessions.filter((session) => session.host.id === id);
 
 describe("SessionsStore", () => {
   test("a host with no list and presence online is loading", () => {
@@ -147,7 +153,7 @@ describe("SessionsStore", () => {
     expect(rowsOf(store, "nas")).toEqual([]);
     presence.publish("nas", "online");
     expect(hostOf(store, "nas")?.status).toBe("ok");
-    expect(rowsOf(store, "nas").map((s) => s.id)).toEqual(["a"]);
+    expect(rowsOf(store, "nas").map((session) => session.id)).toEqual(["a"]);
   });
 
   test("local has no presence and is always online", () => {
@@ -161,7 +167,7 @@ describe("SessionsStore", () => {
       status: "ok",
       scannedAt: "2026-01-02T00:00:00.000Z",
     });
-    expect(store.answer().sessions.map((s) => [s.id, s.host.id])).toEqual([["l1", "local"]]);
+    expect(store.answer().sessions.map((session) => [session.id, session.host.id])).toEqual([["l1", "local"]]);
   });
 
   test("the answer lists local first, then the registry order", () => {
@@ -170,8 +176,8 @@ describe("SessionsStore", () => {
     store.set("local", list(["l"]));
     store.set("b", list(["rb"]));
     const ans = store.answer();
-    expect(ans.hosts.map((h) => h.id)).toEqual(["local", "b", "a"]);
-    expect(ans.sessions.map((s) => s.id)).toEqual(["l", "rb", "ra"]);
+    expect(ans.hosts.map((host) => host.id)).toEqual(["local", "b", "a"]);
+    expect(ans.sessions.map((session) => session.id)).toEqual(["l", "rb", "ra"]);
   });
 
   test("set emits a host change", () => {
@@ -207,10 +213,10 @@ describe("SessionsStore", () => {
     changes.length = 0;
     registry.add("pi");
     expect(changes).toEqual([{ type: "reset" }]);
-    expect(store.answer().hosts.map((h) => h.id)).toEqual(["local", "nas", "pi"]);
+    expect(store.answer().hosts.map((host) => host.id)).toEqual(["local", "nas", "pi"]);
     registry.remove("nas");
     expect(changes).toEqual([{ type: "reset" }, { type: "reset" }]);
-    expect(store.answer().hosts.map((h) => h.id)).toEqual(["local", "pi"]);
+    expect(store.answer().hosts.map((host) => host.id)).toEqual(["local", "pi"]);
     expect(rowsOf(store, "nas")).toEqual([]);
     // a late list or presence for the removed host changes nothing
     changes.length = 0;
@@ -248,7 +254,7 @@ describe("SessionsStore", () => {
     changes.length = 0;
     registry.rename("nas", "Big NAS");
     expect(changes).toEqual([{ type: "reset" }]);
-    expect(rowsOf(store, "nas").map((r) => [r.id, r.host.name])).toEqual([["a", "Big NAS"]]);
+    expect(rowsOf(store, "nas").map((row) => [row.id, row.host.name])).toEqual([["a", "Big NAS"]]);
   });
 
   test("a renamed host shows its new name", () => {
@@ -265,7 +271,7 @@ describe("SessionsStore", () => {
       throw new Error("boom");
     });
     const late: StoreChange[] = [];
-    store.subscribe((c) => late.push(c));
+    store.subscribe((change) => late.push(change));
     expect(() => {
       store.set("nas", list(["a"]));
     }).not.toThrow();
@@ -276,7 +282,7 @@ describe("SessionsStore", () => {
   test("an unsubscribed listener gets no more changes", () => {
     const { store } = build();
     const got: StoreChange[] = [];
-    const off = store.subscribe((c) => got.push(c));
+    const off = store.subscribe((change) => got.push(change));
     off();
     store.set("nas", list(["a"]));
     expect(got).toEqual([]);
@@ -292,7 +298,7 @@ describe("SessionsStore", () => {
     expect(() => {
       store.set("nas", bad);
     }).not.toThrow();
-    expect(rowsOf(store, "nas").map((s) => s.id)).toEqual(["good"]);
+    expect(rowsOf(store, "nas").map((session) => session.id)).toEqual(["good"]);
   });
 
   test("the constructor does not read presence.list()", () => {
