@@ -544,7 +544,8 @@ test("a 409 shows the node reason and says that the old settings stay", async ()
   const alert = document.querySelector("[role=alert]")!.textContent!;
   expect(alert).toContain("The folder is not a git repository.");
   expect(alert).toContain("The old settings stay.");
-  expect(button("Apply")).toBeDefined();
+  // The alert shows a moment before the mutation leaves the pending state, while the button still says "Applying...".
+  await until(() => !!button("Apply"));
 });
 
 test("a network error shows an error and keeps the dialog open", async () => {
@@ -560,7 +561,8 @@ test("a network error shows an error and keeps the dialog open", async () => {
   button("Apply")!.click();
   flushSync();
   await until(() => !!document.querySelector("[role=alert]"));
-  expect(button("Apply")).toBeDefined();
+  // The alert shows a moment before the mutation leaves the pending state, while the button still says "Applying...".
+  await until(() => !!button("Apply"));
   expect(button("Apply")!.disabled).toBe(false);
 });
 
