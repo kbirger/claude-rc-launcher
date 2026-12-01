@@ -1322,7 +1322,7 @@ describe("clone, repo list and login forwarding", () => {
 
   test("a response over 1 MiB is still refused with the longer timeouts", async () => {
     const primary = await startNode("nas");
-    // The list of repositories that /github/repos answers, with one name that is a byte too long for the body limit.
+    // The list of repositories that /github/repos answers, with one repository name that is longer than the body limit.
     const repoGroups = [
       {
         owner: "acme",
