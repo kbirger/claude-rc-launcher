@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { SessionSummary } from "../../src/sessions/SessionCatalog";
+import type { Instances } from "../../src/instances/types";
+import type { SessionCatalog, SessionSummary } from "../../src/sessions/SessionCatalog";
 import { capSessions, MAX_SESSIONS_BYTES, SessionIndex } from "../../src/sessions/SessionIndex";
 import type { SessionRow, SessionsEvent } from "../../src/sessions/SessionIndex";
 import type { ChangeSource, Trigger } from "../../src/shared/PollSource";
 import { fakeTimers } from "../faketimers";
+import { defined, rejection } from "../support";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -18,10 +20,10 @@ const sess = (id: string, over: Partial<SessionSummary> = {}): SessionSummary =>
 const inst = (id: string) => ({ id, path: `/srv/${id}`, name: `n-${id}`, state: "active", startedAt: null });
 
 interface Parts {
-  instances: any[];
+  instances: ReturnType<typeof inst>[];
   failList: boolean;
   failHome: Set<string>;
-  live: Map<string, Map<string, any>>;
+  live: Map<string, Map<string, { status: string; remoteControl: boolean }>>;
   rows: Map<string, SessionSummary[]>;
   gate?: Promise<void>;
 }
@@ -29,41 +31,41 @@ type FakeSource = ChangeSource & {
   active: boolean[];
   started: number;
   stopped: number;
-  onTrigger: ((t: Trigger) => void) | null;
+  onTrigger: ((trigger: Trigger) => void) | null;
 };
 interface Rig {
   index: SessionIndex;
   scans: () => number;
   reads: () => string[];
-  set: (f: Partial<Parts>) => void;
+  set: (change: Partial<Parts>) => void;
   timers: ReturnType<typeof fakeTimers>;
   source: FakeSource;
   events: SessionsEvent[];
 }
 
 function fakeSource(): FakeSource {
-  const s: FakeSource = {
+  const source: FakeSource = {
     active: [],
     started: 0,
     stopped: 0,
     onTrigger: null,
-    start(fn) {
-      s.started++;
-      s.onTrigger = fn;
+    start(onTrigger) {
+      source.started++;
+      source.onTrigger = onTrigger;
     },
     stop() {
-      s.stopped++;
-      s.onTrigger = null;
+      source.stopped++;
+      source.onTrigger = null;
     },
-    setActive(a) {
-      s.active.push(a);
+    setActive(active) {
+      source.active.push(active);
     },
   };
-  return s;
+  return source;
 }
 
-function rig(initial: Partial<Parts> = {}, o: { noHome?: boolean; maxSessionsBytes?: number } = {}): Rig {
-  const p: Parts = {
+function rig(initial: Partial<Parts> = {}, options: { noHome?: boolean; maxSessionsBytes?: number } = {}): Rig {
+  const parts: Parts = {
     instances: [inst("a")],
     failList: false,
     failHome: new Set(),
@@ -74,31 +76,33 @@ function rig(initial: Partial<Parts> = {}, o: { noHome?: boolean; maxSessionsByt
   let scans = 0;
   const reads: string[] = [];
   const timers = fakeTimers(T0);
-  const instances: any = {
+  const instances = {
     list: async () => {
       scans++;
-      if (p.gate) await p.gate;
-      if (p.failList) throw new Error("list failed");
-      return p.instances;
+      if (parts.gate) await parts.gate;
+      if (parts.failList) throw new Error("list failed");
+      return parts.instances;
     },
-  };
+    ...(options.noHome
+      ? {}
+      : {
+          claudeHome: (id: string) => {
+            if (parts.failHome.has(id)) return Promise.reject(new Error("no home"));
+            return Promise.resolve({ path: `/srv/${id}`, home: `/home/${id}` });
+          },
+        }),
+  } as unknown as Instances;
 
-  if (!o.noHome) {
-    instances.claudeHome = async (id: string) => {
-      if (p.failHome.has(id)) throw new Error("no home");
-      return { path: `/srv/${id}`, home: `/home/${id}` };
-    };
-  }
-
-  const catalog: any = {
-    instance: (h: { home: string }) => ({
-      list: async () => {
-        reads.push(h.home);
-        return p.rows.get(h.home) ?? [sess(`s-${h.home.slice(6)}`)];
+  const catalog = {
+    instance: (entry: { home: string }) => ({
+      list: () => {
+        reads.push(entry.home);
+        return Promise.resolve(parts.rows.get(entry.home) ?? [sess(`s-${entry.home.slice(6)}`)]);
       },
     }),
-    readLive: async (home: string) => p.live.get(home) ?? new Map(),
-  };
+    readLive: (home: string) => Promise.resolve(parts.live.get(home) ?? new Map()),
+  } as unknown as SessionCatalog;
+
   const source = fakeSource();
   const index = new SessionIndex({
     instances,
@@ -107,32 +111,41 @@ function rig(initial: Partial<Parts> = {}, o: { noHome?: boolean; maxSessionsByt
     timers,
     now: () => timers.now(),
     log: () => {},
-    ...(o.maxSessionsBytes ? { maxSessionsBytes: o.maxSessionsBytes } : {}),
+    ...(options.maxSessionsBytes ? { maxSessionsBytes: options.maxSessionsBytes } : {}),
   });
   const events: SessionsEvent[] = [];
-  index.subscribe((e) => events.push(e));
-  return { index, scans: () => scans, reads: () => reads, set: (f) => Object.assign(p, f), timers, source, events };
+  index.subscribe((event) => events.push(event));
+
+  return {
+    index,
+    scans: () => scans,
+    reads: () => reads,
+    set: (change) => Object.assign(parts, change),
+    timers,
+    source,
+    events,
+  };
 }
 
 /** Lets the pending promise work of the index run. No real time passes. */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r));
+  for (let step = 0; step < 20; step++) await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 /** Fires a trigger the way the source does, then lets the work finish. */
-async function fire(r: Rig, t: Trigger): Promise<void> {
-  r.source.onTrigger!(t);
+async function fire(harness: Rig, trigger: Trigger): Promise<void> {
+  defined(harness.source.onTrigger)(trigger);
   await settle();
 }
 
-const rowsA = (...s: SessionSummary[]) => new Map([["/home/a", s]]);
+const rowsA = (...sessions: SessionSummary[]) => new Map([["/home/a", sessions]]);
 
 describe("SessionIndex", () => {
   test("scan lists the sessions of every instance with the instance fields", async () => {
-    const r = rig({ instances: [inst("a"), inst("b")] });
-    const ans = await r.index.get();
-    expect(ans.sessions.map((s) => s.id).sort()).toEqual(["s-a", "s-b"]);
-    expect(ans.sessions.find((s) => s.id === "s-a")!.instance).toEqual({
+    const harness = rig({ instances: [inst("a"), inst("b")] });
+    const ans = await harness.index.get();
+    expect(ans.sessions.map((session) => session.id).sort()).toEqual(["s-a", "s-b"]);
+    expect(defined(ans.sessions.find((session) => session.id === "s-a")).instance).toEqual({
       id: "a",
       name: "n-a",
       path: "/srv/a",
@@ -142,159 +155,160 @@ describe("SessionIndex", () => {
   });
 
   test("an instance that cannot be read is left out and the scan still succeeds", async () => {
-    const r = rig({ instances: [inst("a"), inst("b")], failHome: new Set(["b"]) });
-    const ans = await r.index.get();
-    expect(ans.sessions.map((s) => s.id)).toEqual(["s-a"]);
+    const harness = rig({ instances: [inst("a"), inst("b")], failHome: new Set(["b"]) });
+    const ans = await harness.index.get();
+    expect(ans.sessions.map((session) => session.id)).toEqual(["s-a"]);
   });
 
   test("a get during the first scan waits for it and runs no second scan", async () => {
     let open!: () => void;
-    const r = rig({ gate: new Promise<void>((res) => (open = res)) });
-    const a = r.index.get();
-    const b = r.index.get();
+    const harness = rig({ gate: new Promise<void>((resolve) => (open = resolve)) });
+    const first = harness.index.get();
+    const second = harness.index.get();
     open();
-    const [x, y] = await Promise.all([a, b]);
-    expect(r.scans()).toBe(1);
-    expect(x.sessions).toEqual(y.sessions);
+    const [firstAnswer, secondAnswer] = await Promise.all([first, second]);
+    expect(harness.scans()).toBe(1);
+    expect(firstAnswer.sessions).toEqual(secondAnswer.sessions);
   });
 
   test("a failed scan keeps the old copy", async () => {
-    const r = rig();
-    const first = await r.index.get();
-    r.set({ failList: true });
-    await r.index.scan();
-    expect((await r.index.get()).sessions).toEqual(first.sessions);
+    const harness = rig();
+    const first = await harness.index.get();
+    harness.set({ failList: true });
+    await harness.index.scan();
+    expect((await harness.index.get()).sessions).toEqual(first.sessions);
   });
 
   test("get rejects with 503 when the first scan fails", async () => {
-    const r = rig({ failList: true });
-    await expect(r.index.get()).rejects.toMatchObject({ status: 503 });
+    const harness = rig({ failList: true });
+    expect(await rejection(harness.index.get())).toMatchObject({ status: 503 });
   });
 
   test("get replaces the live status with a fresh read", async () => {
-    const r = rig();
-    await r.index.get();
-    r.set({ live: new Map([["/home/a", new Map([["s-a", { status: "busy", remoteControl: false }]])]]) });
-    const ans = await r.index.get();
+    const harness = rig();
+    await harness.index.get();
+    harness.set({ live: new Map([["/home/a", new Map([["s-a", { status: "busy", remoteControl: false }]])]]) });
+    const ans = await harness.index.get();
     expect(ans.sessions[0].live).toEqual({ status: "busy", remoteControl: false });
     // The stored copy is not changed: with no live file the next answer has no live field again.
-    r.set({ live: new Map() });
-    expect((await r.index.get()).sessions[0].live).toBeUndefined();
+    harness.set({ live: new Map() });
+    expect((await harness.index.get()).sessions[0].live).toBeUndefined();
   });
 
   test("trigger all runs a scan again after a running scan ends", async () => {
     let open!: () => void;
-    const r = rig({ gate: new Promise<void>((res) => (open = res)) });
-    const first = r.index.scan();
-    r.index.trigger({ scope: "all" });
+    const harness = rig({ gate: new Promise<void>((resolve) => (open = resolve)) });
+    const first = harness.index.scan();
+    harness.index.trigger({ scope: "all" });
     open();
     await first;
     await settle();
-    expect(r.scans()).toBe(2);
+    expect(harness.scans()).toBe(2);
   });
 
   test("start scans once and emits one sessions event", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    expect(r.scans()).toBe(1);
-    expect(r.source.started).toBe(1);
-    expect(r.events.length).toBe(1);
-    expect(r.events[0].type).toBe("sessions");
-    expect(r.index.latest()!.sessions.length).toBe(1);
-    expect(r.index.latest()!.available).toBe(true);
-    expect(r.index.latest()!.scannedAt).toBe(iso(T0));
+    expect(harness.scans()).toBe(1);
+    expect(harness.source.started).toBe(1);
+    expect(harness.events.length).toBe(1);
+    expect(harness.events[0].type).toBe("sessions");
+    const latest = defined(harness.index.latest());
+    expect(latest.sessions.length).toBe(1);
+    expect(latest.available).toBe(true);
+    expect(latest.scannedAt).toBe(iso(T0));
   });
 
   test("no change gives no event", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    await r.timers.advance(1_000);
-    await fire(r, { scope: "all" });
-    await r.timers.advance(1_000);
-    await fire(r, { scope: "all" });
-    expect(r.scans()).toBe(3);
-    expect(r.events.length).toBe(1);
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "all" });
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "all" });
+    expect(harness.scans()).toBe(3);
+    expect(harness.events.length).toBe(1);
   });
 
   test("a new session gives an event", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    await r.timers.advance(1_000);
-    r.set({ rows: rowsA(sess("s-a"), sess("s-new")) });
-    await fire(r, { scope: "all" });
-    expect(r.events.length).toBe(2);
-    expect(r.events[1].sessions.map((s) => s.id).sort()).toEqual(["s-a", "s-new"]);
+    await harness.timers.advance(1_000);
+    harness.set({ rows: rowsA(sess("s-a"), sess("s-new")) });
+    await fire(harness, { scope: "all" });
+    expect(harness.events.length).toBe(2);
+    expect(harness.events[1].sessions.map((session) => session.id).sort()).toEqual(["s-a", "s-new"]);
   });
 
   test("a rename gives an event", async () => {
-    const r = rig({ rows: rowsA(sess("s-a", { name: "a" })) });
-    r.index.start();
+    const harness = rig({ rows: rowsA(sess("s-a", { name: "a" })) });
+    harness.index.start();
     await settle();
-    await r.timers.advance(1_000);
-    r.set({ rows: rowsA(sess("s-a", { name: "b" })) });
-    await fire(r, { scope: "all" });
-    expect(r.events.length).toBe(2);
-    expect(r.events[1].sessions[0].name).toBe("b");
+    await harness.timers.advance(1_000);
+    harness.set({ rows: rowsA(sess("s-a", { name: "b" })) });
+    await fire(harness, { scope: "all" });
+    expect(harness.events.length).toBe(2);
+    expect(harness.events[1].sessions[0].name).toBe("b");
   });
 
   test("a removed session gives an event", async () => {
-    const r = rig({ rows: rowsA(sess("s-a"), sess("s-b")) });
-    r.index.start();
+    const harness = rig({ rows: rowsA(sess("s-a"), sess("s-b")) });
+    harness.index.start();
     await settle();
-    await r.timers.advance(1_000);
-    r.set({ rows: rowsA(sess("s-a")) });
-    await fire(r, { scope: "all" });
-    expect(r.events.length).toBe(2);
-    expect(r.events[1].sessions.map((s) => s.id)).toEqual(["s-a"]);
+    await harness.timers.advance(1_000);
+    harness.set({ rows: rowsA(sess("s-a")) });
+    await fire(harness, { scope: "all" });
+    expect(harness.events.length).toBe(2);
+    expect(harness.events[1].sessions.map((session) => session.id)).toEqual(["s-a"]);
   });
 
   test("scannedAt alone gives no event", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    await r.timers.advance(60_000);
-    await fire(r, { scope: "all" });
-    expect(r.scans()).toBe(2);
-    expect(r.events.length).toBe(1);
-    expect(r.index.latest()!.scannedAt).toBe(iso(T0));
+    await harness.timers.advance(60_000);
+    await fire(harness, { scope: "all" });
+    expect(harness.scans()).toBe(2);
+    expect(harness.events.length).toBe(1);
+    expect(defined(harness.index.latest()).scannedAt).toBe(iso(T0));
   });
 
   test("a lastActiveAt move under 30 s gives no event", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    await r.timers.advance(1_000);
-    r.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + 29_999) })) });
-    await fire(r, { scope: "all" });
-    expect(r.events.length).toBe(1);
+    await harness.timers.advance(1_000);
+    harness.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + 29_999) })) });
+    await fire(harness, { scope: "all" });
+    expect(harness.events.length).toBe(1);
   });
 
   test("a lastActiveAt move of 30 s gives an event", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    await r.timers.advance(1_000);
-    r.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + 30_000) })) });
-    await fire(r, { scope: "all" });
-    expect(r.events.length).toBe(2);
+    await harness.timers.advance(1_000);
+    harness.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + 30_000) })) });
+    await fire(harness, { scope: "all" });
+    expect(harness.events.length).toBe(2);
   });
 
   test("creeping lastActiveAt emits at the third scan", async () => {
     // Each scan moves lastActiveAt by 10 s. The compare is against the last event, not the last scan,
     // so the moves add up: scans 2 and 3 give no event, scan 4 (+30 s from the event) gives one.
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    const after: number[] = [r.events.length];
+    const after: number[] = [harness.events.length];
 
     for (let step = 1; step <= 4; step++) {
-      await r.timers.advance(10_000);
-      r.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + step * 10_000) })) });
-      await fire(r, { scope: "all" });
-      after.push(r.events.length);
+      await harness.timers.advance(10_000);
+      harness.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + step * 10_000) })) });
+      await fire(harness, { scope: "all" });
+      after.push(harness.events.length);
     }
 
     // after scan: 1, 2, 3, 4, 5
@@ -302,156 +316,158 @@ describe("SessionIndex", () => {
   });
 
   test("an event carries the newest lastActiveAt", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
 
     for (let step = 1; step <= 3; step++) {
-      await r.timers.advance(10_000);
-      r.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + step * 10_000) })) });
-      await fire(r, { scope: "all" });
+      await harness.timers.advance(10_000);
+      harness.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + step * 10_000) })) });
+      await fire(harness, { scope: "all" });
     }
 
-    expect(r.events.length).toBe(2);
-    expect(r.events[1].sessions[0].lastActiveAt).toBe(iso(T0 + 30_000));
+    expect(harness.events.length).toBe(2);
+    expect(harness.events[1].sessions[0].lastActiveAt).toBe(iso(T0 + 30_000));
   });
 
   test("a live trigger that turns a session idle emits", async () => {
-    const r = rig({ live: new Map([["/home/a", new Map([["s-a", { status: "busy", remoteControl: true }]])]]) });
-    r.index.start();
+    const harness = rig({ live: new Map([["/home/a", new Map([["s-a", { status: "busy", remoteControl: true }]])]]) });
+    harness.index.start();
     await settle();
-    expect(r.events.length).toBe(1);
-    expect(r.events[0].sessions[0].live).toEqual({ status: "busy", remoteControl: true });
-    await r.timers.advance(1_000);
-    r.set({ live: new Map([["/home/a", new Map([["s-a", { status: "idle", remoteControl: true }]])]]) });
-    await fire(r, { scope: "live" });
-    expect(r.scans()).toBe(1);
-    expect(r.events.length).toBe(2);
-    expect(r.events[1].sessions[0].live).toEqual({ status: "idle", remoteControl: true });
+    expect(harness.events.length).toBe(1);
+    expect(harness.events[0].sessions[0].live).toEqual({ status: "busy", remoteControl: true });
+    await harness.timers.advance(1_000);
+    harness.set({ live: new Map([["/home/a", new Map([["s-a", { status: "idle", remoteControl: true }]])]]) });
+    await fire(harness, { scope: "live" });
+    expect(harness.scans()).toBe(1);
+    expect(harness.events.length).toBe(2);
+    expect(harness.events[1].sessions[0].live).toEqual({ status: "idle", remoteControl: true });
   });
 
   test("a live trigger before the first scan does nothing", async () => {
-    const r = rig();
-    r.index.trigger({ scope: "live" });
+    const harness = rig();
+    harness.index.trigger({ scope: "live" });
     await settle();
-    expect(r.scans()).toBe(0);
-    expect(r.events.length).toBe(0);
-    expect(r.index.latest()).toBeUndefined();
+    expect(harness.scans()).toBe(0);
+    expect(harness.events.length).toBe(0);
+    expect(harness.index.latest()).toBeUndefined();
   });
 
   test("events are combined in 500 ms with the newest state", async () => {
-    const r = rig({ rows: rowsA(sess("s-a", { name: "a" })) });
-    r.index.start();
+    const harness = rig({ rows: rowsA(sess("s-a", { name: "a" })) });
+    harness.index.start();
     await settle();
-    await r.timers.advance(1_000);
-    r.set({ rows: rowsA(sess("s-a", { name: "b" })) });
-    await fire(r, { scope: "all" });
-    expect(r.events.length).toBe(2); // the last event is 1 s old: at once
-    await r.timers.advance(100);
-    r.set({ rows: rowsA(sess("s-a", { name: "c" })) });
-    await fire(r, { scope: "all" });
-    await r.timers.advance(100);
-    r.set({ rows: rowsA(sess("s-a", { name: "d" })) });
-    await fire(r, { scope: "all" });
-    expect(r.events.length).toBe(2);
-    await r.timers.advance(299);
+    await harness.timers.advance(1_000);
+    harness.set({ rows: rowsA(sess("s-a", { name: "b" })) });
+    await fire(harness, { scope: "all" });
+    expect(harness.events.length).toBe(2); // the last event is 1 s old: at once
+    await harness.timers.advance(100);
+    harness.set({ rows: rowsA(sess("s-a", { name: "c" })) });
+    await fire(harness, { scope: "all" });
+    await harness.timers.advance(100);
+    harness.set({ rows: rowsA(sess("s-a", { name: "d" })) });
+    await fire(harness, { scope: "all" });
+    expect(harness.events.length).toBe(2);
+    await harness.timers.advance(299);
     await settle();
-    expect(r.events.length).toBe(2);
-    await r.timers.advance(1);
+    expect(harness.events.length).toBe(2);
+    await harness.timers.advance(1);
     await settle();
-    expect(r.events.length).toBe(3);
-    expect(r.events[2].sessions[0].name).toBe("d");
-    expect(r.timers.pending()).toBe(0);
+    expect(harness.events.length).toBe(3);
+    expect(harness.events[2].sessions[0].name).toBe("d");
+    expect(harness.timers.pending()).toBe(0);
   });
 
   test("an instance trigger rescans only that instance", async () => {
-    const r = rig({ instances: [inst("a"), inst("b")] });
-    r.index.start();
+    const harness = rig({ instances: [inst("a"), inst("b")] });
+    harness.index.start();
     await settle();
-    expect(r.reads().sort()).toEqual(["/home/a", "/home/b"]);
-    await r.timers.advance(1_000);
-    r.set({ rows: new Map([["/home/b", [sess("s-b", { name: "renamed" })]]]) });
-    await fire(r, { scope: "instance", id: "b" });
-    expect(r.reads().slice(2)).toEqual(["/home/b"]);
-    expect(r.events.length).toBe(2);
-    const ids = r.events[1].sessions.map((s) => `${s.instance.id}/${s.id}/${s.name ?? ""}`).sort();
+    expect(harness.reads().sort()).toEqual(["/home/a", "/home/b"]);
+    await harness.timers.advance(1_000);
+    harness.set({ rows: new Map([["/home/b", [sess("s-b", { name: "renamed" })]]]) });
+    await fire(harness, { scope: "instance", id: "b" });
+    expect(harness.reads().slice(2)).toEqual(["/home/b"]);
+    expect(harness.events.length).toBe(2);
+    const ids = harness.events[1].sessions
+      .map((session) => `${session.instance.id}/${session.id}/${session.name ?? ""}`)
+      .sort();
     expect(ids).toEqual(["a/s-a/", "b/s-b/renamed"]);
   });
 
   test("an instance trigger for an instance that is gone scans all", async () => {
-    const r = rig({ instances: [inst("a"), inst("b")] });
-    r.index.start();
+    const harness = rig({ instances: [inst("a"), inst("b")] });
+    harness.index.start();
     await settle();
-    r.set({ instances: [inst("a")] });
-    await r.timers.advance(1_000);
-    await fire(r, { scope: "instance", id: "b" });
-    expect(r.events.at(-1)!.sessions.map((s) => s.id)).toEqual(["s-a"]);
+    harness.set({ instances: [inst("a")] });
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "instance", id: "b" });
+    expect(defined(harness.events.at(-1)).sessions.map((session) => session.id)).toEqual(["s-a"]);
   });
 
   test("a node with no claudeHome emits available false once and never scans", async () => {
-    const r = rig({}, { noHome: true });
-    r.index.start();
+    const harness = rig({}, { noHome: true });
+    harness.index.start();
     await settle();
-    r.index.trigger({ scope: "all" });
-    r.index.trigger({ scope: "live" });
+    harness.index.trigger({ scope: "all" });
+    harness.index.trigger({ scope: "live" });
     await settle();
-    expect(r.scans()).toBe(0);
-    expect(r.source.started).toBe(0);
-    expect(r.events.length).toBe(1);
-    expect(r.events[0]).toMatchObject({ type: "sessions", available: false, sessions: [] });
-    expect(typeof r.events[0].scannedAt).toBe("string");
-    await expect(r.index.get()).rejects.toMatchObject({ status: 501 });
+    expect(harness.scans()).toBe(0);
+    expect(harness.source.started).toBe(0);
+    expect(harness.events.length).toBe(1);
+    expect(harness.events[0]).toMatchObject({ type: "sessions", available: false, sessions: [] });
+    expect(typeof harness.events[0].scannedAt).toBe("string");
+    expect(await rejection(harness.index.get())).toMatchObject({ status: 501 });
   });
 
   test("setActive is forwarded to the source", () => {
-    const r = rig();
-    r.index.setActive(true);
-    r.index.setActive(false);
-    expect(r.source.active).toEqual([true, false]);
+    const harness = rig();
+    harness.index.setActive(true);
+    harness.index.setActive(false);
+    expect(harness.source.active).toEqual([true, false]);
   });
 
   test("get does not start a scan", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    await r.timers.advance(120_000);
-    await r.index.get();
+    await harness.timers.advance(120_000);
+    await harness.index.get();
     await settle();
-    expect(r.scans()).toBe(1);
+    expect(harness.scans()).toBe(1);
   });
 
   test("stop stops the source and the combine timer", async () => {
-    const r = rig({ rows: rowsA(sess("s-a", { name: "a" })) });
-    r.index.start();
+    const harness = rig({ rows: rowsA(sess("s-a", { name: "a" })) });
+    harness.index.start();
     await settle();
-    r.set({ rows: rowsA(sess("s-a", { name: "b" })) });
-    await fire(r, { scope: "all" }); // inside 500 ms of the first event: arms the combine timer
-    expect(r.timers.pending()).toBe(1);
-    r.index.stop();
-    expect(r.source.stopped).toBe(1);
-    expect(r.timers.pending()).toBe(0);
+    harness.set({ rows: rowsA(sess("s-a", { name: "b" })) });
+    await fire(harness, { scope: "all" }); // inside 500 ms of the first event: arms the combine timer
+    expect(harness.timers.pending()).toBe(1);
+    harness.index.stop();
+    expect(harness.source.stopped).toBe(1);
+    expect(harness.timers.pending()).toBe(0);
   });
 
   test("subscribe returns an unsubscribe function", async () => {
-    const r = rig();
+    const harness = rig();
     const got: SessionsEvent[] = [];
-    const off = r.index.subscribe((e) => got.push(e));
+    const off = harness.index.subscribe((event) => got.push(event));
     off();
-    r.index.start();
+    harness.index.start();
     await settle();
     expect(got).toEqual([]);
-    expect(r.events.length).toBe(1);
+    expect(harness.events.length).toBe(1);
   });
 });
 
 describe("capSessions", () => {
   const instance = { id: "a", name: "n-a", path: "/srv/a", state: "active" };
-  const big = (n: number, pad = 300): SessionRow[] =>
-    Array.from({ length: n }, (_, i) => ({
-      ...sess(`s-${i}`, { name: "x".repeat(pad), lastActiveAt: iso(T0 + ((i * 7919) % n) * 1_000) }),
+  const big = (count: number, pad = 300): SessionRow[] =>
+    Array.from({ length: count }, (_item, index) => ({
+      ...sess(`s-${index}`, { name: "x".repeat(pad), lastActiveAt: iso(T0 + ((index * 7919) % count) * 1_000) }),
       instance,
     }));
-  const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
   test("a small list comes back the same, with no truncated key", () => {
     const rows = big(3);
@@ -469,64 +485,64 @@ describe("capSessions", () => {
     expect(bytes(payload)).toBeLessThanOrEqual(MAX_SESSIONS_BYTES);
     expect(got.sessions.length).toBeGreaterThan(1_500);
     expect(got.sessions.length).toBeLessThan(rows.length);
-    const kept = new Set(got.sessions.map((r) => r.id));
-    const oldestKept = Math.min(...got.sessions.map((r) => Date.parse(r.lastActiveAt)));
-    for (const r of rows) if (!kept.has(r.id)) expect(Date.parse(r.lastActiveAt)).toBeLessThanOrEqual(oldestKept);
-    expect(got.sessions).toEqual(rows.filter((r) => kept.has(r.id)));
+    const kept = new Set(got.sessions.map((row) => row.id));
+    const oldestKept = Math.min(...got.sessions.map((row) => Date.parse(row.lastActiveAt)));
+    for (const row of rows) if (!kept.has(row.id)) expect(Date.parse(row.lastActiveAt)).toBeLessThanOrEqual(oldestKept);
+    expect(got.sessions).toEqual(rows.filter((row) => kept.has(row.id)));
   });
 
   test("multibyte text counts as bytes, not characters", () => {
-    const rows = Array.from({ length: 10 }, (_, i) => ({
-      ...sess(`s-${i}`, { name: "\u00e9".repeat(100), lastActiveAt: iso(T0 + i) }),
+    const rows = Array.from({ length: 10 }, (_item, index) => ({
+      ...sess(`s-${index}`, { name: "\u00e9".repeat(100), lastActiveAt: iso(T0 + index) }),
       instance,
     }));
     const got = capSessions(rows, bytes({ scannedAt: iso(T0), available: true, truncated: true, sessions: rows }) - 1);
     expect(got.truncated).toBe(true);
-    expect(got.sessions.map((r) => r.id)).toEqual(["s-1", "s-2", "s-3", "s-4", "s-5", "s-6", "s-7", "s-8", "s-9"]);
+    expect(got.sessions.map((row) => row.id)).toEqual(["s-1", "s-2", "s-3", "s-4", "s-5", "s-6", "s-7", "s-8", "s-9"]);
   });
 });
 
 describe("SessionIndex with a capped list", () => {
-  const many = (n: number) =>
+  const many = (count: number) =>
     rowsA(
-      ...Array.from({ length: n }, (_, i) =>
-        sess(`s-${i}`, { name: "x".repeat(50), lastActiveAt: iso(T0 + i * 60_000) }),
+      ...Array.from({ length: count }, (_item, index) =>
+        sess(`s-${index}`, { name: "x".repeat(50), lastActiveAt: iso(T0 + index * 60_000) }),
       ),
     );
 
   test("a list over the cap is emitted truncated, and a later poll of the same list gives no new event", async () => {
-    const r = rig({ rows: many(40) }, { maxSessionsBytes: 2_000 });
-    r.index.start();
+    const harness = rig({ rows: many(40) }, { maxSessionsBytes: 2_000 });
+    harness.index.start();
     await settle();
-    expect(r.events.length).toBe(1);
-    expect(r.events[0].truncated).toBe(true);
-    expect(r.events[0].sessions.map((s) => s.id)).toContain("s-39");
-    expect(r.events[0].sessions.map((s) => s.id)).not.toContain("s-0");
-    await r.timers.advance(1_000);
-    await fire(r, { scope: "all" });
-    await fire(r, { scope: "live" });
-    expect(r.events.length).toBe(1);
+    expect(harness.events.length).toBe(1);
+    expect(harness.events[0].truncated).toBe(true);
+    expect(harness.events[0].sessions.map((session) => session.id)).toContain("s-39");
+    expect(harness.events[0].sessions.map((session) => session.id)).not.toContain("s-0");
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "all" });
+    await fire(harness, { scope: "live" });
+    expect(harness.events.length).toBe(1);
   });
 
   test("a change of truncated alone gives an event", async () => {
     const rows = many(40);
-    const r = rig({ rows }, { maxSessionsBytes: 2_000 });
-    r.index.start();
+    const harness = rig({ rows }, { maxSessionsBytes: 2_000 });
+    harness.index.start();
     await settle();
-    const kept = r.events[0].sessions.map((s) => s.id);
-    await r.timers.advance(1_000);
+    const kept = harness.events[0].sessions.map((session) => session.id);
+    await harness.timers.advance(1_000);
     // The same rows that were sent, now the whole list: nothing is cut any more.
-    r.set({ rows: rowsA(...rows.get("/home/a")!.filter((s) => kept.includes(s.id))) });
-    await fire(r, { scope: "all" });
-    expect(r.events.length).toBe(2);
-    expect(r.events[1].sessions.map((s) => s.id)).toEqual(kept);
-    expect("truncated" in r.events[1]).toBe(false);
+    harness.set({ rows: rowsA(...defined(rows.get("/home/a")).filter((session) => kept.includes(session.id))) });
+    await fire(harness, { scope: "all" });
+    expect(harness.events.length).toBe(2);
+    expect(harness.events[1].sessions.map((session) => session.id)).toEqual(kept);
+    expect("truncated" in harness.events[1]).toBe(false);
   });
 
   test("a list under the cap has no truncated key", async () => {
-    const r = rig();
-    r.index.start();
+    const harness = rig();
+    harness.index.start();
     await settle();
-    expect("truncated" in r.events[0]).toBe(false);
+    expect("truncated" in harness.events[0]).toBe(false);
   });
 });

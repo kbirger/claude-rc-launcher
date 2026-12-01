@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ClaudeSettings } from "../../src/sessions/ClaudeSettings";
 import { SettingsError, SettingsFile } from "../../src/sessions/SettingsFile";
+import type { Layer } from "../../src/sessions/SettingsFile";
 import { HostPlatform } from "../../src/shared/HostPlatform";
 import { defined } from "../support";
 
@@ -135,7 +136,7 @@ describe("ClaudeSettings.forHome", () => {
 
 describe("ClaudeSettings.forSession", () => {
   const opts = (root: string, extra: object = {}) => ({ home, root, platform: "win32" as NodeJS.Platform, ...extra });
-  const byScope = (ls: { scope: string }[], item: string) => ls.find((layer) => layer.scope === item) as any;
+  const byScope = (layers: Layer[], item: string) => defined(layers.find((layer) => layer.scope === item));
 
   test("with no files every layer is missing and nothing throws", async () => {
     const root = join(home, "proj");
@@ -156,8 +157,8 @@ describe("ClaudeSettings.forSession", () => {
     await put(join(home, ".claude", "settings.json"), perms({ allow: ["U"] }));
     const { layers } = await (await ClaudeSettings.forSession(opts(root))).layers();
     expect(byScope(layers, "project").state).toBe("invalid");
-    expect(byScope(layers, "local").rules.map((rule: any) => rule.raw)).toEqual(["L"]);
-    expect(byScope(layers, "user").rules.map((rule: any) => rule.raw)).toEqual(["U"]);
+    expect(byScope(layers, "local").rules.map((rule) => rule.raw)).toEqual(["L"]);
+    expect(byScope(layers, "user").rules.map((rule) => rule.raw)).toEqual(["U"]);
   });
 
   test("a .git directory above the root puts the local file at the git root", async () => {
@@ -177,8 +178,8 @@ describe("ClaudeSettings.forSession", () => {
     await put(join(repo, ".claude", "settings.local.json"), perms({ allow: ["AT_ROOT"] }));
     await put(join(root, ".claude", "settings.local.json"), perms({ allow: ["LEGACY"] }));
     const { layers } = await (await ClaudeSettings.forSession(opts(root))).layers();
-    expect(byScope(layers, "local").rules.map((rule: any) => rule.raw)).toEqual(["AT_ROOT"]);
-    expect(byScope(layers, "legacy-local").rules.map((rule: any) => rule.raw)).toEqual(["LEGACY"]);
+    expect(byScope(layers, "local").rules.map((rule) => rule.raw)).toEqual(["AT_ROOT"]);
+    expect(byScope(layers, "legacy-local").rules.map((rule) => rule.raw)).toEqual(["LEGACY"]);
   });
 
   test("when the session folder is the git root there is no separate legacy layer", async () => {
@@ -402,7 +403,8 @@ describe("SettingsFile.addRule and removeRule", () => {
     expect(before.resolvedPath).toBeDefined();
     const layer = await file().addRule({ list: "allow", raw: "Edit", expectedHash: defined(before.hash) });
     expect((await lstat(userPath())).isSymbolicLink()).toBe(true);
-    expect(JSON.parse(await readFile(real, "utf8")).permissions.allow).toEqual(["Read", "Edit"]);
+    const saved = JSON.parse(await readFile(real, "utf8")) as { permissions: { allow: string[] } };
+    expect(saved.permissions.allow).toEqual(["Read", "Edit"]);
     expect(layer.rules.map((markedRule) => markedRule.raw)).toEqual(["Read", "Edit"]);
   });
 
@@ -418,7 +420,8 @@ describe("SettingsFile.addRule and removeRule", () => {
     const before = await file().read();
     const layer = await file().removeRule({ list: "allow", raw: "Read", expectedHash: defined(before.hash) });
     expect(layer.rules.map((markedRule) => markedRule.raw)).toEqual(["Bash"]);
-    expect(JSON.parse(await readFile(userPath(), "utf8")).permissions).toEqual({ allow: [], deny: ["Bash"] });
+    const saved = JSON.parse(await readFile(userPath(), "utf8")) as { permissions: unknown };
+    expect(saved.permissions).toEqual({ allow: [], deny: ["Bash"] });
   });
 
   test("removing an absent rule gives 404, a stale hash on a missing file gives 409", async () => {
@@ -466,7 +469,10 @@ describe("SettingsFile folder step", () => {
     const settingsFile = new SettingsFile("user", join(home, ".claude", "settings.json"), {
       ownerUid: me,
       isRoot: () => false,
-      chown: () => Promise.resolve(void count++),
+      chown: () => {
+        count++;
+        return Promise.resolve();
+      },
     });
     await add(settingsFile);
     expect(count).toBe(0);
@@ -503,7 +509,10 @@ describe("SettingsFile folder step", () => {
     const settingsFile = new SettingsFile("user", join(home, ".claude", "settings.json"), {
       ownerUid: me,
       isRoot: () => true,
-      chown: () => Promise.resolve(void count++),
+      chown: () => {
+        count++;
+        return Promise.resolve();
+      },
       // the handle must be at the expected place: pretend it is not
       verifyPath: () => Promise.resolve("/elsewhere"),
     });

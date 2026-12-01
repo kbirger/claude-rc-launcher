@@ -17,24 +17,35 @@ import { readSse } from "../src/shared/ssereader";
 import { VERSION } from "../src/shared/version";
 import type { UpdateReport, UpdateHooks } from "../src/updates/updater";
 import { fakeTimers } from "./faketimers";
-import { noSkill } from "./support";
+import { defined, noSkill, rejectsWith } from "./support";
 import { testDriver } from "./testdriver";
+
+/** The fields of the hub event payloads that the tests read. */
+interface EvData {
+  host?: string;
+  status?: string;
+  step?: string;
+  line?: string;
+  presence?: { host: string; status: string }[];
+  updates?: { host: string }[];
+  logs?: Record<string, { line: string }[]>;
+}
 
 const tmp = () => realpathSync(mkdtempSync(path.join(os.tmpdir(), "rc-e2e-")));
 const stoppers: (() => void)[] = [];
 afterAll(() => {
-  stoppers.forEach((s) => {
-    s();
+  stoppers.forEach((stop) => {
+    stop();
   });
 });
 
-const quiet = async <T>(f: () => Promise<T>): Promise<T> => {
+const quiet = async <Result>(action: () => Promise<Result>): Promise<Result> => {
   const log = console.log;
 
   console.log = () => {};
 
   try {
-    return await f();
+    return await action();
   } finally {
     console.log = log;
   }
@@ -52,17 +63,24 @@ const common = {
 } as const;
 
 function fakeInstances(tag: string) {
-  const started: any[] = [];
-  const svc: any = {
-    list: async () => [{ id: "0123456789ab", path: "/p", name: `${tag}-one`, state: "active", startedAt: null }],
-    start: async (i: any) => {
-      started.push(i);
-      return { id: "0123456789ab", path: i.path, name: i.name ?? "n", state: "active", startedAt: null };
+  const started: { path: string; name?: string }[] = [];
+  const svc = {
+    list: () =>
+      Promise.resolve([{ id: "0123456789ab", path: "/p", name: `${tag}-one`, state: "active", startedAt: null }]),
+    start: (input: { path: string; name?: string }) => {
+      started.push(input);
+      return Promise.resolve({
+        id: "0123456789ab",
+        path: input.path,
+        name: input.name ?? "n",
+        state: "active",
+        startedAt: null,
+      });
     },
-    stop: async () => {},
-    logs: async () => "",
-    trustFilter: async () => () => false,
-  };
+    stop: () => Promise.resolve(),
+    logs: () => Promise.resolve(""),
+    trustFilter: () => Promise.resolve(() => false),
+  } as unknown as Instances;
   return { svc, started };
 }
 
@@ -71,8 +89,8 @@ const fakeDriver = (cfg: Config, instances: unknown, over: Partial<PlatformDrive
   testDriver(cfg, { instances: instances as Instances, identityFor: undefined, ...over });
 
 const stubOidc: OidcClient = {
-  authorizationUrl: async () => "https://idp/authorize",
-  exchange: async () => ({ sub: "u1", name: "Ann" }),
+  authorizationUrl: () => Promise.resolve("https://idp/authorize"),
+  exchange: () => Promise.resolve({ sub: "u1", name: "Ann" }),
 };
 const user = { sub: "u1", name: "Ann", username: "kir", role: "admin" as const };
 
@@ -99,7 +117,9 @@ async function setup() {
       deploySkill: noSkill,
     }),
   );
-  stoppers.push(node.stop);
+  stoppers.push(() => {
+    node.stop();
+  });
   const certPem = readFileSync(path.join(stateDir, "node-cert.pem"), "utf8");
 
   const hubFake = fakeInstances("hub");
@@ -136,95 +156,113 @@ async function setup() {
       deploySkill: noSkill,
     }),
   );
-  stoppers.push(hub.stop);
+  stoppers.push(() => {
+    hub.stop();
+  });
   const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
-  const h = (extra: Record<string, string> = {}) => ({ cookie, "content-type": "application/json", ...extra });
-  const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
-  return { node, hub, nodeFake, hubFake, nodeRoot, certPem, sec, h, hubUrl };
+  const headers = (extra: Record<string, string> = {}) => ({ cookie, "content-type": "application/json", ...extra });
+  const hubUrl = (route: string) => `http://127.0.0.1:${hub.port}${route}`;
+  return { node, hub, nodeFake, hubFake, nodeRoot, certPem, sec, headers, hubUrl };
 }
 
 describe("hub + node end to end", () => {
   test("the host list shows both ok; instances and fs go through to the node", async () => {
-    const s = await setup();
+    const ctx = await setup();
     // The client copies on the machine running the test decide `clientVersion` and `noClient`, and the latest release decides `stale` and `target`, so they are left out here.
     // `sessions` of a node depends on whether its first list has reached the hub store yet, so only local keeps it.
-    const list = ((await (await fetch(s.hubUrl("/api/hosts"), { headers: s.h() })).json()) as any[]).map(
-      ({ clientVersion: _c, noClient: _n, stale: _s, target: _t, sessions, ...h }) =>
-        h.id === "local" ? { ...h, sessions } : h,
+    const hosts = (await (await fetch(ctx.hubUrl("/api/hosts"), { headers: ctx.headers() })).json()) as {
+      id: string;
+      sessions?: unknown;
+      clientVersion?: unknown;
+      noClient?: unknown;
+      stale?: unknown;
+      target?: unknown;
+      [key: string]: unknown;
+    }[];
+
+    const list = hosts.map(
+      ({ clientVersion: _client, noClient: _none, stale: _stale, target: _target, sessions, ...host }) =>
+        host.id === "local" ? { ...host, sessions } : host,
     );
     expect(list).toEqual([
       { id: "local", name: "hub", status: "ok", version: VERSION, platform: process.platform, sessions: false },
       { id: "nas", name: "NAS", status: "ok", source: "config", version: VERSION, platform: process.platform },
     ]);
-    expect(await (await fetch(s.hubUrl("/api/hosts/nas/instances"), { headers: s.h() })).json()).toMatchObject([
-      { name: "pi-one" },
-    ]);
-    const r = await fetch(s.hubUrl("/api/hosts/nas/instances"), {
+    expect(
+      await (await fetch(ctx.hubUrl("/api/hosts/nas/instances"), { headers: ctx.headers() })).json(),
+    ).toMatchObject([{ name: "pi-one" }]);
+    const created = await fetch(ctx.hubUrl("/api/hosts/nas/instances"), {
       method: "POST",
-      headers: s.h(),
+      headers: ctx.headers(),
       body: JSON.stringify({ path: "/proj", name: "x" }),
     });
-    expect(r.status).toBe(201);
-    expect(s.nodeFake.started).toEqual([{ path: "/proj", name: "x" }]);
-    expect(s.hubFake.started).toEqual([]);
-    const fs = await (await fetch(s.hubUrl("/api/hosts/nas/fs"), { headers: s.h() })).text();
-    expect(fs).toContain(JSON.stringify(s.nodeRoot).slice(1, -1));
+    expect(created.status).toBe(201);
+    expect(ctx.nodeFake.started).toEqual([{ path: "/proj", name: "x" }]);
+    expect(ctx.hubFake.started).toEqual([]);
+    const fs = await (await fetch(ctx.hubUrl("/api/hosts/nas/fs"), { headers: ctx.headers() })).text();
+    expect(fs).toContain(JSON.stringify(ctx.nodeRoot).slice(1, -1));
   });
 
   test("the list a node sends on its stream reaches the hub sessions stream", async () => {
-    const s = await setup();
+    const ctx = await setup();
     // The node has no claudeHome, so its index sends `available: false`. Only the node stream, fed into the store, gives `unavailable`.
-    const ac = new AbortController();
-    const r = await fetch(s.hubUrl("/api/sessions/events"), { headers: s.h(), signal: ac.signal });
-    expect(r.status).toBe(200);
+    const abort = new AbortController();
+    const response = await fetch(ctx.hubUrl("/api/sessions/events"), { headers: ctx.headers(), signal: abort.signal });
+    expect(response.status).toBe(200);
 
-    const nasStatus = (e: { event: string; data: string }): string | undefined => {
-      const d = JSON.parse(e.data);
-      return e.event === "snapshot"
-        ? d.hosts.find((h: any) => h.id === "nas")?.status
-        : d.host.id === "nas"
-          ? d.host.status
+    const nasStatus = (event: { event: string; data: string }): string | undefined => {
+      const data = JSON.parse(event.data) as {
+        hosts: { id: string; status: string }[];
+        host: { id: string; status: string };
+      };
+      return event.event === "snapshot"
+        ? data.hosts.find((host) => host.id === "nas")?.status
+        : data.host.id === "nas"
+          ? data.host.status
           : undefined;
     };
 
     let status: string | undefined;
 
-    for await (const e of readSse(r.body!)) {
-      status = nasStatus(e);
+    for await (const event of readSse(defined(response.body))) {
+      status = nasStatus(event);
       if (status === "unavailable") break;
     }
 
-    ac.abort();
+    abort.abort();
     expect(status).toBe("unavailable");
   });
 
   test("a request straight to the node with the wrong secret or none is 401", async () => {
-    const s = await setup();
-    const url = `https://localhost:${s.node.port}/api/node`;
-    const tls = { ca: s.certPem } as any;
-    expect((await fetch(url, { tls, headers: { authorization: `Bearer ${generateSecret().secret}` } })).status).toBe(
-      401,
-    );
-    expect((await fetch(url, { tls })).status).toBe(401);
-    expect((await fetch(url, { tls, headers: { authorization: `Bearer ${s.sec.secret}` } })).status).toBe(200);
-    expect(hashSecret(s.sec.secret)).toBe(s.sec.sha256);
+    const ctx = await setup();
+    const url = `https://localhost:${ctx.node.port}/api/node`;
+    const tls = { ca: ctx.certPem };
+    expect(
+      (await fetch(url, { tls, headers: { authorization: `Bearer ${generateSecret().secret}` } } as RequestInit))
+        .status,
+    ).toBe(401);
+    expect((await fetch(url, { tls } as RequestInit)).status).toBe(401);
+    expect(
+      (await fetch(url, { tls, headers: { authorization: `Bearer ${ctx.sec.secret}` } } as RequestInit)).status,
+    ).toBe(200);
+    expect(hashSecret(ctx.sec.secret)).toBe(ctx.sec.sha256);
   });
 
   test("after the node stops the hub lists it offline while local still works", async () => {
-    const s = await setup();
-    s.node.stop();
-    const list = (await (await fetch(s.hubUrl("/api/hosts"), { headers: s.h() })).json()) as any[];
+    const ctx = await setup();
+    ctx.node.stop();
+    const list = (await (await fetch(ctx.hubUrl("/api/hosts"), { headers: ctx.headers() })).json()) as unknown[];
     expect(list[0]).toMatchObject({ id: "local", name: "hub", status: "ok", version: VERSION });
     expect(list[1]).toMatchObject({ id: "nas", status: "offline" });
-    expect((await fetch(s.hubUrl("/api/hosts/local/instances"), { headers: s.h() })).status).toBe(200);
-    const r = await fetch(s.hubUrl("/api/hosts/nas/instances"), { headers: s.h() });
-    expect(r.status).toBe(502);
+    expect((await fetch(ctx.hubUrl("/api/hosts/local/instances"), { headers: ctx.headers() })).status).toBe(200);
+    const response = await fetch(ctx.hubUrl("/api/hosts/nas/instances"), { headers: ctx.headers() });
+    expect(response.status).toBe(502);
   });
 
   test("the hub itself needs a session", async () => {
-    const s = await setup();
-    expect((await fetch(s.hubUrl("/api/hosts"))).status).toBe(401);
-    expect((await fetch(s.hubUrl("/healthz"))).status).toBe(200);
+    const ctx = await setup();
+    expect((await fetch(ctx.hubUrl("/api/hosts"))).status).toBe(401);
+    expect((await fetch(ctx.hubUrl("/healthz"))).status).toBe(200);
   });
 });
 
@@ -249,12 +287,13 @@ describe("hub key enrollment end to end", () => {
       cliAuth: { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" },
       hosts: [],
     } as unknown as Config;
-    const cliVerify = async () => ({
-      sub: "u1",
-      name: "Ann",
-      preferred_username: "kir",
-      exp: Math.floor(Date.now() / 1000) + 300,
-    });
+    const cliVerify = () =>
+      Promise.resolve({
+        sub: "u1",
+        name: "Ann",
+        preferred_username: "kir",
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
     const hub = await quiet(() =>
       startHub(hubCfg, {
         driver: fakeDriver(hubCfg, hubFake.svc),
@@ -264,9 +303,11 @@ describe("hub key enrollment end to end", () => {
         cliVerify,
       }),
     );
-    stoppers.push(hub.stop);
+    stoppers.push(() => {
+      hub.stop();
+    });
     const cliH = { authorization: "Bearer cli-token", "content-type": "application/json" };
-    const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
+    const hubUrl = (route: string) => `http://127.0.0.1:${hub.port}${route}`;
 
     const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as {
       hub_keys: { public_key: string }[];
@@ -296,7 +337,9 @@ describe("hub key enrollment end to end", () => {
         deploySkill: noSkill,
       }),
     );
-    stoppers.push(node.stop);
+    stoppers.push(() => {
+      node.stop();
+    });
     const fp = certFingerprint(readFileSync(path.join(stateDir, "node-cert.pem"), "utf8"));
 
     const add = await quiet(() =>
@@ -319,9 +362,9 @@ describe("update end to end", () => {
   const recorder = (from: string) => {
     const releases: (string | undefined)[] = [];
     const update = {
-      run: async (release?: string): Promise<UpdateReport> => (
+      run: (release?: string): Promise<UpdateReport> => (
         releases.push(release),
-        { status: "restarting", from, to: "9.9.9", clients: [] }
+        Promise.resolve({ status: "restarting", from, to: "9.9.9", clients: [] })
       ),
     };
     return { releases, update };
@@ -348,12 +391,13 @@ describe("update end to end", () => {
       cliAuth: { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" },
       hosts: [],
     } as unknown as Config;
-    const cliVerify = async () => ({
-      sub: "u1",
-      name: "Ann",
-      preferred_username: "kir",
-      exp: Math.floor(Date.now() / 1000) + 300,
-    });
+    const cliVerify = () =>
+      Promise.resolve({
+        sub: "u1",
+        name: "Ann",
+        preferred_username: "kir",
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
     const hub = await quiet(() =>
       startHub(hubCfg, {
         driver: fakeDriver(hubCfg, fakeInstances("hub").svc, { updater: () => hubUp.update }),
@@ -363,9 +407,11 @@ describe("update end to end", () => {
         cliVerify,
       }),
     );
-    stoppers.push(hub.stop);
+    stoppers.push(() => {
+      hub.stop();
+    });
     const cliH = { authorization: "Bearer cli-token", "content-type": "application/json" };
-    const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
+    const hubUrl = (route: string) => `http://127.0.0.1:${hub.port}${route}`;
     const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as {
       hub_keys: { public_key: string }[];
     };
@@ -392,7 +438,9 @@ describe("update end to end", () => {
         deploySkill: noSkill,
       }),
     );
-    stoppers.push(node.stop);
+    stoppers.push(() => {
+      node.stop();
+    });
     const fp = certFingerprint(readFileSync(path.join(stateDir, "node-cert.pem"), "utf8"));
     const add = await quiet(() =>
       fetch(hubUrl("/cli/api/hosts"), {
@@ -403,20 +451,22 @@ describe("update end to end", () => {
     );
     expect(add.status).toBe(201);
 
-    const r = await quiet(() =>
+    const response = await quiet(() =>
       fetch(hubUrl("/cli/api/hosts/pi/update"), {
         method: "POST",
         headers: cliH,
         body: JSON.stringify({ release: "v9.9.9", evil: 1 }),
       }),
     );
-    expect(r.status).toBe(202);
-    expect(await r.json()).toEqual({ status: "restarting", from: "node-old", to: "9.9.9", clients: [] });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ status: "restarting", from: "node-old", to: "9.9.9", clients: [] });
     expect(nodeUp.releases).toEqual(["v9.9.9"]);
 
-    const node2 = await (await fetch(hubUrl("/cli/api/hosts/pi/node"), { headers: cliH })).json();
-    expect(node2).toMatchObject({ ok: true, name: "pi", version: VERSION, clone: false });
-    expect(Array.isArray(node2.clients)).toBe(true);
+    const piNode = (await (await fetch(hubUrl("/cli/api/hosts/pi/node"), { headers: cliH })).json()) as {
+      clients: unknown;
+    };
+    expect(piNode).toMatchObject({ ok: true, name: "pi", version: VERSION, clone: false });
+    expect(Array.isArray(piNode.clients)).toBe(true);
 
     const local = await quiet(() =>
       fetch(hubUrl("/cli/api/hosts/local/update"), { method: "POST", headers: cliH, body: "{}" }),
@@ -456,12 +506,13 @@ describe("a slow update end to end", () => {
       cliAuth: { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" },
       hosts: [],
     } as unknown as Config;
-    const cliVerify = async () => ({
-      sub: "u1",
-      name: "Ann",
-      preferred_username: "kir",
-      exp: Math.floor(Date.now() / 1000) + 300,
-    });
+    const cliVerify = () =>
+      Promise.resolve({
+        sub: "u1",
+        name: "Ann",
+        preferred_username: "kir",
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
     const hub = await quiet(() =>
       startHub(hubCfg, {
         driver: fakeDriver(hubCfg, fakeInstances("hub").svc, { updater: () => slow }),
@@ -472,9 +523,11 @@ describe("a slow update end to end", () => {
         limits,
       }),
     );
-    stoppers.push(hub.stop);
+    stoppers.push(() => {
+      hub.stop();
+    });
     const cliH = { authorization: "Bearer cli-token", "content-type": "application/json" };
-    const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
+    const hubUrl = (route: string) => `http://127.0.0.1:${hub.port}${route}`;
     const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as {
       hub_keys: { public_key: string }[];
     };
@@ -501,7 +554,9 @@ describe("a slow update end to end", () => {
         limits,
       }),
     );
-    stoppers.push(node.stop);
+    stoppers.push(() => {
+      node.stop();
+    });
     const fp = certFingerprint(readFileSync(path.join(stateDir, "node-cert.pem"), "utf8"));
     await quiet(() =>
       fetch(hubUrl("/cli/api/hosts"), {
@@ -519,14 +574,14 @@ describe("a slow update end to end", () => {
       body: "{}",
       tls: { ca: certPem },
     } as RequestInit).then(
-      (r) => r.status,
-      (e: Error) => e.message,
+      (response) => response.status,
+      (error: unknown) => (error as Error).message,
     );
     const [remote, local, straight] = await quiet(() =>
       Promise.all([
-        ...["pi", "local"].map((h) =>
-          fetch(hubUrl(`/cli/api/hosts/${h}/update`), { method: "POST", headers: cliH, body: "{}" }).then(
-            (r) => r.status,
+        ...["pi", "local"].map((host) =>
+          fetch(hubUrl(`/cli/api/hosts/${host}/update`), { method: "POST", headers: cliH, body: "{}" }).then(
+            (response) => response.status,
           ),
         ),
         direct,
@@ -566,20 +621,22 @@ describe("hub stop and the beat loop", () => {
       }),
     );
     let stopped = false;
-    stoppers.push(() => void (stopped || hub.stop()));
-    const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
-    const ac = new AbortController();
-    const r = await fetch(`http://127.0.0.1:${hub.port}/api/sessions/events`, {
-      headers: { cookie },
-      signal: ac.signal,
+    stoppers.push(() => {
+      if (!stopped) hub.stop();
     });
-    for await (const e of readSse(r.body!)) if (e.event === "snapshot") break;
+    const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
+    const abort = new AbortController();
+    const response = await fetch(`http://127.0.0.1:${hub.port}/api/sessions/events`, {
+      headers: { cookie },
+      signal: abort.signal,
+    });
+    for await (const event of readSse(defined(response.body))) if (event.event === "snapshot") break;
     // The open stream started the beat loop (20 s) and the local watch flag (60 s).
     expect(timers.pending()).toBe(2);
     hub.stop();
     stopped = true;
     expect(timers.pending()).toBe(0);
-    ac.abort();
+    abort.abort();
   });
 });
 
@@ -603,15 +660,16 @@ describe("hub key log line", () => {
       cliAuth: { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" },
       hosts: [],
     } as unknown as Config;
-    const cliVerify = async () => ({
-      sub: "u1",
-      name: "Ann",
-      preferred_username: "kir",
-      exp: Math.floor(Date.now() / 1000) + 300,
-    });
+    const cliVerify = () =>
+      Promise.resolve({
+        sub: "u1",
+        name: "Ann",
+        preferred_username: "kir",
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
     const lines: string[] = [];
     const log = console.log;
-    console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+    console.log = (...parts: unknown[]) => void lines.push(parts.join(" "));
     let hub: Awaited<ReturnType<typeof startHub>>;
 
     try {
@@ -626,25 +684,29 @@ describe("hub key log line", () => {
       console.log = log;
     }
 
-    stoppers.push(hub.stop);
-    const m = lines.map((l) => /^hub key ([0-9a-f]{16}) public_key=([A-Za-z0-9_-]+)$/.exec(l)).find(Boolean);
-    expect(m).toBeTruthy();
+    stoppers.push(() => {
+      hub.stop();
+    });
+    const keyLine = defined(
+      lines.map((line) => /^hub key ([0-9a-f]{16}) public_key=([A-Za-z0-9_-]+)$/.exec(line)).find(Boolean),
+    );
     const enr = (await (
       await fetch(`http://127.0.0.1:${hub.port}/cli/api/node-enrollment`, {
         headers: { authorization: "Bearer cli-token" },
       })
     ).json()) as { hub_keys: { public_key: string }[] };
-    expect(enr.hub_keys[0].public_key).toBe(m![2]);
+    expect(enr.hub_keys[0].public_key).toBe(keyLine[2]);
   });
 });
 
 describe("entry points", () => {
   test("startNode rejects without TLS names", async () => {
     const base = { ...common, mode: "node", name: "x", port: 0, host: "127.0.0.1", roots: ["/x"], hosts: [] };
-    await expect(
+    await rejectsWith(
       startNode({ ...base } as unknown as Config, { driver: testDriver(base as unknown as Config) }),
-    ).rejects.toThrow(/tls/i);
-    await expect(
+      /tls/i,
+    );
+    await rejectsWith(
       startNode(
         {
           ...base,
@@ -652,7 +714,8 @@ describe("entry points", () => {
         } as unknown as Config,
         { driver: testDriver(base as unknown as Config) },
       ),
-    ).rejects.toThrow(/names/);
+      /names/,
+    );
   });
 
   test("startNode reuses its certificate and logs the fingerprint", async () => {
@@ -669,38 +732,37 @@ describe("entry points", () => {
     } as unknown as Config;
     const lines: string[] = [];
     const log = console.log;
-    console.log = (...a: unknown[]) => void lines.push(a.join(" "));
-    let a, b;
+    console.log = (...parts: unknown[]) => void lines.push(parts.join(" "));
+    let first, second;
 
     try {
-      a = await startNode(cfg, {
+      first = await startNode(cfg, {
         driver: fakeDriver(cfg, fakeInstances("x").svc),
         sshDir: path.join(tmp(), "ssh"),
         deploySkill: noSkill,
       });
-      a.stop();
-      b = await startNode(cfg, {
+      first.stop();
+      second = await startNode(cfg, {
         driver: fakeDriver(cfg, fakeInstances("x").svc),
         sshDir: path.join(tmp(), "ssh"),
         deploySkill: noSkill,
       });
-      b.stop();
+      second.stop();
     } finally {
       console.log = log;
     }
 
-    expect(a.fingerprint).toBe(b.fingerprint);
-    expect(lines.filter((l) => l === `node certificate fingerprint sha256:${a.fingerprint}`).length).toBe(2);
+    expect(first.fingerprint).toBe(second.fingerprint);
+    expect(lines.filter((line) => line === `node certificate fingerprint sha256:${first.fingerprint}`).length).toBe(2);
   });
 
   test("`index.ts gen-secret` prints a secret and the matching sha256", () => {
-    const r = Bun.spawnSync([process.execPath, path.resolve(import.meta.dir, "../src/index.ts"), "gen-secret"]);
-    expect(r.exitCode).toBe(0);
-    const out = r.stdout.toString();
+    const result = Bun.spawnSync([process.execPath, path.resolve(import.meta.dir, "../src/index.ts"), "gen-secret"]);
+    expect(result.exitCode).toBe(0);
+    const out = result.stdout.toString();
     const secret = /^secret: ([0-9a-f]{64})$/m.exec(out)?.[1];
     const sha = /^sha256: ([0-9a-f]{64})$/m.exec(out)?.[1];
-    expect(secret).toBeDefined();
-    expect(hashSecret(secret!)).toBe(sha!);
+    expect(hashSecret(defined(secret))).toBe(defined(sha));
   });
 });
 
@@ -709,7 +771,7 @@ describe("one updater per process", () => {
     const calls: UpdateHooks[] = [];
     const updater = (hooks: UpdateHooks) => (
       calls.push(hooks),
-      { run: async (): Promise<UpdateReport> => ({ status: "up-to-date", from: VERSION, clients: [] }) }
+      { run: (): Promise<UpdateReport> => Promise.resolve({ status: "up-to-date", from: VERSION, clients: [] }) }
     );
     return { calls, updater };
   };
@@ -738,7 +800,9 @@ describe("one updater per process", () => {
         deploySkill: noSkill,
       }),
     );
-    stoppers.push(node.stop);
+    stoppers.push(() => {
+      node.stop();
+    });
     expect(up.calls).toHaveLength(1);
     up.calls[0].onStep?.({ step: "downloading" });
     expect(seen).toContainEqual({ type: "step", step: "downloading" });
@@ -771,7 +835,9 @@ describe("one updater per process", () => {
         deploySkill: noSkill,
       }),
     );
-    stoppers.push(hub.stop);
+    stoppers.push(() => {
+      hub.stop();
+    });
     expect(up.calls).toHaveLength(1);
     up.calls[0].onLog?.("a line of the hub update");
     const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
@@ -780,59 +846,69 @@ describe("one updater per process", () => {
       fetch(`http://127.0.0.1:${hub.port}/api/events`, { headers: { cookie }, signal: ac.signal }),
     );
     expect(res.status).toBe(200);
-    let snapshot: any;
+    let snapshot: EvData | undefined;
 
-    for await (const e of readSse(res.body!)) {
-      if (e.event === "snapshot") {
-        snapshot = JSON.parse(e.data);
+    for await (const event of readSse(defined(res.body))) {
+      if (event.event === "snapshot") {
+        snapshot = JSON.parse(event.data) as EvData;
         break;
       }
     }
 
     ac.abort();
-    expect((snapshot.logs.local as any[]).map((l) => l.line)).toEqual(["a line of the hub update"]);
+    expect(defined(defined(snapshot).logs).local.map((entry) => entry.line)).toEqual(["a line of the hub update"]);
   });
 });
 
 describe("node events end to end", () => {
   interface Ev {
     event: string;
-    data: any;
+    data: EvData;
   }
-  const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
+  const within = <Result>(promise: Promise<Result>, ms: number, what: string): Promise<Result> =>
     Promise.race([
-      p,
-      new Promise<never>((_, rej) =>
+      promise,
+      new Promise<never>((_resolve, reject) =>
         setTimeout(() => {
-          rej(new Error(`timed out waiting for ${what}`));
+          reject(new Error(`timed out waiting for ${what}`));
         }, ms).unref(),
       ),
     ]);
 
+  /** True when the presence list of a snapshot holds the node online. */
+  const nasOnline = (data: EvData) =>
+    (data.presence ?? []).some((entry) => entry.host === "nas" && entry.status === "online");
+
   /** Reads the hub event stream with a session cookie. Every event is kept; `until` waits (with a timeout) for one that matches. */
   async function subscribe(url: string, cookie: string) {
-    const ac = new AbortController();
-    const res = await within(fetch(url, { headers: { cookie }, signal: ac.signal }), 5_000, "the event stream to open");
+    const abort = new AbortController();
+
+    const res = await within(
+      fetch(url, { headers: { cookie }, signal: abort.signal }),
+      5_000,
+      "the event stream to open",
+    );
+
     expect(res.status).toBe(200);
     const seen: Ev[] = [];
     const waiters = new Set<() => void>();
 
     void (async () => {
       try {
-        for await (const e of readSse(res.body!)) {
-          seen.push({ event: e.event, data: JSON.parse(e.data) });
-          for (const w of [...waiters]) w();
+        for await (const event of readSse(defined(res.body))) {
+          seen.push({ event: event.event, data: JSON.parse(event.data) as EvData });
+          for (const waiter of [...waiters]) waiter();
         }
       } catch {
         // the stream ended or was aborted
       }
     })();
 
-    const until = (pred: (e: Ev) => boolean, what: string, ms = 8_000): Promise<Ev> =>
+    const until = (predicate: (event: Ev) => boolean, what: string, ms = 8_000): Promise<Ev> =>
       within(
         new Promise<Ev>((resolve) => {
           const check = () => {
-            const hit = seen.find(pred);
+            const hit = seen.find(predicate);
 
             if (hit) {
               waiters.delete(check);
@@ -844,11 +920,11 @@ describe("node events end to end", () => {
           check();
         }),
         ms,
-        `${what}; saw ${JSON.stringify(seen.map((e) => [e.event, e.data?.host ?? e.data?.status ?? e.data?.line]))}`,
+        `${what}; saw ${JSON.stringify(seen.map((item) => [item.event, item.data.host ?? item.data.status ?? item.data.line]))}`,
       );
 
     const close = () => {
-      ac.abort();
+      abort.abort();
     };
 
     stoppers.push(close);
@@ -861,9 +937,9 @@ describe("node events end to end", () => {
     const events = new NodeEvents();
     const hooks = events.hooks();
     const gates = {
-      mid: Promise.withResolvers<void>(),
-      finish: Promise.withResolvers<void>(),
-      midReached: Promise.withResolvers<void>(),
+      mid: Promise.withResolvers<undefined>(),
+      finish: Promise.withResolvers<undefined>(),
+      midReached: Promise.withResolvers<undefined>(),
     };
     const update = {
       run: async (): Promise<UpdateReport> => {
@@ -872,7 +948,7 @@ describe("node events end to end", () => {
         hooks.onStep({ step: "verifying" });
         hooks.onLog("checksum ok");
         hooks.onStep({ step: "installing" });
-        gates.midReached.resolve();
+        gates.midReached.resolve(undefined);
         await gates.mid.promise;
         hooks.onLog("unit replaced");
         await gates.finish.promise;
@@ -946,14 +1022,16 @@ describe("node events end to end", () => {
         watcher,
       }),
     );
-    stoppers.push(hub.stop);
+    stoppers.push(() => {
+      hub.stop();
+    });
     const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
-    const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
+    const hubUrl = (route: string) => `http://127.0.0.1:${hub.port}${route}`;
 
     const sub = async () => {
-      const s = await subscribe(hubUrl("/api/events"), cookie);
-      await s.until((e) => e.event === "snapshot", "the snapshot");
-      return s;
+      const subscriber = await subscribe(hubUrl("/api/events"), cookie);
+      await subscriber.until((event) => event.event === "snapshot", "the snapshot");
+      return subscriber;
     };
 
     const startUpdate = () =>
@@ -977,99 +1055,99 @@ describe("node events end to end", () => {
     return { events, gates, node: () => node, hubUrl, sub, startUpdate, restartNode, cookie };
   }
 
-  const online = (e: Ev) => e.event === "presence" && e.data.host === "nas" && e.data.status === "online";
-  const stepOf = (step: string) => (e: Ev) => e.event === "update" && e.data.host === "nas" && e.data.step === step;
-  const logOf = (line: string) => (e: Ev) => e.event === "log" && e.data.host === "nas" && e.data.line === line;
+  const online = (item: Ev) => item.event === "presence" && item.data.host === "nas" && item.data.status === "online";
+  const stepOf = (step: string) => (item: Ev) =>
+    item.event === "update" && item.data.host === "nas" && item.data.step === step;
+  const logOf = (line: string) => (item: Ev) =>
+    item.event === "log" && item.data.host === "nas" && item.data.line === line;
 
   test("both subscribers see the steps, the lines and the final status of a node update", async () => {
-    const w = await world();
-    const a = await w.sub();
-    const b = await w.sub();
+    const harness = await world();
+    const first = await harness.sub();
+    const second = await harness.sub();
     // The watcher may still be connecting: wait until the hub reports the node online before the update starts.
-    const ready = (s: Sub) =>
-      s.seen.some(online) || (s.seen[0].data.presence as any[]).some((p) => p.host === "nas" && p.status === "online");
-    for (const s of [a, b]) if (!ready(s)) await s.until(online, "nas online");
+    const ready = (subscriber: Sub) => subscriber.seen.some(online) || nasOnline(subscriber.seen[0].data);
+    for (const subscriber of [first, second]) if (!ready(subscriber)) await subscriber.until(online, "nas online");
 
     // The updater pauses after "installing", like a real one that takes seconds: the steps are seen while the update runs.
-    const response = w.startUpdate();
-    await within(w.gates.midReached.promise, 10_000, "the fake updater to reach its pause");
+    const response = harness.startUpdate();
+    await within(harness.gates.midReached.promise, 10_000, "the fake updater to reach its pause");
 
-    for (const s of [a, b]) {
-      await s.until(stepOf("downloading"), "the downloading step");
-      await s.until(stepOf("verifying"), "the verifying step");
-      await s.until(stepOf("installing"), "the installing step");
-      await s.until(logOf("fetching release"), "the first line");
-      await s.until(logOf("checksum ok"), "the second line");
+    for (const subscriber of [first, second]) {
+      await subscriber.until(stepOf("downloading"), "the downloading step");
+      await subscriber.until(stepOf("verifying"), "the verifying step");
+      await subscriber.until(stepOf("installing"), "the installing step");
+      await subscriber.until(logOf("fetching release"), "the first line");
+      await subscriber.until(logOf("checksum ok"), "the second line");
     }
 
-    w.gates.mid.resolve();
-    w.gates.finish.resolve();
+    harness.gates.mid.resolve(undefined);
+    harness.gates.finish.resolve(undefined);
     expect((await within(response, 10_000, "the update response")).status).toBe(200);
 
-    for (const s of [a, b]) {
-      const last = await s.until(
-        (e) => e.event === "update" && e.data.host === "nas" && e.data.status === "up-to-date",
+    for (const subscriber of [first, second]) {
+      const last = await subscriber.until(
+        (item) => item.event === "update" && item.data.host === "nas" && item.data.status === "up-to-date",
         "the final status",
       );
       expect(last.data.status).toBe("up-to-date");
-      const steps = s.seen
-        .filter((e) => e.event === "update" && e.data.host === "nas" && e.data.step)
-        .map((e) => e.data.step);
+      const steps = subscriber.seen
+        .filter((item) => item.event === "update" && item.data.host === "nas" && item.data.step)
+        .map((item) => item.data.step);
       expect(steps.indexOf("downloading")).toBeLessThan(steps.indexOf("verifying"));
       expect(steps.indexOf("verifying")).toBeLessThan(steps.indexOf("installing"));
     }
   }, 30_000);
 
   test("both subscribers see the node go offline and come back online", async () => {
-    const w = await world();
-    const a = await w.sub();
-    const b = await w.sub();
-    const isOnline = (s: Sub) =>
-      (s.seen[0].data.presence as any[]).some((p) => p.host === "nas" && p.status === "online") || s.seen.some(online);
-    for (const s of [a, b]) if (!isOnline(s)) await s.until(online, "nas online");
+    const harness = await world();
+    const first = await harness.sub();
+    const second = await harness.sub();
+    const isOnline = (subscriber: Sub) => nasOnline(subscriber.seen[0].data) || subscriber.seen.some(online);
+    for (const subscriber of [first, second]) if (!isOnline(subscriber)) await subscriber.until(online, "nas online");
 
-    const mark = [a.seen.length, b.seen.length];
-    w.node().stop();
-    const offline = (e: Ev) => e.event === "presence" && e.data.host === "nas" && e.data.status === "offline";
-    await a.until((e) => offline(e), "nas offline (first subscriber)");
-    await b.until((e) => offline(e), "nas offline (second subscriber)");
+    const mark = [first.seen.length, second.seen.length];
+    harness.node().stop();
+    const offline = (item: Ev) =>
+      item.event === "presence" && item.data.host === "nas" && item.data.status === "offline";
+    await first.until((item) => offline(item), "nas offline (first subscriber)");
+    await second.until((item) => offline(item), "nas offline (second subscriber)");
     expect(mark[0]).toBeGreaterThan(0);
 
-    await w.restartNode();
-    const back = (s: Sub, from: number) =>
-      s.until(
-        (e) => online(e) && s.seen.indexOf(e) > s.seen.findIndex(offline),
+    await harness.restartNode();
+    const back = (subscriber: Sub, from: number) =>
+      subscriber.until(
+        (item) => online(item) && subscriber.seen.indexOf(item) > subscriber.seen.findIndex(offline),
         `nas online again after ${from}`,
         15_000,
       );
-    await back(a, mark[0]);
-    await back(b, mark[1]);
+    await back(first, mark[0]);
+    await back(second, mark[1]);
   }, 40_000);
 
   test("a subscriber that joins in the middle of an update gets the step and the lines so far", async () => {
-    const w = await world();
-    const early = await w.sub();
-    if (!(early.seen[0].data.presence as any[]).some((p) => p.host === "nas" && p.status === "online"))
-      await early.until(online, "nas online");
+    const harness = await world();
+    const early = await harness.sub();
+    if (!nasOnline(early.seen[0].data)) await early.until(online, "nas online");
 
-    const response = w.startUpdate();
-    await within(w.gates.midReached.promise, 10_000, "the fake updater to reach its pause");
+    const response = harness.startUpdate();
+    await within(harness.gates.midReached.promise, 10_000, "the fake updater to reach its pause");
     // The hub copies node events with a small delay: wait until it holds the last line before the late subscriber joins.
     await early.until(logOf("checksum ok"), "the hub to hold the lines");
     await early.until(stepOf("installing"), "the hub to hold the installing step");
 
-    const late = await w.sub();
+    const late = await harness.sub();
     const snap = late.seen[0].data;
-    const entry = (snap.updates as any[]).find((u) => u.host === "nas");
+    const entry = snap.updates?.find((update) => update.host === "nas");
     expect(entry).toMatchObject({ host: "nas", status: "running", step: "installing" });
-    expect((snap.logs.nas as any[]).map((l) => l.line)).toEqual(["fetching release", "checksum ok"]);
+    expect(defined(snap.logs).nas.map((item) => item.line)).toEqual(["fetching release", "checksum ok"]);
 
-    w.gates.mid.resolve();
-    w.gates.finish.resolve();
+    harness.gates.mid.resolve(undefined);
+    harness.gates.finish.resolve(undefined);
     expect((await within(response, 10_000, "the update response")).status).toBe(200);
     await late.until(logOf("unit replaced"), "a line after the join");
     await late.until(
-      (e) => e.event === "update" && e.data.host === "nas" && e.data.status === "up-to-date",
+      (item) => item.event === "update" && item.data.host === "nas" && item.data.status === "up-to-date",
       "the final status",
     );
   }, 30_000);

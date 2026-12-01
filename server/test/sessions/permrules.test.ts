@@ -11,6 +11,12 @@ import {
 import type { Rule } from "../../src/sessions/permrules";
 import { defined } from "../support";
 
+/** A parsed settings file: the tests read the permission lists and one more key. */
+interface Doc {
+  permissions: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 describe("parseRule", () => {
   test("a rule with a specifier", () => {
     expect(parseRule("Bash(git log *)")).toEqual({ tool: "Bash", specifier: "git log *" });
@@ -139,7 +145,7 @@ describe("withRule and withoutRule", () => {
   });
   test("unknown keys and key order stay", () => {
     const item = '{"z": 1, "permissions": {"deny": ["X"], "extra": true, "allow": []}, "last": {"inner": 2}}';
-    const doc = JSON.parse(withRule(item, "allow", "Read").text);
+    const doc = JSON.parse(withRule(item, "allow", "Read").text) as Doc;
     expect(Object.keys(doc)).toEqual(["z", "permissions", "last"]);
     expect(Object.keys(doc.permissions)).toEqual(["deny", "extra", "allow"]);
     expect(doc.permissions.deny).toEqual(["X"]);
@@ -147,11 +153,11 @@ describe("withRule and withoutRule", () => {
     expect(doc.last).toEqual({ inner: 2 });
   });
   test("a missing permissions key is created", () => {
-    const doc = JSON.parse(withRule('{"model":"x"}', "ask", "Bash").text);
+    const doc = JSON.parse(withRule('{"model":"x"}', "ask", "Bash").text) as Doc;
     expect(doc).toEqual({ model: "x", permissions: { ask: ["Bash"] } });
   });
   test("a missing list is created", () => {
-    expect(JSON.parse(withRule('{"permissions":{"allow":["A"]}}', "deny", "B").text).permissions).toEqual({
+    expect((JSON.parse(withRule('{"permissions":{"allow":["A"]}}', "deny", "B").text) as Doc).permissions).toEqual({
       allow: ["A"],
       deny: ["B"],
     });
@@ -180,7 +186,7 @@ describe("withRule and withoutRule", () => {
     expect(withoutRule("{}", "allow", "Edit")).toEqual({ text: "{}", changed: false });
   });
   test("removal keeps the other rules and lists", () => {
-    const doc = JSON.parse(withoutRule('{"permissions":{"allow":["A","B"],"deny":["A"]}}', "allow", "A").text);
+    const doc = JSON.parse(withoutRule('{"permissions":{"allow":["A","B"],"deny":["A"]}}', "allow", "A").text) as Doc;
     expect(doc.permissions).toEqual({ allow: ["B"], deny: ["A"] });
   });
   test("a root that is not an object throws", () => {

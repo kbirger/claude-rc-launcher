@@ -14,7 +14,7 @@ import { statStartTime } from "../../../src/sessions/live";
 import type { TranscriptFs } from "../../../src/sessions/transcriptfs";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { Runner } from "../../../src/shared/runner";
-import { defined } from "../../support";
+import { asyncItems, defined } from "../../support";
 
 const ID = "0123456789ab";
 const SID = "11111111-2222-3333-4444-555555555555";
@@ -30,9 +30,9 @@ function transcripts(roots: Record<string, string>): TranscriptFs {
   return {
     readdir: () => Promise.resolve(Object.keys(roots).map((key) => `${key}.jsonl`)),
     stat: () => Promise.resolve({ mtimeMs: 1000 }),
-    lines: async function* (path: string) {
+    lines: (path: string) => {
       const sid = defined(Object.keys(roots).find((key) => path.endsWith(`${key}.jsonl`)));
-      yield line(roots[sid]);
+      return asyncItems([line(roots[sid])]);
     },
   };
 }
@@ -314,9 +314,7 @@ describe("a session root reached through a symlink", () => {
       readdir: (path) =>
         Promise.resolve(path.endsWith("projects") ? [wtDir] : path.endsWith(wtDir) ? [`${SID}.jsonl`] : []),
       stat: () => Promise.resolve({ mtimeMs: 1000 }),
-      lines: async function* () {
-        yield line(cwd);
-      },
+      lines: () => asyncItems([line(cwd)]),
     });
     const wt = join(root, ".claude", "worktrees", "x");
     await mkdir(join(root, ".claude", "worktrees"), { recursive: true });
@@ -472,16 +470,15 @@ describe("touched files outside the session folder (abs)", () => {
     return {
       readdir: () => Promise.resolve([`${SID}.jsonl`]),
       stat: () => Promise.resolve({ mtimeMs: 1000 }),
-      lines: async function* () {
-        yield first;
+      lines: () => {
+        const all = [first];
 
         for (const path of paths) {
           const id = `toolu_${++count}`;
-          yield useLine("Write", path, id);
-          yield resultLine(id);
+          all.push(useLine("Write", path, id), resultLine(id));
         }
 
-        yield* extra;
+        return asyncItems([...all, ...extra]);
       },
     };
   }

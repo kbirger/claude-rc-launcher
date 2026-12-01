@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Session } from "../../src/sessions/Session";
 import { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
-import { rejection, defined } from "../support";
+import { asyncItems, rejection, defined } from "../support";
 
 // The fake file system and the expected paths are POSIX strings, so the tests that read them skip on Windows.
 const win = process.platform === "win32";
@@ -49,12 +49,12 @@ function fakeFs(calls: Calls, lines: string[] = [FIRST, WRITE, DONE]): Transcrip
     },
     stat(path) {
       calls.stat++;
-      if (!files[path]) return Promise.reject(new Error("ENOENT"));
+      if (!(path in files)) return Promise.reject(new Error("ENOENT"));
       return Promise.resolve({ mtimeMs: 1000 });
     },
-    async *lines(path) {
+    lines(path) {
       calls.lines++;
-      for (const entry of files[path] ?? []) yield entry;
+      return asyncItems(files[path] ?? []);
     },
     tail(path) {
       calls.tail++;
@@ -91,7 +91,7 @@ describe("SessionCatalog", () => {
     expect(list.length).toBe(1);
     expect(list[0] instanceof Session).toBe(false);
     expect(Object.getPrototypeOf(list[0])).toBe(Object.prototype);
-    const json = JSON.parse(JSON.stringify(list));
+    const json = JSON.parse(JSON.stringify(list)) as { live: object }[];
     expect(Object.keys(json[0])).toEqual([
       "id",
       "root",
@@ -183,11 +183,11 @@ describe("SessionCatalog", () => {
           );
         },
         stat(path) {
-          if (!files[path]) return Promise.reject(new Error("ENOENT"));
+          if (!(path in files)) return Promise.reject(new Error("ENOENT"));
           return Promise.resolve({ mtimeMs: mt[path] });
         },
-        async *lines(path) {
-          for (const value of files[path] ?? []) yield value;
+        lines(path) {
+          return asyncItems(files[path] ?? []);
         },
         tail(path) {
           return Promise.resolve(files[path] ?? []);

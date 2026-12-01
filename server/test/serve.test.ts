@@ -19,21 +19,21 @@ import {
 const SLOW_MS = 9_000;
 const app = new Hono();
 
-for (const p of ["/api/update", "/api/hosts/nas/update", "/cli/api/hosts/local/update", "/api/instances"]) {
-  app.post(p, async (c) => (await Bun.sleep(SLOW_MS), c.json({ ok: true })));
+for (const route of ["/api/update", "/api/hosts/nas/update", "/cli/api/hosts/local/update", "/api/instances"]) {
+  app.post(route, async (context) => (await Bun.sleep(SLOW_MS), context.json({ ok: true })));
 }
 
 // An event stream that is silent for longer than the idle limit, then sends its last chunk.
-for (const p of ["/api/events", "/cli/api/events", "/api/sessions/events", "/api/hosts/nas/events"]) {
+for (const route of ["/api/events", "/cli/api/events", "/api/sessions/events", "/api/hosts/nas/events"]) {
   app.get(
-    p,
+    route,
     () =>
       new Response(
         new ReadableStream({
-          async start(ctl) {
+          async start(controller) {
             await Bun.sleep(SLOW_MS);
-            ctl.enqueue(new TextEncoder().encode("late\n"));
-            ctl.close();
+            controller.enqueue(new TextEncoder().encode("late\n"));
+            controller.close();
           },
         }),
       ),
@@ -49,16 +49,34 @@ const server = Bun.serve({
   fetch: withLongUpdates(app, 30),
 });
 afterAll(() => server.stop(true));
-const post = (p: string) =>
-  fetch(`https://localhost:${server.port}${p}`, {
+const post = (route: string) =>
+  fetch(`https://localhost:${server.port}${route}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}",
     tls: { ca: cert.certPem },
   } as RequestInit).then(
-    (r) => r.status,
-    (e: Error) => e.message,
+    (response) => response.status,
+    (error: unknown) => (error as Error).message,
   );
+
+/** The idle timeouts that `withLongUpdates` sets for one request, with a fake server that only records them. */
+const timeouts = async (method: string, route: string) => {
+  const seen: [string, number][] = [];
+
+  const fake = {
+    timeout: (req: Request, seconds: number) => {
+      seen.push([new URL(req.url).pathname, seconds]);
+    },
+  } as unknown as Server<undefined>;
+
+  await withLongUpdates(
+    { fetch: () => new Response("ok") },
+    190,
+    125,
+  )(new Request(`http://x${route}`, { method }), fake);
+  return seen;
+};
 
 describe("withLongUpdates", () => {
   test("the update limit covers the hub's wait for a node and stays within Bun's maximum", () => {
@@ -76,30 +94,22 @@ describe("withLongUpdates", () => {
 });
 
 describe("withLongUpdates: quiet event streams", () => {
-  const get = (p: string) =>
-    fetch(`https://localhost:${server.port}${p}`, { tls: { ca: cert.certPem } } as RequestInit).then(
-      (r) => r.text(),
-      (e: Error) => e.message,
+  const get = (route: string) =>
+    fetch(`https://localhost:${server.port}${route}`, { tls: { ca: cert.certPem } } as RequestInit).then(
+      (response) => response.text(),
+      (error: unknown) => (error as Error).message,
     );
   test("a quiet stream on the node path, the CLI path and the sessions path outlives the idle limit; another GET does not", async () => {
     const [node, cli, sessions, other] = await Promise.all(
       ["/api/events", "/cli/api/events", "/api/sessions/events", "/api/hosts/nas/events"].map(get),
     );
     expect([node, cli, sessions]).toEqual(["late\n", "late\n", "late\n"]);
-    expect(String(other)).toMatch(/ECONNRESET|closed|timed out/i);
+    expect(other).toMatch(/ECONNRESET|closed|timed out/i);
   }, 20_000);
 });
 
 describe("withLongUpdates: GitHub routes", () => {
   const ID = "0123456789abcdef0123456789abcdef";
-  const fetchApp = { fetch: () => new Response("ok") };
-
-  const timeouts = async (method: string, p: string) => {
-    const seen: [string, number][] = [];
-    const server = { timeout: (req: Request, s: number) => void seen.push([new URL(req.url).pathname, s]) };
-    await withLongUpdates(fetchApp, 190, 125)(new Request(`http://x${p}`, { method }), server as any);
-    return seen;
-  };
 
   test("the limit is above the repo-list wait and within Bun's maximum", () => {
     expect(GITHUB_IDLE_TIMEOUT_SECONDS * 1000).toBeGreaterThan(REPOS_TIMEOUT_MS);
@@ -107,14 +117,14 @@ describe("withLongUpdates: GitHub routes", () => {
   });
 
   test("repo list (GET) and login start (POST) get the limit on node and hub paths", async () => {
-    for (const p of ["/api/github/repos", "/api/hosts/nas/github/repos", "/cli/api/hosts/nas/github/repos"])
-      expect([p, await timeouts("GET", p)]).toEqual([p, [[p, 125]]]);
-    for (const p of ["/api/github/login", "/api/hosts/nas/github/login", "/cli/api/hosts/local/github/login"])
-      expect([p, await timeouts("POST", p)]).toEqual([p, [[p, 125]]]);
+    for (const route of ["/api/github/repos", "/api/hosts/nas/github/repos", "/cli/api/hosts/nas/github/repos"])
+      expect([route, await timeouts("GET", route)]).toEqual([route, [[route, 125]]]);
+    for (const route of ["/api/github/login", "/api/hosts/nas/github/login", "/cli/api/hosts/local/github/login"])
+      expect([route, await timeouts("POST", route)]).toEqual([route, [[route, 125]]]);
   });
 
   test("other methods and paths are left alone, and update keeps its limit", async () => {
-    for (const [m, p] of [
+    for (const [method, route] of [
       ["GET", `/api/github/login/${ID}`],
       ["GET", `/api/hosts/nas/github/login/${ID}`],
       ["POST", "/api/github/repos"],
@@ -126,72 +136,60 @@ describe("withLongUpdates: GitHub routes", () => {
       ["GET", "/api/hosts/a/b/github/repos"],
       ["GET", "/other/api/github/repos"],
     ])
-      expect([m, p, await timeouts(m, p)]).toEqual([m, p, []]);
+      expect([method, route, await timeouts(method, route)]).toEqual([method, route, []]);
     expect(await timeouts("POST", "/api/hosts/nas/update")).toEqual([["/api/hosts/nas/update", 190]]);
   });
 });
 
 describe("withLongUpdates: event stream", () => {
-  const timeouts = async (method: string, p: string) => {
-    const seen: [string, number][] = [];
-    const server = { timeout: (req: Request, s: number) => void seen.push([new URL(req.url).pathname, s]) };
-    await withLongUpdates(
-      { fetch: () => new Response("ok") },
-      190,
-      125,
-    )(new Request(`http://x${p}`, { method }), server as any);
-    return seen;
-  };
-
   test("GET /api/events and /cli/api/events turn the idle timeout off; other GET paths keep it", async () => {
     expect(await timeouts("GET", "/api/events")).toEqual([["/api/events", 0]]);
     expect(await timeouts("GET", "/cli/api/events")).toEqual([["/cli/api/events", 0]]);
-    for (const p of ["/api/hosts", "/api/updates", "/api/hosts/nas/events", "/cli/api/events/x", "/x/cli/api/events"])
-      expect([p, await timeouts("GET", p)]).toEqual([p, []]);
+    for (const route of [
+      "/api/hosts",
+      "/api/updates",
+      "/api/hosts/nas/events",
+      "/cli/api/events/x",
+      "/x/cli/api/events",
+    ])
+      expect([route, await timeouts("GET", route)]).toEqual([route, []]);
     expect(await timeouts("POST", "/api/events")).toEqual([]);
   });
 
   test("GET /api/sessions/events turns the idle timeout off; other methods and paths keep it", async () => {
     expect(await timeouts("GET", "/api/sessions/events")).toEqual([["/api/sessions/events", 0]]);
-    for (const p of [
+    for (const route of [
       "/api/sessions",
       "/api/sessions/events/x",
       "/api/hosts/nas/sessions/events",
       "/x/api/sessions/events",
     ])
-      expect([p, await timeouts("GET", p)]).toEqual([p, []]);
-    for (const m of ["POST", "PATCH", "DELETE"])
-      expect([m, await timeouts(m, "/api/sessions/events")]).toEqual([m, []]);
+      expect([route, await timeouts("GET", route)]).toEqual([route, []]);
+    for (const method of ["POST", "PATCH", "DELETE"])
+      expect([method, await timeouts(method, "/api/sessions/events")]).toEqual([method, []]);
   });
 });
 
 describe("withLongUpdates: instance settings routes", () => {
   const ID = "0123456789ab";
 
-  const timeouts = async (method: string, p: string) => {
-    const seen: [string, number][] = [];
-    const server = { timeout: (req: Request, s: number) => void seen.push([new URL(req.url).pathname, s]) };
-    await withLongUpdates(
-      { fetch: () => new Response("ok") },
-      190,
-      125,
-    )(new Request(`http://x${p}`, { method }), server as any);
-    return seen;
-  };
-
   test("PATCH and restart of an instance get the update limit on node and hub paths", async () => {
-    for (const p of [`/api/instances/${ID}`, `/api/hosts/nas/instances/${ID}`, `/cli/api/hosts/nas/instances/${ID}`])
-      expect([p, await timeouts("PATCH", p)]).toEqual([p, [[p, 190]]]);
-    for (const p of [
+    for (const route of [
+      `/api/instances/${ID}`,
+      `/api/hosts/nas/instances/${ID}`,
+      `/cli/api/hosts/nas/instances/${ID}`,
+    ])
+      expect([route, await timeouts("PATCH", route)]).toEqual([route, [[route, 190]]]);
+    for (const route of [
       `/api/instances/${ID}/restart`,
       `/api/hosts/nas/instances/${ID}/restart`,
       `/cli/api/hosts/local/instances/${ID}/restart`,
     ])
-      expect([p, await timeouts("POST", p)]).toEqual([p, [[p, 190]]]);
+      expect([route, await timeouts("POST", route)]).toEqual([route, [[route, 190]]]);
   });
 
   test("other methods, paths and ids are left alone", async () => {
-    for (const [m, p] of [
+    for (const [method, route] of [
       ["GET", `/api/instances/${ID}`],
       ["POST", `/api/instances/${ID}`],
       ["DELETE", `/api/instances/${ID}`],
@@ -207,37 +205,26 @@ describe("withLongUpdates: instance settings routes", () => {
       ["PATCH", `/api/hosts/a/b/instances/${ID}`],
       ["PATCH", `/other/api/instances/${ID}`],
     ])
-      expect([m, p, await timeouts(m, p)]).toEqual([m, p, []]);
+      expect([method, route, await timeouts(method, route)]).toEqual([method, route, []]);
   });
 });
 
 describe("withLongUpdates: the approve of an SSH grant", () => {
-  const timeouts = async (method: string, p: string) => {
-    const seen: [string, number][] = [];
-    const server = { timeout: (req: Request, s: number) => void seen.push([new URL(req.url).pathname, s]) };
-    await withLongUpdates(
-      { fetch: () => new Response("ok") },
-      190,
-      125,
-    )(new Request(`http://x${p}`, { method }), server as any);
-    return seen;
-  };
-
   test("POST approve gets the long limit for a maintenance run, on the browser and the CLI path", async () => {
-    for (const p of ["/api/ssh/grants/g1/approve", "/cli/api/ssh/grants/abc-1/approve"])
-      expect([p, await timeouts("POST", p)]).toEqual([p, [[p, SSH_APPROVE_IDLE_TIMEOUT_SECONDS]]]);
+    for (const route of ["/api/ssh/grants/g1/approve", "/cli/api/ssh/grants/abc-1/approve"])
+      expect([route, await timeouts("POST", route)]).toEqual([route, [[route, SSH_APPROVE_IDLE_TIMEOUT_SECONDS]]]);
     expect(SSH_APPROVE_IDLE_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(90);
     expect(SSH_APPROVE_IDLE_TIMEOUT_SECONDS).toBeLessThanOrEqual(255);
   });
 
   test("other methods and paths are left alone", async () => {
-    for (const [m, p] of [
+    for (const [method, route] of [
       ["GET", "/api/ssh/grants/g1/approve"],
       ["POST", "/api/ssh/grants/g1/deny"],
       ["POST", "/api/ssh/grants/a/b/approve"],
       ["POST", "/x/api/ssh/grants/g1/approve"],
     ])
-      expect([m, p, await timeouts(m, p)]).toEqual([m, p, []]);
+      expect([method, route, await timeouts(method, route)]).toEqual([method, route, []]);
   });
 });
 
@@ -245,54 +232,40 @@ describe("withLongUpdates: background route", () => {
   const ID = "0123456789ab";
   const SID = "11111111-2222-3333-4444-555555555555";
 
-  const timeouts = async (method: string, path: string) => {
-    const seen: [string, number][] = [];
-
-    const server = {
-      timeout: (req: Request, seconds: number) => {
-        seen.push([new URL(req.url).pathname, seconds]);
-      },
-    } as unknown as Server<undefined>;
-
-    const fetch = withLongUpdates({ fetch: () => new Response("ok") }, 190, 125);
-    await fetch(new Request(`http://x${path}`, { method }), server);
-    return seen;
-  };
-
   test("the limit is above the hub's 150 s wait and within Bun's maximum", () => {
     expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeGreaterThan(150);
     expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeLessThanOrEqual(255);
   });
 
   test("POST gets the limit on the hub paths and the node path", async () => {
-    for (const path of [
+    for (const route of [
       `/api/hosts/nas/instances/${ID}/sessions/${SID}/background`,
       `/cli/api/hosts/nas/instances/${ID}/sessions/${SID}/background`,
       `/api/instances/${ID}/sessions/${SID}/background`,
     ])
-      expect([path, await timeouts("POST", path)]).toEqual([path, [[path, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
+      expect([route, await timeouts("POST", route)]).toEqual([route, [[route, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
   });
 
   test("POST on a stop path gets the long limit, other methods and leaves do not", async () => {
     expect(BACKGROUND_IDLE_TIMEOUT_SECONDS).toBeGreaterThan(60);
 
-    for (const path of [
+    for (const route of [
       `/api/hosts/nas/instances/${ID}/sessions/${SID}/stop`,
       `/cli/api/hosts/nas/instances/${ID}/sessions/${SID}/stop`,
       `/api/instances/${ID}/sessions/${SID}/stop`,
     ])
-      expect([path, await timeouts("POST", path)]).toEqual([path, [[path, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
+      expect([route, await timeouts("POST", route)]).toEqual([route, [[route, BACKGROUND_IDLE_TIMEOUT_SECONDS]]]);
 
-    for (const [method, path] of [
+    for (const [method, route] of [
       ["GET", `/api/instances/${ID}/sessions/${SID}/stop`],
       ["POST", `/api/instances/${ID}/sessions/${SID}/stopped`],
       ["POST", `/api/instances/${ID}/sessions/nope/stop`],
     ] as const)
-      expect([method, path, await timeouts(method, path)]).toEqual([method, path, []]);
+      expect([method, route, await timeouts(method, route)]).toEqual([method, route, []]);
   });
 
   test("other methods, paths and ids are left alone", async () => {
-    for (const [method, path] of [
+    for (const [method, route] of [
       ["GET", `/api/instances/${ID}/sessions/${SID}/background`],
       ["PATCH", `/api/instances/${ID}/sessions/${SID}/background`],
       ["POST", `/api/instances/${ID}/sessions/${SID}/blocked`],
@@ -300,6 +273,6 @@ describe("withLongUpdates: background route", () => {
       ["POST", `/api/instances/zz/sessions/${SID}/background`],
       ["POST", `/api/hosts/a/b/instances/${ID}/sessions/${SID}/background`],
     ] as const)
-      expect([method, path, await timeouts(method, path)]).toEqual([method, path, []]);
+      expect([method, route, await timeouts(method, route)]).toEqual([method, route, []]);
   });
 });

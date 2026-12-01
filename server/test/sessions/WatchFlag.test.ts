@@ -7,8 +7,8 @@ function setup() {
   const timers = fakeTimers();
   const calls: string[] = [];
   const target = {
-    setActive: (a: boolean) => void calls.push(`active:${a}`),
-    trigger: (t: Trigger) => void calls.push(`trigger:${t.scope}`),
+    setActive: (active: boolean) => void calls.push(`active:${active}`),
+    trigger: (trigger: Trigger) => void calls.push(`trigger:${trigger.scope}`),
   };
   return { timers, calls, flag: new WatchFlag({ target, timers }) };
 }
@@ -47,7 +47,7 @@ describe("WatchFlag", () => {
     expect(calls).toEqual(["active:true", "trigger:all"]);
     await timers.advance(1_000);
     expect(flag.active).toBe(false);
-    expect(calls.filter((c) => c === "active:false").length).toBe(1);
+    expect(calls.filter((call) => call === "active:false").length).toBe(1);
   });
 
   test("a beat after a quiet time triggers all again", async () => {
