@@ -25,6 +25,8 @@ interface CacheValue {
   source?: NameSource;
   /** The last `bridgeSessionId` of a `bridge-session` record in the head or tail window. */
   bridgeId?: string;
+  /** The last `gitBranch` in the tail window: the branch the session is on now. */
+  branch?: string;
 }
 export interface NameCache {
   get(file: string): CacheValue | undefined;
@@ -117,6 +119,23 @@ interface Titles {
 const TITLE_KINDS = ['"custom-title"', '"ai-title"', '"agent-name"'];
 const BRIDGE_KIND = '"bridge-session"';
 const MAX_BRIDGE_ID = 256;
+const MAX_BRANCH = 256;
+const BRANCH_KEY = '"gitBranch":"';
+const BRANCH_FIELD = /"gitBranch":("(?:[^"\\]|\\.)*")/;
+
+/** The `gitBranch` of a record line, taken without parsing the whole record. Only a string of 1 to 256 characters counts. */
+function branchOfLine(line: string): string | undefined {
+  if (!line.includes(BRANCH_KEY)) return undefined;
+  const quoted = BRANCH_FIELD.exec(line)?.[1];
+  if (quoted === undefined) return undefined;
+
+  try {
+    const branch: unknown = JSON.parse(quoted);
+    return typeof branch === "string" && branch.length > 0 && branch.length <= MAX_BRANCH ? branch : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** The `bridgeSessionId` of a `bridge-session` record, only when it is a string of 1 to 256 characters. */
 function bridgeIdOf(record: Record<string, unknown>): string | undefined {
@@ -140,12 +159,13 @@ function takeTitle(titles: Titles, record: Record<string, unknown>): void {
 async function readName(
   fs: TranscriptFs,
   file: string,
-): Promise<{ info: NameInfo | undefined; bridgeId: string | undefined }> {
+): Promise<{ info: NameInfo | undefined; bridgeId: string | undefined; branch: string | undefined }> {
   const head: Titles = {};
   const tail: Titles = {};
   let first: string | undefined;
   let headBridge: string | undefined;
   let tailBridge: string | undefined;
+  let tailBranch: string | undefined;
 
   try {
     let bytes = 0;
@@ -170,6 +190,7 @@ async function readName(
 
   try {
     for (const line of (await fs.tail?.(file, NAME_WINDOW)) ?? []) {
+      tailBranch = branchOfLine(line) ?? tailBranch;
       // Most tail lines are tool calls and results: skip them before the costly parse.
       if (!TITLE_KINDS.some((item) => line.includes(item)) && !line.includes(BRIDGE_KIND)) continue;
       const record = parse(line);
@@ -195,6 +216,7 @@ async function readName(
       pick(tail.agent ?? head.agent, "agent") ??
       pick(first, "prompt"),
     bridgeId: tailBridge ?? headBridge,
+    branch: tailBranch,
   };
 }
 
@@ -202,13 +224,14 @@ async function readName(
 async function entryOf(fs: TranscriptFs, found: Found, cache: NameCache): Promise<CacheValue> {
   const hit = cache.get(found.file);
   if (hit && hit.size === found.size && hit.mtimeMs === found.mtimeMs) return hit;
-  const { info, bridgeId } = await readName(fs, found.file);
+  const { info, bridgeId, branch } = await readName(fs, found.file);
   const value: CacheValue = {
     size: found.size,
     mtimeMs: found.mtimeMs,
     name: info?.name,
     source: info?.source,
     bridgeId,
+    branch,
   };
   cache.set(found.file, value);
   return value;
@@ -227,6 +250,11 @@ export async function transcriptBridgeId(
   cache: NameCache,
 ): Promise<string | undefined> {
   return (await entryOf(fs, found, cache)).bridgeId;
+}
+
+/** The branch the session is on now: the last `gitBranch` in the tail of the transcript. Same cache entry as `nameInfoOf`. */
+export async function transcriptBranch(fs: TranscriptFs, found: Found, cache: NameCache): Promise<string | undefined> {
+  return (await entryOf(fs, found, cache)).branch;
 }
 
 /** The names that one session can have, from the places that know them. Each one is already tidy. */

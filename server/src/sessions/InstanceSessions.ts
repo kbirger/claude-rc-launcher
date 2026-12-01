@@ -1,7 +1,7 @@
 import { isServerSessionId } from "./background/stop";
 import { claudeUrlOf } from "./claudeurl";
 import type { LiveInfo } from "./live";
-import { chooseName, nameInfoOf, tidy, transcriptBridgeId } from "./names";
+import { chooseName, nameInfoOf, tidy, transcriptBranch, transcriptBridgeId } from "./names";
 import type { NameInfo } from "./names";
 import { scan } from "./scan";
 import type { Found } from "./scan";
@@ -189,7 +189,9 @@ export class InstanceSessions {
           claudeUrlOf(await transcriptBridgeId(fs, item, this.catalog.names));
         if (claudeUrl) sessionSummary.claudeUrl = claudeUrl;
 
-        if (item.branch) sessionSummary.branch = item.branch;
+        // The branch it is on now (the tail of the transcript). A session that never wrote one there keeps the branch it started on.
+        const branch = (await transcriptBranch(fs, item, this.catalog.names)) ?? item.branch;
+        if (branch) sessionSummary.branch = branch;
         if (earlier?.length)
           sessionSummary.earlier = earlier
             .sort((left, right) => ((left.startedAt ?? "") < (right.startedAt ?? "") ? -1 : 1))
