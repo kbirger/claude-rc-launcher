@@ -175,6 +175,20 @@ describe.skipIf(!canAsUser)("sendAsUser", () => {
     ).toBeDefined();
     expect(lines).toEqual(["nudge child failed exit=3"]);
   });
+  test("sendAsUser logs the exit code also when the child ends before the input is flushed", async () => {
+    // `sh -c "exit 3"` never reads stdin. A message larger than the pipe buffer (64 KiB) cannot be written before the child
+    // ends, so the flush finds the pipe closed (EPIPE), as it does for a small message when the machine is busy.
+    const lines: string[] = [];
+    expect(
+      await rejection(
+        sendAsUser("/nowhere/secret.sock", "x".repeat(1024 * 1024), ident, {
+          argv0: ["/bin/sh", "-c", "exit 3", "sh"],
+          log: (line) => lines.push(line),
+        }),
+      ),
+    ).toBeDefined();
+    expect(lines).toEqual(["nudge child failed exit=3"]);
+  });
   test("nudge logs one fixed line, no path and no message, when the as-user child fails, and answers send_failed", async () => {
     const lines: string[] = [];
     const file = join(d2, "n.sock");
