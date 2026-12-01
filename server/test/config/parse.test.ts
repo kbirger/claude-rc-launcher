@@ -423,16 +423,16 @@ describe("hub state_dir and [cli_auth]", () => {
   });
   test("cli_auth needs all three keys", () => {
     for (const key of ["issuer", "client_id", "jwks_url"]) {
-      const item = cli() as any;
-      delete item.cli_auth.oidc[key];
-      expect(problems(item)).toContain(`cli_auth.oidc.${key} is required`);
+      const oidc: Record<string, unknown> = { ...cli().cli_auth.oidc };
+      Reflect.deleteProperty(oidc, key);
+      expect(problems({ ...base(), cli_auth: { oidc } })).toContain(`cli_auth.oidc.${key} is required`);
     }
 
     expect(problems({ ...base(), cli_auth: {} })).toContain("cli_auth.oidc is required");
   });
   test("cli_auth rejects secret keys", () => {
     expect(problems(cli({ client_secret_file: "x" }))).toContain("unknown key cli_auth.oidc.client_secret_file");
-    expect(problems({ ...cli(), cli_auth: { ...(cli() as any).cli_auth, token_secret_file: "x" } })).toContain(
+    expect(problems({ ...cli(), cli_auth: { ...cli().cli_auth, token_secret_file: "x" } })).toContain(
       "unknown key cli_auth.token_secret_file",
     );
   });
