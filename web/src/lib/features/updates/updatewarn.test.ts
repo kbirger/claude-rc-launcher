@@ -30,6 +30,16 @@ test("reloadDecision", () => {
   expect(reloadDecision({ ...base, lastReloadAt: base.now - 60_000 })).toBe("reload");
 });
 
+test("reloadDecision: an outdated build reloads even when the hub version looks unchanged", () => {
+  // A page that Chrome took from its cache runs old code, but its first answer from the hub already has the new version.
+  const base = { loaded: "0.37.0", current: "0.37.0", dialogOpen: false, lastReloadAt: 0, now: 1_000_000 };
+  expect(reloadDecision({ ...base, outdated: true })).toBe("reload");
+  expect(reloadDecision({ ...base, outdated: false })).toBe("none");
+  expect(reloadDecision({ ...base, loaded: undefined, current: undefined, outdated: true })).toBe("reload");
+  expect(reloadDecision({ ...base, outdated: true, dialogOpen: true })).toBe("bar");
+  expect(reloadDecision({ ...base, outdated: true, lastReloadAt: base.now - 5_000 })).toBe("bar");
+});
+
 test("windowsNames keeps only Windows hosts", () => {
   const hosts = [
     { id: "w", name: "W", status: "ok", platform: "win32" },

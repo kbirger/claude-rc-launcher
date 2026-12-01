@@ -14,18 +14,22 @@ export type ReloadDecision = "none" | "reload" | "bar";
 const MIN_GAP_MS = 30_000;
 
 /**
- * What the page does when the hub runs another version than the one that served the page. A dialog that is open
+ * What the page does when the hub runs another version than the one that served the page, or when the page's own build
+ * is not the one the hub serves (`outdated`, from SvelteKit's version check). The second case catches a page that the
+ * browser took from its cache: it runs old code, but its first answer from the hub already has the new version. A dialog that is open
  * gets a bar and no reload, so that a typed path is not lost. A reload within 30 seconds of the last one is
  * never repeated: it shows the bar, so that a hub that serves old files cannot make a loop.
  */
 export function reloadDecision(options: {
   loaded: string | undefined;
   current: string | undefined;
+  outdated?: boolean;
   dialogOpen: boolean;
   lastReloadAt: number;
   now: number;
 }): ReloadDecision {
-  if (!options.loaded || !options.current || options.loaded === options.current) return "none";
+  const changed = !!options.loaded && !!options.current && options.loaded !== options.current;
+  if (!changed && !options.outdated) return "none";
   if (options.dialogOpen || options.now - options.lastReloadAt < MIN_GAP_MS) return "bar";
   return "reload";
 }
