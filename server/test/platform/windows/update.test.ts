@@ -36,15 +36,15 @@ let clientPaths: string[]; // what the client registry lookup returns
 function env(over: Partial<WinUpdateEnv> = {}): WinUpdateEnv {
   return {
     fetch: ((url: string) => {
-      if (String(url).endsWith(`/${WIN_ASSET}`))
+      if (url.endsWith(`/${WIN_ASSET}`))
         return Promise.resolve(
           assetStatus === 200
             ? new Response(released as unknown as BodyInit)
             : new Response("nope", { status: assetStatus }),
         );
-      if (String(url).endsWith(`/${WIN_CLIENT_ASSET}`))
+      if (url.endsWith(`/${WIN_CLIENT_ASSET}`))
         return Promise.resolve(new Response(clientRelease as unknown as BodyInit));
-      if (String(url).endsWith("/SHA256SUMS"))
+      if (url.endsWith("/SHA256SUMS"))
         return Promise.resolve(
           sums === null ? new Response("nope", { status: 404 }) : new Response(`${sums}${clientSums ?? ""}`),
         );
@@ -340,7 +340,8 @@ describe("client update", () => {
 
   test("an old .prev from an earlier update is removed before the rename", async () => {
     files.set(`${CLIENT}.prev`, enc("ANCIENT"));
-    const realRename = env().rename;
+    const baseEnv = env();
+    const realRename = baseEnv.rename.bind(baseEnv);
     const updateReport = await createWindowsUpdater(
       env({
         rename: (from, to) => {

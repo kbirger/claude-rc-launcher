@@ -1,3 +1,5 @@
+import { expect } from "bun:test";
+
 /** Awaits a promise that must reject and returns the error. A promise that resolves fails the test. */
 export async function rejection(promise: Promise<unknown>): Promise<Error> {
   try {
@@ -7,6 +9,18 @@ export async function rejection(promise: Promise<unknown>): Promise<Error> {
   }
 
   throw new Error("expected the promise to reject, but it resolved");
+}
+
+/**
+ * Awaits a promise that must reject and checks the message of the error, like `rejects.toThrow(expected)`. A string
+ * must be part of the message. A pattern must match it. With no `expected`, any error passes.
+ */
+export async function rejectsWith(promise: Promise<unknown>, expected?: string | RegExp): Promise<Error> {
+  const error = await rejection(promise);
+  if (typeof expected === "string") expect(error.message).toContain(expected);
+  else if (expected !== undefined) expect(error.message).toMatch(expected);
+
+  return error;
 }
 
 /** Like `rejection`, and the error must be an instance of `errorClass`. The result has that type. */

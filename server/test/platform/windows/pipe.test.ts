@@ -13,6 +13,7 @@ import { failureAnswer, identitiesAnswer, publicKeyBlob, publicKeyLine, signAnsw
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
 import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/GrantAgent";
+import { rejectsWith } from "../../support";
 
 const onWindows = process.platform === "win32";
 const windowsTest = test.skipIf(!onWindows);
@@ -183,7 +184,7 @@ describe("the agent on a transport", () => {
     const fake = fakeTransport();
     const agent = agentOn(fake.transport);
     await agent.start();
-    await expect(agent.start()).rejects.toThrow("already started");
+    await rejectsWith(agent.start(), "already started");
     await agent.stop();
     expect(fake.isStopped()).toBe(true);
   });
@@ -197,7 +198,7 @@ function ask(path: string, request: Uint8Array): Promise<Uint8Array> {
     socket.on("error", reject);
     socket.on("connect", () => socket.write(request));
     socket.on("data", (chunk: Buffer) => {
-      const [first] = reader.push(new Uint8Array(chunk));
+      const first = reader.push(new Uint8Array(chunk)).at(0);
 
       if (first) {
         socket.destroy();
@@ -277,8 +278,8 @@ describe("the agent on a real named pipe", () => {
   windowsTest("a failed access list closes the pipe and fails the start", async () => {
     const name = newPipeName("agent");
     const agent = agentOn(pipeTransport({ name, restrict: () => Promise.reject(new Error("no access list")) }));
-    await expect(agent.start()).rejects.toThrow("no access list");
-    await expect(ask(name, IDENTITIES_REQUEST)).rejects.toThrow();
+    await rejectsWith(agent.start(), "no access list");
+    await rejectsWith(ask(name, IDENTITIES_REQUEST));
   });
 
   windowsTest("stop removes the pipe", async () => {
@@ -286,7 +287,7 @@ describe("the agent on a real named pipe", () => {
     const agent = agentOn(pipeTransport({ name, restrict: () => Promise.resolve() }));
     await agent.start();
     await agent.stop();
-    await expect(ask(name, IDENTITIES_REQUEST)).rejects.toThrow();
+    await rejectsWith(ask(name, IDENTITIES_REQUEST));
   });
 
   windowsTest("the real access list is SYSTEM and the user only", async () => {
@@ -306,7 +307,7 @@ describe("the agent on a real named pipe", () => {
   });
 
   windowsTest("restrictPipe throws for a pipe that does not exist", async () => {
-    await expect(restrictPipe(newPipeName("agent"), currentUserSid())).rejects.toThrow("Windows error");
+    await rejectsWith(restrictPipe(newPipeName("agent"), currentUserSid()), "Windows error");
   });
 
   windowsTest("ssh-add reads the key of the grant through the pipe", async () => {

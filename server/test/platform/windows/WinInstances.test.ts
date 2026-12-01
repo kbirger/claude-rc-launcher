@@ -10,7 +10,7 @@ import { WinInstances, taskkillTree } from "../../../src/platform/windows/WinIns
 import type { Spawned, WinDeps, WinInstanceOptions } from "../../../src/platform/windows/WinInstances";
 import { HttpError } from "../../../src/shared/HttpError";
 import { PathError } from "../../../src/shared/paths";
-import { rejection, defined } from "../../support";
+import { rejection, rejectionOf, defined } from "../../support";
 
 const ROOT = "C:\\work";
 const P1 = "C:\\work\\one";
@@ -114,6 +114,18 @@ const status = async (promise: Promise<unknown>) => {
 };
 
 const stateFile = () => join(dir, "instances.json");
+
+/** The parts of a saved instance record that the tests read. */
+interface StateRecord {
+  id: string;
+  path: string;
+  name?: string;
+  admin?: boolean;
+  createSession?: boolean;
+  [key: string]: unknown;
+}
+
+const readState = async () => JSON.parse(await readFile(stateFile(), "utf8")) as { instances: StateRecord[] };
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "winst-"));
@@ -295,9 +307,7 @@ describe("stop", () => {
     await winInstances.stop(instanceId(P1));
     expect(killed).toEqual([100]);
     expect((await winInstances.list()).map((instance) => instance.path)).toEqual([P2]);
-    expect(
-      JSON.parse(await readFile(stateFile(), "utf8")).instances.map((instance: { path: string }) => instance.path),
-    ).toEqual([P2]);
+    expect((await readState()).instances.map((instance) => instance.path)).toEqual([P2]);
     expect(procs).toHaveLength(2); // not started again
   });
 
@@ -341,8 +351,10 @@ describe("users, trust and folder owner", () => {
 
   test("dirOwnerFor is undefined for the service user and 400 for anyone else", async () => {
     const winInstances = make();
-    expect(await winInstances.dirOwnerFor()).toBeUndefined();
-    expect(await winInstances.dirOwnerFor("svc")).toBeUndefined();
+    expect(await Promise.all([winInstances.dirOwnerFor(), winInstances.dirOwnerFor("svc")])).toEqual([
+      undefined,
+      undefined,
+    ]);
     expect(await status(winInstances.dirOwnerFor("alice"))).toBe(400);
   });
 
@@ -574,9 +586,9 @@ describe("restricted sessions", () => {
     const winInstances = makeSvc(true);
     await winInstances.start({ path: P1, user: "svc (admin)" });
     await winInstances.start({ path: P2 });
-    const doc = JSON.parse(await readFile(stateFile(), "utf8"));
-    expect(doc.instances.find((instance: { path: string }) => instance.path === P1).admin).toBe(true);
-    expect(doc.instances.find((instance: { path: string }) => instance.path === P2).admin).toBeUndefined();
+    const doc = await readState();
+    expect(doc.instances.find((instance) => instance.path === P1)?.admin).toBe(true);
+    expect(defined(doc.instances.find((instance) => instance.path === P2)).admin).toBeUndefined();
     await winInstances.close();
     via.length = 0;
     const svc = makeSvc(true);
@@ -601,10 +613,10 @@ describe("restricted sessions", () => {
   test("428 carries the chosen entry", async () => {
     trustedPaths.clear();
     const winInstances = makeSvc(true);
-    const err = (await winInstances.start({ path: P1, user: "svc (admin)" }).catch((error) => error)) as HttpError;
+    const err = await rejectionOf(winInstances.start({ path: P1, user: "svc (admin)" }), HttpError);
     expect(err.status).toBe(428);
     expect((err.extra as { user?: string }).user).toBe("svc (admin)");
-    const err2 = (await winInstances.start({ path: P1 }).catch((error) => error)) as HttpError;
+    const err2 = await rejectionOf(winInstances.start({ path: P1 }), HttpError);
     expect((err2.extra as { user?: string }).user).toBe("svc");
   });
 
@@ -653,7 +665,7 @@ describe("restricted sessions", () => {
     expect(calls).toBe(1);
     expect(sleeps).toHaveLength(0);
     expect(logs.filter((log) => log.includes("no token"))).toHaveLength(1);
-    expect(JSON.parse(await readFile(stateFile(), "utf8")).instances).toHaveLength(1);
+    expect((await readState()).instances).toHaveLength(1);
   });
 });
 
@@ -691,18 +703,18 @@ describe("instance settings", () => {
 
   /** Lets the wait after a change go on until the call ends. Only the probe sleeps end, so no restart delay passes. */
   async function settle<Value>(promise: Promise<Value>): Promise<Value> {
-    let done = false;
+    const ended = { done: false };
     promise.then(
       () => {
-        done = true;
+        ended.done = true;
       },
       () => {
-        done = true;
+        ended.done = true;
       },
     );
     const deadline = Date.now() + 3_000;
 
-    while (!done) {
+    while (!ended.done) {
       if (Date.now() > deadline) throw new Error("the change did not end");
       await flush();
       probeSleeps.splice(0).forEach((callback) => {
@@ -732,12 +744,8 @@ describe("instance settings", () => {
     await flush();
   }
 
-  const errOf = async (promise: Promise<unknown>) =>
-    (await promise.then(
-      () => undefined,
-      (entry) => entry,
-    )) as HttpError;
-  const fileRecord = async () => JSON.parse(await readFile(stateFile(), "utf8")).instances[0];
+  const errOf = (promise: Promise<unknown>) => rejectionOf(promise, HttpError);
+  const fileRecord = async () => (await readState()).instances[0];
 
   test("start with settings passes the flags, saves them and returns them", async () => {
     const winInstances = make();
@@ -972,7 +980,7 @@ describe("instance settings", () => {
     expect(await status(winInstances.start({ path: P1, settings: { sshRequests: true } }))).toBe(400);
     expect(procs.length).toBe(0);
     const inst = await winInstances.start({ path: P1 });
-    const refused = (await rejection(winInstances.update(inst.id, { sshRequests: true }))) as HttpError;
+    const refused = await rejectionOf(winInstances.update(inst.id, { sshRequests: true }), HttpError);
     expect(refused.status).toBe(400);
     expect(refused.message).toBe("SSH requests are not turned on for this node");
     expect(killed).toEqual([]);
@@ -983,11 +991,11 @@ describe("instance settings", () => {
   test("with an SSH link the setting works and each start gets the variables of the instance", async () => {
     const seen: (Record<string, string> | undefined)[] = [];
     let tokenNumber = 0;
-    let refusal: string | undefined;
+    const refusal: { text?: string } = {};
     const winInstances = make(
       {
         sshEnv: (id) => ({ CLAUDE_RC_SSH_CONTROL: "PIPE", CLAUDE_RC_SSH_TOKEN: `${id}-${++tokenNumber}` }),
-        sshRefusal: () => Promise.resolve(refusal),
+        sshRefusal: () => Promise.resolve(refusal.text),
       },
       {
         spawn: (cmd, args, item) => {
@@ -1021,8 +1029,8 @@ describe("instance settings", () => {
     expect(plain.id).not.toBe(inst.id);
     expect(seen.at(-1)).toBeUndefined();
     // A refusal reason from the client check stops a change that turns the setting on.
-    refusal = "The SSH client is too old";
-    const refused = (await rejection(winInstances.update(plain.id, { sshRequests: true }))) as HttpError;
+    refusal.text = "The SSH client is too old";
+    const refused = await rejectionOf(winInstances.update(plain.id, { sshRequests: true }), HttpError);
     expect(refused.status).toBe(400);
     expect(refused.message).toBe("The SSH client is too old");
   });
@@ -1166,8 +1174,8 @@ describe("persist", () => {
     entry(instanceId(P2)).settings.createSession = false;
     all.push(save());
     await Promise.all(all);
-    const doc = JSON.parse(await readFile(stateFile(), "utf8"));
-    expect(doc.instances.find((instance: { id: string }) => instance.id === instanceId(P2)).createSession).toBe(false);
+    const doc = await readState();
+    expect(defined(doc.instances.find((instance) => instance.id === instanceId(P2))).createSession).toBe(false);
     expect(await Bun.file(`${stateFile()}.tmp`).exists()).toBe(false);
   });
 
@@ -1185,6 +1193,6 @@ describe("persist", () => {
     ).toBe("failed");
     await rm(dir, { force: true });
     await save();
-    expect(JSON.parse(await readFile(stateFile(), "utf8")).instances).toHaveLength(1);
+    expect((await readState()).instances).toHaveLength(1);
   });
 });

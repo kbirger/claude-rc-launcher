@@ -18,7 +18,7 @@ import { sshNodeApi } from "../../../src/ssh/api/node";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { FakeSshd } from "../../ssh/node/fakesshd";
-import { defined, rejection } from "../../support";
+import { defined, rejectionOf, rejectsWith } from "../../support";
 
 const cfg = { mode: "node", name: "win", roots: ["C:\\srv"], scope: "system", serviceUser: "svc" } as unknown as Config;
 const ID1 = "0123456789ab";
@@ -55,7 +55,7 @@ function fakeInstances(list: Instance[]): Instances {
 
 function keyBlob(): { publicKey: string; line: string } {
   const { publicKey } = generateKeyPairSync("ed25519");
-  const raw = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url");
+  const raw = Buffer.from(defined(publicKey.export({ format: "jwk" }).x), "base64url");
   const name = Buffer.from("ssh-ed25519");
   const length = (size: number) => Buffer.from([0, 0, 0, size]);
   const blob = Buffer.concat([length(name.length), name, length(raw.length), raw]);
@@ -226,9 +226,9 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
       const first = defined(bridge.env)(ID1);
       const second = defined(bridge.env)(ID1);
       expect(second.CLAUDE_RC_SSH_TOKEN).not.toBe(first.CLAUDE_RC_SSH_TOKEN);
-      await expect(
+      await rejectsWith(
         sshTargets({ control: first.CLAUDE_RC_SSH_CONTROL, token: first.CLAUDE_RC_SSH_TOKEN, out: () => {} }),
-      ).rejects.toThrow();
+      );
       await sshTargets({ control: second.CLAUDE_RC_SSH_CONTROL, token: second.CLAUDE_RC_SSH_TOKEN, out: () => {} });
     } finally {
       await node.stop();
@@ -392,18 +392,22 @@ describe("the managed routes of a Windows node", () => {
     });
 
     test(`${name}: an sh script is refused with 501`, async () => {
-      const error = await rejection(make().sshManaged.runAs("alice", { shell: "sh", script: "true" }, 1000));
-      expect(error).toBeInstanceOf(HttpError);
-      expect((error as HttpError).status).toBe(501);
+      const error = await rejectionOf(
+        make().sshManaged.runAs("alice", { shell: "sh", script: "true" }, 1000),
+        HttpError,
+      );
+      expect(error.status).toBe(501);
       expect(error.message).toBe("the node has no user switch");
     });
 
     // Under test the PowerShell branch of defaultRunAs stops at refuseUnderTest, so this proves that the branch is reached
     // and that the 501 refusal of the sh branch is not.
     test(`${name}: a powershell script reaches the PowerShell branch`, async () => {
-      const error = await rejection(make().sshManaged.runAs("alice", { shell: "powershell", script: "x" }, 1000));
-      expect(error).toBeInstanceOf(HttpError);
-      expect((error as HttpError).status).toBe(500);
+      const error = await rejectionOf(
+        make().sshManaged.runAs("alice", { shell: "powershell", script: "x" }, 1000),
+        HttpError,
+      );
+      expect(error.status).toBe(500);
       expect(error.message).toBe("the provision script does not run under test: inject runAs in sshManaged");
     });
   }

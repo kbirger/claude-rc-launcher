@@ -11,7 +11,7 @@ import { HttpError } from "../../../src/shared/HttpError";
 import { PathError } from "../../../src/shared/paths";
 import type { RunResult, Runner } from "../../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
-import { defined } from "../../support";
+import { defined, rejectionOf } from "../../support";
 import { allTrusted } from "./alltrusted";
 
 let dir: string;
@@ -175,11 +175,9 @@ describe("start", () => {
       instanceService.start({ path: "/srv/proj" }),
     ]);
     expect(results.filter((promiseSettledResult) => promiseSettledResult.status === "fulfilled").length).toBe(1);
-    const rej = results.filter(
-      (promiseSettledResult) => promiseSettledResult.status === "rejected",
-    ) as PromiseRejectedResult[];
+    const rej = results.filter((promiseSettledResult) => promiseSettledResult.status === "rejected");
     expect(rej.length).toBe(1);
-    expect(rej[0].reason.status).toBe(409);
+    expect((rej[0].reason as { status: number }).status).toBe(409);
     expect(calls.filter((call) => call.args.includes("enable")).length).toBe(1);
   });
   test("outside roots 403, bad name 400", async () => {
@@ -715,10 +713,7 @@ describe("claudeHome", () => {
       get: () => Promise.resolve(undefined),
       lookup: () => Promise.resolve(undefined),
     };
-    const err = await svc({}, { users: gone })
-      .claudeHome(inst.id)
-      .catch((error) => error);
-    expect(err).toBeInstanceOf(HttpError);
+    const err = await rejectionOf(svc({}, { users: gone }).claudeHome(inst.id), HttpError);
     expect([err.status, err.message]).toEqual([404, "instance user not found"]);
   });
   test("an unknown or bad id is 404", async () => {

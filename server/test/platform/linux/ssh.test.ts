@@ -237,7 +237,7 @@ describe("the grant routes of a Linux node", () => {
       instances: ssh.instances,
       sshUsable: ssh.sshUsable,
       auth,
-      ...(ssh.ssh ? { ssh: ssh.ssh } : {}),
+      ssh: ssh.ssh,
       sshManaged: ssh.sshManaged,
     });
     app.onError(onError);

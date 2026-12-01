@@ -61,7 +61,11 @@ describe("windowsTrust", () => {
     await rm(home, { recursive: true, force: true });
   });
   const file = () => join(home, ".claude.json");
-  const read = async () => JSON.parse(await readFile(file(), "utf8"));
+  const read = async () =>
+    JSON.parse(await readFile(file(), "utf8")) as {
+      projects: Record<string, unknown>;
+      [key: string]: unknown;
+    };
 
   test("a missing file trusts nothing, and add creates it with the forward-slash key", async () => {
     const trustStore = windowsTrust();

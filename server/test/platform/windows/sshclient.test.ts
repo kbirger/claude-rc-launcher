@@ -80,7 +80,7 @@ describe("the version", () => {
 describe("checkSshClient", () => {
   test("no client anywhere gives the install reason", async () => {
     const result = await checkSshClient(deps({}));
-    expect(result).toEqual({ ok: false, reason: expect.stringContaining("not installed") });
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining("not installed") as string });
   });
 
   test("a client in System32 passes", async () => {
@@ -110,7 +110,10 @@ describe("checkSshClient", () => {
         version: { [join(SYSTEM, "ssh.exe")]: { code: 0, output: "OpenSSH_for_Windows_8.6p1" } },
       }),
     );
-    expect(result).toEqual({ ok: false, reason: expect.stringContaining("version 8.6. The node needs version 9.0") });
+    expect(result).toEqual({
+      ok: false,
+      reason: expect.stringContaining("version 8.6. The node needs version 9.0") as string,
+    });
   });
 
   test("version 9.0 is accepted", async () => {
@@ -127,12 +130,12 @@ describe("checkSshClient", () => {
     const result = await checkSshClient(
       deps({ present: both(SYSTEM), version: { [join(SYSTEM, "ssh.exe")]: { code: 0, output: "hello" } } }),
     );
-    expect(result).toEqual({ ok: false, reason: expect.stringContaining("did not give an OpenSSH version") });
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining("did not give an OpenSSH version") as string });
   });
 
   test("a failed self test is refused", async () => {
     const result = await checkSshClient(deps({ present: both(SYSTEM), selfTest: () => false }));
-    expect(result).toEqual({ ok: false, reason: expect.stringContaining("could not read a key") });
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining("could not read a key") as string });
   });
 
   test("a bad client in System32 does not stop a good one in Program Files", async () => {
@@ -162,7 +165,7 @@ describe("with the real client", () => {
 
   windowsTest("an environment with no client folder gives the install reason", async () => {
     const result = await checkSshClientHere({ SystemRoot: "C:\\no-such-folder-claude-rc" });
-    expect(result).toEqual({ ok: false, reason: expect.stringContaining("not installed") });
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining("not installed") as string });
   });
 
   windowsTest("the self test passes for the Windows ssh-add", async () => {

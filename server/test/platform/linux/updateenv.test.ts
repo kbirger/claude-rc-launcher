@@ -86,7 +86,7 @@ describe("realUpdateEnv", () => {
 
   describe("trustedClientCheck", () => {
     const fake = (item: Record<string, { uid: number; mode: number }>) => (entry: string) => {
-      const value = item[entry];
+      const value = item[entry] as { uid: number; mode: number } | undefined;
       if (!value) throw enoent();
       return value;
     };
@@ -133,14 +133,14 @@ describe("realUpdateEnv", () => {
 
   test("runAsync returns output, a spawn failure as 127, and kills a command that outlives its timeout", async () => {
     const env = realUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
-    expect(await defined(env.runAsync)(["echo", "claude-rc 1.2.3"])).toEqual({
+    expect(await env.runAsync?.(["echo", "claude-rc 1.2.3"])).toEqual({
       code: 0,
       stdout: "claude-rc 1.2.3\n",
       stderr: "",
     });
-    expect((await defined(env.runAsync)(["/no/such/binary"])).code).toBe(127);
+    expect((await env.runAsync?.(["/no/such/binary"]))?.code).toBe(127);
     const t0 = Date.now();
-    const runResult = await defined(env.runAsync)(["sleep", "5"], { timeoutMs: 200 });
+    const runResult = defined(await env.runAsync?.(["sleep", "5"], { timeoutMs: 200 }));
     expect(runResult.code).not.toBe(0);
     expect(Date.now() - t0).toBeLessThan(3_000);
   });
@@ -148,7 +148,7 @@ describe("realUpdateEnv", () => {
   test("runAsync returns after the timeout even when a grandchild keeps the pipes open", async () => {
     const env = realUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
     const t0 = Date.now();
-    const runResult = await defined(env.runAsync)(["sh", "-c", "sleep 3 & echo hi; sleep 3"], { timeoutMs: 200 });
+    const runResult = defined(await env.runAsync?.(["sh", "-c", "sleep 3 & echo hi; sleep 3"], { timeoutMs: 200 }));
     expect(runResult.code).not.toBe(0);
     expect(Date.now() - t0).toBeLessThan(2_000);
   });

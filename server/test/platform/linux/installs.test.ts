@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readRegisteredClients, registryPath, resetRegistryLog } from "../../../src/platform/linux/installs";
 import type { RegistryIo } from "../../../src/platform/linux/installs";
-import { defined } from "../../support";
 
 beforeEach(() => {
   resetRegistryLog();
@@ -10,12 +9,12 @@ beforeEach(() => {
 const FILE = "/etc/claude-rc-launcher/installs";
 const DIR = "/etc/claude-rc-launcher";
 
-type St = { uid: any; mode: any } | undefined;
+type St = { uid?: unknown; mode?: unknown } | undefined;
 const REG: St = { uid: 0, mode: 0o100644 };
 const DIRST: St = { uid: 0, mode: 0o040755 };
 
 interface Over {
-  text?: any;
+  text?: unknown;
   stats?: Record<string, St>;
 }
 
@@ -24,9 +23,9 @@ function io(over: Over = {}): RegistryIo {
   return {
     readFile: () => {
       if (over.text instanceof Error) throw over.text;
-      return over.text ?? "";
+      return (over.text ?? "") as string;
     },
-    stat: (path) => stats[path],
+    stat: (path) => stats[path] as ReturnType<RegistryIo["stat"]>,
   };
 }
 
@@ -127,7 +126,7 @@ describe("readRegisteredClients on linux", () => {
       resetRegistryLog();
       const logs: string[] = [];
       const registryIo = io({});
-      registryIo.readFile = () => text as any;
+      registryIo.readFile = () => text as unknown as string;
       expect(readRegisteredClients(registryIo, (item) => logs.push(item))).toEqual([]);
       expect(logs.length).toBe(1);
     }

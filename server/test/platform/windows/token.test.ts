@@ -118,7 +118,7 @@ describe.skipIf(process.platform !== "win32")("restrictedSpawn (Windows)", () =>
   test("handles are closed after the child ends", async () => {
     const count = () =>
       Number(
-        Bun.spawnSync(["powershell", "-NoProfile", "-Command", "(Get-Process -Id " + process.pid + ").HandleCount"])
+        Bun.spawnSync(["powershell", "-NoProfile", "-Command", `(Get-Process -Id ${process.pid}).HandleCount`])
           .stdout.toString()
           .trim(),
       );

@@ -7,7 +7,7 @@ import type { UpdateEnv } from "../../../src/platform/linux/update";
 import { sha256 } from "../../../src/updates/release";
 import type { RunResult } from "../../../src/updates/release";
 import { createClientVersions, UpdateRefused } from "../../../src/updates/updater";
-import { rejection, defined } from "../../support";
+import { rejection, defined, requestUrl } from "../../support";
 
 const BASE = "https://github.com/kbirger/claude-rc-launcher/releases";
 const BIN = "/usr/local/bin/claude-rc-launcher";
@@ -148,14 +148,12 @@ function fakeMachine(
     },
     realpath: (file) => links[file] ?? file,
     fetch: ((url: string | URL | Request) => {
-      const entry = String(url);
+      const entry = requestUrl(url);
       requested.push(entry);
       const name = defined(entry.split("/").pop());
       if (name === "SHA256SUMS") return Promise.resolve(new Response(sums));
-      const uint8Array = assets[name];
-      return Promise.resolve(
-        uint8Array ? new Response(uint8Array as Uint8Array<ArrayBuffer>) : new Response("missing", { status: 404 }),
-      );
+      const uint8Array = assets[name] as Uint8Array<ArrayBuffer> | undefined;
+      return Promise.resolve(uint8Array ? new Response(uint8Array) : new Response("missing", { status: 404 }));
     }) as unknown as typeof fetch,
     run(args) {
       calls.push(args);
@@ -377,7 +375,7 @@ describe("createServiceUpdater run", () => {
     const machine = fakeMachine();
     const realFetch = machine.env.fetch;
     machine.env.fetch = (async (url: string | URL | Request) =>
-      String(url).endsWith("SHA256SUMS")
+      requestUrl(url).endsWith("SHA256SUMS")
         ? new Response(`${"0".repeat(64)}  claude-rc-launcher-linux-x64`)
         : realFetch(url)) as typeof fetch;
     const updateReport = await createServiceUpdater(machine.env).run();
@@ -695,7 +693,7 @@ describe("createServiceUpdater hook safety and edge steps", () => {
   test("a non-refusal exception emits failed and is rethrown", async () => {
     const machine = fakeMachine();
     const recorder = rec();
-    const rf = machine.env.readFile;
+    const rf = machine.env.readFile.bind(machine.env);
 
     machine.env.readFile = (value) => {
       if (value === BIN) throw new Error("disk gone");

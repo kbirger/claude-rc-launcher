@@ -109,7 +109,7 @@ describe("registry value on Windows", () => {
     expect(parseRegQuery(0, "garbage", "", "Client").status).toBe("error");
   });
   test("makeRegQuery runs reg.exe from SystemRoot with an argument array and a 2 s timeout", () => {
-    const calls: any[] = [];
+    const calls: unknown[] = [];
     const regQuery = makeRegQuery(
       { SystemRoot: "D:\\Win" },
       (item, entry) => (calls.push([item, entry]), { exitCode: 0, stdout: SAMPLE, stderr: "" }),
@@ -122,7 +122,7 @@ describe("registry value on Windows", () => {
       ],
     ]);
     makeRegQuery({}, (item) => (calls.push(item), { exitCode: 1, stdout: "", stderr: "" }))("k", "v");
-    expect(calls[1][0]).toBe("C:\\Windows\\System32\\reg.exe");
+    expect((calls[1] as string[])[0]).toBe("C:\\Windows\\System32\\reg.exe");
   });
   test("a thrown spawn is an error", () => {
     const regQuery = makeRegQuery({}, () => {
