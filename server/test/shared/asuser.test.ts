@@ -28,6 +28,9 @@ describe("asUser", () => {
   test("an identity with only a uid or only a gid also fails closed", () => {
     expect(() => asUser({ home: "/h", path: "/p", uid: 1000 }, "git", [])).toThrow("the node has no user switch");
     expect(() => asUser({ home: "/h", path: "/p", gid: 1000 }, "git", [])).toThrow("the node has no user switch");
+    // A switch does not make a half identity whole.
+    const wrap = (cmd: string, args: string[]) => ({ cmd: "W", args: [cmd, ...args] });
+    expect(() => asUser({ home: "/h", path: "/p", uid: 1000, wrap }, "git", [])).toThrow("the node has no user switch");
   });
 
   test("an identity with a user switch runs the wrapped command, with the same env", () => {

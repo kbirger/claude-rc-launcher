@@ -149,9 +149,12 @@ export function createCloner(deps: {
   const jobs = new Map<string, CloneJob>();
   const active = new Set<string>();
 
-  /** Removes the folder, and never as root: the instance user controls it, so a recursive walk as root is not safe. */
+  /**
+   * Removes the folder, and never as root: the instance user controls it, so a recursive walk as root is not safe. Only
+   * an identity without uid and gid is the node's own user. For any other identity `asUser` runs `rm`, or refuses.
+   */
   const removeTarget = async (id: Awaited<ReturnType<IdentityFor>>, target: string) => {
-    if (id.uid === undefined || id.gid === undefined) {
+    if (id.uid === undefined && id.gid === undefined) {
       await rm(target, { recursive: true, force: true }).catch(() => {});
       return;
     }

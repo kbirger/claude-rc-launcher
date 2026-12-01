@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   lstat,
   mkdtemp,
@@ -495,6 +495,29 @@ describe("clone", () => {
     const clone = await runClone(cloner, { repo: "octo/stays", parent: root });
     expect(clone.state).toBe("failed");
     expect(await exists(join(root, "stays", "partial"))).toBe(true);
+  });
+
+  test("an identity with only a uid is never removed as root: no rm runs, and the folder stays", async () => {
+    // The identity loses its gid after git ran. The clean-up must refuse it, not take it for the node's own user.
+    const half: Ident = { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") };
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const { cloner, rmCalls } = setup(async (item) => {
+        await writeFile(join(item, "partial"), "x");
+        delete half.gid;
+        return { code: 128, stdout: "", stderr: "fatal: boom\n" };
+      }, half);
+      const clone = await runClone(cloner, { repo: "octo/halfid", parent: root });
+      expect(clone.state).toBe("failed");
+      expect(rmCalls()).toHaveLength(0);
+      expect(await exists(join(root, "halfid", "partial"))).toBe(true);
+      expect(logged.mock.calls.map((call) => String(call[0]))).toContain(
+        `cleanup of failed clone ${join(root, "halfid")} left files: Error: the node has no user switch`,
+      );
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   test("without a uid, a failed clone is removed by the launcher itself and runs no rm", async () => {

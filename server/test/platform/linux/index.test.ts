@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { Config } from "../../../src/config/parse";
 import { linuxDriver } from "../../../src/platform/linux";
 import { HostPlatform } from "../../../src/shared/HostPlatform";
@@ -30,10 +30,20 @@ describe("linuxDriver", () => {
     expect(typeof linuxDriver(cfg).identityFor).toBe("function");
   });
 
-  test("dirOwner and identityFor share one dir owner promise", () => {
+  test("dirOwner and identityFor share one resolution of the dir owner", async () => {
     const driver = linuxDriver(cfg);
+    // The resolution reads the uid of the process once. Nothing else in these calls reads it.
+    const getuid = spyOn(process, "getuid");
 
-    expect(driver.dirOwner()).toBe(driver.dirOwner());
+    try {
+      const first = driver.dirOwner();
+      await driver.identityFor?.();
+      await driver.identityFor?.();
+      expect(driver.dirOwner()).toBe(first);
+      expect(getuid).toHaveBeenCalledTimes(1);
+    } finally {
+      getuid.mockRestore();
+    }
   });
 
   test("with the service user root, the default identity runs as the node itself", async () => {

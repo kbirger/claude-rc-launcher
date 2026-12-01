@@ -8,6 +8,9 @@ import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instance, Instances } from "../../../src/instances/types";
+import { findSetpriv } from "../../../src/platform/linux/asuser";
+import { asUser } from "../../../src/shared/asuser";
+import type { Identity } from "../../../src/shared/asuser";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
@@ -253,6 +256,15 @@ describe("the grant routes of a Linux node", () => {
   });
 });
 
+/** Checks the command line that asUser gives for the identity: setpriv from the fixed list, as `uid` and `gid`. Nothing runs. */
+function expectSwitch(identity: Identity | undefined, uid: number, gid: number): void {
+  const wrapped = asUser(defined(identity), "git", ["status"]);
+  expect({ cmd: wrapped.cmd, args: wrapped.args }).toEqual({
+    cmd: defined(findSetpriv()),
+    args: ["--reuid", String(uid), "--regid", String(gid), "--init-groups", "--", "git", "status"],
+  });
+}
+
 describe("accountIdentity", () => {
   const make = (isRoot: boolean, ownUid?: number) =>
     accountIdentity(
@@ -269,6 +281,7 @@ describe("accountIdentity", () => {
       const identity = await identityFor(account.name);
       expect(identity).toMatchObject({ uid: account.uid, gid: account.gid, home: account.home });
       expect(identity.path).toContain(`${account.home}/.local/bin`);
+      expectSwitch(identity, account.uid, account.gid);
     }
   });
 
