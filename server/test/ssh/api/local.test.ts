@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- the answer bodies are loose JSON that the tests check */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -14,7 +13,7 @@ import { DEFAULT_ROLES } from "../../../src/roles";
 import { identitiesAnswer, publicKeyBlob } from "../../../src/ssh/agentproto";
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { TargetStore } from "../../../src/ssh/TargetStore";
-import { noSkill } from "../../support";
+import { defined, noSkill } from "../../support";
 import { testDriver } from "../../testdriver";
 
 const INSTANCE_ID = "0123456789ab";
@@ -25,6 +24,31 @@ const stubOidc: OidcClient = {
   exchange: () => Promise.resolve({ sub: "u1", name: "Ann" }),
 };
 const user = { sub: "u1", name: "Ann", username: "kir", role: "admin" as const };
+
+/** The fields of an answer body that these tests read. */
+interface Answer {
+  state?: string;
+  nodes?: unknown;
+  host?: string;
+  enabled?: boolean;
+  sourceAddress?: string;
+  pushed?: boolean;
+  staleProvisioners?: unknown;
+}
+
+/** A grant, as the hub lists it. */
+interface Grant {
+  id: string;
+  state: string;
+  endReason?: string;
+}
+
+/** The answer of a control socket. */
+interface ControlAnswer {
+  ok?: boolean;
+  socket?: string;
+  targets?: unknown;
+}
 
 const cleanups: (() => void)[] = [];
 
@@ -113,17 +137,22 @@ async function boot(options: { sshRequests?: boolean; readyTarget?: boolean } = 
   });
   const cookie = await mintSessionCookie(cfg, user, Date.now() + 3600_000);
 
-  const call = async (method: string, route: string, body?: unknown, prefix = "/api/ssh") => {
+  const request = async (method: string, route: string, body?: unknown, prefix = "/api/ssh") => {
     const response = await fetch(`http://127.0.0.1:${hub.port}${prefix}${route}`, {
       method,
       headers: { cookie, "content-type": "application/json" },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
-    const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : null };
+    return { status: response.status, text: await response.text() };
   };
 
-  return { hub, call, sshDir, controlSocket: path.join(sshDir, INSTANCE_ID, "control.sock") };
+  const call = async (method: string, route: string, body?: unknown, prefix = "/api/ssh") => {
+    const { status, text } = await request(method, route, body, prefix);
+    // The place that gives the parsed answer its type.
+    return { status, body: (text ? JSON.parse(text) : null) as Answer };
+  };
+
+  return { hub, call, request, sshDir, controlSocket: path.join(sshDir, INSTANCE_ID, "control.sock") };
 }
 
 type Booted = Awaited<ReturnType<typeof boot>>;
@@ -138,6 +167,9 @@ async function saveReadyTarget(file: string): Promise<void> {
   await store.setNodeAccess("local", { enabled: true, sourceAddress: "10.9.9.9" });
 }
 
+/** The grants that the hub lists. */
+const grantsOf = async (hub: Booted) => JSON.parse((await hub.request("GET", "/grants")).text) as Grant[];
+
 /** Sets SSH up and gives the ready target `nas` (see `boot`) its key. */
 async function prepare(hub: Booted) {
   const { call } = hub;
@@ -148,7 +180,7 @@ async function prepare(hub: Booted) {
 }
 
 /** Sends lines to a control socket and returns the first answer. It answers when the request settles. */
-function talk(socketPath: string, line: string): Promise<Record<string, any>> {
+function talk(socketPath: string, line: string): Promise<ControlAnswer> {
   return new Promise((resolve, reject) => {
     let received = "";
     void Bun.connect({
@@ -161,7 +193,7 @@ function talk(socketPath: string, line: string): Promise<Record<string, any>> {
           received += Buffer.from(chunk).toString("utf8");
 
           if (received.includes("\n")) {
-            resolve(JSON.parse(received.split("\n")[0] ?? "{}") as Record<string, any>);
+            resolve(JSON.parse(received.split("\n")[0] ?? "{}") as ControlAnswer);
             socket.end();
           }
         },
@@ -186,11 +218,10 @@ async function askAgent(socketPath: string): Promise<Uint8Array> {
           socket.write(request);
         },
         data: (socket, chunk) => {
-          const [payload] = reader.push(new Uint8Array(chunk));
+          const payloads = reader.push(new Uint8Array(chunk));
 
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- an empty list gives undefined
-          if (payload) {
-            resolve(payload);
+          if (payloads.length > 0) {
+            resolve(payloads[0]);
             socket.end();
           }
         },
@@ -219,8 +250,8 @@ describe("SSH for the hub-local host", () => {
     await until(() => existsSync(hub.controlSocket), "control socket");
     const answer = talk(hub.controlSocket, '{"op":"request","targetId":"nas","reason":"deploy"}\n');
     answer.catch(() => {});
-    await until(async () => ((await hub.call("GET", "/grants")).body as any[]).length === 1, "pending grant");
-    const [grant] = (await hub.call("GET", "/grants")).body as any[];
+    await until(async () => (await grantsOf(hub)).length === 1, "pending grant");
+    const [grant] = await grantsOf(hub);
     expect(grant).toMatchObject({
       nodeId: "local",
       instanceId: INSTANCE_ID,
@@ -235,15 +266,15 @@ describe("SSH for the hub-local host", () => {
     await prepare(hub);
     await until(() => existsSync(hub.controlSocket), "control socket");
     const answer = talk(hub.controlSocket, '{"op":"request","targetId":"nas"}\n');
-    await until(async () => ((await hub.call("GET", "/grants")).body as any[]).length === 1, "pending grant");
-    const [grant] = (await hub.call("GET", "/grants")).body as any[];
+    await until(async () => (await grantsOf(hub)).length === 1, "pending grant");
+    const [grant] = await grantsOf(hub);
     const approved = await hub.call("POST", `/grants/${grant.id}/approve`, { unlock });
     expect(approved.status).toBe(200);
     expect(approved.body.state).toBe("active");
     const reply = await answer;
     expect(reply.ok).toBe(true);
     expect(reply.socket).toBe(path.join(hub.sshDir, INSTANCE_ID, `${grant.id}.sock`));
-    const payload = await askAgent(reply.socket as string);
+    const payload = await askAgent(defined(reply.socket));
     // One key, with the comment of the target. The blob is the key of the grant, so only the shape is compared.
     const blobLength = new DataView(payload.buffer, payload.byteOffset).getUint32(5);
     const blob = payload.slice(9, 9 + blobLength);
@@ -255,16 +286,16 @@ describe("SSH for the hub-local host", () => {
     await prepare(hub);
     await until(() => existsSync(hub.controlSocket), "control socket");
     const answer = talk(hub.controlSocket, '{"op":"request","targetId":"nas"}\n');
-    await until(async () => ((await hub.call("GET", "/grants")).body as any[]).length === 1, "pending grant");
-    const [grant] = (await hub.call("GET", "/grants")).body as any[];
+    await until(async () => (await grantsOf(hub)).length === 1, "pending grant");
+    const [grant] = await grantsOf(hub);
     expect((await hub.call("POST", `/grants/${grant.id}/approve`, { unlock })).status).toBe(200);
-    const agentSocket = (await answer).socket as string;
+    const agentSocket = defined((await answer).socket);
     const second = talk(hub.controlSocket, '{"op":"request","targetId":"nas"}\n');
     second.catch(() => {});
-    await until(async () => ((await hub.call("GET", "/grants")).body as any[]).length === 2, "second grant");
+    await until(async () => (await grantsOf(hub)).length === 2, "second grant");
     expect((await hub.call("DELETE", `/hosts/local/instances/${INSTANCE_ID}`, undefined, "/api")).status).toBe(204);
-    const grants = (await hub.call("GET", "/grants")).body as any[];
-    expect(grants.map((item: Record<string, unknown>) => [item.state, item.endReason])).toEqual([
+    const grants = await grantsOf(hub);
+    expect(grants.map((item) => [item.state, item.endReason])).toEqual([
       ["ended", "revoked"],
       ["ended", "revoked"],
     ]);
@@ -367,10 +398,10 @@ describe("SSH for the hub-local host", () => {
     await prepare(hub);
     await until(() => existsSync(hub.controlSocket), "control socket");
     const answer = talk(hub.controlSocket, '{"op":"request","targetId":"nas"}\n');
-    await until(async () => ((await hub.call("GET", "/grants")).body as any[]).length === 1, "pending grant");
-    const [grant] = (await hub.call("GET", "/grants")).body as any[];
+    await until(async () => (await grantsOf(hub)).length === 1, "pending grant");
+    const [grant] = await grantsOf(hub);
     expect((await hub.call("POST", `/grants/${grant.id}/approve`, { unlock })).status).toBe(200);
-    const agentSocket = (await answer).socket as string;
+    const agentSocket = defined((await answer).socket);
     expect(existsSync(agentSocket)).toBe(true);
     hub.hub.stop();
     await until(() => !existsSync(hub.controlSocket), "control socket removed");
