@@ -6,7 +6,7 @@ import { defined } from "../support";
 
 function setup(opts: { fail?: boolean } = {}) {
   const timers = fakeTimers();
-  const calls: { node: string; method: string; path: string; o: unknown }[] = [];
+  const calls: { node: string; method: string; path: string; options: unknown }[] = [];
   const hosts = new Map<string, { client: { call: (m: string, p: string, o?: unknown) => Promise<unknown> } }>();
   const presence: Presence[] = [];
   const subs = new Set<(presence: Presence) => void>();
@@ -16,7 +16,7 @@ function setup(opts: { fail?: boolean } = {}) {
     hosts.set(id, {
       client: {
         call: (method, path, options) => {
-          calls.push({ node: id, method, path, o: options });
+          calls.push({ node: id, method, path, options });
           if (opts.fail) return Promise.reject(new Error("down"));
           return Promise.resolve({ status: 204, body: null });
         },
@@ -53,7 +53,7 @@ describe("beat loop", () => {
     rig.add("a");
     rig.loop.opened();
     expect(rig.calls).toEqual([
-      { node: "a", method: "POST", path: "/api/sessions/watch", o: { json: {}, timeoutMs: 3_000 } },
+      { node: "a", method: "POST", path: "/api/sessions/watch", options: { json: {}, timeoutMs: 3_000 } },
     ]);
   });
 
