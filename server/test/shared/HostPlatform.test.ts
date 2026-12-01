@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostPlatform } from "../../src/shared/HostPlatform";
+import { defined } from "../support";
 
 let dir: string;
 beforeEach(() => {
@@ -60,7 +61,7 @@ test.skipIf(process.platform !== "linux")("fdPath names the file of an open desc
   const handle = await open(file, "r");
 
   try {
-    expect(await HostPlatform.of("linux").fdPath!(handle.fd)).toBe(file);
+    expect(await defined(HostPlatform.of("linux").fdPath)(handle.fd)).toBe(file);
   } finally {
     await handle.close();
   }

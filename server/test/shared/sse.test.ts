@@ -22,7 +22,7 @@ test("stopServer ends an open stream with a proper end of body", async () => {
   let done = false;
   while (!done) done = (await reader.read()).done;
   expect(done).toBe(true);
-  server.stop(true);
+  await server.stop(true);
 });
 
 test("stopServer on one app leaves the streams of another app open", async () => {
@@ -45,6 +45,6 @@ test("stopServer on one app leaves the streams of another app open", async () =>
   closeStreams(harness.app);
   const result = await Promise.race([rb.read().then(() => "ended"), Bun.sleep(200).then(() => "open")]);
   expect(result).toBe("open");
-  harness.server.stop(true);
-  fixture.server.stop(true);
+  await harness.server.stop(true);
+  await fixture.server.stop(true);
 });
