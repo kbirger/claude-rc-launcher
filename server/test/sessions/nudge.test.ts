@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setprivWrap } from "../../src/platform/linux/asuser";
 import { HostPlatform } from "../../src/shared/HostPlatform";
 import { checkSocket, nudge, nudgeMessage, runNudgeSend, sendAsUser, sendLine } from "../../src/sessions/nudge";
 import { rejection, defined } from "../support";
@@ -129,7 +130,7 @@ describe("sendLine", () => {
 
 const canAsUser = defined(process.getuid)() === 0 && existsSync("/usr/bin/setpriv") && existsSync("/usr/bin/python3");
 describe.skipIf(!canAsUser)("sendAsUser", () => {
-  const ident = { home: "/tmp", path: "/usr/bin:/bin", uid: 65534, gid: 65534 };
+  const ident = { home: "/tmp", path: "/usr/bin:/bin", uid: 65534, gid: 65534, wrap: setprivWrap(65534, 65534) };
   let d2: string;
   beforeAll(async () => {
     d2 = await mkdtemp(join(tmpdir(), "nudge-asuser-"));

@@ -30,6 +30,18 @@ describe("linuxDriver", () => {
     expect(typeof linuxDriver(cfg).identityFor).toBe("function");
   });
 
+  test("dirOwner and identityFor share one dir owner promise", () => {
+    const driver = linuxDriver(cfg);
+
+    expect(driver.dirOwner()).toBe(driver.dirOwner());
+  });
+
+  test("with the service user root, the default identity runs as the node itself", async () => {
+    const identityFor = linuxDriver(cfg).identityFor;
+
+    expect(await identityFor?.()).toEqual({ home: "/root", path: "/usr/bin" });
+  });
+
   test("its instances can trust a folder, so its cloner has a trust step", () => {
     const { instances } = linuxDriver(cfg);
 

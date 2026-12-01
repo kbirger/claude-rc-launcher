@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { setprivWrap } from "../../../src/platform/linux/asuser";
 import {
   claudeProcessCheck,
   exePath,
@@ -143,7 +144,7 @@ describe("claudeProcessCheck", () => {
   );
 });
 
-/** asUser runs setpriv from a fixed absolute path (findSetpriv), never from a PATH search. */
+/** The setpriv switch (setprivWrap) runs setpriv from a fixed absolute path, never from a PATH search. */
 const SETPRIV = expect.stringMatching(/^\/.+\/setpriv$/) as unknown as string;
 
 describe("userSignal", () => {
@@ -156,7 +157,13 @@ describe("userSignal", () => {
     };
 
     const signal = userSignal(
-      { home: "/home/u", path: "/usr/bin", uid: 1000, gid: 1001 },
+      {
+        home: "/home/u",
+        path: "/usr/bin",
+        uid: 1000,
+        gid: 1001,
+        wrap: setprivWrap(1000, 1001, () => "/usr/bin/setpriv"),
+      },
       { kill: "/usr/bin/kill", run },
     );
     await signal?.(7, "SIGTERM");
@@ -196,7 +203,13 @@ describe("a forged live file", () => {
     };
 
     const stopPid = linuxStopper({
-      identity: { home: "/home/u", path: "/usr/bin", uid: 1000, gid: 1000 },
+      identity: {
+        home: "/home/u",
+        path: "/usr/bin",
+        uid: 1000,
+        gid: 1000,
+        wrap: setprivWrap(1000, 1000, () => "/usr/bin/setpriv"),
+      },
       claudeBin: "/home/u/.local/bin/claude",
       run,
       reads,
@@ -237,7 +250,7 @@ describe("a forged live file", () => {
   });
   test("Claude Code of the user gets the signal as the user", async () => {
     const { sent } = await start(claudeOf("/home/u/.local/share/claude/versions/2.1.5", 1000));
-    // setpriv itself comes from a fixed absolute path (findSetpriv in asUser), never from a PATH search.
+    // setpriv itself comes from a fixed absolute path (setprivWrap), never from a PATH search.
     expect(sent[0]).toMatch(/^\/\S+\/setpriv --reuid 1000 --regid 1000 --init-groups -- \/usr\/bin\/kill -s TERM 1$/);
   });
 });
@@ -255,7 +268,13 @@ describe("userRunner", () => {
       return Promise.resolve({ code: 0, stdout: "ok", stderr: "" } satisfies RunResult);
     };
 
-    const id = { home: "/home/u", path: "/usr/bin", uid: 1000, gid: 1001 };
+    const id = {
+      home: "/home/u",
+      path: "/usr/bin",
+      uid: 1000,
+      gid: 1001,
+      wrap: setprivWrap(1000, 1001, () => "/usr/bin/setpriv"),
+    };
     const result = await userRunner(
       id,
       "/home/u/.local/bin/claude",

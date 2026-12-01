@@ -18,6 +18,8 @@ import type { Config } from "../../src/config/parse";
 import { createCloner } from "../../src/instances/cloner";
 import { adoptNewDir, DirChanged } from "../../src/instances/ownedir";
 import type { AdoptDir } from "../../src/instances/ownedir";
+import { setprivWrap } from "../../src/platform/linux/asuser";
+import type { Identity } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, RunResult } from "../../src/shared/runner";
 import { defined } from "../support";
@@ -31,7 +33,7 @@ interface Call {
   args: string[];
   opts?: RunOptions;
 }
-type Ident = typeof id & { uid?: number; gid?: number };
+type Ident = typeof id & Pick<Identity, "uid" | "gid" | "wrap">;
 /** The command behind a setpriv wrapper. */
 const inner = (cmd: string, args: string[]) =>
   cmd.endsWith("/setpriv") ? { cmd: args[args.indexOf("--") + 1], args: args.slice(args.indexOf("--") + 2) } : { cmd, args };
@@ -185,9 +187,13 @@ describe("clone", () => {
   });
 
   test("a refused start (owner not set) leaves no active clone", async () => {
-    const { cloner } = setup(ok, { ...id, uid: 1001, gid: 1002 }, () => {
-      return Promise.reject(new Error("EPERM"));
-    });
+    const { cloner } = setup(
+      ok,
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
+      () => {
+        return Promise.reject(new Error("EPERM"));
+      },
+    );
     await status(cloner.cloneStart({ repo: "octo/refused", parent: root }));
     expect(cloner.activeClones()).toEqual([]);
   });
@@ -215,7 +221,12 @@ describe("clone", () => {
   });
 
   test("chowns the folder when uid and gid are set, and wraps in setpriv", async () => {
-    const { cloner, calls, chowns } = setup(ok, { ...id, uid: 1001, gid: 1002 });
+    const { cloner, calls, chowns } = setup(ok, {
+      ...id,
+      uid: 1001,
+      gid: 1002,
+      wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv"),
+    });
     await runClone(cloner, { repo: "octo/owned", parent: root, user: "bob" });
     expect(calls).toHaveLength(1);
     const target = join(root, "owned");
@@ -309,7 +320,7 @@ describe("clone", () => {
   test("exit 127 under setpriv: missing git is blamed on git", async () => {
     const { cloner } = setup(
       { code: 127, stdout: "", stderr: "setpriv: failed to execute git: No such file or directory\n" },
-      { ...id, uid: 1001, gid: 1002 },
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
     );
     expect((await runClone(cloner, { repo: "octo/sp1", parent: root })).error).toBe("git is not installed");
     expect(await exists(join(root, "sp1"))).toBe(false);
@@ -318,16 +329,20 @@ describe("clone", () => {
   test("exit 127 under setpriv: spawn failure of setpriv itself is blamed on setpriv", async () => {
     const { cloner } = setup(
       { code: 127, stdout: "", stderr: 'Executable not found in $PATH: "setpriv"' },
-      { ...id, uid: 1001, gid: 1002 },
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
     );
     expect((await runClone(cloner, { repo: "octo/sp2", parent: root })).error).toBe("setpriv is not installed");
     expect(await exists(join(root, "sp2"))).toBe(false);
   });
 
   test("chown failure gives 500 at once, removes the folder, never runs git", async () => {
-    const { cloner, calls } = setup(ok, { ...id, uid: 1001, gid: 1002 }, () => {
-      return Promise.reject(new Error("EPERM"));
-    });
+    const { cloner, calls } = setup(
+      ok,
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
+      () => {
+        return Promise.reject(new Error("EPERM"));
+      },
+    );
     expect(await status(cloner.cloneStart({ repo: "octo/chownfail", parent: root }))).toEqual([
       500,
       "cannot set directory owner",
@@ -349,12 +364,17 @@ describe("clone", () => {
     await mkdir(victim, { recursive: true });
     await writeFile(join(victim, "keep"), "x");
     const target = join(root, "swapped");
-    const { cloner, calls } = setup(ok, { ...id, uid: 1001, gid: 1002 }, undefined, async (item, dirOwnerIds) => {
-      // The instance user renames the new folder and puts a symlink in its place; then the real adoptNewDir runs.
-      await rm(target, { recursive: true });
-      await symlink(victim, target);
-      return adoptNewDir(item, dirOwnerIds);
-    });
+    const { cloner, calls } = setup(
+      ok,
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
+      undefined,
+      async (item, dirOwnerIds) => {
+        // The instance user renames the new folder and puts a symlink in its place; then the real adoptNewDir runs.
+        await rm(target, { recursive: true });
+        await symlink(victim, target);
+        return adoptNewDir(item, dirOwnerIds);
+      },
+    );
     expect(await status(cloner.cloneStart({ repo: "octo/swapped", parent: root }))).toEqual([
       500,
       "clone folder changed",
@@ -370,11 +390,16 @@ describe("clone", () => {
     await mkdir(foreign);
     await writeFile(join(foreign, "keep"), "x");
     const target = join(root, "renamed");
-    const { cloner, calls } = setup(ok, { ...id, uid: 1001, gid: 1002 }, undefined, async (item, dirOwnerIds) => {
-      await rmdir(target);
-      await rename(foreign, target);
-      return adoptNewDir(item, dirOwnerIds);
-    });
+    const { cloner, calls } = setup(
+      ok,
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
+      undefined,
+      async (item, dirOwnerIds) => {
+        await rmdir(target);
+        await rename(foreign, target);
+        return adoptNewDir(item, dirOwnerIds);
+      },
+    );
     expect(await status(cloner.cloneStart({ repo: "octo/renamed", parent: root }))).toEqual([
       500,
       "clone folder changed",
@@ -386,9 +411,14 @@ describe("clone", () => {
   });
 
   test("a folder with the wrong owner before git runs gives 500 and runs no git", async () => {
-    const { cloner, calls } = setup(ok, { ...id, uid: 1001, gid: 1002 }, undefined, () => {
-      return Promise.reject(new DirChanged("owned by 4242"));
-    });
+    const { cloner, calls } = setup(
+      ok,
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
+      undefined,
+      () => {
+        return Promise.reject(new DirChanged("owned by 4242"));
+      },
+    );
     expect(await status(cloner.cloneStart({ repo: "octo/wrongowner", parent: root }))).toEqual([
       500,
       "clone folder changed",
@@ -398,10 +428,15 @@ describe("clone", () => {
   });
 
   test("a folder that is no longer the adopted inode after the owner change gives 500 and runs no git", async () => {
-    const { cloner, calls } = setup(ok, { ...id, uid: 1001, gid: 1002 }, undefined, async (path) => {
-      const st = await lstat(path);
-      return { dev: st.dev, ino: st.ino + 1 };
-    });
+    const { cloner, calls } = setup(
+      ok,
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
+      undefined,
+      async (path) => {
+        const st = await lstat(path);
+        return { dev: st.dev, ino: st.ino + 1 };
+      },
+    );
     expect(await status(cloner.cloneStart({ repo: "octo/otherinode", parent: root }))).toEqual([
       500,
       "clone folder changed",
@@ -416,7 +451,7 @@ describe("clone", () => {
         await writeFile(join(item, "partial"), "x");
         return { code: 128, stdout: "", stderr: "fatal: boom\n" };
       },
-      { ...id, uid: 1001, gid: 1002 },
+      { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
     );
     const clone = await runClone(cloner, { repo: "octo/asuser", parent: root });
     const target = join(root, "asuser");
@@ -450,7 +485,8 @@ describe("clone", () => {
         await writeFile(join(args[args.length - 1], "partial"), "x");
         return { code: 128, stdout: "", stderr: "fatal: boom\n" };
       },
-      identityFor: () => Promise.resolve({ ...id, uid: 1001, gid: 1002 }),
+      identityFor: () =>
+        Promise.resolve({ ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") }),
       adoptDir: async (path) => {
         const st = await lstat(path);
         return { dev: st.dev, ino: st.ino };

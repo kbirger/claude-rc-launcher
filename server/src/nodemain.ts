@@ -57,7 +57,7 @@ export async function startNode(
   const instances = sshNode.instances;
   // One updater for the process: it holds the lock that refuses a second update while one runs.
   const update = driver.updater(events.hooks());
-  const cloner = instanceCloner(cfg, baseInstances, driver.identityFor, dirOwner);
+  const cloner = instanceCloner(cfg, baseInstances, driver.identityFor);
   const { backgroundPlatform } = driver;
   const definition = driver.definition?.bind(driver);
   const app = createNodeApp({

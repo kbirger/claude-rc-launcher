@@ -33,6 +33,7 @@ import { HttpError } from "../../shared/HttpError";
 import { resolveWithinRoots } from "../../shared/paths";
 import type { Runner } from "../../shared/runner";
 import type { UserDirectory } from "../../shared/users";
+import { switchedIdentity } from "./asuser";
 import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "./daemonunit";
 import { fileTrust } from "./trust";
 import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
@@ -145,10 +146,9 @@ export class LinuxInstances implements Instances {
   /** The home, PATH and uid/gid to run a command as `user` (rejects an unknown user like `start`). */
   async identityFor(user?: string): Promise<Identity> {
     const target = await this.target(user);
-    const id: Identity = { home: target.runAs.home, path: target.runAs.path };
-    if (target.uid !== undefined) id.uid = target.uid;
-    if (target.gid !== undefined) id.gid = target.gid;
-    return id;
+    const base = { home: target.runAs.home, path: target.runAs.path };
+    if (target.uid === undefined || target.gid === undefined) return base;
+    return switchedIdentity(base, target.uid, target.gid);
   }
 
   async users(): Promise<UsersInfo> {
@@ -344,22 +344,17 @@ export class LinuxInstances implements Instances {
 
   /** The identity to run Claude Code as the target user. A root node also needs the ids of the default user. */
   private async identityOf(target: Target): Promise<Identity> {
-    const identity: Identity = { home: target.runAs.home, path: target.runAs.path };
-    if (target.uid !== undefined) identity.uid = target.uid;
-    if (target.gid !== undefined) identity.gid = target.gid;
+    const base = { home: target.runAs.home, path: target.runAs.path };
+    if (target.uid !== undefined && target.gid !== undefined) return switchedIdentity(base, target.uid, target.gid);
 
     // The default user has no uid in the target. A root node still needs it: a file written for this user must be owned by
     // it, never by root, and the owner check on a real file behind a symlink needs it too. Same lookup as trustIds().
-    if (identity.uid === undefined && target.isDefault && this.isRoot()) {
+    if (target.isDefault && this.isRoot()) {
       const ids = await this.trustIds(target);
-
-      if (ids.uid !== undefined && ids.gid !== undefined) {
-        identity.uid = ids.uid;
-        identity.gid = ids.gid;
-      }
+      if (ids.uid !== undefined && ids.gid !== undefined) return switchedIdentity(base, ids.uid, ids.gid);
     }
 
-    return identity;
+    return base;
   }
 
   async claudeHome(id: string): Promise<{
