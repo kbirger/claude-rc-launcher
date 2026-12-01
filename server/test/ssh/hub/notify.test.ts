@@ -80,30 +80,30 @@ describe("createRequestNotifier", () => {
   }
 
   test("names the instance when the lookup finds it", async () => {
-    const { sent } = run(async () => [{ id: "inst1", name: "work" }]);
+    const { sent } = run(() => Promise.resolve([{ id: "inst1", name: "work" }]));
     await settle();
-    expect(sent.map((m) => m.body)).toEqual(["nas on work, 30 min"]);
+    expect(sent.map((message) => message.body)).toEqual(["nas on work, 30 min"]);
   });
 
   test("falls back to the id when the lookup fails", async () => {
     const { sent, errors } = run(() => Promise.reject(new Error("down")));
     await settle();
-    expect(sent.map((m) => m.body)).toEqual(["nas on inst1, 30 min"]);
+    expect(sent.map((message) => message.body)).toEqual(["nas on inst1, 30 min"]);
     expect(errors).toEqual(["down"]);
   });
 
   test("falls back to the id when the lookup times out", async () => {
     const { sent } = run(() => new Promise(() => {}));
     await settle();
-    expect(sent.map((m) => m.body)).toEqual(["nas on inst1, 30 min"]);
+    expect(sent.map((message) => message.body)).toEqual(["nas on inst1, 30 min"]);
   });
 
   test("falls back to the id when the instance is not found or the node is unknown", async () => {
-    const other = run(async () => [{ id: "other", name: "x" }]);
+    const other = run(() => Promise.resolve([{ id: "other", name: "x" }]));
     const unknown = run(() => undefined);
     await settle();
-    expect(other.sent.map((m) => m.body)).toEqual(["nas on inst1, 30 min"]);
-    expect(unknown.sent.map((m) => m.body)).toEqual(["nas on inst1, 30 min"]);
+    expect(other.sent.map((message) => message.body)).toEqual(["nas on inst1, 30 min"]);
+    expect(unknown.sent.map((message) => message.body)).toEqual(["nas on inst1, 30 min"]);
   });
 });
 
@@ -157,7 +157,7 @@ describe("createRequestNotifier with a grant that is answered during the lookup"
     sent.push(closeMessage(grant()));
     release([{ id: "inst1", name: "work" }]);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(sent.map((m) => m.close === true)).toEqual([true]);
+    expect(sent.map((message) => message.close === true)).toEqual([true]);
   });
 });
 

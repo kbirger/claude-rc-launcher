@@ -14,6 +14,7 @@ import { SshService } from "../../../src/ssh/hub/SshService";
 import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { installNotes, TargetStore } from "../../../src/ssh/TargetStore";
 import { fakeTimers } from "../../faketimers";
+import { defined } from "../../support";
 import { fakeRunner } from "../hub/fakerunner";
 
 const cfg = {
@@ -1067,8 +1068,8 @@ describe("grants", () => {
       },
     });
     const listed = await call("GET", "/grants");
-    const item = listed.body.find((entry: { id: string }) => entry.id === made.id);
-    expect(item.maintenance).toEqual({
+    const item = (listed.body as { id: string; maintenance: unknown }[]).find((entry) => entry.id === made.id);
+    expect(item?.maintenance).toEqual({
       action: "sources",
       fromNodes: ["node1"],
       toNodes: ["node2"],
@@ -1558,7 +1559,7 @@ describe("PATCH /targets/:id changes the nodes", () => {
       { nodes: ["node1", "node1"] },
       { nodes: ["nope"] },
       { nodes: ["../x"] },
-      { nodes: Array.from({ length: 201 }, (_, index) => `n${index}`) },
+      { nodes: Array.from({ length: 201 }, (_item, index) => `n${index}`) },
       { nodes: null },
     ];
 
@@ -1645,7 +1646,7 @@ describe("PATCH /targets/:id changes the nodes", () => {
     service.onNodeEvent("node2", "ssh.request", { requestId: "r2", instanceId: "i2", targetId: id });
     service.onNodeEvent("node2", "ssh.request", { requestId: "r3", instanceId: "i3", targetId: id });
     await flush();
-    const byRequest = (requestId: string) => grants.list().find((item) => item.requestId === requestId)!;
+    const byRequest = (requestId: string) => defined(grants.list().find((item) => item.requestId === requestId));
     await targets.setState(id, "ready");
     expect((await call("POST", `/grants/${byRequest("r2").id}/approve`, "admin", { unlock })).status).toBe(200);
     expect((await call("POST", `/grants/${byRequest("r1").id}/approve`, "admin", { unlock })).status).toBe(200);
@@ -1741,7 +1742,7 @@ describe("PATCH /targets/:id changes the nodes", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const original = node2.client.call;
+    const original = node2.client.call.bind(node2.client);
 
     node2.client.call = async (method, path, options) => {
       if (path === "/api/ssh/authorize") await gate;

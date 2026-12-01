@@ -81,8 +81,12 @@ function standaloneApi(
   });
 }
 
-const call = (method: string, path: string, body?: unknown) =>
-  app.request(`/api/ssh${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const call = async (method: string, path: string, body?: unknown) =>
+  await app.request(`/api/ssh${path}`, {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 
 const authorize = (overrides: Record<string, unknown> = {}) =>
   call("POST", "/authorize", { account: "alice", systemType: "linux", line: LINE, ...overrides });

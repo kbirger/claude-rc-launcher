@@ -26,7 +26,7 @@ describe("withSync", () => {
 
     for (const name of CHANGING) {
       log.length = 0;
-      await methods[name]?.();
+      await methods[name]();
       expect(log).toEqual([name, "sync"]);
     }
 

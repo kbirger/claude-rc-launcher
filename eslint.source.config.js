@@ -16,7 +16,6 @@ export default [
       "server/test/push/**",
       "server/test/sessions/**",
       "server/test/shared/**",
-      "server/test/ssh/**",
       "server/test/updates/**",
       "server/test/app.cli.test.ts",
       "server/test/app.node.test.ts",

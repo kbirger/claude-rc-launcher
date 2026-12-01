@@ -252,12 +252,12 @@ describe("GrantStore", () => {
       expect(left).toHaveLength(1);
     });
 
-    test("deny, pending expiry and endWhere of a pending grant call it once each", () => {
+    test("deny, pending expiry and endWhere of a pending grant call it once each", async () => {
       const { store, input, left, timers } = withHook();
       const denied = store.request(input);
       store.deny(denied.id, "admin");
       store.request(input);
-      timers.advance(11 * 60_000);
+      await timers.advance(11 * 60_000);
       const third = store.request(input);
       store.endWhere((item) => item.id === third.id, "node-lost");
       expect(left.map((item) => item.endReason)).toEqual(["denied", "expired", "node-lost"]);
@@ -279,11 +279,11 @@ describe("GrantStore", () => {
       expect(ended).toHaveLength(1);
     });
 
-    test("active expiry calls it none, and a throwing hook does not fail approve", () => {
+    test("active expiry calls it none, and a throwing hook does not fail approve", async () => {
       const { store, input, left, timers } = withHook();
       const grant = store.request(input);
       store.approve(grant.id, "admin", fakeKey().key, 1);
-      timers.advance(2 * 60_000);
+      await timers.advance(2 * 60_000);
       expect(left).toHaveLength(1);
 
       const bad = new GrantStore({
