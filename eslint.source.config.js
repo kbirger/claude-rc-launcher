@@ -9,7 +9,6 @@ export default [
   {
     ignores: [
       "cli/test/**",
-      "server/test/auth/**",
       "server/test/hosts/**",
       "server/test/platform/**",
       "server/test/sessions/**",

@@ -22,8 +22,12 @@ const mkCfg = (publicUrl = "https://rc.example.com"): Config =>
     },
   }) as Config;
 
+type UrlOptions = Parameters<OidcClient["authorizationUrl"]>[0];
+type ExchangeOptions = Parameters<OidcClient["exchange"]>[0];
+type Call = ["url", UrlOptions] | ["exchange", ExchangeOptions];
+
 function stub(fail = false) {
-  const calls: any[] = [];
+  const calls: Call[] = [];
   const oidc: OidcClient = {
     authorizationUrl(options) {
       calls.push(["url", options]);
@@ -196,14 +200,14 @@ describe("callback", () => {
     expect(sess).toContain("Max-Age=43200");
     expect(sess).toContain("Path=/");
     expect(sess).toContain("Secure");
-    const ex = recorder.calls.find((call) => call[0] === "exchange")[1];
+    const ex = defined(recorder.calls.find((call): call is ["exchange", ExchangeOptions] => call[0] === "exchange"))[1];
     expect(ex.state).toBe(state);
     expect(ex.callbackUrl.searchParams.get("code")).toBe("abc");
     expect(ex.redirectUri).toBe("https://rc.example.com/auth/callback");
     expect(find(response, "oidc_state")).toMatch(CLEARED);
     const me = await app.request("/", { headers: { cookie: pair(sess) } });
     expect(me.status).toBe(200);
-    expect((await me.json()).user).toEqual(user);
+    expect(((await me.json()) as { user: unknown }).user).toEqual(user);
   });
   test("Secure flag absent for http publicUrl", async () => {
     const app = build(mkCfg("http://localhost:8080"));
@@ -215,7 +219,7 @@ describe("callback", () => {
 
   async function expectFail(response: Response) {
     expect(response.status).toBe(400);
-    expect((await response.json()).error).toBeString();
+    expect(((await response.json()) as { error: unknown }).error).toBeString();
     expect(find(response, "session")).toBeUndefined();
     expect(find(response, "oidc_state")).toMatch(CLEARED);
   }
@@ -319,7 +323,7 @@ describe("requireUser", () => {
     const ck = await session(app);
     const decoded = decodeURIComponent(ck.slice("session=".length));
     const position = decoded.lastIndexOf(".");
-    const payload = JSON.parse(decoded.slice(0, position));
+    const payload = JSON.parse(decoded.slice(0, position)) as { exp: number; user: Record<string, unknown> };
     const sig = decoded.slice(position);
     const forge = (value: object) => `session=${encodeURIComponent(JSON.stringify(value) + sig)}`;
     expect((await app.request("/api/x", { headers: { cookie: ck } })).status).toBe(200);
