@@ -10,7 +10,6 @@ export default [
     ignores: [
       "server/test/hosts/api/forward.sessions.test.ts",
       "server/test/hosts/api/forward.test.ts",
-      "server/test/hosts/client.download.test.ts",
       "server/test/hosts/nodewatcher.test.ts",
     ],
   },
