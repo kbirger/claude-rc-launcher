@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LinesSkeleton from "#lib/components/LinesSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -48,7 +49,7 @@
     </Sheet.Header>
     <div class="grid min-w-0 gap-3 px-4" data-provisioner-key>
       {#if model.loading}
-        <p class="text-sm text-muted-foreground">Loading the target...</p>
+        <LinesSkeleton label="Loading the target..." />
       {:else if model.failed}
         <Alert.Root variant="destructive" role="alert">
           <Alert.Description class={wrap}>{model.loadProblem}</Alert.Description>

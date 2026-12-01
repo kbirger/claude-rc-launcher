@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { createQuery } from "@tanstack/svelte-query";
   import RuleList from "./RuleList.svelte";
@@ -16,7 +17,7 @@
   a project are on the session screen.
 </p>
 {#if query.isPending}
-  <p class="text-muted-foreground">Loading permissions...</p>
+  <RowsSkeleton label="Loading permissions..." />
 {:else if isUnsupported(query.error)}
   <p class="text-muted-foreground">This node does not support permissions. Update the node.</p>
 {:else if query.error}

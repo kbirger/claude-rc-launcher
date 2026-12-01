@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Badge, type BadgeVariant } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -70,7 +71,7 @@
     </Alert.Root>
   {/if}
   {#if grants.isPending}
-    <p class="text-sm text-muted-foreground">Loading requests...</p>
+    <RowsSkeleton label="Loading requests..." />
   {:else if grants.data}
     {#if sorted.length === 0}
       <p class="text-sm text-muted-foreground">No requests yet.</p>

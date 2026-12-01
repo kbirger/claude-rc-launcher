@@ -85,7 +85,8 @@ async function show(view: "touched" | "changed" | "folder" | "permissions" | "bl
     unmount(item);
     target.remove();
   });
-  await vi.waitFor(() => expect(target.querySelector("li")).not.toBeNull());
+  // A skeleton row is also an li, so only an li outside a busy skeleton means that data arrived.
+  await vi.waitFor(() => expect(target.querySelector('li:not([aria-busy="true"] li)')).not.toBeNull());
   flushSync();
   return target;
 }

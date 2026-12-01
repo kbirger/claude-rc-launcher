@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Accordion from "#lib/components/ui/accordion/index.js";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -47,7 +48,7 @@
 {#if model.holding || (query.data && !query.data.setUp)}
   <SetupForm bind:holding={model.holding} />
 {:else if query.isPending}
-  <p class="text-muted-foreground">Loading SSH access...</p>
+  <RowsSkeleton label="Loading SSH access..." />
 {:else}
   {#if query.error}
     <Alert.Root variant="destructive">

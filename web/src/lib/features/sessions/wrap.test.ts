@@ -66,7 +66,8 @@ async function show(which: "touched" | "folder" | "list", path = "") {
     unmount(item);
     target.remove();
   });
-  await vi.waitFor(() => expect(target.querySelector("li")).not.toBeNull());
+  // A skeleton row is also an li, so only an li outside a busy skeleton means that data arrived.
+  await vi.waitFor(() => expect(target.querySelector('li:not([aria-busy="true"] li)')).not.toBeNull());
   flushSync();
   return target;
 }

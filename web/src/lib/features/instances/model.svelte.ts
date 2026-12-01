@@ -152,6 +152,10 @@ export function createInstancesModel(opts: { host: string; client: QueryClient; 
     get errors() {
       return errors;
     },
+    /** True until the list has its first answer (an answer or an error), so the list can show a placeholder. */
+    get firstLoad() {
+      return listQ.isPending;
+    },
     /** True once the list loaded, so an empty list can say "no instances" and not "loading". */
     get loaded() {
       return listQ.isSuccess;
@@ -233,6 +237,8 @@ export function createSettingsDialogModel(opts: {
   const id = opts.instance.id;
   // The settings that the node has now. A 409 answer sends them again.
   let current = $state<InstanceSettings>({ ...(opts.instance.settings ?? DEFAULT_SETTINGS) });
+  // The draft starts as a copy of the saved settings and then changes on its own, so reading `current` once is intended.
+  // svelte-ignore state_referenced_locally
   let value = $state<InstanceSettings>({ ...current });
   let error = $state("");
   // Set when the node only saved the change (a paused instance). The dialog then stays open to show it.

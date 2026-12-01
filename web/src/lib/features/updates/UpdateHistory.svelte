@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import * as Card from "#lib/components/ui/card/index.js";
   import ReleaseNotes from "./ReleaseNotes.svelte";
@@ -14,8 +15,10 @@
 
 {#if historyQ.isError}
   <p class="text-muted-foreground">The history is not available.</p>
+{:else if historyQ.isPending}
+  <RowsSkeleton label="Loading the update history..." />
 {:else if entries.length === 0}
-  <p class="text-muted-foreground">{historyQ.isPending ? "Loading..." : "No finished updates yet."}</p>
+  <p class="text-muted-foreground">No finished updates yet.</p>
 {:else}
   <ul class="grid gap-3">
     {#each entries as { host, item } (host + item.entry.startedAt)}

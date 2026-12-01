@@ -163,6 +163,9 @@
     get hosts() {
       return hosts;
     },
+    get hostsLoading() {
+      return hostsQ.isPending;
+    },
     get updates() {
       return updatesQ.data ?? [];
     },
