@@ -14,7 +14,7 @@ Area-specific guidance is in `server/CLAUDE.md`, `web/CLAUDE.md` and `.claude/ru
 - Before you finish, run all of these:
   - `bun run test`: server and CLI tests, then the web tests.
   - `bun run typecheck`
-  - `bun run lint`. Use `bun run lint:source` to skip test files.
+  - `bun run lint`
   - `bun run --cwd web check`: svelte-check.
 - Run the app from a checkout: `bun run dev:local` (watch mode) or `bun run start:local`. They read `.local-data/config.toml`, which Git ignores. See `docs/configuration.md#run-from-a-checkout`.
 - `bun run dev` and `bun run start` need a real config. `bun run --cwd web dev` starts the Vite dev server for the UI.
