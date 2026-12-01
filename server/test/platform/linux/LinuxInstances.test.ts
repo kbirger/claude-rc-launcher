@@ -13,6 +13,7 @@ import type { RunResult, Runner } from "../../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { defined, rejectionOf } from "../../support";
 import { allTrusted } from "./alltrusted";
+import { expectSwitch, hostHasSetpriv } from "./switchcheck";
 
 let dir: string;
 let calls: { cmd: string; args: string[] }[];
@@ -674,6 +675,10 @@ describe("identityFor", () => {
     expect(id.home).toBe("/home/alice");
     expect(id.path).toBe("/home/alice/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
   });
+  // Needs setpriv on the host to build the wrapped command.
+  test.skipIf(!hostHasSetpriv)("a known user runs a command through setpriv as its uid and gid", async () => {
+    expectSwitch(await svc().identityFor("alice"), 1000, 1001);
+  });
 });
 
 describe("claudeHome", () => {
@@ -691,6 +696,12 @@ describe("claudeHome", () => {
     // The identity is what git runs as for the Changed list.
     expect(claudeHome.identity).toMatchObject({ home: "/home/alice", uid: 1000, gid: 1001 });
   });
+  // Needs setpriv on the host to build the wrapped command.
+  test.skipIf(!hostHasSetpriv)("the user from User= runs a command through setpriv as its uid and gid", async () => {
+    await svc().start({ path: "/srv/a", user: "alice" });
+    const [inst] = await svc().list();
+    expectSwitch((await svc().claudeHome(inst.id)).identity, 1000, 1001);
+  });
   test("as root the default user gets the uid and gid of the service user, so a write is owned by it", async () => {
     const as = { serviceUser: "alice", serviceHome: "/home/alice" };
     const id = instanceId("/srv/a");
@@ -698,6 +709,16 @@ describe("claudeHome", () => {
     const claudeHome = await svc(as, { isRoot: () => true }).claudeHome(id);
     expect(claudeHome.identity).toMatchObject({ home: "/home/alice", uid: 1000, gid: 1001 });
   });
+  // Needs setpriv on the host to build the wrapped command.
+  test.skipIf(!hostHasSetpriv)(
+    "as root the default user runs a command through setpriv as the service user",
+    async () => {
+      const as = { serviceUser: "alice", serviceHome: "/home/alice" };
+      const id = instanceId("/srv/a");
+      await writeFile(join(dir, unitName(id)), renderUnit(cfg(as), "/srv/a", "alpha"));
+      expectSwitch((await svc(as, { isRoot: () => true }).claudeHome(id)).identity, 1000, 1001);
+    },
+  );
   test("a node that is not root adds no uid for the default user", async () => {
     const as = { serviceUser: "alice", serviceHome: "/home/alice" };
     const id = instanceId("/srv/a");

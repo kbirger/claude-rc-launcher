@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onError } from "../../../src/app";
 import type { Instances } from "../../../src/instances/types";
+import { setprivWrap } from "../../../src/platform/linux/asuser";
 import { LinuxBackground } from "../../../src/platform/linux/LinuxBackground";
 import { sessionApi } from "../../../src/sessions/api/session";
 import type { BackgroundPlatform } from "../../../src/sessions/background/types";
@@ -185,7 +186,13 @@ describe("files", () => {
       return Promise.resolve({ code: 0, stdout: out, stderr: "" });
     };
 
-    const identity = { home: "/home/x", path: "/usr/bin", uid: 1001, gid: 1001 };
+    const identity = {
+      home: "/home/x",
+      path: "/usr/bin",
+      uid: 1001,
+      gid: 1001,
+      wrap: setprivWrap(1001, 1001, () => "/usr/bin/setpriv"),
+    };
     const response = await get(build({ run, identity }), `/${SID}/changed`);
     expect(response.status).toBe(200);
     const list = (await response.json()) as { path: string; state: string }[];

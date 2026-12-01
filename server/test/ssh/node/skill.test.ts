@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setprivWrap } from "../../../src/platform/linux/asuser";
 import type { Runner } from "../../../src/shared/runner";
 import { bunRunner } from "../../../src/shared/runner";
 import { SSH_SKILL, ensureSkill, renderSkill, skillVersion } from "../../../src/ssh/node/skill";
@@ -192,7 +193,14 @@ describe("the node is the user (direct path)", () => {
 });
 
 describe("the node switches to the user (root path)", () => {
-  const rootUser = (): SkillUser => ({ name: "alice", home, path: "/usr/bin", uid: 1000, gid: 1001 });
+  const rootUser = (): SkillUser => ({
+    name: "alice",
+    home,
+    path: "/usr/bin",
+    uid: 1000,
+    gid: 1001,
+    wrap: setprivWrap(1000, 1001, () => "/usr/bin/setpriv"),
+  });
 
   test("the runner gets setpriv, the home in the environment and the content on stdin, never in the command", async () => {
     const calls: { cmd: string; args: string[]; env?: Record<string, string>; stdin?: string }[] = [];

@@ -1,10 +1,12 @@
 // What index.ts may import from the Linux platform folder. Only index.ts imports this file, so the Windows binary does
 // not contain the Linux driver. Like every file of platform/, it imports a feature only through its index.ts.
 import type { Config } from "../../config";
+import type { DirOwner } from "../../instances";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
 import { createClientVersions, oneUpdater } from "../../updates";
 import type { PlatformDriver } from "../driver";
+import { withDirOwner } from "./asuser";
 import { LinuxBackground } from "./LinuxBackground";
 import { LinuxInstances } from "./LinuxInstances";
 import { resolveDirOwner } from "./owner";
@@ -24,6 +26,9 @@ export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.curre
   // One environment for the updater and the client versions, as the node and the hub had before the driver.
   const updateEnv = realUpdateEnv(cfg);
   const backgroundPlatform = LinuxBackground.forHost(host);
+  // The dir owner is resolved once, at the first call, so that building the driver starts no process.
+  let owner: Promise<DirOwner | undefined> | undefined;
+  const dirOwner = () => (owner ??= resolveDirOwner(cfg));
 
   return {
     instances,
@@ -31,7 +36,8 @@ export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.curre
     clientVersions: createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) }),
     ...(backgroundPlatform ? { backgroundPlatform } : {}),
     ssh: createLinuxSsh,
-    dirOwner: () => resolveDirOwner(cfg),
-    identityFor: (user) => instances.identityFor(user),
+    dirOwner,
+    // When the launcher runs as root for a non-root service user, the default identity is that user, not root.
+    identityFor: withDirOwner((user) => instances.identityFor(user), dirOwner),
   };
 }

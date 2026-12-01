@@ -7,7 +7,6 @@ import { HttpError } from "../shared/HttpError";
 import { bunRunner } from "../shared/runner";
 import type { Runner } from "../shared/runner";
 import { resolveChecked } from "./folders";
-import type { DirOwner } from "./folders";
 import { createLoginManager } from "./ghlogin";
 import type { LoginClock, LoginSpawner } from "./ghlogin";
 import { adoptNewDir, DirChanged } from "./ownedir";
@@ -46,10 +45,14 @@ const REPO_LIST_DEADLINE_MS = 100 * 1000;
 const LOGIN_REQUIRED = "GitHub login required for this repository. Sign in to GitHub on this machine";
 const REPO_LIST_PARALLEL = 4;
 
-/** Names the tool behind an exit 127. setpriv exits 127 too when it cannot exec its target; a spawn failure of setpriv itself has other text. */
+/**
+ * Names the tool behind an exit 127. `cmd` is the command that ran. When a user switch wrapped the tool, `cmd` names the
+ * switch program. Such a program, setpriv for example, exits 127 too when it cannot exec its target. A spawn failure of
+ * the switch program itself has other text.
+ */
 function missingTool(cmd: string, stderr: string, tool: string): string {
   const name = cmd.split("/").pop() ?? cmd;
-  return name === "setpriv" && /failed to execute/i.test(stderr) ? tool : name;
+  return name !== tool && /failed to execute/i.test(stderr) ? tool : name;
 }
 
 const firstLine = (text: string) =>
@@ -146,9 +149,12 @@ export function createCloner(deps: {
   const jobs = new Map<string, CloneJob>();
   const active = new Set<string>();
 
-  /** Removes the folder, and never as root: the instance user controls it, so a recursive walk as root is not safe. */
+  /**
+   * Removes the folder, and never as root: the instance user controls it, so a recursive walk as root is not safe. Only
+   * an identity without uid and gid is the node's own user. For any other identity `asUser` runs `rm`, or refuses.
+   */
   const removeTarget = async (id: Awaited<ReturnType<IdentityFor>>, target: string) => {
-    if (id.uid === undefined || id.gid === undefined) {
+    if (id.uid === undefined && id.gid === undefined) {
       await rm(target, { recursive: true, force: true }).catch(() => {});
       return;
     }
@@ -422,14 +428,12 @@ type TrustFolder = (user: string | undefined, path: string) => Promise<void>;
 
 /**
  * The cloner of a node that can run commands as an instance user, or `undefined` for a node that cannot (the Windows
- * driver has no `identityFor`). When the launcher runs as root for a non-root service user, the default identity is
- * that user, not root. A node with `identityFor` must also give `trustFolder`: a cloner never runs without its trust
- * step, so a missing one fails the start.
+ * driver has no `identityFor`). The identity comes from the driver as it is. A node with `identityFor` must also give
+ * `trustFolder`: a cloner never runs without its trust step, so a missing one fails the start.
  */
 export function serviceCloner(
   cfg: Config,
   identityFor: IdentityFor | undefined,
-  dirOwner?: DirOwner,
   options: {
     /** Adds the new folder to the trust list of the clone's user. Required when `identityFor` is given. */
     trustFolder?: TrustFolder;
@@ -442,13 +446,7 @@ export function serviceCloner(
   if (!identityFor) return undefined;
   const { run = bunRunner, trustFolder, ...extra } = options;
   if (!trustFolder) throw new Error("the node can run commands as an instance user but cannot trust a cloned folder");
-
-  const ownerIdentity: IdentityFor = async (user) => {
-    const id = await identityFor(user);
-    return id.uid !== undefined ? id : { ...id, ...(dirOwner ?? {}) };
-  };
-
-  return createCloner({ cfg, run, identityFor: ownerIdentity, trustFolder, ...extra });
+  return createCloner({ cfg, run, identityFor, trustFolder, ...extra });
 }
 
 /**
@@ -459,10 +457,9 @@ export function instanceCloner(
   cfg: Config,
   instances: Instances,
   identityFor: IdentityFor | undefined,
-  dirOwner: DirOwner | undefined,
   options: { run?: Runner; adoptDir?: AdoptDir } = {},
 ): Cloner | undefined {
-  return serviceCloner(cfg, identityFor, dirOwner, {
+  return serviceCloner(cfg, identityFor, {
     ...options,
     ...(instances.trustFolder ? { trustFolder: instances.trustFolder.bind(instances) } : {}),
   });

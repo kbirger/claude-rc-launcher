@@ -215,7 +215,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
   };
   // One updater for the process: it holds the lock that refuses a second update while one runs.
   const update = driver.updater(localHooks);
-  const cloner = instanceCloner(cfg, instances, driver.identityFor, dirOwner);
+  const cloner = instanceCloner(cfg, instances, driver.identityFor);
   const latest = createLatestRelease({
     fetch: globalThis.fetch,
     onError: (item) => {
