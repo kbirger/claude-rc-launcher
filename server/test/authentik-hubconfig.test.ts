@@ -16,6 +16,12 @@ const appsResult: AppsResult = {
   cliJwksUrl: "https://auth.example.org/application/o/claude-rc-cli/jwks/",
 };
 const dir = () => mkdtempSync(join(tmpdir(), "hubcfg-"));
+
+/** The parts of the written hub config that the tests read. */
+interface HubToml {
+  user_auth: { role_claim: string; mode: string; oidc: { client_id: string; issuer: string } };
+  cli_auth: { oidc: { client_id: string } };
+}
 const EXAMPLE = readFileSync(join(import.meta.dir, "../../deploy/config.example.toml"), "utf8");
 
 describe("snippet", () => {
@@ -112,7 +118,7 @@ describe("writeHubConfig", () => {
     const tmp = dir();
     writeFileSync(join(tmp, "config.toml"), EXAMPLE);
     writeHubConfig(tmp, appsResult, DEFAULTS, false);
-    const entry = Bun.TOML.parse(readFileSync(join(tmp, "config.toml"), "utf8")) as any;
+    const entry = Bun.TOML.parse(readFileSync(join(tmp, "config.toml"), "utf8")) as HubToml;
     expect(entry.user_auth.role_claim).toBe("clauderc_role");
     expect(entry.user_auth.mode).toBe("oidc");
     expect(entry.user_auth.oidc.client_id).toBe("web-id");
@@ -127,7 +133,7 @@ describe("writeHubConfig", () => {
     writeHubConfig(tmp, appsResult, DEFAULTS, false);
     const text = readFileSync(join(tmp, "config.toml"), "utf8");
     expect(text).toContain("# must be https");
-    const entry = Bun.TOML.parse(text) as any;
+    const entry = Bun.TOML.parse(text) as unknown as HubToml;
     expect(entry.user_auth.oidc.issuer).toBe(appsResult.issuer);
     expect(entry.user_auth.oidc.client_id).toBe("web-id");
   });

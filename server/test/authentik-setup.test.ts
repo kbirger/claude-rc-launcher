@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { run } from "../../scripts/authentik-setup";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeHubConfig, writeSecret } from "../../scripts/authentik/hubconfig";
 import { mappingExpression } from "../../scripts/authentik/roles";
 import { DEFAULTS } from "../../scripts/authentik/settings";
+import { run } from "../../scripts/authentik-setup";
+import { fakeAuthentik } from "./authentik-fake";
+import { rejection, defined } from "./support";
 
 const MAPPING_EXPRESSION = mappingExpression(DEFAULTS.claim);
 const MAPPING_NAME = DEFAULTS.mappingName;
@@ -11,13 +17,6 @@ const ADMIN_GROUP = DEFAULTS.adminGroup;
 const APPLICATIONS = [DEFAULTS.webApp.slug, DEFAULTS.cliApp.slug];
 const PROVIDERS = [DEFAULTS.webApp.provider, DEFAULTS.cliApp.provider];
 const OLD_HUB = DEFAULTS.oldHub;
-
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { writeHubConfig, writeSecret } from "../../scripts/authentik/hubconfig";
-import { fakeAuthentik } from "./authentik-fake";
-import { rejection, defined } from "./support";
 
 const base = (fake: ReturnType<typeof fakeAuthentik>, over: Partial<Parameters<typeof run>[0]> = {}) => {
   const log: string[] = [];
@@ -56,7 +55,7 @@ describe("authentik-setup", () => {
       scope_name: SCOPE_NAME,
       expression: MAPPING_EXPRESSION,
     });
-    const pk = authentik.mappings[0].pk;
+    const pk = authentik.mappings[0].pk as string;
     for (const name of PROVIDERS)
       expect(defined(authentik.providers.find((json) => json.name === name)).property_mappings).toEqual([
         "existing-mapping",
@@ -65,7 +64,7 @@ describe("authentik-setup", () => {
     expect(defined(authentik.providers.find((json) => json.name === OLD_HUB.provider)).property_mappings).toEqual([
       "existing-mapping",
     ]);
-    expect(authentik.groups.map((json) => [json.name, json.attributes.clauderc_role])).toEqual(
+    expect(authentik.groups.map((json) => [json.name, json.attributes?.clauderc_role])).toEqual(
       GROUPS.map((item) => [item.name, item.role]),
     );
     expect(defined(authentik.groups.find((json) => json.name === ADMIN_GROUP)).users).toEqual([7]);
@@ -156,7 +155,7 @@ describe("authentik-setup", () => {
 
   test("a missing provider or user is reported after the rest is done", async () => {
     const authentik = fakeAuthentik({ providers: [PROVIDERS[0]] });
-    const err = await run(base(authentik, { adminUser: "nobody" }).options).catch((error) => String(error));
+    const err = await run(base(authentik, { adminUser: "nobody" }).options).catch((error: unknown) => String(error));
     expect(err).toContain("provider not found: Provider for Claude RC CLI");
     expect(err).toContain("user not found: nobody");
     expect(authentik.groups).toHaveLength(GROUPS.length);
@@ -206,7 +205,7 @@ describe("authentik-setup from an empty authentik", () => {
     expect(harness.bindings).toHaveLength(6);
     expect(defined(harness.groups.find((json) => json.name === ADMIN_GROUP)).users).toEqual([7]);
     expect(outcome.apps?.webClientSecret).toBeDefined();
-    for (const json of harness.providers) expect(json.property_mappings).toContain(harness.mappings[0].pk);
+    for (const json of harness.providers) expect(json.property_mappings).toContain(harness.mappings[0].pk as string);
   });
   test("a plan from an empty authentik makes no write and does not fail on the missing applications", async () => {
     const harness = empty();

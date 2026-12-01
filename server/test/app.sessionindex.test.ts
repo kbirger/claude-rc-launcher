@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { describe, expect, test } from "bun:test";
 import { instanceApi, onError } from "../src/app";
 import type { Config } from "../src/config/parse";
+import type { Instances } from "../src/instances/types";
+import type { SessionIndex } from "../src/sessions/SessionIndex";
 
 const ID = "0123456789ab";
 const cfg = {
@@ -13,20 +15,20 @@ const cfg = {
   hosts: [],
   stateDir: "/tmp/sessionindex-route",
 } as unknown as Config;
-const instances: any = {
-  list: async () => [],
-  stop: async () => {},
-  users: async () => ({ selectable: false, default: "u", users: [] }),
-  trustFilter: async () => () => true,
-  claudeHome: async () => ({ path: "/p", home: "/h" }),
-};
+const instances = {
+  list: () => Promise.resolve([]),
+  stop: () => Promise.resolve(),
+  users: () => Promise.resolve({ selectable: false, default: "u", users: [] }),
+  trustFilter: () => Promise.resolve(() => true),
+  claudeHome: () => Promise.resolve({ path: "/p", home: "/h" }),
+} as unknown as Instances;
 
 function build() {
   const calls = { get: 0, triggers: [] as unknown[] };
-  const sessionIndex: any = {
-    get: async () => (calls.get++, { scannedAt: "2026-01-01T00:00:00.000Z", sessions: [] }),
-    trigger: (t: unknown) => void calls.triggers.push(t),
-  };
+  const sessionIndex = {
+    get: () => Promise.resolve((calls.get++, { scannedAt: "2026-01-01T00:00:00.000Z", sessions: [] })),
+    trigger: (trigger: unknown) => void calls.triggers.push(trigger),
+  } as unknown as SessionIndex;
   const app = new Hono();
   app.onError(onError);
   app.route("/", instanceApi({ sshUsable: () => Promise.resolve(true), cfg, instances, sessionIndex }));

@@ -1,10 +1,36 @@
 import { DEFAULTS } from "../../scripts/authentik/settings";
+import { requestUrl } from "./support";
 
 const APPLICATIONS = [DEFAULTS.webApp.slug, DEFAULTS.cliApp.slug];
 const PROVIDERS = [DEFAULTS.webApp.provider, DEFAULTS.cliApp.provider];
 const OLD_HUB = DEFAULTS.oldHub;
 
-export type Json = Record<string, any>;
+/** One record of the fake: a mapping, a provider, an application, a group or a binding. Each kind uses some of the fields. */
+export interface Json {
+  pk?: string | number;
+  name?: string;
+  slug?: string;
+  managed?: string;
+  expression?: string;
+  client_id?: string;
+  client_secret?: string;
+  client_type?: string;
+  signing_key?: string;
+  authorization_flow?: string;
+  invalidation_flow?: string;
+  property_mappings?: string[];
+  redirect_uris?: { matching_mode: string; url: string }[] | string;
+  policy_engine_mode?: string;
+  provider?: string | number;
+  attributes?: Record<string, string>;
+  users?: unknown[];
+  group?: string | number;
+  target?: string | number;
+  user?: number;
+  user_obj?: { username: string };
+  order?: number;
+  [key: string]: unknown;
+}
 
 /** A small in-memory authentik: only the routes that the script uses. */
 export function fakeAuthentik(
@@ -39,19 +65,20 @@ export function fakeAuthentik(
     managed: `goauthentik.io/providers/oauth2/scope-${count}`,
   }));
   let providerPk = 100;
-  const calls: { method: string; path: string; body?: any; auth?: string | null }[] = [];
+  const calls: { method: string; path: string; body?: Json; auth?: string | null }[] = [];
 
   const list = (items: Json[], searchParams: URLSearchParams, key: string) => ({
     results: items.filter((json) => !searchParams.has(key) || json[key] === searchParams.get(key)),
   });
   const fetch = ((input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input));
+    const url = new URL(requestUrl(input));
     const method = init?.method ?? "GET";
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const sent = init?.body ? (JSON.parse(init.body as string) as Json) : undefined;
+    const body: Json = sent ?? {};
     calls.push({
       method,
       path: url.pathname + url.search,
-      body,
+      ...(sent ? { body: sent } : {}),
       auth: new Headers(init?.headers).get("authorization"),
     });
     const out = (status: number, data?: unknown) =>
@@ -135,7 +162,7 @@ export function fakeAuthentik(
     const gm = groups.find((json) => item.startsWith(`/api/v3/core/groups/${json.pk}/`));
     if (gm && method === "PATCH") return Promise.resolve(out(200, Object.assign(gm, body)));
     if (gm && item.endsWith("/add_user/") && method === "POST")
-      return Promise.resolve((gm.users.push(body.pk), out(204)));
+      return Promise.resolve((gm.users?.push(body.pk), out(204)));
     if (item === "/api/v3/policies/bindings/" && method === "GET")
       return Promise.resolve(
         out(200, {

@@ -29,15 +29,16 @@ export function fakeTimers(
       for (;;) {
         let due: Entry | undefined;
 
-        for (const e of entries.values()) {
-          if (e.at <= target && (!due || e.at < due.at || (e.at === due.at && e.id < due.id))) due = e;
+        for (const entry of entries.values()) {
+          if (entry.at <= target && (!due || entry.at < due.at || (entry.at === due.at && entry.id < due.id)))
+            due = entry;
         }
 
         if (!due) break;
         entries.delete(due.id);
         now = Math.max(now, due.at);
         due.fn();
-        await new Promise<void>((r) => setImmediate(r));
+        await new Promise<void>((resolve) => setImmediate(resolve));
       }
 
       now = target;
