@@ -10,7 +10,6 @@ export default [
     ignores: [
       "server/test/hosts/**",
       "server/test/sessions/**",
-      "server/test/app.cli.test.ts",
       "server/test/app.node.test.ts",
       "server/test/app.test.ts",
       "server/test/e2e.test.ts",
