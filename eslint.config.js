@@ -85,7 +85,9 @@ export default tseslint.config(
     },
     plugins: { hono, "@stylistic": stylistic },
     rules: {
-      "id-length": "error",
+      // Names of properties are not checked: they are data of an outside contract (environment variable names, wire
+      // formats) and must not change. Variables, parameters and functions still need two characters.
+      "id-length": ["error", { properties: "never" }],
       "@stylistic/padding-line-between-statements": [
         "error",
         { blankLine: "always", prev: "*", next: "block-like" },

@@ -24,14 +24,14 @@ describe("mergeEnvBlock", () => {
   });
 
   test("keeps a name that starts with an equals sign", () => {
-    const block = mergeEnvBlock(["=C:=C:\\work", "AA=1"], { BB: "2" });
-    expect(entries(block)).toEqual(["=C:=C:\\work", "AA=1", "BB=2"]);
+    const block = mergeEnvBlock(["=C:=C:\\work", "A=1"], { B: "2" });
+    expect(entries(block)).toEqual(["=C:=C:\\work", "A=1", "B=2"]);
   });
 
   test("refuses a bad name or value", () => {
     expect(() => mergeEnvBlock([], { "A=B": "x" })).toThrow();
     expect(() => mergeEnvBlock([], { "": "x" })).toThrow();
-    expect(() => mergeEnvBlock([], { AA: "x\0y" })).toThrow();
+    expect(() => mergeEnvBlock([], { A: "x\0y" })).toThrow();
   });
 
   test("an empty list of variables still ends with two zero characters", () => {
