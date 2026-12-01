@@ -3,7 +3,7 @@
   import LogOut from "@tabler/icons-svelte/icons/logout";
   import type { Snippet } from "svelte";
   import { resolve } from "$app/paths";
-  import { page } from "$app/state";
+  import { page, updated } from "$app/state";
   import Logo from "../shared/ui/Logo.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -86,24 +86,30 @@
     startM.mutate(args);
   }
 
-  // The page code only changes with a reload. When the hub runs another version than the one that served this page, reload
-  // (or ask, while the New dialog is open).
+  // The page code only changes with a reload. When the hub runs another version than the one that served this page, or
+  // when this page's own build is not the one the hub serves, reload (or ask, while the New dialog is open).
+  // The second check catches a page that the browser took from its cache (Back from another site, a restored app window):
+  // it runs old code, but its first answer from the hub already has the new version, so the first check never fires.
+  // SvelteKit's `updated` compares this build with /_app/version.json. SvelteKit checks it again on focus and when the
+  // page becomes visible. The page checks it at the first hub answer and on each new hub version.
   let loadedVersion: string | undefined;
   let reloadBar = $state(false);
   const hubVersion = $derived(hostsQ.data?.find((entry) => entry.id === "local")?.version);
   $effect(() => {
+    if (hubVersion) void updated.check();
+  });
+  $effect(() => {
     const current = hubVersion;
-    if (!current || reloadBar) return;
+    const outdated = updated.current;
+    if (reloadBar) return;
 
-    if (loadedVersion === undefined) {
-      loadedVersion = current;
-      return;
-    }
+    if (current && loadedVersion === undefined) loadedVersion = current;
 
     const last = Number(sessionStorage.getItem("claude-rc:reload") ?? 0);
     const decision = reloadDecision({
       loaded: loadedVersion,
       current,
+      outdated,
       dialogOpen: flow.showNew,
       lastReloadAt: last,
       now: Date.now(),
@@ -111,7 +117,11 @@
     if (decision === "bar") reloadBar = true;
 
     if (decision === "reload") {
-      console.info(`[claude-rc] the hub runs ${current}, this page was loaded from ${loadedVersion}: reloading`);
+      console.info(
+        outdated
+          ? "[claude-rc] this page runs an old build of the web app: reloading"
+          : `[claude-rc] the hub runs ${current}, this page was loaded from ${loadedVersion}: reloading`,
+      );
       sessionStorage.setItem("claude-rc:reload", String(Date.now()));
       location.reload();
     }
