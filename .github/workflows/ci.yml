@@ -17,8 +17,7 @@ jobs:
         with:
           web: "true"
       - run: bun run typecheck
-      # Some backend test files still have lint errors. eslint.source.config.js lists them, and they are skipped until they are typed.
-      - run: bun run lint:source
+      - run: bun run lint
       - run: bun run --cwd web check
       - run: bun run test
       - run: bun run build

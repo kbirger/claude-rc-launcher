@@ -8,45 +8,55 @@ import { createApp, createNodeApp } from "../../../src/app";
 import { generateSecret, nodeAuth } from "../../../src/auth/node";
 import type { Config, HostConfig } from "../../../src/config/parse";
 import { hostsApi } from "../../../src/hosts/api/forward";
-import { HostError, createHostClient, secretAuthorizer } from "../../../src/hosts/client";
+import { HostError, MAX_BODY_BYTES, createHostClient, secretAuthorizer } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { ensureNodeCert } from "../../../src/hosts/tls";
 import type { Cloner } from "../../../src/instances/cloner";
+import type { Instances } from "../../../src/instances/types";
 import { HttpError } from "../../../src/shared/HttpError";
 import { VERSION } from "../../../src/shared/version";
 import type { UpdateReport } from "../../../src/updates/updater";
 import { UpdateRecord } from "../../../src/updates/UpdateRecord";
+import { defined } from "../../support";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
 
 const ID = "0123456789ab";
 const inst = { id: ID, path: "/srv/p", name: "n", state: "active", startedAt: null };
+/** The body of a start request, as the fake node sees it. */
+interface StartInput {
+  path: string;
+  name?: string;
+  user?: string;
+  addTrust?: boolean;
+}
+
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "rc-hosts-"));
 
 const userAuth = {
-  middleware: (async (c, next) => {
-    c.set("user" as never, { sub: "u1", name: "Ann", username: "kir", role: "admin" } as never);
+  middleware: (async (context, next) => {
+    context.set("user" as never, { sub: "u1", name: "Ann", username: "kir", role: "admin" } as never);
     await next();
   }) as MiddlewareHandler,
 };
 const JSON_H = { "content-type": "application/json" };
 
-const localSvc: any = {
-  list: async () => [{ ...inst, name: "local-one" }],
-  start: async (i: any) => ({ ...inst, ...i }),
-  stop: async () => {},
-  trustFilter: async () => () => false,
-  logs: async () => "local log",
-};
+const localSvc = {
+  list: () => Promise.resolve([{ ...inst, name: "local-one" }]),
+  start: (input: object) => Promise.resolve({ ...inst, ...input }),
+  stop: () => Promise.resolve(),
+  trustFilter: () => Promise.resolve(() => false),
+  logs: () => Promise.resolve("local log"),
+} as unknown as Instances;
 
 interface NodeFixture {
   host: HostConfig;
   client: HostClient;
   secret: string;
   seen: Headers[];
-  starts: any[];
+  starts: StartInput[];
   updates: (string | undefined)[];
   stop(): void;
   delayNodeMs: { value: number };
@@ -62,13 +72,13 @@ const restarting: UpdateReport = {
 /** A fake updater that records each release it is asked for. */
 const fakeUpdater = (report: UpdateReport = restarting) => {
   const updates: (string | undefined)[] = [];
-  return { updates, update: { run: async (release?: string) => (updates.push(release), report) } };
+  return { updates, update: { run: (release?: string) => (updates.push(release), Promise.resolve(report)) } };
 };
 
 const stops: (() => void)[] = [];
 afterAll(() => {
-  stops.forEach((s) => {
-    s();
+  stops.forEach((stop) => {
+    stop();
   });
 });
 
@@ -79,18 +89,18 @@ async function startNode(
   const root = realpathSync(tmp());
   const sec = generateSecret();
   const cert = await ensureNodeCert({ dir: tmp(), names: ["localhost"] });
-  const starts: any[] = [];
-  const svc: any = {
-    list: async () => [{ ...inst, name: `${id}-one` }],
-    start: async (i: any) => {
-      starts.push(i);
-      if (i.path === "/srv/dup") throw new HttpError(409, "already running", { instance: inst });
-      return { ...inst, ...i };
+  const starts: StartInput[] = [];
+  const svc = {
+    list: () => Promise.resolve([{ ...inst, name: `${id}-one` }]),
+    start: (input: StartInput) => {
+      starts.push(input);
+      if (input.path === "/srv/dup") return Promise.reject(new HttpError(409, "already running", { instance: inst }));
+      return Promise.resolve({ ...inst, ...input });
     },
-    stop: async () => {},
-    trustFilter: async () => () => false,
-    logs: async (_id: string, n: number) => `${id} log ${n}`,
-  };
+    stop: () => Promise.resolve(),
+    trustFilter: () => Promise.resolve(() => false),
+    logs: (_id: string, lines: number) => Promise.resolve(`${id} log ${lines}`),
+  } as unknown as Instances;
   const up = fakeUpdater();
   const app = createNodeApp({
     sshUsable,
@@ -113,7 +123,11 @@ async function startNode(
       return app.fetch(req);
     },
   });
-  const stop = () => server.stop(true);
+
+  const stop = () => {
+    void server.stop(true);
+  };
+
   stops.push(stop);
   const secret = over.secret ?? sec.secret;
   const host: HostConfig = {
@@ -138,7 +152,7 @@ async function startNode(
 function hub(
   hosts: HostConfig[],
   clients: Map<string, HostClient>,
-  o: {
+  options: {
     probeTimeoutMs?: number;
     requestTimeoutMs?: number;
     clientVersions?: () => Promise<{ path: string; version?: string }[]>;
@@ -147,17 +161,37 @@ function hub(
   } = {},
 ) {
   const cfg = { name: "box", hosts, roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config;
-  return createApp({ sshUsable, cfg, instances: localSvc, userAuth, hostClients: clients, ...o });
+  return createApp({ sshUsable, cfg, instances: localSvc, userAuth, hostClients: clients, ...options });
 }
 
-const get = (app: any, p: string, headers: Record<string, string> = {}) => app.request(p, { headers });
+type App = ReturnType<typeof createApp>;
+
+const get = async (app: App, route: string, headers: Record<string, string> = {}) =>
+  await app.request(route, { headers });
+
+/** One row of the host list. The tests read single fields. */
+interface HostRow {
+  id: string;
+  source?: string;
+  platform?: string;
+  definition?: unknown;
+  noClient?: boolean;
+  clientVersion?: string;
+  [key: string]: unknown;
+}
+
+/** The host list of the app, with the rows typed. */
+const hostList = async (app: App) => (await (await get(app, "/api/hosts")).json()) as HostRow[];
+
+/** The row of one host. */
+const rowOf = (list: HostRow[], id: string) => defined(list.find((row) => row.id === id));
 
 let logged: string[] = [];
 const realLog = console.log;
 const realErr = console.error;
 beforeEach(() => {
   logged = [];
-  console.log = (...a: unknown[]) => void logged.push(a.join(" "));
+  console.log = (...parts: unknown[]) => void logged.push(parts.join(" "));
 
   console.error = () => {};
 });
@@ -167,34 +201,33 @@ afterEach(() => {
 });
 
 const noStream = {
-  stream: async () => {
-    throw new Error("stream not used in this test");
-  },
+  stream: () => Promise.reject(new Error("stream not used in this test")),
 };
 
 describe("host list client versions", () => {
   test("a node's clientVersion is the oldest of its copies, and none without copies", async () => {
-    const a = await startNode("nas", {
-      clientVersions: async () => [
-        { path: "/a", version: "0.8.2" },
-        { path: "/b", version: "0.8.0" },
-      ],
+    const nas = await startNode("nas", {
+      clientVersions: () =>
+        Promise.resolve([
+          { path: "/a", version: "0.8.2" },
+          { path: "/b", version: "0.8.0" },
+        ]),
     });
-    const b = await startNode("pi");
+    const pi = await startNode("pi");
     const app = hub(
-      [a.host, b.host],
+      [nas.host, pi.host],
       new Map([
-        ["nas", a.client],
-        ["pi", b.client],
+        ["nas", nas.client],
+        ["pi", pi.client],
       ]),
     );
-    const list = await (await get(app, "/api/hosts")).json();
-    expect(list.find((h: any) => h.id === "nas").clientVersion).toBe("0.8.0");
-    expect("clientVersion" in list.find((h: any) => h.id === "pi")).toBe(false);
+    const list = await hostList(app);
+    expect(rowOf(list, "nas").clientVersion).toBe("0.8.0");
+    expect("clientVersion" in rowOf(list, "pi")).toBe(false);
   });
   test("a node that answers without a clients field has no clientVersion", async () => {
     const fake: HostClient = {
-      call: async () => ({ status: 200, body: { ok: true, name: "x", version: VERSION } }),
+      call: () => Promise.resolve({ status: 200, body: { ok: true, name: "x", version: VERSION } }),
     } as unknown as HostClient;
     const host: HostConfig = {
       id: "old",
@@ -203,15 +236,15 @@ describe("host list client versions", () => {
       auth: { type: "secret", secret: "s" },
     } as HostConfig;
     const app = hub([host], new Map([["old", fake]]));
-    const list = await (await get(app, "/api/hosts")).json();
-    expect("clientVersion" in list.find((h: any) => h.id === "old")).toBe(false);
+    const list = await hostList(app);
+    expect("clientVersion" in rowOf(list, "old")).toBe(false);
   });
   test("noClient is set exactly when /node answers an empty clients list", async () => {
     const body = (extra: object) =>
       ({
-        call: async () => ({ status: 200, body: { ok: true, name: "x", version: VERSION, ...extra } }),
+        call: () => Promise.resolve({ status: 200, body: { ok: true, name: "x", version: VERSION, ...extra } }),
       }) as unknown as HostClient;
-    const mk = (id: string) =>
+    const mkHost = (id: string) =>
       ({ id, name: id, url: "https://localhost:1", auth: { type: "secret", secret: "s" } }) as HostConfig;
     const clients = new Map<string, HostClient>([
       ["empty", body({ clients: [] })],
@@ -219,22 +252,22 @@ describe("host list client versions", () => {
       ["notarray", body({ clients: "x" })],
       ["noversion", body({ clients: [{ path: "/a" }] })],
     ]);
-    const list = await (await get(hub([...clients.keys()].map(mk), clients), "/api/hosts")).json();
-    const has = (id: string) => "noClient" in list.find((h: any) => h.id === id);
-    expect(list.find((h: any) => h.id === "empty").noClient).toBe(true);
+    const list = await hostList(hub([...clients.keys()].map(mkHost), clients));
+    const has = (id: string) => "noClient" in rowOf(list, id);
+    expect(rowOf(list, "empty").noClient).toBe(true);
     expect([has("missing"), has("notarray"), has("noversion")]).toEqual([false, false, false]);
   });
   test("local follows the same noClient rule", async () => {
-    const none = await (await get(hub([], new Map()), "/api/hosts")).json();
+    const none = await hostList(hub([], new Map()));
     expect(none[0].noClient).toBe(true);
-    const some = await (
-      await get(hub([], new Map(), { clientVersions: async () => [{ path: "/a" }] }), "/api/hosts")
-    ).json();
+    const some = await hostList(hub([], new Map(), { clientVersions: () => Promise.resolve([{ path: "/a" }]) }));
     expect("noClient" in some[0]).toBe(false);
   });
   test("local gets its clientVersion from the local /node", async () => {
-    const app = hub([], new Map(), { clientVersions: async () => [{ path: "/a", version: "0.9.0" }, { path: "/b" }] });
-    expect((await (await get(app, "/api/hosts")).json())[0]).toEqual({
+    const app = hub([], new Map(), {
+      clientVersions: () => Promise.resolve([{ path: "/a", version: "0.9.0" }, { path: "/b" }]),
+    });
+    expect((await hostList(app))[0]).toEqual({
       id: "local",
       name: "box",
       status: "ok",
@@ -249,18 +282,18 @@ describe("host list client versions", () => {
 
 describe("host list", () => {
   test("lists local first then remotes, all ok", async () => {
-    const a = await startNode("nas");
-    const b = await startNode("pi");
+    const primary = await startNode("nas");
+    const secondary = await startNode("pi");
     const app = hub(
-      [a.host, b.host],
+      [primary.host, secondary.host],
       new Map([
-        ["nas", a.client],
-        ["pi", b.client],
+        ["nas", primary.client],
+        ["pi", secondary.client],
       ]),
     );
-    const r = await get(app, "/api/hosts");
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual([
+    const response = await get(app, "/api/hosts");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([
       {
         id: "local",
         name: "box",
@@ -312,10 +345,10 @@ describe("host list", () => {
       { probeTimeoutMs: 300 },
     );
     const t0 = Date.now();
-    const r = await get(app, "/api/hosts");
+    const response = await get(app, "/api/hosts");
     expect(Date.now() - t0).toBeLessThan(2_500);
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual([
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([
       {
         id: "local",
         name: "box",
@@ -343,14 +376,14 @@ describe("host list", () => {
   });
 
   test("credential and certificate problems are status error with the reason only", async () => {
-    const a = await startNode("nas", { secret: generateSecret().secret });
-    const b = await startNode("pi");
+    const primary = await startNode("nas", { secret: generateSecret().secret });
+    const secondary = await startNode("pi");
     const other = await startNode("other");
-    const wrongPin = createHostClient({ ...b.host, ca: other.host.ca }, secretAuthorizer(b.secret));
+    const wrongPin = createHostClient({ ...secondary.host, ca: other.host.ca }, secretAuthorizer(secondary.secret));
     const app = hub(
-      [a.host, b.host],
+      [primary.host, secondary.host],
       new Map([
-        ["nas", a.client],
+        ["nas", primary.client],
         ["pi", wrongPin],
       ]),
     );
@@ -389,28 +422,28 @@ describe("host list", () => {
 
 describe("live host registry", () => {
   test("GET /api/hosts shows source and reflects a host added after the app started", async () => {
-    const a = await startNode("nas");
-    const b = await startNode("pi");
+    const primary = await startNode("nas");
+    const secondary = await startNode("pi");
     const registry = await HostRegistry.load({
       stateDir: tmp(),
-      hosts: [a.host],
-      clients: new Map([["nas", a.client]]),
-      makeClient: () => b.client,
+      hosts: [primary.host],
+      clients: new Map([["nas", primary.client]]),
+      makeClient: () => secondary.client,
     });
     const cfg = {
       name: "box",
-      hosts: [a.host],
+      hosts: [primary.host],
       roots: ["/srv"],
       publicUrl: "https://rc.example.com",
     } as unknown as Config;
     const app = createApp({ sshUsable, cfg, instances: localSvc, userAuth, hosts: registry });
-    expect((await (await get(app, "/api/hosts")).json()).map((h: any) => [h.id, h.source])).toEqual([
+    expect((await hostList(app)).map((host) => [host.id, host.source])).toEqual([
       ["local", undefined],
       ["nas", "config"],
     ]);
     expect((await get(app, "/api/hosts/pi/instances")).status).toBe(404);
-    await registry.add(b.host);
-    expect((await (await get(app, "/api/hosts")).json()).map((h: any) => [h.id, h.source])).toEqual([
+    await registry.add(secondary.host);
+    expect((await hostList(app)).map((host) => [host.id, host.source])).toEqual([
       ["local", undefined],
       ["nas", "config"],
       ["pi", "managed"],
@@ -423,22 +456,22 @@ describe("live host registry", () => {
 
 describe("forwarding to a real node", () => {
   test("GET instances returns the node's list; local still works", async () => {
-    const a = await startNode("nas");
-    const app = hub([a.host], new Map([["nas", a.client]]));
+    const primary = await startNode("nas");
+    const app = hub([primary.host], new Map([["nas", primary.client]]));
     expect(await (await get(app, "/api/hosts/nas/instances")).json()).toEqual([{ ...inst, name: "nas-one" }]);
     expect(await (await get(app, "/api/hosts/local/instances")).json()).toEqual([{ ...inst, name: "local-one" }]);
   });
 
   test("POST start returns the node's 201; node 409 body and 403 path errors pass through", async () => {
-    const a = await startNode("nas");
-    const app = hub([a.host], new Map([["nas", a.client]]));
+    const primary = await startNode("nas");
+    const app = hub([primary.host], new Map([["nas", primary.client]]));
     const ok = await app.request("/api/hosts/nas/instances", {
       method: "POST",
       headers: JSON_H,
       body: JSON.stringify({ path: "/srv/p", name: "x" }),
     });
     expect(ok.status).toBe(201);
-    expect(a.starts).toEqual([{ path: "/srv/p", name: "x" }]);
+    expect(primary.starts).toEqual([{ path: "/srv/p", name: "x" }]);
     const dup = await app.request("/api/hosts/nas/instances", {
       method: "POST",
       headers: JSON_H,
@@ -452,8 +485,8 @@ describe("forwarding to a real node", () => {
   });
 
   test("DELETE and logs are forwarded; lines is passed through", async () => {
-    const a = await startNode("nas");
-    const app = hub([a.host], new Map([["nas", a.client]]));
+    const primary = await startNode("nas");
+    const app = hub([primary.host], new Map([["nas", primary.client]]));
     expect((await app.request(`/api/hosts/nas/instances/${ID}`, { method: "DELETE", headers: JSON_H })).status).toBe(
       204,
     );
@@ -461,8 +494,8 @@ describe("forwarding to a real node", () => {
   });
 
   test("the node sees the hub's credential and none of the browser's headers", async () => {
-    const a = await startNode("nas");
-    const app = hub([a.host], new Map([["nas", a.client]]));
+    const primary = await startNode("nas");
+    const app = hub([primary.host], new Map([["nas", primary.client]]));
     await app.request("/api/hosts/nas/instances", {
       headers: {
         cookie: "session=abc",
@@ -473,41 +506,41 @@ describe("forwarding to a real node", () => {
         "x-authentik-jwt": "jwt",
       },
     });
-    const h = a.seen.at(-1)!;
-    expect(h.get("authorization")).toBe(`Bearer ${a.secret}`);
-    for (const k of ["cookie", "origin", "x-forwarded-for", "x-forwarded-host", "x-authentik-jwt"])
-      expect(h.get(k)).toBeNull();
+    const headers = defined(primary.seen.at(-1));
+    expect(headers.get("authorization")).toBe(`Bearer ${primary.secret}`);
+    for (const name of ["cookie", "origin", "x-forwarded-for", "x-forwarded-host", "x-authentik-jwt"])
+      expect(headers.get(name)).toBeNull();
   });
 
   test("wrong pinned cert -> 502 with the exact message and no raw error text", async () => {
-    const a = await startNode("nas");
+    const primary = await startNode("nas");
     const other = await startNode("other");
-    const bad = createHostClient({ ...a.host, ca: other.host.ca }, secretAuthorizer(a.secret));
-    const app = hub([a.host], new Map([["nas", bad]]));
-    const r = await get(app, "/api/hosts/nas/instances");
-    expect(r.status).toBe(502);
-    expect(await r.json()).toEqual({ error: "host nas: certificate mismatch", host: "nas" });
-    expect(a.seen.length).toBe(0);
+    const bad = createHostClient({ ...primary.host, ca: other.host.ca }, secretAuthorizer(primary.secret));
+    const app = hub([primary.host], new Map([["nas", bad]]));
+    const response = await get(app, "/api/hosts/nas/instances");
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "host nas: certificate mismatch", host: "nas" });
+    expect(primary.seen.length).toBe(0);
   });
 
   test("slow node -> 502 timeout", async () => {
-    const a = await startNode("nas");
-    a.delayNodeMs.value = 2_000;
-    const app = hub([a.host], new Map([["nas", a.client]]), { requestTimeoutMs: 150 });
-    const r = await get(app, "/api/hosts/nas/instances");
-    expect(r.status).toBe(502);
-    expect(await r.json()).toEqual({ error: "host nas: timeout", host: "nas" });
+    const primary = await startNode("nas");
+    primary.delayNodeMs.value = 2_000;
+    const app = hub([primary.host], new Map([["nas", primary.client]]), { requestTimeoutMs: 150 });
+    const response = await get(app, "/api/hosts/nas/instances");
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "host nas: timeout", host: "nas" });
   });
 });
 
 describe("what is and is not forwarded", () => {
   function fake() {
-    const calls: any[] = [];
+    const calls: [string, string, Record<string, string> | undefined, unknown][] = [];
     const client: HostClient = {
       ...noStream,
-      async call(method, p, o) {
-        calls.push([method, p, o?.query, o?.json]);
-        return { status: 200, body: { ok: true } };
+      call: (method, path, options) => {
+        calls.push([method, path, options?.query, options?.json]);
+        return Promise.resolve({ status: 200, body: { ok: true } });
       },
     };
     return { calls, client };
@@ -522,17 +555,17 @@ describe("what is and is not forwarded", () => {
   });
 
   test("only path and lines query params are forwarded", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
     await get(app, "/api/hosts/nas/fs?path=%2Fsrv&evil=1&token=x");
     await get(app, `/api/hosts/nas/instances/${ID}/logs?lines=5&evil=1`);
-    expect(f.calls[0].slice(0, 3)).toEqual(["GET", "/api/fs", { path: "/srv" }]);
-    expect(f.calls[1].slice(0, 3)).toEqual(["GET", `/api/instances/${ID}/logs`, { lines: "5" }]);
+    expect(rec.calls[0].slice(0, 3)).toEqual(["GET", "/api/fs", { path: "/srv" }]);
+    expect(rec.calls[1].slice(0, 3)).toEqual(["GET", `/api/instances/${ID}/logs`, { lines: "5" }]);
   });
 
   test("bodies are parsed and re-serialized to the known fields only", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
     await app.request("/api/hosts/nas/instances", {
       method: "POST",
       headers: JSON_H,
@@ -543,21 +576,21 @@ describe("what is and is not forwarded", () => {
       headers: JSON_H,
       body: JSON.stringify({ parent: "/p", name: "d", extra: 1 }),
     });
-    expect(f.calls[0][3]).toEqual({ path: "/p", name: "n" });
-    expect(f.calls[1][3]).toEqual({ parent: "/p", name: "d" });
+    expect(rec.calls[0][3]).toEqual({ path: "/p", name: "n" });
+    expect(rec.calls[1][3]).toEqual({ parent: "/p", name: "d" });
   });
 
   test("mkdir forwards a valid user exactly and refuses a bad one", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
-    const r = await app.request("/api/hosts/nas/fs/mkdir", {
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
+    const response = await app.request("/api/hosts/nas/fs/mkdir", {
       method: "POST",
       headers: JSON_H,
       body: JSON.stringify({ parent: "/p", name: "d", user: "alice", extra: 1 }),
     });
-    expect(f.calls[0].slice(0, 2)).toEqual(["POST", "/api/fs/mkdir"]);
-    expect(f.calls[0][3]).toEqual({ parent: "/p", name: "d", user: "alice" });
-    expect(r.status).not.toBe(400);
+    expect(rec.calls[0].slice(0, 2)).toEqual(["POST", "/api/fs/mkdir"]);
+    expect(rec.calls[0][3]).toEqual({ parent: "/p", name: "d", user: "alice" });
+    expect(response.status).not.toBe(400);
 
     for (const [user, msg] of [
       [5, "user must be a string"],
@@ -569,30 +602,30 @@ describe("what is and is not forwarded", () => {
         body: JSON.stringify({ parent: "/p", name: "d", user }),
       });
       expect(bad.status).toBe(400);
-      expect((await bad.json()).error).toBe(msg);
+      expect(((await bad.json()) as { error: string }).error).toBe(msg);
     }
 
-    expect(f.calls.length).toBe(1);
+    expect(rec.calls.length).toBe(1);
   });
 
   test("invalid bodies are 400 and nothing is forwarded", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
 
     for (const body of ["null", "[]", "{}", '{"path":5}', "{bad"]) {
-      const r = await app.request("/api/hosts/nas/instances", { method: "POST", headers: JSON_H, body });
-      expect(r.status).toBe(400);
+      const response = await app.request("/api/hosts/nas/instances", { method: "POST", headers: JSON_H, body });
+      expect(response.status).toBe(400);
     }
 
     expect((await app.request("/api/hosts/nas/fs/mkdir", { method: "POST", headers: JSON_H, body: "{}" })).status).toBe(
       400,
     );
-    expect(f.calls.length).toBe(0);
+    expect(rec.calls.length).toBe(0);
   });
 
   test("path tricks and bad ids reach nothing", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
     const paths = [
       "/api/hosts/nas/instances/..%2f",
       "/api/hosts/nas/instances/%2e%2e%2fnode",
@@ -611,45 +644,45 @@ describe("what is and is not forwarded", () => {
       "/api/hosts/nas/fs/other",
     ];
 
-    for (const p of paths) {
-      const r = await get(app, p);
-      expect([400, 404]).toContain(r.status);
+    for (const route of paths) {
+      const response = await get(app, route);
+      expect([400, 404]).toContain(response.status);
     }
 
-    expect(f.calls.length).toBe(0);
+    expect(rec.calls.length).toBe(0);
   });
 
   test("lines must be an integer", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
     expect((await get(app, `/api/hosts/nas/instances/${ID}/logs?lines=x`)).status).toBe(400);
-    expect(f.calls.length).toBe(0);
+    expect(rec.calls.length).toBe(0);
   });
 
   test("forwards GET /users", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
-    const r = await get(app, "/api/hosts/nas/users?evil=1");
-    expect(r.status).toBe(200);
-    expect(f.calls[0].slice(0, 3)).toEqual(["GET", "/api/users", undefined]);
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
+    const response = await get(app, "/api/hosts/nas/users?evil=1");
+    expect(response.status).toBe(200);
+    expect(rec.calls[0].slice(0, 3)).toEqual(["GET", "/api/users", undefined]);
   });
 
   test("forwards user in the fs query", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
     await get(app, "/api/hosts/nas/fs?path=%2Fsrv&user=alice&evil=1");
     await get(app, "/api/hosts/nas/fs?user=bob");
-    expect(f.calls[0].slice(0, 3)).toEqual(["GET", "/api/fs", { path: "/srv", user: "alice" }]);
-    expect(f.calls[1].slice(0, 3)).toEqual(["GET", "/api/fs", { user: "bob" }]);
-    const r = await get(app, "/api/hosts/nas/fs?path=%2Fsrv&user=");
-    expect(r.status).toBe(400);
-    expect(await r.json()).toEqual({ error: "user must not be empty" });
-    expect(f.calls.length).toBe(2);
+    expect(rec.calls[0].slice(0, 3)).toEqual(["GET", "/api/fs", { path: "/srv", user: "alice" }]);
+    expect(rec.calls[1].slice(0, 3)).toEqual(["GET", "/api/fs", { user: "bob" }]);
+    const response = await get(app, "/api/hosts/nas/fs?path=%2Fsrv&user=");
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "user must not be empty" });
+    expect(rec.calls.length).toBe(2);
   });
 
   test("forwards user and addTrust in the start body, and nothing else", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
     await app.request("/api/hosts/nas/instances", {
       method: "POST",
       headers: JSON_H,
@@ -660,78 +693,79 @@ describe("what is and is not forwarded", () => {
       headers: JSON_H,
       body: JSON.stringify({ path: "/p", addTrust: false }),
     });
-    expect(f.calls[0][3]).toEqual({ path: "/p", name: "n", user: "alice", addTrust: true });
-    expect(f.calls[1][3]).toEqual({ path: "/p", addTrust: false });
+    expect(rec.calls[0][3]).toEqual({ path: "/p", name: "n", user: "alice", addTrust: true });
+    expect(rec.calls[1][3]).toEqual({ path: "/p", addTrust: false });
   });
 
   test("rejects a non-string user and a non-boolean addTrust with 400", async () => {
-    const f = fake();
-    const app = hub([hostCfg("nas")], new Map([["nas", f.client]]));
+    const rec = fake();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
 
-    const post = async (b: unknown) => {
-      const r = await app.request("/api/hosts/nas/instances", {
+    const post = async (body: unknown) => {
+      const response = await app.request("/api/hosts/nas/instances", {
         method: "POST",
         headers: JSON_H,
-        body: JSON.stringify(b),
+        body: JSON.stringify(body),
       });
-      return [r.status, (await r.json()).error];
+      return [response.status, ((await response.json()) as { error: string }).error];
     };
 
     expect(await post({ path: "/p", user: 5 })).toEqual([400, "user must be a string"]);
     expect(await post({ path: "/p", user: "" })).toEqual([400, "user must not be empty"]);
     expect(await post({ path: "/p", addTrust: "yes" })).toEqual([400, "addTrust must be a boolean"]);
-    expect(f.calls.length).toBe(0);
+    expect(rec.calls.length).toBe(0);
   });
 
   test("passes a node 428 body and status through", async () => {
     const body = { error: "untrusted", code: "untrusted", user: "alice", path: "/p" };
-    const client: HostClient = { ...noStream, call: async () => ({ status: 428, body }) };
+    const client: HostClient = { ...noStream, call: () => Promise.resolve({ status: 428, body }) };
     const app = hub([hostCfg("nas")], new Map([["nas", client]]));
-    const r = await app.request("/api/hosts/nas/instances", {
+    const response = await app.request("/api/hosts/nas/instances", {
       method: "POST",
       headers: JSON_H,
       body: JSON.stringify({ path: "/p", user: "alice" }),
     });
-    expect(r.status).toBe(428);
-    expect(await r.json()).toEqual(body);
+    expect(response.status).toBe(428);
+    expect(await response.json()).toEqual(body);
   });
 
   test("a node 404 on /users reaches the client as 404", async () => {
-    const client: HostClient = { ...noStream, call: async () => ({ status: 404, body: { error: "not found" } }) };
+    const client: HostClient = {
+      ...noStream,
+      call: () => Promise.resolve({ status: 404, body: { error: "not found" } }),
+    };
     const app = hub([hostCfg("nas")], new Map([["nas", client]]));
-    const r = await get(app, "/api/hosts/nas/users");
-    expect(r.status).toBe(404);
-    expect(await r.json()).toEqual({ error: "not found" });
+    const response = await get(app, "/api/hosts/nas/users");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not found" });
   });
 
   test("`local` can never be a remote", async () => {
-    const f = fake();
-    const app = hub([], new Map([["local", f.client]]));
+    const rec = fake();
+    const app = hub([], new Map([["local", rec.client]]));
     expect((await get(app, "/api/hosts/local/instances")).status).toBe(200);
-    expect(f.calls.length).toBe(0);
+    expect(rec.calls.length).toBe(0);
     expect((await get(app, "/api/hosts")).status).toBe(200);
   });
 
   test("a HostError from a client is a 502 naming only the reason", async () => {
     const client: HostClient = {
       ...noStream,
-      call: async () => {
-        throw new HostError("nas", "rejected our credentials");
-      },
+      call: () => Promise.reject(new HostError("nas", "rejected our credentials")),
     };
     const app = hub([hostCfg("nas")], new Map([["nas", client]]));
-    const r = await get(app, "/api/hosts/nas/instances");
-    expect(r.status).toBe(502);
-    expect(await r.json()).toEqual({ error: "host nas: rejected our credentials", host: "nas" });
+    const response = await get(app, "/api/hosts/nas/instances");
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "host nas: rejected our credentials", host: "nas" });
   });
 });
 
 describe("audit", () => {
   test("state-changing requests log user, host, method, path and status; GETs do not", async () => {
-    const f = { ...noStream, call: async () => ({ status: 201, body: { ok: true } }) } as HostClient;
+    const created = { ...noStream, call: () => Promise.resolve({ status: 201, body: { ok: true } }) } as HostClient;
     const app = hub(
       [{ id: "nas", name: "nas", url: "https://x", ca: "p", auth: { type: "secret", secret: "s" } }],
-      new Map([["nas", f]]),
+      new Map([["nas", created]]),
     );
     await app.request("/api/hosts/nas/instances", {
       method: "POST",
@@ -739,7 +773,7 @@ describe("audit", () => {
       body: JSON.stringify({ path: "/p" }),
     });
     await get(app, "/api/hosts/nas/instances");
-    expect(logged.filter((l) => l.startsWith("audit"))).toEqual([
+    expect(logged.filter((line) => line.startsWith("audit"))).toEqual([
       "audit user=kir role=admin host=nas POST /api/hosts/nas/instances 201",
     ]);
   });
@@ -748,20 +782,21 @@ describe("audit", () => {
     const cfg = { name: "box", hosts: [], roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config;
     const instances = {
       ...localSvc,
-      claudeHome: async () => ({
-        path: "/srv/p",
-        home,
-        identity: { home, path: "/usr/bin", uid: process.getuid?.(), gid: process.getgid?.() },
-      }),
+      claudeHome: () =>
+        Promise.resolve({
+          path: "/srv/p",
+          home,
+          identity: { home, path: "/usr/bin", uid: process.getuid?.(), gid: process.getgid?.() },
+        }),
     };
     const app = createApp({ sshUsable, cfg, instances, userAuth, hostClients: new Map() });
-    const r = await app.request(`/api/hosts/local/instances/${ID}/permissions/rules`, {
+    const response = await app.request(`/api/hosts/local/instances/${ID}/permissions/rules`, {
       method: "POST",
       headers: JSON_H,
       body: JSON.stringify({ scope: "user", list: "allow", rule: "Bash(git *)", expectedHash: null }),
     });
-    expect(r.status).toBe(200);
-    expect(logged.filter((l) => l.includes("rule="))).toEqual([
+    expect(response.status).toBe(200);
+    expect(logged.filter((line) => line.includes("rule="))).toEqual([
       `audit caller=kir instance=${ID} scope=user action=add list=allow rule="Bash(git *)" status=200 nudge=off`,
     ]);
   });
@@ -772,20 +807,21 @@ describe("audit", () => {
       headers: JSON_H,
       body: JSON.stringify({ path: "/srv/p" }),
     });
-    expect(logged.filter((l) => l.startsWith("audit"))).toEqual([
+    expect(logged.filter((line) => line.startsWith("audit"))).toEqual([
       "audit user=kir role=admin host=local POST /api/hosts/local/instances 201",
     ]);
   });
 });
 
 describe("local and remote hosts validate request bodies the same way", () => {
-  const post = (app: any, p: string, body: string) => app.request(p, { method: "POST", headers: JSON_H, body });
-  const outcome = async (r: Response) => ({ status: r.status, body: await r.json() });
-  const bad = (v: unknown) => JSON.stringify(v);
+  const post = async (app: App, route: string, body: string) =>
+    await app.request(route, { method: "POST", headers: JSON_H, body });
+  const outcome = async (response: Response) => ({ status: response.status, body: (await response.json()) as unknown });
+  const bad = (value: unknown) => JSON.stringify(value);
 
   test("POST /instances gives the same answer for every bad body", async () => {
-    const n = await startNode("nas");
-    const app = hub([n.host], new Map([["nas", n.client]]));
+    const node = await startNode("nas");
+    const app = hub([node.host], new Map([["nas", node.client]]));
     const bodies = [
       "{not json",
       bad([]),
@@ -798,19 +834,19 @@ describe("local and remote hosts validate request bodies the same way", () => {
       bad({ path: "/srv/p", addTrust: "yes" }),
     ];
 
-    for (const b of bodies) {
-      const local = await outcome(await post(app, "/api/hosts/local/instances", b));
-      const remote = await outcome(await post(app, "/api/hosts/nas/instances", b));
-      expect([b, local.status]).toEqual([b, 400]);
-      expect([b, remote]).toEqual([b, local]);
+    for (const body of bodies) {
+      const local = await outcome(await post(app, "/api/hosts/local/instances", body));
+      const remote = await outcome(await post(app, "/api/hosts/nas/instances", body));
+      expect([body, local.status]).toEqual([body, 400]);
+      expect([body, remote]).toEqual([body, local]);
     }
 
-    expect(n.starts).toHaveLength(0);
+    expect(node.starts).toHaveLength(0);
   });
 
   test("POST /fs/mkdir gives the same answer for every bad body", async () => {
-    const n = await startNode("nas");
-    const app = hub([n.host], new Map([["nas", n.client]]));
+    const node = await startNode("nas");
+    const app = hub([node.host], new Map([["nas", node.client]]));
     const bodies = [
       "{not json",
       bad([]),
@@ -821,30 +857,34 @@ describe("local and remote hosts validate request bodies the same way", () => {
       bad({ parent: "/srv", name: "a", user: "" }),
     ];
 
-    for (const b of bodies) {
-      const local = await outcome(await post(app, "/api/hosts/local/fs/mkdir", b));
-      const remote = await outcome(await post(app, "/api/hosts/nas/fs/mkdir", b));
-      expect([b, local.status]).toEqual([b, 400]);
-      expect([b, remote]).toEqual([b, local]);
+    for (const body of bodies) {
+      const local = await outcome(await post(app, "/api/hosts/local/fs/mkdir", body));
+      const remote = await outcome(await post(app, "/api/hosts/nas/fs/mkdir", body));
+      expect([body, local.status]).toEqual([body, 400]);
+      expect([body, remote]).toEqual([body, local]);
     }
   });
 
   test("a valid start body reaches the service the same way on both hosts, and unknown fields are dropped", async () => {
-    const n = await startNode("nas");
-    const app = hub([n.host], new Map([["nas", n.client]]));
-    const b = bad({ path: "/srv/p", name: "x", user: "alice", addTrust: true, evil: 1 });
-    const local = await outcome(await post(app, "/api/hosts/local/instances", b));
-    const remote = await outcome(await post(app, "/api/hosts/nas/instances", b));
+    const node = await startNode("nas");
+    const app = hub([node.host], new Map([["nas", node.client]]));
+    const body = bad({ path: "/srv/p", name: "x", user: "alice", addTrust: true, evil: 1 });
+    const local = await outcome(await post(app, "/api/hosts/local/instances", body));
+    const remote = await outcome(await post(app, "/api/hosts/nas/instances", body));
     expect(local.status).toBe(201);
     expect(remote).toEqual(local);
     expect(local.body).not.toHaveProperty("evil");
-    expect(n.starts).toEqual([{ path: "/srv/p", name: "x", user: "alice", addTrust: true }]);
+    expect(node.starts).toEqual([{ path: "/srv/p", name: "x", user: "alice", addTrust: true }]);
   });
 });
 
 describe("node and update routes", () => {
-  const upPost = (app: any, p: string, body: unknown) =>
-    app.request(p, { method: "POST", headers: JSON_H, body: typeof body === "string" ? body : JSON.stringify(body) });
+  const upPost = async (app: App, route: string, body: unknown) =>
+    await app.request(route, {
+      method: "POST",
+      headers: JSON_H,
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
   const hostCfg = (id: string): HostConfig => ({
     id,
     name: id,
@@ -854,8 +894,8 @@ describe("node and update routes", () => {
   });
 
   test("GET node returns name and version for local and for a node", async () => {
-    const n = await startNode("nas");
-    const app = hub([n.host], new Map([["nas", n.client]]));
+    const node = await startNode("nas");
+    const app = hub([node.host], new Map([["nas", node.client]]));
     expect(await (await get(app, "/api/hosts/nas/node")).json()).toEqual({
       ok: true,
       name: "nas",
@@ -877,7 +917,7 @@ describe("node and update routes", () => {
   test("the host list passes on the platform of a node, cut to 20 characters, and ignores a value that is not text", async () => {
     const mk = (platform: unknown): HostClient => ({
       ...noStream,
-      call: async () => ({ status: 200, body: { ok: true, name: "n", version: "1.4.0", platform } }),
+      call: () => Promise.resolve({ status: 200, body: { ok: true, name: "n", version: "1.4.0", platform } }),
     });
     const app = hub(
       [hostCfg("a"), hostCfg("b"), hostCfg("c")],
@@ -887,16 +927,16 @@ describe("node and update routes", () => {
         ["c", mk(7)],
       ]),
     );
-    const list = await (await get(app, "/api/hosts")).json();
-    expect(list.find((h: any) => h.id === "a").platform).toBe("win32");
-    expect(list.find((h: any) => h.id === "b").platform).toBe("x".repeat(20));
-    expect(list.find((h: any) => h.id === "c").platform).toBeUndefined();
+    const list = await hostList(app);
+    expect(rowOf(list, "a").platform).toBe("win32");
+    expect(rowOf(list, "b").platform).toBe("x".repeat(20));
+    expect(rowOf(list, "c").platform).toBeUndefined();
   });
 
   test("the host list passes on the service definition of a node and ignores a bad one", async () => {
     const mk = (definition: unknown): HostClient => ({
       ...noStream,
-      call: async () => ({ status: 200, body: { ok: true, name: "n", version: "1.4.0", definition } }),
+      call: () => Promise.resolve({ status: 200, body: { ok: true, name: "n", version: "1.4.0", definition } }),
     });
     const app = hub(
       [hostCfg("a"), hostCfg("b"), hostCfg("c"), hostCfg("d")],
@@ -907,17 +947,20 @@ describe("node and update routes", () => {
         ["d", mk(undefined)],
       ]),
     );
-    const list = await (await get(app, "/api/hosts")).json();
-    expect(list.find((h: any) => h.id === "a").definition).toEqual({ installed: 1, required: 2 });
-    for (const id of ["b", "c", "d"]) expect(list.find((h: any) => h.id === id).definition).toBeUndefined();
+    const list = await hostList(app);
+    expect(rowOf(list, "a").definition).toEqual({ installed: 1, required: 2 });
+    for (const id of ["b", "c", "d"]) expect(rowOf(list, id).definition).toBeUndefined();
   });
 
   test("the host list takes a node's version from its probe answer", async () => {
     const client: HostClient = {
       ...noStream,
-      call: async () => ({ status: 200, body: { ok: true, name: "nas", version: "1.4.0" } }),
+      call: () => Promise.resolve({ status: 200, body: { ok: true, name: "nas", version: "1.4.0" } }),
     };
-    const old: HostClient = { ...noStream, call: async () => ({ status: 200, body: { ok: true, name: "old" } }) };
+    const old: HostClient = {
+      ...noStream,
+      call: () => Promise.resolve({ status: 200, body: { ok: true, name: "old" } }),
+    };
     const app = hub(
       [hostCfg("nas"), hostCfg("old")],
       new Map([
@@ -942,55 +985,55 @@ describe("node and update routes", () => {
   });
 
   test("POST update reaches the node updater with the release only, and answers 202 with the report", async () => {
-    const n = await startNode("nas");
-    const app = hub([n.host], new Map([["nas", n.client]]));
-    const r = await upPost(app, "/api/hosts/nas/update", { release: "v1.1.0", url: "https://evil.example/x" });
-    expect(r.status).toBe(202);
-    expect(await r.json()).toEqual(restarting);
+    const node = await startNode("nas");
+    const app = hub([node.host], new Map([["nas", node.client]]));
+    const response = await upPost(app, "/api/hosts/nas/update", { release: "v1.1.0", url: "https://evil.example/x" });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual(restarting);
     const r2 = await upPost(app, "/api/hosts/nas/update", {});
     expect(r2.status).toBe(202);
-    expect(n.updates).toEqual(["v1.1.0", undefined]);
+    expect(node.updates).toEqual(["v1.1.0", undefined]);
   });
 
   test("POST update on local reaches the hub's own updater with the accepted body only", async () => {
     const up = fakeUpdater({ status: "up-to-date", from: "1.1.0", clients: [] });
     const app = hub([], new Map(), { update: up.update });
-    const r = await upPost(app, "/api/hosts/local/update", { release: "v1.1.0", evil: 1 });
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ status: "up-to-date", from: "1.1.0", clients: [] });
+    const response = await upPost(app, "/api/hosts/local/update", { release: "v1.1.0", evil: 1 });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "up-to-date", from: "1.1.0", clients: [] });
     expect(up.updates).toEqual(["v1.1.0"]);
   });
 
   test("a bad release gets the same 400 from local and from a remote host, and reaches no updater", async () => {
-    const n = await startNode("nas");
+    const node = await startNode("nas");
     const up = fakeUpdater();
-    const app = hub([n.host], new Map([["nas", n.client]]), { update: up.update });
+    const app = hub([node.host], new Map([["nas", node.client]]), { update: up.update });
 
-    for (const b of [
+    for (const body of [
       "{bad",
       JSON.stringify([]),
       JSON.stringify({ release: 5 }),
       JSON.stringify({ release: "latest" }),
       JSON.stringify({ release: "v1.0.0/../../x" }),
     ]) {
-      const local = await upPost(app, "/api/hosts/local/update", b);
-      const remote = await upPost(app, "/api/hosts/nas/update", b);
-      const l = { status: local.status, body: await local.json() };
-      expect([b, l.status]).toEqual([b, 400]);
-      expect([b, { status: remote.status, body: await remote.json() }]).toEqual([b, l]);
+      const local = await upPost(app, "/api/hosts/local/update", body);
+      const remote = await upPost(app, "/api/hosts/nas/update", body);
+      const localOutcome = { status: local.status, body: (await local.json()) as unknown };
+      expect([body, localOutcome.status]).toEqual([body, 400]);
+      expect([body, { status: remote.status, body: (await remote.json()) as unknown }]).toEqual([body, localOutcome]);
     }
 
-    expect(n.updates).toEqual([]);
+    expect(node.updates).toEqual([]);
     expect(up.updates).toEqual([]);
   });
 
   test("the remote update call waits up to 180 seconds; GET node uses the normal timeout", async () => {
-    const calls: any[] = [];
+    const calls: unknown[][] = [];
     const client: HostClient = {
       ...noStream,
-      async call(method, p, o) {
-        calls.push([method, p, o?.json, o?.timeoutMs]);
-        return { status: 202, body: restarting };
+      call: (method, path, options) => {
+        calls.push([method, path, options?.json, options?.timeoutMs]);
+        return Promise.resolve({ status: 202, body: restarting });
       },
     };
     const app = hub([hostCfg("nas")], new Map([["nas", client]]), { requestTimeoutMs: 1_234 });
@@ -1003,35 +1046,38 @@ describe("node and update routes", () => {
   });
 
   test("an older node that answers 404 gives a 404 through the hub", async () => {
-    const client: HostClient = { ...noStream, call: async () => ({ status: 404, body: { error: "not found" } }) };
+    const client: HostClient = {
+      ...noStream,
+      call: () => Promise.resolve({ status: 404, body: { error: "not found" } }),
+    };
     const app = hub([hostCfg("nas")], new Map([["nas", client]]));
-    const r = await upPost(app, "/api/hosts/nas/update", {});
-    expect(r.status).toBe(404);
-    expect(await r.json()).toEqual({ error: "not found" });
+    const response = await upPost(app, "/api/hosts/nas/update", {});
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not found" });
   });
 
   test("a node refusal passes through with its status", async () => {
     const client: HostClient = {
       ...noStream,
-      call: async () => ({ status: 409, body: { error: "another update is running on this machine" } }),
+      call: () => Promise.resolve({ status: 409, body: { error: "another update is running on this machine" } }),
     };
     const app = hub([hostCfg("nas")], new Map([["nas", client]]));
-    const r = await upPost(app, "/api/hosts/nas/update", {});
-    expect(r.status).toBe(409);
-    expect(await r.json()).toEqual({ error: "another update is running on this machine" });
+    const response = await upPost(app, "/api/hosts/nas/update", {});
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "another update is running on this machine" });
   });
 
   test("the hub logs an audit line for a remote and a local update", async () => {
-    const n = await startNode("nas");
-    const app = hub([n.host], new Map([["nas", n.client]]), { update: fakeUpdater().update });
+    const node = await startNode("nas");
+    const app = hub([node.host], new Map([["nas", node.client]]), { update: fakeUpdater().update });
     await upPost(app, "/api/hosts/nas/update", { release: "v1.1.0" });
     await upPost(app, "/api/hosts/local/update", {});
-    const audit = logged.filter((l) => l.startsWith("audit user="));
+    const audit = logged.filter((line) => line.startsWith("audit user="));
     expect(audit).toEqual([
       "audit user=kir role=admin host=nas POST /api/hosts/nas/update 202",
       "audit user=kir role=admin host=local POST /api/hosts/local/update 202",
     ]);
-    expect(logged.some((l) => /^audit caller=\S+ POST \/api\/update 202$/.test(l))).toBe(true);
+    expect(logged.some((line) => /^audit caller=\S+ POST \/api\/update 202$/.test(line))).toBe(true);
   });
 });
 
@@ -1045,39 +1091,44 @@ describe("clone, repo list and login forwarding", () => {
     ca: "pem",
     auth: { type: "secret", secret: "s" },
   });
-  const send = (app: any, m: string, p: string, body?: unknown) =>
-    app.request(p, {
-      method: m,
-      headers: m === "GET" ? {} : JSON_H,
+  const send = async (app: App, method: string, route: string, body?: unknown) =>
+    await app.request(route, {
+      method,
+      headers: method === "GET" ? {} : JSON_H,
       ...(body !== undefined ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {}),
     });
 
   function recorder(status = 200, body: unknown = { ok: true }) {
-    const calls: any[] = [];
+    const calls: unknown[][] = [];
     const client: HostClient = {
       ...noStream,
-      async call(method, p, o) {
-        calls.push([method, p, o?.query, o?.json, o?.timeoutMs]);
-        return { status, body };
+      call: (method, path, options) => {
+        calls.push([method, path, options?.query, options?.json, options?.timeoutMs]);
+        return Promise.resolve({ status, body });
       },
     };
     return { calls, client };
   }
 
   function fakeCloner() {
-    const seen: any[] = [];
+    const seen: unknown[][] = [];
     const cloner: Cloner = {
-      cloneStart: async (i) => (seen.push(["clone", i]), { id: CLONE_ID, path: `${i.parent}/r` }),
-      cloneStatus: async (id) => (seen.push(["cstatus", id]), { state: "done", path: "/p/r" }),
-      repos: async (u) => (
-        seen.push(["repos", u]),
-        { groups: [{ owner: "me", repos: [{ name: "r", private: false, pushedAt: "2026-01-01T00:00:00Z" }] }] }
+      cloneStart: (input) => (
+        seen.push(["clone", input]),
+        Promise.resolve({ id: CLONE_ID, path: `${input.parent}/r` })
       ),
-      loginStart: async (u) => (
-        seen.push(["login", u]),
-        { id: LOGIN_ID, code: "ABCD-1234", url: "https://github.com/login/device" }
+      cloneStatus: (id) => (seen.push(["cstatus", id]), Promise.resolve({ state: "done", path: "/p/r" })),
+      repos: (name) => (
+        seen.push(["repos", name]),
+        Promise.resolve({
+          groups: [{ owner: "me", repos: [{ name: "r", private: false, pushedAt: "2026-01-01T00:00:00Z" }] }],
+        })
       ),
-      loginStatus: async (id) => (seen.push(["status", id]), { state: "failed", error: "denied" }),
+      loginStart: (name) => (
+        seen.push(["login", name]),
+        Promise.resolve({ id: LOGIN_ID, code: "ABCD-1234", url: "https://github.com/login/device" })
+      ),
+      loginStatus: (id) => (seen.push(["status", id]), Promise.resolve({ state: "failed", error: "denied" })),
       activeClones: () => [],
     };
     return { seen, cloner };
@@ -1085,29 +1136,29 @@ describe("clone, repo list and login forwarding", () => {
 
   for (const prefix of ["/api/hosts", "/cli/api/hosts"]) {
     test(`${prefix}: the five routes reach a real node with the hub credential`, async () => {
-      const f = fakeCloner();
-      const n = await startNode("nas", { cloner: f.cloner });
+      const stub = fakeCloner();
+      const node = await startNode("nas", { cloner: stub.cloner });
       const registry = await HostRegistry.load({
         stateDir: tmp(),
-        hosts: [n.host],
-        clients: new Map([["nas", n.client]]),
-        makeClient: () => n.client,
+        hosts: [node.host],
+        clients: new Map([["nas", node.client]]),
+        makeClient: () => node.client,
       });
       const cli = {
         issuer: "i",
         clientId: "c",
-        auth: (async (c: any, next: any) => (
-          c.set("user", { sub: "u1", username: "kir", role: "admin" }),
+        auth: ((context, next) => (
+          context.set("user" as never, { sub: "u1", username: "kir", role: "admin" } as never),
           next()
         )) as MiddlewareHandler,
-        makeClient: () => n.client,
+        makeClient: () => node.client,
         enrollment: { hubKeys: [] },
       };
       const app = createApp({
         sshUsable,
         cfg: {
           name: "box",
-          hosts: [n.host],
+          hosts: [node.host],
           roots: ["/srv"],
           publicUrl: "https://rc.example.com",
         } as unknown as Config,
@@ -1125,27 +1176,27 @@ describe("clone, repo list and login forwarding", () => {
       expect(await cst.json()).toEqual({ state: "done", path: "/p/r" });
       const repos = await get(app, `${base}/github/repos?user=alice&evil=1`);
       expect(repos.status).toBe(200);
-      expect((await repos.json()).groups[0].owner).toBe("me");
+      expect(((await repos.json()) as { groups: { owner: string }[] }).groups[0].owner).toBe("me");
       const login = await send(app, "POST", `${base}/github/login`, { user: "alice", evil: 1 });
       expect(login.status).toBe(202);
       expect(await login.json()).toEqual({ id: LOGIN_ID, code: "ABCD-1234", url: "https://github.com/login/device" });
       const st = await get(app, `${base}/github/login/${LOGIN_ID}`);
       expect(st.status).toBe(200);
       expect(await st.json()).toEqual({ state: "failed", error: "denied" });
-      expect(f.seen).toEqual([
+      expect(stub.seen).toEqual([
         ["clone", { repo: "o/r", parent: "/p", user: "alice" }],
         ["cstatus", CLONE_ID],
         ["repos", "alice"],
         ["login", "alice"],
         ["status", LOGIN_ID],
       ]);
-      for (const h of n.seen) expect(h.get("authorization")).toBe(`Bearer ${n.secret}`);
+      for (const headers of node.seen) expect(headers.get("authorization")).toBe(`Bearer ${node.secret}`);
     });
   }
 
   test("each route calls the node with the right path, query, body and timeout", async () => {
-    const r = recorder();
-    const app = hub([hostCfg("nas")], new Map([["nas", r.client]]), { requestTimeoutMs: 1_234 });
+    const rec = recorder();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]), { requestTimeoutMs: 1_234 });
     await send(app, "POST", "/api/hosts/nas/clone", { repo: "o/r", parent: "/p", evil: 1 });
     await get(app, `/api/hosts/nas/clone/${CLONE_ID}?evil=1`);
     await get(app, "/api/hosts/nas/github/repos?user=alice&evil=1");
@@ -1153,7 +1204,7 @@ describe("clone, repo list and login forwarding", () => {
     await send(app, "POST", "/api/hosts/nas/github/login", { user: "alice", evil: 1 });
     await send(app, "POST", "/api/hosts/nas/github/login", {});
     await get(app, `/api/hosts/nas/github/login/${LOGIN_ID}?evil=1`);
-    expect(r.calls).toEqual([
+    expect(rec.calls).toEqual([
       ["POST", "/api/clone", undefined, { repo: "o/r", parent: "/p" }, 1_234],
       ["GET", `/api/clone/${CLONE_ID}`, undefined, undefined, 1_234],
       ["GET", "/api/github/repos", { user: "alice" }, undefined, 120_000],
@@ -1165,10 +1216,10 @@ describe("clone, repo list and login forwarding", () => {
   });
 
   test("an invalid request gets 400 before any node call", async () => {
-    const r = recorder();
-    const app = hub([hostCfg("nas")], new Map([["nas", r.client]]));
+    const rec = recorder();
+    const app = hub([hostCfg("nas")], new Map([["nas", rec.client]]));
 
-    for (const b of [
+    for (const body of [
       "{bad",
       "[]",
       "{}",
@@ -1176,11 +1227,11 @@ describe("clone, repo list and login forwarding", () => {
       JSON.stringify({ repo: "o/r", parent: "/p", user: "" }),
       JSON.stringify({ repo: 1, parent: "/p" }),
     ]) {
-      expect([b, (await send(app, "POST", "/api/hosts/nas/clone", b)).status]).toEqual([b, 400]);
+      expect([body, (await send(app, "POST", "/api/hosts/nas/clone", body)).status]).toEqual([body, 400]);
     }
 
-    for (const b of ["{bad", "[]", JSON.stringify({ user: "" }), JSON.stringify({ user: 5 })]) {
-      expect([b, (await send(app, "POST", "/api/hosts/nas/github/login", b)).status]).toEqual([b, 400]);
+    for (const body of ["{bad", "[]", JSON.stringify({ user: "" }), JSON.stringify({ user: 5 })]) {
+      expect([body, (await send(app, "POST", "/api/hosts/nas/github/login", body)).status]).toEqual([body, 400]);
     }
 
     const empty = await get(app, "/api/hosts/nas/github/repos?user=");
@@ -1188,25 +1239,25 @@ describe("clone, repo list and login forwarding", () => {
     expect(await empty.json()).toEqual({ error: "user must not be empty" });
 
     for (const id of ["abc", LOGIN_ID.toUpperCase(), `${LOGIN_ID}0`, "..%2Fnode", "0123456789abcdef0123456789abcdeg"]) {
-      const x = await get(app, `/api/hosts/nas/github/login/${id}`);
-      expect([id, x.status]).toEqual([id, 400]);
+      const answer = await get(app, `/api/hosts/nas/github/login/${id}`);
+      expect([id, answer.status]).toEqual([id, 400]);
     }
 
     expect(await (await get(app, "/api/hosts/nas/github/login/abc")).json()).toEqual({ error: "invalid login id" });
     for (const id of ["abc", CLONE_ID.toUpperCase(), `${CLONE_ID}0`, "..%2Fnode"])
       expect([id, (await get(app, `/api/hosts/nas/clone/${id}`)).status]).toEqual([id, 400]);
     expect(await (await get(app, "/api/hosts/nas/clone/abc")).json()).toEqual({ error: "invalid clone id" });
-    expect(r.calls).toEqual([]);
+    expect(rec.calls).toEqual([]);
   });
 
   test("local rejects a bad clone body the same way", async () => {
-    const f = fakeCloner();
+    const stub = fakeCloner();
     const app = createApp({
       sshUsable,
       cfg: { name: "box", hosts: [], roots: ["/srv"] } as unknown as Config,
       instances: localSvc,
       userAuth,
-      cloner: f.cloner,
+      cloner: stub.cloner,
     });
     const bad = JSON.stringify({ repo: "o/r" });
     const local = await send(app, "POST", "/api/hosts/local/clone", bad);
@@ -1230,29 +1281,27 @@ describe("clone, repo list and login forwarding", () => {
     ] as const;
     const a1 = hub([hostCfg("nas")], new Map([["nas", recorder(404, { error: "not found" }).client]]));
 
-    for (const [m, p, b] of paths) {
-      const x = await send(a1, m, `/api/hosts/nas${p}`, b);
-      expect([m, p, x.status, await x.json()]).toEqual([m, p, 404, { error: "not found" }]);
+    for (const [method, route, body] of paths) {
+      const answer = await send(a1, method, `/api/hosts/nas${route}`, body);
+      expect([method, route, answer.status, await answer.json()]).toEqual([method, route, 404, { error: "not found" }]);
     }
 
     const body = { error: "already exists", code: "exists", path: "/p/r" };
     const a2 = hub([hostCfg("nas")], new Map([["nas", recorder(409, body).client]]));
-    const x = await send(a2, "POST", "/api/hosts/nas/clone", { repo: "o/r", parent: "/p" });
-    expect(x.status).toBe(409);
-    expect(await x.json()).toEqual(body);
+    const answer = await send(a2, "POST", "/api/hosts/nas/clone", { repo: "o/r", parent: "/p" });
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toEqual(body);
   });
 
   test("a host failure gives 502 and an unknown host 404", async () => {
     const client: HostClient = {
       ...noStream,
-      call: async () => {
-        throw new HostError("nas", "timeout");
-      },
+      call: () => Promise.reject(new HostError("nas", "timeout")),
     };
     const app = hub([hostCfg("nas")], new Map([["nas", client]]));
-    const r = await send(app, "POST", "/api/hosts/nas/clone", { repo: "o/r", parent: "/p" });
-    expect(r.status).toBe(502);
-    expect(await r.json()).toEqual({ error: "host nas: timeout", host: "nas" });
+    const response = await send(app, "POST", "/api/hosts/nas/clone", { repo: "o/r", parent: "/p" });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "host nas: timeout", host: "nas" });
     expect((await send(app, "POST", "/api/hosts/zzz/clone", { repo: "o/r", parent: "/p" })).status).toBe(404);
   });
 
@@ -1264,7 +1313,7 @@ describe("clone, repo list and login forwarding", () => {
     await send(app, "POST", "/api/hosts/nas/clone", { repo: "secret-org/secret-repo", parent: "/p" });
     await send(app, "POST", "/api/hosts/nas/github/login", { user: "alice" });
     await get(app, "/api/hosts/nas/github/repos?user=alice");
-    expect(logged.filter((l) => l.startsWith("audit"))).toEqual([
+    expect(logged.filter((line) => line.startsWith("audit"))).toEqual([
       "audit user=kir role=admin host=nas POST /api/hosts/nas/clone 202",
       "audit user=kir role=admin host=nas POST /api/hosts/nas/github/login 202",
     ]);
@@ -1272,14 +1321,22 @@ describe("clone, repo list and login forwarding", () => {
   });
 
   test("a response over 1 MiB is still refused with the longer timeouts", async () => {
-    const a = await startNode("nas");
-    const big = createHostClient(a.host, secretAuthorizer(a.secret), {
-      fetch: (async () => new Response(JSON.stringify({ x: "a".repeat(1024 * 1024 + 1) }), { status: 200 })) as any,
+    const primary = await startNode("nas");
+    // The list of repositories that /github/repos answers, with one repository name that is longer than the body limit.
+    const repoGroups = [
+      {
+        owner: "acme",
+        repos: [{ name: "a".repeat(MAX_BODY_BYTES + 1), private: false, pushedAt: "2026-01-01T00:00:00Z" }],
+      },
+    ];
+    const big = createHostClient(primary.host, secretAuthorizer(primary.secret), {
+      fetch: (() =>
+        Promise.resolve(new Response(JSON.stringify(repoGroups), { status: 200 }))) as unknown as typeof fetch,
     });
-    const app = hub([a.host], new Map([["nas", big]]));
-    const r = await get(app, "/api/hosts/nas/github/repos");
-    expect(r.status).toBe(502);
-    expect(await r.json()).toEqual({ error: "host nas: bad response", host: "nas" });
+    const app = hub([primary.host], new Map([["nas", big]]));
+    const response = await get(app, "/api/hosts/nas/github/repos");
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "host nas: bad response", host: "nas" });
   });
 });
 
@@ -1291,42 +1348,45 @@ describe("host list stale flags", () => {
     clients,
   });
   const fakeNode = (body: unknown): HostClient =>
-    ({ call: async () => ({ status: 200, body }) }) as unknown as HostClient;
+    ({ call: () => Promise.resolve({ status: 200, body }) }) as unknown as HostClient;
   const cfgHost = (id: string) =>
     ({ id, name: id, url: "https://localhost:1", auth: { type: "secret", secret: "s" } }) as HostConfig;
   const release = (version: string, checkedAt = new Date().toISOString()) => ({ version, checkedAt });
 
-  async function list(o: {
+  async function list(options: {
     version: string;
-    latest?: { peek: () => any; get: () => Promise<any> };
+    latest?: { peek: () => ReturnType<typeof release> | undefined; get: () => Promise<ReturnType<typeof release>> };
     localClients?: { version?: string }[];
     nodes?: Record<string, HostClient>;
   }) {
-    const nodes = o.nodes ?? {};
+    const nodes = options.nodes ?? {};
     const local = new Hono();
-    local.get("/node", (c) => c.json({ clients: o.localClients ?? [] }));
+    local.get("/node", (context) => context.json({ clients: options.localClients ?? [] }));
     const registry = HostRegistry.memory(Object.keys(nodes).map(cfgHost), new Map(Object.entries(nodes)));
     const api = hostsApi({
       cfg: { name: "box" } as unknown as Config,
       local,
       registry,
-      version: o.version,
-      ...(o.latest ? { latest: o.latest } : {}),
+      version: options.version,
+      ...(options.latest ? { latest: options.latest } : {}),
     });
-    const r = await api.request("/");
-    expect(r.status).toBe(200);
-    return (await r.json()) as any[];
+    const response = await api.request("/");
+    expect(response.status).toBe(200);
+    return (await response.json()) as HostRow[];
   }
 
-  const latest = (version: string) => ({ peek: () => release(version), get: async () => release(version) });
+  const latest = (version: string) => ({
+    peek: () => release(version),
+    get: () => Promise.resolve(release(version)),
+  });
 
   test("the hub older than the latest release is stale with that target", async () => {
-    const l = await list({ version: "0.8.2", latest: latest("0.8.3") });
-    expect(l[0]).toMatchObject({ id: "local", stale: true, target: "0.8.3" });
+    const rows = await list({ version: "0.8.2", latest: latest("0.8.3") });
+    expect(rows[0]).toMatchObject({ id: "local", stale: true, target: "0.8.3" });
   });
   test("the hub at the latest release with an old client is stale", async () => {
-    const l = await list({ version: "0.8.3", latest: latest("0.8.3"), localClients: [{ version: "0.8.2" }] });
-    expect(l[0]).toMatchObject({ stale: true, target: "0.8.3" });
+    const rows = await list({ version: "0.8.3", latest: latest("0.8.3"), localClients: [{ version: "0.8.2" }] });
+    expect(rows[0]).toMatchObject({ stale: true, target: "0.8.3" });
   });
   test("the hub at the latest release without old clients is not stale", async () => {
     expect((await list({ version: "0.8.3", latest: latest("0.8.3") }))[0]).toMatchObject({
@@ -1335,20 +1395,20 @@ describe("host list stale flags", () => {
     });
   });
   test("a dev hub is not stale and its nodes have no target", async () => {
-    const l = await list({ version: "dev", latest: latest("0.8.3"), nodes: { nas: fakeNode(nodeBody("0.1.0")) } });
-    expect(l[0].stale).toBe(false);
-    expect(l[1].stale).toBe(false);
-    expect("target" in l[1]).toBe(false);
+    const rows = await list({ version: "dev", latest: latest("0.8.3"), nodes: { nas: fakeNode(nodeBody("0.1.0")) } });
+    expect(rows[0].stale).toBe(false);
+    expect(rows[1].stale).toBe(false);
+    expect("target" in rows[1]).toBe(false);
   });
   test("a hub that runs a test build is not stale and is no target for its nodes", async () => {
-    const l = await list({
+    const rows = await list({
       version: "0.33.1-test.ssh.5bf4ca1",
       latest: latest("0.33.0"),
       nodes: { nas: fakeNode(nodeBody("0.32.0")) },
     });
-    expect(l[0]).toMatchObject({ id: "local", stale: false, target: "0.33.0" });
-    expect(l[1].stale).toBe(false);
-    expect("target" in l[1]).toBe(false);
+    expect(rows[0]).toMatchObject({ id: "local", stale: false, target: "0.33.0" });
+    expect(rows[1].stale).toBe(false);
+    expect("target" in rows[1]).toBe(false);
   });
   test("a node that runs a test build is judged by its base against the hub release", async () => {
     const nodes = {
@@ -1356,80 +1416,82 @@ describe("host list stale flags", () => {
       same: fakeNode(nodeBody("0.33.0-test.ssh.5bf4ca1")),
       old: fakeNode(nodeBody("0.32.0-test.ssh.5bf4ca1")),
     };
-    const l = await list({ version: "0.33.0", nodes });
-    expect(l.find((h) => h.id === "new")).toMatchObject({ stale: false, target: "0.33.0" });
-    expect(l.find((h) => h.id === "same")).toMatchObject({ stale: false, target: "0.33.0" });
-    expect(l.find((h) => h.id === "old")).toMatchObject({ stale: true, target: "0.33.0" });
+    const rows = await list({ version: "0.33.0", nodes });
+    expect(rowOf(rows, "new")).toMatchObject({ stale: false, target: "0.33.0" });
+    expect(rowOf(rows, "same")).toMatchObject({ stale: false, target: "0.33.0" });
+    expect(rowOf(rows, "old")).toMatchObject({ stale: true, target: "0.33.0" });
   });
   test("a hub and a client that run test builds are not stale against the latest release", async () => {
-    const l = await list({
+    const rows = await list({
       version: "0.33.1-test.ssh.5bf4ca1",
       latest: latest("0.33.0"),
       localClients: [{ version: "0.33.1-test.ssh.5bf4ca1" }],
     });
-    expect(l[0].stale).toBe(false);
+    expect(rows[0].stale).toBe(false);
   });
   test("a node older than the hub is stale with the hub's version as target", async () => {
-    const l = await list({ version: "0.8.3", nodes: { nas: fakeNode(nodeBody("0.8.1")) } });
-    expect(l[1]).toMatchObject({ id: "nas", stale: true, target: "0.8.3" });
+    const rows = await list({ version: "0.8.3", nodes: { nas: fakeNode(nodeBody("0.8.1")) } });
+    expect(rows[1]).toMatchObject({ id: "nas", stale: true, target: "0.8.3" });
   });
   test("a node with only an old client is stale", async () => {
-    const l = await list({ version: "0.8.3", nodes: { nas: fakeNode(nodeBody("0.8.3", [{ version: "0.8.0" }])) } });
-    expect(l[1]).toMatchObject({ stale: true, target: "0.8.3" });
+    const rows = await list({ version: "0.8.3", nodes: { nas: fakeNode(nodeBody("0.8.3", [{ version: "0.8.0" }])) } });
+    expect(rows[1]).toMatchObject({ stale: true, target: "0.8.3" });
   });
   test("a node at the hub's version with no clients is not stale", async () => {
-    const l = await list({ version: "0.8.3", nodes: { nas: fakeNode(nodeBody("0.8.3")) } });
-    expect(l[1]).toMatchObject({ stale: false, target: "0.8.3" });
+    const rows = await list({ version: "0.8.3", nodes: { nas: fakeNode(nodeBody("0.8.3")) } });
+    expect(rows[1]).toMatchObject({ stale: false, target: "0.8.3" });
   });
   test("an offline node is not stale and has no target", async () => {
     const down = {
-      call: async () => {
-        throw new HostError("nas", "unreachable");
-      },
+      call: () => Promise.reject(new HostError("nas", "unreachable")),
     } as unknown as HostClient;
-    const l = await list({ version: "0.8.3", nodes: { nas: down } });
-    expect(l[1]).toMatchObject({ status: "offline", stale: false });
-    expect("target" in l[1]).toBe(false);
+    const rows = await list({ version: "0.8.3", nodes: { nas: down } });
+    expect(rows[1]).toMatchObject({ status: "offline", stale: false });
+    expect("target" in rows[1]).toBe(false);
   });
   test("a node with an unknown version is not stale", async () => {
-    const l = await list({ version: "0.8.3", nodes: { nas: fakeNode(nodeBody("dev", [{ version: "0.8.3+abc" }])) } });
-    expect(l[1].stale).toBe(false);
+    const rows = await list({
+      version: "0.8.3",
+      nodes: { nas: fakeNode(nodeBody("dev", [{ version: "0.8.3+abc" }])) },
+    });
+    expect(rows[1].stale).toBe(false);
   });
   test("the list never waits on GitHub: get never resolves and peek is empty", async () => {
     let calls = 0;
     const l0 = Date.now();
-    const l = await list({
+    const rows = await list({
       version: "0.8.2",
       latest: { peek: () => undefined, get: () => (calls++, new Promise(() => {})) },
     });
     expect(Date.now() - l0).toBeLessThan(1_000);
-    expect(l[0].stale).toBe(false);
-    expect("target" in l[0]).toBe(false);
+    expect(rows[0].stale).toBe(false);
+    expect("target" in rows[0]).toBe(false);
     expect(calls).toBe(1);
   });
   test("a failing get leaves the list normal and starts no unhandled rejection", async () => {
-    const l = await list({
+    const rows = await list({
       version: "0.8.2",
       latest: { peek: () => undefined, get: () => Promise.reject(new Error("offline")) },
     });
-    expect(l[0]).toMatchObject({ id: "local", stale: false });
+    expect(rows[0]).toMatchObject({ id: "local", stale: false });
   });
   test("a fresh cached release starts no refresh; an old one does", async () => {
     let calls = 0;
-    const get = async () => (calls++, release("0.8.3"));
+    const get = () => Promise.resolve((calls++, release("0.8.3")));
     await list({ version: "0.8.2", latest: { peek: () => release("0.8.3"), get } });
     expect(calls).toBe(0);
-    const l = await list({
+    const rows = await list({
       version: "0.8.2",
       latest: { peek: () => release("0.8.3", new Date(Date.now() - 10 * 60_000).toISOString()), get },
     });
     expect(calls).toBe(1);
-    expect(l[0]).toMatchObject({ stale: true, target: "0.8.3" });
+    expect(rows[0]).toMatchObject({ stale: true, target: "0.8.3" });
   });
 });
 
 describe("update record", () => {
-  const upPost = (app: any, p: string) => app.request(p, { method: "POST", headers: JSON_H, body: "{}" });
+  const upPost = async (app: App, route: string) =>
+    await app.request(route, { method: "POST", headers: JSON_H, body: "{}" });
   const hostCfg = (id: string): HostConfig => ({
     id,
     name: id,
@@ -1440,28 +1502,31 @@ describe("update record", () => {
   const newRecord = () => UpdateRecord.load({ stateDir: tmp() });
   const nodeClient = (answers: { status: number; body: unknown }[], version = "1.0.0"): HostClient =>
     ({
-      call: async (m: string, p: string) =>
-        p === "/api/node" ? { status: 200, body: { ok: true, name: "nas", version } } : answers.shift()!,
+      call: (_method: string, route: string) =>
+        Promise.resolve(
+          route === "/api/node" ? { status: 200, body: { ok: true, name: "nas", version } } : defined(answers.shift()),
+        ),
     }) as unknown as HostClient;
-  const entryOf = (r: UpdateRecord, h: string) => r.list().find((e) => e.host === h);
+  const entryOf = (record: UpdateRecord, host: string) => record.list().find((entry) => entry.host === host);
 
   test("a node update writes running with the probed version, and the audit line is unchanged", async () => {
     const record = await newRecord();
     let during: unknown;
     const client = {
-      call: async (_m: string, p: string) => {
-        if (p === "/api/node") return { status: 200, body: { ok: true, name: "nas", version: "1.0.0" } };
+      call: (_method: string, route: string) => {
+        if (route === "/api/node")
+          return Promise.resolve({ status: 200, body: { ok: true, name: "nas", version: "1.0.0" } });
         during = entryOf(record, "nas");
-        return { status: 200, body: { status: "up-to-date", from: "1.0.0", clients: [] } };
+        return Promise.resolve({ status: 200, body: { status: "up-to-date", from: "1.0.0", clients: [] } });
       },
     } as unknown as HostClient;
     const app = hub([hostCfg("nas")], new Map([["nas", client]]), { updates: record });
-    const r = await upPost(app, "/api/hosts/nas/update");
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ status: "up-to-date", from: "1.0.0", clients: [] });
+    const response = await upPost(app, "/api/hosts/nas/update");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "up-to-date", from: "1.0.0", clients: [] });
     expect(during).toMatchObject({ status: "running", from: "1.0.0", startedBy: "kir" });
     expect(entryOf(record, "nas")).toMatchObject({ status: "up-to-date", startedBy: "kir" });
-    expect(logged.filter((l) => l.startsWith("audit"))).toEqual([
+    expect(logged.filter((line) => line.startsWith("audit"))).toEqual([
       "audit user=kir role=admin host=nas POST /api/hosts/nas/update 200",
     ]);
   });
@@ -1504,10 +1569,10 @@ describe("update record", () => {
   test("a host error (502) is recorded as failed", async () => {
     const record = await newRecord();
     const client = {
-      call: async (_m: string, p: string) => {
-        if (p === "/api/node") return { status: 200, body: { version: "1.0.0" } };
-        throw new HostError("nas", "unreachable");
-      },
+      call: (_method: string, route: string) =>
+        route === "/api/node"
+          ? Promise.resolve({ status: 200, body: { version: "1.0.0" } })
+          : Promise.reject(new HostError("nas", "unreachable")),
     } as unknown as HostClient;
     const app = hub([hostCfg("nas")], new Map([["nas", client]]), { updates: record });
     expect((await upPost(app, "/api/hosts/nas/update")).status).toBe(502);
@@ -1517,10 +1582,10 @@ describe("update record", () => {
   test("a node that does not answer the probe starts from unknown", async () => {
     const record = await newRecord();
     const client = {
-      call: async (_m: string, p: string) => {
-        if (p === "/api/node") throw new HostError("nas", "unreachable");
-        return { status: 200, body: { status: "up-to-date", from: "x", clients: [] } };
-      },
+      call: (_method: string, route: string) =>
+        route === "/api/node"
+          ? Promise.reject(new HostError("nas", "unreachable"))
+          : Promise.resolve({ status: 200, body: { status: "up-to-date", from: "x", clients: [] } }),
     } as unknown as HostClient;
     const app = hub([hostCfg("nas")], new Map([["nas", client]]), { updates: record });
     await upPost(app, "/api/hosts/nas/update");
@@ -1544,11 +1609,10 @@ describe("update record", () => {
       status: "running" as const,
     };
     await record.set(first);
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
+    const gate = Promise.withResolvers<undefined>();
     const client = {
-      call: async (_m: string, p: string) => {
-        if (p === "/api/node") return (await gate, { status: 200, body: { version: "1.0.0" } });
+      call: async (_method: string, route: string) => {
+        if (route === "/api/node") return (await gate.promise, { status: 200, body: { version: "1.0.0" } });
         return { status: 409, body: { error: "another update is running on this machine" } };
       },
     } as unknown as HostClient;
@@ -1556,7 +1620,7 @@ describe("update record", () => {
     const pending = upPost(app, "/api/hosts/nas/update");
     await record.set({ ...first, status: "updated", to: "1.0.0", finishedAt: new Date().toISOString() });
     await record.set({ ...first });
-    release();
+    gate.resolve(undefined);
     expect((await pending).status).toBe(409);
     expect(entryOf(record, "nas")).toEqual(first);
   });
@@ -1578,15 +1642,13 @@ describe("update record", () => {
   test("a record that fails to write still lets the update run and answer", async () => {
     const record = await newRecord();
 
-    (record as any).setIf = async () => {
-      throw new Error("disk full");
-    };
+    Reflect.set(record, "setIf", () => Promise.reject(new Error("disk full")));
 
     const client = nodeClient([{ status: 200, body: { status: "up-to-date", from: "1.0.0", clients: [] } }]);
     const app = hub([hostCfg("nas")], new Map([["nas", client]]), { updates: record });
-    const r = await upPost(app, "/api/hosts/nas/update");
-    expect(r.status).toBe(200);
-    expect((await r.json()).status).toBe("up-to-date");
+    const response = await upPost(app, "/api/hosts/nas/update");
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { status: string }).status).toBe("up-to-date");
   });
   test("an answer with an unknown status is recorded as failed", async () => {
     const record = await newRecord();
@@ -1605,7 +1667,9 @@ describe("instance settings routes", () => {
     ca: "p",
     auth: { type: "secret", secret: "s" },
   } as HostConfig;
-  const mkHub = (reply: (m: string, p: string, o: any) => { status: number; body: unknown }, calls: any[] = []) =>
+  /** A call that the hub makes to the fake node: method, path and options. */
+  type NodeCall = [string, string, { json?: unknown; timeoutMs?: number }];
+  const mkHub = (reply: (method: string, route: string) => { status: number; body: unknown }, calls: NodeCall[] = []) =>
     hub(
       [host],
       new Map([
@@ -1613,24 +1677,27 @@ describe("instance settings routes", () => {
           "nas",
           {
             ...noStream,
-            call: async (m: string, p: string, o: any) => (calls.push([m, p, o]), reply(m, p, o)),
+            call: (method: string, route: string, options: NodeCall[2]) => (
+              calls.push([method, route, options]),
+              Promise.resolve(reply(method, route))
+            ),
           },
         ],
       ]),
     );
-  const patch = (app: any, body: unknown, p = `/api/hosts/nas/instances/${ID}`) =>
-    app.request(p, { method: "PATCH", headers: JSON_H, body: JSON.stringify(body) });
+  const patch = async (app: App, body: unknown, route = `/api/hosts/nas/instances/${ID}`) =>
+    await app.request(route, { method: "PATCH", headers: JSON_H, body: JSON.stringify(body) });
   const ok = {
     instance: { ...inst, settings: { createSession: false, spawnMode: "worktree" } },
     previous: { createSession: true, spawnMode: "same-dir" },
   };
 
   test("PATCH forwards the body unchanged and returns the node answer", async () => {
-    const calls: any[] = [];
+    const calls: NodeCall[] = [];
     const app = mkHub(() => ({ status: 200, body: ok }), calls);
-    const r = await patch(app, { createSession: false, spawnMode: "worktree" });
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual(ok);
+    const response = await patch(app, { createSession: false, spawnMode: "worktree" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(ok);
     expect(calls[0][0]).toBe("PATCH");
     expect(calls[0][1]).toBe(`/api/instances/${ID}`);
     expect(calls[0][2].json).toEqual({ createSession: false, spawnMode: "worktree" });
@@ -1638,28 +1705,29 @@ describe("instance settings routes", () => {
   });
   test("PATCH passes applied false from the node to the caller", async () => {
     const body = { ...ok, applied: false };
-    const r = await patch(
+    const response = await patch(
       mkHub(() => ({ status: 200, body })),
       { createSession: false },
     );
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual(body);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(body);
   });
   test("PATCH with a bad body is 400, sends nothing to the node and writes only the generic audit line", async () => {
-    const calls: any[] = [];
+    const calls: NodeCall[] = [];
     const app = mkHub(() => ({ status: 200, body: ok }), calls);
     for (const bad of [{}, { createSession: "no" }, { spawnMode: "elsewhere" }, { other: 1 }])
       expect((await patch(app, bad)).status).toBe(400);
     expect(calls).toEqual([]);
-    expect(logged.filter((l) => l.includes("action=settings"))).toEqual([]);
+    expect(logged.filter((line) => line.includes("action=settings"))).toEqual([]);
     expect(
       logged.filter(
-        (l) => l.startsWith("audit") && l.includes(`PATCH /api/hosts/nas/instances/${ID}`) && l.endsWith(" 400"),
+        (line) =>
+          line.startsWith("audit") && line.includes(`PATCH /api/hosts/nas/instances/${ID}`) && line.endsWith(" 400"),
       ).length,
     ).toBe(4);
   });
   test("PATCH forwards only the parsed fields", async () => {
-    const calls: any[] = [];
+    const calls: NodeCall[] = [];
     await patch(
       mkHub(() => ({ status: 200, body: ok }), calls),
       { spawnMode: "worktree" },
@@ -1668,12 +1736,12 @@ describe("instance settings routes", () => {
   });
   test("PATCH passes a 409 body with code and settings unchanged", async () => {
     const body = { error: "no", code: "settings_refused", settings: { createSession: true, spawnMode: "same-dir" } };
-    const r = await patch(
+    const response = await patch(
       mkHub(() => ({ status: 409, body })),
       { spawnMode: "worktree" },
     );
-    expect(r.status).toBe(409);
-    expect(await r.json()).toEqual(body);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(body);
   });
   test("PATCH rejects a bad instance id with 400", async () => {
     expect(
@@ -1687,33 +1755,33 @@ describe("instance settings routes", () => {
     ).toBe(400);
   });
   test("restart forwards to the node and passes 204", async () => {
-    const calls: any[] = [];
+    const calls: NodeCall[] = [];
     const app = mkHub(() => ({ status: 204, body: null }), calls);
-    const r = await app.request(`/api/hosts/nas/instances/${ID}/restart`, {
+    const response = await app.request(`/api/hosts/nas/instances/${ID}/restart`, {
       method: "POST",
       headers: JSON_H,
       body: "{}",
     });
-    expect(r.status).toBe(204);
+    expect(response.status).toBe(204);
     expect([calls[0][0], calls[0][1]]).toEqual(["POST", `/api/instances/${ID}/restart`]);
   });
   test("the help route forwards, and a node 404 reaches the caller as 404", async () => {
-    const calls: any[] = [];
+    const calls: NodeCall[] = [];
     const app = mkHub(
-      (_m, _p) => ({
+      () => ({
         status: calls.length === 1 ? 200 : 404,
         body: calls.length === 1 ? { createSession: {} } : { error: "not found" },
       }),
       calls,
     );
-    const a = await get(app, "/api/hosts/nas/instance-settings");
-    expect(a.status).toBe(200);
+    const first = await get(app, "/api/hosts/nas/instance-settings");
+    expect(first.status).toBe(200);
     expect(calls[0].slice(0, 2)).toEqual(["GET", "/api/instance-settings"]);
-    const b = await get(app, "/api/hosts/nas/instance-settings");
-    expect(b.status).toBe(404);
+    const second = await get(app, "/api/hosts/nas/instance-settings");
+    expect(second.status).toBe(404);
   });
   test("start forwards createSession and spawnMode to the node", async () => {
-    const calls: any[] = [];
+    const calls: NodeCall[] = [];
     const app = mkHub(() => ({ status: 201, body: inst }), calls);
     await app.request("/api/hosts/nas/instances", {
       method: "POST",
@@ -1725,7 +1793,7 @@ describe("instance settings routes", () => {
   test("a successful PATCH writes one audit line with old and new values", async () => {
     const app = mkHub(() => ({ status: 200, body: ok }));
     await patch(app, { createSession: false, spawnMode: "worktree" });
-    expect(logged.filter((l) => l.includes("action=settings"))).toEqual([
+    expect(logged.filter((line) => line.includes("action=settings"))).toEqual([
       `audit user=kir role=admin host=nas action=settings instance=${ID} want=false,worktree old=true,same-dir new=false,worktree status=200`,
     ]);
   });
@@ -1738,11 +1806,12 @@ describe("instance settings routes", () => {
       mkHub(() => ({ status: 200, body: evil })),
       { createSession: true },
     );
-    const lines = logged.filter((l) => l.includes("action=settings"));
+    const lines = logged.filter((line) => line.includes("action=settings"));
     expect(lines).toEqual([
       `audit user=kir role=admin host=nas action=settings instance=${ID} want=true,? old=true,? new=?,? status=200`,
     ]);
-    expect(lines[0]).not.toMatch(/[\x00-\x1f]|TOKEN|passwd/);
+    expect(Array.from(lines[0], (char) => char.charCodeAt(0)).every((code) => code >= 0x20)).toBe(true);
+    expect(lines[0]).not.toMatch(/TOKEN|passwd/);
   });
   test("a refused change writes one audit line with the result and the status", async () => {
     const body = { error: "x\ny", code: "settings_refused", settings: { createSession: true, spawnMode: "same-dir" } };
@@ -1750,7 +1819,7 @@ describe("instance settings routes", () => {
       mkHub(() => ({ status: 409, body })),
       { spawnMode: "worktree" },
     );
-    expect(logged.filter((l) => l.includes("action=settings"))).toEqual([
+    expect(logged.filter((line) => line.includes("action=settings"))).toEqual([
       `audit user=kir role=admin host=nas action=settings instance=${ID} want=?,worktree old=true,same-dir result=refused status=409`,
     ]);
   });
@@ -1760,7 +1829,7 @@ describe("instance settings routes", () => {
       mkHub(() => ({ status: 409, body })),
       { createSession: false },
     );
-    expect(logged.filter((l) => l.includes("action=settings"))).toEqual([
+    expect(logged.filter((line) => line.includes("action=settings"))).toEqual([
       `audit user=kir role=admin host=nas action=settings instance=${ID} want=false,? old=true,same-dir result=failed status=409`,
     ]);
   });
@@ -1769,7 +1838,7 @@ describe("instance settings routes", () => {
       mkHub(() => ({ status: 500, body: { error: "x\ny", code: "undo_failed" } })),
       { createSession: false, spawnMode: "same-dir" },
     );
-    expect(logged.filter((l) => l.includes("action=settings"))).toEqual([
+    expect(logged.filter((line) => line.includes("action=settings"))).toEqual([
       `audit user=kir role=admin host=nas action=settings instance=${ID} want=false,same-dir old=?,? result=undo_failed status=500`,
     ]);
   });
@@ -1781,15 +1850,13 @@ describe("instance settings routes", () => {
           "nas",
           {
             ...noStream,
-            call: async () => {
-              throw new HostError("nas", "unreachable");
-            },
+            call: () => Promise.reject(new HostError("nas", "unreachable")),
           },
         ],
       ]),
     );
     expect((await patch(app, { spawnMode: "worktree" })).status).toBe(502);
-    expect(logged.filter((l) => l.includes("action=settings"))).toEqual([
+    expect(logged.filter((line) => line.includes("action=settings"))).toEqual([
       `audit user=kir role=admin host=nas action=settings instance=${ID} want=?,worktree status=502`,
     ]);
   });
@@ -1799,17 +1866,15 @@ describe("host list sessions field", () => {
   const cfgHost = (id: string) =>
     ({ id, name: id, url: "https://localhost:1", auth: { type: "secret", secret: "s" } }) as HostConfig;
   const up: HostClient = {
-    call: async () => ({ status: 200, body: { ok: true, version: VERSION, clients: [] } }),
+    call: () => Promise.resolve({ status: 200, body: { ok: true, version: VERSION, clients: [] } }),
   } as unknown as HostClient;
   const down: HostClient = {
-    call: async () => {
-      throw new HostError("pi", "unreachable");
-    },
+    call: () => Promise.reject(new HostError("pi", "unreachable")),
   } as unknown as HostClient;
 
   async function list(sessionsAvailable?: (host: string) => boolean) {
     const local = new Hono();
-    local.get("/node", (c) => c.json({ clients: [] }));
+    local.get("/node", (context) => context.json({ clients: [] }));
     const registry = HostRegistry.memory(
       [cfgHost("nas"), cfgHost("pi")],
       new Map([
@@ -1823,13 +1888,13 @@ describe("host list sessions field", () => {
       registry,
       ...(sessionsAvailable ? { sessionsAvailable } : {}),
     });
-    return (await (await api.request("/")).json()) as any[];
+    return (await (await api.request("/")).json()) as HostRow[];
   }
 
   test("each host has sessions from sessionsAvailable, local included", async () => {
     const asked: string[] = [];
-    const l = await list((h) => (asked.push(h), h !== "nas"));
-    expect(l.map((h) => [h.id, h.status, h.sessions])).toEqual([
+    const rows = await list((host) => (asked.push(host), host !== "nas"));
+    expect(rows.map((row) => [row.id, row.status, row.sessions])).toEqual([
       ["local", "ok", true],
       ["nas", "ok", false],
       ["pi", "offline", true],
@@ -1838,7 +1903,7 @@ describe("host list sessions field", () => {
   });
 
   test("with no sessionsAvailable the field is absent", async () => {
-    const l = await list();
-    expect(l.map((h) => "sessions" in h)).toEqual([false, false, false]);
+    const rows = await list();
+    expect(rows.map((row) => "sessions" in row)).toEqual([false, false, false]);
   });
 });

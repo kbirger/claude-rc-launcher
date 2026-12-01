@@ -11,6 +11,7 @@ import { hostAdminApi } from "../../../src/hosts/api/admin";
 import { createHostClient, hubAuthorizer } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { ensureNodeCert } from "../../../src/hosts/tls";
+import type { Instances } from "../../../src/instances/types";
 import { defined } from "../../support";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "rc-f1-"));
@@ -46,7 +47,7 @@ describe("finding 1: a credential sent to a new host cannot be replayed against 
         return Response.json({});
       },
     });
-    stops.push(() => fake.stop(true));
+    stops.push(() => void fake.stop(true));
 
     // The real host add flow, with no force, so the hub calls the fake host.
     const makeClient = (hostConfig: HostConfig) => createHostClient(hostConfig, hubAuthorizer(hubKey, hostConfig));
@@ -86,12 +87,12 @@ describe("finding 1: a credential sent to a new host cannot be replayed against 
 
     // A real node, trusting this hub, with its own certificate.
     const nodeCert = await ensureNodeCert({ dir: tmp(), names: ["localhost"] });
-    const svc: any = {
+    const svc = {
       list: () => Promise.resolve([]),
       start: () => Promise.resolve({}),
-      stop: async () => {},
+      stop: () => Promise.resolve(),
       logs: () => Promise.resolve(""),
-    };
+    } as unknown as Instances;
     const nodeApp = createNodeApp({
       sshUsable: () => Promise.resolve(true),
       cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,

@@ -264,7 +264,7 @@ describe("host client", () => {
   });
   test("closed port -> unreachable", async () => {
     const harness = await node();
-    harness.stop();
+    await harness.stop();
     expect(await reason(createHostClient(hostFor(harness), tok).call("GET", "/api/node"))).toBe("unreachable");
   });
   test("slow handler -> timeout", async () => {
@@ -305,7 +305,10 @@ describe("host client", () => {
 describe("hub-signed requests", () => {
   const sha = (item: string) => createHash("sha256").update(item).digest("hex");
   const claims = (auth: string) =>
-    JSON.parse(Buffer.from(auth.replace(/^Hub-Proof /, "").split(".")[1], "base64url").toString());
+    JSON.parse(Buffer.from(auth.replace(/^Hub-Proof /, "").split(".")[1], "base64url").toString()) as {
+      bh: string;
+      htm: string;
+    };
 
   async function recording() {
     const harness = await node();

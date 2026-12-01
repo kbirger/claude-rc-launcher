@@ -44,11 +44,11 @@ describe("HostRegistry.onChange", () => {
   });
 
   test("rename notifies, and the entry already has the new name", async () => {
-    const r = await make();
-    await r.add(host("pi"));
+    const registry = await make();
+    await registry.add(host("pi"));
     const seen: string[] = [];
-    r.onChange((e) => seen.push(`${e.type}:${e.id}:${r.get(e.id)?.host.name}`));
-    await r.rename("pi", "Kitchen Pi");
+    registry.onChange((event) => seen.push(`${event.type}:${event.id}:${registry.get(event.id)?.host.name}`));
+    await registry.rename("pi", "Kitchen Pi");
     expect(seen).toEqual(["renamed:pi:Kitchen Pi"]);
   });
 

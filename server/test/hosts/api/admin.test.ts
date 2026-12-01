@@ -12,6 +12,7 @@ import { createHostClient, secretAuthorizer } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { ensureNodeCert } from "../../../src/hosts/tls";
+import type { Instances } from "../../../src/instances/types";
 import { defined } from "../../support";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "rc-admin-"));
@@ -25,12 +26,12 @@ afterAll(() => {
 async function startNode() {
   const sec = generateSecret();
   const cert = await ensureNodeCert({ dir: tmp(), names: ["localhost"] });
-  const svc: any = {
+  const svc = {
     list: () => Promise.resolve([]),
     start: () => Promise.resolve({}),
-    stop: async () => {},
+    stop: () => Promise.resolve(),
     logs: () => Promise.resolve(""),
-  };
+  } as unknown as Instances;
   const app = createNodeApp({
     sshUsable: () => Promise.resolve(true),
     cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,
@@ -43,7 +44,7 @@ async function startNode() {
     tls: { cert: cert.certPem, key: cert.keyPem },
     fetch: app.fetch,
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   return { url: `https://localhost:${server.port}`, cert, secret: sec.secret, stop: () => server.stop(true) };
 }
 
@@ -114,7 +115,7 @@ describe("POST /probe", () => {
     const harness = await setup();
     const response = await harness.post("/probe", { url: harness.node.url });
     expect(response.status).toBe(200);
-    const body = await response.json();
+    const body = (await response.json()) as Record<string, unknown>;
     expect(body.fingerprint).toBe(harness.fp);
     expect(body.names).toContain("localhost");
     expect(body.pem).toBe(harness.node.cert.certPem.trim() + "\n");
@@ -157,7 +158,7 @@ describe("POST / (add)", () => {
       fingerprint: `sha256:${"0".repeat(64)}`,
     });
     expect(response.status).toBe(400);
-    expect((await response.json()).error).toContain("fingerprint does not match");
+    expect(((await response.json()) as { error: string }).error).toContain("fingerprint does not match");
     expect(harness.registry.get("pi")).toBeUndefined();
     expect(existsSync(path.join(harness.stateDir, "managed-hosts.json"))).toBe(false);
   });
@@ -176,7 +177,7 @@ describe("POST / (add)", () => {
   });
   test("an offline node is 502 and nothing is saved", async () => {
     const harness = await setup();
-    harness.node.stop();
+    await harness.node.stop();
     const response = await harness.post("/", { id: "pi", url: harness.node.url, fingerprint: harness.fp });
     expect(response.status).toBe(502);
     expect(harness.registry.get("pi")).toBeUndefined();
@@ -261,7 +262,7 @@ describe("PATCH /:id", () => {
     expect((await patch({ name: "  " })).status).toBe(400);
     const ok = await patch({ name: "KIRSTATION4" });
     expect(ok.status).toBe(200);
-    expect((await ok.json()).name).toBe("KIRSTATION4");
+    expect(((await ok.json()) as { name: string }).name).toBe("KIRSTATION4");
     expect(harness.registry.get("win")?.host.name).toBe("KIRSTATION4");
   });
 });

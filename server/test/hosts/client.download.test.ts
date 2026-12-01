@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { HostConfig } from "../../src/config/parse";
 import { HostError, createHostClient, secretAuthorizer } from "../../src/hosts/client";
+import type { HostClient } from "../../src/hosts/client";
 import { defined } from "../support";
 
 const host: HostConfig = {
@@ -12,6 +13,21 @@ const host: HostConfig = {
   auth: { type: "secret", secret: "s" },
 };
 const mk = (fake: unknown) => createHostClient(host, secretAuthorizer("s"), { fetch: fake as typeof fetch });
+
+/** The init that the client gives to fetch. */
+interface FetchInit {
+  headers: Record<string, string>;
+  method: string;
+  redirect: string;
+  tls: unknown;
+  signal: AbortSignal;
+}
+
+type DownloadOptions = Parameters<NonNullable<HostClient["download"]>>[1];
+
+/** Calls `download` of a client that uses the fake fetch. */
+const download = (fake: unknown, path: string, options?: DownloadOptions) =>
+  defined(mk(fake).download?.(path, options));
 
 const reason = async (promise: Promise<unknown>) => {
   try {
@@ -35,21 +51,22 @@ describe("HostClient.download", () => {
       },
       { highWaterMark: 0 },
     );
-    const harness = await defined(
-      mk(() => Promise.resolve(new Response(body, { headers: { "content-length": "99" } }))).download,
-    )("/api/x/download", { query: { path: "a b" } });
+    const harness = await download(
+      () => Promise.resolve(new Response(body, { headers: { "content-length": "99" } })),
+      "/api/x/download",
+      { query: { path: "a b" } },
+    );
     expect(harness.status).toBe(200);
     expect(harness.body).toBe(body);
     expect(pulls).toBe(0);
   });
 
   test("signs the GET, sends the query, tls options, manual redirect", async () => {
-    const seen: { url: URL; init: any }[] = [];
-    await defined(mk((url: URL, init: any) => Promise.resolve((seen.push({ url, init }), new Response("x")))).download)(
+    const seen: { url: URL; init: FetchInit }[] = [];
+    await download(
+      (url: URL, init: FetchInit) => Promise.resolve((seen.push({ url, init }), new Response("x"))),
       "/p",
-      {
-        query: { path: "a b" },
-      },
+      { query: { path: "a b" } },
     );
     expect(seen[0].url.searchParams.get("path")).toBe("a b");
     expect(seen[0].init.headers.authorization).toBe("Bearer s");
@@ -60,9 +77,10 @@ describe("HostClient.download", () => {
 
   test("does not apply the 1 MB cap", async () => {
     const big = new Uint8Array(2 * 1024 * 1024);
-    const harness = await defined(
-      mk(() => Promise.resolve(new Response(big, { headers: { "content-length": String(big.length) } }))).download,
-    )("/p");
+    const harness = await download(
+      () => Promise.resolve(new Response(big, { headers: { "content-length": String(big.length) } })),
+      "/p",
+    );
     expect(new Uint8Array(await new Response(harness.body).arrayBuffer()).length).toBe(big.length);
   });
 
@@ -73,66 +91,58 @@ describe("HostClient.download", () => {
       );
     };
 
-    expect(await reason(defined(mk(helper).download)("/p"))).toBe("certificate mismatch");
+    expect(await reason(download(helper, "/p"))).toBe("certificate mismatch");
   });
 
   test("maps 401, redirect and refusal", async () => {
-    expect(await reason(defined(mk(() => Promise.resolve(new Response("", { status: 401 }))).download)("/p"))).toBe(
+    expect(await reason(download(() => Promise.resolve(new Response("", { status: 401 })), "/p"))).toBe(
       "rejected our credentials",
     );
     expect(
       await reason(
-        defined(mk(() => Promise.resolve(new Response("", { status: 302, headers: { location: "/x" } }))).download)(
-          "/p",
-        ),
+        download(() => Promise.resolve(new Response("", { status: 302, headers: { location: "/x" } })), "/p"),
       ),
     ).toBe("bad response");
     expect(
-      await reason(
-        defined(
-          mk(() => {
-            return Promise.reject(Object.assign(new Error("x"), { code: "ECONNREFUSED" }));
-          }).download,
-        )("/p"),
-      ),
+      await reason(download(() => Promise.reject(Object.assign(new Error("x"), { code: "ECONNREFUSED" })), "/p")),
     ).toBe("unreachable");
   });
 
   test("passes the abort signal to fetch: aborting aborts the fetch", async () => {
     let fetchSignal: AbortSignal | undefined;
     const ctl = new AbortController();
-    await defined(
-      mk((_u: URL, init: any) => Promise.resolve(((fetchSignal = init.signal), new Response("x")))).download,
-    )("/p", {
-      signal: ctl.signal,
-    });
+    await download(
+      (_url: URL, init: FetchInit) => Promise.resolve(((fetchSignal = init.signal), new Response("x"))),
+      "/p",
+      { signal: ctl.signal },
+    );
     expect(defined(fetchSignal).aborted).toBe(false);
     ctl.abort();
     expect(defined(fetchSignal).aborted).toBe(true);
   });
 
   test("header timeout applies to headers only", async () => {
-    const slow = (_u: URL, init: any) =>
-      new Promise<Response>((_res, rej) =>
+    const slow = (_url: URL, init: FetchInit) =>
+      new Promise<Response>((_resolve, reject) => {
         init.signal.addEventListener("abort", () => {
-          rej(init.signal.reason);
-        }),
-      );
-    expect(await reason(defined(mk(slow).download)("/p", { headerTimeoutMs: 20 }))).toBe("timeout");
+          reject(init.signal.reason as Error);
+        });
+      });
+    expect(await reason(download(slow, "/p", { headerTimeoutMs: 20 }))).toBe("timeout");
     // after headers arrive, the timer is cleared: the stream outlives the timeout
-    let fs: AbortSignal | undefined;
-    const harness = await defined(
-      mk((_u: URL, init: any) => Promise.resolve(((fs = init.signal), new Response("x")))).download,
-    )("/p", {
-      headerTimeoutMs: 20,
-    });
+    let fetchSignal: AbortSignal | undefined;
+    const harness = await download(
+      (_url: URL, init: FetchInit) => Promise.resolve(((fetchSignal = init.signal), new Response("x"))),
+      "/p",
+      { headerTimeoutMs: 20 },
+    );
     await Bun.sleep(60);
-    expect(defined(fs).aborted).toBe(false);
+    expect(defined(fetchSignal).aborted).toBe(false);
     expect(await new Response(harness.body).text()).toBe("x");
   });
 
   test("a response with no body gives body null", async () => {
-    const harness = await defined(mk(() => Promise.resolve(new Response(null, { status: 404 }))).download)("/p");
+    const harness = await download(() => Promise.resolve(new Response(null, { status: 404 })), "/p");
     expect(harness.status).toBe(404);
     expect(harness.body).toBeNull();
   });
@@ -140,9 +150,9 @@ describe("HostClient.download", () => {
 
 describe("HostClient.download details", () => {
   test("asks for identity encoding", async () => {
-    let init: any;
-    await defined(mk((_u: URL, item: any) => Promise.resolve(((init = item), new Response("x")))).download)("/p");
-    expect(init.headers["accept-encoding"]).toBe("identity");
+    let init: FetchInit | undefined;
+    await download((_url: URL, item: FetchInit) => Promise.resolve(((init = item), new Response("x"))), "/p");
+    expect(defined(init).headers["accept-encoding"]).toBe("identity");
   });
 
   test("a fetch error after the caller aborted is thrown without a log line", async () => {
@@ -152,27 +162,21 @@ describe("HostClient.download details", () => {
 
     try {
       const ctl = new AbortController();
-      const helper = (_u: URL, init: any) =>
-        new Promise<Response>((_res, rej) => {
-          const no = () => {
-            rej(new DOMException("aborted", "AbortError"));
+      const helper = (_url: URL, init: FetchInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const abort = () => {
+            reject(new DOMException("aborted", "AbortError"));
           };
 
-          if (init.signal.aborted) no();
-          else init.signal.addEventListener("abort", no);
+          if (init.signal.aborted) abort();
+          else init.signal.addEventListener("abort", abort);
         });
-      const promise = defined(mk(helper).download)("/p", { signal: ctl.signal });
+      const promise = download(helper, "/p", { signal: ctl.signal });
       ctl.abort();
       expect(await reason(promise)).toBe("timeout");
       expect(logs).toEqual([]);
       // Without an abort, a failure is still logged.
-      await reason(
-        defined(
-          mk(() => {
-            return Promise.reject(Object.assign(new Error("x"), { code: "ECONNREFUSED" }));
-          }).download,
-        )("/p"),
-      );
+      await reason(download(() => Promise.reject(Object.assign(new Error("x"), { code: "ECONNREFUSED" })), "/p"));
       expect(logs.length).toBe(1);
     } finally {
       console.error = orig;
@@ -188,11 +192,10 @@ describe("HostClient.download details", () => {
         fetch: ((parsedUrl: URL) =>
           Promise.resolve(((fetched = parsedUrl), new Response("x")))) as unknown as typeof fetch,
       });
-      await defined(hostClient.download)(
-        `/api/instances/0123456789ab/sessions/11111111-2222-3333-4444-555555555555/download`,
-        {
+      await defined(
+        hostClient.download?.(`/api/instances/0123456789ab/sessions/11111111-2222-3333-4444-555555555555/download`, {
           query: { path: name },
-        },
+        }),
       );
       expect(signed).toEqual([defined(fetched).pathname + defined(fetched).search]);
       expect(defined(fetched).searchParams.get("path")).toBe(name);
