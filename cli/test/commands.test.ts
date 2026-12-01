@@ -26,7 +26,7 @@ interface Seen {
   body: string;
 }
 
-function setup(routes: Record<string, () => Response | unknown> = {}) {
+function setup(routes: Record<string, () => unknown> = {}) {
   const seen: Seen[] = [];
   const server = Bun.serve({
     port: 0,
@@ -35,13 +35,13 @@ function setup(routes: Record<string, () => Response | unknown> = {}) {
       const parsedUrl = new URL(req.url);
       const key = `${req.method} ${parsedUrl.pathname}`;
       seen.push({ method: req.method, path: parsedUrl.pathname + parsedUrl.search, body: await req.text() });
-      const route = routes[key];
+      const route = routes[key] as (() => unknown) | undefined;
       if (!route) return Response.json({ error: `no route ${key}` }, { status: 404 });
       const item = route();
       return item instanceof Response ? item : Response.json(item);
     },
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   const credsFile = path.join(tmp(), "credentials.json");
   const creds: Credentials = {
     hub: `http://127.0.0.1:${server.port}`,
@@ -346,7 +346,7 @@ describe("commands", () => {
       arch: "x64",
       sleep: async () => {},
       now: () => 0,
-    } as any;
+    } as unknown as typeof harness.env.sys;
     const outcome = await harness.run("update", "--all-nodes", "--release", "v1.2.3");
     expect(outcome.code).toBe(1);
     expect(harness.seen.map((seen) => `${seen.method} ${seen.path}`)).toEqual([
@@ -395,9 +395,9 @@ describe("clone, repos and gh-login", () => {
     });
   const accepted = () => new Response(JSON.stringify({ id: "job1", path: "/srv/r" }), { status: 202 });
 
-  const seq = (...rs: (() => Response | unknown)[]) => {
+  const seq = (...routes: (() => unknown)[]) => {
     let count = 0;
-    return () => rs[Math.min(count++, rs.length - 1)]();
+    return () => routes[Math.min(count++, routes.length - 1)]();
   };
 
   const err = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status });
@@ -427,7 +427,7 @@ describe("clone, repos and gh-login", () => {
     });
     expect((await harness.run("clone", "o/r", "/srv", "--json", "--force", "--name", "x")).code).toBe(0);
     expect(JSON.parse(defined(harness.seen.at(-1)).body)).toEqual({ path: "/srv/r", name: "x", addTrust: true });
-    expect(JSON.parse(harness.out.join("\n")).id).toBe(ID);
+    expect((JSON.parse(harness.out.join("\n")) as { id: string }).id).toBe(ID);
   });
 
   test("a 428 on the start after a clone tells the user to use --force", async () => {
@@ -643,7 +643,7 @@ describe("clone, repos and gh-login", () => {
       async () => {},
     ).then(
       () => undefined,
-      (value) => value,
+      (value: unknown) => value,
     );
     expect(entry).toBeInstanceOf(ExitError);
     expect([(entry as ExitError).code, (entry as ExitError).message]).toEqual([2, LOGIN_MESSAGE]);
@@ -964,14 +964,14 @@ describe("clone, repos and gh-login", () => {
         () => {},
       ).then(
         () => undefined,
-        (entry) => entry,
+        (entry: unknown) => entry,
       );
       expect((lost as ExitError).message).toBe(
         "cannot reach http://hub: socket closed. The answer did not come back. The change may still be running. Look at the instance list before you try again.",
       );
       const login = await runCommand("settings", [ID], flags, mk(new ExitError(LOGIN_MESSAGE, 2)), () => {}).then(
         () => undefined,
-        (entry) => entry,
+        (entry: unknown) => entry,
       );
       expect([(login as ExitError).code, (login as ExitError).message]).toEqual([2, LOGIN_MESSAGE]);
     });

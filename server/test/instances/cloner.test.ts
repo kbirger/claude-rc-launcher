@@ -34,7 +34,9 @@ interface Call {
 type Ident = typeof id & { uid?: number; gid?: number };
 /** The command behind a setpriv wrapper. */
 const inner = (cmd: string, args: string[]) =>
-  cmd.endsWith("/setpriv") ? { cmd: args[args.indexOf("--") + 1], args: args.slice(args.indexOf("--") + 2) } : { cmd, args };
+  cmd.endsWith("/setpriv")
+    ? { cmd: args[args.indexOf("--") + 1], args: args.slice(args.indexOf("--") + 2) }
+    : { cmd, args };
 
 function setup(
   res: RunResult | ((target: string) => Promise<RunResult>),
@@ -154,7 +156,7 @@ describe("clone", () => {
       return ok;
     });
     const started = await cloner.cloneStart({ repo: "octo/gate", parent: root });
-    expect(started).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), path: join(root, "gate") });
+    expect(started).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/) as string, path: join(root, "gate") });
     expect(await exists(join(root, "gate"))).toBe(true);
     expect(await cloner.cloneStatus(started.id)).toEqual({ state: "running" });
     release();

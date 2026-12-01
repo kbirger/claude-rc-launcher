@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { Mock } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -180,11 +181,13 @@ describe("hub proof", () => {
   });
 
   describe("rejection log", () => {
-    let warn: ReturnType<typeof spyOn>;
+    let warn: Mock<typeof console.warn>;
     beforeEach(() => {
       warn = spyOn(console, "warn").mockImplementation(() => {});
     });
-    afterEach(() => warn.mockRestore());
+    afterEach(() => {
+      warn.mockRestore();
+    });
     const lines = () => warn.mock.calls.map((call: unknown[]) => call.join(" "));
 
     test("clock skew logs one line with the reason and not the token", async () => {

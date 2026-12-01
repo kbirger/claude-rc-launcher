@@ -36,7 +36,7 @@ function fakeHub(handler: (req: Req, other: number) => Response) {
       return handler(item, seen.length);
     },
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   return { url: `http://127.0.0.1:${server.port}`, seen };
 }
 
@@ -139,7 +139,7 @@ describe("hubClient.request", () => {
       },
       now: () => 0,
     });
-    const value = await client.request("GET", "/cli/api/me").catch((error) => error);
+    const value = await client.request("GET", "/cli/api/me").catch((error: unknown) => error);
     expect(value).toBeInstanceOf(ExitError);
     expect(value).toMatchObject({ code: 2, message: 'not signed in or the login expired: run "claude-rc login"' });
   });
@@ -157,7 +157,7 @@ describe("hubClient.request", () => {
       },
       now: () => 0,
     });
-    const value = await client.request("GET", "/cli/api/me").catch((error) => error);
+    const value = await client.request("GET", "/cli/api/me").catch((error: unknown) => error);
     expect(value).toBe(down);
     expect(value).toMatchObject({ code: 1 });
     expect(hub.seen.length).toBe(1);
@@ -172,7 +172,7 @@ describe("hubClient.request", () => {
       },
       now: () => 100,
     });
-    const value = await client.request("GET", "/cli/api/me").catch((error) => error);
+    const value = await client.request("GET", "/cli/api/me").catch((error: unknown) => error);
     expect(value).toMatchObject({ code: 1, message: "cannot reach the identity provider at t: down" });
     expect(hub.seen.length).toBe(0);
   });
@@ -186,7 +186,7 @@ describe("hubClient.request", () => {
       },
       now: () => 0,
     });
-    const value = await client.request("GET", "/cli/api/me").catch((error) => error);
+    const value = await client.request("GET", "/cli/api/me").catch((error: unknown) => error);
     expect(value).toBeInstanceOf(ExitError);
     expect(value).toMatchObject({ code: 1 });
     expect((value as Error).message).toContain("boom");
@@ -224,7 +224,7 @@ describe("hubClient.request", () => {
       renew: (credentials) => Promise.resolve(credentials),
       now: () => 0,
     });
-    const value = await client.request("POST", "/x", {}).catch((error) => error);
+    const value = await client.request("POST", "/x", {}).catch((error: unknown) => error);
     expect(value).toBeInstanceOf(HubError);
     expect(value).toBeInstanceOf(ExitError);
     expect(value).toMatchObject({
@@ -253,7 +253,7 @@ describe("hubClient.request", () => {
     });
     expect(await rejection(client.request("GET", "/cli/api/me"))).toMatchObject({
       code: 1,
-      message: expect.stringContaining("http://127.0.0.1:1"),
+      message: expect.stringContaining("http://127.0.0.1:1") as string,
     });
   });
   test("timeoutMs limits one call only; other calls get no signal", async () => {
@@ -276,7 +276,7 @@ describe("hubClient.request", () => {
     });
     expect(await rejection(client.request("POST", "/cli/api/hosts/a/update", {}, { timeoutMs: 20 }))).toMatchObject({
       code: 1,
-      message: expect.stringContaining("timed out"),
+      message: expect.stringContaining("timed out") as string,
     });
     expect(await client.request("GET", "/cli/api/hosts")).toEqual({ ok: 1 });
     expect(defined(inits[0]).signal).toBeDefined();
@@ -365,9 +365,9 @@ describe("hubClient.stream", () => {
       for await (const _unused of c2.stream("/x")) {
         /* none */
       }
-    })().catch((error) => error);
+    })().catch((error: unknown) => error);
     expect(value).toBeInstanceOf(HubError);
-    expect(value.status).toBe(404);
+    expect((value as HubError).status).toBe(404);
   });
   test("ends on abort", async () => {
     const hub = fakeHub(

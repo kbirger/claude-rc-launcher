@@ -3,7 +3,7 @@ import { makeCtx } from "../../scripts/authentik/api";
 import { ensureApplications } from "../../scripts/authentik/apps";
 import { DEFAULTS } from "../../scripts/authentik/settings";
 import { fakeAuthentik } from "./authentik-fake";
-import { rejection } from "./support";
+import { defined, rejection } from "./support";
 
 const PUBLIC = "https://rc.example.com";
 const empty = (options: Parameters<typeof fakeAuthentik>[0] = {}) =>
@@ -24,7 +24,7 @@ const ctxOf = (returnType: ReturnType<typeof fakeAuthentik>, apply = true) => {
 };
 
 const post = (returnType: ReturnType<typeof fakeAuthentik>, path: string, item = 0) =>
-  returnType.calls.filter((call) => call.method === "POST" && call.path === path)[item]?.body;
+  defined(returnType.calls.filter((call) => call.method === "POST" && call.path === path)[item]?.body);
 
 describe("ensureApplications", () => {
   test("creates the web provider as confidential with a strict redirect to the callback", async () => {
@@ -40,7 +40,7 @@ describe("ensureApplications", () => {
     await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
     const cli = post(harness, "/api/v3/providers/oauth2/", 1);
     expect(cli.client_type).toBe("public");
-    const [entry] = cli.redirect_uris;
+    const [entry] = cli.redirect_uris as { matching_mode: string; url: string }[];
     expect(entry.matching_mode).toBe("regex");
     const re = new RegExp(entry.url);
     expect(re.test("http://127.0.0.1:41234/callback")).toBe(true);
@@ -59,7 +59,7 @@ describe("ensureApplications", () => {
       expect(response.authorization_flow).toBe("flow-default-provider-authorization-implicit-consent");
       expect(response.invalidation_flow).toBe("flow-default-provider-invalidation-flow");
       expect(response.property_mappings).toEqual(
-        expect.arrayContaining(["managed-openid", "managed-email", "managed-profile", "map-1"]),
+        expect.arrayContaining(["managed-openid", "managed-email", "managed-profile", "map-1"]) as string[],
       );
     }
   });
@@ -127,7 +127,7 @@ describe("ensureApplications", () => {
   test("an existing provider without a signing key or flows is repaired", async () => {
     const harness = empty();
     await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
-    delete harness.providers[1].signing_key;
+    Reflect.deleteProperty(harness.providers[1], "signing_key");
     const { ctx } = ctxOf(harness);
     await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
     expect(ctx.changes()).toBe(1);
@@ -148,7 +148,7 @@ describe("ensureApplications", () => {
     const { ctx } = ctxOf(harness);
     await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
     expect(ctx.changes()).toBe(1);
-    expect(harness.apps[0].provider).toBe(harness.providers[0].pk);
+    expect(harness.apps[0].provider).toBe(harness.providers[0].pk as number);
   });
   test("a missing flow stops the creation and makes no write", async () => {
     const harness = empty({ noFlows: true });

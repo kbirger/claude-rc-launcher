@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { MiddlewareHandler } from "hono";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createNodeApp } from "../src/app";
 import type { Config } from "../src/config/parse";
 import { NodeEvents } from "../src/hosts/NodeEvents";
@@ -19,11 +19,13 @@ const instances: any = {
   logs: async () => "log",
   users: async () => ({ selectable: false, default: "svc", users: [{ name: "svc" }] }),
 };
+
 const auth: MiddlewareHandler = async (c, next) => {
   if (c.req.header("authorization") !== "Bearer ok") return c.json({ error: "unauthorized" }, 401);
   c.set("caller" as never, "secret" as never);
   await next();
 };
+
 const app = () => createNodeApp({ sshUsable, cfg, instances, auth });
 const ok = { authorization: "Bearer ok" };
 const json = { ...ok, "content-type": "application/json" };
@@ -49,6 +51,7 @@ describe("node app", () => {
       expect(r.status).toBe(200);
       return ((await r.json()) as { settings: { key: string }[] }).settings.map((setting) => setting.key);
     };
+
     expect(await keys(false)).not.toContain("sshRequests");
     expect(await keys(true)).toContain("sshRequests");
   });
@@ -59,6 +62,7 @@ describe("node app", () => {
   });
   test("/api/update resets the client versions after a client update and not after up-to-date", async () => {
     const run = (report: unknown) => async () => report as any;
+
     const call = async (report: unknown) => {
       let resets = 0;
       const clientVersions = Object.assign(async () => [], { reset: () => void resets++ });
@@ -66,6 +70,7 @@ describe("node app", () => {
       await a.request("/api/update", { method: "POST", headers: json, body: "{}" });
       return resets;
     };
+
     expect(await call({ status: "clients-only", from: "1", clients: [] })).toBe(1);
     expect(await call({ status: "restarting", from: "1", clients: [] })).toBe(1);
     expect(await call({ status: "failed", from: "1", clients: [{ path: "/p", status: "updated" }] })).toBe(1);
@@ -75,7 +80,13 @@ describe("node app", () => {
     let starts = 0;
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const a = createNodeApp({ sshUsable, cfg, instances, auth, clientVersions: async () => (starts++, await gate, [{ path: "/p", version: "1.0.0" }]) });
+    const a = createNodeApp({
+      sshUsable,
+      cfg,
+      instances,
+      auth,
+      clientVersions: async () => (starts++, await gate, [{ path: "/p", version: "1.0.0" }]),
+    });
     const n1 = a.request("/api/node", { headers: ok });
     const n2 = a.request("/api/node", { headers: ok });
     expect((await a.request("/api/instances", { headers: ok })).status).toBe(200);
@@ -85,7 +96,15 @@ describe("node app", () => {
     expect(starts).toBe(2); // sharing one lookup is createClientVersions' job (see updates/updater.test.ts)
   });
   test("a throwing client lookup gives 200 and no clients field", async () => {
-    const a = createNodeApp({ sshUsable, cfg, instances, auth, clientVersions: async () => { throw new Error("boom"); } });
+    const a = createNodeApp({
+      sshUsable,
+      cfg,
+      instances,
+      auth,
+      clientVersions: async () => {
+        throw new Error("boom");
+      },
+    });
     const r = await a.request("/api/node", { headers: ok });
     const body = await r.json();
     expect([r.status, "clients" in body]).toEqual([200, false]);
@@ -95,22 +114,45 @@ describe("node app", () => {
   });
   test("/api/node and instance routes work with auth", async () => {
     const a = app();
-    expect(await (await a.request("/api/node", { headers: ok })).json()).toEqual({ ok: true, name: "pi", version: VERSION, platform: process.platform, clone: false, clients: [] });
+    expect(await (await a.request("/api/node", { headers: ok })).json()).toEqual({
+      ok: true,
+      name: "pi",
+      version: VERSION,
+      platform: process.platform,
+      clone: false,
+      clients: [],
+    });
     expect(await (await a.request("/api/instances", { headers: ok })).json()).toEqual([inst]);
-    expect((await a.request("/api/instances", { method: "POST", headers: json, body: JSON.stringify({ path: "/srv/p" }) })).status).toBe(201);
+    expect(
+      (await a.request("/api/instances", { method: "POST", headers: json, body: JSON.stringify({ path: "/srv/p" }) }))
+        .status,
+    ).toBe(201);
     expect((await a.request(`/api/instances/${ID}`, { method: "DELETE", headers: json })).status).toBe(204);
     expect(await (await a.request(`/api/instances/${ID}/logs`, { headers: ok })).json()).toEqual({ log: "log" });
   });
   test("/api/node reports the service definition when the node has one, and nothing when it has none", async () => {
-    const withDef = createNodeApp({ sshUsable, cfg, instances, auth, definition: () => ({ installed: 1, required: 2 }) });
-    expect(((await (await withDef.request("/api/node", { headers: ok })).json()) as any).definition).toEqual({ installed: 1, required: 2 });
+    const withDef = createNodeApp({
+      sshUsable,
+      cfg,
+      instances,
+      auth,
+      definition: () => ({ installed: 1, required: 2 }),
+    });
+    expect((await (await withDef.request("/api/node", { headers: ok })).json()).definition).toEqual({
+      installed: 1,
+      required: 2,
+    });
     const none = createNodeApp({ sshUsable, cfg, instances, auth, definition: () => undefined });
-    expect("definition" in ((await (await none.request("/api/node", { headers: ok })).json()) as any)).toBe(false);
+    expect("definition" in (await (await none.request("/api/node", { headers: ok })).json())).toBe(false);
   });
   test("/api/users needs auth and returns the info", async () => {
     const a = app();
     expect((await a.request("/api/users")).status).toBe(401);
-    expect(await (await a.request("/api/users", { headers: ok })).json()).toEqual({ selectable: false, default: "svc", users: [{ name: "svc" }] });
+    expect(await (await a.request("/api/users", { headers: ok })).json()).toEqual({
+      selectable: false,
+      default: "svc",
+      users: [{ name: "svc" }],
+    });
   });
   test("no browser surface: /auth/login and / are 404", async () => {
     const a = app();
@@ -121,7 +163,11 @@ describe("node app", () => {
     const a = app();
     const noct = await a.request("/api/instances", { method: "POST", headers: ok, body: "{}" });
     expect(noct.status).toBe(415);
-    const withOrigin = await a.request("/api/instances", { method: "POST", headers: { ...json, origin: "https://evil.example" }, body: JSON.stringify({ path: "/srv/p" }) });
+    const withOrigin = await a.request("/api/instances", {
+      method: "POST",
+      headers: { ...json, origin: "https://evil.example" },
+      body: JSON.stringify({ path: "/srv/p" }),
+    });
     expect(withOrigin.status).toBe(201);
   });
   test("a POST emits an audit line with caller, method, path and status", async () => {
@@ -148,7 +194,10 @@ describe("node app", () => {
     const capp = () => createNodeApp({ sshUsable, cfg, instances, auth, cloner });
     test("need the bearer proof", async () => {
       const a = capp();
-      expect((await a.request("/api/clone", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(401);
+      expect(
+        (await a.request("/api/clone", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }))
+          .status,
+      ).toBe(401);
       expect((await a.request("/api/github/repos")).status).toBe(401);
       expect((await a.request(`/api/clone/${"a".repeat(32)}`)).status).toBe(401);
       expect((await a.request(`/api/github/login/${"a".repeat(32)}`)).status).toBe(401);
@@ -156,22 +205,42 @@ describe("node app", () => {
     test("work with auth, need JSON, and /node says clone: true", async () => {
       const a = capp();
       expect((await (await a.request("/api/node", { headers: ok })).json()).clone).toBe(true);
-      const c = await a.request("/api/clone", { method: "POST", headers: json, body: JSON.stringify({ repo: "o/x", parent: "/srv" }) });
+      const c = await a.request("/api/clone", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ repo: "o/x", parent: "/srv" }),
+      });
       expect([c.status, await c.json()]).toEqual([202, { id: "c".repeat(32), path: "/srv/x" }]);
-      expect((await (await a.request(`/api/clone/${"c".repeat(32)}`, { headers: ok })).json())).toEqual({ state: "running" });
+      expect(await (await a.request(`/api/clone/${"c".repeat(32)}`, { headers: ok })).json()).toEqual({
+        state: "running",
+      });
       const bad = await a.request("/api/clone/xyz", { headers: ok });
       expect([bad.status, await bad.json()]).toEqual([400, { error: "invalid clone id" }]);
       expect((await a.request(`/api/clone/${"b".repeat(32)}`, { headers: ok })).status).toBe(404);
-      expect((await a.request("/api/clone", { method: "POST", headers: { ...ok, "content-type": "text/plain" }, body: "{}" })).status).toBe(415);
+      expect(
+        (
+          await a.request("/api/clone", {
+            method: "POST",
+            headers: { ...ok, "content-type": "text/plain" },
+            body: "{}",
+          })
+        ).status,
+      ).toBe(415);
       expect((await a.request("/api/github/repos", { headers: ok })).status).toBe(200);
-      expect((await (await a.request(`/api/github/login/${"a".repeat(32)}`, { headers: ok })).json())).toEqual({ state: "pending" });
+      expect(await (await a.request(`/api/github/login/${"a".repeat(32)}`, { headers: ok })).json()).toEqual({
+        state: "pending",
+      });
     });
     test("each write is audited once and the audit line holds no login code", async () => {
       const a = capp();
       const r = await a.request("/api/github/login", { method: "POST", headers: json, body: "{}" });
       expect(r.status).toBe(202);
       expect((await r.json()).code).toBe(code);
-      await a.request("/api/clone", { method: "POST", headers: json, body: JSON.stringify({ repo: "o/x", parent: "/srv" }) });
+      await a.request("/api/clone", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ repo: "o/x", parent: "/srv" }),
+      });
       await a.request("/api/github/repos", { headers: ok });
       expect(logged).toEqual([
         "audit caller=secret POST /api/github/login 202",
@@ -188,15 +257,26 @@ describe("node app", () => {
 });
 
 describe("node events route", () => {
-  const mk = (events?: NodeEvents, keepaliveMs?: number) => createNodeApp({ sshUsable, cfg, instances, auth, ...(events ? { events } : {}), ...(keepaliveMs ? { keepaliveMs } : {}) });
+  const mk = (events?: NodeEvents, keepaliveMs?: number) =>
+    createNodeApp({
+      sshUsable,
+      cfg,
+      instances,
+      auth,
+      ...(events ? { events } : {}),
+      ...(keepaliveMs ? { keepaliveMs } : {}),
+    });
+
   const readUntil = async (reader: ReadableStreamDefaultReader<Uint8Array>, re: RegExp) => {
     const dec = new TextDecoder();
     let text = "";
+
     while (!re.test(text)) {
       const { value, done } = await reader.read();
       if (done) break;
       text += dec.decode(value);
     }
+
     return text;
   };
 
@@ -217,7 +297,7 @@ describe("node events route", () => {
     const reader = r.body!.getReader();
     const text = await readUntil(reader, /\n\n/);
     expect(text.startsWith("event: snapshot\ndata: ")).toBe(true);
-    expect(JSON.parse(/data: (.*)/.exec(text)![1]!)).toMatchObject({ version: VERSION, update: null });
+    expect(JSON.parse(/data: (.*)/.exec(text)![1])).toMatchObject({ version: VERSION, update: null });
     await reader.cancel();
   });
 
@@ -229,10 +309,13 @@ describe("node events route", () => {
     const r = await mk(ev).request("/api/events", { headers: ok });
     const reader = r.body!.getReader();
     const text = await readUntil(reader, /"two"[^]*\n\n/);
-    const events = text.trim().split("\n\n").map((b) => ({ event: /event: (.*)/.exec(b)![1], data: JSON.parse(/data: (.*)/.exec(b)![1]!) }));
-    expect(events[0]!.event).toBe("snapshot");
-    expect(events[0]!.data.version).toBe(VERSION);
-    expect(events[0]!.data.update).toMatchObject({ step: "downloading", to: "9.9.9" });
+    const events = text
+      .trim()
+      .split("\n\n")
+      .map((b) => ({ event: /event: (.*)/.exec(b)![1], data: JSON.parse(/data: (.*)/.exec(b)![1]) }));
+    expect(events[0].event).toBe("snapshot");
+    expect(events[0].data.version).toBe(VERSION);
+    expect(events[0].data.update).toMatchObject({ step: "downloading", to: "9.9.9" });
     expect(events.slice(1)).toEqual([
       { event: "log", data: { line: "one", at: "t1" } },
       { event: "log", data: { line: "two", at: "t2" } },
@@ -246,7 +329,9 @@ describe("node events route", () => {
     const reader = r.body!.getReader();
     await readUntil(reader, /\n\n/);
     ev.emit({ type: "step", step: "downloading", to: "1.2.3" });
-    expect(await readUntil(reader, /\n\n/)).toBe(`event: step\ndata: ${JSON.stringify({ step: "downloading", to: "1.2.3" })}\n\n`);
+    expect(await readUntil(reader, /\n\n/)).toBe(
+      `event: step\ndata: ${JSON.stringify({ step: "downloading", to: "1.2.3" })}\n\n`,
+    );
     ev.emit({ type: "log", line: "hello", at: "t" });
     expect(await readUntil(reader, /\n\n/)).toBe(`event: log\ndata: ${JSON.stringify({ line: "hello", at: "t" })}\n\n`);
     await reader.cancel();
@@ -263,6 +348,7 @@ describe("node events route", () => {
     const ev = new NodeEvents();
     const a = mk(ev);
     const open: ReadableStreamDefaultReader<Uint8Array>[] = [];
+
     for (let i = 0; i < 8; i++) {
       const r = await a.request("/api/events", { headers: ok });
       expect(r.status).toBe(200);
@@ -270,17 +356,20 @@ describe("node events route", () => {
       await readUntil(reader, /\n\n/);
       open.push(reader);
     }
+
     const ninth = await a.request("/api/events", { headers: ok });
     expect(ninth.status).toBe(429);
     ev.emit({ type: "log", line: "x", at: "t" });
     for (const reader of open) expect(await readUntil(reader, /\n\n/)).toContain("event: log");
-    await open[0]!.cancel();
+    await open[0].cancel();
     let again: Response | undefined;
+
     for (let i = 0; i < 50; i++) {
       again = await a.request("/api/events", { headers: ok });
       if (again.status === 200) break;
       await Bun.sleep(10);
     }
+
     expect(again!.status).toBe(200);
     await again!.body!.cancel();
     for (const reader of open.slice(1)) await reader.cancel();
@@ -291,14 +380,21 @@ describe("node sessions stream and heartbeat", () => {
   const readUntil = async (reader: ReadableStreamDefaultReader<Uint8Array>, re: RegExp) => {
     const dec = new TextDecoder();
     let text = "";
+
     while (!re.test(text)) {
       const { value, done } = await reader.read();
       if (done) break;
       text += dec.decode(value);
     }
+
     return text;
   };
-  const parse = (block: string) => ({ event: /event: (.*)/.exec(block)![1], data: JSON.parse(/data: (.*)/.exec(block)![1]!) });
+
+  const parse = (block: string) => ({
+    event: /event: (.*)/.exec(block)![1],
+    data: JSON.parse(/data: (.*)/.exec(block)![1]),
+  });
+
   // An instance list that waits, so that the first scan ends when the test says so.
   const gated = () => {
     let release!: () => void;
@@ -306,9 +402,14 @@ describe("node sessions stream and heartbeat", () => {
     const inst2: any = { ...instances, claudeHome: "/nonexistent-claude-home", list: async () => (await gate, []) };
     return { inst2, release };
   };
+
   const fakeSource = () => {
     const calls: string[] = [];
-    const source = { start: () => void calls.push("start"), stop: () => void calls.push("stop"), setActive: (a: boolean) => void calls.push(`active:${a}`) };
+    const source = {
+      start: () => void calls.push("start"),
+      stop: () => void calls.push("stop"),
+      setActive: (a: boolean) => void calls.push(`active:${a}`),
+    };
     return { source, calls };
   };
 
@@ -320,7 +421,11 @@ describe("node sessions stream and heartbeat", () => {
     const reader1 = r1.body!.getReader();
     expect(parse((await readUntil(reader1, /\n\n/)).trim()).data.sessions).toBeNull();
     release();
-    const later = parse((await readUntil(reader1, /event: sessions[^]*\n\n/)).split("\n\n").filter((b) => b.includes("event: sessions"))[0]!);
+    const later = parse(
+      (await readUntil(reader1, /event: sessions[^]*\n\n/))
+        .split("\n\n")
+        .filter((b) => b.includes("event: sessions"))[0],
+    );
     expect(later.data).toMatchObject({ available: true, sessions: [] });
     await reader1.cancel();
     const r2 = await a.request("/api/events", { headers: ok });
@@ -345,7 +450,13 @@ describe("node sessions stream and heartbeat", () => {
 
   test("POST /api/sessions/watch answers 204 and sets the index active", async () => {
     const { source, calls } = fakeSource();
-    const a = createNodeApp({ sshUsable, cfg, instances: { ...instances, claudeHome: "/nonexistent-claude-home" } as any, auth, sessionSource: source });
+    const a = createNodeApp({
+      sshUsable,
+      cfg,
+      instances: { ...instances, claudeHome: "/nonexistent-claude-home" },
+      auth,
+      sessionSource: source,
+    });
     const res = await a.request("/api/sessions/watch", { method: "POST", headers: json, body: "{}" });
     expect(res.status).toBe(204);
     expect(calls).toContain("active:true");
@@ -357,7 +468,9 @@ describe("node sessions stream and heartbeat", () => {
     expect((await a.request("/api/sessions/watch", { method: "POST", headers: json, body: "{}" })).status).toBe(204);
     expect(logged.filter((l) => l.startsWith("audit"))).toEqual([]);
     await a.request("/api/instances", { method: "POST", headers: json, body: JSON.stringify({ path: "/srv/p" }) });
-    expect(logged.filter((l) => l.startsWith("audit")).map((l) => l.replace(/ \d+$/, ""))).toEqual(["audit caller=secret POST /api/instances"]);
+    expect(logged.filter((l) => l.startsWith("audit")).map((l) => l.replace(/ \d+$/, ""))).toEqual([
+      "audit caller=secret POST /api/instances",
+    ]);
   });
 
   test("POST /api/sessions/watch without JSON content type answers 415", async () => {
@@ -371,15 +484,23 @@ describe("node sessions stream and heartbeat", () => {
 
 describe("node audit with the acting user", () => {
   const withAct = (act: unknown) =>
-    createNodeApp({ sshUsable, cfg, instances, auth: async (c, next) => (c.set("caller" as never, "hub" as never), c.set("act" as never, act as never), next()) });
-  const post = (a: ReturnType<typeof withAct>) => a.request("/api/instances", { method: "POST", headers: json, body: JSON.stringify({ path: "/srv/p" }) });
+    createNodeApp({
+      sshUsable,
+      cfg,
+      instances,
+      auth: async (c, next) => (c.set("caller" as never, "hub" as never), c.set("act" as never, act as never), next()),
+    });
+  const post = (a: ReturnType<typeof withAct>) =>
+    a.request("/api/instances", { method: "POST", headers: json, body: JSON.stringify({ path: "/srv/p" }) });
   test("the audit line shows the acting user and role", async () => {
     await post(withAct({ actSub: "kir", actRole: "write" }));
     expect(logged).toContain("audit caller=hub act=kir/write POST /api/instances 201");
   });
   test("an odd name is quoted, so that it cannot add a line", async () => {
     await post(withAct({ actSub: "a\naudit caller=x", actRole: "write" }));
-    expect(logged.filter((l) => l.startsWith("audit"))).toEqual(['audit caller=hub act="a\\naudit caller=x"/write POST /api/instances 201']);
+    expect(logged.filter((l) => l.startsWith("audit"))).toEqual([
+      'audit caller=hub act="a\\naudit caller=x"/write POST /api/instances 201',
+    ]);
   });
   test("a proof with no acting user adds no act field", async () => {
     await post(withAct({}));

@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import { describe, expect, test } from "bun:test";
 import { cliConfigRoute } from "../../../src/auth/api/cli";
 
 const ISS = "https://auth.example.com/o/cli/";

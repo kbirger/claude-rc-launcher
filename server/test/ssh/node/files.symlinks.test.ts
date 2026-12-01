@@ -6,12 +6,12 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
+import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
+import { LinuxSshControl } from "../../../src/platform/linux/LinuxSshControl";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
 import { sshNodeApi } from "../../../src/ssh/api/node";
 import { createPrivateFile, writeNewFile } from "../../../src/ssh/node/files";
-import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
-import { LinuxSshControl } from "../../../src/platform/linux/LinuxSshControl";
 import { rejection } from "../../support";
 
 const BLOB = publicKeyBlob(new Uint8Array(32).fill(7));

@@ -5,6 +5,12 @@ import { join } from "node:path";
 import { fileTrust, isTrustedIn } from "../../../src/platform/linux/trust";
 import { HttpError } from "../../../src/shared/HttpError";
 
+/** The parts of the Claude config file that the tests read. */
+interface Doc {
+  theme?: string;
+  projects: Record<string, { hasTrustDialogAccepted?: boolean; allowedTools?: string[] }>;
+}
+
 let home: string;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "trust-"));
@@ -64,7 +70,7 @@ describe("add", () => {
       },
     });
     await store.add({ home, uid: 1234, gid: 5678 }, "/opt/app");
-    const doc = JSON.parse(await readFile(file(), "utf8"));
+    const doc = JSON.parse(await readFile(file(), "utf8")) as Doc;
     expect(doc.projects["/opt/app"].hasTrustDialogAccepted).toBe(true);
     expect((await stat(file())).mode & 0o777).toBe(0o600);
     expect(calls).toEqual([[1234, 5678]]);
@@ -75,7 +81,7 @@ describe("add", () => {
     await writeFile(file(), JSON.stringify({ theme: "dark", projects: { "/x": { allowedTools: ["a"] } } }));
     await chmod(file(), 0o640);
     await fileTrust({ chown: async () => {} }).add({ home, uid: 1, gid: 1 }, "/x");
-    const doc = JSON.parse(await readFile(file(), "utf8"));
+    const doc = JSON.parse(await readFile(file(), "utf8")) as Doc;
     expect(doc.theme).toBe("dark");
     expect(doc.projects["/x"].allowedTools).toEqual(["a"]);
     expect(doc.projects["/x"].hasTrustDialogAccepted).toBe(true);
@@ -86,7 +92,7 @@ describe("add", () => {
     await writeFile(file(), "{nope");
     const err = await fileTrust({ chown: async () => {} })
       .add({ home, uid: 1, gid: 1 }, "/x")
-      .catch((error) => error);
+      .catch((error: unknown) => error);
     expect(err).toBeInstanceOf(HttpError);
     expect((err as HttpError).status).toBe(500);
     expect(await readFile(file(), "utf8")).toBe("{nope");
@@ -122,7 +128,7 @@ describe("add", () => {
       },
     })
       .add({ home }, "/x")
-      .catch((error) => error);
+      .catch((error: unknown) => error);
     expect(err).toBeInstanceOf(HttpError);
     expect([(err as HttpError).status, (err as HttpError).message]).toEqual([
       500,
@@ -149,7 +155,7 @@ describe("add", () => {
       await writeFile(file(), text);
       const err = await fileTrust({ chown: async () => {} })
         .add({ home, uid: 1, gid: 1 }, "/x")
-        .catch((error) => error);
+        .catch((error: unknown) => error);
       expect((err as HttpError).status).toBe(500);
       expect(await readFile(file(), "utf8")).toBe(text);
     }
@@ -165,7 +171,7 @@ describe("add", () => {
       },
     })
       .add({ home, uid: 1, gid: 1 }, "/x")
-      .catch((error) => error);
+      .catch((error: unknown) => error);
     expect(err).toBe(boom);
     expect(await readdir(home)).toEqual([".claude.json"]);
     expect(await readFile(file(), "utf8")).toBe("{}");
@@ -197,7 +203,7 @@ describe("a .claude.json that is not a regular file", () => {
       },
     }),
   ) {
-    const err = await store.add({ home, uid: 1, gid: 1 }, "/opt").catch((error) => error);
+    const err = await store.add({ home, uid: 1, gid: 1 }, "/opt").catch((error: unknown) => error);
     expect(err).toBeInstanceOf(HttpError);
     expect((err as HttpError).status).toBe(500);
     expect(await readdir(home)).toEqual([".claude.json"]);

@@ -5,9 +5,10 @@ import path from "node:path";
 import { DROPIN_PATH, SshdDropin } from "../../server/src/ssh/node/SshdDropin";
 import { FakeSshd } from "../../server/test/ssh/node/fakesshd";
 import { ExitError } from "../src/creds";
-import { main, type Env } from "../src/index";
+import { main } from "../src/index";
+import type { Env } from "../src/index";
 import { nodeSshd } from "../src/nodesshd";
-import { rejection } from "./support";
+import { rejectionOf } from "./support";
 
 const NEW_LIST = ".ssh/authorized_keys .ssh/authorized_keys.claude-rc";
 
@@ -24,52 +25,54 @@ describe("nodeSshd", () => {
   test("node sshd install prints the result", async () => {
     const fake = new FakeSshd();
     fake.baseList = [".ssh/authorized_keys"];
-    const t = harness(fake);
-    await t.call("install");
-    expect(t.out).toEqual([`installed ${DROPIN_PATH}: AuthorizedKeysFile ${NEW_LIST}`, "sshd was reloaded."]);
-    expect(t.err).toEqual([]);
+    const rig = harness(fake);
+    await rig.call("install");
+    expect(rig.out).toEqual([`installed ${DROPIN_PATH}: AuthorizedKeysFile ${NEW_LIST}`, "sshd was reloaded."]);
+    expect(rig.err).toEqual([]);
   });
 
   test("node sshd as a user that is not root fails and names sudo claude-rc node sshd install", async () => {
     const fake = new FakeSshd();
     fake.root = false;
-    const t = harness(fake);
-    const error = await rejection(t.call("install"));
-    expect(error).toBeInstanceOf(ExitError);
-    expect((error as ExitError).code).toBe(1);
-    expect(t.err).toEqual(["the sshd drop-in needs root. Run: sudo claude-rc node sshd install"]);
+    const rig = harness(fake);
+    const error = await rejectionOf(rig.call("install"), ExitError);
+    expect(error.code).toBe(1);
+    expect(rig.err).toEqual(["the sshd drop-in needs root. Run: sudo claude-rc node sshd install"]);
   });
 
   test("node sshd check exits 1 when sshd does not read the file", async () => {
-    const t = harness();
-    const error = await rejection(t.call("check"));
-    expect((error as ExitError).code).toBe(1);
-    expect(t.out).toEqual(["sshd does not read .ssh/authorized_keys.claude-rc. Run: sudo claude-rc node sshd install"]);
+    const rig = harness();
+    const error = await rejectionOf(rig.call("check"), ExitError);
+    expect(error.code).toBe(1);
+    expect(rig.out).toEqual([
+      "sshd does not read .ssh/authorized_keys.claude-rc. Run: sudo claude-rc node sshd install",
+    ]);
   });
 
   test("node sshd with an unknown word prints the usage", async () => {
     for (const args of [["bogus"], [], ["install", "extra"]]) {
-      const t = harness();
-      const error = await rejection(t.call(...args));
-      expect((error as ExitError).code).toBe(2);
-      expect(t.err).toEqual(["usage: claude-rc node sshd install|check|remove"]);
-      expect(t.fake.calls).toEqual([]);
+      const rig = harness();
+      const error = await rejectionOf(rig.call(...args), ExitError);
+      expect(error.code).toBe(2);
+      expect(rig.err).toEqual(["usage: claude-rc node sshd install|check|remove"]);
+      expect(rig.fake.calls).toEqual([]);
     }
   });
 
   test("node sshd on another platform says Linux only", async () => {
-    const t = harness();
-    const error = await rejection(
+    const rig = harness();
+    const error = await rejectionOf(
       nodeSshd({
         args: ["check"],
         out: () => {},
-        err: (line) => t.err.push(line),
-        dropin: t.dropin,
+        err: (line) => rig.err.push(line),
+        dropin: rig.dropin,
         platform: "win32",
       }),
+      ExitError,
     );
-    expect((error as ExitError).code).toBe(1);
-    expect(t.err).toEqual(["the sshd drop-in works on Linux only"]);
+    expect(error.code).toBe(1);
+    expect(rig.err).toEqual(["the sshd drop-in works on Linux only"]);
   });
 });
 
@@ -78,8 +81,8 @@ describe("claude-rc node sshd", () => {
     const credsFile = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-sshd-")), "none.json");
     const env: Env = {
       credsFile,
-      open: async () => {},
-      readLine: async () => "",
+      open: () => Promise.resolve(),
+      readLine: () => Promise.resolve(""),
       sshdDropin: new SshdDropin(fake, { command: "claude-rc node sshd" }),
     };
     const out: string[] = [];

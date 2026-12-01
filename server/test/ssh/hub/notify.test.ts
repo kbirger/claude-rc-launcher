@@ -80,30 +80,30 @@ describe("createRequestNotifier", () => {
   }
 
   test("names the instance when the lookup finds it", async () => {
-    const { sent } = run(async () => [{ id: "inst1", name: "work" }]);
+    const { sent } = run(() => Promise.resolve([{ id: "inst1", name: "work" }]));
     await settle();
-    expect(sent.map((m) => m.body)).toEqual(["nas on work, 30 min"]);
+    expect(sent.map((message) => message.body)).toEqual(["nas on work, 30 min"]);
   });
 
   test("falls back to the id when the lookup fails", async () => {
     const { sent, errors } = run(() => Promise.reject(new Error("down")));
     await settle();
-    expect(sent.map((m) => m.body)).toEqual(["nas on inst1, 30 min"]);
+    expect(sent.map((message) => message.body)).toEqual(["nas on inst1, 30 min"]);
     expect(errors).toEqual(["down"]);
   });
 
   test("falls back to the id when the lookup times out", async () => {
     const { sent } = run(() => new Promise(() => {}));
     await settle();
-    expect(sent.map((m) => m.body)).toEqual(["nas on inst1, 30 min"]);
+    expect(sent.map((message) => message.body)).toEqual(["nas on inst1, 30 min"]);
   });
 
   test("falls back to the id when the instance is not found or the node is unknown", async () => {
-    const other = run(async () => [{ id: "other", name: "x" }]);
+    const other = run(() => Promise.resolve([{ id: "other", name: "x" }]));
     const unknown = run(() => undefined);
     await settle();
-    expect(other.sent.map((m) => m.body)).toEqual(["nas on inst1, 30 min"]);
-    expect(unknown.sent.map((m) => m.body)).toEqual(["nas on inst1, 30 min"]);
+    expect(other.sent.map((message) => message.body)).toEqual(["nas on inst1, 30 min"]);
+    expect(unknown.sent.map((message) => message.body)).toEqual(["nas on inst1, 30 min"]);
   });
 });
 
@@ -115,7 +115,7 @@ describe("plain text", () => {
 
   test("the cut never splits a surrogate pair", () => {
     const text = requestMessage(grant({ reason: "\u{1F600}".repeat(130) }), target, "work").body;
-    const reason = text.split(": ")[1]!;
+    const reason = text.split(": ")[1];
     expect(Array.from(reason)).toHaveLength(120);
     expect(reason).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
   });
@@ -141,7 +141,9 @@ describe("createRequestNotifier with a grant that is answered during the lookup"
   test("a slow lookup and a deny in between send only the close push", async () => {
     const sent: PushMessage[] = [];
     let pending = true;
+
     let release: (list: { id: string; name: string }[]) => void = () => {};
+
     const notify = createRequestNotifier({
       send: (message) => sent.push(message),
       isPending: () => pending,
@@ -155,7 +157,7 @@ describe("createRequestNotifier with a grant that is answered during the lookup"
     sent.push(closeMessage(grant()));
     release([{ id: "inst1", name: "work" }]);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(sent.map((m) => m.close === true)).toEqual([true]);
+    expect(sent.map((message) => message.close === true)).toEqual([true]);
   });
 });
 
@@ -204,7 +206,7 @@ describe("maintenanceMessage", () => {
   });
 
   test("the maintenance body has no control characters, and a failed send goes to onError", async () => {
-    const odd = { ...target, id: "na\ns\u202e" } as Target;
+    const odd = { ...target, id: "na\ns\u202e" };
     expect(maintenanceMessage(work("install"), odd).body).toBe("na s : put the key line back");
     const errors: string[] = [];
     createMaintenanceNotifier({

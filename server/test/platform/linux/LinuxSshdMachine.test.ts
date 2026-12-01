@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LinuxSshdMachine } from "../../../src/platform/linux/LinuxSshdMachine";
 import type { CommandResult } from "../../../src/ssh/node/SshdDropin";
+import { rejectsWith } from "../../support";
 
 const SSHD = "/usr/sbin/sshd";
 const OK: CommandResult = { code: 0, stdout: "", stderr: "" };
@@ -110,7 +111,7 @@ describe("LinuxSshdMachine", () => {
     const path = join(dir, "49-claude-rc.conf");
     await symlink(target, path);
 
-    await expect(machine(recorder().run).writeFile(path, "new\n")).rejects.toThrow(/link/);
+    await rejectsWith(machine(recorder().run).writeFile(path, "new\n"), /link/);
     expect(await readFile(target, "utf8")).toBe("target\n");
     expect((await lstat(path)).isSymbolicLink()).toBe(true);
     expect(await leftovers(dir)).toEqual([]);
@@ -124,8 +125,8 @@ describe("LinuxSshdMachine", () => {
     await symlink(real, folder);
     const box = machine(recorder().run);
 
-    await expect(box.writeFile(join(folder, "49-claude-rc.conf"), "new\n")).rejects.toThrow(/link/);
-    await expect(box.removeFile(join(folder, "49-claude-rc.conf"))).rejects.toThrow(/link/);
+    await rejectsWith(box.writeFile(join(folder, "49-claude-rc.conf"), "new\n"), /link/);
+    await rejectsWith(box.removeFile(join(folder, "49-claude-rc.conf")), /link/);
     expect(await readFile(join(real, "49-claude-rc.conf"), "utf8")).toBe("keep\n");
     expect(await leftovers(real)).toEqual([]);
   });
@@ -135,7 +136,7 @@ describe("LinuxSshdMachine", () => {
     await mkdir(path);
     await writeFile(join(path, "inside"), "x");
 
-    await expect(machine(recorder().run).writeFile(path, "new\n")).rejects.toThrow();
+    await rejectsWith(machine(recorder().run).writeFile(path, "new\n"));
     expect(await leftovers(dir)).toEqual([]);
   });
 
@@ -194,7 +195,7 @@ describe("LinuxSshdMachine", () => {
 
   test("the default runner refuses to run under test", async () => {
     const box = new LinuxSshdMachine({ findSshd: () => SSHD, isRoot: () => false });
-    await expect(box.sshdTest()).rejects.toThrow(/run/);
-    await expect(box.reloadSshd()).rejects.toThrow(/run/);
+    await rejectsWith(box.sshdTest(), /run/);
+    await rejectsWith(box.reloadSshd(), /run/);
   });
 });

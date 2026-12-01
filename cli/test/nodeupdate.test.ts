@@ -102,7 +102,7 @@ async function update(sys: Sys, flags: Record<string, unknown> = {}) {
 const fails = async (promise: Promise<unknown>) =>
   (await promise.then(
     () => undefined,
-    (entry) => entry,
+    (entry: unknown) => entry,
   )) as ExitError | undefined;
 const sudoCalls = (calls: string[]) => calls.filter((call) => call.startsWith("sudo ")).map((call) => call.slice(5));
 

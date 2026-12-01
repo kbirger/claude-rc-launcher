@@ -4,6 +4,7 @@ import { VERSION } from "../../server/src/shared/version";
 import { ExitError } from "../src/creds";
 import { main } from "../src/index";
 import type { Env } from "../src/index";
+import { realSys } from "../src/nodesetup";
 import type { Sys } from "../src/nodesetup";
 import { selfUpdate } from "../src/update";
 import { defined } from "./support";
@@ -97,7 +98,7 @@ async function update(sys: Sys, flags: Record<string, unknown> = {}) {
 const fails = async (promise: Promise<unknown>) =>
   (await promise.then(
     () => undefined,
-    (entry) => entry,
+    (entry: unknown) => entry,
   )) as ExitError | undefined;
 const changes = (calls: string[]) => calls.filter((call) => /^(sudo|run) (cp|install|mv|rm) /.test(call));
 
@@ -400,14 +401,12 @@ describe("claude-rc update", () => {
 
 describe("realSys.run", () => {
   test("kills a command that runs past the timeout and reports a failure", () => {
-    const { realSys } = require("../src/nodesetup") as typeof import("../src/nodesetup");
     const item = Date.now();
     const outcome = realSys.run(["sleep", "5"], { timeoutMs: 200 });
     expect(outcome.code).not.toBe(0);
     expect(Date.now() - item).toBeLessThan(3000);
   });
   test("returns stderr", () => {
-    const { realSys } = require("../src/nodesetup") as typeof import("../src/nodesetup");
     const outcome = realSys.run(["sh", "-c", "echo oops >&2; exit 3"]);
     expect(outcome).toMatchObject({ code: 3, stderr: "oops\n" });
   });

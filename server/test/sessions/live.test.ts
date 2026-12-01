@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HostPlatform } from "../../src/shared/HostPlatform";
 import { findSessionProcess, findSessionSocket, readLiveSessions, statStartTime } from "../../src/sessions/live";
 import type { LiveFs, ProcReads } from "../../src/sessions/live";
+import { HostPlatform } from "../../src/shared/HostPlatform";
 import { defined } from "../support";
 
 const HOME = "/h";

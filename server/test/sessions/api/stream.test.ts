@@ -1,5 +1,6 @@
+import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { describe, expect, test } from "bun:test";
-import { Hono, type MiddlewareHandler } from "hono";
 import { createApp } from "../../../src/app";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config } from "../../../src/config/parse";
@@ -22,24 +23,33 @@ const tick = async (n = 3) => {
 const readUntil = async (reader: ReadableStreamDefaultReader<Uint8Array>, re: RegExp) => {
   const dec = new TextDecoder();
   let text = "";
+
   while (!re.test(text)) {
     const { value, done } = await reader.read();
     if (done) break;
     text += dec.decode(value);
   }
+
   return text;
 };
 
-const part = (id: string, status: HostPart["host"]["status"] = "ok"): HostPart => ({ host: { id, name: id.toUpperCase(), status }, rows: [] });
+const part = (id: string, status: HostPart["host"]["status"] = "ok"): HostPart => ({
+  host: { id, name: id.toUpperCase(), status },
+  rows: [],
+});
 
 function fakeStore() {
   const subs = new Set<(c: StoreChange) => void>();
-  let answer = { sessions: [], hosts: [part("local").host] } as { sessions: never[]; hosts: HostPart["host"][] };
+  let answer = { sessions: [], hosts: [part("local").host] };
   return {
     answer: () => answer,
     setAnswer: (a: typeof answer) => void (answer = a),
     subscribe: (fn: (c: StoreChange) => void) => (subs.add(fn), () => void subs.delete(fn)),
-    emit: (c: StoreChange) => subs.forEach((f) => f(c)),
+    emit: (c: StoreChange) => {
+      subs.forEach((f) => {
+        f(c);
+      });
+    },
     count: () => subs.size,
   };
 }
@@ -51,7 +61,7 @@ function setup() {
   const timers = fakeTimers();
   const app = new Hono();
   trackStreams(app);
-  app.get("/s", sessionsStream({ store: store as never, viewers, keepaliveMs: 1_000, timers }));
+  app.get("/s", sessionsStream({ store: store, viewers, keepaliveMs: 1_000, timers }));
   const open = async () => (await app.request("/s")).body!.getReader();
   return { store, counts, timers, open };
 }
@@ -134,11 +144,22 @@ describe("sessionsStream", () => {
 });
 
 describe("the sessions stream in createApp", () => {
-  const cfg = { mode: "hub", name: "hub", port: 1, host: "x", publicUrl: "https://h.example", roots: ["/tmp"], hosts: [], stateDir: "/tmp/sessionsstream-test" } as unknown as Config;
+  const cfg = {
+    mode: "hub",
+    name: "hub",
+    port: 1,
+    host: "x",
+    publicUrl: "https://h.example",
+    roots: ["/tmp"],
+    hosts: [],
+    stateDir: "/tmp/sessionsstream-test",
+  } as unknown as Config;
+
   const ok: MiddlewareHandler = async (c, next) => {
     c.set("user" as never, { sub: "u1", name: "Ann", username: "ann", role: "read" } as never);
     await next();
   };
+
   const userAuth: UserAuthStrategy = { middleware: ok };
   const instances: any = { list: async () => [] };
 
@@ -147,7 +168,10 @@ describe("the sessions stream in createApp", () => {
     const source: ChangeSource = { start: () => {}, stop: () => {}, setActive: (a) => void active.push(a) };
     const sessionIndex = new SessionIndex({ instances, catalog: new SessionCatalog({}), source });
     const presenceSubs = new Set<(p: Presence) => void>();
-    const presence = { list: (): Presence[] => [], onChange: (f: (p: Presence) => void) => (presenceSubs.add(f), () => void presenceSubs.delete(f)) };
+    const presence = {
+      list: (): Presence[] => [],
+      onChange: (f: (p: Presence) => void) => (presenceSubs.add(f), () => void presenceSubs.delete(f)),
+    };
     const updates = { list: () => [], onChange: () => () => {} };
     const app = createApp({
       sshUsable,
@@ -158,22 +182,40 @@ describe("the sessions stream in createApp", () => {
       presence,
       updates: updates as never,
       watchTimers: fakeTimers(),
-      cli: { issuer: "https://i", clientId: "c", auth: ok, makeClient: (() => undefined) as never, enrollment: { hubKeys: [] } },
+      cli: {
+        issuer: "https://i",
+        clientId: "c",
+        auth: ok,
+        makeClient: (() => undefined) as never,
+        enrollment: { hubKeys: [] },
+      },
     });
     return { app, active };
   }
 
   test("a presence change gives a host event", async () => {
     const presenceSubs = new Set<(p: Presence) => void>();
-    const presence = { list: (): Presence[] => [], onChange: (f: (p: Presence) => void) => (presenceSubs.add(f), () => void presenceSubs.delete(f)) };
+    const presence = {
+      list: (): Presence[] => [],
+      onChange: (f: (p: Presence) => void) => (presenceSubs.add(f), () => void presenceSubs.delete(f)),
+    };
     const nas = { id: "nas", name: "NAS", url: "https://nas:1", auth: { type: "secret", secret: "x" } };
-    const app = createApp({ sshUsable, cfg: { ...cfg, hosts: [nas] } as Config, instances, userAuth, presence, hostClients: new Map([["nas", { call: async () => ({ status: 204, body: null }) } as never]]) });
+    const app = createApp({
+      sshUsable,
+      cfg: { ...cfg, hosts: [nas] } as Config,
+      instances,
+      userAuth,
+      presence,
+      hostClients: new Map([["nas", { call: async () => ({ status: 204, body: null }) } as never]]),
+    });
     const reader = (await app.request("/api/sessions/events")).body!.getReader();
     await readUntil(reader, /\n\n/);
     const p: Presence = { host: "nas", status: "offline", at: "t" };
     for (const f of presenceSubs) f(p);
     const text = await readUntil(reader, /event: host\ndata: .*\n\n/);
-    expect(text).toContain(`event: host\ndata: ${JSON.stringify({ host: { id: "nas", name: "NAS", status: "offline", error: "offline" }, rows: [] })}\n\n`);
+    expect(text).toContain(
+      `event: host\ndata: ${JSON.stringify({ host: { id: "nas", name: "NAS", status: "offline", error: "offline" }, rows: [] })}\n\n`,
+    );
     await reader.cancel();
   });
 

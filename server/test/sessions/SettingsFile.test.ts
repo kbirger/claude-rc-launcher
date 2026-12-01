@@ -3,8 +3,8 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ClaudeSettings } from "../../src/sessions/ClaudeSettings";
-import { HostPlatform } from "../../src/shared/HostPlatform";
 import { SettingsError, SettingsFile } from "../../src/sessions/SettingsFile";
+import { HostPlatform } from "../../src/shared/HostPlatform";
 import { defined } from "../support";
 
 let home: string;

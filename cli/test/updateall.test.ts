@@ -108,7 +108,7 @@ function fakeHub(hosts: Host[], nodes: Record<string, Node>) {
       const list = node.versions ?? [];
       const value = polls[id] ?? 0;
       polls[id] = value + 1;
-      const error = list[Math.min(value, list.length - 1)];
+      const error = list[Math.min(value, list.length - 1)] as (typeof list)[number] | undefined;
       if (error === undefined) return Promise.reject(new ExitError("cannot reach hub: connection refused", 1));
       if (error instanceof Error) return Promise.reject(error);
       return Promise.resolve({ ok: true, name: id, version: error });
@@ -338,15 +338,15 @@ describe("updateAll", () => {
     sys.sys.execPath = "/home/me/src/bun";
     const out: string[] = [];
     const value = await updateAll({
-      flags: { "all-nodes": true } as any,
+      flags: { "all-nodes": true },
       hub: hub.hub,
       out: (line) => out.push(line),
       sys: sys.sys,
     }).then(
       () => undefined,
-      (element) => element,
+      (element: unknown) => element,
     );
-    expect(value?.code).toBe(1);
+    expect((value as ExitError | undefined)?.code).toBe(1);
     expect(out.join("\n")).toContain("failed (claude-rc update works on the installed binary only");
   });
 
@@ -391,8 +391,8 @@ describe("updateAll", () => {
 
   test("--json prints the rows as JSON", async () => {
     const outcome = await run(ALL, GOOD, { json: true });
-    const rows = JSON.parse(defined(outcome.out.at(-1)));
-    expect(rows.map((row: { machine: string }) => row.machine)).toEqual(["alpha", "beta", "local", "client"]);
+    const rows = JSON.parse(defined(outcome.out.at(-1))) as { machine: string; status: string }[];
+    expect(rows.map((row) => row.machine)).toEqual(["alpha", "beta", "local", "client"]);
     expect(rows[0].status).toBe("updated");
   });
 });
@@ -457,16 +457,24 @@ async function runLive(opts: {
   const events: string[] = [];
   // The 3 s wait for the stream is real here (short), so a stream that answers late wins the race. Other sleeps are instant.
   const baseSleep = sys.sys.sleep;
-  sys.sys.sleep = async (ms) =>
-    ms === 3000 ? void (await new Promise((resolve) => setTimeout(resolve, 300))) : baseSleep(ms);
+
+  sys.sys.sleep = async (ms) => {
+    if (ms === 3000) await new Promise((resolve) => setTimeout(resolve, 300));
+    else await baseSleep(ms);
+  };
+
   const out: string[] = [];
   const err: string[] = [];
   const opens: { aborted: () => boolean }[] = [];
   const queues: ((ev: { event: string; data: string } | "end") => void)[] = [];
-  const hubAny = hub.hub as any;
-  const baseRequest = hubAny.request.bind(hubAny);
+  const hubMock = hub.hub as unknown as {
+    request: (method: string, path: string, ...rest: unknown[]) => Promise<unknown>;
+    stream: (path: string, options?: { signal?: AbortSignal }) => unknown;
+  };
 
-  hubAny.request = async (method: string, value: string, ...rest: unknown[]) => {
+  const baseRequest = hubMock.request.bind(hubMock);
+
+  hubMock.request = async (method: string, value: string, ...rest: unknown[]) => {
     if (method === "POST") events.push(`post ${value}`);
     const response = await baseRequest(method, value, ...rest);
     const match = /^\/cli\/api\/hosts\/([^/]+)\/update$/.exec(value);
@@ -481,7 +489,7 @@ async function runLive(opts: {
 
   let count = 0;
 
-  hubAny.stream = (_path: string, options?: { signal?: AbortSignal }) => {
+  hubMock.stream = (_path: string, options?: { signal?: AbortSignal }) => {
     const script = opts.scripts[Math.min(count++, opts.scripts.length - 1)];
     opens.push({ aborted: () => !!options?.signal?.aborted });
     const pending: ({ event: string; data: string } | "end")[] = [];
@@ -581,7 +589,7 @@ describe("updateAll live output", () => {
     const live = await runLive({ scripts: [[]], onPost: lines, json: true });
     expect(live.err).toEqual(["[alpha] downloading", "[alpha] installing", "[beta] verifying", "[local] restarting"]);
     expect(live.out.some((item) => /^\[(alpha|beta|local)\] /.test(item))).toBe(false);
-    expect(JSON.parse(live.out.join("\n")).map((row: { machine: string }) => row.machine)).toEqual([
+    expect((JSON.parse(live.out.join("\n")) as { machine: string }[]).map((row) => row.machine)).toEqual([
       "alpha",
       "beta",
       "local",
@@ -678,7 +686,7 @@ describe("updateAll live output: safety and scope", () => {
 
   test("the log watcher stops at once when the run ends during its wait, without waiting for the sleep", async () => {
     const stream = async function* () {
-      yield { event: "log", data: "{}" };
+      yield await Promise.resolve({ event: "log", data: "{}" });
     };
 
     const hub = { stream: () => stream() } as unknown as HubClient;

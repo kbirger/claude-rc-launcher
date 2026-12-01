@@ -205,7 +205,8 @@ describe("UpdateRecord", () => {
     await updateRecord.set(entry());
     await updateRecord.set(entry({ host: "b" }));
     expect((await readdir(dir)).filter((item) => item.endsWith(".tmp"))).toEqual([]);
-    expect(JSON.parse(await readFile(path.join(dir, "updates.json"), "utf8")).updates).toHaveLength(2);
+    const saved = JSON.parse(await readFile(path.join(dir, "updates.json"), "utf8")) as { updates: unknown[] };
+    expect(saved.updates).toHaveLength(2);
   });
 });
 

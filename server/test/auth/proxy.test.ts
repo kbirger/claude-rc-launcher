@@ -1,10 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import type { Hono, MiddlewareHandler } from "hono";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
+import { describe, expect, test } from "bun:test";
 import { createApp } from "../../src/app";
 import { createJwtVerifier } from "../../src/auth/jwt";
 import { proxyJwtUserAuth } from "../../src/auth/proxy";
 import { parseConfig } from "../../src/config/parse";
 import type { Config, ProxyJwtUserAuth } from "../../src/config/parse";
+import type { Instances } from "../../src/instances/types";
 import { LINUX_CONFIG_DEFAULTS } from "../../src/platform/linux/config";
 import { DEFAULT_ROLES } from "../../src/roles";
 
@@ -12,7 +14,7 @@ const ISS = "https://auth.example.com/o/proxy/";
 const AUD = "rc-proxy";
 const HEADER = "X-authentik-jwt";
 const cfg = { publicUrl: "https://rc.example.com", roots: [], hosts: [] } as unknown as Config;
-const instances: any = { list: () => Promise.resolve([]), start: () => Promise.resolve({}) };
+const instances = { list: () => Promise.resolve([]), start: () => Promise.resolve({}) } as unknown as Instances;
 
 async function kit() {
   const { publicKey, privateKey } = await generateKeyPair("ES256");
@@ -40,14 +42,17 @@ async function mk(over: Partial<ProxyJwtUserAuth> = {}, peer?: () => string | un
     ...over,
   };
   const userAuth = proxyJwtUserAuth({ settings, verify: key.verify, ...(peer ? { peer } : {}) });
-  const staticHandler = withStatic ? (item: any) => Promise.resolve(item.text("index")) : undefined;
+  const staticHandler: MiddlewareHandler | undefined = withStatic
+    ? (context) => Promise.resolve(context.text("index"))
+    : undefined;
   return {
     ...key,
     app: createApp({ sshUsable: () => Promise.resolve(true), cfg, instances, userAuth, staticHandler }),
   };
 }
 
-const get = (app: any, path: string, headers: Record<string, string> = {}) => app.request(path, { headers });
+const get = async (app: Hono, path: string, headers: Record<string, string> = {}) =>
+  await app.request(path, { headers });
 
 describe("proxy-jwt identity", () => {
   test("valid JWT -> identity from claims", async () => {
@@ -91,7 +96,9 @@ describe("proxy-jwt identity", () => {
   });
   test("logoutUrl appears in /api/me", async () => {
     const harness = await mk({ logoutUrl: "https://rc.example.com/outpost.goauthentik.io/sign_out" });
-    const body = await (await get(harness.app, "/api/me", { [HEADER]: await harness.sign() })).json();
+    const body = (await (await get(harness.app, "/api/me", { [HEADER]: await harness.sign() })).json()) as {
+      logoutUrl: string;
+    };
     expect(body.logoutUrl).toBe("https://rc.example.com/outpost.goauthentik.io/sign_out");
   });
   test("allowed_users miss -> 403, hit -> 200", async () => {

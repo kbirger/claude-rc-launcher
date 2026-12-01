@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionRow, SessionsPayload } from "../../src/sessions/SessionIndex";
-import { SessionsStore, type StoreChange } from "../../src/sessions/SessionsStore";
+import { SessionsStore } from "../../src/sessions/SessionsStore";
+import type { StoreChange } from "../../src/sessions/SessionsStore";
 import type { Presence } from "../../src/shared/presence";
 
 const row = (id: string): SessionRow => ({
@@ -11,9 +12,17 @@ const row = (id: string): SessionRow => ({
   lastActiveAt: "2026-01-01T00:00:00.000Z",
   instance: { id: "0123456789ab", name: "inst", path: "/p", state: "active" },
 });
-const list = (ids: string[], over: Partial<SessionsPayload> = {}): SessionsPayload => ({ scannedAt: "2026-01-02T00:00:00.000Z", available: true, sessions: ids.map(row), ...over });
+const list = (ids: string[], over: Partial<SessionsPayload> = {}): SessionsPayload => ({
+  scannedAt: "2026-01-02T00:00:00.000Z",
+  available: true,
+  sessions: ids.map(row),
+  ...over,
+});
 
-type RegEvent = { type: "added" | "removed" | "renamed"; id: string };
+interface RegEvent {
+  type: "added" | "removed" | "renamed";
+  id: string;
+}
 
 function fakeRegistry(ids: string[]) {
   const hosts = new Map(ids.map((id) => [id, { id, name: `name-${id}` }]));
@@ -66,6 +75,7 @@ function build(ids: string[] = ["nas"]) {
   store.subscribe((c) => changes.push(c));
   return { registry, presence, store, changes };
 }
+
 const hostOf = (store: SessionsStore, id: string) => store.answer().hosts.find((h) => h.id === id);
 const rowsOf = (store: SessionsStore, id: string) => store.answer().sessions.filter((s) => s.host.id === id);
 
@@ -81,7 +91,12 @@ describe("SessionsStore", () => {
     const { store, presence } = build();
     presence.publish("nas", "online");
     store.set("nas", list(["a", "b"]));
-    expect(hostOf(store, "nas")).toEqual({ id: "nas", name: "name-nas", status: "ok", scannedAt: "2026-01-02T00:00:00.000Z" });
+    expect(hostOf(store, "nas")).toEqual({
+      id: "nas",
+      name: "name-nas",
+      status: "ok",
+      scannedAt: "2026-01-02T00:00:00.000Z",
+    });
     expect(rowsOf(store, "nas")).toEqual([
       { ...row("a"), host: { id: "nas", name: "name-nas" } },
       { ...row("b"), host: { id: "nas", name: "name-nas" } },
@@ -140,7 +155,12 @@ describe("SessionsStore", () => {
     presence.publish("local", "offline", "unreachable"); // never sent in practice; still ignored
     expect(hostOf(store, "local")).toEqual({ id: "local", name: "the-hub", status: "loading" });
     store.set("local", list(["l1"]));
-    expect(hostOf(store, "local")).toEqual({ id: "local", name: "the-hub", status: "ok", scannedAt: "2026-01-02T00:00:00.000Z" });
+    expect(hostOf(store, "local")).toEqual({
+      id: "local",
+      name: "the-hub",
+      status: "ok",
+      scannedAt: "2026-01-02T00:00:00.000Z",
+    });
     expect(store.answer().sessions.map((s) => [s.id, s.host.id])).toEqual([["l1", "local"]]);
   });
 
@@ -160,7 +180,10 @@ describe("SessionsStore", () => {
     expect(changes).toEqual([
       {
         type: "host",
-        part: { host: { id: "nas", name: "name-nas", status: "ok", scannedAt: "2026-01-02T00:00:00.000Z" }, rows: [{ ...row("a"), host: { id: "nas", name: "name-nas" } }] },
+        part: {
+          host: { id: "nas", name: "name-nas", status: "ok", scannedAt: "2026-01-02T00:00:00.000Z" },
+          rows: [{ ...row("a"), host: { id: "nas", name: "name-nas" } }],
+        },
       },
     ]);
   });
@@ -170,7 +193,12 @@ describe("SessionsStore", () => {
     store.set("nas", list(["a"]));
     changes.length = 0;
     presence.publish("nas", "offline", "unreachable");
-    expect(changes).toEqual([{ type: "host", part: { host: { id: "nas", name: "name-nas", status: "offline", error: "unreachable" }, rows: [] } }]);
+    expect(changes).toEqual([
+      {
+        type: "host",
+        part: { host: { id: "nas", name: "name-nas", status: "offline", error: "unreachable" }, rows: [] },
+      },
+    ]);
   });
 
   test("a host added to or removed from the registry emits reset, and a removed host leaves the answer", () => {
@@ -197,10 +225,21 @@ describe("SessionsStore", () => {
   test("a truncated list keeps the flag on the host part, and a full list has none", () => {
     const { store, changes } = build();
     store.set("nas", list(["a"], { truncated: true }));
-    expect(hostOf(store, "nas")).toEqual({ id: "nas", name: "name-nas", status: "ok", scannedAt: "2026-01-02T00:00:00.000Z", truncated: true });
+    expect(hostOf(store, "nas")).toEqual({
+      id: "nas",
+      name: "name-nas",
+      status: "ok",
+      scannedAt: "2026-01-02T00:00:00.000Z",
+      truncated: true,
+    });
     expect(changes.at(-1)).toMatchObject({ type: "host", part: { host: { truncated: true } } });
     store.set("nas", list(["a"]));
-    expect(hostOf(store, "nas")).toEqual({ id: "nas", name: "name-nas", status: "ok", scannedAt: "2026-01-02T00:00:00.000Z" });
+    expect(hostOf(store, "nas")).toEqual({
+      id: "nas",
+      name: "name-nas",
+      status: "ok",
+      scannedAt: "2026-01-02T00:00:00.000Z",
+    });
   });
 
   test("a renamed host emits reset and keeps its list", () => {
@@ -217,7 +256,7 @@ describe("SessionsStore", () => {
     store.set("nas", list(["a"]));
     registry.rename("nas", "Big NAS");
     expect(hostOf(store, "nas")?.name).toBe("Big NAS");
-    expect(rowsOf(store, "nas")[0]!.host).toEqual({ id: "nas", name: "Big NAS" });
+    expect(rowsOf(store, "nas")[0].host).toEqual({ id: "nas", name: "Big NAS" });
   });
 
   test("one throwing subscriber does not stop the others", () => {
@@ -227,7 +266,9 @@ describe("SessionsStore", () => {
     });
     const late: StoreChange[] = [];
     store.subscribe((c) => late.push(c));
-    expect(() => store.set("nas", list(["a"]))).not.toThrow();
+    expect(() => {
+      store.set("nas", list(["a"]));
+    }).not.toThrow();
     expect(changes).toHaveLength(1);
     expect(late).toHaveLength(1);
   });
@@ -243,8 +284,14 @@ describe("SessionsStore", () => {
 
   test("malformed items in a list are dropped", () => {
     const { store } = build();
-    const bad = { scannedAt: "2026-01-02T00:00:00.000Z", available: true, sessions: [null, 7, "x", { id: 3 }, { id: "noinst" }, row("good")] } as unknown as SessionsPayload;
-    expect(() => store.set("nas", bad)).not.toThrow();
+    const bad = {
+      scannedAt: "2026-01-02T00:00:00.000Z",
+      available: true,
+      sessions: [null, 7, "x", { id: 3 }, { id: "noinst" }, row("good")],
+    } as unknown as SessionsPayload;
+    expect(() => {
+      store.set("nas", bad);
+    }).not.toThrow();
     expect(rowsOf(store, "nas").map((s) => s.id)).toEqual(["good"]);
   });
 

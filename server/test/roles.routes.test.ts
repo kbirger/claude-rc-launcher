@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createApp } from "../src/app";
 import type { UserAuthStrategy } from "../src/auth/user";
 import type { Config } from "../src/config/parse";
+import type { Instances } from "../src/instances/types";
 import { requiredRole } from "../src/roles";
 
 /** SSH requests work on the node of these tests. */
@@ -18,8 +19,8 @@ const cfg = {
   hosts: [],
   stateDir: "/tmp/roles-routes",
 } as unknown as Config;
-const stub: any = new Proxy({}, { get: () => () => Promise.resolve({}) });
-const instances: any = {
+const stub = new Proxy({}, { get: () => () => Promise.resolve({}) }) as never;
+const instances = {
   list: () => Promise.resolve([]),
   start: () => Promise.resolve({ id: "0123456789ab" }),
   stop: async () => {},
@@ -27,7 +28,7 @@ const instances: any = {
   resume: async () => {},
   users: () => Promise.resolve({ selectable: false, default: "u", users: [] }),
   trustFilter: () => Promise.resolve(() => true),
-};
+} as unknown as Instances;
 const pass: MiddlewareHandler = async (_c, next) => next();
 
 /** A strategy that takes the role from the header `x-role`. No header gives a user with no role. `x-role: none` is a refused user. */
@@ -84,7 +85,7 @@ describe("route table", () => {
   });
 
   test("the sessions stream is a read route of the browser API", () => {
-    expect(mk().routes.some((r) => r.method === "GET" && r.path === "/api/sessions/events")).toBe(true);
+    expect(mk().routes.some((route) => route.method === "GET" && route.path === "/api/sessions/events")).toBe(true);
     expect(requiredRole("GET", "/sessions/events")).toBe("read");
   });
 });
@@ -218,7 +219,7 @@ describe("enforcement", () => {
       cfg,
       instances,
       userAuth: byHeader,
-      staticHandler: (item: any) => Promise.resolve(item.text("index")),
+      staticHandler: (context) => Promise.resolve(context.text("index")),
     });
     expect((await app.request("/", { headers: { "x-role": "read" } })).status).toBe(200);
   });

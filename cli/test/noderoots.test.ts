@@ -3,9 +3,10 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ExitError } from "../src/creds";
-import { main, type Env } from "../src/index";
-import type { Sys } from "../src/nodesetup";
+import { main } from "../src/index";
+import type { Env } from "../src/index";
 import { addRoot, effectiveRoots, normalizeRoot, removeRoot, renderChecked } from "../src/noderoots";
+import type { Sys } from "../src/nodesetup";
 
 describe("pure functions", () => {
   test("effectiveRoots falls back to the home of the service user", () => {
@@ -126,21 +127,21 @@ function fake(
     platform: opts.platform ?? "linux",
     arch: "x64",
     isRoot: () => false,
-    hasCommand: (n) => !(opts.noSystemctl && n === "systemctl"),
+    hasCommand: (name) => !(opts.noSystemctl && name === "systemctl"),
     localAddresses: () => [],
-    exists: (p) => p in store,
+    exists: (file) => file in store,
     run(args) {
       calls.push(`run ${args.join(" ")}`);
       return { code: opts.inactive && args[1] === "is-active" ? 3 : 0, stdout: "" };
     },
     sudo(args, input) {
       calls.push(args.join(" "));
-      if (args[0] === "tee") store[args[1]!] = String(input);
-      if (args[0] === "cp") store[args[3]!] = store[args[2]!] ?? "";
+      if (args[0] === "tee") store[args[1]] = String(input);
+      if (args[0] === "cp") store[args[3]] = store[args[2]] ?? "";
       if (args[0] === "systemctl" && opts.failRestart) return { code: 1, stdout: "", stderr: "boom" };
       return { code: 0, stdout: "", stderr: "" };
     },
-    readFile: (p) => new TextEncoder().encode(store[p] ?? ""),
+    readFile: (file) => new TextEncoder().encode(store[file] ?? ""),
     writeTemp: () => "",
     removeTemp: () => {},
     fetch: (() => {
@@ -150,11 +151,11 @@ function fake(
     now: () => (clock += 1000),
   };
   const credsFile = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-roots-")), "none.json");
-  const env: Env = { credsFile, open: async () => {}, readLine: async () => "", sys };
+  const env: Env = { credsFile, open: () => Promise.resolve(), readLine: () => Promise.resolve(""), sys };
   const out: string[] = [];
   const err: string[] = [];
   const run = async (...argv: string[]) => ({
-    code: await main(argv, { out: (s) => out.push(s), err: (s) => err.push(s) }, env),
+    code: await main(argv, { out: (line) => out.push(line), err: (line) => err.push(line) }, env),
   });
   return { run, out, err, calls, store };
 }
@@ -179,14 +180,14 @@ describe("node roots command", () => {
   });
 
   test("the first add keeps the default root, writes a backup, writes the file and restarts", async () => {
-    const t = fake();
-    expect((await t.run("node", "roots", "add", "/srv/p")).code).toBe(0);
-    expect(t.out).toContain("roots was not set: kept /home/dev as the first root");
-    expect(t.out).toContain(`added /srv/p to the roots of ${CONFIG}`);
-    expect(rootsOf(t.store[CONFIG])).toEqual(["/home/dev", "/srv/p"]);
-    expect((Bun.TOML.parse(t.store[CONFIG]!) as { tls: unknown }).tls).toEqual({ names: ["10.0.0.9"] });
-    expect(t.store[`${CONFIG}.bak`]).toBe(BASE);
-    expect(t.calls.filter((c) => !c.startsWith("run "))).toEqual([
+    const rig = fake();
+    expect((await rig.run("node", "roots", "add", "/srv/p")).code).toBe(0);
+    expect(rig.out).toContain("roots was not set: kept /home/dev as the first root");
+    expect(rig.out).toContain(`added /srv/p to the roots of ${CONFIG}`);
+    expect(rootsOf(rig.store[CONFIG])).toEqual(["/home/dev", "/srv/p"]);
+    expect((Bun.TOML.parse(rig.store[CONFIG]) as { tls: unknown }).tls).toEqual({ names: ["10.0.0.9"] });
+    expect(rig.store[`${CONFIG}.bak`]).toBe(BASE);
+    expect(rig.calls.filter((call) => !call.startsWith("run "))).toEqual([
       `cp -p ${CONFIG} ${CONFIG}.bak`,
       `tee ${CONFIG}`,
       "systemctl restart claude-rc-launcher",
@@ -194,77 +195,79 @@ describe("node roots command", () => {
   });
 
   test("add of an existing root changes nothing", async () => {
-    const t = fake({ [CONFIG]: ONE });
-    expect((await t.run("node", "roots", "add", "/a/")).code).toBe(0);
-    expect(t.out).toEqual(["/a is already a root"]);
-    expect(t.calls).toEqual([]);
+    const rig = fake({ [CONFIG]: ONE });
+    expect((await rig.run("node", "roots", "add", "/a/")).code).toBe(0);
+    expect(rig.out).toEqual(["/a is already a root"]);
+    expect(rig.calls).toEqual([]);
   });
 
   test("remove of the last root exits 1 and writes nothing", async () => {
-    const t = fake({ [CONFIG]: ONE });
-    expect((await t.run("node", "roots", "remove", "/a")).code).toBe(1);
-    expect(t.calls).toEqual([]);
+    const rig = fake({ [CONFIG]: ONE });
+    expect((await rig.run("node", "roots", "remove", "/a")).code).toBe(1);
+    expect(rig.calls).toEqual([]);
   });
 
   test("remove drops one root and restarts", async () => {
-    const t = fake({ [CONFIG]: TWO });
-    expect((await t.run("node", "roots", "remove", "/a")).code).toBe(0);
-    expect(t.out).toEqual([`removed /a from the roots of ${CONFIG}`]);
-    expect(rootsOf(t.store[CONFIG])).toEqual(["/b"]);
-    expect(t.calls).toContain("systemctl restart claude-rc-launcher");
+    const rig = fake({ [CONFIG]: TWO });
+    expect((await rig.run("node", "roots", "remove", "/a")).code).toBe(0);
+    expect(rig.out).toEqual([`removed /a from the roots of ${CONFIG}`]);
+    expect(rootsOf(rig.store[CONFIG])).toEqual(["/b"]);
+    expect(rig.calls).toContain("systemctl restart claude-rc-launcher");
   });
 
   test("--no-restart skips the restart and prints a reminder", async () => {
-    const t = fake();
-    expect((await t.run("node", "roots", "add", "/srv/p", "--no-restart")).code).toBe(0);
-    expect(t.calls.some((c) => c.startsWith("systemctl"))).toBe(false);
-    expect(t.out).toContain("the service was not restarted. Run: sudo systemctl restart claude-rc-launcher");
+    const rig = fake();
+    expect((await rig.run("node", "roots", "add", "/srv/p", "--no-restart")).code).toBe(0);
+    expect(rig.calls.some((call) => call.startsWith("systemctl"))).toBe(false);
+    expect(rig.out).toContain("the service was not restarted. Run: sudo systemctl restart claude-rc-launcher");
   });
 
   test("a failing restart exits 1 and says that the file was changed", async () => {
-    const t = fake(undefined, { failRestart: true });
-    expect((await t.run("node", "roots", "add", "/srv/p")).code).toBe(1);
-    expect(t.err.join("\n")).toContain("was changed, but the service did not restart");
-    expect(rootsOf(t.store[CONFIG])).toEqual(["/home/dev", "/srv/p"]);
+    const rig = fake(undefined, { failRestart: true });
+    expect((await rig.run("node", "roots", "add", "/srv/p")).code).toBe(1);
+    expect(rig.err.join("\n")).toContain("was changed, but the service did not restart");
+    expect(rootsOf(rig.store[CONFIG])).toEqual(["/home/dev", "/srv/p"]);
   });
 
   test("a service that does not stay active after the restart exits 1 and points to the backup", async () => {
-    const t = fake(undefined, { inactive: true });
-    expect((await t.run("node", "roots", "add", "/srv/p")).code).toBe(1);
-    expect(t.err.join("\n")).toContain(`did not become active and stay active`);
-    expect(t.err.join("\n")).toContain(`${CONFIG}.bak`);
-    expect(t.calls).toContain("journalctl -u claude-rc-launcher -n 15 --no-pager");
+    const rig = fake(undefined, { inactive: true });
+    expect((await rig.run("node", "roots", "add", "/srv/p")).code).toBe(1);
+    expect(rig.err.join("\n")).toContain(`did not become active and stay active`);
+    expect(rig.err.join("\n")).toContain(`${CONFIG}.bak`);
+    expect(rig.calls).toContain("journalctl -u claude-rc-launcher -n 15 --no-pager");
   });
 
   test("a healthy restart checks that the service is active", async () => {
-    const t = fake();
-    expect((await t.run("node", "roots", "add", "/srv/p")).code).toBe(0);
-    expect(t.calls).toContain("run systemctl is-active claude-rc-launcher");
+    const rig = fake();
+    expect((await rig.run("node", "roots", "add", "/srv/p")).code).toBe(0);
+    expect(rig.calls).toContain("run systemctl is-active claude-rc-launcher");
   });
 
   test("a missing file exits 1, and --config reads another file", async () => {
-    const t = fake({ "/tmp/x.toml": 'mode = "node"\n[instance]\nroots = ["/z"]\n' });
-    expect((await t.run("node", "roots", "list")).code).toBe(1);
-    expect(t.err.join("\n")).toContain("no node configuration at");
-    expect((await t.run("node", "roots", "list", "--config", "/tmp/x.toml")).code).toBe(0);
-    expect(t.out).toEqual(["/z"]);
+    const rig = fake({ "/tmp/x.toml": 'mode = "node"\n[instance]\nroots = ["/z"]\n' });
+    expect((await rig.run("node", "roots", "list")).code).toBe(1);
+    expect(rig.err.join("\n")).toContain("no node configuration at");
+    expect((await rig.run("node", "roots", "list", "--config", "/tmp/x.toml")).code).toBe(0);
+    expect(rig.out).toEqual(["/z"]);
   });
 
   test("a wrong command prints the usage and exits 1", async () => {
-    const t = fake();
+    const rig = fake();
+
     for (const args of [["add"], ["add", "/a", "/b"], ["nope"], []]) {
-      expect((await t.run("node", "roots", ...args)).code).toBe(1);
+      expect((await rig.run("node", "roots", ...args)).code).toBe(1);
     }
-    expect(t.err.join("\n")).toContain("usage: claude-rc node roots list | add <dir> | remove <dir>");
-    expect((await t.run("node", "roots", "list", "--url", "x")).code).toBe(1);
-    expect(t.err.join("\n")).toContain("does not apply");
-    expect(t.calls).toEqual([]);
+
+    expect(rig.err.join("\n")).toContain("usage: claude-rc node roots list | add <dir> | remove <dir>");
+    expect((await rig.run("node", "roots", "list", "--url", "x")).code).toBe(1);
+    expect(rig.err.join("\n")).toContain("does not apply");
+    expect(rig.calls).toEqual([]);
   });
 
   test("a relative folder is rejected before the file is touched", async () => {
-    const t = fake();
-    expect((await t.run("node", "roots", "add", "srv/p")).code).toBe(1);
-    expect(t.calls).toEqual([]);
+    const rig = fake();
+    expect((await rig.run("node", "roots", "add", "srv/p")).code).toBe(1);
+    expect(rig.calls).toEqual([]);
   });
 
   test("it works on Linux only, and add needs systemctl", async () => {

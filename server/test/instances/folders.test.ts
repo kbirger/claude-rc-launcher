@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { listDirs, makeDir } from "../../src/instances/folders";
 import { adoptNewDir, DirChanged } from "../../src/instances/ownedir";
 import { HttpError } from "../../src/shared/HttpError";
-import { defined } from "../support";
+import { defined, rejectionOf } from "../support";
+
+const httpFailure = (promise: Promise<unknown>) => rejectionOf(promise, HttpError);
 
 const win = process.platform === "win32";
 let base: string;
@@ -48,7 +50,7 @@ describe("listDirs", () => {
   });
   test("listDirs marks each dir trusted from the callback", async () => {
     const dirListing = await listDirs(root, roots, false, (item) => item.endsWith("beta"));
-    expect(dirListing.dirs.map((dir: any) => [dir.name, dir.trusted])).toEqual([
+    expect(dirListing.dirs.map((dir) => [dir.name, dir.trusted])).toEqual([
       ["Alpha", false],
       ["beta", true],
       ["charlie", false],
@@ -67,13 +69,13 @@ describe("listDirs", () => {
 
     try {
       const dirListing = await listDirs(root, roots, false, (entry) => entry === join(root, "beta"));
-      expect(dirListing.dirs.find((dir: any) => dir.name === "lnk-t")).toEqual({
+      expect(dirListing.dirs.find((dir) => dir.name === "lnk-t")).toEqual({
         name: "lnk-t",
         path: join(root, "lnk-t"),
         trusted: true,
       });
       const item = await listDirs(root, roots, false, (entry) => entry === join(root, "lnk-t"));
-      expect((item.dirs.find((dir: any) => dir.name === "lnk-t") as any).trusted).toBe(false);
+      expect(item.dirs.find((dir) => dir.name === "lnk-t")?.trusted).toBe(false);
     } finally {
       await rm(join(root, "lnk-t"));
     }
@@ -154,16 +156,20 @@ describe("makeDir", () => {
     expect(none).toEqual([]);
   });
   test("owner change failure removes the directory and returns 500", async () => {
-    const entry = await makeDir(root, "willfail", roots, { uid: 1, gid: 1 }, () => {
-      return Promise.reject(new Error("EPERM"));
-    }).catch((error) => error);
+    const entry = await httpFailure(
+      makeDir(root, "willfail", roots, { uid: 1, gid: 1 }, () => {
+        return Promise.reject(new Error("EPERM"));
+      }),
+    );
     expect([entry.status, entry.message]).toEqual([500, "cannot set directory owner"]);
     expect((await readdir(root)).includes("willfail")).toBe(false);
   });
   test("a changed folder (DirChanged) gives the same 500 and removes the empty folder", async () => {
-    const entry = await makeDir(root, "changed", roots, { uid: 1, gid: 1 }, () => {
-      return Promise.reject(new DirChanged("swapped"));
-    }).catch((error) => error);
+    const entry = await httpFailure(
+      makeDir(root, "changed", roots, { uid: 1, gid: 1 }, () => {
+        return Promise.reject(new DirChanged("swapped"));
+      }),
+    );
     expect([entry.status, entry.message]).toEqual([500, "cannot set directory owner"]);
     expect((await readdir(root)).includes("changed")).toBe(false);
   });
@@ -173,17 +179,19 @@ describe("makeDir", () => {
       await mkdir(join(root, "other"));
       await writeFile(join(root, "other", "keep"), "x");
       const target = join(root, "raced");
-      const entry = await makeDir(
-        root,
-        "raced",
-        roots,
-        { uid: defined(process.getuid)(), gid: defined(process.getgid)() },
-        async (item, dirOwnerIds) => {
-          await rmdir(target);
-          await rename(join(root, "other"), target);
-          return adoptNewDir(item, dirOwnerIds);
-        },
-      ).catch((error) => error);
+      const entry = await httpFailure(
+        makeDir(
+          root,
+          "raced",
+          roots,
+          { uid: defined(process.getuid)(), gid: defined(process.getgid)() },
+          async (item, dirOwnerIds) => {
+            await rmdir(target);
+            await rename(join(root, "other"), target);
+            return adoptNewDir(item, dirOwnerIds);
+          },
+        ),
+      );
       expect([entry.status, entry.message]).toEqual([500, "cannot set directory owner"]);
       expect(await readdir(target)).toEqual(["keep"]);
       await rm(target, { recursive: true });
@@ -193,17 +201,19 @@ describe("makeDir", () => {
     "a symlink swapped onto the name before the owner is set: 500, link target untouched (real adoptNewDir)",
     async () => {
       const target = join(root, "linked");
-      const entry = await makeDir(
-        root,
-        "linked",
-        roots,
-        { uid: defined(process.getuid)(), gid: defined(process.getgid)() },
-        async (item, dirOwnerIds) => {
-          await rmdir(target);
-          await symlink(join(base, "outside", "secret"), target);
-          return adoptNewDir(item, dirOwnerIds);
-        },
-      ).catch((error) => error);
+      const entry = await httpFailure(
+        makeDir(
+          root,
+          "linked",
+          roots,
+          { uid: defined(process.getuid)(), gid: defined(process.getgid)() },
+          async (item, dirOwnerIds) => {
+            await rmdir(target);
+            await symlink(join(base, "outside", "secret"), target);
+            return adoptNewDir(item, dirOwnerIds);
+          },
+        ),
+      );
       expect([entry.status, entry.message]).toEqual([500, "cannot set directory owner"]);
       expect(await realpath(join(base, "outside", "secret"))).toBe(join(base, "outside", "secret"));
       await rm(target);

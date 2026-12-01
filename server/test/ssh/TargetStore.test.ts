@@ -11,6 +11,7 @@ import {
   isKeyFile,
   keyFileProblem,
 } from "../../src/ssh/TargetStore";
+import { defined } from "../support";
 
 let dir: string;
 let file: string;
@@ -227,10 +228,10 @@ describe("TargetStore", () => {
     await store.add(input);
     await store.setKeyFingerprint("nas", "SHA256:abc");
     await store.setState("nas", "ready");
-    const before = store.get("nas");
+    const before = defined(store.get("nas"));
     await store.setNodes("nas", ["a", "b"]);
-    expect(store.get("nas")).toEqual({ ...before!, nodes: ["a", "b"] });
-    expect(before?.nodes).toEqual(["pve"]);
+    expect(store.get("nas")).toEqual({ ...before, nodes: ["a", "b"] });
+    expect(before.nodes).toEqual(["pve"]);
     expect(new TargetStore(file).get("nas")?.nodes).toEqual(["a", "b"]);
     await store.setNodes("nas", []);
     expect(new TargetStore(file).get("nas")?.nodes).toEqual([]);
@@ -256,7 +257,7 @@ describe("TargetStore", () => {
     await store.setNodes("nas", list);
     list.push("b");
     expect(store.get("nas")?.nodes).toEqual(["a"]);
-    const returned = store.get("nas")!;
+    const returned = defined(store.get("nas"));
     returned.nodes.push("x");
     expect(store.get("nas")?.nodes).toEqual(["a"]);
     expect(await status(store.setNodes("nope", ["a"]))).toBe(404);
@@ -268,7 +269,7 @@ describe("TargetStore", () => {
       await status(
         store.setNodes(
           "nas",
-          Array.from({ length: 201 }, (_, index) => `n${index}`),
+          Array.from({ length: 201 }, (_item, index) => `n${index}`),
         ),
       ),
     ).toBe(400);

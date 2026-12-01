@@ -127,7 +127,7 @@ function fake(
 }
 
 function fakeHub(fail?: string, enroll: unknown = enrollment) {
-  const requests: { method: string; path: string; body?: any }[] = [];
+  const requests: { method: string; path: string; body?: unknown }[] = [];
   const hub = {
     request: (method: string, item: string, body?: unknown) => {
       requests.push({ method, path: item, body });
@@ -139,18 +139,25 @@ function fakeHub(fail?: string, enroll: unknown = enrollment) {
   return { hub, requests };
 }
 
-const base = { hubUrl: "https://rc.example.com", flags: { listen: "192.168.1.111", name: "kirhub" } as any };
+const base = { hubUrl: "https://rc.example.com", flags: { listen: "192.168.1.111", name: "kirhub" } };
 
 async function run(sys: Sys, hub: HubClient, flags: Record<string, unknown> = {}) {
   const out: string[] = [];
-  await nodeSetup({ ...base, flags: { ...base.flags, ...flags }, hub, out: (line) => out.push(line), sys });
+
+  await nodeSetup({
+    ...base,
+    flags: { ...base.flags, ...flags },
+    hub,
+    out: (line) => out.push(line),
+    sys,
+  });
   return out;
 }
 
 const fails = async (promise: Promise<unknown>) =>
   (await promise.then(
     () => undefined,
-    (entry) => entry,
+    (entry: unknown) => entry,
   )) as ExitError | undefined;
 
 describe("nodeSetup", () => {
@@ -253,7 +260,7 @@ describe("nodeSetup", () => {
       ...sys,
       fetch: ((item: string) =>
         Promise.resolve(
-          String(item).endsWith("linux-arm64") ? new Response(BINARY) : (sys.fetch as any)(item),
+          item.endsWith("linux-arm64") ? new Response(BINARY) : sys.fetch(item),
         )) as unknown as typeof fetch,
     };
     await run(s2, fakeHub().hub);
@@ -372,7 +379,7 @@ describe("nodeSetup", () => {
     expect(hub.requests[1].body).toMatchObject({ id: "pi-1", name: "Pi One" });
     const harness = fakeHub();
     await run(fake().sys, harness.hub, { name: "Kir Hub!" });
-    expect(harness.requests[1].body.id).toBe("kir-hub");
+    expect((harness.requests[1].body as { id: string }).id).toBe("kir-hub");
     expect((await fails(run(fake().sys, fakeHub().hub, { id: "Bad_Id" })))?.message).toContain("--id");
   });
 

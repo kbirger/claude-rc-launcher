@@ -9,7 +9,7 @@ import {
   sha256,
 } from "../../src/updates/release";
 import type { ReleaseIo, RunResult } from "../../src/updates/release";
-import { rejection } from "../support";
+import { rejection, requestUrl } from "../support";
 
 const BASE = "https://github.com/kbirger/claude-rc-launcher/releases";
 const ASSET = "claude-rc-linux-x64";
@@ -18,9 +18,9 @@ const BIN = new TextEncoder().encode("binary-bytes");
 function fakeFetch(routes: Record<string, () => Response>) {
   const requested: string[] = [];
   const fakeFn = ((url: string | URL | Request) => {
-    const text = String(url);
+    const text = requestUrl(url);
     requested.push(text);
-    const route = routes[text];
+    const route = routes[text] as (() => Response) | undefined;
     return Promise.resolve(route ? route() : new Response("missing", { status: 404 }));
   }) as unknown as typeof fetch;
   return { fetch: fakeFn, requested };
@@ -99,7 +99,7 @@ describe("downloadAsset", () => {
       [`${BASE}/latest/download/${ASSET}`]: () => new Response(BIN),
       [`${BASE}/latest/download/SHA256SUMS`]: () => new Response(`${"0".repeat(64)}  ${ASSET}\n`),
     });
-    const err = await downloadAsset({ fetch }, ASSET).catch((error) => error);
+    const err = await rejection(downloadAsset({ fetch }, ASSET));
     expect(err).toBeInstanceOf(ReleaseError);
     expect(err.message).toBe(`the checksum of ${ASSET} does not match SHA256SUMS. Nothing was installed`);
   });
@@ -110,7 +110,7 @@ describe("downloadAsset", () => {
       [url]: () => new Response("nope", { status: 404 }),
       [`${BASE}/download/v9.9.9/SHA256SUMS`]: () => new Response(sums({ [ASSET]: BIN })),
     });
-    const err = await downloadAsset({ fetch }, ASSET, "v9.9.9").catch((error) => error);
+    const err = await rejection(downloadAsset({ fetch }, ASSET, "v9.9.9"));
     expect(err).toBeInstanceOf(ReleaseError);
     expect(err.message).toBe(`cannot download ${url}: HTTP 404`);
   });
@@ -118,7 +118,7 @@ describe("downloadAsset", () => {
   test("rejects a release that does not match RELEASE_TAG_RE before any request", async () => {
     const requested: string[] = [];
     const fakeFn = ((url: string | URL | Request) => {
-      requested.push(String(url));
+      requested.push(requestUrl(url));
       return Promise.resolve(new Response(""));
     }) as unknown as typeof fetch;
     expect(await rejection(downloadAsset({ fetch: fakeFn }, ASSET, "../../evil"))).toBeInstanceOf(ReleaseError);

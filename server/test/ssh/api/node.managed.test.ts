@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { MiddlewareHandler } from "hono";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,8 +81,12 @@ function standaloneApi(
   });
 }
 
-const call = (method: string, path: string, body?: unknown) =>
-  app.request(`/api/ssh${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const call = async (method: string, path: string, body?: unknown) =>
+  await app.request(`/api/ssh${path}`, {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 
 const authorize = (overrides: Record<string, unknown> = {}) =>
   call("POST", "/authorize", { account: "alice", systemType: "linux", line: LINE, ...overrides });

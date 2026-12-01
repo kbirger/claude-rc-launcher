@@ -10,7 +10,7 @@ import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, Runner } from "../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../src/shared/users";
 import { allTrusted } from "../platform/linux/alltrusted";
-import { defined } from "../support";
+import { defined, rejectionOf } from "../support";
 
 const USERS: SystemUser[] = [
   { name: "root", uid: 0, gid: 0, home: "/root" },
@@ -73,7 +73,7 @@ async function firstCall(
   const cloner = defined(
     instanceCloner(config, instances, (who) => instances.identityFor(who), dirOwner, { run: harness.run }),
   );
-  await cloner.repos(user).catch((error) => {
+  await cloner.repos(user).catch((error: unknown) => {
     if (!(error instanceof HttpError) || error.status !== 502) throw error;
   });
   return harness.calls[0];
@@ -188,12 +188,8 @@ describe("serviceCloner", () => {
     const cloner = defined(
       instanceCloner(config, instances, (who) => instances.identityFor(who), undefined, { run: harness.run }),
     );
-    const entry = await cloner.repos("alice").then(
-      () => undefined,
-      (value) => value,
-    );
-    expect(entry).toBeInstanceOf(HttpError);
-    expect((entry as HttpError).status).toBe(400);
+    const entry = await rejectionOf(cloner.repos("alice"), HttpError);
+    expect(entry.status).toBe(400);
     expect(harness.calls).toEqual([]);
   });
 

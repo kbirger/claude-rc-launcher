@@ -1,5 +1,5 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +12,7 @@ import type { Config, HostConfig } from "../src/config/parse";
 import { createHostClient, secretAuthorizer } from "../src/hosts/client";
 import { HostRegistry } from "../src/hosts/HostRegistry";
 import { ensureNodeCert } from "../src/hosts/tls";
+import type { Instances } from "../src/instances/types";
 import { DEFAULT_ROLES } from "../src/roles";
 import { SessionCatalog } from "../src/sessions/SessionCatalog";
 
@@ -58,13 +59,13 @@ async function startNode() {
   const sec = generateSecret();
   const cert = await ensureNodeCert({ dir: tmp(), names: ["localhost"] });
   const starts: unknown[] = [];
-  const svc: any = {
+  const svc = {
     list: () => Promise.resolve([{ ...inst, name: "node-one" }]),
-    start: (item: any) => Promise.resolve((starts.push(item), { ...inst, ...item })),
+    start: (item: object) => Promise.resolve((starts.push(item), { ...inst, ...item })),
     stop: async () => {},
     trustFilter: () => Promise.resolve(() => false),
     logs: () => Promise.resolve("node log"),
-  };
+  } as unknown as Instances;
   const app = createNodeApp({
     sshUsable,
     cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,
@@ -77,7 +78,7 @@ async function startNode() {
     tls: { cert: cert.certPem, key: cert.keyPem },
     fetch: app.fetch,
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   return {
     url: `https://localhost:${server.port}`,
     fp: `sha256:${cert.fingerprintSha256}`,
@@ -93,14 +94,14 @@ async function setup(
   const node = await startNode();
   const root = realpathSync(tmp());
   const cfg = { name: "box", hosts: [], roots: [root], publicUrl: "https://rc.example.com" } as unknown as Config;
-  const local: any = {
+  const local = {
     list: () => Promise.resolve([{ ...inst, name: "local-one" }]),
-    start: (entry: any) => Promise.resolve({ ...inst, ...entry }),
+    start: (entry: object) => Promise.resolve({ ...inst, ...entry }),
     stop: async () => {},
     trustFilter: () => Promise.resolve(() => false),
     logs: (_unused: string, count: number) => Promise.resolve(`local log ${count}`),
     ...(options.claudeHome ? { claudeHome: options.claudeHome } : {}),
-  };
+  } as unknown as Instances;
   const makeClient = (hostConfig: HostConfig) => createHostClient(hostConfig, secretAuthorizer(node.secret));
   const registry = await HostRegistry.load({ stateDir: tmp(), hosts: [], clients: new Map(), makeClient });
   const enrollment = { hubKeys: ["PUBKEY"] };
@@ -159,7 +160,7 @@ describe("/cli", () => {
     const home = tmp();
     const harness = await setup({ claudeHome: () => Promise.resolve({ path: "/srv/p", home }) });
     const seen: SessionCatalog[] = [];
-    const instance = SessionCatalog.prototype.instance;
+    const instance = Reflect.get(SessionCatalog.prototype, "instance");
 
     SessionCatalog.prototype.instance = function (this: SessionCatalog, item) {
       seen.push(this);
@@ -258,28 +259,30 @@ describe("/cli", () => {
     });
     const mk = await harness.call("POST", "/cli/api/hosts/local/fs/mkdir", { parent: harness.root, name: "d" });
     expect(mk.status).toBe(201);
-    const ls = await (
+    const ls = (await (
       await harness.call("GET", `/cli/api/hosts/local/fs?path=${encodeURIComponent(harness.root)}`)
-    ).json();
-    expect(ls.dirs.map((dir: any) => dir.name)).toEqual(["d"]);
+    ).json()) as { dirs: { name: string }[] };
+    expect(ls.dirs.map((dir) => dir.name)).toEqual(["d"]);
   });
 
   test("end to end: probe, add, list shows it, start on it, remove", async () => {
     const harness = await setup();
     const probe = await harness.call("POST", "/cli/api/hosts/probe", { url: harness.node.url });
     expect(probe.status).toBe(200);
-    const { fingerprint } = await probe.json();
+    const { fingerprint } = (await probe.json()) as { fingerprint: string };
     expect(fingerprint).toBe(harness.node.fp);
     expect(
       (await harness.call("POST", "/cli/api/hosts", { id: "pi", name: "Pi", url: harness.node.url, fingerprint }))
         .status,
     ).toBe(201);
     expect(
-      (await (await harness.call("GET", "/cli/api/hosts")).json()).map((response: any) => [
-        response.id,
-        response.status,
-        response.source,
-      ]),
+      (
+        (await (await harness.call("GET", "/cli/api/hosts")).json()) as {
+          id: string;
+          status: string;
+          source?: string;
+        }[]
+      ).map((response) => [response.id, response.status, response.source]),
     ).toEqual([
       ["local", "ok", undefined],
       ["pi", "ok", "managed"],

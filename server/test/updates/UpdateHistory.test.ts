@@ -6,8 +6,12 @@ import { MAX_ITEMS, UpdateHistory } from "../../src/updates/UpdateHistory";
 import type { UpdateEntry } from "../../src/updates/UpdateRecord";
 
 let dir: string;
-beforeEach(async () => void (dir = await mkdtemp(path.join(tmpdir(), "updatehistory-"))));
-afterEach(async () => void (await rm(dir, { recursive: true, force: true })));
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), "updatehistory-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
 
 const helper = (item: Partial<UpdateEntry> = {}): UpdateEntry => ({
   host: "win",

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createReleaseList } from "../../src/updates/releaselist";
+import { requestUrl } from "../support";
 
 interface Rel {
   tag_name: string;
@@ -12,8 +13,8 @@ function setup(releases: Rel[] | Error = four) {
   let now = Date.parse("2026-11-13T00:00:00Z");
   const urls: string[] = [];
   let next: Rel[] | Error = releases;
-  const fetchFake = ((url: any) => {
-    urls.push(String(url));
+  const fetchFake = ((url: string | URL | Request) => {
+    urls.push(requestUrl(url));
     if (next instanceof Error) return Promise.reject(next);
     return Promise.resolve(
       new Response(

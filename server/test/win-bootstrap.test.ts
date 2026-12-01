@@ -85,7 +85,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   if (!windows) return;
-  server.stop(true);
+  await server.stop(true);
   await rm(root, { recursive: true, force: true });
 });
 
@@ -193,7 +193,7 @@ describe.skipIf(!windows)("install.ps1 started without the release files (irm | 
     expect(scriptBlock.code).toBe(0);
     expect(requests.sort()).toEqual(["/SHA256SUMS", "/claude-rc-windows-x64.exe"]);
     expect(await readFile(join(clientDir, "claude-rc.exe"), "utf8")).toBe("MZ fake client");
-    const q2 = await Bun.spawn(["reg.exe", "query", regPath, "/v", "Path"], { stdout: "pipe" });
+    const q2 = Bun.spawn(["reg.exe", "query", regPath, "/v", "Path"], { stdout: "pipe" });
     expect(await new Response(q2.stdout).text()).toContain(`C:\\Windows;${clientDir}`);
   });
 
@@ -207,7 +207,7 @@ describe.skipIf(!windows)("install.ps1 started without the release files (irm | 
     expect(scriptBlock.code).not.toBe(0);
     expect(scriptBlock.err).toContain("does not match SHA256SUMS");
     expect(existsSync(installDir)).toBe(false);
-    const q2 = await Bun.spawn(["reg.exe", "query", regPath, "/v", "Path"], { stdout: "pipe" });
+    const q2 = Bun.spawn(["reg.exe", "query", regPath, "/v", "Path"], { stdout: "pipe" });
     expect((await new Response(q2.stdout).text()).trim().endsWith("C:\\Windows")).toBe(true);
   });
 });

@@ -3,23 +3,21 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseCli } from "../src/args";
-import { saveCreds } from "../src/creds";
-import { main, USAGE } from "../src/index";
-import type { Env } from "../src/index";
-import { ExitError } from "../src/creds";
 import type { Flags } from "../src/args";
+import { saveCreds, ExitError } from "../src/creds";
 import { HubError } from "../src/hub";
 import type { HubClient } from "../src/hub";
+import { main, USAGE } from "../src/index";
 import { approveMaintenance } from "../src/sshmaintenance";
 import { sshTargetAdd, sshTargetProvisioner, SSH_TARGET_USAGE, SSH_TARGET_PROVISIONER_USAGE } from "../src/sshtarget";
-import { rejection } from "./support";
+import { defined, rejection } from "./support";
 
 const HUB = "https://hub.example";
 const FP = "SHA256:abcDEF123";
 const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest";
 const IDENTITY = "/home/owner/.ssh/secret-identity-file";
 const SCRIPT_PATH = "/home/backup/.claude-rc/provisioner-nas.sh";
-const B = "/cli/api/ssh";
+const BASE = "/cli/api/ssh";
 
 interface Call {
   method: string;
@@ -55,12 +53,12 @@ function rig(
   const ssh: { argv: string[]; stdin: string }[] = [];
   const method = options.method ?? "passphrase";
   const base: Record<string, Handler> = {
-    [`GET ${B}/status`]: () => ({ setUp: true, method, nodes: [] }),
-    [`POST ${B}/targets`]: () => ({ id: "nas", state: "draft" }),
-    [`POST ${B}/targets/nas/key`]: () => ({ publicLine: "x", fingerprint: FP, installLine: "y" }),
-    [`POST ${B}/targets/nas/scan`]: () => ({ keys: [{ line: HOST_KEY, fingerprint: FP }] }),
-    [`POST ${B}/targets/nas/pin`]: () => ({}),
-    [`GET ${B}/targets/nas`]: () => ({
+    [`GET ${BASE}/status`]: () => ({ setUp: true, method, nodes: [] }),
+    [`POST ${BASE}/targets`]: () => ({ id: "nas", state: "draft" }),
+    [`POST ${BASE}/targets/nas/key`]: () => ({ publicLine: "x", fingerprint: FP, installLine: "y" }),
+    [`POST ${BASE}/targets/nas/scan`]: () => ({ keys: [{ line: HOST_KEY, fingerprint: FP }] }),
+    [`POST ${BASE}/targets/nas/pin`]: () => ({}),
+    [`GET ${BASE}/targets/nas`]: () => ({
       id: "nas",
       state: "draft",
       hostKey: HOST_KEY,
@@ -70,25 +68,26 @@ function rig(
       port: 22,
       systemType: "linux",
     }),
-    [`GET ${B}/targets/nas/provision`]: () => ({ shell: "sh", script: "echo main\n" }),
-    [`POST ${B}/targets/nas/test`]: () => ({ ok: true }),
-    [`POST ${B}/targets/nas/provisioner-key`]: () => ({ publicLine: "p", fingerprint: "SHA256:prov" }),
-    [`GET ${B}/targets/nas/provisioner-install`]: () => ({ shell: "sh", script: "echo prov\n" }),
-    [`POST ${B}/targets/nas/provisioner-installed`]: () => ({ id: "nas" }),
-    [`POST ${B}/targets/nas/reinstall`]: () => ({ maintenance: grant() }),
-    [`POST ${B}/grants/g1/approve`]: () => done(),
-    [`GET ${B}/grants`]: () => [done()],
+    [`GET ${BASE}/targets/nas/provision`]: () => ({ shell: "sh", script: "echo main\n" }),
+    [`POST ${BASE}/targets/nas/test`]: () => ({ ok: true }),
+    [`POST ${BASE}/targets/nas/provisioner-key`]: () => ({ publicLine: "p", fingerprint: "SHA256:prov" }),
+    [`GET ${BASE}/targets/nas/provisioner-install`]: () => ({ shell: "sh", script: "echo prov\n" }),
+    [`POST ${BASE}/targets/nas/provisioner-installed`]: () => ({ id: "nas" }),
+    [`POST ${BASE}/targets/nas/reinstall`]: () => ({ maintenance: grant() }),
+    [`POST ${BASE}/grants/g1/approve`]: () => done(),
+    [`GET ${BASE}/grants`]: () => [done()],
     ...routes,
   };
   const hub = {
-    request: (m: string, path: string, body?: unknown) => {
-      calls.push({ method: m, path, body });
-      const handler = base[`${m} ${path}`];
+    request: (verb: string, path: string, body?: unknown) => {
+      calls.push({ method: verb, path, body });
+      const handler = base[`${verb} ${path}`] as Handler | undefined;
       if (!handler) return Promise.reject(new HubError("no route", 404, undefined));
+
       try {
         return Promise.resolve(handler(body));
       } catch (error) {
-        return Promise.reject(error);
+        return Promise.reject(error instanceof Error ? error : new Error(String(error)));
       }
     },
   } as unknown as HubClient;
@@ -117,10 +116,10 @@ function rig(
     out,
     secrets,
     ssh,
-    paths: () => calls.map((c) => `${c.method} ${c.path.replace(B, "")}`),
+    paths: () => calls.map((call) => `${call.method} ${call.path.replace(BASE, "")}`),
     add: (flags: Flags) => sshTargetAdd({ id: "nas", flags, ...common }),
     prov: (flags: Flags) => sshTargetProvisioner({ id: "nas", flags, ...common }),
-    approve: (g = grant()) => approveMaintenance(g, { ...common, method }),
+    approve: (pending = grant()) => approveMaintenance(pending, { ...common, method }),
   };
 }
 
@@ -153,14 +152,14 @@ describe("add --provisioner", () => {
     const rg = rig();
     await rg.add(external);
     expect(rg.ssh).toHaveLength(2);
-    const second = rg.ssh[1];
-    expect(second?.stdin).toBe("echo prov\n");
-    const argv = second?.argv ?? [];
+    const second = defined(rg.ssh[1]);
+    expect(second.stdin).toBe("echo prov\n");
+    const argv = second.argv;
     expect(argv[argv.indexOf("-i") + 1]).toBe(IDENTITY);
     expect(argv).toContain("StrictHostKeyChecking=yes");
-    const installed = rg.calls.find((c) => c.path.endsWith("/provisioner-installed"));
+    const installed = rg.calls.find((call) => call.path.endsWith("/provisioner-installed"));
     expect(installed?.body).toEqual({ script: SCRIPT_PATH });
-    const made = rg.calls.find((c) => c.path.endsWith("/provisioner-key"));
+    const made = rg.calls.find((call) => call.path.endsWith("/provisioner-key"));
     expect((made?.body as { unlock: { method: string } }).unlock.method).toBe("passphrase");
     expect(rg.out.join("\n")).toContain(SCRIPT_PATH);
   });
@@ -207,7 +206,7 @@ describe("add --provisioner", () => {
 
   test("a failed maintenance install exits 1 and names the repair command", async () => {
     const rg = rig({
-      [`POST ${B}/grants/g1/approve`]: () => {
+      [`POST ${BASE}/grants/g1/approve`]: () => {
         throw new HubError("the key line was not put back on the machine: ssh exited with 255", 502, undefined);
       },
     });
@@ -221,7 +220,7 @@ describe("add --provisioner", () => {
     let tries = 0;
     const rg = rig(
       {
-        [`GET ${B}/targets/nas`]: () => ({
+        [`GET ${BASE}/targets/nas`]: () => ({
           id: "nas",
           state: "ready",
           hostKey: HOST_KEY,
@@ -231,7 +230,7 @@ describe("add --provisioner", () => {
           port: 22,
           systemType: "linux",
         }),
-        [`GET ${B}/targets/nas/provisioner-install`]: () => {
+        [`GET ${BASE}/targets/nas/provisioner-install`]: () => {
           tries += 1;
           if (tries < 3) throw new HubError("the target has no provisioner key", 409, undefined);
           return { shell: "sh", script: "echo prov\n" };
@@ -254,24 +253,24 @@ const REPAIR = "run: claude-rc ssh target provisioner nas --identity <file>";
 describe("part-way failures and repair texts", () => {
   test("add: a wrong passphrase with an existing key deletes nothing", async () => {
     const rg = rig({
-      [`POST ${B}/targets/nas/provisioner-key`]: () => {
+      [`POST ${BASE}/targets/nas/provisioner-key`]: () => {
         throw new HubError("the unlock does not open the key", 403, undefined);
       },
     });
     const error = await rejection(rg.add(external));
     expect(exitCode(error)).toBe(1);
-    expect(rg.paths().some((p) => p.startsWith("DELETE"))).toBe(false);
+    expect(rg.paths().some((line) => line.startsWith("DELETE"))).toBe(false);
   });
 
   test("the key was removed and the new POST fails: the text says so and names the repair", async () => {
     let posts = 0;
     const rg = rig({
-      [`POST ${B}/targets/nas/provisioner-key`]: () => {
+      [`POST ${BASE}/targets/nas/provisioner-key`]: () => {
         posts += 1;
         if (posts === 1) throw new HubError("the target has a provisioner key already", 409, undefined);
         throw new HubError("disk full", 500, undefined);
       },
-      [`DELETE ${B}/targets/nas/provisioner-key`]: () => undefined,
+      [`DELETE ${BASE}/targets/nas/provisioner-key`]: () => undefined,
     });
     const error = await rejection(rg.prov({ identity: IDENTITY }));
     expect(error.message).toContain("disk full");
@@ -281,7 +280,7 @@ describe("part-way failures and repair texts", () => {
 
   test("add: provisioner-installed fails after the install: repair command and no test", async () => {
     const rg = rig({
-      [`POST ${B}/targets/nas/provisioner-installed`]: () => {
+      [`POST ${BASE}/targets/nas/provisioner-installed`]: () => {
         throw new HubError("the source address of local changed", 409, undefined);
       },
     });
@@ -304,7 +303,7 @@ describe("part-way failures and repair texts", () => {
     expect(first.message).toContain(REPAIR);
     expect(first.message).not.toContain("The test did not run");
     const stored = rig({
-      [`POST ${B}/targets/nas/provisioner-installed`]: () => {
+      [`POST ${BASE}/targets/nas/provisioner-installed`]: () => {
         throw new HubError("no", 409, undefined);
       },
     });
@@ -314,7 +313,7 @@ describe("part-way failures and repair texts", () => {
 
   test("a failed proof says to run the command after the request ends", async () => {
     const rg = rig({
-      [`POST ${B}/grants/g1/approve`]: () => {
+      [`POST ${BASE}/grants/g1/approve`]: () => {
         throw new HubError("ssh exited with 255", 502, undefined);
       },
     });
@@ -333,7 +332,7 @@ describe("dropbear, unrelated flags and a target with no key", () => {
       },
     );
     await rg.add({ ...external, type: "dropbear", account: "admin" });
-    const installed = rg.calls.find((c) => c.path.endsWith("/provisioner-installed"));
+    const installed = rg.calls.find((call) => call.path.endsWith("/provisioner-installed"));
     expect(installed?.body).toEqual({ script: ROUTER });
     expect(rg.out).toContain("nvram sshd_authkeys had 2 lines, separator >, 300 of 3499 bytes");
     expect(rg.out).toContain("dropbear Dropbear v2026.94");
@@ -347,7 +346,7 @@ describe("dropbear, unrelated flags and a target with no key", () => {
 
   test("provisioner for a dropbear target goes on after reading the view", async () => {
     const rg = rig({
-      [`GET ${B}/targets/nas`]: () => ({
+      [`GET ${BASE}/targets/nas`]: () => ({
         id: "nas",
         hostKey: HOST_KEY,
         keyFingerprint: FP,
@@ -375,7 +374,7 @@ describe("dropbear, unrelated flags and a target with no key", () => {
 
   test("provisioner on a target with no main key refuses before it makes a key", async () => {
     const rg = rig({
-      [`GET ${B}/targets/nas`]: () => ({
+      [`GET ${BASE}/targets/nas`]: () => ({
         id: "nas",
         hostKey: HOST_KEY,
         address: "nas.lan",
@@ -386,7 +385,7 @@ describe("dropbear, unrelated flags and a target with no key", () => {
     });
     const error = await rejection(rg.prov({ identity: IDENTITY }));
     expect(error.message).toContain("no key yet");
-    expect(rg.paths().some((p) => p.includes("provisioner-key"))).toBe(false);
+    expect(rg.paths().some((line) => line.includes("provisioner-key"))).toBe(false);
     expect(rg.ssh).toEqual([]);
   });
 });
@@ -402,7 +401,7 @@ describe("target provisioner", () => {
 
   test("it needs a pinned host key", async () => {
     const rg = rig({
-      [`GET ${B}/targets/nas`]: () => ({
+      [`GET ${BASE}/targets/nas`]: () => ({
         id: "nas",
         state: "draft",
         keyFingerprint: FP,
@@ -420,7 +419,7 @@ describe("target provisioner", () => {
   test("it refuses a managed target and a windows target", async () => {
     for (const extra of [{ managedHost: "h" }, { systemType: "windows" }]) {
       const rg = rig({
-        [`GET ${B}/targets/nas`]: () => ({
+        [`GET ${BASE}/targets/nas`]: () => ({
           id: "nas",
           hostKey: HOST_KEY,
           address: "nas.lan",
@@ -439,15 +438,15 @@ describe("target provisioner", () => {
   test("it replaces a key that exists, installs, stores the path and proves the chain", async () => {
     let posts = 0;
     const rg = rig({
-      [`POST ${B}/targets/nas/provisioner-key`]: () => {
+      [`POST ${BASE}/targets/nas/provisioner-key`]: () => {
         posts += 1;
         if (posts === 1) throw new HubError("the target has a provisioner key already", 409, undefined);
         return { publicLine: "p", fingerprint: "SHA256:prov" };
       },
-      [`DELETE ${B}/targets/nas/provisioner-key`]: () => undefined,
+      [`DELETE ${BASE}/targets/nas/provisioner-key`]: () => undefined,
     });
     await rg.prov({ identity: IDENTITY });
-    expect(rg.paths().filter((p) => p.includes("provisioner-key"))).toEqual([
+    expect(rg.paths().filter((line) => line.includes("provisioner-key"))).toEqual([
       "POST /targets/nas/provisioner-key",
       "DELETE /targets/nas/provisioner-key",
       "POST /targets/nas/provisioner-key",
@@ -475,7 +474,7 @@ describe("approveMaintenance", () => {
     const rg = rig();
     const result = await rg.approve();
     expect(result.maintenance?.result).toBe("done");
-    const post = rg.calls.find((c) => c.path.endsWith("/approve"));
+    const post = rg.calls.find((call) => call.path.endsWith("/approve"));
     expect((post?.body as { unlock: { method: string; secret: string } }).unlock).toEqual({
       method: "passphrase",
       secret: Buffer.from("secret-1").toString("base64url"),
@@ -484,7 +483,7 @@ describe("approveMaintenance", () => {
 
   test("a wrong passphrase says that the request still waits", async () => {
     const rg = rig({
-      [`POST ${B}/grants/g1/approve`]: () => {
+      [`POST ${BASE}/grants/g1/approve`]: () => {
         throw new HubError("the unlock does not open the key", 403, undefined);
       },
     });
@@ -495,7 +494,7 @@ describe("approveMaintenance", () => {
 
   test("a lost connection does not claim that the request still waits", async () => {
     const rg = rig({
-      [`POST ${B}/grants/g1/approve`]: () => {
+      [`POST ${BASE}/grants/g1/approve`]: () => {
         throw new TypeError("fetch failed");
       },
     });
@@ -506,20 +505,23 @@ describe("approveMaintenance", () => {
   });
 
   test("with a passkey, the link opens the page of the target, where the approval opens", async () => {
-    const rg = rig({ [`GET ${B}/grants`]: () => [done()] }, { method: "prf" });
+    const rg = rig({ [`GET ${BASE}/grants`]: () => [done()] }, { method: "prf" });
     await rg.approve();
     expect(rg.out.join("\n")).toContain(`open ${HUB}/ssh?target=nas and approve the change with your passkey`);
     expect(rg.out.join("\n")).not.toContain("provisioner=1 and approve");
   });
 
   test("a grant that ends without a result is reported", async () => {
-    const rg = rig({ [`GET ${B}/grants`]: () => [grant({ state: "ended", endReason: "denied" })] }, { method: "prf" });
+    const rg = rig(
+      { [`GET ${BASE}/grants`]: () => [grant({ state: "ended", endReason: "denied" })] },
+      { method: "prf" },
+    );
     const error = await rejection(rg.approve());
     expect(error.message).toContain("denied");
   });
 
   test("a grant that is gone from the list is reported", async () => {
-    const rg = rig({ [`GET ${B}/grants`]: () => [] }, { method: "prf" });
+    const rg = rig({ [`GET ${BASE}/grants`]: () => [] }, { method: "prf" });
     const error = await rejection(rg.approve());
     expect(error.message).toContain("is gone");
   });
@@ -536,14 +538,14 @@ describe("approveMaintenance", () => {
         detail: "ssh exited with 255",
       },
     });
-    const rg = rig({ [`GET ${B}/grants`]: () => [failed] }, { method: "prf" });
+    const rg = rig({ [`GET ${BASE}/grants`]: () => [failed] }, { method: "prf" });
     const error = await rejection(rg.approve());
     expect(error.message).toContain("ssh exited with 255");
   });
 
   test("polling stops after 10 minutes and says what to do", async () => {
     let slept = 0;
-    const rg = rig({ [`GET ${B}/grants`]: () => [grant({ state: "active" })] }, { method: "prf" });
+    const rg = rig({ [`GET ${BASE}/grants`]: () => [grant({ state: "active" })] }, { method: "prf" });
     const hub = { request: () => Promise.resolve([grant({ state: "active" })]) } as unknown as HubClient;
     const error = await rejection(
       approveMaintenance(grant(), {
@@ -569,7 +571,7 @@ describe("approveMaintenance", () => {
       ...done("uninstall"),
       retired: { id: "nas", line: "removed" },
     };
-    const rg = rig({ [`POST ${B}/grants/g1/approve`]: () => answer });
+    const rg = rig({ [`POST ${BASE}/grants/g1/approve`]: () => answer });
     const result = await rg.approve(grant({ maintenance: { action: "uninstall", fromNodes: [], fromSources: [] } }));
     expect(result.retired?.line).toBe("removed");
     const failedRun = {
@@ -579,7 +581,7 @@ describe("approveMaintenance", () => {
       }),
       retired: { id: "nas", line: "failed", detail: "the run failed" },
     };
-    const rg2 = rig({ [`POST ${B}/grants/g1/approve`]: () => failedRun });
+    const rg2 = rig({ [`POST ${BASE}/grants/g1/approve`]: () => failedRun });
     const second = await rg2.approve(grant({ maintenance: { action: "uninstall", fromNodes: [], fromSources: [] } }));
     expect(second.retired?.line).toBe("failed");
   });
@@ -631,17 +633,21 @@ describe("the command line", () => {
           expiresAt: Math.floor(Date.now() / 1000) + 3600,
         });
         const errors: string[] = [];
-        const code = await main(argv, { out: () => {}, err: (line) => errors.push(line) }, {
-          credsFile,
-          open: async () => {},
-          readLine: () => Promise.resolve(""),
-          sleep: async () => {},
-        } as Env);
+        const code = await main(
+          argv,
+          { out: () => {}, err: (line) => errors.push(line) },
+          {
+            credsFile,
+            open: async () => {},
+            readLine: () => Promise.resolve(""),
+            sleep: async () => {},
+          },
+        );
         expect(code).toBe(1);
         expect(errors.join("\n")).toContain("ssh target provisioner <id> --identity <file>");
         expect(seen).toEqual([]);
       } finally {
-        server.stop(true);
+        await server.stop(true);
       }
     }
   });

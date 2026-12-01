@@ -24,6 +24,7 @@ describe("mergeEnvBlock", () => {
   });
 
   test("keeps a name that starts with an equals sign", () => {
+    // eslint-disable-next-line id-length -- B is the name of an environment variable in the test data
     const block = mergeEnvBlock(["=C:=C:\\work", "A=1"], { B: "2" });
     expect(entries(block)).toEqual(["=C:=C:\\work", "A=1", "B=2"]);
   });
@@ -31,6 +32,7 @@ describe("mergeEnvBlock", () => {
   test("refuses a bad name or value", () => {
     expect(() => mergeEnvBlock([], { "A=B": "x" })).toThrow();
     expect(() => mergeEnvBlock([], { "": "x" })).toThrow();
+    // eslint-disable-next-line id-length -- A is the name of an environment variable in the test data
     expect(() => mergeEnvBlock([], { A: "x\0y" })).toThrow();
   });
 

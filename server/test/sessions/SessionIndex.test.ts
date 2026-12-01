@@ -1,24 +1,37 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionSummary } from "../../src/sessions/SessionCatalog";
-import { capSessions, MAX_SESSIONS_BYTES, SessionIndex, type SessionRow, type SessionsEvent } from "../../src/sessions/SessionIndex";
+import { capSessions, MAX_SESSIONS_BYTES, SessionIndex } from "../../src/sessions/SessionIndex";
+import type { SessionRow, SessionsEvent } from "../../src/sessions/SessionIndex";
 import type { ChangeSource, Trigger } from "../../src/shared/PollSource";
 import { fakeTimers } from "../faketimers";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
-const sess = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({ id, root: "/r", startedAt: iso(T0), lastActiveAt: iso(T0), remoteControl: false, ...over });
+const sess = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({
+  id,
+  root: "/r",
+  startedAt: iso(T0),
+  lastActiveAt: iso(T0),
+  remoteControl: false,
+  ...over,
+});
 const inst = (id: string) => ({ id, path: `/srv/${id}`, name: `n-${id}`, state: "active", startedAt: null });
 
-type Parts = {
+interface Parts {
   instances: any[];
   failList: boolean;
   failHome: Set<string>;
   live: Map<string, Map<string, any>>;
   rows: Map<string, SessionSummary[]>;
   gate?: Promise<void>;
+}
+type FakeSource = ChangeSource & {
+  active: boolean[];
+  started: number;
+  stopped: number;
+  onTrigger: ((t: Trigger) => void) | null;
 };
-type FakeSource = ChangeSource & { active: boolean[]; started: number; stopped: number; onTrigger: ((t: Trigger) => void) | null };
-type Rig = {
+interface Rig {
   index: SessionIndex;
   scans: () => number;
   reads: () => string[];
@@ -26,7 +39,7 @@ type Rig = {
   timers: ReturnType<typeof fakeTimers>;
   source: FakeSource;
   events: SessionsEvent[];
-};
+}
 
 function fakeSource(): FakeSource {
   const s: FakeSource = {
@@ -50,7 +63,14 @@ function fakeSource(): FakeSource {
 }
 
 function rig(initial: Partial<Parts> = {}, o: { noHome?: boolean; maxSessionsBytes?: number } = {}): Rig {
-  const p: Parts = { instances: [inst("a")], failList: false, failHome: new Set(), live: new Map(), rows: new Map(), ...initial };
+  const p: Parts = {
+    instances: [inst("a")],
+    failList: false,
+    failHome: new Set(),
+    live: new Map(),
+    rows: new Map(),
+    ...initial,
+  };
   let scans = 0;
   const reads: string[] = [];
   const timers = fakeTimers(T0);
@@ -62,12 +82,14 @@ function rig(initial: Partial<Parts> = {}, o: { noHome?: boolean; maxSessionsByt
       return p.instances;
     },
   };
+
   if (!o.noHome) {
     instances.claudeHome = async (id: string) => {
       if (p.failHome.has(id)) throw new Error("no home");
       return { path: `/srv/${id}`, home: `/home/${id}` };
     };
   }
+
   const catalog: any = {
     instance: (h: { home: string }) => ({
       list: async () => {
@@ -78,7 +100,15 @@ function rig(initial: Partial<Parts> = {}, o: { noHome?: boolean; maxSessionsByt
     readLive: async (home: string) => p.live.get(home) ?? new Map(),
   };
   const source = fakeSource();
-  const index = new SessionIndex({ instances, catalog, source, timers, now: () => timers.now(), log: () => {}, ...(o.maxSessionsBytes ? { maxSessionsBytes: o.maxSessionsBytes } : {}) });
+  const index = new SessionIndex({
+    instances,
+    catalog,
+    source,
+    timers,
+    now: () => timers.now(),
+    log: () => {},
+    ...(o.maxSessionsBytes ? { maxSessionsBytes: o.maxSessionsBytes } : {}),
+  });
   const events: SessionsEvent[] = [];
   index.subscribe((e) => events.push(e));
   return { index, scans: () => scans, reads: () => reads, set: (f) => Object.assign(p, f), timers, source, events };
@@ -102,7 +132,12 @@ describe("SessionIndex", () => {
     const r = rig({ instances: [inst("a"), inst("b")] });
     const ans = await r.index.get();
     expect(ans.sessions.map((s) => s.id).sort()).toEqual(["s-a", "s-b"]);
-    expect(ans.sessions.find((s) => s.id === "s-a")!.instance).toEqual({ id: "a", name: "n-a", path: "/srv/a", state: "active" });
+    expect(ans.sessions.find((s) => s.id === "s-a")!.instance).toEqual({
+      id: "a",
+      name: "n-a",
+      path: "/srv/a",
+      state: "active",
+    });
     expect(typeof ans.scannedAt).toBe("string");
   });
 
@@ -141,10 +176,10 @@ describe("SessionIndex", () => {
     await r.index.get();
     r.set({ live: new Map([["/home/a", new Map([["s-a", { status: "busy", remoteControl: false }]])]]) });
     const ans = await r.index.get();
-    expect(ans.sessions[0]!.live).toEqual({ status: "busy", remoteControl: false });
+    expect(ans.sessions[0].live).toEqual({ status: "busy", remoteControl: false });
     // The stored copy is not changed: with no live file the next answer has no live field again.
     r.set({ live: new Map() });
-    expect((await r.index.get()).sessions[0]!.live).toBeUndefined();
+    expect((await r.index.get()).sessions[0].live).toBeUndefined();
   });
 
   test("trigger all runs a scan again after a running scan ends", async () => {
@@ -165,7 +200,7 @@ describe("SessionIndex", () => {
     expect(r.scans()).toBe(1);
     expect(r.source.started).toBe(1);
     expect(r.events.length).toBe(1);
-    expect(r.events[0]!.type).toBe("sessions");
+    expect(r.events[0].type).toBe("sessions");
     expect(r.index.latest()!.sessions.length).toBe(1);
     expect(r.index.latest()!.available).toBe(true);
     expect(r.index.latest()!.scannedAt).toBe(iso(T0));
@@ -191,7 +226,7 @@ describe("SessionIndex", () => {
     r.set({ rows: rowsA(sess("s-a"), sess("s-new")) });
     await fire(r, { scope: "all" });
     expect(r.events.length).toBe(2);
-    expect(r.events[1]!.sessions.map((s) => s.id).sort()).toEqual(["s-a", "s-new"]);
+    expect(r.events[1].sessions.map((s) => s.id).sort()).toEqual(["s-a", "s-new"]);
   });
 
   test("a rename gives an event", async () => {
@@ -202,7 +237,7 @@ describe("SessionIndex", () => {
     r.set({ rows: rowsA(sess("s-a", { name: "b" })) });
     await fire(r, { scope: "all" });
     expect(r.events.length).toBe(2);
-    expect(r.events[1]!.sessions[0]!.name).toBe("b");
+    expect(r.events[1].sessions[0].name).toBe("b");
   });
 
   test("a removed session gives an event", async () => {
@@ -213,7 +248,7 @@ describe("SessionIndex", () => {
     r.set({ rows: rowsA(sess("s-a")) });
     await fire(r, { scope: "all" });
     expect(r.events.length).toBe(2);
-    expect(r.events[1]!.sessions.map((s) => s.id)).toEqual(["s-a"]);
+    expect(r.events[1].sessions.map((s) => s.id)).toEqual(["s-a"]);
   });
 
   test("scannedAt alone gives no event", async () => {
@@ -254,12 +289,14 @@ describe("SessionIndex", () => {
     r.index.start();
     await settle();
     const after: number[] = [r.events.length];
+
     for (let step = 1; step <= 4; step++) {
       await r.timers.advance(10_000);
       r.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + step * 10_000) })) });
       await fire(r, { scope: "all" });
       after.push(r.events.length);
     }
+
     // after scan: 1, 2, 3, 4, 5
     expect(after).toEqual([1, 1, 1, 2, 2]);
   });
@@ -268,13 +305,15 @@ describe("SessionIndex", () => {
     const r = rig();
     r.index.start();
     await settle();
+
     for (let step = 1; step <= 3; step++) {
       await r.timers.advance(10_000);
       r.set({ rows: rowsA(sess("s-a", { lastActiveAt: iso(T0 + step * 10_000) })) });
       await fire(r, { scope: "all" });
     }
+
     expect(r.events.length).toBe(2);
-    expect(r.events[1]!.sessions[0]!.lastActiveAt).toBe(iso(T0 + 30_000));
+    expect(r.events[1].sessions[0].lastActiveAt).toBe(iso(T0 + 30_000));
   });
 
   test("a live trigger that turns a session idle emits", async () => {
@@ -282,13 +321,13 @@ describe("SessionIndex", () => {
     r.index.start();
     await settle();
     expect(r.events.length).toBe(1);
-    expect(r.events[0]!.sessions[0]!.live).toEqual({ status: "busy", remoteControl: true });
+    expect(r.events[0].sessions[0].live).toEqual({ status: "busy", remoteControl: true });
     await r.timers.advance(1_000);
     r.set({ live: new Map([["/home/a", new Map([["s-a", { status: "idle", remoteControl: true }]])]]) });
     await fire(r, { scope: "live" });
     expect(r.scans()).toBe(1);
     expect(r.events.length).toBe(2);
-    expect(r.events[1]!.sessions[0]!.live).toEqual({ status: "idle", remoteControl: true });
+    expect(r.events[1].sessions[0].live).toEqual({ status: "idle", remoteControl: true });
   });
 
   test("a live trigger before the first scan does nothing", async () => {
@@ -321,7 +360,7 @@ describe("SessionIndex", () => {
     await r.timers.advance(1);
     await settle();
     expect(r.events.length).toBe(3);
-    expect(r.events[2]!.sessions[0]!.name).toBe("d");
+    expect(r.events[2].sessions[0].name).toBe("d");
     expect(r.timers.pending()).toBe(0);
   });
 
@@ -335,7 +374,7 @@ describe("SessionIndex", () => {
     await fire(r, { scope: "instance", id: "b" });
     expect(r.reads().slice(2)).toEqual(["/home/b"]);
     expect(r.events.length).toBe(2);
-    const ids = r.events[1]!.sessions.map((s) => `${s.instance.id}/${s.id}/${s.name ?? ""}`).sort();
+    const ids = r.events[1].sessions.map((s) => `${s.instance.id}/${s.id}/${s.name ?? ""}`).sort();
     expect(ids).toEqual(["a/s-a/", "b/s-b/renamed"]);
   });
 
@@ -360,7 +399,7 @@ describe("SessionIndex", () => {
     expect(r.source.started).toBe(0);
     expect(r.events.length).toBe(1);
     expect(r.events[0]).toMatchObject({ type: "sessions", available: false, sessions: [] });
-    expect(typeof r.events[0]!.scannedAt).toBe("string");
+    expect(typeof r.events[0].scannedAt).toBe("string");
     await expect(r.index.get()).rejects.toMatchObject({ status: 501 });
   });
 
@@ -408,7 +447,10 @@ describe("SessionIndex", () => {
 describe("capSessions", () => {
   const instance = { id: "a", name: "n-a", path: "/srv/a", state: "active" };
   const big = (n: number, pad = 300): SessionRow[] =>
-    Array.from({ length: n }, (_, i) => ({ ...sess(`s-${i}`, { name: "x".repeat(pad), lastActiveAt: iso(T0 + ((i * 7919) % n) * 1_000) }), instance }));
+    Array.from({ length: n }, (_, i) => ({
+      ...sess(`s-${i}`, { name: "x".repeat(pad), lastActiveAt: iso(T0 + ((i * 7919) % n) * 1_000) }),
+      instance,
+    }));
   const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
 
   test("a small list comes back the same, with no truncated key", () => {
@@ -434,7 +476,10 @@ describe("capSessions", () => {
   });
 
   test("multibyte text counts as bytes, not characters", () => {
-    const rows = Array.from({ length: 10 }, (_, i) => ({ ...sess(`s-${i}`, { name: "\u00e9".repeat(100), lastActiveAt: iso(T0 + i) }), instance }));
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      ...sess(`s-${i}`, { name: "\u00e9".repeat(100), lastActiveAt: iso(T0 + i) }),
+      instance,
+    }));
     const got = capSessions(rows, bytes({ scannedAt: iso(T0), available: true, truncated: true, sessions: rows }) - 1);
     expect(got.truncated).toBe(true);
     expect(got.sessions.map((r) => r.id)).toEqual(["s-1", "s-2", "s-3", "s-4", "s-5", "s-6", "s-7", "s-8", "s-9"]);
@@ -442,16 +487,21 @@ describe("capSessions", () => {
 });
 
 describe("SessionIndex with a capped list", () => {
-  const many = (n: number) => rowsA(...Array.from({ length: n }, (_, i) => sess(`s-${i}`, { name: "x".repeat(50), lastActiveAt: iso(T0 + i * 60_000) })));
+  const many = (n: number) =>
+    rowsA(
+      ...Array.from({ length: n }, (_, i) =>
+        sess(`s-${i}`, { name: "x".repeat(50), lastActiveAt: iso(T0 + i * 60_000) }),
+      ),
+    );
 
   test("a list over the cap is emitted truncated, and a later poll of the same list gives no new event", async () => {
     const r = rig({ rows: many(40) }, { maxSessionsBytes: 2_000 });
     r.index.start();
     await settle();
     expect(r.events.length).toBe(1);
-    expect(r.events[0]!.truncated).toBe(true);
-    expect(r.events[0]!.sessions.map((s) => s.id)).toContain("s-39");
-    expect(r.events[0]!.sessions.map((s) => s.id)).not.toContain("s-0");
+    expect(r.events[0].truncated).toBe(true);
+    expect(r.events[0].sessions.map((s) => s.id)).toContain("s-39");
+    expect(r.events[0].sessions.map((s) => s.id)).not.toContain("s-0");
     await r.timers.advance(1_000);
     await fire(r, { scope: "all" });
     await fire(r, { scope: "live" });
@@ -463,20 +513,20 @@ describe("SessionIndex with a capped list", () => {
     const r = rig({ rows }, { maxSessionsBytes: 2_000 });
     r.index.start();
     await settle();
-    const kept = r.events[0]!.sessions.map((s) => s.id);
+    const kept = r.events[0].sessions.map((s) => s.id);
     await r.timers.advance(1_000);
     // The same rows that were sent, now the whole list: nothing is cut any more.
     r.set({ rows: rowsA(...rows.get("/home/a")!.filter((s) => kept.includes(s.id))) });
     await fire(r, { scope: "all" });
     expect(r.events.length).toBe(2);
-    expect(r.events[1]!.sessions.map((s) => s.id)).toEqual(kept);
-    expect("truncated" in r.events[1]!).toBe(false);
+    expect(r.events[1].sessions.map((s) => s.id)).toEqual(kept);
+    expect("truncated" in r.events[1]).toBe(false);
   });
 
   test("a list under the cap has no truncated key", async () => {
     const r = rig();
     r.index.start();
     await settle();
-    expect("truncated" in r.events[0]!).toBe(false);
+    expect("truncated" in r.events[0]).toBe(false);
   });
 });

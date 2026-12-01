@@ -16,7 +16,7 @@ describe("createClientVersions", () => {
       clients: () => Object.keys(answers),
       run: (args: string[]) => {
         calls.push(args);
-        const answer = answers[args[0]];
+        const answer = answers[args[0]] as string | null | undefined;
         return answer === null || answer === undefined
           ? { code: 1, stdout: "", stderr: "boom" }
           : { code: 0, stdout: answer, stderr: "" };
@@ -129,7 +129,7 @@ describe("oneUpdater", () => {
   test("it builds with the hooks of the first call", () => {
     const hooks = { onLog: () => {} };
     const built: unknown[] = [];
-    const updater = { run: async () => ({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
+    const updater = { run: () => Promise.resolve({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
     const guarded = oneUpdater((given) => {
       built.push(given);
       return updater;
@@ -143,7 +143,7 @@ describe("oneUpdater", () => {
     let builds = 0;
     const guarded = oneUpdater(() => {
       builds++;
-      return { run: async () => ({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
+      return { run: () => Promise.resolve({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
     });
     guarded({});
 
@@ -152,7 +152,7 @@ describe("oneUpdater", () => {
   });
 
   test("a build that throws on its first call lets a second call build again", () => {
-    const updater = { run: async () => ({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
+    const updater = { run: () => Promise.resolve({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
     let builds = 0;
     const guarded = oneUpdater(() => {
       builds++;

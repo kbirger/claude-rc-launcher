@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNodeApp } from "../src/app";
 import type { Config } from "../src/config/parse";
+import type { Instances } from "../src/instances/types";
 import { encodeProjectDir } from "../src/sessions/transcript";
 
 // The refusal rules have unit tests. This checks that the node app hands its real state folders to the abs gate.
@@ -75,7 +76,7 @@ function app() {
     stateDir: state,
     node: { tls: { stateDir: tlsState } },
   } as unknown as Config;
-  const instances: any = {
+  const instances = {
     list: () => Promise.resolve([]),
     // As root a write needs the owner (the service user), so the stub names this process as that user.
     claudeHome: (_id: string) =>
@@ -84,7 +85,7 @@ function app() {
         home: join(dir, "home"),
         identity: { home: join(dir, "home"), path: "/usr/bin", uid: process.getuid?.(), gid: process.getgid?.() },
       }),
-  };
+  } as unknown as Instances;
   return createNodeApp({ sshUsable: () => Promise.resolve(true), cfg, instances, auth });
 }
 
@@ -149,9 +150,10 @@ describe("permissions routes in the node app", () => {
       body,
     });
     expect(response.status).toBe(200);
-    expect(JSON.parse(await readFile(join(dir, "home", ".claude", "settings.json"), "utf8")).permissions.allow).toEqual(
-      ["Bash(ls *)"],
-    );
+    const settings = JSON.parse(await readFile(join(dir, "home", ".claude", "settings.json"), "utf8")) as {
+      permissions: { allow: string[] };
+    };
+    expect(settings.permissions.allow).toEqual(["Bash(ls *)"]);
   });
   test("the user, session and blocked routes answer for the real session folder", async () => {
     await mkdir(join(dir, "home", ".claude"), { recursive: true });

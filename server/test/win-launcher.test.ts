@@ -122,7 +122,7 @@ describe.skipIf(!windows)("claude-rc-launcher-run.ps1", () => {
       for (const count of [1, 2, 3]) {
         const result = await launch();
         expectCode(result, 7); // the new agent is started each time
-        expect(JSON.parse(await readFile(pending(), "utf8")).starts).toBe(count);
+        expect((JSON.parse(await readFile(pending(), "utf8")) as { starts: number }).starts).toBe(count);
       }
 
       expect(await readFile(updateLog(), "utf8")).toContain("start 3 of 3");

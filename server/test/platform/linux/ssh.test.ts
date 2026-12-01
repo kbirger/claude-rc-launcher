@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { MiddlewareHandler } from "hono";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,12 +8,12 @@ import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instance, Instances } from "../../../src/instances/types";
+import { accountIdentity, createLinuxSsh, removeGrantFiles } from "../../../src/platform/linux/ssh";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
-import { accountIdentity, createLinuxSsh, removeGrantFiles } from "../../../src/platform/linux/ssh";
-import { defined, noSkill, rejection } from "../../support";
 import { FakeSshd } from "../../ssh/node/fakesshd";
+import { defined, noSkill, rejection } from "../../support";
 
 const cfg = { mode: "node", name: "pi", roots: ["/srv"], scope: "system", serviceUser: "svc" } as unknown as Config;
 const ID1 = "0123456789ab";
@@ -237,7 +237,7 @@ describe("the grant routes of a Linux node", () => {
       instances: ssh.instances,
       sshUsable: ssh.sshUsable,
       auth,
-      ...(ssh.ssh ? { ssh: ssh.ssh } : {}),
+      ssh: ssh.ssh,
       sshManaged: ssh.sshManaged,
     });
     app.onError(onError);

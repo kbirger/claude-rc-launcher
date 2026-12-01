@@ -1,9 +1,11 @@
+import type { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createApp } from "../src/app";
 import { oidcUserAuth } from "../src/auth/api/oidc";
 import { mintSessionCookie } from "../src/auth/oidc";
 import type { OidcClient, User } from "../src/auth/oidc";
 import type { Config } from "../src/config/parse";
+import type { Instances } from "../src/instances/types";
 import type { createReleaseList, ReleaseNotes } from "../src/updates/releaselist";
 
 /** SSH requests work on the node of these tests. */
@@ -47,11 +49,11 @@ describe("GET /api/release-notes", () => {
     createApp({
       sshUsable,
       cfg,
-      instances: {} as any,
+      instances: {} as unknown as Instances,
       userAuth: oidcUserAuth(cfg, oidc),
       ...(releaseList ? { releaseList } : {}),
     });
-  const get = (app: any, qs: string) => app.request(`/api/release-notes${qs}`, { headers: { cookie } });
+  const get = async (app: Hono, qs: string) => await app.request(`/api/release-notes${qs}`, { headers: { cookie } });
 
   test("returns the slice for from and to", async () => {
     const calls: [string, string][] = [];
@@ -85,7 +87,7 @@ describe("GET /api/release-notes", () => {
     const app = createApp({
       sshUsable,
       cfg,
-      instances: {} as any,
+      instances: {} as unknown as Instances,
       userAuth: oidcUserAuth(cfg, oidc),
       latest: { get: () => Promise.resolve({ version: "1", checkedAt: "x" }), peek: () => undefined },
       releaseList: { between: () => Promise.resolve(notes) },

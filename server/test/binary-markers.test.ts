@@ -30,13 +30,13 @@ describe("checkBinary", () => {
 
   test("a Linux binary names each Windows marker that it holds", () => {
     expect(checkBinary("linux", binary("--collect loginctl x reg.exe y"))).toEqual([
-      expect.stringContaining("contains reg.exe"),
+      expect.stringContaining("contains reg.exe") as string,
     ]);
   });
 
   test("a Linux binary names each Linux marker that is missing", () => {
     expect(checkBinary("linux", binary("only --collect"))).toEqual([
-      expect.stringContaining("does not contain loginctl"),
+      expect.stringContaining("does not contain loginctl") as string,
     ]);
   });
 
@@ -46,13 +46,13 @@ describe("checkBinary", () => {
 
   test("a Windows binary names each Windows marker that is missing", () => {
     expect(checkBinary("windows", binary("only reg.exe"))).toEqual([
-      expect.stringContaining("does not contain openssh-ssh-agent"),
+      expect.stringContaining("does not contain openssh-ssh-agent") as string,
     ]);
   });
 
   test("a Windows binary names each Linux marker that it holds", () => {
     expect(checkBinary("windows", binary("reg.exe openssh-ssh-agent loginctl"))).toEqual([
-      expect.stringContaining("contains loginctl"),
+      expect.stringContaining("contains loginctl") as string,
     ]);
   });
 
@@ -62,9 +62,9 @@ describe("checkBinary", () => {
 
     for (const kind of ["linux", "windows"] as const) {
       expect(checkBinary(kind, join(tmpdir(), "no-such-binary-markers-file"))).toEqual([
-        expect.stringContaining("is missing or empty"),
+        expect.stringContaining("is missing or empty") as string,
       ]);
-      expect(checkBinary(kind, empty)).toEqual([expect.stringContaining("is missing or empty")]);
+      expect(checkBinary(kind, empty)).toEqual([expect.stringContaining("is missing or empty") as string]);
     }
   });
 });

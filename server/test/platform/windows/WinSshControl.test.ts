@@ -4,6 +4,7 @@ import { sshRequest, sshTargets } from "../../../../cli/src/sshcmd";
 import { newPipeName, pipeTransport } from "../../../src/platform/windows/pipe";
 import { WinSshControl } from "../../../src/platform/windows/WinSshControl";
 import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/GrantAgent";
+import { defined, rejectsWith } from "../../support";
 
 /** A transport with no pipe: the test pushes bytes into each connection and reads what comes back. */
 function fakeTransport() {
@@ -11,14 +12,11 @@ function fakeTransport() {
   const sent: string[][] = [];
   const ended: boolean[] = [];
   const transport: AgentTransport = {
-    listen: async (accept) => {
-      void accept;
-      return { path: "\\.\pipe\fake", stop: async () => {} };
-    },
+    listen: () => Promise.resolve({ path: "\\.\pipe\fake", stop: () => Promise.resolve() }),
   };
   let acceptFn: ((raw: RawConnection) => ConnectionHandler) | undefined;
   const wrapped: AgentTransport = {
-    listen: async (accept) => {
+    listen: (accept) => {
       acceptFn = accept;
       return transport.listen(accept);
     },
@@ -28,7 +26,7 @@ function fakeTransport() {
     const index = sent.length;
     sent.push([]);
     ended.push(false);
-    const handler = acceptFn!({
+    const handler = defined(acceptFn)({
       write: (bytes) => void sent[index].push(Buffer.from(bytes).toString("utf8")),
       end: () => void (ended[index] = true),
     });
@@ -53,9 +51,9 @@ const make = (calls: { instanceId: string; targetId: string }[] = []) => {
   const control = new WinSshControl({
     transport: fake.transport,
     targets: () => [{ id: "nas", account: "root", address: "10.0.0.2" }],
-    request: async (input) => {
+    request: (input) => {
       calls.push(input);
-      return { socket: "s", config: "c", endsAt: 1 };
+      return Promise.resolve({ socket: "s", config: "c", endsAt: 1 });
     },
   });
   return { control, open: fake.open, calls };
@@ -68,22 +66,22 @@ describe("WinSshControl", () => {
     const { control, open } = make();
     await control.start();
     const token = control.register("a");
-    const c = open();
-    c.send(JSON.stringify({ op: "targets", token }) + "\n");
+    const conn = open();
+    conn.send(JSON.stringify({ op: "targets", token }) + "\n");
     await tick();
-    expect(JSON.parse(c.sent())).toMatchObject({ ok: true });
-    expect(c.ended()).toBe(false);
+    expect(JSON.parse(conn.sent())).toMatchObject({ ok: true });
+    expect(conn.ended()).toBe(false);
   });
 
   test("an unknown token closes the connection with no answer", async () => {
     const { control, open } = make();
     await control.start();
     control.register("a");
-    const c = open();
-    c.send(JSON.stringify({ op: "targets", token: "nope" }) + "\n");
+    const conn = open();
+    conn.send(JSON.stringify({ op: "targets", token: "nope" }) + "\n");
     await tick();
-    expect(c.sent()).toBe("");
-    expect(c.ended()).toBe(true);
+    expect(conn.sent()).toBe("");
+    expect(conn.ended()).toBe(true);
   });
 
   test("a missing token, bad JSON and a long line close the connection", async () => {
@@ -91,11 +89,11 @@ describe("WinSshControl", () => {
     await control.start();
 
     for (const text of [JSON.stringify({ op: "targets" }) + "\n", "not json\n", "x".repeat(20000)]) {
-      const c = open();
-      c.send(text);
+      const conn = open();
+      conn.send(text);
       await tick();
-      expect(c.sent()).toBe("");
-      expect(c.ended()).toBe(true);
+      expect(conn.sent()).toBe("");
+      expect(conn.ended()).toBe(true);
     }
   });
 
@@ -104,8 +102,8 @@ describe("WinSshControl", () => {
     await control.start();
     control.register("a");
     const tokenB = control.register("b");
-    const c = open();
-    c.send(JSON.stringify({ op: "request", targetId: "nas", instanceId: "a", token: tokenB }) + "\n");
+    const conn = open();
+    conn.send(JSON.stringify({ op: "request", targetId: "nas", instanceId: "a", token: tokenB }) + "\n");
     await tick();
     expect(calls).toEqual([{ instanceId: "b", targetId: "nas" }]);
   });
@@ -115,26 +113,26 @@ describe("WinSshControl", () => {
     await control.start();
     const old = control.register("a");
     const fresh = control.register("a");
-    let c = open();
-    c.send(JSON.stringify({ op: "targets", token: old }) + "\n");
+    let conn = open();
+    conn.send(JSON.stringify({ op: "targets", token: old }) + "\n");
     await tick();
-    expect(c.ended()).toBe(true);
+    expect(conn.ended()).toBe(true);
     control.unregister("a");
-    c = open();
-    c.send(JSON.stringify({ op: "targets", token: fresh }) + "\n");
+    conn = open();
+    conn.send(JSON.stringify({ op: "targets", token: fresh }) + "\n");
     await tick();
-    expect(c.ended()).toBe(true);
+    expect(conn.ended()).toBe(true);
   });
 
   test("a bad request field gives an error answer and keeps the connection", async () => {
     const { control, open } = make();
     await control.start();
     const token = control.register("a");
-    const c = open();
-    c.send(JSON.stringify({ op: "request", token }) + "\n");
+    const conn = open();
+    conn.send(JSON.stringify({ op: "request", token }) + "\n");
     await tick();
-    expect(JSON.parse(c.sent())).toEqual({ ok: false, error: "targetId is required" });
-    expect(c.ended()).toBe(false);
+    expect(JSON.parse(conn.sent())).toEqual({ ok: false, error: "targetId is required" });
+    expect(conn.ended()).toBe(false);
   });
 });
 
@@ -159,9 +157,9 @@ describe("WinSshControl review fixes", () => {
     const { control, open, calls, gate } = slow();
     await control.start();
     const token = control.register("a");
-    const c = open();
+    const conn = open();
     const line = JSON.stringify({ op: "request", targetId: "nas", token }) + "\n";
-    c.send(line + line);
+    conn.send(line + line);
     await tick();
     control.unregister("a");
     gate.open();
@@ -173,26 +171,26 @@ describe("WinSshControl review fixes", () => {
     const { control, open, calls, gate } = slow();
     await control.start();
     const token = control.register("a");
-    const c = open();
+    const conn = open();
     const line = JSON.stringify({ op: "request", targetId: "nas", token }) + "\n";
-    c.send(line + line + "garbage\n");
+    conn.send(line + line + "garbage\n");
     await tick();
     gate.open();
     await tick();
-    expect(c.ended()).toBe(true);
+    expect(conn.ended()).toBe(true);
     expect(calls).toHaveLength(0);
-    expect(c.sent()).toBe("");
+    expect(conn.sent()).toBe("");
   });
 
   test("more than four waiting lines close the connection", async () => {
     const { control, open } = slow();
     await control.start();
     const token = control.register("a");
-    const c = open();
+    const conn = open();
     const line = JSON.stringify({ op: "request", targetId: "nas", token }) + "\n";
-    c.send(line.repeat(5));
+    conn.send(line.repeat(5));
     await tick();
-    expect(c.ended()).toBe(true);
+    expect(conn.ended()).toBe(true);
   });
 
   test("a multibyte reason split across two chunks arrives whole", async () => {
@@ -201,9 +199,9 @@ describe("WinSshControl review fixes", () => {
     const control = new WinSshControl({
       transport: fake.transport,
       targets: () => [],
-      request: async (input) => {
+      request: (input) => {
         calls.push(input);
-        return { socket: "s", config: "c", endsAt: 1 };
+        return Promise.resolve({ socket: "s", config: "c", endsAt: 1 });
       },
     });
     await control.start();
@@ -224,9 +222,9 @@ describe.skipIf(process.platform !== "win32")("WinSshControl on a real pipe with
     const control = new WinSshControl({
       transport: pipeTransport({ name: newPipeName("control") }),
       targets: () => [{ id: "nas", account: "root", address: "10.0.0.2" }],
-      request: async (input) => {
+      request: (input) => {
         calls.push(input);
-        return { socket: "S", config: "C", endsAt: Date.now() + 60000 };
+        return Promise.resolve({ socket: "S", config: "C", endsAt: Date.now() + 60000 });
       },
     });
     const pipe = await control.start();
@@ -234,24 +232,24 @@ describe.skipIf(process.platform !== "win32")("WinSshControl on a real pipe with
     try {
       const token = control.register("inst1");
       const lines: string[] = [];
-      await sshTargets({ control: pipe, token, out: (l) => lines.push(l) });
+      await sshTargets({ control: pipe, token, out: (line) => lines.push(line) });
       expect(lines).toEqual(["nas  root@10.0.0.2"]);
 
       const out: string[] = [];
-      await sshRequest({ control: pipe, token, targetId: "nas", out: (l) => out.push(l) });
+      await sshRequest({ control: pipe, token, targetId: "nas", out: (line) => out.push(line) });
       expect(out).toContain("approved");
       expect(calls).toEqual([{ instanceId: "inst1", targetId: "nas" }]);
 
-      await expect(sshTargets({ control: pipe, token: "wrong", out: () => {} })).rejects.toThrow();
-      await expect(sshTargets({ control: pipe, out: () => {} })).rejects.toThrow("not turned on");
+      await rejectsWith(sshTargets({ control: pipe, token: "wrong", out: () => {} }));
+      await rejectsWith(sshTargets({ control: pipe, out: () => {} }), "not turned on");
 
       // A raw client with a bad token gets no answer.
       const raw = await new Promise<string>((resolve) => {
-        const s = connect(pipe);
+        const socket = connect(pipe);
         let got = "";
-        s.on("connect", () => s.write(JSON.stringify({ op: "targets", token: "bad" }) + "\n"));
-        s.on("data", (d) => (got += d.toString()));
-        s.on("close", () => {
+        socket.on("connect", () => socket.write(JSON.stringify({ op: "targets", token: "bad" }) + "\n"));
+        socket.on("data", (chunk) => (got += chunk.toString()));
+        socket.on("close", () => {
           resolve(got);
         });
       });

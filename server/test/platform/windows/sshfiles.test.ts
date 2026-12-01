@@ -15,6 +15,7 @@ import {
 import type { RunIcacls } from "../../../src/platform/windows/sshfiles";
 import { HttpError } from "../../../src/shared/HttpError";
 import { grantConfig, sshConfigPath } from "../../../src/ssh/node/grantconfig";
+import { rejectsWith } from "../../support";
 
 const onWindows = process.platform === "win32";
 const windowsTest = test.skipIf(!onWindows);
@@ -185,7 +186,7 @@ describe("the access list of a folder", () => {
   test("a failed icacls is an error that holds its output, and the new folder is removed", async () => {
     const run: RunIcacls = () => Promise.resolve({ code: 5, output: "Access is denied." });
     const folder = join(dir, "i1");
-    await expect(ensurePrivateFolder(folder, SID, run)).rejects.toThrow("Access is denied.");
+    await rejectsWith(ensurePrivateFolder(folder, SID, run), "Access is denied.");
     expect(existsSync(folder)).toBe(false);
   });
 
@@ -193,7 +194,7 @@ describe("the access list of a folder", () => {
     const run: RunIcacls = (args) =>
       Promise.resolve({ code: 0, output: args.length === 1 ? listing("A\\x", "B\\y", "C\\z", "Everyone") : "" });
     const folder = join(dir, "i1");
-    await expect(ensurePrivateFolder(folder, SID, run)).rejects.toThrow("expected entries");
+    await rejectsWith(ensurePrivateFolder(folder, SID, run), "expected entries");
     expect(existsSync(folder)).toBe(false);
   });
 
@@ -202,7 +203,7 @@ describe("the access list of a folder", () => {
     await mkdir(folder);
     const run: RunIcacls = (args) =>
       Promise.resolve({ code: 0, output: args.length === 1 ? listing("A\\x", "Everyone") : "" });
-    await expect(ensurePrivateFolder(folder, SID, run)).rejects.toThrow();
+    await rejectsWith(ensurePrivateFolder(folder, SID, run));
     expect(existsSync(folder)).toBe(true);
   });
 
@@ -216,7 +217,7 @@ describe("the access list of a folder", () => {
         return Promise.resolve({ code: 0, output: "" });
       };
 
-      await expect(ensurePrivateFolder(path, SID, run)).rejects.toThrow("local absolute path");
+      await rejectsWith(ensurePrivateFolder(path, SID, run), "local absolute path");
       expect(ran).toBe(false);
     },
   );
@@ -231,7 +232,7 @@ describe("the access list of a folder", () => {
       return Promise.resolve({ code: 0, output: "" });
     };
 
-    await expect(ensurePrivateFolder(path, SID, run)).rejects.toThrow();
+    await rejectsWith(ensurePrivateFolder(path, SID, run));
     expect(ran).toBe(false);
   });
 
@@ -253,7 +254,7 @@ describe("the access list of a folder", () => {
     // The folder has an extra explicit entry. ensurePrivateFolder removes inheritance and replaces the three
     // entries, but the extra one stays, and the read-back finds four.
     expect((await runIcacls([folder, "/grant", "*S-1-1-0:(OI)(CI)R"])).code).toBe(0);
-    await expect(ensurePrivateFolder(folder, currentUserSid())).rejects.toThrow("expected entries");
+    await rejectsWith(ensurePrivateFolder(folder, currentUserSid()), "expected entries");
   });
 
   windowsTest("the real list is SYSTEM, Administrators and the user, and a new file inherits it", async () => {
@@ -290,7 +291,7 @@ describe("the grant files", () => {
   test("an entry that is a folder is not replaced and gives an error", async () => {
     const path = join(dir, "g1.config");
     await mkdir(path);
-    await expect(writeGrantFile(path, "x")).rejects.toThrow();
+    await rejectsWith(writeGrantFile(path, "x"));
     expect(existsSync(path)).toBe(true);
   });
 

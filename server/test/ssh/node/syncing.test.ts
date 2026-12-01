@@ -26,7 +26,7 @@ describe("withSync", () => {
 
     for (const name of CHANGING) {
       log.length = 0;
-      await methods[name]?.();
+      await methods[name]();
       expect(log).toEqual([name, "sync"]);
     }
 
@@ -56,6 +56,7 @@ describe("serialSync", () => {
 
   test("settled waits for a sync that is in flight", async () => {
     let release = () => {};
+
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });

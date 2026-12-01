@@ -98,7 +98,7 @@ const safeFs: NodeFs & { writes: string[] } = {
   isRoot: () => true,
 };
 
-function setup(routes: Record<string, () => Response | unknown>, nodeFs: NodeFs = safeFs) {
+function setup(routes: Record<string, () => unknown>, nodeFs: NodeFs = safeFs) {
   const seen: Seen[] = [];
   const server = Bun.serve({
     port: 0,
@@ -106,13 +106,13 @@ function setup(routes: Record<string, () => Response | unknown>, nodeFs: NodeFs 
     fetch(req) {
       const parsedUrl = new URL(req.url);
       seen.push({ method: req.method, path: parsedUrl.pathname });
-      const route = routes[`${req.method} ${parsedUrl.pathname}`];
+      const route = routes[`${req.method} ${parsedUrl.pathname}`] as (() => unknown) | undefined;
       if (!route) return Response.json({ error: "no route" }, { status: 404 });
       const item = route();
       return item instanceof Response ? item : Response.json(item);
     },
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   const credsFile = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-node-")), "c.json");
   saveCreds(credsFile, {
     hub: `http://127.0.0.1:${server.port}`,

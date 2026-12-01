@@ -17,7 +17,8 @@ function filesBelow(folder: string): string[] {
 }
 
 test("test:win runs every Windows test", () => {
-  const script: string = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["test:win"];
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const script = manifest.scripts["test:win"];
   const listed = new Set(script.split(/\s+/));
   const windows = filesBelow(testDir).filter(
     (file) =>
