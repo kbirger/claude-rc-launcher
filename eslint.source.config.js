@@ -13,7 +13,6 @@ export default [
       "server/test/app.node.test.ts",
       "server/test/app.test.ts",
       "server/test/e2e.test.ts",
-      "server/test/serve.test.ts",
     ],
   },
 ];

@@ -11,7 +11,7 @@ import type { HubClient } from "../src/hub";
 import { main } from "../src/index";
 import type { Sys } from "../src/nodesetup";
 import { updateAll, updateNodes, watchLogs } from "../src/updateall";
-import { defined } from "./support";
+import { asyncItems, defined } from "./support";
 
 const EXE = "/usr/local/bin/claude-rc";
 const ASSET = "claude-rc-linux-x64";
@@ -685,11 +685,7 @@ describe("updateAll live output: safety and scope", () => {
   });
 
   test("the log watcher stops at once when the run ends during its wait, without waiting for the sleep", async () => {
-    const stream = async function* () {
-      yield await Promise.resolve({ event: "log", data: "{}" });
-    };
-
-    const hub = { stream: () => stream() } as unknown as HubClient;
+    const hub = { stream: () => asyncItems([{ event: "log", data: "{}" }]) } as unknown as HubClient;
     const sys = { now: () => 0, sleep: () => new Promise<void>(() => {}) } as unknown as Sys; // a sleep that never ends
     const ac = new AbortController();
     const done = watchLogs(

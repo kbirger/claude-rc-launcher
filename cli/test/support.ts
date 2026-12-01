@@ -9,6 +9,16 @@ export async function rejection(promise: Promise<unknown>): Promise<Error> {
   throw new Error("expected the promise to reject, but it resolved");
 }
 
+/** An AsyncIterable of the given items. A fake that has to give an async stream uses it. */
+export function asyncItems<Item>(items: Iterable<Item>): AsyncIterable<Item> {
+  return {
+    [Symbol.asyncIterator]() {
+      const iterator = items[Symbol.iterator]() as Iterator<Item, undefined>;
+      return { next: () => Promise.resolve(iterator.next()) };
+    },
+  };
+}
+
 /** Like `rejection`, and the error must be an instance of `errorClass`. The result has that type. */
 export async function rejectionOf<ErrorType extends Error>(
   promise: Promise<unknown>,
