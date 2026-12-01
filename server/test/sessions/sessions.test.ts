@@ -177,7 +177,7 @@ describe("sessions", () => {
     expect(value.slice(0, 200)).toBe(entry.replace(/[^a-zA-Z0-9]/g, "-").slice(0, 200));
   });
 
-  test("listSessions returns the first cwd as the root and ignores later cwd values", async () => {
+  test("listSessions returns the first cwd as the root, ignores later cwd values, and shows the newest branch", async () => {
     const fs = fakeFs({
       [`${proj("-work-proj")}/${ID1}.jsonl`]: {
         mtimeMs: Date.UTC(2026, 0, 2),
@@ -189,7 +189,7 @@ describe("sessions", () => {
       {
         id: ID1,
         root: PATH,
-        branch: "main",
+        branch: "x",
         startedAt: "2026-01-01T00:00:00.000Z",
         lastActiveAt: "2026-01-02T00:00:00.000Z",
         remoteControl: false,
@@ -247,6 +247,40 @@ describe("sessions", () => {
       worktree: true,
       file: `${proj("-work-proj--claude-worktrees-feat")}/${ID1}.jsonl`,
     });
+  });
+
+  test("a session id in two project folders (a session that moved into a work tree) is listed once, newest transcript", async () => {
+    const wt = "/work/proj/.claude/worktrees/feat";
+    const old = `${proj("-work-proj")}/${ID1}.jsonl`;
+    const moved = `${proj("-work-proj--claude-worktrees-feat")}/${ID1}.jsonl`;
+    const fs = fakeFs({
+      [old]: { mtimeMs: 1000, lines: [user("/work/proj")] },
+      [moved]: { mtimeMs: 2000, lines: [user(wt)] },
+    });
+    const out = await listSessions({ home: HOME, path: PATH, fs });
+    expect(out.map((sessionSummary) => [sessionSummary.id, sessionSummary.root])).toEqual([[ID1, wt]]);
+    expect(await findSession({ home: HOME, path: PATH, sessionId: ID1, fs })).toEqual({
+      root: wt,
+      worktree: true,
+      file: moved,
+    });
+  });
+
+  test("the branch of a session is the newest one in the transcript, not the one it started on", async () => {
+    const file = `${proj("-work-proj")}/${ID1}.jsonl`;
+    const start = user("/work/proj", { gitBranch: "worktree-x" });
+    const later = (branch: string) =>
+      rec({ type: "assistant", timestamp: "2026-01-01T01:00:00.000Z", gitBranch: branch });
+    const fs = fakeFs({ [file]: { lines: [start], tail: [start, later("fix/one"), later("fix/two")] } });
+    const out = await listSessions({ home: HOME, path: PATH, fs });
+    expect(out.map((sessionSummary) => sessionSummary.branch)).toEqual(["fix/two"]);
+  });
+
+  test("a transcript without a branch in its tail keeps the branch of its first record", async () => {
+    const file = `${proj("-work-proj")}/${ID1}.jsonl`;
+    const fs = fakeFs({ [file]: { lines: [user("/work/proj", { gitBranch: "feat/a" })], tail: [] } });
+    const out = await listSessions({ home: HOME, path: PATH, fs });
+    expect(out.map((sessionSummary) => sessionSummary.branch)).toEqual(["feat/a"]);
   });
 
   test("findSession marks a main folder session as not a work tree", async () => {

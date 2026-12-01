@@ -122,6 +122,14 @@ test("a row shows a branch icon before a real branch name, and none for a detach
   expect(marks[0]!.textContent?.trim()).toBe("feat/x");
 });
 
+test("a long branch name stays on one line with an ellipsis, and the full name is the tooltip", () => {
+  const branch = "worktree-bridge-cse_01Tgv7uxDju1TySYBFyK3ZMd-with-a-very-long-name";
+  const view = show({ sessions: [row("a", "local", { branch })], hosts: [status("local", "ok")] });
+  const text = view.querySelector("[data-session-branch] span");
+  expect(text?.classList.contains("truncate")).toBe(true);
+  expect(text?.getAttribute("title")).toBe(branch);
+});
+
 test("the node selection keeps only the rows of the selected nodes", () => {
   const item = show(
     { sessions: [row("a", "local"), row("b", "nas")], hosts: [status("local", "ok"), status("nas", "ok")] },
