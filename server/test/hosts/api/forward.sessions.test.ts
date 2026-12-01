@@ -36,19 +36,31 @@ function build(client: Partial<HostClient>, local: Hono = new Hono()) {
   );
   const app = new Hono();
   app.onError(onError);
-  app.route("/api/hosts", hostsApi({ cfg: { name: "hub" } as any, local, registry }));
+  app.route("/api/hosts", hostsApi({ cfg: { name: "hub" } as never, local, registry }));
   return app;
+}
+
+type Call = Parameters<HostClient["call"]>;
+type DownloadArgs = Parameters<NonNullable<HostClient["download"]>>;
+
+/** A fake `call` that records its arguments and answers with `status` and the body that `body` makes from the path. */
+function recorder(status = 200, body: (path: string) => unknown = () => ({})) {
+  const calls: Call[] = [];
+
+  const call: HostClient["call"] = (...args) => {
+    calls.push(args);
+    return Promise.resolve({ status, body: body(args[1]) });
+  };
+
+  return { calls, call };
 }
 
 const base = `/api/hosts/nas/instances/${ID}/sessions`;
 
 describe("hub session JSON routes", () => {
   test("forward list, touched, files, file with validated query", async () => {
-    const calls: any[] = [];
-    const app = build({
-      call: ((item: string, entry: string, value: any) =>
-        Promise.resolve((calls.push([item, entry, value]), { status: 200, body: { ok: entry } }))) as any,
-    });
+    const { calls, call } = recorder(200, (path) => ({ ok: path }));
+    const app = build({ call });
     expect((await app.request(base)).status).toBe(200);
     await app.request(`${base}/${SID}/touched`);
     await app.request(`${base}/${SID}/files?path=a%20b&hidden=1`);
@@ -59,15 +71,12 @@ describe("hub session JSON routes", () => {
       `/api/instances/${ID}/sessions/${SID}/files`,
       `/api/instances/${ID}/sessions/${SID}/file`,
     ]);
-    expect(calls[2][2].query).toEqual({ path: "a b", hidden: "1" });
-    expect(calls[3][2].query).toEqual({ path: "x.txt" });
+    expect(calls[2][2]?.query).toEqual({ path: "a b", hidden: "1" });
+    expect(calls[3][2]?.query).toEqual({ path: "x.txt" });
   });
   test("forward the permissions and blocked routes to the node with the same paths", async () => {
-    const calls: any[] = [];
-    const app = build({
-      call: ((item: string, entry: string, value: any) =>
-        Promise.resolve((calls.push([item, entry, value]), { status: 200, body: { ok: entry } }))) as any,
-    });
+    const { calls, call } = recorder(200, (path) => ({ ok: path }));
+    const app = build({ call });
     expect((await app.request(`/api/hosts/nas/instances/${ID}/permissions`)).status).toBe(200);
     expect((await app.request(`${base}/${SID}/permissions`)).status).toBe(200);
     expect((await app.request(`${base}/${SID}/blocked`)).status).toBe(200);
@@ -204,11 +213,8 @@ describe("hub session JSON routes", () => {
       ],
     ];
     test("the four routes forward the body and the status", async () => {
-      const calls: any[] = [];
-      const app = build({
-        call: ((item: string, entry: string, value: any) =>
-          Promise.resolve((calls.push([item, entry, value]), { status: 409, body: { error: "changed" } }))) as any,
-      });
+      const { calls, call } = recorder(409, () => ({ error: "changed" }));
+      const app = build({ call });
 
       for (const [item, url] of routes) {
         const response = await post(app, item, url, good);
@@ -217,13 +223,11 @@ describe("hub session JSON routes", () => {
       }
 
       expect(calls.map((call) => [call[0], call[1]])).toEqual(routes.map(([route, , node]) => [route, node]));
-      expect(calls[0][2].json).toEqual(good);
+      expect(calls[0][2]?.json).toEqual(good);
     });
     test("an invalid body is 400 and nothing is forwarded", async () => {
-      const calls: any[] = [];
-      const app = build({
-        call: ((...args: any[]) => Promise.resolve((calls.push(args), { status: 200, body: {} }))) as any,
-      });
+      const { calls, call } = recorder();
+      const app = build({ call });
       const bad: unknown[] = [
         { ...good, scope: "managed" },
         { ...good, scope: "legacy-local" },
@@ -274,23 +278,17 @@ describe("hub session JSON routes", () => {
     });
     const sp = `${sbase}/sessions/${SID}/permissions/rules`;
     test("forwards nudge true in the body", async () => {
-      const calls: any[] = [];
-      const app = build({
-        call: ((_item: string, _entry: string, value: any) =>
-          Promise.resolve((calls.push(value), { status: 200, body: {} }))) as any,
-      });
+      const { calls, call } = recorder();
+      const app = build({ call });
       expect((await post(app, "POST", sp, { ...good, nudge: true })).status).toBe(200);
-      expect(calls[0].json).toEqual({ ...good, nudge: true });
+      expect(calls[0][2]?.json).toEqual({ ...good, nudge: true });
     });
     test("omits the key when the flag is false or missing", async () => {
-      const calls: any[] = [];
-      const app = build({
-        call: ((_item: string, _entry: string, value: any) =>
-          Promise.resolve((calls.push(value), { status: 200, body: {} }))) as any,
-      });
+      const { calls, call } = recorder();
+      const app = build({ call });
       await post(app, "POST", sp, { ...good, nudge: false });
       await post(app, "POST", sp, good);
-      expect(calls.map((call) => "nudge" in call.json)).toEqual([false, false]);
+      expect(calls.map((entry) => "nudge" in (entry[2]?.json as object))).toEqual([false, false]);
     });
     test("audit line ends with nudge=on", async () => {
       const logs: string[] = [];
@@ -309,20 +307,16 @@ describe("hub session JSON routes", () => {
       ]);
     });
     test("refuses a non boolean flag with 400 before any forward, and nudge true on the user route", async () => {
-      const calls: any[] = [];
-      const app = build({
-        call: ((...args: any[]) => Promise.resolve((calls.push(args), { status: 200, body: {} }))) as any,
-      });
+      const { calls, call } = recorder();
+      const app = build({ call });
       for (const value of ["true", 1, null])
         expect((await post(app, "POST", sp, { ...good, nudge: value })).status).toBe(400);
       expect((await post(app, "POST", routes[0][1], { ...good, nudge: true })).status).toBe(400);
       expect(calls).toEqual([]);
     });
     test("refuses nudge on a remove or with a list other than allow, before any forward", async () => {
-      const calls: any[] = [];
-      const app = build({
-        call: ((...args: any[]) => Promise.resolve((calls.push(args), { status: 200, body: {} }))) as any,
-      });
+      const { calls, call } = recorder();
+      const app = build({ call });
       expect((await post(app, "DELETE", sp, { ...good, nudge: true, expectedHash: "ab" })).status).toBe(400);
       expect((await post(app, "POST", sp, { ...good, list: "deny", nudge: true })).status).toBe(400);
       expect(calls).toEqual([]);
@@ -436,9 +430,9 @@ describe("hub download", () => {
   });
 
   test("builds the download headers itself and passes only content-length, query and signal", async () => {
-    let got: any;
+    let got: DownloadArgs | undefined;
     const app = build({
-      download: (item: string, entry: any) =>
+      download: (item, entry) =>
         Promise.resolve(
           ((got = [item, entry]),
           nodeRes("hi", {
@@ -463,9 +457,9 @@ describe("hub download", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(res.headers.get("x-secret")).toBeNull();
     expect(res.headers.get("server")).toBeNull();
-    expect(got[0]).toBe(`/api/instances/${ID}/sessions/${SID}/download`);
-    expect(got[1].query).toEqual({ path: "dir/a b.html" });
-    expect(got[1].signal).toBeInstanceOf(AbortSignal);
+    expect(defined(got)[0]).toBe(`/api/instances/${ID}/sessions/${SID}/download`);
+    expect(defined(got)[1]?.query).toEqual({ path: "dir/a b.html" });
+    expect(defined(got)[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
   test("names the download from the last segment of the requested path, not from the node", async () => {
@@ -482,9 +476,9 @@ describe("hub download", () => {
   test("cancelling the browser request aborts the signal given to the node call", async () => {
     let sig: AbortSignal | undefined;
     const app = build({
-      download: (_p: string, item: any) =>
+      download: (_path, item) =>
         Promise.resolve(
-          ((sig = item.signal),
+          ((sig = item?.signal),
           nodeRes(
             new ReadableStream({
               pull() {
@@ -561,18 +555,15 @@ describe("hub abs for touched files outside the session folder", () => {
   });
 
   test("file forwards abs alone and validates it", async () => {
-    const calls: any[] = [];
-    const app = build({
-      call: ((item: string, entry: string, value: any) =>
-        Promise.resolve((calls.push([item, entry, value]), { status: 200, body: {} }))) as any,
-    });
+    const { calls, call } = recorder();
+    const app = build({ call });
     const abs = "/home/u/notes/a b#?%&+é.txt";
     expect((await app.request(`${base}/${SID}/file?abs=${encodeURIComponent(abs)}`)).status).toBe(200);
     expect(calls[0][1]).toBe(`/api/instances/${ID}/sessions/${SID}/file`);
-    expect(calls[0][2].query).toEqual({ abs });
+    expect(calls[0][2]?.query).toEqual({ abs });
     // A Windows path passes the hub: only the node knows its own path rules.
     await app.request(`${base}/${SID}/file?abs=${encodeURIComponent("C:\\Users\\u\\a.txt")}`);
-    expect(calls[1][2].query).toEqual({ abs: "C:\\Users\\u\\a.txt" });
+    expect(calls[1][2]?.query).toEqual({ abs: "C:\\Users\\u\\a.txt" });
     const count = calls.length;
 
     for (const item of [`abs=a%00b`, `abs=${"a".repeat(4097)}`, `abs=%2Fa&path=b`, ``]) {
@@ -633,19 +624,16 @@ describe("hub abs for touched files outside the session folder", () => {
   });
 
   test("files does not forward abs", async () => {
-    const calls: any[] = [];
-    const app = build({
-      call: ((item: string, entry: string, value: any) =>
-        Promise.resolve((calls.push([item, entry, value]), { status: 200, body: {} }))) as any,
-    });
+    const { calls, call } = recorder();
+    const app = build({ call });
     expect((await app.request(`${base}/${SID}/files?abs=%2Fetc`)).status).toBe(400);
     expect(calls.length).toBe(0);
   });
 
   test("download forwards abs, names it from its last segment and keeps the hub headers", async () => {
-    const got: any[] = [];
+    const got: DownloadArgs[] = [];
     const app = build({
-      download: (item: string, entry: any) =>
+      download: (item, entry) =>
         Promise.resolve(
           (got.push([item, entry]),
           nodeRes("<b>hi</b>", {
@@ -665,14 +653,14 @@ describe("hub abs for touched files outside the session folder", () => {
       `attachment; filename="na_ve.html"; filename*=UTF-8''na%C3%AFve.html`,
     );
     expect(got[0][0]).toBe(`/api/instances/${ID}/sessions/${SID}/download`);
-    expect(got[0][1].query).toEqual({ abs: "/home/u/out/naïve.html" });
+    expect(got[0][1]?.query).toEqual({ abs: "/home/u/out/naïve.html" });
     const response = await app.request(
       `${base}/${SID}/download?abs=${encodeURIComponent("C:\\Users\\u\\report final.pdf")}`,
     );
     expect(response.headers.get("content-disposition")).toBe(
       `attachment; filename="report final.pdf"; filename*=UTF-8''report%20final.pdf`,
     );
-    expect(got[1][1].query).toEqual({ abs: "C:\\Users\\u\\report final.pdf" });
+    expect(got[1][1]?.query).toEqual({ abs: "C:\\Users\\u\\report final.pdf" });
     await response.text();
   });
 
