@@ -47,7 +47,7 @@ export function createOidcClient(cfg: Config): OidcClient {
         oidcOf(cfg).oidc.clientSecret,
         undefined,
         // loadConfig only allows http: for loopback or OIDC_ALLOW_INSECURE
-        // eslint-disable-next-line @typescript-eslint/no-deprecated -- openid-client has no other way to allow a loopback http issuer
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- openid-client marks it deprecated only to make it stand out; its documentation shows this use for an http issuer
         issuer.protocol === "http:" ? { execute: [client.allowInsecureRequests] } : undefined,
       )
       .catch((error: unknown) => {
