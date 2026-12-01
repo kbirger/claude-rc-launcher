@@ -16,5 +16,12 @@ export function defined<Value>(value: Value | null | undefined): Value {
   return value;
 }
 
+/** The URL that a fake `fetch` gets as its first argument, as text. A fake uses it to log or route a request. */
+export function requestUrl(input: string | URL | Request): string {
+  if (typeof input === "string") return input;
+
+  return input instanceof URL ? input.href : input.url;
+}
+
 /** A skill deployer that does nothing. A test that starts a node or a hub passes it, so that no test writes into a home. */
 export const noSkill = (): Promise<"unchanged"> => Promise.resolve("unchanged");

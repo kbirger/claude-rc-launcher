@@ -2,15 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { Presence } from "../../src/shared/presence";
 import { createUpdateTracker, UNKNOWN_REASON } from "../../src/updates/tracker";
+import type { UpdateReport } from "../../src/updates/updater";
 import { UpdateRecord } from "../../src/updates/UpdateRecord";
 import { defined } from "../support";
 
 const fakePresence = () => {
-  const subs = new Set<(value: any) => void>();
+  const subs = new Set<(value: Presence) => void>();
   return {
-    onChange: (fn: (value: any) => void) => (subs.add(fn), () => void subs.delete(fn)),
-    emit: (item: any) => {
+    onChange: (fn: (value: Presence) => void) => (subs.add(fn), () => void subs.delete(fn)),
+    emit: (item: Presence) => {
       subs.forEach((sub) => {
         sub(item);
       });
@@ -41,7 +43,13 @@ const setup = async (
   return { record, tracker, sleeps, entry, clock };
 };
 
-const rep = (status: any, extra = {}) => ({ status, from: "1.0.0", to: "1.1.0", clients: [], ...extra });
+const rep = (status: UpdateReport["status"], extra: Partial<UpdateReport> = {}): UpdateReport => ({
+  status,
+  from: "1.0.0",
+  to: "1.1.0",
+  clients: [],
+  ...extra,
+});
 
 // Waits for a result with a time limit, not for a fixed time: a loaded machine can be slower than any fixed wait.
 const until = async (done: () => boolean, ms = 5000) => {
@@ -118,9 +126,14 @@ describe("update tracker", () => {
     expect(fixture.entry("nas").status).toBe("rolled back");
   });
   test("the limit is a deadline on the clock, so a slow probe does not stretch it", async () => {
-    let clockRef: { now: number };
-    const harness = await setup(() => Promise.resolve(((clockRef.now += 30_000), undefined)));
-    clockRef = harness.clock;
+    const ref: { clock?: { now: number } } = {};
+
+    const harness = await setup(() => {
+      defined(ref.clock).now += 30_000;
+      return Promise.resolve(undefined);
+    });
+
+    ref.clock = harness.clock;
     await harness.tracker.begin("nas", "kir", "1.0.0");
     await harness.tracker.finish("nas", rep("restarting"));
     await until(() => harness.entry("nas").status !== "running");

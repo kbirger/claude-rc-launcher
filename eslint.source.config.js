@@ -14,7 +14,6 @@ export default [
       "server/test/instances/**",
       "server/test/platform/**",
       "server/test/sessions/**",
-      "server/test/updates/**",
       "server/test/app.cli.test.ts",
       "server/test/app.node.test.ts",
       "server/test/app.releasenotes.test.ts",

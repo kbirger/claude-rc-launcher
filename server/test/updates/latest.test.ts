@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { createLatestRelease, LatestError } from "../../src/updates/latest";
-import { rejection } from "../support";
+import { rejection, requestUrl } from "../support";
 
 function setup(tag: string | Error = "v0.8.3") {
   let now = Date.parse("2026-11-09T00:00:00Z");
   const urls: string[] = [];
   let next: string | Error = tag;
-  const fetchFake = ((url: any) => {
-    urls.push(String(url));
+  const fetchFake = ((url: string | URL | Request) => {
+    urls.push(requestUrl(url));
     if (next instanceof Error) return Promise.reject(next);
     return Promise.resolve(new Response(JSON.stringify({ tag_name: next }), { status: 200 }));
   }) as unknown as typeof fetch;
