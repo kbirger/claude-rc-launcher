@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PushService } from "../../src/push/PushService";
 import type { PushMessage, PushSubscriptionJson, PushTransport } from "../../src/push/PushService";
+import { defined, rejection } from "../support";
 
 const dirs: string[] = [];
 
@@ -17,18 +18,18 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const sub = (n: number | string, path = "token"): PushSubscriptionJson => ({
-  endpoint: `https://push.example.com/${path}/${n}`,
-  keys: { p256dh: `p256dh-${n}`, auth: `auth-${n}` },
+const sub = (num: number | string, path = "token"): PushSubscriptionJson => ({
+  endpoint: `https://push.example.com/${path}/${num}`,
+  keys: { p256dh: `p256dh-${num}`, auth: `auth-${num}` },
 });
 const message: PushMessage = { title: "SSH request", body: "node-1 wants access", url: "/ssh", tag: "ssh-1" };
 
 function fake(status: number | ((sub: PushSubscriptionJson) => number) = 201) {
   const calls: { sub: PushSubscriptionJson; payload: string }[] = [];
 
-  const transport: PushTransport = async (s, payload) => {
-    calls.push({ sub: s, payload });
-    return { status: typeof status === "function" ? status(s) : status };
+  const transport: PushTransport = (subscription, payload) => {
+    calls.push({ sub: subscription, payload });
+    return Promise.resolve({ status: typeof status === "function" ? status(subscription) : status });
   };
 
   return { calls, transport };
@@ -63,10 +64,10 @@ describe("PushService", () => {
   test("subscribe keeps at most 20 entries per user and drops the oldest", async () => {
     const dir = tempDir();
     const service = make(dir);
-    for (let n = 0; n < 22; n++) await service.subscribe("alice", sub(n));
+    for (let num = 0; num < 22; num++) await service.subscribe("alice", sub(num));
     const { calls, transport } = fake();
     await make(dir, transport).send(message);
-    const endpoints = calls.map((c) => c.sub.endpoint);
+    const endpoints = calls.map((call) => call.sub.endpoint);
     expect(endpoints).toHaveLength(20);
     expect(endpoints).not.toContain(sub(0).endpoint);
     expect(endpoints).not.toContain(sub(1).endpoint);
@@ -75,10 +76,8 @@ describe("PushService", () => {
 
   test("subscribe rejects an endpoint that is not https", async () => {
     const service = make(tempDir());
-    await expect(service.subscribe("alice", { ...sub(1), endpoint: "http://push.example.com/x" })).rejects.toThrow(
-      Error,
-    );
-    await expect(service.subscribe("alice", { ...sub(1), endpoint: "not a url" })).rejects.toThrow(Error);
+    await rejection(service.subscribe("alice", { ...sub(1), endpoint: "http://push.example.com/x" }));
+    await rejection(service.subscribe("alice", { ...sub(1), endpoint: "not a url" }));
   });
 
   test("unsubscribe removes only an entry of the same user", async () => {
@@ -101,30 +100,30 @@ describe("PushService", () => {
     await service.subscribe("alice", sub(1));
     await service.subscribe("bob", sub(2));
     await service.send({ ...message, grantId: "g1", close: true });
-    expect(calls.map((c) => c.sub.endpoint).sort()).toEqual([sub(1).endpoint, sub(2).endpoint]);
+    expect(calls.map((call) => call.sub.endpoint).sort()).toEqual([sub(1).endpoint, sub(2).endpoint]);
     expect(JSON.parse(calls[0].payload)).toEqual({ ...message, grantId: "g1", close: true });
   });
 
   test("send deletes an entry on 404 and 410 and keeps it on 500", async () => {
     const dir = tempDir();
     const status: Record<string, number> = { [sub(1).endpoint]: 404, [sub(2).endpoint]: 410, [sub(3).endpoint]: 500 };
-    const { calls, transport } = fake((s) => status[s.endpoint] ?? 201);
+    const { calls, transport } = fake((subscription) => status[subscription.endpoint] ?? 201);
     const service = make(dir, transport);
-    for (const n of [1, 2, 3]) await service.subscribe("alice", sub(n));
+    for (const num of [1, 2, 3]) await service.subscribe("alice", sub(num));
     await service.send(message);
     expect(calls).toHaveLength(3);
     calls.length = 0;
     await service.send(message);
-    expect(calls.map((c) => c.sub.endpoint)).toEqual([sub(3).endpoint]);
+    expect(calls.map((call) => call.sub.endpoint)).toEqual([sub(3).endpoint]);
   });
 
   test("send does not stop when one transport call throws", async () => {
     const calls: string[] = [];
 
-    const transport: PushTransport = async (s) => {
-      calls.push(s.endpoint);
-      if (s.endpoint === sub(1).endpoint) throw new Error("network down");
-      return { status: 201 };
+    const transport: PushTransport = (subscription) => {
+      calls.push(subscription.endpoint);
+      if (subscription.endpoint === sub(1).endpoint) return Promise.reject(new Error("network down"));
+      return Promise.resolve({ status: 201 });
     };
 
     const service = make(tempDir(), transport);
@@ -153,9 +152,10 @@ describe("PushService", () => {
     const dir = tempDir();
     const urgencies: string[] = [];
 
-    const transport: PushTransport = async (_sub, payload, _vapid, options) => {
-      urgencies.push(`${JSON.parse(payload).close === true ? "close" : "request"}:${options.urgency}`);
-      return { status: 201 };
+    const transport: PushTransport = (_sub, payload, _vapid, options) => {
+      const { close } = JSON.parse(payload) as { close?: boolean };
+      urgencies.push(`${close === true ? "close" : "request"}:${options.urgency}`);
+      return Promise.resolve({ status: 201 });
     };
 
     const service = make(dir, transport);
@@ -171,7 +171,7 @@ describe("PushService", () => {
     writeFileSync(join(dir, "vapid.json"), "{not json");
     const lines: string[] = [];
     const service = make(dir, fake().transport, (line) => lines.push(line));
-    await expect(service.publicKey()).rejects.toThrow();
+    await rejection(service.publicKey());
     await service.send(message);
     expect(readFileSync(join(dir, "vapid.json"), "utf8")).toBe("{not json");
     expect(lines.some((line) => line.includes("send failed"))).toBe(true);
@@ -185,21 +185,20 @@ describe("PushService", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "vapid.json"), "{}", { mode: 0o000 });
     chmodSync(join(dir, "vapid.json"), 0o000);
-    await expect(make(dir).publicKey()).rejects.toThrow();
+    await rejection(make(dir).publicKey());
   });
 
   test("an error code is logged with the error name", async () => {
     const dir = tempDir();
     const lines: string[] = [];
 
-    const transport: PushTransport = async () => {
-      throw Object.assign(new Error("secret text"), { code: "ECONNRESET" });
-    };
+    const transport: PushTransport = () =>
+      Promise.reject(Object.assign(new Error("secret text"), { code: "ECONNRESET" }));
 
     const service = make(dir, transport, (line) => lines.push(line));
     await service.subscribe("alice", sub(1));
     await service.send(message);
-    const line = lines.find((item) => item.includes("failed="))!;
+    const line = defined(lines.find((item) => item.includes("failed=")));
     expect(line).toContain("ECONNRESET");
     expect(line).not.toContain("secret text");
   });

@@ -13,7 +13,6 @@ export default [
       "server/test/hosts/**",
       "server/test/instances/**",
       "server/test/platform/**",
-      "server/test/push/**",
       "server/test/sessions/**",
       "server/test/shared/**",
       "server/test/updates/**",
