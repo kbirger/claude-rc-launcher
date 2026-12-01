@@ -120,6 +120,7 @@ function rawKeys(priv: KeyObject): { priv: Buffer; pub: Buffer } {
 }
 
 function x25519Public(raw: Buffer) {
+  // eslint-disable-next-line id-length -- `x` is the member name that the JWK format defines
   return createPublicKey({ key: { kty: "OKP", crv: "X25519", x: b64(raw) }, format: "jwk" });
 }
 

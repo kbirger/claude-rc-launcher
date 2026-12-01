@@ -142,6 +142,7 @@ export function createProofVerifier(options: {
 
   for (const key of options.keys) {
     const kid = sha256Hex(Buffer.from(key, "base64url")).slice(0, 16);
+    // eslint-disable-next-line id-length -- "x" is the public key member name that the JWK standard (RFC 8037) defines
     byKid.set(kid, importJWK({ kty: "OKP", crv: "Ed25519", x: key }, "EdDSA"));
   }
 
