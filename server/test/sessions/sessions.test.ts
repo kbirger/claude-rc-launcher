@@ -249,6 +249,23 @@ describe("sessions", () => {
     });
   });
 
+  test("a session id in two project folders (a session that moved into a work tree) is listed once, newest transcript", async () => {
+    const wt = "/work/proj/.claude/worktrees/feat";
+    const old = `${proj("-work-proj")}/${ID1}.jsonl`;
+    const moved = `${proj("-work-proj--claude-worktrees-feat")}/${ID1}.jsonl`;
+    const fs = fakeFs({
+      [old]: { mtimeMs: 1000, lines: [user("/work/proj")] },
+      [moved]: { mtimeMs: 2000, lines: [user(wt)] },
+    });
+    const out = await listSessions({ home: HOME, path: PATH, fs });
+    expect(out.map((sessionSummary) => [sessionSummary.id, sessionSummary.root])).toEqual([[ID1, wt]]);
+    expect(await findSession({ home: HOME, path: PATH, sessionId: ID1, fs })).toEqual({
+      root: wt,
+      worktree: true,
+      file: moved,
+    });
+  });
+
   test("findSession marks a main folder session as not a work tree", async () => {
     const fs = fakeFs({ [`${proj("-work-proj")}/${ID1}.jsonl`]: { lines: [user("/work/proj/src")] } });
     expect(await findSession({ home: HOME, path: PATH, sessionId: ID1, fs })).toEqual({
