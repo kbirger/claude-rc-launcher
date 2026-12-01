@@ -349,12 +349,13 @@ describe("commands", () => {
     } as unknown as typeof harness.env.sys;
     const outcome = await harness.run("update", "--all-nodes", "--release", "v1.2.3");
     expect(outcome.code).toBe(1);
-    expect(harness.seen.map((seen) => `${seen.method} ${seen.path}`)).toEqual([
-      "GET /cli/api/hosts",
-      "GET /cli/api/events",
-      "POST /cli/api/hosts/local/update",
-    ]);
-    expect(JSON.parse(harness.seen[2].body)).toEqual({ release: "v1.2.3" });
+    const requests = harness.seen.map((seen) => `${seen.method} ${seen.path}`);
+    expect(requests[0]).toBe("GET /cli/api/hosts");
+    // `sleep` is instant here, so the wait for the first event of the stream ends at once, and the stream and the update
+    // start in either order. The order with a real wait is checked in updateall.test.ts.
+    expect(requests.slice(1).sort()).toEqual(["GET /cli/api/events", "POST /cli/api/hosts/local/update"]);
+    const post = defined(harness.seen.find((seen) => seen.method === "POST"));
+    expect(JSON.parse(post.body)).toEqual({ release: "v1.2.3" });
     expect(harness.out.join("\n")).toMatch(/^local .*up-to-date$/m);
     expect(harness.err.at(-1)).toBe("1 of 2 machines were not updated");
   });
