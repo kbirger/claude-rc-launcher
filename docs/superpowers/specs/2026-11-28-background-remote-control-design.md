@@ -45,6 +45,7 @@ The node writes one persistent unit per instance user. It uses the same unit fol
 - Name: `claude-rc-daemon-<user>.service`.
 - `User=<user>` on a system-scope node. A user-scope node writes a user unit without `User=`.
 - `Environment=` lines for `HOME` and `PATH`, from the instance user's `RunAs`. Background sessions take their environment from the daemon, not from the caller.
+- `ExecStartPre=-<claudeBin> daemon stop --any --keep-workers`. When Claude Code updates itself, the daemon starts a new daemon and exits. With `KillMode=process`, the new daemon stays in the unit, and each later `daemon run` fails with "another daemon is already running". This line stops that daemon before each start and leaves the sessions running. If no daemon runs, the `-` lets the start go on. Added on 2026-12-01 after a restart loop on a node.
 - `ExecStart=<claudeBin> daemon run`. This is the foreground mode. It did not exit in 15 minutes with no session.
 - `KillMode=process`. With it, a crash or restart of the daemon leaves its sessions alive, and the new daemon adopts them. With the default, systemd kills every session.
 - `Restart=always`, `RestartSec=5`, and `WantedBy=multi-user.target` (or `default.target` for a user unit).

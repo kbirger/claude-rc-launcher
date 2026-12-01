@@ -1243,6 +1243,40 @@ describe("background daemon", () => {
       `start ${daemonUnit}`,
     ]);
   });
+  test("ensureDaemon replaces the unit of an older node, which had no stop before the start", async () => {
+    // The exact text that nodes wrote before the ExecStartPre line. Such a unit loops after Claude Code updates itself.
+    const older = [
+      "[Unit]",
+      "Description=Claude Code background daemon",
+      "After=network-online.target",
+      "Wants=network-online.target",
+      "",
+      "[Service]",
+      "Type=simple",
+      "User=u",
+      'Environment="HOME=/home/u"',
+      'Environment="PATH=/usr/bin:/bin"',
+      "ExecStart=/usr/bin/claude daemon run",
+      "KillMode=process",
+      "Restart=always",
+      "RestartSec=5",
+      "",
+      "[Install]",
+      "WantedBy=multi-user.target",
+      "",
+    ].join("\n");
+    await writeFile(join(dir, daemonUnit), older);
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    const service = svc(
+      { serviceUser: "u", serviceHome: "/home/u", servicePath: "/usr/bin:/bin", claudeBin: "/usr/bin/claude" },
+      noSleep,
+    );
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    const stop = "ExecStartPre=-/usr/bin/claude daemon stop --any --keep-workers\n";
+    expect(await readFile(join(dir, daemonUnit), "utf8")).toBe(older.replace("ExecStart=", `${stop}ExecStart=`));
+    const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+    expect(sysCalls).toEqual(["daemon-reload", `restart ${daemonUnit}`, `start ${daemonUnit}`]);
+  });
   test("ensureDaemon puts the old unit file back when the restart after a rewrite fails", async () => {
     hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
     expect(await svc({ serviceUser: "u", claudeBin: "/opt/old/claude" }, noSleep).ensureDaemon()).toEqual({ ok: true });
