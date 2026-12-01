@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LinesSkeleton from "#lib/components/LinesSkeleton.svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import FormattedText from "../sessions/FormattedText.svelte";
   import type { SafeHtml } from "../sessions/sanitize";
@@ -75,6 +76,11 @@
           Open the release page.
         </a>
       </p>
+    </section>
+  {:else if query.isPending}
+    <section class="mt-3 grid gap-1">
+      <h3 class="font-heading text-sm font-semibold">What changed</h3>
+      <LinesSkeleton label="Loading the release notes..." />
     </section>
   {:else if ready}
     <section class="mt-3 grid gap-3">

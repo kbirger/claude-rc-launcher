@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CardSkeleton from "#lib/components/CardSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import CardGrid from "#lib/components/CardGrid.svelte";
@@ -132,74 +133,78 @@
 {#if model.loaded && model.rows.length === 0}
   <p class="text-muted-foreground">No running instances. Tap New to start one.</p>
 {/if}
-<CardGrid>
-  {#each model.rows as row (row.key)}
-    {@const instance = row.instance}
-    {#snippet title()}{row.name}{/snippet}
-    {#snippet status()}
-      {#if row.pending}
-        <StatusDot tone="warn" pulse label="{row.pending}..." />
-      {:else if instance}
-        <StatusDot tone={dotTone(instance.state)} label={stateLabel(instance.state)} />
-      {/if}
-    {/snippet}
-    {#snippet subtitle()}
-      {#if instance}
-        <p class="font-mono [overflow-wrap:anywhere]">{instance.path}</p>
-        {#if instance.user || uptime(instance.state, instance.startedAt)}
-          <p>{[instance.user, uptime(instance.state, instance.startedAt)].filter(Boolean).join(" · ")}</p>
+{#if model.firstLoad && model.rows.length === 0}
+  <CardSkeleton label="Loading instances..." />
+{:else}
+  <CardGrid>
+    {#each model.rows as row (row.key)}
+      {@const instance = row.instance}
+      {#snippet title()}{row.name}{/snippet}
+      {#snippet status()}
+        {#if row.pending}
+          <StatusDot tone="warn" pulse label="{row.pending}..." />
+        {:else if instance}
+          <StatusDot tone={dotTone(instance.state)} label={stateLabel(instance.state)} />
         {/if}
-      {/if}
-    {/snippet}
-    {#snippet actions()}
-      {#if instance}
-        <SessionsLink {host} instance={instance.id} />
-        <PermissionsLink {host} instance={instance.id} />
-      {/if}
-    {/snippet}
-    {#snippet actionsEnd()}
-      {#if instance && canWrite}
-        {#if isPaused(instance.state)}
-          <Button
-            variant="ghost"
-            size="icon"
-            disabled={!!row.pending}
-            onclick={() => model.resume(instance.id)}
-            aria-label="Resume {row.name}"
-            title="Resume"
-          >
-            <Play aria-hidden="true" />
-          </Button>
-        {:else}
-          <Button
-            variant="ghost"
-            size="icon"
-            disabled={!!row.pending}
-            onclick={() => model.pause(instance.id)}
-            aria-label="Pause {row.name}"
-            title="Pause: stops the service and keeps the instance"
-          >
-            <Pause aria-hidden="true" />
-          </Button>
+      {/snippet}
+      {#snippet subtitle()}
+        {#if instance}
+          <p class="font-mono [overflow-wrap:anywhere]">{instance.path}</p>
+          {#if instance.user || uptime(instance.state, instance.startedAt)}
+            <p>{[instance.user, uptime(instance.state, instance.startedAt)].filter(Boolean).join(" · ")}</p>
+          {/if}
         {/if}
-      {/if}
-    {/snippet}
-    <li class="min-w-0">
-      <!-- A starting row has no instance yet: it passes no subtitle, strip, or menu, so the card draws none. -->
-      <EntityCard
-        {title}
-        titleText={row.name}
-        {status}
-        pending={row.pending}
-        subtitle={instance ? subtitle : undefined}
-        actions={instance ? actions : undefined}
-        actionsEnd={instance ? actionsEnd : undefined}
-        overflowLabel="More actions for {row.name}"
-        overflow={instance ? overflowFor(instance, !!row.pending) : []}
-      />
-    </li>
-  {/each}
-</CardGrid>
+      {/snippet}
+      {#snippet actions()}
+        {#if instance}
+          <SessionsLink {host} instance={instance.id} />
+          <PermissionsLink {host} instance={instance.id} />
+        {/if}
+      {/snippet}
+      {#snippet actionsEnd()}
+        {#if instance && canWrite}
+          {#if isPaused(instance.state)}
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={!!row.pending}
+              onclick={() => model.resume(instance.id)}
+              aria-label="Resume {row.name}"
+              title="Resume"
+            >
+              <Play aria-hidden="true" />
+            </Button>
+          {:else}
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={!!row.pending}
+              onclick={() => model.pause(instance.id)}
+              aria-label="Pause {row.name}"
+              title="Pause: stops the service and keeps the instance"
+            >
+              <Pause aria-hidden="true" />
+            </Button>
+          {/if}
+        {/if}
+      {/snippet}
+      <li class="min-w-0">
+        <!-- A starting row has no instance yet: it passes no subtitle, strip, or menu, so the card draws none. -->
+        <EntityCard
+          {title}
+          titleText={row.name}
+          {status}
+          pending={row.pending}
+          subtitle={instance ? subtitle : undefined}
+          actions={instance ? actions : undefined}
+          actionsEnd={instance ? actionsEnd : undefined}
+          overflowLabel="More actions for {row.name}"
+          overflow={instance ? overflowFor(instance, !!row.pending) : []}
+        />
+      </li>
+    {/each}
+  </CardGrid>
+{/if}
 {#if logsFor}
   <InstanceLogsDialog bind:open={logsOpen} {host} id={logsFor.id} name={logsFor.name} />
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { createQuery } from "@tanstack/svelte-query";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -32,7 +33,7 @@
 </script>
 
 {#if query.isPending}
-  <p class="text-muted-foreground">Loading blocked calls...</p>
+  <RowsSkeleton label="Loading blocked calls..." />
 {:else if isUnsupported(query.error)}
   <p class="text-muted-foreground">This node does not support permissions. Update the node.</p>
 {:else if query.error}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { createQuery } from "@tanstack/svelte-query";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -54,7 +55,7 @@
     {#if view === "blocked"}
       <BlockedList {host} {instance} {session} {now} {live} layers={rules.data?.layers} />
     {:else if rules.isPending}
-      <p class="text-muted-foreground">Loading permissions...</p>
+      <RowsSkeleton label="Loading permissions..." />
     {:else if isUnsupported(rules.error)}
       <p class="text-muted-foreground">This node does not support permissions. Update the node.</p>
     {:else if rules.error}

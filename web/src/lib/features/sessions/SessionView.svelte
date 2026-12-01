@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LinesSkeleton from "#lib/components/LinesSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { replaceState } from "$app/navigation";
   import { onMount } from "svelte";
@@ -194,7 +195,7 @@
     <p class="mt-2 mb-3 text-xs text-muted-foreground">{help[fileView]}</p>
     <Tabs.Content value={current} class="min-w-0">
       {#if allSessions.isPending}
-        <p class="text-muted-foreground">Loading session...</p>
+        <LinesSkeleton label="Loading session..." />
       {:else if allSessions.error && !allSessions.data}
         <Alert.Root variant="destructive">
           <Alert.Description>Could not load the session: {allSessions.error.message}</Alert.Description>
