@@ -338,6 +338,7 @@ for (const shell of SHELLS) {
       const done = await rt.install({ provisionerPublicLine: prov2 });
       expect(done.err).toBe("");
       expect(done.code).toBe(0);
+
       for (const text of [await rt.value(), await rt.live()]) {
         expect(anyProv(text)).toBe(1);
         expect(text).toContain(pblob2);

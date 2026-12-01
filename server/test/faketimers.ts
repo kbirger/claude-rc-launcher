@@ -1,8 +1,14 @@
 import type { Timers } from "../src/shared/PollSource";
 
-type Entry = { id: number; at: number; fn: () => void };
+interface Entry {
+  id: number;
+  at: number;
+  fn: () => void;
+}
 
-export function fakeTimers(start = 0): Timers & { now(): number; advance(ms: number): Promise<void>; pending(): number } {
+export function fakeTimers(
+  start = 0,
+): Timers & { now(): number; advance(ms: number): Promise<void>; pending(): number } {
   let now = start;
   let nextId = 1;
   const entries = new Map<number, Entry>();
@@ -19,17 +25,21 @@ export function fakeTimers(start = 0): Timers & { now(): number; advance(ms: num
     pending: () => entries.size,
     async advance(ms) {
       const target = now + ms;
+
       for (;;) {
         let due: Entry | undefined;
+
         for (const e of entries.values()) {
           if (e.at <= target && (!due || e.at < due.at || (e.at === due.at && e.id < due.id))) due = e;
         }
+
         if (!due) break;
         entries.delete(due.id);
         now = Math.max(now, due.at);
         due.fn();
         await new Promise<void>((r) => setImmediate(r));
       }
+
       now = target;
     },
   };

@@ -3,9 +3,10 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ExitError } from "../src/creds";
-import { main, type Env } from "../src/index";
-import type { Sys } from "../src/nodesetup";
+import { main } from "../src/index";
+import type { Env } from "../src/index";
 import { addRoot, effectiveRoots, normalizeRoot, removeRoot, renderChecked } from "../src/noderoots";
+import type { Sys } from "../src/nodesetup";
 
 describe("pure functions", () => {
   test("effectiveRoots falls back to the home of the service user", () => {
@@ -135,8 +136,8 @@ function fake(
     },
     sudo(args, input) {
       calls.push(args.join(" "));
-      if (args[0] === "tee") store[args[1]!] = String(input);
-      if (args[0] === "cp") store[args[3]!] = store[args[2]!] ?? "";
+      if (args[0] === "tee") store[args[1]] = String(input);
+      if (args[0] === "cp") store[args[3]] = store[args[2]] ?? "";
       if (args[0] === "systemctl" && opts.failRestart) return { code: 1, stdout: "", stderr: "boom" };
       return { code: 0, stdout: "", stderr: "" };
     },
@@ -184,7 +185,7 @@ describe("node roots command", () => {
     expect(t.out).toContain("roots was not set: kept /home/dev as the first root");
     expect(t.out).toContain(`added /srv/p to the roots of ${CONFIG}`);
     expect(rootsOf(t.store[CONFIG])).toEqual(["/home/dev", "/srv/p"]);
-    expect((Bun.TOML.parse(t.store[CONFIG]!) as { tls: unknown }).tls).toEqual({ names: ["10.0.0.9"] });
+    expect((Bun.TOML.parse(t.store[CONFIG]) as { tls: unknown }).tls).toEqual({ names: ["10.0.0.9"] });
     expect(t.store[`${CONFIG}.bak`]).toBe(BASE);
     expect(t.calls.filter((c) => !c.startsWith("run "))).toEqual([
       `cp -p ${CONFIG} ${CONFIG}.bak`,
@@ -252,9 +253,11 @@ describe("node roots command", () => {
 
   test("a wrong command prints the usage and exits 1", async () => {
     const t = fake();
+
     for (const args of [["add"], ["add", "/a", "/b"], ["nope"], []]) {
       expect((await t.run("node", "roots", ...args)).code).toBe(1);
     }
+
     expect(t.err.join("\n")).toContain("usage: claude-rc node roots list | add <dir> | remove <dir>");
     expect((await t.run("node", "roots", "list", "--url", "x")).code).toBe(1);
     expect(t.err.join("\n")).toContain("does not apply");

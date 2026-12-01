@@ -4,7 +4,14 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { certFingerprint, createProofVerifier, loadOrCreateHubKey, ProofError, signProof, type ProofRequest } from "../../src/auth/hubproof";
+import {
+  certFingerprint,
+  createProofVerifier,
+  loadOrCreateHubKey,
+  ProofError,
+  signProof,
+} from "../../src/auth/hubproof";
+import type { ProofRequest } from "../../src/auth/hubproof";
 import { ensureNodeCert } from "../../src/hosts/tls";
 import { actStore } from "../../src/roles";
 
@@ -26,7 +33,8 @@ async function setup() {
   return { key, verify };
 }
 
-const sign = (key: any, r = req, aud = AUD, now = NOW, jti = counter()) => signProof(key, r, aud, { now: () => now, jti });
+const sign = (key: any, r = req, aud = AUD, now = NOW, jti = counter()) =>
+  signProof(key, r, aud, { now: () => now, jti });
 
 describe("hub proof", () => {
   test("round trip: a signed proof verifies", async () => {
@@ -48,7 +56,10 @@ describe("hub proof", () => {
     const { key, verify } = await setup();
     const t = await new SignJWT({ htm: "POST", htu: req.pathAndQuery, bh, jti: "j" })
       .setProtectedHeader({ alg: "EdDSA", kid: key.kid })
-      .setIssuer("claude-rc-hub").setAudience(AUD).setIssuedAt(NOW / 1000).sign(key.privateKey);
+      .setIssuer("claude-rc-hub")
+      .setAudience(AUD)
+      .setIssuedAt(NOW / 1000)
+      .sign(key.privateKey);
     const e = await verify(t, req).catch((x) => x);
     expect(e).toBeInstanceOf(ProofError);
     expect(e.message).toMatch(/exp/i);
@@ -59,7 +70,11 @@ describe("hub proof", () => {
     const iat = NOW / 1000;
     const t = await new SignJWT({ htm: req.method, htu: req.pathAndQuery, bh, jti: "long" })
       .setProtectedHeader({ alg: "EdDSA", kid: key.kid })
-      .setIssuer("claude-rc-hub").setAudience(AUD).setIssuedAt(iat).setExpirationTime(iat + 61).sign(key.privateKey);
+      .setIssuer("claude-rc-hub")
+      .setAudience(AUD)
+      .setIssuedAt(iat)
+      .setExpirationTime(iat + 61)
+      .sign(key.privateKey);
     const e = await verify(t, req).catch((x) => x);
     expect(e).toBeInstanceOf(ProofError);
     expect(e.message).toMatch(/lifetime/i);
@@ -87,7 +102,11 @@ describe("hub proof", () => {
     const secret = new Uint8Array(Buffer.from(key.publicKey, "base64url"));
     const t = await new SignJWT({ htm: "POST", htu: req.pathAndQuery, bh, jti: "h" })
       .setProtectedHeader({ alg: "HS256", kid: key.kid })
-      .setIssuer("claude-rc-hub").setAudience(AUD).setIssuedAt(NOW / 1000).setExpirationTime(NOW / 1000 + 30).sign(secret);
+      .setIssuer("claude-rc-hub")
+      .setAudience(AUD)
+      .setIssuedAt(NOW / 1000)
+      .setExpirationTime(NOW / 1000 + 30)
+      .sign(secret);
     const e = await verify(t, req).catch((x) => x);
     expect(e).toBeInstanceOf(ProofError);
     expect(e.message).toMatch(/not allowed/i);
@@ -189,7 +208,12 @@ describe("acting user in the proof", () => {
   test("a proof from an older hub has no acting user", async () => {
     const { key, verify } = await setup();
     const jwt = await new SignJWT({ htm: req.method, htu: req.pathAndQuery, bh, jti: "old-1" })
-      .setProtectedHeader({ alg: "EdDSA", kid: key.kid }).setIssuer("claude-rc-hub").setAudience(AUD).setIssuedAt(NOW / 1000).setExpirationTime(NOW / 1000 + 30).sign(key.privateKey);
+      .setProtectedHeader({ alg: "EdDSA", kid: key.kid })
+      .setIssuer("claude-rc-hub")
+      .setAudience(AUD)
+      .setIssuedAt(NOW / 1000)
+      .setExpirationTime(NOW / 1000 + 30)
+      .sign(key.privateKey);
     expect(await verify(jwt, req)).toEqual({});
   });
 });

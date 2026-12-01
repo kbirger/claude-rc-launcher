@@ -3,13 +3,12 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseCli } from "../src/args";
-import { saveCreds } from "../src/creds";
-import { main, USAGE } from "../src/index";
-import type { Env } from "../src/index";
-import { ExitError } from "../src/creds";
 import type { Flags } from "../src/args";
+import { saveCreds, ExitError } from "../src/creds";
 import { HubError } from "../src/hub";
 import type { HubClient } from "../src/hub";
+import { main, USAGE } from "../src/index";
+import type { Env } from "../src/index";
 import { approveMaintenance } from "../src/sshmaintenance";
 import { sshTargetAdd, sshTargetProvisioner, SSH_TARGET_USAGE, SSH_TARGET_PROVISIONER_USAGE } from "../src/sshtarget";
 import { rejection } from "./support";
@@ -85,6 +84,7 @@ function rig(
       calls.push({ method: m, path, body });
       const handler = base[`${m} ${path}`];
       if (!handler) return Promise.reject(new HubError("no route", 404, undefined));
+
       try {
         return Promise.resolve(handler(body));
       } catch (error) {
@@ -631,12 +631,16 @@ describe("the command line", () => {
           expiresAt: Math.floor(Date.now() / 1000) + 3600,
         });
         const errors: string[] = [];
-        const code = await main(argv, { out: () => {}, err: (line) => errors.push(line) }, {
-          credsFile,
-          open: async () => {},
-          readLine: () => Promise.resolve(""),
-          sleep: async () => {},
-        } as Env);
+        const code = await main(
+          argv,
+          { out: () => {}, err: (line) => errors.push(line) },
+          {
+            credsFile,
+            open: async () => {},
+            readLine: () => Promise.resolve(""),
+            sleep: async () => {},
+          },
+        );
         expect(code).toBe(1);
         expect(errors.join("\n")).toContain("ssh target provisioner <id> --identity <file>");
         expect(seen).toEqual([]);

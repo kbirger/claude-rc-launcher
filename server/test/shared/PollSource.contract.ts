@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { ACTIVE_ALL_MS, PASSIVE_ALL_MS, type ChangeSource, type Trigger } from "../../src/shared/PollSource";
+import { ACTIVE_ALL_MS, PASSIVE_ALL_MS } from "../../src/shared/PollSource";
+import type { ChangeSource, Trigger } from "../../src/shared/PollSource";
 import { fakeTimers } from "../faketimers";
 
-export function sourceContract(name: string, make: (t: ReturnType<typeof fakeTimers>) => { source: ChangeSource; change(): Promise<void> }): void {
+export function sourceContract(
+  name: string,
+  make: (t: ReturnType<typeof fakeTimers>) => { source: ChangeSource; change(): Promise<void> },
+): void {
   describe(name, () => {
     test("fires a trigger after a change", async () => {
       const t = fakeTimers();
@@ -38,6 +42,7 @@ export function sourceContract(name: string, make: (t: ReturnType<typeof fakeTim
         source.stop();
         return n;
       };
+
       expect(await count(true)).toBeGreaterThan(await count(false));
     });
   });

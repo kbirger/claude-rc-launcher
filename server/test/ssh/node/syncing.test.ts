@@ -56,6 +56,7 @@ describe("serialSync", () => {
 
   test("settled waits for a sync that is in flight", async () => {
     let release = () => {};
+
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });

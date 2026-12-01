@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
+import { describe, expect, test } from "bun:test";
 import { cliBearerAuth } from "../../src/auth/cli";
 import { createJwtVerifier } from "../../src/auth/jwt";
 import { DEFAULT_ROLES } from "../../src/roles";

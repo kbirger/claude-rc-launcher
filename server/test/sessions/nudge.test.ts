@@ -6,8 +6,8 @@ import { createServer } from "node:net";
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HostPlatform } from "../../src/shared/HostPlatform";
 import { checkSocket, nudge, nudgeMessage, runNudgeSend, sendAsUser, sendLine } from "../../src/sessions/nudge";
+import { HostPlatform } from "../../src/shared/HostPlatform";
 import { rejection, defined } from "../support";
 
 let dir: string;

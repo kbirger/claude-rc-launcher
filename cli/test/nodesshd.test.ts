@@ -5,7 +5,8 @@ import path from "node:path";
 import { DROPIN_PATH, SshdDropin } from "../../server/src/ssh/node/SshdDropin";
 import { FakeSshd } from "../../server/test/ssh/node/fakesshd";
 import { ExitError } from "../src/creds";
-import { main, type Env } from "../src/index";
+import { main } from "../src/index";
+import type { Env } from "../src/index";
 import { nodeSshd } from "../src/nodesshd";
 import { rejection } from "./support";
 

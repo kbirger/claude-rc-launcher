@@ -3,13 +3,13 @@ import { mkdtemp, readdir, readFile, writeFile, rm, mkdir, unlink } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../../src/config/parse";
-import { LinuxInstances } from "../../../src/platform/linux/LinuxInstances";
-import type { RunResult, Runner } from "../../../src/shared/runner";
-import type { TrustStore } from "../../../src/instances/types";
 import { instanceId } from "../../../src/instances/naming";
+import type { TrustStore } from "../../../src/instances/types";
+import { LinuxInstances } from "../../../src/platform/linux/LinuxInstances";
 import { renderUnit, runAsFor, unitName } from "../../../src/platform/linux/unit";
 import { HttpError } from "../../../src/shared/HttpError";
 import { PathError } from "../../../src/shared/paths";
+import type { RunResult, Runner } from "../../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { defined } from "../../support";
 import { allTrusted } from "./alltrusted";

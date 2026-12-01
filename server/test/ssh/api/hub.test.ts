@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- the answer bodies are loose JSON that the tests check */
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { MiddlewareHandler } from "hono";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createApp } from "../../../src/app";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config, HostConfig } from "../../../src/config/parse";
@@ -2556,7 +2556,9 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
         nodes: ["node1"],
       });
       if (route === "provisioner-key") await call("POST", `/targets/${id}/key`, "admin", { unlock });
+
       let finish: () => void = () => {};
+
       const gate = new Promise<void>((resolve) => (finish = resolve));
       const body = new ReadableStream<Uint8Array>({
         async start(controller) {

@@ -34,7 +34,9 @@ interface Call {
 type Ident = typeof id & { uid?: number; gid?: number };
 /** The command behind a setpriv wrapper. */
 const inner = (cmd: string, args: string[]) =>
-  cmd.endsWith("/setpriv") ? { cmd: args[args.indexOf("--") + 1], args: args.slice(args.indexOf("--") + 2) } : { cmd, args };
+  cmd.endsWith("/setpriv")
+    ? { cmd: args[args.indexOf("--") + 1], args: args.slice(args.indexOf("--") + 2) }
+    : { cmd, args };
 
 function setup(
   res: RunResult | ((target: string) => Promise<RunResult>),

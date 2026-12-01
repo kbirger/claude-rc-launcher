@@ -2,14 +2,14 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseCli } from "../src/args";
+import type { Flags } from "../src/args";
 import { ExitError, saveCreds } from "../src/creds";
 import type { Credentials } from "../src/creds";
 import { HubError } from "../src/hub";
 import type { HubClient } from "../src/hub";
 import { main } from "../src/index";
 import type { Env } from "../src/index";
-import { parseCli } from "../src/args";
-import type { Flags } from "../src/args";
 import { sshTargetUpdate, SSH_TARGET_UPDATE_USAGE } from "../src/sshtarget";
 import { rejection } from "./support";
 
@@ -24,6 +24,7 @@ function rig(reply: unknown, extra: Record<string, () => unknown> = {}, secrets:
       if (method === "GET" && requestPath.endsWith("/status") && !extra[`GET ${requestPath}`])
         return Promise.resolve({ method: "passphrase" });
       const extraHandler = extra[`${method} ${requestPath}`];
+
       if (extraHandler) {
         try {
           return Promise.resolve(extraHandler());
@@ -31,6 +32,7 @@ function rig(reply: unknown, extra: Record<string, () => unknown> = {}, secrets:
           return Promise.reject(error);
         }
       }
+
       return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
     },
   } as unknown as HubClient;

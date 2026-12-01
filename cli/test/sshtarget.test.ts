@@ -404,6 +404,7 @@ describe("sshTargetAdd key file", () => {
       { ...managed, type: "dropbear", "key-file": "authorized_keys2" },
       { ...managed, type: "windows", "key-file": "authorized_keys2" },
     ];
+
     for (const flags of cases) {
       const rg = rig({});
       const error = await rejection(rg.run(flags));

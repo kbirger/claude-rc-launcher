@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
+import { describe, expect, test } from "bun:test";
 import { createApp } from "../../src/app";
 import { createJwtVerifier } from "../../src/auth/jwt";
 import { proxyJwtUserAuth } from "../../src/auth/proxy";

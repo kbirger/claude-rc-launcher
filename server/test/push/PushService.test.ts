@@ -152,10 +152,12 @@ describe("PushService", () => {
   test("request pushes use high urgency and close pushes use normal urgency", async () => {
     const dir = tempDir();
     const urgencies: string[] = [];
+
     const transport: PushTransport = async (_sub, payload, _vapid, options) => {
       urgencies.push(`${JSON.parse(payload).close === true ? "close" : "request"}:${options.urgency}`);
       return { status: 201 };
     };
+
     const service = make(dir, transport);
     await service.subscribe("alice", sub(1));
     await service.send(message);
@@ -189,9 +191,11 @@ describe("PushService", () => {
   test("an error code is logged with the error name", async () => {
     const dir = tempDir();
     const lines: string[] = [];
+
     const transport: PushTransport = async () => {
       throw Object.assign(new Error("secret text"), { code: "ECONNRESET" });
     };
+
     const service = make(dir, transport, (line) => lines.push(line));
     await service.subscribe("alice", sub(1));
     await service.send(message);

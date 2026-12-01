@@ -416,11 +416,13 @@ describe("key file", () => {
     const dir = await home();
     await mkdir(join(dir, ".ssh"), { mode: 0o700 });
     await writeFile(keys(dir), "ssh-rsa JOB x\n");
+
     for (const type of ["linux", "synology"] as const) {
       const { script } = provisionScript(type, LINE, { keyFile: "authorized_keys2" });
       expect(script).toContain("'authorized_keys2'");
       expect(await run(script, dir)).toEqual({ code: 0, out: "" });
     }
+
     expect(await readFile(file(dir, "authorized_keys2"), "utf8")).toBe(`${LINE}\n`);
     expect(await mode(file(dir, "authorized_keys2"))).toBe(0o600);
     expect(await readFile(keys(dir), "utf8")).toBe("ssh-rsa JOB x\n");

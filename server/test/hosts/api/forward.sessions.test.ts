@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import { describe, expect, test } from "bun:test";
 import { onError } from "../../../src/app";
 import type { HostConfig } from "../../../src/config/parse";
 import { hostsApi } from "../../../src/hosts/api/forward";

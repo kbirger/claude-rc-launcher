@@ -92,7 +92,16 @@ describe("SessionCatalog", () => {
     expect(list[0] instanceof Session).toBe(false);
     expect(Object.getPrototypeOf(list[0])).toBe(Object.prototype);
     const json = JSON.parse(JSON.stringify(list));
-    expect(Object.keys(json[0])).toEqual(["id", "root", "startedAt", "lastActiveAt", "remoteControl", "name", "live", "branch"]);
+    expect(Object.keys(json[0])).toEqual([
+      "id",
+      "root",
+      "startedAt",
+      "lastActiveAt",
+      "remoteControl",
+      "name",
+      "live",
+      "branch",
+    ]);
     expect(Object.keys(json[0].live)).toEqual(["remoteControl", "status"]);
   });
 

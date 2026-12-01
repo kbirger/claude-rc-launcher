@@ -10,6 +10,7 @@ function setup(opts: { fail?: boolean } = {}) {
   const presence: Presence[] = [];
   const subs = new Set<(p: Presence) => void>();
   let local = 0;
+
   const add = (id: string, status: Presence["status"] = "online") => {
     hosts.set(id, {
       client: {
@@ -22,13 +23,18 @@ function setup(opts: { fail?: boolean } = {}) {
     });
     presence.push({ host: id, status, at: "t" });
   };
+
   const turn = (id: string, status: Presence["status"]) => {
     const p = presence.find((x) => x.host === id)!;
     p.status = status;
     for (const f of subs) f({ ...p });
   };
+
   const loop = createBeatLoop({
-    registry: { list: () => [...hosts.keys()].map((id) => hosts.get(id)) as never, get: (id) => hosts.get(id) as never },
+    registry: {
+      list: () => [...hosts.keys()].map((id) => hosts.get(id)) as never,
+      get: (id) => hosts.get(id) as never,
+    },
     presence: { list: () => presence, onChange: (f) => (subs.add(f), () => void subs.delete(f)) },
     local: { beat: () => void local++ },
     timers,
@@ -41,7 +47,9 @@ describe("beat loop", () => {
     const s = setup();
     s.add("a");
     s.loop.opened();
-    expect(s.calls).toEqual([{ node: "a", method: "POST", path: "/api/sessions/watch", o: { json: {}, timeoutMs: 3_000 } }]);
+    expect(s.calls).toEqual([
+      { node: "a", method: "POST", path: "/api/sessions/watch", o: { json: {}, timeoutMs: 3_000 } },
+    ]);
   });
 
   test("it beats every 20 s while a viewer is open", async () => {

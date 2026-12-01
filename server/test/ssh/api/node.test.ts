@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { MiddlewareHandler } from "hono";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,8 @@ import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instances } from "../../../src/instances/types";
+import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
+import type { LinuxGrantPlatformOptions } from "../../../src/platform/linux/LinuxGrantPlatform";
 import {
   failureAnswer,
   identitiesAnswer,
@@ -19,8 +21,6 @@ import { sshNodeApi, unsupportedSshApi } from "../../../src/ssh/api/node";
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { grantConfig, knownHostsLine } from "../../../src/ssh/node/grantconfig";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
-import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
-import type { LinuxGrantPlatformOptions } from "../../../src/platform/linux/LinuxGrantPlatform";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
 
@@ -492,7 +492,13 @@ describe("ssh node routes: one folder for each instance", () => {
 describe("ssh node routes: validation", () => {
   test("a socket path longer than 100 bytes gives 400", async () => {
     const longDir = join(dir, "d".repeat(75));
-    app = createNodeApp({ sshUsable, cfg, instances, auth, ssh: { dir: longDir, events, broker, grantPlatform: linuxPlatform({}, longDir) } });
+    app = createNodeApp({
+      sshUsable,
+      cfg,
+      instances,
+      auth,
+      ssh: { dir: longDir, events, broker, grantPlatform: linuxPlatform({}, longDir) },
+    });
     const refused = await call("POST", "/grants", grantBody());
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as { error: string }).error).toContain("100 bytes");

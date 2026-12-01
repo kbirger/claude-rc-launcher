@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import { describe, expect, test } from "bun:test";
 import { oidcUserAuth } from "../../src/auth/api/oidc";
 import { createOidcClient, mintSessionCookie, scopeFor } from "../../src/auth/oidc";
 import type { OidcClient, User } from "../../src/auth/oidc";

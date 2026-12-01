@@ -115,7 +115,7 @@ describe("plain text", () => {
 
   test("the cut never splits a surrogate pair", () => {
     const text = requestMessage(grant({ reason: "\u{1F600}".repeat(130) }), target, "work").body;
-    const reason = text.split(": ")[1]!;
+    const reason = text.split(": ")[1];
     expect(Array.from(reason)).toHaveLength(120);
     expect(reason).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
   });
@@ -141,7 +141,9 @@ describe("createRequestNotifier with a grant that is answered during the lookup"
   test("a slow lookup and a deny in between send only the close push", async () => {
     const sent: PushMessage[] = [];
     let pending = true;
+
     let release: (list: { id: string; name: string }[]) => void = () => {};
+
     const notify = createRequestNotifier({
       send: (message) => sent.push(message),
       isPending: () => pending,
@@ -204,7 +206,7 @@ describe("maintenanceMessage", () => {
   });
 
   test("the maintenance body has no control characters, and a failed send goes to onError", async () => {
-    const odd = { ...target, id: "na\ns\u202e" } as Target;
+    const odd = { ...target, id: "na\ns\u202e" };
     expect(maintenanceMessage(work("install"), odd).body).toBe("na s : put the key line back");
     const errors: string[] = [];
     createMaintenanceNotifier({

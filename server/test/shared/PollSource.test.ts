@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { PollSource, PASSIVE_ALL_MS, type Trigger } from "../../src/shared/PollSource";
+import { PollSource, PASSIVE_ALL_MS } from "../../src/shared/PollSource";
+import type { Trigger } from "../../src/shared/PollSource";
 import { fakeTimers } from "../faketimers";
 import { sourceContract } from "./PollSource.contract";
 

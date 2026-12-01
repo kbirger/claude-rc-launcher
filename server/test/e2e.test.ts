@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { certFingerprint } from "../src/auth/hubproof";
 import { generateSecret, hashSecret } from "../src/auth/node";
-import { mintSessionCookie, type OidcClient } from "../src/auth/oidc";
+import { mintSessionCookie } from "../src/auth/oidc";
+import type { OidcClient } from "../src/auth/oidc";
 import type { Config } from "../src/config/parse";
 import { NodeEvents } from "../src/hosts/NodeEvents";
 import { startHub } from "../src/hubmain";
@@ -14,18 +15,24 @@ import type { PlatformDriver } from "../src/platform/driver";
 import { DEFAULT_ROLES } from "../src/roles";
 import { readSse } from "../src/shared/ssereader";
 import { VERSION } from "../src/shared/version";
-import type { UpdateReport } from "../src/updates/updater";
-import type { UpdateHooks } from "../src/updates/updater";
+import type { UpdateReport, UpdateHooks } from "../src/updates/updater";
 import { fakeTimers } from "./faketimers";
 import { noSkill } from "./support";
 import { testDriver } from "./testdriver";
 
 const tmp = () => realpathSync(mkdtempSync(path.join(os.tmpdir(), "rc-e2e-")));
 const stoppers: (() => void)[] = [];
-afterAll(() => stoppers.forEach((s) => s()));
+afterAll(() => {
+  stoppers.forEach((s) => {
+    s();
+  });
+});
+
 const quiet = async <T>(f: () => Promise<T>): Promise<T> => {
   const log = console.log;
+
   console.log = () => {};
+
   try {
     return await f();
   } finally {
@@ -34,8 +41,14 @@ const quiet = async <T>(f: () => Promise<T>): Promise<T> => {
 };
 
 const common = {
-  scope: "system", unitDir: "/x", serviceUser: "root", serviceHome: "/root", servicePath: "/bin",
-  claudeBin: "/bin/claude", claudeRcArgs: [], namePrefix: "",
+  scope: "system",
+  unitDir: "/x",
+  serviceUser: "root",
+  serviceHome: "/root",
+  servicePath: "/bin",
+  claudeBin: "/bin/claude",
+  claudeRcArgs: [],
+  namePrefix: "",
 } as const;
 
 function fakeInstances(tag: string) {
@@ -57,7 +70,10 @@ function fakeInstances(tag: string) {
 const fakeDriver = (cfg: Config, instances: unknown, over: Partial<PlatformDriver> = {}) =>
   testDriver(cfg, { instances: instances as Instances, identityFor: undefined, ...over });
 
-const stubOidc: OidcClient = { authorizationUrl: async () => "https://idp/authorize", exchange: async () => ({ sub: "u1", name: "Ann" }) };
+const stubOidc: OidcClient = {
+  authorizationUrl: async () => "https://idp/authorize",
+  exchange: async () => ({ sub: "u1", name: "Ann" }),
+};
 const user = { sub: "u1", name: "Ann", username: "kir", role: "admin" as const };
 
 async function setup() {
@@ -66,20 +82,60 @@ async function setup() {
   const sec = generateSecret();
   const nodeFake = fakeInstances("pi");
   const nodeCfg = {
-    ...common, mode: "node", name: "pi", port: 0, host: "127.0.0.1", publicUrl: "", roots: [nodeRoot], hosts: [],
+    ...common,
+    mode: "node",
+    name: "pi",
+    port: 0,
+    host: "127.0.0.1",
+    publicUrl: "",
+    roots: [nodeRoot],
+    hosts: [],
     node: { tls: { stateDir, names: ["localhost", "127.0.0.1"] }, auth: { hubKeys: [], secretHashes: [sec.sha256] } },
   } as unknown as Config;
-  const node = await quiet(() => startNode(nodeCfg, { driver: fakeDriver(nodeCfg, nodeFake.svc), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill }));
+  const node = await quiet(() =>
+    startNode(nodeCfg, {
+      driver: fakeDriver(nodeCfg, nodeFake.svc),
+      sshDir: path.join(tmp(), "ssh"),
+      deploySkill: noSkill,
+    }),
+  );
   stoppers.push(node.stop);
   const certPem = readFileSync(path.join(stateDir, "node-cert.pem"), "utf8");
 
   const hubFake = fakeInstances("hub");
   const hubCfg = {
-    ...common, mode: "hub", stateDir: tmp(), name: "hub", port: 0, host: "127.0.0.1", publicUrl: "https://rc.example.com", roots: [tmp()],
-    userAuth: { mode: "oidc", sessionSecret: "s3cret-s3cret-s3cret", oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false }, roles: { ...DEFAULT_ROLES, defaultRole: "admin" } },
-    hosts: [{ id: "nas", name: "NAS", url: `https://localhost:${node.port}`, ca: certPem, auth: { type: "secret", secret: sec.secret } }],
+    ...common,
+    mode: "hub",
+    stateDir: tmp(),
+    name: "hub",
+    port: 0,
+    host: "127.0.0.1",
+    publicUrl: "https://rc.example.com",
+    roots: [tmp()],
+    userAuth: {
+      mode: "oidc",
+      sessionSecret: "s3cret-s3cret-s3cret",
+      oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+      roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+    },
+    hosts: [
+      {
+        id: "nas",
+        name: "NAS",
+        url: `https://localhost:${node.port}`,
+        ca: certPem,
+        auth: { type: "secret", secret: sec.secret },
+      },
+    ],
   } as unknown as Config;
-  const hub = await quiet(() => startHub(hubCfg, { driver: fakeDriver(hubCfg, hubFake.svc), oidc: stubOidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill }));
+  const hub = await quiet(() =>
+    startHub(hubCfg, {
+      driver: fakeDriver(hubCfg, hubFake.svc),
+      oidc: stubOidc,
+      sshDir: path.join(tmp(), "ssh"),
+      deploySkill: noSkill,
+    }),
+  );
   stoppers.push(hub.stop);
   const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
   const h = (extra: Record<string, string> = {}) => ({ cookie, "content-type": "application/json", ...extra });
@@ -92,13 +148,22 @@ describe("hub + node end to end", () => {
     const s = await setup();
     // The client copies on the machine running the test decide `clientVersion` and `noClient`, and the latest release decides `stale` and `target`, so they are left out here.
     // `sessions` of a node depends on whether its first list has reached the hub store yet, so only local keeps it.
-    const list = ((await (await fetch(s.hubUrl("/api/hosts"), { headers: s.h() })).json()) as any[]).map(({ clientVersion: _c, noClient: _n, stale: _s, target: _t, sessions, ...h }) => (h.id === "local" ? { ...h, sessions } : h));
+    const list = ((await (await fetch(s.hubUrl("/api/hosts"), { headers: s.h() })).json()) as any[]).map(
+      ({ clientVersion: _c, noClient: _n, stale: _s, target: _t, sessions, ...h }) =>
+        h.id === "local" ? { ...h, sessions } : h,
+    );
     expect(list).toEqual([
       { id: "local", name: "hub", status: "ok", version: VERSION, platform: process.platform, sessions: false },
       { id: "nas", name: "NAS", status: "ok", source: "config", version: VERSION, platform: process.platform },
     ]);
-    expect(await (await fetch(s.hubUrl("/api/hosts/nas/instances"), { headers: s.h() })).json()).toMatchObject([{ name: "pi-one" }]);
-    const r = await fetch(s.hubUrl("/api/hosts/nas/instances"), { method: "POST", headers: s.h(), body: JSON.stringify({ path: "/proj", name: "x" }) });
+    expect(await (await fetch(s.hubUrl("/api/hosts/nas/instances"), { headers: s.h() })).json()).toMatchObject([
+      { name: "pi-one" },
+    ]);
+    const r = await fetch(s.hubUrl("/api/hosts/nas/instances"), {
+      method: "POST",
+      headers: s.h(),
+      body: JSON.stringify({ path: "/proj", name: "x" }),
+    });
     expect(r.status).toBe(201);
     expect(s.nodeFake.started).toEqual([{ path: "/proj", name: "x" }]);
     expect(s.hubFake.started).toEqual([]);
@@ -112,15 +177,23 @@ describe("hub + node end to end", () => {
     const ac = new AbortController();
     const r = await fetch(s.hubUrl("/api/sessions/events"), { headers: s.h(), signal: ac.signal });
     expect(r.status).toBe(200);
+
     const nasStatus = (e: { event: string; data: string }): string | undefined => {
       const d = JSON.parse(e.data);
-      return e.event === "snapshot" ? d.hosts.find((h: any) => h.id === "nas")?.status : d.host.id === "nas" ? d.host.status : undefined;
+      return e.event === "snapshot"
+        ? d.hosts.find((h: any) => h.id === "nas")?.status
+        : d.host.id === "nas"
+          ? d.host.status
+          : undefined;
     };
+
     let status: string | undefined;
+
     for await (const e of readSse(r.body!)) {
       status = nasStatus(e);
       if (status === "unavailable") break;
     }
+
     ac.abort();
     expect(status).toBe("unavailable");
   });
@@ -129,7 +202,9 @@ describe("hub + node end to end", () => {
     const s = await setup();
     const url = `https://localhost:${s.node.port}/api/node`;
     const tls = { ca: s.certPem } as any;
-    expect((await fetch(url, { tls, headers: { authorization: `Bearer ${generateSecret().secret}` } })).status).toBe(401);
+    expect((await fetch(url, { tls, headers: { authorization: `Bearer ${generateSecret().secret}` } })).status).toBe(
+      401,
+    );
     expect((await fetch(url, { tls })).status).toBe(401);
     expect((await fetch(url, { tls, headers: { authorization: `Bearer ${s.sec.secret}` } })).status).toBe(200);
     expect(hashSecret(s.sec.secret)).toBe(s.sec.sha256);
@@ -157,31 +232,80 @@ describe("hub key enrollment end to end", () => {
   test("a node set up with the key from enrollment is added with host add and lists instances through the hub", async () => {
     const hubFake = fakeInstances("hub");
     const hubCfg = {
-      ...common, mode: "hub", stateDir: tmp(), name: "hub", port: 0, host: "127.0.0.1", publicUrl: "https://rc.example.com", roots: [tmp()],
-      userAuth: { mode: "oidc", sessionSecret: "s3cret-s3cret-s3cret", oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false }, roles: { ...DEFAULT_ROLES, defaultRole: "admin" } },
+      ...common,
+      mode: "hub",
+      stateDir: tmp(),
+      name: "hub",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://rc.example.com",
+      roots: [tmp()],
+      userAuth: {
+        mode: "oidc",
+        sessionSecret: "s3cret-s3cret-s3cret",
+        oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+        roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+      },
       cliAuth: { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" },
       hosts: [],
     } as unknown as Config;
-    const cliVerify = async () => ({ sub: "u1", name: "Ann", preferred_username: "kir", exp: Math.floor(Date.now() / 1000) + 300 });
-    const hub = await quiet(() => startHub(hubCfg, { driver: fakeDriver(hubCfg, hubFake.svc), oidc: stubOidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, cliVerify }));
+    const cliVerify = async () => ({
+      sub: "u1",
+      name: "Ann",
+      preferred_username: "kir",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    const hub = await quiet(() =>
+      startHub(hubCfg, {
+        driver: fakeDriver(hubCfg, hubFake.svc),
+        oidc: stubOidc,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+        cliVerify,
+      }),
+    );
     stoppers.push(hub.stop);
     const cliH = { authorization: "Bearer cli-token", "content-type": "application/json" };
     const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
 
-    const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as { hub_keys: { public_key: string }[] };
+    const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as {
+      hub_keys: { public_key: string }[];
+    };
     expect(enr.hub_keys).toHaveLength(1);
 
     const stateDir = tmp();
     const nodeFake = fakeInstances("pi");
     const nodeCfg = {
-      ...common, mode: "node", name: "pi", port: 0, host: "127.0.0.1", publicUrl: "", roots: [tmp()], hosts: [],
-      node: { tls: { stateDir, names: ["localhost", "127.0.0.1"] }, auth: { hubKeys: [enr.hub_keys[0]!.public_key], secretHashes: [] } },
+      ...common,
+      mode: "node",
+      name: "pi",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "",
+      roots: [tmp()],
+      hosts: [],
+      node: {
+        tls: { stateDir, names: ["localhost", "127.0.0.1"] },
+        auth: { hubKeys: [enr.hub_keys[0].public_key], secretHashes: [] },
+      },
     } as unknown as Config;
-    const node = await quiet(() => startNode(nodeCfg, { driver: fakeDriver(nodeCfg, nodeFake.svc), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill }));
+    const node = await quiet(() =>
+      startNode(nodeCfg, {
+        driver: fakeDriver(nodeCfg, nodeFake.svc),
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+      }),
+    );
     stoppers.push(node.stop);
     const fp = certFingerprint(readFileSync(path.join(stateDir, "node-cert.pem"), "utf8"));
 
-    const add = await quiet(() => fetch(hubUrl("/cli/api/hosts"), { method: "POST", headers: cliH, body: JSON.stringify({ id: "pi", url: `https://localhost:${node.port}`, fingerprint: fp }) }));
+    const add = await quiet(() =>
+      fetch(hubUrl("/cli/api/hosts"), {
+        method: "POST",
+        headers: cliH,
+        body: JSON.stringify({ id: "pi", url: `https://localhost:${node.port}`, fingerprint: fp }),
+      }),
+    );
     expect(add.status).toBe(201);
 
     const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
@@ -194,7 +318,12 @@ describe("hub key enrollment end to end", () => {
 describe("update end to end", () => {
   const recorder = (from: string) => {
     const releases: (string | undefined)[] = [];
-    const update = { run: async (release?: string): Promise<UpdateReport> => (releases.push(release), { status: "restarting", from, to: "9.9.9", clients: [] }) };
+    const update = {
+      run: async (release?: string): Promise<UpdateReport> => (
+        releases.push(release),
+        { status: "restarting", from, to: "9.9.9", clients: [] }
+      ),
+    };
     return { releases, update };
   };
 
@@ -202,39 +331,96 @@ describe("update end to end", () => {
     const hubUp = recorder("hub-old");
     const nodeUp = recorder("node-old");
     const hubCfg = {
-      ...common, mode: "hub", stateDir: tmp(), name: "hub", port: 0, host: "127.0.0.1", publicUrl: "https://rc.example.com", roots: [tmp()],
-      userAuth: { mode: "oidc", sessionSecret: "s3cret-s3cret-s3cret", oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false }, roles: { ...DEFAULT_ROLES, defaultRole: "admin" } },
+      ...common,
+      mode: "hub",
+      stateDir: tmp(),
+      name: "hub",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://rc.example.com",
+      roots: [tmp()],
+      userAuth: {
+        mode: "oidc",
+        sessionSecret: "s3cret-s3cret-s3cret",
+        oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+        roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+      },
       cliAuth: { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" },
       hosts: [],
     } as unknown as Config;
-    const cliVerify = async () => ({ sub: "u1", name: "Ann", preferred_username: "kir", exp: Math.floor(Date.now() / 1000) + 300 });
-    const hub = await quiet(() => startHub(hubCfg, { driver: fakeDriver(hubCfg, fakeInstances("hub").svc, { updater: () => hubUp.update }), oidc: stubOidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, cliVerify }));
+    const cliVerify = async () => ({
+      sub: "u1",
+      name: "Ann",
+      preferred_username: "kir",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    const hub = await quiet(() =>
+      startHub(hubCfg, {
+        driver: fakeDriver(hubCfg, fakeInstances("hub").svc, { updater: () => hubUp.update }),
+        oidc: stubOidc,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+        cliVerify,
+      }),
+    );
     stoppers.push(hub.stop);
     const cliH = { authorization: "Bearer cli-token", "content-type": "application/json" };
     const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
-    const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as { hub_keys: { public_key: string }[] };
+    const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as {
+      hub_keys: { public_key: string }[];
+    };
 
     const stateDir = tmp();
     const nodeCfg = {
-      ...common, mode: "node", name: "pi", port: 0, host: "127.0.0.1", publicUrl: "", roots: [tmp()], hosts: [],
-      node: { tls: { stateDir, names: ["localhost", "127.0.0.1"] }, auth: { hubKeys: [enr.hub_keys[0]!.public_key], secretHashes: [] } },
+      ...common,
+      mode: "node",
+      name: "pi",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "",
+      roots: [tmp()],
+      hosts: [],
+      node: {
+        tls: { stateDir, names: ["localhost", "127.0.0.1"] },
+        auth: { hubKeys: [enr.hub_keys[0].public_key], secretHashes: [] },
+      },
     } as unknown as Config;
-    const node = await quiet(() => startNode(nodeCfg, { driver: fakeDriver(nodeCfg, fakeInstances("pi").svc, { updater: () => nodeUp.update }), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill }));
+    const node = await quiet(() =>
+      startNode(nodeCfg, {
+        driver: fakeDriver(nodeCfg, fakeInstances("pi").svc, { updater: () => nodeUp.update }),
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+      }),
+    );
     stoppers.push(node.stop);
     const fp = certFingerprint(readFileSync(path.join(stateDir, "node-cert.pem"), "utf8"));
-    const add = await quiet(() => fetch(hubUrl("/cli/api/hosts"), { method: "POST", headers: cliH, body: JSON.stringify({ id: "pi", url: `https://localhost:${node.port}`, fingerprint: fp }) }));
+    const add = await quiet(() =>
+      fetch(hubUrl("/cli/api/hosts"), {
+        method: "POST",
+        headers: cliH,
+        body: JSON.stringify({ id: "pi", url: `https://localhost:${node.port}`, fingerprint: fp }),
+      }),
+    );
     expect(add.status).toBe(201);
 
-    const r = await quiet(() => fetch(hubUrl("/cli/api/hosts/pi/update"), { method: "POST", headers: cliH, body: JSON.stringify({ release: "v9.9.9", evil: 1 }) }));
+    const r = await quiet(() =>
+      fetch(hubUrl("/cli/api/hosts/pi/update"), {
+        method: "POST",
+        headers: cliH,
+        body: JSON.stringify({ release: "v9.9.9", evil: 1 }),
+      }),
+    );
     expect(r.status).toBe(202);
     expect(await r.json()).toEqual({ status: "restarting", from: "node-old", to: "9.9.9", clients: [] });
     expect(nodeUp.releases).toEqual(["v9.9.9"]);
 
     const node2 = await (await fetch(hubUrl("/cli/api/hosts/pi/node"), { headers: cliH })).json();
     expect(node2).toMatchObject({ ok: true, name: "pi", version: VERSION, clone: false });
-    expect(Array.isArray((node2 as any).clients)).toBe(true);
+    expect(Array.isArray(node2.clients)).toBe(true);
 
-    const local = await quiet(() => fetch(hubUrl("/cli/api/hosts/local/update"), { method: "POST", headers: cliH, body: "{}" }));
+    const local = await quiet(() =>
+      fetch(hubUrl("/cli/api/hosts/local/update"), { method: "POST", headers: cliH, body: "{}" }),
+    );
     expect(local.status).toBe(202);
     expect(hubUp.releases).toEqual([undefined]);
     expect(nodeUp.releases).toEqual(["v9.9.9"]);
@@ -246,28 +432,84 @@ describe("a slow update end to end", () => {
     // A short server-wide idle limit stands in for Bun's 10 s default, so the test takes seconds, not minutes.
     const limits = { idleTimeout: 1, updateIdleTimeout: 30 };
     const sec = generateSecret();
-    const slow = { run: async (): Promise<UpdateReport> => (await Bun.sleep(9_000), { status: "up-to-date", from: "1", clients: [] }) };
+    const slow = {
+      run: async (): Promise<UpdateReport> => (
+        await Bun.sleep(9_000),
+        { status: "up-to-date", from: "1", clients: [] }
+      ),
+    };
     const hubCfg = {
-      ...common, mode: "hub", stateDir: tmp(), name: "hub", port: 0, host: "127.0.0.1", publicUrl: "https://rc.example.com", roots: [tmp()],
-      userAuth: { mode: "oidc", sessionSecret: "s3cret-s3cret-s3cret", oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false }, roles: { ...DEFAULT_ROLES, defaultRole: "admin" } },
+      ...common,
+      mode: "hub",
+      stateDir: tmp(),
+      name: "hub",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://rc.example.com",
+      roots: [tmp()],
+      userAuth: {
+        mode: "oidc",
+        sessionSecret: "s3cret-s3cret-s3cret",
+        oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+        roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+      },
       cliAuth: { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" },
       hosts: [],
     } as unknown as Config;
-    const cliVerify = async () => ({ sub: "u1", name: "Ann", preferred_username: "kir", exp: Math.floor(Date.now() / 1000) + 300 });
-    const hub = await quiet(() => startHub(hubCfg, { driver: fakeDriver(hubCfg, fakeInstances("hub").svc, { updater: () => slow }), oidc: stubOidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, cliVerify, limits }));
+    const cliVerify = async () => ({
+      sub: "u1",
+      name: "Ann",
+      preferred_username: "kir",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    const hub = await quiet(() =>
+      startHub(hubCfg, {
+        driver: fakeDriver(hubCfg, fakeInstances("hub").svc, { updater: () => slow }),
+        oidc: stubOidc,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+        cliVerify,
+        limits,
+      }),
+    );
     stoppers.push(hub.stop);
     const cliH = { authorization: "Bearer cli-token", "content-type": "application/json" };
     const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
-    const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as { hub_keys: { public_key: string }[] };
+    const enr = (await (await fetch(hubUrl("/cli/api/node-enrollment"), { headers: cliH })).json()) as {
+      hub_keys: { public_key: string }[];
+    };
     const stateDir = tmp();
     const nodeCfg = {
-      ...common, mode: "node", name: "pi", port: 0, host: "127.0.0.1", publicUrl: "", roots: [tmp()], hosts: [],
-      node: { tls: { stateDir, names: ["localhost", "127.0.0.1"] }, auth: { hubKeys: [enr.hub_keys[0]!.public_key], secretHashes: [sec.sha256] } },
+      ...common,
+      mode: "node",
+      name: "pi",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "",
+      roots: [tmp()],
+      hosts: [],
+      node: {
+        tls: { stateDir, names: ["localhost", "127.0.0.1"] },
+        auth: { hubKeys: [enr.hub_keys[0].public_key], secretHashes: [sec.sha256] },
+      },
     } as unknown as Config;
-    const node = await quiet(() => startNode(nodeCfg, { driver: fakeDriver(nodeCfg, fakeInstances("pi").svc, { updater: () => slow }), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, limits }));
+    const node = await quiet(() =>
+      startNode(nodeCfg, {
+        driver: fakeDriver(nodeCfg, fakeInstances("pi").svc, { updater: () => slow }),
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+        limits,
+      }),
+    );
     stoppers.push(node.stop);
     const fp = certFingerprint(readFileSync(path.join(stateDir, "node-cert.pem"), "utf8"));
-    await quiet(() => fetch(hubUrl("/cli/api/hosts"), { method: "POST", headers: cliH, body: JSON.stringify({ id: "pi", url: `https://localhost:${node.port}`, fingerprint: fp }) }));
+    await quiet(() =>
+      fetch(hubUrl("/cli/api/hosts"), {
+        method: "POST",
+        headers: cliH,
+        body: JSON.stringify({ id: "pi", url: `https://localhost:${node.port}`, fingerprint: fp }),
+      }),
+    );
 
     const certPem = readFileSync(path.join(stateDir, "node-cert.pem"), "utf8");
     // A fresh TLS connection straight to the node: this is the request Bun closes without the longer update limit.
@@ -276,10 +518,17 @@ describe("a slow update end to end", () => {
       headers: { authorization: `Bearer ${sec.secret}`, "content-type": "application/json" },
       body: "{}",
       tls: { ca: certPem },
-    } as RequestInit).then((r) => r.status, (e: Error) => e.message);
+    } as RequestInit).then(
+      (r) => r.status,
+      (e: Error) => e.message,
+    );
     const [remote, local, straight] = await quiet(() =>
       Promise.all([
-        ...["pi", "local"].map((h) => fetch(hubUrl(`/cli/api/hosts/${h}/update`), { method: "POST", headers: cliH, body: "{}" }).then((r) => r.status)),
+        ...["pi", "local"].map((h) =>
+          fetch(hubUrl(`/cli/api/hosts/${h}/update`), { method: "POST", headers: cliH, body: "{}" }).then(
+            (r) => r.status,
+          ),
+        ),
         direct,
       ]),
     );
@@ -290,17 +539,40 @@ describe("a slow update end to end", () => {
 describe("hub stop and the beat loop", () => {
   test("a hub stop with a sessions stream still open leaves no beat or watch timer", async () => {
     const hubCfg = {
-      ...common, mode: "hub", stateDir: tmp(), name: "hub", port: 0, host: "127.0.0.1", publicUrl: "https://rc.example.com", roots: [tmp()],
-      userAuth: { mode: "oidc", sessionSecret: "s3cret-s3cret-s3cret", oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false }, roles: { ...DEFAULT_ROLES, defaultRole: "admin" } },
+      ...common,
+      mode: "hub",
+      stateDir: tmp(),
+      name: "hub",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://rc.example.com",
+      roots: [tmp()],
+      userAuth: {
+        mode: "oidc",
+        sessionSecret: "s3cret-s3cret-s3cret",
+        oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+        roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+      },
       hosts: [],
     } as unknown as Config;
     const timers = fakeTimers();
-    const hub = await quiet(() => startHub(hubCfg, { driver: fakeDriver(hubCfg, fakeInstances("hub").svc), oidc: stubOidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, watchTimers: timers }));
+    const hub = await quiet(() =>
+      startHub(hubCfg, {
+        driver: fakeDriver(hubCfg, fakeInstances("hub").svc),
+        oidc: stubOidc,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+        watchTimers: timers,
+      }),
+    );
     let stopped = false;
     stoppers.push(() => void (stopped || hub.stop()));
     const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
     const ac = new AbortController();
-    const r = await fetch(`http://127.0.0.1:${hub.port}/api/sessions/events`, { headers: { cookie }, signal: ac.signal });
+    const r = await fetch(`http://127.0.0.1:${hub.port}/api/sessions/events`, {
+      headers: { cookie },
+      signal: ac.signal,
+    });
     for await (const e of readSse(r.body!)) if (e.event === "snapshot") break;
     // The open stream started the beat loop (20 s) and the local watch flag (60 s).
     expect(timers.pending()).toBe(2);
@@ -314,51 +586,109 @@ describe("hub stop and the beat loop", () => {
 describe("hub key log line", () => {
   test("startHub logs the public key that node-enrollment returns", async () => {
     const hubCfg = {
-      ...common, mode: "hub", stateDir: tmp(), name: "hub", port: 0, host: "127.0.0.1", publicUrl: "https://rc.example.com", roots: [tmp()],
-      userAuth: { mode: "oidc", sessionSecret: "s3cret-s3cret-s3cret", oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false }, roles: { ...DEFAULT_ROLES, defaultRole: "admin" } },
+      ...common,
+      mode: "hub",
+      stateDir: tmp(),
+      name: "hub",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://rc.example.com",
+      roots: [tmp()],
+      userAuth: {
+        mode: "oidc",
+        sessionSecret: "s3cret-s3cret-s3cret",
+        oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+        roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+      },
       cliAuth: { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" },
       hosts: [],
     } as unknown as Config;
-    const cliVerify = async () => ({ sub: "u1", name: "Ann", preferred_username: "kir", exp: Math.floor(Date.now() / 1000) + 300 });
+    const cliVerify = async () => ({
+      sub: "u1",
+      name: "Ann",
+      preferred_username: "kir",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
     const lines: string[] = [];
     const log = console.log;
     console.log = (...a: unknown[]) => void lines.push(a.join(" "));
     let hub: Awaited<ReturnType<typeof startHub>>;
+
     try {
-      hub = await startHub(hubCfg, { driver: fakeDriver(hubCfg, fakeInstances("hub").svc), oidc: stubOidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, cliVerify });
+      hub = await startHub(hubCfg, {
+        driver: fakeDriver(hubCfg, fakeInstances("hub").svc),
+        oidc: stubOidc,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+        cliVerify,
+      });
     } finally {
       console.log = log;
     }
+
     stoppers.push(hub.stop);
     const m = lines.map((l) => /^hub key ([0-9a-f]{16}) public_key=([A-Za-z0-9_-]+)$/.exec(l)).find(Boolean);
     expect(m).toBeTruthy();
-    const enr = (await (await fetch(`http://127.0.0.1:${hub.port}/cli/api/node-enrollment`, { headers: { authorization: "Bearer cli-token" } })).json()) as { hub_keys: { public_key: string }[] };
-    expect(enr.hub_keys[0]!.public_key).toBe(m![2]!);
+    const enr = (await (
+      await fetch(`http://127.0.0.1:${hub.port}/cli/api/node-enrollment`, {
+        headers: { authorization: "Bearer cli-token" },
+      })
+    ).json()) as { hub_keys: { public_key: string }[] };
+    expect(enr.hub_keys[0].public_key).toBe(m![2]);
   });
 });
 
 describe("entry points", () => {
   test("startNode rejects without TLS names", async () => {
     const base = { ...common, mode: "node", name: "x", port: 0, host: "127.0.0.1", roots: ["/x"], hosts: [] };
-    await expect(startNode({ ...base } as unknown as Config, { driver: testDriver(base as unknown as Config) })).rejects.toThrow(/tls/i);
-    await expect(startNode({ ...base, node: { tls: { stateDir: tmp(), names: [] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } } } as unknown as Config, { driver: testDriver(base as unknown as Config) })).rejects.toThrow(/names/);
+    await expect(
+      startNode({ ...base } as unknown as Config, { driver: testDriver(base as unknown as Config) }),
+    ).rejects.toThrow(/tls/i);
+    await expect(
+      startNode(
+        {
+          ...base,
+          node: { tls: { stateDir: tmp(), names: [] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } },
+        } as unknown as Config,
+        { driver: testDriver(base as unknown as Config) },
+      ),
+    ).rejects.toThrow(/names/);
   });
 
   test("startNode reuses its certificate and logs the fingerprint", async () => {
     const stateDir = tmp();
-    const cfg = { ...common, mode: "node", name: "x", port: 0, host: "127.0.0.1", roots: ["/x"], hosts: [], node: { tls: { stateDir, names: ["localhost"] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } } } as unknown as Config;
+    const cfg = {
+      ...common,
+      mode: "node",
+      name: "x",
+      port: 0,
+      host: "127.0.0.1",
+      roots: ["/x"],
+      hosts: [],
+      node: { tls: { stateDir, names: ["localhost"] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } },
+    } as unknown as Config;
     const lines: string[] = [];
     const log = console.log;
     console.log = (...a: unknown[]) => void lines.push(a.join(" "));
     let a, b;
+
     try {
-      a = await startNode(cfg, { driver: fakeDriver(cfg, fakeInstances("x").svc), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill });
+      a = await startNode(cfg, {
+        driver: fakeDriver(cfg, fakeInstances("x").svc),
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+      });
       a.stop();
-      b = await startNode(cfg, { driver: fakeDriver(cfg, fakeInstances("x").svc), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill });
+      b = await startNode(cfg, {
+        driver: fakeDriver(cfg, fakeInstances("x").svc),
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+      });
       b.stop();
     } finally {
       console.log = log;
     }
+
     expect(a.fingerprint).toBe(b.fingerprint);
     expect(lines.filter((l) => l === `node certificate fingerprint sha256:${a.fingerprint}`).length).toBe(2);
   });
@@ -377,55 +707,107 @@ describe("entry points", () => {
 describe("one updater per process", () => {
   const spy = () => {
     const calls: UpdateHooks[] = [];
-    const updater = (hooks: UpdateHooks) => (calls.push(hooks), { run: async (): Promise<UpdateReport> => ({ status: "up-to-date", from: VERSION, clients: [] }) });
+    const updater = (hooks: UpdateHooks) => (
+      calls.push(hooks),
+      { run: async (): Promise<UpdateReport> => ({ status: "up-to-date", from: VERSION, clients: [] }) }
+    );
     return { calls, updater };
   };
 
   test("startNode builds its updater once, with the hooks of the node events", async () => {
     const stateDir = tmp();
-    const cfg = { ...common, mode: "node", name: "x", port: 0, host: "127.0.0.1", roots: ["/x"], hosts: [], node: { tls: { stateDir, names: ["localhost"] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } } } as unknown as Config;
+    const cfg = {
+      ...common,
+      mode: "node",
+      name: "x",
+      port: 0,
+      host: "127.0.0.1",
+      roots: ["/x"],
+      hosts: [],
+      node: { tls: { stateDir, names: ["localhost"] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } },
+    } as unknown as Config;
     const events = new NodeEvents();
     const seen: unknown[] = [];
     events.subscribe((event) => void seen.push(event));
     const up = spy();
-    const node = await quiet(() => startNode(cfg, { driver: fakeDriver(cfg, fakeInstances("x").svc, { updater: up.updater }), events, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill }));
+    const node = await quiet(() =>
+      startNode(cfg, {
+        driver: fakeDriver(cfg, fakeInstances("x").svc, { updater: up.updater }),
+        events,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+      }),
+    );
     stoppers.push(node.stop);
     expect(up.calls).toHaveLength(1);
-    up.calls[0]!.onStep?.({ step: "downloading" });
+    up.calls[0].onStep?.({ step: "downloading" });
     expect(seen).toContainEqual({ type: "step", step: "downloading" });
   });
 
   test("startHub builds its updater once, with the hooks of the host local", async () => {
     const hubCfg = {
-      ...common, mode: "hub", stateDir: tmp(), name: "hub", port: 0, host: "127.0.0.1", publicUrl: "https://rc.example.com", roots: [tmp()],
-      userAuth: { mode: "oidc", sessionSecret: "s3cret-s3cret-s3cret", oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false }, roles: { ...DEFAULT_ROLES, defaultRole: "admin" } },
+      ...common,
+      mode: "hub",
+      stateDir: tmp(),
+      name: "hub",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://rc.example.com",
+      roots: [tmp()],
+      userAuth: {
+        mode: "oidc",
+        sessionSecret: "s3cret-s3cret-s3cret",
+        oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+        roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+      },
       hosts: [],
     } as unknown as Config;
     const up = spy();
-    const hub = await quiet(() => startHub(hubCfg, { driver: fakeDriver(hubCfg, fakeInstances("hub").svc, { updater: up.updater }), oidc: stubOidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill }));
+    const hub = await quiet(() =>
+      startHub(hubCfg, {
+        driver: fakeDriver(hubCfg, fakeInstances("hub").svc, { updater: up.updater }),
+        oidc: stubOidc,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+      }),
+    );
     stoppers.push(hub.stop);
     expect(up.calls).toHaveLength(1);
-    up.calls[0]!.onLog?.("a line of the hub update");
+    up.calls[0].onLog?.("a line of the hub update");
     const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
     const ac = new AbortController();
-    const res = await quiet(() => fetch(`http://127.0.0.1:${hub.port}/api/events`, { headers: { cookie }, signal: ac.signal }));
+    const res = await quiet(() =>
+      fetch(`http://127.0.0.1:${hub.port}/api/events`, { headers: { cookie }, signal: ac.signal }),
+    );
     expect(res.status).toBe(200);
     let snapshot: any;
+
     for await (const e of readSse(res.body!)) {
       if (e.event === "snapshot") {
         snapshot = JSON.parse(e.data);
         break;
       }
     }
+
     ac.abort();
     expect((snapshot.logs.local as any[]).map((l) => l.line)).toEqual(["a line of the hub update"]);
   });
 });
 
 describe("node events end to end", () => {
-  type Ev = { event: string; data: any };
+  interface Ev {
+    event: string;
+    data: any;
+  }
   const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
-    Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`timed out waiting for ${what}`)), ms).unref())]);
+    Promise.race([
+      p,
+      new Promise<never>((_, rej) =>
+        setTimeout(() => {
+          rej(new Error(`timed out waiting for ${what}`));
+        }, ms).unref(),
+      ),
+    ]);
 
   /** Reads the hub event stream with a session cookie. Every event is kept; `until` waits (with a timeout) for one that matches. */
   async function subscribe(url: string, cookie: string) {
@@ -434,6 +816,7 @@ describe("node events end to end", () => {
     expect(res.status).toBe(200);
     const seen: Ev[] = [];
     const waiters = new Set<() => void>();
+
     void (async () => {
       try {
         for await (const e of readSse(res.body!)) {
@@ -444,32 +827,44 @@ describe("node events end to end", () => {
         // the stream ended or was aborted
       }
     })();
+
     const until = (pred: (e: Ev) => boolean, what: string, ms = 8_000): Promise<Ev> =>
       within(
         new Promise<Ev>((resolve) => {
           const check = () => {
             const hit = seen.find(pred);
+
             if (hit) {
               waiters.delete(check);
               resolve(hit);
             }
           };
+
           waiters.add(check);
           check();
         }),
         ms,
         `${what}; saw ${JSON.stringify(seen.map((e) => [e.event, e.data?.host ?? e.data?.status ?? e.data?.line]))}`,
       );
-    const close = () => ac.abort();
+
+    const close = () => {
+      ac.abort();
+    };
+
     stoppers.push(close);
     return { seen, until, close };
   }
+
   type Sub = Awaited<ReturnType<typeof subscribe>>;
 
   async function world() {
     const events = new NodeEvents();
     const hooks = events.hooks();
-    const gates = { mid: Promise.withResolvers<void>(), finish: Promise.withResolvers<void>(), midReached: Promise.withResolvers<void>() };
+    const gates = {
+      mid: Promise.withResolvers<void>(),
+      finish: Promise.withResolvers<void>(),
+      midReached: Promise.withResolvers<void>(),
+    };
     const update = {
       run: async (): Promise<UpdateReport> => {
         hooks.onStep({ step: "downloading", to: "9.9.9" });
@@ -489,34 +884,96 @@ describe("node events end to end", () => {
     const stateDir = tmp();
     const nodeCfg = (port: number) =>
       ({
-        ...common, mode: "node", name: "pi", port, host: "127.0.0.1", publicUrl: "", roots: [tmp()], hosts: [],
-        node: { tls: { stateDir, names: ["localhost", "127.0.0.1"] }, auth: { hubKeys: [], secretHashes: [sec.sha256] } },
+        ...common,
+        mode: "node",
+        name: "pi",
+        port,
+        host: "127.0.0.1",
+        publicUrl: "",
+        roots: [tmp()],
+        hosts: [],
+        node: {
+          tls: { stateDir, names: ["localhost", "127.0.0.1"] },
+          auth: { hubKeys: [], secretHashes: [sec.sha256] },
+        },
       }) as unknown as Config;
-    let node = await quiet(() => startNode(nodeCfg(0), { driver: fakeDriver(nodeCfg(0), fakeInstances("pi").svc, { updater: () => update }), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, events }));
-    stoppers.push(() => node.stop());
+    let node = await quiet(() =>
+      startNode(nodeCfg(0), {
+        driver: fakeDriver(nodeCfg(0), fakeInstances("pi").svc, { updater: () => update }),
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+        events,
+      }),
+    );
+    stoppers.push(() => {
+      node.stop();
+    });
     const port = node.port;
     const certPem = readFileSync(path.join(stateDir, "node-cert.pem"), "utf8");
     const hubCfg = {
-      ...common, mode: "hub", stateDir: tmp(), name: "hub", port: 0, host: "127.0.0.1", publicUrl: "https://rc.example.com", roots: [tmp()],
-      userAuth: { mode: "oidc", sessionSecret: "s3cret-s3cret-s3cret", oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false }, roles: { ...DEFAULT_ROLES, defaultRole: "admin" } },
-      hosts: [{ id: "nas", name: "NAS", url: `https://localhost:${port}`, ca: certPem, auth: { type: "secret", secret: sec.secret } }],
+      ...common,
+      mode: "hub",
+      stateDir: tmp(),
+      name: "hub",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://rc.example.com",
+      roots: [tmp()],
+      userAuth: {
+        mode: "oidc",
+        sessionSecret: "s3cret-s3cret-s3cret",
+        oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+        roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+      },
+      hosts: [
+        {
+          id: "nas",
+          name: "NAS",
+          url: `https://localhost:${port}`,
+          ca: certPem,
+          auth: { type: "secret", secret: sec.secret },
+        },
+      ],
     } as unknown as Config;
     // Short reconnect waits stand in for the real 1 to 30 seconds.
     const watcher = { sleep: (ms: number) => Bun.sleep(Math.min(ms, 20)), random: () => 0 };
-    const hub = await quiet(() => startHub(hubCfg, { driver: fakeDriver(hubCfg, fakeInstances("hub").svc), oidc: stubOidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, watcher }));
+    const hub = await quiet(() =>
+      startHub(hubCfg, {
+        driver: fakeDriver(hubCfg, fakeInstances("hub").svc),
+        oidc: stubOidc,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+        watcher,
+      }),
+    );
     stoppers.push(hub.stop);
     const cookie = await mintSessionCookie(hubCfg, user, Date.now() + 3600_000);
     const hubUrl = (p: string) => `http://127.0.0.1:${hub.port}${p}`;
+
     const sub = async () => {
       const s = await subscribe(hubUrl("/api/events"), cookie);
       await s.until((e) => e.event === "snapshot", "the snapshot");
       return s;
     };
+
     const startUpdate = () =>
-      fetch(hubUrl("/api/hosts/nas/update"), { method: "POST", headers: { cookie, "content-type": "application/json" }, body: "{}" });
+      fetch(hubUrl("/api/hosts/nas/update"), {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: "{}",
+      });
+
     const restartNode = async () => {
-      node = await quiet(() => startNode(nodeCfg(port), { driver: fakeDriver(nodeCfg(port), fakeInstances("pi").svc, { updater: () => update }), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill, events }));
+      node = await quiet(() =>
+        startNode(nodeCfg(port), {
+          driver: fakeDriver(nodeCfg(port), fakeInstances("pi").svc, { updater: () => update }),
+          sshDir: path.join(tmp(), "ssh"),
+          deploySkill: noSkill,
+          events,
+        }),
+      );
     };
+
     return { events, gates, node: () => node, hubUrl, sub, startUpdate, restartNode, cookie };
   }
 
@@ -529,12 +986,14 @@ describe("node events end to end", () => {
     const a = await w.sub();
     const b = await w.sub();
     // The watcher may still be connecting: wait until the hub reports the node online before the update starts.
-    const ready = (s: Sub) => s.seen.some(online) || (s.seen[0]!.data.presence as any[]).some((p) => p.host === "nas" && p.status === "online");
+    const ready = (s: Sub) =>
+      s.seen.some(online) || (s.seen[0].data.presence as any[]).some((p) => p.host === "nas" && p.status === "online");
     for (const s of [a, b]) if (!ready(s)) await s.until(online, "nas online");
 
     // The updater pauses after "installing", like a real one that takes seconds: the steps are seen while the update runs.
     const response = w.startUpdate();
     await within(w.gates.midReached.promise, 10_000, "the fake updater to reach its pause");
+
     for (const s of [a, b]) {
       await s.until(stepOf("downloading"), "the downloading step");
       await s.until(stepOf("verifying"), "the verifying step");
@@ -542,14 +1001,20 @@ describe("node events end to end", () => {
       await s.until(logOf("fetching release"), "the first line");
       await s.until(logOf("checksum ok"), "the second line");
     }
+
     w.gates.mid.resolve();
     w.gates.finish.resolve();
     expect((await within(response, 10_000, "the update response")).status).toBe(200);
 
     for (const s of [a, b]) {
-      const last = await s.until((e) => e.event === "update" && e.data.host === "nas" && e.data.status === "up-to-date", "the final status");
+      const last = await s.until(
+        (e) => e.event === "update" && e.data.host === "nas" && e.data.status === "up-to-date",
+        "the final status",
+      );
       expect(last.data.status).toBe("up-to-date");
-      const steps = s.seen.filter((e) => e.event === "update" && e.data.host === "nas" && e.data.step).map((e) => e.data.step);
+      const steps = s.seen
+        .filter((e) => e.event === "update" && e.data.host === "nas" && e.data.step)
+        .map((e) => e.data.step);
       expect(steps.indexOf("downloading")).toBeLessThan(steps.indexOf("verifying"));
       expect(steps.indexOf("verifying")).toBeLessThan(steps.indexOf("installing"));
     }
@@ -559,7 +1024,8 @@ describe("node events end to end", () => {
     const w = await world();
     const a = await w.sub();
     const b = await w.sub();
-    const isOnline = (s: Sub) => (s.seen[0]!.data.presence as any[]).some((p) => p.host === "nas" && p.status === "online") || s.seen.some(online);
+    const isOnline = (s: Sub) =>
+      (s.seen[0].data.presence as any[]).some((p) => p.host === "nas" && p.status === "online") || s.seen.some(online);
     for (const s of [a, b]) if (!isOnline(s)) await s.until(online, "nas online");
 
     const mark = [a.seen.length, b.seen.length];
@@ -570,15 +1036,21 @@ describe("node events end to end", () => {
     expect(mark[0]).toBeGreaterThan(0);
 
     await w.restartNode();
-    const back = (s: Sub, from: number) => s.until((e) => online(e) && s.seen.indexOf(e) > s.seen.findIndex(offline), `nas online again after ${from}`, 15_000);
-    await back(a, mark[0]!);
-    await back(b, mark[1]!);
+    const back = (s: Sub, from: number) =>
+      s.until(
+        (e) => online(e) && s.seen.indexOf(e) > s.seen.findIndex(offline),
+        `nas online again after ${from}`,
+        15_000,
+      );
+    await back(a, mark[0]);
+    await back(b, mark[1]);
   }, 40_000);
 
   test("a subscriber that joins in the middle of an update gets the step and the lines so far", async () => {
     const w = await world();
     const early = await w.sub();
-    if (!(early.seen[0]!.data.presence as any[]).some((p) => p.host === "nas" && p.status === "online")) await early.until(online, "nas online");
+    if (!(early.seen[0].data.presence as any[]).some((p) => p.host === "nas" && p.status === "online"))
+      await early.until(online, "nas online");
 
     const response = w.startUpdate();
     await within(w.gates.midReached.promise, 10_000, "the fake updater to reach its pause");
@@ -587,7 +1059,7 @@ describe("node events end to end", () => {
     await early.until(stepOf("installing"), "the hub to hold the installing step");
 
     const late = await w.sub();
-    const snap = late.seen[0]!.data;
+    const snap = late.seen[0].data;
     const entry = (snap.updates as any[]).find((u) => u.host === "nas");
     expect(entry).toMatchObject({ host: "nas", status: "running", step: "installing" });
     expect((snap.logs.nas as any[]).map((l) => l.line)).toEqual(["fetching release", "checksum ok"]);
@@ -596,6 +1068,9 @@ describe("node events end to end", () => {
     w.gates.finish.resolve();
     expect((await within(response, 10_000, "the update response")).status).toBe(200);
     await late.until(logOf("unit replaced"), "a line after the join");
-    await late.until((e) => e.event === "update" && e.data.host === "nas" && e.data.status === "up-to-date", "the final status");
+    await late.until(
+      (e) => e.event === "update" && e.data.host === "nas" && e.data.status === "up-to-date",
+      "the final status",
+    );
   }, 30_000);
 });

@@ -12,7 +12,7 @@ function fakeTransport() {
   const ended: boolean[] = [];
   const transport: AgentTransport = {
     listen: async (accept) => {
-      void accept;
+      accept;
       return { path: "\\.\pipe\fake", stop: async () => {} };
     },
   };
