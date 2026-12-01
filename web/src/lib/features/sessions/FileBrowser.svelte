@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { goto } from "$app/navigation";
   import { createQuery } from "@tanstack/svelte-query";
@@ -60,7 +61,7 @@
 </div>
 
 {#if query.isPending}
-  <p class="text-muted-foreground">Loading folder...</p>
+  <RowsSkeleton label="Loading folder..." />
 {:else if query.error}
   <Alert.Root variant="destructive"><Alert.Description>{query.error.message}</Alert.Description></Alert.Root>
 {:else if !query.data?.entries.length}

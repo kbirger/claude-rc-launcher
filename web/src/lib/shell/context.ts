@@ -8,6 +8,8 @@ import type { createStartFlow } from "../startflow.svelte";
 export type Shell = {
   readonly flow: ReturnType<typeof createStartFlow>;
   readonly hosts: HostInfo[];
+  /** True until the host list has its first answer. Until then `hosts` is only a placeholder for the hub. */
+  readonly hostsLoading: boolean;
   readonly updates: UpdateEntry[];
   readonly now: Date;
   readonly user: string;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Badge, type BadgeVariant } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -51,7 +52,7 @@
     </Alert.Root>
   {/if}
   {#if targets.isPending}
-    <p class="text-sm text-muted-foreground">Loading targets...</p>
+    <RowsSkeleton label="Loading targets..." />
   {:else if targets.error}
     <Alert.Root variant="destructive">
       <Alert.Description>Could not load targets: {targets.error.message}</Alert.Description>

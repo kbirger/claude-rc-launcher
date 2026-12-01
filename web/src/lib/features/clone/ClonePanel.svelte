@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LinesSkeleton from "#lib/components/LinesSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -120,7 +121,7 @@
   {/if}
   <div class="min-h-[120px] flex-1 overflow-auto rounded-lg border bg-card">
     {#if model.listLoading}
-      <p class="p-3 text-muted-foreground">Loading repos...</p>
+      <div class="p-3"><LinesSkeleton label="Loading repos..." count={6} /></div>
     {:else}
       {#each model.shown as group (group.owner)}
         <div class="border-b bg-background px-3 py-1.5 text-xs text-muted-foreground">{group.owner}</div>

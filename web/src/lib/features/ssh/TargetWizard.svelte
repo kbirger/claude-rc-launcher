@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LinesSkeleton from "#lib/components/LinesSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
@@ -111,7 +112,7 @@
             <Alert.Description>Could not load the target: {model.loaded.error.message}</Alert.Description>
           </Alert.Root>
         {:else}
-          <p class="text-sm text-muted-foreground">Loading the target...</p>
+          <LinesSkeleton label="Loading the target..." />
         {/if}
       {:else if step === "form"}
         <TargetForm
@@ -210,7 +211,7 @@
                 <Alert.Description>Could not load the install script: {script.error.message}</Alert.Description>
               </Alert.Root>
             {:else}
-              <p class="text-sm text-muted-foreground">Loading the install script...</p>
+              <LinesSkeleton label="Loading the install script..." />
             {/if}
             {#each model.notes as note (note)}
               <p class="text-sm text-muted-foreground {wrap}" data-note>{note}</p>

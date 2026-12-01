@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LinesSkeleton from "#lib/components/LinesSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
@@ -177,7 +178,7 @@
 {:else}
   <form class="grid min-w-0 gap-3" onsubmit={submit}>
     {#if nodes === undefined}
-      <p class="text-sm text-muted-foreground">Loading the nodes...</p>
+      <LinesSkeleton label="Loading the nodes..." />
     {:else}
       <NodePicker nodes={enabled} {hosts} bind:picked legend="Nodes that can reach {target.id}" off={target.nodes} />
       {#if !hasKey}

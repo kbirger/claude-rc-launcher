@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LinesSkeleton from "#lib/components/LinesSkeleton.svelte";
   import type { ResolvedPathname } from "$app/types";
   import type { Attachment } from "svelte/attachments";
   import * as Accordion from "#lib/components/ui/accordion/index.js";
@@ -165,7 +166,7 @@
     </Accordion.Root>
   {/if}
   {#if query.isPending}
-    <p class="text-muted-foreground">Loading file...</p>
+    <LinesSkeleton label="Loading file..." />
   {:else if query.error}
     <Alert.Root variant="destructive"><Alert.Description>{query.error.message}</Alert.Description></Alert.Root>
   {:else if query.data}

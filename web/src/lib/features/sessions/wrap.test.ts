@@ -66,18 +66,21 @@ async function show(which: "touched" | "folder" | "list", path = "") {
     unmount(item);
     target.remove();
   });
-  await vi.waitFor(() => expect(target.querySelector("li")).not.toBeNull());
+  // A skeleton row is also an li, so only an li outside a busy skeleton means that data arrived.
+  await vi.waitFor(() => expect(target.querySelector('li:not([aria-busy="true"] li)')).not.toBeNull());
   flushSync();
   return target;
 }
 
 const bad = (event: Element) => /\b(truncate|whitespace-nowrap|line-clamp-\d)\b/.test(event.className.toString());
-// A badge holds one short fixed word (live, offline), never text from the user, so it may stay on one line. The session name in the list is cut with an ellipsis on purpose: it is the card heading (h3) of EntityCard.
+// A badge holds one short fixed word (live, offline), never text from the user, so it may stay on one line. The session name in the list is cut with an ellipsis on purpose: it is the card heading (h3) of EntityCard. The branch name is cut the same way, so that it stays on one line: its tooltip holds the whole name.
 const noClip = (item: HTMLElement) =>
   expect(
     [...item.querySelectorAll("*")].filter(
       (event) =>
-        bad(event) && event.getAttribute("data-slot") !== "badge" && !event.matches('[data-slot="entity-card"] h3'),
+        bad(event) &&
+        event.getAttribute("data-slot") !== "badge" &&
+        !event.matches('[data-slot="entity-card"] h3, [data-session-branch] > span'),
     ),
   ).toEqual([]);
 
@@ -128,4 +131,7 @@ test("Session rows cut the title to one line and wrap the details", async () => 
   const title = item.querySelector("[data-session-title]")!.closest("h3")!;
   expect(title.className).toContain("truncate");
   expect(title.getAttribute("title")).toBe(long);
+  const branch = item.querySelector("[data-session-branch] > span")!;
+  expect(branch.className).toContain("truncate");
+  expect(branch.getAttribute("title")).toBe(long);
 });

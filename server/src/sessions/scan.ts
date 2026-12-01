@@ -147,5 +147,21 @@ export async function scan(options: { home: string; path: string; fs: Transcript
     }
   }
 
-  return out;
+  return newestPerId(out);
+}
+
+/**
+ * One entry for each session id. A session that moves into a work tree leaves its transcript in the old project folder
+ * and starts a copy in the work tree folder, so one id can have two files. Callers key their rows on the id, so the
+ * newest file wins. On equal times the first found stays: the main folder is scanned first.
+ */
+function newestPerId(found: readonly Found[]): Found[] {
+  const byId = new Map<string, Found>();
+
+  for (const item of found) {
+    const known = byId.get(item.id);
+    if (!known || item.mtimeMs > known.mtimeMs) byId.set(item.id, item);
+  }
+
+  return [...byId.values()];
 }

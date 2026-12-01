@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CardSkeleton from "#lib/components/CardSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import CardGrid from "#lib/components/CardGrid.svelte";
   import { onMount } from "svelte";
@@ -184,7 +185,7 @@
   {filtered ? `Sessions: ${instanceName} on ${nodeName}` : "Sessions"}
 </h2>
 {#if allSessions.isPending}
-  <p class="text-muted-foreground">Loading sessions...</p>
+  <CardSkeleton label="Loading sessions..." />
   <!-- A failed refresh keeps the rows that are there: the error shows only when there is no list. -->
 {:else if allSessions.error && !allSessions.data}
   <Alert.Root variant="destructive"><Alert.Description>{allSessions.error.message}</Alert.Description></Alert.Root>
