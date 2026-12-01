@@ -7,12 +7,13 @@
 // server/src/platform/windows/pipe.ts.
 // Linux markers: --collect is an argument of systemd-run in server/src/platform/linux/updateenv.ts, and
 // loginctl comes from server/src/platform/linux/LinuxInstances.ts. The marker is --collect and not systemd-run,
-// because the web UI, which the Linux binary embeds, also holds the text systemd-run.
+// because the web UI, which the Linux binary embeds, also holds the text systemd-run. /usr/bin/setpriv is the first
+// path of the user switch in server/src/platform/linux/asuser.ts.
 // server/test/platform-boundary.test.ts checks the imports. This script checks the binary.
 import { readFileSync, statSync } from "node:fs";
 
 export const WINDOWS_MARKERS = ["reg.exe", "openssh-ssh-agent"] as const;
-export const LINUX_MARKERS = ["--collect", "loginctl"] as const;
+export const LINUX_MARKERS = ["--collect", "loginctl", "/usr/bin/setpriv"] as const;
 
 export type Kind = "linux" | "windows";
 

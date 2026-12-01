@@ -14,6 +14,7 @@ import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import { FakeSshd } from "../../ssh/node/fakesshd";
 import { defined, noSkill, rejection } from "../../support";
+import { expectSwitch, hostHasSetpriv } from "./switchcheck";
 
 const cfg = { mode: "node", name: "pi", roots: ["/srv"], scope: "system", serviceUser: "svc" } as unknown as Config;
 const ID1 = "0123456789ab";
@@ -271,6 +272,15 @@ describe("accountIdentity", () => {
       expect(identity.path).toContain(`${account.home}/.local/bin`);
     }
   });
+
+  // Needs setpriv on the host to build the wrapped command.
+  test.skipIf(!hostHasSetpriv)(
+    "on a root node every account runs a command through setpriv as its uid and gid",
+    async () => {
+      const identityFor = make(true);
+      for (const account of ACCOUNTS) expectSwitch(await identityFor(account.name), account.uid, account.gid);
+    },
+  );
 
   test("an unknown account or no account is a 400, never the node user", async () => {
     const identityFor = make(true);

@@ -21,21 +21,21 @@ afterEach(() => {
 describe("checkBinary", () => {
   test("the markers are the strings of the code of each platform", () => {
     expect(WINDOWS_MARKERS).toEqual(["reg.exe", "openssh-ssh-agent"]);
-    expect(LINUX_MARKERS).toEqual(["--collect", "loginctl"]);
+    expect(LINUX_MARKERS).toEqual(["--collect", "loginctl", "/usr/bin/setpriv"]);
   });
 
   test("a Linux binary with every Linux marker and no Windows marker passes", () => {
-    expect(checkBinary("linux", binary("--collect and loginctl"))).toEqual([]);
+    expect(checkBinary("linux", binary("--collect and loginctl and /usr/bin/setpriv"))).toEqual([]);
   });
 
   test("a Linux binary names each Windows marker that it holds", () => {
-    expect(checkBinary("linux", binary("--collect loginctl x reg.exe y"))).toEqual([
+    expect(checkBinary("linux", binary("--collect loginctl /usr/bin/setpriv x reg.exe y"))).toEqual([
       expect.stringContaining("contains reg.exe") as string,
     ]);
   });
 
   test("a Linux binary names each Linux marker that is missing", () => {
-    expect(checkBinary("linux", binary("only --collect"))).toEqual([
+    expect(checkBinary("linux", binary("only --collect and /usr/bin/setpriv"))).toEqual([
       expect.stringContaining("does not contain loginctl") as string,
     ]);
   });

@@ -5,7 +5,9 @@ import { join } from "node:path";
 import type { Config } from "../../src/config/parse";
 import { instanceCloner, serviceCloner } from "../../src/instances/cloner";
 import type { Instances, TrustStore } from "../../src/instances/types";
+import { withDirOwner } from "../../src/platform/linux/asuser";
 import { LinuxInstances } from "../../src/platform/linux/LinuxInstances";
+import type { IdentityFor } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, Runner } from "../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../src/shared/users";
@@ -50,6 +52,13 @@ function cfg(over: Partial<Config> = {}): Config {
   };
 }
 
+/** The identity of the Linux driver: the instance identity, with the dir owner for the service user. */
+const ownerIdentity = (instances: LinuxInstances, dirOwner: { uid: number; gid: number } | undefined): IdentityFor =>
+  withDirOwner(
+    (who) => instances.identityFor(who),
+    () => Promise.resolve(dirOwner),
+  );
+
 /** A runner that records each call and answers the first gh call (`api user`) with an error, so repos() stops there. */
 function recorder() {
   const calls: { cmd: string; args: string[]; opts?: RunOptions }[] = [];
@@ -70,9 +79,7 @@ async function firstCall(
     trust: allTrusted,
     canSwitchUser,
   });
-  const cloner = defined(
-    instanceCloner(config, instances, (who) => instances.identityFor(who), dirOwner, { run: harness.run }),
-  );
+  const cloner = defined(instanceCloner(config, instances, ownerIdentity(instances, dirOwner), { run: harness.run }));
   await cloner.repos(user).catch((error: unknown) => {
     if (!(error instanceof HttpError) || error.status !== 502) throw error;
   });
@@ -113,7 +120,7 @@ describe("serviceCloner trust", () => {
       });
       // The wiring of startNode and startHub: the trust step comes from the instances.
       const cloner = defined(
-        instanceCloner(cc, instances, (who) => instances.identityFor(who), dirOwner, {
+        instanceCloner(cc, instances, ownerIdentity(instances, dirOwner), {
           run: () => Promise.resolve(ok),
           adoptDir,
         }),
@@ -186,7 +193,7 @@ describe("serviceCloner", () => {
       canSwitchUser: true,
     });
     const cloner = defined(
-      instanceCloner(config, instances, (who) => instances.identityFor(who), undefined, { run: harness.run }),
+      instanceCloner(config, instances, ownerIdentity(instances, undefined), { run: harness.run }),
     );
     const entry = await rejectionOf(cloner.repos("alice"), HttpError);
     expect(entry.status).toBe(400);
@@ -203,6 +210,6 @@ describe("serviceCloner", () => {
     const refusal = "the node can run commands as an instance user but cannot trust a cloned folder";
 
     expect(() => serviceCloner(cfg(), identityFor)).toThrow(refusal);
-    expect(() => instanceCloner(cfg(), noTrust, identityFor, undefined)).toThrow(refusal);
+    expect(() => instanceCloner(cfg(), noTrust, identityFor)).toThrow(refusal);
   });
 });

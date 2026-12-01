@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../../src/config/parse";
 import { createCloner } from "../../src/instances/cloner";
+import { setprivWrap } from "../../src/platform/linux/asuser";
+import type { Identity } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, RunResult } from "../../src/shared/runner";
 
@@ -16,7 +18,7 @@ const list = (...args: [string, boolean, string][]) =>
 
 function setup(
   handler: (args: string[]) => RunResult | Promise<RunResult>,
-  identity: typeof id & { uid?: number; gid?: number } = id,
+  identity: typeof id & Pick<Identity, "uid" | "gid" | "wrap"> = id,
 ) {
   const calls: Call[] = [];
   const cloner = createCloner({
@@ -94,6 +96,7 @@ describe("repos", () => {
       ...id,
       uid: 1001,
       gid: 1002,
+      wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv"),
     });
     await cloner.repos("bob");
     expect(calls[0].cmd).toMatch(/\/setpriv$/);
@@ -111,6 +114,7 @@ describe("repos", () => {
       ...id,
       uid: 1,
       gid: 1,
+      wrap: setprivWrap(1, 1, () => "/usr/bin/setpriv"),
     });
     expect((await fail(cloner.repos())).message).toBe("gh is not installed");
   });

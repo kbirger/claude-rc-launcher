@@ -20,6 +20,7 @@ import {
   withSync,
 } from "../../ssh";
 import type { NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
+import { switchedIdentity } from "./asuser";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
 import { LinuxSshControl } from "./LinuxSshControl";
 import { LinuxSshdMachine } from "./LinuxSshdMachine";
@@ -51,7 +52,7 @@ export function accountIdentity(
     const systemUser = account === undefined ? undefined : await users.lookup(account);
     if (!systemUser) throw new HttpError(400, "unknown user");
     const { home, path } = runAsFor(cfg, systemUser);
-    if (isRoot()) return { home, path, uid: systemUser.uid, gid: systemUser.gid };
+    if (isRoot()) return switchedIdentity({ home, path }, systemUser.uid, systemUser.gid);
     // Not root: the node can run a command only as itself. A uid that is not set would mean the node user, so any other account is refused.
     if (ownUid() === systemUser.uid) return { home, path };
     throw new HttpError(400, "this node cannot run as that account");

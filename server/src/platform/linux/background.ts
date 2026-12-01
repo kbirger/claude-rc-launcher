@@ -133,13 +133,14 @@ const KILL_TIMEOUT_MS = 10_000;
 /**
  * Sends a signal as the identity's user, so that the kernel refuses a process of anyone else. A node that switches user
  * runs `kill` through `asUser`. A node without a switch is that user already and signals itself. `undefined`: the node
- * must switch user but has no kill program. A failed signal is not an error: the wait for the process decides.
+ * must switch user but has no kill program. A failed signal is not an error: the wait for the process decides. An
+ * identity with only one of uid and gid is refused: its signal rejects with `the node has no user switch`.
  */
 export function userSignal(
   identity: Identity,
   options: { kill: string | undefined; run?: Runner },
 ): ((pid: number, sig: StopSignal) => Promise<void>) | undefined {
-  if (identity.uid === undefined || identity.gid === undefined) {
+  if (identity.uid === undefined && identity.gid === undefined) {
     return (pid, sig) => {
       try {
         process.kill(pid, sig);
@@ -151,6 +152,9 @@ export function userSignal(
     };
   }
 
+  // A half identity names no user to switch to. It is refused as asUser refuses it, and never signals as the node.
+  if (identity.uid === undefined || identity.gid === undefined)
+    return () => Promise.reject(new Error("the node has no user switch"));
   const { kill } = options;
   if (kill === undefined) return undefined;
   const run = options.run ?? bunRunner;

@@ -3,6 +3,8 @@ import type { Config } from "../../src/config/parse";
 import { createCloner } from "../../src/instances/cloner";
 import { bunLoginSpawner } from "../../src/instances/ghlogin";
 import type { LoginProc, LoginSpawner } from "../../src/instances/ghlogin";
+import { setprivWrap } from "../../src/platform/linux/asuser";
+import type { Identity } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, RunResult } from "../../src/shared/runner";
 
@@ -87,7 +89,8 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function setup(
   runResult: RunResult | (() => Promise<RunResult>) = { code: 0, stdout: "", stderr: "" },
-  identityFor: (value?: string) => Promise<typeof id & { uid?: number; gid?: number }> = () => Promise.resolve(id),
+  identityFor: (value?: string) => Promise<typeof id & Pick<Identity, "uid" | "gid" | "wrap">> = () =>
+    Promise.resolve(id),
   spawner?: LoginSpawner,
 ) {
   const harness = fakeSpawner();
@@ -321,8 +324,20 @@ describe("login", () => {
 
 describe("login fixes", () => {
   const svc = { home: "/home/svc", path: "/usr/bin" };
-  const bobId = { home: "/home/bob", path: "/usr/bin", uid: 1001, gid: 1001 };
-  const amyId = { home: "/home/amy", path: "/usr/bin", uid: 1002, gid: 1002 };
+  const bobId = {
+    home: "/home/bob",
+    path: "/usr/bin",
+    uid: 1001,
+    gid: 1001,
+    wrap: setprivWrap(1001, 1001, () => "/usr/bin/setpriv"),
+  };
+  const amyId = {
+    home: "/home/amy",
+    path: "/usr/bin",
+    uid: 1002,
+    gid: 1002,
+    wrap: setprivWrap(1002, 1002, () => "/usr/bin/setpriv"),
+  };
 
   test("no user and the service user's name share one login per OS account", async () => {
     const harness = setup(undefined, () => Promise.resolve(svc));
