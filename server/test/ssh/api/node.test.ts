@@ -101,11 +101,10 @@ async function ask(path: string, request: Uint8Array): Promise<Uint8Array> {
           socket.write(request);
         },
         data(socket, chunk) {
-          const [payload] = reader.push(new Uint8Array(chunk));
+          const payloads = reader.push(new Uint8Array(chunk));
 
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- an empty list gives undefined
-          if (payload) {
-            resolve(payload);
+          if (payloads.length > 0) {
+            resolve(payloads[0]);
             socket.end();
           }
         },
