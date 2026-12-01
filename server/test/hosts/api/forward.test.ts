@@ -8,7 +8,7 @@ import { createApp, createNodeApp } from "../../../src/app";
 import { generateSecret, nodeAuth } from "../../../src/auth/node";
 import type { Config, HostConfig } from "../../../src/config/parse";
 import { hostsApi } from "../../../src/hosts/api/forward";
-import { HostError, createHostClient, secretAuthorizer } from "../../../src/hosts/client";
+import { HostError, MAX_BODY_BYTES, createHostClient, secretAuthorizer } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { ensureNodeCert } from "../../../src/hosts/tls";
@@ -1322,11 +1322,16 @@ describe("clone, repo list and login forwarding", () => {
 
   test("a response over 1 MiB is still refused with the longer timeouts", async () => {
     const primary = await startNode("nas");
+    // The list of repositories that /github/repos answers, with one name that is a byte too long for the body limit.
+    const repoGroups = [
+      {
+        owner: "acme",
+        repos: [{ name: "a".repeat(MAX_BODY_BYTES + 1), private: false, pushedAt: "2026-01-01T00:00:00Z" }],
+      },
+    ];
     const big = createHostClient(primary.host, secretAuthorizer(primary.secret), {
       fetch: (() =>
-        Promise.resolve(
-          new Response(JSON.stringify({ filler: "a".repeat(1024 * 1024 + 1) }), { status: 200 }),
-        )) as unknown as typeof fetch,
+        Promise.resolve(new Response(JSON.stringify(repoGroups), { status: 200 }))) as unknown as typeof fetch,
     });
     const app = hub([primary.host], new Map([["nas", big]]));
     const response = await get(app, "/api/hosts/nas/github/repos");
