@@ -5,12 +5,12 @@
   import CardGrid from "#lib/components/CardGrid.svelte";
   import EntityCard from "#lib/components/EntityCard.svelte";
   import StatusDot from "#lib/components/StatusDot.svelte";
-  import FileText from "@tabler/icons-svelte/icons/file-text";
-  import Refresh from "@tabler/icons-svelte/icons/refresh";
-  import Pause from "@tabler/icons-svelte/icons/player-pause";
-  import Play from "@tabler/icons-svelte/icons/player-play";
-  import Stop from "@tabler/icons-svelte/icons/player-stop";
-  import SettingsIcon from "@tabler/icons-svelte/icons/settings";
+  import FileText from "~icons/tabler/file-text";
+  import Refresh from "~icons/tabler/refresh";
+  import Pause from "~icons/tabler/player-pause";
+  import Play from "~icons/tabler/player-play";
+  import Stop from "~icons/tabler/player-stop";
+  import SettingsIcon from "~icons/tabler/settings";
   import { untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import { PermissionsLink } from "#lib/features/permissions";

@@ -280,7 +280,8 @@ test("the logs dialog closes with a chevron before the title, not a Close text b
   await openLogs();
   const close = closeLogs()!;
   expect(close.textContent!.trim()).toBe("");
-  expect(close.querySelector("svg")!.classList).toContain("tabler-icon-chevron-left");
+  // The chevron-left path of the Tabler set. unplugin-icons gives the svg no class to look for.
+  expect(close.querySelector("svg path")!.getAttribute("d")).toBe("m15 6l-6 6l6 6");
   const title = logsDialog()!.querySelector('[data-slot="dialog-title"]')!;
   expect(close.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect([...logsDialog()!.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Close")).toBe(

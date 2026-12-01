@@ -1,4 +1,5 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
+/// <reference types="unplugin-icons/types/svelte" />
 import type { PageWidth } from "$lib/shell/width";
 
 declare global {

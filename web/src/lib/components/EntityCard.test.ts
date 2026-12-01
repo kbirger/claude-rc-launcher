@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, expect, test, vi } from "vitest";
-import Stop from "@tabler/icons-svelte/icons/player-stop";
+import Stop from "~icons/tabler/player-stop";
 import { stripLabel } from "./EntityCard.svelte";
 import EntityCardHarness from "./EntityCardHarness.svelte";
 
@@ -79,7 +79,8 @@ test("stripLabel hides the text but keeps the accessible name", () => {
 
 test("the overflow trigger draws the vertical dots icon", () => {
   show({ overflow: [{ label: "Rename", onselect() {} }] });
-  expect(menuButton()!.querySelector("svg")!.getAttribute("class")).toContain("tabler-icon-dots-vertical");
+  // The start of the dots-vertical path of the Tabler set. unplugin-icons gives the svg no class to look for.
+  expect(menuButton()!.querySelector("svg path")!.getAttribute("d")).toMatch(/^M11 12a1 1 0 1 0 2 0/);
 });
 
 test("renders subtitle, status, content, and actions in their slots", () => {

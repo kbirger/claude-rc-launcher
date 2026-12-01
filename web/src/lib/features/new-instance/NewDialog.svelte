@@ -10,7 +10,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import { untrack } from "svelte";
-  import Lock from "@tabler/icons-svelte/icons/lock";
+  import Lock from "~icons/tabler/lock";
   import { useQueryClient } from "@tanstack/svelte-query";
   import type { NewInitial } from "./trustprompt";
   import { ClonePanel } from "../clone";
@@ -243,7 +243,7 @@
                       <Item.Title class="line-clamp-none [overflow-wrap:anywhere]">{d.name}</Item.Title>
                     </Item.Content>
                     {#if d.trusted === false}<span class="inline-flex flex-none" role="img" aria-label="not trusted">
-                        <Lock size={18} aria-hidden="true" />
+                        <Lock width={18} height={18} aria-hidden="true" />
                       </span>{/if}
                   </button>
                 {/snippet}

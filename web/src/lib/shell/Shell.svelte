@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import LogOut from "@tabler/icons-svelte/icons/logout";
+  import LogOut from "~icons/tabler/logout";
   import type { Snippet } from "svelte";
   import { resolve } from "$app/paths";
   import { page, updated } from "$app/state";
@@ -255,7 +255,7 @@
             <DropdownMenu.Separator />
           {/if}
           <DropdownMenu.Item class="min-h-11" onSelect={() => (location.href = meQ.data?.logoutUrl ?? "/auth/logout")}>
-            <LogOut size={20} aria-hidden="true" />Log out
+            <LogOut width={20} height={20} aria-hidden="true" />Log out
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Root>

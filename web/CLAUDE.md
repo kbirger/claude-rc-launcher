@@ -27,6 +27,9 @@ When the code is complete, ask the user whether they want a playground link. If 
 ### shadcn-svelte MCP
 Use it whenever you write or change components. `shadcn-svelte-search` finds the component that fits. `shadcn-svelte-get` (with `type: "component"`) gives Svelte usage, examples and the install command. `bits-ui-get` gives the props, events and data attributes of the Bits UI primitive. `shadcn-svelte-icons` finds Lucide icons. Add a component with `bun run shadcn-svelte add <name>` in `web/`.
 
+### Icons
+Icons come from `unplugin-icons`. Import one as `import Home from "~icons/tabler/home"`, or `~icons/lucide/<name>` in the shadcn components. The sets are the `@iconify-json/tabler` and `@iconify-json/lucide` packages. Set the size with `width` and `height`. The svg has no `size` or `stroke` prop and no icon class. A shadcn component that you add with `bun run shadcn-svelte add` imports `@lucide/svelte`: change that import to `~icons/lucide/<name>`.
+
 The server is the community package `shadcn-svelte-mcp`, pinned in `.mcp.json`. Read the code of a new version before you change the pin.
 
 If the MCP is not available, read `https://shadcn-svelte.com/docs/components/<name>.md`. The index of all pages is `https://shadcn-svelte.com/llms.txt`.

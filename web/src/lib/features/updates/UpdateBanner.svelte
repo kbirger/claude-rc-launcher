@@ -3,11 +3,11 @@
   import { Alert } from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
-  import ArrowUp from "@tabler/icons-svelte/icons/circle-arrow-up";
+  import ArrowUp from "~icons/tabler/circle-arrow-up";
   import { isBehind, versionLabel } from "../../shared/version";
   import { cn } from "#lib/utils.js";
   import { onMount } from "svelte";
-  import XIcon from "@tabler/icons-svelte/icons/x-filled";
+  import XIcon from "~icons/tabler/x-filled";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "../../shared/http";
   import type { UpdateEntry } from "./api";
@@ -152,7 +152,7 @@
       href={full ? undefined : resolve(`/updates?start=${kind}`)}
       onclick={full ? onclick : undefined}
     >
-      <ArrowUp size={16} aria-hidden="true" />{label}
+      <ArrowUp width={16} height={16} aria-hidden="true" />{label}
     </Button>{/if}
 {/snippet}
 
@@ -170,7 +170,7 @@
           title="Dismiss"
           onclick={() => (dismissed = key)}
         >
-          <XIcon size={18} aria-hidden="true" />
+          <XIcon width={18} height={18} aria-hidden="true" />
         </Button>{/if}
     </div>
     <ul class="flex flex-col gap-3 px-1">
@@ -210,7 +210,7 @@
                         disabled={busy}
                         onclick={() => updateNodes([target])}
                       >
-                        <ArrowUp size={16} aria-hidden="true" />Update to {target.target}
+                        <ArrowUp width={16} height={16} aria-hidden="true" />Update to {target.target}
                       </Button>{/if}
                   </li>
                 {/each}

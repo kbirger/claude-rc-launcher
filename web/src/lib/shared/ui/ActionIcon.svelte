@@ -1,8 +1,8 @@
 <script lang="ts">
-  import ArrowUp from "@tabler/icons-svelte/icons/arrow-big-up-filled";
-  import Github from "@tabler/icons-svelte/icons/brand-github-filled";
-  import FolderPlus from "@tabler/icons-svelte/icons/folder-plus";
-  import Refresh from "@tabler/icons-svelte/icons/refresh";
+  import ArrowUp from "~icons/tabler/arrow-big-up-filled";
+  import Github from "~icons/tabler/brand-github-filled";
+  import FolderPlus from "~icons/tabler/folder-plus";
+  import Refresh from "~icons/tabler/refresh";
 
   export type ActionIconName = "up" | "new-folder" | "github" | "refresh";
 
@@ -12,4 +12,4 @@
   const Icon = $derived(icons[name]);
 </script>
 
-<Icon size="1.25em" stroke={1.5} aria-hidden="true" />
+<Icon width="1.25em" height="1.25em" class="[&_path]:[stroke-width:1.5]" aria-hidden="true" />

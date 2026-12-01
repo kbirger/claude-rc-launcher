@@ -5,11 +5,11 @@
   import * as Accordion from "#lib/components/ui/accordion/index.js";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { createQuery } from "@tanstack/svelte-query";
-  import Code from "@tabler/icons-svelte/icons/code";
-  import Download from "@tabler/icons-svelte/icons/download";
-  import Eye from "@tabler/icons-svelte/icons/eye";
-  import TextWrap from "@tabler/icons-svelte/icons/text-wrap";
-  import ArrowLeft from "@tabler/icons-svelte/icons/arrow-left";
+  import Code from "~icons/tabler/code";
+  import Download from "~icons/tabler/download";
+  import Eye from "~icons/tabler/eye";
+  import TextWrap from "~icons/tabler/text-wrap";
+  import ArrowLeft from "~icons/tabler/arrow-left";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Toggle } from "#lib/components/ui/toggle/index.js";
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";

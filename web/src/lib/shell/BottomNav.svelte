@@ -2,9 +2,9 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import type { ResolvedPathname } from "$app/types";
-  import Messages from "@tabler/icons-svelte/icons/messages";
-  import Home from "@tabler/icons-svelte/icons/home";
-  import LayoutGrid from "@tabler/icons-svelte/icons/layout-grid";
+  import Messages from "~icons/tabler/messages";
+  import Home from "~icons/tabler/home";
+  import LayoutGrid from "~icons/tabler/layout-grid";
   import { Button } from "#lib/components/ui/button/index.js";
   import { cn } from "#lib/utils.js";
   import MenuSheet from "./MenuSheet.svelte";
@@ -25,7 +25,7 @@
     class={link(page.url.pathname === it.href)}
     aria-current={page.url.pathname === it.href ? "page" : undefined}
   >
-    <it.icon size={22} aria-hidden="true" />{it.label}
+    <it.icon width={22} height={22} aria-hidden="true" />{it.label}
   </a>
 {/snippet}
 

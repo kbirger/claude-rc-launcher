@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ChevronDown from "@tabler/icons-svelte/icons/chevron-down";
+  import ChevronDown from "~icons/tabler/chevron-down";
   import { buttonVariants } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import StatusDot from "#lib/components/StatusDot.svelte";
@@ -30,7 +30,7 @@
       aria-label="Filter by node"
     >
       <span class="truncate">Nodes: {label}</span>
-      <ChevronDown size={18} aria-hidden="true" />
+      <ChevronDown width={18} height={18} aria-hidden="true" />
     </DropdownMenu.Trigger>
     <DropdownMenu.Content align="start" class="max-h-[60dvh] min-w-56 overflow-y-auto">
       <DropdownMenu.CheckboxItem class="min-h-11" checked={selected.length === 0} onCheckedChange={() => onclear()}>

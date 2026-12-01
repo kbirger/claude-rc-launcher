@@ -5,7 +5,7 @@
   import { onMount } from "svelte";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import Search from "@tabler/icons-svelte/icons/search";
+  import Search from "~icons/tabler/search";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { connectSessions } from "../../realtime/sessions";
@@ -15,9 +15,9 @@
   import { backgroundOffer, globalMatches, hostNotice, sessionTitle } from "./format";
   import { startBackground, stopSession, type GlobalSession } from "./api";
   import { allSessionsQuery } from "./queries";
-  import ChevronDown from "@tabler/icons-svelte/icons/chevron-down";
-  import ChevronRight from "@tabler/icons-svelte/icons/chevron-right";
-  import Server from "@tabler/icons-svelte/icons/server";
+  import ChevronDown from "~icons/tabler/chevron-down";
+  import ChevronRight from "~icons/tabler/chevron-right";
+  import Server from "~icons/tabler/server";
   import InstanceFilter from "./InstanceFilter.svelte";
   import {
     GROUPS_KEY,
@@ -215,7 +215,8 @@
           (pane || !(showNodes || showInstances) ? "basis-full" : "basis-full sm:basis-0 sm:flex-1")}
       >
         <Search
-          size={18}
+          width={18}
+          height={18}
           class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
           aria-hidden="true"
         />
@@ -268,7 +269,9 @@
             data-node-heading
             class="mb-2 flex items-center gap-2 text-sm font-semibold tracking-wide text-muted-foreground uppercase"
           >
-            <Server size={16} aria-hidden="true" /><span class="[overflow-wrap:anywhere]">{node.name}</span>
+            <Server width={16} height={16} aria-hidden="true" /><span class="[overflow-wrap:anywhere]">
+              {node.name}
+            </span>
           </h3>
         {/if}
         {#each node.instances as inst, ii (inst.key)}
@@ -286,8 +289,9 @@
                 aria-controls={panel}
                 onclick={() => toggleGroup(inst.key)}
               >
-                {#if open}<ChevronDown size={18} aria-hidden="true" />{:else}<ChevronRight
-                    size={18}
+                {#if open}<ChevronDown width={18} height={18} aria-hidden="true" />{:else}<ChevronRight
+                    width={18}
+                    height={18}
                     aria-hidden="true"
                   />{/if}
                 <span data-group-name class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{inst.name}</span>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ArrowLeft from "@tabler/icons-svelte/icons/arrow-left";
+  import ArrowLeft from "~icons/tabler/arrow-left";
   import { Button } from "#lib/components/ui/button/index.js";
   import { UpdateHistory } from "#lib/features/updates";
   import { getShell } from "#lib/shell/context";

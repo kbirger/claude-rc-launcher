@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import Messages from "@tabler/icons-svelte/icons/messages";
+  import Messages from "~icons/tabler/messages";
   import { Button } from "#lib/components/ui/button/index.js";
   import { stripLabel } from "#lib/components/EntityCard.svelte";
   import { hostsQuery } from "../hosts/queries";

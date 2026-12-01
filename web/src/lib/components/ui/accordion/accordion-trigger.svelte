@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Accordion as AccordionPrimitive } from "bits-ui";
-  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import ChevronDownIcon from "~icons/lucide/chevron-down";
   import { cn, type WithoutChild } from "#lib/utils.js";
 
   // The header and the button of an item. The button wraps its text and is at least 44 px high, for touch.

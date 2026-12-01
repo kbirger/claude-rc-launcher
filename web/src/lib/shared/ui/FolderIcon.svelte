@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Folder from "@tabler/icons-svelte/icons/folder-filled";
-  import Git from "@tabler/icons-svelte/icons/brand-git";
-  import Github from "@tabler/icons-svelte/icons/brand-github-filled";
+  import Folder from "~icons/tabler/folder-filled";
+  import Git from "~icons/tabler/brand-git";
+  import Github from "~icons/tabler/brand-github-filled";
   import type { IconKind } from "./foldericon";
 
   let { kind }: { kind: IconKind } = $props();
@@ -16,5 +16,5 @@
 </script>
 
 <span class="inline-flex flex-none self-center leading-none" title={titles[kind]} aria-hidden="true">
-  <Icon size="1em" />
+  <Icon width="1em" height="1em" />
 </span>
