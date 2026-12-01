@@ -8,7 +8,6 @@ export default [
   ...base,
   {
     ignores: [
-      "cli/test/**",
       "server/test/hosts/**",
       "server/test/sessions/**",
       "server/test/app.cli.test.ts",

@@ -21,15 +21,15 @@ function rig(reply: unknown, extra: Record<string, () => unknown> = {}, secrets:
   const hub = {
     request: (method: string, requestPath: string, body?: unknown) => {
       calls.push({ method, path: requestPath, body });
-      if (method === "GET" && requestPath.endsWith("/status") && !extra[`GET ${requestPath}`])
+      if (method === "GET" && requestPath.endsWith("/status") && !(`GET ${requestPath}` in extra))
         return Promise.resolve({ method: "passphrase" });
-      const extraHandler = extra[`${method} ${requestPath}`];
+      const extraHandler = extra[`${method} ${requestPath}`] as (() => unknown) | undefined;
 
       if (extraHandler) {
         try {
           return Promise.resolve(extraHandler());
         } catch (error) {
-          return Promise.reject(error);
+          return Promise.reject(error instanceof Error ? error : new Error(String(error)));
         }
       }
 
@@ -357,7 +357,7 @@ describe("claude-rc ssh target update through main", () => {
         return Response.json({ id: "nas", nodes: ["pi"], installLine: LINE });
       },
     });
-    stops.push(() => server.stop(true));
+    stops.push(() => void server.stop(true));
     const credsFile = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-upd-")), "credentials.json");
     const creds: Credentials = {
       hub: `http://127.0.0.1:${server.port}`,

@@ -27,10 +27,10 @@ const probeBody = {
 interface Seen {
   method: string;
   path: string;
-  body: any;
+  body: unknown;
 }
 
-function setup(routes: Record<string, () => Response | unknown>, typed = "") {
+function setup(routes: Record<string, () => unknown>, typed = "") {
   const seen: Seen[] = [];
   const server = Bun.serve({
     port: 0,
@@ -39,13 +39,13 @@ function setup(routes: Record<string, () => Response | unknown>, typed = "") {
       const parsedUrl = new URL(req.url);
       const text = await req.text();
       seen.push({ method: req.method, path: parsedUrl.pathname, body: text ? JSON.parse(text) : undefined });
-      const route = routes[`${req.method} ${parsedUrl.pathname}`];
+      const route = routes[`${req.method} ${parsedUrl.pathname}`] as (() => unknown) | undefined;
       if (!route) return Response.json({ error: "no route" }, { status: 404 });
       const item = route();
       return item instanceof Response ? item : Response.json(item);
     },
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   const credsFile = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-host-")), "c.json");
   saveCreds(credsFile, {
     hub: `http://127.0.0.1:${server.port}`,
@@ -139,7 +139,7 @@ describe("host add", () => {
   test("--force is sent to the hub", async () => {
     const harness = setup({ "POST /cli/api/hosts/probe": () => probeBody, "POST /cli/api/hosts": created });
     await harness.run("host", "add", "pi", "--url", "https://pi:1", "--fingerprint", FP, "--force");
-    expect(harness.seen[1].body.force).toBe(true);
+    expect((harness.seen[1].body as { force: boolean }).force).toBe(true);
   });
 
   test("a mismatch sends only the probe request and exits 1", async () => {

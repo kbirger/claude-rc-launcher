@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { ExitError } from "../src/creds";
 import type { Credentials } from "../src/creds";
 import { login, logout, renew } from "../src/oidc";
-import { rejection, defined } from "./support";
+import { rejection, rejectionOf, defined } from "./support";
 
 const stops: (() => void)[] = [];
 afterAll(() => {
@@ -86,7 +86,7 @@ function fakeIdp(mode: Mode = "ok") {
       return new Response("nope", { status: 404 });
     },
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   return { base: `http://127.0.0.1:${server.port}`, log, stop: () => server.stop(true) };
 }
 
@@ -97,11 +97,14 @@ function fakeHub(idpBase: string, roleScope?: string) {
     fetch: () =>
       Response.json({ issuer: `${idpBase}/o/cli/`, client_id: "cli", ...(roleScope ? { role_scope: roleScope } : {}) }),
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   return `http://127.0.0.1:${server.port}`;
 }
 
-const openViaFetch = async (url: string) => void (await fetch(url));
+const openViaFetch = async (url: string) => {
+  await fetch(url);
+};
+
 const base = (idp: ReturnType<typeof fakeIdp>, over: Partial<Parameters<typeof login>[0]> = {}) => ({
   hub: fakeHub(idp.base),
   noBrowser: false,
@@ -188,7 +191,11 @@ describe("login", () => {
     let opened = 0;
     const credentials = await login(
       base(idp, {
-        open: () => Promise.resolve(void opened++), // like xdg-open over ssh: succeeds and shows nothing
+        // like xdg-open over ssh: succeeds and shows nothing
+        open: () => {
+          opened++;
+          return Promise.resolve();
+        },
         log: (line) => printed.push(line),
         readLine: async () => {
           const url = new URL(defined(printed.find((item) => item.startsWith("http"))));
@@ -210,7 +217,10 @@ describe("login", () => {
     const credentials = await login(
       base(idp, {
         log: (line) => printed.push(line),
-        open: async (url) => void (await fetch(url)), // the browser does reach the listener
+        // the browser does reach the listener
+        open: async (url) => {
+          await fetch(url);
+        },
         readLine: () => Promise.resolve(lines.shift() ?? ""),
       }),
     );
@@ -234,7 +244,7 @@ describe("login", () => {
     expect(calls).toBe(0);
     const value = ((url: string) =>
       Promise.resolve(
-        String(url).endsWith("/cli/config")
+        url.endsWith("/cli/config")
           ? Response.json({ issuer: "http://idp.example.com/o/", client_id: "c" })
           : Response.json({}),
       )) as unknown as typeof fetch;
@@ -265,8 +275,7 @@ describe("login", () => {
       )) as unknown as typeof fetch;
 
     for (const fetch of [html, redirect]) {
-      const entry = await login({ ...item, fetch: fetch }).catch((error) => error);
-      expect(entry).toBeInstanceOf(ExitError);
+      const entry = await rejectionOf(login({ ...item, fetch: fetch }), ExitError);
       expect(entry.message).toContain("[cli_auth");
       expect(entry.message).toContain("/cli/");
       expect(entry.message).not.toContain("JSON Parse");
@@ -323,7 +332,7 @@ describe("logout", () => {
   test("never throws when the identity provider is down", async () => {
     const idp = fakeIdp();
     const credentials = sample(idp);
-    idp.stop();
+    await idp.stop();
     await logout(credentials);
   });
 });

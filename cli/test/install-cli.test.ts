@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -277,7 +286,5 @@ describe("install-cli.sh: the client registry", () => {
 });
 
 function readdirNoTemp(dir: string): string[] {
-  return require("node:fs")
-    .readdirSync(dir)
-    .filter((item: string) => !item.startsWith("."));
+  return readdirSync(dir).filter((item) => !item.startsWith("."));
 }
