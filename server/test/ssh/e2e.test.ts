@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- the answer bodies are loose JSON that the tests check */
 // End to end proof of SSH delegation with a real sshd: the hub (in process), the local broker and agent, and the `ssh`
 // client of a session. Every path that the test writes is below one folder that `mkdtemp` made, and `HOME` of every child
 // process is a folder inside it, so the real `~/.ssh` and every real `authorized_keys` stay untouched.
@@ -33,8 +32,34 @@ import { SshService } from "../../src/ssh/hub/SshService";
 import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
-import { noSkill } from "../support";
+import { defined, noSkill } from "../support";
 import { testDriver } from "../testdriver";
+
+/** The fields of an answer body that the test reads. */
+interface Answer {
+  recoveryCode?: string;
+  installLine?: string;
+  ok?: boolean;
+  state?: string;
+}
+
+/** A grant, as the hub lists it. */
+interface Grant {
+  id: string;
+  state: string;
+}
+
+/** The answer of a control socket. */
+interface ControlAnswer {
+  ok?: boolean;
+  socket?: string;
+  config?: string;
+}
+
+/** The part of `keys.json` that the test reads. */
+interface KeysFile {
+  keys: Record<string, { recovery: string }>;
+}
 
 const INSTANCE_ID = "0123456789ab";
 const TARGET = "lab";
@@ -157,7 +182,7 @@ async function startSshd(authorizedKeys: string): Promise<string> {
 }
 
 /** Sends one line to a control socket and returns the first answer. It answers when the request settles. */
-function talk(socketPath: string, line: string): Promise<Record<string, any>> {
+function talk(socketPath: string, line: string): Promise<ControlAnswer> {
   return new Promise((resolve, reject) => {
     let received = "";
     Bun.connect({
@@ -170,7 +195,7 @@ function talk(socketPath: string, line: string): Promise<Record<string, any>> {
           received += Buffer.from(chunk).toString("utf8");
 
           if (received.includes("\n")) {
-            resolve(JSON.parse(received.split("\n")[0] ?? "{}") as Record<string, any>);
+            resolve(JSON.parse(received.split("\n")[0] ?? "{}") as ControlAnswer);
             socket.end();
           }
         },
@@ -286,15 +311,19 @@ describe("SSH delegation with a real sshd", () => {
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         });
         const text = await response.text();
-        return { status: response.status, body: text ? JSON.parse(text) : null };
+        // The place that gives the parsed answer its type.
+        return { status: response.status, body: (text ? JSON.parse(text) : null) as Answer };
       };
 
-      const grants = async () => (await call("GET", "/grants")).body as Record<string, any>[];
+      const grants = async () => {
+        const response = await fetch(`http://127.0.0.1:${hub.port}/api/ssh/grants`, { headers: { cookie } });
+        return (await response.json()) as Grant[];
+      };
 
       // Setup, node, target, key, host key pin, install line, test.
       const setup = await call("POST", "/setup", { method: "passphrase" });
       expect(setup.status).toBe(200);
-      const recoveryCode = String(setup.body.recoveryCode);
+      const recoveryCode = defined(setup.body.recoveryCode);
       expect((await call("PUT", "/nodes/local", { enabled: true, sourceAddress: "127.0.0.1" })).status).toBe(200);
       const added = await call("POST", "/targets", {
         id: TARGET,
@@ -317,7 +346,7 @@ describe("SSH delegation with a real sshd", () => {
       expect(withoutLine.body.ok).toBe(false);
       expect((await call("GET", `/targets/${TARGET}`)).body.state).toBe("draft");
 
-      writeFileSync(authorizedKeys, `${String(key.body.installLine)}\n`);
+      writeFileSync(authorizedKeys, `${defined(key.body.installLine)}\n`);
       const tested = await call("POST", `/targets/${TARGET}/test`, { node: "local", unlock });
       expect(tested.status).toBe(200);
       expect(tested.body).toMatchObject({ ok: true });
@@ -342,8 +371,8 @@ describe("SSH delegation with a real sshd", () => {
       expect(approved.body.state).toBe("active");
       const reply = await answer;
       expect(reply.ok).toBe(true);
-      const agentSocket = reply.socket as string;
-      const sshConfig = reply.config as string;
+      const agentSocket = defined(reply.socket);
+      const sshConfig = defined(reply.config);
       expect(existsSync(agentSocket)).toBe(true);
       expect(statSync(sshConfig).isFile()).toBe(true);
 
@@ -390,8 +419,8 @@ describe("SSH delegation with a real sshd", () => {
 
       // No file of the run holds the private key seed in clear.
       const keysFile = path.join(stateDir, "ssh", "keys.json");
-      const record = JSON.parse(readFileSync(keysFile, "utf8")).keys[TARGET];
-      const seed = Buffer.from(openWithRecovery(recoveryCode, String(record.recovery), TARGET));
+      const record = (JSON.parse(readFileSync(keysFile, "utf8")) as KeysFile).keys[TARGET];
+      const seed = Buffer.from(openWithRecovery(recoveryCode, record.recovery, TARGET));
       expect(seed.length).toBe(32);
       const forms = [seed.toString("hex"), seed.toString("base64"), seed.toString("base64url")];
 
