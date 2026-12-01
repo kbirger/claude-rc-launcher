@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
-  import IconRefresh from "@tabler/icons-svelte/icons/refresh";
+  import IconRefresh from "~icons/tabler/refresh";
   import { refreshWithMinimum } from "./refresh";
   import { canStartPull, pullDistance, shouldRefresh, THRESHOLD } from "./pullrefresh";
 
@@ -68,7 +68,7 @@
     aria-label={busy ? "Refreshing" : "Pull to refresh"}
   >
     <span class:spin={busy} style:rotate={busy ? undefined : `${(pull / THRESHOLD) * 270}deg`}>
-      <IconRefresh size={20} aria-hidden="true" />
+      <IconRefresh width={20} height={20} aria-hidden="true" />
     </span>
   </div>
 {/if}

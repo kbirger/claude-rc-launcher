@@ -3,8 +3,8 @@
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { goto } from "$app/navigation";
   import { createQuery } from "@tanstack/svelte-query";
-  import ChevronRight from "@tabler/icons-svelte/icons/chevron-right";
-  import FolderOpen from "@tabler/icons-svelte/icons/folder-open";
+  import ChevronRight from "~icons/tabler/chevron-right";
+  import FolderOpen from "~icons/tabler/folder-open";
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import { cn } from "#lib/utils.js";
@@ -31,9 +31,14 @@
 <!-- The path of the folder on screen, in a box of its own with the switch for hidden names. The last part is the folder you are in. -->
 <div class="mb-3 flex min-w-0 flex-wrap items-center gap-x-3 rounded-lg border bg-muted/40 px-2">
   <nav class="flex min-w-0 flex-1 flex-wrap items-center" aria-label="Folder">
-    <FolderOpen size={18} class="mx-1 shrink-0 text-muted-foreground" aria-hidden="true" />
+    <FolderOpen width={18} height={18} class="mx-1 shrink-0 text-muted-foreground" aria-hidden="true" />
     {#each crumbs(path) as crumb, index (crumb.path)}
-      {#if index > 0}<ChevronRight size={14} class="shrink-0 text-muted-foreground" aria-hidden="true" />{/if}
+      {#if index > 0}<ChevronRight
+          width={14}
+          height={14}
+          class="shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />{/if}
       {#if crumb.path === crumbPath}
         <span
           class="inline-flex min-h-11 max-w-full min-w-0 items-center px-1.5 font-semibold [overflow-wrap:anywhere]"

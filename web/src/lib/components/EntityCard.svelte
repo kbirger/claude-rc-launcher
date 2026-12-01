@@ -1,5 +1,6 @@
 <script lang="ts" module>
-  import type { Icon as TablerIcon } from "@tabler/icons-svelte";
+  import type { Component } from "svelte";
+  import type { SvelteHTMLElements } from "svelte/elements";
 
   // The class of a strip button label: only the icon shows in a narrow strip, and the text stays as the accessible name. The strip is the @container/strip.
   // 18rem: the names of Sessions and Permissions with Pause and More need about 278px. Logs and Restart sit in the More menu
@@ -8,7 +9,7 @@
 
   export type OverflowItem = {
     label: string;
-    icon?: TablerIcon;
+    icon?: Component<SvelteHTMLElements["svg"]>;
     onselect: () => void;
     destructive?: boolean;
     disabled?: boolean;
@@ -19,7 +20,7 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import DotsVertical from "@tabler/icons-svelte/icons/dots-vertical";
+  import DotsVertical from "~icons/tabler/dots-vertical";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";

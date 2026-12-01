@@ -1,8 +1,8 @@
 <script lang="ts">
-  import Code from "@tabler/icons-svelte/icons/code";
-  import Server from "@tabler/icons-svelte/icons/server";
-  import Stack2 from "@tabler/icons-svelte/icons/stack-2";
-  import Terminal2 from "@tabler/icons-svelte/icons/terminal-2";
+  import Code from "~icons/tabler/code";
+  import Server from "~icons/tabler/server";
+  import Stack2 from "~icons/tabler/stack-2";
+  import Terminal2 from "~icons/tabler/terminal-2";
   import type { Session } from "./api";
   import { originLabel } from "./format";
 
@@ -21,10 +21,10 @@
 
 {#if label && decorative}
   <span class="mr-1.5 inline-block align-text-bottom text-muted-foreground" aria-hidden="true">
-    <Icon {size} aria-hidden="true" />
+    <Icon width={size} height={size} aria-hidden="true" />
   </span>
 {:else if label}
   <span class="mr-1.5 inline-block align-text-bottom text-muted-foreground" role="img" aria-label={label} title={label}>
-    <Icon {size} aria-hidden="true" />
+    <Icon width={size} height={size} aria-hidden="true" />
   </span>
 {/if}

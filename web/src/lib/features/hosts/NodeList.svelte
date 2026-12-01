@@ -1,11 +1,11 @@
 <script lang="ts">
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import ArrowUp from "@tabler/icons-svelte/icons/circle-arrow-up";
-  import Home from "@tabler/icons-svelte/icons/home";
-  import Close from "@tabler/icons-svelte/icons/x";
-  import Check from "@tabler/icons-svelte/icons/circle-check";
-  import Pencil from "@tabler/icons-svelte/icons/pencil";
+  import ArrowUp from "~icons/tabler/circle-arrow-up";
+  import Home from "~icons/tabler/home";
+  import Close from "~icons/tabler/x";
+  import Check from "~icons/tabler/circle-check";
+  import Pencil from "~icons/tabler/pencil";
   import CardGrid from "#lib/components/CardGrid.svelte";
   import EntityCard from "#lib/components/EntityCard.svelte";
   import StatusDot from "#lib/components/StatusDot.svelte";

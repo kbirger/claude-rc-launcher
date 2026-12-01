@@ -2,7 +2,7 @@
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
-  import XIcon from "@lucide/svelte/icons/x";
+  import XIcon from "~icons/lucide/x";
   import { cn } from "#lib/utils.js";
   import type { Layer } from "./api";
   import { flatRules, scopeBadge, scopeLabel } from "./format";

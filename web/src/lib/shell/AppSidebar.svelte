@@ -2,10 +2,10 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { useQueryClient } from "@tanstack/svelte-query";
-  import Github from "@tabler/icons-svelte/icons/brand-github-filled";
-  import IconRefresh from "@tabler/icons-svelte/icons/refresh";
-  import LogOut from "@tabler/icons-svelte/icons/logout";
-  import IconSelector from "@tabler/icons-svelte/icons/selector";
+  import Github from "~icons/tabler/brand-github-filled";
+  import IconRefresh from "~icons/tabler/refresh";
+  import LogOut from "~icons/tabler/logout";
+  import IconSelector from "~icons/tabler/selector";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import * as Sidebar from "#lib/components/ui/sidebar/index.js";
   import Logo from "../shared/ui/Logo.svelte";
@@ -61,7 +61,7 @@
               <Sidebar.MenuButton isActive={active} tooltipContent={it.label}>
                 {#snippet child({ props })}
                   <a {...props} href={it.href} aria-current={active ? "page" : undefined}>
-                    <it.icon size={20} aria-hidden="true" />
+                    <it.icon width={20} height={20} aria-hidden="true" />
                     <span>{it.label}</span>
                   </a>
                 {/snippet}
@@ -79,7 +79,8 @@
         <Sidebar.MenuItem>
           <Sidebar.MenuButton tooltipContent="Refresh" aria-label="Refresh" disabled={busy} onclick={refresh}>
             <IconRefresh
-              size={20}
+              width={20}
+              height={20}
               aria-hidden="true"
               class={busy ? "animate-spin motion-reduce:animate-none" : undefined}
             />
@@ -91,7 +92,7 @@
             {#snippet child({ props })}
               <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external address, not a route of this app -->
               <a {...props} href={REPO_URL} target="_blank" rel="noopener noreferrer">
-                <Github size={20} aria-hidden="true" />
+                <Github width={20} height={20} aria-hidden="true" />
                 <span>GitHub</span>
               </a>
             {/snippet}
@@ -112,7 +113,7 @@
                     <span class="truncate font-medium">{shell.user}</span>
                     <span class="truncate text-xs text-muted-foreground">{shell.role}</span>
                   </span>
-                  <IconSelector size={16} aria-hidden="true" class="ml-auto" />
+                  <IconSelector width={16} height={16} aria-hidden="true" class="ml-auto" />
                 </Sidebar.MenuButton>
               {/snippet}
             </DropdownMenu.Trigger>
@@ -127,7 +128,7 @@
                 {#snippet child({ props })}
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the logout address of the hub, not a route of this app -->
                   <a {...props} href={shell.logoutUrl}>
-                    <LogOut size={20} aria-hidden="true" />Log out
+                    <LogOut width={20} height={20} aria-hidden="true" />Log out
                   </a>
                 {/snippet}
               </DropdownMenu.Item>

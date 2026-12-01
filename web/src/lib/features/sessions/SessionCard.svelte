@@ -1,14 +1,16 @@
 <script lang="ts">
-  import Desktop from "@tabler/icons-svelte/icons/device-desktop";
-  import ExternalLink from "@tabler/icons-svelte/icons/external-link";
-  import GitBranch from "@tabler/icons-svelte/icons/git-branch";
-  import InfoCircle from "@tabler/icons-svelte/icons/info-circle";
-  import Play from "@tabler/icons-svelte/icons/player-play";
-  import Stop from "@tabler/icons-svelte/icons/player-stop";
+  import Desktop from "~icons/tabler/device-desktop";
+  import ExternalLink from "~icons/tabler/external-link";
+  import GitBranch from "~icons/tabler/git-branch";
+  import WorktreeIcon from "~icons/codicon/worktree-compact";
+  import InfoCircle from "~icons/tabler/info-circle";
+  import Play from "~icons/tabler/player-play";
+  import Stop from "~icons/tabler/player-stop";
   import { Button } from "#lib/components/ui/button/index.js";
   import EntityCard, { type OverflowItem } from "#lib/components/EntityCard.svelte";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import OriginIcon from "./OriginIcon.svelte";
+  import SessionLine from "./SessionLine.svelte";
   import type { GlobalSession } from "./api";
   import {
     backgroundOffer,
@@ -91,7 +93,7 @@
       role="img"
       aria-label={`Remote Control. ${st.title}`}
     >
-      <Desktop size={20} aria-hidden="true" />
+      <Desktop width={20} height={20} aria-hidden="true" />
       <span
         class={"absolute -right-1 -bottom-1 size-2.5 rounded-full ring-2 ring-card " +
           (st.live ? "bg-success" : "bg-muted-foreground/50") +
@@ -113,16 +115,18 @@
   <span data-session-where>{session.host.name} · {session.instance.name}</span>
 {/snippet}
 {#snippet detailSnippet()}
-  <div class="flex flex-wrap gap-x-2 text-muted-foreground">
+  <div class="flex max-w-full min-w-0 flex-wrap gap-x-2 text-muted-foreground">
     {#each sessionDetail(session, now) as part, i (i)}
-      <span class={i === 0 ? "font-mono" : "min-w-0 [overflow-wrap:anywhere]"}>{part}</span>
+      <span
+        class={i === 0 ? "max-w-full truncate font-mono" : "max-w-full min-w-0 truncate"}
+        title={part}
+        data-session-detail
+      >
+        {part}
+      </span>
     {/each}
-    {#if branch}<span data-session-branch class="inline-flex max-w-full min-w-0 items-center gap-1">
-        <GitBranch size={14} class="flex-none" aria-hidden="true" /><span class="min-w-0 truncate" title={branch}>
-          {branch}
-        </span>
-      </span>{/if}
-    {#if wt}<span class="min-w-0 [overflow-wrap:anywhere]">work tree: {wt}</span>{/if}
+    {#if branch}<SessionLine mark="branch" icon={GitBranch} label="Branch" text={branch} />{/if}
+    {#if wt}<SessionLine mark="worktree" icon={WorktreeIcon} label="Work tree" text={wt} />{/if}
   </div>
 {/snippet}
 {#snippet buttons()}

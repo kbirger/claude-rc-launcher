@@ -4,19 +4,20 @@
   import { replaceState } from "$app/navigation";
   import { onMount } from "svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import ArrowLeft from "@tabler/icons-svelte/icons/arrow-left";
-  import CloseIcon from "@tabler/icons-svelte/icons/x";
-  import ExternalLink from "@tabler/icons-svelte/icons/external-link";
-  import GitBranch from "@tabler/icons-svelte/icons/git-branch";
-  import { Badge } from "#lib/components/ui/badge/index.js";
+  import ArrowLeft from "~icons/tabler/arrow-left";
+  import CloseIcon from "~icons/tabler/x";
+  import ExternalLink from "~icons/tabler/external-link";
+  import GitBranch from "~icons/tabler/git-branch";
+  import WorktreeIcon from "~icons/codicon/worktree-compact";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
-  import Play from "@tabler/icons-svelte/icons/player-play";
-  import Stop from "@tabler/icons-svelte/icons/player-stop";
+  import Play from "~icons/tabler/player-play";
+  import Stop from "~icons/tabler/player-stop";
   import FileBrowser from "./FileBrowser.svelte";
   import FilePreview from "./FilePreview.svelte";
   import OriginIcon from "./OriginIcon.svelte";
+  import SessionLine from "./SessionLine.svelte";
   import TouchedList from "./TouchedList.svelte";
   import { SessionPermissions } from "../permissions";
   import { connectSessions } from "../../realtime/sessions";
@@ -250,21 +251,16 @@
           {#if originLabel(summary.origin)}<span class="inline-flex items-center">
               <OriginIcon origin={summary.origin} size={16} decorative />{originLabel(summary.origin)}
             </span><span aria-hidden="true">·</span>{/if}
-          {#if summary.branch}<span data-session-branch class="inline-flex max-w-full min-w-0 items-center gap-1">
-              <GitBranch size={14} class="flex-none" aria-hidden="true" /><span
-                class="min-w-0 truncate"
-                title={summary.branch}
-              >
-                {summary.branch}
-              </span>
-            </span><span aria-hidden="true"> · </span>{/if}
           <span class="font-mono text-xs">{summary.id.slice(0, 8)}</span>
           <span aria-hidden="true">·</span>
           <span>{ago(summary.lastActiveAt, now)}</span>
-          {#if wt}<Badge variant="outline">work tree</Badge><span class="min-w-0 [overflow-wrap:anywhere]">
-              {wt}
-            </span>{/if}
         </div>
+        {#if summary.branch || wt}
+          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+            {#if summary.branch}<SessionLine mark="branch" icon={GitBranch} label="Branch" text={summary.branch} />{/if}
+            {#if wt}<SessionLine mark="worktree" icon={WorktreeIcon} label="Work tree" text={wt} />{/if}
+          </div>
+        {/if}
       </header>
       {#if offer || stopping || claudeUrl || reason}
         <div class="flex flex-wrap items-center gap-2">

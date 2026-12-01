@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import Github from "@tabler/icons-svelte/icons/brand-github-filled";
-  import LogOut from "@tabler/icons-svelte/icons/logout";
+  import Github from "~icons/tabler/brand-github-filled";
+  import LogOut from "~icons/tabler/logout";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -43,7 +43,7 @@
           href={it.href}
           onclick={() => (open = false)}
         >
-          <it.icon size={20} aria-hidden="true" />{it.label}
+          <it.icon width={20} height={20} aria-hidden="true" />{it.label}
           {#if it.href === SSH_HREF && pending.count > 0}
             <Badge data-pending-grants class="ml-auto" aria-label="{pending.count} pending requests">
               {pending.count}
@@ -59,10 +59,10 @@
         target="_blank"
         rel="noopener noreferrer"
       >
-        <Github size={20} aria-hidden="true" />GitHub
+        <Github width={20} height={20} aria-hidden="true" />GitHub
       </Button>
       <Button variant="ghost" size="touch" class="justify-start" externalHref={shell.logoutUrl}>
-        <LogOut size={20} aria-hidden="true" />Log out
+        <LogOut width={20} height={20} aria-hidden="true" />Log out
       </Button>
     </nav>
   </Sheet.Content>

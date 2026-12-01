@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import ShieldLock from "@tabler/icons-svelte/icons/shield-lock";
+  import ShieldLock from "~icons/tabler/shield-lock";
   import { Button } from "#lib/components/ui/button/index.js";
   import { stripLabel } from "#lib/components/EntityCard.svelte";
   import { isUnsupported } from "./api";

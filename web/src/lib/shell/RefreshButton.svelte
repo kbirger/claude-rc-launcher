@@ -1,7 +1,7 @@
 <script lang="ts">
   import { useQueryClient } from "@tanstack/svelte-query";
   import { Button } from "#lib/components/ui/button/index.js";
-  import IconRefresh from "@tabler/icons-svelte/icons/refresh";
+  import IconRefresh from "~icons/tabler/refresh";
   import { refreshWithMinimum } from "./refresh";
 
   const client = useQueryClient();
@@ -29,5 +29,10 @@
   disabled={busy}
   onclick={refresh}
 >
-  <IconRefresh size={20} aria-hidden="true" class={busy ? "animate-spin motion-reduce:animate-none" : undefined} />
+  <IconRefresh
+    width={20}
+    height={20}
+    aria-hidden="true"
+    class={busy ? "animate-spin motion-reduce:animate-none" : undefined}
+  />
 </Button>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
-  import ChevronLeft from "@tabler/icons-svelte/icons/chevron-left";
+  import ChevronLeft from "~icons/tabler/chevron-left";
   import InstanceLogs from "./InstanceLogs.svelte";
 
   // The logs of one instance. Full screen on a phone, centered and 48rem wide on a larger screen (the pattern of NewDialog).

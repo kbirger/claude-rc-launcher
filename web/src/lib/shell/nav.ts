@@ -1,11 +1,11 @@
 import type { ResolvedPathname } from "$app/types";
 import { resolve } from "$app/paths";
-import Home from "@tabler/icons-svelte/icons/home";
-import Messages from "@tabler/icons-svelte/icons/messages";
-import Server from "@tabler/icons-svelte/icons/server";
-import ArrowUp from "@tabler/icons-svelte/icons/circle-arrow-up";
-import Palette from "@tabler/icons-svelte/icons/palette";
-import Key from "@tabler/icons-svelte/icons/key";
+import Home from "~icons/tabler/home";
+import Messages from "~icons/tabler/messages";
+import Server from "~icons/tabler/server";
+import ArrowUp from "~icons/tabler/circle-arrow-up";
+import Palette from "~icons/tabler/palette";
+import Key from "~icons/tabler/key";
 
 // The pages of the app, for the menu sheet (below 1024px) and the sidebar (from 1024px).
 export type NavItem = { href: ResolvedPathname; label: string; icon: typeof Messages; also?: ResolvedPathname };
