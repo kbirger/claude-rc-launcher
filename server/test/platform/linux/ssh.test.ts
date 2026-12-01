@@ -116,7 +116,7 @@ describe("the SSH parts of a node on Linux", () => {
   test("the grant routes and the managed routes both exist", () => {
     const { ssh } = build([]);
     expect(ssh.ssh).toBeDefined();
-    expect(ssh.sshManaged.identityFor).toBeDefined();
+    expect(ssh.sshManaged.runAs).toBeDefined();
   });
 
   test("an opted-in instance gets a control socket, owned by its user, and an opted-out one gets none", async () => {

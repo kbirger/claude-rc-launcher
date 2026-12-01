@@ -16,7 +16,6 @@ type Lstat = (value: string) => { uid: number; mode: number };
 export interface RegistryFs {
   lstat?: Lstat;
   readFile?: (path: string) => string;
-  env?: Record<string, string | undefined>;
   warn?: (line: string) => void;
 }
 
@@ -76,7 +75,6 @@ export function trustedClientCheck(lstat: Lstat, warn: (line: string) => void): 
 export function realUpdateEnv(cfg: Pick<Config, "serviceHome" | "scope">, fs: RegistryFs = {}): UpdateEnv {
   const lstat: Lstat = fs.lstat ?? ((item) => lstatSync(item));
   const warn = fs.warn ?? console.warn;
-  const env = fs.env ?? process.env;
   return {
     fetch: globalThis.fetch,
     run,
@@ -103,7 +101,6 @@ export function realUpdateEnv(cfg: Pick<Config, "serviceHome" | "scope">, fs: Re
     registeredClients: () =>
       readRegisteredClients(
         {
-          env,
           readFile: fs.readFile ?? ((item) => readFileSync(item, "utf8")),
           stat: registryStat(lstat),
         },

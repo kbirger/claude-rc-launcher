@@ -3,8 +3,8 @@ import path from "node:path";
 import type { ConfigDefaults } from "../../config";
 
 /** Where a Windows node keeps its certificate and instance state, when `tls.state_dir` is not set. */
-export const windowsDataDir = (): string =>
-  path.win32.join(process.env.ProgramData ?? "C:\ProgramData", "claude-rc-launcher");
+export const windowsDataDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  path.win32.join(env.ProgramData ?? "C:\\ProgramData", "claude-rc-launcher");
 
 /** The defaults of a Windows node: node mode only, no systemd, and Windows paths. */
 export const WINDOWS_CONFIG_DEFAULTS: ConfigDefaults = {

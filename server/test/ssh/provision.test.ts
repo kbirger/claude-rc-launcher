@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { deprovisionScript, provisionScript } from "../../src/ssh/provision";
 
 const LINE = 'from="192.168.1.103",restrict ssh-ed25519 AAAAC3Nza claude-rc:nas';
+// A cold pwsh start can take seconds on a CI runner.
+const PWSH_TIMEOUT = 30_000;
 const made: string[] = [];
 
 async function home(): Promise<string> {
@@ -96,24 +98,28 @@ describe("provisionScript", () => {
   });
 
   const hasPwsh = Bun.which("pwsh") !== null;
-  test.skipIf(!hasPwsh)("the windows script parses as PowerShell", async () => {
-    const nasty = `a'b $x \`n "q" ${LINE}`;
+  test.skipIf(!hasPwsh)(
+    "the windows script parses as PowerShell",
+    async () => {
+      const nasty = `a'b $x \`n "q" ${LINE}`;
 
-    for (const options of [{}, { account: "dev.user-1" }]) {
-      const { script } = provisionScript("windows", nasty, options);
-      const proc = Bun.spawn(
-        [
-          "pwsh",
-          "-NoProfile",
-          "-Command",
-          "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }; exit ($e.Count)",
-        ],
-        { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe" },
-      );
-      const out = await new Response(proc.stdout).text();
-      expect({ code: await proc.exited, out }).toEqual({ code: 0, out: "" });
-    }
-  });
+      for (const options of [{}, { account: "dev.user-1" }]) {
+        const { script } = provisionScript("windows", nasty, options);
+        const proc = Bun.spawn(
+          [
+            "pwsh",
+            "-NoProfile",
+            "-Command",
+            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }; exit ($e.Count)",
+          ],
+          { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe" },
+        );
+        const out = await new Response(proc.stdout).text();
+        expect({ code: await proc.exited, out }).toEqual({ code: 0, out: "" });
+      }
+    },
+    PWSH_TIMEOUT,
+  );
 
   /** Run a script the way Tasks 9 and 13 deliver it: on stdin, `-Command -`. */
   async function runPwsh(
@@ -130,27 +136,35 @@ describe("provisionScript", () => {
     return { code: await proc.exited, out, err };
   }
 
-  test.skipIf(!hasPwsh)("a typographic single quote cannot break out of the PowerShell string", async () => {
-    const nasty = 'x\u2019; Write-Output INJECTED; \u2018 y\u201A \u201B z\' $x `n "q"';
-    // The full script needs Windows, so run only its assignment of the line and print the value.
-    const { script } = provisionScript("windows", nasty, { account: nasty });
-    const assignments = script.split("\n").filter((text) => /^\s*\$(line|sid) = /.test(text));
-    expect(assignments.length).toBeGreaterThan(0);
-    const probe = `${assignments[0].trim()}\n[Console]::Out.Write($line)\n`;
-    const result = await runPwsh(probe, {});
-    expect(result).toEqual({ code: 0, out: nasty, err: "" });
-    // The account name is quoted by the same function.
-    expect(script).not.toContain("INJECTED; \u2018 y\u201A \u201B z' $x");
-  });
+  test.skipIf(!hasPwsh)(
+    "a typographic single quote cannot break out of the PowerShell string",
+    async () => {
+      const nasty = 'x\u2019; Write-Output INJECTED; \u2018 y\u201A \u201B z\' $x `n "q"';
+      // The full script needs Windows, so run only its assignment of the line and print the value.
+      const { script } = provisionScript("windows", nasty, { account: nasty });
+      const assignments = script.split("\n").filter((text) => /^\s*\$(line|sid) = /.test(text));
+      expect(assignments.length).toBeGreaterThan(0);
+      const probe = `${assignments[0].trim()}\n[Console]::Out.Write($line)\n`;
+      const result = await runPwsh(probe, {});
+      expect(result).toEqual({ code: 0, out: nasty, err: "" });
+      // The account name is quoted by the same function.
+      expect(script).not.toContain("INJECTED; \u2018 y\u201A \u201B z' $x");
+    },
+    PWSH_TIMEOUT,
+  );
 
-  test.skipIf(!hasPwsh)("a failing step gives a non-zero exit code in stdin mode", async () => {
-    for (const options of [{}, { account: "nobody-here" }]) {
-      const { script } = provisionScript("windows", LINE, options);
-      const result = await runPwsh(script, {});
-      expect(result.code).not.toBe(0);
-      expect(result.err).not.toBe("");
-    }
-  });
+  test.skipIf(!hasPwsh)(
+    "a failing step gives a non-zero exit code in stdin mode",
+    async () => {
+      for (const options of [{}, { account: "nobody-here" }]) {
+        const { script } = provisionScript("windows", LINE, options);
+        const result = await runPwsh(script, {});
+        expect(result.code).not.toBe(0);
+        expect(result.err).not.toBe("");
+      }
+    },
+    PWSH_TIMEOUT,
+  );
 
   test("the windows script ends with a blank line and wraps its body in try and catch", () => {
     const { script } = provisionScript("windows", LINE);
@@ -373,20 +387,24 @@ describe("deprovisionScript", () => {
     expect(ps.endsWith("\n\n")).toBe(true);
   });
 
-  test.skipIf(Bun.which("pwsh") === null)("the windows script parses under pwsh", async () => {
-    const dir = await home();
-    const file = join(dir, "check.ps1");
-    await writeFile(file, deprovisionScript("windows", BLOB, "nas", { account: "alice" }).script);
-    const parse =
-      "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:PS_FILE, [ref]$null, [ref]$e); if ($e.Count -gt 0) { $e | ForEach-Object { $_.ToString() }; exit 1 }";
-    const proc = Bun.spawn(["pwsh", "-NoProfile", "-NonInteractive", "-Command", parse], {
-      env: { ...process.env, PS_FILE: file },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    expect({ code: await proc.exited, out: out + err }).toEqual({ code: 0, out: "" });
-  });
+  test.skipIf(Bun.which("pwsh") === null)(
+    "the windows script parses under pwsh",
+    async () => {
+      const dir = await home();
+      const file = join(dir, "check.ps1");
+      await writeFile(file, deprovisionScript("windows", BLOB, "nas", { account: "alice" }).script);
+      const parse =
+        "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:PS_FILE, [ref]$null, [ref]$e); if ($e.Count -gt 0) { $e | ForEach-Object { $_.ToString() }; exit 1 }";
+      const proc = Bun.spawn(["pwsh", "-NoProfile", "-NonInteractive", "-Command", parse], {
+        env: { ...process.env, PS_FILE: file },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+      expect({ code: await proc.exited, out: out + err }).toEqual({ code: 0, out: "" });
+    },
+    PWSH_TIMEOUT,
+  );
 });
 
 describe("key file", () => {
@@ -590,20 +608,24 @@ describe("provisionScript replaces an older line of the same key", () => {
     expect(provisionScript("windows", "ssh-ed25519 AAAA laptop").script).not.toContain("$matched");
   });
 
-  test.skipIf(Bun.which("pwsh") === null)("the windows replace script parses as PowerShell", async () => {
-    for (const options of [{}, { account: "dev.user-1" }]) {
-      const { script } = provisionScript("windows", newLine, options);
-      const proc = Bun.spawn(
-        [
-          "pwsh",
-          "-NoProfile",
-          "-Command",
-          "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }; exit ($e.Count)",
-        ],
-        { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe" },
-      );
-      const out = await new Response(proc.stdout).text();
-      expect({ code: await proc.exited, out }).toEqual({ code: 0, out: "" });
-    }
-  });
+  test.skipIf(Bun.which("pwsh") === null)(
+    "the windows replace script parses as PowerShell",
+    async () => {
+      for (const options of [{}, { account: "dev.user-1" }]) {
+        const { script } = provisionScript("windows", newLine, options);
+        const proc = Bun.spawn(
+          [
+            "pwsh",
+            "-NoProfile",
+            "-Command",
+            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }; exit ($e.Count)",
+          ],
+          { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe" },
+        );
+        const out = await new Response(proc.stdout).text();
+        expect({ code: await proc.exited, out }).toEqual({ code: 0, out: "" });
+      }
+    },
+    PWSH_TIMEOUT,
+  );
 });

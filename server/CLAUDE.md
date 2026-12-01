@@ -34,7 +34,7 @@ To add a piece of code that differs by operating system:
 
 These rules hold for the folders:
 
-- (i) Only `index.ts` imports `platform/linux/`, and only `index.win.ts` imports `platform/windows/`. Each imports the folder only through its `index.ts`. Type imports count too. Tests are exempt. The Linux binaries then do not contain the Windows code.
+- (i) Only `index.ts` imports `platform/linux/`, and only `index.win.ts` imports `platform/windows/`. Each imports the folder only through its `index.ts`. Type imports count too. Tests are exempt. The Linux binaries then do not contain the Windows code. Any other folder under `platform/` is refused until it has a rule.
 - (j) `platform/linux/` never imports `platform/windows/`, and `platform/windows/` never imports `platform/linux/`.
 - (k) A platform folder imports a feature only through the `index.ts` of the feature. It can import `shared/` files and `platform/driver.ts`.
 

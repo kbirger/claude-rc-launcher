@@ -60,7 +60,8 @@ const PLATFORM_ENTRY = { linux: "index.ts", windows: "index.win.ts" };
 
 const isOsFolder = (name) => name === "linux" || name === "windows";
 
-// The rules (i) and (j) for one import: the platform folders and platform/driver.ts.
+// The rules (i) and (j) for one import: the platform folders and platform/driver.ts. Every other target under platform/
+// is refused.
 function platformProblems(fileSegments, target) {
   const os = isOsFolder(target[1]) ? target[1] : null;
   const root = isRootFile(fileSegments);
@@ -75,10 +76,12 @@ function platformProblems(fileSegments, target) {
       : ["platformEntry"];
   }
 
-  if (target[1] === "driver" && target.length === 2 && !root && fileSegments[0] !== "platform")
-    return ["platformEntry"];
+  if (target[1] === "driver" && target.length === 2)
+    return root || fileSegments[0] === "platform" ? [] : ["platformEntry"];
 
-  return [];
+  // Any other target under platform/ fails closed. A new folder needs a rule of its own before a file imports it.
+  // A file inside that folder may import it.
+  return fileSegments[0] === "platform" && target.length > 1 && fileSegments[1] === target[1] ? [] : ["platformEntry"];
 }
 
 // The broken rules for one import, as message ids. A file of platform/ counts as a feature named platform here, so the
@@ -128,7 +131,7 @@ const imports = {
       hubToNode: "Hub-only code never imports node-only code (server/CLAUDE.md, Imports).",
       nodeToHub: "Node-only code never imports hub-only code (server/CLAUDE.md, Imports).",
       platformEntry:
-        "Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through its index.ts. Only the composition root and the files of platform/ import platform/driver (server/CLAUDE.md, Imports).",
+        "Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through its index.ts. Only the composition root and the files of platform/ import platform/driver. Any other folder under platform/ is refused until it has a rule (server/CLAUDE.md, Imports).",
       platformCross: "platform/linux and platform/windows never import each other (server/CLAUDE.md, Imports).",
     },
   },

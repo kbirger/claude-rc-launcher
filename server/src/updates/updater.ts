@@ -29,6 +29,22 @@ export interface Updater {
   run(release?: string): Promise<UpdateReport>;
 }
 
+/**
+ * Wraps the builder of an updater so that it runs once per driver, and a process builds one driver. The second call
+ * throws, so a process never holds two update locks. A build that throws does not count, so a retry builds again and
+ * shows its own error.
+ */
+export function oneUpdater(build: (hooks: UpdateHooks) => Updater): (hooks: UpdateHooks) => Updater {
+  let built = false;
+
+  return (hooks) => {
+    if (built) throw new Error("the updater of this process exists already");
+    const updater = build(hooks);
+    built = true;
+    return updater;
+  };
+}
+
 /** A request the updater does not take: 409 (not an installed service, or an update runs) or 400 (bad release). */
 export class UpdateRefused extends Error {
   constructor(

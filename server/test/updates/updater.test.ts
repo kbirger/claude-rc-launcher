@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createClientVersions } from "../../src/updates/updater";
+import { createClientVersions, oneUpdater } from "../../src/updates/updater";
 import type { ClientLookup, ClientVersionIo } from "../../src/updates/updater";
 import { rejection } from "../support";
 
@@ -122,5 +122,46 @@ describe("createClientVersions", () => {
     const get = create(env);
     expect((await rejection(get())).message).toContain("fs broke");
     expect(await get()).toEqual([{ path: item, version: "1.0.0" }]);
+  });
+});
+
+describe("oneUpdater", () => {
+  test("it builds with the hooks of the first call", () => {
+    const hooks = { onLog: () => {} };
+    const built: unknown[] = [];
+    const updater = { run: async () => ({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
+    const guarded = oneUpdater((given) => {
+      built.push(given);
+      return updater;
+    });
+
+    expect(guarded(hooks)).toBe(updater);
+    expect(built).toEqual([hooks]);
+  });
+
+  test("a second call throws and does not build again", () => {
+    let builds = 0;
+    const guarded = oneUpdater(() => {
+      builds++;
+      return { run: async () => ({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
+    });
+    guarded({});
+
+    expect(() => guarded({})).toThrow("the updater of this process exists already");
+    expect(builds).toBe(1);
+  });
+
+  test("a build that throws on its first call lets a second call build again", () => {
+    const updater = { run: async () => ({ status: "up-to-date" as const, from: "1.0.0", clients: [] }) };
+    let builds = 0;
+    const guarded = oneUpdater(() => {
+      builds++;
+      if (builds === 1) throw new Error("build failed");
+      return updater;
+    });
+
+    expect(() => guarded({})).toThrow("build failed");
+    expect(guarded({})).toBe(updater);
+    expect(builds).toBe(2);
   });
 });

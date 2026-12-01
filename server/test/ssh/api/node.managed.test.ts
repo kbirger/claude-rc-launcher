@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createNodeApp, onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import type { Instances } from "../../../src/instances/types";
+import type { IdentityFor } from "../../../src/shared/asuser";
 import { HttpError } from "../../../src/shared/HttpError";
 import { keyFingerprint } from "../../../src/ssh/agentproto";
 import { sshManagedApi } from "../../../src/ssh/api/node";
@@ -70,12 +71,13 @@ function build(options: Partial<SshManagedOptions> = {}): void {
  * `defaultSshdReads` with the user switch of the test, as root when the test process is root.
  */
 function standaloneApi(
-  options: Partial<SshManagedOptions> & { hostKeyFile: string },
+  options: Partial<SshManagedOptions> & { hostKeyFile: string; identityFor?: IdentityFor },
 ): ReturnType<typeof sshManagedApi> {
+  const { identityFor, ...managed } = options;
   return sshManagedApi({
-    runAs: defaultRunAs(options.identityFor),
-    sshdReads: defaultSshdReads(options.identityFor, () => process.getuid?.() === 0),
-    ...options,
+    runAs: defaultRunAs(identityFor),
+    sshdReads: defaultSshdReads(identityFor, () => process.getuid?.() === 0),
+    ...managed,
   });
 }
 
@@ -236,7 +238,7 @@ describe("managed SSH targets on the node", () => {
 
   test("POST /authorize answers 400 when the account does not exist on the node", async () => {
     const identityFor = () => Promise.reject(new HttpError(400, "unknown user"));
-    build({ runAs: defaultRunAs(identityFor), identityFor });
+    build({ runAs: defaultRunAs(identityFor) });
     const response = await authorize({ account: "nobody-here" });
     expect(response.status).toBe(400);
     expect(await response.text()).toContain("unknown user");

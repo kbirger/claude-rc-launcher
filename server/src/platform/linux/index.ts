@@ -3,7 +3,7 @@
 import type { Config } from "../../config";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
-import { createClientVersions } from "../../updates";
+import { createClientVersions, oneUpdater } from "../../updates";
 import type { PlatformDriver } from "../driver";
 import { LinuxBackground } from "./LinuxBackground";
 import { LinuxInstances } from "./LinuxInstances";
@@ -27,7 +27,7 @@ export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.curre
 
   return {
     instances,
-    updater: (hooks) => createServiceUpdater(updateEnv, hooks),
+    updater: oneUpdater((hooks) => createServiceUpdater(updateEnv, hooks)),
     clientVersions: createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) }),
     ...(backgroundPlatform ? { backgroundPlatform } : {}),
     ssh: createLinuxSsh,

@@ -36,6 +36,13 @@ describe("linuxDriver", () => {
     expect(typeof instances.trustFolder).toBe("function");
   });
 
+  test("it builds one updater only, so a process never holds two update locks", () => {
+    const driver = linuxDriver(cfg);
+    driver.updater({});
+
+    expect(() => driver.updater({})).toThrow("the updater of this process exists already");
+  });
+
   test("it has no Windows service definition", () => {
     expect("definition" in linuxDriver(cfg)).toBe(false);
   });

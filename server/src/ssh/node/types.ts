@@ -1,7 +1,6 @@
 import type { Config } from "../../config";
 import type { NodeEvents } from "../../hosts";
 import type { Instances } from "../../instances";
-import type { IdentityFor } from "../../shared/asuser";
 import type { UserDirectory } from "../../shared/users";
 import type { GrantPlatform } from "./GrantPlatform";
 import type { RunAs, SshdReads } from "./ManagedKeyInstaller";
@@ -32,8 +31,6 @@ export interface SshManagedOptions {
   hostKeyFile?: string;
   /** Runs a provisioning script as the account. The wirings give `defaultRunAs`, which runs `sh -s` or PowerShell with the script on stdin. */
   runAs?: RunAs;
-  /** The user switch of `defaultRunAs` on Linux. It rejects an account that does not exist with a 400. */
-  identityFor?: IdentityFor;
   /** Asks sshd whether it reads a key file. The Linux wiring gives `defaultSshdReads` with its drop-in. */
   sshdReads?: SshdReads;
 }
