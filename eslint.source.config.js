@@ -7,6 +7,6 @@ import base from "./eslint.config.js";
 export default [
   ...base,
   {
-    ignores: ["server/test/hosts/api/forward.test.ts"],
+    ignores: [],
   },
 ];
