@@ -392,6 +392,8 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
       watchers.endRestarting(updateEntry.host);
   });
   const { backgroundPlatform } = driver;
+  // stop() aborts it, so that the update tracker ends its waits for nodes.
+  const stopping = new AbortController();
   const app = createApp({
     cfg,
     instances: localSsh.instances,
@@ -405,6 +407,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     releaseList,
     clientVersions: driver.clientVersions,
     updates: record,
+    stopSignal: stopping.signal,
     history,
     updateLog,
     presence,
@@ -456,6 +459,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
       // It resets the grant routes of `local` (every agent socket closes), then closes the control sockets.
       void localSsh.stop().catch(() => {});
       offRecord();
+      stopping.abort();
       watchers.stop();
       beatLoop.stop();
       watch.stop();

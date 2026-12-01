@@ -28,6 +28,8 @@ export function createUpdateTracker(options: {
   waitMs?: number;
   intervalMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Aborts when the hub stops. Each wait for a node then ends at once, with no more probe and no write. */
+  signal?: AbortSignal;
 }): UpdateTracker {
   const now = options.now ?? (() => new Date());
   const waitMs = options.waitMs ?? 90_000;
@@ -55,6 +57,8 @@ export function createUpdateTracker(options: {
     left !== undefined && right !== undefined && normalizeVersion(left) === normalizeVersion(right);
 
   const waitForNode = async (host: string, report: UpdateReport, token: number) => {
+    const { signal } = options;
+    if (signal?.aborted) return;
     let early!: () => void;
     const early$ = new Promise<void>((resolve) => (early = resolve));
     let done = false;
@@ -77,6 +81,14 @@ export function createUpdateTracker(options: {
         );
       });
     });
+
+    // The hub stops: the wait ends at once, and the checks after each await return without a probe or a write.
+    const onStop = () => {
+      done = true;
+      early();
+    };
+
+    signal?.addEventListener("abort", onStop, { once: true });
 
     try {
       const started = now().getTime();
@@ -108,6 +120,7 @@ export function createUpdateTracker(options: {
     } finally {
       done = true;
       off?.();
+      signal?.removeEventListener("abort", onStop);
     }
   };
 
