@@ -8,15 +8,13 @@ import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instance, Instances } from "../../../src/instances/types";
-import { findSetpriv } from "../../../src/platform/linux/asuser";
-import { asUser } from "../../../src/shared/asuser";
-import type { Identity } from "../../../src/shared/asuser";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import { accountIdentity, createLinuxSsh, removeGrantFiles } from "../../../src/platform/linux/ssh";
 import { defined, noSkill, rejection } from "../../support";
 import { FakeSshd } from "../../ssh/node/fakesshd";
+import { expectSwitch, hostHasSetpriv } from "./switchcheck";
 
 const cfg = { mode: "node", name: "pi", roots: ["/srv"], scope: "system", serviceUser: "svc" } as unknown as Config;
 const ID1 = "0123456789ab";
@@ -256,15 +254,6 @@ describe("the grant routes of a Linux node", () => {
   });
 });
 
-/** Checks the command line that asUser gives for the identity: setpriv from the fixed list, as `uid` and `gid`. Nothing runs. */
-function expectSwitch(identity: Identity | undefined, uid: number, gid: number): void {
-  const wrapped = asUser(defined(identity), "git", ["status"]);
-  expect({ cmd: wrapped.cmd, args: wrapped.args }).toEqual({
-    cmd: defined(findSetpriv()),
-    args: ["--reuid", String(uid), "--regid", String(gid), "--init-groups", "--", "git", "status"],
-  });
-}
-
 describe("accountIdentity", () => {
   const make = (isRoot: boolean, ownUid?: number) =>
     accountIdentity(
@@ -281,9 +270,17 @@ describe("accountIdentity", () => {
       const identity = await identityFor(account.name);
       expect(identity).toMatchObject({ uid: account.uid, gid: account.gid, home: account.home });
       expect(identity.path).toContain(`${account.home}/.local/bin`);
-      expectSwitch(identity, account.uid, account.gid);
     }
   });
+
+  // Needs setpriv on the host to build the wrapped command.
+  test.skipIf(!hostHasSetpriv)(
+    "on a root node every account runs a command through setpriv as its uid and gid",
+    async () => {
+      const identityFor = make(true);
+      for (const account of ACCOUNTS) expectSwitch(await identityFor(account.name), account.uid, account.gid);
+    },
+  );
 
   test("an unknown account or no account is a 400, never the node user", async () => {
     const identityFor = make(true);
