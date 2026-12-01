@@ -54,7 +54,10 @@ describe("HostRegistry", () => {
       ca: PEM,
       auth: { type: "hub_key" },
     });
-    const json = JSON.parse(readFileSync(path.join(dir, "managed-hosts.json"), "utf8"));
+    const json = JSON.parse(readFileSync(path.join(dir, "managed-hosts.json"), "utf8")) as {
+      _comment: string;
+      hosts: unknown[];
+    };
     expect(json._comment).toContain("Do not edit by hand");
     expect(json.hosts).toEqual([{ id: "pi", name: "PI", url: "https://10.0.0.5:8443", server_name: "pi.internal" }]);
   });
@@ -76,7 +79,7 @@ describe("HostRegistry", () => {
       hosts: [staticHost],
       clients: new Map([["nas", client()]]),
       makeClient,
-    }).catch((error) => error as Error);
+    }).catch((error: unknown) => error as Error);
     expect(entry).toBeInstanceOf(Error);
     expect((entry as Error).message).toStartWith(`cannot use ${pin} for managed host pi: `);
   });
@@ -112,14 +115,16 @@ describe("HostRegistry", () => {
     await hostRegistry.remove("pi");
     expect(hostRegistry.get("pi")).toBeUndefined();
     expect(existsSync(path.join(dir, "pins", "pi.pem"))).toBe(false);
-    expect(JSON.parse(readFileSync(path.join(dir, "managed-hosts.json"), "utf8")).hosts).toEqual([]);
+    expect(
+      (JSON.parse(readFileSync(path.join(dir, "managed-hosts.json"), "utf8")) as { hosts: unknown[] }).hosts,
+    ).toEqual([]);
   });
 
   test("remove of a config host is 409 and names config.toml; unknown id is 404", async () => {
     const hostRegistry = await load(tmp());
     expect(await rejection(hostRegistry.remove("nas"))).toMatchObject({
       status: 409,
-      message: expect.stringContaining("config.toml"),
+      message: expect.stringContaining("config.toml") as string,
     });
     expect(await rejection(hostRegistry.remove("nope"))).toMatchObject({ status: 404 });
   });

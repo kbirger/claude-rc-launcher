@@ -7,6 +7,11 @@ import base from "./eslint.config.js";
 export default [
   ...base,
   {
-    ignores: ["server/test/hosts/**"],
+    ignores: [
+      "server/test/hosts/api/forward.sessions.test.ts",
+      "server/test/hosts/api/forward.test.ts",
+      "server/test/hosts/client.download.test.ts",
+      "server/test/hosts/nodewatcher.test.ts",
+    ],
   },
 ];

@@ -98,7 +98,7 @@ describe("NodeEvents", () => {
   test("a sessions event is kept as the latest and given to subscribers", () => {
     const ev = new NodeEvents({ now: fixed });
     const got: NodeEvent[] = [];
-    ev.subscribe((e) => got.push(e));
+    ev.subscribe((event) => got.push(event));
     ev.emit({ type: "sessions", ...payload });
     expect(got).toEqual([{ type: "sessions", ...payload }]);
     expect(ev.latestSessions()).toEqual(payload);

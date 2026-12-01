@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { X509Certificate } from "node:crypto";
+import { createPrivateKey, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,7 +27,7 @@ describe("ensureNodeCert", () => {
     expect(years).toBeLessThan(5.1);
     expect(Math.abs(new Date(x509Certificate.validFrom).getTime() - now.getTime())).toBeLessThan(2 * 86400e3);
     expect(x509Certificate.publicKey.asymmetricKeyDetails?.namedCurve).toBe("prime256v1");
-    expect(x509Certificate.checkPrivateKey(require("node:crypto").createPrivateKey(nodeCert.keyPem))).toBe(true);
+    expect(x509Certificate.checkPrivateKey(createPrivateKey(nodeCert.keyPem))).toBe(true);
     expect(nodeCert.fingerprintSha256).toBe(x509Certificate.fingerprint256.replaceAll(":", "").toLowerCase());
   });
 

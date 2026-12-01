@@ -27,7 +27,7 @@ function serve() {
     tls: { cert: cert.certPem, key: cert.keyPem },
     fetch: () => new Response("ok"),
   });
-  stops.push(() => server.stop(true));
+  stops.push(() => void server.stop(true));
   return defined(server.port);
 }
 
@@ -41,7 +41,7 @@ describe("peekCertificate", () => {
   test("returns names, subject, expiry and a PEM that parses", async () => {
     const peekedCert = await peekCertificate({ url: `https://localhost:${serve()}` });
     expect(new X509Certificate(peekedCert.pem).raw.equals(new X509Certificate(cert.certPem).raw)).toBe(true);
-    expect(peekedCert.names).toEqual(expect.arrayContaining(["localhost", "127.0.0.1"]));
+    expect(peekedCert.names).toEqual(expect.arrayContaining(["localhost", "127.0.0.1"]) as string[]);
     expect(peekedCert.subject).toContain("claude-rc-node");
     expect(Date.parse(peekedCert.notAfter)).toBeGreaterThan(Date.now());
   });
