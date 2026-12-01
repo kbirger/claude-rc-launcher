@@ -44,6 +44,7 @@
   // A target that has a key needs one node with access, because its key line holds the source addresses. Without a key,
   // the hub accepts an empty list.
   const hasKey = $derived(target.keyFingerprint !== undefined);
+  // The draft starts as a copy of the nodes of the target and then changes on its own, so reading the prop once is intended.
   // svelte-ignore state_referenced_locally
   let picked = $state<string[]>([...target.nodes]);
   let problem = $state("");

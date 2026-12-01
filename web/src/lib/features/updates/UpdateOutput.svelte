@@ -10,6 +10,7 @@
 
   const logsQ = createQuery(logsQuery);
   const lines = $derived(logsQ.data?.[host] ?? []);
+  // `startOpen` is only the first state: the output then opens and closes on its own, so reading the prop once is intended.
   // svelte-ignore state_referenced_locally
   let open = $state(startOpen);
   let box = $state<HTMLPreElement>();
