@@ -172,21 +172,7 @@ export class ElevateInstaller {
     ui.out(`sudo key fingerprint: ${fingerprint}`);
     await this.confirmKey(fingerprint, options, ui);
 
-    const config = `${JSON.stringify(
-      {
-        node: checked.node,
-        issuer: checked.issuer,
-        clientId: checked.clientId,
-        // eslint-disable-next-line id-length -- x and y are the member names of an EC JWK
-        keys: [{ kid: key.kid, kty: key.kty, crv: key.crv, x: key.x, y: key.y }],
-        approvers: checked.approvers,
-        runAs: checked.runAs,
-        path: ELEVATE_FIXED_PATH,
-      },
-      null,
-      2,
-    )}\n`;
-
+    const config = elevateConfigText({ ...checked, key });
     return this.write(helper, config, sudoersText(checked.users));
   }
 
@@ -497,8 +483,34 @@ export class ElevateInstaller {
   }
 }
 
+/** The values of the node configuration. The installer checks them before it calls `elevateConfigText`. */
+export interface ElevateConfigValues {
+  node: string;
+  issuer: string;
+  clientId: string;
+  key: Jwk;
+  approvers: string[];
+  runAs: string[];
+}
+
+/** The text of /etc/claude-rc/elevate.json. Its keys are the ones of the Go `Config` in elevate/config.go. */
+export function elevateConfigText(values: ElevateConfigValues): string {
+  const { key } = values;
+  const config = {
+    node: values.node,
+    issuer: values.issuer,
+    clientId: values.clientId,
+    // eslint-disable-next-line id-length -- x and y are the member names of an EC JWK
+    keys: [{ kid: key.kid, kty: key.kty, crv: key.crv, x: key.x, y: key.y }],
+    approvers: values.approvers,
+    runAs: values.runAs,
+    path: ELEVATE_FIXED_PATH,
+  };
+  return `${JSON.stringify(config, null, 2)}\n`;
+}
+
 /** One line for each session user. The helper checks the ticket, so the line allows only the `run` mode. */
-function sudoersText(users: string[]): string {
+export function sudoersText(users: string[]): string {
   const lines = users.map((name) => `${name} ALL=(root) NOPASSWD: ${ELEVATE_HELPER_PATH} run *`);
   return `${MARKER}\n${lines.join("\n")}\n`;
 }

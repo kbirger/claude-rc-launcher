@@ -12,8 +12,11 @@ export {
   ELEVATE_SUDOERS_PATH,
   ElevateError,
   ElevateInstaller,
+  elevateConfigText,
+  sudoersText,
 } from "./node/ElevateInstaller";
 export type {
+  ElevateConfigValues,
   ElevateInstallOptions,
   ElevateMachine,
   ElevateRead,
