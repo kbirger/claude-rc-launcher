@@ -461,6 +461,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     sessionsStore: store,
     beatLoop,
     push,
+    sudo,
     ssh: {
       service: ssh,
       keys: sshKeys,

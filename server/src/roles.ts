@@ -136,6 +136,9 @@ const RULES: Rule[] = [
   ...rows("admin", "PUT", ["/ssh/nodes/:host"]),
   ...rows("admin", "PATCH", ["/ssh/targets/:id"]),
   ...rows("admin", "DELETE", ["/ssh/targets/:id", "/ssh/targets/:id/provisioner-key"]),
+  // Sudo approval: listing and refusing the pending requests is for admins, who approve them.
+  ...rows("admin", "GET", ["/sudo/requests"]),
+  ...rows("admin", "POST", ["/sudo/requests/:id/deny"]),
   // Push notifications: registering a device is for admins, who approve SSH requests.
   ...rows("admin", "GET", ["/push/key"]),
   ...rows("admin", "POST", ["/push/subscribe", "/push/unsubscribe"]),
