@@ -15,17 +15,29 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ExitError } from "../../cli/src/creds";
+import { SUDO_CHECK_ARGV, sudoCommand } from "../../cli/src/sudocmd";
+import type { SudoDeps } from "../../cli/src/sudocmd";
+import { onError } from "../../server/src/app";
 import { jwkFingerprint } from "../../server/src/authentik";
 import type { Jwk } from "../../server/src/authentik";
 import { SUDO_SECRET_FILE } from "../../server/src/authentik/hubconfig";
 import { DEFAULTS, sudoNames } from "../../server/src/authentik/settings";
+import type { HostClient } from "../../server/src/hosts";
+import { NodeEvents } from "../../server/src/hosts/NodeEvents";
+import type { PushMessage } from "../../server/src/push";
+import { localHostClient } from "../../server/src/ssh/api/local";
 import {
   ELEVATE_CONFIG_PATH,
   ELEVATE_HELPER_PATH,
   ELEVATE_SUDOERS_PATH,
+  SudoBroker,
   elevateConfigText,
   sudoersText,
 } from "../../server/src/sudo";
+import { sudoLocalRouter } from "../../server/src/sudo/api/local";
+import { sudoDiscover, sudoExchange } from "../../server/src/sudo/hub/openid";
+import { SudoService } from "../../server/src/sudo/hub/SudoService";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const PROJECT = "crl-e2e-sudo";
@@ -43,6 +55,10 @@ const OWNER = "e2e-owner";
 /** The Linux user of the session on the node. It differs from the approver on purpose. */
 const SESSION_USER = "dev";
 const SESSION_HOME = `/home/${SESSION_USER}`;
+/** A Linux user on the node with no sudoers line, for the check that `claude-rc sudo` runs first. */
+const OTHER_USER = "nosudo";
+/** The node id of the hub test: the hub calls the node by this id. */
+const NODE_HOST = "e2e-node-host";
 const NODE_NAME = "e2e-node";
 const SECONDS = 1000;
 
@@ -288,6 +304,7 @@ class TestNode {
         "apt-get update -qq",
         "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sudo rsyslog >/dev/null",
         `useradd -m -s /bin/bash ${SESSION_USER}`,
+        `useradd -m -s /bin/bash ${OTHER_USER}`,
         "rsyslogd",
         "mkdir -p /etc/claude-rc /usr/local/libexec",
       ].join("\n"),
@@ -500,9 +517,14 @@ class Owner {
 
   /** The code of the last redirect, when its state is the one of this label. */
   code(label: string): string | undefined {
+    return this.codeFor(`s-${label}`);
+  }
+
+  /** The code of the last redirect, when it has this state. */
+  codeFor(state: string): string | undefined {
     if (!this.captured) return undefined;
     const params = new URL(this.captured).searchParams;
-    return params.get("state") === `s-${label}` ? (params.get("code") ?? undefined) : undefined;
+    return params.get("state") === state ? (params.get("code") ?? undefined) : undefined;
   }
 
   get redirect(): string | undefined {
@@ -520,11 +542,16 @@ class Owner {
     while (!this.captured && Date.now() < until) await sleep(250);
   }
 
-  /** Opens the authorize link and, unless `click` is false, clicks Continue on the prompt stage. */
-  async approve(label: string, nonce: string, options: { extra?: string; click?: boolean } = {}): Promise<Approval> {
+  /** Opens an authorize link of this script and, unless `click` is false, clicks Continue on the prompt stage. */
+  approve(label: string, nonce: string, options: { extra?: string; click?: boolean } = {}): Promise<Approval> {
+    return this.approveUrl(this.authorizeUrl(label, nonce, options.extra), `s-${label}`, options);
+  }
+
+  /** Opens any authorize link, such as the one the hub builds, and expects the redirect with this state. */
+  async approveUrl(url: string, state: string, options: { click?: boolean } = {}): Promise<Approval> {
     const { page } = this;
     const before = this.mark();
-    await page.goto(this.authorizeUrl(label, nonce, options.extra));
+    await page.goto(url);
     const prompt = await page
       .locator("input[name=sudo_check]")
       .waitFor({ timeout: 15 * SECONDS })
@@ -544,7 +571,7 @@ class Owner {
       prompt,
       shown,
       after: this.captured ? "" : await flowText(page),
-      code: this.code(label),
+      code: this.codeFor(state),
       redirect: this.captured,
       taps: this.taps(before),
     };
@@ -583,23 +610,41 @@ const short = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}...` 
 /** The approvals that needed a second try, for the case lines and the summary. */
 const retries: string[] = [];
 
-/** The approval of a valid request gives a code, one passkey assertion and an ID token that holds the nonce. */
-async function approvedTicket(owner: Owner, sudo: SudoValues, label: string, nonce: string): Promise<string> {
-  let approval = await owner.approve(label, nonce);
+/**
+ * Runs an approval, with one more try for the known passkey loop. Some runs show a loop on the passkey stage: the page
+ * sends one passkey answer twice in parallel. The first answer ends the flow, the second puts the page back on the
+ * passkey stage, and every later answer fails with "Client data challenge was not expected challenge". The spike saw
+ * it too. Only this signature gets one more try, and the case line says so.
+ */
+async function withRetry(
+  owner: Owner,
+  label: string,
+  first: () => Promise<Approval>,
+  again: () => Promise<Approval>,
+): Promise<Approval> {
+  let approval = await first();
 
-  // Some runs show a loop on the passkey stage: the page sends one passkey answer twice in parallel. The first answer
-  // ends the flow, the second puts the page back on the passkey stage, and every later answer fails with "Client data
-  // challenge was not expected challenge". The spike saw it too. Only this signature gets one more try, and the
-  // case line says so.
   if (approval.code === undefined && approval.taps > 1) {
     const note = `the passkey stage looped with ${approval.taps} assertions`;
     retries.push(`${label}: ${note}`);
     console.log(`-- retry ${label}: ${note}`);
     await owner.settle();
-    approval = await owner.approve(`${label}-retry`, nonce);
+    approval = await again();
     if (approval.code === undefined && approval.taps > 1)
       throw new Error(`the passkey stage looped again, with ${approval.taps} assertions`);
   }
+
+  return approval;
+}
+
+/** The approval of a valid request gives a code, one passkey assertion and an ID token that holds the nonce. */
+async function approvedTicket(owner: Owner, sudo: SudoValues, label: string, nonce: string): Promise<string> {
+  const approval = await withRetry(
+    owner,
+    label,
+    () => owner.approve(label, nonce),
+    () => owner.approve(`${label}-retry`, nonce),
+  );
 
   expect(approval.prompt, `the prompt stage did not show: ${short(approval.shown)}`);
   expect(
@@ -622,11 +667,167 @@ async function runsAsRoot(node: TestNode, ticket: string, nonce: string): Promis
     result.code === 0 && result.stdout.trim() === "root",
     `the helper gave exit code ${result.code}, output ${JSON.stringify(result.stdout.trim())}, error ${JSON.stringify(result.stderr.trim())}`,
   );
+  await audited(node, nonce);
+}
+
+/** Waits for the audit line of the request in the syslog of the node. */
+async function audited(node: TestNode, nonce: string): Promise<void> {
   const rand = String(requestOf(nonce).rand);
   // rsyslog writes the line a moment after the helper sends it.
   await waitUntil("the audit line", 10 * SECONDS, async () =>
     (await node.authLog()).split("\n").some((line) => line.includes(`approved by ${OWNER}`) && line.includes(rand)),
   );
+}
+
+/**
+ * The product path from the hub to `sudo -n`: the real `SudoService` with the real discovery and code exchange of
+ * openid-client, the real node routes and `SudoBroker`, and the real `claude-rc sudo` command. Only the transports are
+ * short cuts. The hub reaches the node routes in process, as it does for its own node. The command talks to the broker
+ * directly instead of through the control socket. Its helper and its `sudo` run in the node container, as the session
+ * user. The redirect catcher of the browser stands in for the callback host of the hub.
+ */
+class HubRig {
+  readonly events = new NodeEvents();
+  readonly broker = new SudoBroker({ events: this.events });
+  readonly service: SudoService;
+  /** The calls of the hub to the node routes. */
+  readonly calls: { path: string; json: unknown }[] = [];
+  readonly pushes: PushMessage[] = [];
+  readonly audit: string[] = [];
+
+  constructor(sudo: SudoValues) {
+    const routes = localHostClient(sudoLocalRouter({ events: this.events, broker: this.broker }, onError), NODE_HOST);
+    const node: HostClient = {
+      call: (method, path, options) => {
+        this.calls.push({ path, json: options?.json });
+        return routes.call(method, path, options);
+      },
+      stream: () => Promise.reject(new Error("no stream in the e2e")),
+    };
+    this.service = new SudoService({
+      oidc: {
+        redirectUri: REDIRECT,
+        discover: sudoDiscover({ issuer: sudo.issuer, clientId: sudo.clientId, clientSecret: sudo.clientSecret }),
+        exchange: sudoExchange,
+      },
+      client: (hostId) => (hostId === NODE_HOST ? node : undefined),
+      names: () => Promise.resolve({ node: NODE_NAME, instance: "e2e" }),
+      push: (message) => {
+        this.pushes.push(message);
+      },
+      audit: (line) => {
+        this.audit.push(line);
+      },
+    });
+    // The node events go to the service, as the node watcher of the hub sends them.
+    this.events.subscribe((event) => {
+      const { type, ...data } = event;
+      if (type.startsWith("sudo.")) this.service.onNodeEvent(NODE_HOST, type, data);
+    });
+  }
+
+  /** The last call of the hub to a node route that ends with `op`. */
+  last(op: "link" | "ticket" | "reject"): { path: string; json: unknown } | undefined {
+    return this.calls.filter((call) => call.path.endsWith(`/${op}`)).at(-1);
+  }
+}
+
+/** What one `claude-rc sudo` run gave. */
+interface CliRun {
+  code: number;
+  stderr: string[];
+  /** The output of `sudo -n <helper> run <token>` on the node. */
+  stdout: string;
+}
+
+/** The dependencies of `claude-rc sudo` for the e2e: the helper and `sudo` run in the node container as `user`. */
+function cliDeps(rig: HubRig, user: string, stderr: string[], output: { text: string }): SudoDeps {
+  const home = `/home/${user}`;
+  return {
+    environ: { CLAUDE_RC_SSH_CONTROL: "e2e" },
+    platform: "linux",
+    runHelper: (argv) => onNode(user, argv, home),
+    canRunHelper: async () => (await onNode(user, ["sudo", ...SUDO_CHECK_ARGV], home)).code === 0,
+    userName: () => user,
+    askControl: async (_control, message, onLink) => {
+      try {
+        const { token } = await rig.broker.request(
+          {
+            instanceId: "e2e-instance",
+            nonce: String(message.nonce),
+            ...(typeof message.reason === "string" ? { reason: message.reason } : {}),
+          },
+          onLink,
+        );
+        return { ok: true, token };
+      } catch (error) {
+        throw new ExitError(error instanceof Error ? error.message : String(error), 1);
+      }
+    },
+    runSudo: async (argv) => {
+      const result = await onNode(user, ["sudo", ...argv], home);
+      output.text = result.stdout;
+      if (result.stderr.trim()) stderr.push(result.stderr.trim());
+      return result.code;
+    },
+    out: () => {},
+    err: (line) => {
+      stderr.push(line);
+    },
+  };
+}
+
+/**
+ * Runs `claude-rc sudo -- <argv>` as the session user through the hub. The owner opens the link that the hub gave to
+ * the node, and the captured redirect goes to `service.callback` with another origin, as a proxy in front of the hub
+ * would send it. Returns the command result, the link and the approval.
+ */
+async function hubRun(
+  owner: Owner,
+  rig: HubRig,
+  label: string,
+  argv: string[],
+): Promise<{ run: CliRun; link: URL; approval: Approval; callback: { ok: boolean; error?: string } }> {
+  const stderr: string[] = [];
+  const output = { text: "" };
+  const start = rig.calls.length;
+  const linkCall = () => rig.calls.slice(start).find((call) => call.path.endsWith("/link"));
+  // An object, because the callback sets the flag after this function has read it.
+  const command = { ended: false };
+  const running = sudoCommand(
+    ["--reason", `e2e ${label}`, "--", ...argv],
+    cliDeps(rig, SESSION_USER, stderr, output),
+  ).finally(() => {
+    command.ended = true;
+  });
+  const until = Date.now() + 30 * SECONDS;
+  const printed = () => stderr.some((line) => line.startsWith("waiting for approval: "));
+  while (!(linkCall() && printed()) && !command.ended && Date.now() < until) await sleep(200);
+  const sent = linkCall();
+  if (!sent)
+    throw new Error(
+      `the hub sent no link. The command said: ${stderr.join(" | ")}. The hub: ${rig.audit.join(" | ").slice(-600)}`,
+    );
+  const linkText = (sent.json as { url: string }).url;
+  expect(
+    stderr.includes(`waiting for approval: ${linkText}`),
+    `the command did not print the link of the hub: ${stderr.join(" | ")}`,
+  );
+  const link = new URL(linkText);
+  const state = link.searchParams.get("state") ?? "";
+  const approval = await withRetry(
+    owner,
+    label,
+    () => owner.approveUrl(link.href, state),
+    () => owner.approveUrl(link.href, state),
+  );
+  if (!approval.redirect) throw new Error(`no redirect came back: ${short(approval.after)}`);
+  const captured = new URL(approval.redirect);
+  // A proxy in front of the hub: the request reaches the hub on another origin. The hub must still use its redirect.
+  const behindProxy = new URL(`http://hub.internal:1${captured.pathname}${captured.search}`);
+  const callback = await rig.service.callback(behindProxy);
+  const code = await running;
+  return { run: { code, stderr, stdout: output.text }, link, approval, callback };
 }
 
 type Outcome = "ok" | "fail";
@@ -683,6 +884,49 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
     const ticket = await approvedTicket(owner, sudo, "second", nonce);
     await runsAsRoot(node, ticket, nonce);
     secondPassed = true;
+  });
+
+  // The hub cases run before the adversarial cases. The swap case leaves the browser session in a flow that loops on
+  // the passkey stage, and the next approval then needs a retry.
+  await check("the hub signs in with PKCE, and claude-rc sudo runs the ticket as root", async () => {
+    const rig = new HubRig(sudo);
+    const { run, link, approval, callback } = await hubRun(owner, rig, "hub", ["id", "-un"]);
+    expect(link.href.startsWith(`${AUTHENTIK}/application/o/authorize/`), `the link is ${link.href}`);
+    expect(link.searchParams.get("code_challenge_method") === "S256", `the link has no S256 challenge: ${link.href}`);
+    expect((link.searchParams.get("code_challenge") ?? "").length === 43, "the link has no PKCE challenge");
+    const redirect = link.searchParams.get("redirect_uri") ?? "";
+    expect(redirect === REDIRECT, `the redirect is ${redirect}`);
+    expect(approval.taps === 1, `the approval made ${approval.taps} passkey assertions, not 1`);
+    expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
+    const token = (rig.last("ticket")?.json as { token?: string } | undefined)?.token ?? "";
+    const nonce = link.searchParams.get("nonce") ?? "";
+    const claims = claimsOf(token);
+    expect(claims.iss === sudo.issuer && claims.sub === OWNER, `the ticket has iss ${String(claims.iss)}`);
+    expect(claims.nonce === nonce, "the ticket nonce is not the request");
+    expect(
+      run.code === 0 && run.stdout.trim() === "root",
+      `claude-rc sudo gave ${run.code}, output ${JSON.stringify(run.stdout.trim())}, stderr ${run.stderr.join(" | ")}`,
+    );
+    await audited(node, nonce);
+    expect(rig.service.list().length === 0, "the hub still lists the request");
+    expect(
+      rig.pushes.some((message) => message.close === true),
+      "the hub did not close the push",
+    );
+  });
+
+  await check("a request near the 4096-byte limit shows on the page, is approved and runs", async () => {
+    const program = "/usr/bin/true";
+    const probe = Buffer.from(await node.request([program, "x".repeat(3800)]), "base64url").length;
+    const long = "x".repeat(3800 + 4000 - probe);
+    const size = Buffer.from(await node.request([program, long]), "base64url").length;
+    expect(size >= 3990 && size <= 4010, `the request is ${size} bytes, not about 4000`);
+    const rig = new HubRig(sudo);
+    const { run, link, approval, callback } = await hubRun(owner, rig, "long", [program, long]);
+    expect(approval.shown.includes(long), `the page does not show the long argument: ${short(approval.shown)}`);
+    expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
+    expect(run.code === 0, `claude-rc sudo gave ${run.code}: ${run.stderr.join(" | ")}`);
+    await audited(node, link.searchParams.get("nonce") ?? "");
   });
 
   // Right after a valid approval in the same session: the regression case of the policy cache.
@@ -813,6 +1057,25 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
       await tab.close();
     }
   });
+
+  await check(
+    "the sudoers check of claude-rc sudo passes for the session user and fails for a user without the line",
+    async () => {
+      const version = (await onNode("root", ["sudo", "-V"])).stdout.split("\n")[0] ?? "";
+      const allowed = await onNode(SESSION_USER, ["sudo", ...SUDO_CHECK_ARGV], SESSION_HOME);
+      expect(allowed.code === 0, `${version}: the check failed for ${SESSION_USER}: ${allowed.stderr.trim()}`);
+      const refused = await onNode(OTHER_USER, ["sudo", ...SUDO_CHECK_ARGV], `/home/${OTHER_USER}`);
+      expect(refused.code !== 0, `${version}: the check passed for ${OTHER_USER}, who has no sudoers line`);
+      // The real command stops before the hub hears of the request.
+      const rig = new HubRig(sudo);
+      const stderr: string[] = [];
+      const code = await sudoCommand(["--", "id", "-un"], cliDeps(rig, OTHER_USER, stderr, { text: "" }));
+      const message = `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${OTHER_USER}`;
+      expect(code === 1 && stderr.join("\n") === message, `the command gave ${code}: ${stderr.join(" | ")}`);
+      expect(rig.calls.length === 0 && rig.service.list().length === 0, "the hub heard of the request");
+    },
+    false,
+  );
 
   return outcomes;
 }

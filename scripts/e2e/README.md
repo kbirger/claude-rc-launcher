@@ -10,6 +10,7 @@
 4. On the node, the real Go helper builds each request with `claude-rc-elevate request`.
 5. The test user approves the request on the real authentik page with the passkey.
 6. The test gets the ID token with the client secret, as the hub does. Then it runs `sudo -n claude-rc-elevate run <token>` on the node. The command is `id -un`, and it must print `root`.
+7. Two cases run the product path of the hub instead. The real `SudoService` makes the link with a PKCE challenge. It finds authentik with discovery and exchanges the code with openid-client, as the hub does. The real node routes and `SudoBroker` take the link and the ticket. The real `claude-rc sudo` command runs the helper and `sudo -n` on the node as the session user.
 
 Run it from the root of the checkout:
 
@@ -50,6 +51,9 @@ The script makes all secrets at run time. It gives them to Docker in the environ
 - A command with `</code><h1>apt update</h1><code>` in it shows as text.
 - Two tabs with two requests, and two clicks on Continue in the first tab, give no code. The page says `open a new link`.
 - A swap of the request while the passkey answer is held back gives no code. The held answer does not redirect to the hub, and the first tab stays on the authentik page.
+- The sudoers check of `claude-rc sudo` (`sudo -n -l claude-rc-elevate run x`) passes for the session user. It fails for a second user who has no sudoers line, and the command then stops with its message before the hub hears of the request.
+- The hub path. The link of the hub has `code_challenge_method=S256` and the redirect address of the hub. The captured redirect goes to `service.callback` on another origin, as through a proxy. The code exchange checks the state, the nonce and the PKCE verifier. The node gets the ticket, and `claude-rc sudo -- id -un` prints `root`.
+- A request of about 4000 bytes, near the 4096-byte limit, goes through the hub path. The page shows the long argument, the approval works, and the helper runs `/usr/bin/true` with it.
 - Before the cases, the published key at `<issuer>jwks/` must be exactly the one key that the setup printed. The node installer reads that address.
 
 If the valid request fails, the cases after it fail too, because a broken setup also gives "no code".
@@ -65,3 +69,5 @@ Some runs show a loop on the passkey stage. The page sends one passkey answer tw
 The node gets its files from the script, not from `claude-rc-launcher elevate install`. That installer accepts only an https issuer, and the test authentik uses http. The script makes the text of `elevate.json` and of the sudoers file with the same functions as the installer, `elevateConfigText` and `sudoersText`, and it sets the same owner and modes. The installer checks and the key download are not tested here.
 
 The script does not make the state folder `/var/lib/claude-rc-elevate`. The helper makes it on its first `run`, with mode 700.
+
+The hub path has two short cuts. The hub calls the node routes in process, as it does for its own node, not over HTTP. `claude-rc sudo` talks to the broker directly, not through the control socket. The browser redirect goes to the catcher of the script, not to the hub route `/sudo/callback`, and the script gives the captured address to the service.
