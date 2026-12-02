@@ -4,3 +4,22 @@ export { SudoBroker } from "./node/SudoBroker";
 export type { SudoRequestInput } from "./node/SudoBroker";
 export { SUDO_SKILL, SUDO_SKILL_DIR } from "./node/skill";
 export type { SudoNodeOptions } from "./node/types";
+export {
+  ELEVATE_CONFIG_PATH,
+  ELEVATE_FIXED_PATH,
+  ELEVATE_HELPER_PATH,
+  ELEVATE_STATE_DIR,
+  ELEVATE_SUDOERS_PATH,
+  ElevateError,
+  ElevateInstaller,
+} from "./node/ElevateInstaller";
+export type {
+  ElevateInstallOptions,
+  ElevateMachine,
+  ElevateStat,
+  ElevateStatus,
+  ElevateUi,
+  FileStatus,
+  InstalledFile,
+  VisudoResult,
+} from "./node/ElevateInstaller";

@@ -106,6 +106,45 @@ An update of the binary does not install the drop-in. On a hub or a node from be
 sudo claude-rc-launcher sshd-dropin install
 ```
 
+### The sudo node files
+
+Sudo approval lets a session run one command as root after the owner approves that exact command on the phone. Read [Sudo approval](security.md#sudo-approval) for the guarantee and the limits. A node needs four files for it. All belong to root:
+
+- `/usr/local/libexec/claude-rc-elevate` (mode 755) is the helper. It is a small Go program that sudo starts.
+- `/etc/claude-rc/elevate.json` (mode 644) holds the node name, the issuer, the client id, the public key of the sudo application, the approvers, the run-as users and the fixed `PATH`. It holds no secret.
+- `/var/lib/claude-rc-elevate/` (mode 700) holds the list of used numbers.
+- `/etc/sudoers.d/claude-rc-elevate` (mode 440) has one line for each session user.
+
+The launcher writes them with one command. Run it as root:
+
+```sh
+sudo claude-rc-launcher elevate install \
+  --issuer https://auth.example.com/application/o/claude-rc-sudo/ \
+  --client-id <client id> \
+  --user alice --approver <authentik username> \
+  --key-fingerprint <sha256>
+```
+
+- `--issuer` and `--client-id` name the sudo application. The authentik setup script prints both. The issuer must use https.
+- `--user` names a session user. Repeat the flag for more users. Each user gets one sudoers line.
+- `--approver` names an authentik user who can approve. Repeat the flag for more approvers.
+- `--runas` names a user that a command can run as. Repeat the flag for more users. The default is `root`.
+- `--node-name` sets the node name. The default is the hostname. A ticket works only on the node that it names.
+- `--helper <file>` takes the helper from a file. Without it, the command downloads `claude-rc-elevate-linux-<arch>` from the release of the same version and checks it against `SHA256SUMS`. A dev build or a test build is not a release, so it needs `--helper`.
+- The command gets the public key from the issuer directly over https. It reads `/.well-known/openid-configuration`, then the `jwks_uri` on the same host. It accepts exactly one EC P-256 signing key. `--key-file <path>` takes the key from a file instead. The file holds a JWK set or one JWK.
+- The command prints `sudo key fingerprint: <sha256>`. Compare it with the line that the authentik setup script printed. Pass the value with `--key-fingerprint`, or add `--interactive` and answer the question. Without one of the two, the command stops and writes nothing.
+
+The names are checked before anything is written. A session user and a run-as user must match `^[a-z_][a-z0-9_-]*[$]?$` and have at most 32 characters. The helper reads users from `/etc/passwd` and `/etc/group` only, because the release build uses no C library. A user from LDAP or sssd cannot be a session user or a run-as user.
+
+The command writes each file to a temporary file, sets the mode, and renames it. It checks the sudoers file with `visudo -cf` first. If `visudo` refuses the file, the command writes nothing and exits with 1. The sudoers file moves last, so a failed install never leaves a sudo right without a helper.
+
+```sh
+sudo claude-rc-launcher elevate status
+sudo claude-rc-launcher elevate remove
+```
+
+`status` prints each file with its mode and owner, the node name, the key id and whether `visudo -c` passes. It exits with 1 when a file is missing or wrong. `remove` deletes the four paths and removes the sudoers file first.
+
 ## Windows node
 
 A Windows machine can be a node that a hub controls. It cannot be a hub. The service runs the node binary through

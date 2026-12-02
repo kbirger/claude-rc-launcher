@@ -5,7 +5,7 @@ import { ConfigError } from "./config/parse";
 import type { Config } from "./config/parse";
 import { startHub } from "./hubmain";
 import { startNode } from "./nodemain";
-import { LINUX_CONFIG_DEFAULTS, linuxDriver, sshdDropinMain } from "./platform/linux";
+import { elevateMain, LINUX_CONFIG_DEFAULTS, linuxDriver, sshdDropinMain } from "./platform/linux";
 import { runNudgeSend } from "./sessions/nudge";
 import { VERSION } from "./shared/version";
 
@@ -38,6 +38,11 @@ if (process.argv[2] === "authentik-setup") {
 if (process.argv[2] === "sshd-dropin") {
   // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
   process.exit(await sshdDropinMain(process.argv[3]));
+}
+
+if (process.argv[2] === "elevate") {
+  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
+  process.exit(await elevateMain(process.argv.slice(3)));
 }
 
 let cfg: Config;
