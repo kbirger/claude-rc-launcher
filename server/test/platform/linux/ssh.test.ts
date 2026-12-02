@@ -598,6 +598,20 @@ describe("the skill of the node", () => {
     await ssh.stop();
   });
 
+  test("the sudo skill goes only to users of instances with sudoRequests on, and the ssh skill is unchanged", async () => {
+    const calls: string[] = [];
+    const { ssh } = build([instance(ID1, false, "alice", true), instance(ID2, true)], {
+      deploySkill: (user, dir) => {
+        calls.push(`${dir ?? "ssh-access"}:${user.name}`);
+        return Promise.resolve("written");
+      },
+    });
+    await ssh.start();
+    await ssh.skillsSettled();
+    expect(calls.sort()).toEqual(["ssh-access:alice", "ssh-access:svc", "sudo-access:alice"]);
+    await ssh.stop();
+  });
+
   test("under test the default deployer is refused, so that no test writes into a real home", () => {
     expect(() =>
       createLinuxSsh({ cfg, instances: fakeInstances([]).instances, events: new NodeEvents(), dir }),

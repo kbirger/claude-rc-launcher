@@ -79,7 +79,12 @@ export interface SkillDeps {
   content?: string;
   /** Whether this process runs as root. Default: the uid is 0. */
   isRoot?: () => boolean;
+  /** The name of the skill folder below `.claude/skills`. Default: `ssh-access`. */
+  dir?: string;
 }
+
+/** The skill folder of the SSH skill. */
+export const SSH_SKILL_DIR = "ssh-access";
 
 const RUN_TIMEOUT_MS = 30_000;
 /** The PATH of the script. The script runs as the user, but its tools never come from a folder of the user. */
@@ -116,7 +121,7 @@ const SCRIPT = String.raw`set -eu
 umask 022
 root="$HOME/.claude"
 skills="$root/skills"
-dir="$skills/ssh-access"
+dir="$skills/$1"
 file="$dir/SKILL.md"
 check() {
   for p in "$root" "$skills" "$dir" "$file"; do
@@ -125,7 +130,7 @@ check() {
   if [ -e "$file" ] && [ ! -f "$file" ]; then echo "refused: $file is not a file" >&2; exit 3; fi
 }
 check
-if [ "$1" = read ]; then
+if [ "$2" = read ]; then
   if [ -e "$file" ]; then echo present; cat "$file"; else echo absent; fi
   exit 0
 fi
@@ -148,8 +153,8 @@ function firstLine(text: string): string {
   return text.trim().split("\n")[0] ?? "";
 }
 
-async function runScript(user: SkillUser, run: Runner, mode: "read" | "write", stdin?: string) {
-  const command = asUser(user, "sh", ["-c", SCRIPT, "sh", mode]);
+async function runScript(user: SkillUser, run: Runner, dir: string, mode: "read" | "write", stdin?: string) {
+  const command = asUser(user, "sh", ["-c", SCRIPT, "sh", dir, mode]);
   const result = await run(command.cmd, command.args, {
     env: { ...command.env, PATH: SCRIPT_PATH },
     ...(stdin === undefined ? {} : { stdin }),
@@ -162,8 +167,8 @@ async function runScript(user: SkillUser, run: Runner, mode: "read" | "write", s
 }
 
 /** The node switches to the user: the script reads, TypeScript decides, the script writes. */
-async function viaRunner(user: SkillUser, content: string, run: Runner): Promise<SkillResult | Verdict> {
-  const output = await runScript(user, run, "read");
+async function viaRunner(user: SkillUser, content: string, run: Runner, dir: string): Promise<SkillResult | Verdict> {
+  const output = await runScript(user, run, dir, "read");
   const newline = output.indexOf("\n");
   const status = newline < 0 ? output.trim() : output.slice(0, newline);
 
@@ -174,7 +179,7 @@ async function viaRunner(user: SkillUser, content: string, run: Runner): Promise
     throw new Error(`unexpected answer: ${firstLine(output)}`);
   }
 
-  const answer = (await runScript(user, run, "write", content)).trim().split("\n").pop();
+  const answer = (await runScript(user, run, dir, "write", content)).trim().split("\n").pop();
   if (answer === "written") return "written";
   throw new Error(`unexpected answer: ${answer ?? ""}`);
 }
@@ -196,10 +201,10 @@ async function ensureFolder(path: string): Promise<void> {
 }
 
 /** The node runs as the user itself: plain Node calls, with a check for a link at each part of the path. */
-async function direct(home: string, content: string): Promise<SkillResult | Verdict> {
+async function direct(home: string, content: string, skillDir: string): Promise<SkillResult | Verdict> {
   const root = join(home, ".claude");
   const skills = join(root, "skills");
-  const dir = join(skills, "ssh-access");
+  const dir = join(skills, skillDir);
   const file = join(dir, "SKILL.md");
 
   const info = await lstat(file).catch((caught: unknown) => {
@@ -250,28 +255,31 @@ export async function ensureSkill(user: SkillUser, deps: SkillDeps): Promise<Ski
     });
   const content = deps.content ?? SSH_SKILL;
   const isRoot = deps.isRoot ?? (() => process.getuid?.() === 0);
+  const dir = deps.dir ?? SSH_SKILL_DIR;
+  const label = dir.replace(/-access$/, "");
 
   try {
+    if (!/^[a-z][a-z-]*$/.test(dir)) throw new Error(`the skill folder name ${dir} is not allowed`);
     if (!isAbsolute(user.home)) throw new Error(`the home ${user.home} is not an absolute path`);
     const switching = user.uid !== undefined && user.gid !== undefined;
     // A root node that has no uid to switch to must never write by path: the folders belong to the user.
     if (!switching && isRoot()) throw new Error("the node runs as root and has no user to switch to");
-    const result = switching ? await viaRunner(user, content, deps.run) : await direct(user.home, content);
-    const where = `${user.home}/.claude/skills/ssh-access/SKILL.md`;
+    const result = switching ? await viaRunner(user, content, deps.run, dir) : await direct(user.home, content, dir);
+    const where = `${user.home}/.claude/skills/${dir}/SKILL.md`;
 
     if ((result === "foreign" || result === "edited") && !reported.has(`${result}:${user.home}`)) {
       reported.add(`${result}:${user.home}`);
       log(
         result === "foreign"
-          ? `ssh skill for ${user.name}: ${where} is not managed by the launcher, left as it is`
-          : `ssh skill for ${user.name}: ${where} was edited, left as it is; delete it to get the new version`,
+          ? `${label} skill for ${user.name}: ${where} is not managed by the launcher, left as it is`
+          : `${label} skill for ${user.name}: ${where} was edited, left as it is; delete it to get the new version`,
       );
     }
 
     return result === "foreign" || result === "edited" ? "kept-foreign" : result === "update" ? "written" : result;
   } catch (error) {
     log(
-      `ssh skill for ${user.name}: cannot install: ${error instanceof Error ? error.message : String(error)}; will retry at the next instance change`,
+      `${label} skill for ${user.name}: cannot install: ${error instanceof Error ? error.message : String(error)}; will retry at the next instance change`,
     );
 
     return "failed";
