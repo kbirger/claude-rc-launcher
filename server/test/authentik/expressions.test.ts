@@ -101,7 +101,7 @@ const PARAGRAPH_SEPARATOR = String.fromCodePoint(0x2029);
 /** The JSON escape of a character, as Go writes it in the canonical request and Python writes it in the page. */
 const jsonEscape = (char: string) => "\\u" + defined(char.codePointAt(0)).toString(16).padStart(4, "0");
 
-describe.skipIf(!python)("sudo expressions (skipped: python3 is not on the PATH)", () => {
+describe.skipIf(!python)(python ? "sudo expressions" : "sudo expressions (skipped: python3 is not on the PATH)", () => {
   test("the vectors hold valid requests, among them one with U+2028", () => {
     expect(valid.length).toBeGreaterThanOrEqual(3);
     expect(valid.some((vector) => vector.requestJson.includes(jsonEscape(LINE_SEPARATOR)))).toBe(true);
