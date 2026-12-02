@@ -14,6 +14,14 @@ bun run --cwd web dev           # Vite dev server for the UI (proxies /api and /
 bun run build                   # web build, embed, bun build --compile -> dist/claude-rc-launcher
 ```
 
+The sudo helper is a small Go program in `elevate/`. Go builds it, and the Go version is pinned in
+`elevate/go.mod`. You only need Go to work on the helper. To check it, run these two commands in `elevate/`:
+
+```sh
+go vet ./...
+go test ./...
+```
+
 `bun run build` writes the generated file `server/src/web/embedded.ts`. Before the server layout move it was
 `server/src/embedded.ts`. The build deletes that old file, and Git and ESLint still ignore it.
 

@@ -1,0 +1,71 @@
+{
+  "now": 1700000000,
+  "vectors": [
+    {
+      "name": "valid-simple",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/apt-get\",\"install\",\"-y\",\"jq\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": true,
+      "error": ""
+    },
+    {
+      "name": "valid-special-chars",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/bin/echo\",\"</code><h1>x</h1>\",\"é\",\"a\\nb\",\"a\u202eb\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": true,
+      "error": ""
+    },
+    {
+      "name": "duplicate-key",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/id\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300,\"exp\":1700000300}",
+      "valid": false,
+      "error": "canonical"
+    },
+    {
+      "name": "unknown-key",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/id\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300,\"x\":1}",
+      "valid": false,
+      "error": "unknown field"
+    },
+    {
+      "name": "key-order",
+      "requestJson": "{\"node\":\"aihub\",\"v\":1,\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/id\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": false,
+      "error": "canonical"
+    },
+    {
+      "name": "spaces",
+      "requestJson": "{\"v\": 1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/id\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": false,
+      "error": "canonical"
+    },
+    {
+      "name": "relative-program",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"apt-get\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": false,
+      "error": "absolute"
+    },
+    {
+      "name": "empty-argv",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": false,
+      "error": "argv"
+    },
+    {
+      "name": "short-rand",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/id\"],\"rand\":\"MDEyMzQ1Njc\",\"exp\":1700000300}",
+      "valid": false,
+      "error": "rand"
+    },
+    {
+      "name": "too-big",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/id\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": false,
+      "error": "4096"
+    },
+    {
+      "name": "v2",
+      "requestJson": "{\"v\":2,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/id\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": false,
+      "error": "version"
+    }
+  ]
+}
