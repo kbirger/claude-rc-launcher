@@ -19,6 +19,7 @@ import { HostRegistry } from "./hosts/HostRegistry";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { createNodeWatchers } from "./hosts/nodewatcher";
 import { instanceCloner } from "./instances/cloner";
+import { refreshDaemonUnits } from "./instances/daemonrefresh";
 import type { PlatformDriver } from "./platform/driver";
 import { PushService } from "./push/PushService";
 import { logToken, rolesFrom } from "./roles";
@@ -429,6 +430,8 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
   });
   // The folders of the instances that opted in get their sockets now, and the broker gets the targets of `local`.
   await localSsh.start();
+  // The hub is a host with instances too. A daemon unit with an older text gets the text of today, in the background.
+  const daemonRefresh = refreshDaemonUnits(instances);
 
   if (localSsh.client) {
     ssh.onNodeOnline(LOCAL_HOST).catch((error: unknown) => {
@@ -456,8 +459,9 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
       // The grant store holds unlocked keys: end every grant, so that the keys are destroyed.
       sshGrants.endWhere(() => true, "hub-restart");
       offLocalSsh();
-      // It resets the grant routes of `local` (every agent socket closes), then closes the control sockets.
-      void localSsh.stop().catch(() => {});
+      // It resets the grant routes of `local` (every agent socket closes), then closes the control sockets. It waits for
+      // the refresh of the daemon units first, which never rejects.
+      void daemonRefresh.then(() => localSsh.stop()).catch(() => {});
       offRecord();
       stopping.abort();
       watchers.stop();

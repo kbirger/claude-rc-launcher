@@ -121,8 +121,6 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   let skillChain: Promise<void> = Promise.resolve();
   /** The sshd check of the start. It runs in the background: a slow `sshd -T` must not delay the listener. */
   let sshdCheck: Promise<void> = Promise.resolve();
-  /** The refresh of the daemon units at the start. It runs in the background, like the sshd check. */
-  let daemonRefresh: Promise<void> = Promise.resolve();
   /** The version of the skill that each user got in this process. A failure is not recorded, so the next reconcile tries again. */
   const skillDone = new Map<string, string>();
   const skillText = options.skillContent ?? (() => SSH_SKILL);
@@ -253,15 +251,6 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
     }
   }
 
-  /** Refreshes the daemon units of the instances, when they have them. It never throws: a failure is one log line. */
-  async function refreshDaemonUnits(): Promise<void> {
-    try {
-      await options.instances.refreshDaemonUnits?.(log);
-    } catch (error) {
-      log(`daemon units: cannot refresh: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
   /** One reconcile at a time. It never throws: a failure is one log line. */
   const { sync, settled } = serialSync(reconcile, log);
 
@@ -300,14 +289,10 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
       await sync();
       // checkSshd never throws, so nobody needs to wait for it.
       sshdCheck = checkSshd();
-      // A node that wrote a daemon unit with an older text gets the text of today. A unit loops after an update of
-      // Claude Code without it. Nothing restarts: systemd reads the new text at the next start of the unit.
-      daemonRefresh = refreshDaemonUnits();
     },
     async stop() {
       await settled();
       await sshdCheck;
-      await daemonRefresh;
 
       for (const [id, control] of controls) {
         controls.delete(id);

@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
-import { mkdtemp, readdir, readFile, writeFile, rm, mkdir, stat, unlink } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile, rm, mkdir, stat, unlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../../src/config/parse";
@@ -1237,10 +1237,11 @@ describe("background daemon", () => {
     const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
     expect(sysCalls).toEqual(["daemon-reload", `restart ${daemonUnit}`, `start ${daemonUnit}`]);
     expect(await readdir(dir)).toEqual([daemonUnit]);
-    // The same content again: no write, no reload, no restart.
+    // The same content again: no write, no reload, no restart. The fake show has no main start time.
     calls = [];
     expect(await service.ensureDaemon()).toEqual({ ok: true });
     expect(calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "))).toEqual([
+      `show --timestamp=unix -p ActiveState,ExecMainStartTimestamp,NeedDaemonReload ${daemonUnit}`,
       `start ${daemonUnit}`,
     ]);
   });
@@ -1475,6 +1476,10 @@ describe("refreshDaemonUnits at the start of the node", () => {
     expect(calls).toEqual([]);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(aliceUnit);
+    // The line says what to do: keep the unit through a background session, or remove it.
+    expect(lines[0]).toContain("background session");
+    expect(lines[0]).toContain(`systemctl disable --now ${aliceUnit}`);
+    expect(lines[0]).toContain(join(dir, aliceUnit));
   });
 
   test("a unit of an instance user that is gone from passwd is left alone, with one log line", async () => {
@@ -1549,5 +1554,92 @@ describe("refreshDaemonUnits at the start of the node", () => {
     await writeFile(join(dir, "claude-rc-daemon-root.service"), "stale");
     await refresher().refreshDaemonUnits(log);
     expect(calls.map((call) => `${call.cmd} ${call.args.join(" ")}`)).toEqual(["systemctl daemon-reload"]);
+  });
+
+  describe("ensureDaemon after the unit file was written", () => {
+    const FOREGROUND = "pid: 5\norigin:  foreground\n";
+    const isStatus = (args: string[]) => args.includes("daemon") && args.includes("status");
+    /** A whole second, as `systemctl show --timestamp=unix` gives it. */
+    const WRITTEN = 2_000_000_000;
+    const noShow = () => sysCalls().filter((line) => !line.startsWith("show"));
+
+    /** The fake answers the show of the daemon unit with these values. */
+    function daemonShows(values: { active?: string; mainStart?: number; needReload?: boolean }): void {
+      hook = (_cmd, args) => {
+        if (isStatus(args)) return { code: 0, stdout: FOREGROUND, stderr: "" };
+        if (!args.some((arg) => arg.includes("ExecMainStartTimestamp"))) return undefined;
+        const stdout = [
+          `ActiveState=${values.active ?? "active"}`,
+          `ExecMainStartTimestamp=${values.mainStart === undefined ? "" : `@${values.mainStart}`}`,
+          `NeedDaemonReload=${values.needReload ? "yes" : "no"}`,
+          "",
+        ].join("\n");
+        return { code: 0, stdout, stderr: "" };
+      };
+    }
+
+    const writtenAt = (seconds: number) => utimes(join(dir, serviceUnit), seconds, seconds);
+    const ensure = () => refresher({}, { sleep: () => Promise.resolve() }).ensureDaemon();
+
+    test("after a refresh, the next background start reloads and restarts the daemon that runs the old text", async () => {
+      await writeFile(join(dir, serviceUnit), older(serviceText));
+      await refresher().refreshDaemonUnits(log);
+      expect(sysCalls()).toEqual(["daemon-reload"]);
+      // The daemon started an hour before the refresh wrote the file.
+      const written = Math.floor((await stat(join(dir, serviceUnit))).mtimeMs / 1000);
+      daemonShows({ mainStart: written - 3600 });
+      calls = [];
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual(["daemon-reload", `restart ${serviceUnit}`, `start ${serviceUnit}`]);
+      expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(serviceText);
+    });
+
+    test("NeedDaemonReload=yes reloads and restarts, also when the daemon is newer than the file", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN);
+      daemonShows({ mainStart: WRITTEN + 60, needReload: true });
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual(["daemon-reload", `restart ${serviceUnit}`, `start ${serviceUnit}`]);
+    });
+
+    test("a daemon that started after the file was written is not restarted", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN);
+      daemonShows({ mainStart: WRITTEN + 60 });
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual([`start ${serviceUnit}`]);
+    });
+
+    test("a daemon that started in the same second as the write is not restarted", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN + 0.7);
+      daemonShows({ mainStart: WRITTEN });
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual([`start ${serviceUnit}`]);
+    });
+
+    test("an inactive unit, or one without a main start time, is only started", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN);
+      daemonShows({ active: "inactive", mainStart: WRITTEN - 3600 });
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual([`start ${serviceUnit}`]);
+      calls = [];
+      daemonShows({});
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual([`start ${serviceUnit}`]);
+    });
+
+    test("a failed restart of a stale daemon answers 502 and leaves the file as it is", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN);
+      daemonShows({ mainStart: WRITTEN - 3600 });
+      const shows = hook;
+      hook = (cmd, args, opts) =>
+        args[0] === "restart" ? { code: 1, stdout: "", stderr: "" } : shows?.(cmd, args, opts);
+      expect(await ensure()).toEqual({ ok: false, status: 502, error: "The daemon unit did not start." });
+      expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(serviceText);
+      expect(noShow()).toEqual(["daemon-reload", `restart ${serviceUnit}`]);
+    });
   });
 });

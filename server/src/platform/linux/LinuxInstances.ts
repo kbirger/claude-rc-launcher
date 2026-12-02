@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../../config";
 import {
@@ -225,8 +225,9 @@ export class LinuxInstances implements Instances {
 
   /**
    * Rewrites each daemon unit file that exists and differs from the unit that `ensureDaemon` would write today, then runs
-   * one daemon-reload. It never creates a unit and never starts, stops or restarts one: a running daemon keeps running,
-   * and systemd uses the new text at the next start of the unit. Only the unit of the service user or of the user of an
+   * one daemon-reload. It never creates a unit and never starts, stops or restarts one: a running daemon keeps running.
+   * systemd uses the new text at the next start of the unit, and the next `ensureDaemon` restarts a daemon that started
+   * before the file was written. Only the unit of the service user or of the user of an
    * instance is refreshed. It never throws: each failure is one line to `log`.
    */
   async refreshDaemonUnits(log: (line: string) => void): Promise<void> {
@@ -252,7 +253,11 @@ export class LinuxInstances implements Instances {
       const user = DAEMON_UNIT_FILE_RE.exec(file)?.[1] ?? "";
 
       if (!users.has(user)) {
-        log(`daemon unit ${file}: left as it is, because ${user} is not the service user or the user of an instance`);
+        log(
+          `daemon unit ${file}: left as it is, because ${user} is not the service user or the user of an instance. ` +
+            `To keep it, start a background session in an instance of ${user}, and the node rewrites the unit. ` +
+            `If nobody needs it, run systemctl disable --now ${file}, then delete ${join(this.cfg.unitDir, file)}.`,
+        );
         continue;
       }
 
@@ -345,14 +350,17 @@ export class LinuxInstances implements Instances {
         await unlink(file).catch(() => {});
         return notStarted();
       }
-    } else if (old !== content) {
-      // A changed claude program, PATH or template. KillMode=process keeps the background sessions over the restart.
+    } else if (old !== content || (await this.daemonIsStale(unit, file, timeout))) {
+      // A changed claude program, PATH or template, or a daemon that runs an older text of the file. The refresh at the
+      // start of the node writes the file but never restarts, so this is where its text takes effect.
+      // KillMode=process keeps the background sessions over the restart.
       const reloaded = await this.sysctl(["daemon-reload"], timeout);
       const restarted = reloaded.code === 0 ? await this.sysctl(["restart", unit], timeout) : reloaded;
 
       if (restarted.code !== 0) {
-        // Put the old bytes back, so that the next call sees the difference and tries again.
-        await this.replaceFile(file, old).catch(() => {});
+        // Put the old bytes back, so that the next call sees the difference and tries again. For a stale daemon the bytes
+        // are the same, and the next call sees the same older start time and tries again.
+        if (old !== content) await this.replaceFile(file, old).catch(() => {});
         return notStarted();
       }
     }
@@ -379,6 +387,32 @@ export class LinuxInstances implements Instances {
     }
 
     return fail(502, "The daemon unit runs, but the daemon did not answer.");
+  }
+
+  /**
+   * Whether the daemon of the unit runs an older definition than the unit file. That is so when systemd needs a reload, or
+   * when the main process of an active unit started before the file was last written. An inactive unit, or one without
+   * a main start time, is not stale: the `start` that follows reads the file anyway.
+   */
+  private async daemonIsStale(unit: string, file: string, timeout: { timeoutMs: number }): Promise<boolean> {
+    const shown = await this.sysctl(
+      ["show", "--timestamp=unix", "-p", "ActiveState,ExecMainStartTimestamp,NeedDaemonReload", unit],
+      timeout,
+    );
+    if (shown.code !== 0) return false;
+    const values = showValues(shown.stdout);
+    if (values.NeedDaemonReload === "yes") return true;
+    if (values.ActiveState !== "active") return false;
+    const started = parseUnixTimestamp(values.ExecMainStartTimestamp);
+    if (started === null) return false;
+    const written = await stat(file).then(
+      (info) => info.mtimeMs,
+      () => undefined,
+    );
+    if (written === undefined) return false;
+    // systemd gives whole seconds. A start in the same second as the write counts as newer, so that a daemon that
+    // started just after its unit was written does not restart.
+    return Date.parse(started) < Math.floor(written / 1000) * 1000;
   }
 
   private sysctl(args: string[], options?: { timeoutMs: number }) {
