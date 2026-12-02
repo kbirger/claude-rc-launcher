@@ -201,7 +201,7 @@ export async function nodeSetup(options: {
   const { out } = options;
   const flags = options.flags.interactive ? await askSudoValues(options) : options.flags;
   const usage =
-    "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--interactive] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file>]";
+    "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--interactive] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file> [--sudo-fix-sudoers]]";
   const nf = nodeFlags(flags, usage, urlHost(flags.url));
   const elevateArgs = sudoElevateArgs(flags);
   const wildcard = nf.listen === "0.0.0.0" || nf.listen === "::";
@@ -449,9 +449,19 @@ async function askSudoValues(options: {
     }
   }
 
+  // Only root reads /etc/sudoers, so the question comes before the install finds out whether the line is missing.
+  const fixSudoers =
+    flags["sudo-fix-sudoers"] ??
+    /^y(es)?$/i.test(
+      await text(
+        "If /etc/sudoers does not read /etc/sudoers.d, may the install add the include line? A backup is kept. [y/N]",
+      ),
+    );
+
   return {
     ...flags,
     sudo: true,
+    ...(fixSudoers ? { "sudo-fix-sudoers": true } : {}),
     ...(issuer ? { "sudo-issuer": issuer } : {}),
     ...(clientId ? { "sudo-client-id": clientId } : {}),
     "sudo-user": users,
@@ -489,6 +499,7 @@ export function sudoElevateArgs(flags: Flags): string[] | undefined {
       return Array.isArray(value) ? value.length > 0 : value !== undefined;
     });
     if (stray) throw new ExitError(`--${stray} needs --sudo`, 1);
+    if (flags["sudo-fix-sudoers"]) throw new ExitError("--sudo-fix-sudoers needs --sudo", 1);
     return undefined;
   }
 
@@ -513,6 +524,7 @@ export function sudoElevateArgs(flags: Flags): string[] | undefined {
     ...users.flatMap((user) => ["--user", user]),
     ...approvers.flatMap((approver) => ["--approver", approver]),
     ...(fingerprint === undefined ? ["--key-file", keyFile ?? ""] : ["--key-fingerprint", fingerprint]),
+    ...(flags["sudo-fix-sudoers"] ? ["--fix-sudoers"] : []),
   ];
 }
 

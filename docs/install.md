@@ -137,6 +137,22 @@ sudo claude-rc-launcher elevate install \
 
 The names are checked before anything is written. A session user and a run-as user must match `^[a-z_][a-z0-9_-]*[$]?$` and have at most 32 characters. The helper reads users from `/etc/passwd` and `/etc/group` only, because the release build uses no C library. A user from LDAP or sssd cannot be a session user or a run-as user.
 
+Before it reads the helper or the key, the command checks the machine. It stops and changes nothing if one of these checks fails. One message lists every failed check.
+
+- The CPU is x64 or arm64, because the release has a helper for these two only.
+- `sudo` 1.8.0 or later is installed, and so is `visudo`.
+- `/dev/log` is a socket. The helper refuses to run a command when it cannot write its audit line, so the node needs systemd-journald or a syslog daemon.
+- Each `--user` and each `--runas` user is in `/etc/passwd`. The group of each run-as user is in `/etc/group`.
+- `/usr/local/libexec`, `/etc` and `/var/lib` can be written. A read-only system, such as Fedora Silverblue or NixOS, fails here.
+
+Sudo must also read `/etc/sudoers.d`, or the sudoers line of the install has no effect. Most systems have the line `@includedir /etc/sudoers.d` or `#includedir /etc/sudoers.d` in `/etc/sudoers`. Note that `#includedir` is a directive, not a comment. If the line is missing, the command does this:
+
+- With `--fix-sudoers`, it adds the line to `/etc/sudoers`. It writes `@includedir` for sudo 1.9.1 or later and `#includedir` for older versions.
+- With `--interactive`, it asks first.
+- Without either flag, it stops and changes nothing.
+
+The command names the files in `/etc/sudoers.d` that sudo starts to read once the line is there, because sudo ignores them today. It checks the new `/etc/sudoers` with `visudo -cf`, which also reads the included files, and it keeps the old file as `/etc/sudoers.bak-claude-rc-<time>`. It adds the line only after the key is confirmed. `elevate status` reports whether `/etc/sudoers` reads `/etc/sudoers.d`.
+
 The command writes each file to a temporary file, sets the mode, and renames it. It checks the sudoers file with `visudo -cf` first. If `visudo` refuses the file, the command writes nothing and exits with 1. The sudoers file moves last, so a failed install never leaves a sudo right without a helper.
 
 ```sh
@@ -178,8 +194,9 @@ sudo deploy/install-binary.sh --service --node \
 
 - `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. They pass to `claude-rc-launcher elevate install`. A missing value stops the script with exit code 2.
 - A `--sudo-*` flag without `--sudo` is an error. A hub refuses `--sudo-issuer`, `--sudo-client-id` and the two key flags, because it takes them from the setup output.
+- `--sudo-fix-sudoers` passes `--fix-sudoers` to `elevate install`, on a hub and on a node. See [The sudo node files](#the-sudo-node-files).
 
-Add `--interactive` to answer questions instead. On a hub, the script asks `Set up authentik now? [y/N]`, then the address of authentik, the address of the hub, the admin user and the token. It reads the token without an echo. Then it asks `Set up sudo approval for sessions? [y/N]`. On a node, it asks `Set up sudo approval on this node? [y/N]` and the sudo values. A flag that you gave is not asked again. Without a terminal, the script stops with `--interactive needs a terminal`.
+Add `--interactive` to answer questions instead. On a hub, the script asks `Set up authentik now? [y/N]`, then the address of authentik, the address of the hub, the admin user and the token. It reads the token without an echo. Then it asks `Set up sudo approval for sessions? [y/N]`. On a node, it asks `Set up sudo approval on this node? [y/N]` and the sudo values. When `/etc/sudoers` does not read `/etc/sudoers.d`, both ask whether to add the include line. A flag that you gave is not asked again. Without a terminal, the script stops with `--interactive needs a terminal`.
 
 `SKIP_SYSTEMCTL=1` does not skip these steps. The tests use a fake binary that records its arguments. The variables `AUTHENTIK_SETUP_TIMEOUT` (default 180) and `ELEVATE_TIMEOUT` (default 60) set the time limits in seconds. An older binary has no `authentik-setup` and no `elevate` command, and it starts the server instead. The time limit stops it, so the install does not hang.
 

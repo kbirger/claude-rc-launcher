@@ -49,6 +49,7 @@ export interface Flags {
   "sudo-approver"?: string[];
   "sudo-key-fingerprint"?: string;
   "sudo-key-file"?: string;
+  "sudo-fix-sudoers"?: boolean;
   help?: boolean;
   version?: boolean;
 }
@@ -107,6 +108,7 @@ export function parseCli(argv: string[]): { command: string[]; flags: Flags } {
         "sudo-approver": { type: "string", multiple: true },
         "sudo-key-fingerprint": { type: "string" },
         "sudo-key-file": { type: "string" },
+        "sudo-fix-sudoers": { type: "boolean" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean" },
       },

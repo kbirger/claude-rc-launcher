@@ -44,7 +44,35 @@ export class FakeElevate implements ElevateMachine {
   redirects: (RequestRedirect | undefined)[] = [];
   /** The path whose rename fails, for the test of a failure in the middle. */
   failRenameOf: string | undefined;
+  /** What `sudo -V` prints. `undefined`: sudo is not installed. */
+  sudoText: string | undefined = "Sudo version 1.9.15p5\nSudoers policy plugin version 1.9.15p5\n";
+  visudoInstalled = true;
+  /** The paths that are sockets. */
+  sockets = new Set(["/dev/log"]);
+  /** The folders that cannot be written. */
+  readOnly = new Set<string>();
+  /** The names in a folder, for `listDir`. */
+  listings = new Map<string, string[]>();
   private nextTemp = 0;
+
+  private accounts: string[] = [];
+
+  constructor() {
+    // A machine that passes the preflight: sudo reads /etc/sudoers.d, and the accounts of the tests exist.
+    this.local.set("/etc/sudoers", new TextEncoder().encode("Defaults env_reset\n@includedir /etc/sudoers.d\n"));
+    this.addAccounts("root", "alice", "bob", "carol", "deploy", "evil");
+  }
+
+  /** Adds local accounts to /etc/passwd and their groups to /etc/group. */
+  addAccounts(...names: string[]): void {
+    this.accounts.push(...names);
+    const passwd = this.accounts.map(
+      (name, index) => `${name}:x:${index * 1000}:${index * 1000}::/home/${name}:/bin/bash`,
+    );
+    const group = this.accounts.map((name, index) => `${name}:x:${index * 1000}:`);
+    this.local.set("/etc/passwd", new TextEncoder().encode(`${passwd.join("\n")}\n`));
+    this.local.set("/etc/group", new TextEncoder().encode(`${group.join("\n")}\n`));
+  }
 
   isRoot(): boolean {
     return this.root;
@@ -122,6 +150,26 @@ export class FakeElevate implements ElevateMachine {
     if (file === undefined) this.visudoWholeRuns += 1;
     else this.visudoSaw.push(text(this.temps.get(file)?.data));
     return Promise.resolve(this.visudoAnswer);
+  }
+
+  hasVisudo(): boolean {
+    return this.visudoInstalled;
+  }
+
+  sudoVersion(): Promise<string | undefined> {
+    return Promise.resolve(this.sudoText);
+  }
+
+  isSocket(path: string): Promise<boolean> {
+    return Promise.resolve(this.sockets.has(path));
+  }
+
+  writable(path: string): Promise<boolean> {
+    return Promise.resolve(!this.readOnly.has(path));
+  }
+
+  listDir(path: string): Promise<string[] | undefined> {
+    return Promise.resolve(this.listings.get(path));
   }
 
   /** The paths of the final files and folders. */

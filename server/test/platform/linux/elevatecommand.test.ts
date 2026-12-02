@@ -193,6 +193,7 @@ describe("runElevateCommand", () => {
     expect(all).toContain("node: aihub");
     expect(all).toContain("key id: kid-a");
     expect(all).toContain("visudo -c: ok");
+    expect(all).toContain("/etc/sudoers reads /etc/sudoers.d: yes");
   });
 });
 
@@ -217,5 +218,11 @@ describe("parseElevateInstall", () => {
       helperFile: "/tmp/helper",
       keyFile: "/tmp/key.json",
     });
+    expect(parsed.fixSudoers).toBeUndefined();
+  });
+
+  test("--fix-sudoers is read, and it takes no value", () => {
+    expect(parseElevateInstall([...INSTALL_ARGS, "--fix-sudoers"]).fixSudoers).toBe(true);
+    expect(() => parseElevateInstall([...INSTALL_ARGS, "--fix-sudoers=yes"])).toThrow("unknown argument");
   });
 });

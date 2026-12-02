@@ -1,5 +1,5 @@
 import { constants, existsSync } from "node:fs";
-import { chmod, lstat, mkdir, open, readFile, rename } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, open, readdir, readFile, rename, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
@@ -12,6 +12,7 @@ import type { ElevateMachine, ElevateRead, ElevateStat } from "../../sudo";
 // half-written sudoers file. A link at a path or a folder that is a link is refused.
 
 const VISUDO_FALLBACK = "/usr/sbin/visudo";
+const SUDO_FALLBACK = "/usr/bin/sudo";
 const COMMAND_TIMEOUT_MS = 30_000;
 const NEW_FILE = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
 
@@ -21,10 +22,16 @@ export interface LinuxElevateMachineOptions {
   isRoot?: () => boolean;
   /** The path of the visudo binary. `undefined`: no visudo. */
   findVisudo?: () => string | undefined;
+  /** The path of the sudo binary. `undefined`: no sudo. */
+  findSudo?: () => string | undefined;
 }
 
 function defaultFindVisudo(): string | undefined {
   return Bun.which("visudo") ?? (existsSync(VISUDO_FALLBACK) ? VISUDO_FALLBACK : undefined);
+}
+
+function defaultFindSudo(): string | undefined {
+  return Bun.which("sudo") ?? (existsSync(SUDO_FALLBACK) ? SUDO_FALLBACK : undefined);
 }
 
 const codeOf = (error: unknown): unknown => (error as NodeJS.ErrnoException | undefined)?.code;
@@ -45,9 +52,11 @@ export class LinuxElevateMachine implements ElevateMachine {
   private readonly run: (cmd: string[]) => Promise<CommandResult>;
   private readonly root: () => boolean;
   private readonly findVisudo: () => string | undefined;
+  private readonly findSudo: () => string | undefined;
 
   constructor(options: LinuxElevateMachineOptions = {}) {
     this.findVisudo = options.findVisudo ?? defaultFindVisudo;
+    this.findSudo = options.findSudo ?? defaultFindSudo;
     this.run = options.run ?? defaultRun;
     this.root = options.isRoot ?? (() => process.getuid?.() === 0);
   }
@@ -170,6 +179,48 @@ export class LinuxElevateMachine implements ElevateMachine {
     const visudo = this.findVisudo();
     if (!visudo) return { code: 127, stdout: "", stderr: "visudo is not installed" };
     return this.run(file === undefined ? [visudo, "-c"] : [visudo, "-cf", file]);
+  }
+
+  hasVisudo(): boolean {
+    return this.findVisudo() !== undefined;
+  }
+
+  async sudoVersion(): Promise<string | undefined> {
+    const sudo = this.findSudo();
+    if (!sudo) return undefined;
+    const result = await this.run([sudo, "-V"]);
+    return result.code === 0 ? result.stdout : undefined;
+  }
+
+  async isSocket(path: string): Promise<boolean> {
+    try {
+      return (await stat(path)).isSocket();
+    } catch {
+      return false;
+    }
+  }
+
+  /** access(W_OK) as root fails on a read-only mount (EROFS), so it finds a read-only system. */
+  async writable(path: string): Promise<boolean> {
+    let folder = path;
+
+    while (!existsSync(folder) && folder !== dirname(folder)) folder = dirname(folder);
+
+    try {
+      await access(folder, constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async listDir(path: string): Promise<string[] | undefined> {
+    try {
+      return await readdir(path);
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return undefined;
+      throw error;
+    }
   }
 
   private async requireRealFolder(folder: string): Promise<void> {

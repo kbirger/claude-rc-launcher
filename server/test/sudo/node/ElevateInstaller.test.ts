@@ -124,6 +124,7 @@ describe("ElevateInstaller.install", () => {
 
   test("the sudoers file has one line for each user, and visudo checked that text before the rename", async () => {
     const { machine, installer, ui } = setup();
+    machine.addAccounts("bob_2", "svc-user$");
     await installer.install(options({ users: ["alice", "bob_2", "svc-user$"] }), ui);
     const sudoers = text(machine.files.get(ELEVATE_SUDOERS_PATH)?.data);
     const lines = sudoers.split("\n").filter((line) => line !== "" && !line.startsWith("#"));
@@ -137,6 +138,7 @@ describe("ElevateInstaller.install", () => {
 
   test("install writes exactly the texts of elevateConfigText and sudoersText", async () => {
     const { machine, installer, ui } = setup();
+    machine.addAccounts("bob_2");
     await installer.install(options({ users: ["alice", "bob_2"] }), ui);
     const config = elevateConfigText({
       node: "node-1",
@@ -270,6 +272,7 @@ describe("ElevateInstaller.install", () => {
 
   test("a name of 32 characters is accepted", async () => {
     const { machine, installer, ui } = setup();
+    machine.addAccounts(`a${"b".repeat(31)}`);
     await installer.install(options({ users: [`a${"b".repeat(31)}`] }), ui);
     expect(machine.files.has(ELEVATE_SUDOERS_PATH)).toBe(true);
   });
@@ -608,6 +611,49 @@ describe("ElevateInstaller.install, the key", () => {
   });
 });
 
+describe("ElevateInstaller.install, the machine checks and /etc/sudoers", () => {
+  const withoutInclude = (machine: FakeElevate) =>
+    machine.local.set("/etc/sudoers", new TextEncoder().encode("Defaults env_reset\n"));
+
+  test("a machine that fails a check stops before the helper or the key is read", async () => {
+    const { machine, installer, ui } = setup();
+    machine.sockets.clear();
+    const error = await failure(installer.install(options({ keyFile: undefined }), ui));
+    expect(error.message).toContain("/dev/log is not a socket");
+    expect(machine.fetched).toEqual([]);
+    expect(machine.log).toEqual([]);
+  });
+
+  test("without the include line and without --fix-sudoers, nothing is read or written", async () => {
+    const { machine, installer, ui } = setup();
+    withoutInclude(machine);
+    const error = await failure(installer.install(options({ keyFile: undefined }), ui));
+    expect(error.message).toContain("--fix-sudoers");
+    expect(machine.fetched).toEqual([]);
+    expect(machine.log).toEqual([]);
+  });
+
+  test("--fix-sudoers adds the include line, then installs the files", async () => {
+    const { machine, installer, ui, out } = setup();
+    withoutInclude(machine);
+    await installer.install(options({ fixSudoers: true }), ui);
+    expect(text(machine.files.get("/etc/sudoers")?.data)).toContain("@includedir /etc/sudoers.d\n");
+    expect(machine.files.has(ELEVATE_SUDOERS_PATH)).toBe(true);
+    expect(out.some((line) => line.startsWith('added "@includedir /etc/sudoers.d" to /etc/sudoers'))).toBe(true);
+    const renames = machine.log.filter((line) => line.startsWith("rename"));
+    expect(renames.at(-1)).toBe(`rename ${ELEVATE_SUDOERS_PATH}`);
+    expect(renames.indexOf("rename /etc/sudoers")).toBeLessThan(renames.indexOf(`rename ${ELEVATE_HELPER_PATH}`));
+  });
+
+  test("a key that does not match leaves /etc/sudoers unchanged, also with --fix-sudoers", async () => {
+    const { machine, installer, ui } = setup();
+    withoutInclude(machine);
+    await failure(installer.install(options({ fixSudoers: true, keyFingerprint: "00".repeat(32) }), ui));
+    expect(machine.files.has("/etc/sudoers")).toBe(false);
+    expect(machine.log).toEqual([]);
+  });
+});
+
 describe("ElevateInstaller.remove", () => {
   test("removes the sudoers file, the config and the helper in this order, and keeps the state folder", async () => {
     const { machine, installer, ui } = setup();
@@ -650,6 +696,18 @@ describe("ElevateInstaller.status", () => {
     ]);
     expect(status.files.every((file) => file.state === "missing")).toBe(true);
     expect(status.ok).toBe(false);
+  });
+
+  test("reports whether /etc/sudoers reads /etc/sudoers.d", async () => {
+    const { machine, installer, ui } = setup();
+    await installer.install(options(), ui);
+    expect((await installer.status()).sudoersDir).toBe("yes");
+    machine.local.set("/etc/sudoers", new TextEncoder().encode("Defaults env_reset\n"));
+    const status = await installer.status();
+    expect(status.sudoersDir).toBe("no");
+    expect(status.ok).toBe(false);
+    machine.root = false;
+    expect((await installer.status()).sudoersDir).toBe("skipped");
   });
 
   test("reports the modes, the owner, the node name and the key id after an install", async () => {
