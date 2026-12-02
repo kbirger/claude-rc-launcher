@@ -74,6 +74,8 @@ export function createNodeWatchers(options: {
   onSessions?(host: string, payload: SessionsPayload): void;
   /** Every event of the node whose name starts with `ssh.`, with its parsed data. */
   onSsh?(host: string, event: string, data: Record<string, unknown>): void;
+  /** Every event of the node whose name starts with `sudo.`, with its parsed data. */
+  onSudo?(host: string, event: string, data: Record<string, unknown>): void;
   /** The host turned `online` (from any other presence, or from none). */
   onOnline?(host: string): void;
   /** The host was `online` and is not any more. */
@@ -297,6 +299,12 @@ export function createNodeWatchers(options: {
             if (record)
               safe(() => {
                 options.onSsh?.(id, ev.event, record);
+              });
+          } else if (ev.event.startsWith("sudo.")) {
+            const record = parse(ev.data);
+            if (record)
+              safe(() => {
+                options.onSudo?.(id, ev.event, record);
               });
           } else if (ev.event === "step") {
             const record = parse(ev.data);

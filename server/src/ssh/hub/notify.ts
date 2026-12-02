@@ -1,17 +1,9 @@
+import { plain } from "../../push";
 import type { PushMessage } from "../../push";
 import type { Target } from "../TargetStore";
 import type { Grant, MaintenanceAction } from "./GrantStore";
 
 const MAX_REASON_CHARS = 120;
-
-// The control characters (\p{Cc}: U+0000 to U+001F and U+007F to U+009F), the line and paragraph separators, and the
-// zero-width and bidi characters.
-const CONTROL = /[\p{Cc}\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]/gu;
-
-/** Plain text for a notification: control, bidi and zero-width characters (newlines too) become spaces, and the text is cut to `max` characters, never inside a surrogate pair. */
-function plain(text: string, max: number): string {
-  return Array.from(text.replace(CONTROL, " ")).slice(0, max).join("");
-}
 
 /**
  * The push message for a new SSH request. It holds the target, the instance, the minutes and the cut reason. It holds
