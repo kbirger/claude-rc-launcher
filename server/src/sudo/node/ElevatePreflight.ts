@@ -15,14 +15,25 @@ const GROUP = "/etc/group";
 /** The folders that the install writes. A read-only system (Fedora Silverblue, NixOS) fails here. */
 const WRITTEN = ["/usr/local/libexec", "/etc", "/var/lib"];
 const MIN_SUDO = [1, 8, 0] as const;
-/** `@includedir` came with sudo 1.9.1. Older versions read the same line written as `#includedir`. */
+/**
+ * sudo-rs, the Rust sudo that newer Ubuntu releases ship, reads the same sudoers file, sets SUDO_USER and SUDO_UID,
+ * and supports `sudo -n -l <command>`. Sudo approval ran on sudo-rs 0.2.13.
+ */
+const MIN_SUDO_RS = [0, 2, 0] as const;
+/** `@includedir` came with sudo 1.9.1. Older versions read the same line written as `#includedir`. sudo-rs reads both. */
 const AT_INCLUDE_SINCE = [1, 9, 1] as const;
 /** An active include of /etc/sudoers.d. `#includedir` is a directive, not a comment. `# includedir` is a comment. */
 const INCLUDE_RE = /^[#@]includedir\s+\/etc\/sudoers\.d\/?\s*$/;
 /** sudo skips a file in an include folder whose name holds a dot or ends with `~`. */
 const SKIPPED_NAME_RE = /\.|~$/;
 
-type Version = readonly [number, number, number];
+type Triple = readonly [number, number, number];
+
+/** The sudo of the machine: the original sudo or sudo-rs, and its version. */
+export interface SudoVersion {
+  kind: "sudo" | "sudo-rs";
+  version: Triple;
+}
 
 export interface PreflightAccounts {
   /** The session users. The helper finds them in /etc/passwd. */
@@ -45,13 +56,14 @@ export interface PreflightOptions {
   interactive?: boolean;
 }
 
-const compare = (left: Version, right: Version): number =>
-  left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+const compare = (left: Triple, right: Triple): number => left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
 
-/** `Sudo version 1.9.15p5` gives [1, 9, 15]. */
-export function parseSudoVersion(text: string): Version | undefined {
+/** `Sudo version 1.9.15p5` gives sudo 1.9.15. `sudo-rs 0.2.13-0ubuntu1.2` gives sudo-rs 0.2.13. */
+export function parseSudoVersion(text: string): SudoVersion | undefined {
+  const rust = /^sudo-rs (\d+)\.(\d+)\.(\d+)/m.exec(text);
+  if (rust) return { kind: "sudo-rs", version: [Number(rust[1]), Number(rust[2]), Number(rust[3])] };
   const match = /Sudo version (\d+)\.(\d+)\.(\d+)/.exec(text);
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined;
+  return match ? { kind: "sudo", version: [Number(match[1]), Number(match[2]), Number(match[3])] } : undefined;
 }
 
 /** True when an active line of the sudoers text includes /etc/sudoers.d. */
@@ -85,16 +97,19 @@ export class ElevatePreflight {
    * Every check runs, and one error lists all the failures, so that one run shows everything to fix. Nothing is
    * changed. Gives the version of sudo.
    */
-  async checkSystem(accounts: PreflightAccounts): Promise<Version> {
+  async checkSystem(accounts: PreflightAccounts): Promise<SudoVersion> {
     const problems: string[] = [];
     const cpu = this.machine.arch();
     if (cpu !== "x64" && cpu !== "arm64")
       problems.push(`the CPU architecture ${cpu} has no helper build (x64 or arm64)`);
 
     const version = parseSudoVersion((await this.machine.sudoVersion()) ?? "");
-    if (!version) problems.push("sudo is not installed, or `sudo -V` gives no version");
-    else if (compare(version, MIN_SUDO) < 0)
-      problems.push(`sudo ${version.join(".")} is too old: 1.8.0 or later is needed`);
+    const minimum = version?.kind === "sudo-rs" ? MIN_SUDO_RS : MIN_SUDO;
+    if (!version) problems.push("sudo is not installed, or `sudo -V` gives no version of sudo or sudo-rs");
+    else if (compare(version.version, minimum) < 0)
+      problems.push(
+        `${version.kind} ${version.version.join(".")} is too old: ${version.kind} ${minimum.join(".")} or later is needed`,
+      );
 
     if (!this.machine.hasVisudo()) problems.push("visudo is not installed, so the sudoers file cannot be checked");
 
@@ -122,9 +137,10 @@ export class ElevatePreflight {
   }
 
   /** What the include line needs. It reads only. */
-  async planSudoers(version: Version): Promise<SudoersPlan> {
+  async planSudoers(sudo: SudoVersion): Promise<SudoersPlan> {
     const text = decode(await this.machine.readFile(SUDOERS_PATH));
-    const line = `${compare(version, AT_INCLUDE_SINCE) >= 0 ? "@" : "#"}includedir ${SUDOERS_DIR}`;
+    const at = sudo.kind === "sudo-rs" || compare(sudo.version, AT_INCLUDE_SINCE) >= 0;
+    const line = `${at ? "@" : "#"}includedir ${SUDOERS_DIR}`;
     if (readsSudoersDir(text)) return { needed: false, line, activated: [] };
     const names = (await this.machine.listDir(SUDOERS_DIR)) ?? [];
     const activated = names.filter((name) => !SKIPPED_NAME_RE.test(name)).map((name) => `${SUDOERS_DIR}/${name}`);

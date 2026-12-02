@@ -140,7 +140,7 @@ The names are checked before anything is written. A session user and a run-as us
 Before it reads the helper or the key, the command checks the machine. It stops and changes nothing if one of these checks fails. One message lists every failed check.
 
 - The CPU is x64 or arm64, because the release has a helper for these two only.
-- `sudo` 1.8.0 or later is installed, and so is `visudo`.
+- `sudo` 1.8.0 or later is installed, or sudo-rs 0.2.0 or later (the Rust sudo of newer Ubuntu releases). `visudo` is installed too.
 - `/dev/log` is a socket. The helper refuses to run a command when it cannot write its audit line, so the node needs systemd-journald or a syslog daemon.
 - Each `--user` and each `--runas` user is in `/etc/passwd`. The group of each run-as user is in `/etc/group`.
 - `/usr/local/libexec`, `/etc` and `/var/lib` can be written. A read-only system, such as Fedora Silverblue or NixOS, fails here.
