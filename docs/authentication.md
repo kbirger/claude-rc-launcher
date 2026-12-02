@@ -199,6 +199,8 @@ The setup for the authentik proxy outpost is in [Authentik proxy outpost](#authe
 
 The script `scripts/authentik-setup.ts` sets up authentik for the hub. It creates the web provider and application, the CLI provider and application, the role mapping, the three role groups, and the access bindings. It needs the address of authentik and an API token of an admin. It shows a plan and changes nothing, unless you pass `--apply`. You can run it again. It changes only what differs.
 
+A host with the release binary has no Bun. The binary runs the same setup as `claude-rc-launcher authentik-setup`, with the same flags and environment variables. For example, `claude-rc-launcher authentik-setup --public-url https://rc.example.com --admin-user alex` shows the plan.
+
 ```sh
 export AUTHENTIK_URL=https://auth.example.com
 export AUTHENTIK_TOKEN=<an API token of an admin>

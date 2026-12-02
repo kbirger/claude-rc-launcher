@@ -1,4 +1,5 @@
 import { generateSecret } from "./auth/node";
+import { authentikSetupMain } from "./authentik";
 import { applyLocal, loadConfigFile, resolveConfigPath } from "./config/file";
 import { ConfigError } from "./config/parse";
 import type { Config } from "./config/parse";
@@ -27,6 +28,11 @@ if (process.argv[2] === "gen-secret") {
   console.log("# Node: add the sha256 as a [[node_auth.secret]] entry. Never put the secret on the node.");
   // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
   process.exit(0);
+}
+
+if (process.argv[2] === "authentik-setup") {
+  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
+  process.exit(await authentikSetupMain(process.argv.slice(3), process.env));
 }
 
 if (process.argv[2] === "sshd-dropin") {

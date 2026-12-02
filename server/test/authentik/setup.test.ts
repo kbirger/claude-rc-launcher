@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeHubConfig, writeSecret } from "../../scripts/authentik/hubconfig";
-import { mappingExpression } from "../../scripts/authentik/roles";
-import { DEFAULTS } from "../../scripts/authentik/settings";
-import { run } from "../../scripts/authentik-setup";
-import { fakeAuthentik } from "./authentik-fake";
-import { rejection, defined } from "./support";
+import { writeHubConfig, writeSecret } from "../../src/authentik/hubconfig";
+import { mappingExpression } from "../../src/authentik/roles";
+import { DEFAULTS } from "../../src/authentik/settings";
+import { runSetup as run } from "../../src/authentik/setup";
+import { rejection, defined } from "../support";
+import { fakeAuthentik } from "./fake";
 
 const MAPPING_EXPRESSION = mappingExpression(DEFAULTS.claim);
 const MAPPING_NAME = DEFAULTS.mappingName;
@@ -246,7 +246,7 @@ describe("authentik-setup from an empty authentik", () => {
     const outcome = await run(base(harness, { ...withUrl, settings }).options);
     expect(harness.mappings[0].expression).toContain('"my_role"');
     expect(harness.groups[0].attributes).toEqual({ my_role: "admin" });
-    const { snippet } = await import("../../scripts/authentik/hubconfig");
+    const { snippet } = await import("../../src/authentik/hubconfig");
     expect(snippet(defined(outcome.apps), settings)).toContain('role_claim = "my_role"');
   });
 });
