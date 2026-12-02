@@ -157,6 +157,111 @@ describe("the sudo part of the authentik setup", () => {
     );
   });
 
+  for (const drift of [{ negate: true }, { enabled: false }])
+    test(`an admin binding with ${JSON.stringify(drift)} is set back to enabled and not negated`, async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      const app = defined(authentik.apps.find((json) => json.slug === "claude-rc-sudo"));
+      const binding = defined(authentik.bindings.find((json) => json.target === app.pk));
+      Object.assign(binding, drift);
+
+      const plan = setup(authentik, false);
+      expect((await plan.run()).changes).toBe(1);
+      expect(plan.log).toContain(
+        `would enable the binding of "${DEFAULTS.adminGroup}" on "claude-rc-sudo" and turn off its negate`,
+      );
+      expect(plan.log.some((line) => line.startsWith("ok: ") && line.includes("can open"))).toBe(false);
+
+      await setup(authentik, true).run();
+      expect(binding).toMatchObject({ enabled: true, negate: false });
+      expect(authentik.bindings.filter((json) => json.target === app.pk)).toHaveLength(1);
+    });
+
+  test("a policy on the flow or on a stage binding is reported and left in place", async () => {
+    const authentik = fakeAuthentik();
+    await setup(authentik, true).run();
+    const flow = defined(authentik.flows.find((json) => json.slug === "claude-rc-sudo-authorization"));
+    const promptStage = named(authentik.collections[STAGES], "claude-rc-sudo prompt");
+    const promptBinding = defined(authentik.collections[FLOW_BINDINGS].find((json) => json.stage === promptStage.pk));
+    authentik.bindings.push(
+      { pk: "on-flow", target: flow.pk, policy: "p1", policy_obj: { name: "flow gate" } },
+      { pk: "on-stage", target: promptBinding.pk, policy: "p2", policy_obj: { name: "skip the prompt" } },
+    );
+    const message = (await rejection(setup(authentik, true).run())).message;
+    expect(message).toContain('the flow "claude-rc-sudo-authorization" has a policy binding for the policy flow gate');
+    expect(message).toContain(
+      'a stage binding of the flow "claude-rc-sudo-authorization" has a policy binding for the policy skip the prompt',
+    );
+    for (const pk of ["on-flow", "on-stage"]) expect(authentik.bindings.map((json) => json.pk)).toContain(pk);
+    expect(authentik.writes().some((call) => call.method === "DELETE")).toBe(false);
+  });
+
+  test("a stage that is bound twice to the flow is reported", async () => {
+    const authentik = fakeAuthentik();
+    await setup(authentik, true).run();
+    const flow = defined(authentik.flows.find((json) => json.slug === "claude-rc-sudo-authorization"));
+    const passkey = named(authentik.collections[PASSKEY], "claude-rc-sudo passkey");
+    authentik.collections[FLOW_BINDINGS].push({ pk: "again", target: flow.pk, stage: passkey.pk, order: 30 });
+    expect((await rejection(setup(authentik, true).run())).message).toContain(
+      'the stage "claude-rc-sudo passkey" is bound 2 times to the flow "claude-rc-sudo-authorization"',
+    );
+  });
+
+  test("a key pair with the sudo name that is not ECDSA is reported, and the provider keeps its key", async () => {
+    const authentik = fakeAuthentik();
+    await setup(authentik, true).run();
+    const provider = named(authentik.providers, "Provider for claude-rc-sudo");
+    const before = provider.signing_key;
+    const index = authentik.keys.findIndex((json) => json.name === "claude-rc-sudo signing");
+    authentik.keys.splice(index, 1, { pk: "rsa-key", name: "claude-rc-sudo signing", private_key_type: "rsa" });
+    const writes = authentik.writes().length;
+
+    expect((await rejection(setup(authentik, true).run())).message).toContain("is not an ECDSA key");
+    expect(provider.signing_key).toBe(before);
+    expect(authentik.writes()).toHaveLength(writes);
+  });
+
+  test("a new setup with a key pair that is not ECDSA makes no provider", async () => {
+    const authentik = fakeAuthentik();
+    authentik.keys.push({ pk: "rsa-key", name: "claude-rc-sudo signing", private_key_type: "rsa" });
+    expect((await rejection(setup(authentik, true).run())).message).toContain("is not an ECDSA key");
+    expect(authentik.providers.some((json) => json.name === "Provider for claude-rc-sudo")).toBe(false);
+  });
+
+  test("an existing application with the sudo slug and another provider is reported and not taken over", async () => {
+    const authentik = fakeAuthentik();
+    authentik.apps.push({ pk: "taken", slug: "claude-rc-sudo", provider: 20 });
+    expect((await rejection(setup(authentik, true).run())).message).toContain(
+      'the application "claude-rc-sudo" exists and uses another provider than "Provider for claude-rc-sudo"',
+    );
+    expect(defined(authentik.apps.find((json) => json.slug === "claude-rc-sudo")).provider).toBe(20);
+    expect(authentik.writes().some((call) => call.path.startsWith("/api/v3/core/applications/claude-rc-sudo"))).toBe(
+      false,
+    );
+    expect(authentik.bindings.some((json) => json.target === "taken")).toBe(false);
+  });
+
+  test("an existing application with the sudo slug and no provider is linked to the sudo provider", async () => {
+    const authentik = fakeAuthentik();
+    authentik.apps.push({ pk: "empty", slug: "claude-rc-sudo", provider: null as unknown as undefined });
+    await setup(authentik, true).run();
+    const provider = named(authentik.providers, "Provider for claude-rc-sudo");
+    expect(defined(authentik.apps.find((json) => json.slug === "claude-rc-sudo")).provider).toBe(provider.pk);
+  });
+
+  test("a provider with another issuer mode is set back to per_provider", async () => {
+    const authentik = fakeAuthentik();
+    await setup(authentik, true).run();
+    const provider = named(authentik.providers, "Provider for claude-rc-sudo");
+    expect(provider.issuer_mode).toBe("per_provider");
+    provider.issuer_mode = "global";
+    const plan = setup(authentik, false);
+    await plan.run();
+    expect(plan.log).toContain('would update the provider "Provider for claude-rc-sudo" (issuer_mode)');
+    await setup(authentik, true).run();
+    expect(provider.issuer_mode).toBe("per_provider");
+  });
+
   test("a second run changes nothing", async () => {
     const authentik = fakeAuthentik();
     await setup(authentik, true).run();

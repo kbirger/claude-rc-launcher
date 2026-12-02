@@ -65,6 +65,13 @@ describe("askSettings", () => {
     expect(io.asked[8]).toContain("[claude-rc-sudo]");
     expect(io.asked[9]).toContain("a slug has only");
   });
+  test("a sudo slug that is the web slug asks again with the reason", async () => {
+    const base = parseSettings(["--interactive", "--public-url", "https://rc.example.com"], env);
+    const io = scripted(["", "", "", "", "", "", "", "y", "claude-rc-launcher", "my-sudo"]);
+    const parsed = await askSettings(base, io);
+    expect(io.asked[9]).toContain("must differ from the web and CLI application slugs");
+    expect(parsed.settings.sudoSlug).toBe("my-sudo");
+  });
   test("an unclear sudo answer asks again, and --sudo makes yes the default", async () => {
     const base = parseSettings(["--interactive", "--sudo", "--public-url", "https://rc.example.com"], env);
     const io = scripted(["", "", "", "", "", "", "", "maybe", "", ""]);

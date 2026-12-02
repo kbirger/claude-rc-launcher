@@ -69,6 +69,14 @@ describe("parseSettings", () => {
     expect(parseSettings(base, { ...env, CLAUDERC_SUDO_SLUG: "env-sudo" }).settings.sudoSlug).toBe("env-sudo");
     expect(() => parseSettings([...base, "--sudo-slug", "Bad Slug"], env)).toThrow(/slug/);
   });
+  test("the sudo slug must differ from the web and CLI slugs", () => {
+    for (const slug of ["claude-rc-launcher", "claude-rc-cli"])
+      expect(() => parseSettings([...base, "--sudo", "--sudo-slug", slug], env)).toThrow(/must differ/);
+    expect(() => parseSettings([...base, "--sudo", "--web-slug", "claude-rc-sudo"], env)).toThrow(/must differ/);
+    expect(() => parseSettings([...base, "--sudo", "--cli-slug", "claude-rc-sudo"], env)).toThrow(/must differ/);
+    // Without the sudo part, the default sudo slug is not used, so it cannot clash.
+    expect(parseSettings([...base, "--web-slug", "claude-rc-sudo"], env).settings.webApp.slug).toBe("claude-rc-sudo");
+  });
   test("an unknown flag and a missing token are errors", () => {
     expect(() => parseSettings([...base, "--nope"], env)).toThrow(/unknown flag/);
     expect(() => parseSettings(base, { AUTHENTIK_URL: "https://a" })).toThrow(/AUTHENTIK_TOKEN/);
