@@ -79,6 +79,24 @@ func TestBuildEnv(t *testing.T) {
 	}
 }
 
+func TestBuildEnvKeepsOnlyAPlainTerm(t *testing.T) {
+	u := &user.User{Username: "alice", HomeDir: "/home/alice"}
+	for _, term := range []string{"xterm-256color", "screen.xterm", "vt100", "rxvt-unicode+x", "A_b", strings.Repeat("x", 64)} {
+		got := buildEnv(u, "/bin/sh", "/usr/bin", term)
+		if len(got) != 6 || got[5] != "TERM="+term {
+			t.Fatalf("TERM %q must stay: %v", term, got)
+		}
+	}
+	for _, term := range []string{
+		strings.Repeat("x", 65), "xterm\nLD_PRELOAD=/tmp/x.so", "xterm;id", "../../tmp/x", "x y", "x=y", "\x1b[31m", "é",
+	} {
+		got := buildEnv(u, "/bin/sh", "/usr/bin", term)
+		if len(got) != 5 {
+			t.Fatalf("TERM %q must be left out: %v", term, got)
+		}
+	}
+}
+
 func TestRequestModeTooBig(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "elevate.json")
 	err := os.WriteFile(cfg, []byte(`{"node":"n1","issuer":"https://i","clientId":"c","keys":[{"kid":"k","kty":"EC","crv":"P-256","x":"","y":""}],"path":"/usr/bin:/bin"}`), 0o644)
