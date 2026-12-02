@@ -232,6 +232,8 @@ If you change `--claim` or `--scope`, the printed settings carry the same names.
 
 The script can also set up sudo approval for sessions. It does this only when you ask for it. Pass `--sudo`, or set `CLAUDERC_SUDO=1`. With `--interactive`, the script asks `Set up sudo approval for sessions? [y/N]` after the other questions. If you answer `y`, it then asks for the slug of the sudo application.
 
+For the sudo part, `AUTHENTIK_URL` must be the public https address of authentik. The script builds the sudo issuer from it, and the nodes refuse an issuer that is not https.
+
 The sudo part needs `--public-url`, because authentik sends the browser back to `<public url>/sudo/callback`. It also needs an API token of an authentik admin. A token with fewer rights gets the answer 403. The script then names the object that it could not read or make, and it says that the token needs admin rights in authentik.
 
 The sudo part makes these objects in authentik. Each name starts with the slug, which is `claude-rc-sudo` by default.
