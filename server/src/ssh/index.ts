@@ -28,7 +28,7 @@ export type {
   SshNodeOptions,
 } from "./node/types";
 export type { ClientStatus, GrantPlatform, GrantSetup, Owner } from "./node/GrantPlatform";
-export { SSH_SKILL, ensureSkill, skillVersion } from "./node/skill";
+export { SSH_SKILL, ensureSkill, renderSkill, skillVersion } from "./node/skill";
 export type { SkillUser } from "./node/skill";
 export { SshBroker } from "./node/SshBroker";
 export { serialSync, withSync } from "./node/syncing";

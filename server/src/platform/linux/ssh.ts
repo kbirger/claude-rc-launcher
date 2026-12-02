@@ -20,7 +20,7 @@ import {
   withSync,
 } from "../../ssh";
 import type { NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
-import { SudoBroker } from "../../sudo";
+import { SUDO_SKILL, SUDO_SKILL_DIR, SudoBroker } from "../../sudo";
 import type { SudoNodeOptions } from "../../sudo";
 import { switchedIdentity } from "./asuser";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
@@ -128,7 +128,14 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   const skillDone = new Map<string, string>();
   const skillText = options.skillContent ?? (() => SSH_SKILL);
   const deploySkill =
-    options.deploySkill ?? ((user: SkillUser) => ensureSkill(user, { run: bunRunner, log, content: skillText() }));
+    options.deploySkill ??
+    ((user: SkillUser, dir?: string) =>
+      ensureSkill(
+        user,
+        dir === SUDO_SKILL_DIR
+          ? { run: bunRunner, log, content: SUDO_SKILL, dir }
+          : { run: bunRunner, log, content: skillText() },
+      ));
   const identityOf = accountIdentity(cfg, users, isRoot, () => process.getuid?.());
 
   /** The uid and gid of the user that an instance runs as. Undefined when the account is not in the passwd file. */
@@ -151,26 +158,42 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
    */
   function scheduleSkills(list: Instance[]): void {
     if (cfg.installSkill === false) return;
-    const accounts = new Set<string | undefined>([cfg.scope === "user" ? undefined : cfg.serviceUser]);
-    for (const instance of list) accounts.add(instance.user ?? (cfg.scope === "user" ? undefined : cfg.serviceUser));
-    const version = skillVersion(skillText());
+    const accountOf = (instance: Instance) => instance.user ?? (cfg.scope === "user" ? undefined : cfg.serviceUser);
+    const sshAccounts = new Set<string | undefined>([cfg.scope === "user" ? undefined : cfg.serviceUser]);
+    for (const instance of list) sshAccounts.add(accountOf(instance));
+    // The sudo skill goes only to the users of instances that have sudo requests on.
+    const sudoAccounts = new Set<string | undefined>();
+    for (const instance of list) if (instance.settings?.sudoRequests === true) sudoAccounts.add(accountOf(instance));
 
+    queueSkill(sshAccounts, "ssh", undefined, skillVersion(skillText()));
+    queueSkill(sudoAccounts, "sudo", SUDO_SKILL_DIR, skillVersion(SUDO_SKILL));
+  }
+
+  /** Queues one skill for each account that has not got the current version of it. */
+  function queueSkill(
+    accounts: Set<string | undefined>,
+    label: string,
+    dir: string | undefined,
+    version: string,
+  ): void {
     for (const account of accounts) {
       const name = account ?? "the node user";
-      if (skillDone.get(name) === version) continue;
+      // The ssh skill keeps its plain key. The sudo skill has a prefix, so a user can have both.
+      const key = dir === undefined ? name : `${dir}:${name}`;
+      if (skillDone.get(key) === version) continue;
       // Marked at once: a second reconcile does not queue the same user again. A failure removes the mark.
-      skillDone.set(name, version);
+      skillDone.set(key, version);
 
       skillChain = skillChain.then(async () => {
         try {
           const identity =
             account === undefined ? { home: cfg.serviceHome, path: cfg.servicePath } : await identityOf(account);
-          const result = await deploySkill({ ...identity, name });
-          if (result === "failed") skillDone.delete(name);
+          const result = await deploySkill({ ...identity, name }, dir);
+          if (result === "failed") skillDone.delete(key);
         } catch (error) {
-          skillDone.delete(name);
+          skillDone.delete(key);
           log(
-            `ssh skill for ${name}: cannot install: ${error instanceof Error ? error.message : String(error)}; will retry at the next instance change`,
+            `${label} skill for ${name}: cannot install: ${error instanceof Error ? error.message : String(error)}; will retry at the next instance change`,
           );
         }
       });

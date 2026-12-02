@@ -58,7 +58,7 @@ export interface NodeSshOptions {
    * Puts the `ssh-access` skill into the home of a user. Default: `ensureSkill` with the real runner. Under test it has
    * no default, because the default writes into a real home. `skillContent` names its version, for tests.
    */
-  deploySkill?: (user: SkillUser) => Promise<SkillResult>;
+  deploySkill?: (user: SkillUser, dir?: string) => Promise<SkillResult>;
   /** The text of the skill. A change makes the node deploy it again. Default: the skill of the launcher. */
   skillContent?: () => string;
   /**
