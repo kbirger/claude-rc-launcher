@@ -10,6 +10,72 @@ import { SSH_SKILL, ensureSkill } from "../../../src/ssh/node/skill";
 import type { SkillUser } from "../../../src/ssh/node/skill";
 import { SUDO_SKILL } from "../../../src/sudo/node/skill";
 
+const REPO = join(import.meta.dir, "..", "..", "..", "..");
+const HUB = "server/src/sudo/hub/SudoService.ts";
+const BROKER = "server/src/sudo/node/SudoBroker.ts";
+const CONTROL = "server/src/platform/linux/LinuxSshControl.ts";
+const WIRING = "server/src/platform/linux/ssh.ts";
+const CLI = "cli/src/sudocmd.ts";
+const CLI_SOCKET = "cli/src/sshcmd.ts";
+
+/**
+ * Where each row of the message table comes from: the file that sends the text and the literal that it holds. A row
+ * with no file comes from `sudo` itself. The table and this list must name the same rows, so a text that changes or
+ * goes away fails this test.
+ */
+const MESSAGE_SOURCES: Record<string, [string, string][]> = {
+  "waiting for approval: <link>": [[CLI, "waiting for approval: "]],
+  "the owner refused": [[HUB, '"the owner refused"']],
+  "the request expired": [[HUB, '"the request expired"']],
+  "no answer from the hub": [[BROKER, '"no answer from the hub"']],
+  "the hub connection was lost": [[BROKER, '"the hub connection was lost"']],
+  "the hub restarted": [[HUB, '"the hub restarted"']],
+  "the node went offline": [[HUB, '"the node went offline"']],
+  "the node closed the connection": [[CLI_SOCKET, '"the node closed the connection"']],
+  "cannot reach the SSH control socket <path>: <error>": [[CLI_SOCKET, "`cannot reach the SSH control socket ${"]],
+  "sudo requests are off for this instance": [
+    [CLI, '"sudo requests are off for this instance"'],
+    [CONTROL, '"sudo requests are off for this instance"'],
+  ],
+  "sudo requests are not set up on this node": [[CLI, '"sudo requests are not set up on this node"']],
+  "this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>": [
+    [CLI, "`this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${"],
+  ],
+  "sudo approval is not set up on the hub": [[HUB, '"sudo approval is not set up on the hub"']],
+  "the request is not valid": [[HUB, '"the request is not valid"']],
+  "the sign-in link could not be made": [[HUB, '"the sign-in link could not be made"']],
+  "the link could not be sent to the node": [[HUB, '"the link could not be sent to the node"']],
+  "the sign-in failed": [[HUB, '"the sign-in failed"']],
+  "the node did not take the ticket": [[HUB, '"the node did not take the ticket"']],
+  "the node sent a bad answer": [
+    [CLI, '"the node sent a bad answer"'],
+    [CLI_SOCKET, '"the node sent a bad answer"'],
+  ],
+  "the ticket does not match this request": [[CLI, '"the ticket does not match this request"']],
+  "the instance stopped sudo requests": [
+    [WIRING, '"the instance stopped sudo requests"'],
+    [HUB, '"the instance stopped sudo requests"'],
+  ],
+  "claude-rc-elevate gave an answer that is not a request": [
+    [CLI, '"claude-rc-elevate gave an answer that is not a request"'],
+  ],
+  "claude-rc-elevate: program not found: <name>": [
+    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/run.go", '"program not found: %s"'],
+  ],
+  "claude-rc-elevate: the command is too long: ...": [["elevate/main.go", '"the command is too long: ']],
+  "claude-rc-elevate: config: ...": [
+    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/config.go", '"config: %w"'],
+  ],
+  "claude-rc-elevate: ticket: ...": [
+    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/ticket.go", '"ticket: "'],
+  ],
+  "sudo: a password is required": [],
+  "claude-rc sudo works only on Linux nodes": [[CLI, '"claude-rc sudo works only on Linux nodes"']],
+};
+
 // Every test uses a temporary folder as the home. No test reaches a real home.
 
 let root: string;
@@ -55,24 +121,28 @@ describe("the text of the sudo skill", () => {
     expect(SUDO_SKILL).toContain("4096");
   });
 
-  test("it explains each message", () => {
-    for (const message of [
-      "sudo requests are off for this instance",
-      "sudo requests are not set up on this node",
-      "the owner refused",
-      "the request expired",
-      "the instance stopped sudo requests",
-      "the node went offline",
-      "the hub restarted",
-      "the requester is gone",
-      "no answer from the hub",
-      "sudo approval is not set up on the hub",
-      "the sign-in failed",
-      "program not found",
-      "the command is too long",
-      "claude-rc sudo works only on Linux nodes",
-    ])
-      expect(SUDO_SKILL).toContain(message);
+  test("each row of the message table is a text that the code really sends, and no row is missing a source", () => {
+    const section = SUDO_SKILL.slice(SUDO_SKILL.indexOf("## Messages"));
+    const rows = section
+      .split("\n")
+      .filter((line) => line.startsWith("| `"))
+      .map((line) => /^\| `([^`]+)`/.exec(line)?.[1] ?? "");
+    expect(rows.sort()).toEqual(Object.keys(MESSAGE_SOURCES).sort());
+
+    for (const [row, sources] of Object.entries(MESSAGE_SOURCES)) {
+      for (const [file, literal] of sources) {
+        const text = readFileSync(join(REPO, file), "utf8");
+        if (!text.includes(literal)) throw new Error(`the row ${JSON.stringify(row)}: ${file} has no ${literal}`);
+      }
+    }
+  });
+
+  test("the requester is gone is not a row: it never reaches the session", () => {
+    expect(SUDO_SKILL).not.toContain("the requester is gone");
+  });
+
+  test("it says that a refusal after the approval exits with 1 too", () => {
+    expect(SUDO_SKILL).toMatch(/after the approval[^\n]*exit code is 1|exit code is 1[^\n]*after the approval/);
   });
 
   test("it has no semicolon and no em-dash in the prose", () => {
