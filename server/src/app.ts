@@ -477,6 +477,8 @@ export function createNodeApp(deps: {
       const keepaliveMs = deps.keepaliveMs ?? 15_000;
       return sseResponse(context, async (stream) => {
         let unsubscribe = () => {};
+        // Only a hub reads this stream. A sudo request that it carried ends when it closes (SudoBroker.hubStream).
+        let endHubStream = () => {};
 
         const timer = setInterval(() => void stream.write(": keepalive\n\n").catch(() => {}), keepaliveMs);
         const done = new Promise<void>((resolve) => {
@@ -500,11 +502,13 @@ export function createNodeApp(deps: {
             const { type, ...data } = nodeEvent;
             void stream.writeSSE({ event: type, data: JSON.stringify(data) }).catch(() => {});
           });
+          if (deps.sudo) endHubStream = deps.sudo.broker.hubStream();
           await Promise.all(first);
           await done;
         } finally {
           clearInterval(timer);
           unsubscribe();
+          endHubStream();
           open--;
         }
       });

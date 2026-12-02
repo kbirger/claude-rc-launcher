@@ -45,7 +45,25 @@ function setup() {
     return event.requestId;
   };
 
-  return { broker, post, requestId };
+  const stream = () => app.request("/api/events", { headers: { authorization: "Bearer ok" } });
+
+  return { broker, post, requestId, stream };
+}
+
+/** Reads the stream until the first event (the snapshot) has come. */
+async function firstEvent(response: Response): Promise<ReadableStreamDefaultReader<Uint8Array>> {
+  if (!response.body) throw new Error("no body");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+
+  while (!text.includes("\n\n")) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value);
+  }
+
+  return reader;
 }
 
 describe("sudo node routes", () => {
@@ -83,6 +101,14 @@ describe("sudo node routes", () => {
     expect((await post(`/requests/${id}/ticket`, { token: "" })).status).toBe(400);
     expect((await post(`/requests/${id}/reject`, {})).status).toBe(400);
     expect(broker.isWaiting(id)).toBe(true);
+  });
+
+  test("when the event stream of the hub closes, a waiting request ends with the hub connection was lost", async () => {
+    const { broker, stream } = setup();
+    const reader = await firstEvent(await stream());
+    const result = broker.request({ instanceId: "i1", nonce: "n" }, () => {});
+    await reader.cancel();
+    await rejectsWith(result, "the hub connection was lost");
   });
 
   test("the routes need the node authentication", async () => {

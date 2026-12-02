@@ -16,7 +16,12 @@ interface Waiter {
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
   cancel?: () => void;
+  /** The hub streams that were open when the request went out. Only they carried the `sudo.request` event. */
+  streams: Set<number>;
 }
+
+/** The reason when every hub stream that carried a request has closed. No hub can answer it any more. */
+export const HUB_LOST = "the hub connection was lost";
 
 /**
  * The sudo requests of the sessions on this node. Each one waits for the hub: first the link to sign in at authentik,
@@ -26,6 +31,9 @@ export class SudoBroker {
   private readonly waiting = new Map<string, Waiter>();
   private readonly events: NodeEvents;
   private readonly requestTimeoutMs: number;
+  /** The open event streams of hubs, by a number of this broker. */
+  private readonly streams = new Set<number>();
+  private lastStream = 0;
 
   constructor(options: { events: NodeEvents; requestTimeoutMs?: number }) {
     this.events = options.events;
@@ -44,7 +52,14 @@ export class SudoBroker {
       const timer = setTimeout(() => {
         this.reject(requestId, "no answer from the hub");
       }, this.requestTimeoutMs);
-      const waiter: Waiter = { instanceId: input.instanceId, onLink, resolve, reject, timer };
+      const waiter: Waiter = {
+        instanceId: input.instanceId,
+        onLink,
+        resolve,
+        reject,
+        timer,
+        streams: new Set(this.streams),
+      };
 
       if (signal) {
         // The caller went away. The hub hears of it, so that it closes the push and drops the row of the request.
@@ -65,6 +80,25 @@ export class SudoBroker {
       this.waiting.set(requestId, waiter);
       this.events.emit({ type: "sudo.request", requestId, ...input });
     });
+  }
+
+  /**
+   * A hub opened the event stream of this node. Call the returned function when the stream ends. A request ends with
+   * `the hub connection was lost` when every stream that was open at its start has ended, because the event is never
+   * sent again. A request that went out with no stream open (the node inside the hub process) waits as before.
+   */
+  hubStream(): () => void {
+    const id = ++this.lastStream;
+    this.streams.add(id);
+
+    return () => {
+      if (!this.streams.delete(id)) return;
+
+      for (const [requestId, waiter] of [...this.waiting]) {
+        if (!waiter.streams.delete(id)) continue;
+        if (waiter.streams.size === 0) this.reject(requestId, HUB_LOST);
+      }
+    };
   }
 
   /** Whether a request with this id still waits for the hub. */
