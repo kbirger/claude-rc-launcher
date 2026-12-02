@@ -70,6 +70,7 @@ export async function startNode(
     events,
     ...(definition ? { definition } : {}),
     ...(sshNode.ssh ? { ssh: sshNode.ssh } : {}),
+    ...(sshNode.sudo ? { sudo: sshNode.sudo } : {}),
     sshUsable: sshNode.sshUsable,
     sshManaged: sshNode.sshManaged,
     ...(cloner ? { cloner } : {}),

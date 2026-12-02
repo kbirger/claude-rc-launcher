@@ -54,6 +54,8 @@ import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import type { SshService } from "./ssh/hub/SshService";
 import type { SshManagedRoutes, SshNodeOptions } from "./ssh/node/types";
 import type { TargetStore } from "./ssh/TargetStore";
+import { sudoNodeApi } from "./sudo/api/node";
+import type { SudoNodeOptions } from "./sudo/node/types";
 import { UpdateRefused } from "./updates";
 import type { ClientVersion, ClientVersionsLookup, DefinitionStatus, Updater, UpdateReport } from "./updates";
 import { LatestError } from "./updates/latest";
@@ -425,6 +427,8 @@ export function createNodeApp(deps: {
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
   ssh?: SshNodeOptions;
+  /** The sudo routes (`/sudo`). Without it they do not exist. */
+  sudo?: SudoNodeOptions;
   /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
   sshUsable: () => Promise<boolean>;
   /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
@@ -523,6 +527,7 @@ export function createNodeApp(deps: {
   // The managed routes come first. A path they do not know falls through to the grant router.
   if (deps.sshManaged) api.route("/ssh", sshManagedApi(deps.sshManaged));
   api.route("/ssh", deps.ssh ? sshNodeApi(deps.ssh) : unsupportedSshApi());
+  if (deps.sudo) api.route("/sudo", sudoNodeApi(deps.sudo));
   api.route(
     "/",
     instanceApi({

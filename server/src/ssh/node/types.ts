@@ -2,6 +2,7 @@ import type { Config } from "../../config";
 import type { NodeEvents } from "../../hosts";
 import type { Instances } from "../../instances";
 import type { UserDirectory } from "../../shared/users";
+import type { SudoNodeOptions } from "../../sudo";
 import type { GrantPlatform } from "./GrantPlatform";
 import type { RunAs, SshdReads } from "./ManagedKeyInstaller";
 import type { SkillResult, SkillUser } from "./skill";
@@ -68,6 +69,8 @@ export interface NodeSshOptions {
 }
 
 export interface NodeSsh {
+  /** The sudo routes. Missing on a node that cannot serve sudo requests (Windows): the routes are not mounted there. */
+  sudo?: SudoNodeOptions;
   /** The grant routes. Missing on a Windows node that has SSH turned off: the routes answer 501 there. */
   ssh?: SshNodeOptions;
   /** Whether SSH requests work now. The settings help follows it. */
