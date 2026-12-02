@@ -57,6 +57,8 @@ function fake(
     files?: Record<string, string>;
     /** The answer of `sudo timeout -k 5 20 <BIN> sshd-dropin install`. */
     dropin?: { code: number; stdout: string; stderr: string };
+    /** The answer of `sudo timeout -k 5 60 <BIN> elevate install ...`. */
+    elevate?: { code: number; stdout: string; stderr: string };
   } = {},
 ) {
   const world: World = { calls: [], written: new Map(), fetched: [], started: false };
@@ -92,6 +94,8 @@ function fake(
             stderr: "",
           }
         );
+      if (args[0] === "timeout" && args[4] === BIN && args[5] === "elevate")
+        return options.elevate ?? { code: 0, stdout: "installed /etc/claude-rc/elevate.json (mode 644)\n", stderr: "" };
       if (args[0] === "journalctl")
         return { code: 0, stdout: "Nov 07 node[1]: startup failed: port in use", stderr: "" };
       return { code: 0, stdout: "", stderr: "" };
@@ -471,6 +475,94 @@ describe("nodeSetup", () => {
       expect(out).toContain(
         "warning: the sshd drop-in was not installed: exit code 127. Run later: sudo claude-rc node sshd install",
       );
+    });
+  });
+
+  describe("sudo approval", () => {
+    const sudoCalls = (world: World) =>
+      world.calls.filter((call) => call.startsWith("sudo ")).map((call) => call.slice(5));
+    const ELEVATE = `timeout -k 5 60 ${BIN} elevate install`;
+    const issuer = "https://auth.example.com/application/o/claude-rc-sudo/";
+    const sudoFlags = {
+      sudo: true,
+      "sudo-issuer": issuer,
+      "sudo-client-id": "abc",
+      "sudo-user": ["alice", "bob"],
+      "sudo-approver": ["kir"],
+      "sudo-key-fingerprint": "ab12",
+    };
+
+    test("--sudo calls elevate install through sys.sudo with every flag, after the sshd drop-in and before the start", async () => {
+      const { sys, world } = fake();
+      const out = await run(sys, fakeHub().hub, sudoFlags);
+      const calls = sudoCalls(world);
+      const expected = `${ELEVATE} --issuer ${issuer} --client-id abc --user alice --user bob --approver kir --key-fingerprint ab12`;
+      expect(calls).toContain(expected);
+      expect(calls.indexOf(expected)).toBeGreaterThan(calls.indexOf(`timeout -k 5 20 ${BIN} sshd-dropin install`));
+      expect(calls.indexOf(expected)).toBeLessThan(calls.indexOf("systemctl enable --now claude-rc-launcher"));
+      expect(out.join("\n")).toContain("registered host kirhub");
+    });
+
+    test("--sudo-key-file replaces the fingerprint", async () => {
+      const { sys, world } = fake();
+      const { "sudo-key-fingerprint": _unused, ...rest } = sudoFlags;
+      await run(sys, fakeHub().hub, { ...rest, "sudo-key-file": "/root/key.jwk" });
+      expect(sudoCalls(world)).toContain(
+        `${ELEVATE} --issuer ${issuer} --client-id abc --user alice --user bob --approver kir --key-file /root/key.jwk`,
+      );
+    });
+
+    test("without --sudo no elevate call runs", async () => {
+      const { sys, world } = fake();
+      await run(sys, fakeHub().hub);
+      expect(sudoCalls(world).some((call) => call.includes("elevate"))).toBe(false);
+    });
+
+    test("a missing value stops before anything is installed", async () => {
+      for (const missing of ["sudo-issuer", "sudo-client-id", "sudo-user", "sudo-approver"]) {
+        const { sys, world } = fake();
+        const flags = Object.fromEntries(Object.entries(sudoFlags).filter(([name]) => name !== missing));
+        const failure = await fails(run(sys, fakeHub().hub, flags));
+        expect(failure?.message).toContain(`--sudo needs --${missing}`);
+        expect(sudoCalls(world)).toEqual([]);
+      }
+    });
+
+    test("--sudo needs a key fingerprint or a key file, and not both", async () => {
+      const { sys } = fake();
+      const { "sudo-key-fingerprint": _unused, ...rest } = sudoFlags;
+      expect((await fails(run(sys, fakeHub().hub, rest)))?.message).toContain(
+        "--sudo needs --sudo-key-fingerprint or --sudo-key-file",
+      );
+      expect((await fails(run(sys, fakeHub().hub, { ...sudoFlags, "sudo-key-file": "/k" })))?.message).toContain(
+        "not both",
+      );
+    });
+
+    test("a --sudo-* flag without --sudo stops", async () => {
+      const { sys, world } = fake();
+      const failure = await fails(run(sys, fakeHub().hub, { "sudo-user": ["alice"] }));
+      expect(failure?.message).toContain("--sudo-user needs --sudo");
+      expect(sudoCalls(world)).toEqual([]);
+    });
+
+    test("a failed elevate install warns with the command to run later and setup goes on", async () => {
+      const { sys, world } = fake({ elevate: { code: 1, stdout: "", stderr: "visudo refused the file\n" } });
+      const { hub, requests } = fakeHub();
+      const out = await run(sys, hub, sudoFlags);
+      expect(out).toContain(
+        `warning: sudo approval was not set up: visudo refused the file. Run later: sudo ${BIN} elevate install --issuer ${issuer} --client-id abc --user alice --user bob --approver kir --key-fingerprint ab12`,
+      );
+      expect(sudoCalls(world)).toContain("systemctl enable --now claude-rc-launcher");
+      expect(requests.map((request) => request.path)).toEqual(["/cli/api/node-enrollment", "/cli/api/hosts"]);
+    });
+
+    test("without timeout on the machine the elevate step is skipped with a warning", async () => {
+      const { sys, world } = fake();
+      sys.hasCommand = (name) => name !== "timeout";
+      const out = await run(sys, fakeHub().hub, sudoFlags);
+      expect(sudoCalls(world).some((call) => call.includes("elevate"))).toBe(false);
+      expect(out.join("\n")).toContain("warning: sudo approval was not set up: the timeout command was not found");
     });
   });
 });

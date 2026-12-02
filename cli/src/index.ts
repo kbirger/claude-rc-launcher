@@ -58,8 +58,11 @@ Commands:
                                      update this claude-rc binary (--all-nodes: every node, the hub, then this binary;
                                      --node: only the named nodes, in that order)
   node setup --listen <ip> [--hub url] [--name n] [--roots /a,/b] [--service-user u] [--binary file] [--release tag] [--force] [--no-sshd]
+                 [--sudo --sudo-issuer url --sudo-client-id id --sudo-user u... --sudo-approver u...
+                  (--sudo-key-fingerprint hex | --sudo-key-file file)]
                                      install, start and register this machine as a node
                                      (--no-sshd: do not install the sshd drop-in for the dedicated key file)
+                                     (--sudo: also set up sudo approval, with claude-rc-launcher elevate install)
   node sshd install|check|remove     the sshd drop-in that makes sshd read ~/.ssh/authorized_keys.claude-rc (root)
   node roots list [--config file] [--json]
                                      list the root folders of this node

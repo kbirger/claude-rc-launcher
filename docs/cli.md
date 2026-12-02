@@ -116,7 +116,7 @@ The exit codes are: 0 for success, 1 for an error, and 2 for a login that you mu
 | `host add <id> --url <https-url> [--name <n>] [--server-name <n>] [--fingerprint <f>] [--force]` | Pair a node with the hub. |
 | `host rename <id> <name>` | Change the display name of a node. The id stays. |
 | `host remove <id>` | Remove a node that `host add` added. |
-| `node setup --listen <ip> [--hub <url>] [--name <n>] [--roots /a,/b] [--service-user <u>] [--binary <file>] [--release <tag>] [--force] [--no-sshd]` | Run on a new node: install, start and register this machine as a node. |
+| `node setup --listen <ip> [--hub <url>] [--name <n>] [--roots /a,/b] [--service-user <u>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>\|--sudo-key-file <file>]` | Run on a new node: install, start and register this machine as a node. `--sudo` also sets up sudo approval. |
 | `node config --listen <addr> [--names <a,b>] [--port <n>] [--name <n>] [--roots /a,/b] [--output <file>\|-] [--force]` | Run on a node: write its `config.toml` with the values of the hub. |
 | `node roots list [--config <file>] [--json]` | Run on a node: list its root folders. |
 | `node roots add <dir> [--config <file>] [--no-restart]` | Run on a node: add a root folder and restart the service. |
@@ -406,6 +406,21 @@ installed for that user; the command only warns when it is missing.
 and `--names` is optional.
 
 The command does not change a firewall.
+
+### Sudo approval on a new node
+
+Add `--sudo` to set up the sudo files of [sudo approval](security.md#sudo-approval) on the node. Use the values that the authentik setup on the hub printed:
+
+```sh
+claude-rc node setup --hub https://rc.example.com --listen 192.168.1.111 --name nas \
+  --sudo --sudo-issuer https://auth.example.com/application/o/claude-rc-sudo/ --sudo-client-id <client id> \
+  --sudo-user dev --sudo-approver alex --sudo-key-fingerprint <hex>
+```
+
+- `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. A missing value stops the command before anything changes. A `--sudo-*` flag without `--sudo` also stops it.
+- `--sudo-user` and `--sudo-approver` can be repeated.
+- The command runs `sudo timeout -k 5 60 /usr/local/bin/claude-rc-launcher elevate install ...` after the sshd drop-in and before it starts the service. The flags pass through unchanged.
+- If this step fails, the command prints a warning that ends with `Run later: sudo /usr/local/bin/claude-rc-launcher elevate install ...` and goes on. An older launcher binary has no `elevate` command, so the time limit stops it. If the machine has no `timeout` command, the command skips the step and warns.
 
 ## The sshd drop-in
 
