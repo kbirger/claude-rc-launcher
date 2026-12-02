@@ -196,7 +196,9 @@ async function waitForAuthentik(): Promise<void> {
   ];
   await waitUntil("the authentik default flows", 300 * SECONDS, async () => {
     const found = await Promise.all(needed.map(count));
-    return found.every((items) => items === 1);
+    // The web and CLI providers sign with the first key pair, which authentik makes at startup.
+    const keys = await count("/crypto/certificatekeypairs/?has_key=true");
+    return found.every((items) => items === 1) && keys > 0;
   });
 }
 
