@@ -2,7 +2,7 @@ import { untrack } from "svelte";
 import { createQuery, type QueryClient } from "@tanstack/svelte-query";
 import type { Grant } from "./api";
 import { grantsQuery, statusQuery } from "./queries";
-import { sudoRequestsQuery } from "../sudo/queries";
+import { SUDO_PAGE_POLL_MS, sudoRequestsQuery } from "../sudo/queries";
 import { browserStorage, createSectionsModel } from "./sections.svelte";
 
 /** The sheet that the SSH page shows over the list: the wizard, the provisioner key card or the approval sheet. */
@@ -42,9 +42,11 @@ export function createSshPageModel(opts: {
     () => grantsQuery(),
     () => client,
   );
-  // The sudo requests that wait (admin only). They share the query of the Sudo requests card, so they cost no call.
+  // The sudo requests that wait (admin only). They share the query of the Sudo requests card. The page reads them every
+  // 15 seconds while it is open, also while the list is empty, so that a new request opens Access requests. The card
+  // reads them every 5 seconds while it shows a request.
   const sudo = createQuery(
-    () => ({ ...sudoRequestsQuery(), enabled: opts.canAdmin?.() === true }),
+    () => ({ ...sudoRequestsQuery(), enabled: opts.canAdmin?.() === true, refetchInterval: SUDO_PAGE_POLL_MS }),
     () => client,
   );
   const sudoIds = $derived((Array.isArray(sudo.data) ? sudo.data : []).map((request) => request.id).sort());

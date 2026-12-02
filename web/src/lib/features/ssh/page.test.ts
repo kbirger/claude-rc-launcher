@@ -255,6 +255,30 @@ describe("ssh page model", () => {
     expect(sudoCalls.length).toBe(1);
   });
 
+  test("for an admin, the page reads the sudo list again every 15 seconds, also while it is empty", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const other = mount({ target: null, provisioner: false });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(sudoCalls.length).toBe(0);
+      other.dispose();
+      const admin = mount({ target: null, provisioner: false }, closed(), true);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sudoCalls.length).toBe(1);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(sudoCalls.length).toBe(1);
+      sudo = [{ id: "s1" }];
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sudoCalls.length).toBe(2);
+      flushSync();
+      expect(admin.model.sections.open).toEqual(["requests"]);
+      admin.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a target link opens Targets at once", () => {
     hold = true;
     const page = mount({ target: "box", provisioner: false });
