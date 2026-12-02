@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULTS, parseSettings } from "../../scripts/authentik/settings";
+import { DEFAULTS, parseSettings } from "../../src/authentik/settings";
 
 const base = ["--public-url", "https://rc.example.com"];
 const env = { AUTHENTIK_URL: "https://auth.example.com", AUTHENTIK_TOKEN: "t" };

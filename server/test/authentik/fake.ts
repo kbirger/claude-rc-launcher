@@ -1,5 +1,5 @@
-import { DEFAULTS } from "../../scripts/authentik/settings";
-import { requestUrl } from "./support";
+import { DEFAULTS } from "../../src/authentik/settings";
+import { requestUrl } from "../support";
 
 const APPLICATIONS = [DEFAULTS.webApp.slug, DEFAULTS.cliApp.slug];
 const PROVIDERS = [DEFAULTS.webApp.provider, DEFAULTS.cliApp.provider];

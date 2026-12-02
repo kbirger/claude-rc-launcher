@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { makeCtx } from "../../scripts/authentik/api";
-import { ensureApplications } from "../../scripts/authentik/apps";
-import { DEFAULTS } from "../../scripts/authentik/settings";
-import { fakeAuthentik } from "./authentik-fake";
-import { defined, rejection } from "./support";
+import { ensureApplications } from "../../src/authentik/apps";
+import { makeCtx } from "../../src/authentik/ctx";
+import { DEFAULTS } from "../../src/authentik/settings";
+import { defined, rejection } from "../support";
+import { fakeAuthentik } from "./fake";
 
 const PUBLIC = "https://rc.example.com";
 const empty = (options: Parameters<typeof fakeAuthentik>[0] = {}) =>

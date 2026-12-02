@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { askSettings } from "../../scripts/authentik/prompt";
-import type { Io } from "../../scripts/authentik/prompt";
-import { parseSettings } from "../../scripts/authentik/settings";
-import { rejection } from "./support";
+import { askSettings } from "../../src/authentik/prompt";
+import type { Io } from "../../src/authentik/prompt";
+import { parseSettings } from "../../src/authentik/settings";
+import { rejection } from "../support";
 
 const env = { AUTHENTIK_URL: "https://auth.example.com", AUTHENTIK_TOKEN: "t" };
 

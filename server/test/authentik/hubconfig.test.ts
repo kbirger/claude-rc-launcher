@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AppsResult } from "../../scripts/authentik/apps";
-import { snippet, writeHubConfig, writeSecret } from "../../scripts/authentik/hubconfig";
-import { DEFAULTS } from "../../scripts/authentik/settings";
-import { defined } from "./support";
+import type { AppsResult } from "../../src/authentik/apps";
+import { snippet, writeHubConfig, writeSecret } from "../../src/authentik/hubconfig";
+import { DEFAULTS } from "../../src/authentik/settings";
+import { defined } from "../support";
 
 const appsResult: AppsResult = {
   issuer: "https://auth.example.org/application/o/claude-rc-launcher/",
@@ -22,7 +22,7 @@ interface HubToml {
   user_auth: { role_claim: string; mode: string; oidc: { client_id: string; issuer: string } };
   cli_auth: { oidc: { client_id: string } };
 }
-const EXAMPLE = readFileSync(join(import.meta.dir, "../../deploy/config.example.toml"), "utf8");
+const EXAMPLE = readFileSync(join(import.meta.dir, "../../../deploy/config.example.toml"), "utf8");
 
 describe("snippet", () => {
   test("has issuer, client ids, role claim, role scope and the CLI jwks url, and never the secret", () => {
