@@ -675,3 +675,54 @@ describe("the sshd check at the start of a node", () => {
     expect(fake.calls).toContain("sshdEffective alice");
   });
 });
+
+describe("the daemon units at the start of a node", () => {
+  /** Instances that can refresh their daemon units, with the given refresh. */
+  function withRefresh(refresh: (log: (line: string) => void) => Promise<void>): Instances {
+    return { ...fakeInstances([]).instances, refreshDaemonUnits: refresh };
+  }
+
+  test("start refreshes the daemon units once, with the log of the wiring", async () => {
+    let refreshes = 0;
+
+    const instances = withRefresh((log) => {
+      refreshes++;
+      log("refreshed");
+      return Promise.resolve();
+    });
+
+    const { ssh } = build([], { instances });
+    await ssh.start();
+    await ssh.stop();
+    expect(refreshes).toBe(1);
+    expect(logged).toEqual(["refreshed"]);
+  });
+
+  test("a refresh that fails logs one line, and the start still ends", async () => {
+    const { ssh } = build([], { instances: withRefresh(() => Promise.reject(new Error("units broke"))) });
+    await ssh.start();
+    await ssh.stop();
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("units broke");
+  });
+
+  test("a slow refresh does not delay the start", async () => {
+    let release = () => {};
+
+    const hung = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const { ssh } = build([], { instances: withRefresh(() => hung) });
+    await ssh.start();
+    release();
+    await ssh.stop();
+  });
+
+  test("instances without a refresh, as on Windows, start as before", async () => {
+    const { ssh } = build([]);
+    await ssh.start();
+    await ssh.stop();
+    expect(logged).toEqual([]);
+  });
+});

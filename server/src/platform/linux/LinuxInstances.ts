@@ -52,6 +52,12 @@ const ID_RE = /^[0-9a-f]{12}$/;
 /** The limit for each systemctl and loginctl call of ensureDaemon. */
 const DAEMON_COMMAND_TIMEOUT_MS = 10_000;
 const UNIT_FILE_RE = /^claude-rc-([0-9a-f]{12})\.service$/;
+/** The file name that `daemonUnitName` gives, with the user. */
+const DAEMON_UNIT_FILE_RE = /^claude-rc-daemon-(.+)\.service$/;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 function nameFromUnit(content: string): string {
   const match = /^ExecStart=.*?\s--name\s+("(?:[^"\\]|\\.)*"|\S+)/m.exec(content);
@@ -214,13 +220,89 @@ export class LinuxInstances implements Instances {
   async ensureDaemon(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }> {
     const target = await this.target(user);
     const file = join(this.cfg.unitDir, daemonUnitName(target.runAs.user));
-    const run = (this.daemonRuns.get(file) ?? Promise.resolve()).then(() => this.ensureDaemonOnce(target, file));
+    return this.serialDaemon(file, () => this.ensureDaemonOnce(target, file));
+  }
+
+  /**
+   * Rewrites each daemon unit file that exists and differs from the unit that `ensureDaemon` would write today, then runs
+   * one daemon-reload. It never creates a unit and never starts, stops or restarts one: a running daemon keeps running,
+   * and systemd uses the new text at the next start of the unit. Only the unit of the service user or of the user of an
+   * instance is refreshed. It never throws: each failure is one line to `log`.
+   */
+  async refreshDaemonUnits(log: (line: string) => void): Promise<void> {
+    // The same cases as the user switch: a user-scope node, or a node that is not root, cannot write these units.
+    if (this.cfg.scope !== "system" || !this.isRoot()) return;
+    let files: string[];
+
+    try {
+      files = await readdir(this.cfg.unitDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        log(`daemon units: cannot read ${this.cfg.unitDir}: ${messageOf(error)}`);
+      return;
+    }
+
+    const daemonFiles = files.filter((file) => DAEMON_UNIT_FILE_RE.test(file)).sort();
+    if (daemonFiles.length === 0) return;
+    const users = new Set([this.cfg.serviceUser]);
+    for (const unit of await this.managedUnits(files)) users.add(parseUnitUser(unit.content) ?? this.cfg.serviceUser);
+    let changed = false;
+
+    for (const file of daemonFiles) {
+      const user = DAEMON_UNIT_FILE_RE.exec(file)?.[1] ?? "";
+
+      if (!users.has(user)) {
+        log(`daemon unit ${file}: left as it is, because ${user} is not the service user or the user of an instance`);
+        continue;
+      }
+
+      try {
+        if (await this.refreshDaemonUnit(user)) changed = true;
+      } catch (error) {
+        log(`daemon unit ${file}: cannot refresh: ${messageOf(error)}`);
+      }
+    }
+
+    if (!changed) return;
+
+    try {
+      const reloaded = await this.sysctl(["daemon-reload"], { timeoutMs: DAEMON_COMMAND_TIMEOUT_MS });
+      if (reloaded.code !== 0)
+        log(`daemon units: daemon-reload failed: ${reloaded.stderr.trim() || `exit ${reloaded.code}`}`);
+    } catch (error) {
+      log(`daemon units: daemon-reload failed: ${messageOf(error)}`);
+    }
+  }
+
+  /** Rewrites the daemon unit of the user when it exists and differs, as `ensureDaemon` would. True when it wrote it. */
+  private async refreshDaemonUnit(user: string): Promise<boolean> {
+    const target = await this.target(user);
+    const file = join(this.cfg.unitDir, daemonUnitName(target.runAs.user));
+
+    return this.serialDaemon(file, async () => {
+      const { content, old } = await this.daemonUnitState(target.runAs, file);
+      if (old === undefined || old === content) return false;
+      await this.replaceFile(file, content);
+      return true;
+    });
+  }
+
+  /** Runs `step` after the last run for the daemon unit file. One run at a time per file. */
+  private serialDaemon<T>(file: string, step: () => Promise<T>): Promise<T> {
+    const run = (this.daemonRuns.get(file) ?? Promise.resolve()).then(step);
     const tail = run.catch(() => {});
     this.daemonRuns.set(file, tail);
     void tail.then(() => {
       if (this.daemonRuns.get(file) === tail) this.daemonRuns.delete(file);
     });
     return run;
+  }
+
+  /** The daemon unit text for the user today, and the text of the file now. `old` is undefined when there is no file. */
+  private async daemonUnitState(runAs: RunAs, file: string): Promise<{ content: string; old: string | undefined }> {
+    const content = renderDaemonUnit({ scope: this.cfg.scope, ...runAs });
+    const old = await readFile(file, "utf8").catch(() => undefined);
+    return { content, old };
   }
 
   private async ensureDaemonOnce(
@@ -246,8 +328,7 @@ export class LinuxInstances implements Instances {
     let old: string | undefined;
 
     try {
-      content = renderDaemonUnit({ scope: this.cfg.scope, ...runAs });
-      old = await readFile(file, "utf8").catch(() => undefined);
+      ({ content, old } = await this.daemonUnitState(runAs, file));
       if (old === undefined) await mkdir(this.cfg.unitDir, { recursive: true });
       // A temp file and a rename, so that systemd never reads half a unit.
       if (old !== content) await this.replaceFile(file, content);
@@ -423,7 +504,19 @@ export class LinuxInstances implements Instances {
 
     const out: Instance[] = [];
 
-    for (const file of files.sort()) {
+    for (const unit of await this.managedUnits(files)) {
+      const inst = await this.describe(unit.id, unit.content);
+      if (inst) out.push(inst);
+    }
+
+    return out;
+  }
+
+  /** The id and the text of each managed instance unit among `files` of the unit folder, by name. It runs no command. */
+  private async managedUnits(files: string[]): Promise<{ id: string; content: string }[]> {
+    const out: { id: string; content: string }[] = [];
+
+    for (const file of [...files].sort()) {
       const match = UNIT_FILE_RE.exec(file);
       if (!match) continue;
       let content: string;
@@ -434,8 +527,7 @@ export class LinuxInstances implements Instances {
         continue;
       }
 
-      const inst = await this.describe(match[1], content);
-      if (inst) out.push(inst);
+      if (parseManaged(content)) out.push({ id: match[1], content });
     }
 
     return out;
