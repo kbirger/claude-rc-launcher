@@ -19,7 +19,7 @@ The expressions in `harness/setup2.py` are an older version without the refused 
 1. Make a `.env` file next to `compose.yml` with `PG_PASS`, `AUTHENTIK_SECRET_KEY`, `AUTHENTIK_BOOTSTRAP_TOKEN`, `AUTHENTIK_BOOTSTRAP_PASSWORD` and `AUTHENTIK_BOOTSTRAP_EMAIL`. Then run `docker compose up -d`. Authentik 2026.8.4 listens on `127.0.0.1:19000`.
 2. `setup.py` makes the first layout (flow policy and consent stage). `setup2.py` changes it to the prompt stage layout. Then load the files in `expressions/` into the two prompt fields and the policy.
 3. `reset.py` sets the grant type `authorization_code` on the provider and deletes the test user's passkeys. Run it before each run.
-4. `run.js` drives headless Chromium with a virtual passkey. It needs `playwright-core`, and its `executablePath` points to a Chromium headless shell on `aihub`. Change it for another machine.
+4. `run.js` drives headless Chromium with a virtual passkey. It needs `playwright-core`, and its `executablePath` points to a Chromium headless shell on `aihub`. Change it for another machine. The test ran it with `node run.js` by mistake. The project uses only Bun, so the end-to-end script of the build runs with `bun`.
 
 The scripts read `.env` from `/tmp/sudo-spike/local/`. Change the path if you put the stack somewhere else.
 
