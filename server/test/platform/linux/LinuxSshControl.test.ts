@@ -183,6 +183,39 @@ describe("LinuxSshControl", () => {
     expect(answer.closed()).toBe(true);
   });
 
+  test("a stop right after a sudo request fails still sends the failure line first", async () => {
+    let fail: (error: Error) => void = () => {};
+    const { control, socketPath } = await setup({
+      allow: { ssh: false, sudo: true },
+      sudo: (_input, onLink) => {
+        onLink("https://auth.example/link");
+        return new Promise((_resolve, reject) => {
+          fail = reject;
+        });
+      },
+    });
+    const pending = talk(socketPath, ['{"op":"sudo","nonce":"abc"}\n'], 2);
+    await Bun.sleep(100);
+    fail(new Error("the instance stopped sudo requests"));
+    await control.stop();
+    expect((await pending).parsed).toEqual([
+      { ok: true, link: "https://auth.example/link" },
+      { ok: false, error: "the instance stopped sudo requests" },
+    ]);
+  });
+
+  test("a stop does not wait long for a request that never settles", async () => {
+    const { control, socketPath } = await setup({
+      request: () => new Promise(() => {}),
+    });
+    const pending = talk(socketPath, ['{"op":"request","targetId":"nas"}\n'], 1);
+    await Bun.sleep(100);
+    const started = Date.now();
+    await control.stop();
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect((await pending).closed()).toBe(true);
+  });
+
   test("a sudo failure is the second line", async () => {
     const { socketPath } = await setup({
       allow: { ssh: false, sudo: true },

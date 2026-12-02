@@ -62,6 +62,8 @@ const SSH_OFF = { ok: false, error: "SSH requests are off for this instance" };
 const SUDO_OFF = { ok: false, error: "sudo requests are off for this instance" };
 /** 4096 bytes in base64url are 5462 characters. */
 const MAX_NONCE = 5600;
+/** How long a stop waits for answers that are about to go out. An SSH request can wait for minutes, so it is short. */
+const STOP_DRAIN_MS = 1000;
 
 /** What a handler can do besides its answer: write a line before it, end the connection after it, notice a disconnect. */
 interface Reply {
@@ -76,6 +78,8 @@ export class LinuxSshControl {
   private readonly options: SshControlOptions;
   private listener: ReturnType<typeof Bun.listen<Connection>> | undefined;
   private path = "";
+  /** The open connections, so that a stop can let their last answers go out. */
+  private readonly open = new Set<Bun.Socket<Connection>>();
 
   constructor(options: SshControlOptions) {
     this.options = options;
@@ -117,6 +121,7 @@ export class LinuxSshControl {
                 abort: new AbortController(),
                 ending: false,
               };
+              this.open.add(socket);
             },
             data: (socket, chunk) => {
               this.onData(socket, chunk);
@@ -125,6 +130,7 @@ export class LinuxSshControl {
               flush(socket);
             },
             close: (socket) => {
+              this.open.delete(socket);
               socket.data.closed = true;
               socket.data.abort.abort();
             },
@@ -136,10 +142,27 @@ export class LinuxSshControl {
     return path;
   }
 
-  /** Closes every connection and removes the socket. The removal never follows a link. */
+  /**
+   * Closes every connection and removes the socket. The removal never follows a link. An answer that settled just
+   * before the stop (a sudo request that the node ended) still goes out: the stop first waits up to a second for the
+   * answers in progress, then closes.
+   */
   async stop(): Promise<void> {
-    this.listener?.stop(true);
+    const listener = this.listener;
     this.listener = undefined;
+
+    if (listener) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, STOP_DRAIN_MS);
+      });
+      const chains = [...this.open].map((socket) => socket.data.chain);
+      await Promise.race([Promise.allSettled(chains), late]);
+      clearTimeout(timer);
+      listener.stop(true);
+      this.open.clear();
+    }
+
     if (this.path) await removeQuietly(this.path);
   }
 
