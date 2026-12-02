@@ -84,7 +84,7 @@ The canonical form is JSON with these keys in this order: `v`, `node`, `user`, `
 1. The agent runs `claude-rc sudo [--reason <text>] -- apt-get install -y jq`.
 2. `claude-rc sudo` gets the request from the helper and sends it over the control socket. The node passes it to the hub.
 3. The hub stores a pending sudo request with an id, and it builds the authorize link of the sudo application: `response_type=code`, `scope=openid`, the hub callback as `redirect_uri`, the id as `state`, and the request as `nonce`. It sends a Web Push to the owner, and it returns the link to the session. `claude-rc sudo` prints the link and waits.
-4. The owner opens the link from the push or from the session output. Authentik shows the request and asks for the passkey.
+4. The owner opens the link from the push, from the list "Sudo requests" on the web page, or from the session output. Authentik shows the request and asks for the passkey. The owner can also deny the request from the push or the list.
 5. Authentik redirects to the hub callback. The hub exchanges the code for the ID token with the client secret of the sudo application, and it hands the token to the waiting node and session.
 6. `claude-rc sudo` runs `sudo -n /usr/local/libexec/claude-rc-elevate run <token>`.
 7. The helper checks the ticket (next section). Then it replaces itself with the command.
@@ -126,8 +126,9 @@ The `request` mode needs no sudo, so the sudoers line allows only `run`.
 - A sudo feature folder in `server/src/` with a service for pending requests, the authorize link, the callback and the code exchange.
 - A callback route, for example `/sudo/callback`. The route needs no hub login, because authentik sends the browser to it. It accepts a code only for a pending request whose `state` it knows.
 - Configuration: the authentik issuer, the client id and a secret file for the sudo application, in the hub configuration.
-- A Web Push message "Sudo approval requested" with the node, the session and the cleaned reason. It links to the authentik page. It does not show the command, because the hub text is not trusted. The authentik page is the only place to read the command.
-- A list of pending sudo requests on the web page is not needed in the first version.
+- A Web Push message "Sudo approval requested" with the node, the session and the cleaned reason. Open goes to the authentik page. Deny refuses the request, as Deny does for an SSH request. The message does not show the command, because the hub text is not trusted. The authentik page is the only place to read the command.
+- A list "Sudo requests" on the web page, next to the pending SSH requests. Each row shows the node, the session, the cleaned reason and the time left. Open goes to the authentik page of the request. Deny refuses it. The list exists so that a missed or dismissed push does not lose a request. Only the admin role sees the list and can deny.
+- Deny ends the pending request on the hub. The node ends the wait, and `claude-rc sudo` stops with the message that the owner refused. A hub can refuse a request, but it can never grant one, so Deny needs no authentik step.
 
 ### Authentik setup script
 
@@ -229,7 +230,7 @@ A root user on a node can change the local syslog. Shipping the log to a separat
 - Request expiry: 300 seconds by default, at most 600.
 - The setup code becomes a subcommand of the hub binary, so the install script can run it without Bun.
 - The node files come from a launcher subcommand, `claude-rc-launcher elevate install`, in the same way as the sshd drop-in. `claude-rc node setup` and `install-binary.sh` both call it.
-- The web page gets no list of pending sudo requests in the first version. The push and the session output carry the link.
+- The list "Sudo requests" sits next to the pending SSH requests, and only the admin role sees it. The owner asked for the list on 2026-12-02. Its place on the page is the author's call.
 - The node takes the public key from authentik over HTTPS and asks the operator to confirm the fingerprint.
 
 ## Left to the builder
