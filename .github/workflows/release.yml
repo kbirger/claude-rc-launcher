@@ -54,15 +54,17 @@ jobs:
       - if: steps.rel.outputs.publish == 'true'
         run: bun install --frozen-lockfile
         working-directory: web
+      # Go comes before the tests: a server test runs the Go helper's config check, and the build compiles the helper.
+      - uses: actions/setup-go@v5
+        if: steps.rel.outputs.publish == 'true'
+        with:
+          go-version-file: elevate/go.mod
+          cache: false
       - if: steps.rel.outputs.publish == 'true'
         run: bun run test
       - name: Build web bundle and embed it
         if: steps.rel.outputs.publish == 'true'
         run: bun run build:bundle
-      - uses: actions/setup-go@v5
-        if: steps.rel.outputs.publish == 'true'
-        with:
-          go-version-file: elevate/go.mod
       - name: Compile binaries
         if: steps.rel.outputs.publish == 'true'
         env:

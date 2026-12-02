@@ -727,30 +727,35 @@ const GO = Bun.which("go") ?? (existsSync("/root/.local/go/bin/go") ? "/root/.lo
 const NODE_NAME = "go-test-node";
 
 describe("the Go helper reads the file of the installer", () => {
-  test.skipIf(GO === undefined)("LoadConfig accepts elevate.json (skipped without Go on PATH)", async () => {
-    const { machine, installer, ui } = setup();
-    await installer.install(options({ nodeName: NODE_NAME, runAs: ["root", "deploy"] }), ui);
-    const data = machine.files.get(ELEVATE_CONFIG_PATH)?.data ?? new Uint8Array();
-    const folder = mkdtempSync(join(tmpdir(), "elevate-config-"));
+  test.skipIf(GO === undefined)(
+    "LoadConfig accepts elevate.json (skipped without Go on PATH)",
+    async () => {
+      const { machine, installer, ui } = setup();
+      await installer.install(options({ nodeName: NODE_NAME, runAs: ["root", "deploy"] }), ui);
+      const data = machine.files.get(ELEVATE_CONFIG_PATH)?.data ?? new Uint8Array();
+      const folder = mkdtempSync(join(tmpdir(), "elevate-config-"));
 
-    try {
-      const file = join(folder, "elevate.json");
-      writeFileSync(file, data);
-      chmodSync(file, 0o644);
+      try {
+        const file = join(folder, "elevate.json");
+        writeFileSync(file, data);
+        chmodSync(file, 0o644);
 
-      const run = Bun.spawnSync(
-        [GO ?? "go", "test", "-count=1", "-run", "TestLoadConfigOfTheInstaller", "-v", "./..."],
-        {
-          cwd: join(import.meta.dir, "../../../../elevate"),
-          env: { ...process.env, ELEVATE_CONFIG_FILE: file, ELEVATE_EXPECT_NODE: NODE_NAME },
-        },
-      );
+        const run = Bun.spawnSync(
+          [GO ?? "go", "test", "-count=1", "-run", "TestLoadConfigOfTheInstaller", "-v", "./..."],
+          {
+            cwd: join(import.meta.dir, "../../../../elevate"),
+            env: { ...process.env, ELEVATE_CONFIG_FILE: file, ELEVATE_EXPECT_NODE: NODE_NAME },
+          },
+        );
 
-      const output = `${run.stdout.toString()}${run.stderr.toString()}`;
-      expect(output).toContain("--- PASS: TestLoadConfigOfTheInstaller");
-      expect(run.exitCode).toBe(0);
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
-  });
+        const output = `${run.stdout.toString()}${run.stderr.toString()}`;
+        expect(output).toContain("--- PASS: TestLoadConfigOfTheInstaller");
+        expect(run.exitCode).toBe(0);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+      // `go test` compiles the module first, which takes far longer than the default 5 seconds on a cold runner.
+    },
+    120_000,
+  );
 });
