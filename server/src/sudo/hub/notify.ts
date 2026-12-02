@@ -13,7 +13,8 @@ export function sudoRequestMessage(pending: PendingSudo, nodeName: string, insta
   return {
     title: "Sudo approval requested",
     body: `${plain(nodeName, 80)} on ${plain(instanceName, 80)}${reason}`,
-    url: pending.link,
+    // Not the authentik link: it holds the whole request, which is too long for a push and is for the owner's page only.
+    url: `/sudo/open/${pending.id}`,
     tag: `sudo-${pending.id}`,
     sudoRequestId: pending.id,
   };
