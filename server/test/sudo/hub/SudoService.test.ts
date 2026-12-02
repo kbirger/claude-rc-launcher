@@ -366,6 +366,26 @@ describe("SudoService ends", () => {
     expect(rig.rejects().map((call) => call.json)).toEqual([{ reason: "the instance stopped sudo requests" }]);
   });
 
+  test("sudo.cancel ends that entry without a reject, closes the push and writes one audit line", async () => {
+    const rig = setup();
+    await rig.request();
+    await rig.request({ requestId: "r2" });
+    rig.service.onNodeEvent("n2", "sudo.cancel", { requestId: "r1" });
+    rig.service.onNodeEvent("n1", "sudo.cancel", { requestId: "r1" });
+    await rig.flush();
+    expect(rig.service.list().map((entry) => entry.requestId)).toEqual(["r2"]);
+    expect(rig.rejects()).toEqual([]);
+    expect(rig.pushes.at(-1)).toMatchObject({ tag: "sudo-id1", close: true });
+    const lines = rig.audit.filter((line) => line.startsWith("audit sudo end"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("id=id1");
+    expect(lines[0]).toContain("the requester is gone");
+    rig.service.onNodeEvent("n1", "sudo.cancel", { requestId: "r1" });
+    rig.service.onNodeEvent("n1", "sudo.cancel", { nothing: true });
+    await rig.flush();
+    expect(rig.audit.filter((line) => line.startsWith("audit sudo end"))).toHaveLength(1);
+  });
+
   test("onNodeOffline ends the entries of that node only", async () => {
     const rig = setup();
     await rig.request();
