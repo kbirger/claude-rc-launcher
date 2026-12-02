@@ -164,6 +164,7 @@ describe("the control socket never follows a link in the instance folder", () =>
     return new LinuxSshControl({
       dir,
       instanceId: "inst1",
+      allow: { ssh: true, sudo: false },
       ...OWNER,
       chown,
       targets: () => [],

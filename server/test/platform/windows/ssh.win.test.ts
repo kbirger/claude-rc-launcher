@@ -46,7 +46,7 @@ const instance = (id: string, sshRequests: boolean): Instance => ({
   name: id,
   state: "active",
   startedAt: null,
-  settings: { createSession: true, spawnMode: "same-dir", sshRequests },
+  settings: { createSession: true, spawnMode: "same-dir", sshRequests, sudoRequests: false },
 });
 
 function fakeInstances(list: Instance[]): Instances {

@@ -39,6 +39,7 @@ import type { SessionIndexOptions, SessionsEvent } from "./sessions/SessionIndex
 import { SessionsStore } from "./sessions/SessionsStore";
 import { WatchFlag } from "./sessions/WatchFlag";
 import { LOCAL_HOST } from "./shared/hostid";
+import { HostPlatform } from "./shared/HostPlatform";
 import { HttpError } from "./shared/HttpError";
 import { PathError, within } from "./shared/paths";
 import type { ChangeSource, Timers } from "./shared/PollSource";
@@ -273,11 +274,12 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
         throw new HttpError(409, "a clone is still running in that folder");
     }
 
-    const { createSession, spawnMode, sshRequests, ...rest } = input;
+    const { createSession, spawnMode, sshRequests, sudoRequests, ...rest } = input;
     const settings = {
       ...(createSession === undefined ? {} : { createSession }),
       ...(spawnMode === undefined ? {} : { spawnMode }),
       ...(sshRequests === undefined ? {} : { sshRequests }),
+      ...(sudoRequests === undefined ? {} : { sudoRequests }),
     };
     return context.json(
       await instances.start({ ...rest, ...(Object.keys(settings).length > 0 ? { settings } : {}) }),
@@ -307,7 +309,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   // The defaults are what a start that names no settings gets: the operator list claude_rc_args decides them.
   hono.get("/instance-settings", async (context) =>
     context.json({
-      ...settingsHelpFor(await sshUsable()),
+      ...settingsHelpFor(await sshUsable(), HostPlatform.current().name === "linux"),
       defaults: settingsFromArgs(cfg.claudeRcArgs),
     }),
   );

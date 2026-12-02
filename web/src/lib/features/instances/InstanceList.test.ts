@@ -623,6 +623,37 @@ test("the instance settings fields show Allow SSH requests off by default", asyn
   expect(patches[0]!.body).toEqual({ sshRequests: true });
 });
 
+test("the instance settings fields show Allow sudo requests and send sudoRequests", async () => {
+  help = {
+    settings: [
+      ...HELP.settings,
+      {
+        key: "sudoRequests",
+        label: "Allow sudo requests",
+        values: [
+          { value: false, label: "Off", explanation: "Node text for sudo off." },
+          { value: true, label: "On", explanation: "Node text for sudo on." },
+        ],
+      },
+    ],
+  };
+  list = [inst({ settings: SETTINGS })];
+  await openSettings();
+  expect(document.body.textContent).toContain("Node text for sudo on.");
+  const group = document.querySelector<HTMLElement>('[aria-label="Allow sudo requests"]')!;
+  const inGroup = (label: string) =>
+    [...group.querySelectorAll("label")]
+      .find((item) => item.querySelector("[data-slot=field-title]")?.textContent?.trim() === label)!
+      .querySelector<HTMLButtonElement>("[role=radio]")!;
+  expect(inGroup("Off").getAttribute("aria-checked")).toBe("true");
+  inGroup("On").click();
+  flushSync();
+  button("Apply")!.click();
+  flushSync();
+  await until(() => patches.length === 1);
+  expect(patches[0]!.body).toEqual({ sudoRequests: true });
+});
+
 test("the back chevron of the logs dialog has a tooltip", async () => {
   await show();
   await openLogs();

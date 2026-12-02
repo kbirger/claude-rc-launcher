@@ -123,6 +123,7 @@ async function refuseSshRequests(
   patch: SettingsPatch | undefined,
   options: Pick<WinInstanceOptions, "sshEnv" | "sshRefusal">,
 ): Promise<void> {
+  if (patch?.sudoRequests === true) throw new HttpError(400, "sudo requests need a Linux node");
   if (patch?.sshRequests !== true) return;
   if (!options.sshEnv) throw new HttpError(400, "SSH requests are not turned on for this node");
   const reason = await options.sshRefusal?.();
@@ -135,6 +136,7 @@ function definedFields(settingsPatch: SettingsPatch): SettingsPatch {
   if (settingsPatch.createSession !== undefined) out.createSession = settingsPatch.createSession;
   if (settingsPatch.spawnMode !== undefined) out.spawnMode = settingsPatch.spawnMode;
   if (settingsPatch.sshRequests !== undefined) out.sshRequests = settingsPatch.sshRequests;
+  if (settingsPatch.sudoRequests !== undefined) out.sudoRequests = settingsPatch.sudoRequests;
   return out;
 }
 
@@ -825,6 +827,7 @@ export class WinInstances implements Instances {
         createSession: typeof it.createSession === "boolean" ? it.createSession : defaults.createSession,
         spawnMode: it.spawnMode === "same-dir" || it.spawnMode === "worktree" ? it.spawnMode : defaults.spawnMode,
         sshRequests: false,
+        sudoRequests: false,
       };
       this.track({
         id: it.id,

@@ -26,6 +26,7 @@ async function setup(overrides: Partial<ConstructorParameters<typeof LinuxSshCon
       chowns.push([target, uid, gid]);
       return Promise.resolve();
     },
+    allow: { ssh: true, sudo: false },
     ...overrides,
   });
   const socketPath = await control.start();
@@ -100,6 +101,16 @@ describe("LinuxSshControl", () => {
     expect(calls).toEqual([{ instanceId: "inst-1", targetId: "nas", minutes: 5, reason: "why" }]);
   });
 
+  test("targets and request answer an SSH refusal when allow.ssh is false", async () => {
+    const { socketPath, calls } = await setup({ allow: { ssh: false, sudo: true } });
+    const answer = await talk(socketPath, ['{"op":"targets"}\n', '{"op":"request","targetId":"nas"}\n'], 2);
+    expect(answer.parsed).toEqual([
+      { ok: false, error: "SSH requests are off for this instance" },
+      { ok: false, error: "SSH requests are off for this instance" },
+    ]);
+    expect(calls).toEqual([]);
+  });
+
   test("a bad JSON line gets ok false and the socket stays open", async () => {
     const { socketPath } = await setup();
     const answer = await talk(socketPath, ["not json\n", "[1]\n", '{"op":"targets"}\n'], 3);
@@ -147,7 +158,13 @@ describe("LinuxSshControl", () => {
       rmSync(dir, { recursive: true, force: true });
     });
     const make = (instanceId: string, base = dir) =>
-      new LinuxSshControl({ dir: base, instanceId, targets: () => [], request: () => Promise.reject(new Error("x")) });
+      new LinuxSshControl({
+        dir: base,
+        instanceId,
+        allow: { ssh: true, sudo: false },
+        targets: () => [],
+        request: () => Promise.reject(new Error("x")),
+      });
     expect((await rejection(make("../x").start())).message).toContain("unsafe instance id");
     expect((await rejection(make("a.b").start())).message).toContain("unsafe instance id");
     expect((await rejection(make("inst", path.join(dir, "d".repeat(100))).start())).message).toContain("too long");

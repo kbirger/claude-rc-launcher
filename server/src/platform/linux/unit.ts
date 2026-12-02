@@ -9,6 +9,12 @@ const MARKER = "# managed-by: claude-rc-launcher path=";
 /** The top folder of the node for SSH sockets and grant files. Each instance has a folder of its own in it. */
 export const SSH_RUN_DIR = "/run/claude-rc-ssh";
 const SSH_CONTROL_KEY = "CLAUDE_RC_SSH_CONTROL";
+/**
+ * Which requests the control socket serves: `ssh`, `sudo` or `ssh,sudo`. The socket exists when one of them is on, so
+ * the control line alone cannot tell them apart. A unit with the control line and no such line is from before sudo
+ * and reads as SSH only.
+ */
+const CONTROL_ALLOW_KEY = "CLAUDE_RC_CONTROL_ALLOW";
 
 const CONTROL_RE = /[\p{Cc}\u2028\u2029]/u;
 
@@ -91,7 +97,13 @@ export function renderUnit(
     envLine("PATH", runAs.path),
   ];
   if (cfg.sshAuthSock) lines.push(envLine("SSH_AUTH_SOCK", cfg.sshAuthSock));
-  if (settings?.sshRequests) lines.push(envLine(SSH_CONTROL_KEY, `${SSH_RUN_DIR}/${instanceId(absPath)}/control.sock`));
+
+  if (settings?.sshRequests || settings?.sudoRequests) {
+    lines.push(envLine(SSH_CONTROL_KEY, `${SSH_RUN_DIR}/${instanceId(absPath)}/control.sock`));
+    const allowed = [settings.sshRequests ? "ssh" : "", settings.sudoRequests ? "sudo" : ""].filter(Boolean);
+    lines.push(envLine(CONTROL_ALLOW_KEY, allowed.join(",")));
+  }
+
   const exec = [
     runAs.claudeBin,
     "remote-control",
@@ -162,6 +174,11 @@ export function parseUnitSettings(content: string): InstanceSettings {
   const words = match ? execWords(match[1]) : [];
   const position = words.indexOf("--name");
   const fromArgs = settingsFromArgs(position >= 0 ? words.slice(position + 2) : []);
-  // A unit from before the setting has no such line and reads as off.
-  return { ...fromArgs, sshRequests: new RegExp(`^Environment="${SSH_CONTROL_KEY}=`, "m").test(content) };
+  // A unit from before the settings has no such line and reads as off.
+  const hasControl = new RegExp(`^Environment="${SSH_CONTROL_KEY}=`, "m").test(content);
+  const allow = new RegExp(`^Environment="${CONTROL_ALLOW_KEY}=([^"]*)"`, "m").exec(content)?.[1];
+  if (!hasControl) return { ...fromArgs, sshRequests: false, sudoRequests: false };
+  if (allow === undefined) return { ...fromArgs, sshRequests: true, sudoRequests: false };
+  const allowed = allow.split(",");
+  return { ...fromArgs, sshRequests: allowed.includes("ssh"), sudoRequests: allowed.includes("sudo") };
 }

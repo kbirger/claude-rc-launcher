@@ -46,7 +46,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function instance(id: string, sshRequests: boolean, user?: string): Instance {
+function instance(id: string, sshRequests: boolean, user?: string, sudoRequests = false): Instance {
   return {
     id,
     path: `/srv/${id}`,
@@ -54,7 +54,7 @@ function instance(id: string, sshRequests: boolean, user?: string): Instance {
     state: "active",
     startedAt: null,
     ...(user ? { user } : {}),
-    settings: { createSession: true, spawnMode: "same-dir", sshRequests },
+    settings: { createSession: true, spawnMode: "same-dir", sshRequests, sudoRequests },
   };
 }
 
@@ -69,11 +69,18 @@ function fakeInstances(initial: Instance[]) {
       state.list = state.list.filter((item) => item.id !== id);
       return Promise.resolve();
     },
-    update: (id: string, patch: { sshRequests?: boolean }) => {
+    update: (id: string, patch: { sshRequests?: boolean; sudoRequests?: boolean }) => {
       state.calls.push(`update ${id}`);
       state.list = state.list.map((item) =>
         item.id === id && item.settings
-          ? { ...item, settings: { ...item.settings, sshRequests: patch.sshRequests ?? item.settings.sshRequests } }
+          ? {
+              ...item,
+              settings: {
+                ...item.settings,
+                sshRequests: patch.sshRequests ?? item.settings.sshRequests,
+                sudoRequests: patch.sudoRequests ?? item.settings.sudoRequests,
+              },
+            }
           : item,
       );
       return Promise.resolve({
@@ -180,6 +187,47 @@ describe("the SSH parts of a node on Linux", () => {
     seen.length = 0;
     await ssh.stop();
     expect(seen).toEqual([]);
+  });
+
+  test("a sudo-only instance gets a socket, and the socket stays while one of the two is on", async () => {
+    const events = new NodeEvents();
+    const seen: NodeEvent[] = [];
+    events.subscribe((event) => seen.push(event));
+    const { ssh } = build([instance(ID1, false, "alice", true), instance(ID2, true, "alice", true)], { events });
+    await ssh.start();
+    expect(existsSync(socketOf(ID1))).toBe(true);
+    expect(existsSync(socketOf(ID2))).toBe(true);
+
+    // SSH off, sudo on: the socket stays and the hub ends the SSH grants.
+    await ssh.instances.update?.(ID2, { sshRequests: false });
+    expect(existsSync(socketOf(ID2))).toBe(true);
+    expect(seen).toEqual([{ type: "ssh.instance-off", instanceId: ID2 }]);
+
+    // Sudo off on the sudo-only instance: the socket goes and only the sudo event comes.
+    await ssh.instances.update?.(ID1, { sudoRequests: false });
+    expect(existsSync(socketOf(ID1))).toBe(false);
+    expect(seen.slice(1)).toEqual([{ type: "sudo.instance-off", instanceId: ID1 }]);
+
+    // The last one off: only the sudo event, because SSH was off already.
+    seen.length = 0;
+    await ssh.instances.update?.(ID2, { sudoRequests: false });
+    expect(existsSync(socketOf(ID2))).toBe(false);
+    expect(seen).toEqual([{ type: "sudo.instance-off", instanceId: ID2 }]);
+    await ssh.stop();
+  });
+
+  test("an instance with both on that loses both emits both events", async () => {
+    const events = new NodeEvents();
+    const seen: NodeEvent[] = [];
+    events.subscribe((event) => seen.push(event));
+    const { ssh } = build([instance(ID1, true, "alice", true)], { events });
+    await ssh.start();
+    await ssh.instances.stop(ID1);
+    expect(seen).toEqual([
+      { type: "ssh.instance-off", instanceId: ID1 },
+      { type: "sudo.instance-off", instanceId: ID1 },
+    ]);
+    await ssh.stop();
   });
 
   test("a failing reconcile logs one line and never throws", async () => {

@@ -4,6 +4,8 @@ export interface InstanceSettings {
   spawnMode: SpawnMode;
   /** Whether a session of the instance may ask the hub for SSH access. Needs a Linux node. */
   sshRequests: boolean;
+  /** Whether a session of the instance may ask to run one command as root. Needs a Linux node. */
+  sudoRequests: boolean;
 }
 export type SettingsPatch = Partial<InstanceSettings>;
 
@@ -11,11 +13,12 @@ export const DEFAULT_SETTINGS: InstanceSettings = {
   createSession: true,
   spawnMode: "same-dir",
   sshRequests: false,
+  sudoRequests: false,
 };
 
 export interface SettingsHelp {
   settings: {
-    key: "createSession" | "spawnMode" | "sshRequests";
+    key: "createSession" | "spawnMode" | "sshRequests" | "sudoRequests";
     label: string;
     values: { value: boolean | string; label: string; explanation: string }[];
     limits?: string;
@@ -38,7 +41,12 @@ export function settingsFromArgs(args: string[]): InstanceSettings {
     if (value === "same-dir" || value === "worktree") spawnMode = value;
   }
 
-  return { createSession, spawnMode, sshRequests: DEFAULT_SETTINGS.sshRequests };
+  return {
+    createSession,
+    spawnMode,
+    sshRequests: DEFAULT_SETTINGS.sshRequests,
+    sudoRequests: DEFAULT_SETTINGS.sudoRequests,
+  };
 }
 
 export function argsWith(base: string[], instanceSettings: InstanceSettings): string[] {
@@ -117,11 +125,39 @@ export const SETTINGS_HELP: SettingsHelp = {
       limits:
         "A change restarts a running instance and checks that it stays up. A paused instance only saves the change. This needs a Linux node.",
     },
+    {
+      key: "sudoRequests",
+      label: "Allow sudo requests",
+      values: [
+        {
+          value: false,
+          label: "Off",
+          explanation: "The sessions of this instance cannot ask to run a command as root.",
+        },
+        {
+          value: true,
+          label: "On",
+          explanation:
+            "A session can ask to run one command as root with claude-rc sudo. The owner approves each command on the authentik page.",
+        },
+      ],
+      limits:
+        "A change restarts a running instance and checks that it stays up. A paused instance only saves the change. This needs a Linux node.",
+    },
   ],
 };
 
-/** The help of a node. It offers the SSH setting only when SSH requests work on the node. */
-export function settingsHelpFor(sshUsable: boolean): SettingsHelp {
-  if (sshUsable) return SETTINGS_HELP;
-  return { ...SETTINGS_HELP, settings: SETTINGS_HELP.settings.filter((setting) => setting.key !== "sshRequests") };
+/**
+ * The help of a node. It offers the SSH setting only when SSH requests work on the node, and the sudo setting only
+ * when sudo requests work there (a Linux node).
+ */
+export function settingsHelpFor(sshUsable: boolean, sudoUsable: boolean): SettingsHelp {
+  if (sshUsable && sudoUsable) return SETTINGS_HELP;
+
+  return {
+    ...SETTINGS_HELP,
+    settings: SETTINGS_HELP.settings.filter(
+      (setting) => !(setting.key === "sshRequests" && !sshUsable) && !(setting.key === "sudoRequests" && !sudoUsable),
+    ),
+  };
 }
