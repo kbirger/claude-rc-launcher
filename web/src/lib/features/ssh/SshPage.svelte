@@ -31,6 +31,7 @@
     client: useQueryClient(),
     target: () => target,
     provisioner: () => provisioner,
+    canAdmin: () => canAdmin,
     onclose: () => onclose?.(),
   });
   const query = model.status;
