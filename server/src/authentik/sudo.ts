@@ -90,7 +90,9 @@ async function ensure(ctx: Ctx, wanted: Wanted): Promise<Json | undefined> {
   const listed = await guarded(`read ${wanted.what}`, () =>
     ctx.find(`${wanted.path}?page_size=200`, wanted.key, wanted.value),
   );
-  const found = listed && wanted.readInFull ? ((await ctx.call("GET", wanted.itemPath(listed))) ?? listed) : listed;
+  const readFull = async (json: Json) =>
+    (await guarded(`read ${wanted.what}`, () => ctx.call("GET", wanted.itemPath(json)))) ?? json;
+  const found = listed && wanted.readInFull ? await readFull(listed) : listed;
   if (!found)
     return await guarded(`create ${wanted.what}`, () =>
       ctx.write(`create ${wanted.what}`, "POST", wanted.path, wanted.body),
@@ -110,17 +112,23 @@ async function ensure(ctx: Ctx, wanted: Wanted): Promise<Json | undefined> {
   return found;
 }
 
-/** The dedicated ES256 key. Authentik makes the key pair itself, so the private key never leaves it. */
-async function ensureKey(ctx: Ctx, name: string): Promise<Json | undefined> {
+/**
+ * The dedicated ES256 key. Authentik makes the key pair itself, so the private key never leaves it.
+ * `usable` is false when the key cannot sign the tickets. The provider must then stay as it is.
+ */
+async function ensureKey(ctx: Ctx, name: string): Promise<{ key?: Json; usable: boolean }> {
   const path = "/api/v3/crypto/certificatekeypairs/?page_size=200";
   const what = `the key pair "${name}"`;
   const found = await guarded(`read ${what}`, () => ctx.find(path, "name", name));
 
   if (found) {
-    if (found.private_key_type !== undefined && found.private_key_type !== "ec")
+    if (found.private_key_type !== undefined && found.private_key_type !== "ec") {
       ctx.problems.push(`${what} is not an ECDSA key. Delete it in authentik, and the setup makes a new one`);
-    else ctx.log(`ok: ${what} exists`);
-    return found;
+      return { usable: false };
+    }
+
+    ctx.log(`ok: ${what} exists`);
+    return { key: found, usable: true };
   }
 
   await guarded(`create ${what}`, () =>
@@ -131,10 +139,25 @@ async function ensureKey(ctx: Ctx, name: string): Promise<Json | undefined> {
       alg: "ecdsa",
     }),
   );
-  return ctx.apply ? await ctx.find(path, "name", name) : undefined;
+  if (!ctx.apply) return { usable: true };
+  const made = await guarded(`read ${what}`, () => ctx.find(path, "name", name));
+  if (!made) ctx.problems.push(`${what} is missing after it was made`);
+  return made ? { key: made, usable: true } : { usable: false };
 }
 
-/** The prompt stage first, then the passkey. Never a policy on the flow or on a binding: authentik caches those. */
+/** The objects whose target is `pk`, read from `path`. The list is filtered again here, in case authentik ignores the filter. */
+async function targeting(ctx: Ctx, what: string, path: string, pk: Pk): Promise<Json[]> {
+  const reply = await guarded(`read ${what}`, () => ctx.call("GET", `${path}?target=${String(pk)}&page_size=200`));
+  return reply?.results?.filter((json) => json.target === pk) ?? [];
+}
+
+const POLICY_BINDINGS = "/api/v3/policies/bindings/";
+
+/**
+ * The prompt stage first, then the passkey. Never a policy on the flow or on a stage binding: authentik caches those
+ * results, and a denying policy on the prompt binding would drop the page that shows the command. Such a policy, another
+ * stage, or a stage bound twice is reported and left in place.
+ */
 async function ensureFlowBindings(
   ctx: Ctx,
   flow: Json | undefined,
@@ -142,54 +165,74 @@ async function ensureFlowBindings(
   stages: { name: string; stage: Json | undefined; order: number }[],
 ): Promise<void> {
   const path = "/api/v3/flows/bindings/";
-
-  const read = async (pk: Pk) => {
-    const reply = await guarded(`read the stages of the flow "${flowSlug}"`, () =>
-      ctx.call("GET", `${path}?target=${String(pk)}&page_size=200`),
-    );
-    return reply?.results?.filter((json) => json.target === pk) ?? [];
-  };
-
-  const bound: Json[] = flow?.pk === undefined ? [] : await read(flow.pk);
+  const bound: Json[] =
+    flow?.pk === undefined ? [] : await targeting(ctx, `the stages of the flow "${flowSlug}"`, path, flow.pk);
   const ours = new Set(stages.map((item) => item.stage?.pk).filter(isPk));
+  const policies = (pk: Pk) => targeting(ctx, `the policy bindings of the flow "${flowSlug}"`, POLICY_BINDINGS, pk);
+  const cached = (where: string, json: Json) =>
+    ctx.problems.push(
+      `${where} has a policy binding for ${describeBinding(json, "a known object")}. Authentik caches such results, so the sudo flow must have none. Remove it in authentik`,
+    );
 
-  for (const json of bound)
+  if (flow?.pk !== undefined) for (const json of await policies(flow.pk)) cached(`the flow "${flowSlug}"`, json);
+
+  for (const json of bound) {
     if (!ours.has(json.stage as Pk))
       ctx.problems.push(
         `the flow "${flowSlug}" has another stage. It must hold only the sudo prompt and the passkey, so remove the other stage in authentik`,
       );
+    if (json.pk !== undefined)
+      for (const policy of await policies(json.pk)) cached(`a stage binding of the flow "${flowSlug}"`, policy);
+  }
 
   for (const { name, stage, order } of stages) {
-    const binding = bound.find((json) => stage?.pk !== undefined && json.stage === stage.pk);
+    const bindings = bound.filter((json) => stage?.pk !== undefined && json.stage === stage.pk);
+    const binding = bindings.at(0);
     const what = `bind the stage "${name}" to the flow "${flowSlug}" (order ${order})`;
-    if (binding?.order === order) ctx.log(`ok: the stage "${name}" is in the flow "${flowSlug}"`);
+    if (bindings.length > 1)
+      ctx.problems.push(
+        `the stage "${name}" is bound ${bindings.length} times to the flow "${flowSlug}". Remove the extra bindings in authentik`,
+      );
+    else if (binding?.order === order) ctx.log(`ok: the stage "${name}" is in the flow "${flowSlug}"`);
     else if (binding) await guarded(what, () => ctx.write(what, "PATCH", `${path}${String(binding.pk)}/`, { order }));
     else await guarded(what, () => ctx.write(what, "POST", path, { target: flow?.pk, stage: stage?.pk, order }));
   }
 }
 
-/** Only the admin role group may open the sudo application. Any other binding is reported and left in place. */
+/**
+ * Only the admin role group may open the sudo application. Its binding must be enabled and not negated: a negated
+ * binding lets in everyone except the admins, and an application without an enabled binding is open to every user.
+ * An admin binding in another state is set back. Any other binding is reported and left in place.
+ */
 async function ensureAdminAccess(ctx: Ctx, settings: Settings, slug: string, app: Json | undefined): Promise<void> {
   const group = await guarded(`read the group "${settings.adminGroup}"`, () =>
     ctx.find("/api/v3/core/groups/?page_size=200", "name", settings.adminGroup),
   );
-  const bound: Json[] = app?.pk
-    ? ((await ctx.call("GET", `/api/v3/policies/bindings/?target=${String(app.pk)}&page_size=200`))?.results ?? [])
-    : [];
+  const bound: Json[] =
+    app?.pk === undefined ? [] : await targeting(ctx, `the access of "${slug}"`, POLICY_BINDINGS, app.pk);
+  const admins = bound.filter((json) => group?.pk !== undefined && json.group === group.pk);
 
   for (const json of bound) {
-    if (group?.pk !== undefined && json.group === group.pk) continue;
+    if (admins.includes(json)) continue;
     ctx.problems.push(
       `"${slug}" has a binding for ${describeBinding(json, `the group ${settings.adminGroup}`)}. Only the admin role group may approve sudo, so remove it in authentik`,
     );
   }
 
+  for (const json of admins) {
+    const what = `enable the binding of "${settings.adminGroup}" on "${slug}" and turn off its negate`;
+    if (json.enabled !== false && json.negate !== true) ctx.log(`ok: "${settings.adminGroup}" can open "${slug}"`);
+    else
+      await guarded(what, () =>
+        ctx.write(what, "PATCH", `${POLICY_BINDINGS}${String(json.pk)}/`, { enabled: true, negate: false }),
+      );
+  }
+
   const what = `let "${settings.adminGroup}" open "${slug}"`;
-  if (group?.pk !== undefined && bound.some((json) => json.group === group.pk))
-    ctx.log(`ok: "${settings.adminGroup}" can open "${slug}"`);
-  else if (!ctx.apply || (app?.pk !== undefined && group?.pk !== undefined))
+  if (admins.length > 0) return;
+  if (!ctx.apply || (app?.pk !== undefined && group?.pk !== undefined))
     await guarded(what, () =>
-      ctx.write(what, "POST", "/api/v3/policies/bindings/", {
+      ctx.write(what, "POST", POLICY_BINDINGS, {
         target: app?.pk,
         group: group?.pk,
         order: 10,
@@ -206,7 +249,9 @@ async function ensureAdminAccess(ctx: Ctx, settings: Settings, slug: string, app
 
 /** The public key that authentik publishes for the application. The node install reads the same document. */
 async function publishedKey(ctx: Ctx, slug: string): Promise<Jwk | undefined> {
-  const reply = await ctx.call("GET", `/application/o/${slug}/jwks/`);
+  const reply = await guarded(`read the public key of "${slug}"`, () =>
+    ctx.call("GET", `/application/o/${slug}/jwks/`),
+  );
   const keys = Array.isArray(reply?.keys) ? (reply.keys as Partial<Record<string, unknown>>[]) : [];
   const signing = keys.filter(
     (key) => key.kty === "EC" && key.crv === "P-256" && (key.use === undefined || key.use === "sig"),
@@ -229,7 +274,7 @@ async function publishedKey(ctx: Ctx, slug: string): Promise<Jwk | undefined> {
  */
 export async function ensureSudo(ctx: Ctx, settings: Settings, publicUrl: string): Promise<SudoResult | undefined> {
   const names = sudoNames(settings.sudoSlug);
-  const key = await ensureKey(ctx, names.key);
+  const { key, usable } = await ensureKey(ctx, names.key);
   const passkey = await ensure(ctx, {
     what: `the stage "${names.passkey}"`,
     path: "/api/v3/stages/authenticator/validate/",
@@ -311,8 +356,12 @@ export async function ensureSudo(ctx: Ctx, settings: Settings, publicUrl: string
     { name: names.passkey, stage: passkey, order: 20 },
   ]);
 
-  const invalid = await ctx.find("/api/v3/flows/instances/", "slug", "default-provider-invalidation-flow");
-  const openid = await scopeMappingPk(ctx, "openid");
+  // A provider on a wrong key would sign tickets that no node accepts, so it stays as it is. The problem is recorded.
+  if (!usable) return undefined;
+  const invalid = await guarded("read the flow default-provider-invalidation-flow", () =>
+    ctx.find("/api/v3/flows/instances/", "slug", "default-provider-invalidation-flow"),
+  );
+  const openid = await guarded("read the scope mapping openid", () => scopeMappingPk(ctx, "openid"));
   if (!invalid) ctx.problems.push("flow not found: default-provider-invalidation-flow");
   if (!openid) ctx.problems.push("scope mapping not found: openid");
   const redirects: Redirect[] = [{ matching_mode: "strict", url: `${publicUrl}/sudo/callback` }];
@@ -330,6 +379,8 @@ export async function ensureSudo(ctx: Ctx, settings: Settings, publicUrl: string
       grant_types: ["authorization_code"],
       // `sub` is the username, which the helper compares with its approvers.
       sub_mode: "user_username",
+      // The token `iss` is then the issuer that the setup prints and the nodes pin.
+      issuer_mode: "per_provider",
       redirect_uris: redirects,
       signing_key: key?.pk,
       authorization_flow: flow?.pk,
@@ -343,6 +394,21 @@ export async function ensureSudo(ctx: Ctx, settings: Settings, publicUrl: string
     // The full provider holds the client id and secret, which the hub needs.
     readInFull: true,
   });
+
+  // An application with this slug that uses another provider, such as the hub login, is never taken over.
+  const existing = await guarded(`read the application "${names.application}"`, () =>
+    ctx.find("/api/v3/core/applications/?superuser_full_list=true", "slug", names.application),
+  );
+
+  // Authentik sends `null` for an application without a provider. Such an application is linked, as before.
+  const linked: unknown = existing?.provider;
+
+  if (linked !== undefined && linked !== null && linked !== provider?.pk) {
+    ctx.problems.push(
+      `the application "${names.application}" exists and uses another provider than "${names.provider}". Choose another --sudo-slug, or remove that application in authentik`,
+    );
+    return undefined;
+  }
 
   const app = await guarded(`create the application "${names.application}"`, () =>
     ensureApplication(ctx, names.application, names.application, provider),

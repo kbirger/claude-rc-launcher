@@ -242,7 +242,17 @@ The sudo part makes these objects in authentik. Each name starts with the slug, 
 - The flow `claude-rc-sudo-authorization`, with the prompt stage first and the passkey stage second.
 - The provider `Provider for claude-rc-sudo` and the application `claude-rc-sudo`. Only the admin role group can open the application.
 
-The script never makes the web or CLI provider use the sudo key.
+The script never makes the web or CLI provider use the sudo key. The sudo slug must differ from the web and CLI slugs.
+
+The script reports these problems and changes nothing about them. Fix them in authentik, then run the script again.
+
+- A policy binding on the sudo flow or on one of its stage bindings. Authentik caches such results, and a policy there can hide the page that shows the command.
+- Another stage in the flow, or one of the two stages bound twice.
+- A binding on the sudo application for anything but the admin role group.
+- A key pair with the sudo key name that is not an ECDSA key. The provider then keeps its key.
+- An application with the sudo slug that uses another provider.
+
+If the binding of the admin role group is turned off or negated, the script sets it back.
 
 After a run with `--apply`, the script prints the settings for the hub with a `[sudo]` table. It also prints these lines for the nodes:
 

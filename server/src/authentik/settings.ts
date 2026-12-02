@@ -117,6 +117,12 @@ const BOOL_FLAGS: Record<string, string> = {
   "--sudo": "sudo",
 };
 
+/** A reason when the sudo slug is the slug of the web or CLI application. The setup would then link that application to the sudo provider. */
+const sudoSlugClash = (settings: Settings, slug: string): string | undefined =>
+  slug === settings.webApp.slug || slug === settings.cliApp.slug
+    ? `the sudo slug must differ from the web and CLI application slugs (${settings.webApp.slug}, ${settings.cliApp.slug})`
+    : undefined;
+
 /** Applies one setting by its key. It is also used by the interactive questions. */
 export function applySetting(settings: Settings, key: string, value: string): Settings {
   const bad = (text: string | undefined) => {
@@ -156,7 +162,7 @@ export function applySetting(settings: Settings, key: string, value: string): Se
     case "ADMIN_USER":
       return { ...settings, adminUser: value };
     case "SUDO_SLUG":
-      bad(validSlug(value));
+      bad(validSlug(value) ?? sudoSlugClash(settings, value));
       return { ...settings, sudoSlug: value };
     default:
       return settings;
@@ -211,6 +217,10 @@ export function parseSettings(argv: string[], env: Record<string, string | undef
     const response = get(key);
     if (response !== undefined) settings = applySetting(settings, key, response);
   }
+
+  // The default sudo slug can also clash with a web or CLI slug that a flag set.
+  const clash = settings.sudo ? sudoSlugClash(settings, settings.sudoSlug) : undefined;
+  if (clash) throw new Error(`SUDO_SLUG: ${clash}`);
 
   const rawPublic = get("PUBLIC_URL");
   if (!rawPublic && !interactive) throw new Error("--public-url is required (or use --interactive)");

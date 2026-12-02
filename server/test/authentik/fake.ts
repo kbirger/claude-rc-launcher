@@ -241,6 +241,9 @@ export function fakeAuthentik(
       return Promise.resolve(out(201, entry));
     }
 
+    const bm = bindings.find((json) => item === `/api/v3/policies/bindings/${String(json.pk)}/`);
+    if (bm && method === "PATCH") return Promise.resolve(out(200, Object.assign(bm, body)));
+
     if (item === "/api/v3/core/users/" && method === "GET")
       return Promise.resolve(out(200, list(users, url.searchParams, "username")));
     if (item === "/api/v3/core/applications/" && method === "GET")
