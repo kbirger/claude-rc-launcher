@@ -54,7 +54,7 @@ The feature fails, even if it works, when one of these is true:
 1. A passkey ticket on a hub-served page. The browser signs whatever the page asks. A bad hub can show one command and sign another. Rejected.
 2. The UI or the agent signs the command, and the UI checks the signature. The hub serves the UI and can drive the agent. Rejected.
 3. A fixed approval page at a second address. Rejected by the owner, because the hub can reach and update it on the same machines.
-4. `pam_ssh_agent_auth` with the hub as the signer (the earlier idea in the ideas file). The hub signs, so the hub is trusted. Rejected for this goal.
+4. `pam_ssh_agent_auth` with the hub as the signer (an earlier idea, tested on 2026-12-02). The hub signs, so the hub is trusted. Rejected for this goal.
 5. Authentik shows and signs the request (chosen). The request travels in the OIDC `nonce`. Authentik's own page shows it, and authentik signs the ID token. The test on 2026-12-02 proved the parts in authentik.
 
 For the run step:
@@ -63,7 +63,7 @@ For the run step:
 - b. A sudo approval plugin compares sudo's command with the ticket. Rejected. It needs a C or Python plugin on each node, and the proof depends on how sudo parses the command.
 - c. A small root helper that sudo starts (chosen). It runs the command from the ticket itself, so the command that runs is the approved command by construction.
 
-For the helper language, Go was chosen over Bun and Rust. Go can replace the helper process with the command (`syscall.Exec`) after it drops to the run-as user. Its standard library has the ES256 check and JSON, so no third-party code runs as root. Rust needs third-party crates for P-256 and JSON. Bun cannot replace its process, and it is a large runtime.
+For the helper language, Go was chosen over Bun and Rust. Its standard library has the ES256 check and JSON, so no third-party code runs as root. It gives a small static binary, and it does not load `.env` or other files from the current folder. Go can also replace the helper process with the command (`syscall.Exec`) after it drops to the run-as user. Rust needs third-party crates for P-256 and JSON. Bun is a large runtime, it cannot replace its process, and a compiled Bun binary loads `.env` and `bunfig.toml` from the current folder by default.
 
 ## Design
 
@@ -89,7 +89,7 @@ The canonical form is JSON with these keys in this order: `v`, `node`, `user`, `
 6. `claude-rc sudo` runs `sudo -n /usr/local/libexec/claude-rc-elevate run <token>`.
 7. The helper checks the ticket (next section). Then it replaces itself with the command.
 
-The terminal, the signals and the exit code of the command reach the session directly, because the helper replaces itself with `execve`. A pending request ends at its expiry, when the owner refuses, or when the session ends.
+The helper replaces itself with the command, so it adds no process of its own. Sudo stays the root parent of the command until the command ends, as with any sudo command. A test with sudo 1.9.15 on Ubuntu 24.04 showed this process tree. The exit code of the command reaches the session through sudo. A pending request ends at its expiry, when the owner refuses, or when the session ends.
 
 ### The checks in the helper
 
@@ -142,15 +142,17 @@ The part creates or checks these objects:
 1. A dedicated ES256 signing key for the sudo provider.
 2. An authenticator validation stage: WebAuthn only, user verification required, `last_auth_threshold` `seconds=0`, `not_configured_action` deny.
 3. Two prompt fields. The first is a `static` field whose value is an expression that shows the decoded request. It escapes every value with `html.escape`, and it shows the argument list as JSON with non-ASCII characters escaped. The second is a `text` field named `sudo_check`, whose value is a short fingerprint of the nonce that the page showed. It must stay a field that the browser sends back. It must never be `hidden`, `static` or read-only, because authentik fills those again from the current plan before the check runs.
-4. An expression policy as the validation policy of the prompt stage. It reads the nonce from the flow plan in the session, checks the request fields and expiry, and compares the `sudo_check` value with the fingerprint of the current nonce.
+4. An expression policy as the validation policy of the prompt stage. It reads the nonce from the flow plan in the session, checks the request fields and expiry, and compares the `sudo_check` value with the fingerprint of the current nonce. On a mismatch, it marks the flow plan as refused and sets `session.modified`. The two field expressions and the policy treat a refused plan as invalid. This is a requirement: without the mark, authentik shows the page again with the swapped request and a working Continue button, so one more click and one tap would approve it. With the mark, the owner must open a new link. The test proved both behaviors.
 5. A prompt stage with the two fields and the policy.
 6. An authorization flow with the prompt stage (order 10) and the validation stage (order 20).
-7. A confidential OAuth2 provider with grant type `authorization_code`, the hub callback as the only redirect, the dedicated signing key, the `openid` scope mapping, and short code and token lives.
+7. A confidential OAuth2 provider. Its grant types are exactly `authorization_code`. An empty list fails with `The request is otherwise malformed`, and refresh tokens and other grants stay off. Its `sub_mode` is `user_username`, so that `sub` holds the authentik username that the helper compares with its approvers. Other settings: the hub callback as the only redirect (strict match), the dedicated signing key, the `openid` scope mapping, a code life of one minute and a short token life.
 8. The sudo application, with access for the admin role group only.
 
-The expressions of the policy and the fields live as Python files in `scripts/authentik/sudo/`, so that tests can read them and the script can compare them on a second run.
+The expressions of the policy and the fields live as Python files in `scripts/authentik/sudo/`, so that tests can read them and the script can compare them on a second run. The versions that passed the test are in `2026-12-02-sudo-approval-spike/expressions/`, next to this file.
 
-The check of the request must not use a flow policy or a policy on a stage binding. Authentik caches those results for each session and user, and it ignores the request (see the test notes in the ideas file). Only prompt validation policies and prompt expressions run without a cache.
+The sudo part needs an API token of an authentik admin, as the rest of the script does. A token with a narrow role is not enough: the part creates a certificate key pair, stages, prompt fields, an expression policy, a flow, flow and policy bindings, an OAuth2 provider and an application. When authentik answers 403, the script names the object that it could not create and says that the token needs admin rights. On 2026-12-02, a writer token on the live authentik got 403 for the first prompt field.
+
+The check of the request must not use a flow policy or a policy on a stage binding. Authentik caches those results for each session and user, and it ignores the request (`policies/process.py`, `cache_key`). Only prompt validation policies and prompt expressions run without a cache. The test files are in `2026-12-02-sudo-approval-spike/`, next to this file.
 
 After `--apply`, the script prints the issuer, the client id, the key id and the public key as JWK, and the SHA-256 fingerprint of the public key. With `--write-hub-config`, it also writes the hub keys of the sudo application and the secret file `sudo-client.secret` (mode 600).
 
@@ -206,7 +208,7 @@ A root user on a node can change the local syslog. Shipping the log to a separat
 - Go: one test file of vectors, shared with the TypeScript tests, in the way `server/src/ssh/provisioner.vectors.json` is shared. Cases: a valid ticket, a wrong algorithm, an unknown key id, a bad signature, a wrong issuer, audience, node, user, uid or run-as user, an expired token, an expired request, non-canonical JSON (duplicate key, unknown key, other key order, spaces), a relative program path, a used random number, and a missing approver.
 - Go: the run step in a test that runs as a normal user and checks the argument list, the folder and the environment of the started process. The uid switch is tested only where the test runs as root.
 - TypeScript: the CLI command, the node and hub routes, the callback, and the setup script part with a fake fetch, as the existing setup tests do.
-- An end-to-end script, like the test on 2026-12-02, against an authentik in Docker with a virtual passkey. It runs by hand or in a separate CI job.
+- An end-to-end script against an authentik in Docker with a virtual passkey. It runs by hand or in a separate CI job. Start from `2026-12-02-sudo-approval-spike/harness/`. It must cover these cases: a valid request, a second request in the same browser session (a new passkey assertion), a garbage nonce right after a valid request in the same session (the policy cache regression), an expired request, `prompt=none`, a command with HTML in it, the two-tab swap with two clicks on Continue, and a swap while the passkey answer is on its way. It must also check the ticket with the Go helper, not only with a test verifier.
 
 ## Known limits
 
