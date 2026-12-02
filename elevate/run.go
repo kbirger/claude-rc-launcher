@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,10 +111,28 @@ func audit(sub string, req Request) error {
 		return err
 	}
 	defer w.Close()
+	return w.Notice(auditLine(sub, req))
+}
+
+// auditArgMax is the longest argument that the audit line holds as text. rsyslog cuts a message at 8 KB by default,
+// and a script can be 5.5 KB, so a longer argument goes into the line as its SHA-256 and its length. The approval page
+// shows the same SHA-256 under each long argument, so the line can be matched with what the owner approved.
+const auditArgMax = 256
+
+// auditLine is the text of the syslog line of an approved command.
+func auditLine(sub string, req Request) string {
+	args := make([]string, len(req.Argv))
+	for i, arg := range req.Argv {
+		if len(arg) > auditArgMax {
+			sum := sha256.Sum256([]byte(arg))
+			arg = fmt.Sprintf("sha256:%s bytes:%d", hex.EncodeToString(sum[:]), len(arg))
+		}
+		args[i] = arg
+	}
 	cwd, _ := json.Marshal(req.Cwd)
-	argv, _ := json.Marshal(req.Argv)
-	return w.Notice(fmt.Sprintf("approved by %s: user=%s runas=%s cwd=%s argv=%s rand=%s",
-		sub, req.User, req.Runas, cwd, argv, req.Rand))
+	argv, _ := json.Marshal(args)
+	return fmt.Sprintf("approved by %s: user=%s runas=%s cwd=%s argv=%s rand=%s",
+		sub, req.User, req.Runas, cwd, argv, req.Rand)
 }
 
 // tokenSubject reads sub from a token that CheckTicket has already verified.

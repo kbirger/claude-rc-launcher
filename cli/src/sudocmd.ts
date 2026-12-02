@@ -6,7 +6,11 @@ import { askControlTwice } from "./sshcmd";
 /** The helper that builds a request and, with a ticket, runs the approved command as root. */
 export const ELEVATE_HELPER = "/usr/local/libexec/claude-rc-elevate";
 
-export const SUDO_USAGE = "usage: claude-rc sudo [--reason <text>] [--runas <user>] -- <command> [<argument>...]";
+export const SUDO_USAGE =
+  "usage: claude-rc sudo [--reason <text>] [--runas <user>] (-- <command> [<argument>...] | --script <file>)";
+
+/** The shell of `--script`. The script text becomes the argument of `-c`, so the owner reads the whole script. */
+export const SCRIPT_SHELL = "/bin/bash";
 
 const SUDO_OFF_MESSAGE = "sudo requests are off for this instance";
 const NOT_SET_UP_MESSAGE = "sudo requests are not set up on this node";
@@ -40,6 +44,8 @@ export interface SudoDeps {
   ) => Promise<Record<string, unknown>>;
   /** Runs `sudo` with the arguments, with the input and output of this process. Resolves with its exit code. */
   runSudo: (argv: string[]) => Promise<number>;
+  /** Reads the file of `--script`. It rejects when the file cannot be read. */
+  readScript: (path: string) => Promise<Uint8Array>;
   out: (line: string) => void;
   err: (line: string) => void;
 }
@@ -80,8 +86,35 @@ export function defaultSudoDeps(
 
       return child.exited;
     },
+    readScript: async (path) => new Uint8Array(await Bun.file(path).arrayBuffer()),
     ...io,
   };
+}
+
+/**
+ * The text of a `--script` file. The text goes into the request as it is, so it must be UTF-8 without a NUL: a NUL
+ * cannot be part of an argument, and other bytes would not show on the approval page as they run.
+ */
+async function scriptText(path: string, deps: SudoDeps): Promise<string> {
+  let data: Uint8Array;
+
+  try {
+    data = await deps.readScript(path);
+  } catch (error) {
+    throw new ExitError(`cannot read the script ${path}: ${error instanceof Error ? error.message : String(error)}`, 1);
+  }
+
+  let text: string;
+
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    throw new ExitError(`the script ${path} is not UTF-8 text`, 1);
+  }
+
+  if (text.includes("\0")) throw new ExitError(`the script ${path} holds a NUL byte`, 1);
+  if (text.trim() === "") throw new ExitError(`the script ${path} is empty`, 1);
+  return text;
 }
 
 /**
@@ -106,7 +139,7 @@ export async function sudoCommand(args: string[], deps: SudoDeps): Promise<numbe
   const separator = args.indexOf("--");
   const command = separator === -1 ? [] : args.slice(separator + 1);
 
-  let flags: { reason?: string | undefined; runas?: string | undefined } = {};
+  let flags: { reason?: string | undefined; runas?: string | undefined; script?: string | undefined } = {};
   let positionals: string[] = [];
 
   try {
@@ -114,7 +147,7 @@ export async function sudoCommand(args: string[], deps: SudoDeps): Promise<numbe
       args: separator === -1 ? args : args.slice(0, separator),
       allowPositionals: true,
       strict: true,
-      options: { reason: { type: "string" }, runas: { type: "string" } },
+      options: { reason: { type: "string" }, runas: { type: "string" }, script: { type: "string" } },
     });
     flags = parsed.values;
     positionals = parsed.positionals;
@@ -123,13 +156,18 @@ export async function sudoCommand(args: string[], deps: SudoDeps): Promise<numbe
     return 2;
   }
 
-  if (separator === -1 || command.length === 0 || positionals.length > 0) {
+  // Exactly one of `-- <command>` and `--script <file>`.
+  const hasSeparator = separator !== -1;
+  const hasScript = flags.script !== undefined;
+
+  if (positionals.length > 0 || hasSeparator === hasScript || (hasSeparator && command.length === 0)) {
     deps.err(SUDO_USAGE);
     return 2;
   }
 
   try {
     if ((deps.platform ?? process.platform) !== "linux") throw new ExitError(LINUX_ONLY_MESSAGE, 1);
+    if (flags.script !== undefined) command.push(SCRIPT_SHELL, "-c", await scriptText(flags.script, deps));
     const control = deps.environ.CLAUDE_RC_SSH_CONTROL;
     if (!control) throw new ExitError(SUDO_OFF_MESSAGE, 1);
 

@@ -162,7 +162,9 @@ These limits remain:
 - On a host where authentik runs next to the hub, an authentik writer token is on that machine. A compromised hub there can control authentik.
 - The ID token shows `amr: ["pwd"]` also after the passkey stage. The helper cannot see from the ticket that a passkey was used. It relies on the flow in authentik.
 - When a passkey answer fails, the authentik page asks again by itself. On a phone, this can become a stream of prompts.
-- The ticket does not bind the contents of files. If the owner approves `bash ./install.sh`, the command runs with whatever `install.sh` holds when it starts.
+- The ticket does not bind the contents of files. If the owner approves `bash ./install.sh`, the command runs with whatever `install.sh` holds when it starts. `claude-rc sudo --script <file>` avoids this: it puts the whole script into the request, the page shows it as numbered lines, and the node runs that text.
+- A request can be at most 5632 bytes, because it travels in the address of the authentik page. Authentik 2026.8.4 accepts the authorization request only by GET. A longer job must be split into steps that the owner approves one by one.
+- The audit line holds an argument of more than 256 bytes as its SHA-256 and its size, not as text. The approval page shows the same SHA-256 under the argument.
 - A program path that the session user can write is allowed. The page shows the path, and the owner decides.
 - A root user on a node can change the local syslog, so the audit line of the helper is not proof against root.
 - A user from LDAP or sssd cannot be a session user or a run-as user, because the helper reads `/etc/passwd` and `/etc/group` only.

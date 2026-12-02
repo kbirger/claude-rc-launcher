@@ -103,8 +103,8 @@ func TestRequestModeTooBig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, code := runSelf(t, []string{"ELEVATE_REQUEST_CONFIG=" + cfg}, "request", "--", "sh", "-c", strings.Repeat("a", 5000))
-	if code != 1 || !strings.Contains(out, "4096") || !strings.Contains(out, "the command is too long") {
+	out, code := runSelf(t, []string{"ELEVATE_REQUEST_CONFIG=" + cfg}, "request", "--", "sh", "-c", strings.Repeat("a", 6000))
+	if code != 1 || !strings.Contains(out, "5632") || !strings.Contains(out, "the command is too long") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 	out, code = runSelf(t, []string{"ELEVATE_REQUEST_CONFIG=" + cfg}, "request", "--", "sh", "-c", "true")

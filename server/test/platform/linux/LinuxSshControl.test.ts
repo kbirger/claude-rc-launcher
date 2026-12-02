@@ -253,7 +253,7 @@ describe("LinuxSshControl", () => {
         '{"op":"sudo"}\n',
         '{"op":"sudo","nonce":""}\n',
         '{"op":"sudo","nonce":5}\n',
-        `{"op":"sudo","nonce":"${"a".repeat(5601)}"}\n`,
+        `{"op":"sudo","nonce":"${"a".repeat(7601)}"}\n`,
         '{"op":"sudo","nonce":"ok","reason":3}\n',
       ],
       5,
@@ -268,12 +268,12 @@ describe("LinuxSshControl", () => {
     expect(calls).toEqual([]);
   });
 
-  test("a nonce of 5600 characters is accepted", async () => {
+  test("a nonce of 7600 characters is accepted", async () => {
     const { socketPath } = await setup({
       allow: { ssh: false, sudo: true },
       sudo: () => Promise.resolve({ token: "t" }),
     });
-    const answer = await talk(socketPath, [`{"op":"sudo","nonce":"${"a".repeat(5600)}"}\n`], 1);
+    const answer = await talk(socketPath, [`{"op":"sudo","nonce":"${"a".repeat(7600)}"}\n`], 1);
     expect(answer.parsed).toEqual([{ ok: true, token: "t" }]);
   });
 

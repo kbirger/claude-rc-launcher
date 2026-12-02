@@ -21,7 +21,36 @@ try:
     nonce, req = sudo_request(http_request)
 except Exception as exc:
     return "<p><strong>INVALID REQUEST. Do not approve.</strong> " + html.escape(str(exc)) + "</p>"
+def is_block(arg):
+    # A long or multi-line argument, such as the script of `bash -c`, shows as a block of numbered lines.
+    return "\n" in arg or len(arg.encode()) > 256
+def visible(text):
+    # Printable ASCII and tabs show as they are. Every other character, a bidi control or a look-alike letter
+    # included, shows as a marked escape, so the lines read exactly as they run.
+    out = []
+    for ch in text:
+        if ch == "\t" or 0x20 <= ord(ch) < 0x7f:
+            out.append(html.escape(ch))
+        else:
+            code = ord(ch)
+            out.append("<mark>%s</mark>" % (("\\u%04x" % code) if code <= 0xffff else ("\\U%08x" % code)))
+    return "".join(out)
 left = int(req["exp"] - time.time())
-rows = [("Run as", req["runas"]), ("Node", req["node"]), ("Asked by", req["user"]),
-        ("Folder", json.dumps(req["cwd"])), ("Command", json.dumps(req["argv"])), ("Expires in", "%d s" % left)]
-return "".join("<p><strong>%s:</strong> <code>%s</code></p>" % (html.escape(k), html.escape(str(v))) for k, v in rows)
+argv = req["argv"]
+words = []
+for i, arg in enumerate(argv):
+    words.append("<em>argument %d, below</em>" % (i + 1) if is_block(arg) else html.escape(json.dumps(arg)))
+rows = [("Run as", html.escape(str(req["runas"]))), ("Node", html.escape(str(req["node"]))),
+        ("Asked by", html.escape(str(req["user"]))), ("Folder", html.escape(json.dumps(req["cwd"]))),
+        ("Command", " ".join(words)), ("Expires in", "%d s" % left)]
+page = "".join("<p><strong>%s:</strong> <code>%s</code></p>" % (html.escape(k), v) for k, v in rows)
+for i, arg in enumerate(argv):
+    if not is_block(arg):
+        continue
+    data = arg.encode()
+    lines = arg.split("\n")
+    numbered = "\n".join("%4d  %s" % (n + 1, visible(line)) for n, line in enumerate(lines))
+    page += ("<p><strong>Argument %d:</strong> %d line%s, %d bytes, SHA-256 <code>%s</code></p>"
+             "<pre style=\"white-space: pre; overflow-x: auto; max-height: 60vh\">%s</pre>"
+             % (i + 1, len(lines), "" if len(lines) == 1 else "s", len(data), hashlib.sha256(data).hexdigest(), numbered))
+return page

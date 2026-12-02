@@ -18,7 +18,7 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 
 ## Steps
 
-1. Decide the full command first. Ask for it once. Run \`claude-rc sudo --reason "<why>" -- <program> <arguments>\`. Add \`--runas <user>\` to run it as another user. The default is root.
+1. Decide the full command first. Ask for it once. Run \`claude-rc sudo --reason "<why>" -- <program> <arguments>\`, or \`--script <file>\` for a script (see Scripts). Add \`--runas <user>\` to run it as another user. The default is root.
 2. The command prints \`waiting for approval: <link>\` on stderr and waits for the owner. It can wait for many minutes. Run it in the background with the run_in_background option of the Bash tool. Tell the owner in plain words that a command is waiting for approval. Give the link and the command.
 3. After the owner approves, the command runs on the node. Its output comes on stdout. The exit code of \`claude-rc sudo\` is the exit code of the command. Read both when it ends.
 4. When the command does not run, a message from the table below comes on stderr and the exit code is 1. This is also true for a refusal of the helper or of \`sudo\` after the approval. A wrong call of \`claude-rc sudo\` gives exit code 2 and the usage.
@@ -30,7 +30,14 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 - The command runs in the current folder. The environment is fixed and holds only PATH, HOME, USER, LOGNAME, SHELL and TERM.
 - A pipe, a redirect, a glob, a variable or any other shell syntax does not work in a plain argument list. Give \`bash -c '<the whole line>'\` as the command. The owner then sees the shell line as it is.
 - The owner approves the argument list only. The contents of files that the command reads or runs are not checked.
-- The whole command must be shorter than 4096 bytes. Put a long script into a file and run the file.
+- The whole request must be at most 5632 bytes (5.5 KiB), the command and the folder included.
+
+## Scripts
+
+- For more than one line of shell, write the script to a file in your own folder and run \`claude-rc sudo --reason "<why>" --script <file>\`. Do not use \`--\` with \`--script\`. The command puts the whole text of the file into the request as \`/bin/bash -c '<text>'\`. The owner reads every line, with line numbers, on the approval page, and the node runs exactly that text.
+- Never ask to run a script file as root, for example \`claude-rc sudo -- /bin/bash ./fix.sh\`. The owner would see only the name of the file, not what it does, and the file can change after the approval. Always use \`--script\`.
+- Keep a script short and plain, so that the owner can read it on a phone. Start it with \`set -euo pipefail\`. Do not download and run code inside the script.
+- A script over the limit does not fit. Split the work into steps that each make sense alone, and ask for each step. Tell the owner why there are several approvals.
 
 ## Rules
 
@@ -65,7 +72,8 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 | \`the instance stopped sudo requests\` | The owner turned sudo requests off while the request waited. Stop. |
 | \`claude-rc-elevate gave an answer that is not a request\` | The helper on the node is broken. Tell the owner. |
 | \`claude-rc-elevate: program not found: <name>\` | The program is not on the fixed PATH. Use its absolute path. |
-| \`claude-rc-elevate: the command is too long: ...\` | The command is over 4096 bytes. Shorten it or put it into a file. |
+| \`claude-rc-elevate: the command is too long: ...\` | The request is over 5632 bytes. Shorten the command or the script, or split the work into steps. |
+| \`cannot read the script <file>: ...\`, \`the script <file> is not UTF-8 text\`, \`the script <file> holds a NUL byte\`, \`the script <file> is empty\` | The file of \`--script\` cannot be used. Fix the file. Nothing went to the owner. |
 | \`claude-rc-elevate: config: ...\` | The helper cannot read its settings. Tell the owner. |
 | \`claude-rc-elevate: ticket: ...\` | The helper refused the ticket after the approval. Nothing ran. Report the message to the owner. Do not ask again in a loop. |
 | \`sudo: a password is required\` | The sudoers line for this user is gone. Nothing ran. Tell the owner. |

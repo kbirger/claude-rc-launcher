@@ -53,7 +53,8 @@ The script makes all secrets at run time. It gives them to Docker in the environ
 - A swap of the request while the passkey answer is held back gives no code. The held answer does not redirect to the hub, and the first tab stays on the authentik page.
 - The sudoers check of `claude-rc sudo` (`sudo -n -l claude-rc-elevate run x`) passes for the session user. It fails for a second user who has no sudoers line, and the command then stops with its message before the hub hears of the request.
 - The hub path. The link of the hub has `code_challenge_method=S256` and the redirect address of the hub. The captured redirect goes to `service.callback` on another origin, as through a proxy. The code exchange checks the state, the nonce and the PKCE verifier. The node gets the ticket, and `claude-rc sudo -- id -un` prints `root`.
-- A request of about 4000 bytes, near the 4096-byte limit, goes through the hub path. The page shows the long argument, the approval works, and the helper runs `/usr/bin/true` with it.
+- A request of about 5600 bytes, near the 5632-byte limit, goes through the hub path. The page shows the long argument and its SHA-256, the approval works, and the helper runs `/usr/bin/true` with it.
+- `claude-rc sudo --script` goes through the hub path. The page names the script as `argument 3, below` and shows it as numbered lines, with its size and SHA-256. The approved script runs as root.
 - Before the cases, the published key at `<issuer>jwks/` must be exactly the one key that the setup printed. The node installer reads that address.
 
 If the valid request fails, the cases after it fail too, because a broken setup also gives "no code".

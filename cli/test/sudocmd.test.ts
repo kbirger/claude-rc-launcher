@@ -62,6 +62,10 @@ function setup(overrides: Partial<SudoDeps> = {}) {
 
       return Promise.resolve(7);
     },
+    readScript: (file) =>
+      file === "/work/fix.sh"
+        ? Promise.resolve(new TextEncoder().encode("set -euo pipefail\napt-get update\n"))
+        : Promise.reject(new Error("ENOENT: no such file")),
     out: (line) => outLines.push(line),
     err: (line) => {
       errLines.push(line);
@@ -213,6 +217,53 @@ describe("claude-rc sudo", () => {
     expect(await sudoCommand(["--", "ls"], ctx.deps)).toBe(1);
     expect(ctx.errLines).toEqual(["the node sent a bad answer"]);
     expect(ctx.sudoCalls).toEqual([]);
+  });
+});
+
+describe("claude-rc sudo --script", () => {
+  test("the whole script text becomes the argument of /bin/bash -c", async () => {
+    const ctx = setup();
+    expect(await sudoCommand(["--reason", "update", "--script", "/work/fix.sh"], ctx.deps)).toBe(7);
+    expect(ctx.helperCalls[0]).toEqual([
+      HELPER,
+      "request",
+      "--",
+      "/bin/bash",
+      "-c",
+      "set -euo pipefail\napt-get update\n",
+    ]);
+    expect(ctx.sudoCalls).toEqual([["-n", HELPER, "run", TOKEN]]);
+  });
+
+  test("--script with -- or without a file is a usage error", async () => {
+    for (const args of [
+      ["--script", "/work/fix.sh", "--", "/usr/bin/id"],
+      ["--script"],
+      ["--script", "/work/fix.sh", "extra"],
+    ]) {
+      const ctx = setup();
+      expect(await sudoCommand(args, ctx.deps)).toBe(2);
+      expect(ctx.errLines[0]).toContain("--script <file>");
+      expect(ctx.helperCalls).toEqual([]);
+    }
+  });
+
+  test("a script that cannot be used stops before anything goes to the node", async () => {
+    const bytes = (data: number[]) => () => Promise.resolve(new Uint8Array(data));
+    const cases: [Partial<SudoDeps>, string][] = [
+      [{}, "cannot read the script /work/missing.sh: ENOENT"],
+      [{ readScript: bytes([0x65, 0xff, 0x0a]) }, "the script /work/missing.sh is not UTF-8 text"],
+      [{ readScript: bytes([0x65, 0x00, 0x0a]) }, "the script /work/missing.sh holds a NUL byte"],
+      [{ readScript: bytes([0x20, 0x0a]) }, "the script /work/missing.sh is empty"],
+    ];
+
+    for (const [overrides, message] of cases) {
+      const ctx = setup(overrides);
+      expect(await sudoCommand(["--script", "/work/missing.sh"], ctx.deps)).toBe(1);
+      expect(ctx.errLines.join("\n")).toContain(message);
+      expect(ctx.helperCalls).toEqual([]);
+      expect(ctx.controlCalls).toEqual([]);
+    }
   });
 });
 

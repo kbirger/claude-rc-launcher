@@ -265,9 +265,16 @@ The command `sudo` asks the owner to approve one command and then runs it as roo
 ```sh
 claude-rc sudo --reason "restart the web server" -- systemctl restart nginx
 claude-rc sudo --runas postgres -- psql -c "select 1"
+claude-rc sudo --reason "rotate the logs" --script ./rotate.sh
 ```
 
 Put `--` before the command. Everything after it is the command and its arguments, so flags there go to the command. `--reason` shows a short text to the owner. `--runas` runs the command as another user instead of root. The owner must allow that user.
+
+`--script <file>` replaces `-- <command>`. The command reads the file and asks to run `/bin/bash -c '<the whole text>'`. So the owner reads every line of the script on the approval page, and the node runs exactly that text. A later change to the file has no effect. The file must be UTF-8 text without a NUL byte. Never ask to run a script file by its name, such as `-- /bin/bash ./rotate.sh`: the owner would see only the name.
+
+The whole request, with the command or the script and the folder, can be at most 5632 bytes (5.5 KiB). The request travels in the address of the approval page, and authentik accepts that page only by GET. A test found the limit of an owner who is not signed in to authentik yet at about 5900 bytes. Split a longer job into steps.
+
+On the approval page, an argument with a line break or with more than 256 bytes shows as a block of numbered lines. The block shows its number of lines, its size and its SHA-256. A character outside printable ASCII shows as a marked escape, such as `‮`, so a line reads as it runs. The command line names the block as `argument 3, below`.
 
 The command works in these steps:
 
