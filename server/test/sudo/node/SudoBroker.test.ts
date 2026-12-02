@@ -118,6 +118,33 @@ describe("SudoBroker", () => {
     expect(seen).toEqual([]);
   });
 
+  test("a request ends when every hub stream that was open at its start has closed", async () => {
+    const { broker, seen } = setup();
+    const closeFirst = broker.hubStream();
+    const closeSecond = broker.hubStream();
+    const both = broker.request({ instanceId: "i1", nonce: "n" }, () => {});
+    closeFirst();
+    const closeLater = broker.hubStream();
+    const onlyLater = broker.request({ instanceId: "i1", nonce: "n" }, () => {});
+    const firstId = seen[0]?.type === "sudo.request" ? seen[0].requestId : "";
+    expect(broker.isWaiting(firstId)).toBe(true);
+    closeSecond();
+    await rejectsWith(both, "the hub connection was lost");
+    closeLater();
+    await rejectsWith(onlyLater, "the hub connection was lost");
+    // A closed stream closes once: a second call changes nothing.
+    closeLater();
+  });
+
+  test("a request without an open hub stream (the hub's own node) does not end when a stream closes", async () => {
+    const { broker, requestId } = setup();
+    const local = broker.request({ instanceId: "i1", nonce: "n" }, () => {});
+    broker.hubStream()();
+    expect(broker.isWaiting(requestId())).toBe(true);
+    broker.ticket(requestId(), "t");
+    expect(await local).toEqual({ token: "t" });
+  });
+
   test("no answer in time rejects with no answer from the hub", async () => {
     const { broker, requestId } = setup(20);
     const result = broker.request({ instanceId: "i1", nonce: "n" }, () => {});
