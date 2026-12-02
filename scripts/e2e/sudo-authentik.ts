@@ -21,9 +21,10 @@ import { SUDO_SECRET_FILE } from "../../server/src/authentik/hubconfig";
 import { DEFAULTS, sudoNames } from "../../server/src/authentik/settings";
 import {
   ELEVATE_CONFIG_PATH,
-  ELEVATE_FIXED_PATH,
   ELEVATE_HELPER_PATH,
   ELEVATE_SUDOERS_PATH,
+  elevateConfigText,
+  sudoersText,
 } from "../../server/src/sudo";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -264,6 +265,17 @@ function sudoValues(output: string, hubDir: string): SudoValues {
   };
 }
 
+/** The node installer reads the key from `<issuer>jwks/`. It must hold exactly the key that the setup printed. */
+async function checkPublishedKey(sudo: SudoValues): Promise<void> {
+  const reply = (await (await fetch(`${sudo.issuer}jwks/`)).json()) as { keys?: JsonObject[] };
+  const keys = reply.keys ?? [];
+  if (keys.length !== 1) throw new Error(`${sudo.issuer}jwks/ holds ${keys.length} keys, not 1`);
+  const [published] = keys;
+  const fields = ["kid", "kty", "crv", "x", "y"] as const;
+  const differs = fields.filter((field) => published[field] !== sudo.jwk[field]);
+  if (differs.length) throw new Error(`the published key differs from the printed one in: ${differs.join(", ")}`);
+}
+
 /** The ubuntu container: the helper, its configuration, the sudoers line and a syslog. */
 class TestNode {
   /** Installs sudo and rsyslog, adds the session user and starts the syslog. The helper fails closed without it. */
@@ -288,31 +300,26 @@ class TestNode {
     await onNodeMust("root", ["bash", "-c", `chown root:root '${target}' && chmod ${mode} '${target}'`]);
   }
 
-  /** The files of `claude-rc-launcher elevate install`. Its installer needs an https issuer, so they are written here. */
+  /**
+   * The files of `claude-rc-launcher elevate install`. The installer accepts only an https issuer, so the script copies
+   * the files itself, with the texts and modes of the installer. The helper makes its state folder on the first run.
+   */
   async installElevate(helper: string, dir: string, sudo: SudoValues): Promise<void> {
     await this.install(helper, ELEVATE_HELPER_PATH, "755");
     const config = join(dir, "elevate.json");
     const sudoers = join(dir, "sudoers");
-    const { kid, kty, crv } = sudo.jwk;
-    // eslint-disable-next-line id-length -- `x` and `y` are the member names that the JWK format defines
-    const keys = [{ kid, kty, crv, x: sudo.jwk.x, y: sudo.jwk.y }];
     writeFileSync(
       config,
-      `${JSON.stringify(
-        {
-          node: NODE_NAME,
-          issuer: sudo.issuer,
-          clientId: sudo.clientId,
-          keys,
-          approvers: [OWNER],
-          runAs: ["root"],
-          path: ELEVATE_FIXED_PATH,
-        },
-        null,
-        2,
-      )}\n`,
+      elevateConfigText({
+        node: NODE_NAME,
+        issuer: sudo.issuer,
+        clientId: sudo.clientId,
+        key: sudo.jwk,
+        approvers: [OWNER],
+        runAs: ["root"],
+      }),
     );
-    writeFileSync(sudoers, `${SESSION_USER} ALL=(root) NOPASSWD: ${ELEVATE_HELPER_PATH} run *\n`);
+    writeFileSync(sudoers, sudoersText([SESSION_USER]));
     await this.install(config, ELEVATE_CONFIG_PATH, "644");
     await this.install(sudoers, ELEVATE_SUDOERS_PATH, "440");
     await onNodeMust("root", ["visudo", "-cf", ELEVATE_SUDOERS_PATH]);
@@ -404,7 +411,8 @@ class Owner {
   ) {}
 
   static async start(executablePath: string, clientId: string): Promise<Owner> {
-    const browser = await chromium.launch({ executablePath });
+    // localhost is the IPv4 loopback, where Docker publishes the port.
+    const browser = await chromium.launch({ executablePath, args: ["--host-resolver-rules=MAP localhost 127.0.0.1"] });
     const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
@@ -627,6 +635,7 @@ type Outcome = "ok" | "fail";
 async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupChanges: number): Promise<Outcome[]> {
   const outcomes: Outcome[] = [];
   let validPassed = false;
+  let secondPassed = false;
 
   const check = async (name: string, body: () => Promise<void>, gated = true) => {
     try {
@@ -673,10 +682,12 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
     const nonce = await node.request(["id", "-un"]);
     const ticket = await approvedTicket(owner, sudo, "second", nonce);
     await runsAsRoot(node, ticket, nonce);
+    secondPassed = true;
   });
 
   // Right after a valid approval in the same session: the regression case of the policy cache.
   await check("a garbage nonce after a valid request gives no code", async () => {
+    expect(secondPassed, "not run, because the second request failed, so no valid approval comes right before it");
     const approval = await owner.approve("garbage", b64u("not json"));
     expect(approval.shown.includes("INVALID REQUEST"), `the page did not mark the request: ${short(approval.shown)}`);
     expect(approval.code === undefined && !approval.redirect, `a redirect came: ${approval.redirect ?? ""}`);
@@ -692,6 +703,7 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
       `the page did not mark it expired: ${short(approval.shown)}`,
     );
     expect(approval.code === undefined && !approval.redirect, `a redirect came: ${approval.redirect ?? ""}`);
+    expect(/not valid.*expired/i.test(approval.after), `the page did not refuse: ${short(approval.after)}`);
   });
 
   await check("prompt=none gives no code", async () => {
@@ -750,7 +762,7 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
     const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
     // An object, because the route callback sets the flag after this function has read it.
     const hold = { seen: false };
-    owner.mark();
+    const before = owner.mark();
 
     await owner.page.route(route, async (intercepted) => {
       const body = intercepted.request().postData() ?? "";
@@ -773,9 +785,28 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
       expect(hold.seen, "the passkey answer was never sent, so nothing was held");
       await tab.goto(owner.authorizeUrl("held-y", second));
       await tab.locator("input[name=sudo_check]").waitFor({ timeout: 15 * SECONDS });
+      const heldAnswer = owner.page.waitForResponse(
+        (response) =>
+          response.url().includes(`/api/v3/flows/executor/${SUDO.flow}/`) &&
+          response.request().method() === "POST" &&
+          (response.request().postData() ?? "").includes("webauthn"),
+        { timeout: 15 * SECONDS },
+      );
       release(true);
+      const answer = await heldAnswer;
       await owner.waitCaptured(10 * SECONDS);
       expect(!owner.redirect, `a redirect came: ${owner.redirect ?? ""}`);
+      // Authentik 2026.8.4 answers the held POST with a redirect to its own executor, not to the hub.
+      const headers: Partial<Record<string, string>> = answer.headers();
+      const location = headers.location ?? "";
+      expect(!location.startsWith(PUBLIC_URL), `the held answer redirected to the hub: ${location}`);
+      // The passkey did answer, and tab 1 stays on the authentik page. Today the page then asks again and again.
+      expect(owner.taps(before) >= 1, "no passkey assertion happened, so the case proves nothing");
+      const text = await flowText(owner.page);
+      expect(
+        owner.page.url().startsWith(AUTHENTIK) && text.includes("Approve sudo"),
+        `tab 1 left the authentik page: ${owner.page.url()} ${short(text)}`,
+      );
     } finally {
       release(true);
       await owner.page.unroute(route);
@@ -859,6 +890,7 @@ async function main(): Promise<number> {
   const sudo = sudoValues(first.output, hubDir);
   if (jwkFingerprint(sudo.jwk) !== sudo.fingerprint)
     throw new Error("the printed fingerprint is not the one of the key");
+  await checkPublishedKey(sudo);
   const second = await runSetup(hubDir);
   // The changes of the second run are the differences between the setup and a real authentik.
   if (second.changes !== 0)

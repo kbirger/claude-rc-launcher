@@ -27,10 +27,11 @@ real authentik setup, approves requests in headless Chromium with a virtual pass
 real helper. It is not part of `bun run test`, and CI does not run it. Run it by hand:
 
 ```sh
-E2E_AUTHENTIK_PORT=19100 bun run e2e:sudo
+bun run e2e:sudo
 ```
 
-It needs Docker, Go and a Chromium headless shell. [scripts/e2e/README.md](../scripts/e2e/README.md) lists the cases
+Authentik listens on `127.0.0.1:19000`. If that port is busy, set `E2E_AUTHENTIK_PORT` to a free port. It needs Docker,
+Go and a Chromium headless shell. [scripts/e2e/README.md](../scripts/e2e/README.md) lists the cases
 and the environment variables.
 
 `bun run build` writes the generated file `server/src/web/embedded.ts`. Before the server layout move it was
