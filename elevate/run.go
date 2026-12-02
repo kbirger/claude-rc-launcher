@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -175,8 +176,13 @@ func lookupShell(name string) string {
 	return "/bin/sh"
 }
 
+// plainTerm is the shape of a terminal name. A TERM of any other shape is
+// left out, so the caller cannot pass a path or control characters to the
+// terminal libraries of the command.
+var plainTerm = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
+
 // buildEnv returns the whole environment of the command. Nothing comes from
-// the caller except TERM.
+// the caller except TERM, and only when it is a plain terminal name.
 func buildEnv(target *user.User, shell, path, term string) []string {
 	env := []string{
 		"PATH=" + path,
@@ -185,7 +191,7 @@ func buildEnv(target *user.User, shell, path, term string) []string {
 		"LOGNAME=" + target.Username,
 		"SHELL=" + shell,
 	}
-	if term != "" {
+	if plainTerm.MatchString(term) {
 		env = append(env, "TERM="+term)
 	}
 	return env
