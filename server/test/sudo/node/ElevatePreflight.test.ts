@@ -4,6 +4,7 @@ import { ElevatePreflight, parseSudoVersion, readsSudoersDir } from "../../../sr
 import { FakeElevate, text } from "./fakeelevate";
 
 const accounts = { users: ["alice"], runAs: ["root"] };
+const SUDO = { kind: "sudo", version: [1, 9, 15] } as const;
 const NO_INCLUDE = "Defaults env_reset\nroot ALL=(ALL:ALL) ALL\n";
 
 function noInclude(machine: FakeElevate, body = NO_INCLUDE): void {
@@ -39,8 +40,12 @@ const ui = (answer = "n") => {
 
 describe("parseSudoVersion", () => {
   test("reads the version of `sudo -V`", () => {
-    expect(parseSudoVersion("Sudo version 1.9.15p5\nSudoers policy plugin")).toEqual([1, 9, 15]);
-    expect(parseSudoVersion("Sudo version 1.8.31")).toEqual([1, 8, 31]);
+    expect(parseSudoVersion("Sudo version 1.9.15p5\nSudoers policy plugin")).toEqual(SUDO);
+    expect(parseSudoVersion("Sudo version 1.8.31")).toEqual({ kind: "sudo", version: [1, 8, 31] });
+  });
+
+  test("reads the version of sudo-rs, as Ubuntu ships it", () => {
+    expect(parseSudoVersion("sudo-rs 0.2.13-0ubuntu1.2\n")).toEqual({ kind: "sudo-rs", version: [0, 2, 13] });
     expect(parseSudoVersion("doas 6.8")).toBeUndefined();
   });
 });
@@ -59,7 +64,17 @@ describe("readsSudoersDir", () => {
 
 describe("ElevatePreflight.checkSystem", () => {
   test("a machine with what the helper needs passes and gives the sudo version", async () => {
-    expect(await new ElevatePreflight(new FakeElevate()).checkSystem(accounts)).toEqual([1, 9, 15]);
+    expect(await new ElevatePreflight(new FakeElevate()).checkSystem(accounts)).toEqual(SUDO);
+  });
+
+  test("a machine with sudo-rs passes, and an older sudo-rs is refused", async () => {
+    const machine = new FakeElevate();
+    machine.sudoText = "sudo-rs 0.2.13-0ubuntu1.2\n";
+    expect(await new ElevatePreflight(machine).checkSystem(accounts)).toEqual({ kind: "sudo-rs", version: [0, 2, 13] });
+    machine.sudoText = "sudo-rs 0.1.0\n";
+    expect(await failure(new ElevatePreflight(machine).checkSystem(accounts))).toContain(
+      "sudo-rs 0.1.0 is too old: sudo-rs 0.2.0 or later is needed",
+    );
   });
 
   test("one error lists every failed check, and nothing is changed", async () => {
@@ -103,7 +118,7 @@ describe("ElevatePreflight.checkSystem", () => {
 
 describe("the include line of /etc/sudoers.d", () => {
   test("no change is needed when /etc/sudoers reads the folder", async () => {
-    const plan = await new ElevatePreflight(new FakeElevate()).planSudoers([1, 9, 15]);
+    const plan = await new ElevatePreflight(new FakeElevate()).planSudoers(SUDO);
     expect(plan.needed).toBe(false);
   });
 
@@ -111,15 +126,20 @@ describe("the include line of /etc/sudoers.d", () => {
     const machine = new FakeElevate();
     noInclude(machine);
     const preflight = new ElevatePreflight(machine);
-    expect((await preflight.planSudoers([1, 9, 1])).line).toBe("@includedir /etc/sudoers.d");
-    expect((await preflight.planSudoers([1, 8, 31])).line).toBe("#includedir /etc/sudoers.d");
+    expect((await preflight.planSudoers({ kind: "sudo", version: [1, 9, 1] })).line).toBe("@includedir /etc/sudoers.d");
+    expect((await preflight.planSudoers({ kind: "sudo", version: [1, 8, 31] })).line).toBe(
+      "#includedir /etc/sudoers.d",
+    );
+    expect((await preflight.planSudoers({ kind: "sudo-rs", version: [0, 2, 13] })).line).toBe(
+      "@includedir /etc/sudoers.d",
+    );
   });
 
   test("the plan names the files that sudo starts to read, and skips names with a dot or a ~", async () => {
     const machine = new FakeElevate();
     noInclude(machine);
     machine.listings.set("/etc/sudoers.d", ["README", "90-cloud", "old.bak", "edit~", "claude-rc-elevate"]);
-    const plan = await new ElevatePreflight(machine).planSudoers([1, 9, 15]);
+    const plan = await new ElevatePreflight(machine).planSudoers(SUDO);
     expect(plan.activated).toEqual([
       "/etc/sudoers.d/README",
       "/etc/sudoers.d/90-cloud",
@@ -132,7 +152,7 @@ describe("the include line of /etc/sudoers.d", () => {
     noInclude(machine);
     machine.listings.set("/etc/sudoers.d", ["90-cloud"]);
     const preflight = new ElevatePreflight(machine);
-    const plan = await preflight.planSudoers([1, 9, 15]);
+    const plan = await preflight.planSudoers(SUDO);
     const io = ui();
     const message = await failure(preflight.approveSudoers(plan, {}, io.ui));
     expect(message).toContain("--fix-sudoers");
@@ -146,7 +166,7 @@ describe("the include line of /etc/sudoers.d", () => {
     const machine = new FakeElevate();
     noInclude(machine);
     const preflight = new ElevatePreflight(machine);
-    const plan = await preflight.planSudoers([1, 9, 15]);
+    const plan = await preflight.planSudoers(SUDO);
 
     const yes = ui("y");
     await preflight.approveSudoers(plan, { interactive: true }, yes.ui);
@@ -161,7 +181,7 @@ describe("the include line of /etc/sudoers.d", () => {
     noInclude(machine);
     const preflight = new ElevatePreflight(machine);
     const io = ui();
-    await preflight.approveSudoers(await preflight.planSudoers([1, 9, 15]), { fixSudoers: true }, io.ui);
+    await preflight.approveSudoers(await preflight.planSudoers(SUDO), { fixSudoers: true }, io.ui);
     expect(io.asked).toEqual([]);
   });
 
@@ -169,7 +189,7 @@ describe("the include line of /etc/sudoers.d", () => {
     const machine = new FakeElevate();
     noInclude(machine, "Defaults env_reset");
     const preflight = new ElevatePreflight(machine);
-    const plan = await preflight.planSudoers([1, 9, 15]);
+    const plan = await preflight.planSudoers(SUDO);
     const backup = await preflight.addInclude(plan, new Date("2026-12-02T15:04:05.678Z"));
 
     const added = "Defaults env_reset\n\n# Added by claude-rc-launcher elevate install\n@includedir /etc/sudoers.d\n";
@@ -189,7 +209,7 @@ describe("the include line of /etc/sudoers.d", () => {
     noInclude(machine);
     machine.visudoAnswer = { code: 1, stdout: "", stderr: "/etc/sudoers.d/90-cloud: syntax error near line 3" };
     const preflight = new ElevatePreflight(machine);
-    const message = await failure(preflight.addInclude(await preflight.planSudoers([1, 9, 15])));
+    const message = await failure(preflight.addInclude(await preflight.planSudoers(SUDO)));
     expect(message).toContain("syntax error near line 3");
     expect(machine.files.has("/etc/sudoers")).toBe(false);
     expect(text(machine.local.get("/etc/sudoers"))).toBe(NO_INCLUDE);
