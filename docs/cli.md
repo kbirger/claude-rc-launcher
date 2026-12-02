@@ -272,11 +272,12 @@ Put `--` before the command. Everything after it is the command and its argument
 The command works in these steps:
 
 1. It asks the helper `/usr/local/libexec/claude-rc-elevate` to build a request for the command.
-2. It sends the request to the node and prints `waiting for approval: <link>` on stderr.
-3. The owner opens the link and approves or denies.
-4. After the approval, it runs the command through `sudo -n` and the helper. The command uses the input and output of `claude-rc sudo`. The exit code of `claude-rc sudo` is the exit code of the command.
+2. It checks with `sudo -n -l` that the sudoers file lets this user run the helper without a password. If not, it stops before the owner sees anything.
+3. It sends the request to the node and prints `waiting for approval: <link>` on stderr.
+4. The owner opens the link and approves or denies.
+5. It checks that the ticket from the node is for this request. Then it runs the command through `sudo -n` and the helper. The command uses the input and output of `claude-rc sudo`. The exit code of `claude-rc sudo` is the exit code of the command.
 
-All messages from `claude-rc sudo` itself go to stderr, so stdout holds only the output of the command. A refusal prints the reason and exits with code 1. Examples are `the owner refused` and `the request expired`. A wrong call exits with code 2 and prints the usage. If the helper file is missing, the command prints `sudo requests are not set up on this node`. Outside a session that has Allow sudo requests on, it prints `sudo requests are off for this instance`.
+All messages from `claude-rc sudo` itself go to stderr, so stdout holds only the output of the command. A refusal prints the reason and exits with code 1. Examples are `the owner refused` and `the request expired`. A refusal of the helper after the approval also exits with code 1. A wrong call exits with code 2 and prints the usage. If the helper file is missing, the command prints `sudo requests are not set up on this node`. Outside a session that has Allow sudo requests on, it prints `sudo requests are off for this instance`. If the sudoers file has no line for the user, it prints `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>`. The skill `sudo-access` lists every message.
 
 ## Instance settings
 

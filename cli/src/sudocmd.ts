@@ -1,3 +1,4 @@
+import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { ExitError } from "./creds";
 import { askControlTwice } from "./sshcmd";
@@ -11,6 +12,12 @@ const SUDO_OFF_MESSAGE = "sudo requests are off for this instance";
 const NOT_SET_UP_MESSAGE = "sudo requests are not set up on this node";
 const LINUX_ONLY_MESSAGE = "claude-rc sudo works only on Linux nodes";
 const BAD_REQUEST_MESSAGE = "claude-rc-elevate gave an answer that is not a request";
+const NO_MATCH_MESSAGE = "the ticket does not match this request";
+const noSudoersLine = (user: string) =>
+  `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${user}`;
+
+/** The arguments of the sudoers check: the sudoers line allows `run *`, so any one argument stands for the ticket. */
+const CHECK_ARGV = ["-n", "-l", ELEVATE_HELPER, "run", "x"];
 
 export interface SudoDeps {
   environ: Record<string, string | undefined>;
@@ -18,6 +25,13 @@ export interface SudoDeps {
   platform?: NodeJS.Platform;
   /** Runs the helper and keeps its output. It rejects when the program cannot start. */
   runHelper: (argv: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+  /**
+   * True when `sudo` lets this user run the helper without a password (`sudo -n -l <helper> run x` exits 0). Without
+   * it, the command would fail only after the owner approved.
+   */
+  canRunHelper: () => Promise<boolean>;
+  /** The name of the account that runs this process. */
+  userName: () => string;
   /** Sends one message to the control socket. Calls `onLink` with the link, then resolves with the ticket answer. */
   askControl: (
     control: string,
@@ -47,6 +61,16 @@ export function defaultSudoDeps(
 
       return { code, stdout, stderr };
     },
+    async canRunHelper() {
+      try {
+        const child = Bun.spawn(["sudo", ...CHECK_ARGV], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+
+        return (await child.exited) === 0;
+      } catch {
+        return false;
+      }
+    },
+    userName: () => userInfo().username,
     askControl: (control, message, onLink) =>
       askControlTwice(control, message, (first) => {
         if (typeof first.link === "string") onLink(first.link);
@@ -58,6 +82,23 @@ export function defaultSudoDeps(
     },
     ...io,
   };
+}
+
+/**
+ * The `nonce` claim of a token, read without a check of the signature. The helper checks the token in full. This
+ * check only stops the command from running a ticket that the node gave for another request.
+ */
+function nonceOf(token: string): string | undefined {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !/^[A-Za-z0-9_-]+$/.test(parts[1])) return undefined;
+
+  try {
+    const claims: unknown = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    if (typeof claims !== "object" || claims === null || !("nonce" in claims)) return undefined;
+    return typeof claims.nonce === "string" ? claims.nonce : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Asks the owner to approve one command, waits, then runs it as root. Returns the exit code of the process. */
@@ -112,6 +153,7 @@ export async function sudoCommand(args: string[], deps: SudoDeps): Promise<numbe
     // The request is one base64url line. Anything else is not sent to the node.
     const nonce = helper.stdout.replace(/\n$/, "");
     if (!/^[A-Za-z0-9_-]+$/.test(nonce)) throw new ExitError(BAD_REQUEST_MESSAGE, 1);
+    if (!(await deps.canRunHelper())) throw new ExitError(noSudoersLine(deps.userName()), 1);
 
     const answer = await deps.askControl(
       control,
@@ -121,6 +163,7 @@ export async function sudoCommand(args: string[], deps: SudoDeps): Promise<numbe
       },
     );
     if (typeof answer.token !== "string" || answer.token === "") throw new ExitError("the node sent a bad answer", 1);
+    if (nonceOf(answer.token) !== nonce) throw new ExitError(NO_MATCH_MESSAGE, 1);
 
     return await deps.runSudo(["-n", ELEVATE_HELPER, "run", answer.token]);
   } catch (error) {

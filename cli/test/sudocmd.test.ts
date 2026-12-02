@@ -8,6 +8,12 @@ import { sudoCommand } from "../src/sudocmd";
 import type { SudoDeps } from "../src/sudocmd";
 
 const HELPER = "/usr/local/libexec/claude-rc-elevate";
+const NONCE = "abc_DEF-123";
+
+/** A token in the shape of a JWT: only the payload matters to the command, which never checks the signature. */
+const tokenFor = (payload: unknown) =>
+  `eyJhbGciOiJFUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.c2ln`;
+const TOKEN = tokenFor({ nonce: NONCE, sub: "owner" });
 
 const cleanups: (() => void)[] = [];
 afterAll(() => {
@@ -23,15 +29,24 @@ function setup(overrides: Partial<SudoDeps> = {}) {
   const helperCalls: string[][] = [];
   const controlCalls: { control: string; message: Record<string, unknown> }[] = [];
   const sudoCalls: string[][] = [];
+  const checks: string[] = [];
 
   const deps: SudoDeps = {
     environ: { CLAUDE_RC_SSH_CONTROL: "/tmp/control.sock" },
     platform: "linux",
     runHelper: (argv) => {
       helperCalls.push(argv);
+      events.push("helper");
 
-      return Promise.resolve({ code: 0, stdout: "abc_DEF-123\n", stderr: "" });
+      return Promise.resolve({ code: 0, stdout: `${NONCE}\n`, stderr: "" });
     },
+    canRunHelper: () => {
+      checks.push("check");
+      events.push("check");
+
+      return Promise.resolve(true);
+    },
+    userName: () => "dev",
     askControl: async (control, message, onLink) => {
       controlCalls.push({ control, message });
       onLink("https://hub.example/sudo/open/1");
@@ -39,7 +54,7 @@ function setup(overrides: Partial<SudoDeps> = {}) {
       await Promise.resolve();
       events.push("token");
 
-      return { ok: true, token: "the-token" };
+      return { ok: true, token: TOKEN };
     },
     runSudo: (argv) => {
       sudoCalls.push(argv);
@@ -55,7 +70,7 @@ function setup(overrides: Partial<SudoDeps> = {}) {
     ...overrides,
   };
 
-  return { deps, outLines, errLines, events, helperCalls, controlCalls, sudoCalls };
+  return { deps, outLines, errLines, events, helperCalls, controlCalls, sudoCalls, checks };
 }
 
 describe("claude-rc sudo", () => {
@@ -137,13 +152,53 @@ describe("claude-rc sudo", () => {
     await sudoCommand(["--", "ls"], ctx.deps);
     expect(ctx.errLines).toEqual(["waiting for approval: https://hub.example/sudo/open/1"]);
     expect(ctx.outLines).toEqual([]);
-    expect(ctx.events).toEqual(["err:waiting for approval: https://hub.example/sudo/open/1", "link", "token", "run"]);
+    expect(ctx.events).toEqual([
+      "helper",
+      "check",
+      "err:waiting for approval: https://hub.example/sudo/open/1",
+      "link",
+      "token",
+      "run",
+    ]);
   });
 
   test("runs sudo -n with the token as one argument and returns the exit code", async () => {
     const ctx = setup();
     expect(await sudoCommand(["--", "ls"], ctx.deps)).toBe(7);
-    expect(ctx.sudoCalls).toEqual([["-n", HELPER, "run", "the-token"]]);
+    expect(ctx.sudoCalls).toEqual([["-n", HELPER, "run", TOKEN]]);
+  });
+
+  test("a user without the sudoers line is told before the request goes to the node", async () => {
+    const ctx = setup({ canRunHelper: () => Promise.resolve(false), userName: () => "alice" });
+    expect(await sudoCommand(["--", "ls"], ctx.deps)).toBe(1);
+    expect(ctx.errLines).toEqual([
+      "this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user alice",
+    ]);
+    expect(ctx.controlCalls).toEqual([]);
+    expect(ctx.sudoCalls).toEqual([]);
+  });
+
+  test("the check runs only after the helper made the request", async () => {
+    const ctx = setup({ runHelper: () => Promise.reject(new Error("ENOENT")) });
+    expect(await sudoCommand(["--", "ls"], ctx.deps)).toBe(1);
+    expect(ctx.errLines).toEqual(["sudo requests are not set up on this node"]);
+    expect(ctx.checks).toEqual([]);
+  });
+
+  test("a ticket for another request is not run", async () => {
+    for (const token of [
+      tokenFor({ nonce: "another" }),
+      tokenFor({ sub: "owner" }),
+      tokenFor("text"),
+      "not-a-token",
+      "a.!!!.c",
+      `a.${Buffer.from("not json").toString("base64url")}.c`,
+    ]) {
+      const ctx = setup({ askControl: () => Promise.resolve({ ok: true, token }) });
+      expect(await sudoCommand(["--", "ls"], ctx.deps)).toBe(1);
+      expect(ctx.errLines).toEqual(["the ticket does not match this request"]);
+      expect(ctx.sudoCalls).toEqual([]);
+    }
   });
 
   test("a refusal from the node goes to stderr and exits 1", async () => {
