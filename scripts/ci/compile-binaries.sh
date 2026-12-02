@@ -23,4 +23,9 @@ bun build --compile --target=bun-windows-x64 --define "BUILD_VERSION=\"$version\
 # The one-line installer: `irm .../releases/latest/download/install.ps1 | iex`. It fetches the zip above.
 cp deploy/windows/install.ps1 dist/install.ps1
 cp install-cli.sh dist/install-cli.sh
+# The sudo helper, a small static Go program for the Linux nodes.
+for arch in amd64:x64 arm64:arm64; do
+  CGO_ENABLED=0 GOOS=linux GOARCH=${arch%%:*} go -C elevate build -trimpath -ldflags "-s -w -X main.version=$version" \
+    -o ../dist/claude-rc-elevate-linux-${arch##*:} .
+done
 (cd dist && sha256sum * > SHA256SUMS)
