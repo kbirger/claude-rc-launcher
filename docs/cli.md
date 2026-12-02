@@ -419,6 +419,7 @@ claude-rc node setup --hub https://rc.example.com --listen 192.168.1.111 --name 
 
 - `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. A missing value stops the command before anything changes. A `--sudo-*` flag without `--sudo` also stops it.
 - `--sudo-user` and `--sudo-approver` can be repeated.
+- Add `--interactive` to answer questions instead. The command asks `Set up sudo approval on this node? [y/N]`. After a yes, it asks for the issuer, the client id, the session users, the approvers and the key fingerprint. Empty fingerprint means it asks for a key file. A flag that you gave is not asked again. Without a terminal, the command stops with `--interactive needs a terminal`.
 - The command runs `sudo timeout -k 5 60 /usr/local/bin/claude-rc-launcher elevate install ...` after the sshd drop-in and before it starts the service. The flags pass through unchanged.
 - If this step fails, the command prints a warning that ends with `Run later: sudo /usr/local/bin/claude-rc-launcher elevate install ...` and goes on. An older launcher binary has no `elevate` command, so the time limit stops it. If the machine has no `timeout` command, the command skips the step and warns.
 

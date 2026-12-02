@@ -192,11 +192,16 @@ export async function nodeSetup(options: {
   hub: HubClient;
   out: (line: string) => void;
   sys?: Sys;
+  /** Asks one question of `--interactive`. */
+  ask?: (question: string) => Promise<string>;
+  /** Whether there is a terminal to ask on. The default is `process.stdin.isTTY`. */
+  isTerminal?: () => boolean;
 }): Promise<void> {
   const sys = options.sys ?? realSys;
-  const { flags, out } = options;
+  const { out } = options;
+  const flags = options.flags.interactive ? await askSudoValues(options) : options.flags;
   const usage =
-    "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file>]";
+    "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--interactive] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file>]";
   const nf = nodeFlags(flags, usage, urlHost(flags.url));
   const elevateArgs = sudoElevateArgs(flags);
   const wildcard = nf.listen === "0.0.0.0" || nf.listen === "::";
@@ -406,6 +411,60 @@ function installSshdDropin(sys: Sys, flags: Flags, out: (line: string) => void):
   out(`warning: the sshd drop-in was not installed: ${detail}. ${later}`);
 }
 
+const words = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean);
+
+/**
+ * `--interactive`: asks whether to set up sudo approval on this node, and then for the values that the flags did not
+ * give. It returns the flags with the answers. Without a terminal, it stops.
+ */
+async function askSudoValues(options: {
+  flags: Flags;
+  ask?: (question: string) => Promise<string>;
+  isTerminal?: () => boolean;
+}): Promise<Flags> {
+  const { flags } = options;
+  const hasTerminal = options.isTerminal ? options.isTerminal() : process.stdin.isTTY;
+  if (!hasTerminal || !options.ask) throw new ExitError("--interactive needs a terminal", 1);
+  const ask = options.ask;
+  const text = async (question: string) => (await ask(`${question} `)).trim();
+  if (!flags.sudo && !/^y(es)?$/i.test(await text("Set up sudo approval on this node? [y/N]"))) return flags;
+
+  const issuer = flags["sudo-issuer"] ?? (await text("Issuer address of the sudo application:"));
+  const clientId = flags["sudo-client-id"] ?? (await text("Client id of the sudo application:"));
+  const users = flags["sudo-user"]?.length
+    ? flags["sudo-user"]
+    : words(await text("Session users on this node that may use sudo (names separated by spaces):"));
+  const approvers = flags["sudo-approver"]?.length
+    ? flags["sudo-approver"]
+    : words(await text("authentik users who can approve (names separated by spaces):"));
+  let fingerprint = flags["sudo-key-fingerprint"];
+  let keyFile = flags["sudo-key-file"];
+
+  if (fingerprint === undefined && keyFile === undefined) {
+    fingerprint = await text("Key fingerprint that the authentik setup printed (empty to give a key file):");
+
+    if (fingerprint === "") {
+      fingerprint = undefined;
+      keyFile = await text("Path of the key file:");
+    }
+  }
+
+  return {
+    ...flags,
+    sudo: true,
+    ...(issuer ? { "sudo-issuer": issuer } : {}),
+    ...(clientId ? { "sudo-client-id": clientId } : {}),
+    "sudo-user": users,
+    "sudo-approver": approvers,
+    ...(fingerprint ? { "sudo-key-fingerprint": fingerprint } : {}),
+    ...(keyFile ? { "sudo-key-file": keyFile } : {}),
+  };
+}
+
+/** One argument of a command that a person pastes into a shell: single quotes when it has a character that needs them. */
+const shellWord = (word: string): string =>
+  /^[A-Za-z0-9_./:=@%+,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
 /** The time limit of the `elevate install` call. The real call downloads the helper, so it gets more time than the drop-in. */
 const ELEVATE_TIMEOUT_S = 60;
 
@@ -462,7 +521,7 @@ export function sudoElevateArgs(flags: Flags): string[] | undefined {
  * A failure is a warning: the node works without sudo approval, and the owner can run the command later.
  */
 function installElevate(sys: Sys, elevateArgs: string[], out: (line: string) => void): void {
-  const later = `Run later: sudo ${BIN} ${elevateArgs.join(" ")}`;
+  const later = `Run later: sudo ${[BIN, ...elevateArgs].map(shellWord).join(" ")}`;
 
   if (!sys.hasCommand("timeout")) {
     out(`warning: sudo approval was not set up: the timeout command was not found. ${later}`);

@@ -41,6 +41,7 @@ export interface Flags {
   "no-test"?: boolean;
   provisioner?: boolean;
   "no-sshd"?: boolean;
+  interactive?: boolean;
   sudo?: boolean;
   "sudo-issuer"?: string;
   "sudo-client-id"?: string;
@@ -98,6 +99,7 @@ export function parseCli(argv: string[]): { command: string[]; flags: Flags } {
         "no-test": { type: "boolean" },
         provisioner: { type: "boolean" },
         "no-sshd": { type: "boolean" },
+        interactive: { type: "boolean" },
         sudo: { type: "boolean" },
         "sudo-issuer": { type: "string" },
         "sudo-client-id": { type: "string" },
