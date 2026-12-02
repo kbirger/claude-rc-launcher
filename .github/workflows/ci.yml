@@ -19,10 +19,12 @@ jobs:
       - run: bun run typecheck
       - run: bun run lint
       - run: bun run --cwd web check
-      - run: bun run test
+      # Go comes before the tests: a server test runs the Go helper's config check.
       - uses: actions/setup-go@v5
         with:
           go-version-file: elevate/go.mod
+          cache: false
+      - run: bun run test
       - run: go vet ./...
         working-directory: elevate
       - run: go test ./...
