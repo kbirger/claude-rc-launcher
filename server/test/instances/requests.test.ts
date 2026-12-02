@@ -111,6 +111,15 @@ describe("sshRequests in a request", () => {
   });
 });
 
+describe("sudoRequests in a request", () => {
+  test("the patch and the start request accept a boolean and refuse anything else", () => {
+    expect(parseSettingsPatch({ sudoRequests: true })).toEqual({ sudoRequests: true });
+    expect(rejects(() => parseSettingsPatch({ sudoRequests: "yes" })).status).toBe(400);
+    expect(parseStartRequest({ path: "/srv/a", sudoRequests: false })).toMatchObject({ sudoRequests: false });
+    expect(rejects(() => parseStartRequest({ path: "/srv/a", sudoRequests: 1 })).status).toBe(400);
+  });
+});
+
 describe("parseSettingsPatch and the start settings", () => {
   test("a valid patch keeps only the sent fields", () => {
     expect(parseSettingsPatch({ createSession: false })).toEqual({ createSession: false });

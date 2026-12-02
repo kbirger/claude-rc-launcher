@@ -159,7 +159,7 @@ describe("start", () => {
       name: "one",
       state: "active",
       startedAt: "2026-11-08T12:00:00.000Z",
-      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false },
+      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
     });
     expect(await winInstances.list()).toEqual([inst]);
   });
@@ -751,7 +751,12 @@ describe("instance settings", () => {
     const winInstances = make();
     const inst = await winInstances.start({ path: P1, settings: { createSession: false } });
     expect(procs[0].args).toEqual(NO_SESSION);
-    expect(inst.settings).toEqual({ createSession: false, spawnMode: "same-dir", sshRequests: false });
+    expect(inst.settings).toEqual({
+      createSession: false,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(await fileRecord()).toEqual({
       id: instanceId(P1),
       path: P1,
@@ -763,6 +768,7 @@ describe("instance settings", () => {
       createSession: false,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
   });
 
@@ -780,7 +786,12 @@ describe("instance settings", () => {
   test("the operator list gives the defaults and the instance values replace its managed flags", async () => {
     const winInstances = make({ claudeRcArgs: ["--spawn", "worktree", "--no-create-session-in-dir", "--verbose"] });
     const inst = await winInstances.start({ path: P1, settings: { createSession: true } });
-    expect(inst.settings).toEqual({ createSession: true, spawnMode: "worktree", sshRequests: false });
+    expect(inst.settings).toEqual({
+      createSession: true,
+      spawnMode: "worktree",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(procs[0].args).toEqual(["remote-control", "--name", "one", "--verbose", "--spawn", "worktree"]);
   });
 
@@ -797,9 +808,15 @@ describe("instance settings", () => {
       createSession: true,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
     const updateResult = await settle(winInstances.update(instanceId(P1), { createSession: false }));
-    expect(updateResult.previous).toEqual({ createSession: true, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.previous).toEqual({
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(updateResult.applied).toBe(true);
     expect(await fileRecord()).toEqual({
       id: instanceId(P1),
@@ -833,6 +850,7 @@ describe("instance settings", () => {
       createSession: false,
       spawnMode: "worktree",
       sshRequests: false,
+      sudoRequests: false,
     });
   });
 
@@ -846,8 +864,18 @@ describe("instance settings", () => {
     expect(procs[1].args).toEqual(NO_SESSION);
     expect(sleeps).toHaveLength(0); // no restart delay
     const updateResult = await settle(update);
-    expect(updateResult.previous).toEqual({ createSession: true, spawnMode: "same-dir", sshRequests: false });
-    expect(updateResult.instance.settings).toEqual({ createSession: false, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.previous).toEqual({
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
+    expect(updateResult.instance.settings).toEqual({
+      createSession: false,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(updateResult.instance.state).toBe("active");
     expect((await fileRecord()).createSession).toBe(false);
     expect(procs).toHaveLength(2);
@@ -880,7 +908,7 @@ describe("instance settings", () => {
     expect(err.status).toBe(409);
     expect(err.extra).toEqual({
       code: "settings_refused",
-      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false },
+      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
     });
     expect(procs).toHaveLength(3);
     expect(procs[2].args).toEqual(DEFAULT_ARGS);
@@ -892,7 +920,12 @@ describe("instance settings", () => {
       spawnMode: "same-dir",
     });
     const now = (await winInstances.list())[0];
-    expect(now.settings).toEqual({ createSession: true, spawnMode: "same-dir", sshRequests: false });
+    expect(now.settings).toEqual({
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(now.state).toBe("active");
     // the lock is free again
     expect(await status(settle(winInstances.update(inst.id, { spawnMode: "worktree" })))).toBe("ok");
@@ -921,7 +954,7 @@ describe("instance settings", () => {
     expect(err.status).toBe(409);
     expect(err.extra).toEqual({
       code: "settings_failed",
-      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false },
+      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
     });
     expect(defined(procs.at(-1)).args).toEqual(DEFAULT_ARGS);
   });
@@ -933,7 +966,12 @@ describe("instance settings", () => {
     await flush();
     expect(sleeps).toHaveLength(1);
     const updateResult = await settle(winInstances.update(inst.id, { createSession: false }));
-    expect(updateResult.instance.settings).toEqual({ createSession: false, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.instance.settings).toEqual({
+      createSession: false,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(procs).toHaveLength(2);
     expect(procs[1].args).toEqual(NO_SESSION);
   });
@@ -957,7 +995,12 @@ describe("instance settings", () => {
     expect(second.status).toBe(409);
     expect(second.message).toBe("change in progress");
     const updateResult = await settle(first);
-    expect(updateResult.instance.settings).toEqual({ createSession: false, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.instance.settings).toEqual({
+      createSession: false,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(procs).toHaveLength(2);
   });
 
@@ -968,8 +1011,14 @@ describe("instance settings", () => {
       createSession: true,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
-    expect(updateResult.previous).toEqual({ createSession: true, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.previous).toEqual({
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(updateResult.instance.settings).toEqual(updateResult.previous);
     expect(killed).toEqual([]);
     expect(procs).toHaveLength(1);
@@ -984,8 +1033,13 @@ describe("instance settings", () => {
     expect(refused.status).toBe(400);
     expect(refused.message).toBe("SSH requests are not turned on for this node");
     expect(killed).toEqual([]);
+    // Sudo requests are refused too, and a Windows node never turns a sudo socket on.
+    expect(await status(winInstances.start({ path: P1, settings: { sudoRequests: true } }))).toBe(400);
+    const sudoRefused = await rejectionOf(winInstances.update(inst.id, { sudoRequests: true }), HttpError);
+    expect(sudoRefused.status).toBe(400);
+    expect(sudoRefused.message).toBe("sudo requests need a Linux node");
     // A false value is no change and works.
-    expect(await status(settle(winInstances.update(inst.id, { sshRequests: false })))).toBe("ok");
+    expect(await status(settle(winInstances.update(inst.id, { sshRequests: false, sudoRequests: false })))).toBe("ok");
   });
 
   test("with an SSH link the setting works and each start gets the variables of the instance", async () => {
@@ -1060,6 +1114,7 @@ describe("instance settings", () => {
       createSession: true,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
     expect(procs).toHaveLength(1); // the old process runs on
     killError = null;

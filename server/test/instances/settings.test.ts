@@ -21,18 +21,45 @@ describe("sshRequests", () => {
   });
 });
 
+describe("sudoRequests", () => {
+  test("default settings have sudoRequests false", () => {
+    expect(DEFAULT_SETTINGS.sudoRequests).toBe(false);
+    expect(settingsFromArgs([]).sudoRequests).toBe(false);
+  });
+  test("the help entry has the label and the text of the spec", () => {
+    const entry = defined(SETTINGS_HELP.settings.find((setting) => setting.key === "sudoRequests"));
+    expect(entry.label).toBe("Allow sudo requests");
+    expect(entry.values.map((value) => value.value)).toEqual([false, true]);
+    expect(defined(entry.values.find((value) => value.value === true)).explanation).toBe(
+      "A session can ask to run one command as root with claude-rc sudo. The owner approves each command on the authentik page.",
+    );
+  });
+  test("a node that cannot do sudo leaves the setting out, and the SSH setting stays", () => {
+    const keys = settingsHelpFor(true, false).settings.map((setting) => setting.key);
+    expect(keys).toEqual(["createSession", "spawnMode", "sshRequests"]);
+    expect(settingsHelpFor(false, true).settings.map((setting) => setting.key)).toEqual([
+      "createSession",
+      "spawnMode",
+      "sudoRequests",
+    ]);
+  });
+});
+
 describe("settingsHelpFor", () => {
   test("a node where SSH works offers the SSH setting", () => {
-    expect(settingsHelpFor(true)).toEqual(SETTINGS_HELP);
+    expect(settingsHelpFor(true, true)).toEqual(SETTINGS_HELP);
   });
   test("a node where SSH does not work leaves the SSH setting out, because the hub refuses it there", () => {
-    expect(settingsHelpFor(false).settings.map((setting) => setting.key)).toEqual(["createSession", "spawnMode"]);
+    expect(settingsHelpFor(false, false).settings.map((setting) => setting.key)).toEqual([
+      "createSession",
+      "spawnMode",
+    ]);
   });
   test("the help offers sshRequests when SSH works", () => {
-    expect(settingsHelpFor(true).settings.some((setting) => setting.key === "sshRequests")).toBe(true);
+    expect(settingsHelpFor(true, true).settings.some((setting) => setting.key === "sshRequests")).toBe(true);
   });
   test("the help hides sshRequests when SSH does not work", () => {
-    expect(settingsHelpFor(false).settings.some((setting) => setting.key === "sshRequests")).toBe(false);
+    expect(settingsHelpFor(false, true).settings.some((setting) => setting.key === "sshRequests")).toBe(false);
   });
 });
 
@@ -42,6 +69,7 @@ describe("settingsFromArgs", () => {
       createSession: false,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
   });
   test("defaults", () => {
@@ -59,15 +87,14 @@ describe("argsWith", () => {
         createSession: true,
         spawnMode: "worktree",
         sshRequests: false,
+        sudoRequests: false,
       }),
     ).toEqual(["--permission-mode", "plan", "--spawn", "worktree"]);
   });
   test("adds flags to an empty list", () => {
-    expect(argsWith([], { createSession: false, spawnMode: "same-dir", sshRequests: false })).toEqual([
-      "--spawn",
-      "same-dir",
-      "--no-create-session-in-dir",
-    ]);
+    expect(
+      argsWith([], { createSession: false, spawnMode: "same-dir", sshRequests: false, sudoRequests: false }),
+    ).toEqual(["--spawn", "same-dir", "--no-create-session-in-dir"]);
   });
   test("removes --spawn=x and --create-session-in-dir", () => {
     expect(argsWith(["--spawn=worktree", "--create-session-in-dir", "-v"], DEFAULT_SETTINGS)).toEqual([
@@ -80,7 +107,7 @@ describe("argsWith", () => {
 
 describe("SETTINGS_HELP", () => {
   test("describes every setting", () => {
-    expect(SETTINGS_HELP.settings.length).toBe(3);
+    expect(SETTINGS_HELP.settings.length).toBe(4);
     for (const setting of SETTINGS_HELP.settings)
       for (const value of setting.values) expect(value.explanation.length).toBeGreaterThan(0);
   });

@@ -117,7 +117,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
 
   const broker = new SshBroker({ events });
   const owners = new Map<string, { uid: number; gid: number }>();
-  const controls = new Map<string, LinuxSshControl>();
+  const controls = new Map<string, { control: LinuxSshControl; allow: { ssh: boolean; sudo: boolean } }>();
   let skillChain: Promise<void> = Promise.resolve();
   /** The sshd check of the start. It runs in the background: a slow `sshd -T` must not delay the listener. */
   let sshdCheck: Promise<void> = Promise.resolve();
@@ -178,29 +178,33 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
     const list = await options.instances.list();
     scheduleSkills(list);
     owners.clear();
-    const wanted = new Map<string, Instance>();
+    const wanted = new Map<string, { instance: Instance; allow: { ssh: boolean; sudo: boolean } }>();
 
     for (const instance of list) {
       const owner = await ownerOf(instance);
       if (owner) owners.set(instance.id, owner);
-      if (instance.settings?.sshRequests === true) wanted.set(instance.id, instance);
+      const allow = { ssh: instance.settings?.sshRequests === true, sudo: instance.settings?.sudoRequests === true };
+      if (allow.ssh || allow.sudo) wanted.set(instance.id, { instance, allow });
     }
 
-    for (const [id, control] of controls) {
-      if (wanted.has(id)) continue;
+    for (const [id, current] of controls) {
+      const next = wanted.get(id)?.allow ?? { ssh: false, sudo: false };
+      if (next.ssh === current.allow.ssh && next.sudo === current.allow.sudo) continue;
       controls.delete(id);
 
       try {
-        await control.stop();
+        await current.control.stop();
       } catch (error) {
         log(`ssh control of ${id}: cannot stop: ${error instanceof Error ? error.message : String(error)}`);
       }
 
-      // The instance opted out or was deleted: the hub ends the grants of its sessions.
-      events.emit({ type: "ssh.instance-off", instanceId: id });
+      // The instance opted out of a kind or was deleted: the hub ends what it holds for that kind. A kind that stays on
+      // gets a new socket below.
+      if (current.allow.ssh && !next.ssh) events.emit({ type: "ssh.instance-off", instanceId: id });
+      if (current.allow.sudo && !next.sudo) events.emit({ type: "sudo.instance-off", instanceId: id });
     }
 
-    for (const id of wanted.keys()) {
+    for (const [id, { allow }] of wanted) {
       if (controls.has(id)) continue;
       const owner = owners.get(id);
       let control: LinuxSshControl | undefined;
@@ -212,13 +216,14 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
         control = new LinuxSshControl({
           dir,
           instanceId: id,
+          allow,
           ...(owner ?? {}),
           ...(options.chown ? { chown: options.chown } : {}),
           targets: () => broker.targets(),
           request: (input) => broker.request(input),
         });
         await control.start();
-        controls.set(id, control);
+        controls.set(id, { control, allow });
       } catch (error) {
         // A failed start cleans up after itself. The stop makes sure of it.
         await control?.stop().catch(() => {});
@@ -294,7 +299,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
       await settled();
       await sshdCheck;
 
-      for (const [id, control] of controls) {
+      for (const [id, { control }] of controls) {
         controls.delete(id);
         await control.stop().catch(() => {});
       }

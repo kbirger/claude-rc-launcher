@@ -91,7 +91,12 @@ async function boot(options: { sshRequests?: boolean; readyTarget?: boolean } = 
     name: "one",
     state: "active",
     startedAt: null,
-    settings: { createSession: true, spawnMode: "same-dir", sshRequests: options.sshRequests ?? true },
+    settings: {
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: options.sshRequests ?? true,
+      sudoRequests: false,
+    },
   };
   let list = [instance];
   const fake = {

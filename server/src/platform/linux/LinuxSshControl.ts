@@ -23,6 +23,8 @@ export interface SshControlOptions {
   /** The user and group of the instance. When both are given, the folder and the socket belong to them. */
   uid?: number;
   gid?: number;
+  /** Which kinds of request this socket serves. The socket exists when one of them is on. */
+  allow: { ssh: boolean; sudo: boolean };
   targets: () => TargetSummary[];
   request: (input: {
     instanceId: string;
@@ -42,6 +44,8 @@ interface Connection {
   chain: Promise<void>;
   closed: boolean;
 }
+
+const SSH_OFF = { ok: false, error: "SSH requests are off for this instance" };
 
 type Handler = (message: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
@@ -162,8 +166,12 @@ export class LinuxSshControl {
   }
 
   private readonly handlers: Record<string, Handler> = {
-    targets: () => Promise.resolve({ ok: true, targets: this.options.targets() }),
+    targets: () => {
+      if (!this.options.allow.ssh) return Promise.resolve(SSH_OFF);
+      return Promise.resolve({ ok: true, targets: this.options.targets() });
+    },
     request: async (message) => {
+      if (!this.options.allow.ssh) return SSH_OFF;
       const { targetId, minutes, reason } = message;
       if (typeof targetId !== "string" || targetId === "") return { ok: false, error: "targetId is required" };
       if (minutes !== undefined && (typeof minutes !== "number" || !Number.isFinite(minutes)))

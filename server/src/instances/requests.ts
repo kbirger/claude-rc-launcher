@@ -27,6 +27,12 @@ function optionalSshRequests(body: Record<string, unknown>): boolean | undefined
   return body.sshRequests;
 }
 
+function optionalSudoRequests(body: Record<string, unknown>): boolean | undefined {
+  if (body.sudoRequests === undefined) return undefined;
+  if (typeof body.sudoRequests !== "boolean") throw new HttpError(400, "sudoRequests must be a boolean");
+  return body.sudoRequests;
+}
+
 function optionalSpawnMode(body: Record<string, unknown>): SpawnMode | undefined {
   if (body.spawnMode === undefined) return undefined;
   if (typeof body.spawnMode !== "string" || !SPAWN_MODES.includes(body.spawnMode as SpawnMode))
@@ -42,6 +48,7 @@ export interface StartRequest {
   createSession?: boolean;
   spawnMode?: SpawnMode;
   sshRequests?: boolean;
+  sudoRequests?: boolean;
 }
 
 /** The body of `PATCH /instances/:id`. At least one known field is required. An unknown field is an error. */
@@ -49,19 +56,21 @@ export function parseSettingsPatch(body: unknown): SettingsPatch {
   if (!isObject(body)) throw new HttpError(400, "body must be an object");
 
   for (const key of Object.keys(body)) {
-    if (key !== "createSession" && key !== "spawnMode" && key !== "sshRequests")
+    if (key !== "createSession" && key !== "spawnMode" && key !== "sshRequests" && key !== "sudoRequests")
       throw new HttpError(400, `unknown field: ${key}`);
   }
 
   const createSession = optionalCreateSession(body);
   const spawnMode = optionalSpawnMode(body);
   const sshRequests = optionalSshRequests(body);
-  if (createSession === undefined && spawnMode === undefined && sshRequests === undefined)
-    throw new HttpError(400, "at least one of createSession, spawnMode and sshRequests is required");
+  const sudoRequests = optionalSudoRequests(body);
+  if (createSession === undefined && spawnMode === undefined && sshRequests === undefined && sudoRequests === undefined)
+    throw new HttpError(400, "at least one of createSession, spawnMode, sshRequests and sudoRequests is required");
   return {
     ...(createSession === undefined ? {} : { createSession }),
     ...(spawnMode === undefined ? {} : { spawnMode }),
     ...(sshRequests === undefined ? {} : { sshRequests }),
+    ...(sudoRequests === undefined ? {} : { sudoRequests }),
   };
 }
 
@@ -76,6 +85,7 @@ export function parseStartRequest(body: unknown): StartRequest {
   const createSession = optionalCreateSession(body);
   const spawnMode = optionalSpawnMode(body);
   const sshRequests = optionalSshRequests(body);
+  const sudoRequests = optionalSudoRequests(body);
   return {
     path: body.path,
     ...(body.name === undefined ? {} : { name: body.name }),
@@ -84,6 +94,7 @@ export function parseStartRequest(body: unknown): StartRequest {
     ...(createSession === undefined ? {} : { createSession }),
     ...(spawnMode === undefined ? {} : { spawnMode }),
     ...(sshRequests === undefined ? {} : { sshRequests }),
+    ...(sudoRequests === undefined ? {} : { sudoRequests }),
   };
 }
 
