@@ -24,7 +24,11 @@ test("options carry tag and two actions only with a grant id", () => {
   expect(without.actions).toBeUndefined();
 });
 
-const deps = (deny: (id: string) => Promise<Response>) => ({ deny: vi.fn(deny), open: vi.fn(async () => {}) });
+const deps = (deny: (id: string) => Promise<Response>) => ({
+  deny: vi.fn(deny),
+  denySudo: vi.fn(async (_id: string) => new Response(null, { status: 204 })),
+  open: vi.fn(async () => {}),
+});
 
 test("deny action calls deny and does not open", async () => {
   const fake = deps(async () => new Response("{}", { status: 200 }));
@@ -133,4 +137,47 @@ test("a close message does not reject when every lookup fails", async () => {
   await expect(
     showPush({ title: "x", body: "", url: "/ssh", tag: "ssh-g1", close: true }, registration),
   ).resolves.toBeUndefined();
+});
+
+const sudoMessage = {
+  title: "Sudo approval requested",
+  body: "Build box on api",
+  url: "/sudo/open/s1",
+  tag: "sudo-s1",
+  sudoRequestId: "s1",
+};
+
+test("a sudo push keeps its request id, and its notification has Open and Deny", () => {
+  expect(parsePush(JSON.stringify(sudoMessage))).toEqual(sudoMessage);
+  const options = notificationOptions(sudoMessage);
+  expect(options.data).toEqual({ url: "/sudo/open/s1", sudoRequestId: "s1" });
+  expect(options.actions).toEqual([
+    { action: "open", title: "Open" },
+    { action: "deny", title: "Deny" },
+  ]);
+});
+
+test("the deny action of a sudo push asks the sudo route, not the SSH one", async () => {
+  const fake = {
+    deny: vi.fn(async () => new Response("{}")),
+    denySudo: vi.fn(async (_id: string) => new Response(null, { status: 204 })),
+    open: vi.fn(async () => {}),
+  };
+  await handleClick("deny", { url: "/sudo/open/s1", sudoRequestId: "s1" }, fake);
+  expect(fake.denySudo).toHaveBeenCalledWith("s1");
+  expect(fake.deny).not.toHaveBeenCalled();
+  expect(fake.open).not.toHaveBeenCalled();
+});
+
+test("a failed sudo deny opens the page, and Open goes to the url of the push", async () => {
+  const fake = {
+    deny: vi.fn(async () => new Response("{}")),
+    denySudo: vi.fn(async (_id: string) => new Response("{}", { status: 404 })),
+    open: vi.fn(async () => {}),
+  };
+  await handleClick("deny", { url: "/sudo/open/s1", sudoRequestId: "s1" }, fake);
+  expect(fake.open).toHaveBeenCalledWith("/sudo/open/s1");
+  await handleClick("open", { url: "/sudo/open/s1", sudoRequestId: "s1" }, fake);
+  expect(fake.open).toHaveBeenCalledTimes(2);
+  expect(fake.deny).not.toHaveBeenCalled();
 });
