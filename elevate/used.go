@@ -23,6 +23,9 @@ type UsedStore struct {
 // in the list. It also drops the entries whose expiry has passed. The whole
 // step runs under an exclusive lock, and the new list replaces the old file
 // with a rename, so a crash leaves either the old or the new list.
+//
+// Claim refuses exp <= now. The caller must read now at claim time, with a
+// fresh time.Now() after CheckTicket returns, not reuse the time of the checks.
 func (s UsedStore) Claim(rand string, exp int64, now time.Time) error {
 	if rand == "" || strings.ContainsAny(rand, " \t\r\n") {
 		return errors.New("ticket: rand is not valid")
@@ -39,6 +42,12 @@ func (s UsedStore) Claim(rand string, exp int64, now time.Time) error {
 		return fmt.Errorf("used numbers: %w", err)
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) //nolint:errcheck // closing the file also unlocks
+
+	// An expired request is refused here, under the lock. Without this, a
+	// ticket whose entry was pruned after its expiry could be claimed again.
+	if exp <= now.Unix() {
+		return errors.New("ticket: request is expired")
+	}
 
 	file := filepath.Join(s.Dir, "used")
 	lines, err := readUsed(file)

@@ -91,3 +91,35 @@ func TestUsedStoreCorruptFileFailsClosed(t *testing.T) {
 		t.Fatal("accepted")
 	}
 }
+
+func TestUsedStoreRefusesReplayAfterPrune(t *testing.T) {
+	s := UsedStore{Dir: t.TempDir()}
+	t0 := time.Unix(1_800_000_000, 0)
+	exp := t0.Unix() + 300
+	if err := s.Claim("TTTT", exp, t0); err != nil {
+		t.Fatal(err)
+	}
+	// Another claim after exp prunes TTTT.
+	if err := s.Claim("OTHER", exp+100, time.Unix(exp+1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Claim("TTTT", exp, time.Unix(exp+2, 0))
+	if err == nil || err.Error() != "ticket: request is expired" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestUsedStoreRefusesKnownWhilePresent(t *testing.T) {
+	s := UsedStore{Dir: t.TempDir()}
+	t0 := time.Unix(1_800_000_000, 0)
+	if err := s.Claim("TTTT", t0.Unix()+300, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Claim("OTHER", t0.Unix()+300, t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Claim("TTTT", t0.Unix()+300, t0.Add(2*time.Second))
+	if err == nil || err.Error() != "ticket: already used" {
+		t.Fatalf("got %v", err)
+	}
+}
