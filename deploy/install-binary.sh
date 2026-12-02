@@ -92,7 +92,7 @@ while [ "$#" -gt 0 ]; do
     --interactive) INTERACTIVE=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo) SUDO=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver)
-      [ "$#" -ge 2 ] || { echo "error: $arg needs a value" >&2; exit 2; }
+      { [ "$#" -ge 2 ] && [ "${2#--}" = "$2" ]; } || { echo "error: $arg needs a value" >&2; exit 2; }
       NEEDS_SERVICE=${NEEDS_SERVICE:-$arg}
       case "$arg" in
         --authentik-url) AK_URL=$2 ;;
@@ -341,22 +341,28 @@ fi
 
 # Authentik and sudo approval. An older launcher has no authentik-setup and no elevate command and starts the server
 # instead, so both calls have a time limit. These steps are not skipped under SKIP_SYSTEMCTL: tests use a fake binary.
-require_timeout() {
-  command -v timeout >/dev/null 2>&1 || { echo "error: $1 needs the timeout command, which was not found." >&2; exit 1; }
-}
+AK_DONE=0
+# The state of the install when the authentik setup stops it.
+AK_STOP_STATE="The binary and the unit are installed. The service was not restarted. authentik was not fully set up. Run the same command again: it is safe to repeat."
+# The arguments as one line that can be pasted into a shell.
+quote_args() { local text; text=$(printf '%q ' "$@"); printf '%s' "${text% }"; }
 
 # Runs "elevate install" for the sessions on this host. Arguments: issuer, client id, then the key flag and its value.
+# A failure is a warning: the install goes on, and the warning names the command to run later.
 run_elevate() {
   local args=(install --issuer "$1" --client-id "$2")
-  local item code=0
+  local item code=0 done_note=""
   for item in "${SUDO_USERS[@]}"; do args+=(--user "$item"); done
   for item in "${SUDO_APPROVERS[@]}"; do args+=(--approver "$item"); done
   args+=("$3" "$4")
-  require_timeout "the sudo approval step"
+  [ "$AK_DONE" -eq 0 ] || done_note=" authentik is already set up."
+  if ! command -v timeout >/dev/null 2>&1; then
+    echo "warning: sudo approval was not set up: the timeout command was not found.$done_note Run later: sudo $(quote_args "$DEST" elevate "${args[@]}")" >&2
+    return 0
+  fi
   timeout -k 5 "${ELEVATE_TIMEOUT:-60}" "$DEST" elevate "${args[@]}" || code=$?
   if [ "$code" -ne 0 ]; then
-    echo "error: sudo approval was not set up (exit code $code). Run later: sudo $DEST elevate ${args[*]}" >&2
-    exit 1
+    echo "warning: sudo approval was not set up (exit code $code; 124 or 137 means it did not end in time, and an older claude-rc-launcher has no elevate command).$done_note Run later: sudo $(quote_args "$DEST" elevate "${args[@]}")" >&2
   fi
 }
 
@@ -366,7 +372,7 @@ run_authentik_setup() {
   [ -z "$ADMIN_USER" ] || args+=(--admin-user "$ADMIN_USER")
   [ "$SUDO" -eq 0 ] || args+=(--sudo)
   args+=(--apply --write-hub-config "$CONFIG_DIR")
-  require_timeout "the authentik setup"
+  command -v timeout >/dev/null 2>&1 || { echo "error: the authentik setup needs the timeout command, which was not found. $AK_STOP_STATE" >&2; exit 1; }
   out_file=$(mktemp)
   trace_off
   AUTHENTIK_URL="$AK_URL" AUTHENTIK_TOKEN="$AK_TOKEN" \
@@ -375,11 +381,13 @@ run_authentik_setup() {
   cat "$out_file"
   if [ "$code" -ne 0 ]; then
     rm -f "$out_file"
-    echo "error: the authentik setup failed (exit code $code; 124 or 137 means it did not end in time, and an older claude-rc-launcher has no authentik-setup command). Nothing else was set up." >&2
+    echo "error: the authentik setup failed (exit code $code; 124 or 137 means it did not end in time, and an older claude-rc-launcher has no authentik-setup command). $AK_STOP_STATE" >&2
     exit 1
   fi
+  AK_DONE=1
   SUDO_ISSUER=""; SUDO_CLIENT_ID=""; SUDO_FP=""
-  while IFS= read -r line; do
+  # The last line counts even without a newline.
+  while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       "sudo issuer: "*) SUDO_ISSUER=${line#"sudo issuer: "} ;;
       "sudo client id: "*) SUDO_CLIENT_ID=${line#"sudo client id: "} ;;
@@ -388,7 +396,7 @@ run_authentik_setup() {
   done < "$out_file"
   rm -f "$out_file"
   if [ "$SUDO" -eq 1 ] && { [ -z "$SUDO_ISSUER" ] || [ -z "$SUDO_CLIENT_ID" ] || [ -z "$SUDO_FP" ]; }; then
-    echo "error: the authentik setup did not print the three sudo lines (sudo issuer, sudo client id, sudo key fingerprint)." >&2
+    echo "error: the authentik setup did not print the three sudo lines (sudo issuer, sudo client id, sudo key fingerprint). The binary and the unit are installed. The service was not restarted. authentik may be set up already. Run the same command again: it is safe to repeat." >&2
     exit 1
   fi
 }
@@ -405,7 +413,7 @@ if [ "$SUDO" -eq 1 ]; then
     run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-fingerprint "$SUDO_FP"
   else
     echo "note: no --sudo-user was given, so no session user on this host may use sudo yet."
-    echo "      To set it up later, run: sudo $DEST elevate install --issuer $SUDO_ISSUER --client-id $SUDO_CLIENT_ID --user <name> --approver <name> --key-fingerprint $SUDO_FP"
+    echo "      To set it up later, run: sudo $(quote_args "$DEST" elevate install --issuer "$SUDO_ISSUER" --client-id "$SUDO_CLIENT_ID") --user <name> --approver <name> --key-fingerprint $(quote_args "$SUDO_FP")"
   fi
 fi
 

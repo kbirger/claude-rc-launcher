@@ -6,6 +6,7 @@ import path from "node:path";
 import { parseConfig } from "../../server/src/config/parse";
 import { ensureNodeCert } from "../../server/src/hosts/tls";
 import { LINUX_CONFIG_DEFAULTS } from "../../server/src/platform/linux/config";
+import { parseCli } from "../src/args";
 import { ExitError } from "../src/creds";
 import type { HubClient } from "../src/hub";
 import { UNIT, nodeSetup, realSys } from "../src/nodesetup";
@@ -145,7 +146,12 @@ function fakeHub(fail?: string, enroll: unknown = enrollment) {
 
 const base = { hubUrl: "https://rc.example.com", flags: { listen: "192.168.1.111", name: "kirhub" } };
 
-async function run(sys: Sys, hub: HubClient, flags: Record<string, unknown> = {}) {
+async function run(
+  sys: Sys,
+  hub: HubClient,
+  flags: Record<string, unknown> = {},
+  extra: { ask?: (question: string) => Promise<string>; isTerminal?: () => boolean } = {},
+) {
   const out: string[] = [];
 
   await nodeSetup({
@@ -154,6 +160,7 @@ async function run(sys: Sys, hub: HubClient, flags: Record<string, unknown> = {}
     hub,
     out: (line) => out.push(line),
     sys,
+    ...extra,
   });
   return out;
 }
@@ -563,6 +570,93 @@ describe("nodeSetup", () => {
       const out = await run(sys, fakeHub().hub, sudoFlags);
       expect(sudoCalls(world).some((call) => call.includes("elevate"))).toBe(false);
       expect(out.join("\n")).toContain("warning: sudo approval was not set up: the timeout command was not found");
+    });
+
+    test("the Run later command quotes a value with a space", async () => {
+      const { sys } = fake({ elevate: { code: 1, stdout: "", stderr: "no\n" } });
+      const out = await run(sys, fakeHub().hub, { ...sudoFlags, "sudo-approver": ["Alex Smith", "it's"] });
+      expect(out.join("\n")).toContain(`--approver 'Alex Smith' --approver 'it'\\''s' --key-fingerprint ab12`);
+    });
+
+    test("a value flag followed by another flag is a usage error", () => {
+      for (const argv of [
+        ["node", "setup", "--sudo-issuer", "--sudo"],
+        ["node", "setup", "--sudo-user", "--sudo"],
+      ])
+        expect(() => parseCli(argv)).toThrow("argument is ambiguous");
+    });
+  });
+
+  describe("--interactive", () => {
+    const sudoCalls = (world: World) =>
+      world.calls.filter((call) => call.startsWith("sudo ")).map((call) => call.slice(5));
+    const issuer = "https://auth.example.com/application/o/claude-rc-sudo/";
+
+    const answerWith = (answers: string[]) => {
+      const asked: string[] = [];
+      return {
+        asked,
+        ask: (question: string) => {
+          asked.push(question.trim());
+          return Promise.resolve(answers.shift() ?? "");
+        },
+        isTerminal: () => true,
+      };
+    };
+
+    test("yes asks for the sudo values and runs elevate install with the answers", async () => {
+      const { sys, world } = fake();
+      const prompt = answerWith(["y", issuer, "abc", "alice bob", "kir", "ab12"]);
+      await run(sys, fakeHub().hub, { interactive: true }, prompt);
+      expect(prompt.asked).toEqual([
+        "Set up sudo approval on this node? [y/N]",
+        "Issuer address of the sudo application:",
+        "Client id of the sudo application:",
+        "Session users on this node that may use sudo (names separated by spaces):",
+        "authentik users who can approve (names separated by spaces):",
+        "Key fingerprint that the authentik setup printed (empty to give a key file):",
+      ]);
+      expect(sudoCalls(world)).toContain(
+        `timeout -k 5 60 ${BIN} elevate install --issuer ${issuer} --client-id abc --user alice --user bob --approver kir --key-fingerprint ab12`,
+      );
+    });
+
+    test("an empty fingerprint asks for a key file", async () => {
+      const { sys, world } = fake();
+      const prompt = answerWith(["yes", issuer, "abc", "alice", "kir", "", "/root/key.jwk"]);
+      await run(sys, fakeHub().hub, { interactive: true }, prompt);
+      expect(sudoCalls(world).join("\n")).toContain("--key-file /root/key.jwk");
+    });
+
+    test("a flag that was given is not asked again", async () => {
+      const { sys, world } = fake();
+      const prompt = answerWith(["y", "alice", "kir"]);
+      await run(
+        sys,
+        fakeHub().hub,
+        { interactive: true, "sudo-issuer": issuer, "sudo-client-id": "abc", "sudo-key-fingerprint": "ab12" },
+        prompt,
+      );
+      expect(prompt.asked).toHaveLength(3);
+      expect(sudoCalls(world).join("\n")).toContain("--user alice --approver kir --key-fingerprint ab12");
+    });
+
+    test("no runs no elevate call and asks nothing more", async () => {
+      const { sys, world } = fake();
+      const prompt = answerWith(["n"]);
+      const out = await run(sys, fakeHub().hub, { interactive: true }, prompt);
+      expect(prompt.asked).toEqual(["Set up sudo approval on this node? [y/N]"]);
+      expect(sudoCalls(world).some((call) => call.includes("elevate"))).toBe(false);
+      expect(out.join("\n")).toContain("registered host kirhub");
+    });
+
+    test("without a terminal it stops before anything changes", async () => {
+      const { sys, world } = fake();
+      const prompt = { ...answerWith(["y"]), isTerminal: () => false };
+      const failure = await fails(run(sys, fakeHub().hub, { interactive: true }, prompt));
+      expect(failure?.message).toBe("--interactive needs a terminal");
+      expect(prompt.asked).toEqual([]);
+      expect(sudoCalls(world)).toEqual([]);
     });
   });
 });

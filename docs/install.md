@@ -164,7 +164,9 @@ sudo -E deploy/install-binary.sh --service \
 - `--sudo` also makes the sudo application in authentik. The setup prints `sudo issuer: <url>`, `sudo client id: <id>` and `sudo key fingerprint: <hex>`. The script needs all three lines. If one is missing, the script stops with an error.
 - `--sudo-user <name>` names a session user on the hub host. Repeat the flag for more users. With at least one, the script runs `elevate install` for the hub host with the three printed values. Without one, the script skips that step and prints the `elevate install` command to run later.
 - `--sudo-approver <name>` names an authentik user who can approve. Repeat the flag for more users. The default is the `--admin-user` value.
-- If the authentik setup or the elevate install fails, the script stops with exit code 1. The authentik setup is safe to run again.
+- If the authentik setup fails, the script stops with exit code 1. The binary and the unit are installed, the service was not restarted, and authentik was not fully set up. Run the same command again, because the setup is safe to repeat.
+- If the elevate install fails, the script prints a warning that ends with `Run later: sudo ...` and the command, with each argument quoted so that you can paste it. Then the script goes on to the readiness check and the restart, like it does for the sshd drop-in. On a hub, the warning also says that authentik is already set up.
+- A flag that takes a value stops the script with exit code 2 if the next argument starts with `--`.
 
 On a node, give the values that the setup on the hub printed:
 

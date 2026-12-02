@@ -58,7 +58,7 @@ Commands:
                                      update this claude-rc binary (--all-nodes: every node, the hub, then this binary;
                                      --node: only the named nodes, in that order)
   node setup --listen <ip> [--hub url] [--name n] [--roots /a,/b] [--service-user u] [--binary file] [--release tag] [--force] [--no-sshd]
-                 [--sudo --sudo-issuer url --sudo-client-id id --sudo-user u... --sudo-approver u...
+                 [--interactive] [--sudo --sudo-issuer url --sudo-client-id id --sudo-user u... --sudo-approver u...
                   (--sudo-key-fingerprint hex | --sudo-key-file file)]
                                      install, start and register this machine as a node
                                      (--no-sshd: do not install the sshd drop-in for the dedicated key file)
@@ -435,7 +435,14 @@ export async function main(
       }
 
       if (args[0] === "setup") {
-        await nodeSetup({ flags, hubUrl: creds.hub, hub, out: io.out, ...(env.sys ? { sys: env.sys } : {}) });
+        await nodeSetup({
+          flags,
+          hubUrl: creds.hub,
+          hub,
+          out: io.out,
+          ask: (question) => env.readLine(question),
+          ...(env.sys ? { sys: env.sys } : {}),
+        });
         return 0;
       }
 
