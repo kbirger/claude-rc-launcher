@@ -17,7 +17,7 @@ const noSudoersLine = (user: string) =>
   `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${user}`;
 
 /** The arguments of the sudoers check: the sudoers line allows `run *`, so any one argument stands for the ticket. */
-const CHECK_ARGV = ["-n", "-l", ELEVATE_HELPER, "run", "x"];
+export const SUDO_CHECK_ARGV = ["-n", "-l", ELEVATE_HELPER, "run", "x"];
 
 export interface SudoDeps {
   environ: Record<string, string | undefined>;
@@ -63,7 +63,7 @@ export function defaultSudoDeps(
     },
     async canRunHelper() {
       try {
-        const child = Bun.spawn(["sudo", ...CHECK_ARGV], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+        const child = Bun.spawn(["sudo", ...SUDO_CHECK_ARGV], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
 
         return (await child.exited) === 0;
       } catch {
