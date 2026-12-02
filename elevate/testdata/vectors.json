@@ -14,6 +14,12 @@
       "error": ""
     },
     {
+      "name": "valid-line-separator",
+      "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/bin/echo\",\"a\\u2028b\\u2029c\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300}",
+      "valid": true,
+      "error": ""
+    },
+    {
       "name": "duplicate-key",
       "requestJson": "{\"v\":1,\"node\":\"aihub\",\"user\":\"alice\",\"runas\":\"root\",\"cwd\":\"/home/alice\",\"argv\":[\"/usr/bin/id\"],\"rand\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"exp\":1700000300,\"exp\":1700000300}",
       "valid": false,

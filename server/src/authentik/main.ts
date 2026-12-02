@@ -1,8 +1,33 @@
 import { join } from "node:path";
-import { snippet, writeHubConfig, writeSecret } from "./hubconfig";
+import { snippet, SUDO_SECRET_FILE, writeHubConfig, writeSecret } from "./hubconfig";
 import { askSettings, realIo } from "./prompt";
-import { parseSettings } from "./settings";
+import { parseSettings, sudoNames } from "./settings";
+import type { Parsed } from "./settings";
 import { runSetup } from "./setup";
+import type { SudoResult } from "./sudo";
+
+/**
+ * The values that each node with sudo approval needs. The install script reads the three `sudo ...:` lines, so their
+ * form stays as it is. The client secret goes only to the hub, and only into its file.
+ */
+function printSudo(sudo: SudoResult, parsed: Parsed): void {
+  console.log("\nSettings for the nodes (claude-rc-launcher elevate install):");
+  console.log(`sudo issuer: ${sudo.issuer}`);
+  console.log(`sudo client id: ${sudo.clientId}`);
+  console.log(`sudo key fingerprint: ${sudo.fingerprint}`);
+  console.log(`sudo key (JWK): ${JSON.stringify(sudo.jwk)}`);
+  console.log("Compare the fingerprint with the one that the node install shows.");
+
+  if (!sudo.clientSecret)
+    console.log("The script did not get the sudo client secret. Copy it from the sudo provider in authentik.");
+  else if (parsed.writeHubConfig) {
+    const path = join(parsed.writeHubConfig, SUDO_SECRET_FILE);
+    console.log(`The sudo client secret file ${path}: ${writeSecret(path, sudo.clientSecret, parsed.force)}`);
+  } else
+    console.log(
+      `Copy the client secret of "${sudoNames(parsed.settings.sudoSlug).provider}" from authentik into ${SUDO_SECRET_FILE} next to config.toml, with mode 600. Or run again with --write-hub-config.`,
+    );
+}
 
 /**
  * The command line of the setup: `claude-rc-launcher authentik-setup` and `bun scripts/authentik-setup.ts`.
@@ -37,7 +62,7 @@ export async function authentikSetupMain(
     });
 
     if (outcome.apps) {
-      console.log(`\nSettings for the hub (config.toml):\n\n${snippet(outcome.apps, parsed.settings)}`);
+      console.log(`\nSettings for the hub (config.toml):\n\n${snippet(outcome.apps, parsed.settings, outcome.sudo)}`);
       if (parsed.apply) {
         const secretPath = parsed.writeHubConfig
           ? join(parsed.writeHubConfig, "oidc-client.secret")
@@ -47,9 +72,16 @@ export async function authentikSetupMain(
             `The client secret file ${secretPath}: ${writeSecret(secretPath, outcome.apps.webClientSecret, parsed.force)}`,
           );
         else console.log("The script did not get the client secret. Copy it from the provider in authentik.");
+        if (outcome.sudo) printSudo(outcome.sudo, parsed);
 
         if (parsed.writeHubConfig) {
-          const config = writeHubConfig(parsed.writeHubConfig, outcome.apps, parsed.settings, parsed.force);
+          const config = writeHubConfig(
+            parsed.writeHubConfig,
+            outcome.apps,
+            parsed.settings,
+            parsed.force,
+            outcome.sudo,
+          );
           console.log(
             `config.toml: ${config.changed.length} key(s) set${config.backup ? `, backup at ${config.backup}` : ""}`,
           );

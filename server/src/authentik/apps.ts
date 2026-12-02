@@ -1,5 +1,6 @@
 import { ApiError, textOf } from "./ctx";
 import type { Ctx, Json } from "./ctx";
+import { sudoNames } from "./settings";
 import type { Settings } from "./settings";
 
 export interface AppsResult {
@@ -11,7 +12,7 @@ export interface AppsResult {
   cliJwksUrl: string;
 }
 
-interface Redirect {
+export interface Redirect {
   matching_mode: "strict" | "regex";
   url: string;
 }
@@ -20,7 +21,7 @@ interface Redirect {
 export const CLI_REDIRECT = String.raw`^http://127\.0\.0\.1:\d+/callback$`;
 
 /** Newer authentik versions take a list of redirects. Older versions take one string. */
-const same = (have: unknown, want: Redirect[]): boolean => {
+export const sameRedirects = (have: unknown, want: Redirect[]): boolean => {
   if (!Array.isArray(have)) return have === want.map((redirect) => redirect.url).join("\n");
   const list = have as (Partial<Redirect> | undefined)[];
   return (
@@ -31,7 +32,7 @@ const same = (have: unknown, want: Redirect[]): boolean => {
   );
 };
 
-async function scopeMappingPk(ctx: Ctx, name: string): Promise<string | undefined> {
+export async function scopeMappingPk(ctx: Ctx, name: string): Promise<string | undefined> {
   const managed = `goauthentik.io/providers/oauth2/scope-${name}`;
 
   for (const path of ["/api/v3/propertymappings/provider/scope/", "/api/v3/propertymappings/scope/"]) {
@@ -74,7 +75,7 @@ async function ensureProvider(
       return json;
     }
 
-    const redirectOk = same(json.redirect_uris, want);
+    const redirectOk = sameRedirects(json.redirect_uris, want);
     const fix: Json = {};
     if (refs.key && json.signing_key !== refs.key) fix.signing_key = refs.key;
     if (refs.authz && json.authorization_flow !== refs.authz) fix.authorization_flow = refs.authz;
@@ -122,7 +123,13 @@ async function ensureProvider(
   }
 }
 
-async function ensureApplication(ctx: Ctx, slug: string, name: string, provider: Json | undefined): Promise<void> {
+/** Makes the application or links it to its provider. It returns the application, or `undefined` in a plan that would make it. */
+export async function ensureApplication(
+  ctx: Ctx,
+  slug: string,
+  name: string,
+  provider: Json | undefined,
+): Promise<Json | undefined> {
   const app = await ctx.find("/api/v3/core/applications/?superuser_full_list=true", "slug", slug);
   const providerPk = provider?.pk;
   if (app && (!providerPk || app.provider === providerPk)) ctx.log(`ok: the application "${slug}" exists`);
@@ -131,11 +138,12 @@ async function ensureApplication(ctx: Ctx, slug: string, name: string, provider:
       provider: providerPk,
     });
   else
-    await ctx.write(`create the application "${slug}"`, "POST", "/api/v3/core/applications/", {
+    return await ctx.write(`create the application "${slug}"`, "POST", "/api/v3/core/applications/", {
       name,
       slug,
       ...(providerPk ? { provider: providerPk } : {}),
     });
+  return app;
 }
 
 /** The two providers and the two applications. It returns the values that the hub needs. The client secret is returned, never logged. */
@@ -150,8 +158,11 @@ export async function ensureApplications(
       (await ctx.find("/api/v3/flows/instances/", "slug", "default-provider-authorization-implicit-consent"))?.pk,
     ),
     invalid: textOf((await ctx.find("/api/v3/flows/instances/", "slug", "default-provider-invalidation-flow"))?.pk),
+    // The first key pair by name, but never the dedicated key of the sudo application, which the nodes pin.
     key: textOf(
-      (await ctx.call("GET", "/api/v3/crypto/certificatekeypairs/?has_key=true&ordering=name"))?.results?.[0]?.pk,
+      (await ctx.call("GET", "/api/v3/crypto/certificatekeypairs/?has_key=true&ordering=name"))?.results?.find(
+        (json) => json.name !== sudoNames(settings.sudoSlug).key,
+      )?.pk,
     ),
   };
   if (!refs.authz) ctx.problems.push("flow not found: default-provider-authorization-implicit-consent");

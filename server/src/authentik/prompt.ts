@@ -83,5 +83,26 @@ export async function askSettings(base: Parsed, io: Io): Promise<Parsed> {
     (value) => ({ ...parsed, settings: applySetting(parsed.settings, "ADMIN_USER", value) }),
     true,
   );
+
+  const sudo = await yesNo(io, "Set up sudo approval for sessions?", parsed.settings.sudo);
+  parsed = { ...parsed, settings: { ...parsed.settings, sudo } };
+  if (sudo)
+    await ask("Slug of the sudo application", parsed.settings.sudoSlug, (value) => ({
+      ...parsed,
+      settings: applySetting(parsed.settings, "SUDO_SLUG", value),
+    }));
   return parsed;
+}
+
+/** A yes or no question. An empty answer keeps the default, which is the capital letter. Another answer asks again. */
+async function yesNo(io: Io, question: string, fallback: boolean): Promise<boolean> {
+  let note = "";
+
+  for (;;) {
+    const answer = (await io.ask(`${note}${question} ${fallback ? "[Y/n]" : "[y/N]"} `)).trim().toLowerCase();
+    if (answer === "") return fallback;
+    if (answer === "y" || answer === "yes") return true;
+    if (answer === "n" || answer === "no") return false;
+    note = "Answer y or n.\n";
+  }
 }

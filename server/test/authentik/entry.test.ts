@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { authentikSetupMain } from "../../src/authentik";
-import { fakeAuthentik } from "./fake";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { authentikSetupMain, jwkFingerprint } from "../../src/authentik";
+import { defined } from "../support";
+import { fakeAuthentik, fakeJwk } from "./fake";
 
 const ENV = { AUTHENTIK_URL: "https://auth.example.com", AUTHENTIK_TOKEN: "sekret-token" };
 
@@ -27,6 +31,37 @@ describe("authentikSetupMain", () => {
     expect(code).toBe(0);
     expect(authentik.writes()).toEqual([]);
     expect(out.some((line) => line.startsWith("plan only:"))).toBe(true);
+  });
+
+  test("apply with --sudo prints the three node lines and the JWK, and writes the sudo secret with mode 600", async () => {
+    const { out } = capture();
+    const authentik = fakeAuthentik();
+    const hubDir = mkdtempSync(join(tmpdir(), "sudo-entry-"));
+    writeFileSync(
+      join(hubDir, "config.toml"),
+      readFileSync(join(import.meta.dir, "../../../deploy/config.example.toml")),
+    );
+    const code = await authentikSetupMain(
+      ["--public-url", "https://rc.example.com", "--sudo", "--apply", "--write-hub-config", hubDir],
+      ENV,
+      authentik.fetch,
+    );
+    expect(code).toBe(0);
+    const provider = defined(authentik.providers.find((json) => json.name === "Provider for claude-rc-sudo"));
+    const key = defined(authentik.keys.find((json) => json.name === "claude-rc-sudo signing"));
+    const jwk = fakeJwk(String(key.pk));
+    const text = out.join("\n");
+    expect(out).toContain("sudo issuer: https://auth.example.com/application/o/claude-rc-sudo/");
+    expect(out).toContain(`sudo client id: ${defined(provider.client_id)}`);
+    expect(out).toContain(`sudo key fingerprint: ${jwkFingerprint(jwk)}`);
+    expect(text).toContain(JSON.stringify(jwk));
+    expect(text).not.toContain(defined(provider.client_secret));
+
+    const secret = join(hubDir, "sudo-client.secret");
+    expect(readFileSync(secret, "utf8").trim()).toBe(defined(provider.client_secret));
+    expect(statSync(secret).mode & 0o777).toBe(0o600);
+    const config = Bun.TOML.parse(readFileSync(join(hubDir, "config.toml"), "utf8")) as { sudo: { client_id: string } };
+    expect(config.sudo.client_id).toBe(defined(provider.client_id));
   });
 
   test("a missing token prints the error and exits 1", async () => {

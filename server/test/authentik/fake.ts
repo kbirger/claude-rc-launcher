@@ -32,6 +32,11 @@ export interface Json {
   [key: string]: unknown;
 }
 
+/** The public key that the fake publishes for the key pair `pk`. */
+export const fakeJwk = (pk: string) =>
+  // eslint-disable-next-line id-length -- `x` and `y` are the member names that the JWK format defines
+  ({ kid: `kid-${pk}`, kty: "EC" as const, crv: "P-256" as const, x: `x-${pk}`, y: `y-${pk}` });
+
 /** A small in-memory authentik: only the routes that the script uses. */
 export function fakeAuthentik(
   opts: {
@@ -41,6 +46,8 @@ export function fakeAuthentik(
     redirectAsString?: boolean;
     noFlows?: boolean;
     rejectProviders?: boolean;
+    /** A write to a path that starts with one of these gets 403, as for a token without admin rights. */
+    forbid?: string[];
   } = {},
 ) {
   let id = 0;
@@ -66,9 +73,29 @@ export function fakeAuthentik(
   }));
   let providerPk = 100;
   const calls: { method: string; path: string; body?: Json; auth?: string | null }[] = [];
+  const keys: Json[] = [{ pk: "key-1", name: "authentik Self-signed Certificate", private_key_type: "rsa" }];
+  const flows: Json[] = opts.noFlows
+    ? []
+    : ["default-provider-authorization-implicit-consent", "default-provider-invalidation-flow"].map((slug) => ({
+        slug,
+        pk: `flow-${slug}`,
+      }));
+  // Objects that the API lists, creates and changes by pk in the same way. Each list filters by name and target.
+  const collections: Record<string, Json[]> = {
+    "/api/v3/stages/authenticator/validate/": [],
+    "/api/v3/stages/prompt/prompts/": [],
+    "/api/v3/stages/prompt/stages/": [],
+    "/api/v3/policies/expression/": [],
+    "/api/v3/flows/bindings/": [],
+  };
 
   const list = (items: Json[], searchParams: URLSearchParams, key: string) => ({
     results: items.filter((json) => !searchParams.has(key) || json[key] === searchParams.get(key)),
+  });
+  const listBy = (items: Json[], searchParams: URLSearchParams, names: string[]) => ({
+    results: items.filter((json) =>
+      names.every((key) => !searchParams.has(key) || json[key] === searchParams.get(key)),
+    ),
   });
   const fetch = ((input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(requestUrl(input));
@@ -84,6 +111,48 @@ export function fakeAuthentik(
     const out = (status: number, data?: unknown) =>
       new Response(data === undefined ? "" : JSON.stringify(data), { status });
     const item = url.pathname;
+    if (method !== "GET" && opts.forbid?.some((prefix) => item.startsWith(prefix)))
+      return Promise.resolve(out(403, { detail: "You do not have permission to perform this action." }));
+    const collection = Object.keys(collections).find((prefix) => item.startsWith(prefix));
+
+    if (collection) {
+      const items = collections[collection];
+      if (item === collection && method === "GET")
+        return Promise.resolve(out(200, listBy(items, url.searchParams, ["name", "target"])));
+
+      if (item === collection && method === "POST") {
+        const entry = { pk: uuid(), ...body };
+        items.push(entry);
+        return Promise.resolve(out(201, entry));
+      }
+
+      const found = items.find((json) => item === `${collection}${json.pk}/`);
+      if (found && method === "GET") return Promise.resolve(out(200, found));
+      if (found && method === "PATCH") return Promise.resolve(out(200, Object.assign(found, body)));
+    }
+
+    if (item === "/api/v3/crypto/certificatekeypairs/generate/" && method === "POST") {
+      const pk = uuid();
+      const entry: Json = {
+        pk,
+        name: String(body.common_name),
+        private_key_type: body.alg === "ecdsa" ? "ec" : "rsa",
+        jwk: fakeJwk(pk),
+      };
+      keys.push(entry);
+      return Promise.resolve(out(200, { pk, name: entry.name }));
+    }
+
+    const jwks = /^\/application\/o\/([^/]+)\/jwks\/$/.exec(item);
+
+    if (jwks && method === "GET") {
+      const app = apps.find((json) => json.slug === jwks[1]);
+      const provider = providers.find((json) => app && json.pk === app.provider);
+      const key = keys.find((json) => provider && json.pk === provider.signing_key);
+      const jwk = key?.jwk as Json | undefined;
+      return Promise.resolve(out(200, { keys: jwk ? [{ ...jwk, alg: "ES256", use: "sig" }] : [] }));
+    }
+
     const mapBase =
       opts.newMappingPath === false ? "/api/v3/propertymappings/scope/" : "/api/v3/propertymappings/provider/scope/";
     if (item.startsWith("/api/v3/propertymappings/") && !item.startsWith(mapBase))
@@ -122,25 +191,19 @@ export function fakeAuthentik(
 
     if (pm && method === "GET") return Promise.resolve(out(200, pm));
     if (item === "/api/v3/flows/instances/" && method === "GET")
-      return Promise.resolve(
-        out(
-          200,
-          list(
-            opts.noFlows
-              ? []
-              : ["default-provider-authorization-implicit-consent", "default-provider-invalidation-flow"].map(
-                  (slug) => ({
-                    slug,
-                    pk: `flow-${slug}`,
-                  }),
-                ),
-            url.searchParams,
-            "slug",
-          ),
-        ),
-      );
+      return Promise.resolve(out(200, list(flows, url.searchParams, "slug")));
+
+    if (item === "/api/v3/flows/instances/" && method === "POST") {
+      const entry = { pk: uuid(), ...body };
+      flows.push(entry);
+      return Promise.resolve(out(201, entry));
+    }
+
+    const fm = flows.find((json) => item === `/api/v3/flows/instances/${json.slug}/`);
+    if (fm && method === "PATCH") return Promise.resolve(out(200, Object.assign(fm, body)));
+    // The fake keeps the order of the list. It ignores `has_key` and `ordering`.
     if (item === "/api/v3/crypto/certificatekeypairs/" && method === "GET")
-      return Promise.resolve(out(200, { results: [{ pk: "key-1", name: "authentik Self-signed Certificate" }] }));
+      return Promise.resolve(out(200, list(keys, url.searchParams, "name")));
 
     if (item === "/api/v3/core/applications/" && method === "POST") {
       const made = { pk: uuid(), ...body };
@@ -195,6 +258,9 @@ export function fakeAuthentik(
     groups,
     apps,
     bindings,
+    keys,
+    flows,
+    collections,
     calls,
     writes: () => calls.filter((call) => call.method !== "GET"),
   };

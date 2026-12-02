@@ -5,7 +5,9 @@ import { join } from "node:path";
 import type { AppsResult } from "../../src/authentik/apps";
 import { snippet, writeHubConfig, writeSecret } from "../../src/authentik/hubconfig";
 import { DEFAULTS } from "../../src/authentik/settings";
+import type { SudoResult } from "../../src/authentik/sudo";
 import { defined } from "../support";
+import { fakeJwk } from "./fake";
 
 const appsResult: AppsResult = {
   issuer: "https://auth.example.org/application/o/claude-rc-launcher/",
@@ -14,6 +16,13 @@ const appsResult: AppsResult = {
   cliClientId: "cli-id",
   cliIssuer: "https://auth.example.org/application/o/claude-rc-cli/",
   cliJwksUrl: "https://auth.example.org/application/o/claude-rc-cli/jwks/",
+};
+const sudoResult: SudoResult = {
+  issuer: "https://auth.example.org/application/o/claude-rc-sudo/",
+  clientId: "sudo-id",
+  clientSecret: "SUDO-SECRET-VALUE",
+  jwk: fakeJwk("k"),
+  fingerprint: "f",
 };
 const dir = () => mkdtempSync(join(tmpdir(), "hubcfg-"));
 
@@ -41,6 +50,14 @@ describe("snippet", () => {
     }
 
     expect(item).not.toContain("TOP-SECRET-VALUE");
+  });
+  test("has the [sudo] table only with the sudo values, and never the sudo secret", () => {
+    expect(snippet(appsResult, DEFAULTS)).not.toContain("[sudo]");
+    const item = snippet(appsResult, DEFAULTS, sudoResult);
+    expect(item).toContain(
+      '[sudo]\nissuer = "https://auth.example.org/application/o/claude-rc-sudo/"\nclient_id = "sudo-id"\nclient_secret_file = "sudo-client.secret"\n',
+    );
+    expect(item).not.toContain("SUDO-SECRET-VALUE");
   });
   test("uses a renamed claim and scope", () => {
     const item = snippet(appsResult, { ...DEFAULTS, claim: "my_role", scope: "myscope" });
@@ -136,6 +153,22 @@ describe("writeHubConfig", () => {
     const entry = Bun.TOML.parse(text) as unknown as HubToml;
     expect(entry.user_auth.oidc.issuer).toBe(appsResult.issuer);
     expect(entry.user_auth.oidc.client_id).toBe("web-id");
+  });
+  test("with the sudo values, the [sudo] table gets the issuer, the client id and the secret file name", () => {
+    const tmp = dir();
+    writeFileSync(join(tmp, "config.toml"), EXAMPLE);
+    const config = writeHubConfig(tmp, appsResult, DEFAULTS, false, sudoResult);
+    for (const key of ["sudo.issuer", "sudo.client_id", "sudo.client_secret_file"])
+      expect(config.changed).toContain(key);
+    const text = readFileSync(join(tmp, "config.toml"), "utf8");
+    expect(text).not.toContain("SUDO-SECRET-VALUE");
+    const entry = Bun.TOML.parse(text) as { sudo: Record<string, string> };
+    expect(entry.sudo).toEqual({
+      issuer: sudoResult.issuer,
+      client_id: "sudo-id",
+      client_secret_file: "sudo-client.secret",
+    });
+    expect(writeHubConfig(tmp, appsResult, DEFAULTS, false, sudoResult).changed).toEqual([]);
   });
   test("a form that the editor cannot follow (dotted keys) is refused and nothing is written", () => {
     const tmp = dir();

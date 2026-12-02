@@ -223,8 +223,39 @@ Pass `--interactive` to answer questions instead of flags. Each question shows t
 | `--claim`, `--scope` | `CLAUDERC_CLAIM`, `CLAUDERC_SCOPE` | `clauderc_role`, `clauderc` |
 | `--admin-user` | `CLAUDERC_ADMIN_USER` | none |
 | `--remove-old-hub` | none | off |
+| `--sudo` | `CLAUDERC_SUDO=1` | off |
+| `--sudo-slug` | `CLAUDERC_SUDO_SLUG` | `claude-rc-sudo` |
 
 If you change `--claim` or `--scope`, the printed settings carry the same names. Use them in `role_claim` and `role_scope`.
+
+### Sudo approval
+
+The script can also set up sudo approval for sessions. It does this only when you ask for it. Pass `--sudo`, or set `CLAUDERC_SUDO=1`. With `--interactive`, the script asks `Set up sudo approval for sessions? [y/N]` after the other questions. If you answer `y`, it then asks for the slug of the sudo application.
+
+The sudo part needs `--public-url`, because authentik sends the browser back to `<public url>/sudo/callback`. It also needs an API token of an authentik admin. A token with fewer rights gets the answer 403. The script then names the object that it could not read or make, and it says that the token needs admin rights in authentik.
+
+The sudo part makes these objects in authentik. Each name starts with the slug, which is `claude-rc-sudo` by default.
+
+- The key pair `claude-rc-sudo signing`. This is an ES256 key that only the sudo application uses. The nodes pin its public key.
+- The stage `claude-rc-sudo passkey`. It asks for a passkey every time.
+- The prompt fields `claude-rc-sudo show` and `claude-rc-sudo check`, the policy `claude-rc-sudo validate`, and the stage `claude-rc-sudo prompt`. The page shows the command, and the policy checks that the page showed the same request that authentik approves.
+- The flow `claude-rc-sudo-authorization`, with the prompt stage first and the passkey stage second.
+- The provider `Provider for claude-rc-sudo` and the application `claude-rc-sudo`. Only the admin role group can open the application.
+
+The script never makes the web or CLI provider use the sudo key.
+
+After a run with `--apply`, the script prints the settings for the hub with a `[sudo]` table. It also prints these lines for the nodes:
+
+```text
+sudo issuer: https://auth.example.com/application/o/claude-rc-sudo/
+sudo client id: <client id>
+sudo key fingerprint: <64 hex characters>
+sudo key (JWK): {"kid":"...","kty":"EC","crv":"P-256","x":"...","y":"..."}
+```
+
+The fingerprint is the SHA-256 of the public key. Give the issuer, the client id and the fingerprint to each node that runs sudo approval. The node install reads the public key from authentik and shows its fingerprint. Check that the two fingerprints are the same. Never give the client secret to a node. Only the hub needs it.
+
+With `--write-hub-config`, the script also writes the `[sudo]` keys in `config.toml` and the client secret to `sudo-client.secret` in the same directory, with mode 600. Without `--write-hub-config`, copy the client secret of the sudo provider from authentik into that file yourself.
 
 ## Authentik by hand
 

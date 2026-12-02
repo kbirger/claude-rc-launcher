@@ -58,6 +58,17 @@ describe("parseSettings", () => {
     expect(parsed.settings.adminUser).toBe("kir");
     expect(parsed.settings.removeOldHub).toBe(true);
   });
+  test("the sudo part is off by default, and --sudo or CLAUDERC_SUDO=1 turns it on", () => {
+    expect(parseSettings(base, env).settings).toMatchObject({ sudo: false, sudoSlug: "claude-rc-sudo" });
+    expect(parseSettings([...base, "--sudo"], env).settings.sudo).toBe(true);
+    expect(parseSettings(base, { ...env, CLAUDERC_SUDO: "1" }).settings.sudo).toBe(true);
+    expect(parseSettings(base, { ...env, CLAUDERC_SUDO: "0" }).settings.sudo).toBe(false);
+  });
+  test("--sudo-slug and CLAUDERC_SUDO_SLUG name the sudo application, and a bad slug is refused", () => {
+    expect(parseSettings([...base, "--sudo-slug", "my-sudo"], env).settings.sudoSlug).toBe("my-sudo");
+    expect(parseSettings(base, { ...env, CLAUDERC_SUDO_SLUG: "env-sudo" }).settings.sudoSlug).toBe("env-sudo");
+    expect(() => parseSettings([...base, "--sudo-slug", "Bad Slug"], env)).toThrow(/slug/);
+  });
   test("an unknown flag and a missing token are errors", () => {
     expect(() => parseSettings([...base, "--nope"], env)).toThrow(/unknown flag/);
     expect(() => parseSettings(base, { AUTHENTIK_URL: "https://a" })).toThrow(/AUTHENTIK_TOKEN/);

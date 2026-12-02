@@ -48,6 +48,31 @@ describe("askSettings", () => {
     const base = parseSettings(["--interactive", "--public-url", "https://rc.example.com"], env);
     expect((await rejection(askSettings(base, scripted([], false)))).message).toMatch(/needs a terminal/);
   });
+  test("the sudo question comes last, and the answer n skips the sudo part", async () => {
+    const base = parseSettings(["--interactive", "--public-url", "https://rc.example.com"], env);
+    const io = scripted(["", "", "", "", "", "", "", "n"]);
+    const parsed = await askSettings(base, io);
+    expect(io.asked).toHaveLength(8);
+    expect(io.asked[7]).toBe("Set up sudo approval for sessions? [y/N] ");
+    expect(parsed.settings.sudo).toBe(false);
+  });
+  test("the answer y turns the sudo part on and asks for its slug", async () => {
+    const base = parseSettings(["--interactive", "--public-url", "https://rc.example.com"], env);
+    const io = scripted(["", "", "", "", "", "", "", "y", "Bad Slug", "my-sudo"]);
+    const parsed = await askSettings(base, io);
+    expect(parsed.settings.sudo).toBe(true);
+    expect(parsed.settings.sudoSlug).toBe("my-sudo");
+    expect(io.asked[8]).toContain("[claude-rc-sudo]");
+    expect(io.asked[9]).toContain("a slug has only");
+  });
+  test("an unclear sudo answer asks again, and --sudo makes yes the default", async () => {
+    const base = parseSettings(["--interactive", "--sudo", "--public-url", "https://rc.example.com"], env);
+    const io = scripted(["", "", "", "", "", "", "", "maybe", "", ""]);
+    const parsed = await askSettings(base, io);
+    expect(io.asked[7]).toBe("Set up sudo approval for sessions? [Y/n] ");
+    expect(io.asked[8]).toContain("Answer y or n.");
+    expect(parsed.settings.sudo).toBe(true);
+  });
   test("a group prefix answer renames the groups", async () => {
     const base = parseSettings(["--interactive", "--public-url", "https://rc.example.com"], env);
     const parsed = await askSettings(base, scripted(["", "", "", "team"]));
