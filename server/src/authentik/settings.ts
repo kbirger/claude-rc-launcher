@@ -14,6 +14,24 @@ export interface Settings {
   cliApp: AppNames;
   oldHub: { application: string; provider: string };
   removeOldHub: boolean;
+  /** Whether the setup makes the sudo approval application and its flow. */
+  sudo: boolean;
+  sudoSlug: string;
+}
+
+/** The names of the sudo objects in authentik. They all come from the slug of the sudo application. */
+export function sudoNames(slug: string) {
+  return {
+    key: `${slug} signing`,
+    passkey: `${slug} passkey`,
+    prompt: `${slug} prompt`,
+    show: `${slug} show`,
+    check: `${slug} check`,
+    validate: `${slug} validate`,
+    flow: `${slug}-authorization`,
+    provider: `Provider for ${slug}`,
+    application: slug,
+  };
 }
 
 export const DEFAULTS: Settings = {
@@ -30,6 +48,8 @@ export const DEFAULTS: Settings = {
   cliApp: { slug: "claude-rc-cli", name: "Claude RC CLI", provider: "Provider for Claude RC CLI" },
   oldHub: { application: "claude-rc-hub", provider: "Provider for Claude RC hub" },
   removeOldHub: false,
+  sudo: false,
+  sudoSlug: "claude-rc-sudo",
 };
 
 export interface Parsed {
@@ -87,12 +107,14 @@ const VALUE_FLAGS: Record<string, string> = {
   "--admin-user": "ADMIN_USER",
   "--secret-file": "SECRET_FILE",
   "--write-hub-config": "WRITE_HUB_CONFIG",
+  "--sudo-slug": "SUDO_SLUG",
 };
 const BOOL_FLAGS: Record<string, string> = {
   "--apply": "apply",
   "--force": "force",
   "--interactive": "interactive",
   "--remove-old-hub": "removeOldHub",
+  "--sudo": "sudo",
 };
 
 /** Applies one setting by its key. It is also used by the interactive questions. */
@@ -133,6 +155,9 @@ export function applySetting(settings: Settings, key: string, value: string): Se
       return { ...settings, scope: value };
     case "ADMIN_USER":
       return { ...settings, adminUser: value };
+    case "SUDO_SLUG":
+      bad(validSlug(value));
+      return { ...settings, sudoSlug: value };
     default:
       return settings;
   }
@@ -166,9 +191,23 @@ export function parseSettings(argv: string[], env: Record<string, string | undef
   if (!url) throw new Error("AUTHENTIK_URL is not set");
   if (!token) throw new Error("AUTHENTIK_TOKEN is not set");
   cleanOrigin("AUTHENTIK_URL", url);
-  let settings: Settings = { ...DEFAULTS, removeOldHub: bools.has("removeOldHub") };
+  let settings: Settings = {
+    ...DEFAULTS,
+    removeOldHub: bools.has("removeOldHub"),
+    sudo: bools.has("sudo") || env.CLAUDERC_SUDO === "1",
+  };
 
-  for (const key of ["WEB_SLUG", "CLI_SLUG", "WEB_NAME", "CLI_NAME", "GROUP_PREFIX", "CLAIM", "SCOPE", "ADMIN_USER"]) {
+  for (const key of [
+    "WEB_SLUG",
+    "CLI_SLUG",
+    "WEB_NAME",
+    "CLI_NAME",
+    "GROUP_PREFIX",
+    "CLAIM",
+    "SCOPE",
+    "ADMIN_USER",
+    "SUDO_SLUG",
+  ]) {
     const response = get(key);
     if (response !== undefined) settings = applySetting(settings, key, response);
   }

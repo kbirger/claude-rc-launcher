@@ -6,9 +6,11 @@ import { ensureApplications } from "./apps";
 import type { AppsResult } from "./apps";
 import { makeCtx } from "./ctx";
 import type { Json, Pk } from "./ctx";
-import { ensureRoles } from "./roles";
+import { describeBinding, ensureRoles } from "./roles";
 import { DEFAULTS } from "./settings";
 import type { Settings } from "./settings";
+import { ensureSudo } from "./sudo";
+import type { SudoResult } from "./sudo";
 
 export interface Options {
   url: string;
@@ -24,7 +26,7 @@ export interface Options {
 }
 
 /** Runs the plan. Throws when a provider, a group, or the user that the plan needs is missing, after it has done what it can. */
-export async function runSetup(options: Options): Promise<{ changes: number; apps?: AppsResult }> {
+export async function runSetup(options: Options): Promise<{ changes: number; apps?: AppsResult; sudo?: SudoResult }> {
   const settings: Settings = {
     ...(options.settings ?? DEFAULTS),
     ...(options.adminUser ? { adminUser: options.adminUser } : {}),
@@ -85,15 +87,8 @@ export async function runSetup(options: Options): Promise<{ changes: number; app
 
     for (const json of bound) {
       if (json.group !== undefined && roleGroupPks.has(json.group)) continue;
-      const what = json.user_obj?.username
-        ? `the user ${json.user_obj.username}`
-        : json.group_obj?.name
-          ? `the group ${json.group_obj.name}`
-          : json.policy_obj?.name
-            ? `the policy ${json.policy_obj.name}`
-            : "something that is not a role group";
       ctx.problems.push(
-        `"${slug}" has a binding for ${what}. Access must come from the role groups only, so remove it in authentik`,
+        `"${slug}" has a binding for ${describeBinding(json, "a role group")}. Access must come from the role groups only, so remove it in authentik`,
       );
     }
 
@@ -111,6 +106,14 @@ export async function runSetup(options: Options): Promise<{ changes: number; app
           timeout: 30,
         });
     }
+  }
+
+  // Sudo approval: only when the operator asks for it. Its redirect goes to the hub, so it needs the public address.
+  let sudo: SudoResult | undefined;
+
+  if (settings.sudo) {
+    if (options.publicUrl) sudo = await ensureSudo(ctx, settings, options.publicUrl);
+    else ctx.problems.push("the sudo part needs --public-url");
   }
 
   // The old hub-to-node application and provider. This cannot be undone, so it needs its own flag.
@@ -144,5 +147,5 @@ export async function runSetup(options: Options): Promise<{ changes: number; app
       ? `finished: ${changes} change(s) made`
       : `plan only: ${changes} change(s) needed. Run again with --apply to make them`,
   );
-  return { changes, ...(apps ? { apps } : {}) };
+  return { changes, ...(apps ? { apps } : {}), ...(sudo ? { sudo } : {}) };
 }

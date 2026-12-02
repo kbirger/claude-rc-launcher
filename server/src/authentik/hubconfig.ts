@@ -2,6 +2,7 @@ import { chmodSync, copyFileSync, existsSync, readFileSync, writeFileSync } from
 import { join } from "node:path";
 import type { AppsResult } from "./apps";
 import type { Settings } from "./settings";
+import type { SudoResult } from "./sudo";
 
 interface Entry {
   table: string;
@@ -9,8 +10,11 @@ interface Entry {
   value: string;
 }
 
-/** The hub settings that must agree with authentik. The secret is never one of them: only the name of its file. */
-function entries(appsResult: AppsResult, settings: Settings): Entry[] {
+/** The name of the file with the client secret of the sudo application, next to `config.toml`. */
+export const SUDO_SECRET_FILE = "sudo-client.secret";
+
+/** The hub settings that must agree with authentik. A secret is never one of them: only the name of its file. */
+function entries(appsResult: AppsResult, settings: Settings, sudo?: SudoResult): Entry[] {
   const entry: Entry[] = [
     { table: "user_auth", key: "role_claim", value: settings.claim },
     { table: "user_auth", key: "role_scope", value: settings.scope },
@@ -20,6 +24,13 @@ function entries(appsResult: AppsResult, settings: Settings): Entry[] {
     { table: "cli_auth.oidc", key: "issuer", value: appsResult.cliIssuer },
     ...(appsResult.cliClientId ? [{ table: "cli_auth.oidc", key: "client_id", value: appsResult.cliClientId }] : []),
     { table: "cli_auth.oidc", key: "jwks_url", value: appsResult.cliJwksUrl },
+    ...(sudo
+      ? [
+          { table: "sudo", key: "issuer", value: sudo.issuer },
+          { table: "sudo", key: "client_id", value: sudo.clientId },
+          { table: "sudo", key: "client_secret_file", value: SUDO_SECRET_FILE },
+        ]
+      : []),
   ];
   return entry;
 }
@@ -34,11 +45,11 @@ const isTable = (line: string, table: string) => {
 };
 
 /** A snippet to paste into the hub configuration. */
-export function snippet(appsResult: AppsResult, settings: Settings): string {
+export function snippet(appsResult: AppsResult, settings: Settings, sudo?: SudoResult): string {
   const out: string[] = [];
   let table = "";
 
-  for (const entry of entries(appsResult, settings)) {
+  for (const entry of entries(appsResult, settings, sudo)) {
     if (entry.table !== table) {
       if (out.length) out.push("");
       out.push(`[${entry.table}]`);
@@ -111,6 +122,7 @@ export function writeHubConfig(
   appsResult: AppsResult,
   settings: Settings,
   force: boolean,
+  sudo?: SudoResult,
 ): { changed: string[]; kept: string[]; backup?: string } {
   const file = join(dir, "config.toml");
   if (!existsSync(file))
@@ -121,7 +133,7 @@ export function writeHubConfig(
   const kept: string[] = [];
   const missing = new Map<string, Entry[]>();
 
-  for (const entry of entries(appsResult, settings)) {
+  for (const entry of entries(appsResult, settings, sudo)) {
     if (!lines.some((line) => isTable(line, entry.table))) {
       missing.set(entry.table, [...(missing.get(entry.table) ?? []), entry]);
       continue;
@@ -140,7 +152,7 @@ export function writeHubConfig(
   if (changed.length === 0) return { changed, kept };
   const next = lines.join("\n") + "\n";
   // The editor works by line. Parse the result, so that a form it cannot follow never reaches the file.
-  const wrong = verify(next, appsResult, settings, force, kept);
+  const wrong = verify(next, entries(appsResult, settings, sudo), force, kept);
   if (wrong)
     throw new Error(
       `could not edit ${file} safely (${wrong}). Edit it by hand with the printed settings. Nothing was written`,
@@ -152,13 +164,7 @@ export function writeHubConfig(
 }
 
 /** A reason, when the edited text does not parse or does not hold the wanted values. */
-function verify(
-  text: string,
-  appsResult: AppsResult,
-  settings: Settings,
-  force: boolean,
-  kept: string[],
-): string | undefined {
+function verify(text: string, wanted: Entry[], force: boolean, kept: string[]): string | undefined {
   let doc: unknown;
 
   try {
@@ -167,7 +173,7 @@ function verify(
     return `the result is not valid TOML: ${(error as Error).message}`;
   }
 
-  for (const entry of entries(appsResult, settings)) {
+  for (const entry of wanted) {
     if (kept.includes(`${entry.table}.${entry.key}`) && !force) continue;
     const got = dig(doc, [...entry.table.split("."), entry.key]);
     if (got !== entry.value) return `${entry.table}.${entry.key} would not have the wanted value`;

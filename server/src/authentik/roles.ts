@@ -7,6 +7,16 @@ export const mappingExpression = (
 ): string => `roles = [g.attributes.get("${claim}") for g in request.user.ak_groups.all()]
 return {"${claim}": [r for r in roles if r]}`;
 
+/** What a policy binding of an application is for, in words. `expected` names what the binding should be. */
+export const describeBinding = (json: Json, expected: string): string =>
+  json.user_obj?.username
+    ? `the user ${json.user_obj.username}`
+    : json.group_obj?.name
+      ? `the group ${json.group_obj.name}`
+      : json.policy_obj?.name
+        ? `the policy ${json.policy_obj.name}`
+        : `something that is not ${expected}`;
+
 /** The scope mapping, the role groups, and the admin user. Older authentik versions keep the mapping under another path. */
 export async function ensureRoles(
   ctx: Ctx,
