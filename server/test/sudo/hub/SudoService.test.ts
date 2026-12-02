@@ -322,6 +322,24 @@ describe("SudoService ends", () => {
     expect(await rig.service.deny("id1", "kir")).toBe(false);
   });
 
+  test("deny loses to an approval that is already in the code exchange", async () => {
+    let finish: (value: { id_token: string }) => void = () => {};
+    const rig = setup({
+      exchange: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    await rig.request();
+    const approving = rig.service.callback(new URL(`${REDIRECT}?state=id1&code=c`));
+    await rig.flush();
+    expect(await rig.service.deny("id1", "kir")).toBe(false);
+    finish({ id_token: "ID-TOKEN" });
+    expect(await approving).toEqual({ ok: true });
+    expect(rig.rejects()).toEqual([]);
+    expect(rig.calls.at(-1)?.path).toBe("/api/sudo/requests/r1/ticket");
+  });
+
   test("expiry rejects with the request expired", async () => {
     const rig = setup();
     await rig.request();
