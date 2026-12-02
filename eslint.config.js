@@ -74,6 +74,8 @@ export default tseslint.config(
       // The old path of the generated file (before the server layout move). gen-embed.ts deletes it.
       "server/src/embedded.ts",
       ".local-data/**",
+      // The throwaway test harness of a design. It is kept as a reference for the builder and is not product code.
+      "docs/superpowers/specs/*-spike/**",
     ],
   },
   ...honoConfig,
