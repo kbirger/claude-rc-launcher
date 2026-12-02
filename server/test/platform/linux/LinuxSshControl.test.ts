@@ -27,6 +27,7 @@ async function setup(overrides: Partial<ConstructorParameters<typeof LinuxSshCon
       return Promise.resolve();
     },
     allow: { ssh: true, sudo: false },
+    sudo: () => Promise.reject(new Error("no sudo in this test")),
     ...overrides,
   });
   const socketPath = await control.start();
@@ -152,6 +153,113 @@ describe("LinuxSshControl", () => {
     expect((await pending).parsed).toEqual([{ ok: false, error: "refused" }]);
   });
 
+  test("sudo writes the link line, then the token line, then ends the connection", async () => {
+    const calls: unknown[] = [];
+
+    let finish: () => void = () => {};
+
+    const { socketPath } = await setup({
+      allow: { ssh: false, sudo: true },
+      sudo: (input, onLink) => {
+        calls.push(input);
+        onLink("https://auth.example/link");
+        return new Promise((resolve) => {
+          finish = () => {
+            resolve({ token: "jwt" });
+          };
+        });
+      },
+    });
+    const pending = talk(socketPath, ['{"op":"sudo","nonce":"abc","reason":"why","instanceId":"other"}\n'], 2);
+    await Bun.sleep(100);
+    finish();
+    const answer = await pending;
+    expect(answer.parsed).toEqual([
+      { ok: true, link: "https://auth.example/link" },
+      { ok: true, token: "jwt" },
+    ]);
+    expect(calls).toEqual([{ instanceId: "inst-1", nonce: "abc", reason: "why" }]);
+    await Bun.sleep(50);
+    expect(answer.closed()).toBe(true);
+  });
+
+  test("a sudo failure is the second line", async () => {
+    const { socketPath } = await setup({
+      allow: { ssh: false, sudo: true },
+      sudo: (_input, onLink) => {
+        onLink("https://auth.example/link");
+        return Promise.reject(new Error("denied"));
+      },
+    });
+    const answer = await talk(socketPath, ['{"op":"sudo","nonce":"abc"}\n'], 2);
+    expect(answer.parsed).toEqual([
+      { ok: true, link: "https://auth.example/link" },
+      { ok: false, error: "denied" },
+    ]);
+  });
+
+  test("sudo is refused when allow.sudo is false", async () => {
+    const { socketPath } = await setup({ allow: { ssh: true, sudo: false } });
+    const answer = await talk(socketPath, ['{"op":"sudo","nonce":"abc"}\n'], 1);
+    expect(answer.parsed).toEqual([{ ok: false, error: "sudo requests are off for this instance" }]);
+  });
+
+  test("sudo checks the nonce and the reason", async () => {
+    const calls: unknown[] = [];
+    const { socketPath } = await setup({
+      allow: { ssh: false, sudo: true },
+      sudo: (input) => {
+        calls.push(input);
+        return Promise.resolve({ token: "t" });
+      },
+    });
+    const answer = await talk(
+      socketPath,
+      [
+        '{"op":"sudo"}\n',
+        '{"op":"sudo","nonce":""}\n',
+        '{"op":"sudo","nonce":5}\n',
+        `{"op":"sudo","nonce":"${"a".repeat(5601)}"}\n`,
+        '{"op":"sudo","nonce":"ok","reason":3}\n',
+      ],
+      5,
+    );
+    expect(answer.parsed.map((item) => item.error)).toEqual([
+      "nonce is required",
+      "nonce is required",
+      "nonce is required",
+      "request is too long",
+      "reason must be text",
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  test("a nonce of 5600 characters is accepted", async () => {
+    const { socketPath } = await setup({
+      allow: { ssh: false, sudo: true },
+      sudo: () => Promise.resolve({ token: "t" }),
+    });
+    const answer = await talk(socketPath, [`{"op":"sudo","nonce":"${"a".repeat(5600)}"}\n`], 1);
+    expect(answer.parsed).toEqual([{ ok: true, token: "t" }]);
+  });
+
+  test("a client that disconnects cancels the waiting sudo request", async () => {
+    let signal: AbortSignal | undefined;
+    const { socketPath } = await setup({
+      allow: { ssh: false, sudo: true },
+      sudo: (_input, _onLink, given) => {
+        signal = given;
+        return new Promise(() => {});
+      },
+    });
+    const { socket } = await talk(socketPath, ['{"op":"sudo","nonce":"abc"}\n'], 0);
+    await Bun.sleep(100);
+    expect(signal?.aborted).toBe(false);
+    socket.end();
+    await Bun.sleep(100);
+    expect(signal?.aborted).toBe(true);
+  });
+
   test("an unsafe instance id and a long path are refused", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "rc-ctl-"));
     stops.push(() => {
@@ -164,6 +272,7 @@ describe("LinuxSshControl", () => {
         allow: { ssh: true, sudo: false },
         targets: () => [],
         request: () => Promise.reject(new Error("x")),
+        sudo: () => Promise.reject(new Error("x")),
       });
     expect((await rejection(make("../x").start())).message).toContain("unsafe instance id");
     expect((await rejection(make("a.b").start())).message).toContain("unsafe instance id");

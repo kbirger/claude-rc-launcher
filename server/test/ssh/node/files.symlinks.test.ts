@@ -169,6 +169,7 @@ describe("the control socket never follows a link in the instance folder", () =>
       chown,
       targets: () => [],
       request: () => Promise.reject(new Error("no")),
+      sudo: () => Promise.reject(new Error("no")),
       ...overrides,
     });
   }

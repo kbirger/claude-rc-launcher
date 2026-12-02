@@ -189,6 +189,15 @@ describe("the SSH parts of a node on Linux", () => {
     expect(seen).toEqual([]);
   });
 
+  test("turning sudo off ends the waiting sudo requests of the instance", async () => {
+    const { ssh } = build([instance(ID1, false, "alice", true)]);
+    await ssh.start();
+    const waiting = ssh.sudo.broker.request({ instanceId: ID1, nonce: "n" }, () => {});
+    await ssh.instances.update?.(ID1, { sudoRequests: false });
+    expect((await rejection(waiting)).message).toBe("the instance stopped sudo requests");
+    await ssh.stop();
+  });
+
   test("a sudo-only instance gets a socket, and the socket stays while one of the two is on", async () => {
     const events = new NodeEvents();
     const seen: NodeEvent[] = [];

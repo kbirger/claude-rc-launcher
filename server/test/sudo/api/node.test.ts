@@ -1,0 +1,131 @@
+import type { MiddlewareHandler } from "hono";
+import { describe, expect, test } from "bun:test";
+import { createNodeApp, onError } from "../../../src/app";
+import type { Config } from "../../../src/config/parse";
+import { NodeEvents } from "../../../src/hosts/NodeEvents";
+import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import type { Instances } from "../../../src/instances/types";
+import { sudoLocalRouter } from "../../../src/sudo/api/local";
+import { SudoBroker } from "../../../src/sudo/node/SudoBroker";
+import { rejectsWith } from "../../support";
+
+const cfg = { mode: "node", name: "pi", roots: ["/srv"] } as unknown as Config;
+const instances = { list: () => Promise.resolve([]) } as unknown as Instances;
+
+const auth: MiddlewareHandler = async (context, next) => {
+  if (context.req.header("authorization") !== "Bearer ok") return context.json({ error: "unauthorized" }, 401);
+  await next();
+};
+
+const headers = { authorization: "Bearer ok", "content-type": "application/json" };
+
+function setup() {
+  const events = new NodeEvents();
+  const seen: NodeEvent[] = [];
+  events.subscribe((event) => seen.push(event));
+  const broker = new SudoBroker({ events });
+  const app = createNodeApp({
+    cfg,
+    instances,
+    auth,
+    events,
+    sudo: { events, broker },
+    sshUsable: () => Promise.resolve(true),
+  });
+  const post = (path: string, body: unknown, withAuth = true) =>
+    app.request(`/api/sudo${path}`, {
+      method: "POST",
+      headers: withAuth ? headers : { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const requestId = (): string => {
+    const event = seen.find((item) => item.type === "sudo.request");
+    if (event?.type !== "sudo.request") throw new Error("no sudo.request event");
+    return event.requestId;
+  };
+
+  return { broker, post, requestId };
+}
+
+describe("sudo node routes", () => {
+  test("link, then ticket resolve the request", async () => {
+    const { broker, post, requestId } = setup();
+    const links: string[] = [];
+    const result = broker.request({ instanceId: "i1", nonce: "n" }, (url) => links.push(url));
+    const id = requestId();
+    expect((await post(`/requests/${id}/link`, { url: "https://auth.example/a?b=1" })).status).toBe(204);
+    expect(links).toEqual(["https://auth.example/a?b=1"]);
+    expect((await post(`/requests/${id}/ticket`, { token: "jwt" })).status).toBe(204);
+    expect(await result).toEqual({ token: "jwt" });
+  });
+
+  test("reject rejects the request with the reason", async () => {
+    const { broker, post, requestId } = setup();
+    const result = broker.request({ instanceId: "i1", nonce: "n" }, () => {});
+    expect((await post(`/requests/${requestId()}/reject`, { reason: "denied by the owner" })).status).toBe(204);
+    await rejectsWith(result, "denied by the owner");
+  });
+
+  test("an unknown request id gives 404 on each route", async () => {
+    const { post } = setup();
+    expect((await post("/requests/nope/link", { url: "https://x.example/" })).status).toBe(404);
+    expect((await post("/requests/nope/ticket", { token: "t" })).status).toBe(404);
+    expect((await post("/requests/nope/reject", { reason: "r" })).status).toBe(404);
+  });
+
+  test("a bad body gives 400 and the request keeps waiting", async () => {
+    const { broker, post, requestId } = setup();
+    void broker.request({ instanceId: "i1", nonce: "n" }, () => {}).catch(() => {});
+    const id = requestId();
+    expect((await post(`/requests/${id}/link`, { url: 5 })).status).toBe(400);
+    expect((await post(`/requests/${id}/link`, { url: "https://x.example/\nforged" })).status).toBe(400);
+    expect((await post(`/requests/${id}/ticket`, { token: "" })).status).toBe(400);
+    expect((await post(`/requests/${id}/reject`, {})).status).toBe(400);
+    expect(broker.isWaiting(id)).toBe(true);
+  });
+
+  test("the routes need the node authentication", async () => {
+    const { post } = setup();
+    expect((await post("/requests/x/ticket", { token: "t" }, false)).status).toBe(401);
+  });
+
+  test("a node without sudo has no sudo routes", async () => {
+    const app = createNodeApp({ cfg, instances, auth, sshUsable: () => Promise.resolve(true) });
+    const response = await app.request("/api/sudo/requests/x/ticket", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ token: "t" }),
+    });
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("sudoLocalRouter", () => {
+  test("serves the same routes under /api/sudo without authentication", async () => {
+    const events = new NodeEvents();
+    const broker = new SudoBroker({ events });
+    const router = sudoLocalRouter({ events, broker }, onError);
+    const seen: NodeEvent[] = [];
+    events.subscribe((event) => seen.push(event));
+    const result = broker.request({ instanceId: "i1", nonce: "n" }, () => {});
+    const event = seen[0];
+    if (event.type !== "sudo.request") throw new Error("event");
+    const response = await router.request(`/api/sudo/requests/${event.requestId}/ticket`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: "t" }),
+    });
+    expect(response.status).toBe(204);
+    expect(await result).toEqual({ token: "t" });
+    expect(
+      (
+        await router.request("/api/sudo/requests/nope/ticket", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ token: "t" }),
+        })
+      ).status,
+    ).toBe(404);
+  });
+});

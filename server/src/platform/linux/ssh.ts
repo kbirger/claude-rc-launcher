@@ -20,6 +20,8 @@ import {
   withSync,
 } from "../../ssh";
 import type { NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
+import { SudoBroker } from "../../sudo";
+import type { SudoNodeOptions } from "../../sudo";
 import { switchedIdentity } from "./asuser";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
 import { LinuxSshControl } from "./LinuxSshControl";
@@ -39,7 +41,7 @@ import { passwdDirectory } from "./users";
 const GRANT_FILE_RE = /\.(sock|config|known_hosts|pub)$/;
 
 /** The SSH parts of a Linux node. It always has the grant routes. */
-export type LinuxNodeSsh = NodeSsh & { ssh: SshNodeOptions };
+export type LinuxNodeSsh = NodeSsh & { ssh: SshNodeOptions; sudo: SudoNodeOptions };
 
 /** The identity of an account of the machine: its home and a uid and gid that are always set. Rejects an unknown account with a 400. */
 export function accountIdentity(
@@ -116,6 +118,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   };
 
   const broker = new SshBroker({ events });
+  const sudoBroker = new SudoBroker({ events });
   const owners = new Map<string, { uid: number; gid: number }>();
   const controls = new Map<string, { control: LinuxSshControl; allow: { ssh: boolean; sudo: boolean } }>();
   let skillChain: Promise<void> = Promise.resolve();
@@ -201,7 +204,11 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
       // The instance opted out of a kind or was deleted: the hub ends what it holds for that kind. A kind that stays on
       // gets a new socket below.
       if (current.allow.ssh && !next.ssh) events.emit({ type: "ssh.instance-off", instanceId: id });
-      if (current.allow.sudo && !next.sudo) events.emit({ type: "sudo.instance-off", instanceId: id });
+
+      if (current.allow.sudo && !next.sudo) {
+        sudoBroker.endInstance(id, "the instance stopped sudo requests");
+        events.emit({ type: "sudo.instance-off", instanceId: id });
+      }
     }
 
     for (const [id, { allow }] of wanted) {
@@ -221,6 +228,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
           ...(options.chown ? { chown: options.chown } : {}),
           targets: () => broker.targets(),
           request: (input) => broker.request(input),
+          sudo: (input, onLink, signal) => sudoBroker.request(input, onLink, signal),
         });
         await control.start();
         controls.set(id, { control, allow });
@@ -276,6 +284,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
 
   return {
     ssh,
+    sudo: { events, broker: sudoBroker },
     sshManaged,
     sshUsable: () => Promise.resolve(true),
     instances,
