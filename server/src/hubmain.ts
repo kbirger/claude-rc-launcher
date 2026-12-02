@@ -34,7 +34,7 @@ import type { Timers } from "./shared/PollSource";
 import type { Presence } from "./shared/presence";
 import { stopServer } from "./shared/sse";
 import { VERSION } from "./shared/version";
-import { createLocalSsh } from "./ssh/api/local";
+import { createLocalSsh, localHostClient } from "./ssh/api/local";
 import { GrantStore } from "./ssh/hub/GrantStore";
 import { defaultRunner } from "./ssh/hub/maintenance";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "./ssh/hub/notify";
@@ -42,6 +42,9 @@ import { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import { SshService } from "./ssh/hub/SshService";
 import type { NodeSshOptions } from "./ssh/node/types";
 import { TargetStore } from "./ssh/TargetStore";
+import { sudoLocalRouter } from "./sudo/api/local";
+import { sudoDiscover, sudoExchange } from "./sudo/hub/openid";
+import { SudoService } from "./sudo/hub/SudoService";
 import type { UpdateHooks } from "./updates";
 import { updateJournal } from "./updates/journal";
 import { createLatestRelease } from "./updates/latest";
@@ -348,6 +351,46 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
       })
     : () => {};
 
+  // Sudo approval. It needs the `[sudo]` table and `public_url` for the redirect. Without them every request is refused.
+  const sudoLocal = localSsh.sudo ? localHostClient(sudoLocalRouter(localSsh.sudo, onError)) : undefined;
+  const sudoOn = cfg.sudo !== undefined && cfg.publicUrl !== "";
+  const sudo = new SudoService({
+    ...(cfg.sudo && sudoOn
+      ? {
+          oidc: {
+            redirectUri: `${cfg.publicUrl.replace(/\/+$/, "")}/sudo/callback`,
+            discover: sudoDiscover(cfg.sudo),
+            exchange: sudoExchange,
+          },
+        }
+      : {}),
+    client: (hostId) => sshHostClient(hostId, sudoLocal, (id) => hosts.get(id)?.client),
+    names: async (nodeId, instanceId) => {
+      const node = nodeId === LOCAL_HOST ? cfg.name : (hosts.get(nodeId)?.host.name ?? nodeId);
+      let list: { id: string; name: string }[] = [];
+
+      if (nodeId === LOCAL_HOST) {
+        list = await localSsh.instances.list();
+      } else {
+        const reply = await hosts.get(nodeId)?.client.call("GET", "/api/instances", { timeoutMs: 3000 });
+        if (reply && reply.status >= 200 && reply.status < 300 && Array.isArray(reply.body))
+          list = reply.body as { id: string; name: string }[];
+      }
+
+      return { node, instance: list.find((item) => item.id === instanceId)?.name ?? instanceId };
+    },
+    push: (message) => push.send(message),
+    audit: sshAudit,
+  });
+
+  // The events of the local broker go straight to the service, as the events of a node stream do.
+  const offLocalSudo = localSsh.sudo
+    ? localEvents.subscribe((event) => {
+        const { type, ...data } = event;
+        if (type === "sudo.request" || type === "sudo.instance-off") sudo.onNodeEvent(LOCAL_HOST, type, data);
+      })
+    : () => {};
+
   const watchers = createNodeWatchers({
     registry: hosts,
     log: updateLog,
@@ -369,6 +412,9 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     onSsh: (host, event, data) => {
       ssh.onNodeEvent(host, event, data);
     },
+    onSudo: (host, event, data) => {
+      sudo.onNodeEvent(host, event, data);
+    },
     onOnline: (host) => {
       ssh.onNodeOnline(host).catch((error: unknown) => {
         sshAudit(`audit ssh event=online node=${logToken(host)} failed=${logToken(String(error))}`);
@@ -376,9 +422,11 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     },
     onOffline: (host) => {
       ssh.onNodeOffline(host);
+      sudo.onNodeOffline(host);
     },
     onRemoved: (host) => {
       ssh.onNodeRemoved(host);
+      sudo.onNodeOffline(host);
     },
     ...(deps.watcher?.sleep ? { sleep: deps.watcher.sleep } : {}),
     ...(deps.watcher?.random ? { random: deps.watcher.random } : {}),
@@ -451,6 +499,9 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
   if (listed.length)
     console.log(`hosts: ${listed.map((hostEntry) => `${hostEntry.host.id} (${hostEntry.host.url})`).join(", ")}`);
   if (cli) console.log("cli login: enabled");
+  if (sudoOn) console.log("sudo approval: enabled");
+  else if (cfg.sudo) console.warn("sudo approval: off (public_url is empty, so there is no redirect address)");
+  else console.log("sudo approval: off (no [sudo] table in the configuration)");
   const { port } = server;
   if (port === undefined) throw new Error("the hub server did not get a port");
   return {
@@ -459,6 +510,9 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
       // The grant store holds unlocked keys: end every grant, so that the keys are destroyed.
       sshGrants.endWhere(() => true, "hub-restart");
       offLocalSsh();
+      // Every waiting request is rejected, so that no session waits for a hub that is gone.
+      sudo.stop();
+      offLocalSudo();
       // It resets the grant routes of `local` (every agent socket closes), then closes the control sockets. It waits for
       // the refresh of the daemon units first, which never rejects.
       void daemonRefresh.then(() => localSsh.stop()).catch(() => {});

@@ -21,6 +21,7 @@ export interface PushMessage {
   url: string;
   tag: string;
   grantId?: string;
+  sudoRequestId?: string;
   close?: boolean;
 }
 

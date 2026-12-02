@@ -1,0 +1,355 @@
+import * as client from "openid-client";
+import type { HostClient } from "../../hosts";
+import { plain } from "../../push";
+import type { PushMessage } from "../../push";
+import { logToken } from "../../roles";
+import { realTimers } from "../../shared/PollSource";
+import type { Timers } from "../../shared/PollSource";
+import { isObject } from "../../shared/requests";
+import { sudoCloseMessage, sudoRequestMessage } from "./notify";
+import { SudoPending } from "./SudoPending";
+import type { PendingSudo, SudoEntry } from "./SudoPending";
+
+// Hub service for sudo approval. A node tells the hub about a request with the `sudo.request` event. The service
+// builds the authentik link (the request is the OIDC nonce), gives the link to the node, and sends one push. When the
+// owner approves, authentik sends the browser to the callback. The service exchanges the code and gives the ID token
+// to the node. The hub never shows or checks the command: the authentik page shows it, and the helper on the node
+// checks the token. The service decodes only `exp` of the request.
+
+const NODE_API = "/api/sudo";
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** The longest life of a request, in seconds. The helper refuses a longer one too. */
+const MAX_LIFE_SECONDS = 600;
+const MAX_REASON_CHARS = 120;
+const NAMES_TIMEOUT_MS = 3000;
+
+export const NOT_SET_UP = "sudo approval is not set up on the hub";
+const NOT_VALID = "the request is not valid";
+const UNKNOWN = "unknown or finished request";
+const GONE = "the requester is gone";
+
+/** `authorizationCodeGrant` of openid-client, narrowed to what the service needs. Tests give a fake. */
+export type SudoExchange = (
+  config: client.Configuration,
+  callbackUrl: URL,
+  checks: { expectedState: string; expectedNonce: string; pkceCodeVerifier: string },
+) => Promise<{ id_token?: string }>;
+
+export interface SudoServiceDeps {
+  /** Without it, sudo is off and every request is refused. */
+  oidc?: {
+    /** `<public_url>/sudo/callback`. */
+    redirectUri: string;
+    discover: () => Promise<client.Configuration>;
+    exchange: SudoExchange;
+  };
+  /** The client of a node: the in-process one for `local`. `undefined` when the node is not known. */
+  client: (hostId: string) => HostClient | undefined;
+  /** The names for the push. A failure or a slow answer gives the ids. */
+  names: (nodeId: string, instanceId: string) => Promise<{ node: string; instance: string }>;
+  push: (message: PushMessage) => unknown;
+  audit: (line: string) => void;
+  now?: () => number;
+  timers?: Timers;
+  newId?: () => string;
+}
+
+type PostResult = "ok" | "gone" | "failed";
+
+/** Reads only `exp` (seconds) of the request: base64url, then JSON. `undefined` when it is not a number. */
+function expOf(nonce: string): number | undefined {
+  try {
+    const request: unknown = JSON.parse(Buffer.from(nonce, "base64url").toString("utf8"));
+    return isObject(request) && typeof request.exp === "number" && Number.isFinite(request.exp)
+      ? request.exp
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export class SudoService {
+  private readonly pending = new SudoPending();
+  private readonly now: () => number;
+  private readonly timers: Timers;
+  private readonly newId: () => string;
+
+  constructor(private readonly deps: SudoServiceDeps) {
+    this.now = deps.now ?? Date.now;
+    this.timers = deps.timers ?? realTimers;
+    this.newId = deps.newId ?? (() => crypto.randomUUID());
+  }
+
+  /** A node event whose name starts with `sudo.`. It never throws, and it does not wait for the work. */
+  onNodeEvent(hostId: string, type: string, data: unknown): void {
+    try {
+      if (type === "sudo.request") {
+        this.onRequest(hostId, data).catch((error: unknown) => {
+          this.note(`request node=${logToken(hostId)} failed=${logToken(String(error))}`);
+        });
+      } else if (type === "sudo.instance-off" && isObject(data) && typeof data.instanceId === "string") {
+        const { instanceId } = data;
+        this.endWhere(
+          (entry) => entry.pending.nodeId === hostId && entry.pending.instanceId === instanceId,
+          "the instance stopped sudo requests",
+        );
+      }
+    } catch (error) {
+      this.note(`event=${logToken(type)} node=${logToken(hostId)} failed=${logToken(String(error))}`);
+    }
+  }
+
+  /** The requests that wait for the owner. They hold no command and no nonce. */
+  list(): PendingSudo[] {
+    return this.pending.list();
+  }
+
+  /** The node lost its stream: it cannot get a ticket any more. */
+  onNodeOffline(hostId: string): void {
+    this.endWhere((entry) => entry.pending.nodeId === hostId, "the node went offline");
+  }
+
+  /** The owner refuses a request. False when it is unknown or finished. */
+  async deny(id: string, by: string): Promise<boolean> {
+    const entry = this.pending.get(id);
+    if (!entry) return false;
+    await this.end(entry, "the owner refused", { by });
+    return true;
+  }
+
+  /**
+   * The browser comes back from authentik. The state names the request. The code is exchanged for the ID token, and
+   * the token goes to the node. The answer says nothing about the command.
+   */
+  async callback(url: URL): Promise<{ ok: true } | { ok: false; error: string }> {
+    const state = url.searchParams.get("state");
+    const entry = state ? this.pending.get(state) : undefined;
+    const { oidc } = this.deps;
+    if (!state || !entry || !oidc || entry.claimed || entry.pending.link === "") return { ok: false, error: UNKNOWN };
+    entry.claimed = true;
+    let token: string | undefined;
+
+    try {
+      const tokens = await oidc.exchange(await oidc.discover(), url, {
+        expectedState: state,
+        expectedNonce: entry.nonce,
+        pkceCodeVerifier: entry.codeVerifier,
+      });
+      token = tokens.id_token;
+    } catch (error) {
+      this.note(
+        `exchange id=${logToken(entry.pending.id)} failed=${logToken(error instanceof Error ? error.name : "error")}`,
+      );
+    }
+
+    if (!token) {
+      await this.end(entry, "the sign-in failed");
+      return { ok: false, error: "the sign-in failed" };
+    }
+
+    if (!this.pending.get(state)) return { ok: false, error: UNKNOWN };
+    const result = await this.post(entry.pending, "ticket", { token });
+
+    if (result === "ok") {
+      await this.end(entry, "approved", { reject: false });
+      return { ok: true };
+    }
+
+    if (result === "gone") {
+      await this.end(entry, GONE, { reject: false });
+      return { ok: false, error: GONE };
+    }
+
+    await this.end(entry, "the node did not take the ticket");
+    return { ok: false, error: "the node could not be reached" };
+  }
+
+  /** The hub stops: every entry is rejected, so that no session waits for a hub that is gone. */
+  stop(): void {
+    this.endWhere(() => true, "the hub restarted");
+  }
+
+  private async onRequest(hostId: string, data: unknown): Promise<void> {
+    if (!isObject(data) || typeof data.requestId !== "string" || !ID_RE.test(data.requestId)) {
+      this.note(`request node=${logToken(hostId)} dropped: no valid request id`);
+      return;
+    }
+
+    const requestId = data.requestId;
+    const { oidc } = this.deps;
+
+    if (!oidc) {
+      await this.refuse(hostId, requestId, NOT_SET_UP);
+      return;
+    }
+
+    const { instanceId, nonce } = data;
+    const exp = typeof nonce === "string" ? expOf(nonce) : undefined;
+    const nowSeconds = this.now() / 1000;
+
+    if (
+      typeof instanceId !== "string" ||
+      typeof nonce !== "string" ||
+      exp === undefined ||
+      exp <= nowSeconds ||
+      exp > nowSeconds + MAX_LIFE_SECONDS
+    ) {
+      await this.refuse(hostId, requestId, NOT_VALID);
+      return;
+    }
+
+    if (this.pending.find(hostId, requestId)) return;
+    const reason =
+      typeof data.reason === "string" && data.reason !== "" ? plain(data.reason, MAX_REASON_CHARS) : undefined;
+    const id = this.newId();
+
+    const entry: SudoEntry = {
+      pending: {
+        id,
+        nodeId: hostId,
+        requestId,
+        instanceId,
+        ...(reason ? { reason } : {}),
+        createdAt: this.now(),
+        expiresAt: exp * 1000,
+        link: "",
+      },
+      codeVerifier: client.randomPKCECodeVerifier(),
+      nonce,
+      pushed: false,
+      claimed: false,
+    };
+    this.pending.add(entry);
+    entry.timer = this.timers.setTimeout(
+      () => {
+        void this.end(entry, "the request expired");
+      },
+      Math.max(0, entry.pending.expiresAt - this.now()),
+    );
+    this.note(`new id=${logToken(id)} node=${logToken(hostId)} instance=${logToken(instanceId)}`);
+    await this.prepare(entry, oidc);
+  }
+
+  /** Makes the link, gives it to the node, then sends the push. Each step checks that the entry still exists. */
+  private async prepare(entry: SudoEntry, oidc: NonNullable<SudoServiceDeps["oidc"]>): Promise<void> {
+    const { pending } = entry;
+    let link: string;
+
+    try {
+      const config = await oidc.discover();
+      link = client.buildAuthorizationUrl(config, {
+        redirect_uri: oidc.redirectUri,
+        scope: "openid",
+        state: pending.id,
+        nonce: entry.nonce,
+        code_challenge: await client.calculatePKCECodeChallenge(entry.codeVerifier),
+        code_challenge_method: "S256",
+      }).href;
+    } catch (error) {
+      this.note(`link id=${logToken(pending.id)} failed=${logToken(error instanceof Error ? error.name : "error")}`);
+      await this.end(entry, "the sign-in link could not be made");
+      return;
+    }
+
+    if (!this.pending.get(pending.id)) return;
+    pending.link = link;
+    const result = await this.post(pending, "link", { url: link });
+    if (!this.pending.get(pending.id)) return;
+
+    if (result !== "ok") {
+      await (result === "gone"
+        ? this.end(entry, GONE, { reject: false })
+        : this.end(entry, "the link could not be sent to the node"));
+      return;
+    }
+
+    const names = await this.lookupNames(pending);
+    if (!this.pending.get(pending.id)) return;
+    entry.pushed = true;
+    this.send(sudoRequestMessage(pending, names.node, names.instance));
+  }
+
+  private async lookupNames(pending: PendingSudo): Promise<{ node: string; instance: string }> {
+    const fallback = { node: pending.nodeId, instance: pending.instanceId };
+    let timer: unknown;
+
+    try {
+      const timeout = new Promise<typeof fallback>((resolve) => {
+        timer = this.timers.setTimeout(() => {
+          resolve(fallback);
+        }, NAMES_TIMEOUT_MS);
+      });
+      return await Promise.race([this.deps.names(pending.nodeId, pending.instanceId), timeout]);
+    } catch {
+      return fallback;
+    } finally {
+      this.timers.clearTimeout(timer);
+    }
+  }
+
+  private endWhere(test: (entry: SudoEntry) => boolean, reason: string): void {
+    for (const entry of this.pending.where(test)) void this.end(entry, reason);
+  }
+
+  /**
+   * Ends an entry: it leaves the store at once, the node gets the reason (unless it already knows), the push closes
+   * and one audit line is written. The calls to the node and the push never throw.
+   */
+  private async end(entry: SudoEntry, reason: string, options: { reject?: boolean; by?: string } = {}): Promise<void> {
+    const { pending } = entry;
+    if (!this.pending.remove(pending.id)) return;
+    this.timers.clearTimeout(entry.timer);
+    const by = options.by ? ` by=${logToken(options.by)}` : "";
+    this.note(
+      `end id=${logToken(pending.id)} node=${logToken(pending.nodeId)} instance=${logToken(pending.instanceId)} reason=${logToken(reason)}${by}`,
+    );
+    if (entry.pushed) this.send(sudoCloseMessage(pending));
+    if (options.reject === false) return;
+    const result = await this.post(pending, "reject", { reason });
+    if (result === "failed") this.note(`reject failed id=${logToken(pending.id)} node=${logToken(pending.nodeId)}`);
+  }
+
+  /** Refuses a request that has no entry. */
+  private async refuse(hostId: string, requestId: string, reason: string): Promise<void> {
+    this.note(`refused node=${logToken(hostId)} reason=${logToken(reason)}`);
+    const result = await this.postTo(hostId, requestId, "reject", { reason });
+    if (result === "failed") this.note(`reject failed node=${logToken(hostId)}`);
+  }
+
+  private post(pending: PendingSudo, op: "link" | "ticket" | "reject", json: unknown): Promise<PostResult> {
+    return this.postTo(pending.nodeId, pending.requestId, op, json);
+  }
+
+  /** One call to a node route. A 404 means that the node dropped the request: the requester is gone. */
+  private async postTo(
+    hostId: string,
+    requestId: string,
+    op: "link" | "ticket" | "reject",
+    json: unknown,
+  ): Promise<PostResult> {
+    const node = this.deps.client(hostId);
+    if (!node) return "failed";
+
+    try {
+      const reply = await node.call("POST", `${NODE_API}/requests/${requestId}/${op}`, { json });
+      if (reply.status === 404) return "gone";
+      return reply.status >= 200 && reply.status < 300 ? "ok" : "failed";
+    } catch {
+      return "failed";
+    }
+  }
+
+  private send(message: PushMessage): void {
+    try {
+      void Promise.resolve(this.deps.push(message)).catch((error: unknown) => {
+        this.note(`push failed=${logToken(String(error))}`);
+      });
+    } catch (error) {
+      this.note(`push failed=${logToken(String(error))}`);
+    }
+  }
+
+  private note(text: string): void {
+    this.deps.audit(`audit sudo ${text}`);
+  }
+}

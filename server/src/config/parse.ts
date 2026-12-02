@@ -69,6 +69,14 @@ export interface Config {
   hosts: HostConfig[]; // hub; [] otherwise
   stateDir: string; // hub: holds managed hosts. Node: unused (see node.tls.stateDir)
   cliAuth?: CliAuthSettings; // hub: present when CLI login is enabled
+  sudo?: SudoSettings; // hub: present when sudo approval is set up
+}
+
+/** The authentik application that signs the sudo requests. Its client has a secret, for the code exchange. */
+export interface SudoSettings {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
 }
 
 /** The public OIDC client that the command-line client signs in with. It has no secret. */
@@ -185,6 +193,17 @@ function parseCliAuth(tbl: Tbl): CliAuthSettings | undefined {
   oi?.finish();
   ca.finish();
   return issuer && clientId && jwksUrl ? { issuer, clientId, jwksUrl } : undefined;
+}
+
+function parseSudo(tbl: Tbl): SudoSettings | undefined {
+  const sudo = tbl.table("sudo");
+  if (!sudo) return undefined;
+  const issuer = sudo.str("issuer", { req: true });
+  const clientId = sudo.str("client_id", { req: true });
+  const clientSecret = sudo.file("client_secret_file", "secret", { req: true });
+  if (issuer) checkUrl(sudo, "issuer", issuer);
+  sudo.finish();
+  return issuer && clientId && clientSecret ? { issuer, clientId, clientSecret } : undefined;
 }
 
 /** `undefined` when `url` is an https origin without a path, query, fragment or credentials. */
@@ -419,9 +438,9 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Con
   let node: NodeConfig | undefined;
 
   if (mode === "node") {
-    for (const key of ["user_auth", "hub_auth", "hosts", "cli_auth", "state_dir"])
+    for (const key of ["user_auth", "hub_auth", "hosts", "cli_auth", "sudo", "state_dir"])
       if (tbl.has(key)) problems.push(`${key} is not allowed in node mode`);
-    tbl.skip("user_auth", "hub_auth", "hosts", "cli_auth", "state_dir");
+    tbl.skip("user_auth", "hub_auth", "hosts", "cli_auth", "sudo", "state_dir");
     node = parseNode(tbl, defaults);
   } else {
     for (const key of ["tls", "node_auth"]) if (tbl.has(key)) problems.push(`${key} is only allowed in node mode`);
@@ -435,6 +454,7 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Con
 
   const stateDir = (mode === "hub" ? tbl.absStr("state_dir") : undefined) ?? HUB_STATE_DIR;
   const cliAuth = mode === "hub" ? parseCliAuth(tbl) : undefined;
+  const sudo = mode === "hub" ? parseSudo(tbl) : undefined;
   const hosts = mode === "hub" ? parseHosts(tbl) : [];
   const ua = mode === "hub" ? tbl.table("user_auth") : undefined;
   if (mode === "hub" && !ua) problems.push("user_auth is required");
@@ -539,6 +559,7 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Con
     ...(userAuth ? { userAuth } : {}),
     ...(node ? { node } : {}),
     ...(cliAuth ? { cliAuth } : {}),
+    ...(sudo ? { sudo } : {}),
     stateDir,
     hosts,
   };

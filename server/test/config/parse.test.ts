@@ -456,3 +456,42 @@ describe("hub state_dir and [cli_auth]", () => {
     expect(problems({ ...node, state_dir: "/x" })).toContain("state_dir is not allowed in node mode");
   });
 });
+
+describe("hub [sudo]", () => {
+  const sudo = (record: Record<string, unknown> = {}) => ({
+    ...base(),
+    sudo: {
+      issuer: "https://auth.example.com/application/o/sudo/",
+      client_id: "sudo-client",
+      client_secret_file: "sudo.secret",
+      ...record,
+    },
+  });
+  test("absent means sudo is off", () => {
+    expect(parseConfig(base(), io, linux).sudo).toBeUndefined();
+  });
+  test("parses issuer, client_id and the secret file", () => {
+    expect(parseConfig(sudo(), io, linux).sudo).toEqual({
+      issuer: "https://auth.example.com/application/o/sudo/",
+      clientId: "sudo-client",
+      clientSecret: "x".repeat(40),
+    });
+  });
+  test("every key is required", () => {
+    for (const key of ["issuer", "client_id", "client_secret_file"]) {
+      const record: Record<string, unknown> = { ...sudo().sudo };
+      Reflect.deleteProperty(record, key);
+      expect(problems({ ...base(), sudo: record })).toContain(`sudo.${key} is required`);
+    }
+  });
+  test("an http issuer is a problem", () => {
+    expect(problems(sudo({ issuer: "http://auth.example.com/o/" }))).toContain("sudo.issuer must be https");
+  });
+  test("an unknown key is a problem", () => {
+    expect(problems(sudo({ allow_insecure: true }))).toContain("unknown key sudo.allow_insecure");
+  });
+  test("node mode rejects sudo", () => {
+    const node = { mode: "node", tls: { names: ["n"] }, node_auth: { secret: [{ sha256: "a".repeat(64) }] } };
+    expect(problems({ ...node, sudo: {} })).toContain("sudo is not allowed in node mode");
+  });
+});
