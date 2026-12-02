@@ -1,4 +1,7 @@
-/** A sudo request that waits for the owner. It holds no command and no nonce. `link` is empty until the link is made. */
+/**
+ * A sudo request that waits for the owner. It holds no command field and no verifier. `link` is empty until the link is
+ * made. The link holds the nonce, so it goes to admins only and is never shown as text.
+ */
 export interface PendingSudo {
   id: string;
   nodeId: string;
@@ -10,7 +13,7 @@ export interface PendingSudo {
   link: string;
 }
 
-/** A stored entry. The verifier and the nonce stay inside the hub: `list` never gives them out. */
+/** A stored entry. The verifier stays inside the hub: `list` never gives it out. The nonce goes out only in the link. */
 export interface SudoEntry {
   pending: PendingSudo;
   codeVerifier: string;

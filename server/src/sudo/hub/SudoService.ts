@@ -100,7 +100,10 @@ export class SudoService {
     }
   }
 
-  /** The requests that wait for the owner. They hold no command and no nonce. */
+  /**
+   * The requests that wait for the owner. They hold no command and no verifier. The `link` holds the nonce: the list
+   * goes to admins only, and the web page uses the link as the target of Open and never shows it as text.
+   */
   list(): PendingSudo[] {
     return this.pending.list();
   }
@@ -117,10 +120,10 @@ export class SudoService {
     this.endWhere((entry) => entry.pending.nodeId === hostId, "the node went offline");
   }
 
-  /** The owner refuses a request. False when it is unknown or finished. */
+  /** The owner refuses a request. False when it is unknown, finished, or an approval already works on it. */
   async deny(id: string, by: string): Promise<boolean> {
     const entry = this.pending.get(id);
-    if (!entry) return false;
+    if (!entry || entry.claimed) return false;
     await this.end(entry, "the owner refused", { by });
     return true;
   }
