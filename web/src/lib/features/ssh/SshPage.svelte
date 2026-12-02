@@ -12,6 +12,7 @@
   import { createSshPageModel } from "./page.svelte";
   import ProvisionerKey from "./ProvisionerKey.svelte";
   import NotifySwitch from "../push/NotifySwitch.svelte";
+  import { SudoRequestList } from "../sudo";
   import RecoveryFlow from "./RecoveryFlow.svelte";
   import SetupForm from "./SetupForm.svelte";
   import TargetList from "./TargetList.svelte";
@@ -89,6 +90,9 @@
           </span>
         </Accordion.Trigger>
         <Accordion.Content>
+          {#if canAdmin}
+            <SudoRequestList />
+          {/if}
           <GrantList onapprove={model.approve} />
         </Accordion.Content>
       </Accordion.Item>

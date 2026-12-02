@@ -62,23 +62,26 @@ async function focusOrOpen(url: string) {
   else await self.clients.openWindow(url);
 }
 
+const denyCall = (path: string) =>
+  fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    redirect: "manual",
+  });
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data as ClickData | undefined;
   event.waitUntil(
     handleClick(
       event.action,
-      { url: data?.url ?? "/ssh", grantId: data?.grantId },
+      { url: data?.url ?? "/ssh", grantId: data?.grantId, sudoRequestId: data?.sudoRequestId },
       {
         // Same call as `denyGrant` in the page: JSON content type, and the cookie goes along on a same-origin fetch.
-        deny: (grantId) =>
-          fetch(`/api/ssh/grants/${encodeURIComponent(grantId)}/deny`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            credentials: "same-origin",
-            // A forward-auth redirect is an opaque redirect (not ok), so the page opens instead of a false success.
-            redirect: "manual",
-          }),
+        // A forward-auth redirect is an opaque redirect (not ok), so the page opens instead of a false success.
+        deny: (grantId) => denyCall(`/api/ssh/grants/${encodeURIComponent(grantId)}/deny`),
+        denySudo: (sudoRequestId) => denyCall(`/api/sudo/requests/${encodeURIComponent(sudoRequestId)}/deny`),
         open: focusOrOpen,
       },
     ),
