@@ -64,23 +64,41 @@ func runMode(token string, stderr io.Writer) int {
 		return fail(stderr, "cannot write the audit line: %v", err)
 	}
 
-	if err := syscall.Setgroups(groups); err != nil {
-		return fail(stderr, "cannot set groups: %v", err)
-	}
-	if err := syscall.Setgid(gid); err != nil {
-		return fail(stderr, "cannot set gid: %v", err)
-	}
-	if err := syscall.Setuid(uid); err != nil {
-		return fail(stderr, "cannot set uid: %v", err)
-	}
-	if os.Getuid() != uid || os.Geteuid() != uid || os.Getgid() != gid || os.Getegid() != gid {
-		return fail(stderr, "cannot switch to %s", target.Username)
+	err = startApproved(req, creds{uid: uid, gid: gid, groups: groups, name: target.Username}, env)
+	return fail(stderr, "%v", err)
+}
+
+type creds struct {
+	uid, gid int
+	groups   []int
+	name     string
+}
+
+// startApproved switches to the run-as user (only when that user differs from
+// the current effective user), changes to the folder and replaces the process
+// with the command, which gets exactly env. It returns only on failure.
+func startApproved(req Request, c creds, env []string) error {
+	if c.uid != os.Geteuid() {
+		if err := syscall.Setgroups(c.groups); err != nil {
+			return fmt.Errorf("cannot set groups: %v", err)
+		}
+		if err := syscall.Setgid(c.gid); err != nil {
+			return fmt.Errorf("cannot set gid: %v", err)
+		}
+		if err := syscall.Setuid(c.uid); err != nil {
+			return fmt.Errorf("cannot set uid: %v", err)
+		}
+		if os.Getuid() != c.uid || os.Geteuid() != c.uid || os.Getgid() != c.gid || os.Getegid() != c.gid {
+			return fmt.Errorf("cannot switch to %s", c.name)
+		}
 	}
 	if err := os.Chdir(req.Cwd); err != nil {
-		return fail(stderr, "cannot change to %s: %v", req.Cwd, err)
+		return fmt.Errorf("cannot change to %s: %v", req.Cwd, err)
 	}
-	err = syscall.Exec(req.Argv[0], req.Argv, env)
-	return fail(stderr, "cannot run %s: %v", req.Argv[0], err)
+	if err := syscall.Exec(req.Argv[0], req.Argv, env); err != nil {
+		return fmt.Errorf("cannot run %s: %v", req.Argv[0], err)
+	}
+	return nil
 }
 
 // audit writes the approval to syslog. It fails when no syslog is reachable.

@@ -2,11 +2,13 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -14,6 +16,14 @@ import (
 // TestMain lets the tests run the helper as a separate process: with
 // ELEVATE_TEST_AS_MAIN set, the test binary runs main() instead of the tests.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "__print__" {
+		printProcess()
+		return
+	}
+	if os.Getenv("ELEVATE_TEST_START") != "" {
+		runStartChild()
+		return
+	}
 	if os.Getenv("ELEVATE_TEST_AS_MAIN") == "1" {
 		main()
 		return
@@ -104,4 +114,136 @@ func TestRunNeedsRoot(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "must run through sudo") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
+}
+
+// startChild runs startApproved in a child process. The child gets the
+// request and the run-as user from the environment, then execs the command.
+func startChild(t *testing.T, req Request, target *user.User, parentEnv []string) (string, int) {
+	t.Helper()
+	reqJSON, err := EncodeRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := append([]string{"ELEVATE_TEST_START=" + string(reqJSON), "ELEVATE_TEST_TARGET=" + target.Username}, parentEnv...)
+	return runSelf(t, env)
+}
+
+// runStartChild is the child side of startChild.
+func runStartChild() {
+	req, err := DecodeRequest([]byte(os.Getenv("ELEVATE_TEST_START")))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	target, err := user.Lookup(os.Getenv("ELEVATE_TEST_TARGET"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	uid, gid, groups, err := credentials(target)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	env := buildEnv(target, "/bin/sh", "/usr/bin:/bin", "xterm")
+	err = startApproved(req, creds{uid: uid, gid: gid, groups: groups, name: target.Username}, env)
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
+
+// printProcess is the command that startApproved starts in the tests.
+func printProcess() {
+	for _, a := range os.Args {
+		fmt.Println("ARG:" + a)
+	}
+	cwd, _ := os.Getwd()
+	fmt.Println("CWD:" + cwd)
+	fmt.Printf("UID:%d\n", os.Getuid())
+	for _, e := range os.Environ() {
+		fmt.Println("ENV:" + e)
+	}
+}
+
+func parsePrinted(out string) (args, envs []string, cwd, uid string) {
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		switch {
+		case strings.HasPrefix(l, "ARG:"):
+			args = append(args, l[4:])
+		case strings.HasPrefix(l, "ENV:"):
+			envs = append(envs, l[4:])
+		case strings.HasPrefix(l, "CWD:"):
+			cwd = l[4:]
+		case strings.HasPrefix(l, "UID:"):
+			uid = l[4:]
+		}
+	}
+	return
+}
+
+func TestStartApproved(t *testing.T) {
+	// The started process is a copy of the test binary in a folder that every
+	// user can read, so the same test can start it as another user.
+	dir, err := os.MkdirTemp("", "elevate-start-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "printer")
+	if err := os.WriteFile(bin, src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := []string{"LD_PRELOAD=/x", "FOO=bar"}
+
+	check := func(t *testing.T, target *user.User) {
+		t.Helper()
+		req := Request{V: 1, Node: "n1", User: "u", Runas: target.Username, Cwd: cwd,
+			Argv: []string{bin, "__print__", "a b", "--flag=1"}, Rand: "x", Exp: 1}
+		out, code := startChild(t, req, target, parent)
+		if code != 0 {
+			t.Fatalf("code %d, output %q", code, out)
+		}
+		args, envs, gotCwd, uid := parsePrinted(out)
+		if want := []string{bin, "__print__", "a b", "--flag=1"}; !reflect.DeepEqual(args, want) {
+			t.Fatalf("argv %v, want %v", args, want)
+		}
+		if gotCwd != cwd {
+			t.Fatalf("cwd %q, want %q", gotCwd, cwd)
+		}
+		want := buildEnv(target, "/bin/sh", "/usr/bin:/bin", "xterm")
+		if !reflect.DeepEqual(envs, want) {
+			t.Fatalf("env %v, want %v", envs, want)
+		}
+		if uid != target.Uid {
+			t.Fatalf("uid %s, want %s", uid, target.Uid)
+		}
+	}
+
+	t.Run("current user, no switch", func(t *testing.T) {
+		self, err := user.LookupId(strconv.Itoa(os.Geteuid()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, self)
+	})
+	t.Run("switch to nobody", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("needs root to switch the uid")
+		}
+		nobody, err := user.Lookup("nobody")
+		if err != nil {
+			t.Skip("no user nobody")
+		}
+		check(t, nobody)
+	})
 }
