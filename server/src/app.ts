@@ -25,7 +25,7 @@ import {
 import { settingsFromArgs, settingsHelpFor } from "./instances/settings";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
-import { enforceRoles, logToken } from "./roles";
+import { atLeast, enforceRoles, logToken } from "./roles";
 import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
 import { permissionsApi } from "./sessions/api/permissions";
@@ -54,7 +54,9 @@ import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import type { SshService } from "./ssh/hub/SshService";
 import type { SshManagedRoutes, SshNodeOptions } from "./ssh/node/types";
 import type { TargetStore } from "./ssh/TargetStore";
+import { sudoApi, sudoPages } from "./sudo/api/hub";
 import { sudoNodeApi } from "./sudo/api/node";
+import type { SudoService } from "./sudo/hub/SudoService";
 import type { SudoNodeOptions } from "./sudo/node/types";
 import { UpdateRefused } from "./updates";
 import type { ClientVersion, ClientVersionsLookup, DefinitionStatus, Updater, UpdateReport } from "./updates";
@@ -125,6 +127,8 @@ export interface Deps {
     /** True when the hub host `local` has SSH wiring. Without it `local` is not a host of the SSH routes. */
     local?: boolean;
   };
+  /** Sudo approval. The routes are always mounted at `/sudo`; without the service they say sudo is not set up. */
+  sudo?: SudoService;
 }
 
 const NO_PRESENCE = { list: (): Presence[] => [], onChange: () => () => {} };
@@ -559,6 +563,23 @@ export function createApp(deps: Deps): Hono {
   app.get("/healthz", (context) => context.json({ ok: true }));
   if (userAuth.routes) app.route("/auth", userAuth.routes);
 
+  // The sudo pages. The callback needs no login (the state of the request is the proof). The open page is the target of
+  // the push: the hub login, then the admin role. The login does not keep a deep link, so after it the user lands on `/`.
+  const adminOnly: MiddlewareHandler = async (context, next) => {
+    const user = context.get("user" as never) as User | undefined;
+    const role = user?.role ?? "read";
+    if (role === "none" || !atLeast(role, "admin")) return context.html("<p>This page needs the admin role.</p>", 403);
+    await next();
+  };
+
+  app.route(
+    "/sudo",
+    sudoPages({
+      service: deps.sudo,
+      guards: [userAuth.middleware, adminOnly],
+    }),
+  );
+
   const api = new Hono();
   api.use("*", userAuth.middleware);
   api.use("*", enforceRoles("/api"));
@@ -730,6 +751,14 @@ export function createApp(deps: Deps): Hono {
       })
     : undefined;
   if (pushRoutes) api.route("/push", pushRoutes);
+  const sudoRoutes = sudoApi({
+    service: deps.sudo,
+    user: (context) => {
+      const current = context.get("user" as never) as User | undefined;
+      return current?.username ?? current?.sub ?? "unknown";
+    },
+  });
+  api.route("/sudo", sudoRoutes);
   api.get("/updates/history", (context) =>
     deps.history ? context.json(deps.history.list()) : context.json({ error: "update history not available" }, 501),
   );
@@ -823,6 +852,7 @@ export function createApp(deps: Deps): Hono {
     // The same router as the browser API, so that both mounts share one setup guard.
     if (sshRoutes) cliApi.route("/ssh", sshRoutes);
     if (pushRoutes) cliApi.route("/push", pushRoutes);
+    cliApi.route("/sudo", sudoRoutes);
     cliApi.all("*", (context) => context.json({ error: "not found" }, 404));
     app.route("/cli/api", cliApi);
     app.all("/cli/*", (context) => context.json({ error: "not found" }, 404));
