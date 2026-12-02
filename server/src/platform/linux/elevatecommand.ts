@@ -11,7 +11,8 @@ type Word = (typeof WORDS)[number];
 const USAGE = "usage: claude-rc-launcher elevate install|remove|status";
 const INSTALL_USAGE =
   "usage: claude-rc-launcher elevate install --issuer <url> --client-id <id> --user <name>... --approver <name>... " +
-  "[--node-name <n>] [--runas <user>...] [--key-fingerprint <hex> | --key-file <path>] [--helper <file>] [--interactive]";
+  "[--node-name <n>] [--runas <user>...] [--key-fingerprint <hex> | --key-file <path>] [--helper <file>] [--interactive] " +
+  "[--fix-sudoers]";
 
 export interface ElevateCommandDeps {
   installer: ElevateInstaller;
@@ -35,6 +36,7 @@ export function parseElevateInstall(args: string[]): ElevateInstallOptions {
   const values = new Map<string, string>();
   const lists = new Map<string, string[]>();
   let interactive = false;
+  let fixSudoers = false;
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? "";
@@ -43,6 +45,11 @@ export function parseElevateInstall(args: string[]): ElevateInstallOptions {
 
     if (flag === "--interactive" && flag === arg) {
       interactive = true;
+      continue;
+    }
+
+    if (flag === "--fix-sudoers" && flag === arg) {
+      fixSudoers = true;
       continue;
     }
 
@@ -85,6 +92,7 @@ export function parseElevateInstall(args: string[]): ElevateInstallOptions {
     users,
     approvers,
     interactive,
+    ...(fixSudoers ? { fixSudoers } : {}),
     ...(runAs ? { runAs } : {}),
     ...(nodeName === undefined ? {} : { nodeName }),
     ...(keyFingerprint === undefined ? {} : { keyFingerprint }),
@@ -150,7 +158,10 @@ export function elevateMain(argv: string[], deps: Partial<ElevateCommandDeps> = 
 }
 
 async function askOnTerminal(question: string): Promise<string> {
-  if (!process.stdin.isTTY) throw new Error("--interactive needs a terminal: pass --key-fingerprint instead");
+  if (!process.stdin.isTTY) {
+    throw new Error("--interactive needs a terminal: pass --key-fingerprint (and --fix-sudoers if needed) instead");
+  }
+
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
   try {
@@ -199,5 +210,8 @@ async function status(deps: ElevateCommandDeps): Promise<number> {
   for (const id of result.keyIds ?? []) deps.out(`key id: ${id}`);
   if (result.configError) deps.out(result.configError);
   deps.out(`visudo -c: ${result.visudo === "skipped" ? "skipped (needs root)" : result.visudo}`);
+  deps.out(
+    `/etc/sudoers reads /etc/sudoers.d: ${result.sudoersDir === "skipped" ? "skipped (needs root)" : result.sudoersDir}`,
+  );
   return result.ok ? 0 : 1;
 }

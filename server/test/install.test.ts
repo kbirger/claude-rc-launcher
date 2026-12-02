@@ -425,6 +425,18 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh authentik and s
     expect(fake.args("authentik.args")).toBeUndefined();
   });
 
+  test("--sudo-fix-sudoers passes --fix-sudoers to elevate install, and needs --sudo", () => {
+    const fake = fakeBinary();
+    runFake(fake, [...nodeFlags, "--sudo-fix-sudoers"]);
+    expect(fake.args("elevate.args")?.at(-1)).toBe("--fix-sudoers");
+
+    const other = fakeBinary();
+    const outcome = runFake(other, ["--service", "--node", "--sudo-fix-sudoers"]);
+    expect(outcome.code).toBe(2);
+    expect(outcome.out).toContain("--sudo-fix-sudoers needs --sudo");
+    expect(other.args("elevate.args")).toBeUndefined();
+  });
+
   test("--node --sudo with --sudo-key-file passes the file", () => {
     const fake = fakeBinary();
     const flags = nodeFlags.slice(0, -2);

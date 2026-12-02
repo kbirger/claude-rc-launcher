@@ -5,7 +5,8 @@
 #   sudo deploy/install-binary.sh [--service [--node] [--no-sshd] [--interactive]
 #       [--authentik-url <url> --public-url <url> [--admin-user <name>]]
 #       [--sudo [--sudo-user <name>]... [--sudo-approver <name>]...
-#           [--sudo-issuer <url> --sudo-client-id <id> (--sudo-key-fingerprint <hex> | --sudo-key-file <path>)]]]
+#           [--sudo-issuer <url> --sudo-client-id <id> (--sudo-key-fingerprint <hex> | --sudo-key-file <path>)]
+#           [--sudo-fix-sudoers]]]
 #       [path/to/binary]
 #
 # The binary defaults to ./dist/claude-rc-launcher (from `./install.sh --build`); pass the path of
@@ -30,6 +31,8 @@
 #   --sudo-approver <name>  an authentik user who can approve (repeatable; a hub defaults to --admin-user)
 #   --sudo-issuer <url>, --sudo-client-id <id>, --sudo-key-fingerprint <hex> or --sudo-key-file <path>
 #                           node only: the values that the authentik setup on the hub printed
+#   --sudo-fix-sudoers      if /etc/sudoers does not read /etc/sudoers.d, add the include line (a backup is kept).
+#                           Without it, the elevate install stops on such a host. --interactive asks instead
 #
 # The binary is COPIED to $PREFIX/bin (never symlinked into a build tree: the service runs as
 # root, so it must not execute a file somebody else can modify) and replaced atomically, so
@@ -78,6 +81,7 @@ SUDO_ISSUER=""
 SUDO_CLIENT_ID=""
 SUDO_FP=""
 SUDO_KEY_FILE=""
+SUDO_FIX=0
 SUDO_USERS=()
 SUDO_APPROVERS=()
 # The flags that need --service. The first one given is named in the error.
@@ -91,6 +95,7 @@ while [ "$#" -gt 0 ]; do
     --no-sshd) NO_SSHD=1 ;;
     --interactive) INTERACTIVE=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo) SUDO=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
+    --sudo-fix-sudoers) SUDO_FIX=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver)
       { [ "$#" -ge 2 ] && [ "${2#--}" = "$2" ]; } || { echo "error: $arg needs a value" >&2; exit 2; }
       NEEDS_SERVICE=${NEEDS_SERVICE:-$arg}
@@ -157,6 +162,16 @@ read_token() {
   [ -z "$AK_TOKEN" ] || HAVE_TOKEN=1
   trace_restore
 }
+# True when /etc/sudoers reads /etc/sudoers.d. An unreadable file counts as not read, so --interactive asks.
+sudoers_reads_dir() {
+  local file=${SUDOERS_FILE:-/etc/sudoers}
+  [ -r "$file" ] && grep -Eq '^[[:space:]]*[#@]includedir[[:space:]]+/etc/sudoers\.d/?[[:space:]]*$' "$file"
+}
+ask_fix_sudoers() {
+  [ "$SUDO_FIX" -eq 0 ] || return 0
+  sudoers_reads_dir && return 0
+  if confirm "/etc/sudoers does not read /etc/sudoers.d. Add the include line to it (a backup is kept)?"; then SUDO_FIX=1; fi
+}
 if [ "$INTERACTIVE" -eq 1 ]; then
   [ -t 0 ] || { echo "error: --interactive needs a terminal" >&2; exit 1; }
   if [ "$NODE" -eq 0 ]; then
@@ -171,6 +186,7 @@ if [ "$INTERACTIVE" -eq 1 ]; then
         if [ "${#SUDO_USERS[@]}" -gt 0 ] && [ "${#SUDO_APPROVERS[@]}" -eq 0 ] && [ -z "$ADMIN_USER" ]; then
           ask_list SUDO_APPROVERS "authentik users who can approve (names separated by spaces):"
         fi
+        [ "${#SUDO_USERS[@]}" -eq 0 ] || ask_fix_sudoers
       fi
     fi
   else
@@ -184,6 +200,7 @@ if [ "$INTERACTIVE" -eq 1 ]; then
       fi
       [ "${#SUDO_USERS[@]}" -gt 0 ] || ask_list SUDO_USERS "Session users on this node that may use sudo (names separated by spaces):"
       [ "${#SUDO_APPROVERS[@]}" -gt 0 ] || ask_list SUDO_APPROVERS "authentik users who can approve (names separated by spaces):"
+      ask_fix_sudoers
     fi
   fi
 fi
@@ -197,6 +214,7 @@ if [ "$SUDO" -eq 0 ]; then
   [ -z "$SUDO_CLIENT_ID" ] || usage_error "--sudo-client-id needs --sudo"
   [ -z "$SUDO_FP" ] || usage_error "--sudo-key-fingerprint needs --sudo"
   [ -z "$SUDO_KEY_FILE" ] || usage_error "--sudo-key-file needs --sudo"
+  [ "$SUDO_FIX" -eq 0 ] || usage_error "--sudo-fix-sudoers needs --sudo"
 fi
 if [ "$NODE" -eq 1 ]; then
   [ -z "$AK_URL" ] || usage_error "--authentik-url works on a hub only"
@@ -355,6 +373,7 @@ run_elevate() {
   for item in "${SUDO_USERS[@]}"; do args+=(--user "$item"); done
   for item in "${SUDO_APPROVERS[@]}"; do args+=(--approver "$item"); done
   args+=("$3" "$4")
+  [ "$SUDO_FIX" -eq 0 ] || args+=(--fix-sudoers)
   [ "$AK_DONE" -eq 0 ] || done_note=" authentik is already set up."
   if ! command -v timeout >/dev/null 2>&1; then
     echo "warning: sudo approval was not set up: the timeout command was not found.$done_note Run later: sudo $(quote_args "$DEST" elevate "${args[@]}")" >&2

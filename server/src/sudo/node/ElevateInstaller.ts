@@ -2,6 +2,8 @@ import { jwkFingerprint } from "../../authentik";
 import type { Jwk } from "../../authentik";
 import { VERSION } from "../../shared/version";
 import { downloadAsset, RELEASE_TAG_RE, sha256 } from "../../updates";
+import { ElevatePreflight, readsSudoersDir, SUDOERS_PATH } from "./ElevatePreflight";
+import { ElevateError } from "./errors";
 
 // The node files of sudo approval: the helper binary, /etc/claude-rc/elevate.json, the state folder of the helper and
 // the sudoers file. A mistake here can give root to the wrong user or break sudo on the host, so every name that goes
@@ -74,15 +76,19 @@ export interface ElevateMachine {
   stat(path: string): Promise<ElevateStat | undefined>;
   /** `visudo -cf <file>`, or `visudo -c` without a file. */
   visudo(file?: string): Promise<VisudoResult>;
+  /** True when visudo is installed. */
+  hasVisudo(): boolean;
+  /** The output of `sudo -V`. `undefined` when sudo is not installed. */
+  sudoVersion(): Promise<string | undefined>;
+  /** True when the path is a socket. It follows a link, as /dev/log is often a link to the journal socket. */
+  isSocket(path: string): Promise<boolean>;
+  /** True when root can write the folder, or the nearest folder above it that exists. A read-only mount gives false. */
+  writable(path: string): Promise<boolean>;
+  /** The names in a folder. `undefined` when the folder does not exist. */
+  listDir(path: string): Promise<string[] | undefined>;
 }
 
-/** The work stopped, and nothing is half done that a rerun cannot repair. The message tells why. */
-export class ElevateError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ElevateError";
-  }
-}
+export { ElevateError };
 
 export interface ElevateInstallOptions {
   issuer: string;
@@ -99,6 +105,8 @@ export interface ElevateInstallOptions {
   keyFile?: string;
   helperFile?: string;
   interactive?: boolean;
+  /** Adds the include line of /etc/sudoers.d to /etc/sudoers without asking, when it is missing. */
+  fixSudoers?: boolean;
 }
 
 export interface ElevateUi {
@@ -131,7 +139,12 @@ export interface ElevateStatus {
   /** Why elevate.json could not be read, when it exists. */
   configError?: string;
   visudo: "ok" | "failed" | "skipped";
-  /** True when each file has its mode and owner root, elevate.json is readable and `visudo -c` does not fail. */
+  /** Whether /etc/sudoers reads /etc/sudoers.d. "skipped" without root, because only root can read /etc/sudoers. */
+  sudoersDir: "yes" | "no" | "skipped";
+  /**
+   * True when each file has its mode and owner root, elevate.json is readable, /etc/sudoers reads /etc/sudoers.d and
+   * `visudo -c` does not fail.
+   */
   ok: boolean;
 }
 
@@ -157,7 +170,8 @@ export class ElevateInstaller {
   }
 
   /**
-   * Installs the four files. The order: check every value, get the helper and the key, confirm the key, stage the
+   * Installs the four files. The order: check every value, check the machine, decide about the include line of
+   * /etc/sudoers.d, get the helper and the key, confirm the key, add the include line when it was allowed, stage the
    * sudoers file and let `visudo -cf` check it, stage the other files, then move the helper, the configuration and
    * last the sudoers file into place. Until the last move, nobody has a sudo right, and a failure leaves no
    * temporary file.
@@ -165,6 +179,10 @@ export class ElevateInstaller {
   async install(options: ElevateInstallOptions, ui: ElevateUi): Promise<InstalledFile[]> {
     this.requireRoot(`install`);
     const checked = this.checkOptions(options);
+    const preflight = new ElevatePreflight(this.machine);
+    const version = await preflight.checkSystem(checked);
+    const plan = await preflight.planSudoers(version);
+    await preflight.approveSudoers(plan, options, ui);
     const helper = await this.getHelper(options.helperFile);
     ui.out(`helper sha256: ${sha256(helper)}`);
     const key = await this.getKey(checked.issuer, options.keyFile);
@@ -172,6 +190,8 @@ export class ElevateInstaller {
     ui.out(`sudo key fingerprint: ${fingerprint}`);
     await this.confirmKey(fingerprint, options, ui);
 
+    const backup = await preflight.addInclude(plan);
+    if (backup) ui.out(`added "${plan.line}" to /etc/sudoers (the old file is kept as ${backup})`);
     const config = elevateConfigText({ ...checked, key });
     return this.write(helper, config, sudoersText(checked.users));
   }
@@ -223,13 +243,16 @@ export class ElevateInstaller {
       if (actual !== mode || stat.uid !== 0 || stat.kind !== kind) ok = false;
     }
 
-    const status: ElevateStatus = { files, visudo: "skipped", ok };
+    const status: ElevateStatus = { files, visudo: "skipped", sudoersDir: "skipped", ok };
     await this.readConfig(status);
 
     if (this.machine.isRoot()) {
       const result = await this.machine.visudo();
       status.visudo = result.code === 0 ? "ok" : "failed";
       if (result.code !== 0) status.ok = false;
+      const sudoers = await this.machine.readFile(SUDOERS_PATH);
+      status.sudoersDir = sudoers && readsSudoersDir(new TextDecoder().decode(sudoers)) ? "yes" : "no";
+      if (status.sudoersDir === "no") status.ok = false;
     }
 
     return status;

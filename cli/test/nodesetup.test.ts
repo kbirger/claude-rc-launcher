@@ -606,7 +606,7 @@ describe("nodeSetup", () => {
 
     test("yes asks for the sudo values and runs elevate install with the answers", async () => {
       const { sys, world } = fake();
-      const prompt = answerWith(["y", issuer, "abc", "alice bob", "kir", "ab12"]);
+      const prompt = answerWith(["y", issuer, "abc", "alice bob", "kir", "ab12", "y"]);
       await run(sys, fakeHub().hub, { interactive: true }, prompt);
       expect(prompt.asked).toEqual([
         "Set up sudo approval on this node? [y/N]",
@@ -615,10 +615,27 @@ describe("nodeSetup", () => {
         "Session users on this node that may use sudo (names separated by spaces):",
         "authentik users who can approve (names separated by spaces):",
         "Key fingerprint that the authentik setup printed (empty to give a key file):",
+        "If /etc/sudoers does not read /etc/sudoers.d, may the install add the include line? A backup is kept. [y/N]",
       ]);
       expect(sudoCalls(world)).toContain(
-        `timeout -k 5 60 ${BIN} elevate install --issuer ${issuer} --client-id abc --user alice --user bob --approver kir --key-fingerprint ab12`,
+        `timeout -k 5 60 ${BIN} elevate install --issuer ${issuer} --client-id abc --user alice --user bob --approver kir --key-fingerprint ab12 --fix-sudoers`,
       );
+    });
+
+    test("--sudo-fix-sudoers without --sudo stops", async () => {
+      const { sys, world } = fake();
+      const failure = await fails(run(sys, fakeHub().hub, { "sudo-fix-sudoers": true }));
+      expect(failure?.message).toBe("--sudo-fix-sudoers needs --sudo");
+      expect(sudoCalls(world)).toEqual([]);
+    });
+
+    test("a no to the sudoers question passes no --fix-sudoers", async () => {
+      const { sys, world } = fake();
+      const prompt = answerWith(["y", issuer, "abc", "alice", "kir", "ab12", "n"]);
+      await run(sys, fakeHub().hub, { interactive: true }, prompt);
+      const call = sudoCalls(world).find((line) => line.includes("elevate install")) ?? "";
+      expect(call).toContain("--key-fingerprint ab12");
+      expect(call).not.toContain("--fix-sudoers");
     });
 
     test("an empty fingerprint asks for a key file", async () => {
@@ -634,7 +651,13 @@ describe("nodeSetup", () => {
       await run(
         sys,
         fakeHub().hub,
-        { interactive: true, "sudo-issuer": issuer, "sudo-client-id": "abc", "sudo-key-fingerprint": "ab12" },
+        {
+          interactive: true,
+          "sudo-issuer": issuer,
+          "sudo-client-id": "abc",
+          "sudo-key-fingerprint": "ab12",
+          "sudo-fix-sudoers": true,
+        },
         prompt,
       );
       expect(prompt.asked).toHaveLength(3);

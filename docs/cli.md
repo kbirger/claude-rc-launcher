@@ -116,7 +116,7 @@ The exit codes are: 0 for success, 1 for an error, and 2 for a login that you mu
 | `host add <id> --url <https-url> [--name <n>] [--server-name <n>] [--fingerprint <f>] [--force]` | Pair a node with the hub. |
 | `host rename <id> <name>` | Change the display name of a node. The id stays. |
 | `host remove <id>` | Remove a node that `host add` added. |
-| `node setup --listen <ip> [--hub <url>] [--name <n>] [--roots /a,/b] [--service-user <u>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>\|--sudo-key-file <file>]` | Run on a new node: install, start and register this machine as a node. `--sudo` also sets up sudo approval. |
+| `node setup --listen <ip> [--hub <url>] [--name <n>] [--roots /a,/b] [--service-user <u>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>\|--sudo-key-file <file> [--sudo-fix-sudoers]]` | Run on a new node: install, start and register this machine as a node. `--sudo` also sets up sudo approval. |
 | `node config --listen <addr> [--names <a,b>] [--port <n>] [--name <n>] [--roots /a,/b] [--output <file>\|-] [--force]` | Run on a node: write its `config.toml` with the values of the hub. |
 | `node roots list [--config <file>] [--json]` | Run on a node: list its root folders. |
 | `node roots add <dir> [--config <file>] [--no-restart]` | Run on a node: add a root folder and restart the service. |
@@ -420,7 +420,8 @@ claude-rc node setup --hub https://rc.example.com --listen 192.168.1.111 --name 
 
 - `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. A missing value stops the command before anything changes. A `--sudo-*` flag without `--sudo` also stops it.
 - `--sudo-user` and `--sudo-approver` can be repeated.
-- Add `--interactive` to answer questions instead. The command asks `Set up sudo approval on this node? [y/N]`. After a yes, it asks for the issuer, the client id, the session users, the approvers and the key fingerprint. Empty fingerprint means it asks for a key file. A flag that you gave is not asked again. Without a terminal, the command stops with `--interactive needs a terminal`.
+- `--sudo-fix-sudoers` passes `--fix-sudoers` to `elevate install`. If `/etc/sudoers` does not read `/etc/sudoers.d`, the install then adds the include line and keeps a backup. Without it, the install stops on such a machine. See [The sudo node files](install.md#the-sudo-node-files).
+- Add `--interactive` to answer questions instead. The command asks `Set up sudo approval on this node? [y/N]`. After a yes, it asks for the issuer, the client id, the session users, the approvers and the key fingerprint. Empty fingerprint means it asks for a key file. Then it asks whether the install may add the include line of `/etc/sudoers.d`. A flag that you gave is not asked again. Without a terminal, the command stops with `--interactive needs a terminal`.
 - The command runs `sudo timeout -k 5 60 /usr/local/bin/claude-rc-launcher elevate install ...` after the sshd drop-in and before it starts the service. The flags pass through unchanged.
 - If this step fails, the command prints a warning that ends with `Run later: sudo /usr/local/bin/claude-rc-launcher elevate install ...` and goes on. An older launcher binary has no `elevate` command, so the time limit stops it. If the machine has no `timeout` command, the command skips the step and warns.
 
