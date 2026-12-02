@@ -183,9 +183,20 @@ describe("the sudo part of the authentik setup", () => {
     const flow = defined(authentik.flows.find((json) => json.slug === "claude-rc-sudo-authorization"));
     const promptStage = named(authentik.collections[STAGES], "claude-rc-sudo prompt");
     const promptBinding = defined(authentik.collections[FLOW_BINDINGS].find((json) => json.stage === promptStage.pk));
+    // Policies bind to the policy binding model of the flow and of the stage binding, not to their pk.
     authentik.bindings.push(
-      { pk: "on-flow", target: flow.pk, policy: "p1", policy_obj: { name: "flow gate" } },
-      { pk: "on-stage", target: promptBinding.pk, policy: "p2", policy_obj: { name: "skip the prompt" } },
+      {
+        pk: "on-flow",
+        target: String(flow.policybindingmodel_ptr_id),
+        policy: "p1",
+        policy_obj: { name: "flow gate" },
+      },
+      {
+        pk: "on-stage",
+        target: String(promptBinding.policybindingmodel_ptr_id),
+        policy: "p2",
+        policy_obj: { name: "skip the prompt" },
+      },
     );
     const message = (await rejection(setup(authentik, true).run())).message;
     expect(message).toContain('the flow "claude-rc-sudo-authorization" has a policy binding for the policy flow gate');
@@ -201,7 +212,13 @@ describe("the sudo part of the authentik setup", () => {
     await setup(authentik, true).run();
     const flow = defined(authentik.flows.find((json) => json.slug === "claude-rc-sudo-authorization"));
     const passkey = named(authentik.collections[PASSKEY], "claude-rc-sudo passkey");
-    authentik.collections[FLOW_BINDINGS].push({ pk: "again", target: flow.pk, stage: passkey.pk, order: 30 });
+    authentik.collections[FLOW_BINDINGS].push({
+      pk: "again",
+      policybindingmodel_ptr_id: "pbm-again",
+      target: flow.pk,
+      stage: passkey.pk,
+      order: 30,
+    });
     expect((await rejection(setup(authentik, true).run())).message).toContain(
       'the stage "claude-rc-sudo passkey" is bound 2 times to the flow "claude-rc-sudo-authorization"',
     );
