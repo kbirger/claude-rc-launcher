@@ -192,9 +192,48 @@ describe("the SSH parts of a node on Linux", () => {
   test("turning sudo off ends the waiting sudo requests of the instance", async () => {
     const { ssh } = build([instance(ID1, false, "alice", true)]);
     await ssh.start();
-    const waiting = ssh.sudo.broker.request({ instanceId: ID1, nonce: "n" }, () => {});
+    // The handler is attached first: the request now ends at the start of the update, before the socket stops.
+    const failure = rejection(ssh.sudo.broker.request({ instanceId: ID1, nonce: "n" }, () => {}));
     await ssh.instances.update?.(ID1, { sudoRequests: false });
-    expect((await rejection(waiting)).message).toBe("the instance stopped sudo requests");
+    expect((await failure).message).toBe("the instance stopped sudo requests");
+    await ssh.stop();
+  });
+
+  test("turning sudo off sends the reason to the waiting session before the socket closes", async () => {
+    const events = new NodeEvents();
+    const asked = Promise.withResolvers<void>();
+    events.subscribe((event) => {
+      if (event.type === "sudo.request") asked.resolve();
+    });
+    const { ssh } = build([instance(ID1, false, "alice", true)], { events });
+    await ssh.start();
+    let received = "";
+    const closed = Promise.withResolvers<void>();
+    const client = await Bun.connect({
+      unix: socketOf(ID1),
+      socket: {
+        open: (socket) => {
+          socket.write('{"op":"sudo","nonce":"abc"}\n');
+        },
+        data: (_socket, chunk) => {
+          received += Buffer.from(chunk).toString("utf8");
+        },
+        close: () => {
+          closed.resolve();
+        },
+        error: () => {},
+      },
+    });
+    await asked.promise;
+    await ssh.instances.update?.(ID1, { sudoRequests: false });
+    await Promise.race([closed.promise, Bun.sleep(3000)]);
+    client.end();
+    const lines = received
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as unknown);
+    expect(lines).toEqual([{ ok: false, error: "the instance stopped sudo requests" }]);
+    expect(existsSync(socketOf(ID1))).toBe(false);
     await ssh.stop();
   });
 

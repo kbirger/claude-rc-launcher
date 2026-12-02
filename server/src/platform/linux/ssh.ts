@@ -40,6 +40,9 @@ import { passwdDirectory } from "./users";
  */
 const GRANT_FILE_RE = /\.(sock|config|known_hosts|pub)$/;
 
+/** The reason that a waiting sudo request gets when its instance turns sudo requests off or is deleted. */
+const SUDO_INSTANCE_OFF = "the instance stopped sudo requests";
+
 /** The SSH parts of a Linux node. It always has the grant routes. */
 export type LinuxNodeSsh = NodeSsh & { ssh: SshNodeOptions; sudo: SudoNodeOptions };
 
@@ -217,6 +220,11 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
       const next = wanted.get(id)?.allow ?? { ssh: false, sudo: false };
       if (next.ssh === current.allow.ssh && next.sudo === current.allow.sudo) continue;
       controls.delete(id);
+      const sudoOff = current.allow.sudo && !next.sudo;
+
+      // The waiting sudo requests end first, so that their sessions read the reason before the socket closes. The stop
+      // lets those answers go out.
+      if (sudoOff) sudoBroker.endInstance(id, SUDO_INSTANCE_OFF);
 
       try {
         await current.control.stop();
@@ -227,11 +235,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
       // The instance opted out of a kind or was deleted: the hub ends what it holds for that kind. A kind that stays on
       // gets a new socket below.
       if (current.allow.ssh && !next.ssh) events.emit({ type: "ssh.instance-off", instanceId: id });
-
-      if (current.allow.sudo && !next.sudo) {
-        sudoBroker.endInstance(id, "the instance stopped sudo requests");
-        events.emit({ type: "sudo.instance-off", instanceId: id });
-      }
+      if (sudoOff) events.emit({ type: "sudo.instance-off", instanceId: id });
     }
 
     for (const [id, { allow }] of wanted) {
