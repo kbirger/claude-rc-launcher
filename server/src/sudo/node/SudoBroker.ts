@@ -47,8 +47,12 @@ export class SudoBroker {
       const waiter: Waiter = { instanceId: input.instanceId, onLink, resolve, reject, timer };
 
       if (signal) {
+        // The caller went away. The hub hears of it, so that it closes the push and drops the row of the request.
         const cancel = () => {
-          this.reject(requestId, "the request was cancelled");
+          const waiting = this.take(requestId);
+          if (!waiting) return;
+          waiting.reject(new Error("the request was cancelled"));
+          this.events.emit({ type: "sudo.cancel", requestId });
         };
 
         signal.addEventListener("abort", cancel, { once: true });

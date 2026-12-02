@@ -87,6 +87,26 @@ describe("SudoBroker", () => {
     expect(broker.isWaiting(id)).toBe(false);
   });
 
+  test("an abort tells the hub with sudo.cancel, so that it ends the entry", async () => {
+    const { broker, seen, requestId } = setup();
+    const controller = new AbortController();
+    const result = broker.request({ instanceId: "i1", nonce: "n" }, () => {}, controller.signal);
+    controller.abort();
+    await rejectsWith(result, "cancelled");
+    expect(seen.slice(1)).toEqual([{ type: "sudo.cancel", requestId: requestId() }]);
+  });
+
+  test("an abort after the end of a request emits nothing", async () => {
+    const { broker, seen, requestId } = setup();
+    const controller = new AbortController();
+    const result = broker.request({ instanceId: "i1", nonce: "n" }, () => {}, controller.signal);
+    broker.ticket(requestId(), "t");
+    await result;
+    controller.abort();
+    broker.reject(requestId(), "late");
+    expect(seen.map((event) => event.type)).toEqual(["sudo.request"]);
+  });
+
   test("a signal that is already aborted rejects at once and emits nothing", async () => {
     const { broker, seen } = setup();
     const controller = new AbortController();

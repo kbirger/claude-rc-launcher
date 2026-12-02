@@ -387,7 +387,8 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
   const offLocalSudo = localSsh.sudo
     ? localEvents.subscribe((event) => {
         const { type, ...data } = event;
-        if (type === "sudo.request" || type === "sudo.instance-off") sudo.onNodeEvent(LOCAL_HOST, type, data);
+        // Every `sudo.` event, as the node watcher forwards them. The service ignores a name that it does not know.
+        if (type.startsWith("sudo.")) sudo.onNodeEvent(LOCAL_HOST, type, data);
       })
     : () => {};
 

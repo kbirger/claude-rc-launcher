@@ -94,6 +94,10 @@ export class SudoService {
           (entry) => entry.pending.nodeId === hostId && entry.pending.instanceId === instanceId,
           "the instance stopped sudo requests",
         );
+      } else if (type === "sudo.cancel" && isObject(data) && typeof data.requestId === "string") {
+        // The node already rejected the request, so the hub sends no reject.
+        const entry = this.pending.find(hostId, data.requestId);
+        if (entry) void this.end(entry, GONE, { reject: false });
       }
     } catch (error) {
       this.note(`event=${logToken(type)} node=${logToken(hostId)} failed=${logToken(String(error))}`);
