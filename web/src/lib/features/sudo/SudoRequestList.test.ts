@@ -53,6 +53,8 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+// The harness holds the refresh bar of the app shell. It listens to the whole query cache, so a row test fails with
+// state_unsafe_mutation when the list adds a query inside a derived value (the 500 page of the browser).
 function show() {
   const target = document.createElement("div");
   document.body.append(target);
