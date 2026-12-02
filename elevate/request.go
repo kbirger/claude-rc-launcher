@@ -106,5 +106,3 @@ func (r Request) Validate(now time.Time) error {
 func isAbs(p string) bool {
 	return strings.HasPrefix(p, "/") && path.IsAbs(p)
 }
-
-func main() {}

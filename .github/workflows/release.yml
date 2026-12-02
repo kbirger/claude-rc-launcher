@@ -59,6 +59,10 @@ jobs:
       - name: Build web bundle and embed it
         if: steps.rel.outputs.publish == 'true'
         run: bun run build:bundle
+      - uses: actions/setup-go@v5
+        if: steps.rel.outputs.publish == 'true'
+        with:
+          go-version-file: elevate/go.mod
       - name: Compile binaries
         if: steps.rel.outputs.publish == 'true'
         env:
