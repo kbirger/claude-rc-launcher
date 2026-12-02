@@ -130,8 +130,9 @@ sudo claude-rc-launcher elevate install \
 - `--approver` names an authentik user who can approve. Repeat the flag for more approvers.
 - `--runas` names a user that a command can run as. Repeat the flag for more users. The default is `root`.
 - `--node-name` sets the node name. The default is the hostname. A ticket works only on the node that it names.
-- `--helper <file>` takes the helper from a file. Without it, the command downloads `claude-rc-elevate-linux-<arch>` from the release of the same version and checks it against `SHA256SUMS`. A dev build or a test build is not a release, so it needs `--helper`.
-- The command gets the public key from the issuer directly over https. It reads `/.well-known/openid-configuration`, then the `jwks_uri` on the same host. It accepts exactly one EC P-256 signing key. `--key-file <path>` takes the key from a file instead. The file holds a JWK set or one JWK.
+- Without `--helper`, the command downloads `claude-rc-elevate-linux-x64` or `claude-rc-elevate-linux-arm64` from the release of the same version and checks it against `SHA256SUMS`. A test build (`vX.Y.Z-test.<slug>.<sha7>`) downloads from its own release. A dev build has no release, so it needs `--helper`.
+- `--helper <file>` takes the helper from a file. The helper runs as root, so the file must be a regular file (not a link), owned by root, and not writable by group or others. If it is not, copy it first with `sudo install -o root -m 755 <file> <dir>` and pass the copy. The command does not check a `--helper` file against a release. It prints `helper sha256: <hex>` so that you can compare it.
+- The command gets the public key from the issuer directly over https. It reads `/.well-known/openid-configuration`. The `issuer` of that document must equal `--issuer` exactly, because the helper compares `iss` as text. Then it reads the `jwks_uri` on the same host. It accepts exactly one EC P-256 signing key with a plain key id and 32-byte coordinates. `--key-file <path>` takes the key from a file instead. The file holds a JWK set or one JWK.
 - The command prints `sudo key fingerprint: <sha256>`. Compare it with the line that the authentik setup script printed. Pass the value with `--key-fingerprint`, or add `--interactive` and answer the question. Without one of the two, the command stops and writes nothing.
 
 The names are checked before anything is written. A session user and a run-as user must match `^[a-z_][a-z0-9_-]*[$]?$` and have at most 32 characters. The helper reads users from `/etc/passwd` and `/etc/group` only, because the release build uses no C library. A user from LDAP or sssd cannot be a session user or a run-as user.
@@ -143,7 +144,7 @@ sudo claude-rc-launcher elevate status
 sudo claude-rc-launcher elevate remove
 ```
 
-`status` prints each file with its mode and owner, the node name, the key id and whether `visudo -c` passes. It exits with 1 when a file is missing or wrong. `remove` deletes the four paths and removes the sudoers file first.
+`status` prints each file with its mode and owner, the node name, the key id and whether `visudo -c` passes. It exits with 1 when a file is missing or wrong. `remove` deletes the sudoers file, then the configuration, then the helper. It keeps `/var/lib/claude-rc-elevate`. The folder holds no secret, and it keeps the list of used numbers, so a remove and a new install within the life of a ticket cannot replay a used ticket. Delete the folder by hand if you want it gone.
 
 ## Windows node
 

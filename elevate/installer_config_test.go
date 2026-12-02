@@ -16,7 +16,11 @@ func TestLoadConfigOfTheInstaller(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if cfg.Node != "aihub" || len(cfg.Keys) != 1 || cfg.Keys[0].Kty != "EC" || cfg.Keys[0].Crv != "P-256" {
+	want := os.Getenv("ELEVATE_EXPECT_NODE")
+	if want == "" {
+		t.Fatal("ELEVATE_EXPECT_NODE is not set")
+	}
+	if cfg.Node != want || len(cfg.Keys) != 1 || cfg.Keys[0].Kty != "EC" || cfg.Keys[0].Crv != "P-256" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 	if len(cfg.RunAs) != 2 || len(cfg.Approvers) != 1 || cfg.Path == "" {

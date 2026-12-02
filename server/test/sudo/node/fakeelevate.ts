@@ -1,6 +1,6 @@
 /* eslint-disable id-length -- x and y are the member names of an EC JWK, and n and e those of an RSA JWK */
 import { createHash, generateKeyPairSync } from "node:crypto";
-import type { ElevateMachine, ElevateStat } from "../../../src/sudo";
+import type { ElevateMachine, ElevateRead, ElevateStat } from "../../../src/sudo";
 
 // A fake machine for the elevate installer. It keeps files in memory and records every call, so a test can tell what
 // the install wrote and in what order. It never touches the disk, /etc or the real visudo.
@@ -24,6 +24,12 @@ export class FakeElevate implements ElevateMachine {
   temps = new Map<string, FakeFile>();
   /** Files on the local disk that the command reads: the helper file and the key file. */
   local = new Map<string, Uint8Array>();
+  /** Paths that are links: `readNoFollow` refuses them. */
+  links = new Set<string>();
+  /** The owner, mode or type of a local file. The default is a regular file of root with mode 644. */
+  localStat = new Map<string, Partial<ElevateStat>>();
+  /** A stat that `stat` gives for a path, whatever the file maps hold. */
+  statOf = new Map<string, ElevateStat>();
   /** What the fake `visudo` answers. */
   visudoAnswer = { code: 0, stdout: "parsed OK", stderr: "" };
   /** The text that `visudo -cf` was given. */
@@ -94,13 +100,17 @@ export class FakeElevate implements ElevateMachine {
     return Promise.resolve();
   }
 
-  removeDir(path: string): Promise<void> {
-    this.dirs.delete(path);
-    this.log.push(`removedir ${path}`);
-    return Promise.resolve();
+  readNoFollow(path: string): Promise<ElevateRead> {
+    if (this.links.has(path)) return Promise.resolve({ kind: "link" });
+    const data = this.local.get(path);
+    if (data === undefined) return Promise.resolve({ kind: "missing" });
+    const stat: ElevateStat = { kind: "file", mode: 0o644, uid: 0, ...this.localStat.get(path) };
+    return Promise.resolve({ kind: "ok", data, stat });
   }
 
   stat(path: string): Promise<ElevateStat | undefined> {
+    const forced = this.statOf.get(path);
+    if (forced) return Promise.resolve(forced);
     const file = this.files.get(path);
     if (file) return Promise.resolve({ kind: "file", mode: file.mode, uid: 0 });
     const dirMode = this.dirs.get(path);

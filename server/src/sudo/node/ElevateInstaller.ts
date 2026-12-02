@@ -1,7 +1,7 @@
 import { jwkFingerprint } from "../../authentik";
 import type { Jwk } from "../../authentik";
 import { VERSION } from "../../shared/version";
-import { downloadAsset, RELEASE_TAG_RE } from "../../updates";
+import { downloadAsset, RELEASE_TAG_RE, sha256 } from "../../updates";
 
 // The node files of sudo approval: the helper binary, /etc/claude-rc/elevate.json, the state folder of the helper and
 // the sudoers file. A mistake here can give root to the wrong user or break sudo on the host, so every name that goes
@@ -31,12 +31,16 @@ const MAX_USER = 32;
 const APPROVER_RE = /^[\w.@+-]+$/;
 const MAX_APPROVER = 150;
 const WORD_RE = /^[\w.-]+$/;
+const KID_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 
 export interface ElevateStat {
-  kind: "file" | "dir" | "other";
+  kind: "file" | "dir" | "link" | "other";
   mode: number;
   uid: number;
 }
+
+/** A file read without following a link. The stat is the one of the open file, so it cannot change after the check. */
+export type ElevateRead = { kind: "missing" } | { kind: "link" } | { kind: "ok"; data: Uint8Array; stat: ElevateStat };
 
 export interface VisudoResult {
   code: number;
@@ -53,6 +57,8 @@ export interface ElevateMachine {
   fetch(url: string, init?: RequestInit): Promise<Response>;
   /** A file of the local disk. `undefined` when the file does not exist. */
   readFile(path: string): Promise<Uint8Array | undefined>;
+  /** Opens the file with O_NOFOLLOW and reads it. The stat comes from the open file. */
+  readNoFollow(path: string): Promise<ElevateRead>;
   /**
    * Writes a new temporary file in the folder of `path`, makes the folder when it is missing, sets the mode and gives
    * the file to root. Gives the path of the temporary file. The name holds a dot after the name of `path`, so sudo
@@ -64,8 +70,6 @@ export interface ElevateMachine {
   rename(from: string, to: string): Promise<void>;
   /** Removes the file. No error when it is missing. */
   removeFile(path: string): Promise<void>;
-  /** Removes the folder and everything in it. No error when it is missing. */
-  removeDir(path: string): Promise<void>;
   /** Does not follow a link. `undefined` when the path does not exist. */
   stat(path: string): Promise<ElevateStat | undefined>;
   /** `visudo -cf <file>`, or `visudo -c` without a file. */
@@ -111,7 +115,13 @@ export interface InstalledFile {
 export interface FileStatus {
   path: string;
   expected: number;
-  state: "missing" | { mode: number; owner: string };
+  state: "missing" | { mode: number; owner: string; wrongType?: string };
+}
+
+export interface RemoveResult {
+  removed: string[];
+  /** Paths that `remove` leaves in place on purpose, and that exist. */
+  kept: string[];
 }
 
 export interface ElevateStatus {
@@ -156,6 +166,7 @@ export class ElevateInstaller {
     this.requireRoot(`install`);
     const checked = this.checkOptions(options);
     const helper = await this.getHelper(options.helperFile);
+    ui.out(`helper sha256: ${sha256(helper)}`);
     const key = await this.getKey(checked.issuer, options.keyFile);
     const fingerprint = jwkFingerprint(key);
     ui.out(`sudo key fingerprint: ${fingerprint}`);
@@ -179,29 +190,28 @@ export class ElevateInstaller {
     return this.write(helper, config, sudoersText(checked.users));
   }
 
-  /** Removes the files. The sudoers file goes first, so no grant is left when a later step fails. Gives the removed paths. */
-  async remove(): Promise<string[]> {
+  /**
+   * Removes the sudoers file, the configuration and the helper, in this order, so no grant is left when a later step
+   * fails. The state folder stays: it holds no secret, and it keeps the list of used numbers, so a remove and a new
+   * install within the life of a ticket cannot replay a used ticket.
+   */
+  async remove(): Promise<RemoveResult> {
     this.requireRoot("remove");
     const removed: string[] = [];
 
-    for (const [path, kind] of [
-      [ELEVATE_SUDOERS_PATH, "file"],
-      [ELEVATE_CONFIG_PATH, "file"],
-      [ELEVATE_HELPER_PATH, "file"],
-      [ELEVATE_STATE_DIR, "dir"],
-    ] as const) {
+    for (const path of [ELEVATE_SUDOERS_PATH, ELEVATE_CONFIG_PATH, ELEVATE_HELPER_PATH]) {
       if ((await this.machine.stat(path)) === undefined) continue;
-      if (kind === "dir") await this.machine.removeDir(path);
-      else await this.machine.removeFile(path);
+      await this.machine.removeFile(path);
       removed.push(path);
     }
 
-    return removed;
+    const kept = (await this.machine.stat(ELEVATE_STATE_DIR)) === undefined ? [] : [ELEVATE_STATE_DIR];
+    return { removed, kept };
   }
 
   /** Reads the files. It changes nothing. `visudo -c` needs root, so another user skips it. */
   async status(): Promise<ElevateStatus> {
-    const expected: [string, number, ElevateStat["kind"]][] = [
+    const expected: [string, number, "file" | "dir"][] = [
       [ELEVATE_HELPER_PATH, HELPER_MODE, "file"],
       [ELEVATE_CONFIG_PATH, CONFIG_MODE, "file"],
       [ELEVATE_STATE_DIR, STATE_MODE, "dir"],
@@ -221,7 +231,9 @@ export class ElevateInstaller {
       }
 
       const actual = stat.mode & 0o777;
-      files.push({ path, expected: mode, state: { mode: actual, owner: stat.uid === 0 ? "root" : `uid ${stat.uid}` } });
+      const owner = stat.uid === 0 ? "root" : `uid ${stat.uid}`;
+      const wrongType = stat.kind === kind ? undefined : wrongTypeText(stat.kind, kind);
+      files.push({ path, expected: mode, state: { mode: actual, owner, ...(wrongType ? { wrongType } : {}) } });
       if (actual !== mode || stat.uid !== 0 || stat.kind !== kind) ok = false;
     }
 
@@ -306,13 +318,37 @@ export class ElevateInstaller {
     return { issuer: requireIssuer(options.issuer), clientId: options.clientId, node, users, approvers, runAs };
   }
 
+  /**
+   * The helper runs as root, so a file that a user can change must never be the source. The file must be a regular
+   * file (not a link), owned by root, and not writable by group or others. The file is not checked against a release.
+   */
   private async getHelper(file: string | undefined): Promise<Uint8Array> {
-    if (file !== undefined) {
-      const data = await this.machine.readFile(file);
-      if (data === undefined || data.length === 0) throw new ElevateError(`cannot read the helper file ${file}`);
-      return data;
+    if (file !== undefined) return this.readHelperFile(file);
+    return this.downloadHelper();
+  }
+
+  private async readHelperFile(file: string): Promise<Uint8Array> {
+    const read = await this.machine.readNoFollow(file);
+    const hint = `Copy it with: sudo install -o root -m 755 ${file} <dir>, and pass the copy.`;
+    if (read.kind === "missing") throw new ElevateError(`cannot read the helper file ${file}`);
+    if (read.kind === "link")
+      throw new ElevateError(`the helper file ${file} is a link, and a link is refused. ${hint}`);
+
+    if (read.stat.kind !== "file") {
+      throw new ElevateError(`the helper file ${file} is not a regular file. ${hint}`);
     }
 
+    if (read.stat.uid !== 0 || (read.stat.mode & 0o022) !== 0) {
+      throw new ElevateError(
+        `the helper file ${file} must be owned by root and not writable by group or others, because it runs as root. ${hint}`,
+      );
+    }
+
+    if (read.data.length === 0) throw new ElevateError(`the helper file ${file} is empty`);
+    return read.data;
+  }
+
+  private async downloadHelper(): Promise<Uint8Array> {
     const tag = `v${this.version}`;
 
     if (this.version === "dev" || !RELEASE_TAG_RE.test(tag)) {
@@ -321,14 +357,16 @@ export class ElevateInstaller {
       );
     }
 
-    const cpu = { x64: "amd64", arm64: "arm64" }[this.machine.arch()];
-    if (!cpu) throw new ElevateError(`unsupported CPU architecture: ${this.machine.arch()}`);
+    // The release names the helper assets like the other assets: `x64` and `arm64`, as in `process.arch`.
+    const cpu = this.machine.arch();
+    if (cpu !== "x64" && cpu !== "arm64") throw new ElevateError(`unsupported CPU architecture: ${cpu}`);
 
     try {
       const io = { fetch: ((url: string, init?: RequestInit) => this.machine.fetch(url, init)) as typeof fetch };
       return await downloadAsset(io, `claude-rc-elevate-linux-${cpu}`, tag);
     } catch (error) {
-      throw new ElevateError(error instanceof Error ? error.message : String(error));
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new ElevateError(`${detail}. Or pass --helper <file>`);
     }
   }
 
@@ -350,6 +388,15 @@ export class ElevateInstaller {
 
     const discoveryUrl = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
     const discovery = await this.getJson(discoveryUrl);
+    const claimed = isRecord(discovery) ? discovery.issuer : undefined;
+
+    // The helper compares `iss` of a ticket with this issuer as text, so a trailing slash must be the same.
+    if (claimed !== issuer) {
+      throw new ElevateError(
+        `the issuer of ${discoveryUrl} is ${JSON.stringify(claimed)}, but --issuer is ${JSON.stringify(issuer)}. Pass the issuer exactly as the discovery document gives it`,
+      );
+    }
+
     const uri = isRecord(discovery) ? discovery.jwks_uri : undefined;
     const issuerHost = new URL(issuer).host;
     let jwksUrl: URL | undefined;
@@ -438,7 +485,7 @@ export class ElevateInstaller {
       if (error instanceof ElevateError) throw error;
       // The sudoers file moves last, so a failure before that gives no sudo right. A rerun repairs the other files.
       const detail = error instanceof Error ? error.message : String(error);
-      throw new ElevateError(`the install failed and the sudoers file was not changed:${detail}`);
+      throw new ElevateError(`the install failed and the sudoers file was not changed: ${detail}`);
     }
 
     return [
@@ -490,6 +537,19 @@ function requireIssuer(issuer: string): string {
   return issuer;
 }
 
+/** A P-256 coordinate: base64url without padding, and exactly 32 bytes. */
+function isCoordinate(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const bytes = Buffer.from(value, "base64url");
+  return bytes.length === 32 && bytes.toString("base64url") === value;
+}
+
+/** The text for a status line when a path is not of the expected type. */
+function wrongTypeText(actual: ElevateStat["kind"], expected: "file" | "dir"): string {
+  if (actual === "link") return "a link";
+  return expected === "file" ? "not a file" : "not a folder";
+}
+
 /** Exactly one EC P-256 key whose `use` is absent or `sig`. The setup makes one dedicated key, so another count is an error. */
 function pickKey(items: unknown[]): Jwk {
   const keys = items.filter(
@@ -507,8 +567,14 @@ function pickKey(items: unknown[]): Jwk {
   // eslint-disable-next-line id-length -- x and y are the member names of an EC JWK
   const { kid, x, y } = key;
 
-  if (typeof kid !== "string" || kid === "" || typeof x !== "string" || typeof y !== "string" || !x || !y) {
-    throw new ElevateError("the signing key has no key id, or no x or y value");
+  if (typeof kid !== "string" || !KID_RE.test(kid)) {
+    throw new ElevateError(
+      "the signing key has no valid key id: use letters, digits and . _ - only, up to 128 characters",
+    );
+  }
+
+  if (!isCoordinate(x) || !isCoordinate(y)) {
+    throw new ElevateError("the x or y value of the signing key is not a base64url number of 32 bytes without padding");
   }
 
   // eslint-disable-next-line id-length -- x and y are the member names of an EC JWK

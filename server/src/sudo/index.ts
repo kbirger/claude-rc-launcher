@@ -16,6 +16,8 @@ export {
 export type {
   ElevateInstallOptions,
   ElevateMachine,
+  ElevateRead,
+  RemoveResult,
   ElevateStat,
   ElevateStatus,
   ElevateUi,

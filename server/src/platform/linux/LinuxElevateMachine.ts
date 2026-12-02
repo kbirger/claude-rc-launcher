@@ -1,11 +1,11 @@
 import { constants, existsSync } from "node:fs";
-import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, rename } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { removeEntry, removeQuietly, runCommand } from "../../ssh";
 import type { CommandResult } from "../../ssh";
-import type { ElevateMachine, ElevateStat } from "../../sudo";
+import type { ElevateMachine, ElevateRead, ElevateStat } from "../../sudo";
 
 // The real machine of the sudo node files. Every file goes to a new temporary file in its own folder first, gets its
 // mode and owner root, and is renamed into place, so the helper never reads a half-written file and sudo never reads a
@@ -133,15 +133,32 @@ export class LinuxElevateMachine implements ElevateMachine {
     await removeEntry(path);
   }
 
-  async removeDir(path: string): Promise<void> {
-    // rm removes a link itself and never follows it.
-    await rm(path, { recursive: true, force: true });
+  /** O_NONBLOCK, so that a FIFO at the path cannot block the open. The stat is the one of the open file. */
+  async readNoFollow(path: string): Promise<ElevateRead> {
+    let handle: FileHandle;
+
+    try {
+      handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return { kind: "missing" };
+      if (codeOf(error) === "ELOOP") return { kind: "link" };
+      throw error;
+    }
+
+    try {
+      const info = await handle.stat();
+      const kind = info.isFile() ? "file" : info.isDirectory() ? "dir" : "other";
+      const stat = { kind, mode: info.mode & 0o777, uid: info.uid } as const;
+      return { kind: "ok", data: kind === "file" ? new Uint8Array(await handle.readFile()) : new Uint8Array(), stat };
+    } finally {
+      await handle.close();
+    }
   }
 
   async stat(path: string): Promise<ElevateStat | undefined> {
     try {
       const info = await lstat(path);
-      const kind = info.isFile() ? "file" : info.isDirectory() ? "dir" : "other";
+      const kind = info.isFile() ? "file" : info.isDirectory() ? "dir" : info.isSymbolicLink() ? "link" : "other";
       return { kind, mode: info.mode & 0o777, uid: info.uid };
     } catch (error) {
       if (codeOf(error) === "ENOENT") return undefined;

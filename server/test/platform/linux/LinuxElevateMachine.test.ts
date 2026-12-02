@@ -62,14 +62,35 @@ describe("LinuxElevateMachine", () => {
     expect(await machine().stat(join(folder, "none"))).toBeUndefined();
   });
 
-  test("removeFile and removeDir remove, and a missing path is no error", async () => {
-    const dir = join(folder, "state");
-    await machine().ensureDir(dir, 0o700);
-    const temp = await machine().writeTemp(join(dir, "used"), "x", 0o600);
+  test("removeFile removes, and a missing path is no error", async () => {
+    const temp = await machine().writeTemp(join(folder, "used"), "x", 0o600);
     await machine().removeFile(temp);
-    await machine().removeDir(dir);
-    await machine().removeDir(dir);
-    expect(existsSync(dir)).toBe(false);
+    await machine().removeFile(temp);
+    expect(existsSync(temp)).toBe(false);
+  });
+
+  test("readNoFollow reads a regular file with the stat of the open file", async () => {
+    const temp = await machine().writeTemp(join(folder, "helper"), "abc", 0o755);
+    const read = await machine().readNoFollow(temp);
+    expect(read.kind).toBe("ok");
+    if (read.kind !== "ok") return;
+    expect(new TextDecoder().decode(read.data)).toBe("abc");
+    expect(read.stat).toMatchObject({ kind: "file", mode: 0o755, uid: process.getuid?.() });
+  });
+
+  test("readNoFollow reports a link, a missing file and a folder", async () => {
+    const temp = await machine().writeTemp(join(folder, "helper"), "abc", 0o755);
+    symlinkSync(temp, join(folder, "link"));
+    expect(await machine().readNoFollow(join(folder, "link"))).toEqual({ kind: "link" });
+    expect(await machine().readNoFollow(join(folder, "none"))).toEqual({ kind: "missing" });
+    const folderRead = await machine().readNoFollow(folder);
+    expect(folderRead).toMatchObject({ kind: "ok", stat: { kind: "dir" } });
+  });
+
+  test("stat reports a link as a link", async () => {
+    const temp = await machine().writeTemp(join(folder, "helper"), "abc", 0o755);
+    symlinkSync(temp, join(folder, "link"));
+    expect(await machine().stat(join(folder, "link"))).toMatchObject({ kind: "link" });
   });
 
   test("readFile gives the bytes, or undefined for a missing file", async () => {

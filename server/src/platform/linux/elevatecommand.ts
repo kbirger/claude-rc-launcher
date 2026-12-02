@@ -170,14 +170,14 @@ async function install(args: string[], deps: ElevateCommandDeps): Promise<number
 }
 
 async function remove(deps: ElevateCommandDeps): Promise<number> {
-  const removed = await deps.installer.remove();
+  const { removed, kept } = await deps.installer.remove();
+  if (removed.length === 0) deps.out("nothing to remove");
+  for (const path of removed) deps.out(`removed ${path}`);
 
-  if (removed.length === 0) {
-    deps.out("nothing to remove");
-    return 0;
+  for (const path of kept) {
+    deps.out(`kept ${path}: it holds no secret, and it keeps the used numbers so that a used ticket cannot run again`);
   }
 
-  for (const path of removed) deps.out(`removed ${path}`);
   return 0;
 }
 
@@ -191,7 +191,8 @@ async function status(deps: ElevateCommandDeps): Promise<number> {
     }
 
     const wrong = file.state.mode === file.expected ? "" : ` (expected ${octal(file.expected)})`;
-    deps.out(`${file.path}: mode ${octal(file.state.mode)}${wrong} owner ${file.state.owner}`);
+    const type = file.state.wrongType ? ` (${file.state.wrongType})` : "";
+    deps.out(`${file.path}: mode ${octal(file.state.mode)}${wrong} owner ${file.state.owner}${type}`);
   }
 
   if (result.node !== undefined) deps.out(`node: ${result.node}`);
