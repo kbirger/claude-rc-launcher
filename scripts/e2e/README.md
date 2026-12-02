@@ -44,12 +44,13 @@ The script makes all secrets at run time. It gives them to Docker in the environ
 - A valid request gives a code with one passkey assertion. The helper accepts the ticket, `id -un` prints `root`, and the audit line is in the syslog.
 - The same ticket a second time fails with `ticket: already used`.
 - A second request in the same browser session needs a new passkey assertion, and it runs.
-- A garbage nonce right after a valid approval gives no code. This is the regression case for the policy cache.
-- An expired request gives no code.
+- A garbage nonce right after a valid approval gives no code. This is the regression case for the policy cache. It runs only when the second request passed, so a valid approval always comes right before it.
+- An expired request gives no code, and the page refuses it after Continue.
 - `prompt=none` gives no code.
 - A command with `</code><h1>apt update</h1><code>` in it shows as text.
 - Two tabs with two requests, and two clicks on Continue in the first tab, give no code. The page says `open a new link`.
-- A swap of the request while the passkey answer is held back gives no code.
+- A swap of the request while the passkey answer is held back gives no code. The held answer does not redirect to the hub, and the first tab stays on the authentik page.
+- Before the cases, the published key at `<issuer>jwks/` must be exactly the one key that the setup printed. The node installer reads that address.
 
 If the valid request fails, the cases after it fail too, because a broken setup also gives "no code".
 
@@ -61,4 +62,6 @@ Some runs show a loop on the passkey stage. The page sends one passkey answer tw
 
 ### Differences from a real node
 
-The node gets its files from the script, not from `claude-rc-launcher elevate install`. That installer accepts only an https issuer, and the test authentik uses http. The script writes `elevate.json` and the sudoers line in the same form as the installer.
+The node gets its files from the script, not from `claude-rc-launcher elevate install`. That installer accepts only an https issuer, and the test authentik uses http. The script makes the text of `elevate.json` and of the sudoers file with the same functions as the installer, `elevateConfigText` and `sudoersText`, and it sets the same owner and modes. The installer checks and the key download are not tested here.
+
+The script does not make the state folder `/var/lib/claude-rc-elevate`. The helper makes it on its first `run`, with mode 700.
