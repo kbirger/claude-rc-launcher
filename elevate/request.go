@@ -11,8 +11,11 @@ import (
 	"time"
 )
 
-// MaxRequestBytes is the largest canonical request, in bytes.
-const MaxRequestBytes = 4096
+// MaxRequestBytes is the largest canonical request, in bytes. The request travels in the authorize URL, because
+// authentik 2026.8.4 accepts the authorization request only by GET. A test found the limit: when the owner is not
+// signed in, authentik puts the query twice into its login redirect, and Django refuses a redirect of more than 16384
+// characters. That allowed about 5900 bytes of request. 5632 bytes (5.5 KiB) leaves a margin for a longer host name.
+const MaxRequestBytes = 5632
 
 // maxLifetime is the longest time a request can live, in seconds.
 const maxLifetime = 600

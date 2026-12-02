@@ -86,9 +86,9 @@ func TestEncodeRoundTrip(t *testing.T) {
 }
 
 func TestEncodeTooBig(t *testing.T) {
-	r := Request{V: 1, Argv: []string{"/bin/true", strings.Repeat("a", 4100)}}
+	r := Request{V: 1, Argv: []string{"/bin/true", strings.Repeat("a", 5700)}}
 	_, err := EncodeRequest(r)
-	if err == nil || !strings.Contains(err.Error(), "4096") {
-		t.Fatalf("want an error with 4096, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "5632") {
+		t.Fatalf("want an error with 5632, got %v", err)
 	}
 }

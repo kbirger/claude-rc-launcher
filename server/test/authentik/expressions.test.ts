@@ -133,6 +133,43 @@ describe.skipIf(!python)(python ? "sudo expressions" : "sudo expressions (skippe
     expect(html).toContain("&lt;/code&gt;&lt;h1&gt;x&lt;/h1&gt;");
   });
 
+  describe("a script argument", () => {
+    const base = JSON.parse(defined(valid[0]).requestJson) as Record<string, unknown>;
+    const RTL_OVERRIDE = String.fromCodePoint(0x202e);
+    const script = `set -e\n\techo "<b>x</b>" & true\nrm -rf /tmp/a${RTL_OVERRIDE}b\n`;
+    const show = (argv: string[]) =>
+      String(runSteps(nonceOf(JSON.stringify({ ...base, argv })), [{ name: "show" }]).steps[0].result);
+
+    test("shows as numbered lines with its size and SHA-256, and the command names it", () => {
+      const html = show(["/bin/bash", "-c", script]);
+      expect(html).toContain(
+        "<strong>Command:</strong> <code>&quot;/bin/bash&quot; &quot;-c&quot; <em>argument 3, below</em>",
+      );
+      const sha = createHash("sha256").update(script).digest("hex");
+      expect(html).toContain(
+        `<strong>Argument 3:</strong> 4 lines, ${Buffer.byteLength(script)} bytes, SHA-256 <code>${sha}</code>`,
+      );
+      expect(html).toContain("   1  set -e\n   2  \techo &quot;&lt;b&gt;x&lt;/b&gt;&quot; &amp; true\n");
+      expect(html).toContain("   3  rm -rf /tmp/a<mark>\\u202e</mark>b\n   4  </pre>");
+    });
+
+    test("never holds a raw control, bidi or non-ASCII character", () => {
+      const html = show(["/bin/bash", "-c", `${script}é😀\r\n`]);
+      expect(html).not.toContain(RTL_OVERRIDE);
+      expect(html).not.toContain("é");
+      expect(html).not.toContain("\r");
+      expect(html).toContain("<mark>\\u00e9</mark><mark>\\U0001f600</mark><mark>\\u000d</mark>");
+    });
+
+    test("a long argument without a line break also shows as a block, and a short one stays in the command", () => {
+      const long = "a".repeat(257);
+      const html = show(["/usr/bin/printf", "%s", long]);
+      expect(html).toContain("&quot;%s&quot; <em>argument 3, below</em>");
+      expect(html).toContain("<strong>Argument 3:</strong> 1 line, 257 bytes");
+      expect(show(["/usr/bin/printf", "a".repeat(256)])).not.toContain("<pre");
+    });
+  });
+
   test("show writes U+2028 and other non-ASCII characters as escapes", () => {
     const vector = valid.find((item) => item.requestJson.includes(jsonEscape(LINE_SEPARATOR)));
     if (!vector) throw new Error("no vector with U+2028");

@@ -67,6 +67,12 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
     ["elevate/run.go", '"program not found: %s"'],
   ],
   "claude-rc-elevate: the command is too long: ...": [["elevate/main.go", '"the command is too long: ']],
+  "cannot read the script <file>: ...": [
+    [CLI, "`cannot read the script ${"],
+    [CLI, "is not UTF-8 text`"],
+    [CLI, "holds a NUL byte`"],
+    [CLI, "is empty`"],
+  ],
   "claude-rc-elevate: config: ...": [
     ["elevate/main.go", '"claude-rc-elevate: "'],
     ["elevate/config.go", '"config: %w"'],
@@ -121,7 +127,15 @@ describe("the text of the sudo skill", () => {
     expect(SUDO_SKILL).toMatch(/never (run )?plain `sudo`/i);
     expect(SUDO_SKILL).toContain("bash -c");
     expect(SUDO_SKILL).toContain("waiting for approval: <link>");
-    expect(SUDO_SKILL).toContain("4096");
+    expect(SUDO_SKILL).toContain("5632");
+    expect(SUDO_SKILL).not.toContain("4096");
+  });
+
+  test("it says to send a script with --script and never to run a script file as root", () => {
+    expect(SUDO_SKILL).toContain("--script <file>");
+    expect(SUDO_SKILL).toContain("Never ask to run a script file as root");
+    expect(SUDO_SKILL).not.toContain("put it into a file");
+    expect(SUDO_SKILL).not.toContain("run the file");
   });
 
   test("each row of the message table is a text that the code really sends, and no row is missing a source", () => {

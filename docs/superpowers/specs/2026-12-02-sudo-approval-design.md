@@ -77,7 +77,7 @@ The helper builds the request, so that one program owns the canonical form and t
 4. adds the run-as user (default `root`), 16 random bytes and an expiry (default 300 seconds, at most 600),
 5. writes the request in canonical form and prints it as base64url without padding.
 
-The canonical form is JSON with these keys in this order: `v`, `node`, `user`, `runas`, `cwd`, `argv`, `rand`, `exp`. It has no spaces, and Go's `encoding/json` rules for string escapes apply. `v` is `1`. `exp` is a Unix time in seconds. The total size of the request is at most 4096 bytes.
+The canonical form is JSON with these keys in this order: `v`, `node`, `user`, `runas`, `cwd`, `argv`, `rand`, `exp`. It has no spaces, and Go's `encoding/json` rules for string escapes apply. `v` is `1`. `exp` is a Unix time in seconds. The total size of the request is at most 5632 bytes (see "Open risks").
 
 ### The flow
 
@@ -244,5 +244,5 @@ A root user on a node can change the local syslog. Shipping the log to a separat
 ## Open risks
 
 - A real phone and passkey were not tested.
-- A long command makes a long URL. The limit of 4096 bytes for the request is a guess that needs a check with authentik and a phone browser.
+- A long command makes a long URL. A test on 2026-12-02 settled the limit at 5632 bytes. Authentik 2026.8.4 accepts the authorization request only by GET (no POST, no PAR, no request objects). An owner who is not signed in yet gets a login redirect that carries the query twice, and Django refuses a redirect of more than 16384 characters. That allowed about 5900 bytes of request. `claude-rc sudo --script` puts a script into `bash -c`, and the page shows it as numbered lines. A design for longer scripts (a hash in the nonce, the script fetched and checked by authentik) is not built.
 - Authentik can change how it caches policies or fills prompt fields in a later version. The end-to-end script must run after each authentik update.

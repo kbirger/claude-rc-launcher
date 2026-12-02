@@ -60,8 +60,8 @@ interface Connection {
 
 const SSH_OFF = { ok: false, error: "SSH requests are off for this instance" };
 const SUDO_OFF = { ok: false, error: "sudo requests are off for this instance" };
-/** 4096 bytes in base64url are 5462 characters. */
-const MAX_NONCE = 5600;
+/** The helper's limit of 5632 bytes is 7510 characters in base64url. The helper checks the exact size. */
+const MAX_NONCE = 7600;
 /** How long a stop waits for answers that are about to go out. An SSH request can wait for minutes, so it is short. */
 const STOP_DRAIN_MS = 1000;
 

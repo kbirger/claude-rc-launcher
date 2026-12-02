@@ -11,7 +11,7 @@
  */
 import { chromium } from "playwright-core";
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright-core";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -770,6 +770,7 @@ function cliDeps(rig: HubRig, user: string, stderr: string[], output: { text: st
       if (result.stderr.trim()) stderr.push(result.stderr.trim());
       return result.code;
     },
+    readScript: async (file) => new Uint8Array(await Bun.file(file).arrayBuffer()),
     out: () => {},
     err: (line) => {
       stderr.push(line);
@@ -786,7 +787,8 @@ async function hubRun(
   owner: Owner,
   rig: HubRig,
   label: string,
-  argv: string[],
+  /** The arguments of `claude-rc sudo` after `--reason`: `["--", ...argv]` or `["--script", file]`. */
+  args: string[],
 ): Promise<{ run: CliRun; link: URL; approval: Approval; callback: { ok: boolean; error?: string } }> {
   const stderr: string[] = [];
   const output = { text: "" };
@@ -795,7 +797,7 @@ async function hubRun(
   // An object, because the callback sets the flag after this function has read it.
   const command = { ended: false };
   const running = sudoCommand(
-    ["--reason", `e2e ${label}`, "--", ...argv],
+    ["--reason", `e2e ${label}`, ...args],
     cliDeps(rig, SESSION_USER, stderr, output),
   ).finally(() => {
     command.ended = true;
@@ -890,7 +892,7 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
   // the passkey stage, and the next approval then needs a retry.
   await check("the hub signs in with PKCE, and claude-rc sudo runs the ticket as root", async () => {
     const rig = new HubRig(sudo);
-    const { run, link, approval, callback } = await hubRun(owner, rig, "hub", ["id", "-un"]);
+    const { run, link, approval, callback } = await hubRun(owner, rig, "hub", ["--", "id", "-un"]);
     expect(link.href.startsWith(`${AUTHENTIK}/application/o/authorize/`), `the link is ${link.href}`);
     expect(link.searchParams.get("code_challenge_method") === "S256", `the link has no S256 challenge: ${link.href}`);
     expect((link.searchParams.get("code_challenge") ?? "").length === 43, "the link has no PKCE challenge");
@@ -915,18 +917,55 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
     );
   });
 
-  await check("a request near the 4096-byte limit shows on the page, is approved and runs", async () => {
+  await check("a request near the 5632-byte limit shows on the page, is approved and runs", async () => {
     const program = "/usr/bin/true";
-    const probe = Buffer.from(await node.request([program, "x".repeat(3800)]), "base64url").length;
-    const long = "x".repeat(3800 + 4000 - probe);
+    const probe = Buffer.from(await node.request([program, "x".repeat(5000)]), "base64url").length;
+    const long = "x".repeat(5000 + 5600 - probe);
     const size = Buffer.from(await node.request([program, long]), "base64url").length;
-    expect(size >= 3990 && size <= 4010, `the request is ${size} bytes, not about 4000`);
+    expect(size >= 5590 && size <= 5610, `the request is ${size} bytes, not about 5600`);
     const rig = new HubRig(sudo);
-    const { run, link, approval, callback } = await hubRun(owner, rig, "long", [program, long]);
+    const { run, link, approval, callback } = await hubRun(owner, rig, "long", ["--", program, long]);
+    const sha = createHash("sha256").update(long).digest("hex");
     expect(approval.shown.includes(long), `the page does not show the long argument: ${short(approval.shown)}`);
+    expect(
+      approval.shown.includes(sha),
+      `the page does not show the SHA-256 of the argument: ${short(approval.shown)}`,
+    );
     expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
     expect(run.code === 0, `claude-rc sudo gave ${run.code}: ${run.stderr.join(" | ")}`);
     await audited(node, link.searchParams.get("nonce") ?? "");
+  });
+
+  await check("--script shows the script as numbered lines, and the approved script runs as root", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "e2e-script-"));
+    const file = join(folder, "fix.sh");
+    const script = 'set -euo pipefail\nwho="$(id -un)"\necho "ran as $who in <$(pwd)>"\n';
+    writeFileSync(file, script);
+
+    try {
+      const rig = new HubRig(sudo);
+      const { run, link, approval, callback } = await hubRun(owner, rig, "script", ["--script", file]);
+      const sha = createHash("sha256").update(script).digest("hex");
+      expect(
+        approval.shown.includes("argument 3, below"),
+        `the command does not name the script: ${short(approval.shown)}`,
+      );
+      expect(
+        approval.shown.includes(`4 lines, ${Buffer.byteLength(script)} bytes, SHA-256 ${sha}`),
+        `no script header: ${short(approval.shown)}`,
+      );
+      // The page text comes with each run of white space as one space, so `   3  echo` reads `3 echo` here.
+      expect(
+        approval.shown.includes('2 who="$(id -un)" 3 echo "ran as $who in <$(pwd)>" 4'),
+        `the line is not shown as it runs: ${approval.shown.slice(approval.shown.indexOf("Argument 3"))}`,
+      );
+      expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
+      expect(run.code === 0, `claude-rc sudo gave ${run.code}: ${run.stderr.join(" | ")}`);
+      expect(run.stdout.startsWith("ran as root in <"), `the script printed: ${JSON.stringify(run.stdout)}`);
+      await audited(node, link.searchParams.get("nonce") ?? "");
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   // Right after a valid approval in the same session: the regression case of the policy cache.
