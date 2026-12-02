@@ -77,32 +77,48 @@ const READY = {
   nodes: [{ host: "node1", enabled: true, sourceAddress: "10.0.0.2" }],
 };
 
+const SUDO = {
+  id: "s1",
+  nodeId: "node1",
+  requestId: "r1",
+  instanceId: "inst1",
+  createdAt: Date.now(),
+  expiresAt: Date.now() + 5 * 60_000,
+  link: "https://auth.example/authorize",
+};
+let sudoCalls: string[] = [];
+
 function showReady(
-  props: { target?: string | null; provisioner?: boolean; onclose?: () => void } = {},
+  props: { target?: string | null; provisioner?: boolean; onclose?: () => void; canAdmin?: boolean } = {},
   grants: unknown[] = [],
+  sudo: unknown[] = [],
 ) {
   statusAnswer = { status: 200, body: READY };
+  sudoCalls = [];
   vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
     const path = String(url);
+    if (path === "/api/sudo/requests") sudoCalls.push(path);
     const body =
-      path === "/api/ssh/status"
-        ? statusAnswer.body
-        : path === "/api/ssh/targets/box"
-          ? {
-              id: "box",
-              address: "a",
-              port: 22,
-              account: "root",
-              systemType: "linux",
-              nodes: ["node1"],
-              state: "draft",
-              notes: [],
-            }
-          : path === "/api/ssh/grants"
-            ? grants
-            : path === "/api/ssh/targets" || path === "/api/hosts"
-              ? []
-              : {};
+      path === "/api/sudo/requests"
+        ? sudo
+        : path === "/api/ssh/status"
+          ? statusAnswer.body
+          : path === "/api/ssh/targets/box"
+            ? {
+                id: "box",
+                address: "a",
+                port: 22,
+                account: "root",
+                systemType: "linux",
+                nodes: ["node1"],
+                state: "draft",
+                notes: [],
+              }
+            : path === "/api/ssh/grants"
+              ? grants
+              : path === "/api/ssh/targets" || path === "/api/hosts" || path === "/api/hosts/node1/instances"
+                ? []
+                : {};
     const code = path === "/api/ssh/status" ? statusAnswer.status : 200;
     return new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json" } });
   });
@@ -534,6 +550,28 @@ test("the Access requests header counts the pending requests, and shows no badge
   await vi.waitFor(() => expect(trigger("Access requests")).toBeDefined());
   await vi.waitFor(() => expect(document.body.textContent).toContain("No requests yet."));
   expect(trigger("Access requests").querySelector('[data-slot="badge"]')).toBeNull();
+});
+
+test("the Sudo requests card is absent for a non-admin, and the page never reads the sudo route", async () => {
+  for (const canAdmin of [false, undefined]) {
+    showReady({ canAdmin }, [], [SUDO]);
+    await vi.waitFor(() => expect(trigger("Access requests")).toBeDefined());
+    await vi.waitFor(() => expect(document.body.textContent).toContain("No requests yet."));
+    expect(sudoCalls).toEqual([]);
+    expect(document.body.textContent).not.toContain("Sudo requests");
+    expect(trigger("Access requests").querySelector('[data-slot="badge"]')).toBeNull();
+    for (const helper of open.splice(0)) helper();
+    document.body.innerHTML = "";
+  }
+});
+
+test("an admin sees the Sudo requests card, and a sudo request counts in the Access requests badge", async () => {
+  showReady({ canAdmin: true }, [SESSION_GRANT], [SUDO]);
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Sudo requests"));
+  expect(document.querySelector("[data-sudo]")).not.toBeNull();
+  await vi.waitFor(() =>
+    expect(trigger("Access requests").querySelector('[data-slot="badge"]')?.textContent?.trim()).toBe("2 pending"),
+  );
 });
 
 test("the owner's choice is remembered in the browser", async () => {

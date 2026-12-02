@@ -2,6 +2,7 @@ import { untrack } from "svelte";
 import { createQuery, type QueryClient } from "@tanstack/svelte-query";
 import type { Grant } from "./api";
 import { grantsQuery, statusQuery } from "./queries";
+import { sudoRequestsQuery } from "../sudo/queries";
 import { browserStorage, createSectionsModel } from "./sections.svelte";
 
 /** The sheet that the SSH page shows over the list: the wizard, the provisioner key card or the approval sheet. */
@@ -28,6 +29,8 @@ export function createSshPageModel(opts: {
   target: () => string | null;
   provisioner: () => boolean;
   onclose: () => void;
+  /** True for an admin: only then does the page read the sudo requests (the route is for admins). */
+  canAdmin?: () => boolean;
   storage?: Pick<Storage, "getItem" | "setItem">;
 }) {
   const { client } = opts;
@@ -39,6 +42,12 @@ export function createSshPageModel(opts: {
     () => grantsQuery(),
     () => client,
   );
+  // The sudo requests that wait (admin only). They share the query of the Sudo requests card, so they cost no call.
+  const sudo = createQuery(
+    () => ({ ...sudoRequestsQuery(), enabled: opts.canAdmin?.() === true }),
+    () => client,
+  );
+  const sudoIds = $derived((Array.isArray(sudo.data) ? sudo.data : []).map((request) => request.id).sort());
   // Flips once, when the first answer (or error) of the grants comes. A refetch never changes it.
   const grantsReady = $derived(!grants.isPending);
 
@@ -85,7 +94,7 @@ export function createSshPageModel(opts: {
     needs: () => {
       const id = opts.target();
       return [
-        { section: "requests", token: pendingIds.join(",") },
+        { section: "requests", token: [...pendingIds, ...sudoIds.map((id) => `sudo:${id}`)].join(",") },
         { section: "targets", token: id ? `${id}${opts.provisioner() ? "/provisioner" : ""}` : "" },
       ];
     },
@@ -119,9 +128,9 @@ export function createSshPageModel(opts: {
     get nodeCount() {
       return nodeCount;
     },
-    /** The count for the badge of Access requests. */
+    /** The count for the badge of Access requests: the pending grants and, for an admin, the sudo requests. */
     get pendingRequests() {
-      return pendingIds.length;
+      return pendingIds.length + sudoIds.length;
     },
     /** Which accordion sections are open. */
     sections,

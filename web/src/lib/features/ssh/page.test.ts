@@ -32,13 +32,22 @@ let grants: { status: number; body: unknown };
 let hold: boolean;
 let release: (() => void) | null;
 let status: unknown;
+let sudo: unknown[];
+let sudoCalls: string[];
 beforeEach(() => {
+  sudo = [];
+  sudoCalls = [];
   grants = { status: 200, body: [] };
   hold = false;
   release = null;
   status = { setUp: true, method: "passphrase", nodes: [] };
   vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
     const path = String(url);
+
+    if (path === "/api/sudo/requests") {
+      sudoCalls.push(path);
+      return new Response(JSON.stringify(sudo), { status: 200 });
+    }
 
     if (path === "/api/ssh/grants") {
       const answer = grants;
@@ -60,7 +69,7 @@ const closed = () => {
   };
 };
 
-function mount(link: { target: string | null; provisioner: boolean }, storage = closed()) {
+function mount(link: { target: string | null; provisioner: boolean }, storage = closed(), canAdmin = false) {
   const client = new QueryClient();
   const props = reactive(link);
   const onclose = vi.fn();
@@ -70,6 +79,7 @@ function mount(link: { target: string | null; provisioner: boolean }, storage = 
       target: () => props.target,
       provisioner: () => props.provisioner,
       onclose,
+      canAdmin: () => canAdmin,
       storage,
     }),
   );
@@ -228,6 +238,21 @@ describe("ssh page model", () => {
     await vi.waitFor(() => expect(page.model.sections.open).toEqual(["requests"]));
     expect(page.model.pendingRequests).toBe(2);
     page.dispose();
+  });
+
+  test("a sudo request opens Access requests and counts for an admin, and never for a non-admin", async () => {
+    sudo = [{ id: "s1" }];
+    const admin = mount({ target: null, provisioner: false }, closed(), true);
+    await vi.waitFor(() => expect(admin.model.sections.open).toEqual(["requests"]));
+    expect(admin.model.pendingRequests).toBe(1);
+    admin.dispose();
+    const other = mount({ target: null, provisioner: false });
+    await loaded(other.client);
+    flushSync();
+    expect(other.model.sections.open).toEqual([]);
+    expect(other.model.pendingRequests).toBe(0);
+    other.dispose();
+    expect(sudoCalls.length).toBe(1);
   });
 
   test("a target link opens Targets at once", () => {
