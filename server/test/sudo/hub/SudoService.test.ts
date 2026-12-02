@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { HostClient } from "../../../src/hosts";
 import type { PushMessage } from "../../../src/push";
 import { SudoService } from "../../../src/sudo/hub/SudoService";
-import type { SudoServiceDeps } from "../../../src/sudo/hub/SudoService";
+import type { SudoExchange } from "../../../src/sudo/hub/SudoService";
 
 const NOW = 1_800_000_000_000;
 const REDIRECT = "https://rc.example.com/sudo/callback";
@@ -21,13 +21,13 @@ interface Call {
   json: unknown;
 }
 
-function setup(options: { off?: boolean; status?: (path: string) => number; exchange?: SudoServiceDeps["oidc"] } = {}) {
+function setup(options: { off?: boolean; status?: (path: string) => number; exchange?: SudoExchange } = {}) {
   let now = NOW;
   const calls: Call[] = [];
   const pushes: PushMessage[] = [];
   const audit: string[] = [];
   const timers: { fn: () => void; at: number; cleared: boolean }[] = [];
-  const exchanges: { state: string; nonce: string | undefined; verifier: string | undefined }[] = [];
+  const exchanges: { url: string; state: string; nonce: string | undefined; verifier: string | undefined }[] = [];
   const status = options.status ?? (() => 204);
 
   const clientFor = (node: string): HostClient => ({
@@ -56,9 +56,10 @@ function setup(options: { off?: boolean; status?: (path: string) => number; exch
                 ),
               ),
             exchange:
-              options.exchange?.exchange ??
-              ((_config, _url, checks) => {
+              options.exchange ??
+              ((_config, callbackUrl, checks) => {
                 exchanges.push({
+                  url: callbackUrl.href,
                   state: checks.expectedState,
                   nonce: checks.expectedNonce,
                   verifier: checks.pkceCodeVerifier,
@@ -148,7 +149,7 @@ describe("SudoService request", () => {
     expect(rig.pushes[0]).toMatchObject({
       title: "Sudo approval requested",
       body: "nas on work: install",
-      url: entry.link,
+      url: "/sudo/open/id1",
       tag: "sudo-id1",
     });
   });
@@ -157,11 +158,15 @@ describe("SudoService request", () => {
     const rig = setup();
     await rig.request();
     const [entry] = rig.service.list();
-    // The link holds the request as the OIDC nonce, as it must. Nothing else of the push does.
-    const bodyOfPush = JSON.stringify({ ...rig.pushes[0], url: "" });
-    expect(bodyOfPush).not.toContain(SECRET_ARG);
-    expect(bodyOfPush).not.toContain(goodNonce());
-    expect(JSON.stringify({ ...entry, link: "" })).not.toContain(goodNonce());
+    const pushText = JSON.stringify(rig.pushes[0]);
+    expect(pushText).not.toContain(SECRET_ARG);
+    expect(pushText).not.toContain(goodNonce());
+    expect(rig.pushes[0]?.url).toBe("/sudo/open/id1");
+    expect(rig.service.link("id1")).toBe(entry.link);
+    expect(rig.service.link("nope")).toBeUndefined();
+    // The link of the entry holds the request as the OIDC nonce, as it must. Nothing else of the entry does.
+    const { link: _link, ...rest } = entry;
+    expect(JSON.stringify(rest)).not.toContain(goodNonce());
     expect(Object.keys(entry).sort()).toEqual(
       ["createdAt", "expiresAt", "id", "instanceId", "link", "nodeId", "requestId"].sort(),
     );
@@ -252,6 +257,7 @@ describe("SudoService callback", () => {
     });
     expect(rig.exchanges).toHaveLength(1);
     expect(rig.exchanges[0]?.state).toBe("id1");
+    expect(rig.exchanges[0]?.url).toBe(`${REDIRECT}?state=id1&code=c`);
     expect(rig.exchanges[0]?.nonce).toBe(goodNonce());
     expect(rig.exchanges[0]?.verifier).toBeTruthy();
     expect(rig.service.list()).toEqual([]);
@@ -262,14 +268,18 @@ describe("SudoService callback", () => {
     expect(again).toEqual({ ok: false, error: "unknown or finished request" });
   });
 
+  test("the exchange gets the configured redirect address, whatever origin the request came on", async () => {
+    const rig = setup();
+    await rig.request();
+    const result = await rig.service.callback(new URL("http://127.0.0.1:8080/sudo/callback?state=id1&code=c"));
+    expect(result).toEqual({ ok: true });
+    const exchanged = new URL(rig.exchanges[0]?.url ?? "");
+    expect(exchanged.origin + exchanged.pathname).toBe(REDIRECT);
+    expect(exchanged.search).toBe("?state=id1&code=c");
+  });
+
   test("a failed code exchange ends the request", async () => {
-    const rig = setup({
-      exchange: {
-        redirectUri: REDIRECT,
-        discover: () => Promise.reject(new Error("unused")),
-        exchange: () => Promise.reject(new Error("bad code")),
-      },
-    });
+    const rig = setup({ exchange: () => Promise.reject(new Error("bad code")) });
     await rig.request();
     const result = await rig.service.callback(new URL(`${REDIRECT}?state=id1&code=c`));
     expect(result).toEqual({ ok: false, error: "the sign-in failed" });

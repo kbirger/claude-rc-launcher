@@ -27,6 +27,7 @@ export const NOT_SET_UP = "sudo approval is not set up on the hub";
 const NOT_VALID = "the request is not valid";
 const UNKNOWN = "unknown or finished request";
 const GONE = "the requester is gone";
+const NO_TICKET = "the node did not take the ticket";
 
 /** `authorizationCodeGrant` of openid-client, narrowed to what the service needs. Tests give a fake. */
 export type SudoExchange = (
@@ -104,6 +105,13 @@ export class SudoService {
     return this.pending.list();
   }
 
+  /** The authentik link of a pending request, for the redirect of the push. `undefined` when it is unknown or not ready. */
+  link(id: string): string | undefined {
+    const entry = this.pending.get(id);
+    if (!entry || entry.pending.link === "") return undefined;
+    return entry.pending.link;
+  }
+
   /** The node lost its stream: it cannot get a ticket any more. */
   onNodeOffline(hostId: string): void {
     this.endWhere((entry) => entry.pending.nodeId === hostId, "the node went offline");
@@ -130,8 +138,12 @@ export class SudoService {
     let token: string | undefined;
 
     try {
-      const tokens = await oidc.exchange(await oidc.discover(), url, {
-        expectedState: state,
+      // openid-client takes the redirect_uri of the token request from this URL. Behind a proxy the request URL has
+      // another origin, so the URL is the configured redirect address with the query of the request.
+      const callbackUrl = new URL(oidc.redirectUri);
+      callbackUrl.search = url.search;
+      const tokens = await oidc.exchange(await oidc.discover(), callbackUrl, {
+        expectedState: entry.pending.id,
         expectedNonce: entry.nonce,
         pkceCodeVerifier: entry.codeVerifier,
       });
@@ -160,8 +172,8 @@ export class SudoService {
       return { ok: false, error: GONE };
     }
 
-    await this.end(entry, "the node did not take the ticket");
-    return { ok: false, error: "the node could not be reached" };
+    await this.end(entry, NO_TICKET);
+    return { ok: false, error: NO_TICKET };
   }
 
   /** The hub stops: every entry is rejected, so that no session waits for a hub that is gone. */

@@ -18,7 +18,7 @@ describe("sudoRequestMessage", () => {
     expect(sudoRequestMessage(pending({ reason: "install" }), "nas", "work")).toEqual({
       title: "Sudo approval requested",
       body: "nas on work: install",
-      url: "https://auth.example.com/authorize?x=1",
+      url: "/sudo/open/p1",
       tag: "sudo-p1",
       sudoRequestId: "p1",
     });
