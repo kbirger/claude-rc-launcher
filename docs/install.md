@@ -146,6 +146,43 @@ sudo claude-rc-launcher elevate remove
 
 `status` prints each file with its mode and owner, the node name, the key id and whether `visudo -c` passes. It exits with 1 when a file is missing or wrong. `remove` deletes the sudoers file, then the configuration, then the helper. It keeps `/var/lib/claude-rc-elevate`. The folder holds no secret, and it keeps the list of used numbers, so a remove and a new install within the life of a ticket cannot replay a used ticket. Delete the folder by hand if you want it gone.
 
+### Authentik and sudo flags of the install script
+
+`install-binary.sh --service` can also run the authentik setup and the sudo setup in the same call. The script runs these steps after the sshd drop-in and before it checks that the service is ready. It checks all flags before it installs anything.
+
+On a hub, give the address of authentik, the address of the hub and the API token of an authentik admin:
+
+```sh
+export AUTHENTIK_TOKEN=<api token>
+sudo -E deploy/install-binary.sh --service \
+  --authentik-url https://auth.example.com --public-url https://rc.example.com \
+  --admin-user alex --sudo --sudo-user alice
+```
+
+- `--authentik-url` runs `claude-rc-launcher authentik-setup --public-url <url> --apply --write-hub-config <config dir>` with `AUTHENTIK_URL` set. It needs `--public-url`. `--admin-user` is optional.
+- The token comes from `AUTHENTIK_TOKEN` in the environment only. It is never an argument, and the script does not print it. It stays out of `set -x` output. The script gives it to the authentik setup and to no other command. Without the token, the script stops with `set AUTHENTIK_TOKEN in the environment`. `sudo` removes most variables, so use `sudo -E` or `sudo env AUTHENTIK_TOKEN=...`. The second form puts the token into the process list for a moment, so prefer `-E`.
+- `--sudo` also makes the sudo application in authentik. The setup prints `sudo issuer: <url>`, `sudo client id: <id>` and `sudo key fingerprint: <hex>`. The script needs all three lines. If one is missing, the script stops with an error.
+- `--sudo-user <name>` names a session user on the hub host. Repeat the flag for more users. With at least one, the script runs `elevate install` for the hub host with the three printed values. Without one, the script skips that step and prints the `elevate install` command to run later.
+- `--sudo-approver <name>` names an authentik user who can approve. Repeat the flag for more users. The default is the `--admin-user` value.
+- If the authentik setup or the elevate install fails, the script stops with exit code 1. The authentik setup is safe to run again.
+
+On a node, give the values that the setup on the hub printed:
+
+```sh
+sudo deploy/install-binary.sh --service --node \
+  --sudo --sudo-issuer https://auth.example.com/application/o/claude-rc-sudo/ --sudo-client-id <client id> \
+  --sudo-user alice --sudo-approver alex --sudo-key-fingerprint <hex>
+```
+
+- `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. They pass to `claude-rc-launcher elevate install`. A missing value stops the script with exit code 2.
+- A `--sudo-*` flag without `--sudo` is an error. A hub refuses `--sudo-issuer`, `--sudo-client-id` and the two key flags, because it takes them from the setup output.
+
+Add `--interactive` to answer questions instead. On a hub, the script asks `Set up authentik now? [y/N]`, then the address of authentik, the address of the hub, the admin user and the token. It reads the token without an echo. Then it asks `Set up sudo approval for sessions? [y/N]`. On a node, it asks `Set up sudo approval on this node? [y/N]` and the sudo values. A flag that you gave is not asked again. Without a terminal, the script stops with `--interactive needs a terminal`.
+
+`SKIP_SYSTEMCTL=1` does not skip these steps. The tests use a fake binary that records its arguments. The variables `AUTHENTIK_SETUP_TIMEOUT` (default 180) and `ELEVATE_TIMEOUT` (default 60) set the time limits in seconds. An older binary has no `authentik-setup` and no `elevate` command, and it starts the server instead. The time limit stops it, so the install does not hang.
+
+`claude-rc node setup` has the same `--sudo` flags for a node. Read [Command-line client](cli.md#sudo-approval-on-a-new-node).
+
 ## Windows node
 
 A Windows machine can be a node that a hub controls. It cannot be a hub. The service runs the node binary through
