@@ -8,7 +8,7 @@ export const SSH_OFF_MESSAGE = "SSH access is not turned on for this instance";
  * Sends one line to the control socket of the node and returns the answer line. The commands talk to the node of the
  * instance and not to the hub, so they need no login.
  */
-async function ask(control: string, message: object, token?: string): Promise<Record<string, unknown>> {
+export async function askControl(control: string, message: object, token?: string): Promise<Record<string, unknown>> {
   if (control.startsWith("\\\\.\\pipe\\")) return askPipe(control, token, message);
   let buffer = "";
 
@@ -53,6 +53,99 @@ async function ask(control: string, message: object, token?: string): Promise<Re
       throw new ExitError(typeof result.error === "string" ? result.error : "the node refused the request", 1);
 
     return result;
+  } finally {
+    socket.end();
+  }
+}
+
+/**
+ * Like `askControl`, for an op that answers with two lines (the `sudo` op). `onFirst` gets the first line when it is
+ * `{ok:true}`, for example to print a link. The result is the second line. A refusal in either line is an
+ * `ExitError` with the text of the node. Only a Unix socket: the `sudo` op exists on Linux nodes only.
+ */
+export async function askControlTwice(
+  control: string,
+  message: object,
+  onFirst: (first: Record<string, unknown>) => void,
+): Promise<Record<string, unknown>> {
+  let buffer = "";
+  let seen = 0;
+
+  let settle: (value: Record<string, unknown>) => void = () => {};
+
+  let fail: (error: Error) => void = () => {};
+
+  const answer = new Promise<Record<string, unknown>>((resolve, reject) => {
+    settle = resolve;
+    fail = reject;
+  });
+
+  /** Reads each complete line once. A bad or refused line ends the wait. */
+  const readLines = (connection: { end: () => void }) => {
+    for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+
+      let parsed: unknown;
+
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        fail(new ExitError("the node sent a bad answer", 1));
+        connection.end();
+        return;
+      }
+
+      if (typeof parsed !== "object" || parsed === null) {
+        fail(new ExitError("the node sent a bad answer", 1));
+        connection.end();
+        return;
+      }
+
+      const result = parsed as Record<string, unknown>;
+
+      if (result.ok !== true) {
+        fail(new ExitError(typeof result.error === "string" ? result.error : "the node refused the request", 1));
+        connection.end();
+        return;
+      }
+
+      seen += 1;
+
+      if (seen === 1) {
+        onFirst(result);
+        continue;
+      }
+
+      settle(result);
+      connection.end();
+      return;
+    }
+  };
+
+  const socket = await Bun.connect({
+    unix: control,
+    socket: {
+      open: (connection) => {
+        connection.write(`${JSON.stringify(message)}\n`);
+      },
+      data: (connection, chunk) => {
+        buffer += Buffer.from(chunk).toString("utf8");
+        readLines(connection);
+      },
+      close: () => {
+        fail(new ExitError("the node closed the connection", 1));
+      },
+      error: (_connection, error) => {
+        fail(error);
+      },
+    },
+  }).catch((error: unknown) => {
+    throw new ExitError(`cannot reach the SSH control socket ${control}: ${(error as Error).message}`, 1);
+  });
+
+  try {
+    return await answer;
   } finally {
     socket.end();
   }
@@ -107,7 +200,7 @@ export async function sshTargets(options: {
   token?: string;
   out: (line: string) => void;
 }): Promise<void> {
-  const answer = await ask(options.control, { op: "targets" }, options.token);
+  const answer = await askControl(options.control, { op: "targets" }, options.token);
   const targets = (answer.targets ?? []) as { id: string; account: string; address: string }[];
   if (targets.length === 0) options.out("no targets");
   for (const target of targets) options.out(`${target.id}  ${target.account}@${target.address}`);
@@ -123,7 +216,7 @@ export async function sshRequest(options: {
   out: (line: string) => void;
 }): Promise<void> {
   options.out("waiting for approval");
-  const answer = await ask(
+  const answer = await askControl(
     options.control,
     {
       op: "request",
