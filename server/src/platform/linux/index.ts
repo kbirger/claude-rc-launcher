@@ -15,6 +15,7 @@ import { clientsOf, createServiceUpdater } from "./update";
 import { realUpdateEnv } from "./updateenv";
 
 export { LINUX_CONFIG_DEFAULTS } from "./config";
+export { elevateMain } from "./elevatecommand";
 export { sshdDropinMain } from "./sshdcommand";
 
 /**

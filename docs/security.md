@@ -142,6 +142,31 @@ Dropbear has no `from=` flag, so no key line on a router has one. This holds for
 
 The router version is not yet tested on a real router. Read [Manual test of the router version](ssh-delegation.md#manual-test-of-the-router-version).
 
+## Sudo approval
+
+Sudo approval lets a session on a node run one command as root. The owner must approve that exact command on a phone with a passkey. Read [the node files](install.md#the-sudo-node-files) for the setup.
+
+The guarantee:
+
+- One approval runs one command, once. The command that runs is the command that the owner read on the approval page. This holds for the argument list, byte for byte.
+- Authentik signs the approval, and the hub does not. The hub carries the request and the answer. It cannot forge, widen or reuse an approval.
+- Each approval needs a new passkey tap. No approval is cached.
+- A ticket works only for one node, one session user and one run-as user. It is useless after one run or after its expiry.
+- The helper on the node checks the signature against a public key that is pinned in `/etc/claude-rc/elevate.json`. The key comes from authentik directly, and the operator confirms its fingerprint at the install.
+- The sudoers file allows only `claude-rc-elevate run *` for the listed session users. The `request` mode needs no sudo.
+- No claude-rc service needs root for this feature.
+
+These limits remain:
+
+- The hub can still start a session as root on a node whose service runs as root. It can also pick an old release for a remote update. Until those are closed, a compromised hub has other ways to root.
+- On a host where authentik runs next to the hub, an authentik writer token is on that machine. A compromised hub there can control authentik.
+- The ID token shows `amr: ["pwd"]` also after the passkey stage. The helper cannot see from the ticket that a passkey was used. It relies on the flow in authentik.
+- When a passkey answer fails, the authentik page asks again by itself. On a phone, this can become a stream of prompts.
+- The ticket does not bind the contents of files. If the owner approves `bash ./install.sh`, the command runs with whatever `install.sh` holds when it starts.
+- A program path that the session user can write is allowed. The page shows the path, and the owner decides.
+- A root user on a node can change the local syslog, so the audit line of the helper is not proof against root.
+- A user from LDAP or sssd cannot be a session user or a run-as user, because the helper reads `/etc/passwd` and `/etc/group` only.
+
 ## All security notes
 
 - The launcher typically runs as **root** (it must write unit files to `/etc/systemd/system`).

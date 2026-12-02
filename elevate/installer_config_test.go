@@ -1,0 +1,25 @@
+package main
+
+import (
+	"os"
+	"testing"
+)
+
+// TestLoadConfigOfTheInstaller reads the file that the TypeScript installer of the node wrote. The TypeScript test
+// sets ELEVATE_CONFIG_FILE. Without the variable the test is skipped, so a plain `go test` does not need it.
+func TestLoadConfigOfTheInstaller(t *testing.T) {
+	path := os.Getenv("ELEVATE_CONFIG_FILE")
+	if path == "" {
+		t.Skip("ELEVATE_CONFIG_FILE is not set")
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Node != "aihub" || len(cfg.Keys) != 1 || cfg.Keys[0].Kty != "EC" || cfg.Keys[0].Crv != "P-256" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+	if len(cfg.RunAs) != 2 || len(cfg.Approvers) != 1 || cfg.Path == "" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}
