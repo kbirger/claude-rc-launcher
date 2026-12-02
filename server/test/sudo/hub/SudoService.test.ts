@@ -324,6 +324,7 @@ describe("SudoService ends", () => {
 
   test("deny loses to an approval that is already in the code exchange", async () => {
     let finish: (value: { id_token: string }) => void = () => {};
+
     const rig = setup({
       exchange: () =>
         new Promise((resolve) => {

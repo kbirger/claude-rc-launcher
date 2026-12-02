@@ -201,14 +201,14 @@ describe("the SSH parts of a node on Linux", () => {
 
   test("turning sudo off sends the reason to the waiting session before the socket closes", async () => {
     const events = new NodeEvents();
-    const asked = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<undefined>();
     events.subscribe((event) => {
-      if (event.type === "sudo.request") asked.resolve();
+      if (event.type === "sudo.request") asked.resolve(undefined);
     });
     const { ssh } = build([instance(ID1, false, "alice", true)], { events });
     await ssh.start();
     let received = "";
-    const closed = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<undefined>();
     const client = await Bun.connect({
       unix: socketOf(ID1),
       socket: {
@@ -219,7 +219,7 @@ describe("the SSH parts of a node on Linux", () => {
           received += Buffer.from(chunk).toString("utf8");
         },
         close: () => {
-          closed.resolve();
+          closed.resolve(undefined);
         },
         error: () => {},
       },

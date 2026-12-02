@@ -39,7 +39,10 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
   "sudo requests are not set up on this node": [[CLI, '"sudo requests are not set up on this node"']],
   "this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>": [
-    [CLI, "`this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${"],
+    [
+      CLI,
+      "`this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${",
+    ],
   ],
   "sudo approval is not set up on the hub": [[HUB, '"sudo approval is not set up on the hub"']],
   "the request is not valid": [[HUB, '"the request is not valid"']],

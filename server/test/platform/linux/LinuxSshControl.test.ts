@@ -185,6 +185,7 @@ describe("LinuxSshControl", () => {
 
   test("a stop right after a sudo request fails still sends the failure line first", async () => {
     let fail: (error: Error) => void = () => {};
+
     const { control, socketPath } = await setup({
       allow: { ssh: false, sudo: true },
       sudo: (_input, onLink) => {
