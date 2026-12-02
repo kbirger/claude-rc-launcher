@@ -79,6 +79,7 @@ export function fakeAuthentik(
     : ["default-provider-authorization-implicit-consent", "default-provider-invalidation-flow"].map((slug) => ({
         slug,
         pk: `flow-${slug}`,
+        policybindingmodel_ptr_id: `pbm-${slug}`,
       }));
   // Objects that the API lists, creates and changes by pk in the same way. Each list filters by name and target.
   const collections: Record<string, Json[]> = {
@@ -121,7 +122,9 @@ export function fakeAuthentik(
         return Promise.resolve(out(200, listBy(items, url.searchParams, ["name", "target"])));
 
       if (item === collection && method === "POST") {
-        const entry = { pk: uuid(), ...body };
+        // A flow stage binding has its own pk. Its policies bind to the id of its policy binding model, as in authentik.
+        const pointer = collection === "/api/v3/flows/bindings/" ? { policybindingmodel_ptr_id: uuid() } : {};
+        const entry = { pk: uuid(), ...pointer, ...body };
         items.push(entry);
         return Promise.resolve(out(201, entry));
       }
@@ -194,7 +197,7 @@ export function fakeAuthentik(
       return Promise.resolve(out(200, list(flows, url.searchParams, "slug")));
 
     if (item === "/api/v3/flows/instances/" && method === "POST") {
-      const entry = { pk: uuid(), ...body };
+      const entry = { pk: uuid(), policybindingmodel_ptr_id: uuid(), ...body };
       flows.push(entry);
       return Promise.resolve(out(201, entry));
     }
@@ -226,6 +229,17 @@ export function fakeAuthentik(
     if (gm && method === "PATCH") return Promise.resolve(out(200, Object.assign(gm, body)));
     if (gm && item.endsWith("/add_user/") && method === "POST")
       return Promise.resolve((gm.users?.push(body.pk), out(204)));
+    // Authentik 2026.8.4 refuses a target that is not the id of a policy binding model: an application pk, or the
+    // `policybindingmodel_ptr_id` of a flow or a flow stage binding. The pk of a flow or a stage binding gets 400.
+    const policyTargets = new Set<unknown>([
+      ...apps.map((json) => json.pk),
+      ...[...flows, ...collections["/api/v3/flows/bindings/"]].map((json) => json.policybindingmodel_ptr_id),
+    ]);
+    const target = url.searchParams.get("target");
+    if (item === "/api/v3/policies/bindings/" && method === "GET" && target !== null && !policyTargets.has(target))
+      return Promise.resolve(
+        out(400, { target: ["Select a valid choice. That choice is not one of the available choices."] }),
+      );
     if (item === "/api/v3/policies/bindings/" && method === "GET")
       return Promise.resolve(
         out(200, {

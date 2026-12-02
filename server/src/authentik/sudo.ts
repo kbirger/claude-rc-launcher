@@ -154,6 +154,16 @@ async function targeting(ctx: Ctx, what: string, path: string, pk: Pk): Promise<
 const POLICY_BINDINGS = "/api/v3/policies/bindings/";
 
 /**
+ * The target id of the policies of an object. A flow and a flow stage binding have their own pk, and their policies bind
+ * to `policybindingmodel_ptr_id`. Authentik answers 400 to a policy binding filter on their pk. An application has no
+ * such field, because its pk is that id.
+ */
+const policyTarget = (json: Json): Pk | undefined => {
+  const pointer = json.policybindingmodel_ptr_id;
+  return typeof pointer === "string" ? pointer : json.pk;
+};
+
+/**
  * The prompt stage first, then the passkey. Never a policy on the flow or on a stage binding: authentik caches those
  * results, and a denying policy on the prompt binding would drop the page that shows the command. Such a policy, another
  * stage, or a stage bound twice is reported and left in place.
@@ -174,15 +184,17 @@ async function ensureFlowBindings(
       `${where} has a policy binding for ${describeBinding(json, "a known object")}. Authentik caches such results, so the sudo flow must have none. Remove it in authentik`,
     );
 
-  if (flow?.pk !== undefined) for (const json of await policies(flow.pk)) cached(`the flow "${flowSlug}"`, json);
+  const flowTarget = flow ? policyTarget(flow) : undefined;
+  if (flowTarget !== undefined) for (const json of await policies(flowTarget)) cached(`the flow "${flowSlug}"`, json);
 
   for (const json of bound) {
     if (!ours.has(json.stage as Pk))
       ctx.problems.push(
         `the flow "${flowSlug}" has another stage. It must hold only the sudo prompt and the passkey, so remove the other stage in authentik`,
       );
-    if (json.pk !== undefined)
-      for (const policy of await policies(json.pk)) cached(`a stage binding of the flow "${flowSlug}"`, policy);
+    const bindingTarget = policyTarget(json);
+    if (bindingTarget !== undefined)
+      for (const policy of await policies(bindingTarget)) cached(`a stage binding of the flow "${flowSlug}"`, policy);
   }
 
   for (const { name, stage, order } of stages) {
