@@ -21,6 +21,7 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 1. Decide the full command first. Ask for it once. Run \`claude-rc sudo --reason "<why>" -- <program> <arguments>\`. Add \`--runas <user>\` to run it as another user. The default is root.
 2. The command prints \`waiting for approval: <link>\` on stderr and waits for the owner. It can wait for many minutes. Run it in the background with the run_in_background option of the Bash tool. Tell the owner in plain words that a command is waiting for approval. Give the link and the command.
 3. After the owner approves, the command runs on the node. Its output comes on stdout. The exit code of \`claude-rc sudo\` is the exit code of the command. Read both when it ends.
+4. When the command does not run, a message from the table below comes on stderr and the exit code is 1. This is also true for a refusal of the helper or of \`sudo\` after the approval. A wrong call of \`claude-rc sudo\` gives exit code 2 and the usage.
 
 ## How the command runs
 
@@ -44,17 +45,30 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 | \`waiting for approval: <link>\` | The request is open. The owner has not answered yet. Wait. |
 | \`the owner refused\` | The owner refused the command. Report it and stop. Do not ask again. |
 | \`the request expired\` | The owner did not answer in time. Report it. Ask again only if the owner agrees. |
-| \`no answer from the hub\` | The hub did not answer. Report it and stop. |
+| \`no answer from the hub\` | The hub did not answer in 11 minutes. Report it and stop. |
+| \`the hub connection was lost\` | The hub restarted, or the node lost its link to the hub. The request is gone. Ask again only if the owner agrees. |
+| \`the hub restarted\` | The hub restarted. The request is gone. Ask again only if the owner agrees. |
+| \`the node went offline\` | The hub lost its link to the node. The request is gone. Ask again only if the owner agrees. |
+| \`the node closed the connection\` | The node stopped, or the owner changed a setting of this instance while the request waited. The request is gone. Ask again only if the owner agrees. |
+| \`cannot reach the SSH control socket <path>: <error>\` | The node does not serve the socket of this instance now. Tell the owner. |
 | \`sudo requests are off for this instance\` | Tell the owner to turn on sudo requests for this instance. |
 | \`sudo requests are not set up on this node\` | This is a problem on the side of the owner. Tell the owner. |
+| \`this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>\` | The sudoers file has no line for this user. Nothing went to the owner. Give the message to the owner. |
 | \`sudo approval is not set up on the hub\` | This is a problem on the side of the owner. Tell the owner. |
+| \`the request is not valid\` | The hub refused the request. The clock of the node can be wrong. Tell the owner. |
+| \`the sign-in link could not be made\` | The hub could not reach authentik. Tell the owner. |
+| \`the link could not be sent to the node\` | The hub could not give the link to the node. Tell the owner. |
 | \`the sign-in failed\` | The approval sign-in of the owner failed. Tell the owner. |
+| \`the node did not take the ticket\` | The owner approved, but the hub could not give the ticket to the node. Nothing ran. Tell the owner. |
+| \`the node sent a bad answer\` | Nothing ran. Tell the owner. |
+| \`the ticket does not match this request\` | The node gave a ticket for another request. Nothing ran. Tell the owner. |
 | \`the instance stopped sudo requests\` | The owner turned sudo requests off while the request waited. Stop. |
-| \`the node went offline\` | The node lost its link to the hub. The request is gone. Ask again only if the owner agrees. |
-| \`the hub restarted\` | The hub restarted. The request is gone. Ask again only if the owner agrees. |
-| \`the requester is gone\` | The request ended because the instance that asked was gone. Stop. |
-| \`program not found: <name>\` | The program is not on the fixed PATH. Use its absolute path. |
-| \`the command is too long: ...\` | The command is over 4096 bytes. Shorten it or put it into a file. |
+| \`claude-rc-elevate gave an answer that is not a request\` | The helper on the node is broken. Tell the owner. |
+| \`claude-rc-elevate: program not found: <name>\` | The program is not on the fixed PATH. Use its absolute path. |
+| \`claude-rc-elevate: the command is too long: ...\` | The command is over 4096 bytes. Shorten it or put it into a file. |
+| \`claude-rc-elevate: config: ...\` | The helper cannot read its settings. Tell the owner. |
+| \`claude-rc-elevate: ticket: ...\` | The helper refused the ticket after the approval. Nothing ran. Report the message to the owner. Do not ask again in a loop. |
+| \`sudo: a password is required\` | The sudoers line for this user is gone. Nothing ran. Tell the owner. |
 | \`claude-rc sudo works only on Linux nodes\` | This node is not a Linux node. Root commands are not available here. |
 `;
 
