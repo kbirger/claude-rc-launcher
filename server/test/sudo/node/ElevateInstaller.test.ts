@@ -11,6 +11,8 @@ import {
   ELEVATE_HELPER_PATH,
   ELEVATE_STATE_DIR,
   ELEVATE_SUDOERS_PATH,
+  elevateConfigText,
+  sudoersText,
 } from "../../../src/sudo";
 import type { ElevateInstallOptions } from "../../../src/sudo";
 import { FakeElevate, makeKey, makeRsaKey, sha256Hex, text } from "./fakeelevate";
@@ -131,6 +133,23 @@ describe("ElevateInstaller.install", () => {
       `svc-user$ ALL=(root) NOPASSWD: ${ELEVATE_HELPER_PATH} run *`,
     ]);
     expect(machine.visudoSaw).toEqual([sudoers]);
+  });
+
+  test("install writes exactly the texts of elevateConfigText and sudoersText", async () => {
+    const { machine, installer, ui } = setup();
+    await installer.install(options({ users: ["alice", "bob_2"] }), ui);
+    const config = elevateConfigText({
+      node: "node-1",
+      issuer: ISSUER,
+      clientId: "sudo-client",
+      key: { kid: "kid-a", kty: "EC", crv: "P-256", x: key.x, y: key.y },
+      approvers: ["boss"],
+      runAs: ["root"],
+    });
+    expect(text(machine.files.get(ELEVATE_CONFIG_PATH)?.data)).toBe(config);
+    const sudoers = sudoersText(["alice", "bob_2"]);
+    expect(text(machine.files.get(ELEVATE_SUDOERS_PATH)?.data)).toBe(sudoers);
+    expect(sudoers.startsWith("# Managed by claude-rc-launcher.")).toBe(true);
   });
 
   test("the temporary name of the sudoers file holds a dot, so sudo ignores it", async () => {
