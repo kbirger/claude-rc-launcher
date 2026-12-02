@@ -130,6 +130,7 @@ The exit codes are: 0 for success, 1 for an error, and 2 for a login that you mu
 |---|---|
 | `ssh targets` | Run in a session: list the targets that the instance can ask for. |
 | `ssh request <target> [--minutes <n>] [--reason <text>]` | Run in a session: ask the owner for SSH access, wait for the approval, and print the `ssh` command. |
+| `sudo [--reason <text>] [--runas <user>] -- <command> [<argument>...]` | Run in a session: ask the owner to approve one command, wait, then run it as root. See [Run one command as root](#run-one-command-as-root). |
 | `ssh target add <id> --type <t> --account <user> --node <ids> (--address <host> --identity <file> \| --managed <host id>) [--port <n>] [--key-file <name>] [--fingerprint <f>] [--provisioner] [--no-test]` | Add a target. Needs the `admin` role. |
 | `ssh target update <id> --node <id>[,<id>...] [--yes]` | Replace the nodes of a target. With a provisioner, wait for one approval. Needs the `admin` role. |
 | `ssh target provisioner <id> --identity <file> [--fingerprint <f>] [--no-test]` | Install the provisioner key on an external target, or install it again. Needs the `admin` role. |
@@ -256,6 +257,26 @@ claude-rc ssh target update slon --node local,pi
 - The command can stop before the end, for example after a wrong passphrase or after 10 minutes. Then the request still waits on the hub. Approve or deny it on the page.
 
 The CLI has no retire command. Retire a target with a provisioner on the web page.
+
+## Run one command as root
+
+The command `sudo` asks the owner to approve one command and then runs it as root. It runs inside a session of an instance that has Allow sudo requests on. It works only on Linux nodes. It needs no login and no hub address. It talks to the node through the socket in `CLAUDE_RC_SSH_CONTROL`.
+
+```sh
+claude-rc sudo --reason "restart the web server" -- systemctl restart nginx
+claude-rc sudo --runas postgres -- psql -c "select 1"
+```
+
+Put `--` before the command. Everything after it is the command and its arguments, so flags there go to the command. `--reason` shows a short text to the owner. `--runas` runs the command as another user instead of root. The owner must allow that user.
+
+The command works in these steps:
+
+1. It asks the helper `/usr/local/libexec/claude-rc-elevate` to build a request for the command.
+2. It sends the request to the node and prints `waiting for approval: <link>` on stderr.
+3. The owner opens the link and approves or denies.
+4. After the approval, it runs the command through `sudo -n` and the helper. The command uses the input and output of `claude-rc sudo`. The exit code of `claude-rc sudo` is the exit code of the command.
+
+All messages from `claude-rc sudo` itself go to stderr, so stdout holds only the output of the command. A refusal prints the reason and exits with code 1. Examples are `the owner refused` and `the request expired`. A wrong call exits with code 2 and prints the usage. If the helper file is missing, the command prints `sudo requests are not set up on this node`. Outside a session that has Allow sudo requests on, it prints `sudo requests are off for this instance`.
 
 ## Instance settings
 
