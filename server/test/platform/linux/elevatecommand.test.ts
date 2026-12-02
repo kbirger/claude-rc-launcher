@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { jwkFingerprint } from "../../../src/authentik";
 import { parseElevateInstall, runElevateCommand } from "../../../src/platform/linux/elevatecommand";
-import { ElevateInstaller, ELEVATE_CONFIG_PATH, ELEVATE_SUDOERS_PATH } from "../../../src/sudo";
+import { ElevateInstaller, ELEVATE_CONFIG_PATH, ELEVATE_STATE_DIR, ELEVATE_SUDOERS_PATH } from "../../../src/sudo";
 import { FakeElevate, makeKey } from "../../sudo/node/fakeelevate";
 
 const key = makeKey("kid-a");
@@ -146,13 +146,25 @@ describe("runElevateCommand", () => {
     expect(result.machine.log).toEqual([]);
   });
 
-  test("remove exits 0 and names what it removed", async () => {
+  test("remove exits 0, names what it removed and says that it kept the state folder", async () => {
     const fixture = setup();
     await run(["install", ...INSTALL_ARGS], {}, fixture);
     const result = await run(["remove"], {}, fixture);
     expect(result.code).toBe(0);
     expect(result.out.join("\n")).toContain(`removed ${ELEVATE_SUDOERS_PATH}`);
-    expect(fixture.machine.paths()).toEqual([]);
+    const kept = result.out.filter((line) => line.startsWith("kept "));
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toContain(ELEVATE_STATE_DIR);
+    expect(fixture.machine.paths()).toEqual([ELEVATE_STATE_DIR]);
+  });
+
+  test("status prints a wrong file type", async () => {
+    const fixture = setup();
+    await run(["install", ...INSTALL_ARGS], {}, fixture);
+    fixture.machine.statOf.set(ELEVATE_SUDOERS_PATH, { kind: "link", mode: 0o440, uid: 0 });
+    const result = await run(["status"], {}, fixture);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain(`${ELEVATE_SUDOERS_PATH}: mode 440 owner root (a link)`);
   });
 
   test("remove on a clean machine says there is nothing to remove", async () => {

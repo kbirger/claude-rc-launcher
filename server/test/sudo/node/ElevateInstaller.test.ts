@@ -1,6 +1,6 @@
 /* eslint-disable id-length -- x and y are the member names of an EC JWK */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jwkFingerprint } from "../../../src/authentik";
@@ -328,10 +328,85 @@ describe("ElevateInstaller.install, the helper", () => {
   test("a release build downloads the helper of its own tag and checks SHA256SUMS", async () => {
     const { machine, installer, ui } = setup("1.2.3");
     const base = "https://github.com/kbirger/claude-rc-launcher/releases/download/v1.2.3";
-    machine.web.set(`${base}/claude-rc-elevate-linux-amd64`, HELPER_BYTES);
-    machine.web.set(`${base}/SHA256SUMS`, `${sha256Hex(HELPER_BYTES)}  claude-rc-elevate-linux-amd64\n`);
+    machine.web.set(`${base}/claude-rc-elevate-linux-x64`, HELPER_BYTES);
+    machine.web.set(`${base}/SHA256SUMS`, `${sha256Hex(HELPER_BYTES)}  claude-rc-elevate-linux-x64\n`);
     await installer.install(options({ helperFile: undefined }), ui);
     expect(machine.files.get(ELEVATE_HELPER_PATH)?.data).toEqual(HELPER_BYTES);
+  });
+
+  test("the asset names are the ones that scripts/ci/compile-binaries.sh publishes", async () => {
+    for (const [cpu, asset] of [
+      ["x64", "claude-rc-elevate-linux-x64"],
+      ["arm64", "claude-rc-elevate-linux-arm64"],
+    ] as const) {
+      const { machine, installer, ui } = setup("1.2.3");
+      machine.cpu = cpu;
+      const base = "https://github.com/kbirger/claude-rc-launcher/releases/download/v1.2.3";
+      machine.web.set(`${base}/${asset}`, HELPER_BYTES);
+      machine.web.set(`${base}/SHA256SUMS`, `${sha256Hex(HELPER_BYTES)}  ${asset}\n`);
+      await installer.install(options({ helperFile: undefined }), ui);
+      expect(machine.fetched).toContain(`${base}/${asset}`);
+    }
+  });
+
+  test("a test build downloads from its own release", async () => {
+    const { machine, installer, ui } = setup("0.36.0-test.featx.abc1234");
+    const base = "https://github.com/kbirger/claude-rc-launcher/releases/download/v0.36.0-test.featx.abc1234";
+    machine.web.set(`${base}/claude-rc-elevate-linux-x64`, HELPER_BYTES);
+    machine.web.set(`${base}/SHA256SUMS`, `${sha256Hex(HELPER_BYTES)}  claude-rc-elevate-linux-x64\n`);
+    await installer.install(options({ helperFile: undefined }), ui);
+    expect(machine.files.get(ELEVATE_HELPER_PATH)?.data).toEqual(HELPER_BYTES);
+  });
+
+  test("a failed download suggests --helper", async () => {
+    const { installer, ui } = setup("1.2.3");
+    const error = await failure(installer.install(options({ helperFile: undefined }), ui));
+    expect(error.message).toContain("Or pass --helper <file>");
+  });
+
+  test("the helper hash is printed", async () => {
+    const { installer, ui, out } = setup();
+    await installer.install(options(), ui);
+    expect(out).toContain(`helper sha256: ${sha256Hex(HELPER_BYTES)}`);
+  });
+
+  test("a --helper file that is a link is refused", async () => {
+    const { machine, installer, ui } = setup();
+    machine.links.add("/tmp/helper");
+    const error = await failure(installer.install(options(), ui));
+    expect(error.message).toContain("link");
+    expect(error.message).toContain("sudo install -o root -m 755 /tmp/helper");
+    expect(machine.log).toEqual([]);
+  });
+
+  test("a --helper file owned by another user is refused", async () => {
+    const { machine, installer, ui } = setup();
+    machine.localStat.set("/tmp/helper", { uid: 1000 });
+    const error = await failure(installer.install(options(), ui));
+    expect(error.message).toContain("owned by root");
+    expect(error.message).toContain("sudo install -o root -m 755");
+    expect(machine.log).toEqual([]);
+  });
+
+  test.each([0o664, 0o646, 0o666, 0o775])("a --helper file with mode %o is refused", async (mode) => {
+    const { machine, installer, ui } = setup();
+    machine.localStat.set("/tmp/helper", { mode });
+    const error = await failure(installer.install(options(), ui));
+    expect(error.message).toContain("not writable by group or others");
+    expect(machine.log).toEqual([]);
+  });
+
+  test("a --helper file that is not a regular file is refused", async () => {
+    const { machine, installer, ui } = setup();
+    machine.localStat.set("/tmp/helper", { kind: "other" });
+    expect((await failure(installer.install(options(), ui))).message).toContain("not a regular file");
+  });
+
+  test("a root-owned --helper file with mode 755 is accepted", async () => {
+    const { machine, installer, ui } = setup();
+    machine.localStat.set("/tmp/helper", { mode: 0o755 });
+    await installer.install(options(), ui);
+    expect(machine.files.has(ELEVATE_SUDOERS_PATH)).toBe(true);
   });
 
   test("an arm64 machine asks for the arm64 asset", async () => {
@@ -347,8 +422,8 @@ describe("ElevateInstaller.install, the helper", () => {
   test("a checksum that does not match writes nothing", async () => {
     const { machine, installer, ui } = setup("1.2.3");
     const base = "https://github.com/kbirger/claude-rc-launcher/releases/download/v1.2.3";
-    machine.web.set(`${base}/claude-rc-elevate-linux-amd64`, HELPER_BYTES);
-    machine.web.set(`${base}/SHA256SUMS`, `${"0".repeat(64)}  claude-rc-elevate-linux-amd64\n`);
+    machine.web.set(`${base}/claude-rc-elevate-linux-x64`, HELPER_BYTES);
+    machine.web.set(`${base}/SHA256SUMS`, `${"0".repeat(64)}  claude-rc-elevate-linux-x64\n`);
     const error = await failure(installer.install(options({ helperFile: undefined }), ui));
     expect(error.message).toContain("checksum");
     expect(machine.log).toEqual([]);
@@ -369,7 +444,11 @@ describe("ElevateInstaller.install, the helper", () => {
 });
 
 describe("ElevateInstaller.install, the key", () => {
-  function web(machine: FakeElevate, keys: unknown[], discovery: unknown = { jwks_uri: JWKS_URI }): void {
+  function web(
+    machine: FakeElevate,
+    keys: unknown[],
+    discovery: unknown = { issuer: ISSUER, jwks_uri: JWKS_URI },
+  ): void {
     machine.web.set(DISCOVERY, JSON.stringify(discovery));
     machine.web.set(JWKS_URI, JSON.stringify({ keys }));
   }
@@ -384,11 +463,65 @@ describe("ElevateInstaller.install, the key", () => {
     expect(config.keys).toEqual([{ kid: "kid-a", kty: "EC", crv: "P-256", x: key.x, y: key.y }]);
   });
 
-  test("an issuer without a trailing slash finds the discovery document", async () => {
+  test("an issuer that differs from the issuer of the discovery document is refused, with both values", async () => {
     const { machine, installer, ui } = setup();
     web(machine, [key]);
-    await installer.install(options({ keyFile: undefined, issuer: ISSUER.replace(/\/$/, "") }), ui);
+    const issuer = ISSUER.replace(/\/$/, "");
+    const error = await failure(installer.install(options({ keyFile: undefined, issuer }), ui));
+    expect(error.message).toContain(JSON.stringify(ISSUER));
+    expect(error.message).toContain(JSON.stringify(issuer));
+    expect(machine.fetched).toEqual([DISCOVERY]);
+    expect(machine.log).toEqual([]);
+  });
+
+  test("an issuer without a trailing slash finds the discovery document when the document says the same", async () => {
+    const { machine, installer, ui } = setup();
+    const issuer = ISSUER.replace(/\/$/, "");
+    web(machine, [key], { issuer, jwks_uri: JWKS_URI });
+    await installer.install(options({ keyFile: undefined, issuer }), ui);
     expect(machine.fetched[0]).toBe(DISCOVERY);
+    const config = JSON.parse(text(machine.files.get(ELEVATE_CONFIG_PATH)?.data)) as { issuer: string };
+    expect(config.issuer).toBe(issuer);
+  });
+
+  test("a discovery document without an issuer is refused", async () => {
+    const { machine, installer, ui } = setup();
+    web(machine, [key], { jwks_uri: JWKS_URI });
+    expect((await failure(installer.install(options({ keyFile: undefined }), ui))).message).toContain("issuer");
+  });
+
+  test.each([
+    ["a space", "kid a"],
+    ["a comma", "kid,a"],
+    ["a quote", 'kid"a'],
+    ["a newline", "kid\na"],
+    ["an empty value", ""],
+    ["129 characters", "k".repeat(129)],
+  ])("a key id with %s is refused", async (_label, kid) => {
+    const { machine, installer, ui } = setup();
+    web(machine, [{ ...key, kid }]);
+    expect((await failure(installer.install(options({ keyFile: undefined }), ui))).message).toContain("key id");
+  });
+
+  test("a key id of 128 characters is accepted", async () => {
+    const { machine, installer, ui } = setup();
+    web(machine, [{ ...key, kid: "k".repeat(128) }]);
+    await installer.install(options({ keyFile: undefined }), ui);
+    expect(machine.files.has(ELEVATE_SUDOERS_PATH)).toBe(true);
+  });
+
+  test.each([
+    ["x is too short", { x: Buffer.alloc(31, 1).toString("base64url") }],
+    ["y is too long", { y: Buffer.alloc(33, 1).toString("base64url") }],
+    ["x has padding", { x: `${Buffer.alloc(32, 1).toString("base64url")}=` }],
+    ["y is standard base64", { y: "+/".repeat(21) + "+A" }],
+    ["x is empty", { x: "" }],
+    ["y is not text", { y: 5 }],
+  ])("a key where %s is refused", async (_label, change) => {
+    const { machine, installer, ui } = setup();
+    web(machine, [{ ...key, ...change }]);
+    expect((await failure(installer.install(options({ keyFile: undefined }), ui))).message).toContain("32 bytes");
+    expect(machine.log).toEqual([]);
   });
 
   test("keys that are not EC P-256 signing keys are ignored", async () => {
@@ -421,7 +554,7 @@ describe("ElevateInstaller.install, the key", () => {
 
   test("a jwks_uri on another host is refused and never fetched", async () => {
     const { machine, installer, ui } = setup();
-    web(machine, [key], { jwks_uri: "https://evil.example.net/jwks/" });
+    web(machine, [key], { issuer: ISSUER, jwks_uri: "https://evil.example.net/jwks/" });
     machine.web.set("https://evil.example.net/jwks/", JSON.stringify({ keys: [key] }));
     const error = await failure(installer.install(options({ keyFile: undefined }), ui));
     expect(error.message).toContain("jwks_uri");
@@ -430,7 +563,7 @@ describe("ElevateInstaller.install, the key", () => {
 
   test("a jwks_uri over http is refused", async () => {
     const { machine, installer, ui } = setup();
-    web(machine, [key], { jwks_uri: "http://auth.example.com/jwks/" });
+    web(machine, [key], { issuer: ISSUER, jwks_uri: "http://auth.example.com/jwks/" });
     expect((await failure(installer.install(options({ keyFile: undefined }), ui))).message).toContain("jwks_uri");
   });
 
@@ -457,19 +590,26 @@ describe("ElevateInstaller.install, the key", () => {
 });
 
 describe("ElevateInstaller.remove", () => {
-  test("removes the four paths, the sudoers file first", async () => {
+  test("removes the sudoers file, the config and the helper in this order, and keeps the state folder", async () => {
     const { machine, installer, ui } = setup();
     await installer.install(options(), ui);
     machine.log.length = 0;
-    const removed = await installer.remove();
-    expect(machine.paths()).toEqual([]);
-    expect(machine.log[0]).toBe(`remove ${ELEVATE_SUDOERS_PATH}`);
-    expect(removed).toHaveLength(4);
+    const result = await installer.remove();
+    expect(machine.paths()).toEqual([ELEVATE_STATE_DIR]);
+    expect(machine.log).toEqual([
+      `remove ${ELEVATE_SUDOERS_PATH}`,
+      `remove ${ELEVATE_CONFIG_PATH}`,
+      `remove ${ELEVATE_HELPER_PATH}`,
+    ]);
+    expect(result).toEqual({
+      removed: [ELEVATE_SUDOERS_PATH, ELEVATE_CONFIG_PATH, ELEVATE_HELPER_PATH],
+      kept: [ELEVATE_STATE_DIR],
+    });
   });
 
   test("a machine without the files has nothing to remove and no error", async () => {
     const { installer } = setup();
-    expect(await installer.remove()).toEqual([]);
+    expect(await installer.remove()).toEqual({ removed: [], kept: [] });
   });
 
   test("a machine that is not root refuses", async () => {
@@ -528,6 +668,18 @@ describe("ElevateInstaller.status", () => {
     expect(status.ok).toBe(false);
   });
 
+  test("a path of the wrong type is reported as a link or as not a file", async () => {
+    const { machine, installer, ui } = setup();
+    await installer.install(options(), ui);
+    machine.statOf.set(ELEVATE_SUDOERS_PATH, { kind: "link", mode: 0o440, uid: 0 });
+    machine.statOf.set(ELEVATE_CONFIG_PATH, { kind: "dir", mode: 0o644, uid: 0 });
+    machine.statOf.set(ELEVATE_STATE_DIR, { kind: "file", mode: 0o700, uid: 0 });
+    const status = await installer.status();
+    const wrong = status.files.map((file) => (file.state === "missing" ? undefined : file.state.wrongType));
+    expect(wrong).toEqual([undefined, "not a file", "not a folder", "a link"]);
+    expect(status.ok).toBe(false);
+  });
+
   test("a machine that is not root skips visudo", async () => {
     const { machine, installer, ui } = setup();
     await installer.install(options(), ui);
@@ -550,13 +702,15 @@ describe("ElevateInstaller.status", () => {
 });
 
 // The file that the installer writes must be one that the helper accepts. This runs the Go LoadConfig of elevate/ on a
-// real file in a temporary folder. It needs Go: the test is skipped when the Go binary is missing.
-const GO = ["/root/.local/go/bin/go", "go"].find((candidate) => Bun.which(candidate) !== null);
+// real file in a temporary folder. It needs Go: the test is skipped when Go is neither on PATH nor at
+// /root/.local/go/bin/go.
+const GO = Bun.which("go") ?? (existsSync("/root/.local/go/bin/go") ? "/root/.local/go/bin/go" : undefined);
+const NODE_NAME = "go-test-node";
 
 describe("the Go helper reads the file of the installer", () => {
-  test.skipIf(GO === undefined)("LoadConfig accepts elevate.json", async () => {
+  test.skipIf(GO === undefined)("LoadConfig accepts elevate.json (skipped without Go on PATH)", async () => {
     const { machine, installer, ui } = setup();
-    await installer.install(options({ nodeName: "aihub", runAs: ["root", "deploy"] }), ui);
+    await installer.install(options({ nodeName: NODE_NAME, runAs: ["root", "deploy"] }), ui);
     const data = machine.files.get(ELEVATE_CONFIG_PATH)?.data ?? new Uint8Array();
     const folder = mkdtempSync(join(tmpdir(), "elevate-config-"));
 
@@ -569,7 +723,7 @@ describe("the Go helper reads the file of the installer", () => {
         [GO ?? "go", "test", "-count=1", "-run", "TestLoadConfigOfTheInstaller", "-v", "./..."],
         {
           cwd: join(import.meta.dir, "../../../../elevate"),
-          env: { ...process.env, ELEVATE_CONFIG_FILE: file },
+          env: { ...process.env, ELEVATE_CONFIG_FILE: file, ELEVATE_EXPECT_NODE: NODE_NAME },
         },
       );
 
