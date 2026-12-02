@@ -479,6 +479,7 @@ export function createNodeApp(deps: {
       const keepaliveMs = deps.keepaliveMs ?? 15_000;
       return sseResponse(context, async (stream) => {
         let unsubscribe = () => {};
+
         // Only a hub reads this stream. A sudo request that it carried ends when it closes (SudoBroker.hubStream).
         let endHubStream = () => {};
 
