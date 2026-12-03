@@ -22,7 +22,8 @@ Not goals: a lock in the CLI or in the hub update routes, and markers on release
 ## Commit footers and release notes
 
 - `CLAUDE.md` requires a `BREAKING CHANGE:` footer on each breaking commit. The footer says what broke and lists the steps.
-- `CLAUDE.md` requires a `Manual-Update:` footer, with the steps, when the UI must not run the update.
+- `CLAUDE.md` requires a `MANUAL-UPDATE:` footer, with the steps, when the UI must not run the update.
+- `cliff.toml` matches the `MANUAL-UPDATE` footer name in any letter case.
 - A squash merge must keep these footers in the squash commit message.
 - `docs/development.md` describes both footers.
 - `cliff.toml` writes the footer text under `### Breaking changes` and `### Manual update`.
