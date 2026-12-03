@@ -123,10 +123,6 @@ parse:
 	if err != nil {
 		return fail(stderr, "cannot find the current user: %v", err)
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fail(stderr, "cannot read the current folder: %v", err)
-	}
 	var rnd [16]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return fail(stderr, "cannot make a random number: %v", err)
@@ -136,10 +132,11 @@ parse:
 		Node:  cfg.Node,
 		User:  self.Username,
 		Runas: runas,
-		Cwd:   cwd,
-		Argv:  argv,
-		Rand:  base64.RawURLEncoding.EncodeToString(rnd[:]),
-		Exp:   time.Now().Unix() + int64(expires),
+		// The command always runs in /. The folder of the session is not used: a session can write it.
+		Cwd:  "/",
+		Argv: argv,
+		Rand: base64.RawURLEncoding.EncodeToString(rnd[:]),
+		Exp:  time.Now().Unix() + int64(expires),
 	}
 	if err := req.Validate(time.Now()); err != nil {
 		return fail(stderr, "%v", err)

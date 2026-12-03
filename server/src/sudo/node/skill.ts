@@ -27,7 +27,9 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 
 - The owner sees the argument list that you give and approves exactly that list. Give the whole command at once. A second command needs a second approval.
 - The program must be an absolute path or a name that the node finds on its fixed PATH. The command does not use your PATH or your shell.
-- The command runs in the current folder. The environment is fixed and holds only PATH, HOME, USER, LOGNAME, SHELL and TERM.
+- The command runs in the folder \`/\`, not in your current folder. Its standard input is \`/dev/null\`, so it cannot ask a question. Give a flag such as \`-y\` for a question that it would ask. Name every file with an absolute path, because a relative path starts at \`/\`.
+- The helper refuses a program or a folder that a user other than root can write. This is true for the folder of the program and for each folder above it. Nothing runs. Use a program that root owns, for example one in \`/usr/bin\`.
+- The environment is fixed and holds only PATH, HOME, USER, LOGNAME, SHELL and TERM.
 - A pipe, a redirect, a glob, a variable or any other shell syntax does not work in a plain argument list. Give \`bash -c '<the whole line>'\` as the command. The owner then sees the shell line as it is.
 - The owner approves the argument list only. The contents of files that the command reads or runs are not checked.
 - The whole request must be at most 5632 bytes (5.5 KiB), the command and the folder included.
@@ -72,6 +74,7 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 | \`the instance stopped sudo requests\` | The owner turned sudo requests off while the request waited. Stop. |
 | \`claude-rc-elevate gave an answer that is not a request\` | The helper on the node is broken. Tell the owner. |
 | \`claude-rc-elevate: program not found: <name>\` | The program is not on the fixed PATH. Use its absolute path. |
+| \`claude-rc-elevate: program: <path> can be written by a user other than root (...)\` | The program, or a folder above it, can be written by a user other than root. Nothing ran. Use a program that root owns. |
 | \`claude-rc-elevate: the command is too long: ...\` | The request is over 5632 bytes. Shorten the command or the script, or split the work into steps. |
 | \`cannot read the script <file>: ...\`, \`the script <file> is not UTF-8 text\`, \`the script <file> holds a NUL byte\`, \`the script <file> is empty\` | The file of \`--script\` cannot be used. Fix the file. Nothing went to the owner. |
 | \`claude-rc-elevate: config: ...\` | The helper cannot read its settings. Tell the owner. |

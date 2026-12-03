@@ -269,6 +269,15 @@ The fingerprint is the SHA-256 of the public key. Give the issuer, the client id
 
 With `--write-hub-config`, the script also writes the `[sudo]` keys in `config.toml` and the client secret to `sudo-client.secret` in the same directory, with mode 600. Without `--write-hub-config`, copy the client secret of the sudo provider from authentik into that file yourself.
 
+#### How an approved command runs
+
+The helper on the node runs an approved command with these rules.
+
+- The command runs in the folder `/`. The folder of the session is not used, because the session can write it.
+- The command gets standard input from `/dev/null`. It cannot ask a question. Use a flag such as `-y` for a question that the command would ask.
+- Name every file with an absolute path. A relative path starts at `/`.
+- The helper refuses a program or a folder that a user other than root can write. It checks the program, the folder and every folder above them, with links resolved. A group or world write bit makes a folder unsafe, also when the sticky bit is set. The helper refuses before it uses the ticket, and nothing runs.
+
 ## Authentik by hand
 
 Use these steps with another setup, or when you do not want to run the script.
