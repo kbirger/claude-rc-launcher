@@ -44,6 +44,8 @@ describe("GET /api/release-notes", () => {
       { version: "0.9.0", name: "v0.9.0", body: "b", url: "https://x/0.9.0", publishedAt: "2026-11-09T00:00:00Z" },
     ],
     complete: true,
+    breaking: false,
+    manual: false,
   };
   const withList = (releaseList?: ReturnType<typeof createReleaseList>) =>
     createApp({

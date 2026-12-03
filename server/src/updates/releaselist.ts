@@ -11,9 +11,18 @@ export interface ReleaseNote {
 export interface ReleaseNotes {
   releases: ReleaseNote[];
   complete: boolean;
+  /** A release in the range has the `Breaking changes` heading. */
+  breaking: boolean;
+  /** A release in the range has the `Manual update` heading. */
+  manual: boolean;
 }
 
 const DEFAULT_TTL_MS = 300_000;
+
+// The headings that cliff.toml writes. Only a whole line counts, so a commit subject cannot set a flag.
+const BREAKING_HEADING = /^### Breaking changes[ \t]*\r?$/m;
+const MANUAL_HEADING = /^### Manual update[ \t]*\r?$/m;
+const noFlags = { breaking: false, manual: false };
 
 /**
  * Reads the GitHub release list (newest first, no drafts or prereleases) and answers `between(from, to)`: the releases
@@ -116,7 +125,7 @@ export function createReleaseList(options: {
         const fromRelease = releaseOf(normalizeVersion(from));
         const toRelease = releaseOf(normalizeVersion(to));
         if (fromRelease === undefined || toRelease === undefined || compareVersions(fromRelease, toRelease) >= 0)
-          return { releases: [], complete: true };
+          return { releases: [], complete: true, ...noFlags };
         const before = cached?.at;
         let all = await list();
         // A cached list can be older than the release `to` (a node updated right after a publish). Refresh once, but not
@@ -133,7 +142,7 @@ export function createReleaseList(options: {
           all = await (inflight ?? (inflight = refresh()));
         }
 
-        if (!all) return { releases: [], complete: false };
+        if (!all) return { releases: [], complete: false, ...noFlags };
         const releases = all.filter(
           (releaseNote) =>
             compareVersions(releaseNote.version, fromRelease) > 0 &&
@@ -147,9 +156,10 @@ export function createReleaseList(options: {
           compareVersions(oldest.version, fromRelease) <= 0 &&
           compareVersions(newest.version, fromRelease) >= 0 &&
           compareVersions(newest.version, toRelease) >= 0;
-        return { releases, complete };
+        const has = (heading: RegExp) => releases.some((releaseNote) => heading.test(releaseNote.body));
+        return { releases, complete, breaking: has(BREAKING_HEADING), manual: has(MANUAL_HEADING) };
       } catch {
-        return { releases: [], complete: false };
+        return { releases: [], complete: false, ...noFlags };
       }
     },
   };
