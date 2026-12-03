@@ -97,14 +97,24 @@ Writable paths:
 - If the helper download, the sum check or the install fails, the update stops with `failed` before the agent changes. The installed clients stay. This keeps the helper and the agent of a node in the same release.
 - If the watchdog later puts the old agent back, the new helper stays. So a helper must keep working with the agent and the CLI of the release before it. The helper does not talk to the agent, so this rule mostly binds the request format of the CLI and the expressions.
 - The update report gets a helper entry: `up-to-date`, `updated` (with from and to) or `failed` (with the error). The Updates page shows it next to the client entries.
+- Top-level status (my call): the existing values stay, and no new value is added. A helper update without an agent change counts like a client update, so the status is `clients-only`. A helper failure gives `failed`, as a client failure does. An authentik failure does not change the top-level status. Its own entry carries `failed`, and the Updates page shows that entry in the error color.
+
+### The first release with this work
+
+The old agent runs the update, so the release that adds Part B and Part C is installed by an agent without them. After that update, a node runs the new agent with the old helper and the old expressions, until the next update. My call: accept this and document it. The release notes say to run `elevate install` on each node and `authentik-setup --sudo --apply` once, or to update twice. The anti-goal about mixed releases applies from the second update on. The Part A fixes reach the nodes the same way, because they are in PR #60, before any of this exists. No install path at agent start is added.
 
 ### Part C: authentik through a blueprint file
 
 Release:
 
 - CI generates `claude-rc-sudo-blueprint.yaml` from the three files in `server/src/authentik/expressions/`. The generator comes from the spike and keeps its checks. It goes into `SHA256SUMS` like every other release file.
-- The blueprint names only the two prompt fields and the expression policy, by the names that `authentik-setup` gives them. It sets only the expression text: `initial_value` of each prompt field and `expression` of the policy. It has no `instantiate: "false"` label.
+- The blueprint names only the two prompt fields and the expression policy, by the names that `authentik-setup` gives them with the default slug: `claude-rc-sudo show`, `claude-rc-sudo check` and `claude-rc-sudo validate` (`sudoNames` in `server/src/authentik/settings.ts`). My call: Part C supports only the default slug. If the agent config names another slug, the agent skips Part C and the report says why. It sets only the expression text: `initial_value` of each prompt field and `expression` of the policy. It has no `instantiate: "false"` label.
 - A test reads the generated YAML back and compares the three values with `SUDO_EXPRESSIONS` byte for byte.
+
+The authentik host:
+
+- On the owner's deployment, authentik runs on aihub, the same host as the hub. The hub host is a managed node that updates through the same `createServiceUpdater`, so Part C runs there.
+- My call: the one-time setup runs on the authentik host. If it runs elsewhere, it prints the token once, and the person copies it into the token file on the authentik host. Part C needs an agent on the authentik host. A host without an agent gets no automatic authentik update.
 
 One-time setup by a person, with an admin token:
 
@@ -118,10 +128,15 @@ In the update, on the authentik host only:
 - Download `claude-rc-sudo-blueprint.yaml` and check its sum.
 - If the file in the folder has the same sum, log `the authentik blueprint is up to date` and skip the write. Still run the read-back below.
 - Otherwise copy the old file to a `.prev` file outside the watched folder, for example under `/var/lib/claude-rc-launcher/`. A `.prev` inside the folder would be applied as a blueprint. Then write the new file to a temporary dot file in the same folder and rename it over `sudo.yaml`, mode `0644`, owner root.
-- Read back, for up to 90 seconds, with the view token: the three expression values, and the read-only safety checks of `sudo.ts` (no extra stage on the flow, no policy on the flow or on a stage binding). New step `applying-authentik`.
+- Read back, for up to 90 seconds, with the view token: the three expression values, compared with the text in the downloaded blueprint (not with `SUDO_EXPRESSIONS` of the running agent, which is the old release), and the read-only safety checks of `sudo.ts` (no extra stage on the flow, no policy on the flow or on a stage binding). New step `applying-authentik`.
 - If the values match and the checks pass, log `authentik expressions match the release`.
 - If they do not match in time, or a check fails, the update goes on with the agent, and the report marks authentik as `failed` with the reason. The Updates page shows it in the error color. The agent does not put the old file back by itself, because the new file is a verified release file and a mismatch means authentik did not apply it.
 - A failed safety check means somebody changed the flow. The message says so clearly.
+
+Which source wins (my call):
+
+- `authentik-setup --sudo --apply` keeps writing the expressions through the API, because the first setup runs before the blueprint folder exists.
+- Once the blueprint file is in place, it wins. Authentik applies it again at each hourly discovery, so a hand edit or an older `authentik-setup` is undone without a message. The docs say so. A person who wants other expressions changes the release, not authentik.
 
 Compatibility rule:
 
