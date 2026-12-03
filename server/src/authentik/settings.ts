@@ -57,7 +57,8 @@ export interface Parsed {
   publicUrl: string;
   apply: boolean;
   interactive: boolean;
-  secretFile: string;
+  /** Where the setup writes the client secret of the web application. Without it (and without `writeHubConfig`), the setup does not write the secret. */
+  secretFile?: string;
   writeHubConfig?: string;
   /** Where the setup writes the API token of the updater, with mode 0600. Without it, the setup prints the token once. */
   updaterTokenFile?: string;
@@ -229,13 +230,14 @@ export function parseSettings(argv: string[], env: Record<string, string | undef
   if (!rawPublic && !interactive) throw new Error("--public-url is required (or use --interactive)");
   const hub = get("WRITE_HUB_CONFIG");
   const updaterTokenFile = get("UPDATER_TOKEN_FILE");
+  const secretFile = get("SECRET_FILE");
   return {
+    ...(secretFile ? { secretFile } : {}),
     ...(updaterTokenFile ? { updaterTokenFile } : {}),
     settings,
     publicUrl: rawPublic ? publicOrigin(rawPublic) : "",
     apply: bools.has("apply"),
     interactive,
-    secretFile: get("SECRET_FILE") ?? "./oidc-client.secret",
     ...(hub ? { writeHubConfig: hub } : {}),
     force: bools.has("force"),
     url,

@@ -98,14 +98,20 @@ export async function authentikSetupMain(
     if (outcome.apps) {
       console.log(`\nSettings for the hub (config.toml):\n\n${snippet(outcome.apps, parsed.settings, outcome.sudo)}`);
       if (parsed.apply) {
+        // The secret goes to a file only when the person asked for one. A default in the current folder left copies behind.
         const secretPath = parsed.writeHubConfig
           ? join(parsed.writeHubConfig, "oidc-client.secret")
           : parsed.secretFile;
-        if (outcome.apps.webClientSecret)
+        if (!outcome.apps.webClientSecret)
+          console.log("The script did not get the client secret. Copy it from the provider in authentik.");
+        else if (secretPath)
           console.log(
             `The client secret file ${secretPath}: ${writeSecret(secretPath, outcome.apps.webClientSecret, parsed.force)}`,
           );
-        else console.log("The script did not get the client secret. Copy it from the provider in authentik.");
+        else
+          console.log(
+            "The client secret was not written, because no file was asked for. Run again with --write-hub-config <dir> or --secret-file <path>, or copy the secret from the provider in authentik.",
+          );
         if (outcome.sudo) printSudo(outcome.sudo, parsed);
         if (outcome.updater) printUpdater(outcome.updater, parsed);
 

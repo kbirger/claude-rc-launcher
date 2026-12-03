@@ -208,7 +208,7 @@ bun scripts/authentik-setup.ts --public-url https://rc.example.com --admin-user 
 bun scripts/authentik-setup.ts --public-url https://rc.example.com --admin-user alex --apply   # makes the changes
 ```
 
-After a run with `--apply`, the script prints the settings for `config.toml`. It writes the client secret to the file `./oidc-client.secret` with mode 600, and it never prints the secret. It does not replace an existing file, unless you pass `--force`. Use `--secret-file <path>` to choose another file.
+After a run with `--apply`, the script prints the settings for `config.toml`. It never prints the client secret. It writes the secret to a file with mode 600 only when you ask for a file: pass `--secret-file <path>` (or `CLAUDERC_SECRET_FILE`), or `--write-hub-config`. Without one of them, the script writes no secret and says so. You can then copy the secret from the provider in authentik. The script does not replace an existing file, unless you pass `--force`.
 
 To let the script write the hub settings, pass `--write-hub-config /etc/claude-rc-launcher`. The script then writes `oidc-client.secret` and the keys in `config.toml` in that directory. It makes the backup `config.toml.bak` first. It keeps a value that you set yourself, unless you pass `--force`. The script needs the right to write in that directory.
 
@@ -222,6 +222,7 @@ Pass `--interactive` to answer questions instead of flags. Each question shows t
 | `--group-prefix` | `CLAUDERC_GROUP_PREFIX` | `ak-clauderc` (groups `-admins`, `-writers`, `-ro`) |
 | `--claim`, `--scope` | `CLAUDERC_CLAIM`, `CLAUDERC_SCOPE` | `clauderc_role`, `clauderc` |
 | `--admin-user` | `CLAUDERC_ADMIN_USER` | none |
+| `--secret-file` | `CLAUDERC_SECRET_FILE` | none. The file for the client secret of the web application. Without it, and without `--write-hub-config`, the script writes no secret |
 | `--remove-old-hub` | none | off |
 | `--sudo` | `CLAUDERC_SUDO=1` | off |
 | `--sudo-slug` | `CLAUDERC_SUDO_SLUG` | `claude-rc-sudo` |

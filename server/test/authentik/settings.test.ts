@@ -10,7 +10,9 @@ describe("parseSettings", () => {
     expect(parsed.settings).toEqual({ ...DEFAULTS });
     expect(parsed.apply).toBe(false);
     expect(parsed.interactive).toBe(false);
-    expect(parsed.secretFile).toBe("./oidc-client.secret");
+    // No default: the setup writes the client secret only when a flag or a variable asks for it.
+    expect(parsed.secretFile).toBeUndefined();
+    expect(parseSettings(base, { ...env, CLAUDERC_SECRET_FILE: "/tmp/e" }).secretFile).toBe("/tmp/e");
     expect(parsed.publicUrl).toBe("https://rc.example.com");
   });
   test("a flag wins over an environment variable", () => {

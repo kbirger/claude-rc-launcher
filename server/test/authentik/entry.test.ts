@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authentikSetupMain, jwkFingerprint } from "../../src/authentik";
@@ -62,6 +62,60 @@ describe("authentikSetupMain", () => {
     expect(statSync(secret).mode & 0o777).toBe(0o600);
     const config = Bun.TOML.parse(readFileSync(join(hubDir, "config.toml"), "utf8")) as { sudo: { client_id: string } };
     expect(config.sudo.client_id).toBe(defined(provider.client_id));
+  });
+
+  describe("the client secret of the hub", () => {
+    const FLAGS = ["--public-url", "https://rc.example.com", "--apply"];
+
+    /** Runs the setup with the current folder set to an empty folder, and gives the folder, the output and the secret. */
+    const inEmptyFolder = async (extra: (folder: string) => string[]) => {
+      const { out } = capture();
+      const folder = mkdtempSync(join(tmpdir(), "secret-cwd-"));
+      const before = process.cwd();
+      // No provider exists yet, so the setup makes the web provider and gets its client secret.
+      const authentik = fakeAuthentik({ providers: [], apps: [] });
+      process.chdir(folder);
+
+      try {
+        const code = await authentikSetupMain([...FLAGS, ...extra(folder)], ENV, authentik.fetch);
+        expect(code).toBe(0);
+      } finally {
+        process.chdir(before);
+      }
+
+      const provider = defined(authentik.providers.find((json) => json.name === "Provider for Claude RC launcher"));
+      return { folder, out, secret: defined(provider.client_secret) };
+    };
+
+    test("is not written to the current folder when no flag asks for it", async () => {
+      const { folder, out, secret } = await inEmptyFolder(() => []);
+      expect(existsSync(join(folder, "oidc-client.secret"))).toBe(false);
+      expect(readdirSync(folder)).toEqual([]);
+      const text = out.join("\n");
+      expect(text).toContain("The client secret was not written");
+      expect(text).toContain("--write-hub-config");
+      expect(text).toContain("--secret-file");
+      expect(text).not.toContain(secret);
+    });
+
+    test("is written to the file of --secret-file", async () => {
+      const { folder, out, secret } = await inEmptyFolder((cwd) => ["--secret-file", join(cwd, "chosen.secret")]);
+      expect(readFileSync(join(folder, "chosen.secret"), "utf8").trim()).toBe(secret);
+      expect(statSync(join(folder, "chosen.secret")).mode & 0o777).toBe(0o600);
+      expect(existsSync(join(folder, "oidc-client.secret"))).toBe(false);
+      expect(out.join("\n")).not.toContain(secret);
+    });
+
+    test("is written next to config.toml with --write-hub-config", async () => {
+      const hub = mkdtempSync(join(tmpdir(), "secret-hub-"));
+      writeFileSync(
+        join(hub, "config.toml"),
+        readFileSync(join(import.meta.dir, "../../../deploy/config.example.toml")),
+      );
+      const { folder, secret } = await inEmptyFolder(() => ["--write-hub-config", hub]);
+      expect(readFileSync(join(hub, "oidc-client.secret"), "utf8").trim()).toBe(secret);
+      expect(readdirSync(folder)).toEqual([]);
+    });
   });
 
   test("a missing token prints the error and exits 1", async () => {
