@@ -41,6 +41,9 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `sudo.issuer` | unset | Issuer URL of the authentik application that signs sudo requests. The `[sudo]` table turns sudo approval on. All three `sudo` keys are then required. Must be https. `http://` is only for localhost, 127.0.0.1 and ::1 |
 | `sudo.client_id` | required with `[sudo]` | Client id of that application |
 | `sudo.client_secret_file` | required with `[sudo]` | File with the client secret. The path is relative to the folder of the configuration file. The file must have mode 600 |
+| `authentik_blueprint.folder` | unset | Only on the authentik host, hub or node. The `[authentik_blueprint]` table makes the update put the release sudo blueprint there and read authentik back. All three keys are then required. The folder holds `sudo.yaml`: it is the `claude-rc` folder inside the folder that authentik watches. It must exist and be absolute |
+| `authentik_blueprint.url` | required with `[authentik_blueprint]` | The URL of authentik for the read-back. Must be https. `http://` is only for localhost, 127.0.0.1 and ::1 |
+| `authentik_blueprint.token_file` | required with `[authentik_blueprint]` | File with the view-only API token that `authentik-setup` made for the updater. The path is relative to the folder of the configuration file. The file must have mode 600. This token cannot write |
 | `instance.roots` | `[service_home]` | Allowed directories; every entry must be absolute. Symlinks resolved; escapes refused |
 | `instance.scope` | `system` | `system`, or `user` (`systemctl --user`; see "User scope" below; unverified on a real host) |
 | `instance.unit_dir` | `/etc/systemd/system`, or `<service_home>/.config/systemd/user` for user scope | Where unit files are written |

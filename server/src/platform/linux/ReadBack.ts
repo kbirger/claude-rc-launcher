@@ -1,0 +1,168 @@
+import { BLUEPRINT_INSTANCE_NAME, BLUEPRINT_PATH, sudoNames, sudoStructureProblems } from "../../authentik";
+import type { Ctx, Json } from "../../authentik";
+import type { ExpectFile, ExpectObject, ExpectRef } from "./authentikupdate";
+
+const INSTANCES = "/api/v3/managed/blueprints/";
+const APPLICATIONS = "/api/v3/core/applications/";
+const DEFAULT_SLUG = "claude-rc-sudo";
+const DEFAULT_ADMIN_GROUP = "ak-clauderc-admins";
+
+type Scalar = string | number | boolean;
+
+const show = (value: unknown) => {
+  const text = value === undefined ? "nothing" : JSON.stringify(value);
+  return text.length > 80 ? `${text.slice(0, 77)}...` : text;
+};
+
+/** Plain values are equal as written. A list of plain values is a set: authentik does not promise its order. */
+function sameValue(have: unknown, want: Scalar | Scalar[]): boolean {
+  if (Array.isArray(want)) {
+    const items = Array.isArray(have) ? (have as unknown[]) : undefined;
+    return items !== undefined && JSON.stringify(items.map(String).sort()) === JSON.stringify(want.map(String).sort());
+  }
+
+  return have === want;
+}
+
+/** `{slug}` and `{admin_group}` of a one-line string, from the context of the blueprint instance. */
+const fill = (text: string, values: Record<string, string>) =>
+  text.replace(/\{(\w+)\}/g, (whole, name: string) => values[name] ?? whole);
+
+/**
+ * One poll of authentik, with GET calls only. Every field of `expect.json` is compared with the value of the release,
+ * with `{slug}` and `{admin_group}` taken from the context of the blueprint instance. A named object is found by
+ * `?key=value` on its list path. An object with a `match` (the stage bindings of the flow and the policy binding of the
+ * application) is the item of the list whose fields equal the match, each reference resolved to its pk. `refs` compare
+ * by pk, and a list of them as a set.
+ */
+export class ReadBack {
+  /** `yamlHash` is the `last_applied_hash` that authentik must hold for the release file. */
+  constructor(
+    private ctx: Ctx,
+    private yamlHash: string,
+    private expectFile: ExpectFile,
+  ) {}
+
+  /** `undefined` when authentik holds what the release says. Else the reason. */
+  async problem(): Promise<string | undefined> {
+    const instance = await this.instance();
+    if (!instance) return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" does not exist in authentik yet`;
+
+    if (instance.status !== "successful") {
+      return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" has the status ${show(instance.status)}, not "successful"`;
+    }
+
+    if (instance.last_applied_hash !== this.yamlHash) {
+      return `the blueprint instance has applied another file: its last applied hash is ${String(instance.last_applied_hash).slice(0, 16)}..., the release file has ${this.yamlHash.slice(0, 16)}...`;
+    }
+
+    const context = (instance.context ?? {}) as Record<string, unknown>;
+    const slug = typeof context.slug === "string" && context.slug !== "" ? context.slug : DEFAULT_SLUG;
+    const adminGroup =
+      typeof context.admin_group === "string" && context.admin_group !== "" ? context.admin_group : DEFAULT_ADMIN_GROUP;
+    const values: Record<string, string> = { slug, admin_group: adminGroup };
+    if (typeof context.public_url === "string") values.public_url = context.public_url;
+
+    for (const object of this.expectFile.objects) {
+      const reason = await this.compare(object, values);
+      if (reason) return reason;
+    }
+
+    const problems = await sudoStructureProblems(this.ctx, sudoNames(slug), { adminGroup });
+
+    if (problems.length > 0)
+      return `somebody changed the flow, or an object of it, in authentik: ${problems.join("; ")}`;
+    return undefined;
+  }
+
+  private async instance(): Promise<Json | undefined> {
+    const list = `${INSTANCES}?page_size=200`;
+    return (
+      (await this.ctx.find(list, "path", BLUEPRINT_PATH)) ??
+      (await this.ctx.find(list, "name", BLUEPRINT_INSTANCE_NAME))
+    );
+  }
+
+  /** The object that `reference` names, by its one name or slug. */
+  private async lookup(reference: ExpectRef, values: Record<string, string>): Promise<Json | undefined> {
+    const value = fill(reference.value, values);
+
+    // The list of applications hides the ones that the caller may not open, so the view token reads it by its slug.
+    if (reference.path === APPLICATIONS && reference.key === "slug") {
+      try {
+        return await this.ctx.call("GET", `${APPLICATIONS}${encodeURIComponent(value)}/`);
+      } catch (error) {
+        if ((error as { status?: number }).status === 404) return undefined;
+        throw error;
+      }
+    }
+
+    return this.ctx.find(`${reference.path}?page_size=200`, reference.key, value);
+  }
+
+  private async compare(object: ExpectObject, values: Record<string, string>): Promise<string | undefined> {
+    let found: Json | undefined;
+    let what: string;
+
+    if (object.key !== undefined && object.value !== undefined) {
+      what = `the object ${show(fill(object.value, values))} (${object.path})`;
+      found = await this.lookup({ path: object.path, key: object.key, value: object.value }, values);
+    } else {
+      what = `the object of ${object.path} that matches ${show(object.match)}`;
+      found = await this.byMatch(object, values);
+    }
+
+    if (!found) return `${what} is missing in authentik`;
+
+    for (const [field, want] of Object.entries(object.fields)) {
+      // A multi-line value is an expression. The blueprint keeps it as it is, without placeholders.
+      const expected = typeof want === "string" && !want.includes("\n") ? fill(want, values) : want;
+      if (!sameValue(found[field], expected))
+        return `${what} has ${field} ${show(found[field])}, the release has ${show(expected)}`;
+    }
+
+    for (const [field, reference] of Object.entries(object.refs ?? {})) {
+      const wanted = Array.isArray(reference) ? reference : [reference];
+      const pks: string[] = [];
+
+      for (const item of wanted) {
+        const target = await this.lookup(item, values);
+
+        if (target?.pk === undefined)
+          return `${what} needs ${show(fill(item.value, values))}, which is missing in authentik`;
+        pks.push(String(target.pk));
+      }
+
+      const have = Array.isArray(found[field]) ? (found[field] as unknown[]).map(String) : [String(found[field])];
+
+      if (JSON.stringify([...have].sort()) !== JSON.stringify([...pks].sort()))
+        return `${what} has other objects in ${field} than the release names (${wanted.map((item) => show(fill(item.value, values))).join(", ")})`;
+    }
+
+    return undefined;
+  }
+
+  /** An object with no name of its own: the item of the list whose fields equal `match`, each reference resolved to its pk. */
+  private async byMatch(object: ExpectObject, values: Record<string, string>): Promise<Json | undefined> {
+    const wanted: Record<string, unknown> = {};
+    let filter: [string, unknown] | undefined;
+
+    for (const [field, value] of Object.entries(object.match ?? {})) {
+      if (typeof value !== "object") {
+        wanted[field] = value;
+        continue;
+      }
+
+      const target = await this.lookup(value, values);
+      if (target?.pk === undefined) return undefined;
+      wanted[field] = target.pk;
+      filter ??= [field, target.pk];
+    }
+
+    if (!filter) return undefined;
+    const listed = await this.ctx.call("GET", `${object.path}?${filter[0]}=${String(filter[1])}&page_size=200`);
+    return listed?.results?.find((json) =>
+      Object.entries(wanted).every(([field, value]) => String(json[field]) === String(value)),
+    );
+  }
+}
