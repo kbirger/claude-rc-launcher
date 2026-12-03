@@ -10,10 +10,11 @@
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import NotesList from "./NotesList.svelte";
-  import { releaseNotesQuery } from "./queries";
+  import NotesProbe from "./NotesProbe.svelte";
   import { combineGates, gateOf, pendingRange, type Gate } from "./updategate";
+  import type { ReleaseNotes } from "./api";
   import XIcon from "~icons/tabler/x-filled";
-  import { createMutation, createQueries, useQueryClient } from "@tanstack/svelte-query";
+  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "../../shared/http";
   import type { UpdateEntry } from "./api";
   import { updateHostMutation } from "./mutations";
@@ -104,20 +105,14 @@
         return { id, range, key: `${id}:${range?.from ?? "?"}:${target}` };
       }),
   );
-  const noteQueries = createQueries(() => ({
-    queries: pending.map(({ range }) => ({
-      ...releaseNotesQuery(range?.from ?? "", range?.to ?? ""),
-      enabled: full && range !== undefined,
-      // A heading that is added to a published release must reach an open page.
-      staleTime: 60_000,
-    })),
-  }));
+  // What the probes report, by the key of the pending update. A new target has a new key, so it starts as loading.
+  let results = $state<Record<string, { data?: ReleaseNotes; isError: boolean }>>({});
   // The ticks of "I read the steps". They are not saved, and a new target has a new key.
   let ticks = $state<Record<string, boolean>>({});
   const gates = $derived(
     Object.fromEntries(
-      pending.map((entry, index) => {
-        const query = noteQueries[index];
+      pending.map((entry) => {
+        const query = results[entry.key];
         const gate: Gate = gateOf(entry.range, { data: query?.data, isError: query?.isError ?? false });
         // A tick confirms what the page showed. Another gate or other releases need a new one.
         const releases = query?.data?.releases ?? [];
@@ -211,6 +206,12 @@
     </div>
   {/if}
 {/snippet}
+
+{#if full}
+  {#each pending as entry (entry.key)}
+    {#if entry.range}<NotesProbe range={entry.range} onresult={(result) => (results[entry.key] = result)} />{/if}
+  {/each}
+{/if}
 
 {#if full || (items.length && dismissed !== key)}
   <Alert role={actionable ? "alert" : "status"} aria-label="Updates" class="flex flex-col gap-2 p-2 pt-1">

@@ -223,7 +223,7 @@ test("combineGates", () => {
   - `"a new target clears the tick"`: tick, change the hub `target` prop, the button is disabled again.
 - [ ] **Step 2:** Run `bun run --cwd web test updategate.component`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-  - In `UpdateBanner`, use `createQueries` over the pending ranges (hub and each node of `node-update`). Enable a query only when `full` is set and the range is defined.
+  - In `UpdateBanner`, use one `NotesProbe` component with `createQuery` for each of (`createQueries` crashes with the refresh bar) the pending ranges (hub and each node of `node-update`). Enable a query only when `full` is set and the range is defined.
   - Give these queries `staleTime: 60_000` in place of the one from `releaseNotesQuery`, so a heading that is added on GitHub later takes effect without a reload.
   - Keep ticks in a `$state` record keyed `` `${id}:${from}:${to}` ``. Do not save them.
   - A button is enabled for `open`, or for `review` and `unknown` when its own tick is set. `Update all nodes` needs every needed row tick and no `loading` or `locked` row.

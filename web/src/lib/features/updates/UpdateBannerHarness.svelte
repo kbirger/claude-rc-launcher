@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import { createQueryClient } from "#lib/shared/query";
   import type { HostInfo } from "../hosts";
+  import RefreshBar from "../../shell/RefreshBar.svelte";
   import UpdateBanner from "./UpdateBanner.svelte";
 
   let {
@@ -20,5 +21,7 @@
 </script>
 
 <QueryClientProvider {client}>
+  <!-- The shell has this bar. It listens to the query cache, which a banner that adds queries must survive. -->
+  <RefreshBar />
   <UpdateBanner {full} hosts={current} updates={[]} latestError={false} {onrun} />
 </QueryClientProvider>
