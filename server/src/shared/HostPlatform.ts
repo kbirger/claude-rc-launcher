@@ -1,5 +1,6 @@
-import { statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { chmod, mkdir, readlink } from "node:fs/promises";
+import path from "node:path";
 import { PathRules } from "./PathRules";
 
 /** The facts about an operating system that code outside this file may need. */
@@ -107,6 +108,34 @@ export class HostPlatform implements HostFacts {
   assertOwnerOnly(file: string): void {
     if (this.fileModes && statSync(file).mode & 0o077) {
       throw new Error(`${file} must not be accessible by group or others (chmod 600)`);
+    }
+  }
+
+  /**
+   * Throws unless `dir` and every folder above it, up to /, are owned by root with no group or other write bit. This is
+   * the rule of the helper (`rootOnly` in elevate/paths.go). The sticky bit does not excuse a writable folder. It checks
+   * the real path, so a link into a writable folder fails. The agent and the authentik setup both use it. Without file
+   * modes (win32) there is nothing to check.
+   */
+  assertRootOnlyFolder(
+    dir: string,
+    lstat: (value: string) => { uid: number; mode: number } = lstatSync,
+    realpath: (value: string) => string = realpathSync,
+  ): void {
+    if (!this.fileModes) return;
+
+    for (let current = realpath(dir); ; current = path.dirname(current)) {
+      const stats = lstat(current);
+      const why =
+        stats.uid !== 0
+          ? `owner uid ${stats.uid}`
+          : (stats.mode & 0o002) !== 0
+            ? "others can write"
+            : (stats.mode & 0o020) !== 0
+              ? "group can write"
+              : "";
+      if (why !== "") throw new Error(`${current} can be written by a user other than root (${why})`);
+      if (current === path.dirname(current)) return;
     }
   }
 }

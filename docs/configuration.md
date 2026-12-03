@@ -60,7 +60,7 @@ The table `[authentik_blueprint]` is for the authentik host only. `authentik-set
 
 ```toml
 [authentik_blueprint]
-folder = "/opt/claude-rc/authentik-blueprints"
+folder = "/srv/claude-rc/authentik-blueprints"
 url = "https://auth.example.com"
 token_file = "/etc/claude-rc/authentik-updater.token"
 ```

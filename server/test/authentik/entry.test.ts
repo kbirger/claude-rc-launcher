@@ -118,6 +118,15 @@ describe("authentikSetupMain", () => {
     });
   });
 
+  test("the printed [authentik_blueprint] table uses --blueprint-folder", async () => {
+    const { out } = capture();
+    const args = ["--public-url", "https://rc.example.com", "--sudo", "--apply", "--blueprint-folder", "/nowhere/bp"];
+    expect(await authentikSetupMain(args, ENV, fakeAuthentik().fetch)).toBe(0);
+    const text = out.join("\n");
+    expect(text).toContain('folder = "/nowhere/bp"');
+    expect(text).toContain("does not exist on this machine");
+  });
+
   test("a missing token prints the error and exits 1", async () => {
     const { err } = capture();
     const code = await authentikSetupMain(["--public-url", "https://rc.example.com"], {

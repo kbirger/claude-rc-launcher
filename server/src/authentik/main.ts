@@ -30,8 +30,6 @@ function printSudo(sudo: SudoResult, parsed: Parsed): void {
     );
 }
 
-/** Where the agent on the authentik host finds the blueprint folder, when the operator gives no other. */
-const DEFAULT_BLUEPRINT_FOLDER = "/opt/claude-rc/authentik-blueprints";
 const DEFAULT_TOKEN_FILE = "/etc/claude-rc/authentik-updater.token";
 
 /**
@@ -59,7 +57,7 @@ function printUpdater(updater: UpdaterResult, parsed: Parsed): void {
   } else console.log("The updater token already exists, so it is not shown again.");
 
   console.log(
-    `\nSettings for the agent config of the authentik host (the folder must be the one that authentik mounts at /blueprints/claude-rc. The agent writes sudo.yaml from the release in it, and only root may be able to write the folder and the folders above it):\n\n[authentik_blueprint]\nfolder = "${DEFAULT_BLUEPRINT_FOLDER}"\nurl = "${parsed.url}"\ntoken_file = "${tokenFile}"`,
+    `\nSettings for the agent config of the authentik host (the folder must be the one that authentik mounts at /blueprints/claude-rc. The agent writes sudo.yaml from the release in it, and only root may be able to write the folder and the folders above it):\n\n[authentik_blueprint]\nfolder = "${parsed.blueprintFolder}"\nurl = "${parsed.url}"\ntoken_file = "${tokenFile}"`,
   );
 }
 
@@ -92,6 +90,7 @@ export async function authentikSetupMain(
       removeOldHub: parsed.settings.removeOldHub,
       settings: parsed.settings,
       publicUrl: parsed.publicUrl,
+      blueprintFolder: parsed.blueprintFolder,
       ...(fetchImpl ? { fetch: fetchImpl } : {}),
     });
 

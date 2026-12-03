@@ -286,6 +286,9 @@ async function runSetup(hubDir: string): Promise<{ output: string; changes: numb
       hubDir,
       "--updater-token-file",
       UPDATER_TOKEN_FILE,
+      // The folder exists here, so the setup checks it as the agent does.
+      "--blueprint-folder",
+      BLUEPRINT_DIR,
     ],
     { AUTHENTIK_URL: AUTHENTIK, AUTHENTIK_TOKEN: secrets.AUTHENTIK_BOOTSTRAP_TOKEN },
   );

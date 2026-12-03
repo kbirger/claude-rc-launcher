@@ -4,6 +4,8 @@
  */
 import { ensureApplications } from "./apps";
 import type { AppsResult } from "./apps";
+import { checkBlueprintFolder, realFolderIo } from "./blueprintfolder";
+import type { FolderIo } from "./blueprintfolder";
 import { makeCtx } from "./ctx";
 import type { Json, Pk } from "./ctx";
 import { describeBinding, ensureRoles } from "./roles";
@@ -23,6 +25,10 @@ export interface Options {
   settings?: Settings;
   /** The public address of the hub. Without it, the script does not create the providers and applications. */
   publicUrl?: string;
+  /** The blueprint folder of the authentik host. With the sudo part, the setup checks it when it exists on this machine. */
+  blueprintFolder?: string;
+  /** The disk for the folder check. Tests replace it. */
+  folderIo?: FolderIo;
   fetch?: typeof fetch;
   log?: (line: string) => void;
 }
@@ -37,6 +43,16 @@ export async function runSetup(
     removeOldHub: options.removeOldHub,
   };
   const ctx = makeCtx(options);
+
+  // A local check, before the first write: the agent refuses an unsafe folder, and authentik refuses an instance without
+  // its file. In a plan the setup goes on, so that the plan shows everything, and the problems stop it at the end.
+  if (settings.sudo && options.blueprintFolder) {
+    const folder = checkBlueprintFolder(options.blueprintFolder, options.folderIo ?? realFolderIo());
+    for (const note of folder.notes) ctx.log(note);
+    ctx.problems.push(...folder.problems);
+    if (options.apply && ctx.problems.length) throw new Error(ctx.problems.join("; "));
+  }
+
   const { mappingPk, groups } = await ensureRoles(ctx, settings);
 
   let apps: AppsResult | undefined;

@@ -20,6 +20,12 @@ describe("parseSettings", () => {
     expect(parsed.settings.claim).toBe("from_flag");
     expect(parseSettings(base, { ...env, CLAUDERC_CLAIM: "from_env" }).settings.claim).toBe("from_env");
   });
+  test("the blueprint folder defaults to /srv, takes a flag or a variable, and must be absolute", () => {
+    expect(parseSettings(base, env).blueprintFolder).toBe("/srv/claude-rc/authentik-blueprints");
+    expect(parseSettings([...base, "--blueprint-folder", "/data/bp"], env).blueprintFolder).toBe("/data/bp");
+    expect(parseSettings(base, { ...env, CLAUDERC_BLUEPRINT_FOLDER: "/data/env" }).blueprintFolder).toBe("/data/env");
+    expect(() => parseSettings([...base, "--blueprint-folder", "bp"], env)).toThrow(/absolute/);
+  });
   test("--group-prefix renames all three groups", () => {
     const parsed = parseSettings([...base, "--group-prefix", "team"], env);
     expect(parsed.settings.groups.map((group) => group.name)).toEqual(["team-admins", "team-writers", "team-ro"]);

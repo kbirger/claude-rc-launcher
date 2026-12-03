@@ -80,30 +80,6 @@ export function trustedClientCheck(lstat: Lstat, warn: (line: string) => void): 
   };
 }
 
-/**
- * Throws unless `dir` and every folder above it, up to /, are owned by root with no group or other write bit. This is the
- * rule of the helper (`rootOnly` in elevate/paths.go). The sticky bit does not excuse a writable folder.
- */
-export function assertRootOnlyFolder(
-  dir: string,
-  lstat: Lstat = lstatSync,
-  realpath: (value: string) => string = realpathSync,
-): void {
-  for (let current = realpath(dir); ; current = path.dirname(current)) {
-    const stats = lstat(current);
-    const why =
-      stats.uid !== 0
-        ? `owner uid ${stats.uid}`
-        : (stats.mode & 0o002) !== 0
-          ? "others can write"
-          : (stats.mode & 0o020) !== 0
-            ? "group can write"
-            : "";
-    if (why !== "") throw new Error(`${current} can be written by a user other than root (${why})`);
-    if (current === path.dirname(current)) return;
-  }
-}
-
 /** The real disk and network of the blueprint step. The service runs as root, so the files belong to root. */
 export function realBlueprintIo(): BlueprintIo {
   return {
@@ -112,7 +88,7 @@ export function realBlueprintIo(): BlueprintIo {
       HostPlatform.current().assertOwnerOnly(file);
     },
     assertRootOnlyFolder(dir) {
-      assertRootOnlyFolder(dir);
+      HostPlatform.current().assertRootOnlyFolder(dir);
     },
     writeFile(file, data, mode) {
       writeFileSync(file, data, { mode });

@@ -226,6 +226,7 @@ Pass `--interactive` to answer questions instead of flags. Each question shows t
 | `--remove-old-hub` | none | off |
 | `--sudo` | `CLAUDERC_SUDO=1` | off |
 | `--sudo-slug` | `CLAUDERC_SUDO_SLUG` | `claude-rc-sudo` |
+| `--blueprint-folder` | `CLAUDERC_BLUEPRINT_FOLDER` | `/srv/claude-rc/authentik-blueprints`. An absolute path. The folder that the printed `[authentik_blueprint]` table names. Used with `--sudo`: the setup checks it when it exists on this machine |
 | `--updater-token-file` | `CLAUDERC_UPDATER_TOKEN_FILE` | none. Used with `--sudo`: the file for the view token of the updater. Without it, the script prints the token once |
 
 If you change `--claim` or `--scope`, the printed settings carry the same names. Use them in `role_claim` and `role_scope`.
@@ -294,11 +295,11 @@ The blueprint sets no client id and no client secret. It does not create the sig
 
 Do this once, on the authentik host. The host must run a node or hub agent that updates itself.
 
-1. Make a folder that only root can write, for example `/opt/claude-rc/authentik-blueprints`.
+1. Make a folder that only root can write, for example `/srv/claude-rc/authentik-blueprints`. The agent refuses the folder unless root owns it and every folder above it, and no group or other user can write any of them. A parent with a group or ACL write right is refused. For example, `/opt` has such a right on some hosts. `getfacl` shows these rights. The setup checks the folder in step 5 and names the folder that fails.
 2. Mount the folder at `/blueprints/claude-rc` in the authentik server container and in the worker container. With Docker Compose, add this line to the `volumes` of both services:
 
    ```yaml
-   - /opt/claude-rc/authentik-blueprints:/blueprints/claude-rc:ro
+   - /srv/claude-rc/authentik-blueprints:/blueprints/claude-rc:ro
    ```
 
 3. Put the file `claude-rc-sudo-blueprint.yaml` of the release into the folder as `sudo.yaml`. Authentik refuses a blueprint instance whose file does not exist.
@@ -311,6 +312,8 @@ Do this once, on the authentik host. The host must run a node or hub agent that 
    claude-rc-launcher authentik-setup --sudo --apply --public-url https://rc.example.com \
      --admin-user alex --updater-token-file /etc/claude-rc/authentik-updater.token
    ```
+
+   If your folder is not `/srv/claude-rc/authentik-blueprints`, add `--blueprint-folder <absolute path>`. With `--sudo`, the setup checks the folder when it exists on the machine where the setup runs. It checks it with the rule of the agent, and it checks that `sudo.yaml` is in it. A problem stops the setup before it makes any change. When the folder is not on that machine, the setup prints a note and cannot check it.
 
 6. Copy the printed `[authentik_blueprint]` table into the configuration of the agent on the authentik host. Read [Configuration](configuration.md#the-configuration-file). The `folder` is the folder of step 1. Restart the agent.
 
