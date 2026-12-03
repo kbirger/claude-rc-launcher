@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { focusManager } from "@tanstack/svelte-query";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import type { HostInfo } from "../hosts";
@@ -149,4 +150,23 @@ test("a new target clears the tick", async () => {
   flushSync();
   await settle(() => expect(ticks(target)[0]?.getAttribute("aria-checked")).toBe("false"));
   expect(button(target, "Update hub").disabled).toBe(true);
+});
+
+test("a tick for missing notes does not count after the notes load with breaking changes", async () => {
+  let fail = true;
+  answer = async () => {
+    if (fail) throw new Error("boom");
+    return notes({ breaking: true });
+  };
+
+  const { target } = show([hub()]);
+  await settle(() => expect(ticks(target).length).toBe(1));
+  ticks(target)[0]!.click();
+  flushSync();
+  fail = false;
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+  await settle(() => expect(target.textContent).toContain("do the step"));
+  expect(button(target, "Update hub").disabled).toBe(true);
+  focusManager.setFocused(undefined);
 });

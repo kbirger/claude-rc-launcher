@@ -124,4 +124,27 @@ describe("cliff.toml", () => {
     expect(out).not.toContain("docs: later");
     expect(out).not.toContain("---");
   });
+
+  test("a subject without a type keeps both markers, also in any letter case and for a skipped word", () => {
+    for (const subject of ["Move the config (#12)", "docs and more", 'Revert "feat: a"']) {
+      const out = notes(
+        `${subject}\n\n* feat: a\n\nManual-Update: run it.\n\nBREAKING CHANGE: moved.\n\n* docs: later`,
+      );
+      expect(out).toContain("### Breaking changes\n- moved.\n\n### Manual update\n- run it.\n");
+    }
+  });
+
+  test("CRLF line ends do not leak the next commit into the steps", () => {
+    const dir = repo([["feat: old"]]);
+    const message = "feat: a\r\n\r\nMANUAL-UPDATE: run it.\r\n\r\n* fix: b\r\n";
+    run(["git", "commit", "--allow-empty", "--cleanup=verbatim", "-q", "-m", message], dir);
+    const out = cliff(dir, ["--unreleased", "--tag", "v0.23.0"]);
+    expect(out).toContain("### Manual update\n- run it.\n");
+    expect(out).not.toContain("fix: b");
+  });
+
+  test("a subject without a type does not mix the markers when BREAKING CHANGE comes first", () => {
+    const out = notes("Move it\n\nBREAKING CHANGE: moved.\nMANUAL-UPDATE: run it.");
+    expect(out).toContain("### Breaking changes\n- moved.\n\n### Manual update\n- run it.\n");
+  });
 });

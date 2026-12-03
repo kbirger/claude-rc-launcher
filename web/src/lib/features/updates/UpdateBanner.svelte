@@ -119,7 +119,10 @@
       pending.map((entry, index) => {
         const query = noteQueries[index];
         const gate: Gate = gateOf(entry.range, { data: query?.data, isError: query?.isError ?? false });
-        return [entry.id, { gate, key: entry.key, releases: query?.data?.releases ?? [] }];
+        // A tick confirms what the page showed. Another gate or other releases need a new one.
+        const releases = query?.data?.releases ?? [];
+        const key = `${entry.key}:${gate}:${releases.map((release) => release.version).join(",")}`;
+        return [entry.id, { gate, key, releases }];
       }),
     ),
   );

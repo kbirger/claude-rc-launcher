@@ -1,13 +1,14 @@
 [changelog]
 header = ""
 body = """
-{% set breaking = commits | filter(attribute="breaking", value=true) %}\
+{% set_global breaking = [] %}\
+{% set_global manual = [] %}\
+{% for commit in commits %}{% if commit.breaking %}{% set_global breaking = breaking | concat(with=commit.breaking_description) %}{% endif %}{% if not commit.conventional %}{% set parts = commit.message | split(pat="\nBREAKING CHANGE: ") %}{% if parts | length > 1 %}{% set_global breaking = breaking | concat(with=parts.1 | split(pat="\nMANUAL-UPDATE: ") | first) %}{% endif %}{% set parts = commit.message | split(pat="\nMANUAL-UPDATE: ") %}{% if parts | length > 1 %}{% set_global manual = manual | concat(with=parts.1 | split(pat="\nBREAKING CHANGE: ") | first) %}{% endif %}{% endif %}{% endfor %}\
 {% if breaking %}### Breaking changes
-{% for commit in breaking %}\
-- {{ commit.breaking_description | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
+{% for step in breaking %}\
+- {{ step | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
 {% endfor %}
 {% endif %}\
-{% set_global manual = [] %}\
 {% for commit in commits %}{% for footer in commit.footers | default(value=[]) %}{% if footer.token | upper == "MANUAL-UPDATE" %}{% set_global manual = manual | concat(with=footer.value) %}{% endif %}{% endfor %}{% endfor %}\
 {% if manual %}### Manual update
 {% for step in manual %}\
@@ -31,6 +32,10 @@ tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+(-(rc|alpha|beta)[0-9.]*)?$"
 conventional_commits = true
 filter_unconventional = false
 commit_preprocessors = [
+  # A message that was edited on the GitHub web page has CRLF line ends.
+  { pattern = '\r', replace = "" },
+  # The template looks for this spelling in a commit without a type.
+  { pattern = '(?im)^manual-update: ', replace = "MANUAL-UPDATE: " },
   { pattern = '\(#(\d+)\)', replace = '([#${1}](https://github.com/kbirger/claude-rc-launcher/pull/${1}))' },
 ]
 commit_parsers = [
@@ -41,6 +46,7 @@ commit_parsers = [
   { footer = "^(?i)manual-update", group = "<!-- 3 -->Other" },
   { footer = "^BREAKING[ -]CHANGE", group = "<!-- 3 -->Other" },
   { message = '^\w+(\([^)]*\))?!:', group = "<!-- 3 -->Other" },
+  { message = '(?m)^(MANUAL-UPDATE|BREAKING[ -]CHANGE): ', group = "<!-- 3 -->Other" },
   { message = "^(docs|test|chore|ci|build|style)", skip = true },
   { message = ".*", group = "<!-- 3 -->Other" },
 ]
