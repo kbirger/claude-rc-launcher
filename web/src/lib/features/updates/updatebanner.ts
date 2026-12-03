@@ -11,6 +11,7 @@ export type BannerItem =
   | { kind: "by-hand"; host: string; message: string }
   | { kind: "offline-after-hub-update"; hosts: string[] }
   | { kind: "failed"; host: string; error: string; id?: string }
+  | { kind: "warning"; host: string; warning: string; id: string }
   | { kind: "updating"; host: string; name: string; step?: string }
   | { kind: "reinstall-service"; hosts: string[] }
   | { kind: "latest-unknown" };
@@ -142,6 +143,13 @@ export function bannerModel(options: {
     }
   }
 
+  // A part of an update failed while the update went on (for example the authentik blueprint).
+  for (const id of new Set(options.updates.map((update) => update.host))) {
+    const updateEntry = last(id);
+    if (updateEntry?.warning && updateEntry.status !== "running")
+      items.push({ kind: "warning", host: nameOf(id), warning: updateEntry.warning, id });
+  }
+
   // The binary update never rewrites the service definition. A node that reports an older one needs install.ps1 again.
   const reinstall = options.hosts
     .filter(
@@ -177,6 +185,8 @@ export function bannerKey(item: BannerItem): string {
       return `offline:${[...item.hosts].sort().join(",")}`;
     case "reinstall-service":
       return `reinstall:${[...item.hosts].sort().join(",")}`;
+    case "warning":
+      return `warning:${item.id}:${item.warning}`;
     case "failed":
       return `failed:${item.id ?? ""}:${item.host}:${item.error}`;
     default:

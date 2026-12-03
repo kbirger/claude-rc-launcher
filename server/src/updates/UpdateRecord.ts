@@ -17,6 +17,8 @@ export interface UpdateEntry {
   /** Only while `status` is `running`. */
   step?: string;
   stepDetail?: string;
+  /** A part of the update failed while the update itself went on, such as the authentik blueprint. */
+  warning?: string;
 }
 
 const FILE = "updates.json";
@@ -153,13 +155,14 @@ function valid(value: unknown): value is UpdateEntry {
     opt(value.to) &&
     opt(value.error) &&
     opt(value.step) &&
-    opt(value.stepDetail)
+    opt(value.stepDetail) &&
+    opt(value.warning)
   );
 }
 
 /** Keep only the known fields. A final status drops `step` and `stepDetail`. */
 function clean(updateEntry: UpdateEntry): UpdateEntry {
-  const { host, startedAt, finishedAt, startedBy, from, to, status, error, step, stepDetail } = updateEntry;
+  const { host, startedAt, finishedAt, startedBy, from, to, status, error, step, stepDetail, warning } = updateEntry;
   const running = status === "running";
   return {
     host,
@@ -170,6 +173,7 @@ function clean(updateEntry: UpdateEntry): UpdateEntry {
     ...(to !== undefined ? { to } : {}),
     status,
     ...(error !== undefined ? { error } : {}),
+    ...(warning !== undefined ? { warning } : {}),
     ...(running && step !== undefined ? { step } : {}),
     ...(running && stepDetail !== undefined ? { stepDetail } : {}),
   };

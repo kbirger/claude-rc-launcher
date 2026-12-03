@@ -28,6 +28,8 @@ const STEPS: Record<StepName, true> = {
   verifying: true,
   "installing-client": true,
   installing: true,
+  "installing-helper": true,
+  "applying-authentik": true,
   restarting: true,
   failed: true,
   "up-to-date": true,

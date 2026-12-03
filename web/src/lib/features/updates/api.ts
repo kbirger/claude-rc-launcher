@@ -11,6 +11,7 @@ export type UpdateEntry = {
   error?: string;
   step?: string;
   stepDetail?: string;
+  warning?: string;
 };
 export type LogLine = { line: string; at: string };
 export type Latest = { version: string; checkedAt: string };
