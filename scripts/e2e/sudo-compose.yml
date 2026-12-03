@@ -29,12 +29,15 @@ services:
       AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
     # Only this machine can reach the test authentik.
     ports: ["127.0.0.1:${E2E_AUTHENTIK_PORT:?}:9000"]
+    # The folder of the release blueprint. It is `claude-rc/` inside the blueprint folder that authentik watches.
+    volumes: ["${E2E_BLUEPRINT_DIR:?}:/blueprints/claude-rc"]
     depends_on:
       postgresql: {condition: service_healthy}
   worker:
     image: ghcr.io/goauthentik/server:2026.8.4
     command: worker
     environment: *env
+    volumes: ["${E2E_BLUEPRINT_DIR:?}:/blueprints/claude-rc"]
     depends_on:
       postgresql: {condition: service_healthy}
   # The node. The script installs sudo and rsyslog, the helper, elevate.json and the sudoers line into it.
