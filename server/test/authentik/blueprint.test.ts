@@ -5,8 +5,12 @@ import {
   EXPRESSIONS,
   expectJson,
   expectObjects,
+  isFound,
+  isRedirects,
+  isRef,
+  sudoModel,
 } from "../../../scripts/authentik/blueprint-model";
-import type { ExpectObject } from "../../../scripts/authentik/blueprint-model";
+import type { Attr, Found, ModelObject, ExpectObject } from "../../../scripts/authentik/blueprint-model";
 import { DEFAULTS } from "../../src/authentik/settings";
 import { runSetup } from "../../src/authentik/setup";
 import { SUDO_EXPRESSIONS } from "../../src/authentik/sudo";
@@ -24,11 +28,14 @@ interface Entry {
 
 const parsed = () => Bun.YAML.parse(blueprintYaml()) as { entries: Entry[]; metadata: Record<string, unknown> };
 const entry = (id: string) => defined(parsed().entries.find((item) => item.id === id));
+const PUBLIC_URL = "https://rc.example.com";
 
 /** Fills in the context values, as the reader of expect.json does. */
 function fill<Value>(value: Value): Value {
   if (typeof value === "string")
-    return value.replace(/\{(\w+)\}/g, (_all, name: string) => CONTEXT_DEFAULTS[name] ?? `{${name}}`) as Value;
+    return value.replace(/\{(\w+)\}/g, (_all, name: string) =>
+      name === "public_url" ? PUBLIC_URL : (CONTEXT_DEFAULTS[name] ?? `{${name}}`),
+    ) as Value;
   if (Array.isArray(value)) return (value as unknown[]).map((item) => fill(item)) as Value;
   if (typeof value === "object" && value !== null)
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fill(item)])) as Value;
@@ -64,16 +71,10 @@ describe("the sudo blueprint", () => {
     expect(entry("key").attrs).toBeUndefined();
   });
 
-  test("it holds the same objects as the setup, so every expected object is in it", () => {
-    const models = parsed().entries.map((item) => item.model);
-
-    for (const object of expectObjects()) {
-      const blueprint = parsed().entries.find((item) => JSON.stringify(item.identifiers).includes(identity(object)));
-      expect(blueprint).toBeDefined();
-    }
-
-    expect(models).toContain("authentik_providers_oauth2.oauth2provider");
-    expect(models).toContain("authentik_policies.policybinding");
+  // The fake-authentik test below covers the content of every object. This one covers that the YAML has exactly the model.
+  test("it has one entry for each object of the model, with the model of each", () => {
+    const entries = parsed().entries.map((item) => [item.id, item.model]);
+    expect(entries).toEqual(sudoModel(EXPRESSIONS).map((object) => [object.id, object.model]));
   });
 
   test("the generator refuses an expression that a literal block would change", () => {
@@ -85,15 +86,7 @@ describe("the sudo blueprint", () => {
   });
 });
 
-/** A string of the object that must appear in the identifiers of its blueprint entry. */
-function identity(object: ExpectObject): string {
-  if (object.value !== undefined) return object.value.replace(/\{\w+\}/g, "").replace(/^[\s-]+|[\s-]+$/g, "");
-  return object.path.includes("bindings/") && object.path.includes("flows") ? "stage" : "group";
-}
-
-describe("expect.json and the setup", () => {
-  const SLUG = defined(CONTEXT_DEFAULTS.slug);
-
+describe("the blueprint model and the setup", () => {
   async function made() {
     const authentik = fakeAuthentik();
     await runSetup({
@@ -101,56 +94,148 @@ describe("expect.json and the setup", () => {
       token: "sekret-token",
       apply: true,
       removeOldHub: false,
-      settings: { ...DEFAULTS, sudo: true, sudoSlug: SLUG },
-      publicUrl: "https://rc.example.com",
+      settings: { ...DEFAULTS, sudo: true, sudoSlug: defined(CONTEXT_DEFAULTS.slug) },
+      publicUrl: PUBLIC_URL,
       fetch: authentik.fetch,
       log: () => undefined,
     });
     return authentik;
   }
 
+  type Fake = Awaited<ReturnType<typeof made>>;
+
   /** The objects of a list path in the fake. */
-  const listOf = (authentik: Awaited<ReturnType<typeof made>>, path: string): Json[] => {
+  const listOf = (authentik: Fake, path: string): Json[] => {
     if (path === "/api/v3/flows/instances/") return authentik.flows;
     if (path === "/api/v3/core/applications/") return authentik.apps;
     if (path === "/api/v3/core/groups/") return authentik.groups;
     if (path === "/api/v3/policies/bindings/") return authentik.bindings;
+    if (path === "/api/v3/providers/oauth2/") return authentik.providers;
+    if (path === "/api/v3/crypto/certificatekeypairs/") return authentik.keys;
     return defined(authentik.collections[path]);
   };
 
-  /** Finds the object as the reader of expect.json does: by key and value, or by the pks of the references. */
-  function resolve(authentik: Awaited<ReturnType<typeof made>>, object: ExpectObject): Json {
-    const items = listOf(authentik, object.path);
-    const { key } = object;
-    if (key !== undefined) return defined(items.find((json) => json[key] === fill(object.value)));
-    const match = Object.entries(object.match ?? {}).map(([field, wanted]) => {
-      const reference = wanted as { path: string; key: string; value: string };
-      const found = defined(
-        listOf(authentik, reference.path).find((json) => json[reference.key] === fill(reference.value)),
-      );
-      return [field, found.pk] as const;
-    });
-    return defined(items.find((json) => match.every(([field, pk]) => json[field] === pk)));
+  /** The pk of an object that the blueprint only finds. The fake has the scope mappings as `managed-<name>`. */
+  function foundPk(authentik: Fake, found: Found): unknown {
+    const { path, key, value } = found.find;
+    if (path.includes("propertymappings")) return `managed-${defined(/scope-(\w+)$/.exec(value))[1]}`;
+    return defined(listOf(authentik, path).find((json) => json[key] === fill(value))).pk;
   }
 
-  test("each expected object exists in what the setup makes, with the same fields", async () => {
+  /** The object of the model, as the fake stores it. */
+  function stored(authentik: Fake, byId: Map<string, ModelObject>, object: ModelObject): Json {
+    const wanted = Object.entries(object.identifiers).map(([key, value]) => {
+      if (isRef(value)) return [key, storedBy(authentik, byId, value.ref).pk] as const;
+      if (isFound(value)) return [key, foundPk(authentik, value)] as const;
+      return [key, fill(value)] as const;
+    });
+    return defined(
+      listOf(authentik, defined(object.path)).find((json) => wanted.every(([key, value]) => json[key] === value)),
+    );
+  }
+
+  const storedBy = (authentik: Fake, byId: Map<string, ModelObject>, id: string) =>
+    stored(authentik, byId, defined(byId.get(id)));
+
+  /** What the fake must hold for an attribute. A list of references or of plain values is compared as a set. */
+  function want(authentik: Fake, byId: Map<string, ModelObject>, attr: Attr): unknown {
+    if (isRef(attr)) return storedBy(authentik, byId, attr.ref).pk;
+    if (isFound(attr)) return foundPk(authentik, attr);
+    if (isRedirects(attr)) return attr.redirects.map((url) => ({ matching_mode: "strict", url: fill(url) }));
+    if (Array.isArray(attr)) return asSet((attr as Attr[]).map((item) => want(authentik, byId, item)));
+    return fill(attr);
+  }
+
+  const asSet = (list: unknown[]) => list.map((item) => JSON.stringify(item)).sort();
+
+  /**
+   * Fields that the setup sends or that authentik makes, and that the blueprint leaves out on purpose:
+   * the ids that authentik gives, and the client id and secret, which authentik makes on creation.
+   */
+  const NOT_IN_THE_BLUEPRINT = ["pk", "policybindingmodel_ptr_id", "client_id", "client_secret"];
+
+  const modelFields = (object: ModelObject) =>
+    [...Object.keys(object.identifiers), ...Object.keys(object.attrs)].sort();
+  const setupFields = (found: Json) =>
+    Object.keys(found)
+      .filter((key) => !NOT_IN_THE_BLUEPRINT.includes(key))
+      .sort();
+
+  test("every object of the model equals what the setup makes, in both directions", async () => {
     const authentik = await made();
+    const model = sudoModel(EXPRESSIONS);
+    const byId = new Map(model.map((object) => [object.id, object]));
+    // The key pair is made by authentik itself, and the blueprint only finds it.
+    const objects = model.filter((object) => object.id !== "key");
+    expect(objects.map((object) => object.id)).toEqual([
+      "passkey",
+      "show",
+      "check",
+      "validate",
+      "prompt",
+      "flow",
+      "binding-prompt",
+      "binding-passkey",
+      "provider",
+      "app",
+      "admin-binding",
+    ]);
+
+    for (const object of objects) {
+      const found = stored(authentik, byId, object);
+      // A field that only the setup sends, or only the blueprint sets, fails here and names the object.
+      expect({ object: object.id, fields: setupFields(found) }).toEqual({
+        object: object.id,
+        fields: modelFields(object),
+      });
+
+      for (const [key, attr] of Object.entries(object.attrs)) {
+        const have = Array.isArray(attr) ? asSet(found[key] as unknown[]) : found[key];
+        expect({ object: object.id, key, value: have }).toEqual({
+          object: object.id,
+          key,
+          value: want(authentik, byId, attr),
+        });
+      }
+    }
+  });
+
+  test("a field that the setup gains and the model lacks is caught", async () => {
+    const authentik = await made();
+    const object = defined(sudoModel(EXPRESSIONS).find((item) => item.id === "flow"));
+    const flow = defined(authentik.flows.find((json) => json.slug === "claude-rc-sudo-authorization"));
+    expect(setupFields(flow)).toEqual(modelFields(object));
+    // As if sudo.ts sent one more flow setting.
+    flow.compatibility_mode = "none";
+    expect(setupFields(flow)).not.toEqual(modelFields(object));
+    // The same for the provider, whose settings are not in expect.json.
+    const provider = defined(authentik.providers.find((json) => json.name === "Provider for claude-rc-sudo"));
+    expect(setupFields(provider)).toEqual(
+      modelFields(defined(sudoModel(EXPRESSIONS).find((item) => item.id === "provider"))),
+    );
+  });
+
+  test("each expected object exists in what the setup makes, with the same fields and references", async () => {
+    const authentik = await made();
+    const model = sudoModel(EXPRESSIONS);
+    const byId = new Map(model.map((object) => [object.id, object]));
     const objects = expectObjects();
     expect(objects.length).toBe(10);
 
-    for (const object of objects) {
-      const found = resolve(authentik, object);
+    for (const [index, object] of objects.entries()) {
+      const source = defined(model.filter((item) => item.expected)[index]);
+      const found = stored(authentik, byId, source);
       expect(found).toMatchObject(fill(object.fields));
 
       for (const [field, wanted] of Object.entries(object.refs ?? {})) {
         const refs = Array.isArray(wanted) ? wanted : [wanted];
-        const pks = refs.map((reference) => {
-          const target = defined(
-            listOf(authentik, reference.path).find((json) => json[reference.key] === fill(reference.value)),
-          );
-          return target.pk;
-        });
-        expect(found[field]).toEqual(Array.isArray(wanted) ? pks : pks[0]);
+        const pks = refs.map(
+          (reference) =>
+            defined(listOf(authentik, reference.path).find((json) => json[reference.key] === fill(reference.value))).pk,
+        );
+        expect(Array.isArray(wanted) ? asSet(found[field] as unknown[]) : found[field]).toEqual(
+          Array.isArray(wanted) ? asSet(pks) : pks[0],
+        );
       }
     }
   });
@@ -162,6 +247,7 @@ describe("expect.json and the setup", () => {
     expect(json.objects.some((object) => object.path.includes("providers"))).toBe(false);
     expect(json.objects.some((object) => object.path.includes("crypto"))).toBe(false);
     expect(text).not.toMatch(/client_id|client_secret/);
+    expect(json.objects.find((object) => object.path.includes("core/applications"))?.refs).toBeUndefined();
   });
 
   test("a context placeholder never appears in an expression, so a reader can fill the strings safely", () => {
