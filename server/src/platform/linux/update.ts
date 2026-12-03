@@ -11,7 +11,8 @@ import {
   sha256,
   UpdateRefused,
 } from "../../updates";
-import type { ClientResult, ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
+import type { ClientResult, ComponentResult, ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
+import { fetchHelper, installHelper } from "./elevateupdate";
 
 /** The installed service. The updater works on this layout only. */
 export const SERVICE_BIN = "/usr/local/bin/claude-rc-launcher";
@@ -227,11 +228,13 @@ export function createServiceUpdater(
   const update = async (release: string | undefined): Promise<UpdateReport> => {
     const from = env.version;
     const clients: ClientResult[] = [];
+    let helper: ComponentResult | undefined;
+    const withHelper = () => (helper ? { helper } : {});
 
     const failed = (error: string): UpdateReport => {
       step({ step: "failed", detail: error });
       log(error);
-      return { status: "failed", from, clients, error };
+      return { status: "failed", from, clients, ...withHelper(), error };
     };
 
     const cpu = env.arch === "x64" || env.arch === "arm64" ? env.arch : undefined;
@@ -252,7 +255,18 @@ export function createServiceUpdater(
     step({ step: "verifying" });
     log("sha256 matches SHA256SUMS");
 
-    // The client copies, before the service
+    // The helper of the same release, only on a node where `elevate install` put one
+    let helperBinary: Uint8Array | undefined;
+
+    try {
+      helperBinary = await fetchHelper(env, cpu, release);
+      if (helperBinary) log("downloaded claude-rc-elevate; sha256 matches SHA256SUMS");
+    } catch (error) {
+      if (error instanceof ReleaseError) return failed(error.message);
+      throw error;
+    }
+
+    // The client copies, before the helper and the service
     const paths = clientsOf(env);
 
     if (paths.length > 0) {
@@ -281,15 +295,26 @@ export function createServiceUpdater(
       .filter((clientResult) => clientResult.status === "failed")
       .map((clientResult) => `${clientResult.path}: ${clientResult.error}`);
 
+    // The helper, before the service. A failure stops the update here, and the clients stay installed.
+    if (helperBinary) {
+      step({ step: "installing-helper" });
+      helper = installHelper(env, helperBinary, release, log);
+      if (helper.status === "failed") return failed(`the helper update failed: ${helper.error}`);
+    }
+
     // The service
     if (sha256(env.readFile(SERVICE_BIN)) === sha256(service)) {
       if (clientErrors.length > 0) return failed(`the client update failed: ${clientErrors.join("; ")}`);
       step({ step: "up-to-date" });
       log("the service binary is up to date");
       return {
-        status: clients.some((clientResult) => clientResult.status === "updated") ? "clients-only" : "up-to-date",
+        status:
+          clients.some((clientResult) => clientResult.status === "updated") || helper?.status === "updated"
+            ? "clients-only"
+            : "up-to-date",
         from,
         clients,
+        ...withHelper(),
       };
     }
 
@@ -321,7 +346,7 @@ export function createServiceUpdater(
       return rollBack(`the watchdog did not start: ${message(error)}`);
     }
 
-    return { status: "restarting", from, to, clients };
+    return { status: "restarting", from, to, clients, ...withHelper() };
   };
 
   return {

@@ -1,0 +1,76 @@
+import { ELEVATE_HELPER_PATH } from "../../sudo";
+import { downloadAsset, installWithBackup, restorePrevious, sha256 } from "../../updates";
+import type { ComponentResult } from "../../updates";
+import type { UpdateEnv } from "./update";
+
+const VERSION_TIMEOUT_MS = 10_000;
+const VERSION_LINE_RE = /^\d+\.\d+\.\d+\S*$/;
+
+/**
+ * The helper of the release, for a node where `elevate install` put the helper. Returns undefined, and downloads
+ * nothing, when `ELEVATE_HELPER_PATH` does not exist. Throws ReleaseError when a download fails or the sum does not
+ * match SHA256SUMS.
+ */
+export async function fetchHelper(
+  env: UpdateEnv,
+  cpu: "x64" | "arm64",
+  release: string | undefined,
+): Promise<Uint8Array | undefined> {
+  if (!env.exists(ELEVATE_HELPER_PATH)) return undefined;
+  return downloadAsset(env, `claude-rc-elevate-linux-${cpu}`, release);
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The version `<helper> version` prints (the bare version on one line), or undefined when it does not answer. */
+function helperVersion(env: UpdateEnv, helper: string): string | undefined {
+  const runResult = env.run([helper, "version"], { timeoutMs: VERSION_TIMEOUT_MS });
+  const line = runResult.stdout.trim().split("\n")[0]?.trim() ?? "";
+  return runResult.code === 0 && VERSION_LINE_RE.test(line) ? line : undefined;
+}
+
+/**
+ * Puts `binary` at `ELEVATE_HELPER_PATH`, with the old file kept as `.prev`, unless the sums match. `installWithBackup`
+ * writes `<helper>.new` with mode 755 (the mode `elevate install` sets) as root, and renames it over the helper. The
+ * new helper must answer `version` with the release version (any version, when `release` is undefined). If it does
+ * not, the `.prev` file goes back. It never touches the helper config or the sudoers file.
+ */
+export function installHelper(
+  env: UpdateEnv,
+  binary: Uint8Array,
+  release: string | undefined,
+  log: (line: string) => void,
+): ComponentResult {
+  try {
+    if (sha256(env.readFile(ELEVATE_HELPER_PATH)) === sha256(binary)) {
+      log("the helper is up to date");
+      return { status: "up-to-date" };
+    }
+
+    const from = helperVersion(env, ELEVATE_HELPER_PATH);
+    installWithBackup(env, ELEVATE_HELPER_PATH, binary);
+    log(`copied the old helper to ${ELEVATE_HELPER_PATH}.prev`);
+    const to = helperVersion(env, ELEVATE_HELPER_PATH);
+    const wanted = release?.replace(/^v/, "");
+
+    if (to !== undefined && (wanted === undefined || to === wanted)) {
+      log(`new helper answers ${to}`);
+      return { status: "updated", ...(from !== undefined ? { from } : {}), to };
+    }
+
+    const why =
+      to === undefined
+        ? "the new helper did not answer version"
+        : `the new helper answers ${to}, not the release version ${wanted}`;
+
+    return {
+      status: "failed",
+      ...(from !== undefined ? { from } : {}),
+      error: restorePrevious(env, ELEVATE_HELPER_PATH)
+        ? `${why}. The previous helper was restored`
+        : `${why}, and ${ELEVATE_HELPER_PATH}.prev could not be restored`,
+    };
+  } catch (error) {
+    return { status: "failed", error: message(error) };
+  }
+}

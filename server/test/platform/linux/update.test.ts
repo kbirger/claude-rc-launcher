@@ -11,6 +11,7 @@ import { rejection, defined, requestUrl } from "../../support";
 
 const BASE = "https://github.com/kbirger/claude-rc-launcher/releases";
 const BIN = "/usr/local/bin/claude-rc-launcher";
+const HELPER = "/usr/local/libexec/claude-rc-elevate";
 const UNIT_PATH = "/etc/systemd/system/claude-rc-launcher.service";
 const enc = (item: string) => new TextEncoder().encode(item);
 const dec = (uint8Array: Uint8Array) => new TextDecoder().decode(uint8Array);
@@ -110,7 +111,9 @@ function fakeMachine(
     service?: string;
     clients?: Record<string, string>;
     links?: Record<string, string>;
-    release?: { service: string; client: string };
+    release?: { service: string; client: string; helper?: string };
+    /** The installed helper: "helper <v>" or "broken". Without it the node has no helper. */
+    helper?: string;
     overrides?: Partial<UpdateEnv>;
   } = {},
 ) {
@@ -124,6 +127,8 @@ function fakeMachine(
     "claude-rc-launcher-linux-x64": enc(rel.service),
     "claude-rc-linux-x64": enc(rel.client),
   };
+  if (rel.helper !== undefined) assets["claude-rc-elevate-linux-x64"] = enc(rel.helper);
+  if (options.helper !== undefined) files.set(HELPER, enc(options.helper));
   const sums = Object.entries(assets)
     .map(([count, uint8Array]) => `${sha256(uint8Array)}  ${count}`)
     .join("\n");
@@ -180,6 +185,13 @@ function fakeMachine(
       if (cmd === "rm") {
         files.delete(rest[1]);
         return ok();
+      }
+
+      if (rest[0] === "version") {
+        const response = files.get(cmd);
+        if (!response) return fail("not found");
+        const [kind, value] = dec(response).split(" ");
+        return kind === "helper" ? ok(`${value}\n`) : { code: 139, stdout: "", stderr: "segfault" };
       }
 
       if (rest[0] === "--version") {
@@ -404,6 +416,113 @@ describe("createServiceUpdater run", () => {
     const updateReport = await createServiceUpdater(machine.env).run();
     expect(updateReport.status).toBe("failed");
     expect(updateReport.error).toContain("systemd-run failed");
+    expect(machine.text(BIN)).toBe("service 1.0.0");
+  });
+});
+
+describe("createServiceUpdater helper", () => {
+  const stepsOf = () => {
+    const steps: string[] = [];
+    return { steps, hooks: { onStep: (item: { step: string }) => steps.push(item.step) } };
+  };
+
+  test("a node without the helper updates as before: no helper download, no helper field", async () => {
+    const machine = fakeMachine({ clients: { "/usr/local/bin/claude-rc": "client 1.0.0" } });
+    const recorder = stepsOf();
+    const updateReport = await createServiceUpdater(machine.env, recorder.hooks).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect("helper" in updateReport).toBe(false);
+    expect(machine.requested.some((item) => item.endsWith("claude-rc-elevate-linux-x64"))).toBe(false);
+    expect(recorder.steps).not.toContain("installing-helper");
+  });
+
+  test("the helper is installed after the clients and before the service", async () => {
+    const machine = fakeMachine({
+      clients: { "/usr/local/bin/claude-rc": "client 1.0.0" },
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+    });
+    const recorder = stepsOf();
+    const updateReport = await createServiceUpdater(machine.env, recorder.hooks).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.helper).toEqual({ status: "updated", from: "1.0.0", to: "2.0.0" });
+    expect(machine.text(HELPER)).toBe("helper 2.0.0");
+    expect(machine.text(`${HELPER}.prev`)).toBe("helper 1.0.0");
+    expect(recorder.steps.slice(recorder.steps.indexOf("installing-client"))).toEqual([
+      "installing-client",
+      "installing-helper",
+      "installing",
+      "restarting",
+    ]);
+    const mvs = machine.calls.filter((call) => call[0] === "mv").map((call) => call[3]);
+    expect(mvs).toEqual(["/usr/local/bin/claude-rc", HELPER, BIN]);
+  });
+
+  test("the latest release: the new helper is checked without a tag", async () => {
+    const machine = fakeMachine({
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run();
+    expect(updateReport.helper?.status).toBe("updated");
+  });
+
+  test("only the helper changed: clients-only", async () => {
+    const machine = fakeMachine({
+      service: "service 2.0.0",
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+      overrides: { version: "2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run();
+    expect(updateReport.status).toBe("clients-only");
+    expect(updateReport.helper?.status).toBe("updated");
+    expect(machine.scripts).toEqual([]);
+  });
+
+  test("everything current including the helper: up-to-date", async () => {
+    const machine = fakeMachine({
+      service: "service 2.0.0",
+      helper: "helper 2.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+      overrides: { version: "2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run();
+    expect(updateReport.status).toBe("up-to-date");
+    expect(updateReport.helper).toEqual({ status: "up-to-date" });
+  });
+
+  test("a helper that does not run: failed, the service is untouched, the clients stay installed", async () => {
+    const machine = fakeMachine({
+      clients: { "/usr/local/bin/claude-rc": "client 1.0.0" },
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "broken" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.error).toContain("helper");
+    expect(updateReport.helper?.status).toBe("failed");
+    expect(machine.text(BIN)).toBe("service 1.0.0");
+    expect(machine.text(HELPER)).toBe("helper 1.0.0");
+    expect(machine.text("/usr/local/bin/claude-rc")).toBe("client 2.0.0");
+    expect(machine.scripts).toEqual([]);
+  });
+
+  test("a bad helper checksum fails before anything is installed", async () => {
+    const machine = fakeMachine({
+      clients: { "/usr/local/bin/claude-rc": "client 1.0.0" },
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+    });
+    const realFetch = machine.env.fetch;
+    machine.env.fetch = (async (url: string | URL | Request) =>
+      requestUrl(url).endsWith("claude-rc-elevate-linux-x64")
+        ? new Response("tampered")
+        : realFetch(url)) as typeof fetch;
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.error).toContain("checksum");
+    expect(machine.text("/usr/local/bin/claude-rc")).toBe("client 1.0.0");
     expect(machine.text(BIN)).toBe("service 1.0.0");
   });
 });
