@@ -1,0 +1,55 @@
+# Update gating from release notes: design
+
+Size: small change.
+
+## Intent
+
+Every update from the web UI goes through the Updates page. Some releases need manual steps. The page must put those steps in front of the user before the update starts.
+
+## Goals
+
+- The update notice on other pages has one button, `View updates`. It opens the Updates page and starts nothing.
+- A pending update with a breaking change shows the release notes. Its button stays disabled until the user ticks `I read the steps`.
+- A pending update with a manual update shows the steps. Its button stays locked, with no override.
+
+Not goals: a lock in the CLI or in the hub update routes, and markers on releases that are already published.
+
+## Approaches
+
+1. The server reads the markers and returns two flags with the release notes. The web UI reacts to the flags. A later CLI warning can use the same flags. This approach is the chosen one.
+2. The web UI searches the note text. It needs no server change, but a CLI warning needs the same logic again.
+
+## Commit footers and release notes
+
+- `CLAUDE.md` requires a `BREAKING CHANGE:` footer on each breaking commit. The footer says what broke and lists the steps.
+- `CLAUDE.md` requires a `Manual-Update:` footer, with the steps, when the UI must not run the update.
+- A squash merge must keep these footers in the squash commit message.
+- `docs/development.md` describes both footers.
+- `cliff.toml` writes the footer text under `### Breaking changes` and `### Manual update`.
+- `cliff.toml` must keep a marked commit that has a skipped type, for example `chore`.
+- A `!` without a footer still counts as breaking. The section then shows the commit subject.
+
+## Server
+
+`/api/release-notes` also returns `breaking` and `manual`. A flag is true only if a release in the range has the matching heading line. Words in a commit subject do not count. A heading that a maintainer types into a GitHub release also counts.
+
+## Web UI
+
+- Each pending update checks its own range. The hub range goes from the hub version to the latest release. A node range goes from the node version to the hub version. If the client is older than the service, the range starts at the client version.
+- The Updates page shows the notes of a flagged range before its button.
+- `manual` wins over `breaking`. The locked state shows the command `claude-rc node update`, to run on that machine.
+- While the notes load, the button is disabled.
+- If the notes are incomplete or cannot be loaded, the button needs a tick. A flag that the server did find still applies.
+- `Update all nodes` is locked if one of its nodes is locked. It needs the tick if one of its nodes needs it. The other nodes keep their own buttons.
+- The tick is not saved. A page reload or a new target clears it.
+- The `Update` button on the Nodes page becomes a link to the Updates page.
+- The `?start=` parameter and the automatic start are removed.
+
+## Constraints
+
+- The running hub does the check. The protection starts after the user installs the release that contains it.
+- `docs/updates.md` and `docs/web-ui.md` describe the new behavior.
+
+## Left to the builder
+
+Component layout, the exact text of messages, and the structure of the tests.
