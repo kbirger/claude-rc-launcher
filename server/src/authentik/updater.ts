@@ -6,7 +6,7 @@
  */
 import { EXPRESSIONS, expectObjects, isFound, sudoModel } from "../../../scripts/authentik/blueprint-model";
 import type { ExpectObject as Expected } from "../../../scripts/authentik/blueprint-model";
-import { ApiError } from "./ctx";
+import { ApiError, guarded } from "./ctx";
 import type { Ctx, Json, Pk } from "./ctx";
 import type { Settings } from "./settings";
 
@@ -19,6 +19,8 @@ const INSTANCE_MODEL = "authentik_blueprints.blueprintinstance";
 const ROLES = "/api/v3/rbac/roles/";
 const ASSIGNED = "/api/v3/rbac/permissions/assigned_by_roles/";
 const APPLICATIONS = "/api/v3/core/applications/";
+/** The models that the role may view as a whole, so that the checks of the update see bindings that nobody granted. */
+const GLOBAL_VIEWS = ["authentik_flows.flowstagebinding", "authentik_policies.policybinding"];
 
 export interface UpdaterResult {
   /** The key of the API token. Only a run that made the token has it. */
@@ -64,17 +66,6 @@ interface Target {
   what: string;
 }
 
-/** Runs one API step. On 403, it names the object, because the token then lacks the rights of an admin. */
-async function guarded<Value>(what: string, step: () => Promise<Value>): Promise<Value> {
-  try {
-    return await step();
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 403)
-      throw new Error(`authentik answered 403 to "${what}": the token needs admin rights in authentik`);
-    throw error;
-  }
-}
-
 const sameJson = (have: unknown, want: unknown) => JSON.stringify(sortKeys(have)) === JSON.stringify(sortKeys(want));
 
 function sortKeys(value: unknown): unknown {
@@ -96,11 +87,32 @@ async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): 
     enabled: true,
     context: { public_url: publicUrl, slug: settings.sudoSlug, admin_group: settings.adminGroup },
   };
-  const found = await guarded(`read ${what}`, () => ctx.find(`${INSTANCES}?page_size=200`, "name", body.name));
+  // Authentik makes an instance by itself, named after the blueprint, when the file lands in the watched folder. That
+  // instance has no context, so it fails. It is taken over: the one on the release path comes first, then the one by name.
+  const byPath = await guarded(`read ${what}`, () => ctx.find(`${INSTANCES}?page_size=200`, "path", BLUEPRINT_PATH));
+  const found =
+    byPath ?? (await guarded(`read ${what}`, () => ctx.find(`${INSTANCES}?page_size=200`, "name", body.name)));
+  const needFile = `the release file claude-rc-sudo-blueprint.yaml must be in the blueprint folder that authentik watches, as ${BLUEPRINT_PATH}`;
 
-  if (!found) return await guarded(`make ${what}`, () => ctx.write(`make ${what}`, "POST", INSTANCES, body));
+  // Authentik refuses a path whose file does not exist. A 400 then says what is missing.
+  const refused = async (text: string, step: () => Promise<Json | undefined>) => {
+    try {
+      return await guarded(text, step);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 400)
+        throw new Error(`authentik refused to ${text}. Most likely ${needFile}. ${error.message}`);
+      throw error;
+    }
+  };
 
-  const differs = (["path", "enabled", "context"] as const).filter((field) => !sameJson(found[field], body[field]));
+  if (!found) {
+    ctx.log(`note: ${needFile}`);
+    return await refused(`make ${what}`, () => ctx.write(`make ${what}`, "POST", INSTANCES, body));
+  }
+
+  const differs = (["name", "path", "enabled", "context"] as const).filter(
+    (field) => !sameJson(found[field], body[field]),
+  );
 
   if (differs.length === 0) {
     ctx.log(`ok: ${what} is up to date`);
@@ -109,7 +121,7 @@ async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): 
 
   const change = Object.fromEntries(differs.map((field) => [field, body[field]]));
   const text = `update ${what} (${differs.join(", ")})`;
-  await guarded(text, () => ctx.write(text, "PATCH", `${INSTANCES}${String(found.pk)}/`, change));
+  await refused(text, () => ctx.write(text, "PATCH", `${INSTANCES}${String(found.pk)}/`, change));
   return found;
 }
 
@@ -141,9 +153,13 @@ async function ensureRole(ctx: Ctx, name: string, account: Pk | undefined): Prom
   if (found) ctx.log(`ok: ${what} exists`);
   if (account === undefined) return role;
 
-  // The account is added when the role is new, or when the role lists its members and the account is not among them.
-  const members: unknown = found?.users;
-  const member = found !== undefined && !(Array.isArray(members) && !members.includes(account));
+  // Membership is read from the account, which lists its roles. If it does not, the account is added again: that call is
+  // idempotent in authentik, and it counts as a change.
+  const user = await guarded("read the service account", () =>
+    ctx.call("GET", `/api/v3/core/users/${String(account)}/`),
+  );
+  const roles: unknown = user?.roles;
+  const member = found?.pk !== undefined && Array.isArray(roles) && roles.includes(found.pk);
   const text = `add the account to ${what}`;
   if (member) ctx.log(`ok: the account is in ${what}`);
   else if (role?.pk !== undefined || !ctx.apply)
@@ -227,14 +243,19 @@ async function ensureViewRights(ctx: Ctx, roleName: string, role: Json | undefin
     return;
   }
 
-  for (const { model, pk, what } of targets) {
+  // With object rights only, authentik lists just the objects that were granted, so the checks could not see an extra
+  // stage binding or a policy on a binding that someone added by hand. View on all bindings holds no secret.
+  const globals = [...GLOBAL_VIEWS].map((model) => ({ model, what: `all of ${model}` }));
+
+  for (const { model, pk, what } of [...targets, ...globals.map((item) => ({ ...item, pk: undefined }))]) {
     const permission = viewPermission(model);
-    const assigned = await guarded(`read the rights of the role "${roleName}"`, () =>
-      ctx.call("GET", `${ASSIGNED}?model=${model}&object_pk=${encodeURIComponent(pk)}`),
-    );
+    const query = `${ASSIGNED}?model=${model}${pk === undefined ? "" : `&object_pk=${encodeURIComponent(pk)}`}`;
+    const assigned = await guarded(`read the rights of the role "${roleName}"`, () => ctx.call("GET", query));
     const entry = assigned?.results?.find((json) => json.role_pk === role.pk);
-    const has = Array.isArray(entry?.object_permissions)
-      ? (entry.object_permissions as { codename?: string }[]).some((item) => item.codename === permission.split(".")[1])
+    // An object right is listed in `object_permissions`, a right on the whole model in `model_permissions`.
+    const listed: unknown = pk === undefined ? entry?.model_permissions : entry?.object_permissions;
+    const has = Array.isArray(listed)
+      ? (listed as { codename?: string }[]).some((item) => item.codename === permission.split(".")[1])
       : false;
     if (has) continue;
 
@@ -242,8 +263,7 @@ async function ensureViewRights(ctx: Ctx, roleName: string, role: Json | undefin
     await guarded(text, () =>
       ctx.write(text, "POST", `${ASSIGNED}${String(role.pk)}/assign/`, {
         permissions: [permission],
-        model,
-        object_pk: pk,
+        ...(pk === undefined ? {} : { model, object_pk: pk }),
       }),
     );
   }
@@ -260,6 +280,10 @@ async function ensureToken(ctx: Ctx, identifier: string, account: Pk | undefined
     if (found.intent !== undefined && found.intent !== "api")
       ctx.problems.push(
         `${what} exists, but it is not an API token. Delete it in authentik, and the setup makes a new one`,
+      );
+    else if (account !== undefined && String(found.user) !== String(account))
+      ctx.problems.push(
+        `${what} exists, but it does not belong to the service account. Delete it in authentik, and the setup makes a new one`,
       );
     else ctx.log(`ok: ${what} exists`);
     return undefined;
