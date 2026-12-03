@@ -92,6 +92,8 @@ The release notes get a `Breaking changes` section and a `Manual update` section
 
 - Add a `BREAKING CHANGE:` footer to each breaking commit. Say what broke and list the steps. Add `!` to the title of the pull request.
 - Add a `MANUAL-UPDATE:` footer, with the steps, if the web UI must not run the update. The footer name works in any letter case.
+- Write `MANUAL-UPDATE` steps that are complete from start to finish. Include every command, also the final update command.
+- Say which machines each step is for, for example the hub or every node.
 - You can keep the default squash message, which lists the commit messages. The footer text ends at the next commit in that list.
 - Because of that rule, do not put a blank line followed by `* ` in the steps. Use numbered or `-` lists.
 - Do not start a line of a footer with `Word: ` or `Word #`. Such a line starts a new footer.
