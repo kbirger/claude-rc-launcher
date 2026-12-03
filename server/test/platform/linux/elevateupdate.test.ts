@@ -1,0 +1,141 @@
+import { describe, expect, test } from "bun:test";
+import { fetchHelper, installHelper } from "../../../src/platform/linux/elevateupdate";
+import type { UpdateEnv } from "../../../src/platform/linux/update";
+import type { RunResult } from "../../../src/shared/runner";
+import { ReleaseError, sha256 } from "../../../src/updates";
+import { defined, rejection, requestUrl } from "../../support";
+
+const HELPER = "/usr/local/libexec/claude-rc-elevate";
+const enc = (item: string) => new TextEncoder().encode(item);
+const dec = (uint8Array: Uint8Array) => new TextDecoder().decode(uint8Array);
+
+/** A machine in memory. A helper file is text: "helper <v>" answers `version` with <v>, anything else does not run. */
+function machine(options: { installed?: string; asset?: string; sumOf?: string } = {}) {
+  const files = new Map<string, Uint8Array>();
+  if (options.installed !== undefined) files.set(HELPER, enc(options.installed));
+  const requested: string[] = [];
+  const calls: string[][] = [];
+  const asset = enc(options.asset ?? "helper 0.40.0");
+  const sums = `${options.sumOf ?? sha256(asset)}  claude-rc-elevate-linux-x64`;
+  const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
+
+  const env = {
+    exists: (file: string) => files.has(file),
+    readFile: (file: string) => defined(files.get(file)),
+    fetch: ((url: string | URL | Request) => {
+      const entry = requestUrl(url);
+      requested.push(entry);
+      return Promise.resolve(entry.endsWith("SHA256SUMS") ? new Response(sums) : new Response(asset));
+    }) as unknown as typeof fetch,
+    run(args: string[]) {
+      calls.push(args);
+      const [cmd, ...rest] = args;
+
+      if (cmd === "install") {
+        files.set(rest[3], defined(files.get(rest[2])));
+        return ok();
+      }
+
+      if (cmd === "cp") {
+        files.set(rest[2], defined(files.get(rest[1])));
+        return ok();
+      }
+
+      if (cmd === "mv") {
+        files.set(rest[2], defined(files.get(rest[1])));
+        files.delete(rest[1]);
+        return ok();
+      }
+
+      if (cmd === "rm") {
+        files.delete(rest[1]);
+        return ok();
+      }
+
+      if (rest[0] === "version") {
+        const [kind, value] = dec(defined(files.get(cmd))).split(" ");
+        return kind === "helper" ? ok(`${value}\n`) : { code: 139, stdout: "", stderr: "segfault" };
+      }
+
+      return { code: 1, stdout: "", stderr: `unexpected ${args.join(" ")}` };
+    },
+    writeTemp(name: string, data: Uint8Array) {
+      const entry = `/tmp/fake/${name}`;
+      files.set(entry, data);
+      return entry;
+    },
+    removeTemp(file: string) {
+      files.delete(file);
+    },
+  } as unknown as UpdateEnv;
+
+  return {
+    env,
+    files,
+    requested,
+    calls,
+    text: (file: string) => (files.has(file) ? dec(defined(files.get(file))) : undefined),
+  };
+}
+
+describe("fetchHelper", () => {
+  test("no helper installed: undefined, nothing downloaded", async () => {
+    const fake = machine();
+    expect(await fetchHelper(fake.env, "x64", "v0.40.0")).toBeUndefined();
+    expect(fake.requested).toEqual([]);
+  });
+
+  test("an installed helper: the asset of the cpu, checked against SHA256SUMS", async () => {
+    const fake = machine({ installed: "helper 0.39.0" });
+    const binary = await fetchHelper(fake.env, "x64", "v0.40.0");
+    expect(dec(defined(binary))).toBe("helper 0.40.0");
+    expect(fake.requested[0]).toContain("/download/v0.40.0/claude-rc-elevate-linux-x64");
+  });
+
+  test("a bad sum is a ReleaseError", async () => {
+    const fake = machine({ installed: "helper 0.39.0", sumOf: "0".repeat(64) });
+    expect(await rejection(fetchHelper(fake.env, "x64", "v0.40.0"))).toBeInstanceOf(ReleaseError);
+  });
+});
+
+describe("installHelper", () => {
+  const lines: string[] = [];
+  const log = (line: string) => lines.push(line);
+
+  test("the same sum: up-to-date and no write", () => {
+    const fake = machine({ installed: "helper 0.40.0" });
+    expect(installHelper(fake.env, enc("helper 0.40.0"), "v0.40.0", log)).toEqual({ status: "up-to-date" });
+    expect(fake.calls).toEqual([]);
+    expect(lines).toContain("the helper is up to date");
+  });
+
+  test("a new helper that answers the release version: updated, .prev kept", () => {
+    const fake = machine({ installed: "helper 0.39.0" });
+    const result = installHelper(fake.env, enc("helper 0.40.0"), "v0.40.0", log);
+    expect(result).toEqual({ status: "updated", from: "0.39.0", to: "0.40.0" });
+    expect(fake.text(HELPER)).toBe("helper 0.40.0");
+    expect(fake.text(`${HELPER}.prev`)).toBe("helper 0.39.0");
+    expect(fake.calls.find((call) => call[0] === "install")?.slice(0, 2)).toEqual(["install", "-m"]);
+  });
+
+  test("a new helper that answers another version: failed, .prev moved back", () => {
+    const fake = machine({ installed: "helper 0.38.0" });
+    const result = installHelper(fake.env, enc("helper 0.39.0"), "v0.40.0", log);
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("0.39.0");
+    expect(fake.text(HELPER)).toBe("helper 0.38.0");
+    expect(fake.files.has(`${HELPER}.prev`)).toBe(false);
+  });
+
+  test("a new helper that does not run: failed and restored", () => {
+    const fake = machine({ installed: "helper 0.38.0" });
+    const result = installHelper(fake.env, enc("broken"), "v0.40.0", log);
+    expect(result.status).toBe("failed");
+    expect(fake.text(HELPER)).toBe("helper 0.38.0");
+  });
+
+  test("no release tag: any valid version is accepted", () => {
+    const fake = machine({ installed: "helper 0.38.0" });
+    expect(installHelper(fake.env, enc("helper 0.41.2"), undefined, log).status).toBe("updated");
+  });
+});
