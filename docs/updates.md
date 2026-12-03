@@ -75,8 +75,11 @@ A `Manual update (hub)` section locks only the hub, and `Manual update (node)` l
 The lock is only in the web UI. The `claude-rc` update commands do not read the notes. The running hub does this check, so it starts after you install a release that has it.
 
 While an update runs, the Nodes page and the banner show its step as text. The steps are `downloading`, `verifying`,
-`installing-client`, `installing`, `restarting`, `failed` and `up-to-date`. A client step adds the path of the client,
-for example `installing-client: /usr/local/bin/claude-rc`. The step `failed` shows in the error color. Below the step
+`installing-client`, `installing-helper`, `applying-authentik`, `installing`, `restarting`, `failed` and `up-to-date`.
+The steps `installing-helper` and `applying-authentik` appear only on a node that has the part. Read
+[The sudo helper and the authentik blueprint](#the-sudo-helper-and-the-authentik-blueprint). A client step adds the
+path of the client, for example `installing-client: /usr/local/bin/claude-rc`. The step `failed` shows in the error
+color. A warning that starts with `authentik:` also shows in the error color. Below the step
 is an output panel with the lines of output of the update, newest at the bottom. The panel follows new lines while you
 are at the bottom. It is open while the update runs. A finished update shows its panel closed. A page that opens late
 gets the lines that the hub already holds. The hub keeps the last 200 lines of each machine in memory only, so a hub
@@ -118,6 +121,58 @@ appears once. Only the scan finds a client installed without administrator right
 
 The hub restarts while it updates, and the page reconnects by itself.
 
+## The sudo helper and the authentik blueprint
+
+A Linux node update also keeps two parts of [sudo approval](authentication.md#sudo-approval) in step with the release. Both parts are optional. A node that does not use them is not changed.
+
+### The sudo helper
+
+If the file `/usr/local/libexec/claude-rc-elevate` exists, the update installs the helper of the same release. A node without `elevate install` gets no helper. The order of one update is:
+
+1. The update downloads and checks the agent.
+2. The update downloads the helper `claude-rc-elevate-linux-<cpu>` and checks it against `SHA256SUMS`.
+3. The update installs the clients.
+4. The update installs the helper. The step is `installing-helper`.
+5. On the authentik host, the update applies the blueprint. The step is `applying-authentik`.
+6. The update installs the agent and restarts the service.
+
+If the sum of the installed helper equals the sum of the new one, the update does not write it. Otherwise the update copies the old helper to `claude-rc-elevate.prev` in the same folder. It then writes the new helper through a temporary file and a rename. The new helper must answer `version` with the version of the release. If it does not, the update puts `.prev` back and the update fails.
+
+A failure of the helper download, of the sum check or of the install gives `failed`. This happens before the agent changes. The installed clients stay. So the helper and the agent of a node always come from the same release. The update never changes `elevate.json` or the sudoers file.
+
+The report of the update has a `helper` entry with the status `up-to-date`, `updated` or `failed`. A helper update without an agent change gives the top-level status `clients-only`, as a client update does.
+
+If the watchdog puts the old agent back, the new helper stays. A helper therefore works with the agent and the client of the release before it.
+
+### The authentik blueprint
+
+On the authentik host only, the update puts the release file `claude-rc-sudo-blueprint.yaml` into the blueprint folder of authentik and reads authentik back. The host needs the `[authentik_blueprint]` table in its configuration. Read [Configuration](configuration.md#the-configuration-file) and [Authentik setup script](authentication.md#keep-the-sudo-objects-in-step-with-the-release). The update does the following:
+
+1. It downloads the blueprint and `claude-rc-sudo-blueprint.expect.json`. It checks both against `SHA256SUMS`.
+2. If the file in the folder has the same sum, it writes nothing. Otherwise it copies the old file to `/var/lib/claude-rc-launcher/authentik/sudo.yaml.prev`, outside the watched folder. It writes the new file to a dot file and renames it to `sudo.yaml`, with mode 0644.
+3. It reads authentik with the view token about every 3 seconds, or less often when authentik is slow. The step is `applying-authentik`. The limit is 90 seconds. It is shorter when the update has already used much time, because the hub stops waiting for a node after 180 seconds. The limit is 150 seconds minus the time that the update has used, but never more than 90 seconds and never less than 5 seconds.
+
+Before step 2, the agent checks the blueprint folder. The folder and every folder above it must belong to root, and group and others must not be able to write them. Authentik applies every file in the folder with system rights, so a user who can write there controls authentik. If the check fails, the `authentik` entry fails and names the folder. The agent writes nothing. Before the first read, the agent also asks authentik who the view token belongs to. If that user is a superuser, the entry fails.
+
+The read-back passes when all of these are true:
+
+- The blueprint instance `claude-rc sudo` has the status `successful`, and its last applied hash is the SHA-512 of the new file.
+- Every value in `expect.json` equals the value in authentik. This covers the three expressions, the stages, the prompt fields, the flow, the order of its stage bindings, the application and its binding for the admin group.
+- The safety checks of the sudo setup pass. The flow has no other stage, and no policy sits on the flow or on one of its stage bindings.
+
+The read-back also runs when the file did not change. So it finds a change that somebody made by hand in authentik.
+
+An authentik problem never changes the top-level status of the update, and it never stops the update of the agent. The report has an `authentik` entry with the status `up-to-date`, `updated` or `failed`. A failed entry gives the warning `authentik: <error>`. The Updates page shows it in the error color. The message names the field or the problem. It ends with `run authentik-setup --sudo --apply to repair it`. A refused token (HTTP 401 or 403) fails at once. The agent does not put the old file back, because the new file is a checked release file. The update does not repair authentik itself, because a repair needs more rights than the view token has.
+
+### The first release with these parts
+
+The old agent runs the update that installs the first release with these parts. After that update, the node has the new agent, but the old helper and the old expressions. To fix this, do one of these:
+
+- Update the node a second time. The new agent then installs the helper and applies the blueprint.
+- Or run `sudo claude-rc-launcher elevate install ...` on each node, and run `authentik-setup --sudo --apply` once on a machine with an admin token. Read [The sudo node files](install.md#the-sudo-node-files).
+
+Before the second update or these commands, the authentik host also needs the one-time setup of the blueprint. Read [Keep the sudo objects in step with the release](authentication.md#keep-the-sudo-objects-in-step-with-the-release).
+
 The hub asks GitHub for the latest release and keeps the answer for five minutes. The browser never calls GitHub. If GitHub
 does not answer, the page shows `latest unknown` and offers no hub update.
 
@@ -148,6 +203,11 @@ Keep these limits in mind:
 - A successful update shows no success message. The banner item disappears and the version text changes.
 - The watchdog can roll back a new hub binary that starts and then fails within its first 30 seconds. The record may
   still say `updated` until the next update.
+- A node that has the sudo helper cannot update to a release that has no `claude-rc-elevate-linux-*` asset. The update fails at the helper download, before the agent changes. A release from before the helper has no such asset. The update does not skip the helper, because the helper and the agent must come from the same release. To update to such a release, do these steps on the node:
+  1. Save the values of `/etc/claude-rc/elevate.json` (the issuer, the client id, the approvers and the run-as users), because `remove` deletes the file.
+  2. Run `sudo claude-rc-launcher elevate remove`. It deletes the sudoers file, the configuration and the helper.
+  3. Update the node.
+  4. When you want sudo approval again, run `sudo claude-rc-launcher elevate install ...` with the saved values. Read [The sudo node files](install.md#the-sudo-node-files). Install only works with a release that has the helper.
 - A node that is too old to have the update route needs `claude-rc node update` once.
 - Update the nodes first, then the hub. A node without the event route shows as `error (bad response)` until you
   update it. `claude-rc update --all-nodes` already uses this order.

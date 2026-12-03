@@ -10,13 +10,21 @@ describe("parseSettings", () => {
     expect(parsed.settings).toEqual({ ...DEFAULTS });
     expect(parsed.apply).toBe(false);
     expect(parsed.interactive).toBe(false);
-    expect(parsed.secretFile).toBe("./oidc-client.secret");
+    // No default: the setup writes the client secret only when a flag or a variable asks for it.
+    expect(parsed.secretFile).toBeUndefined();
+    expect(parseSettings(base, { ...env, CLAUDERC_SECRET_FILE: "/tmp/e" }).secretFile).toBe("/tmp/e");
     expect(parsed.publicUrl).toBe("https://rc.example.com");
   });
   test("a flag wins over an environment variable", () => {
     const parsed = parseSettings([...base, "--claim", "from_flag"], { ...env, CLAUDERC_CLAIM: "from_env" });
     expect(parsed.settings.claim).toBe("from_flag");
     expect(parseSettings(base, { ...env, CLAUDERC_CLAIM: "from_env" }).settings.claim).toBe("from_env");
+  });
+  test("the blueprint folder defaults to /srv, takes a flag or a variable, and must be absolute", () => {
+    expect(parseSettings(base, env).blueprintFolder).toBe("/srv/claude-rc/authentik-blueprints");
+    expect(parseSettings([...base, "--blueprint-folder", "/data/bp"], env).blueprintFolder).toBe("/data/bp");
+    expect(parseSettings(base, { ...env, CLAUDERC_BLUEPRINT_FOLDER: "/data/env" }).blueprintFolder).toBe("/data/env");
+    expect(() => parseSettings([...base, "--blueprint-folder", "bp"], env)).toThrow(/absolute/);
   });
   test("--group-prefix renames all three groups", () => {
     const parsed = parseSettings([...base, "--group-prefix", "team"], env);

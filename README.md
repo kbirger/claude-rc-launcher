@@ -144,7 +144,7 @@ bun scripts/authentik-setup.ts --public-url https://rc.example.com --admin-user 
 bun scripts/authentik-setup.ts --public-url https://rc.example.com --admin-user alex --apply    # makes the changes
 ```
 
-The script writes the client secret to a file with mode 600 and never prints it. With `--write-hub-config /etc/claude-rc-launcher` it also writes the OIDC keys into `config.toml`, after a backup. `--interactive` asks questions instead of flags. Read [Authentik setup script](docs/authentication.md#authentik-setup-script).
+The script never prints the client secret. It writes the secret to a file with mode 600 only when you ask: with `--secret-file <path>`, or with `--write-hub-config /etc/claude-rc-launcher`, which also writes the OIDC keys into `config.toml`, after a backup. `--interactive` asks questions instead of flags. Read [Authentik setup script](docs/authentication.md#authentik-setup-script).
 
 ## Documentation
 

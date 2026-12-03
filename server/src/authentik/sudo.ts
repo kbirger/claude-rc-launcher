@@ -6,15 +6,15 @@
 import { createHash } from "node:crypto";
 import { ensureApplication, sameRedirects, scopeMappingPk } from "./apps";
 import type { Redirect } from "./apps";
-import { ApiError } from "./ctx";
+import { guarded } from "./ctx";
 import type { Ctx, Json, Pk } from "./ctx";
 // Text imports, so that the expressions are in the compiled binary.
 import CHECK from "./expressions/check.py" with { type: "text" };
 import SHOW from "./expressions/show.py" with { type: "text" };
 import VALIDATE from "./expressions/validate.py" with { type: "text" };
-import { describeBinding } from "./roles";
 import { sudoNames } from "./settings";
 import type { Settings } from "./settings";
+import { POLICY_BINDINGS, sudoStructureProblems, targeting } from "./sudochecks";
 
 export interface Jwk {
   kid: string;
@@ -45,17 +45,6 @@ export function jwkFingerprint(jwk: Pick<Jwk, "crv" | "kty" | "x" | "y">): strin
 
 /** The nodes pin this key. A short life would make every node stop working at the end of it. */
 const KEY_VALIDITY_DAYS = 3650;
-
-/** Runs one API step. On 403, it names the object, because the token then lacks the rights of an admin. */
-async function guarded<Value>(what: string, step: () => Promise<Value>): Promise<Value> {
-  try {
-    return await step();
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 403)
-      throw new Error(`authentik answered 403 to "${what}": the token needs admin rights in authentik`);
-    throw error;
-  }
-}
 
 const isPk = (pk: Pk | undefined): pk is Pk => pk !== undefined;
 
@@ -145,28 +134,10 @@ async function ensureKey(ctx: Ctx, name: string): Promise<{ key?: Json; usable: 
   return made ? { key: made, usable: true } : { usable: false };
 }
 
-/** The objects whose target is `pk`, read from `path`. The list is filtered again here, in case authentik ignores the filter. */
-async function targeting(ctx: Ctx, what: string, path: string, pk: Pk): Promise<Json[]> {
-  const reply = await guarded(`read ${what}`, () => ctx.call("GET", `${path}?target=${String(pk)}&page_size=200`));
-  return reply?.results?.filter((json) => json.target === pk) ?? [];
-}
-
-const POLICY_BINDINGS = "/api/v3/policies/bindings/";
-
 /**
- * The target id of the policies of an object. A flow and a flow stage binding have their own pk, and their policies bind
- * to `policybindingmodel_ptr_id`. Authentik answers 400 to a policy binding filter on their pk. An application has no
- * such field, because its pk is that id.
- */
-const policyTarget = (json: Json): Pk | undefined => {
-  const pointer = json.policybindingmodel_ptr_id;
-  return typeof pointer === "string" ? pointer : json.pk;
-};
-
-/**
- * The prompt stage first, then the passkey. Never a policy on the flow or on a stage binding: authentik caches those
- * results, and a denying policy on the prompt binding would drop the page that shows the command. Such a policy, another
- * stage, or a stage bound twice is reported and left in place.
+ * The prompt stage first, then the passkey. A stage bound twice is left as it is. The checks in `sudochecks.ts` report it,
+ * and they report another stage and a policy on the flow or on a stage binding. Authentik caches such policy results, and
+ * a denying policy on the prompt binding would drop the page that shows the command.
  */
 async function ensureFlowBindings(
   ctx: Ctx,
@@ -175,36 +146,17 @@ async function ensureFlowBindings(
   stages: { name: string; stage: Json | undefined; order: number }[],
 ): Promise<void> {
   const path = "/api/v3/flows/bindings/";
+  const flowPk = flow?.pk;
   const bound: Json[] =
-    flow?.pk === undefined ? [] : await targeting(ctx, `the stages of the flow "${flowSlug}"`, path, flow.pk);
-  const ours = new Set(stages.map((item) => item.stage?.pk).filter(isPk));
-  const policies = (pk: Pk) => targeting(ctx, `the policy bindings of the flow "${flowSlug}"`, POLICY_BINDINGS, pk);
-  const cached = (where: string, json: Json) =>
-    ctx.problems.push(
-      `${where} has a policy binding for ${describeBinding(json, "a known object")}. Authentik caches such results, so the sudo flow must have none. Remove it in authentik`,
-    );
-
-  const flowTarget = flow ? policyTarget(flow) : undefined;
-  if (flowTarget !== undefined) for (const json of await policies(flowTarget)) cached(`the flow "${flowSlug}"`, json);
-
-  for (const json of bound) {
-    if (!ours.has(json.stage as Pk))
-      ctx.problems.push(
-        `the flow "${flowSlug}" has another stage. It must hold only the sudo prompt and the passkey, so remove the other stage in authentik`,
-      );
-    const bindingTarget = policyTarget(json);
-    if (bindingTarget !== undefined)
-      for (const policy of await policies(bindingTarget)) cached(`a stage binding of the flow "${flowSlug}"`, policy);
-  }
+    flowPk === undefined
+      ? []
+      : await guarded(`read the stages of the flow "${flowSlug}"`, () => targeting(ctx, path, flowPk));
 
   for (const { name, stage, order } of stages) {
     const bindings = bound.filter((json) => stage?.pk !== undefined && json.stage === stage.pk);
     const binding = bindings.at(0);
     const what = `bind the stage "${name}" to the flow "${flowSlug}" (order ${order})`;
-    if (bindings.length > 1)
-      ctx.problems.push(
-        `the stage "${name}" is bound ${bindings.length} times to the flow "${flowSlug}". Remove the extra bindings in authentik`,
-      );
+    if (bindings.length > 1) continue;
     else if (binding?.order === order) ctx.log(`ok: the stage "${name}" is in the flow "${flowSlug}"`);
     else if (binding) await guarded(what, () => ctx.write(what, "PATCH", `${path}${String(binding.pk)}/`, { order }));
     else await guarded(what, () => ctx.write(what, "POST", path, { target: flow?.pk, stage: stage?.pk, order }));
@@ -214,22 +166,18 @@ async function ensureFlowBindings(
 /**
  * Only the admin role group may open the sudo application. Its binding must be enabled and not negated: a negated
  * binding lets in everyone except the admins, and an application without an enabled binding is open to every user.
- * An admin binding in another state is set back. Any other binding is reported and left in place.
+ * An admin binding in another state is set back. Any other binding is reported by `sudoStructureProblems` and left in place.
  */
 async function ensureAdminAccess(ctx: Ctx, settings: Settings, slug: string, app: Json | undefined): Promise<void> {
   const group = await guarded(`read the group "${settings.adminGroup}"`, () =>
     ctx.find("/api/v3/core/groups/?page_size=200", "name", settings.adminGroup),
   );
+  const appPk = app?.pk;
   const bound: Json[] =
-    app?.pk === undefined ? [] : await targeting(ctx, `the access of "${slug}"`, POLICY_BINDINGS, app.pk);
+    appPk === undefined
+      ? []
+      : await guarded(`read the access of "${slug}"`, () => targeting(ctx, POLICY_BINDINGS, appPk));
   const admins = bound.filter((json) => group?.pk !== undefined && json.group === group.pk);
-
-  for (const json of bound) {
-    if (admins.includes(json)) continue;
-    ctx.problems.push(
-      `"${slug}" has a binding for ${describeBinding(json, `the group ${settings.adminGroup}`)}. Only the admin role group may approve sudo, so remove it in authentik`,
-    );
-  }
 
   for (const json of admins) {
     const what = `enable the binding of "${settings.adminGroup}" on "${slug}" and turn off its negate`;
@@ -285,6 +233,26 @@ async function publishedKey(ctx: Ctx, slug: string): Promise<Jwk | undefined> {
  * It returns the values for the hub and the nodes after `--apply`. A plan returns `undefined`.
  */
 export async function ensureSudo(ctx: Ctx, settings: Settings, publicUrl: string): Promise<SudoResult | undefined> {
+  const state = { applicationTaken: false };
+  const result = await makeSudo(ctx, settings, publicUrl, state);
+
+  // The checks of what must not exist. An application of another provider is not ours, so its bindings are not checked.
+  if (!state.applicationTaken)
+    ctx.problems.push(
+      ...(await guarded("check the sudo objects", () =>
+        sudoStructureProblems(ctx, sudoNames(settings.sudoSlug), { adminGroup: settings.adminGroup, plan: !ctx.apply }),
+      )),
+    );
+
+  return result;
+}
+
+async function makeSudo(
+  ctx: Ctx,
+  settings: Settings,
+  publicUrl: string,
+  state: { applicationTaken: boolean },
+): Promise<SudoResult | undefined> {
   const names = sudoNames(settings.sudoSlug);
   const { key, usable } = await ensureKey(ctx, names.key);
   const passkey = await ensure(ctx, {
@@ -419,6 +387,7 @@ export async function ensureSudo(ctx: Ctx, settings: Settings, publicUrl: string
     ctx.problems.push(
       `the application "${names.application}" exists and uses another provider than "${names.provider}". Choose another --sudo-slug, or remove that application in authentik`,
     );
+    state.applicationTaken = true;
     return undefined;
   }
 

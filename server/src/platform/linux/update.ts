@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { AuthentikBlueprintSettings } from "../../config";
 import type { RunResult } from "../../shared/runner";
 import {
   CLIENT,
@@ -11,7 +12,10 @@ import {
   sha256,
   UpdateRefused,
 } from "../../updates";
-import type { ClientResult, ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
+import type { ClientResult, ComponentResult, ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
+import { applyBlueprint, fetchBlueprint } from "./authentikupdate";
+import type { Blueprint, BlueprintIo } from "./authentikupdate";
+import { fetchHelper, installHelper } from "./elevateupdate";
 
 /** The installed service. The updater works on this layout only. */
 export const SERVICE_BIN = "/usr/local/bin/claude-rc-launcher";
@@ -21,6 +25,15 @@ export const SERVICE_UNIT_PATH = `/etc/systemd/system/${SERVICE_UNIT}.service`;
 export const STAY_ACTIVE_SECONDS = 30;
 
 const VERSION_TIMEOUT_MS = 10_000;
+/** The hub waits 180 seconds for an update (`UPDATE_TIMEOUT_MS` in hosts/api/forward.ts). The read-back stops well before. */
+const HUB_BUDGET_MS = 150_000;
+const READ_BACK_MAX_MS = 90_000;
+/** The read-back always gets this much, so that it reads authentik once. */
+const READ_BACK_MIN_MS = 5_000;
+
+/** The time that the authentik read-back may use, after `elapsedMs` of the update: min(90 s, 150 s minus elapsed), at least 5 s. */
+export const readBackLimit = (elapsedMs: number): number =>
+  Math.max(READ_BACK_MIN_MS, Math.min(READ_BACK_MAX_MS, HUB_BUDGET_MS - elapsedMs));
 
 /** What the updater needs from the machine. Commands in `run` already run as root, because the service does. */
 export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered"> {
@@ -36,6 +49,10 @@ export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered
   runAsync?(args: string[], opts?: { timeoutMs?: number }): Promise<RunResult>;
   /** Starts the watchdog script outside this service, so that it survives the restart. */
   startWatchdog(script: string): void;
+  /** Only on the authentik host: the update then puts the release blueprint there and reads authentik back. */
+  authentik?: AuthentikBlueprintSettings;
+  /** The disk and network of the blueprint step. Needed with `authentik`. */
+  blueprintIo?: BlueprintIo;
 }
 
 export interface FindClientsInput {
@@ -226,12 +243,17 @@ export function createServiceUpdater(
 
   const update = async (release: string | undefined): Promise<UpdateReport> => {
     const from = env.version;
+    const started = env.blueprintIo?.now() ?? Date.now();
     const clients: ClientResult[] = [];
+    let helper: ComponentResult | undefined;
+    const withHelper = () => (helper ? { helper } : {});
+    let authentik: ComponentResult | undefined;
+    const withAuthentik = () => (authentik ? { authentik } : {});
 
     const failed = (error: string): UpdateReport => {
       step({ step: "failed", detail: error });
       log(error);
-      return { status: "failed", from, clients, error };
+      return { status: "failed", from, clients, ...withHelper(), ...withAuthentik(), error };
     };
 
     const cpu = env.arch === "x64" || env.arch === "arm64" ? env.arch : undefined;
@@ -252,7 +274,38 @@ export function createServiceUpdater(
     step({ step: "verifying" });
     log("sha256 matches SHA256SUMS");
 
-    // The client copies, before the service
+    // The helper of the same release, only on a node where `elevate install` put one
+    let helperBinary: Uint8Array | undefined;
+
+    try {
+      helperBinary = await fetchHelper(env, cpu, release);
+      if (helperBinary) log("downloaded claude-rc-elevate; sha256 matches SHA256SUMS");
+    } catch (error) {
+      if (error instanceof ReleaseError) {
+        helper = { status: "failed", error: error.message };
+        return failed(error.message);
+      }
+
+      throw error;
+    }
+
+    // The authentik blueprint, only on the authentik host. A failure here never stops the update: authentik is not
+    // the agent, so it only shows in the report.
+    let blueprint: Blueprint | undefined;
+    let blueprintError: string | undefined;
+
+    if (env.authentik) {
+      try {
+        blueprint = await fetchBlueprint(env, release);
+        log("downloaded the authentik blueprint; sha256 matches SHA256SUMS");
+      } catch (error) {
+        if (!(error instanceof ReleaseError)) throw error;
+        blueprintError = `the authentik blueprint could not be downloaded: ${error.message}`;
+        log(blueprintError);
+      }
+    }
+
+    // The client copies, before the helper and the service
     const paths = clientsOf(env);
 
     if (paths.length > 0) {
@@ -281,15 +334,50 @@ export function createServiceUpdater(
       .filter((clientResult) => clientResult.status === "failed")
       .map((clientResult) => `${clientResult.path}: ${clientResult.error}`);
 
+    // The helper, before the service. A failure stops the update here, and the clients stay installed.
+    if (helperBinary) {
+      step({ step: "installing-helper" });
+      helper = installHelper(env, helperBinary, release, log);
+      if (helper.status === "failed") return failed(`the helper update failed: ${helper.error}`);
+    }
+
+    // The authentik blueprint, after the helper and before the service. It never fails the update.
+    if (env.authentik) {
+      step({ step: "applying-authentik" });
+
+      try {
+        authentik =
+          blueprint && env.blueprintIo
+            ? await applyBlueprint(
+                env.blueprintIo,
+                env.authentik,
+                blueprint.yaml,
+                blueprint.expect,
+                log,
+                readBackLimit(env.blueprintIo.now() - started),
+              )
+            : { status: "failed", error: blueprintError ?? "the authentik blueprint step has no disk and network" };
+      } catch (error) {
+        authentik = { status: "failed", error: message(error) };
+      }
+
+      if (authentik.status === "failed") log(`authentik: ${authentik.error ?? "failed"}`);
+    }
+
     // The service
     if (sha256(env.readFile(SERVICE_BIN)) === sha256(service)) {
       if (clientErrors.length > 0) return failed(`the client update failed: ${clientErrors.join("; ")}`);
       step({ step: "up-to-date" });
       log("the service binary is up to date");
       return {
-        status: clients.some((clientResult) => clientResult.status === "updated") ? "clients-only" : "up-to-date",
+        status:
+          clients.some((clientResult) => clientResult.status === "updated") || helper?.status === "updated"
+            ? "clients-only"
+            : "up-to-date",
         from,
         clients,
+        ...withHelper(),
+        ...withAuthentik(),
       };
     }
 
@@ -321,7 +409,7 @@ export function createServiceUpdater(
       return rollBack(`the watchdog did not start: ${message(error)}`);
     }
 
-    return { status: "restarting", from, to, clients };
+    return { status: "restarting", from, to, clients, ...withHelper(), ...withAuthentik() };
   };
 
   return {

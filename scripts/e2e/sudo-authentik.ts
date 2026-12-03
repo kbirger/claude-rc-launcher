@@ -12,19 +12,33 @@
 import { chromium } from "playwright-core";
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright-core";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ExitError } from "../../cli/src/creds";
 import { SUDO_CHECK_ARGV, sudoCommand } from "../../cli/src/sudocmd";
 import type { SudoDeps } from "../../cli/src/sudocmd";
 import { onError } from "../../server/src/app";
-import { jwkFingerprint } from "../../server/src/authentik";
+import { BLUEPRINT_INSTANCE_NAME, jwkFingerprint } from "../../server/src/authentik";
 import type { Jwk } from "../../server/src/authentik";
 import { SUDO_SECRET_FILE } from "../../server/src/authentik/hubconfig";
 import { DEFAULTS, sudoNames } from "../../server/src/authentik/settings";
+import type { AuthentikBlueprintSettings } from "../../server/src/config";
 import type { HostClient } from "../../server/src/hosts";
 import { NodeEvents } from "../../server/src/hosts/NodeEvents";
+import { applyBlueprint, BLUEPRINT_FILE, BLUEPRINT_PREV } from "../../server/src/platform/linux/authentikupdate";
+import type { BlueprintIo, ExpectFile } from "../../server/src/platform/linux/authentikupdate";
+import { realBlueprintIo } from "../../server/src/platform/linux/updateenv";
 import type { PushMessage } from "../../server/src/push";
 import { localHostClient } from "../../server/src/ssh/api/local";
 import {
@@ -38,6 +52,7 @@ import {
 import { sudoLocalRouter } from "../../server/src/sudo/api/local";
 import { sudoDiscover, sudoExchange } from "../../server/src/sudo/hub/openid";
 import { SudoService } from "../../server/src/sudo/hub/SudoService";
+import { EXPRESSIONS, blueprintYaml, expectJson } from "../authentik/blueprint-model";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const PROJECT = "crl-e2e-sudo";
@@ -62,8 +77,22 @@ const NODE_HOST = "e2e-node-host";
 const NODE_NAME = "e2e-node";
 const SECONDS = 1000;
 
+const RUN_ID = randomBytes(4).toString("hex");
+/** The folder of this run: the hub files, the helper and the updater token. */
+const WORK_DIR = join(tmpdir(), `crl-e2e-sudo-${RUN_ID}`);
+/**
+ * The parent of the blueprint folder. The agent refuses a blueprint folder that a user other than root can write, and
+ * that includes every parent, so it cannot be under /tmp (mode 1777). /run belongs to root and only root can write it.
+ * The script runs as root.
+ */
+const BLUEPRINT_ROOT = join("/run", `crl-e2e-sudo-${RUN_ID}`);
+/** `claude-rc/` inside the blueprint folder that authentik watches. The release file is `sudo.yaml` in it. */
+const BLUEPRINT_DIR = join(BLUEPRINT_ROOT, "blueprints");
+const UPDATER_TOKEN_FILE = join(WORK_DIR, "updater.token");
+
 /** Fresh values for each run. They go to Docker in the environment only, never into a file. */
 const secrets = {
+  E2E_BLUEPRINT_DIR: BLUEPRINT_DIR,
   PG_PASS: randomBytes(24).toString("base64url"),
   AUTHENTIK_SECRET_KEY: randomBytes(48).toString("base64url"),
   AUTHENTIK_BOOTSTRAP_TOKEN: randomBytes(32).toString("base64url"),
@@ -255,6 +284,11 @@ async function runSetup(hubDir: string): Promise<{ output: string; changes: numb
       OWNER,
       "--write-hub-config",
       hubDir,
+      "--updater-token-file",
+      UPDATER_TOKEN_FILE,
+      // The folder exists here, so the setup checks it as the agent does.
+      "--blueprint-folder",
+      BLUEPRINT_DIR,
     ],
     { AUTHENTIK_URL: AUTHENTIK, AUTHENTIK_TOKEN: secrets.AUTHENTIK_BOOTSTRAP_TOKEN },
   );
@@ -832,10 +866,273 @@ async function hubRun(
   return { run: { code, stderr, stdout: output.text }, link, approval, callback };
 }
 
+/** The two release files of the sudo blueprint, as the update downloads them. */
+class Release {
+  readonly yaml: Uint8Array;
+  readonly expect: ExpectFile;
+
+  constructor(
+    readonly yamlText: string,
+    expectText: string,
+  ) {
+    this.yaml = new TextEncoder().encode(yamlText);
+    this.expect = JSON.parse(expectText) as ExpectFile;
+  }
+
+  /** The same release with a harmless change in the `show` expression: a Python comment line at its end. */
+  static withShowComment(comment: string): Release {
+    const expressions = { ...EXPRESSIONS, show: `${EXPRESSIONS.show}\n# ${comment}` };
+    return new Release(blueprintYaml(expressions), expectJson(expressions));
+  }
+}
+
+/**
+ * The agent side of the blueprint update, as the agent would run it: `applyBlueprint` in this process, with the real
+ * disk, against the folder that the authentik containers mount, and with the view token that the setup wrote.
+ */
+class BlueprintRig {
+  readonly settings: AuthentikBlueprintSettings = {
+    folder: BLUEPRINT_DIR,
+    url: AUTHENTIK,
+    tokenFile: UPDATER_TOKEN_FILE,
+  };
+  readonly log: string[] = [];
+  /** The copy of the old file goes into the work folder, not into /var/lib of this machine. */
+  private readonly prev = join(WORK_DIR, "sudo.yaml.prev");
+  private readonly io: BlueprintIo;
+
+  constructor(
+    readonly release: Release,
+    readonly setupOutput: string,
+  ) {
+    const real = realBlueprintIo();
+    this.io = {
+      ...real,
+      writeFile: (file, data, mode) => {
+        real.writeFile(file === BLUEPRINT_PREV ? this.prev : file, data, mode);
+      },
+      mkdirp: (dir) => {
+        if (dir !== join(BLUEPRINT_PREV, "..")) real.mkdirp(dir);
+      },
+    };
+  }
+
+  apply(release: Release, limitMs?: number) {
+    return applyBlueprint(this.io, this.settings, release.yaml, release.expect, (line) => this.log.push(line), limitMs);
+  }
+
+  /** The same run as `apply`, for another blueprint folder. */
+  applyIn(folder: string, release: Release, limitMs?: number) {
+    return applyBlueprint(
+      this.io,
+      { ...this.settings, folder },
+      release.yaml,
+      release.expect,
+      (line) => this.log.push(line),
+      limitMs,
+    );
+  }
+
+  get file(): string {
+    return join(BLUEPRINT_DIR, BLUEPRINT_FILE);
+  }
+
+  get prevText(): string {
+    return readFileSync(this.prev, "utf8");
+  }
+
+  get token(): string {
+    return readFileSync(UPDATER_TOKEN_FILE, "utf8").trim();
+  }
+
+  /** One call of the authentik API with the view token. It returns the status and the parsed body. */
+  async asUpdater(method: string, path: string, body?: unknown): Promise<{ status: number; json: JsonObject }> {
+    const response = await fetch(`${AUTHENTIK}/api/v3${path}`, {
+      method,
+      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    let json: JsonObject = {};
+
+    try {
+      json = text ? (JSON.parse(text) as JsonObject) : {};
+    } catch {
+      // not JSON: the status is what counts
+    }
+
+    return { status: response.status, json };
+  }
+}
+
+/** The blueprint instance of the release, by its path. Every instance of that path is returned. */
+async function releaseInstances(): Promise<JsonObject[]> {
+  const list = await api("GET", "/managed/blueprints/?page_size=200");
+  return ((list.results as JsonObject[] | undefined) ?? []).filter(
+    (item) => item.path === "claude-rc/sudo.yaml" || item.name === BLUEPRINT_INSTANCE_NAME,
+  );
+}
+
+/** The blueprint cases. They run first, so that the approval cases run against the objects that the blueprint applied. */
+async function blueprintCases(
+  check: (name: string, body: () => Promise<void>, gated?: boolean) => Promise<void>,
+  rig: BlueprintRig,
+): Promise<void> {
+  await check(
+    "the setup made the blueprint instance, the updater token file and printed the agent settings",
+    async () => {
+      const instances = await releaseInstances();
+      expect(instances.length === 1, `authentik holds ${instances.length} blueprint instances of the release, not 1`);
+      const [instance] = instances;
+      expect(instance.name === BLUEPRINT_INSTANCE_NAME, `the instance is named ${String(instance.name)}`);
+      expect(instance.path === "claude-rc/sudo.yaml", `the instance path is ${String(instance.path)}`);
+      expect(instance.enabled === true, "the instance is not enabled");
+      // The setup applies the instance itself, so it is applied now, with no wait for the hourly scan of authentik.
+      expect(instance.status === "successful", `the instance status is ${String(instance.status)}, not successful`);
+      const context = instance.context as JsonObject;
+      expect(
+        context.public_url === PUBLIC_URL &&
+          context.slug === DEFAULTS.sudoSlug &&
+          context.admin_group === "ak-clauderc-admins",
+        `the instance context is ${JSON.stringify(context)}`,
+      );
+      const mode = statSync(UPDATER_TOKEN_FILE).mode & 0o777;
+      expect(mode === 0o600, `the token file has mode ${mode.toString(8)}, not 600`);
+      expect(rig.token.length > 20, "the token file holds no token");
+      const text = rig.setupOutput;
+      expect(text.includes("[authentik_blueprint]"), "the setup printed no [authentik_blueprint] settings");
+      expect(!text.includes(rig.token), "the setup printed the updater token although it wrote the file");
+    },
+    false,
+  );
+
+  await check(
+    "the updater token can view the sudo objects, but it cannot write, and it cannot see the provider",
+    async () => {
+      const [instance] = await releaseInstances();
+      const read = await rig.asUpdater("GET", `/managed/blueprints/${String(instance.pk)}/`);
+      expect(read.status === 200, `the token read of the instance gave HTTP ${read.status}`);
+      const write = await rig.asUpdater("PATCH", `/managed/blueprints/${String(instance.pk)}/`, { enabled: false });
+      expect(write.status === 403, `the token write of the instance gave HTTP ${write.status}, not 403`);
+      const bindings = await rig.asUpdater("GET", "/flows/bindings/?page_size=200");
+      expect(
+        bindings.status === 200 && Array.isArray(bindings.json.results) && bindings.json.results.length >= 2,
+        `the token sees ${bindings.status} / ${JSON.stringify(bindings.json).slice(0, 120)} of the stage bindings`,
+      );
+      const providers = await rig.asUpdater("GET", "/providers/oauth2/?page_size=200");
+      const visible = Array.isArray(providers.json.results) ? providers.json.results.length : 0;
+      expect(providers.status !== 200 || visible === 0, `the token lists ${visible} OAuth2 provider(s)`);
+      const sudoProvider = (await api("GET", "/providers/oauth2/?page_size=200")).results as JsonObject[];
+      const mine = sudoProvider.find((item) => item.name === sudoNames(DEFAULTS.sudoSlug).provider);
+      expect(mine !== undefined, "the sudo provider was not found with the bootstrap token");
+      const one = await rig.asUpdater("GET", `/providers/oauth2/${String(mine?.pk)}/`);
+      expect(one.status === 403 || one.status === 404, `the token read of the provider gave HTTP ${one.status}`);
+    },
+    false,
+  );
+
+  await check(
+    "the release file in the folder is applied and read back (the hash, the fields and the sudo checks)",
+    async () => {
+      const result = await rig.apply(rig.release, 120 * SECONDS);
+      expect(result.status === "up-to-date", `applyBlueprint gave ${JSON.stringify(result)}`);
+    },
+    false,
+  );
+
+  await check(
+    "a blueprint folder under /tmp is refused by applyBlueprint, which names it and writes nothing",
+    async () => {
+      const folder = mkdtempSync(join(tmpdir(), "crl-e2e-unsafe-"));
+
+      try {
+        const result = await rig.applyIn(folder, Release.withShowComment("unsafe folder"), 30 * SECONDS);
+        expect(result.status === "failed", `applyBlueprint gave ${JSON.stringify(result)}`);
+        expect((result.error ?? "").includes(folder), `the error does not name the folder: ${result.error}`);
+        expect(readdirSync(folder).length === 0, `the folder holds ${JSON.stringify(readdirSync(folder))}`);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+    false,
+  );
+
+  await check(
+    "a changed show expression is written, applied by authentik and read back, and the old file is kept",
+    async () => {
+      const marker = `e2e ${randomBytes(3).toString("hex")}`;
+      const changed = Release.withShowComment(marker);
+      const result = await rig.apply(changed, 120 * SECONDS);
+      expect(result.status === "updated", `applyBlueprint gave ${JSON.stringify(result)}`);
+      expect(readFileSync(rig.file, "utf8") === changed.yamlText, "the file in the folder is not the new release");
+      expect(rig.prevText === rig.release.yamlText, "the .prev file does not hold the old release");
+      expect((statSync(rig.file).mode & 0o777) === 0o644, "the blueprint file is not mode 644");
+      const prompt = await api("GET", `/stages/prompt/prompts/?field_key=sudo_display`);
+      const found = (prompt.results as JsonObject[]).find((item) => item.field_key === "sudo_display");
+      expect(String(found?.initial_value).endsWith(`# ${marker}`), "authentik does not hold the new show expression");
+      const again = await rig.apply(changed, 120 * SECONDS);
+      expect(again.status === "up-to-date", `the second apply gave ${JSON.stringify(again)}`);
+    },
+    false,
+  );
+
+  await check(
+    "the release is applied again, so that the approval cases run with the release expressions",
+    async () => {
+      const result = await rig.apply(rig.release, 120 * SECONDS);
+      expect(result.status === "updated", `applyBlueprint gave ${JSON.stringify(result)}`);
+    },
+    false,
+  );
+}
+
+/** A stage order that somebody changed by hand in authentik is reported, and authentik stays changed until it is repaired. */
+async function handEditCase(
+  check: (name: string, body: () => Promise<void>, gated?: boolean) => Promise<void>,
+  rig: BlueprintRig,
+): Promise<void> {
+  await check(
+    "a stage order changed by hand in authentik is reported by applyBlueprint",
+    async () => {
+      const flows = (await api("GET", `/flows/instances/?slug=${sudoNames(DEFAULTS.sudoSlug).flow}`))
+        .results as JsonObject[];
+      const bindings = (await api("GET", `/flows/bindings/?target=${String(flows[0]?.pk)}&order=20`))
+        .results as JsonObject[];
+      expect(bindings.length === 1, `found ${bindings.length} bindings at order 20`);
+      const binding = String(bindings[0].pk);
+      await api("PATCH", `/flows/bindings/${binding}/`, { order: 25 });
+
+      try {
+        // One poll of the read-back makes many calls, so the limit is long enough for a few polls.
+        const result = await rig.apply(rig.release, 45 * SECONDS);
+        expect(result.status === "failed", `applyBlueprint gave ${JSON.stringify(result)}`);
+        const error = result.error ?? "";
+        expect(error.includes("order"), `the error does not name the order: ${error}`);
+        expect(
+          error.includes("run authentik-setup --sudo --apply to repair it"),
+          `the error has no repair hint: ${error}`,
+        );
+      } finally {
+        await api("PATCH", `/flows/bindings/${binding}/`, { order: 20 });
+      }
+
+      const repaired = await rig.apply(rig.release, 60 * SECONDS);
+      expect(repaired.status === "up-to-date", `after the repair applyBlueprint gave ${JSON.stringify(repaired)}`);
+    },
+    false,
+  );
+}
+
 type Outcome = "ok" | "fail";
 
 /** The cases, in order. They share one browser session, as the owner's phone would. */
-async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupChanges: number): Promise<Outcome[]> {
+async function runCases(
+  owner: Owner,
+  node: TestNode,
+  sudo: SudoValues,
+  setupChanges: number,
+  blueprint: BlueprintRig,
+): Promise<Outcome[]> {
   const outcomes: Outcome[] = [];
   let validPassed = false;
   let secondPassed = false;
@@ -862,6 +1159,8 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
     },
     false,
   );
+
+  await blueprintCases(check, blueprint);
 
   let firstTicket = "";
   await check(
@@ -1116,12 +1415,15 @@ async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupCha
     false,
   );
 
+  await handEditCase(check, blueprint);
+
   return outcomes;
 }
 
 let cleaning: Promise<void> | undefined;
 let browserOwner: Owner | undefined;
 let workDir: string | undefined;
+let blueprintRoot: string | undefined;
 let failed = false;
 let stackStarted = false;
 
@@ -1145,6 +1447,7 @@ function cleanup(): Promise<void> {
       console.error(`could not remove the stack ${PROJECT}: ${String(error)}`);
     });
     if (workDir) rmSync(workDir, { recursive: true, force: true });
+    if (blueprintRoot) rmSync(blueprintRoot, { recursive: true, force: true });
   })();
   return cleaning;
 }
@@ -1170,9 +1473,22 @@ async function main(): Promise<number> {
   ] as const)
     if (!portFree(port)) throw new Error(`port 127.0.0.1:${port} is busy. Set ${name} to a free port`);
 
-  workDir = mkdtempSync(join(tmpdir(), "crl-e2e-sudo-"));
+  workDir = WORK_DIR;
+  mkdirSync(workDir, { mode: 0o700 });
   const hubDir = join(workDir, "hub");
   mkdirSync(hubDir);
+  // The release files. The blueprint folder is mounted into the authentik containers, which run as another user, so it
+  // and its file are readable by all. The setup needs the file there, because authentik refuses an instance without it.
+  const release = new Release(blueprintYaml(), expectJson());
+  if (process.getuid?.() !== 0)
+    throw new Error("the test must run as root, because the blueprint folder is under /run");
+  blueprintRoot = BLUEPRINT_ROOT;
+  mkdirSync(BLUEPRINT_ROOT, { mode: 0o755 });
+  chmodSync(BLUEPRINT_ROOT, 0o755);
+  mkdirSync(BLUEPRINT_DIR);
+  chmodSync(BLUEPRINT_DIR, 0o755);
+  writeFileSync(join(BLUEPRINT_DIR, BLUEPRINT_FILE), release.yaml);
+  chmodSync(join(BLUEPRINT_DIR, BLUEPRINT_FILE), 0o644);
   // `--write-hub-config` changes the config.toml of an installed hub, so it needs one.
   writeFileSync(join(hubDir, "config.toml"), "");
   const helper = join(workDir, "claude-rc-elevate");
@@ -1209,7 +1525,8 @@ async function main(): Promise<number> {
   browserOwner = owner;
   await owner.enroll();
 
-  const outcomes = await runCases(owner, node, sudo, second.changes);
+  const blueprint = new BlueprintRig(release, first.output);
+  const outcomes = await runCases(owner, node, sudo, second.changes, blueprint);
   const failures = outcomes.filter((outcome) => outcome === "fail").length;
   console.log(failures ? `${failures} of ${outcomes.length} cases failed` : `all ${outcomes.length} cases passed`);
   if (retries.length) console.log(`${retries.length} approval(s) needed a retry: ${retries.join("; ")}`);

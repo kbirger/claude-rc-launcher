@@ -1,10 +1,22 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Config } from "../../config";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { run, runAsync, SYSTEM_PATH } from "../../shared/runner";
 import { VERSION } from "../../shared/version";
+import type { BlueprintIo } from "./authentikupdate";
 import { readRegisteredClients } from "./installs";
 import type { UpdateEnv } from "./update";
 
@@ -68,11 +80,43 @@ export function trustedClientCheck(lstat: Lstat, warn: (line: string) => void): 
   };
 }
 
+/** The real disk and network of the blueprint step. The service runs as root, so the files belong to root. */
+export function realBlueprintIo(): BlueprintIo {
+  return {
+    readFile: (file) => readFileSync(file),
+    assertOwnerOnly(file) {
+      HostPlatform.current().assertOwnerOnly(file);
+    },
+    assertRootOnlyFolder(dir) {
+      HostPlatform.current().assertRootOnlyFolder(dir);
+    },
+    writeFile(file, data, mode) {
+      writeFileSync(file, data, { mode });
+      // The mode of writeFileSync follows the umask, and the folder of authentik needs files that it can read.
+      chmodSync(file, mode);
+    },
+    rename: (from, to) => {
+      renameSync(from, to);
+    },
+    remove: (file) => {
+      rmSync(file, { force: true });
+    },
+    exists: (file) => existsSync(file),
+    mkdirp: (dir) => void mkdirSync(dir, { recursive: true, mode: 0o755 }),
+    fetch: globalThis.fetch,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => Date.now(),
+  };
+}
+
 /**
  * The real machine for the service updater. The service runs as root, so commands run without sudo. The watchdog
  * runs in a transient systemd unit, which is not part of the service and so survives its restart.
  */
-export function realUpdateEnv(cfg: Pick<Config, "serviceHome" | "scope">, fs: RegistryFs = {}): UpdateEnv {
+export function realUpdateEnv(
+  cfg: Pick<Config, "serviceHome" | "scope"> & Partial<Pick<Config, "authentik">>,
+  fs: RegistryFs = {},
+): UpdateEnv {
   const lstat: Lstat = fs.lstat ?? ((item) => lstatSync(item));
   const warn = fs.warn ?? console.warn;
   return {
@@ -108,6 +152,7 @@ export function realUpdateEnv(cfg: Pick<Config, "serviceHome" | "scope">, fs: Re
       ),
     trustedClient: trustedClientCheck(lstat, warn),
     homes: [cfg.serviceHome, "/root"],
+    ...(cfg.authentik ? { authentik: cfg.authentik, blueprintIo: realBlueprintIo() } : {}),
     startWatchdog(script) {
       const unit = `claude-rc-update-${Date.now()}`;
       const runResult = run(

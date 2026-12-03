@@ -92,6 +92,23 @@ describe("update tracker", () => {
     expect(harness.entry("nas")).toMatchObject({ status: "updated", to: "1.1.0" });
     expect(harness.sleeps).toEqual([2000, 2000, 2000]);
   });
+  test("an authentik failure in the report sets a warning, whatever the status", async () => {
+    const harness = await setup(() => Promise.resolve(undefined));
+    for (const item of ["a", "b", "c"]) await harness.tracker.begin(item, "kir", "1.0.0");
+    await harness.tracker.finish("a", rep("up-to-date", { authentik: { status: "failed", error: "x" } }));
+    await harness.tracker.finish("b", rep("clients-only", { authentik: { status: "failed" } }));
+    await harness.tracker.finish("c", rep("clients-only", { authentik: { status: "updated" } }));
+    expect(harness.entry("a").warning).toBe("authentik: x");
+    expect(harness.entry("b").warning).toBe("authentik: failed");
+    expect(harness.entry("c").warning).toBeUndefined();
+  });
+  test("a restarting report with an authentik failure settles with the warning", async () => {
+    const harness = await setup(() => Promise.resolve("1.1.0"));
+    await harness.tracker.begin("nas", "kir", "1.0.0");
+    await harness.tracker.finish("nas", rep("restarting", { authentik: { status: "failed", error: "x" } }));
+    await until(() => harness.entry("nas").status !== "running");
+    expect(harness.entry("nas")).toMatchObject({ status: "updated", warning: "authentik: x" });
+  });
   test("ends rolled back when probe keeps answering the old version", async () => {
     const harness = await setup(() => Promise.resolve("1.0.0"));
     await harness.tracker.begin("nas", "kir", "1.0.0");
@@ -155,6 +172,19 @@ describe("update tracker", () => {
     await quiet();
     expect(harness.entry("local").status).toBe("running");
     expect(harness.sleeps).toEqual([]);
+  });
+  test("a local restarting report keeps the authentik warning through reconcileHub", async () => {
+    for (const [version, status] of [
+      ["1.1.0", "updated"],
+      ["1.0.0", "rolled back"],
+    ] as const) {
+      const harness = await setup(() => Promise.resolve(undefined));
+      await harness.tracker.begin("local", "kir", "1.0.0");
+      await harness.tracker.finish("local", rep("restarting", { authentik: { status: "failed", error: "x" } }));
+      expect(harness.entry("local")).toMatchObject({ status: "running", warning: "authentik: x" });
+      await harness.record.reconcileHub(version);
+      expect(harness.entry("local")).toMatchObject({ status, warning: "authentik: x" });
+    }
   });
   test("a v-prefixed version matches the same version without it", async () => {
     const harness = await setup(() => Promise.resolve("v1.1.0"));

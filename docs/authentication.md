@@ -208,7 +208,7 @@ bun scripts/authentik-setup.ts --public-url https://rc.example.com --admin-user 
 bun scripts/authentik-setup.ts --public-url https://rc.example.com --admin-user alex --apply   # makes the changes
 ```
 
-After a run with `--apply`, the script prints the settings for `config.toml`. It writes the client secret to the file `./oidc-client.secret` with mode 600, and it never prints the secret. It does not replace an existing file, unless you pass `--force`. Use `--secret-file <path>` to choose another file.
+After a run with `--apply`, the script prints the settings for `config.toml`. It never prints the client secret. It writes the secret to a file with mode 600 only when you ask for a file: pass `--secret-file <path>` (or `CLAUDERC_SECRET_FILE`), or `--write-hub-config`. Without one of them, the script writes no secret and says so. You can then copy the secret from the provider in authentik. The script does not replace an existing file, unless you pass `--force`.
 
 To let the script write the hub settings, pass `--write-hub-config /etc/claude-rc-launcher`. The script then writes `oidc-client.secret` and the keys in `config.toml` in that directory. It makes the backup `config.toml.bak` first. It keeps a value that you set yourself, unless you pass `--force`. The script needs the right to write in that directory.
 
@@ -222,9 +222,12 @@ Pass `--interactive` to answer questions instead of flags. Each question shows t
 | `--group-prefix` | `CLAUDERC_GROUP_PREFIX` | `ak-clauderc` (groups `-admins`, `-writers`, `-ro`) |
 | `--claim`, `--scope` | `CLAUDERC_CLAIM`, `CLAUDERC_SCOPE` | `clauderc_role`, `clauderc` |
 | `--admin-user` | `CLAUDERC_ADMIN_USER` | none |
+| `--secret-file` | `CLAUDERC_SECRET_FILE` | none. The file for the client secret of the web application. Without it, and without `--write-hub-config`, the script writes no secret |
 | `--remove-old-hub` | none | off |
 | `--sudo` | `CLAUDERC_SUDO=1` | off |
 | `--sudo-slug` | `CLAUDERC_SUDO_SLUG` | `claude-rc-sudo` |
+| `--blueprint-folder` | `CLAUDERC_BLUEPRINT_FOLDER` | `/srv/claude-rc/authentik-blueprints`. An absolute path. The folder that the printed `[authentik_blueprint]` table names. Used with `--sudo`: the setup checks it when it exists on this machine |
+| `--updater-token-file` | `CLAUDERC_UPDATER_TOKEN_FILE` | none. Used with `--sudo`: the file for the view token of the updater. Without it, the script prints the token once |
 
 If you change `--claim` or `--scope`, the printed settings carry the same names. Use them in `role_claim` and `role_scope`.
 
@@ -277,6 +280,64 @@ The helper on the node runs an approved command with these rules.
 - The command gets standard input from `/dev/null`. It cannot ask a question. Use a flag such as `-y` for a question that the command would ask.
 - Name every file with an absolute path. A relative path starts at `/`.
 - The helper refuses a program or a folder that a user other than root can write. It checks the program, the folder and every folder above them, with links resolved. A group or world write bit makes a folder unsafe, also when the sticky bit is set. The helper refuses before it uses the ticket, and nothing runs.
+
+### Keep the sudo objects in step with the release
+
+Each release has the file `claude-rc-sudo-blueprint.yaml`. It is an authentik blueprint with the full sudo structure: the stages, the prompt fields, the three expressions, the flow, its stage bindings, the provider settings, the application and its binding for the admin group. The file `claude-rc-sudo-blueprint.expect.json` lists the values that the update reads back. Both files are in `SHA256SUMS`.
+
+The release is the source of the sudo objects. When a node on the authentik host updates, the update moves the blueprint into a folder that authentik watches. Authentik then applies it. A person who wants other sudo objects changes the release, not authentik.
+
+A hand edit of a sudo object in authentik stays until somebody repairs it. Authentik applies a blueprint only when the file changes. The read-back of each update finds the edit and reports it. The update does not repair it. To repair it, run `authentik-setup --sudo --apply` with an admin token. The message of the update names this command.
+
+The blueprint sets no client id and no client secret. It does not create the signing key. The first setup does that.
+
+#### One-time setup
+
+Do this once, on the authentik host. The host must run a node or hub agent that updates itself.
+
+1. Make a folder that only root can write, for example `/srv/claude-rc/authentik-blueprints`. The agent refuses the folder unless root owns it and every folder above it, and no group or other user can write any of them. A parent with a group or ACL write right is refused. For example, `/opt` has such a right on some hosts. `getfacl` shows these rights. The setup checks the folder in step 5 and names the folder that fails.
+2. Mount the folder at `/blueprints/claude-rc` in the authentik server container and in the worker container. With Docker Compose, add this line to the `volumes` of both services:
+
+   ```yaml
+   - /srv/claude-rc/authentik-blueprints:/blueprints/claude-rc:ro
+   ```
+
+3. Put the file `claude-rc-sudo-blueprint.yaml` of the release into the folder as `sudo.yaml`. Authentik refuses a blueprint instance whose file does not exist.
+4. Restart the two containers so that they see the mount.
+5. Run the setup with an admin token. Pass the file for the token of the updater:
+
+   ```sh
+   export AUTHENTIK_URL=https://auth.example.com
+   export AUTHENTIK_TOKEN=<an API token of an admin>
+   claude-rc-launcher authentik-setup --sudo --apply --public-url https://rc.example.com \
+     --admin-user alex --updater-token-file /etc/claude-rc/authentik-updater.token
+   ```
+
+   If your folder is not `/srv/claude-rc/authentik-blueprints`, add `--blueprint-folder <absolute path>`. With `--sudo`, the setup checks the folder when it exists on the machine where the setup runs. It checks it with the rule of the agent, and it checks that `sudo.yaml` is in it. A problem stops the setup before it makes any change. When the folder is not on that machine, the setup prints a note and cannot check it.
+
+6. Copy the printed `[authentik_blueprint]` table into the configuration of the agent on the authentik host. Read [Configuration](configuration.md#the-configuration-file). The `folder` is the folder of step 1. Restart the agent.
+
+The setup makes these objects. A second run changes nothing.
+
+- The blueprint instance `claude-rc sudo`. Its path is `claude-rc/sudo.yaml`. Its context holds `public_url`, `slug` and `admin_group`. If authentik already made an instance for the file, the setup takes it over by its path and sets the context. Authentik does not apply a file again when the context changes. So the setup applies the instance itself after it makes or changes it, and it waits up to 60 seconds for the status `successful`. A run also applies an instance that is not `successful`, so you can run the setup again to repair one. If the apply fails, the setup names the status. Then look at the instance in authentik, under Customization, Blueprints.
+- The service account `<slug>-updater` and a role with the same name.
+- An API token for the account. The setup writes it to the given file with mode 600, or it prints the token once. A later run does not show it again.
+
+The role has view rights only. It has no right to change anything. It has no right on the provider, because the provider holds the client secret. The view rights are:
+
+- View on each object that `expect.json` names: the key pair, the stages, the prompt fields, the policy, the flow, the application and the admin group.
+- View on the blueprint instance.
+- View on all flow stage bindings and on all policy bindings. This is a deliberate choice. With a right on single objects, authentik lists only those objects. A stage binding or a policy that somebody added by hand would then stay hidden from the safety checks of the update. These two models hold no secret. The view on all policy bindings also shows which groups and users are bound to every application, not only to the sudo application.
+
+The view right on the admin group lets the token read the member list of that group.
+
+The setup reuses an account, a role or a token that exists by the same name only when it can do nothing but view. It reports a problem and stops when the account is not a service account, is a superuser, is in a group or has another role. It also reports every right of the role that is not a view right. It does not remove any right.
+
+A new `public_url` needs the setup again, because the context of the blueprint instance holds it.
+
+#### The first release with these parts
+
+The old agent installs the first release with these parts. After that update, the node has the new agent with the old helper and the old expressions. Update the node a second time. Or run `elevate install` on each node, and run `authentik-setup --sudo --apply` once. Read [The sudo helper and the authentik blueprint](updates.md#the-sudo-helper-and-the-authentik-blueprint).
 
 ## Authentik by hand
 

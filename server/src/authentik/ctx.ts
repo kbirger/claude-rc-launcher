@@ -43,12 +43,33 @@ export class ApiError extends Error {
   }
 }
 
+/** Runs one API step. On 403, it names the object, because the token then lacks the rights of an admin. */
+export async function guarded<Value>(what: string, step: () => Promise<Value>): Promise<Value> {
+  try {
+    return await step();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403)
+      throw new Error(`authentik answered 403 to "${what}": the token needs admin rights in authentik`);
+    throw error;
+  }
+}
+
+/** How long the setup waits for the worker of authentik to apply a blueprint instance. Tests make it short. */
+export interface ApplyWait {
+  /** The time between two reads, in milliseconds. Default 3000. */
+  stepMs?: number;
+  /** The longest wait, in milliseconds. Default 60000. */
+  waitMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
 export interface CtxOptions {
   url: string;
   token: string;
   apply: boolean;
   fetch?: typeof fetch;
   log?: (line: string) => void;
+  wait?: ApplyWait;
 }
 
 /** One API client. A change is only described when `apply` is false. The token is never logged. */
@@ -61,6 +82,7 @@ export interface Ctx {
   changes(): number;
   problems: string[];
   url: string;
+  wait: Required<ApplyWait>;
 }
 
 export function makeCtx(ctxOptions: CtxOptions): Ctx {
@@ -106,5 +128,11 @@ export function makeCtx(ctxOptions: CtxOptions): Ctx {
     return reply?.results?.find((json) => json[key] === value);
   };
 
-  return { call, write, find, log, apply: ctxOptions.apply, changes: () => changes, problems: [], url: base };
+  const wait: Required<ApplyWait> = {
+    stepMs: ctxOptions.wait?.stepMs ?? 3_000,
+    waitMs: ctxOptions.wait?.waitMs ?? 60_000,
+    sleep: ctxOptions.wait?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
+  };
+
+  return { call, write, find, log, apply: ctxOptions.apply, changes: () => changes, problems: [], url: base, wait };
 }

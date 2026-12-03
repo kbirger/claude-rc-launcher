@@ -5,6 +5,7 @@ import { parseSettings, sudoNames } from "./settings";
 import type { Parsed } from "./settings";
 import { runSetup } from "./setup";
 import type { SudoResult } from "./sudo";
+import type { UpdaterResult } from "./updater";
 
 /**
  * The values that each node with sudo approval needs. The install script reads the three `sudo ...:` lines, so their
@@ -27,6 +28,37 @@ function printSudo(sudo: SudoResult, parsed: Parsed): void {
     console.log(
       `Copy the client secret of "${sudoNames(parsed.settings.sudoSlug).provider}" from authentik into ${SUDO_SECRET_FILE} next to config.toml, with mode 600. Or run again with --write-hub-config.`,
     );
+}
+
+const DEFAULT_TOKEN_FILE = "/etc/claude-rc/authentik-updater.token";
+
+/**
+ * The agent settings of the authentik host, and the token of the updater. A token that already exists is never read
+ * again, so a second run prints the settings only. A new token goes into the given file with mode 0600, else it is printed once.
+ */
+function printUpdater(updater: UpdaterResult, parsed: Parsed): void {
+  const tokenFile = parsed.updaterTokenFile ?? DEFAULT_TOKEN_FILE;
+
+  if (updater.token) {
+    const shown = (reason: string) => {
+      console.log(
+        `\n${reason}\nThe API token of the updater (shown once, keep it in ${tokenFile} with mode 600, owned by root):\n${updater.token}`,
+      );
+    };
+
+    if (parsed.updaterTokenFile) {
+      try {
+        console.log(`The updater token file ${tokenFile}: ${writeSecret(tokenFile, updater.token, true)}`);
+      } catch (error) {
+        // The key cannot be read again later, so it must not be lost with the write error.
+        shown(`The updater token file ${tokenFile} could not be written: ${(error as Error).message}.`);
+      }
+    } else shown("No --updater-token-file was given.");
+  } else console.log("The updater token already exists, so it is not shown again.");
+
+  console.log(
+    `\nSettings for the agent config of the authentik host (the folder must be the one that authentik mounts at /blueprints/claude-rc. The agent writes sudo.yaml from the release in it, and only root may be able to write the folder and the folders above it):\n\n[authentik_blueprint]\nfolder = "${parsed.blueprintFolder}"\nurl = "${parsed.url}"\ntoken_file = "${tokenFile}"`,
+  );
 }
 
 /**
@@ -58,21 +90,29 @@ export async function authentikSetupMain(
       removeOldHub: parsed.settings.removeOldHub,
       settings: parsed.settings,
       publicUrl: parsed.publicUrl,
+      blueprintFolder: parsed.blueprintFolder,
       ...(fetchImpl ? { fetch: fetchImpl } : {}),
     });
 
     if (outcome.apps) {
       console.log(`\nSettings for the hub (config.toml):\n\n${snippet(outcome.apps, parsed.settings, outcome.sudo)}`);
       if (parsed.apply) {
+        // The secret goes to a file only when the person asked for one. A default in the current folder left copies behind.
         const secretPath = parsed.writeHubConfig
           ? join(parsed.writeHubConfig, "oidc-client.secret")
           : parsed.secretFile;
-        if (outcome.apps.webClientSecret)
+        if (!outcome.apps.webClientSecret)
+          console.log("The script did not get the client secret. Copy it from the provider in authentik.");
+        else if (secretPath)
           console.log(
             `The client secret file ${secretPath}: ${writeSecret(secretPath, outcome.apps.webClientSecret, parsed.force)}`,
           );
-        else console.log("The script did not get the client secret. Copy it from the provider in authentik.");
+        else
+          console.log(
+            "The client secret was not written, because no file was asked for. Run again with --write-hub-config <dir> or --secret-file <path>, or copy the secret from the provider in authentik.",
+          );
         if (outcome.sudo) printSudo(outcome.sudo, parsed);
+        if (outcome.updater) printUpdater(outcome.updater, parsed);
 
         if (parsed.writeHubConfig) {
           const config = writeHubConfig(

@@ -41,6 +41,9 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `sudo.issuer` | unset | Issuer URL of the authentik application that signs sudo requests. The `[sudo]` table turns sudo approval on. All three `sudo` keys are then required. Must be https. `http://` is only for localhost, 127.0.0.1 and ::1 |
 | `sudo.client_id` | required with `[sudo]` | Client id of that application |
 | `sudo.client_secret_file` | required with `[sudo]` | File with the client secret. The path is relative to the folder of the configuration file. The file must have mode 600 |
+| `authentik_blueprint.folder` | unset | Only on the authentik host, hub or node. The `[authentik_blueprint]` table makes the update put the release sudo blueprint there and read authentik back. All three keys are then required. The folder holds `sudo.yaml`: it is the `claude-rc` folder inside the folder that authentik watches. It must exist and be absolute |
+| `authentik_blueprint.url` | required with `[authentik_blueprint]` | The URL of authentik for the read-back. Must be https. `http://` is only for localhost, 127.0.0.1 and ::1 |
+| `authentik_blueprint.token_file` | required with `[authentik_blueprint]` | Absolute path of the file with the view-only API token that `authentik-setup` made for the updater. The update reads the file, not the start of the agent: a missing or unreadable file shows as a failed authentik part of the update, and the agent still starts and updates. The file must have mode 600. This token cannot write |
 | `instance.roots` | `[service_home]` | Allowed directories; every entry must be absolute. Symlinks resolved; escapes refused |
 | `instance.scope` | `system` | `system`, or `user` (`systemctl --user`; see "User scope" below; unverified on a real host) |
 | `instance.unit_dir` | `/etc/systemd/system`, or `<service_home>/.config/systemd/user` for user scope | Where unit files are written |
@@ -52,6 +55,15 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `instance.claude_rc_args` | `["--spawn","same-dir"]` | Array of args after `remote-control --name <name>`; operator-only |
 | `instance.install_skill` | `true` | The node puts the `ssh-access` skill into the home of each user that its instances run as. Set `false` to turn this off. See [SSH delegation](ssh-delegation.md#the-ssh-access-skill) |
 | `instance.name_prefix` | empty | Prefix for the default `--name`. Names must match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$` |
+
+The table `[authentik_blueprint]` is for the authentik host only. `authentik-setup --sudo --apply` prints it. Read [Keep the sudo objects in step with the release](authentication.md#keep-the-sudo-objects-in-step-with-the-release). An example:
+
+```toml
+[authentik_blueprint]
+folder = "/srv/claude-rc/authentik-blueprints"
+url = "https://auth.example.com"
+token_file = "/etc/claude-rc/authentik-updater.token"
+```
 
 Sudo approval needs `public_url`. Authentik sends the browser back to `public_url/sudo/callback`, so that address is the only redirect address of the sudo application. Without the `[sudo]` table, the hub is not set up for sudo. It refuses every sudo request with the text `sudo approval is not set up on the hub`.
 

@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { clientsOf, createServiceUpdater, findClients, watchdogScript } from "../../../src/platform/linux/update";
+import type { BlueprintIo } from "../../../src/platform/linux/authentikupdate";
+import {
+  clientsOf,
+  createServiceUpdater,
+  findClients,
+  readBackLimit,
+  watchdogScript,
+} from "../../../src/platform/linux/update";
 import type { UpdateEnv } from "../../../src/platform/linux/update";
 import { sha256 } from "../../../src/updates/release";
 import type { RunResult } from "../../../src/updates/release";
@@ -11,6 +18,7 @@ import { rejection, defined, requestUrl } from "../../support";
 
 const BASE = "https://github.com/kbirger/claude-rc-launcher/releases";
 const BIN = "/usr/local/bin/claude-rc-launcher";
+const HELPER = "/usr/local/libexec/claude-rc-elevate";
 const UNIT_PATH = "/etc/systemd/system/claude-rc-launcher.service";
 const enc = (item: string) => new TextEncoder().encode(item);
 const dec = (uint8Array: Uint8Array) => new TextDecoder().decode(uint8Array);
@@ -110,7 +118,9 @@ function fakeMachine(
     service?: string;
     clients?: Record<string, string>;
     links?: Record<string, string>;
-    release?: { service: string; client: string };
+    release?: { service: string; client: string; helper?: string; blueprint?: boolean };
+    /** The installed helper: "helper <v>" or "broken". Without it the node has no helper. */
+    helper?: string;
     overrides?: Partial<UpdateEnv>;
   } = {},
 ) {
@@ -124,6 +134,14 @@ function fakeMachine(
     "claude-rc-launcher-linux-x64": enc(rel.service),
     "claude-rc-linux-x64": enc(rel.client),
   };
+  if (rel.helper !== undefined) assets["claude-rc-elevate-linux-x64"] = enc(rel.helper);
+
+  if (rel.blueprint) {
+    assets["claude-rc-sudo-blueprint.yaml"] = enc("blueprint v2");
+    assets["claude-rc-sudo-blueprint.expect.json"] = enc('{"version":1,"objects":[]}');
+  }
+
+  if (options.helper !== undefined) files.set(HELPER, enc(options.helper));
   const sums = Object.entries(assets)
     .map(([count, uint8Array]) => `${sha256(uint8Array)}  ${count}`)
     .join("\n");
@@ -180,6 +198,13 @@ function fakeMachine(
       if (cmd === "rm") {
         files.delete(rest[1]);
         return ok();
+      }
+
+      if (rest[0] === "version") {
+        const response = files.get(cmd);
+        if (!response) return fail("not found");
+        const [kind, value] = dec(response).split(" ");
+        return kind === "helper" ? ok(`${value}\n`) : { code: 139, stdout: "", stderr: "segfault" };
       }
 
       if (rest[0] === "--version") {
@@ -404,6 +429,113 @@ describe("createServiceUpdater run", () => {
     const updateReport = await createServiceUpdater(machine.env).run();
     expect(updateReport.status).toBe("failed");
     expect(updateReport.error).toContain("systemd-run failed");
+    expect(machine.text(BIN)).toBe("service 1.0.0");
+  });
+});
+
+describe("createServiceUpdater helper", () => {
+  const stepsOf = () => {
+    const steps: string[] = [];
+    return { steps, hooks: { onStep: (item: { step: string }) => steps.push(item.step) } };
+  };
+
+  test("a node without the helper updates as before: no helper download, no helper field", async () => {
+    const machine = fakeMachine({ clients: { "/usr/local/bin/claude-rc": "client 1.0.0" } });
+    const recorder = stepsOf();
+    const updateReport = await createServiceUpdater(machine.env, recorder.hooks).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect("helper" in updateReport).toBe(false);
+    expect(machine.requested.some((item) => item.endsWith("claude-rc-elevate-linux-x64"))).toBe(false);
+    expect(recorder.steps).not.toContain("installing-helper");
+  });
+
+  test("the helper is installed after the clients and before the service", async () => {
+    const machine = fakeMachine({
+      clients: { "/usr/local/bin/claude-rc": "client 1.0.0" },
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+    });
+    const recorder = stepsOf();
+    const updateReport = await createServiceUpdater(machine.env, recorder.hooks).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.helper).toEqual({ status: "updated", from: "1.0.0", to: "2.0.0" });
+    expect(machine.text(HELPER)).toBe("helper 2.0.0");
+    expect(machine.text(`${HELPER}.prev`)).toBe("helper 1.0.0");
+    expect(recorder.steps.slice(recorder.steps.indexOf("installing-client"))).toEqual([
+      "installing-client",
+      "installing-helper",
+      "installing",
+      "restarting",
+    ]);
+    const mvs = machine.calls.filter((call) => call[0] === "mv").map((call) => call[3]);
+    expect(mvs).toEqual(["/usr/local/bin/claude-rc", HELPER, BIN]);
+  });
+
+  test("the latest release: the new helper is checked without a tag", async () => {
+    const machine = fakeMachine({
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run();
+    expect(updateReport.helper?.status).toBe("updated");
+  });
+
+  test("only the helper changed: clients-only", async () => {
+    const machine = fakeMachine({
+      service: "service 2.0.0",
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+      overrides: { version: "2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run();
+    expect(updateReport.status).toBe("clients-only");
+    expect(updateReport.helper?.status).toBe("updated");
+    expect(machine.scripts).toEqual([]);
+  });
+
+  test("everything current including the helper: up-to-date", async () => {
+    const machine = fakeMachine({
+      service: "service 2.0.0",
+      helper: "helper 2.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+      overrides: { version: "2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run();
+    expect(updateReport.status).toBe("up-to-date");
+    expect(updateReport.helper).toEqual({ status: "up-to-date" });
+  });
+
+  test("a helper that does not run: failed, the service is untouched, the clients stay installed", async () => {
+    const machine = fakeMachine({
+      clients: { "/usr/local/bin/claude-rc": "client 1.0.0" },
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "broken" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.error).toContain("helper");
+    expect(updateReport.helper?.status).toBe("failed");
+    expect(machine.text(BIN)).toBe("service 1.0.0");
+    expect(machine.text(HELPER)).toBe("helper 1.0.0");
+    expect(machine.text("/usr/local/bin/claude-rc")).toBe("client 2.0.0");
+    expect(machine.scripts).toEqual([]);
+  });
+
+  test("a bad helper checksum fails before anything is installed", async () => {
+    const machine = fakeMachine({
+      clients: { "/usr/local/bin/claude-rc": "client 1.0.0" },
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+    });
+    const realFetch = machine.env.fetch;
+    machine.env.fetch = (async (url: string | URL | Request) =>
+      requestUrl(url).endsWith("claude-rc-elevate-linux-x64")
+        ? new Response("tampered")
+        : realFetch(url)) as typeof fetch;
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.error).toContain("checksum");
+    expect(machine.text("/usr/local/bin/claude-rc")).toBe("client 1.0.0");
     expect(machine.text(BIN)).toBe("service 1.0.0");
   });
 });
@@ -646,6 +778,156 @@ describe("createServiceUpdater hooks", () => {
       "restarting",
     ]);
     expect(recorder.lines.some((line) => line.includes(CL) && line.includes("--version"))).toBe(true);
+  });
+});
+
+describe("createServiceUpdater authentik", () => {
+  const SETTINGS = {
+    folder: "/opt/authentik/blueprints/claude-rc",
+    url: "https://auth.example.com",
+    tokenFile: "/etc/claude-rc-launcher/updater.token",
+  };
+
+  const stepsOf = () => {
+    const steps: string[] = [];
+    return { steps, hooks: { onStep: (item: { step: string }) => steps.push(item.step) } };
+  };
+
+  /** A blueprint io whose authentik never answers, with the folder present or not. */
+  const blueprintIo = (written: string[], folder = true): BlueprintIo => ({
+    readFile: (file) => {
+      if (file === SETTINGS.tokenFile) return enc("view\n");
+      throw new Error("ENOENT");
+    },
+    writeFile: (file) => void written.push(file),
+    rename: () => {},
+    remove: () => {},
+    exists: (file) => folder && file === SETTINGS.folder,
+    mkdirp: () => {},
+    fetch: (() => Promise.reject(new Error("connect ECONNREFUSED"))) as unknown as typeof fetch,
+    sleep: () => Promise.resolve(),
+    now: (() => {
+      let clock = 0;
+      return () => (clock += 10_000);
+    })(),
+  });
+
+  test("without the settings: no authentik step, no blueprint download, no authentik field", async () => {
+    const machine = fakeMachine({ release: { service: "service 2.0.0", client: "client 2.0.0", blueprint: true } });
+    const recorder = stepsOf();
+    const updateReport = await createServiceUpdater(machine.env, recorder.hooks).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect("authentik" in updateReport).toBe(false);
+    expect(recorder.steps).not.toContain("applying-authentik");
+    expect(machine.requested.some((item) => item.includes("blueprint"))).toBe(false);
+  });
+
+  test("with the settings, the step runs after the helper and before the service", async () => {
+    const written: string[] = [];
+    const machine = fakeMachine({
+      clients: { "/usr/local/bin/claude-rc": "client 1.0.0" },
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0", blueprint: true },
+      overrides: { authentik: SETTINGS, blueprintIo: blueprintIo(written, false) },
+    });
+    const recorder = stepsOf();
+    const updateReport = await createServiceUpdater(machine.env, recorder.hooks).run("v2.0.0");
+    expect(recorder.steps.slice(recorder.steps.indexOf("installing-client"))).toEqual([
+      "installing-client",
+      "installing-helper",
+      "applying-authentik",
+      "installing",
+      "restarting",
+    ]);
+    expect(machine.requested.some((item) => item.endsWith("claude-rc-sudo-blueprint.yaml"))).toBe(true);
+    expect(machine.requested.some((item) => item.endsWith("claude-rc-sudo-blueprint.expect.json"))).toBe(true);
+    expect(updateReport.helper?.status).toBe("updated");
+    expect(updateReport.authentik?.status).toBe("failed");
+  });
+
+  test("an authentik failure leaves the top-level status as it would be, and fills report.authentik", async () => {
+    const written: string[] = [];
+    const machine = fakeMachine({
+      release: { service: "service 2.0.0", client: "client 2.0.0", blueprint: true },
+      overrides: { authentik: SETTINGS, blueprintIo: blueprintIo(written, false) },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.error).toBeUndefined();
+    expect(updateReport.authentik?.error).toContain(SETTINGS.folder);
+    expect(updateReport.authentik?.error).toContain("run authentik-setup --sudo --apply to repair it");
+    expect(written).toEqual([]);
+    expect(machine.text(BIN)).toBe("service 2.0.0");
+    expect(machine.scripts).toHaveLength(1);
+  });
+
+  test("an authentik that does not answer ends within the limit and the update goes on", async () => {
+    const written: string[] = [];
+    const machine = fakeMachine({
+      release: { service: "service 2.0.0", client: "client 2.0.0", blueprint: true },
+      overrides: { authentik: SETTINGS, blueprintIo: blueprintIo(written) },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.authentik?.status).toBe("failed");
+    expect(updateReport.authentik?.error).toContain("ECONNREFUSED");
+  });
+
+  test("a blueprint that cannot be downloaded is an authentik failure, not an update failure", async () => {
+    // The release has no blueprint files, so both downloads fail with a 404.
+    const machine = fakeMachine({ overrides: { authentik: SETTINGS, blueprintIo: blueprintIo([]) } });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.authentik?.status).toBe("failed");
+    expect(updateReport.authentik?.error).toContain("blueprint");
+  });
+
+  test("the read-back limit is min(90 s, 150 s minus the time used), at least 5 s", () => {
+    expect(readBackLimit(0)).toBe(90_000);
+    expect(readBackLimit(60_000)).toBe(90_000);
+    expect(readBackLimit(100_000)).toBe(50_000);
+    expect(readBackLimit(149_000)).toBe(5_000);
+    expect(readBackLimit(400_000)).toBe(5_000);
+  });
+
+  test("a slow update shortens the limit that the read-back gets", async () => {
+    const run = async (stepMs: number) => {
+      const io = blueprintIo([]);
+      let clock = 0;
+      io.now = () => (clock += stepMs);
+      const machine = fakeMachine({
+        release: { service: "service 2.0.0", client: "client 2.0.0", blueprint: true },
+        overrides: { authentik: SETTINGS, blueprintIo: io },
+      });
+      return createServiceUpdater(machine.env).run("v2.0.0");
+    };
+
+    // The clock moves by this much at each read: the start, then the start of the read-back.
+    expect((await run(1_000)).authentik?.error).toContain("after 90 seconds");
+    expect((await run(100_000)).authentik?.error).toContain("after 50 seconds");
+    expect((await run(300_000)).authentik?.error).toContain("after 5 seconds");
+  });
+
+  test("a helper download that fails gives a failed helper entry", async () => {
+    // The node has the helper, and the release has no helper asset.
+    const machine = fakeMachine({
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.helper?.status).toBe("failed");
+    expect(updateReport.helper?.error).toBe(updateReport.error);
+  });
+
+  test("a failure of the service install still carries the authentik result", async () => {
+    const machine = fakeMachine({
+      release: { service: "broken", client: "client 2.0.0", blueprint: true },
+      overrides: { authentik: SETTINGS, blueprintIo: blueprintIo([], false) },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.authentik?.status).toBe("failed");
   });
 });
 

@@ -316,6 +316,8 @@
               {item.hosts.join(", ")}: the service definition is older than this version needs. Run install.ps1 again on
               that machine.
             </span>
+          {:else if item.kind === "warning"}
+            <span class="text-destructive">{item.host}: {item.warning}</span>
           {:else if item.kind === "failed"}
             <span>Update of {item.host} failed: {item.error}</span>
             {#if item.id}<UpdateOutput host={item.id} open={panelOpenByDefault(lastEntry(updates, item.id))} />{/if}

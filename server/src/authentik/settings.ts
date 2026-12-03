@@ -57,8 +57,13 @@ export interface Parsed {
   publicUrl: string;
   apply: boolean;
   interactive: boolean;
-  secretFile: string;
+  /** Where the setup writes the client secret of the web application. Without it (and without `writeHubConfig`), the setup does not write the secret. */
+  secretFile?: string;
   writeHubConfig?: string;
+  /** The blueprint folder of the authentik host. The setup prints it and, with `--sudo`, checks it. */
+  blueprintFolder: string;
+  /** Where the setup writes the API token of the updater, with mode 0600. Without it, the setup prints the token once. */
+  updaterTokenFile?: string;
   force: boolean;
   url: string;
   token: string;
@@ -108,7 +113,12 @@ const VALUE_FLAGS: Record<string, string> = {
   "--secret-file": "SECRET_FILE",
   "--write-hub-config": "WRITE_HUB_CONFIG",
   "--sudo-slug": "SUDO_SLUG",
+  "--updater-token-file": "UPDATER_TOKEN_FILE",
+  "--blueprint-folder": "BLUEPRINT_FOLDER",
 };
+
+/** Where the agent on the authentik host finds the blueprint folder, when the operator gives no other. Not under /opt, which some hosts open to a group. */
+export const DEFAULT_BLUEPRINT_FOLDER = "/srv/claude-rc/authentik-blueprints";
 const BOOL_FLAGS: Record<string, string> = {
   "--apply": "apply",
   "--force": "force",
@@ -225,12 +235,18 @@ export function parseSettings(argv: string[], env: Record<string, string | undef
   const rawPublic = get("PUBLIC_URL");
   if (!rawPublic && !interactive) throw new Error("--public-url is required (or use --interactive)");
   const hub = get("WRITE_HUB_CONFIG");
+  const updaterTokenFile = get("UPDATER_TOKEN_FILE");
+  const secretFile = get("SECRET_FILE");
+  const blueprintFolder = get("BLUEPRINT_FOLDER") ?? DEFAULT_BLUEPRINT_FOLDER;
+  if (!blueprintFolder.startsWith("/")) throw new Error("--blueprint-folder must be an absolute path");
   return {
+    blueprintFolder,
+    ...(secretFile ? { secretFile } : {}),
+    ...(updaterTokenFile ? { updaterTokenFile } : {}),
     settings,
     publicUrl: rawPublic ? publicOrigin(rawPublic) : "",
     apply: bools.has("apply"),
     interactive,
-    secretFile: get("SECRET_FILE") ?? "./oidc-client.secret",
     ...(hub ? { writeHubConfig: hub } : {}),
     force: bools.has("force"),
     url,

@@ -12,6 +12,7 @@ export type {
   ClientVersion,
   ClientVersionIo,
   ClientVersionsLookup,
+  ComponentResult,
   StepName,
   UpdateHooks,
   Updater,

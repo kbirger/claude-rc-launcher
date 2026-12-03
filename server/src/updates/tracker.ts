@@ -56,7 +56,7 @@ export function createUpdateTracker(options: {
   const same = (left: string | undefined, right: string | undefined) =>
     left !== undefined && right !== undefined && normalizeVersion(left) === normalizeVersion(right);
 
-  const waitForNode = async (host: string, report: UpdateReport, token: number) => {
+  const waitForNode = async (host: string, report: UpdateReport, token: number, warning: Partial<UpdateEntry>) => {
     const { signal } = options;
     if (signal?.aborted) return;
     let early!: () => void;
@@ -75,7 +75,7 @@ export function createUpdateTracker(options: {
         return;
       done = true;
       early();
-      void settle(host, { status: "updated", to: report.to }, token).catch((error: unknown) => {
+      void settle(host, { status: "updated", to: report.to, ...warning }, token).catch((error: unknown) => {
         console.error(
           `update of ${host} could not be written: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -101,7 +101,7 @@ export function createUpdateTracker(options: {
         if (finished() || tokens.get(host) !== token) return;
 
         if (same(last, report.to)) {
-          await settle(host, { status: "updated", to: report.to }, token);
+          await settle(host, { status: "updated", to: report.to, ...warning }, token);
           return;
         }
 
@@ -111,11 +111,11 @@ export function createUpdateTracker(options: {
       const old = current(host)?.from;
 
       if (same(last, old) || same(last, report.from)) {
-        await settle(host, { status: "rolled back" }, token);
+        await settle(host, { status: "rolled back", ...warning }, token);
         return;
       }
 
-      await settle(host, { status: "unknown", error: UNKNOWN_REASON }, token);
+      await settle(host, { status: "unknown", error: UNKNOWN_REASON, ...warning }, token);
       return;
     } finally {
       done = true;
@@ -135,13 +135,34 @@ export function createUpdateTracker(options: {
       return wrote;
     },
     async finish(host, report) {
-      if (report.status === "failed") return settle(host, { status: "failed", error: report.error ?? "update failed" });
+      const authentik = "authentik" in report ? report.authentik : undefined;
+      const warning: Partial<UpdateEntry> =
+        authentik?.status === "failed" ? { warning: `authentik: ${authentik.error ?? "failed"}` } : {};
+      if (report.status === "failed")
+        return settle(host, { status: "failed", error: report.error ?? "update failed", ...warning });
       if (report.status === "up-to-date")
-        return settle(host, { status: "up-to-date", ...(report.to !== undefined ? { to: report.to } : {}) });
+        return settle(host, {
+          status: "up-to-date",
+          ...(report.to !== undefined ? { to: report.to } : {}),
+          ...warning,
+        });
       if (report.status === "clients-only")
-        return settle(host, { status: "updated", ...(report.to !== undefined ? { to: report.to } : {}) });
-      if (host === "local") return;
-      void waitForNode(host, report, tokens.get(host) ?? 0).catch((error: unknown) => {
+        return settle(host, { status: "updated", ...(report.to !== undefined ? { to: report.to } : {}), ...warning });
+
+      if (host === "local") {
+        // The hub restarts: keep the warning on the running entry, `reconcileHub` settles it in the next process.
+        const token = tokens.get(host);
+        if (warning.warning === undefined || token === undefined) return;
+        const cur = current(host);
+        if (cur?.status !== "running") return;
+        await options.record.setIf(
+          { ...cur, ...warning },
+          (latest) => tokens.get(host) === token && latest?.status === "running",
+        );
+        return;
+      }
+
+      void waitForNode(host, report, tokens.get(host) ?? 0, warning).catch((error: unknown) => {
         console.error(`update wait for ${host} failed: ${error instanceof Error ? error.message : String(error)}`);
       });
     },

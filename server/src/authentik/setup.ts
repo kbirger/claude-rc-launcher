@@ -4,13 +4,17 @@
  */
 import { ensureApplications } from "./apps";
 import type { AppsResult } from "./apps";
+import { checkBlueprintFolder, realFolderIo } from "./blueprintfolder";
+import type { FolderIo } from "./blueprintfolder";
 import { makeCtx } from "./ctx";
-import type { Json, Pk } from "./ctx";
+import type { ApplyWait, Json, Pk } from "./ctx";
 import { describeBinding, ensureRoles } from "./roles";
 import { DEFAULTS } from "./settings";
 import type { Settings } from "./settings";
 import { ensureSudo } from "./sudo";
 import type { SudoResult } from "./sudo";
+import { ensureUpdaterAccess } from "./updater";
+import type { UpdaterResult } from "./updater";
 
 export interface Options {
   url: string;
@@ -21,18 +25,36 @@ export interface Options {
   settings?: Settings;
   /** The public address of the hub. Without it, the script does not create the providers and applications. */
   publicUrl?: string;
+  /** The blueprint folder of the authentik host. With the sudo part, the setup checks it when it exists on this machine. */
+  blueprintFolder?: string;
+  /** The disk for the folder check. Tests replace it. */
+  folderIo?: FolderIo;
   fetch?: typeof fetch;
   log?: (line: string) => void;
+  /** The wait for the apply of the blueprint instance. Tests make it short. */
+  wait?: ApplyWait;
 }
 
 /** Runs the plan. Throws when a provider, a group, or the user that the plan needs is missing, after it has done what it can. */
-export async function runSetup(options: Options): Promise<{ changes: number; apps?: AppsResult; sudo?: SudoResult }> {
+export async function runSetup(
+  options: Options,
+): Promise<{ changes: number; apps?: AppsResult; sudo?: SudoResult; updater?: UpdaterResult }> {
   const settings: Settings = {
     ...(options.settings ?? DEFAULTS),
     ...(options.adminUser ? { adminUser: options.adminUser } : {}),
     removeOldHub: options.removeOldHub,
   };
   const ctx = makeCtx(options);
+
+  // A local check, before the first write: the agent refuses an unsafe folder, and authentik refuses an instance without
+  // its file. In a plan the setup goes on, so that the plan shows everything, and the problems stop it at the end.
+  if (settings.sudo && options.blueprintFolder) {
+    const folder = checkBlueprintFolder(options.blueprintFolder, options.folderIo ?? realFolderIo());
+    for (const note of folder.notes) ctx.log(note);
+    ctx.problems.push(...folder.problems);
+    if (options.apply && ctx.problems.length) throw new Error(ctx.problems.join("; "));
+  }
+
   const { mappingPk, groups } = await ensureRoles(ctx, settings);
 
   let apps: AppsResult | undefined;
@@ -110,10 +132,13 @@ export async function runSetup(options: Options): Promise<{ changes: number; app
 
   // Sudo approval: only when the operator asks for it. Its redirect goes to the hub, so it needs the public address.
   let sudo: SudoResult | undefined;
+  let updater: UpdaterResult | undefined;
 
   if (settings.sudo) {
-    if (options.publicUrl) sudo = await ensureSudo(ctx, settings, options.publicUrl);
-    else ctx.problems.push("the sudo part needs --public-url");
+    if (options.publicUrl) {
+      sudo = await ensureSudo(ctx, settings, options.publicUrl);
+      updater = await ensureUpdaterAccess(ctx, settings, options.publicUrl);
+    } else ctx.problems.push("the sudo part needs --public-url");
   }
 
   // The old hub-to-node application and provider. This cannot be undone, so it needs its own flag.
@@ -147,5 +172,5 @@ export async function runSetup(options: Options): Promise<{ changes: number; app
       ? `finished: ${changes} change(s) made`
       : `plan only: ${changes} change(s) needed. Run again with --apply to make them`,
   );
-  return { changes, ...(apps ? { apps } : {}), ...(sudo ? { sudo } : {}) };
+  return { changes, ...(apps ? { apps } : {}), ...(sudo ? { sudo } : {}), ...(updater ? { updater } : {}) };
 }
