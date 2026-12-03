@@ -77,10 +77,17 @@ const NODE_HOST = "e2e-node-host";
 const NODE_NAME = "e2e-node";
 const SECONDS = 1000;
 
-/** The folder of this run: the hub files, the helper, the release blueprint and the blueprint folder of authentik. */
-const WORK_DIR = join(tmpdir(), `crl-e2e-sudo-${randomBytes(4).toString("hex")}`);
+const RUN_ID = randomBytes(4).toString("hex");
+/** The folder of this run: the hub files, the helper and the updater token. */
+const WORK_DIR = join(tmpdir(), `crl-e2e-sudo-${RUN_ID}`);
+/**
+ * The parent of the blueprint folder. The agent refuses a blueprint folder that a user other than root can write, and
+ * that includes every parent, so it cannot be under /tmp (mode 1777). /run belongs to root and only root can write it.
+ * The script runs as root.
+ */
+const BLUEPRINT_ROOT = join("/run", `crl-e2e-sudo-${RUN_ID}`);
 /** `claude-rc/` inside the blueprint folder that authentik watches. The release file is `sudo.yaml` in it. */
-const BLUEPRINT_DIR = join(WORK_DIR, "blueprints");
+const BLUEPRINT_DIR = join(BLUEPRINT_ROOT, "blueprints");
 const UPDATER_TOKEN_FILE = join(WORK_DIR, "updater.token");
 
 /** Fresh values for each run. They go to Docker in the environment only, never into a file. */
@@ -911,6 +918,18 @@ class BlueprintRig {
     return applyBlueprint(this.io, this.settings, release.yaml, release.expect, (line) => this.log.push(line), limitMs);
   }
 
+  /** The same run as `apply`, for another blueprint folder. */
+  applyIn(folder: string, release: Release, limitMs?: number) {
+    return applyBlueprint(
+      this.io,
+      { ...this.settings, folder },
+      release.yaml,
+      release.expect,
+      (line) => this.log.push(line),
+      limitMs,
+    );
+  }
+
   get file(): string {
     return join(BLUEPRINT_DIR, BLUEPRINT_FILE);
   }
@@ -1012,6 +1031,23 @@ async function blueprintCases(
     async () => {
       const result = await rig.apply(rig.release, 120 * SECONDS);
       expect(result.status === "up-to-date", `applyBlueprint gave ${JSON.stringify(result)}`);
+    },
+    false,
+  );
+
+  await check(
+    "a blueprint folder under /tmp is refused by applyBlueprint, which names it and writes nothing",
+    async () => {
+      const folder = mkdtempSync(join(tmpdir(), "crl-e2e-unsafe-"));
+
+      try {
+        const result = await rig.applyIn(folder, Release.withShowComment("unsafe folder"), 30 * SECONDS);
+        expect(result.status === "failed", `applyBlueprint gave ${JSON.stringify(result)}`);
+        expect((result.error ?? "").includes(folder), `the error does not name the folder: ${result.error}`);
+        expect(readdirSync(folder).length === 0, `the folder holds ${JSON.stringify(readdirSync(folder))}`);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
     },
     false,
   );
@@ -1382,6 +1418,7 @@ async function runCases(
 let cleaning: Promise<void> | undefined;
 let browserOwner: Owner | undefined;
 let workDir: string | undefined;
+let blueprintRoot: string | undefined;
 let failed = false;
 let stackStarted = false;
 
@@ -1405,6 +1442,7 @@ function cleanup(): Promise<void> {
       console.error(`could not remove the stack ${PROJECT}: ${String(error)}`);
     });
     if (workDir) rmSync(workDir, { recursive: true, force: true });
+    if (blueprintRoot) rmSync(blueprintRoot, { recursive: true, force: true });
   })();
   return cleaning;
 }
@@ -1437,6 +1475,11 @@ async function main(): Promise<number> {
   // The release files. The blueprint folder is mounted into the authentik containers, which run as another user, so it
   // and its file are readable by all. The setup needs the file there, because authentik refuses an instance without it.
   const release = new Release(blueprintYaml(), expectJson());
+  if (process.getuid?.() !== 0)
+    throw new Error("the test must run as root, because the blueprint folder is under /run");
+  blueprintRoot = BLUEPRINT_ROOT;
+  mkdirSync(BLUEPRINT_ROOT, { mode: 0o755 });
+  chmodSync(BLUEPRINT_ROOT, 0o755);
   mkdirSync(BLUEPRINT_DIR);
   chmodSync(BLUEPRINT_DIR, 0o755);
   writeFileSync(join(BLUEPRINT_DIR, BLUEPRINT_FILE), release.yaml);
