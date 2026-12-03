@@ -58,7 +58,7 @@ A machine is stale in these cases:
 
 The banner has one button, `View updates`. It opens the Updates page and starts nothing. The card of an outdated node on the Nodes page has an `Update` link to the same page.
 
-On the Updates page, `Update hub` updates the hub to the latest release. `Update to <version>` updates one node to the version of the hub, and `Update all nodes` updates them all. The UI never updates anything by itself.
+The Updates page lists each machine that needs an update, with its version and the target version. `Update` on the hub updates it to the latest release. `Update` on a node updates it to the version of the hub, and `Update all nodes` updates them all. The UI never updates anything by itself.
 
 ### Release notes that gate an update
 

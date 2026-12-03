@@ -42,6 +42,7 @@ Added after the first build. `MANUAL-UPDATE-HUB` and `MANUAL-UPDATE-NODE` lock o
 ## Web UI
 
 - Each pending update checks its own range. The hub range goes from the hub version to the latest release. A node range goes from the node version to the hub version. If the client is older than the service, the range starts at the client version.
+- The hub and the nodes are one list. Each machine has its name and badge, then its versions and one button, with the original button style.
 - Each update is one row with a badge and one button. Changed after the first screenshots: the steps are in a dialog, not on the page.
 - The dialog shows only the two step sections of each release, and links the full notes. The server sends them as `breakingSteps` and `manualSteps`.
 - `manual` wins over `breaking`. The locked dialog has no update button and no fixed command: the steps carry every command.

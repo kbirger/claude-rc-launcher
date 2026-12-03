@@ -78,7 +78,7 @@ const settle = (check: () => void) =>
 // The dialog is drawn in document.body, so the queries below look there.
 const buttons = (text: string) =>
   Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter(
-    (button) => button.textContent?.trim() === text,
+    (button) => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === text,
   );
 const button = (text: string) => buttons(text)[0]!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
@@ -178,7 +178,7 @@ test("failed notes: the dialog links the release page and needs the tick", async
 test("one locked node locks Update all nodes and says why, and the other node keeps its button", async () => {
   answer = async (from) => notes({ manual: from === "1.0.0" });
   const { target } = show([currentHub, node("n1", "1.0.0"), node("n2", "1.1.0")]);
-  await settle(() => expect(button("Update to 1.2.0").disabled).toBe(false));
+  await settle(() => expect(button("Update n2").disabled).toBe(false));
   await settle(() => expect(button("See steps")).toBeDefined());
   expect(button("Update all nodes").disabled).toBe(true);
   expect(target.textContent).toContain("Locked: n1 needs a manual update.");
@@ -236,5 +236,17 @@ test("a node dialog shows the node steps and not the hub steps", async () => {
 test("a hub step does not lock a node", async () => {
   answer = async () => notes({ manualHub: true });
   show([currentHub, node("n1", "1.0.0")]);
-  await settle(() => expect(button("Update to 1.2.0").disabled).toBe(false));
+  await settle(() => expect(button("Update n1").disabled).toBe(false));
+});
+
+test("the hub and the nodes are one list with the versions of each", async () => {
+  answer = async () => notes();
+  const { target } = show([hub(), node("n1", "1.1.0")]);
+  await settle(() => expect(button("Update n1").disabled).toBe(false));
+  const list = target.querySelector('ul[aria-label="Pending updates"]')!;
+  expect(list.querySelectorAll("li").length).toBe(2);
+  expect(list.textContent).toContain("1.2.0 → 1.3.0");
+  expect(list.textContent).toContain("1.1.0 → 1.2.0");
+  expect(button("Update hub").textContent?.trim()).toBe("Update");
+  expect(target.textContent).not.toContain("Out of date nodes");
 });

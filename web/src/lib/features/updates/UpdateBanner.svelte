@@ -17,7 +17,7 @@
   import { ApiError } from "../../shared/http";
   import type { UpdateEntry } from "./api";
   import { updateHostMutation } from "./mutations";
-  import { versionsText, type HostInfo } from "../hosts";
+  import { type HostInfo } from "../hosts";
   import { releasePageUrl } from "./releasenotes";
   import UpdateOutput from "./UpdateOutput.svelte";
   import { panelOpenByDefault } from "./updateoutput";
@@ -182,12 +182,13 @@
   }
 </script>
 
-{#snippet action(label: string, disabled: boolean, onclick: () => void)}
+{#snippet action(label: string, disabled: boolean, onclick: () => void, name?: string)}
   {#if canRun}<Button
       variant="ghost"
       size="sm"
       class="h-9 w-fit px-1.5 text-primary hover:bg-primary/10 hover:text-primary"
       disabled={busy || disabled}
+      aria-label={name}
       {onclick}
     >
       <ArrowUp width={16} height={16} aria-hidden="true" />{label}
@@ -195,25 +196,33 @@
 {/snippet}
 
 <!-- The state that the release notes give one update, and the one button that fits it. -->
-{#snippet controls(id: string, label: string, run: () => void)}
+{#snippet machine(id: string, run: () => void)}
+  {@const label = `Update ${id === "local" ? "hub" : nameOf(id)}`}
   {@const entry = gates[id]}
   {@const gate = entry?.gate ?? "loading"}
-  <div class="flex flex-wrap items-center gap-2">
-    {#if BADGES[gate]}<Badge variant="outline" class="border-warning/50 text-warning">{BADGES[gate]}</Badge>{/if}
-    {#if gate === "open" || gate === "loading"}
-      {@render action(label, gate === "loading", run)}
-    {:else if entry && (gate === "locked" || canRun)}
-      <Button
-        variant="ghost"
-        size="sm"
-        class="h-9 w-fit px-1.5 text-primary hover:bg-primary/10 hover:text-primary"
-        disabled={busy}
-        onclick={() => (reviewing = { id, target: entry.target })}
-      >
-        {gate === "locked" ? "See steps" : "Review and update"}
-      </Button>
-    {/if}
-  </div>
+  {@const info = pending.find((candidate) => candidate.id === id)}
+  <li class="flex flex-col gap-1.5 py-3">
+    <div class="flex items-center justify-between gap-2">
+      <span class="min-w-0 font-medium [overflow-wrap:anywhere]">{nameOf(id)}</span>
+      {#if BADGES[gate]}<Badge variant="outline" class="border-warning/50 text-warning">{BADGES[gate]}</Badge>{/if}
+    </div>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-xs text-muted-foreground">{info?.range?.from ?? "unknown"} → {info?.target}</span>
+      {#if gate === "open" || gate === "loading"}
+        {@render action("Update", gate === "loading", run, label)}
+      {:else if entry && (gate === "locked" || canRun)}
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-9 w-fit px-1.5 text-primary hover:bg-primary/10 hover:text-primary"
+          disabled={busy}
+          onclick={() => (reviewing = { id, target: entry.target })}
+        >
+          {gate === "locked" ? "See steps" : "Review and update"}
+        </Button>
+      {/if}
+    </div>
+  </li>
 {/snippet}
 
 {#if full}
@@ -239,8 +248,31 @@
           <XIcon width={18} height={18} aria-hidden="true" />
         </Button>{/if}
     </div>
+    {#if full && pending.length}
+      {@const nodes = items.flatMap((item) => (item.kind === "node-update" ? item.hosts : []))}
+      <ul aria-label="Pending updates" class="flex flex-col divide-y border-b px-1">
+        {#if pending.some((entry) => entry.id === "local")}
+          {@render machine("local", updateHub)}
+        {/if}
+        {#each nodes as target (target.id)}
+          {@render machine(target.id, () => updateNodes([target]))}
+        {/each}
+      </ul>
+      {#if windowsNames(nodes, hosts).length}<span class="px-1 text-xs text-muted-foreground">
+          The update restarts the sessions on {windowsNames(nodes, hosts).join(", ")}.
+        </span>{/if}
+      {#if nodes.length > 1}
+        {@const blocked = allBlocked(nodes)}
+        <div class="flex flex-col items-start gap-1 px-1">
+          {@render action("Update all nodes", !nodes.every((host) => gates[host.id]?.gate === "open"), () =>
+            updateNodes(nodes),
+          )}
+          {#if canRun && blocked}<span class="text-xs text-muted-foreground">{blocked}</span>{/if}
+        </div>
+      {/if}
+    {/if}
     <ul class="flex flex-col gap-3 px-1">
-      {#each ordered as item, index (bannerKey(item) + ":" + index)}
+      {#each ordered.filter((item) => !full || (item.kind !== "hub-update" && item.kind !== "node-update")) as item, index (bannerKey(item) + ":" + index)}
         <li
           class={cn(
             "flex flex-col items-start gap-1",
@@ -252,42 +284,11 @@
         >
           {#if item.kind === "hub-update"}
             <span>The hub is out of date. Latest release: {item.target}.</span>
-            {#if full}
-              {@render controls("local", "Update hub", updateHub)}
-            {/if}
           {:else if item.kind === "updating"}
             <span>Updating {item.name}{item.step ? `: ${item.step}` : "..."}</span>
             <UpdateOutput host={item.host} open={panelOpenByDefault(lastEntry(updates, item.host))} />
           {:else if item.kind === "node-update"}
-            {#if full}
-              <!-- One row for each node, so that every out-of-date node shows with its own versions and its own button. -->
-              <span>Out of date nodes:</span>
-              <ul class="flex w-full flex-col gap-1">
-                {#each item.hosts as target (target.id)}
-                  {@const hostInfo = hosts.find((host) => host.id === target.id)}
-                  <li class="flex flex-wrap items-center justify-between gap-x-3">
-                    <span class="min-w-0 [overflow-wrap:anywhere]">
-                      {target.name}{#if hostInfo}<span class="text-xs text-muted-foreground">
-                          · {versionsText(hostInfo)}
-                        </span>{/if}
-                    </span>
-                    {@render controls(target.id, `Update to ${target.target}`, () => updateNodes([target]))}
-                  </li>
-                {/each}
-              </ul>
-              {#if windowsNames(item.hosts, hosts).length}<span class="text-xs text-muted-foreground">
-                  The update restarts the sessions on {windowsNames(item.hosts, hosts).join(", ")}.
-                </span>{/if}
-              {#if item.hosts.length > 1}
-                {@const blocked = allBlocked(item.hosts)}
-                {@render action("Update all nodes", !item.hosts.every((host) => gates[host.id]?.gate === "open"), () =>
-                  updateNodes(item.hosts),
-                )}
-                {#if canRun && blocked}<span class="text-xs text-muted-foreground">{blocked}</span>{/if}
-              {/if}
-            {:else}
-              <span>Out of date: {item.hosts.map((host) => host.name).join(", ")}.</span>
-            {/if}
+            <span>Out of date: {item.hosts.map((host) => host.name).join(", ")}.</span>
           {:else if item.kind === "nodes-after-hub"}
             <span class="text-muted-foreground">
               Also behind the latest release: {item.hosts.join(", ")}. Update the hub first, then these nodes.
