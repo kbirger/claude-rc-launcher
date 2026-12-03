@@ -7,8 +7,13 @@
   import { isBehind, versionLabel } from "../../shared/version";
   import { cn } from "#lib/utils.js";
   import { onMount } from "svelte";
+  import { Checkbox } from "#lib/components/ui/checkbox/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
+  import NotesList from "./NotesList.svelte";
+  import { releaseNotesQuery } from "./queries";
+  import { combineGates, gateOf, pendingRange, type Gate } from "./updategate";
   import XIcon from "~icons/tabler/x-filled";
-  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { createMutation, createQueries, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "../../shared/http";
   import type { UpdateEntry } from "./api";
   import { updateHostMutation } from "./mutations";
@@ -28,8 +33,8 @@
     type CallError,
   } from "./updatebanner";
 
-  // The short form (default) is the notice on the other pages: the buttons lead to the Updates page, where `full` shows
-  // the whole panel with the version table and the buttons run the update. `start` runs the update that the short form asked for.
+  // The short form (default) is the notice on the other pages: it has one link to the Updates page. There, `full` shows
+  // the whole panel with the version table, and the release notes of each pending update decide if its button works.
   // `onrun` replaces the update call (the temporary mock on the Updates page uses it so that no real update runs).
   let {
     hosts,
@@ -37,8 +42,6 @@
     latestError,
     full = false,
     canRun = true,
-    start,
-    onstarted,
     onrun,
   }: {
     hosts: HostInfo[];
@@ -46,8 +49,6 @@
     latestError: boolean;
     full?: boolean;
     /** False hides the update buttons: the hub only lets an admin update. */ canRun?: boolean;
-    start?: "hub" | "nodes";
-    onstarted?: () => void;
     onrun?: (id: string, release?: string) => void;
   } = $props();
   let dismissed = $state("");
@@ -90,6 +91,45 @@
     ),
   );
 
+  // Every pending update with the versions that it moves between. Only the full panel needs their release notes.
+  const pending = $derived(
+    items
+      .flatMap((item) => {
+        if (item.kind === "hub-update") return [{ id: "local", target: item.target }];
+        return item.kind === "node-update" ? item.hosts : [];
+      })
+      .map(({ id, target }) => {
+        const host = hosts.find((candidate) => candidate.id === id);
+        const range = host && pendingRange(host, target);
+        return { id, range, key: `${id}:${range?.from ?? "?"}:${target}` };
+      }),
+  );
+  const noteQueries = createQueries(() => ({
+    queries: pending.map(({ range }) => ({
+      ...releaseNotesQuery(range?.from ?? "", range?.to ?? ""),
+      enabled: full && range !== undefined,
+      // A heading that is added to a published release must reach an open page.
+      staleTime: 60_000,
+    })),
+  }));
+  // The ticks of "I read the steps". They are not saved, and a new target has a new key.
+  let ticks = $state<Record<string, boolean>>({});
+  const gates = $derived(
+    Object.fromEntries(
+      pending.map((entry, index) => {
+        const query = noteQueries[index];
+        const gate: Gate = gateOf(entry.range, { data: query?.data, isError: query?.isError ?? false });
+        return [entry.id, { gate, key: entry.key, releases: query?.data?.releases ?? [] }];
+      }),
+    ),
+  );
+  function allowed(id: string): boolean {
+    const entry = gates[id];
+    if (!entry) return false;
+    if (entry.gate === "open") return true;
+    return (entry.gate === "review" || entry.gate === "unknown") && ticks[entry.key] === true;
+  }
+
   async function run(id: string, release?: string) {
     if (onrun) return onrun(id, release);
     const name = nameOf(id);
@@ -114,24 +154,6 @@
     }
   }
 
-  // Runs the update that the notice on another page asked for, once, when the items show that it is needed.
-  let started = false;
-  $effect(() => {
-    if (!full || !start || started) return;
-
-    if (start === "hub" && items.some((item) => item.kind === "hub-update")) {
-      started = true;
-      void updateHub();
-      onstarted?.();
-    } else if (start === "nodes") {
-      const nodeUpdate = items.find((item) => item.kind === "node-update");
-      if (!nodeUpdate) return;
-      started = true;
-      void updateNodes(nodeUpdate.hosts);
-      onstarted?.();
-    }
-  });
-
   async function updateNodes(list: { id: string; target: string }[]) {
     busy = true;
 
@@ -143,17 +165,48 @@
   }
 </script>
 
-{#snippet action(label: string, kind: "hub" | "nodes", onclick: () => void)}
+{#snippet action(label: string, disabled: boolean, onclick: () => void)}
   {#if canRun}<Button
       variant="ghost"
       size="sm"
       class="h-9 w-fit px-1.5 text-primary hover:bg-primary/10 hover:text-primary"
-      disabled={busy}
-      href={full ? undefined : resolve(`/updates?start=${kind}`)}
-      onclick={full ? onclick : undefined}
+      disabled={busy || disabled}
+      {onclick}
     >
       <ArrowUp width={16} height={16} aria-hidden="true" />{label}
     </Button>{/if}
+{/snippet}
+
+<!-- What the release notes ask of the user before the button of this update works. -->
+{#snippet gateInfo(id: string)}
+  {@const entry = gates[id]}
+  {#if entry && entry.gate !== "open"}
+    <div class="flex w-full flex-col gap-2">
+      {#if entry.gate === "loading"}
+        <span class="text-xs text-muted-foreground">Loading the release notes...</span>
+      {:else if entry.gate === "unknown"}
+        <span class="text-xs text-warning">The release notes are not available. Read them before you update.</span>
+      {:else}
+        <span class="text-xs text-warning">
+          {#if entry.gate === "locked"}
+            This update needs manual steps. Read them below, then run <code>claude-rc node update</code> on that machine.
+          {:else}
+            This update has breaking changes. Read the steps below.
+          {/if}
+        </span>
+        <div class="grid max-h-64 w-full gap-3 overflow-y-auto"><NotesList releases={entry.releases} /></div>
+      {/if}
+      {#if canRun && (entry.gate === "review" || entry.gate === "unknown")}
+        <div class="flex items-center gap-2">
+          <Checkbox
+            id="read-{id}"
+            bind:checked={() => ticks[entry.key] === true, (value) => (ticks[entry.key] = value)}
+          />
+          <Label for="read-{id}">I read the steps</Label>
+        </div>
+      {/if}
+    </div>
+  {/if}
 {/snippet}
 
 {#if full || (items.length && dismissed !== key)}
@@ -186,7 +239,10 @@
         >
           {#if item.kind === "hub-update"}
             <span>The hub is out of date. Latest release: {item.target}.</span>
-            {@render action("Update hub", "hub", updateHub)}
+            {#if full}
+              {@render gateInfo("local")}
+              {@render action("Update hub", !allowed("local"), updateHub)}
+            {/if}
           {:else if item.kind === "updating"}
             <span>Updating {item.name}{item.step ? `: ${item.step}` : "..."}</span>
             <UpdateOutput host={item.host} open={panelOpenByDefault(lastEntry(updates, item.host))} />
@@ -203,11 +259,12 @@
                           · {versionsText(hostInfo)}
                         </span>{/if}
                     </span>
+                    {@render gateInfo(target.id)}
                     {#if canRun}<Button
                         variant="ghost"
                         size="sm"
                         class="h-9 w-fit px-1.5 text-primary hover:bg-primary/10 hover:text-primary"
-                        disabled={busy}
+                        disabled={busy || !allowed(target.id)}
                         onclick={() => updateNodes([target])}
                       >
                         <ArrowUp width={16} height={16} aria-hidden="true" />Update to {target.target}
@@ -218,14 +275,16 @@
               {#if windowsNames(item.hosts, hosts).length}<span class="text-xs text-muted-foreground">
                   The update restarts the sessions on {windowsNames(item.hosts, hosts).join(", ")}.
                 </span>{/if}
-              {#if item.hosts.length > 1}{@render action("Update all nodes", "nodes", () =>
-                  updateNodes(item.hosts),
-                )}{/if}
+              {#if item.hosts.length > 1}
+                {@const all = combineGates(item.hosts.map((host) => gates[host.id]?.gate ?? "loading"))}
+                {@render action(
+                  "Update all nodes",
+                  all === "locked" || all === "loading" || !item.hosts.every((host) => allowed(host.id)),
+                  () => updateNodes(item.hosts),
+                )}
+              {/if}
             {:else}
               <span>Out of date: {item.hosts.map((host) => host.name).join(", ")}.</span>
-              {@render action(item.hosts.length > 1 ? "Update all nodes" : "Update node", "nodes", () =>
-                updateNodes(item.hosts),
-              )}
             {/if}
           {:else if item.kind === "nodes-after-hub"}
             <span class="text-muted-foreground">
@@ -253,6 +312,16 @@
         </li>
       {/each}
     </ul>
+    {#if !full && canRun && items.some((item) => item.kind === "hub-update" || item.kind === "node-update")}
+      <Button
+        variant="ghost"
+        size="sm"
+        class="h-9 w-fit px-1.5 text-primary hover:bg-primary/10 hover:text-primary"
+        href={resolve("/updates")}
+      >
+        <ArrowUp width={16} height={16} aria-hidden="true" />View updates
+      </Button>
+    {/if}
     {#if full && items.length === 0}<p class="px-1 text-muted-foreground">Everything is up to date.</p>{/if}
     {#if full && latest}<p class="px-1 text-xs text-muted-foreground">
         Latest release: {latest}

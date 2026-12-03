@@ -62,7 +62,10 @@ describe("createReleaseList", () => {
     expect(releaseNotes).toMatchObject({ breaking: false, manual: false });
   });
   test("an incomplete range keeps the flags it found", async () => {
-    const releaseNotes = await setup([{ tag_name: "v0.22.1", body: "### Manual update" }]).list.between("0.21.0", "0.22.1");
+    const releaseNotes = await setup([{ tag_name: "v0.22.1", body: "### Manual update" }]).list.between(
+      "0.21.0",
+      "0.22.1",
+    );
     expect(releaseNotes).toMatchObject({ complete: false, manual: true });
   });
 
@@ -86,11 +89,21 @@ describe("createReleaseList", () => {
   });
 
   test("from equal to to gives an empty list and complete true", async () => {
-    expect(await setup().list.between("0.22.1", "0.22.1")).toEqual({ releases: [], complete: true, breaking: false, manual: false });
+    expect(await setup().list.between("0.22.1", "0.22.1")).toEqual({
+      releases: [],
+      complete: true,
+      breaking: false,
+      manual: false,
+    });
   });
 
   test("from newer than the whole list gives an empty list and complete false", async () => {
-    expect(await setup().list.between("0.23.0", "0.24.0")).toEqual({ releases: [], complete: false, breaking: false, manual: false });
+    expect(await setup().list.between("0.23.0", "0.24.0")).toEqual({
+      releases: [],
+      complete: false,
+      breaking: false,
+      manual: false,
+    });
   });
 
   test("from not in the list gives the known newer releases and complete false", async () => {
@@ -101,8 +114,18 @@ describe("createReleaseList", () => {
 
   test("an unknown version such as dev gives an empty list and complete true", async () => {
     const harness = setup();
-    expect(await harness.list.between("dev", "0.22.3")).toEqual({ releases: [], complete: true, breaking: false, manual: false });
-    expect(await harness.list.between("0.22.0", "dev")).toEqual({ releases: [], complete: true, breaking: false, manual: false });
+    expect(await harness.list.between("dev", "0.22.3")).toEqual({
+      releases: [],
+      complete: true,
+      breaking: false,
+      manual: false,
+    });
+    expect(await harness.list.between("0.22.0", "dev")).toEqual({
+      releases: [],
+      complete: true,
+      breaking: false,
+      manual: false,
+    });
   });
 
   test("skips a test build even when GitHub does not mark it as a prerelease", async () => {
@@ -163,11 +186,26 @@ describe("createReleaseList", () => {
 
   test("from above to gives an empty list and complete true, with no fetch", async () => {
     const harness = setup();
-    expect(await harness.list.between("0.22.3", "0.22.1")).toEqual({ releases: [], complete: true, breaking: false, manual: false });
-    expect(await harness.list.between("0.24.0", "0.23.0")).toEqual({ releases: [], complete: true, breaking: false, manual: false });
+    expect(await harness.list.between("0.22.3", "0.22.1")).toEqual({
+      releases: [],
+      complete: true,
+      breaking: false,
+      manual: false,
+    });
+    expect(await harness.list.between("0.24.0", "0.23.0")).toEqual({
+      releases: [],
+      complete: true,
+      breaking: false,
+      manual: false,
+    });
     expect(harness.urls.length).toBe(0);
     const down = setup(new Error("offline"));
-    expect(await down.list.between("0.22.3", "0.22.1")).toEqual({ releases: [], complete: true, breaking: false, manual: false });
+    expect(await down.list.between("0.22.3", "0.22.1")).toEqual({
+      releases: [],
+      complete: true,
+      breaking: false,
+      manual: false,
+    });
     expect(down.urls.length).toBe(0);
   });
 

@@ -15,7 +15,10 @@ const range = { from: "1.0.0", to: "1.1.0" };
 const gate = (over: Partial<ReleaseNotes>) => gateOf(range, { data: notes(over), isError: false });
 
 test("pendingRange starts at the older of service and client", () => {
-  expect(pendingRange(host({ version: "1.1.0", clientVersion: "1.0.0" }), "1.2.0")).toEqual({ from: "1.0.0", to: "1.2.0" });
+  expect(pendingRange(host({ version: "1.1.0", clientVersion: "1.0.0" }), "1.2.0")).toEqual({
+    from: "1.0.0",
+    to: "1.2.0",
+  });
   expect(pendingRange(host({}), "1.2.0")).toBeUndefined();
   expect(pendingRange(host({ version: "dev" }), "1.2.0")).toBeUndefined();
 });
