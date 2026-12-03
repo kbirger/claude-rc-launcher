@@ -13,6 +13,7 @@ import {
   WINDOWS_CONFIG_DEFAULTS,
   windowsDriver,
 } from "./platform/windows";
+import { exitWith } from "./shared/exit";
 import { VERSION } from "./shared/version";
 
 // The Windows node. Only this file imports ./platform/windows, so the Linux binaries never contain the Windows
@@ -22,8 +23,7 @@ import { VERSION } from "./shared/version";
 
 if (process.argv.includes("--version")) {
   console.log(`claude-rc-launcher ${VERSION}`);
-  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
-  process.exit(0);
+  exitWith(0);
 }
 
 if (process.argv[2] === "gen-secret") {
@@ -32,8 +32,7 @@ if (process.argv[2] === "gen-secret") {
   console.log(`sha256: ${sha256}`);
   console.log("# Hub: put the secret in a file and reference it as hosts[].auth.secret_file.");
   console.log("# Node: add the sha256 as a [[node_auth.secret]] entry. Never put the secret on the node.");
-  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
-  process.exit(0);
+  exitWith(0);
 }
 
 let cfg: Config;
@@ -45,8 +44,7 @@ try {
   checkServiceAccount(cfg.serviceUser, userInfo().username);
 } catch (caught) {
   console.error(caught instanceof Error ? caught.message : String(caught));
-  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
-  process.exit(1);
+  exitWith(1);
 }
 
 console.log(`claude-rc-launcher ${VERSION} (Windows node), running as ${userInfo().username}`);
@@ -70,8 +68,7 @@ const shutdown = async (code = 0) => {
   closing = true;
   running?.stop();
   await instances.close();
-  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
-  process.exit(code);
+  exitWith(code);
 };
 
 const dataDir = nodeConfig.tls.stateDir;
@@ -95,8 +92,7 @@ try {
   });
 } catch (caught) {
   console.error(`startup failed: ${(caught as Error).message}`);
-  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
-  process.exit(1);
+  exitWith(1);
 }
 
 process.on("SIGTERM", () => void shutdown());
