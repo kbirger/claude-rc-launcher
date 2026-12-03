@@ -46,6 +46,15 @@ To install, deploy or set up a service, read `docs/install.md` first. Do not run
 
 The `Release` workflow runs by hand, from `main` only, with `dry_run` on by default. Do not push tags or start it unless asked. See `docs/development.md#publishing-a-release-maintainers`.
 
+## Commit footers
+
+Footers in commit messages control the update buttons of the web UI. See `docs/development.md#commit-footers`.
+
+- A breaking commit has a `BREAKING CHANGE:` footer that says what broke and lists the steps. A breaking pull request also has `!` in its title.
+- A commit has a `MANUAL-UPDATE:` footer, with the steps, when the web UI must not run the update.
+- The footer text ends at a blank line followed by `* `. Use numbered or `-` lists in the steps.
+- Inside a footer, do not start a line with `Word: ` or `Word #`. Such a line starts a new footer.
+
 ## Documentation
 
 `docs/` has the details: `install.md`, `configuration.md`, `cli.md`, `multi-host.md`, `authentication.md`, `api.md`, `web-ui.md` and more. If you need to know how something works or is configured, read the matching page there instead of guessing.

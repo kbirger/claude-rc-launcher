@@ -88,4 +88,40 @@ describe("cliff.toml", () => {
     // Task 6 stops the workflow when this equals the latest tag: that means "no release".
     expect(cliff(dir, ["--bumped-version"]).trim()).toBe("v0.22.3");
   });
+
+  const notes = (...commits: string[]) => cliff(repo([["feat: old"], commits]), ["--unreleased", "--tag", "v0.23.0"]);
+
+  test("writes the BREAKING CHANGE steps, also for a skipped type", () => {
+    const out = notes("chore: drop key\n\nBREAKING CHANGE: the key is gone.\n1. Remove it.");
+    expect(out).toContain("### Breaking changes\n- the key is gone.\n  1. Remove it.");
+    expect(out).toContain("### Other\n- Drop key");
+  });
+  test("a bare ! shows the subject, also for a skipped type", () => {
+    const out = notes("ci!: new runner");
+    expect(out).toContain("### Breaking changes\n- new runner");
+    expect(out).toContain("### Other");
+  });
+  test("writes MANUAL-UPDATE steps in any letter case", () => {
+    const out = notes("ci: runner\n\nManual-Update: run the command.");
+    expect(out).toContain("### Manual update\n- run the command.");
+  });
+  test("words in a subject make no section", () => {
+    const out = notes("fix: mention MANUAL-UPDATE and BREAKING CHANGE");
+    expect(out).not.toContain("### Breaking changes");
+    expect(out).not.toContain("### Manual update");
+  });
+  test("a 'Word: text' line ends a footer", () => {
+    const out = notes("fix: a\n\nMANUAL-UPDATE: first.\nNote: second.");
+    expect(out).toContain("### Manual update\n- first.");
+    expect(out).not.toContain("second.");
+  });
+
+  test("a footer in a squash message ends where the next commit starts", () => {
+    const out = notes(
+      "feat: a (#9)\n\n* feat: a\n\nBREAKING CHANGE: move it.\n\nMANUAL-UPDATE: run it.\n\n* docs: later\n\n---------\n\nCo-authored-by: X <x@y>",
+    );
+    expect(out).toContain("### Breaking changes\n- move it.\n\n### Manual update\n- run it.\n");
+    expect(out).not.toContain("docs: later");
+    expect(out).not.toContain("---");
+  });
 });

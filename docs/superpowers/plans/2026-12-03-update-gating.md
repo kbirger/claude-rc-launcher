@@ -90,7 +90,7 @@ test("a footer in a squash message ends where the next commit starts", () => {
 {% endfor %}
 {% endif %}\
 {% set_global manual = [] %}\
-{% for commit in commits %}{% for footer in commit.footers %}{% if footer.token | upper == "MANUAL-UPDATE" %}{% set_global manual = manual | concat(with=footer.value) %}{% endif %}{% endfor %}{% endfor %}\
+{% for commit in commits %}{% for footer in commit.footers | default(value=[]) %}{% if footer.token | upper == "MANUAL-UPDATE" %}{% set_global manual = manual | concat(with=footer.value) %}{% endif %}{% endfor %}{% endfor %}\
 {% if manual %}### Manual update
 {% for step in manual %}\
 - {{ step | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}

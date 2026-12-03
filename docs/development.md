@@ -86,6 +86,16 @@ The notes list `feat` commits as Features, `fix` as Fixes, and `perf` as Perform
 type, are listed as Other. The types `docs`, `test`, `chore`, `ci`, `build` and `style` are left out. If nothing is left,
 the notes say "No user-visible changes."
 
+### Commit footers
+
+The release notes get a `Breaking changes` section and a `Manual update` section from commit footers. The web UI reads these headings before it offers an update.
+
+- Add a `BREAKING CHANGE:` footer to each breaking commit. Say what broke and list the steps. Add `!` to the title of the pull request.
+- Add a `MANUAL-UPDATE:` footer, with the steps, if the web UI must not run the update. The footer name works in any letter case.
+- You can keep the default squash message, which lists the commit messages. The footer text ends at the next commit in that list.
+- Because of that rule, do not put a blank line followed by `* ` in the steps. Use numbered or `-` lists.
+- Do not start a line of a footer with `Word: ` or `Word #`. Such a line starts a new footer.
+
 As a fallback, you can push a tag. The same workflow runs, builds, and publishes. The notes for that release come from
 the commits since the previous tag:
 

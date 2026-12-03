@@ -1,6 +1,19 @@
 [changelog]
 header = ""
 body = """
+{% set breaking = commits | filter(attribute="breaking", value=true) %}\
+{% if breaking %}### Breaking changes
+{% for commit in breaking %}\
+- {{ commit.breaking_description | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
+{% endfor %}
+{% endif %}\
+{% set_global manual = [] %}\
+{% for commit in commits %}{% for footer in commit.footers | default(value=[]) %}{% if footer.token | upper == "MANUAL-UPDATE" %}{% set_global manual = manual | concat(with=footer.value) %}{% endif %}{% endfor %}{% endfor %}\
+{% if manual %}### Manual update
+{% for step in manual %}\
+- {{ step | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
+{% endfor %}
+{% endif %}\
 {% for group, commits in commits | group_by(attribute="group") %}\
 ### {{ group | striptags | trim | upper_first }}
 {% for commit in commits %}\
@@ -25,6 +38,9 @@ commit_parsers = [
   { message = "^feat", group = "<!-- 0 -->Features" },
   { message = "^fix", group = "<!-- 1 -->Fixes" },
   { message = "^perf", group = "<!-- 2 -->Performance" },
+  { footer = "^(?i)manual-update", group = "<!-- 3 -->Other" },
+  { footer = "^BREAKING[ -]CHANGE", group = "<!-- 3 -->Other" },
+  { message = '^\w+(\([^)]*\))?!:', group = "<!-- 3 -->Other" },
   { message = "^(docs|test|chore|ci|build|style)", skip = true },
   { message = ".*", group = "<!-- 3 -->Other" },
 ]
