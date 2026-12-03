@@ -67,7 +67,7 @@ func TestCheckRequestPathsResolvesLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(real)
-	// Make the folder itself fail, whoever runs the test.
+	// 0777 makes the folder fail for any user who runs the test, root or not.
 	if err := os.Chmod(real, 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -84,12 +84,9 @@ func TestCheckRequestPathsResolvesLinks(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	prog := filepath.Join(real, "prog")
-	if err := os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	err = checkRequestPaths(Request{Argv: []string{filepath.Join(link, "prog")}, Cwd: "/"})
-	if err == nil || !strings.HasPrefix(err.Error(), "program: ") {
+	// The link is the working folder, so the leaf that rootOnly checks first is the 0777 folder itself.
+	err = checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: link})
+	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
 		t.Fatalf("got %v", err)
 	}
 	if !strings.Contains(err.Error(), resolved+" ") {
@@ -112,7 +109,8 @@ func TestCheckRequestPathsSessionFolder(t *testing.T) {
 }
 
 func TestCheckRequestPathsRelativeProgram(t *testing.T) {
-	if err := checkRequestPaths(Request{Argv: []string{"env"}, Cwd: "/"}); err == nil {
-		t.Fatal("want an error")
+	err := checkRequestPaths(Request{Argv: []string{"env"}, Cwd: "/"})
+	if err == nil || !strings.HasPrefix(err.Error(), "program: ") {
+		t.Fatalf("got %v", err)
 	}
 }

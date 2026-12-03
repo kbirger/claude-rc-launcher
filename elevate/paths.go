@@ -61,7 +61,10 @@ func osLstat(p string) (fileInfo, error) {
 // requires both to be reachable only through paths that root alone can write.
 func checkRequestPaths(req Request) error {
 	if len(req.Argv) == 0 || !filepath.IsAbs(req.Argv[0]) {
-		return fmt.Errorf("program: argv[0] is not an absolute path")
+		if len(req.Argv) == 0 {
+			return fmt.Errorf("program: argv is empty")
+		}
+		return fmt.Errorf("program: %q is not an absolute path", req.Argv[0])
 	}
 	prog, err := filepath.EvalSymlinks(req.Argv[0])
 	if err != nil {
