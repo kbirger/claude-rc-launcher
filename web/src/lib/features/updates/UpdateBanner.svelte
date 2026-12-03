@@ -113,14 +113,18 @@
         const gate: Gate = gateOf(entry.range, entry.id, { data: query?.data, isError: query?.isError ?? false });
         // A tick confirms what the page showed. Another gate or other releases need a new one.
         const releases = query?.data?.releases ?? [];
-        const key = `${entry.key}:${gate}:${releases.map((release) => release.version).join(",")}`;
+        const key = `${entry.key}:${gate}:${JSON.stringify(releases)}`;
         return [entry.id, { gate, key, releases, target: entry.target }];
       }),
     ),
   );
   // The update whose dialog is open. A new target for it closes the dialog.
   let reviewing = $state<{ id: string; target: string } | undefined>();
-  const review = $derived(reviewing && gates[reviewing.id]?.target === reviewing.target ? reviewing : undefined);
+  const review = $derived.by(() => {
+    const entry = reviewing && gates[reviewing.id];
+    if (!entry || entry.target !== reviewing?.target) return undefined;
+    return entry.gate === "loading" || entry.gate === "open" ? undefined : reviewing;
+  });
   $effect(() => {
     if (reviewing && !review) reviewing = undefined;
   });
@@ -140,11 +144,12 @@
   }
 
   function confirmReview() {
-    if (!review) return;
+    const gate = review && gates[review.id]?.gate;
+    if (!review || (gate !== "review" && gate !== "unknown")) return;
     const { id, target } = review;
     reviewing = undefined;
     if (id === "local") void updateHub();
-    else void updateNodes([{ id, target }]);
+    else void updateNodes([{ id, target }], true);
   }
 
   async function run(id: string, release?: string) {
@@ -171,11 +176,16 @@
     }
   }
 
-  async function updateNodes(list: { id: string; target: string }[]) {
+  // `reviewed` is the one node whose steps the user just confirmed. A run over all nodes takes only unflagged ones,
+  // and asks again before each, because the notes can change while it runs.
+  async function updateNodes(list: { id: string; target: string }[], reviewed = false) {
     busy = true;
 
     try {
-      for (const host of list) if (!isRunning(lastEntry(updates, host.id), new Date())) await run(host.id, host.target);
+      for (const host of list) {
+        if (!reviewed && gates[host.id]?.gate !== "open") continue;
+        if (!isRunning(lastEntry(updates, host.id), new Date())) await run(host.id, host.target);
+      }
     } finally {
       busy = false;
     }
@@ -210,7 +220,7 @@
       <span class="text-xs text-muted-foreground">{info?.range?.from ?? "unknown"} → {info?.target}</span>
       {#if gate === "open" || gate === "loading"}
         {@render action("Update", gate === "loading", run, label)}
-      {:else if entry && (gate === "locked" || canRun)}
+      {:else if entry}
         <Button
           variant="ghost"
           size="sm"
@@ -218,7 +228,7 @@
           disabled={busy}
           onclick={() => (reviewing = { id, target: entry.target })}
         >
-          {gate === "locked" ? "See steps" : "Review and update"}
+          {gate === "locked" || !canRun ? "See steps" : "Review and update"}
         </Button>
       {/if}
     </div>

@@ -6,17 +6,19 @@ body = """
 {% set_global hub = [] %}\
 {% set_global node = [] %}\
 {% for commit in commits %}\
-{% if commit.breaking %}{% set_global breaking = breaking | concat(with=commit.breaking_description) %}{% endif %}\
+{% set_global stated = false %}\
+{% if commit.conventional %}{% for footer in commit.footers | default(value=[]) %}{% if footer.breaking %}{% set_global breaking = breaking | concat(with=footer.value) %}{% set_global stated = true %}{% endif %}{% endfor %}{% endif %}\
+{% if commit.breaking and commit.conventional and not stated %}{% set_global breaking = breaking | concat(with=commit.breaking_description) %}{% endif %}\
 {% for footer in commit.footers | default(value=[]) %}{% set token = footer.token | upper %}\
 {% if token == "MANUAL-UPDATE" %}{% set_global manual = manual | concat(with=footer.value) %}{% endif %}\
 {% if token == "MANUAL-UPDATE-HUB" %}{% set_global hub = hub | concat(with=footer.value) %}{% endif %}\
 {% if token == "MANUAL-UPDATE-NODE" %}{% set_global node = node | concat(with=footer.value) %}{% endif %}\
 {% endfor %}\
 {% if not commit.conventional %}\
-{% for part in commit.message | split(pat="\nBREAKING CHANGE: ") | slice(start=1) %}{% set_global breaking = breaking | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE") | first) %}{% endfor %}\
-{% for part in commit.message | split(pat="\nMANUAL-UPDATE: ") | slice(start=1) %}{% set_global manual = manual | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE") | first) %}{% endfor %}\
-{% for part in commit.message | split(pat="\nMANUAL-UPDATE-HUB: ") | slice(start=1) %}{% set_global hub = hub | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE") | first) %}{% endfor %}\
-{% for part in commit.message | split(pat="\nMANUAL-UPDATE-NODE: ") | slice(start=1) %}{% set_global node = node | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE") | first) %}{% endfor %}\
+{% for part in commit.message | split(pat="\nBREAKING CHANGE: ") | slice(start=1) %}{% set_global breaking = breaking | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE: ") | first | split(pat="\nMANUAL-UPDATE-HUB: ") | first | split(pat="\nMANUAL-UPDATE-NODE: ") | first) %}{% endfor %}\
+{% for part in commit.message | split(pat="\nMANUAL-UPDATE: ") | slice(start=1) %}{% set_global manual = manual | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE: ") | first | split(pat="\nMANUAL-UPDATE-HUB: ") | first | split(pat="\nMANUAL-UPDATE-NODE: ") | first) %}{% endfor %}\
+{% for part in commit.message | split(pat="\nMANUAL-UPDATE-HUB: ") | slice(start=1) %}{% set_global hub = hub | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE: ") | first | split(pat="\nMANUAL-UPDATE-HUB: ") | first | split(pat="\nMANUAL-UPDATE-NODE: ") | first) %}{% endfor %}\
+{% for part in commit.message | split(pat="\nMANUAL-UPDATE-NODE: ") | slice(start=1) %}{% set_global node = node | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE: ") | first | split(pat="\nMANUAL-UPDATE-HUB: ") | first | split(pat="\nMANUAL-UPDATE-NODE: ") | first) %}{% endfor %}\
 {% endif %}\
 {% endfor %}\
 {% if breaking %}### Breaking changes
@@ -58,7 +60,8 @@ filter_unconventional = false
 commit_preprocessors = [
   # A message that was edited on the GitHub web page has CRLF line ends.
   { pattern = '\r', replace = "" },
-  # The template looks for this spelling in a commit without a type.
+  # The template looks for these spellings in a commit without a type.
+  { pattern = '(?m)^BREAKING-CHANGE: ', replace = "BREAKING CHANGE: " },
   { pattern = '(?im)^manual-update: ', replace = "MANUAL-UPDATE: " },
   { pattern = '(?im)^manual-update-hub: ', replace = "MANUAL-UPDATE-HUB: " },
   { pattern = '(?im)^manual-update-node: ', replace = "MANUAL-UPDATE-NODE: " },

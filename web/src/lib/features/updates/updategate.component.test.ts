@@ -57,11 +57,11 @@ const node = (id: string, version: string): HostInfo => ({
 });
 const currentHub: HostInfo = { id: "local", name: "hub", status: "ok", version: "1.2.0", clientVersion: "1.2.0" };
 
-function show(hosts: HostInfo[], full = true) {
+function show(hosts: HostInfo[], full = true, canRun = true) {
   const target = document.createElement("div");
   document.body.append(target);
   const onrun = vi.fn();
-  const mounted = mount(UpdateBannerHarness, { target, props: { hosts, full, onrun } });
+  const mounted = mount(UpdateBannerHarness, { target, props: { hosts, full, canRun, onrun } });
   open.push(() => {
     void unmount(mounted);
     target.remove();
@@ -249,4 +249,120 @@ test("the hub and the nodes are one list with the versions of each", async () =>
   expect(list.textContent).toContain("1.1.0 → 1.2.0");
   expect(button("Update hub").textContent?.trim()).toBe("Update");
   expect(target.textContent).not.toContain("Out of date nodes");
+});
+
+const refetch = () => {
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+};
+
+const setHosts = (mounted: unknown, hosts: HostInfo[]) => {
+  (mounted as { setHosts: (next: HostInfo[]) => void }).setHosts(hosts);
+  flushSync();
+};
+
+test("an open dialog closes while the notes of a new range load", async () => {
+  let hang = false;
+  answer = () => (hang ? new Promise<ReleaseNotes>(() => {}) : Promise.resolve(notes({ breaking: true })));
+  const { mounted, onrun } = show([currentHub, node("n1", "1.0.0")]);
+  await openDialog("Review and update");
+  hang = true;
+  setHosts(mounted, [currentHub, node("n1", "1.0.5")]);
+  await settle(() => expect(dialog()).toBeNull());
+  expect(onrun).not.toHaveBeenCalled();
+});
+
+test("new step text for the same release drops the tick and shows the new text", async () => {
+  let text = "old step";
+  answer = async () => notes({ breaking: true }, text);
+  show([hub()]);
+  await openDialog("Review and update");
+  await settle(() => expect(tickBox()!.disabled).toBe(false));
+  tickBox()!.click();
+  flushSync();
+  text = "new step";
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+  refetch();
+  await settle(() => expect(dialog()!.textContent).toContain("new step"));
+  expect(tickBox()!.getAttribute("aria-checked")).toBe("false");
+  vi.restoreAllMocks();
+  focusManager.setFocused(undefined);
+});
+
+test("the tick waits until the steps are drawn", async () => {
+  answer = async () => notes({ breaking: true });
+  show([hub()]);
+  await openDialog("Review and update");
+  // The markdown renderer loads on demand: until the text is there, nothing can be confirmed.
+  if (!dialog()!.textContent!.includes("do the step")) expect(tickBox()!.disabled).toBe(true);
+  await settle(() => expect(tickBox()!.disabled).toBe(false));
+  expect(dialog()!.textContent).toContain("do the step");
+});
+
+test("a resize measures long steps again", async () => {
+  let full = 500;
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return this.hasAttribute("data-steps") ? full : 0;
+  });
+  answer = async () => notes({ breaking: true });
+  show([hub()]);
+  await openDialog("Review and update");
+  await settle(() => expect(dialog()!.textContent).toContain("do the step"));
+  expect(tickBox()!.disabled).toBe(true);
+  full = 0;
+  window.dispatchEvent(new Event("resize"));
+  await settle(() => expect(tickBox()!.disabled).toBe(false));
+  height.mockRestore();
+});
+
+test("a user who cannot update can read breaking steps", async () => {
+  answer = async () => notes({ breaking: true });
+  show([hub()], true, false);
+  await openDialog("See steps");
+  await settle(() => expect(dialog()!.textContent).toContain("do the step"));
+  expect(tickBox()).toBeNull();
+  expect(inDialog("Update hub")).toBeUndefined();
+});
+
+test("Update all nodes stops at a node that got locked during the run", async () => {
+  let lock = false;
+  answer = async (from) => notes({ manual: lock && from === "1.1.5" });
+  const { onrun, mounted } = show([currentHub, node("n1", "1.0.0"), node("n2", "1.1.0")]);
+
+  let finish = () => {};
+
+  onrun.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+  await settle(() => expect(button("Update all nodes").disabled).toBe(false));
+  button("Update all nodes").click();
+  await settle(() => expect(onrun).toHaveBeenCalledTimes(1));
+  lock = true;
+  setHosts(mounted, [currentHub, node("n1", "1.0.0"), node("n2", "1.1.5")]);
+  await settle(() => expect(button("See steps")).toBeDefined());
+  finish();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(onrun).toHaveBeenCalledTimes(1);
+});
+
+test("the dialog for missing notes survives a failed refetch, as after a visit to the release page", async () => {
+  let calls = 0;
+
+  answer = async () => {
+    calls++;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    throw new Error("boom");
+  };
+
+  show([hub()]);
+  await openDialog("Review and update");
+  tickBox()!.click();
+  flushSync();
+  refetch();
+  await settle(() => expect(calls).toBe(2));
+  expect(dialog()).not.toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  flushSync();
+  expect(tickBox()!.getAttribute("aria-checked")).toBe("true");
+  focusManager.setFocused(undefined);
 });

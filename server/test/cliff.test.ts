@@ -166,4 +166,19 @@ describe("cliff.toml", () => {
     expect(out).toContain("### Manual update (node)\n- node one.\n");
     expect(out).not.toContain("### Manual update\n");
   });
+
+  test("a typed squash keeps every BREAKING CHANGE footer once", () => {
+    const out = notes("feat!: big\n\n* feat!: a\n\nBREAKING CHANGE: first.\n\n* fix!: b\n\nBREAKING-CHANGE: second.");
+    expect(out).toContain("### Breaking changes\n- first.\n- second.\n\n");
+  });
+
+  test("a subject without a type reads the hyphen form of BREAKING CHANGE", () => {
+    const out = notes("Big change\n\nBREAKING-CHANGE: hyphen form.");
+    expect(out).toContain("### Breaking changes\n- hyphen form.\n");
+  });
+
+  test("a step line that starts with a marker name without a colon stays", () => {
+    const out = notes("Move it\n\nMANUAL-UPDATE: run it.\nMANUAL-UPDATE-HUB steps are separate.");
+    expect(out).toContain("- run it.\n  MANUAL-UPDATE-HUB steps are separate.");
+  });
 });

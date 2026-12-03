@@ -44,13 +44,26 @@ function section(body: string, heading: RegExp): string | undefined {
   const lines = body.replaceAll("\r", "").split("\n");
   const start = lines.findIndex((line) => heading.test(line));
   if (start < 0) return undefined;
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^#{1,3} /.test(line));
-  return rest
-    .slice(0, end < 0 ? undefined : end)
-    .map((line) => (line.startsWith("- ") ? `\n${line.slice(2)}` : line.replace(/^ {2}/, "")))
-    .join("\n")
-    .trim();
+  const out: string[] = [];
+  // Inside a code block, a `#` line is not a heading and a `- ` line is not a list entry. `indent` is the list
+  // indentation that cliff.toml put before the whole block, if it did.
+  let fence: { mark: string; indent: boolean } | undefined;
+
+  for (const line of lines.slice(start + 1)) {
+    const mark = /^\s*(```|~~~)/.exec(line)?.[1];
+
+    if (fence) {
+      out.push(fence.indent ? line.replace(/^ {2}/, "") : line);
+      if (mark === fence.mark) fence = undefined;
+    } else if (/^#{1,3} /.test(line)) {
+      break;
+    } else {
+      out.push(line.startsWith("- ") ? `\n${line.slice(2)}` : line.replace(/^ {2}/, ""));
+      if (mark) fence = { mark, indent: line.startsWith("  ") };
+    }
+  }
+
+  return out.join("\n").trim();
 }
 
 function withSteps(release: ReleaseNote): ReleaseNote {

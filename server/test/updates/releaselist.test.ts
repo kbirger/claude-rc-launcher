@@ -46,6 +46,27 @@ function setup(releases: Rel[] | Error = four) {
 }
 
 describe("createReleaseList", () => {
+  test("a code block in typed steps keeps its comments, lists and indentation", async () => {
+    const body =
+      "### Breaking changes\nRun this:\n```sh\n# back up\n- one\n  two\n```\nThen restart.\n### Features\n- a";
+    const releaseNotes = await setup([
+      { tag_name: "v0.22.1", body },
+      { tag_name: "v0.22.0", body: "" },
+    ]).list.between("0.22.0", "0.22.1");
+    expect(releaseNotes.releases[0]).toMatchObject({
+      breakingSteps: "Run this:\n```sh\n# back up\n- one\n  two\n```\nThen restart.",
+    });
+  });
+
+  test("a code block that cliff.toml indented loses only that indentation", async () => {
+    const body = "### Manual update\n- run:\n\n  ```\n  - a\n    b\n  ```\n";
+    const releaseNotes = await setup([
+      { tag_name: "v0.22.1", body },
+      { tag_name: "v0.22.0", body: "" },
+    ]).list.between("0.22.0", "0.22.1");
+    expect(releaseNotes.releases[0]).toMatchObject({ manualSteps: "run:\n\n```\n- a\n  b\n```" });
+  });
+
   test("hub and node headings set their own flags and steps", async () => {
     const releaseNotes = await setup([
       { tag_name: "v0.22.1", body: "### Manual update (hub)\r\n- on the hub." },

@@ -52,15 +52,22 @@
 
   // The tick waits until the end of long steps was on the screen. The text renders late, so a change measures again.
   function measure(node: HTMLElement) {
-    const check = () => (atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 4);
+    const check = () =>
+      (atEnd = !node.querySelector("[data-unrendered]") && node.scrollHeight - node.scrollTop - node.clientHeight <= 4);
     const observer = new MutationObserver(check);
     observer.observe(node, { childList: true, subtree: true });
+    // A rotation or a resize changes what fits, with no scroll event.
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(check);
+    sizes?.observe(node);
     node.addEventListener("scroll", check);
+    window.addEventListener("resize", check);
     check();
 
     return () => {
       observer.disconnect();
+      sizes?.disconnect();
       node.removeEventListener("scroll", check);
+      window.removeEventListener("resize", check);
     };
   }
 </script>

@@ -56,7 +56,10 @@
       <p class="text-xs text-muted-foreground">No notes.</p>
     {:else if release.version in rendered && rendered[release.version]}
       <FormattedText html={rendered[release.version]!} />
-    {:else if release.version in rendered}
+    {:else if !(release.version in rendered)}
+      <!-- The dialog waits for this to go before it counts the steps as seen. -->
+      <span data-unrendered hidden></span>
+    {:else}
       <pre class="text-xs break-all whitespace-pre-wrap">{release.body}</pre>
     {/if}
   </div>

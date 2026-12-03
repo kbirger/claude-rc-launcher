@@ -16,7 +16,9 @@
     staleTime: 60_000,
   }));
   $effect(() => {
-    const result = { data: query.data, isError: query.isError };
+    // A refetch of a failed query reads as pending again. It stays an error here, so that an open dialog does not close
+    // when the user comes back from the release page.
+    const result = { data: query.data, isError: query.isError || (!query.data && query.errorUpdatedAt > 0) };
     onresult(result);
   });
 </script>
