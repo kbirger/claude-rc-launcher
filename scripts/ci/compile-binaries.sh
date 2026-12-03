@@ -28,4 +28,6 @@ for arch in amd64:x64 arm64:arm64; do
   CGO_ENABLED=0 GOOS=linux GOARCH=${arch%%:*} go -C elevate build -trimpath -ldflags "-s -w -X main.version=$version" \
     -o ../dist/claude-rc-elevate-linux-${arch##*:} .
 done
+# The authentik blueprint of the sudo approval and the values that the update check expects, made from one model.
+bun scripts/authentik/gen-blueprint.ts dist
 (cd dist && sha256sum * > SHA256SUMS)
