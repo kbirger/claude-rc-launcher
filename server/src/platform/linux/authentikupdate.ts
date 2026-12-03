@@ -53,6 +53,12 @@ export interface BlueprintIo {
   readFile(file: string): Uint8Array;
   /** Throws when the file may be read by group or others. Used for the token file. Without it, the mode is not checked. */
   assertOwnerOnly?(file: string): void;
+  /**
+   * Throws when the folder, or a folder above it, is not owned by root or can be written by group or others. Authentik
+   * applies every file in the blueprint folder with system rights, so a user who can write there controls authentik.
+   * Without it, the folder is not checked.
+   */
+  assertRootOnlyFolder?(dir: string): void;
   writeFile(file: string, data: Uint8Array, mode: number): void;
   rename(from: string, to: string): void;
   remove(file: string): void;
@@ -92,7 +98,7 @@ export async function fetchBlueprint(io: ReleaseIo, release: string | undefined)
  * Puts the release blueprint into the watched folder and reads authentik back with a view-only token. The file is
  * replaced only by a rename of a dot file in the same folder, so authentik never sees half a file. The old file is
  * kept at `BLUEPRINT_PREV`, outside the folder. The read-back runs also when the file did not change, because it finds a
- * hand edit in authentik. It polls every 3 seconds, for at most `limitMs`, until the instance has applied this file,
+ * hand edit in authentik. It polls about every 3 seconds (less often when authentik is slow), for at most `limitMs`, until the instance has applied this file,
  * every field of `expect` matches and the safety checks of the sudo flow pass. This function does not throw, and it
  * writes nothing to authentik. The old file is not put back by a failure.
  */
@@ -125,6 +131,14 @@ export async function applyBlueprint(
       return failed(
         `the authentik blueprint folder ${settings.folder} does not exist, so the blueprint was not written`,
       );
+
+    try {
+      io.assertRootOnlyFolder?.(settings.folder);
+    } catch (error) {
+      return failed(
+        `the authentik blueprint folder ${settings.folder} is not safe, so the blueprint was not written: ${message(error)}`,
+      );
+    }
 
     if (io.exists(target) && blueprintHash(io.readFile(target)) === hash) {
       log("the authentik blueprint is up to date");
@@ -159,6 +173,7 @@ export async function applyBlueprint(
 
   const deadline = io.now() + limitMs;
   let reason = "";
+  let viewerChecked = false;
 
   for (;;) {
     const signal = AbortSignal.timeout(Math.max(deadline - io.now(), MIN_POLL_TIMEOUT_MS));
@@ -168,6 +183,12 @@ export async function applyBlueprint(
     const ctx = makeCtx({ url: settings.url, token, apply: false, fetch: bounded, log: () => {} });
 
     try {
+      if (!viewerChecked) {
+        const viewer = await ReadBack.viewerProblem(ctx);
+        if (viewer !== undefined) return failed(viewer);
+        viewerChecked = true;
+      }
+
       const problem = await new ReadBack(ctx, hash, expect).problem();
 
       if (problem === undefined) {

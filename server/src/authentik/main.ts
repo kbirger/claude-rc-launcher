@@ -59,7 +59,7 @@ function printUpdater(updater: UpdaterResult, parsed: Parsed): void {
   } else console.log("The updater token already exists, so it is not shown again.");
 
   console.log(
-    `\nSettings for the agent config of the authentik host (the folder must be the blueprint folder that authentik watches, with claude-rc/sudo.yaml from the release in it):\n\n[authentik_blueprint]\nfolder = "${DEFAULT_BLUEPRINT_FOLDER}"\nurl = "${parsed.url}"\ntoken_file = "${tokenFile}"`,
+    `\nSettings for the agent config of the authentik host (the folder must be the one that authentik mounts at /blueprints/claude-rc. The agent writes sudo.yaml from the release in it, and only root may be able to write the folder and the folders above it):\n\n[authentik_blueprint]\nfolder = "${DEFAULT_BLUEPRINT_FOLDER}"\nurl = "${parsed.url}"\ntoken_file = "${tokenFile}"`,
   );
 }
 

@@ -406,6 +406,56 @@ describe("applyBlueprint: nothing to write to", () => {
     expect(machine.authentik.calls).toEqual([]);
   });
 
+  test("a blueprint folder that another user can write: failed naming the folder, nothing written", async () => {
+    const machine = fakeIo();
+
+    machine.io.assertRootOnlyFolder = (dir) => {
+      throw new Error(`${dir} can be written by a user other than root (others can write)`);
+    };
+
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain(FOLDER);
+    expect(result.error).toContain("others can write");
+    expect(result.error).toContain(REPAIR);
+    expect(machine.writes).toEqual([]);
+    expect(machine.renames).toEqual([]);
+    expect(machine.authentik.calls).toEqual([]);
+  });
+
+  test("a view token of a superuser: failed at once, and the user is asked for once", async () => {
+    const machine = fakeIo({
+      fetch: (() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ user: { username: "akadmin", is_superuser: true } }), { status: 200 }),
+        )) as unknown as typeof fetch,
+    });
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("superuser");
+    expect(result.error).toContain("akadmin");
+    expect(machine.state.sleeps).toBe(0);
+  });
+
+  test("a view token that is not a superuser passes, and the user is read once per apply", async () => {
+    const authentik = fakeAuthentik({ appliedAfterReads: 2 });
+    const inner = authentik.fetch;
+    let asked = 0;
+    const counting = ((input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(requestUrl(input)).pathname === "/api/v3/core/users/me/") {
+        asked++;
+        return Promise.resolve(new Response(JSON.stringify({ user: { is_superuser: false } }), { status: 200 }));
+      }
+
+      return inner(input, init);
+    }) as unknown as typeof fetch;
+    const machine = fakeIo({ authentik, fetch: counting });
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(result.status).toBe("updated");
+    expect(machine.state.sleeps).toBeGreaterThan(0);
+    expect(asked).toBe(1);
+  });
+
   test("a refused token (401 or 403) fails at once, not after the limit", async () => {
     for (const status of [401, 403]) {
       const machine = fakeIo({

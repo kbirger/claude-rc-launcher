@@ -43,6 +43,18 @@ export class ReadBack {
     private expectFile: ExpectFile,
   ) {}
 
+  /**
+   * A reason when the token belongs to a superuser, else `undefined`. The token must only view. A superuser token can do
+   * more, so the update does not trust the read of it. This is one GET, and the caller makes it once per update.
+   */
+  static async viewerProblem(ctx: Ctx): Promise<string | undefined> {
+    const me = await ctx.call("GET", "/api/v3/core/users/me/");
+    const user = me?.user as { is_superuser?: unknown; username?: unknown } | undefined;
+    if (user?.is_superuser === true)
+      return `the user of the view token (${typeof user.username === "string" ? user.username : "unknown"}) is a superuser. The token must belong to the view-only service account`;
+    return undefined;
+  }
+
   /** `undefined` when authentik holds what the release says. Else the reason. */
   async problem(): Promise<string | undefined> {
     const instance = await this.instance();
