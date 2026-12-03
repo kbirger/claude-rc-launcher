@@ -323,9 +323,11 @@ The role has view rights only. It has no right to change anything. It has no rig
 
 - View on each object that `expect.json` names: the key pair, the stages, the prompt fields, the policy, the flow, the application and the admin group.
 - View on the blueprint instance.
-- View on all flow stage bindings and on all policy bindings. This is a deliberate choice. With a right on single objects, authentik lists only those objects. A stage binding or a policy that somebody added by hand would then stay hidden from the safety checks of the update. These two models hold no secret.
+- View on all flow stage bindings and on all policy bindings. This is a deliberate choice. With a right on single objects, authentik lists only those objects. A stage binding or a policy that somebody added by hand would then stay hidden from the safety checks of the update. These two models hold no secret. The view on all policy bindings also shows which groups and users are bound to every application, not only to the sudo application.
 
 The view right on the admin group lets the token read the member list of that group.
+
+The setup reuses an account, a role or a token that exists by the same name only when it can do nothing but view. It reports a problem and stops when the account is not a service account, is a superuser, is in a group or has another role. It also reports every right of the role that is not a view right. It does not remove any right.
 
 A new `public_url` needs the setup again, because the context of the blueprint instance holds it.
 
