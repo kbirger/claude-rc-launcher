@@ -163,3 +163,20 @@ test("the banner links the latest release page in a new tab", () => {
   expect(anchor?.getAttribute("target")).toBe("_blank");
   expect(anchor?.getAttribute("rel")).toBe("noreferrer external");
 });
+
+test("the warning of a finished update renders in the error color", () => {
+  const target = document.createElement("div");
+  document.body.append(target);
+  const hosts: HostInfo[] = [{ id: "local", name: "local", status: "ok", version: "0.24.0" }];
+  const mounted = mount(UpdateBannerHarness, {
+    target,
+    props: { hosts, updates: [entry({ warning: "authentik: x", finishedAt: "2026-11-13T10:01:00Z" })] },
+  });
+  open.push(() => {
+    unmount(mounted);
+    target.remove();
+  });
+  flushSync();
+  const line = Array.from(target.querySelectorAll("span")).find((span) => span.textContent?.includes("authentik: x"));
+  expect(line?.classList.contains("text-destructive")).toBe(true);
+});

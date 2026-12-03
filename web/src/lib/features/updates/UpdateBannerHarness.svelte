@@ -5,14 +5,22 @@
   import { createQueryClient } from "#lib/shared/query";
   import type { HostInfo } from "../hosts";
   import RefreshBar from "../../shell/RefreshBar.svelte";
+  import type { UpdateEntry } from "./api";
   import UpdateBanner from "./UpdateBanner.svelte";
 
   let {
     hosts,
+    updates = [],
     full = true,
     canRun = true,
     onrun,
-  }: { hosts: HostInfo[]; full?: boolean; canRun?: boolean; onrun?: (id: string, release?: string) => void } = $props();
+  }: {
+    hosts: HostInfo[];
+    updates?: UpdateEntry[];
+    full?: boolean;
+    canRun?: boolean;
+    onrun?: (id: string, release?: string) => void;
+  } = $props();
   const client = createQueryClient();
   let current = $state(untrack(() => hosts));
 
@@ -24,5 +32,5 @@
 <QueryClientProvider {client}>
   <!-- The shell has this bar. It listens to the query cache, which a banner that adds queries must survive. -->
   <RefreshBar />
-  <UpdateBanner {full} {canRun} hosts={current} updates={[]} latestError={false} {onrun} />
+  <UpdateBanner {full} {canRun} hosts={current} {updates} latestError={false} {onrun} />
 </QueryClientProvider>
