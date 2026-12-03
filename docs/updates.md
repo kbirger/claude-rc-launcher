@@ -1,11 +1,10 @@
 # Updates
 
-The hub checks GitHub for new releases. It can update itself, every node, and the `claude-rc` client on each machine. You start an update from the web UI or from the CLI. Nothing updates by itself.
+The hub checks GitHub for new releases. It can update itself, every node, and the `claude-rc` client on each machine. You start an update from the web UI or from the CLI. In the web UI, every update starts on the Updates page. Nothing updates by itself.
 
 | Where | What |
 |---|---|
 | Web UI, Updates page | Update the hub, update all nodes, or update one node. |
-| Web UI, Nodes page | Update one node. |
 | `claude-rc update --all-nodes` | Update every node, then the hub, then this client. Read [Update every machine with one command](cli.md#update-every-machine-with-one-command). |
 | `claude-rc update --node <id>[,<id>...]` | Update only the named nodes. Read [Update every machine with one command](cli.md#update-every-machine-with-one-command). |
 | `claude-rc node update` | Run on a node: update its server binary. |
@@ -45,7 +44,7 @@ The web UI shows a test build as `0.33.1 (test build)`.
 ## Version check and updates in the web UI
 
 The web UI shows the service and client versions of the hub above the New button. The Nodes page shows the versions
-of each node. A stale machine carries a mark. A banner at the top of the page offers updates. The page checks when it
+of each node. A stale machine carries a mark. A banner at the top of the other pages tells you about updates. The page checks when it
 loads and when you return to the tab after more than five minutes.
 
 A machine is stale in these cases:
@@ -57,9 +56,23 @@ A machine is stale in these cases:
 - A version of `dev` has no release. It is never stale.
 - If a machine has two client copies, the older copy decides.
 
-The banner has two separate buttons. `Update hub` updates the hub to the latest release. `Update all nodes` updates the
-nodes to the version of the hub. The card of each node on the Nodes page also has an `Update` button. The UI never
-updates anything by itself.
+The banner has one button, `View updates`. It opens the Updates page and starts nothing. The card of an outdated node on the Nodes page has an `Update` link to the same page.
+
+The Updates page lists each machine that needs an update, with its version and the target version. `Update` on the hub updates it to the latest release. `Update` on a node updates it to the version of the hub, and `Update all nodes` updates them all. The UI never updates anything by itself.
+
+### Release notes that gate an update
+
+Before an update, the page reads the release notes between the running version and the target version. For a machine with an older client than service, the range starts at the client version.
+
+| The notes have | What the row of the update shows |
+|---|---|
+| A `Breaking changes` section | `Review and update`. The dialog shows the steps. The update button works after you tick `I read the steps`. |
+| A `Manual update` section | `See steps`. The dialog has the steps. It has no update button. |
+| Neither section | The update button works at once. |
+
+A `Manual update (hub)` section locks only the hub, and `Manual update (node)` locks only the nodes. The dialog shows only the sections for its machine, with a link to the full notes. For long steps, the tick works after you scroll to the end. If the page cannot read all the notes, the row shows `Notes unavailable`, and the dialog links the release page and needs the tick. While the notes load, the button is disabled. A user who cannot update gets `See steps` and can read them. `Update all nodes` works only if no node needs a review or a manual update. The page names the node that blocks it. The page does not save a tick.
+
+The lock is only in the web UI. The `claude-rc` update commands do not read the notes. The running hub does this check, so it starts after you install a release that has it.
 
 While an update runs, the Nodes page and the banner show its step as text. The steps are `downloading`, `verifying`,
 `installing-client`, `installing`, `restarting`, `failed` and `up-to-date`. A client step adds the path of the client,

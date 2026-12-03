@@ -1,27 +1,15 @@
 <script lang="ts">
   import CardSkeleton from "#lib/components/CardSkeleton.svelte";
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { NodeList, renameHostMutation } from "#lib/features/hosts";
   import { instancesHref } from "#lib/features/instances";
-  import { UpdateOutput, lastEntry, showsFinishedPanel, updateHostMutation } from "#lib/features/updates";
-  import { ApiError } from "#lib/shared/http";
+  import { UpdateOutput, lastEntry, showsFinishedPanel } from "#lib/features/updates";
   import { getShell } from "#lib/shell/context";
 
   const shell = getShell();
   const rename = createMutation(() => renameHostMutation(useQueryClient()));
-  const update = createMutation(() => updateHostMutation(useQueryClient()));
-  // The hub answers 202 and then restarts, so a lost connection right after the hub call is expected and is not an error.
-  async function updateNode(entry: { id: string; target?: string }) {
-    try {
-      await update.mutateAsync({
-        host: entry.id,
-        release: entry.id === "local" ? undefined : (entry.target ?? latest),
-      });
-    } catch (caught) {
-      if (!(entry.id === "local" && !(caught instanceof ApiError))) throw caught;
-    }
-  }
   // The latest release is the same for every machine: the hub reports it as the target.
   const latest = $derived(
     shell.hosts.find((entry) => entry.id === "local")?.target ?? shell.hosts.find((entry) => entry.target)?.target,
@@ -38,7 +26,7 @@
     onselect={(id) => void goto(instancesHref(id))}
     {latest}
     onrename={shell.can("write") ? (id, name) => rename.mutateAsync({ id, name }) : undefined}
-    onupdate={shell.can("admin") ? updateNode : undefined}
+    updateHref={shell.can("admin") ? resolve("/updates") : undefined}
   />
 {/if}
 {#each shell.hosts as h (h.id)}

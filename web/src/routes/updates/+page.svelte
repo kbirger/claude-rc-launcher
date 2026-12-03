@@ -1,7 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { tick } from "svelte";
-  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { useIsMutating } from "@tanstack/svelte-query";
   import { UpdateBanner, UpdateHistory } from "#lib/features/updates";
@@ -42,10 +41,6 @@
           shell.now.getTime() - Date.parse(update.finishedAt) <= 30_000,
       ),
   );
-  // The notice on the other pages sends `?start=hub` or `?start=nodes`. Read it once. After the update has started,
-  // the address loses it, so a reload does not start the update again.
-  const asked = page.url.searchParams.get("start");
-  const start = asked === "hub" || asked === "nodes" ? asked : undefined;
 </script>
 
 {#if mockable}<UpdateMockPanel value={mock?.name ?? null} onpick={pick} />{/if}
@@ -58,8 +53,6 @@
   {updates}
   latestError={shell.latestError}
   canRun={shell.can("admin")}
-  start={mock ? undefined : start}
-  onstarted={() => goto(resolve(mockable ? "/updates?mock" : "/updates"), { replaceState: true })}
   onrun={mock ? () => pick("started") : undefined}
 />
 

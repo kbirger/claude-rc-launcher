@@ -88,4 +88,97 @@ describe("cliff.toml", () => {
     // Task 6 stops the workflow when this equals the latest tag: that means "no release".
     expect(cliff(dir, ["--bumped-version"]).trim()).toBe("v0.22.3");
   });
+
+  const notes = (...commits: string[]) => cliff(repo([["feat: old"], commits]), ["--unreleased", "--tag", "v0.23.0"]);
+
+  test("writes the BREAKING CHANGE steps, also for a skipped type", () => {
+    const out = notes("chore: drop key\n\nBREAKING CHANGE: the key is gone.\n1. Remove it.");
+    expect(out).toContain("### Breaking changes\n- the key is gone.\n  1. Remove it.");
+    expect(out).toContain("### Other\n- Drop key");
+  });
+  test("a bare ! shows the subject, also for a skipped type", () => {
+    const out = notes("ci!: new runner");
+    expect(out).toContain("### Breaking changes\n- new runner");
+    expect(out).toContain("### Other");
+  });
+  test("writes MANUAL-UPDATE steps in any letter case", () => {
+    const out = notes("ci: runner\n\nManual-Update: run the command.");
+    expect(out).toContain("### Manual update\n- run the command.");
+  });
+  test("words in a subject make no section", () => {
+    const out = notes("fix: mention MANUAL-UPDATE and BREAKING CHANGE");
+    expect(out).not.toContain("### Breaking changes");
+    expect(out).not.toContain("### Manual update");
+  });
+  test("a 'Word: text' line ends a footer", () => {
+    const out = notes("fix: a\n\nMANUAL-UPDATE: first.\nNote: second.");
+    expect(out).toContain("### Manual update\n- first.");
+    expect(out).not.toContain("second.");
+  });
+
+  test("a footer in a squash message ends where the next commit starts", () => {
+    const out = notes(
+      "feat: a (#9)\n\n* feat: a\n\nBREAKING CHANGE: move it.\n\nMANUAL-UPDATE: run it.\n\n* docs: later\n\n---------\n\nCo-authored-by: X <x@y>",
+    );
+    expect(out).toContain("### Breaking changes\n- move it.\n\n### Manual update\n- run it.\n");
+    expect(out).not.toContain("docs: later");
+    expect(out).not.toContain("---");
+  });
+
+  test("a subject without a type keeps both markers, also in any letter case and for a skipped word", () => {
+    for (const subject of ["Move the config (#12)", "docs and more", 'Revert "feat: a"']) {
+      const out = notes(
+        `${subject}\n\n* feat: a\n\nManual-Update: run it.\n\nBREAKING CHANGE: moved.\n\n* docs: later`,
+      );
+      expect(out).toContain("### Breaking changes\n- moved.\n\n### Manual update\n- run it.\n");
+    }
+  });
+
+  test("CRLF line ends do not leak the next commit into the steps", () => {
+    const dir = repo([["feat: old"]]);
+    const message = "feat: a\r\n\r\nMANUAL-UPDATE: run it.\r\n\r\n* fix: b\r\n";
+    run(["git", "commit", "--allow-empty", "--cleanup=verbatim", "-q", "-m", message], dir);
+    const out = cliff(dir, ["--unreleased", "--tag", "v0.23.0"]);
+    expect(out).toContain("### Manual update\n- run it.\n");
+    expect(out).not.toContain("fix: b");
+  });
+
+  test("a subject without a type does not mix the markers when BREAKING CHANGE comes first", () => {
+    const out = notes("Move it\n\nBREAKING CHANGE: moved.\nMANUAL-UPDATE: run it.");
+    expect(out).toContain("### Breaking changes\n- moved.\n\n### Manual update\n- run it.\n");
+  });
+
+  test("hub and node footers get their own sections", () => {
+    const out = notes(
+      "chore: a\n\nMANUAL-UPDATE-HUB: on the hub.\nManual-Update-Node: on a node.\nMANUAL-UPDATE: on both.",
+    );
+    expect(out).toContain("### Manual update\n- on both.\n");
+    expect(out).toContain("### Manual update (hub)\n- on the hub.\n");
+    expect(out).toContain("### Manual update (node)\n- on a node.\n");
+    expect(out).toContain("### Other");
+  });
+
+  test("a subject without a type keeps every hub and node footer", () => {
+    const out = notes(
+      "Move it\n\n* a\n\nManual-Update-Hub: hub one.\n\n* b\n\nMANUAL-UPDATE-HUB: hub two.\nMANUAL-UPDATE-NODE: node one.",
+    );
+    expect(out).toContain("### Manual update (hub)\n- hub one.\n- hub two.\n");
+    expect(out).toContain("### Manual update (node)\n- node one.\n");
+    expect(out).not.toContain("### Manual update\n");
+  });
+
+  test("a typed squash keeps every BREAKING CHANGE footer once", () => {
+    const out = notes("feat!: big\n\n* feat!: a\n\nBREAKING CHANGE: first.\n\n* fix!: b\n\nBREAKING-CHANGE: second.");
+    expect(out).toContain("### Breaking changes\n- first.\n- second.\n\n");
+  });
+
+  test("a subject without a type reads the hyphen form of BREAKING CHANGE", () => {
+    const out = notes("Big change\n\nBREAKING-CHANGE: hyphen form.");
+    expect(out).toContain("### Breaking changes\n- hyphen form.\n");
+  });
+
+  test("a step line that starts with a marker name without a colon stays", () => {
+    const out = notes("Move it\n\nMANUAL-UPDATE: run it.\nMANUAL-UPDATE-HUB steps are separate.");
+    expect(out).toContain("- run it.\n  MANUAL-UPDATE-HUB steps are separate.");
+  });
 });

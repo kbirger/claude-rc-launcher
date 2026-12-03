@@ -517,7 +517,7 @@ Only an `admin` can use this page.
 
 ## Updates
 
-The Updates page shows the versions of every machine, offers updates, and shows the output of an update while it runs. The History page lists the last updates of each machine with their output and the release notes. When a machine is out of date, a banner on the other pages says so.
+The Updates page shows the versions of every machine, offers updates, and shows the output of an update while it runs. The History page lists the last updates of each machine with their output and the release notes. When a machine is out of date, a banner on the other pages says so, and its `View updates` button opens the Updates page. Release notes can require a tick or lock an update button. See [Release notes that gate an update](updates.md#release-notes-that-gate-an-update).
 
 <img src="images/screens/updates.png" alt="The Updates page" width="300"> <img src="images/screens/history.png" alt="The History page" width="300">
 

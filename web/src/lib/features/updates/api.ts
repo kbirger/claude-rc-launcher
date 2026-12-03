@@ -27,7 +27,25 @@ export const updateHost = (host: string, release?: string) =>
     release ? { release } : {},
   );
 
-export type ReleaseNote = { version: string; name: string; body: string; url: string; publishedAt: string };
-export type ReleaseNotes = { releases: ReleaseNote[]; complete: boolean };
+export type ReleaseNote = {
+  version: string;
+  name: string;
+  body: string;
+  url: string;
+  publishedAt: string;
+  breakingSteps?: string;
+  manualSteps?: string;
+  manualHubSteps?: string;
+  manualNodeSteps?: string;
+};
+export type ReleaseNotes = {
+  releases: ReleaseNote[];
+  complete: boolean;
+  breaking: boolean;
+  /** Manual steps for every machine, for the hub only and for the nodes only. */
+  manual: boolean;
+  manualHub: boolean;
+  manualNode: boolean;
+};
 export const getReleaseNotes = (from: string, to: string) =>
   request<ReleaseNotes>("GET", `/api/release-notes?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);

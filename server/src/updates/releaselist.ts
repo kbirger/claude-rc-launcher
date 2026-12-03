@@ -7,13 +7,79 @@ export interface ReleaseNote {
   body: string;
   url: string;
   publishedAt: string;
+  /** The text under the `Breaking changes` heading, one paragraph for each entry. */
+  breakingSteps?: string;
+  /** The same for the `Manual update` heading. */
+  manualSteps?: string;
+  /** Manual steps for the hub only, and for the nodes only. */
+  manualHubSteps?: string;
+  manualNodeSteps?: string;
 }
 export interface ReleaseNotes {
   releases: ReleaseNote[];
   complete: boolean;
+  /** A release in the range has the `Breaking changes` heading. */
+  breaking: boolean;
+  /** A release in the range has the `Manual update` heading, for every machine. */
+  manual: boolean;
+  /** The same for `Manual update (hub)` and `Manual update (node)`. */
+  manualHub: boolean;
+  manualNode: boolean;
 }
 
 const DEFAULT_TTL_MS = 300_000;
+
+// The headings that cliff.toml writes. Only a whole line counts, so a commit subject cannot set a flag.
+const BREAKING_HEADING = /^### Breaking changes[ \t]*\r?$/m;
+const MANUAL_HEADING = /^### Manual update[ \t]*\r?$/m;
+const MANUAL_HUB_HEADING = /^### Manual update \(hub\)[ \t]*\r?$/m;
+const MANUAL_NODE_HEADING = /^### Manual update \(node\)[ \t]*\r?$/m;
+const noFlags = { breaking: false, manual: false, manualHub: false, manualNode: false };
+
+/**
+ * The text of one section, up to the next heading. The list level that cliff.toml adds is removed, so that numbered
+ * steps are not indented twice. Undefined when the body has no such section.
+ */
+function section(body: string, heading: RegExp): string | undefined {
+  const lines = body.replaceAll("\r", "").split("\n");
+  const start = lines.findIndex((line) => heading.test(line));
+  if (start < 0) return undefined;
+  const out: string[] = [];
+  // Inside a code block, a `#` line is not a heading and a `- ` line is not a list entry. `indent` is the list
+  // indentation that cliff.toml put before the whole block, if it did.
+  let fence: { mark: string; indent: boolean } | undefined;
+
+  for (const line of lines.slice(start + 1)) {
+    const mark = /^\s*(```|~~~)/.exec(line)?.[1];
+
+    if (fence) {
+      out.push(fence.indent ? line.replace(/^ {2}/, "") : line);
+      if (mark === fence.mark) fence = undefined;
+    } else if (/^#{1,3} /.test(line)) {
+      break;
+    } else {
+      out.push(line.startsWith("- ") ? `\n${line.slice(2)}` : line.replace(/^ {2}/, ""));
+      if (mark) fence = { mark, indent: line.startsWith("  ") };
+    }
+  }
+
+  return out.join("\n").trim();
+}
+
+function withSteps(release: ReleaseNote): ReleaseNote {
+  const found = (
+    [
+      ["breakingSteps", BREAKING_HEADING],
+      ["manualSteps", MANUAL_HEADING],
+      ["manualHubSteps", MANUAL_HUB_HEADING],
+      ["manualNodeSteps", MANUAL_NODE_HEADING],
+    ] as const
+  ).flatMap(([key, heading]) => {
+    const steps = section(release.body, heading);
+    return steps === undefined ? [] : [[key, steps] as const];
+  });
+  return { ...release, ...Object.fromEntries(found) };
+}
 
 /**
  * Reads the GitHub release list (newest first, no drafts or prereleases) and answers `between(from, to)`: the releases
@@ -116,7 +182,7 @@ export function createReleaseList(options: {
         const fromRelease = releaseOf(normalizeVersion(from));
         const toRelease = releaseOf(normalizeVersion(to));
         if (fromRelease === undefined || toRelease === undefined || compareVersions(fromRelease, toRelease) >= 0)
-          return { releases: [], complete: true };
+          return { releases: [], complete: true, ...noFlags };
         const before = cached?.at;
         let all = await list();
         // A cached list can be older than the release `to` (a node updated right after a publish). Refresh once, but not
@@ -133,7 +199,7 @@ export function createReleaseList(options: {
           all = await (inflight ?? (inflight = refresh()));
         }
 
-        if (!all) return { releases: [], complete: false };
+        if (!all) return { releases: [], complete: false, ...noFlags };
         const releases = all.filter(
           (releaseNote) =>
             compareVersions(releaseNote.version, fromRelease) > 0 &&
@@ -147,9 +213,17 @@ export function createReleaseList(options: {
           compareVersions(oldest.version, fromRelease) <= 0 &&
           compareVersions(newest.version, fromRelease) >= 0 &&
           compareVersions(newest.version, toRelease) >= 0;
-        return { releases, complete };
+        const has = (heading: RegExp) => releases.some((releaseNote) => heading.test(releaseNote.body));
+        return {
+          releases: releases.map(withSteps),
+          complete,
+          breaking: has(BREAKING_HEADING),
+          manual: has(MANUAL_HEADING),
+          manualHub: has(MANUAL_HUB_HEADING),
+          manualNode: has(MANUAL_NODE_HEADING),
+        };
       } catch {
-        return { releases: [], complete: false };
+        return { releases: [], complete: false, ...noFlags };
       }
     },
   };
