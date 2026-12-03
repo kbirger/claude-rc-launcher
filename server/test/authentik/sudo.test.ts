@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { DEFAULTS } from "../../src/authentik/settings";
+import { makeCtx } from "../../src/authentik/ctx";
+import { DEFAULTS, sudoNames } from "../../src/authentik/settings";
 import type { Settings } from "../../src/authentik/settings";
 import { runSetup } from "../../src/authentik/setup";
 import { jwkFingerprint, SUDO_EXPRESSIONS } from "../../src/authentik/sudo";
+import { sudoStructureProblems } from "../../src/authentik/sudochecks";
 import { defined, rejection } from "../support";
 import { fakeAuthentik, fakeJwk } from "./fake";
 import type { Json } from "./fake";
@@ -372,5 +374,61 @@ describe("jwkFingerprint", () => {
     };
     /* eslint-enable id-length */
     expect(jwkFingerprint(jwk)).toBe("a0a232c2f194a53553cb1310ddbc0821e414b9d7ebfc290b323084d7d1020fe5");
+  });
+});
+
+describe("sudoStructureProblems", () => {
+  const check = async (fake: ReturnType<typeof fakeAuthentik>) =>
+    sudoStructureProblems(
+      makeCtx({ url: "https://auth.example.com", token: "view-token", apply: false, fetch: fake.fetch, log: () => {} }),
+      sudoNames("claude-rc-sudo"),
+    );
+
+  const built = async () => {
+    const authentik = fakeAuthentik();
+    await setup(authentik, true).run();
+    return authentik;
+  };
+
+  test("a correct setup has no problem and the check only reads", async () => {
+    const authentik = await built();
+    const before = authentik.calls.length;
+    expect(await check(authentik)).toEqual([]);
+    expect(authentik.calls.slice(before).every((call) => call.method === "GET")).toBe(true);
+  });
+
+  test("an extra stage on the flow is reported", async () => {
+    const authentik = await built();
+    const flow = defined(authentik.flows.find((json) => json.slug === "claude-rc-sudo-authorization"));
+    authentik.collections[FLOW_BINDINGS].push({
+      pk: "extra",
+      policybindingmodel_ptr_id: "pbm-x",
+      target: flow.pk,
+      stage: "other-stage",
+      order: 5,
+    });
+    expect((await check(authentik)).join("; ")).toContain('the flow "claude-rc-sudo-authorization" has another stage');
+  });
+
+  test("a changed order is reported", async () => {
+    const authentik = await built();
+    const passkey = named(authentik.collections[PASSKEY], "claude-rc-sudo passkey");
+    const binding = defined(authentik.collections[FLOW_BINDINGS].find((json) => json.stage === passkey.pk));
+    binding.order = 30;
+    expect((await check(authentik)).join("; ")).toContain('"claude-rc-sudo passkey"');
+    expect((await check(authentik)).join("; ")).toContain("order 30");
+  });
+
+  test("a policy on a stage binding is reported", async () => {
+    const authentik = await built();
+    const promptStage = named(authentik.collections[STAGES], "claude-rc-sudo prompt");
+    const binding = defined(authentik.collections[FLOW_BINDINGS].find((json) => json.stage === promptStage.pk));
+    authentik.bindings.push({
+      pk: "on-stage",
+      target: String(binding.policybindingmodel_ptr_id),
+      policy: "p2",
+      policy_obj: { name: "skip the prompt" },
+    });
+    expect((await check(authentik)).join("; ")).toContain("has a policy binding for the policy skip the prompt");
   });
 });

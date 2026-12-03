@@ -5,6 +5,7 @@ import { parseSettings, sudoNames } from "./settings";
 import type { Parsed } from "./settings";
 import { runSetup } from "./setup";
 import type { SudoResult } from "./sudo";
+import type { UpdaterResult } from "./updater";
 
 /**
  * The values that each node with sudo approval needs. The install script reads the three `sudo ...:` lines, so their
@@ -27,6 +28,31 @@ function printSudo(sudo: SudoResult, parsed: Parsed): void {
     console.log(
       `Copy the client secret of "${sudoNames(parsed.settings.sudoSlug).provider}" from authentik into ${SUDO_SECRET_FILE} next to config.toml, with mode 600. Or run again with --write-hub-config.`,
     );
+}
+
+/** Where the agent on the authentik host finds the blueprint folder, when the operator gives no other. */
+const DEFAULT_BLUEPRINT_FOLDER = "/opt/claude-rc/authentik-blueprints";
+const DEFAULT_TOKEN_FILE = "/etc/claude-rc/authentik-updater.token";
+
+/**
+ * The agent settings of the authentik host, and the token of the updater. A token that already exists is never read
+ * again, so a second run prints the settings only. A new token goes into the given file with mode 0600, else it is printed once.
+ */
+function printUpdater(updater: UpdaterResult, parsed: Parsed): void {
+  const tokenFile = parsed.updaterTokenFile ?? DEFAULT_TOKEN_FILE;
+
+  if (updater.token) {
+    if (parsed.updaterTokenFile)
+      console.log(`The updater token file ${tokenFile}: ${writeSecret(tokenFile, updater.token, true)}`);
+    else
+      console.log(
+        `\nThe API token of the updater (shown once, keep it in ${tokenFile} with mode 600, owned by root):\n${updater.token}`,
+      );
+  } else console.log("The updater token already exists, so it is not shown again.");
+
+  console.log(
+    `\nSettings for the agent config of the authentik host (the folder must be the blueprint folder that authentik watches, with claude-rc/sudo.yaml from the release in it):\n\n[authentik_blueprint]\nfolder = "${DEFAULT_BLUEPRINT_FOLDER}"\nurl = "${parsed.url}"\ntoken_file = "${tokenFile}"`,
+  );
 }
 
 /**
@@ -73,6 +99,7 @@ export async function authentikSetupMain(
           );
         else console.log("The script did not get the client secret. Copy it from the provider in authentik.");
         if (outcome.sudo) printSudo(outcome.sudo, parsed);
+        if (outcome.updater) printUpdater(outcome.updater, parsed);
 
         if (parsed.writeHubConfig) {
           const config = writeHubConfig(

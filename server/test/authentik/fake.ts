@@ -88,7 +88,13 @@ export function fakeAuthentik(
     "/api/v3/stages/prompt/stages/": [],
     "/api/v3/policies/expression/": [],
     "/api/v3/flows/bindings/": [],
+    "/api/v3/managed/blueprints/": [],
+    "/api/v3/rbac/roles/": [],
   };
+  // The service account, its tokens and the object permissions of the roles.
+  const tokens: Json[] = [];
+  const grants: { role: string; model: string; object_pk: string; permission: string }[] = [];
+  let userPk = 200;
 
   const list = (items: Json[], searchParams: URLSearchParams, key: string) => ({
     results: items.filter((json) => !searchParams.has(key) || json[key] === searchParams.get(key)),
@@ -114,6 +120,63 @@ export function fakeAuthentik(
     const item = url.pathname;
     if (method !== "GET" && opts.forbid?.some((prefix) => item.startsWith(prefix)))
       return Promise.resolve(out(403, { detail: "You do not have permission to perform this action." }));
+    const addUser = /^\/api\/v3\/rbac\/roles\/([^/]+)\/add_user\/$/.exec(item);
+    const role = addUser ? collections["/api/v3/rbac/roles/"].find((json) => json.pk === addUser[1]) : undefined;
+
+    if (role && method === "POST") {
+      const members = role.users ?? [];
+      role.users = [...members, body.pk];
+      return Promise.resolve(out(204));
+    }
+
+    if (item === "/api/v3/core/users/service_account/" && method === "POST") {
+      const pk = ++userPk;
+      users.push({ pk, username: String(body.name), type: "service_account" });
+      // This token is an app password. It does not work for the API.
+      return Promise.resolve(
+        out(200, { username: body.name, token: "app-password", user_uid: `uid-${pk}`, user_pk: pk }),
+      );
+    }
+
+    if (item === "/api/v3/core/tokens/" && method === "GET")
+      return Promise.resolve(out(200, list(tokens, url.searchParams, "identifier")));
+
+    if (item === "/api/v3/core/tokens/" && method === "POST") {
+      const entry = { pk: uuid(), key: `key-${tokens.length + 1}`, ...body };
+      tokens.push(entry);
+      return Promise.resolve(out(201, { ...entry, key: undefined }));
+    }
+
+    const viewKey = /^\/api\/v3\/core\/tokens\/([^/]+)\/view_key\/$/.exec(item);
+    const keyed = viewKey ? tokens.find((json) => json.identifier === viewKey[1]) : undefined;
+    if (keyed && method === "GET") return Promise.resolve(out(200, { key: keyed.key }));
+
+    const assign = /^\/api\/v3\/rbac\/permissions\/assigned_by_roles\/([^/]+)\/assign\/$/.exec(item);
+
+    if (assign && method === "POST") {
+      for (const permission of body.permissions as string[])
+        grants.push({ role: assign[1], model: String(body.model), object_pk: String(body.object_pk), permission });
+      return Promise.resolve(out(204));
+    }
+
+    if (item === "/api/v3/rbac/permissions/assigned_by_roles/" && method === "GET") {
+      const found = grants.filter(
+        (grant) =>
+          grant.model === url.searchParams.get("model") && grant.object_pk === url.searchParams.get("object_pk"),
+      );
+      const roles = [...new Set(found.map((grant) => grant.role))];
+      return Promise.resolve(
+        out(200, {
+          results: roles.map((roleId) => ({
+            role_pk: roleId,
+            object_permissions: found
+              .filter((grant) => grant.role === roleId)
+              .map((grant) => ({ codename: grant.permission.split(".")[1] })),
+          })),
+        }),
+      );
+    }
+
     const collection = Object.keys(collections).find((prefix) => item.startsWith(prefix));
 
     if (collection) {
@@ -278,6 +341,9 @@ export function fakeAuthentik(
     keys,
     flows,
     collections,
+    users,
+    tokens,
+    grants,
     calls,
     writes: () => calls.filter((call) => call.method !== "GET"),
   };

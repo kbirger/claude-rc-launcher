@@ -59,6 +59,8 @@ export interface Parsed {
   interactive: boolean;
   secretFile: string;
   writeHubConfig?: string;
+  /** Where the setup writes the API token of the updater, with mode 0600. Without it, the setup prints the token once. */
+  updaterTokenFile?: string;
   force: boolean;
   url: string;
   token: string;
@@ -108,6 +110,7 @@ const VALUE_FLAGS: Record<string, string> = {
   "--secret-file": "SECRET_FILE",
   "--write-hub-config": "WRITE_HUB_CONFIG",
   "--sudo-slug": "SUDO_SLUG",
+  "--updater-token-file": "UPDATER_TOKEN_FILE",
 };
 const BOOL_FLAGS: Record<string, string> = {
   "--apply": "apply",
@@ -225,7 +228,9 @@ export function parseSettings(argv: string[], env: Record<string, string | undef
   const rawPublic = get("PUBLIC_URL");
   if (!rawPublic && !interactive) throw new Error("--public-url is required (or use --interactive)");
   const hub = get("WRITE_HUB_CONFIG");
+  const updaterTokenFile = get("UPDATER_TOKEN_FILE");
   return {
+    ...(updaterTokenFile ? { updaterTokenFile } : {}),
     settings,
     publicUrl: rawPublic ? publicOrigin(rawPublic) : "",
     apply: bools.has("apply"),

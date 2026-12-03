@@ -1,0 +1,308 @@
+/**
+ * The access that lets a node bring the sudo objects to the release version without a write token. The one-time setup
+ * makes: the blueprint instance that points at the release file in the blueprint folder, a service account for the
+ * updater, a role that can only VIEW the sudo objects, and an API token for the account. No right names the provider,
+ * because the provider holds the client secret. The token is the only secret of this part, and only a creation returns it.
+ */
+import { EXPRESSIONS, expectObjects, isFound, sudoModel } from "../../../scripts/authentik/blueprint-model";
+import type { ExpectObject as Expected } from "../../../scripts/authentik/blueprint-model";
+import { ApiError } from "./ctx";
+import type { Ctx, Json, Pk } from "./ctx";
+import type { Settings } from "./settings";
+
+export const BLUEPRINT_INSTANCE_NAME = "claude-rc sudo";
+/** The release blueprint file, relative to the blueprint folder that authentik watches. */
+export const BLUEPRINT_PATH = "claude-rc/sudo.yaml";
+
+const INSTANCES = "/api/v3/managed/blueprints/";
+const INSTANCE_MODEL = "authentik_blueprints.blueprintinstance";
+const ROLES = "/api/v3/rbac/roles/";
+const ASSIGNED = "/api/v3/rbac/permissions/assigned_by_roles/";
+const APPLICATIONS = "/api/v3/core/applications/";
+
+export interface UpdaterResult {
+  /** The key of the API token. Only a run that made the token has it. */
+  token?: string;
+  /** The id of the blueprint instance. */
+  instance?: string;
+}
+
+/** The same values as the context in `expect.json`: `{slug}`, `{admin_group}` and `{public_url}`. */
+const fill = (text: string, values: Record<string, string>) =>
+  text.replace(/\{(\w+)\}/g, (whole, name: string) => values[name] ?? whole);
+
+const listPath = (path: string) =>
+  path === APPLICATIONS ? `${path}?superuser_full_list=true` : `${path}?page_size=200`;
+
+/** The view permission of a model, `app.view_name` for `app.name`. */
+function viewPermission(model: string): string {
+  const [app, name] = model.split(".");
+  return `${app}.view_${name}`;
+}
+
+/**
+ * The model of each API list path, from the release model. This keeps the rights in step with it: a new kind of object
+ * in the model gets its view right here, and an unknown path stops the setup.
+ */
+function modelsByPath(): Map<string, string> {
+  const models = new Map<string, string>();
+
+  for (const object of sudoModel(EXPRESSIONS)) {
+    if (object.path) models.set(object.path, object.model);
+
+    for (const value of [...Object.values(object.identifiers), ...Object.values(object.attrs)].flat())
+      if (isFound(value)) models.set(value.find.path, value.find.model);
+  }
+
+  return models;
+}
+
+/** One object that the view token must see. */
+interface Target {
+  model: string;
+  pk: string;
+  what: string;
+}
+
+/** Runs one API step. On 403, it names the object, because the token then lacks the rights of an admin. */
+async function guarded<Value>(what: string, step: () => Promise<Value>): Promise<Value> {
+  try {
+    return await step();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403)
+      throw new Error(`authentik answered 403 to "${what}": the token needs admin rights in authentik`);
+    throw error;
+  }
+}
+
+const sameJson = (have: unknown, want: unknown) => JSON.stringify(sortKeys(have)) === JSON.stringify(sortKeys(want));
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, item]) => [key, sortKeys(item)]),
+  );
+}
+
+/** The blueprint instance. Its path is the release file, and its context holds the values that differ per deployment. */
+async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): Promise<Json | undefined> {
+  const what = `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}"`;
+  const body = {
+    name: BLUEPRINT_INSTANCE_NAME,
+    path: BLUEPRINT_PATH,
+    enabled: true,
+    context: { public_url: publicUrl, slug: settings.sudoSlug, admin_group: settings.adminGroup },
+  };
+  const found = await guarded(`read ${what}`, () => ctx.find(`${INSTANCES}?page_size=200`, "name", body.name));
+
+  if (!found) return await guarded(`make ${what}`, () => ctx.write(`make ${what}`, "POST", INSTANCES, body));
+
+  const differs = (["path", "enabled", "context"] as const).filter((field) => !sameJson(found[field], body[field]));
+
+  if (differs.length === 0) {
+    ctx.log(`ok: ${what} is up to date`);
+    return found;
+  }
+
+  const change = Object.fromEntries(differs.map((field) => [field, body[field]]));
+  const text = `update ${what} (${differs.join(", ")})`;
+  await guarded(text, () => ctx.write(text, "PATCH", `${INSTANCES}${String(found.pk)}/`, change));
+  return found;
+}
+
+/** The service account. Authentik also makes an app password for it. That token does not work for the API, so it is not used. */
+async function ensureAccount(ctx: Ctx, name: string): Promise<Pk | undefined> {
+  const what = `the service account "${name}"`;
+  const found = await guarded(`read ${what}`, () => ctx.find("/api/v3/core/users/?page_size=200", "username", name));
+
+  if (found) {
+    ctx.log(`ok: ${what} exists`);
+    return found.pk;
+  }
+
+  const made = await guarded(`make ${what}`, () =>
+    ctx.write(`make ${what}`, "POST", "/api/v3/core/users/service_account/", {
+      name,
+      create_group: false,
+      expiring: false,
+    }),
+  );
+  return made?.user_pk as Pk | undefined;
+}
+
+/** The role of the account, with the account as its member. */
+async function ensureRole(ctx: Ctx, name: string, account: Pk | undefined): Promise<Json | undefined> {
+  const what = `the role "${name}"`;
+  const found = await guarded(`read ${what}`, () => ctx.find(`${ROLES}?page_size=200`, "name", name));
+  const role = found ?? (await guarded(`make ${what}`, () => ctx.write(`make ${what}`, "POST", ROLES, { name })));
+  if (found) ctx.log(`ok: ${what} exists`);
+  if (account === undefined) return role;
+
+  // The account is added when the role is new, or when the role lists its members and the account is not among them.
+  const members: unknown = found?.users;
+  const member = found !== undefined && !(Array.isArray(members) && !members.includes(account));
+  const text = `add the account to ${what}`;
+  if (member) ctx.log(`ok: the account is in ${what}`);
+  else if (role?.pk !== undefined || !ctx.apply)
+    await guarded(text, () => ctx.write(text, "POST", `${ROLES}${String(role?.pk)}/add_user/`, { pk: account }));
+  return role;
+}
+
+/**
+ * The objects that the view token must see: each object of the release model, and each object that a `match` of the
+ * model resolves through (the flow, the stages, the application and the admin group). Objects that do not exist yet
+ * are left out. A plan can be in that state.
+ */
+async function viewTargets(ctx: Ctx, settings: Settings, publicUrl: string): Promise<Target[]> {
+  const values = { slug: settings.sudoSlug, admin_group: settings.adminGroup, public_url: publicUrl };
+  const models = modelsByPath();
+  const targets = new Map<string, Target>();
+
+  const add = (path: string, json: Json | undefined, what: string) => {
+    const model = models.get(path);
+    if (!model) throw new Error(`the blueprint model has no model for ${path}`);
+    if (json?.pk !== undefined) targets.set(`${path}#${String(json.pk)}`, { model, pk: String(json.pk), what });
+  };
+
+  const named = async (reference: { path: string; key: string; value: string }) => {
+    const value = fill(reference.value, values);
+    const json = await guarded(`read ${value}`, () => ctx.find(listPath(reference.path), reference.key, value));
+    add(reference.path, json, `${reference.key} ${value}`);
+    return json;
+  };
+
+  for (const object of expectObjects()) {
+    if (object.key !== undefined && object.value !== undefined) {
+      await named({ path: object.path, key: object.key, value: object.value });
+      continue;
+    }
+
+    const wanted = await resolveMatch(object, named);
+    if (!wanted) continue;
+    const [[field, first]] = Object.entries(wanted.pks);
+    const listed = await guarded(`read ${object.path}`, () =>
+      ctx.call("GET", `${object.path}?${field}=${String(first)}&page_size=200`),
+    );
+    const found = listed?.results?.find((json) =>
+      Object.entries(wanted.all).every(([name, value]) => json[name] === value),
+    );
+    add(object.path, found, `${object.path} ${JSON.stringify(wanted.all)}`);
+  }
+
+  return [...targets.values()];
+}
+
+/** The `match` of an object with each reference replaced by the pk of the object that it names. `undefined` when one is missing. */
+async function resolveMatch(
+  object: Expected,
+  named: (reference: { path: string; key: string; value: string }) => Promise<Json | undefined>,
+): Promise<{ all: Record<string, unknown>; pks: Record<string, unknown> } | undefined> {
+  const all: Record<string, unknown> = {};
+  const pks: Record<string, unknown> = {};
+
+  for (const [field, value] of Object.entries(object.match ?? {})) {
+    if (typeof value !== "object") {
+      all[field] = value;
+      continue;
+    }
+
+    const json = await named(value);
+    if (json?.pk === undefined) return undefined;
+    all[field] = json.pk;
+    pks[field] = json.pk;
+  }
+
+  return Object.keys(pks).length > 0 ? { all, pks } : undefined;
+}
+
+/** Gives the role the view permission on each target. It asks first, so that a second run changes nothing. */
+async function ensureViewRights(ctx: Ctx, roleName: string, role: Json | undefined, targets: Target[]): Promise<void> {
+  if (role?.pk === undefined) {
+    // A plan: the role does not exist yet, so its rights cannot be read.
+    if (ctx.apply) ctx.problems.push(`the role "${roleName}" is missing after it was made`);
+    else await ctx.write(`give the role "${roleName}" view rights on the sudo objects`, "POST", ASSIGNED);
+    return;
+  }
+
+  for (const { model, pk, what } of targets) {
+    const permission = viewPermission(model);
+    const assigned = await guarded(`read the rights of the role "${roleName}"`, () =>
+      ctx.call("GET", `${ASSIGNED}?model=${model}&object_pk=${encodeURIComponent(pk)}`),
+    );
+    const entry = assigned?.results?.find((json) => json.role_pk === role.pk);
+    const has = Array.isArray(entry?.object_permissions)
+      ? (entry.object_permissions as { codename?: string }[]).some((item) => item.codename === permission.split(".")[1])
+      : false;
+    if (has) continue;
+
+    const text = `let the role "${roleName}" view ${what}`;
+    await guarded(text, () =>
+      ctx.write(text, "POST", `${ASSIGNED}${String(role.pk)}/assign/`, {
+        permissions: [permission],
+        model,
+        object_pk: pk,
+      }),
+    );
+  }
+}
+
+/** The API token of the account. Authentik shows the key on request, so it is read once, right after the creation. */
+async function ensureToken(ctx: Ctx, identifier: string, account: Pk | undefined): Promise<string | undefined> {
+  const what = `the API token "${identifier}"`;
+  const found = await guarded(`read ${what}`, () =>
+    ctx.find("/api/v3/core/tokens/?page_size=200", "identifier", identifier),
+  );
+
+  if (found) {
+    if (found.intent !== undefined && found.intent !== "api")
+      ctx.problems.push(
+        `${what} exists, but it is not an API token. Delete it in authentik, and the setup makes a new one`,
+      );
+    else ctx.log(`ok: ${what} exists`);
+    return undefined;
+  }
+
+  await guarded(`make ${what}`, () =>
+    ctx.write(`make ${what}`, "POST", "/api/v3/core/tokens/", {
+      identifier,
+      intent: "api",
+      user: account,
+      expiring: false,
+      description: "Reads the sudo objects, for the update of a node. It can view only.",
+    }),
+  );
+  if (!ctx.apply) return undefined;
+  const reply = await guarded(`read the key of ${what}`, () =>
+    ctx.call("GET", `/api/v3/core/tokens/${encodeURIComponent(identifier)}/view_key/`),
+  );
+  const key = reply?.key;
+  if (typeof key !== "string") ctx.problems.push(`${what} was made, but authentik gave no key`);
+  return typeof key === "string" ? key : undefined;
+}
+
+/**
+ * Makes the blueprint instance, the service account `<slug>-updater`, its role with view rights and its API token.
+ * It returns the key only when it made the token. A second run changes nothing.
+ */
+export async function ensureUpdaterAccess(ctx: Ctx, settings: Settings, publicUrl: string): Promise<UpdaterResult> {
+  const instance = await ensureInstance(ctx, settings, publicUrl);
+  const name = `${settings.sudoSlug}-updater`;
+  const account = await ensureAccount(ctx, name);
+  const role = await ensureRole(ctx, name, account);
+  const targets = await viewTargets(ctx, settings, publicUrl);
+  if (instance?.pk !== undefined)
+    targets.push({
+      model: INSTANCE_MODEL,
+      pk: String(instance.pk),
+      what: `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}"`,
+    });
+  await ensureViewRights(ctx, name, role, targets);
+  const token = await ensureToken(ctx, name, account);
+  return {
+    ...(token ? { token } : {}),
+    ...(instance?.pk !== undefined ? { instance: String(instance.pk) } : {}),
+  };
+}
