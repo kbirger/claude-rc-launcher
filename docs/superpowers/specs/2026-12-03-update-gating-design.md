@@ -31,6 +31,10 @@ Not goals: a lock in the CLI or in the hub update routes, and markers on release
 - `cliff.toml` must keep a marked commit that has a skipped type, for example `chore`.
 - A `!` without a footer still counts as breaking. The section then shows the commit subject.
 
+## Targets
+
+Added after the first build. `MANUAL-UPDATE-HUB` and `MANUAL-UPDATE-NODE` lock only the hub or only the nodes. Their headings are `### Manual update (hub)` and `### Manual update (node)`, and the server flags are `manualHub` and `manualNode`.
+
 ## Server
 
 `/api/release-notes` also returns `breaking` and `manual`. A flag is true only if a release in the range has the matching heading line. Words in a commit subject do not count. A heading that a maintainer types into a GitHub release also counts.
@@ -40,7 +44,7 @@ Not goals: a lock in the CLI or in the hub update routes, and markers on release
 - Each pending update checks its own range. The hub range goes from the hub version to the latest release. A node range goes from the node version to the hub version. If the client is older than the service, the range starts at the client version.
 - Each update is one row with a badge and one button. Changed after the first screenshots: the steps are in a dialog, not on the page.
 - The dialog shows only the two step sections of each release, and links the full notes. The server sends them as `breakingSteps` and `manualSteps`.
-- `manual` wins over `breaking`. The locked dialog shows the command `claude-rc node update`, to run on that machine, and has no update button.
+- `manual` wins over `breaking`. The locked dialog has no update button and no fixed command: the steps carry every command.
 - While the notes load, the button is disabled.
 - If the notes are incomplete or cannot be loaded, the dialog needs a tick. A flag that the server did find still applies.
 - Long steps must be scrolled to the end before the tick works.

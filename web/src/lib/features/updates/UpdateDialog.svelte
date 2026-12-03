@@ -16,6 +16,7 @@
     gate,
     releases,
     to,
+    hub,
     onconfirm,
     onclose,
   }: {
@@ -24,21 +25,24 @@
     gate: Gate;
     releases: ReleaseNote[];
     to: string;
+    /** The hub and the nodes have their own manual steps. */
+    hub: boolean;
     /** Absent when the user cannot run updates. */ onconfirm?: () => void;
     onclose: () => void;
   } = $props();
 
-  const COMMAND = "claude-rc node update";
   let ticked = $state(false);
   let atEnd = $state(false);
-  let copied = $state(false);
 
-  // Only the two step sections, not the whole notes of each release.
+  // Only the step sections for this machine, not the whole notes of each release.
   const steps = $derived(
     releases.flatMap((release) => {
       const body = [
         release.breakingSteps && `**Breaking changes**\n\n${release.breakingSteps}`,
         release.manualSteps && `**Manual update**\n\n${release.manualSteps}`,
+        hub
+          ? release.manualHubSteps && `**Manual update (hub)**\n\n${release.manualHubSteps}`
+          : release.manualNodeSteps && `**Manual update (node)**\n\n${release.manualNodeSteps}`,
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -59,15 +63,6 @@
       node.removeEventListener("scroll", check);
     };
   }
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(COMMAND);
-      copied = true;
-    } catch {
-      copied = false;
-    }
-  }
 </script>
 
 <Dialog.Root open onOpenChange={(open) => !open && onclose()}>
@@ -76,7 +71,7 @@
       <Dialog.Title>{title}</Dialog.Title>
       <Dialog.Description>
         {#if gate === "locked"}
-          This update needs manual steps. Do them, then run the command on that machine.
+          This update needs manual steps. Do them on that machine.
         {:else if gate === "unknown"}
           The release notes are not available. Read them on the release page before you update.
         {:else}
@@ -88,13 +83,6 @@
     {#if steps.length}
       <div data-steps class="grid min-h-0 gap-3 overflow-y-auto rounded-lg border p-3" {@attach measure}>
         <NotesList releases={steps} />
-      </div>
-    {/if}
-
-    {#if gate === "locked"}
-      <div class="flex items-center justify-between gap-2 rounded-lg bg-muted p-2">
-        <code class="[overflow-wrap:anywhere]">{COMMAND}</code>
-        <Button variant="ghost" size="sm" onclick={copy}>{copied ? "Copied" : "Copy"}</Button>
       </div>
     {/if}
 

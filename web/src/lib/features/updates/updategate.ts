@@ -13,11 +13,11 @@ export function pendingRange(host: HostInfo, target: string): Range | undefined 
   return from ? { from, to: target } : undefined;
 }
 
-export function gateOf(range: Range | undefined, query: { data?: ReleaseNotes; isError: boolean }): Gate {
+export function gateOf(range: Range | undefined, id: string, query: { data?: ReleaseNotes; isError: boolean }): Gate {
   if (!range) return "unknown";
   const notes = query.data;
   if (!notes) return query.isError ? "unknown" : "loading";
-  if (notes.manual) return "locked";
+  if (notes.manual || (id === "local" ? notes.manualHub : notes.manualNode)) return "locked";
   if (notes.breaking) return "review";
   return notes.complete ? "open" : "unknown";
 }

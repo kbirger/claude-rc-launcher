@@ -27,11 +27,15 @@ const notes = (over: Partial<ReleaseNotes> = {}, body = "do the step"): ReleaseN
       publishedAt: "2026-11-12T10:00:00Z",
       ...(over.breaking ? { breakingSteps: body } : {}),
       ...(over.manual ? { manualSteps: body } : {}),
+      ...(over.manualHub ? { manualHubSteps: "hub only step" } : {}),
+      ...(over.manualNode ? { manualNodeSteps: "node only step" } : {}),
     },
   ],
   complete: true,
   breaking: false,
   manual: false,
+  manualHub: false,
+  manualNode: false,
   ...over,
 });
 const hub = (target = "1.3.0"): HostInfo => ({
@@ -147,12 +151,12 @@ test("long steps must be scrolled to the end before the tick works", async () =>
   height.mockRestore();
 });
 
-test("manual: the dialog has the command, no tick and no update button", async () => {
+test("manual: the dialog has no tick and no update button", async () => {
   answer = async () => notes({ manual: true, breaking: true });
   show([hub()]);
   await openDialog("See steps");
-  expect(dialog()!.textContent).toContain("claude-rc node update");
-  expect(inDialog("Copy")).toBeDefined();
+  await settle(() => expect(dialog()!.textContent).toContain("do the step"));
+  expect(dialog()!.textContent).not.toContain("claude-rc node update");
   expect(tickBox()).toBeNull();
   expect(inDialog("Update hub")).toBeUndefined();
 });
@@ -219,4 +223,18 @@ test("a dialog for missing notes starts over when the notes load with breaking c
   await settle(() => expect(document.body.textContent).toContain("do the step"));
   expect(tickBox()?.getAttribute("aria-checked") ?? "false").toBe("false");
   focusManager.setFocused(undefined);
+});
+
+test("a node dialog shows the node steps and not the hub steps", async () => {
+  answer = async () => notes({ manualHub: true, manualNode: true });
+  show([currentHub, node("n1", "1.0.0")]);
+  await openDialog("See steps");
+  await settle(() => expect(dialog()!.textContent).toContain("node only step"));
+  expect(dialog()!.textContent).not.toContain("hub only step");
+});
+
+test("a hub step does not lock a node", async () => {
+  answer = async () => notes({ manualHub: true });
+  show([currentHub, node("n1", "1.0.0")]);
+  await settle(() => expect(button("Update to 1.2.0").disabled).toBe(false));
 });

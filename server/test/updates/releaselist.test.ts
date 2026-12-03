@@ -46,6 +46,16 @@ function setup(releases: Rel[] | Error = four) {
 }
 
 describe("createReleaseList", () => {
+  test("hub and node headings set their own flags and steps", async () => {
+    const releaseNotes = await setup([
+      { tag_name: "v0.22.1", body: "### Manual update (hub)\r\n- on the hub." },
+      { tag_name: "v0.22.0", body: "" },
+    ]).list.between("0.22.0", "0.22.1");
+    expect(releaseNotes).toMatchObject({ manual: false, manualHub: true, manualNode: false });
+    expect(releaseNotes.releases[0]).toMatchObject({ manualHubSteps: "on the hub." });
+    expect(releaseNotes.releases[0]).not.toHaveProperty("manualSteps");
+  });
+
   test("each release carries its step sections as paragraphs, without the other sections", async () => {
     const releaseNotes = await setup([
       {
@@ -73,7 +83,7 @@ describe("createReleaseList", () => {
       { tag_name: "v0.22.1", body: "- about ### Manual update\n  ### Breaking changes" },
       { tag_name: "v0.22.0", body: "### Manual update" },
     ]).list.between("0.22.0", "0.22.1");
-    expect(releaseNotes).toMatchObject({ breaking: false, manual: false });
+    expect(releaseNotes).toMatchObject({ breaking: false, manual: false, manualHub: false, manualNode: false });
   });
   test("an incomplete range keeps the flags it found", async () => {
     const releaseNotes = await setup([{ tag_name: "v0.22.1", body: "### Manual update" }]).list.between(
@@ -108,6 +118,8 @@ describe("createReleaseList", () => {
       complete: true,
       breaking: false,
       manual: false,
+      manualHub: false,
+      manualNode: false,
     });
   });
 
@@ -117,6 +129,8 @@ describe("createReleaseList", () => {
       complete: false,
       breaking: false,
       manual: false,
+      manualHub: false,
+      manualNode: false,
     });
   });
 
@@ -133,12 +147,16 @@ describe("createReleaseList", () => {
       complete: true,
       breaking: false,
       manual: false,
+      manualHub: false,
+      manualNode: false,
     });
     expect(await harness.list.between("0.22.0", "dev")).toEqual({
       releases: [],
       complete: true,
       breaking: false,
       manual: false,
+      manualHub: false,
+      manualNode: false,
     });
   });
 
@@ -150,7 +168,14 @@ describe("createReleaseList", () => {
 
   test("the notes between a test build and an older release are empty", async () => {
     const releaseNotes = await setup().list.between("0.22.4-test.ssh.5bf4ca1", "0.22.3");
-    expect(releaseNotes).toEqual({ releases: [], complete: true, breaking: false, manual: false });
+    expect(releaseNotes).toEqual({
+      releases: [],
+      complete: true,
+      breaking: false,
+      manual: false,
+      manualHub: false,
+      manualNode: false,
+    });
   });
 
   test("skips drafts and prereleases", async () => {
@@ -189,6 +214,8 @@ describe("createReleaseList", () => {
       complete: false,
       breaking: false,
       manual: false,
+      manualHub: false,
+      manualNode: false,
     });
   });
 
@@ -205,12 +232,16 @@ describe("createReleaseList", () => {
       complete: true,
       breaking: false,
       manual: false,
+      manualHub: false,
+      manualNode: false,
     });
     expect(await harness.list.between("0.24.0", "0.23.0")).toEqual({
       releases: [],
       complete: true,
       breaking: false,
       manual: false,
+      manualHub: false,
+      manualNode: false,
     });
     expect(harness.urls.length).toBe(0);
     const down = setup(new Error("offline"));
@@ -219,6 +250,8 @@ describe("createReleaseList", () => {
       complete: true,
       breaking: false,
       manual: false,
+      manualHub: false,
+      manualNode: false,
     });
     expect(down.urls.length).toBe(0);
   });

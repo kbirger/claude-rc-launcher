@@ -110,7 +110,7 @@
     Object.fromEntries(
       pending.map((entry) => {
         const query = results[entry.key];
-        const gate: Gate = gateOf(entry.range, { data: query?.data, isError: query?.isError ?? false });
+        const gate: Gate = gateOf(entry.range, entry.id, { data: query?.data, isError: query?.isError ?? false });
         // A tick confirms what the page showed. Another gate or other releases need a new one.
         const releases = query?.data?.releases ?? [];
         const key = `${entry.key}:${gate}:${releases.map((release) => release.version).join(",")}`;
@@ -388,6 +388,7 @@
       action={label}
       gate={entry.gate}
       releases={entry.releases}
+      hub={review.id === "local"}
       to={review.target}
       onconfirm={canRun ? confirmReview : undefined}
       onclose={() => (reviewing = undefined)}

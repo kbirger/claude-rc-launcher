@@ -147,4 +147,23 @@ describe("cliff.toml", () => {
     const out = notes("Move it\n\nBREAKING CHANGE: moved.\nMANUAL-UPDATE: run it.");
     expect(out).toContain("### Breaking changes\n- moved.\n\n### Manual update\n- run it.\n");
   });
+
+  test("hub and node footers get their own sections", () => {
+    const out = notes(
+      "chore: a\n\nMANUAL-UPDATE-HUB: on the hub.\nManual-Update-Node: on a node.\nMANUAL-UPDATE: on both.",
+    );
+    expect(out).toContain("### Manual update\n- on both.\n");
+    expect(out).toContain("### Manual update (hub)\n- on the hub.\n");
+    expect(out).toContain("### Manual update (node)\n- on a node.\n");
+    expect(out).toContain("### Other");
+  });
+
+  test("a subject without a type keeps every hub and node footer", () => {
+    const out = notes(
+      "Move it\n\n* a\n\nManual-Update-Hub: hub one.\n\n* b\n\nMANUAL-UPDATE-HUB: hub two.\nMANUAL-UPDATE-NODE: node one.",
+    );
+    expect(out).toContain("### Manual update (hub)\n- hub one.\n- hub two.\n");
+    expect(out).toContain("### Manual update (node)\n- node one.\n");
+    expect(out).not.toContain("### Manual update\n");
+  });
 });

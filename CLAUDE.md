@@ -52,7 +52,7 @@ Footers in commit messages control the update buttons of the web UI. See `docs/d
 
 - A breaking commit has a `BREAKING CHANGE:` footer that says what broke and lists the steps. A breaking pull request also has `!` in its title.
 - A commit has a `MANUAL-UPDATE:` footer, with the steps, when the web UI must not run the update.
-- `MANUAL-UPDATE` steps are complete from start to finish. Include every command, also the final update command. Say which machines each step is for.
+- `MANUAL-UPDATE` steps are complete from start to finish. Include every command, also the final update command. Use `MANUAL-UPDATE-HUB:` for the hub only, `MANUAL-UPDATE-NODE:` for the nodes only, and `MANUAL-UPDATE:` for both.
 - The footer text ends at a blank line followed by `* `. Use numbered or `-` lists in the steps.
 - Inside a footer, do not start a line with `Word: ` or `Word #`. Such a line starts a new footer.
 

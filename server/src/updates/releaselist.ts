@@ -11,14 +11,20 @@ export interface ReleaseNote {
   breakingSteps?: string;
   /** The same for the `Manual update` heading. */
   manualSteps?: string;
+  /** Manual steps for the hub only, and for the nodes only. */
+  manualHubSteps?: string;
+  manualNodeSteps?: string;
 }
 export interface ReleaseNotes {
   releases: ReleaseNote[];
   complete: boolean;
   /** A release in the range has the `Breaking changes` heading. */
   breaking: boolean;
-  /** A release in the range has the `Manual update` heading. */
+  /** A release in the range has the `Manual update` heading, for every machine. */
   manual: boolean;
+  /** The same for `Manual update (hub)` and `Manual update (node)`. */
+  manualHub: boolean;
+  manualNode: boolean;
 }
 
 const DEFAULT_TTL_MS = 300_000;
@@ -26,7 +32,9 @@ const DEFAULT_TTL_MS = 300_000;
 // The headings that cliff.toml writes. Only a whole line counts, so a commit subject cannot set a flag.
 const BREAKING_HEADING = /^### Breaking changes[ \t]*\r?$/m;
 const MANUAL_HEADING = /^### Manual update[ \t]*\r?$/m;
-const noFlags = { breaking: false, manual: false };
+const MANUAL_HUB_HEADING = /^### Manual update \(hub\)[ \t]*\r?$/m;
+const MANUAL_NODE_HEADING = /^### Manual update \(node\)[ \t]*\r?$/m;
+const noFlags = { breaking: false, manual: false, manualHub: false, manualNode: false };
 
 /**
  * The text of one section, up to the next heading. The list level that cliff.toml adds is removed, so that numbered
@@ -46,13 +54,18 @@ function section(body: string, heading: RegExp): string | undefined {
 }
 
 function withSteps(release: ReleaseNote): ReleaseNote {
-  const breakingSteps = section(release.body, BREAKING_HEADING);
-  const manualSteps = section(release.body, MANUAL_HEADING);
-  return {
-    ...release,
-    ...(breakingSteps === undefined ? {} : { breakingSteps }),
-    ...(manualSteps === undefined ? {} : { manualSteps }),
-  };
+  const found = (
+    [
+      ["breakingSteps", BREAKING_HEADING],
+      ["manualSteps", MANUAL_HEADING],
+      ["manualHubSteps", MANUAL_HUB_HEADING],
+      ["manualNodeSteps", MANUAL_NODE_HEADING],
+    ] as const
+  ).flatMap(([key, heading]) => {
+    const steps = section(release.body, heading);
+    return steps === undefined ? [] : [[key, steps] as const];
+  });
+  return { ...release, ...Object.fromEntries(found) };
 }
 
 /**
@@ -193,6 +206,8 @@ export function createReleaseList(options: {
           complete,
           breaking: has(BREAKING_HEADING),
           manual: has(MANUAL_HEADING),
+          manualHub: has(MANUAL_HUB_HEADING),
+          manualNode: has(MANUAL_NODE_HEADING),
         };
       } catch {
         return { releases: [], complete: false, ...noFlags };

@@ -46,6 +46,8 @@ describe("GET /api/release-notes", () => {
     complete: true,
     breaking: false,
     manual: false,
+    manualHub: false,
+    manualNode: false,
   };
   const withList = (releaseList?: ReturnType<typeof createReleaseList>) =>
     createApp({

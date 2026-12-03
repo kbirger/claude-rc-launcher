@@ -67,10 +67,10 @@ Before an update, the page reads the release notes between the running version a
 | The notes have | What the row of the update shows |
 |---|---|
 | A `Breaking changes` section | `Review and update`. The dialog shows the steps. The update button works after you tick `I read the steps`. |
-| A `Manual update` section | `See steps`. The dialog has the steps and the command `claude-rc node update`. It has no update button. |
+| A `Manual update` section | `See steps`. The dialog has the steps. It has no update button. |
 | Neither section | The update button works at once. |
 
-The dialog shows only these two sections of each release, with a link to the full notes. For long steps, the tick works after you scroll to the end. If the page cannot read all the notes, the row shows `Notes unavailable`, and the dialog links the release page and needs the tick. While the notes load, the button is disabled. `Update all nodes` works only if no node needs a review or a manual update. The page names the node that blocks it. The page does not save a tick.
+A `Manual update (hub)` section locks only the hub, and `Manual update (node)` locks only the nodes. The dialog shows only the sections for its machine, with a link to the full notes. For long steps, the tick works after you scroll to the end. If the page cannot read all the notes, the row shows `Notes unavailable`, and the dialog links the release page and needs the tick. While the notes load, the button is disabled. `Update all nodes` works only if no node needs a review or a manual update. The page names the node that blocks it. The page does not save a tick.
 
 The lock is only in the web UI. The `claude-rc` update commands do not read the notes. The running hub does this check, so it starts after you install a release that has it.
 

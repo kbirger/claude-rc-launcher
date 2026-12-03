@@ -3,15 +3,39 @@ header = ""
 body = """
 {% set_global breaking = [] %}\
 {% set_global manual = [] %}\
-{% for commit in commits %}{% if commit.breaking %}{% set_global breaking = breaking | concat(with=commit.breaking_description) %}{% endif %}{% if not commit.conventional %}{% set parts = commit.message | split(pat="\nBREAKING CHANGE: ") %}{% if parts | length > 1 %}{% set_global breaking = breaking | concat(with=parts.1 | split(pat="\nMANUAL-UPDATE: ") | first) %}{% endif %}{% set parts = commit.message | split(pat="\nMANUAL-UPDATE: ") %}{% if parts | length > 1 %}{% set_global manual = manual | concat(with=parts.1 | split(pat="\nBREAKING CHANGE: ") | first) %}{% endif %}{% endif %}{% endfor %}\
+{% set_global hub = [] %}\
+{% set_global node = [] %}\
+{% for commit in commits %}\
+{% if commit.breaking %}{% set_global breaking = breaking | concat(with=commit.breaking_description) %}{% endif %}\
+{% for footer in commit.footers | default(value=[]) %}{% set token = footer.token | upper %}\
+{% if token == "MANUAL-UPDATE" %}{% set_global manual = manual | concat(with=footer.value) %}{% endif %}\
+{% if token == "MANUAL-UPDATE-HUB" %}{% set_global hub = hub | concat(with=footer.value) %}{% endif %}\
+{% if token == "MANUAL-UPDATE-NODE" %}{% set_global node = node | concat(with=footer.value) %}{% endif %}\
+{% endfor %}\
+{% if not commit.conventional %}\
+{% for part in commit.message | split(pat="\nBREAKING CHANGE: ") | slice(start=1) %}{% set_global breaking = breaking | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE") | first) %}{% endfor %}\
+{% for part in commit.message | split(pat="\nMANUAL-UPDATE: ") | slice(start=1) %}{% set_global manual = manual | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE") | first) %}{% endfor %}\
+{% for part in commit.message | split(pat="\nMANUAL-UPDATE-HUB: ") | slice(start=1) %}{% set_global hub = hub | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE") | first) %}{% endfor %}\
+{% for part in commit.message | split(pat="\nMANUAL-UPDATE-NODE: ") | slice(start=1) %}{% set_global node = node | concat(with=part | split(pat="\nBREAKING CHANGE: ") | first | split(pat="\nMANUAL-UPDATE") | first) %}{% endfor %}\
+{% endif %}\
+{% endfor %}\
 {% if breaking %}### Breaking changes
 {% for step in breaking %}\
 - {{ step | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
 {% endfor %}
 {% endif %}\
-{% for commit in commits %}{% for footer in commit.footers | default(value=[]) %}{% if footer.token | upper == "MANUAL-UPDATE" %}{% set_global manual = manual | concat(with=footer.value) %}{% endif %}{% endfor %}{% endfor %}\
 {% if manual %}### Manual update
 {% for step in manual %}\
+- {{ step | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
+{% endfor %}
+{% endif %}\
+{% if hub %}### Manual update (hub)
+{% for step in hub %}\
+- {{ step | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
+{% endfor %}
+{% endif %}\
+{% if node %}### Manual update (node)
+{% for step in node %}\
 - {{ step | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
 {% endfor %}
 {% endif %}\
@@ -36,6 +60,8 @@ commit_preprocessors = [
   { pattern = '\r', replace = "" },
   # The template looks for this spelling in a commit without a type.
   { pattern = '(?im)^manual-update: ', replace = "MANUAL-UPDATE: " },
+  { pattern = '(?im)^manual-update-hub: ', replace = "MANUAL-UPDATE-HUB: " },
+  { pattern = '(?im)^manual-update-node: ', replace = "MANUAL-UPDATE-NODE: " },
   { pattern = '\(#(\d+)\)', replace = '([#${1}](https://github.com/kbirger/claude-rc-launcher/pull/${1}))' },
 ]
 commit_parsers = [
@@ -46,7 +72,7 @@ commit_parsers = [
   { footer = "^(?i)manual-update", group = "<!-- 3 -->Other" },
   { footer = "^BREAKING[ -]CHANGE", group = "<!-- 3 -->Other" },
   { message = '^\w+(\([^)]*\))?!:', group = "<!-- 3 -->Other" },
-  { message = '(?m)^(MANUAL-UPDATE|BREAKING[ -]CHANGE): ', group = "<!-- 3 -->Other" },
+  { message = '(?m)^(MANUAL-UPDATE(-HUB|-NODE)?|BREAKING[ -]CHANGE): ', group = "<!-- 3 -->Other" },
   { message = "^(docs|test|chore|ci|build|style)", skip = true },
   { message = ".*", group = "<!-- 3 -->Other" },
 ]
