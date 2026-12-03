@@ -203,7 +203,12 @@ func runStartChild() {
 		os.Exit(1)
 	}
 	env := buildEnv(target, "/bin/sh", "/usr/bin:/bin", "xterm")
-	err = startApproved(req, creds{uid: uid, gid: gid, groups: groups, name: target.Username}, env)
+	// A test can run another program than argv[0], as the resolved path does after a link.
+	prog := req.Argv[0]
+	if p := os.Getenv("ELEVATE_TEST_PROG"); p != "" {
+		prog = p
+	}
+	err = startApproved(req, prog, req.Cwd, creds{uid: uid, gid: gid, groups: groups, name: target.Username}, env)
 	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
 }
@@ -305,6 +310,25 @@ func TestStartApproved(t *testing.T) {
 		}
 	}
 
+	// The program that runs is the resolved one, and argv[0] stays what the owner approved. Here argv[0] is a path
+	// that does not exist, so the run proves that the exec used the resolved path.
+	t.Run("runs the resolved program", func(t *testing.T) {
+		self, err := user.LookupId(strconv.Itoa(os.Geteuid()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(dir, "no-such-link")
+		req := Request{V: 1, Node: "n1", User: "u", Runas: self.Username, Cwd: cwd,
+			Argv: []string{link, "__print__"}, Rand: "x", Exp: 1}
+		out, code := startChild(t, req, self, append([]string{"ELEVATE_TEST_PROG=" + bin}, parent...))
+		if code != 0 {
+			t.Fatalf("code %d, output %q", code, out)
+		}
+		args, _, _, _ := parsePrinted(out)
+		if want := []string{link, "__print__"}; !reflect.DeepEqual(args, want) {
+			t.Fatalf("argv %v, want %v", args, want)
+		}
+	})
 	t.Run("current user, no switch", func(t *testing.T) {
 		self, err := user.LookupId(strconv.Itoa(os.Geteuid()))
 		if err != nil {

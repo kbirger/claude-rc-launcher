@@ -47,7 +47,8 @@ func runMode(token string, stderr io.Writer) int {
 
 	// Refuse a program or folder that a user other than root can change. This is before the claim, so a refusal
 	// does not use up the ticket.
-	if err := checkRequestPaths(req); err != nil {
+	prog, cwd, err := checkRequestPaths(req)
+	if err != nil {
 		return fail(stderr, "%v", err)
 	}
 
@@ -73,7 +74,7 @@ func runMode(token string, stderr io.Writer) int {
 		return fail(stderr, "cannot write the audit line: %v", err)
 	}
 
-	err = startApproved(req, creds{uid: uid, gid: gid, groups: groups, name: target.Username}, env)
+	err = startApproved(req, prog, cwd, creds{uid: uid, gid: gid, groups: groups, name: target.Username}, env)
 	return fail(stderr, "%v", err)
 }
 
@@ -85,8 +86,10 @@ type creds struct {
 
 // startApproved switches to the run-as user (only when that user differs from
 // the current effective user), changes to the folder and replaces the process
-// with the command, which gets exactly env. It returns only on failure.
-func startApproved(req Request, c creds, env []string) error {
+// with the command, which gets exactly env. prog and cwd are the resolved program and folder that
+// checkRequestPaths returned. The process runs prog but gets req.Argv as its arguments, so argv[0] stays the path
+// that the owner approved. It returns only on failure.
+func startApproved(req Request, prog, cwd string, c creds, env []string) error {
 	if c.uid != os.Geteuid() {
 		if err := syscall.Setgroups(c.groups); err != nil {
 			return fmt.Errorf("cannot set groups: %v", err)
@@ -101,7 +104,7 @@ func startApproved(req Request, c creds, env []string) error {
 			return fmt.Errorf("cannot switch to %s", c.name)
 		}
 	}
-	if err := os.Chdir(req.Cwd); err != nil {
+	if err := os.Chdir(cwd); err != nil {
 		return fmt.Errorf("cannot change to %s: %v", req.Cwd, err)
 	}
 	// The approved command must not read the caller's standard input.
@@ -117,7 +120,7 @@ func startApproved(req Request, c creds, env []string) error {
 		}
 		syscall.Close(null)
 	}
-	if err := syscall.Exec(req.Argv[0], req.Argv, env); err != nil {
+	if err := syscall.Exec(prog, req.Argv, env); err != nil {
 		return fmt.Errorf("cannot run %s: %v", req.Argv[0], err)
 	}
 	return nil
