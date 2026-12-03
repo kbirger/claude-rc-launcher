@@ -11,6 +11,12 @@
  * are written `{slug}`, `{public_url}` and `{admin_group}`. The YAML turns them into `!Format` and `!Context`, with the
  * defaults of `CONTEXT_DEFAULTS`. In `expect.json` they stay as written, and the reader fills them in from the same context.
  *
+ * Placeholders in `expect.json`: the reader (`server/src/platform/linux/ReadBack.ts`) fills `{slug}`, `{admin_group}` and
+ * `{public_url}` from the instance context in exactly these strings, and only when the string is one line:
+ * the `value` of an object, the `value` of every reference (in `match` and in `refs`), and each string in `fields`.
+ * A string with a newline (an expression) is compared as written, with no filling. A `match` entry that is not a
+ * reference is compared as written. Keep any new placeholder to those places, or change the reader with it.
+ *
  * Lookup convention of `expect.json` (read by the compare step with GET calls only):
  *  - Every object has `path`, the API list path. `fields` holds the plain values that the blueprint sets on the object.
  *  - An object with one name or slug has `key` and `value`: find it in the list with `?<key>=<value>`.

@@ -502,7 +502,7 @@ describe("[authentik_blueprint]", () => {
     authentik_blueprint: {
       folder: "/opt/authentik/blueprints/claude-rc",
       url: "https://auth.example.com",
-      token_file: "updater.token",
+      token_file: "/etc/claude-rc-launcher/updater.token",
       ...record,
     },
   });
@@ -511,12 +511,31 @@ describe("[authentik_blueprint]", () => {
   test("absent means the node does not touch authentik", () => {
     expect(parseConfig(base(), io, linux).authentik).toBeUndefined();
   });
-  test("parses the folder, the url and the token from the file", () => {
+  test("parses the folder, the url and the path of the token file, and holds no token", () => {
     expect(parseConfig(table(), io, linux).authentik).toEqual({
       folder: "/opt/authentik/blueprints/claude-rc",
       url: "https://auth.example.com",
-      token: "x".repeat(40),
+      tokenFile: "/etc/claude-rc-launcher/updater.token",
     });
+  });
+  test("an unreadable token file does not stop the config", () => {
+    const reads: string[] = [];
+
+    const failing: ConfigIo = {
+      readFile: (file) => {
+        reads.push(file);
+        if (file === "/etc/claude-rc-launcher/updater.token") throw new Error("cannot read: file not found");
+        return "x".repeat(40);
+      },
+    };
+
+    expect(parseConfig(table(), failing, linux).authentik?.tokenFile).toBe("/etc/claude-rc-launcher/updater.token");
+    expect(reads).not.toContain("/etc/claude-rc-launcher/updater.token");
+  });
+  test("a relative token_file is a problem", () => {
+    expect(problems(table({ token_file: "updater.token" }))).toContain(
+      "authentik_blueprint.token_file must be an absolute path",
+    );
   });
   test("it is allowed in node mode", () => {
     const record = table().authentik_blueprint;

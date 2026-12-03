@@ -51,6 +51,8 @@ export interface ExpectFile {
 /** The machine, so that tests need no disk and no network. */
 export interface BlueprintIo {
   readFile(file: string): Uint8Array;
+  /** Throws when the file may be read by group or others. Used for the token file. Without it, the mode is not checked. */
+  assertOwnerOnly?(file: string): void;
   writeFile(file: string, data: Uint8Array, mode: number): void;
   rename(from: string, to: string): void;
   remove(file: string): void;
@@ -106,9 +108,19 @@ export async function applyBlueprint(
   const target = path.join(settings.folder, BLUEPRINT_FILE);
   const hash = blueprintHash(yaml);
   let wrote = false;
+  let token: string;
 
   try {
-    if (settings.token.trim() === "") return failed("the authentik token is empty");
+    // Read here, not at config load, so that a bad token file shows in this result and does not stop the agent.
+    try {
+      io.assertOwnerOnly?.(settings.tokenFile);
+      token = new TextDecoder().decode(io.readFile(settings.tokenFile)).trim();
+    } catch (error) {
+      return failed(`the authentik token file ${settings.tokenFile} cannot be used: ${message(error)}`);
+    }
+
+    if (token === "") return failed(`the authentik token file ${settings.tokenFile} is empty`);
+
     if (!io.exists(settings.folder))
       return failed(
         `the authentik blueprint folder ${settings.folder} does not exist, so the blueprint was not written`,
@@ -153,7 +165,7 @@ export async function applyBlueprint(
     // Every call of this poll shares one signal, so a hung authentik cannot hold the update past the limit.
     const bounded = ((input: string | URL | Request, init?: RequestInit) =>
       io.fetch(input, { ...init, signal })) as typeof fetch;
-    const ctx = makeCtx({ url: settings.url, token: settings.token, apply: false, fetch: bounded, log: () => {} });
+    const ctx = makeCtx({ url: settings.url, token, apply: false, fetch: bounded, log: () => {} });
 
     try {
       const problem = await new ReadBack(ctx, hash, expect).problem();
@@ -165,6 +177,12 @@ export async function applyBlueprint(
 
       reason = problem;
     } catch (error) {
+      // A refused token stays refused, so there is no use in polling for 90 seconds.
+      const code = (error as { status?: unknown }).status;
+      if (code === 401 || code === 403)
+        return failed(
+          `the view token was refused (HTTP ${code}). Check the token in ${settings.tokenFile}: ${message(error)}`,
+        );
       reason = `authentik did not answer: ${message(error)}`;
     }
 

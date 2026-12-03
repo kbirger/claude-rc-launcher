@@ -776,7 +776,11 @@ describe("createServiceUpdater hooks", () => {
 });
 
 describe("createServiceUpdater authentik", () => {
-  const SETTINGS = { folder: "/opt/authentik/blueprints/claude-rc", url: "https://auth.example.com", token: "view" };
+  const SETTINGS = {
+    folder: "/opt/authentik/blueprints/claude-rc",
+    url: "https://auth.example.com",
+    tokenFile: "/etc/claude-rc-launcher/updater.token",
+  };
 
   const stepsOf = () => {
     const steps: string[] = [];
@@ -785,7 +789,8 @@ describe("createServiceUpdater authentik", () => {
 
   /** A blueprint io whose authentik never answers, with the folder present or not. */
   const blueprintIo = (written: string[], folder = true): BlueprintIo => ({
-    readFile: () => {
+    readFile: (file) => {
+      if (file === SETTINGS.tokenFile) return enc("view\n");
       throw new Error("ENOENT");
     },
     writeFile: (file) => void written.push(file),
