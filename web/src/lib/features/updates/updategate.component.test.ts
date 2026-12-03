@@ -154,6 +154,7 @@ test("a new target clears the tick", async () => {
 
 test("a tick for missing notes does not count after the notes load with breaking changes", async () => {
   let fail = true;
+
   answer = async () => {
     if (fail) throw new Error("boom");
 
