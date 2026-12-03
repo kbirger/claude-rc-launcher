@@ -45,6 +45,12 @@ func runMode(token string, stderr io.Writer) int {
 	}
 	sub := tokenSubject(token)
 
+	// Refuse a program or folder that a user other than root can change. This is before the claim, so a refusal
+	// does not use up the ticket.
+	if err := checkRequestPaths(req); err != nil {
+		return fail(stderr, "%v", err)
+	}
+
 	// Look up everything about the run-as user before the claim, so a failed
 	// lookup does not use up the ticket.
 	target, err := user.Lookup(req.Runas)
