@@ -366,6 +366,29 @@ export function fakeAuthentik(
     const bm = bindings.find((json) => item === `/api/v3/policies/bindings/${String(json.pk)}/`);
     if (bm && method === "PATCH") return Promise.resolve(out(200, Object.assign(bm, body)));
 
+    // The caller as authentik shows it: `{ user: { ..., is_superuser } }`. An unknown token is the admin.
+    if (item === "/api/v3/core/users/me/" && method === "GET") {
+      const bearer = new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "");
+      const owner = users.find((json) => json.pk === tokens.find((entry) => entry.key === bearer)?.user);
+      return Promise.resolve(
+        out(200, {
+          user: owner ? { is_superuser: false, ...owner } : { pk: 1, username: "akadmin", is_superuser: true },
+        }),
+      );
+    }
+
+    // The permissions that a role holds on whole models, as `?role=<pk>` lists them.
+    if (item === "/api/v3/rbac/permissions/" && method === "GET") {
+      const wanted = url.searchParams.get("role");
+      return Promise.resolve(
+        out(200, {
+          results: grants
+            .filter((grant) => grant.global && grant.role === wanted)
+            .map((grant) => ({ codename: grant.permission.split(".")[1] })),
+        }),
+      );
+    }
+
     const userItem = /^\/api\/v3\/core\/users\/(\d+)\/$/.exec(item);
     const account = userItem ? users.find((json) => String(json.pk) === userItem[1]) : undefined;
     if (account && method === "GET") return Promise.resolve(out(200, account));
