@@ -11,6 +11,8 @@ import { DEFAULTS } from "./settings";
 import type { Settings } from "./settings";
 import { ensureSudo } from "./sudo";
 import type { SudoResult } from "./sudo";
+import { ensureUpdaterAccess } from "./updater";
+import type { UpdaterResult } from "./updater";
 
 export interface Options {
   url: string;
@@ -26,7 +28,9 @@ export interface Options {
 }
 
 /** Runs the plan. Throws when a provider, a group, or the user that the plan needs is missing, after it has done what it can. */
-export async function runSetup(options: Options): Promise<{ changes: number; apps?: AppsResult; sudo?: SudoResult }> {
+export async function runSetup(
+  options: Options,
+): Promise<{ changes: number; apps?: AppsResult; sudo?: SudoResult; updater?: UpdaterResult }> {
   const settings: Settings = {
     ...(options.settings ?? DEFAULTS),
     ...(options.adminUser ? { adminUser: options.adminUser } : {}),
@@ -110,10 +114,13 @@ export async function runSetup(options: Options): Promise<{ changes: number; app
 
   // Sudo approval: only when the operator asks for it. Its redirect goes to the hub, so it needs the public address.
   let sudo: SudoResult | undefined;
+  let updater: UpdaterResult | undefined;
 
   if (settings.sudo) {
-    if (options.publicUrl) sudo = await ensureSudo(ctx, settings, options.publicUrl);
-    else ctx.problems.push("the sudo part needs --public-url");
+    if (options.publicUrl) {
+      sudo = await ensureSudo(ctx, settings, options.publicUrl);
+      updater = await ensureUpdaterAccess(ctx, settings, options.publicUrl);
+    } else ctx.problems.push("the sudo part needs --public-url");
   }
 
   // The old hub-to-node application and provider. This cannot be undone, so it needs its own flag.
@@ -147,5 +154,5 @@ export async function runSetup(options: Options): Promise<{ changes: number; app
       ? `finished: ${changes} change(s) made`
       : `plan only: ${changes} change(s) needed. Run again with --apply to make them`,
   );
-  return { changes, ...(apps ? { apps } : {}), ...(sudo ? { sudo } : {}) };
+  return { changes, ...(apps ? { apps } : {}), ...(sudo ? { sudo } : {}), ...(updater ? { updater } : {}) };
 }
