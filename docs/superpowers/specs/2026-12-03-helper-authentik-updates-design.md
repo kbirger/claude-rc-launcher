@@ -14,7 +14,7 @@ This work meets goal 1. For goal 2, it makes only the two helper fixes that prot
 ## Goals
 
 - A node update from the UI also updates the sudo helper, on every Linux node where `elevate install` ran once.
-- A node update on the authentik host also brings the three sudo expressions to the version of the release. After a one-time setup by hand, no person runs `authentik-setup` again for an expression change.
+- A node update on the authentik host also brings the authentik objects of sudo approval to the version of the release: the three expressions and the structure (stages, fields, flow bindings, provider settings, application and its admin binding). After a one-time setup by hand, no person runs `authentik-setup` again for a change of these objects.
 - The Updates page shows the result of the helper and authentik steps, as it shows the agent and the client today.
 - The helper closes standard input, and it refuses a program or a folder that a user other than root can write.
 
@@ -23,7 +23,7 @@ This work meets goal 1. For goal 2, it makes only the two helper fixes that prot
 - Signed releases, a rule that accepts only builds from `main`, and an approval for test builds or rollbacks. They wait for the project that drops root.
 - A separate Go updater. The existing update code in the agent does the work.
 - A hub or agent that runs without root.
-- Changes to the authentik flow, its stages, its keys or its providers through updates. Only the text of the three expressions changes. A structure change still needs `authentik-setup` by hand.
+- The first creation of the sudo objects and of the signing key through updates. They stay with `authentik-setup`, which a person runs once with an admin token. After that, updates change the whole sudo structure through the blueprint (Part C).
 - The helper on Windows. Windows nodes have no sudo and no helper.
 
 ## Anti-goals
@@ -59,7 +59,7 @@ Three ways to build goal 1 were considered.
 2. The same for the helper, but authentik changes through its API with a write token on the authentik host. This does not depend on the authentik file watcher. But it adds a standing admin-equal token on the host of a root hub, and it brings the write logic of `sudo.ts` into the update path.
 3. The agent runs its own `elevate install` again after each update, with stored settings. This reuses the most code. But each update rewrites the helper config and the sudoers file, and a failed machine check can block an update for an unrelated reason.
 
-The owner picked approach 1, with the blueprint file.
+The owner picked approach 1, with the blueprint file. The owner then chose a blueprint with the full sudo structure, not only the three expressions, so that a structure change also needs no person.
 
 ## Design
 
@@ -107,9 +107,18 @@ The old agent runs the update, so the release that adds Part B and Part C is ins
 
 Release:
 
-- CI generates `claude-rc-sudo-blueprint.yaml` from the three files in `server/src/authentik/expressions/`. The generator comes from the spike and keeps its checks. It goes into `SHA256SUMS` like every other release file.
-- The blueprint names only the two prompt fields and the expression policy, by the names that `authentik-setup` gives them with the default slug: `claude-rc-sudo show`, `claude-rc-sudo check` and `claude-rc-sudo validate` (`sudoNames` in `server/src/authentik/settings.ts`). My call: Part C supports only the default slug. If the agent config names another slug, the agent skips Part C and the report says why. It sets only the expression text: `initial_value` of each prompt field and `expression` of the policy. It has no `instantiate: "false"` label.
-- A test reads the generated YAML back and compares the three values with `SUDO_EXPRESSIONS` byte for byte.
+- CI generates `claude-rc-sudo-blueprint.yaml` with the full sudo structure, as the blueprint test built it (`/root/ideas/sudo-approval-build/blueprint-spike.md`, section 2 and the final YAML): the reference to the signing key, the passkey stage, the prompt stage with its validate policy, the two prompt fields, the flow and its two stage bindings with their order, the provider settings, the application and its admin group binding. The three expressions come from `server/src/authentik/expressions/`. The generator comes from the spike and keeps its checks. The file goes into `SHA256SUMS` like every other release file.
+- The values that differ per deployment come from the context of the blueprint instance, through `!Context` and `!Format`: `public_url` (required, with the `!If` guard of the spike), `slug` (default `claude-rc-sudo`) and `admin_group` (default `ak-clauderc-admins`). So one release file serves every deployment and every slug.
+- The blueprint sets no client id and no client secret. An apply changes existing objects only in part, so they stay as authentik made them at the first setup.
+- It has no `instantiate: "false"` label.
+- A later release that removes an object names it with `state: absent`. A blueprint never removes an object that it does not name.
+- A test reads the generated YAML back. It compares the three expressions with `SUDO_EXPRESSIONS` byte for byte, and the structure with what `sudo.ts` creates, so that the setup and the blueprint cannot drift apart.
+
+What the blueprint cannot do, so it stays elsewhere:
+
+- It cannot create the signing key. The first setup creates it.
+- It finds objects by identifier and takes over an application or a provider with the same name. The refusal to take over a foreign application stays in the first setup.
+- It states only what must exist. "No extra stage on the flow" and "no policy on the flow or on a stage binding" stay as read-only checks in the update.
 
 The authentik host:
 
@@ -118,7 +127,9 @@ The authentik host:
 
 One-time setup by a person, with an admin token:
 
-- `authentik-setup --sudo --apply` also creates a service account for the updater and a token with the intent "API". The account gets view rights on the two prompt fields, the expression policy, the sudo flow, its stages and its stage and policy bindings. It gets no right on the provider, because the provider holds the client secret.
+- `authentik-setup --sudo --apply` creates every object as today, the signing key included, and makes its safety checks.
+- It also creates the blueprint instance once: its path is the release file in the mounted folder (`claude-rc/sudo.yaml`), and its context holds `public_url`, `slug` and `admin_group`. The file watcher then applies each new file with this context. A changed `public_url` later needs `authentik-setup` again.
+- It also creates a service account for the updater and a token with the intent "API". The account gets view rights on the two prompt fields, the expression policy, the sudo flow, its stages, its stage and policy bindings, and the blueprint instance. It gets no right on the provider, because the provider holds the client secret.
 - The setup writes the token to a file that only root can read, on the authentik host, and prints the settings for the agent config of that host.
 - The person adds a bind mount of a root-owned folder, for example `/opt/claude-rc/authentik-blueprints`, to `/blueprints/claude-rc` in the authentik server and worker containers. `docs/authentication.md` gives the lines for Docker Compose.
 - Names of these settings in the agent config are left to the builder. They hold the blueprint folder on the host, the authentik URL and the path of the token file. Without them, the agent skips Part C.
@@ -128,19 +139,22 @@ In the update, on the authentik host only:
 - Download `claude-rc-sudo-blueprint.yaml` and check its sum.
 - If the file in the folder has the same sum, log `the authentik blueprint is up to date` and skip the write. Still run the read-back below.
 - Otherwise copy the old file to a `.prev` file outside the watched folder, for example under `/var/lib/claude-rc-launcher/`. A `.prev` inside the folder would be applied as a blueprint. Then write the new file to a temporary dot file in the same folder and rename it over `sudo.yaml`, mode `0644`, owner root.
-- Read back, for up to 90 seconds, with the view token: the three expression values, compared with the text in the downloaded blueprint (not with `SUDO_EXPRESSIONS` of the running agent, which is the old release), and the read-only safety checks of `sudo.ts` (no extra stage on the flow, no policy on the flow or on a stage binding). New step `applying-authentik`.
-- If the values match and the checks pass, log `authentik expressions match the release`.
+- Read back, for up to 90 seconds, with the view token. New step `applying-authentik`. The read-back has three parts:
+  - The blueprint instance: its `status` is successful and its last applied hash belongs to the new file. Authentik's task log always says "finished without errors", so only the instance status counts.
+  - The three expression values, compared with the text in the downloaded blueprint, not with `SUDO_EXPRESSIONS` of the running agent, which is the old release.
+  - The read-only safety checks of `sudo.ts`: no extra stage on the flow, no policy on the flow or on a stage binding.
+- If all three parts pass, log `authentik matches the release`.
 - If they do not match in time, or a check fails, the update goes on with the agent, and the report marks authentik as `failed` with the reason. The Updates page shows it in the error color. The agent does not put the old file back by itself, because the new file is a verified release file and a mismatch means authentik did not apply it.
 - A failed safety check means somebody changed the flow. The message says so clearly.
 
 Which source wins (my call):
 
-- `authentik-setup --sudo --apply` keeps writing the expressions through the API, because the first setup runs before the blueprint folder exists.
-- Once the blueprint file is in place, it wins. Authentik applies it again at each hourly discovery, so a hand edit or an older `authentik-setup` is undone without a message. The docs say so. A person who wants other expressions changes the release, not authentik.
+- `authentik-setup --sudo --apply` keeps creating and writing the objects through the API, because the first setup runs before the blueprint file exists.
+- Once the blueprint file is in place, it wins. Authentik applies it again at each hourly discovery, so a hand edit of a field that the blueprint sets, or an older `authentik-setup`, is undone without a message. This also puts back a changed stage order. The docs say so. A person who wants other objects changes the release, not authentik.
 
 Compatibility rule:
 
-- A new set of expressions must work with the hubs, CLIs and helpers of the release before it. A change can improve the display. If a future change needs new expressions to be correct, the hub or the helper refuses requests until the expressions match.
+- A new blueprint must work with the hubs, CLIs and helpers of the release before it. This covers the expressions and the structure, for example the redirect path and the claims of the provider. A change can improve the display. If a future change needs new expressions to be correct, the hub or the helper refuses requests until the expressions match.
 
 ### Documentation
 
@@ -153,7 +167,7 @@ Compatibility rule:
 - Go tests for the helper: standard input is `/dev/null`, and the program and folder rules, with links, sticky folders, group-writable folders and folders owned by another user.
 - Update tests with the injected machine, as the existing update tests do: no helper installed, helper up to date, helper updated, bad sum, failed `version` with a restore, a node that is not the authentik host, a blueprint match, a mismatch, a failed safety check.
 - The generator test that reads the YAML back.
-- `scripts/e2e/sudo-authentik.ts`: add a case that moves a changed blueprint file into the folder and waits for the new expression. Run it after each authentik update.
+- `scripts/e2e/sudo-authentik.ts`: add a case that moves a changed blueprint file into the folder and waits for the new expression, and a case that changes a stage order by hand and sees the blueprint put it back. Run the existing approval cases against objects that the blueprint applied. Run the script after each authentik update.
 
 ## Left to the builder
 
