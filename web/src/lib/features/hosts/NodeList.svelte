@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ResolvedPathname } from "$app/types";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import ArrowUp from "~icons/tabler/circle-arrow-up";
@@ -11,7 +12,6 @@
   import StatusDot from "#lib/components/StatusDot.svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { cn } from "#lib/utils.js";
-  import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import type { HostInfo } from "./api";
   import { components, roleOf } from "./nodeline";
 
@@ -22,28 +22,25 @@
 
   // `latest` is the newest release; a component behind it (or a service behind the hub) gets the update badge.
   // `onrename` makes the name of a node (one that was paired with the CLI, not the hub) editable. It rejects with the error to show.
-  // `onupdate` updates a node to the latest release. It rejects with the error to show.
+  // `updateHref` is the Updates page. An outdated node links to it, because only that page runs an update.
   let {
     hosts,
     onselect,
     latest,
     onrename,
-    onupdate,
+    updateHref,
   }: {
     hosts: HostInfo[];
     onselect: (id: string) => void;
     latest?: string;
     onrename?: (id: string, name: string) => Promise<unknown>;
-    onupdate?: (h: HostInfo) => Promise<unknown>;
+    updateHref?: ResolvedPathname;
   } = $props();
 
   let editing = $state<string | null>(null);
   let draft = $state("");
   let error = $state("");
   let saving = $state(false);
-  let updating = $state<string | null>(null);
-  let ask = $state<Ask | null>(null);
-  let updateError = $state<Record<string, string>>({});
   const renamable = (host: HostInfo) => !!onrename && host.id !== "local" && host.source === "managed";
   function edit(host: HostInfo) {
     editing = host.id;
@@ -64,21 +61,7 @@
       saving = false;
     }
   }
-  async function update(host: HostInfo) {
-    updating = host.id;
-    delete updateError[host.id];
-
-    try {
-      await onupdate!(host);
-    } catch (caught) {
-      updateError[host.id] = caught instanceof Error ? caught.message : String(caught);
-    } finally {
-      updating = null;
-    }
-  }
-
-  const hasContent = (host: HostInfo) =>
-    host.status === "ok" || (editing === host.id && !!error) || !!updateError[host.id] || !!host.error;
+  const hasContent = (host: HostInfo) => host.status === "ok" || (editing === host.id && !!error) || !!host.error;
 </script>
 
 <CardGrid aria-label="Nodes">
@@ -132,7 +115,6 @@
         {/each}
       {/if}
       {#if editing === h.id && error}<span class="w-full text-xs text-destructive" role="alert">{error}</span>{/if}
-      {#if updateError[h.id]}<span class="w-full text-xs text-destructive" role="alert">{updateError[h.id]}</span>{/if}
       {#if h.status !== "ok" && h.error}
         <span class="w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">{h.error}</span>
       {/if}
@@ -175,23 +157,16 @@
           <Check aria-hidden="true" />Save
         </Button>
       {:else}
-        {#if onupdate && h.status === "ok" && components(h, latest).some((component) => component.outdated)}
-          <!-- The yellow dot on the pill shows that a component is behind. This button updates the service and the client of the node. -->
+        {#if updateHref && h.status === "ok" && components(h, latest).some((component) => component.outdated)}
+          <!-- The yellow dot on the pill shows that a component is behind. The update runs on the Updates page. -->
           <Button
             variant="ghost"
             size="sm"
             class="h-8 px-2 text-warning hover:bg-warning/10 hover:text-warning"
-            disabled={updating === h.id}
-            onclick={() =>
-              (ask = {
-                title: `Update ${h.name}?`,
-                body: "The update replaces the service and the client of this node.",
-                label: "Update",
-                run: () => update(h),
-              })}
+            href={updateHref}
             aria-label="Update {h.name}"
           >
-            <ArrowUp aria-hidden="true" />{updating === h.id ? "Updating..." : "Update"}
+            <ArrowUp aria-hidden="true" />Update
           </Button>
         {/if}
         <!-- Shows the instances of this node (the page sets the node filter to it). A node that is not running has nothing to show. -->
@@ -214,4 +189,3 @@
     </li>
   {/each}
 </CardGrid>
-<ConfirmDialog bind:ask />

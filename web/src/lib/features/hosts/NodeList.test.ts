@@ -34,9 +34,6 @@ const btn = (label: string) => document.querySelector(`button[aria-label="${labe
 const byText = (item: string) =>
   [...document.querySelectorAll("button")].find((right) => right.textContent?.trim() === item) as
     HTMLButtonElement | undefined;
-const inDialog = (item: string) =>
-  [...document.querySelectorAll('[role="alertdialog"] button')].find((right) => right.textContent?.trim() === item) as
-    HTMLButtonElement | undefined;
 const tick = () => new Promise((row) => setTimeout(row, 0));
 
 test("the card shows name, role, and component pills", () => {
@@ -133,28 +130,27 @@ test("there is no Rename for the hub or without onrename", () => {
   expect(btn("Rename node-one")).toBeNull();
 });
 
+const link = (label: string) => document.querySelector<HTMLAnchorElement>(`a[aria-label="${label}"]`);
+
 test("Update shows only for an outdated component", () => {
-  show({ onupdate: async () => {}, latest: "1.0.0" });
-  expect(btn("Update node-one")).toBeNull();
+  show({ updateHref: "/updates", latest: "1.0.0" });
+  expect(link("Update node-one")).toBeNull();
   document.body.innerHTML = "";
-  const item = show({ onupdate: async () => {}, latest: "1.1.0" });
-  expect(btn("Update node-one")).not.toBeNull();
+  const item = show({ updateHref: "/updates", latest: "1.1.0" });
+  expect(link("Update node-one")).not.toBeNull();
   expect(item.querySelector('[aria-label="Update available for the client"]')).not.toBeNull();
 });
 
-test("Update asks to confirm, then calls onupdate, an error shows in the content", async () => {
-  const onupdate = vi.fn().mockRejectedValue(new Error("update failed"));
-  const item = show({ onupdate, latest: "1.1.0" });
-  btn("Update node-one")!.click();
-  await tick();
-  flushSync();
-  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Update node-one?");
-  expect(onupdate).not.toHaveBeenCalled();
-  inDialog("Update")!.click();
-  await tick();
-  flushSync();
-  expect(onupdate).toHaveBeenCalled();
-  expect(item.querySelector('[role="alert"]')?.textContent).toBe("update failed");
+test("Update is a link to the Updates page and opens no dialog", () => {
+  show({ updateHref: "/updates", latest: "1.1.0" });
+  expect(link("Update node-one")!.getAttribute("href")).toBe("/updates");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
+test("there is no Update control without updateHref", () => {
+  show({ latest: "1.1.0" });
+  expect(link("Update node-one")).toBeNull();
+  expect(btn("Update node-one")).toBeNull();
 });
 
 test("the card draws no empty strip pieces: a node with no rename has only the end group", () => {
@@ -194,19 +190,6 @@ test("a Save that succeeds leaves edit mode", async () => {
   expect(onrename).toHaveBeenCalledWith("n1", "fresh");
   expect(item.querySelector("input")).toBeNull();
   expect(btn("Rename node-one")).not.toBeNull();
-});
-
-test("Cancel in the dialog does not call onupdate", async () => {
-  const onupdate = vi.fn();
-  show({ onupdate, latest: "1.1.0" });
-  btn("Update node-one")!.click();
-  await tick();
-  flushSync();
-  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
-  inDialog("Cancel")!.click();
-  await tick();
-  flushSync();
-  expect(onupdate).not.toHaveBeenCalled();
 });
 
 test("the node cards sit in a card grid", () => {
