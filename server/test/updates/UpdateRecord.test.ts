@@ -169,6 +169,16 @@ describe("UpdateRecord", () => {
     expect(seen).toEqual([]);
   });
 
+  test("a warning survives a save and a load, and an old file without it loads", async () => {
+    const updateRecord = await UpdateRecord.load({ stateDir: dir });
+    await updateRecord.set(entry({ status: "updated", warning: "authentik: x" }));
+    expect((await UpdateRecord.load({ stateDir: dir })).list()).toEqual([
+      entry({ status: "updated", warning: "authentik: x" }),
+    ]);
+    await writeFile(path.join(dir, "updates.json"), JSON.stringify({ updates: [entry()] }));
+    expect((await UpdateRecord.load({ stateDir: dir })).list()).toEqual([entry()]);
+  });
+
   test("a corrupt file loads as empty and the next set replaces it", async () => {
     await writeFile(path.join(dir, "updates.json"), "{not json");
     const updateRecord = await UpdateRecord.load({ stateDir: dir });

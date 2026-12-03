@@ -459,6 +459,17 @@ describe("createNodeWatchers events", () => {
     expect(rig.steps).toEqual([["nas", { step: "verifying", to: "2.0.0", client: "/x", detail: "d" }]]);
   });
 
+  test("the helper and authentik steps, and unknown extra fields, reach onStep", async () => {
+    const rig = setup();
+    await flush();
+    const conn = rig.nodes.nas.last;
+    conn.snapshot();
+    conn.push("step", { step: "installing-helper", extra: 1 });
+    conn.push("step", { step: "applying-authentik" });
+    await flush();
+    expect(rig.steps.map(([, event]) => event.step)).toEqual(["installing-helper", "applying-authentik"]);
+  });
+
   test("ssh events reach onSsh and offline reaches onOffline", async () => {
     const seen: string[] = [];
     const rig = setup(["nas"], {

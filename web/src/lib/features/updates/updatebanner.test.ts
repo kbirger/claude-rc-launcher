@@ -131,6 +131,19 @@ test("failed and rolled back entries give failed with the reason", () => {
   ]);
 });
 
+test("a finished entry with a warning gives a warning item, a running one does not", () => {
+  const hosts = [hub(), node()];
+  expect(
+    model(hosts, [
+      entry({ host: "n1", status: "updated", warning: "authentik: x", finishedAt: "2026-11-09T11:58:00Z" }),
+    ]),
+  ).toEqual([{ kind: "warning", host: "node one", warning: "authentik: x", id: "n1" }]);
+  expect(model(hosts, [entry({ host: "n1", status: "updated" })])).toEqual([]);
+  expect(
+    model(hosts, [entry({ host: "n1", status: "running", warning: "authentik: x" })]).map((item) => item.kind),
+  ).toEqual(["updating"]);
+});
+
 test("only the last entry of a host counts", () => {
   const items = model(
     [hub(), node()],

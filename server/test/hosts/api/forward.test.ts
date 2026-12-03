@@ -1530,6 +1530,29 @@ describe("update record", () => {
       "audit user=kir role=admin host=nas POST /api/hosts/nas/update 200",
     ]);
   });
+  test("a report with helper, authentik and unknown fields is accepted, and its warning is recorded", async () => {
+    const record = await newRecord();
+    const body = {
+      status: "up-to-date",
+      from: "1.0.0",
+      clients: [],
+      helper: { status: "skipped", future: true },
+      authentik: { status: "failed", error: "no token" },
+      somethingNew: 1,
+    };
+    const client = nodeClient([{ status: 200, body }]);
+    const app = hub([hostCfg("nas")], new Map([["nas", client]]), { updates: record });
+    const response = await upPost(app, "/api/hosts/nas/update");
+    expect(response.status).toBe(200);
+    expect(entryOf(record, "nas")).toMatchObject({ status: "up-to-date", warning: "authentik: no token" });
+  });
+  test("a report without helper and authentik is accepted and has no warning", async () => {
+    const record = await newRecord();
+    const client = nodeClient([{ status: 200, body: { status: "up-to-date", from: "1.0.0", clients: [] } }]);
+    const app = hub([hostCfg("nas")], new Map([["nas", client]]), { updates: record });
+    expect((await upPost(app, "/api/hosts/nas/update")).status).toBe(200);
+    expect(entryOf(record, "nas")?.warning).toBeUndefined();
+  });
   test("local starts from the hub version and stays running after a restart answer", async () => {
     const record = await newRecord();
     const up = fakeUpdater();

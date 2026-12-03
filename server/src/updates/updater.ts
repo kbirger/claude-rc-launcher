@@ -1,7 +1,15 @@
 import type { RunResult } from "../shared/runner";
 
 export type StepName =
-  "downloading" | "verifying" | "installing-client" | "installing" | "restarting" | "failed" | "up-to-date";
+  | "downloading"
+  | "verifying"
+  | "installing-client"
+  | "installing"
+  | "installing-helper"
+  | "applying-authentik"
+  | "restarting"
+  | "failed"
+  | "up-to-date";
 
 export interface UpdateHooks {
   onStep?(options: { step: StepName; to?: string; client?: string; detail?: string }): void;
@@ -16,11 +24,22 @@ export interface ClientResult {
   error?: string;
 }
 
+/** The result of one part of an update besides the binary, such as the sudo helper or the authentik blueprint. */
+export interface ComponentResult {
+  status: "updated" | "up-to-date" | "skipped" | "failed";
+  from?: string;
+  to?: string;
+  detail?: string;
+  error?: string;
+}
+
 export interface UpdateReport {
   status: "restarting" | "up-to-date" | "clients-only" | "failed";
   from: string;
   to?: string;
   clients: ClientResult[];
+  helper?: ComponentResult;
+  authentik?: ComponentResult;
   error?: string;
 }
 
