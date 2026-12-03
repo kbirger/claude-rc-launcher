@@ -119,7 +119,8 @@ async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): 
     return found;
   }
 
-  const change = Object.fromEntries(differs.map((field) => [field, body[field]]));
+  // Authentik 2026.8.4 refuses a PATCH that names neither `path` nor `content`, so the path goes in each change.
+  const change = { path: BLUEPRINT_PATH, ...Object.fromEntries(differs.map((field) => [field, body[field]])) };
   const text = `update ${what} (${differs.join(", ")})`;
   await refused(text, () => ctx.write(text, "PATCH", `${INSTANCES}${String(found.pk)}/`, change));
   return found;

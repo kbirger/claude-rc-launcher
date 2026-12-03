@@ -322,6 +322,25 @@ describe("applyBlueprint: the read-back", () => {
     expect(machine.text(TARGET)).toBe("blueprint v2");
   });
 
+  test("a last poll that the limit cuts short does not hide the problem of the earlier polls", async () => {
+    const authentik = fakeAuthentik({ hash: blueprintHash(enc("old")) });
+    let polls = 0;
+    const machine = fakeIo({
+      authentik,
+      fetch: ((input: string | URL | Request, init?: RequestInit) => {
+        // The first poll finds the wrong hash. Later polls are cut by the limit, as the real signal does.
+        const address = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (address.includes("/managed/blueprints/") && ++polls > 2)
+          return Promise.reject(new DOMException("The operation timed out.", "TimeoutError"));
+        return authentik.fetch(input, init);
+      }) as typeof fetch,
+    });
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log, 9000);
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("hash");
+    expect(result.error).not.toContain("did not answer");
+  });
+
   test("a fetch that hangs is cut by the abort signal of the poll", async () => {
     let signal: AbortSignal | null | undefined;
     const machine = fakeIo({

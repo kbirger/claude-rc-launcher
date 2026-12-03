@@ -218,6 +218,14 @@ export function fakeAuthentik(
         opts.blueprintFile === false
       )
         return Promise.resolve(out(400, { path: ["Blueprint file does not exist"] }));
+      // The real serializer needs a path or a content, also on a PATCH (authentik 2026.8.4).
+      if (
+        collection === "/api/v3/managed/blueprints/" &&
+        (method === "POST" || method === "PATCH") &&
+        body.path === undefined &&
+        body.content === undefined
+      )
+        return Promise.resolve(out(400, { non_field_errors: ["Either path or content must be set."] }));
       if (item === collection && method === "GET")
         return Promise.resolve(out(200, listBy(items, url.searchParams, ["name", "target"])));
 
