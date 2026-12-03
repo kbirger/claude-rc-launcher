@@ -151,7 +151,7 @@ Which source wins (my call):
 
 - `authentik-setup --sudo --apply` keeps creating and writing the objects through the API, because the first setup runs before the blueprint file exists.
 - Authentik applies the file only when the file changes. Its hourly `blueprints_discovery` compares the hash of the file, not the objects (blueprint test, report line 99). So a hand edit, or a run of an older `authentik-setup`, stays until a release changes the file.
-- The read-back of each update finds such a change and reports it as an authentik failure, with the field that differs. The docs say that the release is the source of the sudo objects, and that a person who wants other objects changes the release, not authentik.
+- The read-back of each update finds such a change and reports it as an authentik failure, with the field that differs. The update does not repair it, because a forced apply needs a right equal to superuser. The owner repairs it with `authentik-setup --sudo --apply` and an admin token. The failure message names that command. The docs say that the release is the source of the sudo objects, and that a person who wants other objects changes the release, not authentik.
 
 Compatibility rule:
 
