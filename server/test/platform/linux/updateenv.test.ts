@@ -9,7 +9,7 @@ import { defined } from "../../support";
 
 describe("realUpdateEnv", () => {
   test("the authentik settings and the blueprint io are there only on the authentik host", () => {
-    const settings = { folder: "/opt/ak/claude-rc", url: "https://auth.example.com", token: "t" };
+    const settings = { folder: "/opt/ak/claude-rc", url: "https://auth.example.com", tokenFile: "/etc/t" };
     const host = realUpdateEnv({ serviceHome: "/root", scope: "system", authentik: settings });
     expect(host.authentik).toEqual(settings);
     expect(host.blueprintIo).toBeDefined();

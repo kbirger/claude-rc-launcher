@@ -84,6 +84,9 @@ export function trustedClientCheck(lstat: Lstat, warn: (line: string) => void): 
 export function realBlueprintIo(): BlueprintIo {
   return {
     readFile: (file) => readFileSync(file),
+    assertOwnerOnly(file) {
+      HostPlatform.current().assertOwnerOnly(file);
+    },
     writeFile(file, data, mode) {
       writeFileSync(file, data, { mode });
       // The mode of writeFileSync follows the umask, and the folder of authentik needs files that it can read.

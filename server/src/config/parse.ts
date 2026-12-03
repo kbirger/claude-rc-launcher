@@ -80,7 +80,8 @@ export interface Config {
 export interface AuthentikBlueprintSettings {
   folder: string;
   url: string;
-  token: string;
+  /** The file with the view-only API token. The update reads it, so the token is not held in the config. */
+  tokenFile: string;
 }
 
 /** The authentik application that signs the sudo requests. Its client has a secret, for the code exchange. */
@@ -222,11 +223,15 @@ function parseAuthentikBlueprint(tbl: Tbl): AuthentikBlueprintSettings | undefin
   if (!table) return undefined;
   const folder = table.str("folder", { req: true });
   const url = table.str("url", { req: true });
-  const token = table.file("token_file", "secret", { req: true });
+  // The token file is not read here. A missing or unreadable file must not stop the agent: the update step reads it
+  // and reports the reason in its own result.
+  const tokenFile = table.str("token_file", { req: true });
   if (folder && !isAbs(folder)) table.problems.push(`${table.path("folder")} must be an absolute path: ${folder}`);
+  if (tokenFile && !isAbs(tokenFile))
+    table.problems.push(`${table.path("token_file")} must be an absolute path: ${tokenFile}`);
   if (url) checkUrl(table, "url", url);
   table.finish();
-  return folder && isAbs(folder) && url && token ? { folder, url, token: token.trim() } : undefined;
+  return folder && isAbs(folder) && url && tokenFile && isAbs(tokenFile) ? { folder, url, tokenFile } : undefined;
 }
 
 /** `undefined` when `url` is an https origin without a path, query, fragment or credentials. */

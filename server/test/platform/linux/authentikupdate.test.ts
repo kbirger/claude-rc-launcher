@@ -12,7 +12,8 @@ import { defined, requestUrl } from "../../support";
 
 const FOLDER = "/opt/authentik/blueprints/claude-rc";
 const TARGET = `${FOLDER}/${BLUEPRINT_FILE}`;
-const SETTINGS = { folder: FOLDER, url: "https://auth.example.com", token: "view-token" };
+const TOKEN_FILE = "/etc/claude-rc-launcher/updater.token";
+const SETTINGS = { folder: FOLDER, url: "https://auth.example.com", tokenFile: TOKEN_FILE };
 const REPAIR = "run authentik-setup --sudo --apply to repair it";
 const enc = (text: string) => new TextEncoder().encode(text);
 const dec = (data: Uint8Array) => new TextDecoder().decode(data);
@@ -123,7 +124,7 @@ function fakeIo(
   } = {},
 ) {
   const files = new Map<string, Uint8Array>(
-    Object.entries(options.files ?? {}).map(([name, text]) => [name, enc(text)]),
+    Object.entries({ [TOKEN_FILE]: "view-token\n", ...options.files }).map(([name, text]) => [name, enc(text)]),
   );
   const dirs = new Set<string>(options.folder === false ? [] : [FOLDER]);
   const writes: { path: string; mode: number }[] = [];
@@ -349,12 +350,55 @@ describe("applyBlueprint: nothing to write to", () => {
     expect(machine.authentik.calls).toEqual([]);
   });
 
-  test("an empty token: failed with the reason, nothing written", async () => {
-    const machine = fakeIo();
-    const result = await applyBlueprint(machine.io, { ...SETTINGS, token: "" }, YAML, EXPECT, machine.log);
+  test("an empty token file: failed with the reason, nothing written", async () => {
+    const machine = fakeIo({ files: { [TOKEN_FILE]: " \n" } });
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
     expect(result.status).toBe("failed");
-    expect(result.error).toContain("token");
+    expect(result.error).toContain(TOKEN_FILE);
+    expect(result.error).toContain("empty");
     expect(machine.writes).toEqual([]);
+    expect(machine.authentik.calls).toEqual([]);
+  });
+
+  test("a missing token file: failed naming the file, nothing written, no authentik call", async () => {
+    const machine = fakeIo();
+    machine.files.delete(TOKEN_FILE);
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain(TOKEN_FILE);
+    expect(result.error).toContain("ENOENT");
+    expect(result.error).toContain(REPAIR);
+    expect(machine.writes).toEqual([]);
+    expect(machine.renames).toEqual([]);
+    expect(machine.authentik.calls).toEqual([]);
+  });
+
+  test("a token file that group or others may read: failed with the reason, nothing written", async () => {
+    const machine = fakeIo();
+
+    machine.io.assertOwnerOnly = () => {
+      throw new Error("mode 644: the file must be readable by its owner only");
+    };
+
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("mode 644");
+    expect(machine.writes).toEqual([]);
+    expect(machine.authentik.calls).toEqual([]);
+  });
+
+  test("a refused token (401 or 403) fails at once, not after the limit", async () => {
+    for (const status of [401, 403]) {
+      const machine = fakeIo({
+        fetch: (() =>
+          Promise.resolve(new Response(JSON.stringify({ detail: "no" }), { status }))) as unknown as typeof fetch,
+      });
+      const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log, 90_000);
+      expect(result.status).toBe("failed");
+      expect(result.error).toContain(`HTTP ${status}`);
+      expect(result.error).toContain(TOKEN_FILE);
+      expect(machine.state.sleeps).toBe(0);
+    }
   });
 
   test("a write that fails: failed with the reason, the dot file is removed", async () => {
