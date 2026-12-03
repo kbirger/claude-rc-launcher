@@ -192,12 +192,18 @@ export async function nodeSetup(options: {
   hub: HubClient;
   out: (line: string) => void;
   sys?: Sys;
+  /** Asks one question of `--interactive`. */
+  ask?: (question: string) => Promise<string>;
+  /** Whether there is a terminal to ask on. The default is `process.stdin.isTTY`. */
+  isTerminal?: () => boolean;
 }): Promise<void> {
   const sys = options.sys ?? realSys;
-  const { flags, out } = options;
+  const { out } = options;
+  const flags = options.flags.interactive ? await askSudoValues(options) : options.flags;
   const usage =
-    "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd]";
+    "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--interactive] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file> [--sudo-fix-sudoers]]";
   const nf = nodeFlags(flags, usage, urlHost(flags.url));
+  const elevateArgs = sudoElevateArgs(flags);
   const wildcard = nf.listen === "0.0.0.0" || nf.listen === "::";
 
   // 1. Checks
@@ -307,6 +313,7 @@ export async function nodeSetup(options: {
   }
 
   installSshdDropin(sys, flags, out);
+  if (elevateArgs) installElevate(sys, elevateArgs, out);
 
   // 5. Start and wait
   sudo(["systemctl", "daemon-reload"], "systemctl daemon-reload");
@@ -402,6 +409,151 @@ function installSshdDropin(sys: Sys, flags: Flags, out: (line: string) => void):
 
   const detail = result.stderr.trim().replace(/\.$/, "") || `exit code ${result.code}`;
   out(`warning: the sshd drop-in was not installed: ${detail}. ${later}`);
+}
+
+const words = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean);
+
+/**
+ * `--interactive`: asks whether to set up sudo approval on this node, and then for the values that the flags did not
+ * give. It returns the flags with the answers. Without a terminal, it stops.
+ */
+async function askSudoValues(options: {
+  flags: Flags;
+  ask?: (question: string) => Promise<string>;
+  isTerminal?: () => boolean;
+}): Promise<Flags> {
+  const { flags } = options;
+  const hasTerminal = options.isTerminal ? options.isTerminal() : process.stdin.isTTY;
+  if (!hasTerminal || !options.ask) throw new ExitError("--interactive needs a terminal", 1);
+  const ask = options.ask;
+  const text = async (question: string) => (await ask(`${question} `)).trim();
+  if (!flags.sudo && !/^y(es)?$/i.test(await text("Set up sudo approval on this node? [y/N]"))) return flags;
+
+  const issuer = flags["sudo-issuer"] ?? (await text("Issuer address of the sudo application:"));
+  const clientId = flags["sudo-client-id"] ?? (await text("Client id of the sudo application:"));
+  const users = flags["sudo-user"]?.length
+    ? flags["sudo-user"]
+    : words(await text("Session users on this node that may use sudo (names separated by spaces):"));
+  const approvers = flags["sudo-approver"]?.length
+    ? flags["sudo-approver"]
+    : words(await text("authentik users who can approve (names separated by spaces):"));
+  let fingerprint = flags["sudo-key-fingerprint"];
+  let keyFile = flags["sudo-key-file"];
+
+  if (fingerprint === undefined && keyFile === undefined) {
+    fingerprint = await text("Key fingerprint that the authentik setup printed (empty to give a key file):");
+
+    if (fingerprint === "") {
+      fingerprint = undefined;
+      keyFile = await text("Path of the key file:");
+    }
+  }
+
+  // Only root reads /etc/sudoers, so the question comes before the install finds out whether the line is missing.
+  const fixSudoers =
+    flags["sudo-fix-sudoers"] ??
+    /^y(es)?$/i.test(
+      await text(
+        "If /etc/sudoers does not read /etc/sudoers.d, may the install add the include line? A backup is kept. [y/N]",
+      ),
+    );
+
+  return {
+    ...flags,
+    sudo: true,
+    ...(fixSudoers ? { "sudo-fix-sudoers": true } : {}),
+    ...(issuer ? { "sudo-issuer": issuer } : {}),
+    ...(clientId ? { "sudo-client-id": clientId } : {}),
+    "sudo-user": users,
+    "sudo-approver": approvers,
+    ...(fingerprint ? { "sudo-key-fingerprint": fingerprint } : {}),
+    ...(keyFile ? { "sudo-key-file": keyFile } : {}),
+  };
+}
+
+/** One argument of a command that a person pastes into a shell: single quotes when it has a character that needs them. */
+const shellWord = (word: string): string =>
+  /^[A-Za-z0-9_./:=@%+,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
+/** The time limit of the `elevate install` call. The real call downloads the helper, so it gets more time than the drop-in. */
+const ELEVATE_TIMEOUT_S = 60;
+
+const SUDO_VALUE_FLAGS = ["sudo-issuer", "sudo-client-id", "sudo-key-fingerprint", "sudo-key-file"] as const;
+const SUDO_LIST_FLAGS = ["sudo-user", "sudo-approver"] as const;
+
+/**
+ * The arguments of `elevate install` for `--sudo`, or `undefined` without `--sudo`. It checks the flags before the
+ * install changes anything: a `--sudo-*` flag without `--sudo`, and a missing value, stop the command.
+ */
+export function sudoElevateArgs(flags: Flags): string[] | undefined {
+  const issuer = flags["sudo-issuer"];
+  const clientId = flags["sudo-client-id"];
+  const users = flags["sudo-user"] ?? [];
+  const approvers = flags["sudo-approver"] ?? [];
+  const fingerprint = flags["sudo-key-fingerprint"];
+  const keyFile = flags["sudo-key-file"];
+
+  if (!flags.sudo) {
+    const stray = [...SUDO_VALUE_FLAGS, ...SUDO_LIST_FLAGS].find((name) => {
+      const value = flags[name];
+      return Array.isArray(value) ? value.length > 0 : value !== undefined;
+    });
+    if (stray) throw new ExitError(`--${stray} needs --sudo`, 1);
+    if (flags["sudo-fix-sudoers"]) throw new ExitError("--sudo-fix-sudoers needs --sudo", 1);
+    return undefined;
+  }
+
+  if (issuer === undefined)
+    throw new ExitError("--sudo needs --sudo-issuer: the issuer address of the sudo application", 1);
+  if (clientId === undefined)
+    throw new ExitError("--sudo needs --sudo-client-id: the client id of the sudo application", 1);
+  if (users.length === 0) throw new ExitError("--sudo needs --sudo-user: a user whose sessions may use sudo", 1);
+  if (approvers.length === 0) throw new ExitError("--sudo needs --sudo-approver: an authentik user who can approve", 1);
+  if (fingerprint === undefined && keyFile === undefined)
+    throw new ExitError("--sudo needs --sudo-key-fingerprint or --sudo-key-file", 1);
+  if (fingerprint !== undefined && keyFile !== undefined)
+    throw new ExitError("use --sudo-key-fingerprint or --sudo-key-file, not both", 1);
+
+  return [
+    "elevate",
+    "install",
+    "--issuer",
+    issuer,
+    "--client-id",
+    clientId,
+    ...users.flatMap((user) => ["--user", user]),
+    ...approvers.flatMap((approver) => ["--approver", approver]),
+    ...(fingerprint === undefined ? ["--key-file", keyFile ?? ""] : ["--key-fingerprint", fingerprint]),
+    ...(flags["sudo-fix-sudoers"] ? ["--fix-sudoers"] : []),
+  ];
+}
+
+/**
+ * The sudo node files, with `claude-rc-launcher elevate install`. The installed launcher binary does the work as root.
+ * A failure is a warning: the node works without sudo approval, and the owner can run the command later.
+ */
+function installElevate(sys: Sys, elevateArgs: string[], out: (line: string) => void): void {
+  const later = `Run later: sudo ${[BIN, ...elevateArgs].map(shellWord).join(" ")}`;
+
+  if (!sys.hasCommand("timeout")) {
+    out(`warning: sudo approval was not set up: the timeout command was not found. ${later}`);
+    return;
+  }
+
+  // An older launcher has no `elevate` command and starts the server instead, so the call has a time limit.
+  const result = sys.sudo(["timeout", "-k", "5", String(ELEVATE_TIMEOUT_S), BIN, ...elevateArgs]);
+  for (const line of result.stdout.split("\n")) if (line.trim()) out(line);
+  if (result.code === 0) return;
+
+  if (result.code === 124 || result.code === 137) {
+    out(
+      `warning: sudo approval was not set up: the step did not end within ${ELEVATE_TIMEOUT_S} s (an older claude-rc-launcher has no elevate command and starts the server instead). ${later}`,
+    );
+    return;
+  }
+
+  const detail = result.stderr.trim().replace(/\.$/, "") || `exit code ${result.code}`;
+  out(`warning: sudo approval was not set up: ${detail}. ${later}`);
 }
 
 /**

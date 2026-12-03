@@ -38,6 +38,9 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `user_auth.oidc.issuer` | required | Issuer URL (discovery). Must be https; `http://` only for localhost/127.0.0.1/::1 or with `allow_insecure = true` |
 | `user_auth.oidc.allow_insecure` | `false` | Permits a non-loopback `http://` issuer. INSECURE: ID tokens are not signature-verified, a network attacker can forge logins. Do not use in production |
 | `user_auth.oidc.client_id` / `client_secret_file` | required | From the provider |
+| `sudo.issuer` | unset | Issuer URL of the authentik application that signs sudo requests. The `[sudo]` table turns sudo approval on. All three `sudo` keys are then required. Must be https. `http://` is only for localhost, 127.0.0.1 and ::1 |
+| `sudo.client_id` | required with `[sudo]` | Client id of that application |
+| `sudo.client_secret_file` | required with `[sudo]` | File with the client secret. The path is relative to the folder of the configuration file. The file must have mode 600 |
 | `instance.roots` | `[service_home]` | Allowed directories; every entry must be absolute. Symlinks resolved; escapes refused |
 | `instance.scope` | `system` | `system`, or `user` (`systemctl --user`; see "User scope" below; unverified on a real host) |
 | `instance.unit_dir` | `/etc/systemd/system`, or `<service_home>/.config/systemd/user` for user scope | Where unit files are written |
@@ -49,6 +52,8 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `instance.claude_rc_args` | `["--spawn","same-dir"]` | Array of args after `remote-control --name <name>`; operator-only |
 | `instance.install_skill` | `true` | The node puts the `ssh-access` skill into the home of each user that its instances run as. Set `false` to turn this off. See [SSH delegation](ssh-delegation.md#the-ssh-access-skill) |
 | `instance.name_prefix` | empty | Prefix for the default `--name`. Names must match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$` |
+
+Sudo approval needs `public_url`. Authentik sends the browser back to `public_url/sudo/callback`, so that address is the only redirect address of the sudo application. Without the `[sudo]` table, the hub is not set up for sudo. It refuses every sudo request with the text `sudo approval is not set up on the hub`.
 
 The default does not contain `--no-create-session-in-dir`. A server that starts with this flag refuses to restart while its folder has a recoverable session.
 

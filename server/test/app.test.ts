@@ -398,7 +398,7 @@ describe("instances", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       ...SETTINGS_HELP,
-      defaults: { createSession: true, spawnMode: "same-dir", sshRequests: false },
+      defaults: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
     });
   });
   test("GET instance-settings of local follows the SSH wiring of the hub", async () => {
@@ -426,11 +426,13 @@ describe("instances", () => {
       createSession: false,
       spawnMode: "worktree",
       sshRequests: false,
+      sudoRequests: false,
     });
     expect(await get(["--spawn", "same-dir"])).toEqual({
       createSession: true,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
   });
   test("POST start passes the sent settings to the backend and none when absent", async () => {

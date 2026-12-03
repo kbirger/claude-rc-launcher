@@ -164,10 +164,12 @@ describe("the control socket never follows a link in the instance folder", () =>
     return new LinuxSshControl({
       dir,
       instanceId: "inst1",
+      allow: { ssh: true, sudo: false },
       ...OWNER,
       chown,
       targets: () => [],
       request: () => Promise.reject(new Error("no")),
+      sudo: () => Promise.reject(new Error("no")),
       ...overrides,
     });
   }

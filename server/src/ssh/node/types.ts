@@ -2,6 +2,7 @@ import type { Config } from "../../config";
 import type { NodeEvents } from "../../hosts";
 import type { Instances } from "../../instances";
 import type { UserDirectory } from "../../shared/users";
+import type { SudoNodeOptions } from "../../sudo";
 import type { GrantPlatform } from "./GrantPlatform";
 import type { RunAs, SshdReads } from "./ManagedKeyInstaller";
 import type { SkillResult, SkillUser } from "./skill";
@@ -57,7 +58,7 @@ export interface NodeSshOptions {
    * Puts the `ssh-access` skill into the home of a user. Default: `ensureSkill` with the real runner. Under test it has
    * no default, because the default writes into a real home. `skillContent` names its version, for tests.
    */
-  deploySkill?: (user: SkillUser) => Promise<SkillResult>;
+  deploySkill?: (user: SkillUser, dir?: string) => Promise<SkillResult>;
   /** The text of the skill. A change makes the node deploy it again. Default: the skill of the launcher. */
   skillContent?: () => string;
   /**
@@ -68,6 +69,8 @@ export interface NodeSshOptions {
 }
 
 export interface NodeSsh {
+  /** The sudo routes. Missing on a node that cannot serve sudo requests (Windows): the routes are not mounted there. */
+  sudo?: SudoNodeOptions;
   /** The grant routes. Missing on a Windows node that has SSH turned off: the routes answer 501 there. */
   ssh?: SshNodeOptions;
   /** Whether SSH requests work now. The settings help follows it. */

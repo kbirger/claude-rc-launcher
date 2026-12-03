@@ -41,6 +41,15 @@ export interface Flags {
   "no-test"?: boolean;
   provisioner?: boolean;
   "no-sshd"?: boolean;
+  interactive?: boolean;
+  sudo?: boolean;
+  "sudo-issuer"?: string;
+  "sudo-client-id"?: string;
+  "sudo-user"?: string[];
+  "sudo-approver"?: string[];
+  "sudo-key-fingerprint"?: string;
+  "sudo-key-file"?: string;
+  "sudo-fix-sudoers"?: boolean;
   help?: boolean;
   version?: boolean;
 }
@@ -91,6 +100,15 @@ export function parseCli(argv: string[]): { command: string[]; flags: Flags } {
         "no-test": { type: "boolean" },
         provisioner: { type: "boolean" },
         "no-sshd": { type: "boolean" },
+        interactive: { type: "boolean" },
+        sudo: { type: "boolean" },
+        "sudo-issuer": { type: "string" },
+        "sudo-client-id": { type: "string" },
+        "sudo-user": { type: "string", multiple: true },
+        "sudo-approver": { type: "string", multiple: true },
+        "sudo-key-fingerprint": { type: "string" },
+        "sudo-key-file": { type: "string" },
+        "sudo-fix-sudoers": { type: "boolean" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean" },
       },

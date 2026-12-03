@@ -48,8 +48,8 @@ const item = "/srv/claude/projects/monitoring";
 const BS = String.fromCharCode(92);
 
 describe("sshRequests in a unit", () => {
-  const on = { createSession: true, spawnMode: "same-dir" as const, sshRequests: true };
-  const off = { ...on, sshRequests: false };
+  const on = { createSession: true, spawnMode: "same-dir" as const, sshRequests: true, sudoRequests: false };
+  const off = { ...on, sshRequests: false, sudoRequests: false };
   const line = `Environment="CLAUDE_RC_SSH_CONTROL=/run/claude-rc-ssh/${instanceId(item)}/control.sock"`;
 
   test("renderUnit adds the CLAUDE_RC_SSH_CONTROL line only when sshRequests is true", () => {
@@ -70,6 +70,31 @@ describe("sshRequests in a unit", () => {
       "",
     ].join("\n");
     expect(parseUnitSettings(old).sshRequests).toBe(false);
+  });
+});
+
+describe("sudoRequests in a unit", () => {
+  const base = { createSession: true, spawnMode: "same-dir" as const };
+  const sudoOnly = { ...base, sshRequests: false, sudoRequests: true };
+  const both = { ...base, sshRequests: true, sudoRequests: true };
+  const line = `Environment="CLAUDE_RC_SSH_CONTROL=/run/claude-rc-ssh/${instanceId(item)}/control.sock"`;
+
+  test("a unit with only sudoRequests has the control line", () => {
+    expect(renderUnit(cfg(), item, "n", undefined, sudoOnly).split("\n")).toContain(line);
+  });
+  test("the settings of the unit round-trip, sudo only and both", () => {
+    expect(parseUnitSettings(renderUnit(cfg(), item, "n", undefined, sudoOnly))).toEqual(sudoOnly);
+    expect(parseUnitSettings(renderUnit(cfg(), item, "n", undefined, both))).toEqual(both);
+  });
+  test("a unit with the control line and no allow line (from before sudo) reads as SSH only", () => {
+    const old = [
+      `# managed-by: claude-rc-launcher path=${item}`,
+      "[Service]",
+      line,
+      "ExecStart=/bin/claude remote-control --name n --spawn same-dir",
+      "",
+    ].join("\n");
+    expect(parseUnitSettings(old)).toMatchObject({ sshRequests: true, sudoRequests: false });
   });
 });
 
@@ -240,11 +265,17 @@ describe("unit settings", () => {
       createSession: false,
       spawnMode: "worktree",
       sshRequests: false,
+      sudoRequests: false,
     });
     expect(out).toContain(
       '"/opt/my bin/100%%/claude" remote-control --name my-proj --verbose --spawn worktree --no-create-session-in-dir',
     );
-    expect(parseUnitSettings(out)).toEqual({ createSession: false, spawnMode: "worktree", sshRequests: false });
+    expect(parseUnitSettings(out)).toEqual({
+      createSession: false,
+      spawnMode: "worktree",
+      sshRequests: false,
+      sudoRequests: false,
+    });
   });
   test("operator args with quotes and backslashes survive", () => {
     const config = cfg();
@@ -253,8 +284,14 @@ describe("unit settings", () => {
       createSession: false,
       spawnMode: "worktree",
       sshRequests: false,
+      sudoRequests: false,
     });
-    expect(parseUnitSettings(out)).toEqual({ createSession: false, spawnMode: "worktree", sshRequests: false });
+    expect(parseUnitSettings(out)).toEqual({
+      createSession: false,
+      spawnMode: "worktree",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(out).toContain('--note "a \\"b\\" c\\\\d $$x" --spawn worktree');
   });
   test("execWords undoes the execWord quoting", () => {
@@ -267,15 +304,26 @@ describe("unit settings", () => {
   });
   test("old unit with flags reads back", () => {
     const entry = "ExecStart=/bin/claude remote-control --name x --spawn same-dir --no-create-session-in-dir\n";
-    expect(parseUnitSettings(entry)).toEqual({ createSession: false, spawnMode: "same-dir", sshRequests: false });
+    expect(parseUnitSettings(entry)).toEqual({
+      createSession: false,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
   });
   test("a unit with no flags reads as the defaults", () => {
     expect(parseUnitSettings("ExecStart=/bin/claude remote-control --name x\n")).toEqual({
       createSession: true,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
-    expect(parseUnitSettings("")).toEqual({ createSession: true, spawnMode: "same-dir", sshRequests: false });
+    expect(parseUnitSettings("")).toEqual({
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
   });
   test("settings keep other operator flags", () => {
     const config = cfg();
@@ -284,6 +332,7 @@ describe("unit settings", () => {
       createSession: true,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
     expect(out).toContain("--name n --permission-mode plan --spawn same-dir\n");
   });

@@ -29,6 +29,13 @@ public_url = "https://rc.example.com"
 # client_id = "replace-with-cli-client-id"
 # jwks_url = "https://auth.example.com/application/o/claude-rc-cli/jwks/"
 
+# Sudo approval. Off unless this table exists. It needs public_url, because authentik sends the browser back to
+# <public_url>/sudo/callback. The client is a confidential authentik client with that one redirect address.
+# [sudo]
+# issuer = "https://auth.example.com/application/o/claude-rc-sudo/"   # must be https (loopback http ok)
+# client_id = "replace-with-sudo-client-id"
+# client_secret_file = "sudo-client.secret"   # relative to this folder, mode 600
+
 [user_auth]                               # mode is REQUIRED; there is no unauthenticated mode
 mode = "oidc"
 # allowed_users = ["kir"]                 # optional; username or email; [] is an error

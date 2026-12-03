@@ -135,7 +135,7 @@ describe("settings", () => {
     const [inst] = await svc({ claudeRcArgs: [] }).list();
     expect(inst).toMatchObject({
       name: "my",
-      settings: { createSession: false, spawnMode: "worktree", sshRequests: false },
+      settings: { createSession: false, spawnMode: "worktree", sshRequests: false, sudoRequests: false },
     });
   });
 });
@@ -245,7 +245,7 @@ describe("list", () => {
         path: "/srv/a",
         name: "alpha",
         user: "root",
-        settings: { createSession: true, spawnMode: "same-dir", sshRequests: false },
+        settings: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
         state: "active",
         startedAt: "2024-11-06T10:00:00.000Z",
       },
@@ -777,7 +777,12 @@ describe("start with settings", () => {
       path: "/srv/proj",
       settings: { spawnMode: "worktree", createSession: false },
     });
-    expect(inst.settings).toEqual({ createSession: false, spawnMode: "worktree", sshRequests: false });
+    expect(inst.settings).toEqual({
+      createSession: false,
+      spawnMode: "worktree",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     const content = await readFile(join(dir, unitName(inst.id)), "utf8");
     expect(content).toContain("--spawn worktree --no-create-session-in-dir");
   });
@@ -834,11 +839,16 @@ describe("update", () => {
   test("a healthy change rewrites the unit, reloads, restarts and returns the old settings", async () => {
     const id = await seed("/srv/a", "alpha");
     const updateResult = await svc({}, noSleep).update(id, { createSession: false });
-    expect(updateResult.previous).toEqual({ createSession: true, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.previous).toEqual({
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(updateResult.instance).toMatchObject({
       id,
       name: "alpha",
-      settings: { createSession: false, spawnMode: "same-dir", sshRequests: false },
+      settings: { createSession: false, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
       state: "active",
     });
     expect(updateResult.applied).toBe(true);
@@ -848,6 +858,7 @@ describe("update", () => {
         createSession: false,
         spawnMode: "same-dir",
         sshRequests: false,
+        sudoRequests: false,
       }),
     );
     expect(calls.filter((call) => call.args[0] !== "show").slice(0, 2)).toEqual([
@@ -867,8 +878,20 @@ describe("update", () => {
     const content = await readFile(join(dir, unitName(id)), "utf8");
     expect(content).toContain(`Environment="CLAUDE_RC_SSH_CONTROL=/run/claude-rc-ssh/${id}/control.sock"`);
     // Back to false: the line goes away and the instance restarts again.
-    await svc({}, noSleep).update(id, { sshRequests: false });
+    await svc({}, noSleep).update(id, { sshRequests: false, sudoRequests: false });
     expect(restarts()).toBe(2);
+    expect(await readFile(join(dir, unitName(id)), "utf8")).not.toContain("CLAUDE_RC_SSH_CONTROL");
+  });
+
+  test("a patch with sudoRequests true restarts the instance and adds the control line", async () => {
+    const id = await seed("/srv/a", "alpha");
+    const updateResult = await svc({}, noSleep).update(id, { sudoRequests: true });
+    expect(updateResult.previous.sudoRequests).toBe(false);
+    expect(updateResult.instance.settings).toMatchObject({ sshRequests: false, sudoRequests: true });
+    expect(restarts()).toBe(1);
+    const content = await readFile(join(dir, unitName(id)), "utf8");
+    expect(content).toContain(`Environment="CLAUDE_RC_SSH_CONTROL=/run/claude-rc-ssh/${id}/control.sock"`);
+    await svc({}, noSleep).update(id, { sudoRequests: false });
     expect(await readFile(join(dir, unitName(id)), "utf8")).not.toContain("CLAUDE_RC_SSH_CONTROL");
   });
 
@@ -909,7 +932,7 @@ describe("update", () => {
     expect(defined(err).status).toBe(409);
     expect(defined(err).extra).toEqual({
       code: "settings_refused",
-      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false },
+      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
     });
     expect(defined(err).message).toContain("69");
     expect(await readFile(join(dir, unitName(id)), "utf8")).toBe(before);
@@ -997,9 +1020,14 @@ describe("update", () => {
         },
       },
     ).update(id, { createSession: false });
-    expect(updateResult.previous).toEqual({ createSession: true, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.previous).toEqual({
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(updateResult.instance).toMatchObject({
-      settings: { createSession: false, spawnMode: "same-dir", sshRequests: false },
+      settings: { createSession: false, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
       state: "inactive",
     });
     expect(updateResult.applied).toBe(false);
@@ -1008,6 +1036,7 @@ describe("update", () => {
         createSession: false,
         spawnMode: "same-dir",
         sshRequests: false,
+        sudoRequests: false,
       }),
     );
     expect(calls.some((call) => call.args[0] === "daemon-reload")).toBe(true);
@@ -1038,7 +1067,7 @@ describe("update", () => {
     expect(defined(err).status).toBe(409);
     expect(defined(err).extra).toEqual({
       code: "settings_failed",
-      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false },
+      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
     });
     expect(await readFile(join(dir, unitName(id)), "utf8")).toBe(before);
     expect(restarts()).toBe(0);
@@ -1088,7 +1117,12 @@ describe("update", () => {
         },
       },
     ).update(id, { createSession: false });
-    expect(updateResult.instance.settings).toEqual({ createSession: false, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.instance.settings).toEqual({
+      createSession: false,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(restarts()).toBe(1);
     expect(slept.reduce((total, item) => total + item, 0)).toBe(20_000);
   });
@@ -1138,7 +1172,12 @@ describe("update", () => {
     expect(await status(instanceService.restart(id))).toBe(409);
     release();
     const updateResult = await first;
-    expect(updateResult.instance.settings).toEqual({ createSession: false, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.instance.settings).toEqual({
+      createSession: false,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     // the lock is free again
     await instanceService.update(id, { createSession: true });
   });
@@ -1150,8 +1189,14 @@ describe("update", () => {
       createSession: true,
       spawnMode: "same-dir",
       sshRequests: false,
+      sudoRequests: false,
     });
-    expect(updateResult.previous).toEqual({ createSession: true, spawnMode: "same-dir", sshRequests: false });
+    expect(updateResult.previous).toEqual({
+      createSession: true,
+      spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
+    });
     expect(updateResult.instance.settings).toEqual(updateResult.previous);
     expect(await readFile(join(dir, unitName(id)), "utf8")).toBe(before);
     expect(calls.some((call) => call.args[0] === "restart" || call.args[0] === "daemon-reload")).toBe(false);
@@ -1175,7 +1220,12 @@ describe("update", () => {
     const updateResult = await svc({}, { ...noSleep, repoKind: () => Promise.resolve("github") }).update(id, {
       spawnMode: "worktree",
     });
-    expect(updateResult.instance.settings).toEqual({ createSession: true, spawnMode: "worktree", sshRequests: false });
+    expect(updateResult.instance.settings).toEqual({
+      createSession: true,
+      spawnMode: "worktree",
+      sshRequests: false,
+      sudoRequests: false,
+    });
   });
 
   test("bad values are 400 and an unknown id is 404", async () => {

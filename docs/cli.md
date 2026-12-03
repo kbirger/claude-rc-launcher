@@ -116,7 +116,7 @@ The exit codes are: 0 for success, 1 for an error, and 2 for a login that you mu
 | `host add <id> --url <https-url> [--name <n>] [--server-name <n>] [--fingerprint <f>] [--force]` | Pair a node with the hub. |
 | `host rename <id> <name>` | Change the display name of a node. The id stays. |
 | `host remove <id>` | Remove a node that `host add` added. |
-| `node setup --listen <ip> [--hub <url>] [--name <n>] [--roots /a,/b] [--service-user <u>] [--binary <file>] [--release <tag>] [--force] [--no-sshd]` | Run on a new node: install, start and register this machine as a node. |
+| `node setup --listen <ip> [--hub <url>] [--name <n>] [--roots /a,/b] [--service-user <u>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>\|--sudo-key-file <file> [--sudo-fix-sudoers]]` | Run on a new node: install, start and register this machine as a node. `--sudo` also sets up sudo approval. |
 | `node config --listen <addr> [--names <a,b>] [--port <n>] [--name <n>] [--roots /a,/b] [--output <file>\|-] [--force]` | Run on a node: write its `config.toml` with the values of the hub. |
 | `node roots list [--config <file>] [--json]` | Run on a node: list its root folders. |
 | `node roots add <dir> [--config <file>] [--no-restart]` | Run on a node: add a root folder and restart the service. |
@@ -130,6 +130,7 @@ The exit codes are: 0 for success, 1 for an error, and 2 for a login that you mu
 |---|---|
 | `ssh targets` | Run in a session: list the targets that the instance can ask for. |
 | `ssh request <target> [--minutes <n>] [--reason <text>]` | Run in a session: ask the owner for SSH access, wait for the approval, and print the `ssh` command. |
+| `sudo [--reason <text>] [--runas <user>] -- <command> [<argument>...]` | Run in a session: ask the owner to approve one command, wait, then run it as root. See [Run one command as root](#run-one-command-as-root). |
 | `ssh target add <id> --type <t> --account <user> --node <ids> (--address <host> --identity <file> \| --managed <host id>) [--port <n>] [--key-file <name>] [--fingerprint <f>] [--provisioner] [--no-test]` | Add a target. Needs the `admin` role. |
 | `ssh target update <id> --node <id>[,<id>...] [--yes]` | Replace the nodes of a target. With a provisioner, wait for one approval. Needs the `admin` role. |
 | `ssh target provisioner <id> --identity <file> [--fingerprint <f>] [--no-test]` | Install the provisioner key on an external target, or install it again. Needs the `admin` role. |
@@ -256,6 +257,34 @@ claude-rc ssh target update slon --node local,pi
 - The command can stop before the end, for example after a wrong passphrase or after 10 minutes. Then the request still waits on the hub. Approve or deny it on the page.
 
 The CLI has no retire command. Retire a target with a provisioner on the web page.
+
+## Run one command as root
+
+The command `sudo` asks the owner to approve one command and then runs it as root. It runs inside a session of an instance that has Allow sudo requests on. It works only on Linux nodes. It needs no login and no hub address. It talks to the node through the socket in `CLAUDE_RC_SSH_CONTROL`.
+
+```sh
+claude-rc sudo --reason "restart the web server" -- systemctl restart nginx
+claude-rc sudo --runas postgres -- psql -c "select 1"
+claude-rc sudo --reason "rotate the logs" --script ./rotate.sh
+```
+
+Put `--` before the command. Everything after it is the command and its arguments, so flags there go to the command. `--reason` shows a short text to the owner. `--runas` runs the command as another user instead of root. The owner must allow that user.
+
+`--script <file>` replaces `-- <command>`. The command reads the file and asks to run `/bin/bash -c '<the whole text>'`. So the owner reads every line of the script on the approval page, and the node runs exactly that text. A later change to the file has no effect. The file must be UTF-8 text without a NUL byte. Never ask to run a script file by its name, such as `-- /bin/bash ./rotate.sh`: the owner would see only the name.
+
+The whole request, with the command or the script and the folder, can be at most 5632 bytes (5.5 KiB). The request travels in the address of the approval page, and authentik accepts that page only by GET. A test found the limit of an owner who is not signed in to authentik yet at about 5900 bytes. Split a longer job into steps.
+
+On the approval page, an argument with a line break or with more than 256 bytes shows as a block of numbered lines. The block shows its number of lines, its size and its SHA-256. A character outside printable ASCII shows as a marked escape, such as `‮`, so a line reads as it runs. The command line names the block as `argument 3, below`.
+
+The command works in these steps:
+
+1. It asks the helper `/usr/local/libexec/claude-rc-elevate` to build a request for the command.
+2. It checks with `sudo -n -l` that the sudoers file lets this user run the helper without a password. If not, it stops before the owner sees anything.
+3. It sends the request to the node and prints `waiting for approval: <link>` on stderr.
+4. The owner opens the link and approves or denies.
+5. It checks that the ticket from the node is for this request. Then it runs the command through `sudo -n` and the helper. The command uses the input and output of `claude-rc sudo`. The exit code of `claude-rc sudo` is the exit code of the command.
+
+All messages from `claude-rc sudo` itself go to stderr, so stdout holds only the output of the command. A refusal prints the reason and exits with code 1. Examples are `the owner refused` and `the request expired`. A refusal of the helper after the approval also exits with code 1. A wrong call exits with code 2 and prints the usage. If the helper file is missing, the command prints `sudo requests are not set up on this node`. Outside a session that has Allow sudo requests on, it prints `sudo requests are off for this instance`. If the sudoers file has no line for the user, it prints `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>`. The skill `sudo-access` lists every message.
 
 ## Instance settings
 
@@ -385,6 +414,23 @@ installed for that user; the command only warns when it is missing.
 and `--names` is optional.
 
 The command does not change a firewall.
+
+### Sudo approval on a new node
+
+Add `--sudo` to set up the sudo files of [sudo approval](security.md#sudo-approval) on the node. Use the values that the authentik setup on the hub printed:
+
+```sh
+claude-rc node setup --hub https://rc.example.com --listen 192.168.1.111 --name nas \
+  --sudo --sudo-issuer https://auth.example.com/application/o/claude-rc-sudo/ --sudo-client-id <client id> \
+  --sudo-user dev --sudo-approver alex --sudo-key-fingerprint <hex>
+```
+
+- `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. A missing value stops the command before anything changes. A `--sudo-*` flag without `--sudo` also stops it.
+- `--sudo-user` and `--sudo-approver` can be repeated.
+- `--sudo-fix-sudoers` passes `--fix-sudoers` to `elevate install`. If `/etc/sudoers` does not read `/etc/sudoers.d`, the install then adds the include line and keeps a backup. Without it, the install stops on such a machine. See [The sudo node files](install.md#the-sudo-node-files).
+- Add `--interactive` to answer questions instead. The command asks `Set up sudo approval on this node? [y/N]`. After a yes, it asks for the issuer, the client id, the session users, the approvers and the key fingerprint. Empty fingerprint means it asks for a key file. Then it asks whether the install may add the include line of `/etc/sudoers.d`. A flag that you gave is not asked again. Without a terminal, the command stops with `--interactive needs a terminal`.
+- The command runs `sudo timeout -k 5 60 /usr/local/bin/claude-rc-launcher elevate install ...` after the sshd drop-in and before it starts the service. The flags pass through unchanged.
+- If this step fails, the command prints a warning that ends with `Run later: sudo /usr/local/bin/claude-rc-launcher elevate install ...` and goes on. An older launcher binary has no `elevate` command, so the time limit stops it. If the machine has no `timeout` command, the command skips the step and warns.
 
 ## The sshd drop-in
 

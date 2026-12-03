@@ -6,10 +6,11 @@ export type PushMessage = {
   url: string;
   tag: string;
   grantId?: string;
+  sudoRequestId?: string;
   close?: boolean;
 };
 
-export type ClickData = { url: string; grantId?: string };
+export type ClickData = { url: string; grantId?: string; sudoRequestId?: string };
 
 /**
  * A link that stays on this site: one `/` and then a path. Anything else (another origin, `//host`, `/\host`, a
@@ -46,6 +47,7 @@ export function parsePush(data: string): PushMessage | undefined {
     url: safeUrl(item.url),
     tag: item.tag,
     ...(typeof item.grantId === "string" ? { grantId: item.grantId } : {}),
+    ...(typeof item.sudoRequestId === "string" ? { sudoRequestId: item.sudoRequestId } : {}),
     ...(item.close === true ? { close: true } : {}),
   };
 }
@@ -55,8 +57,12 @@ export function notificationOptions(message: PushMessage): NotificationOptions {
     tag: message.tag,
     body: message.body,
     icon: "/icon-192.png",
-    data: { url: safeUrl(message.url), ...(message.grantId ? { grantId: message.grantId } : {}) } satisfies ClickData,
-    ...(message.grantId
+    data: {
+      url: safeUrl(message.url),
+      ...(message.grantId ? { grantId: message.grantId } : {}),
+      ...(message.sudoRequestId ? { sudoRequestId: message.sudoRequestId } : {}),
+    } satisfies ClickData,
+    ...(message.grantId || message.sudoRequestId
       ? {
           actions: [
             { action: "open", title: "Open" },
@@ -67,15 +73,22 @@ export function notificationOptions(message: PushMessage): NotificationOptions {
   };
 }
 
-/** Deny needs a grant id. When the hub does not accept the deny, or the call fails, the owner sees the page. */
+/**
+ * Deny needs a sudo request id or a grant id. A sudo request takes the sudo route. When the hub does not accept the
+ * deny, or the call fails, the owner sees the page.
+ */
 export async function handleClick(
   action: string,
   data: ClickData,
-  deps: { deny: (grantId: string) => Promise<Response>; open: (url: string) => Promise<void> },
+  deps: {
+    deny: (grantId: string) => Promise<Response>;
+    denySudo: (sudoRequestId: string) => Promise<Response>;
+    open: (url: string) => Promise<void>;
+  },
 ): Promise<void> {
-  if (action === "deny" && data.grantId) {
+  if (action === "deny" && (data.sudoRequestId || data.grantId)) {
     try {
-      const answer = await deps.deny(data.grantId);
+      const answer = data.sudoRequestId ? await deps.denySudo(data.sudoRequestId) : await deps.deny(data.grantId!);
       if (answer.ok) return;
     } catch {
       /* fall through: open the page */

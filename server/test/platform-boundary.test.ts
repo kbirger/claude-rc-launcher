@@ -42,6 +42,9 @@ function resolveImport(from: SrcFile, specifier: string): SrcFile | null {
     if (candidate.endsWith(".ts") && existsSync(join(SRC, candidate))) return candidate;
   }
 
+  // A text import, such as an authentik expression in Python, is data in the binary. It imports nothing, so it is a leaf.
+  if (posix.extname(base) !== "" && existsSync(join(SRC, base))) return null;
+
   // A generated file can be missing. Its declaration file (web/embedded.d.ts) has no code, so the walk stops there.
   if (existsSync(join(SRC, `${stem}.d.ts`))) return null;
   throw new Error(`${from} imports "${specifier}", which names no file in server/src`);

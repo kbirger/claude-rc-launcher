@@ -259,7 +259,7 @@ describe("SSH delegation with a real sshd", () => {
         name: "one",
         state: "active",
         startedAt: null,
-        settings: { createSession: true, spawnMode: "same-dir", sshRequests: true },
+        settings: { createSession: true, spawnMode: "same-dir", sshRequests: true, sudoRequests: false },
       };
       const fake = {
         list: () => Promise.resolve([instance]),

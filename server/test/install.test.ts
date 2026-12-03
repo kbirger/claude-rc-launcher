@@ -121,6 +121,382 @@ describe.skipIf(process.platform === "win32")("install-binary.sh --service --nod
   });
 });
 
+describe.skipIf(process.platform !== "linux")("install-binary.sh authentik and sudo flags", () => {
+  const ISSUER = "https://auth.example.com/application/o/claude-rc-sudo/";
+  const TOKEN = "tok-SECRET-1234";
+  const FINGERPRINT = "ab12cd34";
+
+  /** A real ELF (bash) as the installed binary. `bash authentik-setup ...` runs the recorder files of the work folder. */
+  function fakeBinary() {
+    const { dir, env } = setup();
+    const bin = path.join(dir, "real-elf");
+    copyFileSync("/bin/bash", bin);
+    const work = path.join(dir, "work");
+    const rec = path.join(dir, "rec");
+    mkdirSync(work);
+    mkdirSync(rec);
+    writeFileSync(
+      path.join(work, "authentik-setup"),
+      [
+        `printf '%s\\n' "$@" > "${rec}/authentik.args"`,
+        `printf 'url=%s\\ntoken=%s\\n' "$AUTHENTIK_URL" "$AUTHENTIK_TOKEN" > "${rec}/authentik.env"`,
+        `[ -z "$FAKE_SETUP_FAIL" ] || { echo "authentik said no" >&2; exit 1; }`,
+        `echo "applied"`,
+        `case " $* " in *" --sudo "*) [ -n "$FAKE_NO_SUDO_LINES" ] || printf 'sudo issuer: ${ISSUER}\\nsudo client id: cid-1\\nsudo key fingerprint: ${FINGERPRINT}'; [ -n "$FAKE_NO_NEWLINE" ] || [ -n "$FAKE_NO_SUDO_LINES" ] || echo ;; esac`,
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(work, "elevate"),
+      [
+        `printf '%s\\n' "$@" > "${rec}/elevate.args"`,
+        `printf '%s' "$AUTHENTIK_TOKEN" > "${rec}/elevate.token"`,
+        `[ -z "$FAKE_ELEVATE_FAIL" ] || { echo "visudo refused" >&2; exit 1; }`,
+        "",
+      ].join("\n"),
+    );
+    const dest = path.join(env.PREFIX, "bin/claude-rc-launcher");
+
+    const args = (name: string) => {
+      const file = path.join(rec, name);
+      return existsSync(file) ? readFileSync(file, "utf8").trimEnd().split("\n") : undefined;
+    };
+
+    return { dir, bin, env, work, rec, dest, args };
+  }
+
+  function runFake(
+    fake: ReturnType<typeof fakeBinary>,
+    flags: string[],
+    extra: Record<string, string> = {},
+    shell: string[] = ["bash"],
+  ) {
+    const outcome = Bun.spawnSync([...shell, script, ...flags, fake.bin], {
+      cwd: fake.work,
+      timeout: 30_000,
+      env: { ...process.env, SKIP_SYSTEMCTL: "1", AUTHENTIK_TOKEN: "", ...fake.env, ...extra },
+    });
+    return { code: outcome.exitCode, out: outcome.stdout.toString() + outcome.stderr.toString() };
+  }
+
+  const hubFlags = [
+    "--service",
+    "--authentik-url",
+    "https://auth.example.com",
+    "--public-url",
+    "https://rc.example.com",
+  ];
+
+  test("--authentik-url without AUTHENTIK_TOKEN stops before anything is installed", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, hubFlags);
+    expect(outcome.code).toBe(1);
+    expect(outcome.out).toContain("set AUTHENTIK_TOKEN in the environment");
+    expect(existsSync(fake.dest)).toBe(false);
+  });
+
+  test("--authentik-url runs authentik-setup with --apply and --write-hub-config, and the token stays out of the arguments", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [...hubFlags, "--admin-user", "alex"], { AUTHENTIK_TOKEN: TOKEN });
+    expect(outcome.code).toBe(0);
+    expect(fake.args("authentik.args")).toEqual([
+      "--public-url",
+      "https://rc.example.com",
+      "--admin-user",
+      "alex",
+      "--apply",
+      "--write-hub-config",
+      fake.env.CONFIG_DIR,
+    ]);
+    expect(readFileSync(path.join(fake.rec, "authentik.env"), "utf8")).toBe(
+      `url=https://auth.example.com\ntoken=${TOKEN}\n`,
+    );
+    expect(outcome.out).not.toContain(TOKEN);
+    expect(fake.args("elevate.args")).toBeUndefined();
+  });
+
+  test("the token does not show in set -x output", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, hubFlags, { AUTHENTIK_TOKEN: TOKEN }, ["bash", "-x"]);
+    expect(outcome.code).toBe(0);
+    expect(fake.args("authentik.args")).toBeDefined();
+    expect(outcome.out).not.toContain(TOKEN);
+  });
+
+  test("the token does not reach the other child commands", () => {
+    const fake = fakeBinary();
+    runFake(fake, [...hubFlags, "--sudo", "--sudo-user", "alice", "--admin-user", "alex"], { AUTHENTIK_TOKEN: TOKEN });
+    expect(readFileSync(path.join(fake.rec, "elevate.args"), "utf8")).not.toContain(TOKEN);
+    // The environment of the elevate call has no token.
+    expect(readFileSync(path.join(fake.rec, "elevate.token"), "utf8")).toBe("");
+  });
+
+  test("a failed authentik-setup stops the install with exit 1 and states what is done", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, hubFlags, { AUTHENTIK_TOKEN: TOKEN, FAKE_SETUP_FAIL: "1" });
+    expect(outcome.code).toBe(1);
+    expect(outcome.out).toContain("authentik said no");
+    expect(outcome.out).toContain("the authentik setup failed");
+    expect(outcome.out).toContain("The binary and the unit are installed. The service was not restarted.");
+    expect(outcome.out).toContain("authentik was not fully set up");
+    expect(outcome.out).toContain("it is safe to repeat");
+    expect(outcome.out).not.toContain("Nothing else was set up");
+    expect(existsSync(fake.dest)).toBe(true);
+    expect(outcome.out).not.toContain(TOKEN);
+  });
+
+  test("hub --sudo with --sudo-user runs elevate install with the printed values, and the admin user as approver", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(
+      fake,
+      [...hubFlags, "--admin-user", "alex", "--sudo", "--sudo-user", "alice", "--sudo-user", "bob"],
+      { AUTHENTIK_TOKEN: TOKEN },
+    );
+    expect(outcome.code).toBe(0);
+    expect(fake.args("authentik.args")).toContain("--sudo");
+    expect(fake.args("elevate.args")).toEqual([
+      "install",
+      "--issuer",
+      ISSUER,
+      "--client-id",
+      "cid-1",
+      "--user",
+      "alice",
+      "--user",
+      "bob",
+      "--approver",
+      "alex",
+      "--key-fingerprint",
+      FINGERPRINT,
+    ]);
+  });
+
+  test("hub --sudo-approver replaces the admin user", () => {
+    const fake = fakeBinary();
+    runFake(
+      fake,
+      [
+        ...hubFlags,
+        "--admin-user",
+        "alex",
+        "--sudo",
+        "--sudo-user",
+        "alice",
+        "--sudo-approver",
+        "pat",
+        "--sudo-approver",
+        "sam",
+      ],
+      { AUTHENTIK_TOKEN: TOKEN },
+    );
+    const given = fake.args("elevate.args") ?? [];
+    expect(given.join(" ")).toContain("--approver pat --approver sam --key-fingerprint");
+    expect(given).not.toContain("alex");
+  });
+
+  test("hub --sudo without --sudo-user skips elevate install and names the command", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [...hubFlags, "--sudo"], { AUTHENTIK_TOKEN: TOKEN });
+    expect(outcome.code).toBe(0);
+    expect(fake.args("elevate.args")).toBeUndefined();
+    expect(outcome.out).toContain(`sudo ${fake.dest} elevate install --issuer ${ISSUER} --client-id cid-1`);
+    expect(outcome.out).toContain(`--key-fingerprint ${FINGERPRINT}`);
+  });
+
+  test("a --sudo setup that prints no issuer line stops with an error", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [...hubFlags, "--sudo", "--sudo-user", "alice", "--admin-user", "alex"], {
+      AUTHENTIK_TOKEN: TOKEN,
+      FAKE_NO_SUDO_LINES: "1",
+    });
+    expect(outcome.code).toBe(1);
+    expect(outcome.out).toContain("did not print");
+    expect(fake.args("elevate.args")).toBeUndefined();
+  });
+
+  test("hub --sudo-user without any approver stops before installing", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [...hubFlags, "--sudo", "--sudo-user", "alice"], { AUTHENTIK_TOKEN: TOKEN });
+    expect(outcome.code).toBe(2);
+    expect(outcome.out).toContain("--sudo-approver or --admin-user");
+    expect(existsSync(fake.dest)).toBe(false);
+  });
+
+  test("a failed elevate install on the hub warns, says authentik is set up, names the command and goes on", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [...hubFlags, "--sudo", "--sudo-user", "alice", "--admin-user", "alex"], {
+      AUTHENTIK_TOKEN: TOKEN,
+      FAKE_ELEVATE_FAIL: "1",
+    });
+    expect(outcome.code).toBe(0);
+    expect(outcome.out).toContain("warning: sudo approval was not set up");
+    expect(outcome.out).toContain("authentik is already set up.");
+    expect(outcome.out).toContain(
+      `Run later: sudo ${fake.dest} elevate install --issuer ${ISSUER} --client-id cid-1 --user alice --approver alex --key-fingerprint ${FINGERPRINT}`,
+    );
+    // The install went on to the readiness check.
+    expect(outcome.out).toContain("Not enabling the service yet");
+  });
+
+  test("a failed elevate install on a node warns with a pasteable command, and a value with a space is quoted", () => {
+    const fake = fakeBinary();
+    const flags = nodeFlags.map((item) => (item === "alex" ? "Alex Smith" : item));
+    const outcome = runFake(fake, flags, { FAKE_ELEVATE_FAIL: "1" });
+    expect(outcome.code).toBe(0);
+    expect(outcome.out).toContain("warning: sudo approval was not set up");
+    expect(outcome.out).not.toContain("authentik is already set up");
+    expect(outcome.out).toContain("--approver Alex\\ Smith --key-fingerprint");
+    expect(outcome.out).toContain("Not enabling the service yet");
+  });
+
+  test("the note for a hub without --sudo-user quotes its values", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [...hubFlags, "--sudo"], { AUTHENTIK_TOKEN: TOKEN });
+    expect(outcome.out).toContain("--user <name> --approver <name> --key-fingerprint");
+  });
+
+  test("a last sudo line without a newline still counts", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [...hubFlags, "--sudo", "--sudo-user", "alice", "--admin-user", "alex"], {
+      AUTHENTIK_TOKEN: TOKEN,
+      FAKE_NO_NEWLINE: "1",
+    });
+    expect(outcome.code).toBe(0);
+    expect(fake.args("elevate.args")?.slice(-2)).toEqual(["--key-fingerprint", FINGERPRINT]);
+  });
+
+  test("a value flag followed by another flag is a usage error", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, ["--service", "--authentik-url", "--public-url", "https://rc.example.com"]);
+    expect(outcome.code).toBe(2);
+    expect(outcome.out).toContain("--authentik-url needs a value");
+    expect(existsSync(fake.dest)).toBe(false);
+  });
+
+  test("--authentik-url needs --public-url, and a node refuses it", () => {
+    const fake = fakeBinary();
+    const noPublic = runFake(fake, ["--service", "--authentik-url", "https://auth.example.com"], {
+      AUTHENTIK_TOKEN: TOKEN,
+    });
+    expect(noPublic.code).toBe(2);
+    expect(noPublic.out).toContain("--authentik-url needs --public-url");
+    const onNode = runFake(fake, ["--node", ...hubFlags], { AUTHENTIK_TOKEN: TOKEN });
+    expect(onNode.code).toBe(2);
+    expect(onNode.out).toContain("--authentik-url works on a hub only");
+  });
+
+  const nodeFlags = [
+    "--service",
+    "--node",
+    "--sudo",
+    "--sudo-issuer",
+    ISSUER,
+    "--sudo-client-id",
+    "cid-9",
+    "--sudo-user",
+    "alice",
+    "--sudo-user",
+    "bob",
+    "--sudo-approver",
+    "alex",
+    "--sudo-key-fingerprint",
+    FINGERPRINT,
+  ];
+
+  test("--node --sudo calls elevate install with every flag", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, nodeFlags);
+    expect(outcome.code).toBe(0);
+    expect(fake.args("elevate.args")).toEqual([
+      "install",
+      "--issuer",
+      ISSUER,
+      "--client-id",
+      "cid-9",
+      "--user",
+      "alice",
+      "--user",
+      "bob",
+      "--approver",
+      "alex",
+      "--key-fingerprint",
+      FINGERPRINT,
+    ]);
+    expect(fake.args("authentik.args")).toBeUndefined();
+  });
+
+  test("--sudo-fix-sudoers passes --fix-sudoers to elevate install, and needs --sudo", () => {
+    const fake = fakeBinary();
+    runFake(fake, [...nodeFlags, "--sudo-fix-sudoers"]);
+    expect(fake.args("elevate.args")?.at(-1)).toBe("--fix-sudoers");
+
+    const other = fakeBinary();
+    const outcome = runFake(other, ["--service", "--node", "--sudo-fix-sudoers"]);
+    expect(outcome.code).toBe(2);
+    expect(outcome.out).toContain("--sudo-fix-sudoers needs --sudo");
+    expect(other.args("elevate.args")).toBeUndefined();
+  });
+
+  test("--node --sudo with --sudo-key-file passes the file", () => {
+    const fake = fakeBinary();
+    const flags = nodeFlags.slice(0, -2);
+    runFake(fake, [...flags, "--sudo-key-file", "/root/key.jwk"]);
+    expect(fake.args("elevate.args")?.slice(-2)).toEqual(["--key-file", "/root/key.jwk"]);
+  });
+
+  test("a node --sudo with a missing value stops with exit 2 before installing", () => {
+    for (const drop of [
+      "--sudo-issuer",
+      "--sudo-client-id",
+      "--sudo-user",
+      "--sudo-approver",
+      "--sudo-key-fingerprint",
+    ]) {
+      const fake = fakeBinary();
+      const flags: string[] = [];
+
+      for (let index = 0; index < nodeFlags.length; index += 1) {
+        if (nodeFlags[index] === drop) index += 1;
+        else flags.push(nodeFlags[index] ?? "");
+      }
+
+      const outcome = runFake(fake, flags);
+      expect(outcome.code).toBe(2);
+      expect(outcome.out).toContain(
+        drop === "--sudo-key-fingerprint" ? "--sudo-key-fingerprint or --sudo-key-file" : `--sudo needs ${drop}`,
+      );
+      expect(existsSync(fake.dest)).toBe(false);
+    }
+  });
+
+  test("a --sudo-* flag without --sudo stops with exit 2", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, ["--service", "--node", "--sudo-user", "alice"]);
+    expect(outcome.code).toBe(2);
+    expect(outcome.out).toContain("--sudo-user needs --sudo");
+  });
+
+  test("--sudo on a hub without --authentik-url stops with exit 2", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, ["--service", "--sudo"]);
+    expect(outcome.code).toBe(2);
+    expect(outcome.out).toContain("--sudo on a hub needs --authentik-url");
+  });
+
+  test("--interactive without a terminal stops with the message", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, ["--service", "--interactive"]);
+    expect(outcome.code).toBe(1);
+    expect(outcome.out).toContain("--interactive needs a terminal");
+    expect(existsSync(fake.dest)).toBe(false);
+  });
+
+  test("--interactive without --service is an error", () => {
+    const fake = fakeBinary();
+    expect(runFake(fake, ["--interactive"]).code).toBe(2);
+  });
+});
+
 describe.skipIf(process.platform !== "linux")("install-binary.sh and the sshd drop-in", () => {
   const dest = (env: { PREFIX: string }) => path.join(env.PREFIX, "bin/claude-rc-launcher");
 

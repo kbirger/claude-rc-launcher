@@ -154,6 +154,7 @@ function setup(
     onSessions?: (host: string, payload: SessionsPayload) => void;
     pre?: (nodes: Record<string, FakeNode>) => void;
     onSsh?: (host: string, event: string, data: unknown) => void;
+    onSudo?: (host: string, event: string, data: unknown) => void;
     onOnline?: (host: string) => void;
     onOffline?: (host: string) => void;
     onRemoved?: (host: string) => void;
@@ -186,6 +187,7 @@ function setup(
       options.onStep?.(host, event);
     },
     ...(options.onSsh ? { onSsh: options.onSsh } : {}),
+    ...(options.onSudo ? { onSudo: options.onSudo } : {}),
     ...(options.onOnline ? { onOnline: options.onOnline } : {}),
     ...(options.onOffline ? { onOffline: options.onOffline } : {}),
     ...(options.onRemoved ? { onRemoved: options.onRemoved } : {}),
@@ -478,6 +480,24 @@ describe("createNodeWatchers events", () => {
       'nas ssh.request {"requestId":"r1","instanceId":"i1","targetId":"nas"}',
       'nas ssh.sign {"signId":"s1"}',
       "offline nas",
+    ]);
+  });
+
+  test("sudo events reach onSudo", async () => {
+    const seen: string[] = [];
+    const rig = setup(["nas"], {
+      onSudo: (host, event, data) => seen.push(`${host} ${event} ${JSON.stringify(data)}`),
+    });
+    await flush();
+    const conn = rig.nodes.nas.last;
+    conn.snapshot();
+    conn.push("sudo.request", { requestId: "r1", instanceId: "i1", nonce: "n" });
+    conn.push("sudo.instance-off", { instanceId: "i1" });
+    conn.push("sudo.broken", "not an object");
+    await flush();
+    expect(seen).toEqual([
+      'nas sudo.request {"requestId":"r1","instanceId":"i1","nonce":"n"}',
+      'nas sudo.instance-off {"instanceId":"i1"}',
     ]);
   });
 

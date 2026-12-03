@@ -2,7 +2,12 @@
 # Installs the compiled claude-rc-launcher binary onto the system PATH, optionally sets up the
 # systemd service, and restarts the service if it is running.
 #
-#   sudo deploy/install-binary.sh [--service [--node] [--no-sshd]] [path/to/binary]
+#   sudo deploy/install-binary.sh [--service [--node] [--no-sshd] [--interactive]
+#       [--authentik-url <url> --public-url <url> [--admin-user <name>]]
+#       [--sudo [--sudo-user <name>]... [--sudo-approver <name>]...
+#           [--sudo-issuer <url> --sudo-client-id <id> (--sudo-key-fingerprint <hex> | --sudo-key-file <path>)]
+#           [--sudo-fix-sudoers]]]
+#       [path/to/binary]
 #
 # The binary defaults to ./dist/claude-rc-launcher (from `./install.sh --build`); pass the path of
 # a downloaded release binary instead if you used that.
@@ -10,6 +15,24 @@
 #   --service   also install the systemd unit and /etc/claude-rc-launcher/config.toml (see below)
 #   --node      with --service: set this host up as a NODE (managed by a hub) instead of a hub
 #   --no-sshd   with --service: do not install the sshd drop-in (see below)
+#   --interactive  with --service: ask for the authentik and sudo values (needs a terminal)
+#
+# Authentik (hub only, with --service):
+#   --authentik-url <url>   run "claude-rc-launcher authentik-setup --apply" against this authentik.
+#                           The API token must be in the environment: AUTHENTIK_TOKEN (it is never an argument)
+#   --public-url <url>      the address of this hub (needed with --authentik-url)
+#   --admin-user <name>     the authentik user who becomes admin
+#
+# Sudo approval (with --service):
+#   --sudo                  hub: also set up the sudo application in authentik (needs --authentik-url).
+#                           node: set up the sudo files with "claude-rc-launcher elevate install"
+#   --sudo-user <name>      a user whose sessions may use sudo on this host (repeatable). On a hub, without
+#                           it the script prints the elevate command to run later
+#   --sudo-approver <name>  an authentik user who can approve (repeatable; a hub defaults to --admin-user)
+#   --sudo-issuer <url>, --sudo-client-id <id>, --sudo-key-fingerprint <hex> or --sudo-key-file <path>
+#                           node only: the values that the authentik setup on the hub printed
+#   --sudo-fix-sudoers      if /etc/sudoers does not read /etc/sudoers.d, add the include line (a backup is kept).
+#                           Without it, the elevate install stops on such a host. --interactive asks instead
 #
 # The binary is COPIED to $PREFIX/bin (never symlinked into a build tree: the service runs as
 # root, so it must not execute a file somebody else can modify) and replaced atomically, so
@@ -33,7 +56,8 @@
 # Environment (mainly for testing): PREFIX (default /usr/local), SYSTEMD_DIR (default
 # /etc/systemd/system), CONFIG_DIR (default /etc/claude-rc-launcher), SKIP_SYSTEMCTL=1 (it also
 # skips the sshd drop-in and prints the command instead), SSHD_DROPIN_TIMEOUT (seconds, default 20:
-# the time limit of the sshd drop-in call; tests set it low).
+# the time limit of the sshd drop-in call; tests set it low), AUTHENTIK_SETUP_TIMEOUT (seconds, default 180)
+# and ELEVATE_TIMEOUT (seconds, default 60): the time limits of the authentik setup and the elevate install.
 set -euo pipefail
 
 NAME=claude-rc-launcher
@@ -48,19 +72,184 @@ SERVICE=0
 NODE=0
 NO_SSHD=0
 SRC=""
-for arg in "$@"; do
+INTERACTIVE=0
+SUDO=0
+AK_URL=""
+PUBLIC_URL=""
+ADMIN_USER=""
+SUDO_ISSUER=""
+SUDO_CLIENT_ID=""
+SUDO_FP=""
+SUDO_KEY_FILE=""
+SUDO_FIX=0
+SUDO_USERS=()
+SUDO_APPROVERS=()
+# The flags that need --service. The first one given is named in the error.
+NEEDS_SERVICE=""
+while [ "$#" -gt 0 ]; do
+  arg=$1
   case "$arg" in
     -h|--help) sed -n '2,/^set -euo/{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --service) SERVICE=1 ;;
     --node) NODE=1 ;;
     --no-sshd) NO_SSHD=1 ;;
+    --interactive) INTERACTIVE=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
+    --sudo) SUDO=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
+    --sudo-fix-sudoers) SUDO_FIX=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
+    --authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver)
+      { [ "$#" -ge 2 ] && [ "${2#--}" = "$2" ]; } || { echo "error: $arg needs a value" >&2; exit 2; }
+      NEEDS_SERVICE=${NEEDS_SERVICE:-$arg}
+      case "$arg" in
+        --authentik-url) AK_URL=$2 ;;
+        --public-url) PUBLIC_URL=$2 ;;
+        --admin-user) ADMIN_USER=$2 ;;
+        --sudo-issuer) SUDO_ISSUER=$2 ;;
+        --sudo-client-id) SUDO_CLIENT_ID=$2 ;;
+        --sudo-key-fingerprint) SUDO_FP=$2 ;;
+        --sudo-key-file) SUDO_KEY_FILE=$2 ;;
+        --sudo-user) SUDO_USERS+=("$2") ;;
+        --sudo-approver) SUDO_APPROVERS+=("$2") ;;
+      esac
+      shift ;;
     -*) echo "unknown option: $arg (try --help)" >&2; exit 2 ;;
     *) [ -z "$SRC" ] || { echo "error: more than one binary path given" >&2; exit 2; }; SRC=$arg ;;
   esac
+  shift
 done
 SRC=${SRC:-"$HERE/../dist/claude-rc-launcher"}
 [ "$NODE" -eq 0 ] || [ "$SERVICE" -eq 1 ] || { echo "error: --node requires --service" >&2; exit 2; }
 [ "$NO_SSHD" -eq 0 ] || [ "$SERVICE" -eq 1 ] || { echo "error: --no-sshd requires --service" >&2; exit 2; }
+[ -z "$NEEDS_SERVICE" ] || [ "$SERVICE" -eq 1 ] || { echo "error: $NEEDS_SERVICE requires --service" >&2; exit 2; }
+
+# The API token of authentik. The script keeps it in a variable and hands it to the authentik-setup call only.
+# It never goes into an argument list. Tracing (set -x) is off while the token is handled.
+TRACE_WAS_ON=0
+trace_off() { case $- in *x*) TRACE_WAS_ON=1 ;; *) TRACE_WAS_ON=0 ;; esac; set +x; }
+trace_restore() { [ "$TRACE_WAS_ON" -eq 0 ] || set -x; }
+AK_TOKEN=""
+trace_off
+AK_TOKEN=${AUTHENTIK_TOKEN:-}
+HAVE_TOKEN=0
+[ -z "$AK_TOKEN" ] || HAVE_TOKEN=1
+unset AUTHENTIK_TOKEN
+trace_restore
+
+# --interactive: ask for the values that the flags did not give.
+confirm() {
+  local reply=""
+  read -r -p "$1 [y/N] " reply || true
+  case "$reply" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+ask() { # ask <variable> <question>
+  local reply=""
+  read -r -p "$2 " reply || true
+  printf -v "$1" '%s' "$reply"
+}
+ask_list() { # ask_list <array variable> <question>: names separated by spaces
+  local reply=""
+  read -r -p "$2 " reply || true
+  # An empty answer gives an empty array. The words are split on purpose.
+  # shellcheck disable=SC2229,SC2086
+  read -r -a "$1" <<< "$reply" || true
+}
+read_token() {
+  trace_off
+  local reply=""
+  read -rs -p "API token of authentik (hidden): " reply || true
+  echo >&2
+  AK_TOKEN=$reply
+  HAVE_TOKEN=0
+  [ -z "$AK_TOKEN" ] || HAVE_TOKEN=1
+  trace_restore
+}
+# True when /etc/sudoers reads /etc/sudoers.d. An unreadable file counts as not read, so --interactive asks.
+sudoers_reads_dir() {
+  local file=${SUDOERS_FILE:-/etc/sudoers}
+  [ -r "$file" ] && grep -Eq '^[[:space:]]*[#@]includedir[[:space:]]+/etc/sudoers\.d/?[[:space:]]*$' "$file"
+}
+ask_fix_sudoers() {
+  [ "$SUDO_FIX" -eq 0 ] || return 0
+  sudoers_reads_dir && return 0
+  if confirm "/etc/sudoers does not read /etc/sudoers.d. Add the include line to it (a backup is kept)?"; then SUDO_FIX=1; fi
+}
+if [ "$INTERACTIVE" -eq 1 ]; then
+  [ -t 0 ] || { echo "error: --interactive needs a terminal" >&2; exit 1; }
+  if [ "$NODE" -eq 0 ]; then
+    if [ -z "$AK_URL" ] && confirm "Set up authentik now?"; then ask AK_URL "Address of authentik (for example https://auth.example.com):"; fi
+    if [ -n "$AK_URL" ]; then
+      [ -n "$PUBLIC_URL" ] || ask PUBLIC_URL "Address of this hub (for example https://rc.example.com):"
+      [ -n "$ADMIN_USER" ] || ask ADMIN_USER "authentik user who becomes admin (empty for none):"
+      [ "$HAVE_TOKEN" -eq 1 ] || read_token
+      if [ "$SUDO" -eq 0 ] && confirm "Set up sudo approval for sessions?"; then SUDO=1; fi
+      if [ "$SUDO" -eq 1 ]; then
+        [ "${#SUDO_USERS[@]}" -gt 0 ] || ask_list SUDO_USERS "Session users on this host that may use sudo (names separated by spaces, empty for none):"
+        if [ "${#SUDO_USERS[@]}" -gt 0 ] && [ "${#SUDO_APPROVERS[@]}" -eq 0 ] && [ -z "$ADMIN_USER" ]; then
+          ask_list SUDO_APPROVERS "authentik users who can approve (names separated by spaces):"
+        fi
+        [ "${#SUDO_USERS[@]}" -eq 0 ] || ask_fix_sudoers
+      fi
+    fi
+  else
+    if [ "$SUDO" -eq 0 ] && confirm "Set up sudo approval on this node?"; then SUDO=1; fi
+    if [ "$SUDO" -eq 1 ]; then
+      [ -n "$SUDO_ISSUER" ] || ask SUDO_ISSUER "Issuer address of the sudo application:"
+      [ -n "$SUDO_CLIENT_ID" ] || ask SUDO_CLIENT_ID "Client id of the sudo application:"
+      if [ -z "$SUDO_FP" ] && [ -z "$SUDO_KEY_FILE" ]; then
+        ask SUDO_FP "Key fingerprint that the authentik setup printed (empty to give a key file):"
+        [ -n "$SUDO_FP" ] || ask SUDO_KEY_FILE "Path of the key file:"
+      fi
+      [ "${#SUDO_USERS[@]}" -gt 0 ] || ask_list SUDO_USERS "Session users on this node that may use sudo (names separated by spaces):"
+      [ "${#SUDO_APPROVERS[@]}" -gt 0 ] || ask_list SUDO_APPROVERS "authentik users who can approve (names separated by spaces):"
+      ask_fix_sudoers
+    fi
+  fi
+fi
+
+# Check the authentik and sudo flags before anything is installed.
+usage_error() { echo "error: $1" >&2; exit 2; }
+if [ "$SUDO" -eq 0 ]; then
+  [ "${#SUDO_USERS[@]}" -eq 0 ] || usage_error "--sudo-user needs --sudo"
+  [ "${#SUDO_APPROVERS[@]}" -eq 0 ] || usage_error "--sudo-approver needs --sudo"
+  [ -z "$SUDO_ISSUER" ] || usage_error "--sudo-issuer needs --sudo"
+  [ -z "$SUDO_CLIENT_ID" ] || usage_error "--sudo-client-id needs --sudo"
+  [ -z "$SUDO_FP" ] || usage_error "--sudo-key-fingerprint needs --sudo"
+  [ -z "$SUDO_KEY_FILE" ] || usage_error "--sudo-key-file needs --sudo"
+  [ "$SUDO_FIX" -eq 0 ] || usage_error "--sudo-fix-sudoers needs --sudo"
+fi
+if [ "$NODE" -eq 1 ]; then
+  [ -z "$AK_URL" ] || usage_error "--authentik-url works on a hub only"
+  [ -z "$PUBLIC_URL" ] || usage_error "--public-url works on a hub only"
+  [ -z "$ADMIN_USER" ] || usage_error "--admin-user works on a hub only"
+  if [ "$SUDO" -eq 1 ]; then
+    [ -n "$SUDO_ISSUER" ] || usage_error "--sudo needs --sudo-issuer: the issuer address of the sudo application"
+    [ -n "$SUDO_CLIENT_ID" ] || usage_error "--sudo needs --sudo-client-id: the client id of the sudo application"
+    [ "${#SUDO_USERS[@]}" -gt 0 ] || usage_error "--sudo needs --sudo-user: a user whose sessions may use sudo"
+    [ "${#SUDO_APPROVERS[@]}" -gt 0 ] || usage_error "--sudo needs --sudo-approver: an authentik user who can approve"
+    [ -n "$SUDO_FP" ] || [ -n "$SUDO_KEY_FILE" ] || usage_error "--sudo needs --sudo-key-fingerprint or --sudo-key-file"
+    [ -z "$SUDO_FP" ] || [ -z "$SUDO_KEY_FILE" ] || usage_error "use --sudo-key-fingerprint or --sudo-key-file, not both"
+  fi
+else
+  if [ -z "$AK_URL" ]; then
+    [ -z "$PUBLIC_URL" ] || usage_error "--public-url needs --authentik-url"
+    [ -z "$ADMIN_USER" ] || usage_error "--admin-user needs --authentik-url"
+    [ "$SUDO" -eq 0 ] || usage_error "--sudo on a hub needs --authentik-url (on a node, use --node --sudo)"
+  else
+    [ -n "$PUBLIC_URL" ] || usage_error "--authentik-url needs --public-url"
+  fi
+  [ -z "$SUDO_ISSUER" ] || usage_error "--sudo-issuer works on a node only: a hub takes it from the authentik setup"
+  [ -z "$SUDO_CLIENT_ID" ] || usage_error "--sudo-client-id works on a node only: a hub takes it from the authentik setup"
+  [ -z "$SUDO_FP" ] || usage_error "--sudo-key-fingerprint works on a node only: a hub takes it from the authentik setup"
+  [ -z "$SUDO_KEY_FILE" ] || usage_error "--sudo-key-file works on a node only: a hub takes it from the authentik setup"
+  # The approver of a hub defaults to the admin user.
+  if [ "${#SUDO_USERS[@]}" -gt 0 ] && [ "${#SUDO_APPROVERS[@]}" -eq 0 ]; then
+    [ -n "$ADMIN_USER" ] || usage_error "--sudo-user needs --sudo-approver or --admin-user: someone must approve"
+    SUDO_APPROVERS=("$ADMIN_USER")
+  fi
+  if [ -n "$AK_URL" ] && [ "$HAVE_TOKEN" -eq 0 ]; then
+    echo "error: set AUTHENTIK_TOKEN in the environment (an API token of an authentik admin)" >&2
+    exit 1
+  fi
+fi
 
 [ -f "$SRC" ] || { echo "error: binary not found: $SRC (build it with ./install.sh --build, or pass a path)" >&2; exit 1; }
 
@@ -165,6 +354,85 @@ if [ "$(uname -s)" = "Linux" ]; then
     elif [ "$SSHD_CODE" -ne 0 ]; then
       echo "warning: the sshd drop-in was not installed. Run later: sudo $DEST sshd-dropin install" >&2
     fi
+  fi
+fi
+
+# Authentik and sudo approval. An older launcher has no authentik-setup and no elevate command and starts the server
+# instead, so both calls have a time limit. These steps are not skipped under SKIP_SYSTEMCTL: tests use a fake binary.
+AK_DONE=0
+# The state of the install when the authentik setup stops it.
+AK_STOP_STATE="The binary and the unit are installed. The service was not restarted. authentik was not fully set up. Run the same command again: it is safe to repeat."
+# The arguments as one line that can be pasted into a shell.
+quote_args() { local text; text=$(printf '%q ' "$@"); printf '%s' "${text% }"; }
+
+# Runs "elevate install" for the sessions on this host. Arguments: issuer, client id, then the key flag and its value.
+# A failure is a warning: the install goes on, and the warning names the command to run later.
+run_elevate() {
+  local args=(install --issuer "$1" --client-id "$2")
+  local item code=0 done_note=""
+  for item in "${SUDO_USERS[@]}"; do args+=(--user "$item"); done
+  for item in "${SUDO_APPROVERS[@]}"; do args+=(--approver "$item"); done
+  args+=("$3" "$4")
+  [ "$SUDO_FIX" -eq 0 ] || args+=(--fix-sudoers)
+  [ "$AK_DONE" -eq 0 ] || done_note=" authentik is already set up."
+  if ! command -v timeout >/dev/null 2>&1; then
+    echo "warning: sudo approval was not set up: the timeout command was not found.$done_note Run later: sudo $(quote_args "$DEST" elevate "${args[@]}")" >&2
+    return 0
+  fi
+  timeout -k 5 "${ELEVATE_TIMEOUT:-60}" "$DEST" elevate "${args[@]}" || code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "warning: sudo approval was not set up (exit code $code; 124 or 137 means it did not end in time, and an older claude-rc-launcher has no elevate command).$done_note Run later: sudo $(quote_args "$DEST" elevate "${args[@]}")" >&2
+  fi
+}
+
+# Runs "authentik-setup --apply" and keeps the three sudo lines it prints. The token goes to this child only.
+run_authentik_setup() {
+  local args=(authentik-setup --public-url "$PUBLIC_URL") out_file line code=0
+  [ -z "$ADMIN_USER" ] || args+=(--admin-user "$ADMIN_USER")
+  [ "$SUDO" -eq 0 ] || args+=(--sudo)
+  args+=(--apply --write-hub-config "$CONFIG_DIR")
+  command -v timeout >/dev/null 2>&1 || { echo "error: the authentik setup needs the timeout command, which was not found. $AK_STOP_STATE" >&2; exit 1; }
+  out_file=$(mktemp)
+  trace_off
+  AUTHENTIK_URL="$AK_URL" AUTHENTIK_TOKEN="$AK_TOKEN" \
+    timeout -k 5 "${AUTHENTIK_SETUP_TIMEOUT:-180}" "$DEST" "${args[@]}" > "$out_file" || code=$?
+  trace_restore
+  cat "$out_file"
+  if [ "$code" -ne 0 ]; then
+    rm -f "$out_file"
+    echo "error: the authentik setup failed (exit code $code; 124 or 137 means it did not end in time, and an older claude-rc-launcher has no authentik-setup command). $AK_STOP_STATE" >&2
+    exit 1
+  fi
+  AK_DONE=1
+  SUDO_ISSUER=""; SUDO_CLIENT_ID=""; SUDO_FP=""
+  # The last line counts even without a newline.
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "sudo issuer: "*) SUDO_ISSUER=${line#"sudo issuer: "} ;;
+      "sudo client id: "*) SUDO_CLIENT_ID=${line#"sudo client id: "} ;;
+      "sudo key fingerprint: "*) SUDO_FP=${line#"sudo key fingerprint: "} ;;
+    esac
+  done < "$out_file"
+  rm -f "$out_file"
+  if [ "$SUDO" -eq 1 ] && { [ -z "$SUDO_ISSUER" ] || [ -z "$SUDO_CLIENT_ID" ] || [ -z "$SUDO_FP" ]; }; then
+    echo "error: the authentik setup did not print the three sudo lines (sudo issuer, sudo client id, sudo key fingerprint). The binary and the unit are installed. The service was not restarted. authentik may be set up already. Run the same command again: it is safe to repeat." >&2
+    exit 1
+  fi
+}
+
+if [ -n "$AK_URL" ]; then
+  run_authentik_setup
+  AK_TOKEN=""
+fi
+if [ "$SUDO" -eq 1 ]; then
+  if [ "$NODE" -eq 1 ]; then
+    if [ -n "$SUDO_FP" ]; then run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-fingerprint "$SUDO_FP"
+    else run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-file "$SUDO_KEY_FILE"; fi
+  elif [ "${#SUDO_USERS[@]}" -gt 0 ]; then
+    run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-fingerprint "$SUDO_FP"
+  else
+    echo "note: no --sudo-user was given, so no session user on this host may use sudo yet."
+    echo "      To set it up later, run: sudo $(quote_args "$DEST" elevate install --issuer "$SUDO_ISSUER" --client-id "$SUDO_CLIENT_ID") --user <name> --approver <name> --key-fingerprint $(quote_args "$SUDO_FP")"
   fi
 fi
 

@@ -8,6 +8,12 @@ export type NodeEvent =
   | { type: "ssh.sign"; signId: string; grantId: string; keyBlob: string; data: string; flags: number }
   /** The node stopped the control socket of an instance: it opted out, or it was deleted. The hub ends its grants. */
   | { type: "ssh.instance-off"; instanceId: string }
+  /** A session asked for sudo. The hub answers with the sign-in link and then the token, through the sudo routes of the node. */
+  | { type: "sudo.request"; requestId: string; instanceId: string; nonce: string; reason?: string }
+  /** The node turned off sudo requests of an instance: it opted out, or it was deleted. */
+  | { type: "sudo.instance-off"; instanceId: string }
+  /** The session that asked went away before the answer. The hub ends the entry and closes its push. */
+  | { type: "sudo.cancel"; requestId: string }
   | SessionsEvent;
 
 interface Line {
@@ -47,7 +53,10 @@ export class NodeEvents {
     } else if (
       nodeEvent.type === "ssh.request" ||
       nodeEvent.type === "ssh.sign" ||
-      nodeEvent.type === "ssh.instance-off"
+      nodeEvent.type === "ssh.instance-off" ||
+      nodeEvent.type === "sudo.request" ||
+      nodeEvent.type === "sudo.instance-off" ||
+      nodeEvent.type === "sudo.cancel"
     ) {
       // These are for the hub only. The node keeps no state for them.
     } else if (nodeEvent.type === "log") {

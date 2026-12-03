@@ -23,6 +23,8 @@ export interface SshControlOptions {
   /** The user and group of the instance. When both are given, the folder and the socket belong to them. */
   uid?: number;
   gid?: number;
+  /** Which kinds of request this socket serves. The socket exists when one of them is on. */
+  allow: { ssh: boolean; sudo: boolean };
   targets: () => TargetSummary[];
   request: (input: {
     instanceId: string;
@@ -30,11 +32,24 @@ export interface SshControlOptions {
     minutes?: number;
     reason?: string;
   }) => Promise<AccessResult>;
+  /**
+   * A sudo request. `onLink` gets the sign-in link when the hub sends it. `signal` aborts when the client of the
+   * socket goes away before the answer.
+   */
+  sudo: (
+    input: { instanceId: string; nonce: string; reason?: string },
+    onLink: (url: string) => void,
+    signal: AbortSignal,
+  ) => Promise<{ token: string }>;
   /** Changes the owner of a path. For tests. */
   chown?: (path: string, uid: number, gid: number) => Promise<void>;
 }
 
 interface Connection {
+  /** Aborts when the client disconnects. A waiting sudo request ends then. */
+  abort: AbortController;
+  /** The socket ends when the pending text is written. */
+  ending: boolean;
   buffer: string;
   /** Text that the socket did not take yet. */
   pending: string;
@@ -43,12 +58,28 @@ interface Connection {
   closed: boolean;
 }
 
-type Handler = (message: Record<string, unknown>) => Promise<Record<string, unknown>>;
+const SSH_OFF = { ok: false, error: "SSH requests are off for this instance" };
+const SUDO_OFF = { ok: false, error: "sudo requests are off for this instance" };
+/** The helper's limit of 5632 bytes is 7510 characters in base64url. The helper checks the exact size. */
+const MAX_NONCE = 7600;
+/** How long a stop waits for answers that are about to go out. An SSH request can wait for minutes, so it is short. */
+const STOP_DRAIN_MS = 1000;
+
+/** What a handler can do besides its answer: write a line before it, end the connection after it, notice a disconnect. */
+interface Reply {
+  write: (line: Record<string, unknown>) => void;
+  endAfterAnswer: () => void;
+  signal: AbortSignal;
+}
+
+type Handler = (message: Record<string, unknown>, reply: Reply) => Promise<Record<string, unknown>>;
 
 export class LinuxSshControl {
   private readonly options: SshControlOptions;
   private listener: ReturnType<typeof Bun.listen<Connection>> | undefined;
   private path = "";
+  /** The open connections, so that a stop can let their last answers go out. */
+  private readonly open = new Set<Bun.Socket<Connection>>();
 
   constructor(options: SshControlOptions) {
     this.options = options;
@@ -82,7 +113,15 @@ export class LinuxSshControl {
           unix: staged,
           socket: {
             open: (socket) => {
-              socket.data = { buffer: "", pending: "", chain: Promise.resolve(), closed: false };
+              socket.data = {
+                buffer: "",
+                pending: "",
+                chain: Promise.resolve(),
+                closed: false,
+                abort: new AbortController(),
+                ending: false,
+              };
+              this.open.add(socket);
             },
             data: (socket, chunk) => {
               this.onData(socket, chunk);
@@ -91,7 +130,9 @@ export class LinuxSshControl {
               flush(socket);
             },
             close: (socket) => {
+              this.open.delete(socket);
               socket.data.closed = true;
+              socket.data.abort.abort();
             },
             error: () => {},
           },
@@ -101,10 +142,27 @@ export class LinuxSshControl {
     return path;
   }
 
-  /** Closes every connection and removes the socket. The removal never follows a link. */
+  /**
+   * Closes every connection and removes the socket. The removal never follows a link. An answer that settled just
+   * before the stop (a sudo request that the node ended) still goes out: the stop first waits up to a second for the
+   * answers in progress, then closes.
+   */
   async stop(): Promise<void> {
-    this.listener?.stop(true);
+    const listener = this.listener;
     this.listener = undefined;
+
+    if (listener) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, STOP_DRAIN_MS);
+      });
+      const chains = [...this.open].map((socket) => socket.data.chain);
+      await Promise.race([Promise.allSettled(chains), late]);
+      clearTimeout(timer);
+      listener.stop(true);
+      this.open.clear();
+    }
+
     if (this.path) await removeQuietly(this.path);
   }
 
@@ -130,12 +188,26 @@ export class LinuxSshControl {
   private enqueue(socket: Bun.Socket<Connection>, line: string): void {
     const connection = socket.data;
     connection.chain = connection.chain.then(async () => {
-      const answer = await this.answer(line);
-      if (!connection.closed) send(socket, answer);
+      if (connection.closed || connection.ending) return;
+      let endAfter = false;
+      const reply: Reply = {
+        write: (item) => {
+          if (!connection.closed) send(socket, item);
+        },
+        endAfterAnswer: () => {
+          endAfter = true;
+        },
+        signal: connection.abort.signal,
+      };
+      const answer = await this.answer(line, reply);
+      if (isClosed(connection)) return;
+      // Set before the send: the end comes when the last text is written, never after an earlier line.
+      connection.ending = endAfter;
+      send(socket, answer);
     });
   }
 
-  private async answer(line: string): Promise<Record<string, unknown>> {
+  private async answer(line: string, reply: Reply): Promise<Record<string, unknown>> {
     if (line.trim() === "") return { ok: false, error: "empty line" };
     let message: Record<string, unknown> | null;
 
@@ -155,15 +227,19 @@ export class LinuxSshControl {
       const op = String(message.op);
       if (!Object.prototype.hasOwnProperty.call(this.handlers, op)) return { ok: false, error: "unknown op" };
 
-      return await this.handlers[op](message);
+      return await this.handlers[op](message, reply);
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   }
 
   private readonly handlers: Record<string, Handler> = {
-    targets: () => Promise.resolve({ ok: true, targets: this.options.targets() }),
+    targets: () => {
+      if (!this.options.allow.ssh) return Promise.resolve(SSH_OFF);
+      return Promise.resolve({ ok: true, targets: this.options.targets() });
+    },
     request: async (message) => {
+      if (!this.options.allow.ssh) return SSH_OFF;
       const { targetId, minutes, reason } = message;
       if (typeof targetId !== "string" || targetId === "") return { ok: false, error: "targetId is required" };
       if (minutes !== undefined && (typeof minutes !== "number" || !Number.isFinite(minutes)))
@@ -180,7 +256,36 @@ export class LinuxSshControl {
 
       return { ok: true, ...result };
     },
+    sudo: async (message, reply) => {
+      if (!this.options.allow.sudo) return SUDO_OFF;
+      const { nonce, reason } = message;
+      if (typeof nonce !== "string" || nonce === "") return { ok: false, error: "nonce is required" };
+      if (nonce.length > MAX_NONCE) return { ok: false, error: "request is too long" };
+      if (reason !== undefined && typeof reason !== "string") return { ok: false, error: "reason must be text" };
+
+      // Two lines: the link when the hub sends it, then the token or the error. Then the connection ends.
+      reply.endAfterAnswer();
+
+      try {
+        // The instance id is the one of this socket. A field of that name in the message is ignored.
+        const { token } = await this.options.sudo(
+          { instanceId: this.options.instanceId, nonce, ...(reason === undefined ? {} : { reason }) },
+          (link) => {
+            reply.write({ ok: true, link });
+          },
+          reply.signal,
+        );
+        return { ok: true, token };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
   };
+}
+
+/** The client may disconnect while a handler waits. A function, so that the check is not narrowed by an earlier one. */
+function isClosed(connection: Connection): boolean {
+  return connection.closed;
 }
 
 function tooLong(socket: Bun.Socket<Connection>): void {
@@ -203,4 +308,5 @@ function flush(socket: Bun.Socket<Connection>): void {
     written >= Buffer.byteLength(connection.pending)
       ? ""
       : Buffer.from(connection.pending).subarray(written).toString("utf8");
+  if (connection.pending === "" && connection.ending && !connection.closed) socket.end();
 }

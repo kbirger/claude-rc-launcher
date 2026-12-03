@@ -1,0 +1,208 @@
+import { describe, expect, test } from "bun:test";
+import { createApp } from "../../../src/app";
+import type { UserAuthStrategy } from "../../../src/auth/user";
+import type { Config } from "../../../src/config/parse";
+import type { Instances } from "../../../src/instances/types";
+import type { SudoService } from "../../../src/sudo/hub/SudoService";
+
+const cfg = {
+  mode: "hub",
+  name: "h",
+  port: 1,
+  host: "x",
+  publicUrl: "https://h.example",
+  roots: ["/tmp"],
+  hosts: [],
+  stateDir: "/tmp/sudo-hub-routes",
+} as unknown as Config;
+const stub = new Proxy({}, { get: () => () => Promise.resolve({}) }) as never;
+const instances = { list: () => Promise.resolve([]) } as unknown as Instances;
+
+/** Role from the header `x-role`. No header: no session, like the hub login (API 401, page redirect to the login). */
+const byHeader: UserAuthStrategy = {
+  middleware: async (context, next) => {
+    const role = context.req.header("x-role");
+    if (!role)
+      return context.req.path.startsWith("/api/") || context.req.path.startsWith("/cli/api/")
+        ? context.json({ error: "unauthenticated" }, 401)
+        : context.redirect("/auth/login", 302);
+
+    context.set("user" as never, { sub: "u1", name: "Ann", username: "ann", role } as never);
+    await next();
+  },
+};
+
+interface Fake {
+  callbacks: string[];
+  denies: { id: string; by: string }[];
+}
+
+function setup(options: { result?: { ok: true } | { ok: false; error: string }; links?: Record<string, string> } = {}) {
+  const fake: Fake = { callbacks: [], denies: [] };
+  const pending = [
+    {
+      id: "r1",
+      nodeId: "n1",
+      requestId: "q1",
+      instanceId: "i1",
+      reason: "why",
+      createdAt: 1,
+      expiresAt: 2,
+      link: "https://auth.example/authorize?x=1",
+    },
+  ];
+  const service = {
+    list: () => pending,
+    link: (id: string) => options.links?.[id],
+    deny: (id: string, by: string) => {
+      fake.denies.push({ id, by });
+      return Promise.resolve(id === "r1");
+    },
+    callback: (url: URL) => {
+      fake.callbacks.push(url.href);
+      return Promise.resolve(options.result ?? { ok: true as const });
+    },
+  } as unknown as SudoService;
+
+  const build = (withService: boolean) =>
+    createApp({
+      sshUsable: () => Promise.resolve(true),
+      cfg,
+      instances,
+      userAuth: byHeader,
+      cloner: stub,
+      update: stub,
+      latest: stub,
+      releaseList: stub,
+      updates: stub,
+      history: stub,
+      updateLog: stub,
+      presence: { list: () => [], onChange: () => () => {} },
+      ...(withService ? { sudo: service } : {}),
+      cli: {
+        issuer: "https://i",
+        clientId: "c",
+        auth: byHeader.middleware,
+        makeClient: stub,
+        enrollment: { hubKeys: [] },
+      },
+    });
+
+  return { app: build(true), bare: build(false), fake };
+}
+
+const as = (role: string) => ({ headers: { "x-role": role } });
+const post = (role: string) => ({ method: "POST", headers: { "x-role": role, "content-type": "application/json" } });
+
+describe("GET /sudo/callback", () => {
+  test("needs no session and answers the approved page", async () => {
+    const { app, fake } = setup();
+    const res = await app.request("/sudo/callback?code=c&state=r1");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toContain("Approved. The command runs now. You can close this page.");
+    expect(fake.callbacks).toEqual(["http://localhost/sudo/callback?code=c&state=r1"]);
+  });
+
+  test("never caches and sends no referrer", async () => {
+    const { app } = setup();
+    const res = await app.request("/sudo/callback?code=c&state=r1");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+  });
+
+  test("a failure answers 400 and escapes the error", async () => {
+    const { app } = setup({ result: { ok: false, error: '<script>alert(1)</script> & "q"' } });
+    const res = await app.request("/sudo/callback?code=c&state=r1");
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain("Not approved: ");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;q&quot;");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("answers 404 when the hub has no sudo service", async () => {
+    const { bare } = setup();
+    expect((await bare.request("/sudo/callback?code=c&state=r1")).status).toBe(404);
+  });
+});
+
+describe("GET /sudo/open/:id", () => {
+  test("redirects an admin to the link", async () => {
+    const { app } = setup({ links: { r1: "https://auth.example/authorize?x=1" } });
+    const res = await app.request("/sudo/open/r1", as("admin"));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://auth.example/authorize?x=1");
+  });
+
+  test("an unknown or not ready request gives the 404 page", async () => {
+    const { app } = setup();
+    const res = await app.request("/sudo/open/zz", as("admin"));
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toContain("This sudo request has ended or is not ready yet.");
+  });
+
+  test("without a session it goes to the login, and a write user gets 403", async () => {
+    const { app } = setup({ links: { r1: "https://auth.example/a" } });
+    const anon = await app.request("/sudo/open/r1");
+    expect(anon.status).toBe(302);
+    expect(anon.headers.get("location")).toBe("/auth/login");
+
+    for (const role of ["read", "write"]) expect((await app.request("/sudo/open/r1", as(role))).status).toBe(403);
+  });
+
+  test("without a sudo service it answers 404 with the reason", async () => {
+    const { bare } = setup();
+    const res = await bare.request("/sudo/open/r1", as("admin"));
+    expect(res.status).toBe(404);
+    expect(await res.text()).toContain("sudo approval is not set up on the hub");
+  });
+});
+
+describe("/api/sudo/requests", () => {
+  test("an admin lists the requests without a code verifier", async () => {
+    const { app } = setup();
+    const res = await app.request("/api/sudo/requests", as("admin"));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>[];
+    expect(body).toHaveLength(1);
+    expect(body[0].id).toBe("r1");
+    expect(JSON.stringify(body)).not.toContain("codeVerifier");
+  });
+
+  test("read and write users get 403 for the list and the deny", async () => {
+    const { app, fake } = setup();
+
+    for (const role of ["read", "write"]) {
+      expect((await app.request("/api/sudo/requests", as(role))).status).toBe(403);
+      expect((await app.request("/api/sudo/requests/r1/deny", post(role))).status).toBe(403);
+    }
+
+    expect(fake.denies).toEqual([]);
+  });
+
+  test("deny gives 204 with the caller as the actor, and 404 for an unknown id", async () => {
+    const { app, fake } = setup();
+    expect((await app.request("/api/sudo/requests/r1/deny", post("admin"))).status).toBe(204);
+    expect(fake.denies).toEqual([{ id: "r1", by: "ann" }]);
+    expect((await app.request("/api/sudo/requests/nope/deny", post("admin"))).status).toBe(404);
+  });
+
+  test("the CLI API has the same routes", async () => {
+    const { app } = setup();
+    expect((await app.request("/cli/api/sudo/requests", as("admin"))).status).toBe(200);
+    expect((await app.request("/cli/api/sudo/requests/r1/deny", post("admin"))).status).toBe(204);
+    expect((await app.request("/cli/api/sudo/requests", as("write"))).status).toBe(403);
+  });
+
+  test("without a sudo service the list is empty and the deny gives 404", async () => {
+    const { bare } = setup();
+    const list = await bare.request("/api/sudo/requests", as("admin"));
+    expect(await list.json()).toEqual([]);
+    const deny = await bare.request("/api/sudo/requests/r1/deny", post("admin"));
+    expect(deny.status).toBe(404);
+    expect(((await deny.json()) as { error: string }).error).toBe("sudo approval is not set up on the hub");
+  });
+});

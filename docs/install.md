@@ -106,6 +106,102 @@ An update of the binary does not install the drop-in. On a hub or a node from be
 sudo claude-rc-launcher sshd-dropin install
 ```
 
+### The sudo node files
+
+Sudo approval lets a session run one command as root after the owner approves that exact command on the phone. Read [Sudo approval](security.md#sudo-approval) for the guarantee and the limits. A node needs four files for it. All belong to root:
+
+- `/usr/local/libexec/claude-rc-elevate` (mode 755) is the helper. It is a small Go program that sudo starts.
+- `/etc/claude-rc/elevate.json` (mode 644) holds the node name, the issuer, the client id, the public key of the sudo application, the approvers, the run-as users and the fixed `PATH`. It holds no secret.
+- `/var/lib/claude-rc-elevate/` (mode 700) holds the list of used numbers.
+- `/etc/sudoers.d/claude-rc-elevate` (mode 440) has one line for each session user.
+
+The launcher writes them with one command. Run it as root:
+
+```sh
+sudo claude-rc-launcher elevate install \
+  --issuer https://auth.example.com/application/o/claude-rc-sudo/ \
+  --client-id <client id> \
+  --user alice --approver <authentik username> \
+  --key-fingerprint <sha256>
+```
+
+- `--issuer` and `--client-id` name the sudo application. The authentik setup script prints both. The issuer must use https.
+- `--user` names a session user. Repeat the flag for more users. Each user gets one sudoers line.
+- `--approver` names an authentik user who can approve. Repeat the flag for more approvers.
+- `--runas` names a user that a command can run as. Repeat the flag for more users. The default is `root`.
+- `--node-name` sets the node name. The default is the hostname. A ticket works only on the node that it names.
+- Without `--helper`, the command downloads `claude-rc-elevate-linux-x64` or `claude-rc-elevate-linux-arm64` from the release of the same version and checks it against `SHA256SUMS`. A test build (`vX.Y.Z-test.<slug>.<sha7>`) downloads from its own release. A dev build has no release, so it needs `--helper`.
+- `--helper <file>` takes the helper from a file. The helper runs as root, so the file must be a regular file (not a link), owned by root, and not writable by group or others. If it is not, copy it first with `sudo install -o root -m 755 <file> <dir>` and pass the copy. The command does not check a `--helper` file against a release. It prints `helper sha256: <hex>` so that you can compare it.
+- The command gets the public key from the issuer directly over https. It reads `/.well-known/openid-configuration`. The `issuer` of that document must equal `--issuer` exactly, because the helper compares `iss` as text. Then it reads the `jwks_uri` on the same host. It accepts exactly one EC P-256 signing key with a plain key id and 32-byte coordinates. `--key-file <path>` takes the key from a file instead. The file holds a JWK set or one JWK.
+- The command prints `sudo key fingerprint: <sha256>`. Compare it with the line that the authentik setup script printed. Pass the value with `--key-fingerprint`, or add `--interactive` and answer the question. Without one of the two, the command stops and writes nothing.
+
+The names are checked before anything is written. A session user and a run-as user must match `^[a-z_][a-z0-9_-]*[$]?$` and have at most 32 characters. The helper reads users from `/etc/passwd` and `/etc/group` only, because the release build uses no C library. A user from LDAP or sssd cannot be a session user or a run-as user.
+
+Before it reads the helper or the key, the command checks the machine. It stops and changes nothing if one of these checks fails. One message lists every failed check.
+
+- The CPU is x64 or arm64, because the release has a helper for these two only.
+- `sudo` 1.8.0 or later is installed, or sudo-rs 0.2.0 or later (the Rust sudo of newer Ubuntu releases). `visudo` is installed too.
+- `/dev/log` is a socket. The helper refuses to run a command when it cannot write its audit line, so the node needs systemd-journald or a syslog daemon.
+- Each `--user` and each `--runas` user is in `/etc/passwd`. The group of each run-as user is in `/etc/group`.
+- `/usr/local/libexec`, `/etc` and `/var/lib` can be written. A read-only system, such as Fedora Silverblue or NixOS, fails here.
+
+Sudo must also read `/etc/sudoers.d`, or the sudoers line of the install has no effect. Most systems have the line `@includedir /etc/sudoers.d` or `#includedir /etc/sudoers.d` in `/etc/sudoers`. Note that `#includedir` is a directive, not a comment. If the line is missing, the command does this:
+
+- With `--fix-sudoers`, it adds the line to `/etc/sudoers`. It writes `@includedir` for sudo 1.9.1 or later and `#includedir` for older versions.
+- With `--interactive`, it asks first.
+- Without either flag, it stops and changes nothing.
+
+The command names the files in `/etc/sudoers.d` that sudo starts to read once the line is there, because sudo ignores them today. It checks the new `/etc/sudoers` with `visudo -cf`, which also reads the included files, and it keeps the old file as `/etc/sudoers.bak-claude-rc-<time>`. It adds the line only after the key is confirmed. `elevate status` reports whether `/etc/sudoers` reads `/etc/sudoers.d`.
+
+The command writes each file to a temporary file, sets the mode, and renames it. It checks the sudoers file with `visudo -cf` first. If `visudo` refuses the file, the command writes nothing and exits with 1. The sudoers file moves last, so a failed install never leaves a sudo right without a helper.
+
+```sh
+sudo claude-rc-launcher elevate status
+sudo claude-rc-launcher elevate remove
+```
+
+`status` prints each file with its mode and owner, the node name, the key id and whether `visudo -c` passes. It exits with 1 when a file is missing or wrong. `remove` deletes the sudoers file, then the configuration, then the helper. It keeps `/var/lib/claude-rc-elevate`. The folder holds no secret, and it keeps the list of used numbers, so a remove and a new install within the life of a ticket cannot replay a used ticket. Delete the folder by hand if you want it gone.
+
+### Authentik and sudo flags of the install script
+
+`install-binary.sh --service` can also run the authentik setup and the sudo setup in the same call. The script runs these steps after the sshd drop-in and before it checks that the service is ready. It checks all flags before it installs anything.
+
+On a hub, give the address of authentik, the address of the hub and the API token of an authentik admin:
+
+```sh
+export AUTHENTIK_TOKEN=<api token>
+sudo -E deploy/install-binary.sh --service \
+  --authentik-url https://auth.example.com --public-url https://rc.example.com \
+  --admin-user alex --sudo --sudo-user alice
+```
+
+- `--authentik-url` runs `claude-rc-launcher authentik-setup --public-url <url> --apply --write-hub-config <config dir>` with `AUTHENTIK_URL` set. It needs `--public-url`. `--admin-user` is optional.
+- The token comes from `AUTHENTIK_TOKEN` in the environment only. It is never an argument, and the script does not print it. It stays out of `set -x` output. The script gives it to the authentik setup and to no other command. Without the token, the script stops with `set AUTHENTIK_TOKEN in the environment`. `sudo` removes most variables, so use `sudo -E` or `sudo env AUTHENTIK_TOKEN=...`. The second form puts the token into the process list for a moment, so prefer `-E`.
+- `--sudo` also makes the sudo application in authentik. The setup prints `sudo issuer: <url>`, `sudo client id: <id>` and `sudo key fingerprint: <hex>`. The script needs all three lines. If one is missing, the script stops with an error.
+- `--sudo-user <name>` names a session user on the hub host. Repeat the flag for more users. With at least one, the script runs `elevate install` for the hub host with the three printed values. Without one, the script skips that step and prints the `elevate install` command to run later.
+- `--sudo-approver <name>` names an authentik user who can approve. Repeat the flag for more users. The default is the `--admin-user` value.
+- If the authentik setup fails, the script stops with exit code 1. The binary and the unit are installed, the service was not restarted, and authentik was not fully set up. Run the same command again, because the setup is safe to repeat.
+- If the elevate install fails, the script prints a warning that ends with `Run later: sudo ...` and the command, with each argument quoted so that you can paste it. Then the script goes on to the readiness check and the restart, like it does for the sshd drop-in. On a hub, the warning also says that authentik is already set up.
+- A flag that takes a value stops the script with exit code 2 if the next argument starts with `--`.
+
+On a node, give the values that the setup on the hub printed:
+
+```sh
+sudo deploy/install-binary.sh --service --node \
+  --sudo --sudo-issuer https://auth.example.com/application/o/claude-rc-sudo/ --sudo-client-id <client id> \
+  --sudo-user alice --sudo-approver alex --sudo-key-fingerprint <hex>
+```
+
+- `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. They pass to `claude-rc-launcher elevate install`. A missing value stops the script with exit code 2.
+- A `--sudo-*` flag without `--sudo` is an error. A hub refuses `--sudo-issuer`, `--sudo-client-id` and the two key flags, because it takes them from the setup output.
+- `--sudo-fix-sudoers` passes `--fix-sudoers` to `elevate install`, on a hub and on a node. See [The sudo node files](#the-sudo-node-files).
+
+Add `--interactive` to answer questions instead. On a hub, the script asks `Set up authentik now? [y/N]`, then the address of authentik, the address of the hub, the admin user and the token. It reads the token without an echo. Then it asks `Set up sudo approval for sessions? [y/N]`. On a node, it asks `Set up sudo approval on this node? [y/N]` and the sudo values. When `/etc/sudoers` does not read `/etc/sudoers.d`, both ask whether to add the include line. A flag that you gave is not asked again. Without a terminal, the script stops with `--interactive needs a terminal`.
+
+`SKIP_SYSTEMCTL=1` does not skip these steps. The tests use a fake binary that records its arguments. The variables `AUTHENTIK_SETUP_TIMEOUT` (default 180) and `ELEVATE_TIMEOUT` (default 60) set the time limits in seconds. An older binary has no `authentik-setup` and no `elevate` command, and it starts the server instead. The time limit stops it, so the install does not hang.
+
+`claude-rc node setup` has the same `--sudo` flags for a node. Read [Command-line client](cli.md#sudo-approval-on-a-new-node).
+
 ## Windows node
 
 A Windows machine can be a node that a hub controls. It cannot be a hub. The service runs the node binary through

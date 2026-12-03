@@ -25,6 +25,7 @@ import {
   SSH_TARGET_UPDATE_USAGE,
   SSH_TARGET_USAGE,
 } from "./sshtarget";
+import { defaultSudoDeps, sudoCommand } from "./sudocmd";
 import { selfUpdate } from "./update";
 import { checkAllNodesFlags, parseNodeIds, updateAll, updateNodes } from "./updateall";
 
@@ -57,8 +58,11 @@ Commands:
                                      update this claude-rc binary (--all-nodes: every node, the hub, then this binary;
                                      --node: only the named nodes, in that order)
   node setup --listen <ip> [--hub url] [--name n] [--roots /a,/b] [--service-user u] [--binary file] [--release tag] [--force] [--no-sshd]
+                 [--interactive] [--sudo --sudo-issuer url --sudo-client-id id --sudo-user u... --sudo-approver u...
+                  (--sudo-key-fingerprint hex | --sudo-key-file file)]
                                      install, start and register this machine as a node
                                      (--no-sshd: do not install the sshd drop-in for the dedicated key file)
+                                     (--sudo: also set up sudo approval, with claude-rc-launcher elevate install)
   node sshd install|check|remove     the sshd drop-in that makes sshd read ~/.ssh/authorized_keys.claude-rc (root)
   node roots list [--config file] [--json]
                                      list the root folders of this node
@@ -69,6 +73,8 @@ Commands:
   ssh targets                        list the machines that this instance may ask to reach
   ssh request <target> [--minutes n] [--reason text]
                                      ask the owner for SSH access and wait (inside an instance)
+  sudo [--reason text] [--runas user] -- <command> [args...]
+                                     ask the owner to approve one root command, then run it (inside an instance)
   ssh target add <id> --type <t> --account <user> --node <ids> (--address <host> --identity <file> | --managed <host id>)
                                      [--port n] [--key-file name] [--fingerprint f] [--provisioner] [--no-test]
                                      (--provisioner: an external linux, synology or dropbear target also gets a provisioner key)
@@ -201,6 +207,9 @@ export async function main(
   env: Env = defaultEnv(),
 ): Promise<number> {
   try {
+    // `sudo` takes the command after `--` as it is, so it reads its own arguments. It needs no login and no hub.
+    if (argv[0] === "sudo") return await sudoCommand(argv.slice(1), defaultSudoDeps(env.environ ?? process.env, io));
+
     const { command, flags } = parseCli(argv);
 
     if (flags.version) {
@@ -426,7 +435,14 @@ export async function main(
       }
 
       if (args[0] === "setup") {
-        await nodeSetup({ flags, hubUrl: creds.hub, hub, out: io.out, ...(env.sys ? { sys: env.sys } : {}) });
+        await nodeSetup({
+          flags,
+          hubUrl: creds.hub,
+          hub,
+          out: io.out,
+          ask: (question) => env.readLine(question),
+          ...(env.sys ? { sys: env.sys } : {}),
+        });
         return 0;
       }
 

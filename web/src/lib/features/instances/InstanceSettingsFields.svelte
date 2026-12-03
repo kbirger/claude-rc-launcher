@@ -23,14 +23,14 @@
     key === "spawnMode" ? candidate === "same-dir" || candidate === "worktree" : typeof candidate === "boolean";
   const shown = $derived(
     help.settings
-      .filter((setting) => ["createSession", "spawnMode", "sshRequests"].includes(setting.key))
+      .filter((setting) => ["createSession", "spawnMode", "sshRequests", "sudoRequests"].includes(setting.key))
       .map((setting) => ({ ...setting, values: setting.values.filter((option) => fits(setting.key, option.value)) }))
       .filter((setting) => setting.values.length > 0),
   );
 
   // The radio group works with strings, so a value is matched by its text and the node value is sent back unchanged.
   function choose(
-    key: "createSession" | "spawnMode" | "sshRequests",
+    key: "createSession" | "spawnMode" | "sshRequests" | "sudoRequests",
     values: { value: boolean | string }[],
     text: string,
   ) {

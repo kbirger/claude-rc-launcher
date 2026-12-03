@@ -14,6 +14,26 @@ bun run --cwd web dev           # Vite dev server for the UI (proxies /api and /
 bun run build                   # web build, embed, bun build --compile -> dist/claude-rc-launcher
 ```
 
+The sudo helper is a small Go program in `elevate/`. Go builds it, and the Go version is pinned in
+`elevate/go.mod`. You only need Go to work on the helper. To check it, run these two commands in `elevate/`:
+
+```sh
+go vet ./...
+go test ./...
+```
+
+An end-to-end test checks the whole sudo approval chain. It starts authentik and an Ubuntu node in Docker, runs the
+real authentik setup, approves requests in headless Chromium with a virtual passkey, and runs the tickets with the
+real helper. It is not part of `bun run test`, and CI does not run it. Run it by hand:
+
+```sh
+bun run e2e:sudo
+```
+
+Authentik listens on `127.0.0.1:19000`. If that port is busy, set `E2E_AUTHENTIK_PORT` to a free port. It needs Docker,
+Go and a Chromium headless shell. [scripts/e2e/README.md](../scripts/e2e/README.md) lists the cases
+and the environment variables.
+
 `bun run build` writes the generated file `server/src/web/embedded.ts`. Before the server layout move it was
 `server/src/embedded.ts`. The build deletes that old file, and Git and ESLint still ignore it.
 

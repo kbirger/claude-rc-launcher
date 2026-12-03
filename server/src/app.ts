@@ -25,7 +25,7 @@ import {
 import { settingsFromArgs, settingsHelpFor } from "./instances/settings";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
-import { enforceRoles, logToken } from "./roles";
+import { atLeast, enforceRoles, logToken } from "./roles";
 import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
 import { permissionsApi } from "./sessions/api/permissions";
@@ -39,6 +39,7 @@ import type { SessionIndexOptions, SessionsEvent } from "./sessions/SessionIndex
 import { SessionsStore } from "./sessions/SessionsStore";
 import { WatchFlag } from "./sessions/WatchFlag";
 import { LOCAL_HOST } from "./shared/hostid";
+import { HostPlatform } from "./shared/HostPlatform";
 import { HttpError } from "./shared/HttpError";
 import { PathError, within } from "./shared/paths";
 import type { ChangeSource, Timers } from "./shared/PollSource";
@@ -53,6 +54,10 @@ import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import type { SshService } from "./ssh/hub/SshService";
 import type { SshManagedRoutes, SshNodeOptions } from "./ssh/node/types";
 import type { TargetStore } from "./ssh/TargetStore";
+import { sudoApi, sudoPages } from "./sudo/api/hub";
+import { sudoNodeApi } from "./sudo/api/node";
+import type { SudoService } from "./sudo/hub/SudoService";
+import type { SudoNodeOptions } from "./sudo/node/types";
 import { UpdateRefused } from "./updates";
 import type { ClientVersion, ClientVersionsLookup, DefinitionStatus, Updater, UpdateReport } from "./updates";
 import { LatestError } from "./updates/latest";
@@ -122,6 +127,8 @@ export interface Deps {
     /** True when the hub host `local` has SSH wiring. Without it `local` is not a host of the SSH routes. */
     local?: boolean;
   };
+  /** Sudo approval. The routes are always mounted at `/sudo`; without the service they say sudo is not set up. */
+  sudo?: SudoService;
 }
 
 const NO_PRESENCE = { list: (): Presence[] => [], onChange: () => () => {} };
@@ -273,11 +280,12 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
         throw new HttpError(409, "a clone is still running in that folder");
     }
 
-    const { createSession, spawnMode, sshRequests, ...rest } = input;
+    const { createSession, spawnMode, sshRequests, sudoRequests, ...rest } = input;
     const settings = {
       ...(createSession === undefined ? {} : { createSession }),
       ...(spawnMode === undefined ? {} : { spawnMode }),
       ...(sshRequests === undefined ? {} : { sshRequests }),
+      ...(sudoRequests === undefined ? {} : { sudoRequests }),
     };
     return context.json(
       await instances.start({ ...rest, ...(Object.keys(settings).length > 0 ? { settings } : {}) }),
@@ -307,7 +315,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   // The defaults are what a start that names no settings gets: the operator list claude_rc_args decides them.
   hono.get("/instance-settings", async (context) =>
     context.json({
-      ...settingsHelpFor(await sshUsable()),
+      ...settingsHelpFor(await sshUsable(), HostPlatform.current().name === "linux"),
       defaults: settingsFromArgs(cfg.claudeRcArgs),
     }),
   );
@@ -425,6 +433,8 @@ export function createNodeApp(deps: {
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
   ssh?: SshNodeOptions;
+  /** The sudo routes (`/sudo`). Without it they do not exist. */
+  sudo?: SudoNodeOptions;
   /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
   sshUsable: () => Promise<boolean>;
   /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
@@ -470,6 +480,9 @@ export function createNodeApp(deps: {
       return sseResponse(context, async (stream) => {
         let unsubscribe = () => {};
 
+        // Only a hub reads this stream. A sudo request that it carried ends when it closes (SudoBroker.hubStream).
+        let endHubStream = () => {};
+
         const timer = setInterval(() => void stream.write(": keepalive\n\n").catch(() => {}), keepaliveMs);
         const done = new Promise<void>((resolve) => {
           stream.onAbort(resolve);
@@ -492,11 +505,13 @@ export function createNodeApp(deps: {
             const { type, ...data } = nodeEvent;
             void stream.writeSSE({ event: type, data: JSON.stringify(data) }).catch(() => {});
           });
+          if (deps.sudo) endHubStream = deps.sudo.broker.hubStream();
           await Promise.all(first);
           await done;
         } finally {
           clearInterval(timer);
           unsubscribe();
+          endHubStream();
           open--;
         }
       });
@@ -523,6 +538,7 @@ export function createNodeApp(deps: {
   // The managed routes come first. A path they do not know falls through to the grant router.
   if (deps.sshManaged) api.route("/ssh", sshManagedApi(deps.sshManaged));
   api.route("/ssh", deps.ssh ? sshNodeApi(deps.ssh) : unsupportedSshApi());
+  if (deps.sudo) api.route("/sudo", sudoNodeApi(deps.sudo));
   api.route(
     "/",
     instanceApi({
@@ -551,6 +567,23 @@ export function createApp(deps: Deps): Hono {
 
   app.get("/healthz", (context) => context.json({ ok: true }));
   if (userAuth.routes) app.route("/auth", userAuth.routes);
+
+  // The sudo pages. The callback needs no login (the state of the request is the proof). The open page is the target of
+  // the push: the hub login, then the admin role. The login does not keep a deep link, so after it the user lands on `/`.
+  const adminOnly: MiddlewareHandler = async (context, next) => {
+    const user = context.get("user" as never) as User | undefined;
+    const role = user?.role ?? "read";
+    if (role === "none" || !atLeast(role, "admin")) return context.html("<p>This page needs the admin role.</p>", 403);
+    await next();
+  };
+
+  app.route(
+    "/sudo",
+    sudoPages({
+      service: deps.sudo,
+      guards: [userAuth.middleware, adminOnly],
+    }),
+  );
 
   const api = new Hono();
   api.use("*", userAuth.middleware);
@@ -723,6 +756,14 @@ export function createApp(deps: Deps): Hono {
       })
     : undefined;
   if (pushRoutes) api.route("/push", pushRoutes);
+  const sudoRoutes = sudoApi({
+    service: deps.sudo,
+    user: (context) => {
+      const current = context.get("user" as never) as User | undefined;
+      return current?.username ?? current?.sub ?? "unknown";
+    },
+  });
+  api.route("/sudo", sudoRoutes);
   api.get("/updates/history", (context) =>
     deps.history ? context.json(deps.history.list()) : context.json({ error: "update history not available" }, 501),
   );
@@ -816,6 +857,7 @@ export function createApp(deps: Deps): Hono {
     // The same router as the browser API, so that both mounts share one setup guard.
     if (sshRoutes) cliApi.route("/ssh", sshRoutes);
     if (pushRoutes) cliApi.route("/push", pushRoutes);
+    cliApi.route("/sudo", sudoRoutes);
     cliApi.all("*", (context) => context.json({ error: "not found" }, 404));
     app.route("/cli/api", cliApi);
     app.all("/cli/*", (context) => context.json({ error: "not found" }, 404));

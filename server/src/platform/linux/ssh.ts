@@ -20,6 +20,8 @@ import {
   withSync,
 } from "../../ssh";
 import type { NodeSsh, NodeSshOptions, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
+import { SUDO_SKILL, SUDO_SKILL_DIR, SudoBroker } from "../../sudo";
+import type { SudoNodeOptions } from "../../sudo";
 import { switchedIdentity } from "./asuser";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
 import { LinuxSshControl } from "./LinuxSshControl";
@@ -38,8 +40,11 @@ import { passwdDirectory } from "./users";
  */
 const GRANT_FILE_RE = /\.(sock|config|known_hosts|pub)$/;
 
+/** The reason that a waiting sudo request gets when its instance turns sudo requests off or is deleted. */
+const SUDO_INSTANCE_OFF = "the instance stopped sudo requests";
+
 /** The SSH parts of a Linux node. It always has the grant routes. */
-export type LinuxNodeSsh = NodeSsh & { ssh: SshNodeOptions };
+export type LinuxNodeSsh = NodeSsh & { ssh: SshNodeOptions; sudo: SudoNodeOptions };
 
 /** The identity of an account of the machine: its home and a uid and gid that are always set. Rejects an unknown account with a 400. */
 export function accountIdentity(
@@ -116,8 +121,9 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   };
 
   const broker = new SshBroker({ events });
+  const sudoBroker = new SudoBroker({ events });
   const owners = new Map<string, { uid: number; gid: number }>();
-  const controls = new Map<string, LinuxSshControl>();
+  const controls = new Map<string, { control: LinuxSshControl; allow: { ssh: boolean; sudo: boolean } }>();
   let skillChain: Promise<void> = Promise.resolve();
   /** The sshd check of the start. It runs in the background: a slow `sshd -T` must not delay the listener. */
   let sshdCheck: Promise<void> = Promise.resolve();
@@ -125,7 +131,14 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
   const skillDone = new Map<string, string>();
   const skillText = options.skillContent ?? (() => SSH_SKILL);
   const deploySkill =
-    options.deploySkill ?? ((user: SkillUser) => ensureSkill(user, { run: bunRunner, log, content: skillText() }));
+    options.deploySkill ??
+    ((user: SkillUser, dir?: string) =>
+      ensureSkill(
+        user,
+        dir === SUDO_SKILL_DIR
+          ? { run: bunRunner, log, content: SUDO_SKILL, dir }
+          : { run: bunRunner, log, content: skillText() },
+      ));
   const identityOf = accountIdentity(cfg, users, isRoot, () => process.getuid?.());
 
   /** The uid and gid of the user that an instance runs as. Undefined when the account is not in the passwd file. */
@@ -148,26 +161,42 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
    */
   function scheduleSkills(list: Instance[]): void {
     if (cfg.installSkill === false) return;
-    const accounts = new Set<string | undefined>([cfg.scope === "user" ? undefined : cfg.serviceUser]);
-    for (const instance of list) accounts.add(instance.user ?? (cfg.scope === "user" ? undefined : cfg.serviceUser));
-    const version = skillVersion(skillText());
+    const accountOf = (instance: Instance) => instance.user ?? (cfg.scope === "user" ? undefined : cfg.serviceUser);
+    const sshAccounts = new Set<string | undefined>([cfg.scope === "user" ? undefined : cfg.serviceUser]);
+    for (const instance of list) sshAccounts.add(accountOf(instance));
+    // The sudo skill goes only to the users of instances that have sudo requests on.
+    const sudoAccounts = new Set<string | undefined>();
+    for (const instance of list) if (instance.settings?.sudoRequests === true) sudoAccounts.add(accountOf(instance));
 
+    queueSkill(sshAccounts, "ssh", undefined, skillVersion(skillText()));
+    queueSkill(sudoAccounts, "sudo", SUDO_SKILL_DIR, skillVersion(SUDO_SKILL));
+  }
+
+  /** Queues one skill for each account that has not got the current version of it. */
+  function queueSkill(
+    accounts: Set<string | undefined>,
+    label: string,
+    dir: string | undefined,
+    version: string,
+  ): void {
     for (const account of accounts) {
       const name = account ?? "the node user";
-      if (skillDone.get(name) === version) continue;
+      // The ssh skill keeps its plain key. The sudo skill has a prefix, so a user can have both.
+      const key = dir === undefined ? name : `${dir}:${name}`;
+      if (skillDone.get(key) === version) continue;
       // Marked at once: a second reconcile does not queue the same user again. A failure removes the mark.
-      skillDone.set(name, version);
+      skillDone.set(key, version);
 
       skillChain = skillChain.then(async () => {
         try {
           const identity =
             account === undefined ? { home: cfg.serviceHome, path: cfg.servicePath } : await identityOf(account);
-          const result = await deploySkill({ ...identity, name });
-          if (result === "failed") skillDone.delete(name);
+          const result = await deploySkill({ ...identity, name }, dir);
+          if (result === "failed") skillDone.delete(key);
         } catch (error) {
-          skillDone.delete(name);
+          skillDone.delete(key);
           log(
-            `ssh skill for ${name}: cannot install: ${error instanceof Error ? error.message : String(error)}; will retry at the next instance change`,
+            `${label} skill for ${name}: cannot install: ${error instanceof Error ? error.message : String(error)}; will retry at the next instance change`,
           );
         }
       });
@@ -178,29 +207,38 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
     const list = await options.instances.list();
     scheduleSkills(list);
     owners.clear();
-    const wanted = new Map<string, Instance>();
+    const wanted = new Map<string, { instance: Instance; allow: { ssh: boolean; sudo: boolean } }>();
 
     for (const instance of list) {
       const owner = await ownerOf(instance);
       if (owner) owners.set(instance.id, owner);
-      if (instance.settings?.sshRequests === true) wanted.set(instance.id, instance);
+      const allow = { ssh: instance.settings?.sshRequests === true, sudo: instance.settings?.sudoRequests === true };
+      if (allow.ssh || allow.sudo) wanted.set(instance.id, { instance, allow });
     }
 
-    for (const [id, control] of controls) {
-      if (wanted.has(id)) continue;
+    for (const [id, current] of controls) {
+      const next = wanted.get(id)?.allow ?? { ssh: false, sudo: false };
+      if (next.ssh === current.allow.ssh && next.sudo === current.allow.sudo) continue;
       controls.delete(id);
+      const sudoOff = current.allow.sudo && !next.sudo;
+
+      // The waiting sudo requests end first, so that their sessions read the reason before the socket closes. The stop
+      // lets those answers go out.
+      if (sudoOff) sudoBroker.endInstance(id, SUDO_INSTANCE_OFF);
 
       try {
-        await control.stop();
+        await current.control.stop();
       } catch (error) {
         log(`ssh control of ${id}: cannot stop: ${error instanceof Error ? error.message : String(error)}`);
       }
 
-      // The instance opted out or was deleted: the hub ends the grants of its sessions.
-      events.emit({ type: "ssh.instance-off", instanceId: id });
+      // The instance opted out of a kind or was deleted: the hub ends what it holds for that kind. A kind that stays on
+      // gets a new socket below.
+      if (current.allow.ssh && !next.ssh) events.emit({ type: "ssh.instance-off", instanceId: id });
+      if (sudoOff) events.emit({ type: "sudo.instance-off", instanceId: id });
     }
 
-    for (const id of wanted.keys()) {
+    for (const [id, { allow }] of wanted) {
       if (controls.has(id)) continue;
       const owner = owners.get(id);
       let control: LinuxSshControl | undefined;
@@ -212,13 +250,15 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
         control = new LinuxSshControl({
           dir,
           instanceId: id,
+          allow,
           ...(owner ?? {}),
           ...(options.chown ? { chown: options.chown } : {}),
           targets: () => broker.targets(),
           request: (input) => broker.request(input),
+          sudo: (input, onLink, signal) => sudoBroker.request(input, onLink, signal),
         });
         await control.start();
-        controls.set(id, control);
+        controls.set(id, { control, allow });
       } catch (error) {
         // A failed start cleans up after itself. The stop makes sure of it.
         await control?.stop().catch(() => {});
@@ -271,6 +311,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
 
   return {
     ssh,
+    sudo: { events, broker: sudoBroker },
     sshManaged,
     sshUsable: () => Promise.resolve(true),
     instances,
@@ -294,7 +335,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
       await settled();
       await sshdCheck;
 
-      for (const [id, control] of controls) {
+      for (const [id, { control }] of controls) {
         controls.delete(id);
         await control.stop().catch(() => {});
       }

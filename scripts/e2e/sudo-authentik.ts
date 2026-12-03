@@ -1,0 +1,1231 @@
+/**
+ * The end-to-end test of sudo approval (docs/superpowers/specs/2026-12-02-sudo-approval-design.md, "Tests").
+ * It starts authentik 2026.8.4 and an ubuntu:24.04 node in Docker, runs the real `authentik-setup --sudo`, enrolls a
+ * virtual passkey in headless Chromium, builds each request with the real Go helper on the node, approves it on the real
+ * authentik page and gives the ticket to `sudo claude-rc-elevate run`. See scripts/e2e/README.md.
+ *
+ *   E2E_AUTHENTIK_PORT=19100 bun run e2e:sudo
+ *
+ * Each case prints `ok <name>` or `FAIL <name>: <reason>`. The exit code is 1 when a case or the preparation fails.
+ * The stack, its volumes and the temporary folder are removed at the end, also after a failure or Ctrl-C.
+ */
+import { chromium } from "playwright-core";
+import type { Browser, BrowserContext, CDPSession, Page } from "playwright-core";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { ExitError } from "../../cli/src/creds";
+import { SUDO_CHECK_ARGV, sudoCommand } from "../../cli/src/sudocmd";
+import type { SudoDeps } from "../../cli/src/sudocmd";
+import { onError } from "../../server/src/app";
+import { jwkFingerprint } from "../../server/src/authentik";
+import type { Jwk } from "../../server/src/authentik";
+import { SUDO_SECRET_FILE } from "../../server/src/authentik/hubconfig";
+import { DEFAULTS, sudoNames } from "../../server/src/authentik/settings";
+import type { HostClient } from "../../server/src/hosts";
+import { NodeEvents } from "../../server/src/hosts/NodeEvents";
+import type { PushMessage } from "../../server/src/push";
+import { localHostClient } from "../../server/src/ssh/api/local";
+import {
+  ELEVATE_CONFIG_PATH,
+  ELEVATE_HELPER_PATH,
+  ELEVATE_SUDOERS_PATH,
+  SudoBroker,
+  elevateConfigText,
+  sudoersText,
+} from "../../server/src/sudo";
+import { sudoLocalRouter } from "../../server/src/sudo/api/local";
+import { sudoDiscover, sudoExchange } from "../../server/src/sudo/hub/openid";
+import { SudoService } from "../../server/src/sudo/hub/SudoService";
+
+const ROOT = resolve(import.meta.dir, "../..");
+const PROJECT = "crl-e2e-sudo";
+const COMPOSE_FILE = join(import.meta.dir, "sudo-compose.yml");
+const AUTHENTIK_PORT = Number(process.env.E2E_AUTHENTIK_PORT ?? "19000");
+const CALLBACK_PORT = Number(process.env.E2E_CALLBACK_PORT ?? "8765");
+// WebAuthn refuses an IP address as the relying party, so the browser and the setup use the name localhost.
+const AUTHENTIK = `http://localhost:${AUTHENTIK_PORT}`;
+// The hub address of the setup. The sudo redirect then lands on the catcher of this script.
+const PUBLIC_URL = `http://127.0.0.1:${CALLBACK_PORT}`;
+const REDIRECT = `${PUBLIC_URL}/sudo/callback`;
+const SUDO = sudoNames(DEFAULTS.sudoSlug);
+/** The authentik user who approves. The ID token names this user in `sub`. */
+const OWNER = "e2e-owner";
+/** The Linux user of the session on the node. It differs from the approver on purpose. */
+const SESSION_USER = "dev";
+const SESSION_HOME = `/home/${SESSION_USER}`;
+/** A Linux user on the node with no sudoers line, for the check that `claude-rc sudo` runs first. */
+const OTHER_USER = "nosudo";
+/** The node id of the hub test: the hub calls the node by this id. */
+const NODE_HOST = "e2e-node-host";
+const NODE_NAME = "e2e-node";
+const SECONDS = 1000;
+
+/** Fresh values for each run. They go to Docker in the environment only, never into a file. */
+const secrets = {
+  PG_PASS: randomBytes(24).toString("base64url"),
+  AUTHENTIK_SECRET_KEY: randomBytes(48).toString("base64url"),
+  AUTHENTIK_BOOTSTRAP_TOKEN: randomBytes(32).toString("base64url"),
+  AUTHENTIK_BOOTSTRAP_PASSWORD: randomBytes(24).toString("base64url"),
+  AUTHENTIK_BOOTSTRAP_EMAIL: "admin@e2e.invalid",
+  E2E_AUTHENTIK_PORT: String(AUTHENTIK_PORT),
+};
+const ownerPassword = randomBytes(18).toString("base64url");
+
+const b64u = (text: string) => Buffer.from(text).toString("base64url");
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+interface Result {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs a program in the checkout and collects its output. */
+async function exec(cmd: string[], env: Record<string, string> = {}): Promise<Result> {
+  const proc = Bun.spawn(cmd, {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, stdout, stderr };
+}
+
+/** Like `exec`, but a non-zero exit is an error. */
+async function must(cmd: string[], env: Record<string, string> = {}): Promise<string> {
+  const result = await exec(cmd, env);
+  if (result.code !== 0)
+    throw new Error(
+      `${cmd.slice(0, 6).join(" ")} failed with exit code ${result.code}: ${(result.stderr || result.stdout).trim().slice(-1500)}`,
+    );
+  return result.stdout;
+}
+
+const compose = (args: string[]) => must(["docker", "compose", "-p", PROJECT, "-f", COMPOSE_FILE, ...args], secrets);
+
+/** A command on the node container, as `user` in `dir`. */
+const onNode = (user: string, args: string[], dir = "/") =>
+  exec(
+    ["docker", "compose", "-p", PROJECT, "-f", COMPOSE_FILE, "exec", "-T", "-u", user, "-w", dir, "node", ...args],
+    secrets,
+  );
+
+async function onNodeMust(user: string, args: string[]): Promise<string> {
+  const result = await onNode(user, args);
+  if (result.code !== 0) throw new Error(`${args.join(" ").slice(0, 80)} on the node failed: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+/** True when nothing listens on the port of the loopback address. */
+function portFree(port: number): boolean {
+  try {
+    const server = Bun.listen({ hostname: "127.0.0.1", port, socket: { data: () => undefined } });
+    server.stop(true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The Chromium headless shell: PLAYWRIGHT_CHROMIUM, else the newest one in the Playwright cache. */
+function chromiumPath(): string {
+  const fromEnv = process.env.PLAYWRIGHT_CHROMIUM;
+
+  if (fromEnv) {
+    if (!existsSync(fromEnv)) throw new Error(`PLAYWRIGHT_CHROMIUM points to a missing file: ${fromEnv}`);
+    return fromEnv;
+  }
+
+  const cache = join(homedir(), ".cache", "ms-playwright");
+  const revision = (name: string) => Number(name.split("-").at(-1));
+  const folders = existsSync(cache)
+    ? readdirSync(cache)
+        .filter((name) => name.startsWith("chromium_headless_shell-"))
+        .sort((left, right) => revision(right) - revision(left))
+    : [];
+
+  for (const folder of folders) {
+    const path = join(cache, folder, "chrome-headless-shell-linux64", "chrome-headless-shell");
+    if (existsSync(path)) return path;
+  }
+
+  throw new Error(
+    `no Chromium headless shell in ${cache}. Set PLAYWRIGHT_CHROMIUM to the path of a chrome-headless-shell executable`,
+  );
+}
+
+type JsonObject = Record<string, unknown>;
+
+/** One call of the authentik API with the bootstrap token. */
+async function api(method: string, path: string, body?: unknown): Promise<JsonObject> {
+  const response = await fetch(`${AUTHENTIK}/api/v3${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${secrets.AUTHENTIK_BOOTSTRAP_TOKEN}`,
+      "content-type": "application/json",
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status} ${text.slice(0, 300)}`);
+  return text ? (JSON.parse(text) as JsonObject) : {};
+}
+
+const count = async (path: string) => ((await api("GET", path)).results as unknown[] | undefined)?.length ?? 0;
+
+/** Waits until the check is true. A thrown error counts as false. */
+async function waitUntil(what: string, timeoutMs: number, check: () => Promise<boolean>): Promise<void> {
+  const until = Date.now() + timeoutMs;
+
+  while (Date.now() < until) {
+    if (await check().catch(() => false)) return;
+    await sleep(3 * SECONDS);
+  }
+
+  throw new Error(`timed out after ${timeoutMs / SECONDS} s waiting for ${what}`);
+}
+
+/** Authentik answers the API, and the worker has applied the default flows and scope mappings that the setup needs. */
+async function waitForAuthentik(): Promise<void> {
+  await waitUntil("the authentik API", 300 * SECONDS, async () => {
+    await api("GET", "/core/users/me/");
+    return true;
+  });
+  // The flows and scope mappings that the setup and the browser use.
+  const needed = [
+    ...[
+      "default-authentication-flow",
+      "default-authenticator-webauthn-setup",
+      "default-provider-authorization-implicit-consent",
+      "default-provider-invalidation-flow",
+    ].map((slug) => `/flows/instances/?slug=${slug}`),
+    ...["openid", "email", "profile", "offline_access"].map(
+      (scope) => `/propertymappings/provider/scope/?managed=goauthentik.io/providers/oauth2/scope-${scope}`,
+    ),
+  ];
+  await waitUntil("the authentik default flows", 300 * SECONDS, async () => {
+    const found = await Promise.all(needed.map(count));
+    // The web and CLI providers sign with the first key pair, which authentik makes at startup.
+    const keys = await count("/crypto/certificatekeypairs/?has_key=true");
+    return found.every((items) => items === 1) && keys > 0;
+  });
+}
+
+/** The approver in authentik, with a password. The setup adds this user to the admin role group. */
+async function createOwner(): Promise<void> {
+  const user = await api("POST", "/core/users/", {
+    username: OWNER,
+    name: "E2E owner",
+    email: "owner@e2e.invalid",
+    is_active: true,
+    path: "users",
+  });
+  await api("POST", `/core/users/${String(user.pk)}/set_password/`, { password: ownerPassword });
+}
+
+/** What the setup prints for the hub and the nodes. */
+interface SudoValues {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  jwk: Jwk;
+  fingerprint: string;
+}
+
+/** Runs the real setup command. It returns its output and the number of changes from its last line. */
+async function runSetup(hubDir: string): Promise<{ output: string; changes: number }> {
+  const result = await exec(
+    [
+      process.execPath,
+      "server/src/index.ts",
+      "authentik-setup",
+      "--sudo",
+      "--apply",
+      "--public-url",
+      PUBLIC_URL,
+      "--admin-user",
+      OWNER,
+      "--write-hub-config",
+      hubDir,
+    ],
+    { AUTHENTIK_URL: AUTHENTIK, AUTHENTIK_TOKEN: secrets.AUTHENTIK_BOOTSTRAP_TOKEN },
+  );
+  const output = `${result.stdout}\n${result.stderr}`;
+  const finished = /finished: (\d+) change\(s\) made/.exec(output);
+  if (result.code !== 0 || !finished)
+    throw new Error(`the setup failed with exit code ${result.code}: ${output.trim().slice(-1500)}`);
+  return { output, changes: Number(finished[1]) };
+}
+
+function sudoValues(output: string, hubDir: string): SudoValues {
+  const line = (label: string) => {
+    const match = new RegExp(`^sudo ${label}: (.+)$`, "m").exec(output);
+    if (!match) throw new Error(`the setup printed no "sudo ${label}:" line`);
+    return match[1].trim();
+  };
+
+  return {
+    issuer: line("issuer"),
+    clientId: line("client id"),
+    clientSecret: readFileSync(join(hubDir, SUDO_SECRET_FILE), "utf8").trim(),
+    jwk: JSON.parse(line("key \\(JWK\\)")) as Jwk,
+    fingerprint: line("key fingerprint"),
+  };
+}
+
+/** The node installer reads the key from `<issuer>jwks/`. It must hold exactly the key that the setup printed. */
+async function checkPublishedKey(sudo: SudoValues): Promise<void> {
+  const reply = (await (await fetch(`${sudo.issuer}jwks/`)).json()) as { keys?: JsonObject[] };
+  const keys = reply.keys ?? [];
+  if (keys.length !== 1) throw new Error(`${sudo.issuer}jwks/ holds ${keys.length} keys, not 1`);
+  const [published] = keys;
+  const fields = ["kid", "kty", "crv", "x", "y"] as const;
+  const differs = fields.filter((field) => published[field] !== sudo.jwk[field]);
+  if (differs.length) throw new Error(`the published key differs from the printed one in: ${differs.join(", ")}`);
+}
+
+/** The ubuntu container: the helper, its configuration, the sudoers line and a syslog. */
+class TestNode {
+  /** Installs sudo and rsyslog, adds the session user and starts the syslog. The helper fails closed without it. */
+  async prepare(): Promise<void> {
+    await onNodeMust("root", [
+      "bash",
+      "-c",
+      [
+        "set -e",
+        "apt-get update -qq",
+        "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sudo rsyslog >/dev/null",
+        `useradd -m -s /bin/bash ${SESSION_USER}`,
+        `useradd -m -s /bin/bash ${OTHER_USER}`,
+        "rsyslogd",
+        "mkdir -p /etc/claude-rc /usr/local/libexec",
+      ].join("\n"),
+    ]);
+  }
+
+  /** Copies a file of this machine to the node, owned by root with this mode. */
+  async install(source: string, target: string, mode: string): Promise<void> {
+    await compose(["cp", source, `node:${target}`]);
+    await onNodeMust("root", ["bash", "-c", `chown root:root '${target}' && chmod ${mode} '${target}'`]);
+  }
+
+  /**
+   * The files of `claude-rc-launcher elevate install`. The installer accepts only an https issuer, so the script copies
+   * the files itself, with the texts and modes of the installer. The helper makes its state folder on the first run.
+   */
+  async installElevate(helper: string, dir: string, sudo: SudoValues): Promise<void> {
+    await this.install(helper, ELEVATE_HELPER_PATH, "755");
+    const config = join(dir, "elevate.json");
+    const sudoers = join(dir, "sudoers");
+    writeFileSync(
+      config,
+      elevateConfigText({
+        node: NODE_NAME,
+        issuer: sudo.issuer,
+        clientId: sudo.clientId,
+        key: sudo.jwk,
+        approvers: [OWNER],
+        runAs: ["root"],
+      }),
+    );
+    writeFileSync(sudoers, sudoersText([SESSION_USER]));
+    await this.install(config, ELEVATE_CONFIG_PATH, "644");
+    await this.install(sudoers, ELEVATE_SUDOERS_PATH, "440");
+    await onNodeMust("root", ["visudo", "-cf", ELEVATE_SUDOERS_PATH]);
+  }
+
+  /** The helper's `request` mode, as the session user in the home folder. It prints the nonce. */
+  async request(argv: string[], expires?: number): Promise<string> {
+    const flags = expires === undefined ? [] : ["--expires", String(expires)];
+    const result = await onNode(SESSION_USER, [ELEVATE_HELPER_PATH, "request", ...flags, "--", ...argv], SESSION_HOME);
+    if (result.code !== 0) throw new Error(`the helper request failed: ${result.stderr.trim()}`);
+    return result.stdout.trim();
+  }
+
+  /** The helper's `run` mode through sudo, as the session user. */
+  run(ticket: string): Promise<Result> {
+    return onNode(SESSION_USER, ["sudo", "-n", ELEVATE_HELPER_PATH, "run", ticket], SESSION_HOME);
+  }
+
+  authLog(): Promise<string> {
+    return onNodeMust("root", ["cat", "/var/log/auth.log"]);
+  }
+}
+
+interface Approval {
+  /** The prompt stage with the request code field was on the page. */
+  prompt: boolean;
+  /** The page text before the click. */
+  shown: string;
+  /** The page text after the click, when no redirect came. */
+  after: string;
+  code?: string;
+  redirect?: string;
+  /** The passkey assertions in this approval. */
+  taps: number;
+}
+
+/** The visible text of the page, through the shadow roots, without the language list. */
+function flowText(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const walk = (node: Node, out: string[]): string[] => {
+      if (node instanceof Element && node.shadowRoot) walk(node.shadowRoot, out);
+
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) out.push(child.textContent ?? "");
+        else walk(child, out);
+      }
+
+      return out;
+    };
+
+    return walk(document.body, [])
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .replace(/^.*Korean\)/, "")
+      .trim();
+  });
+}
+
+/** The text of every h1 element, through the shadow roots. */
+function headings(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+
+    const walk = (root: Document | ShadowRoot) => {
+      for (const element of root.querySelectorAll("*")) {
+        if (element.tagName === "H1") found.push(element.textContent);
+        if (element.shadowRoot) walk(element.shadowRoot);
+      }
+    };
+
+    walk(document);
+    return found;
+  });
+}
+
+/** The owner's browser: a password session in authentik, a virtual passkey, and a catcher for the sudo redirect. */
+class Owner {
+  private captured: string | undefined;
+  private assertions = 0;
+  private catcher: ReturnType<typeof Bun.serve> | undefined;
+
+  private constructor(
+    readonly browser: Browser,
+    readonly context: BrowserContext,
+    readonly page: Page,
+    private readonly cdp: CDPSession,
+    private readonly authenticatorId: string,
+    private readonly clientId: string,
+  ) {}
+
+  static async start(executablePath: string, clientId: string): Promise<Owner> {
+    // localhost is the IPv4 loopback, where Docker publishes the port.
+    const browser = await chromium.launch({ executablePath, args: ["--host-resolver-rules=MAP localhost 127.0.0.1"] });
+    const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+    const owner = new Owner(browser, context, page, cdp, authenticatorId, clientId);
+    cdp.on("WebAuthn.credentialAsserted", () => {
+      owner.assertions++;
+    });
+    owner.catcher = Bun.serve({
+      hostname: "127.0.0.1",
+      port: CALLBACK_PORT,
+      fetch(request) {
+        owner.captured = request.url;
+        return new Response("captured");
+      },
+    });
+    return owner;
+  }
+
+  async close(): Promise<void> {
+    await this.catcher?.stop(true);
+    await this.browser.close();
+  }
+
+  /** Logs in with the password, then enrolls the virtual passkey in the default setup flow. */
+  async enroll(): Promise<void> {
+    const { page } = this;
+    await page.goto(`${AUTHENTIK}/if/flow/default-authentication-flow/`);
+    await page.locator("input[name=uidField]").fill(OWNER);
+    await page.locator("button[type=submit]").click();
+    await page.locator("input[name=password]").waitFor({ timeout: 20 * SECONDS });
+    // The password field takes input only after the stage has settled. The spike needed the same waits.
+    await page.waitForTimeout(1500);
+    await page.locator("input[name=password]").pressSequentially(ownerPassword);
+    await page.waitForTimeout(300);
+    await page.locator("input[name=password]").press("Enter");
+    await page.waitForURL(/\/if\/user\//, { timeout: 30 * SECONDS });
+
+    await page.goto(`${AUTHENTIK}/if/flow/default-authenticator-webauthn-setup/`);
+    await page.waitForTimeout(3 * SECONDS);
+    const nameField = page.locator("input[name=name], input[name=device_name]");
+
+    if (await nameField.count()) {
+      await nameField.first().fill("virtual");
+      await page.locator("button[type=submit]").first().click();
+    }
+
+    await page.waitForURL(/\/if\/user\//, { timeout: 30 * SECONDS });
+    const { credentials } = await this.cdp.send("WebAuthn.getCredentials", { authenticatorId: this.authenticatorId });
+    if (credentials.length !== 1)
+      throw new Error(`the virtual authenticator holds ${credentials.length} passkeys, not 1`);
+  }
+
+  authorizeUrl(label: string, nonce: string, extra = ""): string {
+    const query = new URLSearchParams({
+      client_id: this.clientId,
+      response_type: "code",
+      scope: "openid",
+      redirect_uri: REDIRECT,
+      state: `s-${label}`,
+      nonce,
+    });
+    return `${AUTHENTIK}/application/o/authorize/?${query.toString()}${extra}`;
+  }
+
+  /** Clears the last redirect and returns the passkey count, for a case that drives the pages itself. */
+  mark(): number {
+    this.captured = undefined;
+    return this.assertions;
+  }
+
+  taps(since: number): number {
+    return this.assertions - since;
+  }
+
+  /** The code of the last redirect, when its state is the one of this label. */
+  code(label: string): string | undefined {
+    return this.codeFor(`s-${label}`);
+  }
+
+  /** The code of the last redirect, when it has this state. */
+  codeFor(state: string): string | undefined {
+    if (!this.captured) return undefined;
+    const params = new URL(this.captured).searchParams;
+    return params.get("state") === state ? (params.get("code") ?? undefined) : undefined;
+  }
+
+  get redirect(): string | undefined {
+    return this.captured;
+  }
+
+  /** Leaves the page and waits, so that late passkey answers of the old page do not count in the next approval. */
+  async settle(): Promise<void> {
+    await this.page.goto("about:blank");
+    await sleep(SECONDS);
+  }
+
+  async waitCaptured(ms: number): Promise<void> {
+    const until = Date.now() + ms;
+    while (!this.captured && Date.now() < until) await sleep(250);
+  }
+
+  /** Opens an authorize link of this script and, unless `click` is false, clicks Continue on the prompt stage. */
+  approve(label: string, nonce: string, options: { extra?: string; click?: boolean } = {}): Promise<Approval> {
+    return this.approveUrl(this.authorizeUrl(label, nonce, options.extra), `s-${label}`, options);
+  }
+
+  /** Opens any authorize link, such as the one the hub builds, and expects the redirect with this state. */
+  async approveUrl(url: string, state: string, options: { click?: boolean } = {}): Promise<Approval> {
+    const { page } = this;
+    const before = this.mark();
+    await page.goto(url);
+    const prompt = await page
+      .locator("input[name=sudo_check]")
+      .waitFor({ timeout: 15 * SECONDS })
+      .then(
+        () => true,
+        () => false,
+      );
+    const shown = await flowText(page);
+    const submit = page.locator("button[type=submit]");
+
+    if (options.click !== false && !this.captured && (await submit.count())) {
+      await submit.first().click();
+      await this.waitCaptured(15 * SECONDS);
+    }
+
+    return {
+      prompt,
+      shown,
+      after: this.captured ? "" : await flowText(page),
+      code: this.codeFor(state),
+      redirect: this.captured,
+      taps: this.taps(before),
+    };
+  }
+}
+
+/** The ID token for a code, from the token endpoint with the client secret, as the hub gets it. */
+async function exchange(sudo: SudoValues, code: string): Promise<string> {
+  const response = await fetch(`${AUTHENTIK}/application/o/token/`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: REDIRECT,
+      client_id: sudo.clientId,
+      client_secret: sudo.clientSecret,
+    }),
+  });
+  const json = (await response.json()) as JsonObject;
+  if (typeof json.id_token !== "string")
+    throw new Error(`the token endpoint gave no ID token: ${JSON.stringify(json)}`);
+  return json.id_token;
+}
+
+const claimsOf = (token: string) =>
+  JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as JsonObject;
+const requestOf = (nonce: string) => JSON.parse(Buffer.from(nonce, "base64url").toString("utf8")) as JsonObject;
+
+function expect(condition: boolean, reason: string): void {
+  if (!condition) throw new Error(reason);
+}
+
+const short = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}...` : text);
+
+/** The approvals that needed a second try, for the case lines and the summary. */
+const retries: string[] = [];
+
+/**
+ * Runs an approval, with one more try for the known passkey loop. Some runs show a loop on the passkey stage: the page
+ * sends one passkey answer twice in parallel. The first answer ends the flow, the second puts the page back on the
+ * passkey stage, and every later answer fails with "Client data challenge was not expected challenge". The spike saw
+ * it too. Only this signature gets one more try, and the case line says so.
+ */
+async function withRetry(
+  owner: Owner,
+  label: string,
+  first: () => Promise<Approval>,
+  again: () => Promise<Approval>,
+): Promise<Approval> {
+  let approval = await first();
+
+  if (approval.code === undefined && approval.taps > 1) {
+    const note = `the passkey stage looped with ${approval.taps} assertions`;
+    retries.push(`${label}: ${note}`);
+    console.log(`-- retry ${label}: ${note}`);
+    await owner.settle();
+    approval = await again();
+    if (approval.code === undefined && approval.taps > 1)
+      throw new Error(`the passkey stage looped again, with ${approval.taps} assertions`);
+  }
+
+  return approval;
+}
+
+/** The approval of a valid request gives a code, one passkey assertion and an ID token that holds the nonce. */
+async function approvedTicket(owner: Owner, sudo: SudoValues, label: string, nonce: string): Promise<string> {
+  const approval = await withRetry(
+    owner,
+    label,
+    () => owner.approve(label, nonce),
+    () => owner.approve(`${label}-retry`, nonce),
+  );
+
+  expect(approval.prompt, `the prompt stage did not show: ${short(approval.shown)}`);
+  expect(
+    approval.code !== undefined,
+    `no code came back after ${approval.taps} passkey assertion(s): ${approval.redirect ?? short(approval.after)}`,
+  );
+  expect(approval.taps === 1, `the approval made ${approval.taps} passkey assertions, not 1`);
+  const ticket = await exchange(sudo, approval.code ?? "");
+  const claims = claimsOf(ticket);
+  expect(claims.iss === sudo.issuer, `the ticket issuer ${String(claims.iss)} is not the setup's ${sudo.issuer}`);
+  expect(claims.nonce === nonce, "the ticket nonce is not the request");
+  expect(claims.sub === OWNER, `the ticket subject is ${String(claims.sub)}`);
+  return ticket;
+}
+
+/** Runs the ticket on the node and expects `id -un` to print root, with an audit line in the syslog. */
+async function runsAsRoot(node: TestNode, ticket: string, nonce: string): Promise<void> {
+  const result = await node.run(ticket);
+  expect(
+    result.code === 0 && result.stdout.trim() === "root",
+    `the helper gave exit code ${result.code}, output ${JSON.stringify(result.stdout.trim())}, error ${JSON.stringify(result.stderr.trim())}`,
+  );
+  await audited(node, nonce);
+}
+
+/** Waits for the audit line of the request in the syslog of the node. */
+async function audited(node: TestNode, nonce: string): Promise<void> {
+  const rand = String(requestOf(nonce).rand);
+  // rsyslog writes the line a moment after the helper sends it.
+  await waitUntil("the audit line", 10 * SECONDS, async () =>
+    (await node.authLog()).split("\n").some((line) => line.includes(`approved by ${OWNER}`) && line.includes(rand)),
+  );
+}
+
+/**
+ * The product path from the hub to `sudo -n`: the real `SudoService` with the real discovery and code exchange of
+ * openid-client, the real node routes and `SudoBroker`, and the real `claude-rc sudo` command. Only the transports are
+ * short cuts. The hub reaches the node routes in process, as it does for its own node. The command talks to the broker
+ * directly instead of through the control socket. Its helper and its `sudo` run in the node container, as the session
+ * user. The redirect catcher of the browser stands in for the callback host of the hub.
+ */
+class HubRig {
+  readonly events = new NodeEvents();
+  readonly broker = new SudoBroker({ events: this.events });
+  readonly service: SudoService;
+  /** The calls of the hub to the node routes. */
+  readonly calls: { path: string; json: unknown }[] = [];
+  readonly pushes: PushMessage[] = [];
+  readonly audit: string[] = [];
+
+  constructor(sudo: SudoValues) {
+    const routes = localHostClient(sudoLocalRouter({ events: this.events, broker: this.broker }, onError), NODE_HOST);
+    const node: HostClient = {
+      call: (method, path, options) => {
+        this.calls.push({ path, json: options?.json });
+        return routes.call(method, path, options);
+      },
+      stream: () => Promise.reject(new Error("no stream in the e2e")),
+    };
+    this.service = new SudoService({
+      oidc: {
+        redirectUri: REDIRECT,
+        discover: sudoDiscover({ issuer: sudo.issuer, clientId: sudo.clientId, clientSecret: sudo.clientSecret }),
+        exchange: sudoExchange,
+      },
+      client: (hostId) => (hostId === NODE_HOST ? node : undefined),
+      names: () => Promise.resolve({ node: NODE_NAME, instance: "e2e" }),
+      push: (message) => {
+        this.pushes.push(message);
+      },
+      audit: (line) => {
+        this.audit.push(line);
+      },
+    });
+    // The node events go to the service, as the node watcher of the hub sends them.
+    this.events.subscribe((event) => {
+      const { type, ...data } = event;
+      if (type.startsWith("sudo.")) this.service.onNodeEvent(NODE_HOST, type, data);
+    });
+  }
+
+  /** The last call of the hub to a node route that ends with `op`. */
+  last(op: "link" | "ticket" | "reject"): { path: string; json: unknown } | undefined {
+    return this.calls.filter((call) => call.path.endsWith(`/${op}`)).at(-1);
+  }
+}
+
+/** What one `claude-rc sudo` run gave. */
+interface CliRun {
+  code: number;
+  stderr: string[];
+  /** The output of `sudo -n <helper> run <token>` on the node. */
+  stdout: string;
+}
+
+/** The dependencies of `claude-rc sudo` for the e2e: the helper and `sudo` run in the node container as `user`. */
+function cliDeps(rig: HubRig, user: string, stderr: string[], output: { text: string }): SudoDeps {
+  const home = `/home/${user}`;
+  return {
+    environ: { CLAUDE_RC_SSH_CONTROL: "e2e" },
+    platform: "linux",
+    runHelper: (argv) => onNode(user, argv, home),
+    canRunHelper: async () => (await onNode(user, ["sudo", ...SUDO_CHECK_ARGV], home)).code === 0,
+    userName: () => user,
+    askControl: async (_control, message, onLink) => {
+      try {
+        const { token } = await rig.broker.request(
+          {
+            instanceId: "e2e-instance",
+            nonce: String(message.nonce),
+            ...(typeof message.reason === "string" ? { reason: message.reason } : {}),
+          },
+          onLink,
+        );
+        return { ok: true, token };
+      } catch (error) {
+        throw new ExitError(error instanceof Error ? error.message : String(error), 1);
+      }
+    },
+    runSudo: async (argv) => {
+      const result = await onNode(user, ["sudo", ...argv], home);
+      output.text = result.stdout;
+      if (result.stderr.trim()) stderr.push(result.stderr.trim());
+      return result.code;
+    },
+    readScript: async (file) => new Uint8Array(await Bun.file(file).arrayBuffer()),
+    out: () => {},
+    err: (line) => {
+      stderr.push(line);
+    },
+  };
+}
+
+/**
+ * Runs `claude-rc sudo -- <argv>` as the session user through the hub. The owner opens the link that the hub gave to
+ * the node, and the captured redirect goes to `service.callback` with another origin, as a proxy in front of the hub
+ * would send it. Returns the command result, the link and the approval.
+ */
+async function hubRun(
+  owner: Owner,
+  rig: HubRig,
+  label: string,
+  /** The arguments of `claude-rc sudo` after `--reason`: `["--", ...argv]` or `["--script", file]`. */
+  args: string[],
+): Promise<{ run: CliRun; link: URL; approval: Approval; callback: { ok: boolean; error?: string } }> {
+  const stderr: string[] = [];
+  const output = { text: "" };
+  const start = rig.calls.length;
+  const linkCall = () => rig.calls.slice(start).find((call) => call.path.endsWith("/link"));
+  // An object, because the callback sets the flag after this function has read it.
+  const command = { ended: false };
+  const running = sudoCommand(
+    ["--reason", `e2e ${label}`, ...args],
+    cliDeps(rig, SESSION_USER, stderr, output),
+  ).finally(() => {
+    command.ended = true;
+  });
+  const until = Date.now() + 30 * SECONDS;
+  const printed = () => stderr.some((line) => line.startsWith("waiting for approval: "));
+  while (!(linkCall() && printed()) && !command.ended && Date.now() < until) await sleep(200);
+  const sent = linkCall();
+  if (!sent)
+    throw new Error(
+      `the hub sent no link. The command said: ${stderr.join(" | ")}. The hub: ${rig.audit.join(" | ").slice(-600)}`,
+    );
+  const linkText = (sent.json as { url: string }).url;
+  expect(
+    stderr.includes(`waiting for approval: ${linkText}`),
+    `the command did not print the link of the hub: ${stderr.join(" | ")}`,
+  );
+  const link = new URL(linkText);
+  const state = link.searchParams.get("state") ?? "";
+  const approval = await withRetry(
+    owner,
+    label,
+    () => owner.approveUrl(link.href, state),
+    () => owner.approveUrl(link.href, state),
+  );
+  if (!approval.redirect) throw new Error(`no redirect came back: ${short(approval.after)}`);
+  const captured = new URL(approval.redirect);
+  // A proxy in front of the hub: the request reaches the hub on another origin. The hub must still use its redirect.
+  const behindProxy = new URL(`http://hub.internal:1${captured.pathname}${captured.search}`);
+  const callback = await rig.service.callback(behindProxy);
+  const code = await running;
+  return { run: { code, stderr, stdout: output.text }, link, approval, callback };
+}
+
+type Outcome = "ok" | "fail";
+
+/** The cases, in order. They share one browser session, as the owner's phone would. */
+async function runCases(owner: Owner, node: TestNode, sudo: SudoValues, setupChanges: number): Promise<Outcome[]> {
+  const outcomes: Outcome[] = [];
+  let validPassed = false;
+  let secondPassed = false;
+
+  const check = async (name: string, body: () => Promise<void>, gated = true) => {
+    try {
+      if (gated && !validPassed)
+        throw new Error("not run, because the valid request failed, so this case proves nothing");
+      const retriesBefore = retries.length;
+      await body();
+      console.log(retries.length > retriesBefore ? `ok ${name} (after a retry)` : `ok ${name}`);
+      outcomes.push("ok");
+    } catch (error) {
+      console.log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      outcomes.push("fail");
+    }
+  };
+
+  await check(
+    "the setup run again makes no changes",
+    () => {
+      expect(setupChanges === 0, `the second run made ${setupChanges} change(s)`);
+      return Promise.resolve();
+    },
+    false,
+  );
+
+  let firstTicket = "";
+  await check(
+    "a valid request runs as root",
+    async () => {
+      const nonce = await node.request(["id", "-un"]);
+      firstTicket = await approvedTicket(owner, sudo, "valid", nonce);
+      await runsAsRoot(node, firstTicket, nonce);
+      validPassed = true;
+    },
+    false,
+  );
+
+  await check("the same ticket again is refused", async () => {
+    const result = await node.run(firstTicket);
+    expect(result.code !== 0, `the helper ran the command again: ${result.stdout.trim()}`);
+    expect(result.stderr.includes("ticket: already used"), `the helper said: ${result.stderr.trim()}`);
+  });
+
+  await check("a second request in the same session needs a new passkey assertion", async () => {
+    const nonce = await node.request(["id", "-un"]);
+    const ticket = await approvedTicket(owner, sudo, "second", nonce);
+    await runsAsRoot(node, ticket, nonce);
+    secondPassed = true;
+  });
+
+  // The hub cases run before the adversarial cases. The swap case leaves the browser session in a flow that loops on
+  // the passkey stage, and the next approval then needs a retry.
+  await check("the hub signs in with PKCE, and claude-rc sudo runs the ticket as root", async () => {
+    const rig = new HubRig(sudo);
+    const { run, link, approval, callback } = await hubRun(owner, rig, "hub", ["--", "id", "-un"]);
+    expect(link.href.startsWith(`${AUTHENTIK}/application/o/authorize/`), `the link is ${link.href}`);
+    expect(link.searchParams.get("code_challenge_method") === "S256", `the link has no S256 challenge: ${link.href}`);
+    expect((link.searchParams.get("code_challenge") ?? "").length === 43, "the link has no PKCE challenge");
+    const redirect = link.searchParams.get("redirect_uri") ?? "";
+    expect(redirect === REDIRECT, `the redirect is ${redirect}`);
+    expect(approval.taps === 1, `the approval made ${approval.taps} passkey assertions, not 1`);
+    expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
+    const token = (rig.last("ticket")?.json as { token?: string } | undefined)?.token ?? "";
+    const nonce = link.searchParams.get("nonce") ?? "";
+    const claims = claimsOf(token);
+    expect(claims.iss === sudo.issuer && claims.sub === OWNER, `the ticket has iss ${String(claims.iss)}`);
+    expect(claims.nonce === nonce, "the ticket nonce is not the request");
+    expect(
+      run.code === 0 && run.stdout.trim() === "root",
+      `claude-rc sudo gave ${run.code}, output ${JSON.stringify(run.stdout.trim())}, stderr ${run.stderr.join(" | ")}`,
+    );
+    await audited(node, nonce);
+    expect(rig.service.list().length === 0, "the hub still lists the request");
+    expect(
+      rig.pushes.some((message) => message.close === true),
+      "the hub did not close the push",
+    );
+  });
+
+  await check("a request near the 5632-byte limit shows on the page, is approved and runs", async () => {
+    const program = "/usr/bin/true";
+    const probe = Buffer.from(await node.request([program, "x".repeat(5000)]), "base64url").length;
+    const long = "x".repeat(5000 + 5600 - probe);
+    const size = Buffer.from(await node.request([program, long]), "base64url").length;
+    expect(size >= 5590 && size <= 5610, `the request is ${size} bytes, not about 5600`);
+    const rig = new HubRig(sudo);
+    const { run, link, approval, callback } = await hubRun(owner, rig, "long", ["--", program, long]);
+    const sha = createHash("sha256").update(long).digest("hex");
+    expect(approval.shown.includes(long), `the page does not show the long argument: ${short(approval.shown)}`);
+    expect(
+      approval.shown.includes(sha),
+      `the page does not show the SHA-256 of the argument: ${short(approval.shown)}`,
+    );
+    expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
+    expect(run.code === 0, `claude-rc sudo gave ${run.code}: ${run.stderr.join(" | ")}`);
+    await audited(node, link.searchParams.get("nonce") ?? "");
+  });
+
+  await check("--script shows the script as numbered lines, and the approved script runs as root", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "e2e-script-"));
+    const file = join(folder, "fix.sh");
+    const script = 'set -euo pipefail\nwho="$(id -un)"\necho "ran as $who in <$(pwd)>"\n';
+    writeFileSync(file, script);
+
+    try {
+      const rig = new HubRig(sudo);
+      const { run, link, approval, callback } = await hubRun(owner, rig, "script", ["--script", file]);
+      const sha = createHash("sha256").update(script).digest("hex");
+      expect(
+        approval.shown.includes("argument 3, below"),
+        `the command does not name the script: ${short(approval.shown)}`,
+      );
+      expect(
+        approval.shown.includes(`4 lines, ${Buffer.byteLength(script)} bytes, SHA-256 ${sha}`),
+        `no script header: ${short(approval.shown)}`,
+      );
+      // The page text comes with each run of white space as one space, so `   3  echo` reads `3 echo` here.
+      expect(
+        approval.shown.includes('2 who="$(id -un)" 3 echo "ran as $who in <$(pwd)>" 4'),
+        `the line is not shown as it runs: ${approval.shown.slice(approval.shown.indexOf("Argument 3"))}`,
+      );
+      expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
+      expect(run.code === 0, `claude-rc sudo gave ${run.code}: ${run.stderr.join(" | ")}`);
+      expect(run.stdout.startsWith("ran as root in <"), `the script printed: ${JSON.stringify(run.stdout)}`);
+      await audited(node, link.searchParams.get("nonce") ?? "");
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  // Right after a valid approval in the same session: the regression case of the policy cache.
+  await check("a garbage nonce after a valid request gives no code", async () => {
+    expect(secondPassed, "not run, because the second request failed, so no valid approval comes right before it");
+    const approval = await owner.approve("garbage", b64u("not json"));
+    expect(approval.shown.includes("INVALID REQUEST"), `the page did not mark the request: ${short(approval.shown)}`);
+    expect(approval.code === undefined && !approval.redirect, `a redirect came: ${approval.redirect ?? ""}`);
+    expect(/not valid/i.test(approval.after), `the page did not refuse: ${short(approval.after)}`);
+  });
+
+  await check("an expired request gives no code", async () => {
+    const nonce = await node.request(["id", "-un"], 1);
+    await sleep(3 * SECONDS);
+    const approval = await owner.approve("expired", nonce);
+    expect(
+      /INVALID REQUEST.*expired/.test(approval.shown),
+      `the page did not mark it expired: ${short(approval.shown)}`,
+    );
+    expect(approval.code === undefined && !approval.redirect, `a redirect came: ${approval.redirect ?? ""}`);
+    expect(/not valid.*expired/i.test(approval.after), `the page did not refuse: ${short(approval.after)}`);
+  });
+
+  await check("prompt=none gives no code", async () => {
+    const nonce = await node.request(["id", "-un"]);
+    const before = owner.mark();
+    await owner.page.goto(owner.authorizeUrl("none", nonce, "&prompt=none"));
+    await owner.waitCaptured(8 * SECONDS);
+    expect(owner.code("none") === undefined, `a code came back: ${owner.redirect ?? ""}`);
+    expect(owner.taps(before) === 0, "a passkey assertion happened");
+    // Authentik either sends an error back or shows the page. It never approves without the owner.
+    const shownPage = (await owner.page.locator("input[name=sudo_check]").count()) > 0;
+    const errorBack = owner.redirect !== undefined && new URL(owner.redirect).searchParams.has("error");
+    expect(shownPage || errorBack, `neither an error nor the page: ${short(await flowText(owner.page))}`);
+  });
+
+  await check("a command with HTML shows as text", async () => {
+    const html = "</code><h1>apt update</h1><code>";
+    const nonce = await node.request(["echo", html]);
+    const approval = await owner.approve("html", nonce, { click: false });
+    expect(approval.prompt, `the prompt stage did not show: ${short(approval.shown)}`);
+    expect(approval.shown.includes(html), `the page text has no literal HTML: ${short(approval.shown)}`);
+    const injected = (await headings(owner.page)).filter((text) => text.includes("apt update"));
+    expect(injected.length === 0, "the page has an h1 element from the command");
+  });
+
+  await check("two tabs and two clicks on Continue give no code", async () => {
+    const first = await node.request(["apt-get", "update"]);
+    const second = await node.request(["bash", "-c", "echo swapped"]);
+    const before = owner.mark();
+    await owner.page.goto(owner.authorizeUrl("tab-x", first));
+    await owner.page.locator("input[name=sudo_check]").waitFor({ timeout: 15 * SECONDS });
+    const tab = await owner.context.newPage();
+
+    try {
+      await tab.goto(owner.authorizeUrl("tab-y", second));
+      await tab.locator("input[name=sudo_check]").waitFor({ timeout: 15 * SECONDS });
+      await owner.page.bringToFront();
+      await owner.page.locator("button[type=submit]").first().click();
+      await owner.waitCaptured(10 * SECONDS);
+      expect(!owner.redirect, `the first click gave a redirect: ${owner.redirect ?? ""}`);
+      await owner.page.locator("button[type=submit]").first().click();
+      await owner.waitCaptured(8 * SECONDS);
+      expect(!owner.redirect, `the second click gave a redirect: ${owner.redirect ?? ""}`);
+      const text = await flowText(owner.page);
+      expect(/open a new link/i.test(text), `the page does not say "open a new link": ${short(text)}`);
+      expect(owner.taps(before) === 0, "a passkey assertion happened");
+    } finally {
+      await tab.close();
+    }
+  });
+
+  await check("a swap while the passkey answer is held gives no code", async () => {
+    const first = await node.request(["apt-get", "update"]);
+    const second = await node.request(["bash", "-c", "echo swapped"]);
+    const route = `**/api/v3/flows/executor/${SUDO.flow}/**`;
+    const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
+    // An object, because the route callback sets the flag after this function has read it.
+    const hold = { seen: false };
+    const before = owner.mark();
+
+    await owner.page.route(route, async (intercepted) => {
+      const body = intercepted.request().postData() ?? "";
+
+      if (intercepted.request().method() === "POST" && body.includes("webauthn")) {
+        hold.seen = true;
+        await held;
+      }
+
+      await intercepted.continue();
+    });
+    const tab = await owner.context.newPage();
+
+    try {
+      await owner.page.goto(owner.authorizeUrl("held-x", first));
+      await owner.page.locator("input[name=sudo_check]").waitFor({ timeout: 15 * SECONDS });
+      await owner.page.locator("button[type=submit]").first().click();
+      const until = Date.now() + 15 * SECONDS;
+      while (!hold.seen && Date.now() < until) await sleep(200);
+      expect(hold.seen, "the passkey answer was never sent, so nothing was held");
+      await tab.goto(owner.authorizeUrl("held-y", second));
+      await tab.locator("input[name=sudo_check]").waitFor({ timeout: 15 * SECONDS });
+      const heldAnswer = owner.page.waitForResponse(
+        (response) =>
+          response.url().includes(`/api/v3/flows/executor/${SUDO.flow}/`) &&
+          response.request().method() === "POST" &&
+          (response.request().postData() ?? "").includes("webauthn"),
+        { timeout: 15 * SECONDS },
+      );
+      release(true);
+      const answer = await heldAnswer;
+      await owner.waitCaptured(10 * SECONDS);
+      expect(!owner.redirect, `a redirect came: ${owner.redirect ?? ""}`);
+      // Authentik 2026.8.4 answers the held POST with a redirect to its own executor, not to the hub.
+      const headers: Partial<Record<string, string>> = answer.headers();
+      const location = headers.location ?? "";
+      expect(!location.startsWith(PUBLIC_URL), `the held answer redirected to the hub: ${location}`);
+      // The passkey did answer, and tab 1 stays on the authentik page. Today the page then asks again and again.
+      expect(owner.taps(before) >= 1, "no passkey assertion happened, so the case proves nothing");
+      const text = await flowText(owner.page);
+      expect(
+        owner.page.url().startsWith(AUTHENTIK) && text.includes("Approve sudo"),
+        `tab 1 left the authentik page: ${owner.page.url()} ${short(text)}`,
+      );
+    } finally {
+      release(true);
+      await owner.page.unroute(route);
+      await tab.close();
+    }
+  });
+
+  await check(
+    "the sudoers check of claude-rc sudo passes for the session user and fails for a user without the line",
+    async () => {
+      const version = (await onNode("root", ["sudo", "-V"])).stdout.split("\n")[0] ?? "";
+      const allowed = await onNode(SESSION_USER, ["sudo", ...SUDO_CHECK_ARGV], SESSION_HOME);
+      expect(allowed.code === 0, `${version}: the check failed for ${SESSION_USER}: ${allowed.stderr.trim()}`);
+      const refused = await onNode(OTHER_USER, ["sudo", ...SUDO_CHECK_ARGV], `/home/${OTHER_USER}`);
+      expect(refused.code !== 0, `${version}: the check passed for ${OTHER_USER}, who has no sudoers line`);
+      // The real command stops before the hub hears of the request.
+      const rig = new HubRig(sudo);
+      const stderr: string[] = [];
+      const code = await sudoCommand(["--", "id", "-un"], cliDeps(rig, OTHER_USER, stderr, { text: "" }));
+      const message = `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${OTHER_USER}`;
+      expect(code === 1 && stderr.join("\n") === message, `the command gave ${code}: ${stderr.join(" | ")}`);
+      expect(rig.calls.length === 0 && rig.service.list().length === 0, "the hub heard of the request");
+    },
+    false,
+  );
+
+  return outcomes;
+}
+
+let cleaning: Promise<void> | undefined;
+let browserOwner: Owner | undefined;
+let workDir: string | undefined;
+let failed = false;
+let stackStarted = false;
+
+/** After a failure, keeps the authentik logs outside the checkout, before the stack goes. */
+async function keepLogs(): Promise<void> {
+  const path = join(tmpdir(), `${PROJECT}-authentik.log`);
+  const result = await exec(
+    ["docker", "compose", "-p", PROJECT, "-f", COMPOSE_FILE, "logs", "--no-color", "server", "worker"],
+    secrets,
+  );
+  writeFileSync(path, result.stdout + result.stderr);
+  console.log(`-- the authentik logs are in ${path}`);
+}
+
+/** Removes everything that this run made. It runs once, also after a failure or a signal. */
+function cleanup(): Promise<void> {
+  cleaning ??= (async () => {
+    await browserOwner?.close().catch(() => {});
+    if (failed && stackStarted) await keepLogs().catch(() => {});
+    await compose(["down", "-v", "--remove-orphans", "--timeout", "5"]).catch((error: unknown) => {
+      console.error(`could not remove the stack ${PROJECT}: ${String(error)}`);
+    });
+    if (workDir) rmSync(workDir, { recursive: true, force: true });
+  })();
+  return cleaning;
+}
+
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.on(signal, () => {
+    console.error(`\n${signal}: removing the test stack`);
+    // eslint-disable-next-line n/no-process-exit -- the run ends here after the cleanup
+    void cleanup().then(() => process.exit(130));
+  });
+
+async function main(): Promise<number> {
+  for (const tool of ["docker", "go"])
+    if (!Bun.which(tool)) throw new Error(`${tool} is not on the PATH. The test needs Docker and Go`);
+  const executablePath = chromiumPath();
+
+  // A stale run of this project would hold the port.
+  await compose(["down", "-v", "--remove-orphans", "--timeout", "5"]);
+
+  for (const [name, port] of [
+    ["E2E_AUTHENTIK_PORT", AUTHENTIK_PORT],
+    ["E2E_CALLBACK_PORT", CALLBACK_PORT],
+  ] as const)
+    if (!portFree(port)) throw new Error(`port 127.0.0.1:${port} is busy. Set ${name} to a free port`);
+
+  workDir = mkdtempSync(join(tmpdir(), "crl-e2e-sudo-"));
+  const hubDir = join(workDir, "hub");
+  mkdirSync(hubDir);
+  // `--write-hub-config` changes the config.toml of an installed hub, so it needs one.
+  writeFileSync(join(hubDir, "config.toml"), "");
+  const helper = join(workDir, "claude-rc-elevate");
+  console.log(`-- starting authentik on ${AUTHENTIK} and the node (project ${PROJECT})`);
+  stackStarted = true;
+  await compose(["up", "-d"]);
+  const node = new TestNode();
+  await Promise.all([
+    waitForAuthentik(),
+    must(["go", "-C", "elevate", "build", "-trimpath", "-o", helper, "."], { CGO_ENABLED: "0" }),
+    node.prepare(),
+  ]);
+
+  console.log("-- running the sudo setup twice");
+  await createOwner();
+  const first = await runSetup(hubDir);
+  const sudo = sudoValues(first.output, hubDir);
+  if (jwkFingerprint(sudo.jwk) !== sudo.fingerprint)
+    throw new Error("the printed fingerprint is not the one of the key");
+  await checkPublishedKey(sudo);
+  const second = await runSetup(hubDir);
+  // The changes of the second run are the differences between the setup and a real authentik.
+  if (second.changes !== 0)
+    console.log(
+      second.output
+        .split("\n")
+        .filter((line) => line.startsWith("done:"))
+        .join("\n"),
+    );
+  await node.installElevate(helper, workDir, sudo);
+
+  console.log("-- enrolling a virtual passkey");
+  const owner = await Owner.start(executablePath, sudo.clientId);
+  browserOwner = owner;
+  await owner.enroll();
+
+  const outcomes = await runCases(owner, node, sudo, second.changes);
+  const failures = outcomes.filter((outcome) => outcome === "fail").length;
+  console.log(failures ? `${failures} of ${outcomes.length} cases failed` : `all ${outcomes.length} cases passed`);
+  if (retries.length) console.log(`${retries.length} approval(s) needed a retry: ${retries.join("; ")}`);
+  return failures ? 1 : 0;
+}
+
+let exitCode = 1;
+
+try {
+  exitCode = await main();
+} catch (error) {
+  console.log(`FAIL preparation: ${error instanceof Error ? error.message : String(error)}`);
+} finally {
+  failed = exitCode !== 0;
+  await cleanup();
+}
+
+// eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
+process.exit(exitCode);
