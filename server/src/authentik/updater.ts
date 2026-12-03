@@ -127,23 +127,103 @@ async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): 
   return found;
 }
 
-/** The service account. Authentik also makes an app password for it. That token does not work for the API, so it is not used. */
-async function ensureAccount(ctx: Ctx, name: string): Promise<Pk | undefined> {
-  const what = `the service account "${name}"`;
+/**
+ * What the setup finds, before it writes anything. A found object that could give the token more than view is a problem
+ * here. The setup then stops before its first write: a refused account must not get a role, rights or a token.
+ */
+interface Found {
+  account?: Json;
+  role?: Json;
+  token?: Json;
+}
+
+const accountName = (name: string) => `the service account "${name}"`;
+const roleText = (name: string) => `the role "${name}"`;
+const tokenName = (identifier: string) => `the API token "${identifier}"`;
+
+/** Reads the service account, and records a problem when it can do more than view. It writes nothing. */
+async function checkAccount(ctx: Ctx, name: string): Promise<Json | undefined> {
+  const what = accountName(name);
   const found = await guarded(`read ${what}`, () => ctx.find("/api/v3/core/users/?page_size=200", "username", name));
+  if (!found) return undefined;
+
+  // An account that exists by this name is reused only when it can do nothing but view. Else the token would too.
+  const faults: string[] = [];
+  if (found.type !== "service_account") faults.push(`it is not a service account (type ${String(found.type)})`);
+  if (found.is_superuser === true) faults.push("it is a superuser");
+  if (Array.isArray(found.groups) && found.groups.length > 0) faults.push("it is in a group");
+
+  if (faults.length > 0)
+    ctx.problems.push(
+      `${what} exists, but ${faults.join(" and ")}. Delete it or change it in authentik, and the setup makes a new one that can only view`,
+    );
+  return found;
+}
+
+/**
+ * Reads the role, the rights that it holds and the roles of the account, and records a problem for what is more than
+ * view. It writes nothing. A role that exists by this name may hold rights that nobody here granted. They are reported,
+ * not removed.
+ */
+async function checkRole(ctx: Ctx, name: string, account: Json | undefined): Promise<Json | undefined> {
+  const what = roleText(name);
+  const found = await guarded(`read ${what}`, () => ctx.find(`${ROLES}?page_size=200`, "name", name));
+
+  if (found?.pk !== undefined) {
+    const held = await guarded(`read the permissions of ${what}`, () =>
+      ctx.call("GET", `${PERMISSIONS}?role=${encodeURIComponent(String(found.pk))}&page_size=200`),
+    );
+    const extra = (held?.results ?? [])
+      .map((item) => (typeof item.codename === "string" ? item.codename : ""))
+      .filter((codename) => codename !== "" && !codename.startsWith("view_"));
+
+    if (extra.length > 0)
+      ctx.problems.push(
+        `${what} holds rights that are not view rights (${extra.join(", ")}). Remove them in authentik, because the update token must only view`,
+      );
+  }
+
+  if (account?.pk !== undefined) {
+    // The account may have only this role. Another role can give the token more rights than view.
+    const user = await guarded("read the service account", () =>
+      ctx.call("GET", `/api/v3/core/users/${String(account.pk)}/`),
+    );
+    const roles: unknown = user?.roles;
+    if (Array.isArray(roles) && roles.some((item) => item !== found?.pk))
+      ctx.problems.push(
+        `the service account has another role than ${what}. Remove the account from the other roles in authentik`,
+      );
+  }
+
+  return found;
+}
+
+/** Reads the token and records a problem when it is not an API token of the service account. It writes nothing. */
+async function checkToken(ctx: Ctx, identifier: string, account: Json | undefined): Promise<Json | undefined> {
+  const what = tokenName(identifier);
+  const found = await guarded(`read ${what}`, () =>
+    ctx.find("/api/v3/core/tokens/?page_size=200", "identifier", identifier),
+  );
+  if (!found) return undefined;
+
+  if (found.intent !== undefined && found.intent !== "api")
+    ctx.problems.push(
+      `${what} exists, but it is not an API token. Delete it in authentik, and the setup makes a new one`,
+    );
+  // With no account yet, the token cannot be the account's. A plan does not say that: it has made nothing.
+  else if (account === undefined ? ctx.apply : String(found.user) !== String(account.pk))
+    ctx.problems.push(
+      `${what} exists, but it does not belong to the service account. Delete it in authentik, and the setup makes a new one`,
+    );
+  return found;
+}
+
+/** The service account. Authentik also makes an app password for it. That token does not work for the API, so it is not used. */
+async function ensureAccount(ctx: Ctx, name: string, found: Json | undefined): Promise<Pk | undefined> {
+  const what = accountName(name);
 
   if (found) {
-    // An account that exists by this name is reused only when it can do nothing but view. Else the token would too.
-    const faults: string[] = [];
-    if (found.type !== "service_account") faults.push(`it is not a service account (type ${String(found.type)})`);
-    if (found.is_superuser === true) faults.push("it is a superuser");
-    if (Array.isArray(found.groups) && found.groups.length > 0) faults.push("it is in a group");
-
-    if (faults.length > 0)
-      ctx.problems.push(
-        `${what} exists, but ${faults.join(" and ")}. Delete it or change it in authentik, and the setup makes a new one that can only view`,
-      );
-    else ctx.log(`ok: ${what} exists`);
+    ctx.log(`ok: ${what} exists`);
     return found.pk;
   }
 
@@ -158,9 +238,13 @@ async function ensureAccount(ctx: Ctx, name: string): Promise<Pk | undefined> {
 }
 
 /** The role of the account, with the account as its member. */
-async function ensureRole(ctx: Ctx, name: string, account: Pk | undefined): Promise<Json | undefined> {
-  const what = `the role "${name}"`;
-  const found = await guarded(`read ${what}`, () => ctx.find(`${ROLES}?page_size=200`, "name", name));
+async function ensureRole(
+  ctx: Ctx,
+  name: string,
+  account: Pk | undefined,
+  found: Json | undefined,
+): Promise<Json | undefined> {
+  const what = roleText(name);
   const role = found ?? (await guarded(`make ${what}`, () => ctx.write(`make ${what}`, "POST", ROLES, { name })));
   if (found) ctx.log(`ok: ${what} exists`);
   if (account === undefined) return role;
@@ -172,11 +256,6 @@ async function ensureRole(ctx: Ctx, name: string, account: Pk | undefined): Prom
   );
   const roles: unknown = user?.roles;
   const member = found?.pk !== undefined && Array.isArray(roles) && roles.includes(found.pk);
-  // The account may have only this role. Another role can give the token more rights than view.
-  if (role?.pk !== undefined && Array.isArray(roles) && roles.some((item) => item !== role.pk))
-    ctx.problems.push(
-      `the service account has another role than ${what}. Remove the account from the other roles in authentik`,
-    );
   const text = `add the account to ${what}`;
   if (member) ctx.log(`ok: the account is in ${what}`);
   else if (role?.pk !== undefined || !ctx.apply)
@@ -260,19 +339,6 @@ async function ensureViewRights(ctx: Ctx, roleName: string, role: Json | undefin
     return;
   }
 
-  // A role that exists by this name may hold rights that nobody here granted. They are reported, not removed.
-  const held = await guarded(`read the permissions of the role "${roleName}"`, () =>
-    ctx.call("GET", `${PERMISSIONS}?role=${encodeURIComponent(String(role.pk))}&page_size=200`),
-  );
-  const extra = (held?.results ?? [])
-    .map((item) => (typeof item.codename === "string" ? item.codename : ""))
-    .filter((codename) => codename !== "" && !codename.startsWith("view_"));
-
-  if (extra.length > 0)
-    ctx.problems.push(
-      `the role "${roleName}" holds rights that are not view rights (${extra.join(", ")}). Remove them in authentik, because the update token must only view`,
-    );
-
   // With object rights only, authentik lists just the objects that were granted, so the checks could not see an extra
   // stage binding or a policy on a binding that someone added by hand. View on all bindings holds no secret.
   const globals = [...GLOBAL_VIEWS].map((model) => ({ model, what: `all of ${model}` }));
@@ -300,22 +366,16 @@ async function ensureViewRights(ctx: Ctx, roleName: string, role: Json | undefin
 }
 
 /** The API token of the account. Authentik shows the key on request, so it is read once, right after the creation. */
-async function ensureToken(ctx: Ctx, identifier: string, account: Pk | undefined): Promise<string | undefined> {
-  const what = `the API token "${identifier}"`;
-  const found = await guarded(`read ${what}`, () =>
-    ctx.find("/api/v3/core/tokens/?page_size=200", "identifier", identifier),
-  );
+async function ensureToken(
+  ctx: Ctx,
+  identifier: string,
+  account: Pk | undefined,
+  found: Json | undefined,
+): Promise<string | undefined> {
+  const what = tokenName(identifier);
 
   if (found) {
-    if (found.intent !== undefined && found.intent !== "api")
-      ctx.problems.push(
-        `${what} exists, but it is not an API token. Delete it in authentik, and the setup makes a new one`,
-      );
-    else if (account !== undefined && String(found.user) !== String(account))
-      ctx.problems.push(
-        `${what} exists, but it does not belong to the service account. Delete it in authentik, and the setup makes a new one`,
-      );
-    else ctx.log(`ok: ${what} exists`);
+    ctx.log(`ok: ${what} exists`);
     return undefined;
   }
 
@@ -337,15 +397,29 @@ async function ensureToken(ctx: Ctx, identifier: string, account: Pk | undefined
   return typeof key === "string" ? key : undefined;
 }
 
+/** All the reads and checks of the updater part. None of them writes. */
+async function checkUpdater(ctx: Ctx, name: string): Promise<Found> {
+  const account = await checkAccount(ctx, name);
+  const role = await checkRole(ctx, name, account);
+  const token = await checkToken(ctx, name, account);
+  return { account, role, token };
+}
+
 /**
  * Makes the blueprint instance, the service account `<slug>-updater`, its role with view rights and its API token.
  * It returns the key only when it made the token. A second run changes nothing.
+ * It reads and checks the account, the role and the token first. When a check finds a problem, it stops before its first
+ * write, and that includes the blueprint instance: no write at all is simpler to reason about than a part of the writes.
  */
 export async function ensureUpdaterAccess(ctx: Ctx, settings: Settings, publicUrl: string): Promise<UpdaterResult> {
-  const instance = await ensureInstance(ctx, settings, publicUrl);
   const name = `${settings.sudoSlug}-updater`;
-  const account = await ensureAccount(ctx, name);
-  const role = await ensureRole(ctx, name, account);
+  const before = ctx.problems.length;
+  const checked = await checkUpdater(ctx, name);
+  if (ctx.problems.length > before) return {};
+
+  const instance = await ensureInstance(ctx, settings, publicUrl);
+  const accountPk = await ensureAccount(ctx, name, checked.account);
+  const role = await ensureRole(ctx, name, accountPk, checked.role);
   const targets = await viewTargets(ctx, settings, publicUrl);
   if (instance?.pk !== undefined)
     targets.push({
@@ -354,7 +428,7 @@ export async function ensureUpdaterAccess(ctx: Ctx, settings: Settings, publicUr
       what: `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}"`,
     });
   await ensureViewRights(ctx, name, role, targets);
-  const token = await ensureToken(ctx, name, account);
+  const token = await ensureToken(ctx, name, accountPk, checked.token);
   return {
     ...(token ? { token } : {}),
     ...(instance?.pk !== undefined ? { instance: String(instance.pk) } : {}),
