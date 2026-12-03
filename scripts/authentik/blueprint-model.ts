@@ -18,7 +18,8 @@
  *    a map of field to reference, for example `{ "target": <flow>, "stage": <stage> }`. Find the objects of the list, with
  *    each reference replaced by the pk of the object that it names, and take the one whose fields equal `match`.
  *  - A reference is `{ path, key, value }`, the lookup of another object. `refs` on an object maps a field that holds
- *    other objects (the fields of the prompt stage) to such a reference, or to a list of them. They are compared by pk.
+ *    other objects (the fields of the prompt stage) to such a reference, or to a list of them. They are compared by pk. A list is compared as a set, not by
+ *    order: authentik does not promise the order of such a list.
  */
 import CHECK from "../../server/src/authentik/expressions/check.py" with { type: "text" };
 import SHOW from "../../server/src/authentik/expressions/show.py" with { type: "text" };
@@ -40,21 +41,29 @@ export const CONTEXT_DEFAULTS: Record<string, string | undefined> = {
   public_url: undefined,
 };
 
-type Scalar = string | number | boolean;
+export type Scalar = string | number | boolean;
 
 /** Another object of the model, by its id. */
-interface Ref {
+export interface Ref {
   ref: string;
 }
 
 /** An object that the blueprint only finds, such as the admin group. */
-interface Found {
+export interface Found {
   find: { model: string; path: string; key: string; value: string };
 }
 
-type Attr = Scalar | Scalar[] | Ref | Ref[] | Found;
+/**
+ * The redirect URIs of a provider, all matched strictly. In the YAML they get the guard on `public_url`: without it in the
+ * instance context, an invalid choice makes the whole blueprint fail.
+ */
+export interface Redirects {
+  redirects: string[];
+}
 
-interface ModelObject {
+export type Attr = Scalar | Scalar[] | Ref | Ref[] | Found | Found[] | Redirects;
+
+export interface ModelObject {
   id: string;
   model: string;
   /** Comment lines above the entry. */
@@ -65,15 +74,17 @@ interface ModelObject {
   /** What finds the object in the blueprint, and in the list. One scalar becomes `key` and `value`, else `match`. */
   identifiers: Record<string, Scalar | Ref | Found>;
   attrs: Record<string, Attr>;
-  /** Lines of attrs that only the YAML has, already indented by six spaces. */
-  rawAttrs?: string[];
   /** False for an object that the view token cannot read. It is then not in `expect.json`. */
   expected: boolean;
 }
 
 const ref = (id: string): Ref => ({ ref: id });
-const isRef = (value: unknown): value is Ref => typeof value === "object" && value !== null && "ref" in value;
-const isFound = (value: unknown): value is Found => typeof value === "object" && value !== null && "find" in value;
+export const isRef = (value: unknown): value is Ref => typeof value === "object" && value !== null && "ref" in value;
+// `"find" in []` is true, so an array must be ruled out.
+export const isFound = (value: unknown): value is Found =>
+  typeof value === "object" && value !== null && !Array.isArray(value) && "find" in value;
+export const isRedirects = (value: unknown): value is Redirects =>
+  typeof value === "object" && value !== null && "redirects" in value;
 
 const ADMIN_GROUP: Found = {
   find: { model: "authentik_core.group", path: "/api/v3/core/groups/", key: "name", value: "{admin_group}" },
@@ -102,6 +113,7 @@ export function sudoModel(expressions: Expressions): ModelObject[] {
         "serializer refuses, and the whole blueprint fails instead of building a provider without a signing key.",
       ],
       state: "created",
+      path: "/api/v3/crypto/certificatekeypairs/",
       identifiers: { name: "{slug} signing" },
       attrs: {},
       expected: false,
@@ -191,6 +203,7 @@ export function sudoModel(expressions: Expressions): ModelObject[] {
       // The token has no right on providers, so the provider is not in expect.json.
       id: "provider",
       model: "authentik_providers_oauth2.oauth2provider",
+      path: "/api/v3/providers/oauth2/",
       comment: [
         "No client_id or client_secret here: authentik makes them on creation, and a partial update keeps them.",
       ],
@@ -200,21 +213,31 @@ export function sudoModel(expressions: Expressions): ModelObject[] {
         grant_types: ["authorization_code"],
         sub_mode: "user_username",
         issuer_mode: "per_provider",
+        redirect_uris: { redirects: ["{public_url}/sudo/callback"] },
+        signing_key: ref("key"),
+        authorization_flow: ref("flow"),
+        invalidation_flow: {
+          find: {
+            model: "authentik_flows.flow",
+            path: "/api/v3/flows/instances/",
+            key: "slug",
+            value: "default-provider-invalidation-flow",
+          },
+        },
+        property_mappings: [
+          {
+            find: {
+              model: "authentik_providers_oauth2.scopemapping",
+              path: "/api/v3/propertymappings/provider/scope/",
+              key: "managed",
+              value: "goauthentik.io/providers/oauth2/scope-openid",
+            },
+          },
+        ],
+        access_code_validity: "minutes=1",
+        access_token_validity: "minutes=5",
+        include_claims_in_id_token: true,
       },
-      rawAttrs: [
-        "redirect_uris:",
-        "  # Without public_url in the instance context, the invalid choice makes the whole blueprint fail.",
-        '  - matching_mode: !If [!Context public_url, strict, "public_url is missing in the blueprint instance context"]',
-        '    url: !Format ["%s/sudo/callback", !Context public_url]',
-        "signing_key: !KeyOf key",
-        "authorization_flow: !KeyOf flow",
-        "invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]",
-        "property_mappings:",
-        "  - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]",
-        "access_code_validity: minutes=1",
-        "access_token_validity: minutes=5",
-        "include_claims_in_id_token: true",
-      ].map((line) => `      ${line}`),
       expected: false,
     },
     {
@@ -222,8 +245,7 @@ export function sudoModel(expressions: Expressions): ModelObject[] {
       model: "authentik_core.application",
       path: "/api/v3/core/applications/",
       identifiers: { slug: "{slug}" },
-      attrs: { name: "{slug}" },
-      rawAttrs: ["      provider: !KeyOf provider"],
+      attrs: { name: "{slug}", provider: ref("provider") },
       expected: true,
     },
     {
@@ -272,14 +294,29 @@ function scalarYaml(value: Scalar, indent: string): string {
 
 const tag = (id: string) => `!KeyOf ${id}`;
 
-function attrYaml(value: Attr, indent: string): string {
-  if (Array.isArray(value))
-    return `[${value.map((item) => (isRef(item) ? tag(item.ref) : scalarYaml(item, indent))).join(", ")}]`;
-  if (isRef(value)) return tag(value.ref);
+function findYaml(value: Found): string {
+  const { model, key, value: wanted } = value.find;
+  return `!Find [${model}, [${key}, ${tagged(wanted)}]]`;
+}
 
-  if (isFound(value)) {
-    const { model, key, value: wanted } = value.find;
-    return `!Find [${model}, [${key}, ${tagged(wanted)}]]`;
+function attrYaml(value: Attr, indent: string): string {
+  if (Array.isArray(value)) {
+    const items = (value as (Scalar | Ref | Found)[]).map((item) => {
+      if (isRef(item)) return tag(item.ref);
+
+      return isFound(item) ? findYaml(item) : scalarYaml(item, indent);
+    });
+    return `[${items.join(", ")}]`;
+  }
+
+  if (isRef(value)) return tag(value.ref);
+  if (isFound(value)) return findYaml(value);
+
+  if (isRedirects(value)) {
+    const pad = indent;
+    const guard = '!If [!Context public_url, strict, "public_url is missing in the blueprint instance context"]';
+    const items = value.redirects.map((url) => `${pad}- matching_mode: ${guard}\n${pad}  url: ${tagged(url)}`);
+    return `\n${pad}# Without public_url in the instance context, the invalid choice makes the whole blueprint fail.\n${items.join("\n")}`;
   }
 
   return scalarYaml(value, indent);
@@ -293,10 +330,11 @@ function entryYaml(object: ModelObject): string {
   lines.push("    identifiers:");
   for (const [key, value] of Object.entries(object.identifiers))
     lines.push(`      ${key}: ${attrYaml(value, "          ")}`);
-  const hasAttrs = Object.keys(object.attrs).length > 0 || object.rawAttrs !== undefined;
-  if (hasAttrs) lines.push("    attrs:");
-  for (const [key, value] of Object.entries(object.attrs)) lines.push(`      ${key}: ${attrYaml(value, "        ")}`);
-  lines.push(...(object.rawAttrs ?? []));
+  if (Object.keys(object.attrs).length > 0) lines.push("    attrs:");
+
+  for (const [key, value] of Object.entries(object.attrs))
+    lines.push(`      ${key}: ${attrYaml(value, "        ")}`.replace(/: \n/, ":\n"));
+
   return lines.join("\n");
 }
 
@@ -361,6 +399,8 @@ export function expectObjects(expressions: Expressions = EXPRESSIONS): ExpectObj
       const refs: Record<string, ExpectRef | ExpectRef[]> = {};
 
       for (const [key, value] of Object.entries(object.attrs)) {
+        // The token cannot read the provider, so the application field that points to it is left out.
+        if (isRef(value) && !byId.get(value.ref)?.expected) continue;
         if (isRef(value)) refs[key] = target(value);
         else if (Array.isArray(value) && value.some(isRef)) refs[key] = (value as Ref[]).map(target);
         else fields[key] = value as Scalar | Scalar[];
