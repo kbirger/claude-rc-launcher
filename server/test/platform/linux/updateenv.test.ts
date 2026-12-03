@@ -3,7 +3,12 @@ import { lstatSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../../src/config/parse";
-import { realUpdateEnv, registryStat, trustedClientCheck } from "../../../src/platform/linux/updateenv";
+import {
+  assertRootOnlyFolder,
+  realUpdateEnv,
+  registryStat,
+  trustedClientCheck,
+} from "../../../src/platform/linux/updateenv";
 import { VERSION } from "../../../src/shared/version";
 import { defined } from "../../support";
 
@@ -160,5 +165,43 @@ describe("realUpdateEnv", () => {
     const runResult = defined(await env.runAsync?.(["sh", "-c", "sleep 3 & echo hi; sleep 3"], { timeoutMs: 200 }));
     expect(runResult.code).not.toBe(0);
     expect(Date.now() - t0).toBeLessThan(2_000);
+  });
+});
+
+describe("assertRootOnlyFolder", () => {
+  const stats = (table: Record<string, { uid: number; mode: number }>) => (value: string) => defined(table[value]);
+  const same = (value: string) => value;
+  const good = { uid: 0, mode: 0o755 };
+
+  test("passes when the folder and every folder above it belong to root and only root can write", () => {
+    const lstat = stats({ "/": good, "/opt": good, "/opt/ak": good, "/opt/ak/claude-rc": good });
+    expect(() => {
+      assertRootOnlyFolder("/opt/ak/claude-rc", lstat, same);
+    }).not.toThrow();
+  });
+
+  test("refuses a folder that group can write, and names it", () => {
+    const lstat = stats({ "/": good, "/opt": good, "/opt/ak": good, "/opt/ak/claude-rc": { uid: 0, mode: 0o775 } });
+    expect(() => {
+      assertRootOnlyFolder("/opt/ak/claude-rc", lstat, same);
+    }).toThrow("/opt/ak/claude-rc can be written by a user other than root (group can write)");
+  });
+
+  test("refuses a folder above it that another user owns, also with the sticky bit", () => {
+    const lstat = stats({ "/": good, "/opt": { uid: 1000, mode: 0o755 }, "/opt/ak": good, "/opt/ak/claude-rc": good });
+    expect(() => {
+      assertRootOnlyFolder("/opt/ak/claude-rc", lstat, same);
+    }).toThrow("/opt can be written by a user other than root (owner uid 1000)");
+    const sticky = stats({ "/": { uid: 0, mode: 0o1777 }, "/tmp": { uid: 0, mode: 0o1777 } });
+    expect(() => {
+      assertRootOnlyFolder("/tmp", sticky, same);
+    }).toThrow("/tmp can be written");
+  });
+
+  test("checks the real path, so a link into a writable folder fails", () => {
+    const lstat = stats({ "/": good, "/home": { uid: 0, mode: 0o777 }, "/home/u": good });
+    expect(() => {
+      assertRootOnlyFolder("/link", lstat, () => "/home/u");
+    }).toThrow("/home can be written");
   });
 });

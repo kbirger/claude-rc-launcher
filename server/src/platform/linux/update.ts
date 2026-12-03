@@ -25,6 +25,15 @@ export const SERVICE_UNIT_PATH = `/etc/systemd/system/${SERVICE_UNIT}.service`;
 export const STAY_ACTIVE_SECONDS = 30;
 
 const VERSION_TIMEOUT_MS = 10_000;
+/** The hub waits 180 seconds for an update (`UPDATE_TIMEOUT_MS` in hosts/api/forward.ts). The read-back stops well before. */
+const HUB_BUDGET_MS = 150_000;
+const READ_BACK_MAX_MS = 90_000;
+/** The read-back always gets this much, so that it reads authentik once. */
+const READ_BACK_MIN_MS = 5_000;
+
+/** The time that the authentik read-back may use, after `elapsedMs` of the update: min(90 s, 150 s minus elapsed), at least 5 s. */
+export const readBackLimit = (elapsedMs: number): number =>
+  Math.max(READ_BACK_MIN_MS, Math.min(READ_BACK_MAX_MS, HUB_BUDGET_MS - elapsedMs));
 
 /** What the updater needs from the machine. Commands in `run` already run as root, because the service does. */
 export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered"> {
@@ -234,6 +243,7 @@ export function createServiceUpdater(
 
   const update = async (release: string | undefined): Promise<UpdateReport> => {
     const from = env.version;
+    const started = env.blueprintIo?.now() ?? Date.now();
     const clients: ClientResult[] = [];
     let helper: ComponentResult | undefined;
     const withHelper = () => (helper ? { helper } : {});
@@ -271,7 +281,11 @@ export function createServiceUpdater(
       helperBinary = await fetchHelper(env, cpu, release);
       if (helperBinary) log("downloaded claude-rc-elevate; sha256 matches SHA256SUMS");
     } catch (error) {
-      if (error instanceof ReleaseError) return failed(error.message);
+      if (error instanceof ReleaseError) {
+        helper = { status: "failed", error: error.message };
+        return failed(error.message);
+      }
+
       throw error;
     }
 
@@ -334,7 +348,14 @@ export function createServiceUpdater(
       try {
         authentik =
           blueprint && env.blueprintIo
-            ? await applyBlueprint(env.blueprintIo, env.authentik, blueprint.yaml, blueprint.expect, log)
+            ? await applyBlueprint(
+                env.blueprintIo,
+                env.authentik,
+                blueprint.yaml,
+                blueprint.expect,
+                log,
+                readBackLimit(env.blueprintIo.now() - started),
+              )
             : { status: "failed", error: blueprintError ?? "the authentik blueprint step has no disk and network" };
       } catch (error) {
         authentik = { status: "failed", error: message(error) };

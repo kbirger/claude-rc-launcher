@@ -3,7 +3,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BlueprintIo } from "../../../src/platform/linux/authentikupdate";
-import { clientsOf, createServiceUpdater, findClients, watchdogScript } from "../../../src/platform/linux/update";
+import {
+  clientsOf,
+  createServiceUpdater,
+  findClients,
+  readBackLimit,
+  watchdogScript,
+} from "../../../src/platform/linux/update";
 import type { UpdateEnv } from "../../../src/platform/linux/update";
 import { sha256 } from "../../../src/updates/release";
 import type { RunResult } from "../../../src/updates/release";
@@ -874,6 +880,44 @@ describe("createServiceUpdater authentik", () => {
     expect(updateReport.status).toBe("restarting");
     expect(updateReport.authentik?.status).toBe("failed");
     expect(updateReport.authentik?.error).toContain("blueprint");
+  });
+
+  test("the read-back limit is min(90 s, 150 s minus the time used), at least 5 s", () => {
+    expect(readBackLimit(0)).toBe(90_000);
+    expect(readBackLimit(60_000)).toBe(90_000);
+    expect(readBackLimit(100_000)).toBe(50_000);
+    expect(readBackLimit(149_000)).toBe(5_000);
+    expect(readBackLimit(400_000)).toBe(5_000);
+  });
+
+  test("a slow update shortens the limit that the read-back gets", async () => {
+    const run = async (stepMs: number) => {
+      const io = blueprintIo([]);
+      let clock = 0;
+      io.now = () => (clock += stepMs);
+      const machine = fakeMachine({
+        release: { service: "service 2.0.0", client: "client 2.0.0", blueprint: true },
+        overrides: { authentik: SETTINGS, blueprintIo: io },
+      });
+      return createServiceUpdater(machine.env).run("v2.0.0");
+    };
+
+    // The clock moves by this much at each read: the start, then the start of the read-back.
+    expect((await run(1_000)).authentik?.error).toContain("after 90 seconds");
+    expect((await run(100_000)).authentik?.error).toContain("after 50 seconds");
+    expect((await run(300_000)).authentik?.error).toContain("after 5 seconds");
+  });
+
+  test("a helper download that fails gives a failed helper entry", async () => {
+    // The node has the helper, and the release has no helper asset.
+    const machine = fakeMachine({
+      helper: "helper 1.0.0",
+      release: { service: "service 2.0.0", client: "client 2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.helper?.status).toBe("failed");
+    expect(updateReport.helper?.error).toBe(updateReport.error);
   });
 
   test("a failure of the service install still carries the authentik result", async () => {
