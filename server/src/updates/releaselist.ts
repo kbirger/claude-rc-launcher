@@ -7,6 +7,10 @@ export interface ReleaseNote {
   body: string;
   url: string;
   publishedAt: string;
+  /** The text under the `Breaking changes` heading, one paragraph for each entry. */
+  breakingSteps?: string;
+  /** The same for the `Manual update` heading. */
+  manualSteps?: string;
 }
 export interface ReleaseNotes {
   releases: ReleaseNote[];
@@ -23,6 +27,33 @@ const DEFAULT_TTL_MS = 300_000;
 const BREAKING_HEADING = /^### Breaking changes[ \t]*\r?$/m;
 const MANUAL_HEADING = /^### Manual update[ \t]*\r?$/m;
 const noFlags = { breaking: false, manual: false };
+
+/**
+ * The text of one section, up to the next heading. The list level that cliff.toml adds is removed, so that numbered
+ * steps are not indented twice. Undefined when the body has no such section.
+ */
+function section(body: string, heading: RegExp): string | undefined {
+  const lines = body.replaceAll("\r", "").split("\n");
+  const start = lines.findIndex((line) => heading.test(line));
+  if (start < 0) return undefined;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^#{1,3} /.test(line));
+  return rest
+    .slice(0, end < 0 ? undefined : end)
+    .map((line) => (line.startsWith("- ") ? `\n${line.slice(2)}` : line.replace(/^ {2}/, "")))
+    .join("\n")
+    .trim();
+}
+
+function withSteps(release: ReleaseNote): ReleaseNote {
+  const breakingSteps = section(release.body, BREAKING_HEADING);
+  const manualSteps = section(release.body, MANUAL_HEADING);
+  return {
+    ...release,
+    ...(breakingSteps === undefined ? {} : { breakingSteps }),
+    ...(manualSteps === undefined ? {} : { manualSteps }),
+  };
+}
 
 /**
  * Reads the GitHub release list (newest first, no drafts or prereleases) and answers `between(from, to)`: the releases
@@ -157,7 +188,12 @@ export function createReleaseList(options: {
           compareVersions(newest.version, fromRelease) >= 0 &&
           compareVersions(newest.version, toRelease) >= 0;
         const has = (heading: RegExp) => releases.some((releaseNote) => heading.test(releaseNote.body));
-        return { releases, complete, breaking: has(BREAKING_HEADING), manual: has(MANUAL_HEADING) };
+        return {
+          releases: releases.map(withSteps),
+          complete,
+          breaking: has(BREAKING_HEADING),
+          manual: has(MANUAL_HEADING),
+        };
       } catch {
         return { releases: [], complete: false, ...noFlags };
       }

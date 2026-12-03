@@ -46,6 +46,20 @@ function setup(releases: Rel[] | Error = four) {
 }
 
 describe("createReleaseList", () => {
+  test("each release carries its step sections as paragraphs, without the other sections", async () => {
+    const releaseNotes = await setup([
+      {
+        tag_name: "v0.22.1",
+        body: "### Breaking changes\r\n- move it.\r\n  1. one\r\n- and this\r\n\r\n### Manual update\r\n- run it.\r\n\r\n### Features\r\n- a",
+      },
+      { tag_name: "v0.22.0", body: "" },
+    ]).list.between("0.22.0", "0.22.1");
+    expect(releaseNotes.releases[0]).toMatchObject({
+      breakingSteps: "move it.\n1. one\n\nand this",
+      manualSteps: "run it.",
+    });
+  });
+
   test("flags come from heading lines in the range, with CRLF too", async () => {
     const releaseNotes = await setup([
       { tag_name: "v0.22.2", body: "### Breaking changes\r\n- x\r\n" },

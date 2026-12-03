@@ -18,7 +18,17 @@ afterEach(() => {
 });
 
 const notes = (over: Partial<ReleaseNotes> = {}, body = "do the step"): ReleaseNotes => ({
-  releases: [{ version: "1.3.0", name: "", body, url: "u", publishedAt: "2026-11-12T10:00:00Z" }],
+  releases: [
+    {
+      version: "1.3.0",
+      name: "",
+      body: "### Features\n- a feature line",
+      url: "u",
+      publishedAt: "2026-11-12T10:00:00Z",
+      ...(over.breaking ? { breakingSteps: body } : {}),
+      ...(over.manual ? { manualSteps: body } : {}),
+    },
+  ],
   complete: true,
   breaking: false,
   manual: false,
@@ -61,12 +71,21 @@ const settle = (check: () => void) =>
     flushSync();
     check();
   });
-const buttons = (target: HTMLElement, text: string) =>
-  Array.from(target.querySelectorAll<HTMLButtonElement>("button")).filter(
+// The dialog is drawn in document.body, so the queries below look there.
+const buttons = (text: string) =>
+  Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter(
     (button) => button.textContent?.trim() === text,
   );
-const button = (target: HTMLElement, text: string) => buttons(target, text)[0]!;
-const ticks = (target: HTMLElement) => Array.from(target.querySelectorAll<HTMLElement>('[role="checkbox"]'));
+const button = (text: string) => buttons(text)[0]!;
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const inDialog = (text: string) => buttons(text).find((candidate) => dialog()?.contains(candidate));
+const tickBox = () => dialog()?.querySelector<HTMLButtonElement>('[role="checkbox"]');
+
+async function openDialog(label: string) {
+  await settle(() => expect(button(label)).toBeDefined());
+  button(label).click();
+  await settle(() => expect(dialog()).not.toBeNull());
+}
 
 test("the notice has one View updates link and no update button", () => {
   answer = async () => notes();
@@ -78,81 +97,110 @@ test("the notice has one View updates link and no update button", () => {
   expect(target.textContent).not.toContain("Update all nodes");
 });
 
-test("breaking: notes show and the button needs the tick", async () => {
-  answer = async () => notes({ breaking: true });
-  const { target, onrun } = show([hub()]);
-  await settle(() => expect(target.textContent).toContain("do the step"));
-  expect(button(target, "Update hub").disabled).toBe(true);
-  expect(target.textContent).toContain("I read the steps");
-  ticks(target)[0]!.click();
-  flushSync();
-  expect(button(target, "Update hub").disabled).toBe(false);
-  button(target, "Update hub").click();
+test("a plain update runs from its row", async () => {
+  answer = async () => notes();
+  const { onrun } = show([hub()]);
+  await settle(() => expect(button("Update hub").disabled).toBe(false));
+  button("Update hub").click();
   await settle(() => expect(onrun).toHaveBeenCalledWith("local", undefined));
 });
 
-test("manual: locked, no tick", async () => {
-  answer = async () => notes({ manual: true, breaking: true });
-  const { target } = show([hub()]);
-  await settle(() => expect(target.textContent).toContain("claude-rc node update"));
-  expect(button(target, "Update hub").disabled).toBe(true);
-  expect(ticks(target).length).toBe(0);
-  expect(target.textContent).not.toContain("I read the steps");
+test("breaking: the dialog shows only the steps and needs the tick", async () => {
+  answer = async () => notes({ breaking: true });
+  const { target, onrun } = show([hub()]);
+  await settle(() => expect(target.textContent).toContain("Breaking change"));
+  expect(target.textContent).not.toContain("do the step");
+  await openDialog("Review and update");
+  await settle(() => expect(dialog()!.textContent).toContain("do the step"));
+  expect(dialog()!.textContent).not.toContain("a feature line");
+  expect(inDialog("Update hub")!.disabled).toBe(true);
+  tickBox()!.click();
+  flushSync();
+  inDialog("Update hub")!.click();
+  await settle(() => expect(onrun).toHaveBeenCalledWith("local", undefined));
 });
 
-test("failed notes need the tick", async () => {
+test("closing the dialog drops the tick", async () => {
+  answer = async () => notes({ breaking: true });
+  show([hub()]);
+  await openDialog("Review and update");
+  tickBox()!.click();
+  flushSync();
+  inDialog("Cancel")!.click();
+  await settle(() => expect(dialog()).toBeNull());
+  await openDialog("Review and update");
+  expect(tickBox()!.getAttribute("aria-checked")).toBe("false");
+});
+
+test("long steps must be scrolled to the end before the tick works", async () => {
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return this.hasAttribute("data-steps") ? 500 : 0;
+  });
+  answer = async () => notes({ breaking: true });
+  show([hub()]);
+  await openDialog("Review and update");
+  await settle(() => expect(tickBox()!.disabled).toBe(true));
+  const steps = dialog()!.querySelector<HTMLElement>("[data-steps]")!;
+  steps.scrollTop = 500;
+  steps.dispatchEvent(new Event("scroll"));
+  await settle(() => expect(tickBox()!.disabled).toBe(false));
+  height.mockRestore();
+});
+
+test("manual: the dialog has the command, no tick and no update button", async () => {
+  answer = async () => notes({ manual: true, breaking: true });
+  show([hub()]);
+  await openDialog("See steps");
+  expect(dialog()!.textContent).toContain("claude-rc node update");
+  expect(inDialog("Copy")).toBeDefined();
+  expect(tickBox()).toBeNull();
+  expect(inDialog("Update hub")).toBeUndefined();
+});
+
+test("failed notes: the dialog links the release page and needs the tick", async () => {
   answer = async () => {
     throw new Error("boom");
   };
 
-  const { target } = show([hub()]);
-  await settle(() => expect(ticks(target).length).toBe(1));
-  expect(button(target, "Update hub").disabled).toBe(true);
-  ticks(target)[0]!.click();
+  show([hub()]);
+  await openDialog("Review and update");
+  expect(dialog()!.querySelector("a")?.getAttribute("href")).toContain("/releases/tag/v1.3.0");
+  expect(inDialog("Update hub")!.disabled).toBe(true);
+  tickBox()!.click();
   flushSync();
-  expect(button(target, "Update hub").disabled).toBe(false);
+  expect(inDialog("Update hub")!.disabled).toBe(false);
 });
 
-test("one locked node locks Update all nodes, and the other node keeps its button", async () => {
+test("one locked node locks Update all nodes and says why, and the other node keeps its button", async () => {
   answer = async (from) => notes({ manual: from === "1.0.0" });
   const { target } = show([currentHub, node("n1", "1.0.0"), node("n2", "1.1.0")]);
-  await settle(() => {
-    const [first, second] = buttons(target, "Update to 1.2.0");
-    expect(first!.disabled).toBe(true);
-    expect(second!.disabled).toBe(false);
-  });
-  expect(button(target, "Update all nodes").disabled).toBe(true);
+  await settle(() => expect(button("Update to 1.2.0").disabled).toBe(false));
+  await settle(() => expect(button("See steps")).toBeDefined());
+  expect(button("Update all nodes").disabled).toBe(true);
+  expect(target.textContent).toContain("Locked: n1 needs a manual update.");
 });
 
-test("failed notes of one node make Update all nodes need that tick", async () => {
-  answer = async (from) => {
-    if (from === "1.0.0") throw new Error("boom");
-    return notes();
-  };
-
+test("a node that needs a review keeps Update all nodes off", async () => {
+  answer = async (from) => notes({ breaking: from === "1.0.0" });
   const { target } = show([currentHub, node("n1", "1.0.0"), node("n2", "1.1.0")]);
-  await settle(() => expect(ticks(target).length).toBe(1));
-  await settle(() => expect(buttons(target, "Update to 1.2.0")[1]!.disabled).toBe(false));
-  expect(button(target, "Update all nodes").disabled).toBe(true);
-  ticks(target)[0]!.click();
-  flushSync();
-  expect(button(target, "Update all nodes").disabled).toBe(false);
+  await settle(() => expect(target.textContent).toContain("Review n1 first."));
+  expect(button("Update all nodes").disabled).toBe(true);
 });
 
-test("a new target clears the tick", async () => {
+test("a new target closes the dialog and its tick", async () => {
   answer = async () => notes({ breaking: true });
-  const { target, mounted } = show([hub()]);
-  await settle(() => expect(ticks(target).length).toBe(1));
-  ticks(target)[0]!.click();
+  const { mounted } = show([hub()]);
+  await openDialog("Review and update");
+  tickBox()!.click();
   flushSync();
-  expect(button(target, "Update hub").disabled).toBe(false);
   (mounted as unknown as { setHosts: (hosts: HostInfo[]) => void }).setHosts([hub("1.4.0")]);
   flushSync();
-  await settle(() => expect(ticks(target)[0]?.getAttribute("aria-checked")).toBe("false"));
-  expect(button(target, "Update hub").disabled).toBe(true);
+  await settle(() => expect(dialog()).toBeNull());
+  await openDialog("Review and update");
+  expect(tickBox()!.getAttribute("aria-checked")).toBe("false");
 });
 
-test("a tick for missing notes does not count after the notes load with breaking changes", async () => {
+test("a dialog for missing notes starts over when the notes load with breaking changes", async () => {
   let fail = true;
 
   answer = async () => {
@@ -161,14 +209,14 @@ test("a tick for missing notes does not count after the notes load with breaking
     return notes({ breaking: true });
   };
 
-  const { target } = show([hub()]);
-  await settle(() => expect(ticks(target).length).toBe(1));
-  ticks(target)[0]!.click();
+  show([hub()]);
+  await openDialog("Review and update");
+  tickBox()!.click();
   flushSync();
   fail = false;
   focusManager.setFocused(false);
   focusManager.setFocused(true);
-  await settle(() => expect(target.textContent).toContain("do the step"));
-  expect(button(target, "Update hub").disabled).toBe(true);
+  await settle(() => expect(document.body.textContent).toContain("do the step"));
+  expect(tickBox()?.getAttribute("aria-checked") ?? "false").toBe("false");
   focusManager.setFocused(undefined);
 });

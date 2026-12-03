@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { HostInfo } from "../hosts";
 import type { ReleaseNotes } from "./api";
-import { combineGates, gateOf, pendingRange } from "./updategate";
+import { gateOf, pendingRange } from "./updategate";
 
 const notes = (over: Partial<ReleaseNotes>): ReleaseNotes => ({
   releases: [],
@@ -32,10 +32,4 @@ test("gateOf", () => {
   expect(gateOf(range, { isError: false })).toBe("loading");
   expect(gateOf(range, { isError: true })).toBe("unknown");
   expect(gateOf(undefined, { isError: false })).toBe("unknown");
-});
-test("combineGates", () => {
-  expect(combineGates(["open", "review", "locked"])).toBe("locked");
-  expect(combineGates(["open", "unknown"])).toBe("unknown");
-  expect(combineGates(["review", "loading"])).toBe("loading");
-  expect(combineGates([])).toBe("open");
 });

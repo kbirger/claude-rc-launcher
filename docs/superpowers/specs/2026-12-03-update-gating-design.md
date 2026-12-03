@@ -38,12 +38,14 @@ Not goals: a lock in the CLI or in the hub update routes, and markers on release
 ## Web UI
 
 - Each pending update checks its own range. The hub range goes from the hub version to the latest release. A node range goes from the node version to the hub version. If the client is older than the service, the range starts at the client version.
-- The Updates page shows the notes of a flagged range before its button.
-- `manual` wins over `breaking`. The locked state shows the command `claude-rc node update`, to run on that machine.
+- Each update is one row with a badge and one button. Changed after the first screenshots: the steps are in a dialog, not on the page.
+- The dialog shows only the two step sections of each release, and links the full notes. The server sends them as `breakingSteps` and `manualSteps`.
+- `manual` wins over `breaking`. The locked dialog shows the command `claude-rc node update`, to run on that machine, and has no update button.
 - While the notes load, the button is disabled.
-- If the notes are incomplete or cannot be loaded, the button needs a tick. A flag that the server did find still applies.
-- `Update all nodes` is locked if one of its nodes is locked. It needs the tick if one of its nodes needs it. The other nodes keep their own buttons.
-- The tick is not saved. A page reload or a new target clears it.
+- If the notes are incomplete or cannot be loaded, the dialog needs a tick. A flag that the server did find still applies.
+- Long steps must be scrolled to the end before the tick works.
+- `Update all nodes` works only if no node is flagged. The page names the node that blocks it.
+- The tick is not saved. Closing the dialog, a new target or new notes clear it.
 - The `Update` button on the Nodes page becomes a link to the Updates page.
 - The `?start=` parameter and the automatic start are removed.
 

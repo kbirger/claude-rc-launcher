@@ -21,10 +21,3 @@ export function gateOf(range: Range | undefined, query: { data?: ReleaseNotes; i
   if (notes.breaking) return "review";
   return notes.complete ? "open" : "unknown";
 }
-
-const PRECEDENCE: Gate[] = ["locked", "loading", "unknown", "review", "open"];
-
-/** The gate of several updates together: the first of locked, loading, unknown, review, open that one of them has. */
-export function combineGates(gates: Gate[]): Gate {
-  return PRECEDENCE.find((gate) => gates.includes(gate)) ?? "open";
-}

@@ -7,11 +7,10 @@
   import { isBehind, versionLabel } from "../../shared/version";
   import { cn } from "#lib/utils.js";
   import { onMount } from "svelte";
-  import { Checkbox } from "#lib/components/ui/checkbox/index.js";
-  import { Label } from "#lib/components/ui/label/index.js";
-  import NotesList from "./NotesList.svelte";
+  import { Badge } from "#lib/components/ui/badge/index.js";
+  import UpdateDialog from "./UpdateDialog.svelte";
   import NotesProbe from "./NotesProbe.svelte";
-  import { combineGates, gateOf, pendingRange, type Gate } from "./updategate";
+  import { gateOf, pendingRange, type Gate } from "./updategate";
   import type { ReleaseNotes } from "./api";
   import XIcon from "~icons/tabler/x-filled";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
@@ -102,13 +101,11 @@
       .map(({ id, target }) => {
         const host = hosts.find((candidate) => candidate.id === id);
         const range = host && pendingRange(host, target);
-        return { id, range, key: `${id}:${range?.from ?? "?"}:${target}` };
+        return { id, target, range, key: `${id}:${range?.from ?? "?"}:${target}` };
       }),
   );
   // What the probes report, by the key of the pending update. A new target has a new key, so it starts as loading.
   let results = $state<Record<string, { data?: ReleaseNotes; isError: boolean }>>({});
-  // The ticks of "I read the steps". They are not saved, and a new target has a new key.
-  let ticks = $state<Record<string, boolean>>({});
   const gates = $derived(
     Object.fromEntries(
       pending.map((entry) => {
@@ -117,15 +114,37 @@
         // A tick confirms what the page showed. Another gate or other releases need a new one.
         const releases = query?.data?.releases ?? [];
         const key = `${entry.key}:${gate}:${releases.map((release) => release.version).join(",")}`;
-        return [entry.id, { gate, key, releases }];
+        return [entry.id, { gate, key, releases, target: entry.target }];
       }),
     ),
   );
-  function allowed(id: string): boolean {
-    const entry = gates[id];
-    if (!entry) return false;
-    if (entry.gate === "open") return true;
-    return (entry.gate === "review" || entry.gate === "unknown") && ticks[entry.key] === true;
+  // The update whose dialog is open. A new target for it closes the dialog.
+  let reviewing = $state<{ id: string; target: string } | undefined>();
+  const review = $derived(reviewing && gates[reviewing.id]?.target === reviewing.target ? reviewing : undefined);
+  $effect(() => {
+    if (reviewing && !review) reviewing = undefined;
+  });
+  const BADGES: Partial<Record<Gate, string>> = {
+    review: "Breaking change",
+    locked: "Manual update",
+    unknown: "Notes unavailable",
+  };
+  // Why `Update all nodes` is off. Nothing while the notes load.
+  function allBlocked(list: { id: string; name: string }[]): string | undefined {
+    const named = (wanted: Gate[]) =>
+      list.filter((host) => wanted.includes(gates[host.id]?.gate ?? "loading")).map((host) => host.name);
+    const locked = named(["locked"]);
+    if (locked.length) return `Locked: ${locked.join(", ")} needs a manual update.`;
+    const flagged = named(["review", "unknown"]);
+    return flagged.length ? `Review ${flagged.join(", ")} first.` : undefined;
+  }
+
+  function confirmReview() {
+    if (!review) return;
+    const { id, target } = review;
+    reviewing = undefined;
+    if (id === "local") void updateHub();
+    else void updateNodes([{ id, target }]);
   }
 
   async function run(id: string, release?: string) {
@@ -175,36 +194,26 @@
     </Button>{/if}
 {/snippet}
 
-<!-- What the release notes ask of the user before the button of this update works. -->
-{#snippet gateInfo(id: string)}
+<!-- The state that the release notes give one update, and the one button that fits it. -->
+{#snippet controls(id: string, label: string, run: () => void)}
   {@const entry = gates[id]}
-  {#if entry && entry.gate !== "open"}
-    <div class="flex w-full flex-col gap-2">
-      {#if entry.gate === "loading"}
-        <span class="text-xs text-muted-foreground">Loading the release notes...</span>
-      {:else if entry.gate === "unknown"}
-        <span class="text-xs text-warning">The release notes are not available. Read them before you update.</span>
-      {:else}
-        <span class="text-xs text-warning">
-          {#if entry.gate === "locked"}
-            This update needs manual steps. Read them below, then run <code>claude-rc node update</code> on that machine.
-          {:else}
-            This update has breaking changes. Read the steps below.
-          {/if}
-        </span>
-        <div class="grid max-h-64 w-full gap-3 overflow-y-auto"><NotesList releases={entry.releases} /></div>
-      {/if}
-      {#if canRun && (entry.gate === "review" || entry.gate === "unknown")}
-        <div class="flex items-center gap-2">
-          <Checkbox
-            id="read-{id}"
-            bind:checked={() => ticks[entry.key] === true, (value) => (ticks[entry.key] = value)}
-          />
-          <Label for="read-{id}">I read the steps</Label>
-        </div>
-      {/if}
-    </div>
-  {/if}
+  {@const gate = entry?.gate ?? "loading"}
+  <div class="flex flex-wrap items-center gap-2">
+    {#if BADGES[gate]}<Badge variant="outline" class="border-warning/50 text-warning">{BADGES[gate]}</Badge>{/if}
+    {#if gate === "open" || gate === "loading"}
+      {@render action(label, gate === "loading", run)}
+    {:else if entry && (gate === "locked" || canRun)}
+      <Button
+        variant="ghost"
+        size="sm"
+        class="h-9 w-fit px-1.5 text-primary hover:bg-primary/10 hover:text-primary"
+        disabled={busy}
+        onclick={() => (reviewing = { id, target: entry.target })}
+      >
+        {gate === "locked" ? "See steps" : "Review and update"}
+      </Button>
+    {/if}
+  </div>
 {/snippet}
 
 {#if full}
@@ -244,8 +253,7 @@
           {#if item.kind === "hub-update"}
             <span>The hub is out of date. Latest release: {item.target}.</span>
             {#if full}
-              {@render gateInfo("local")}
-              {@render action("Update hub", !allowed("local"), updateHub)}
+              {@render controls("local", "Update hub", updateHub)}
             {/if}
           {:else if item.kind === "updating"}
             <span>Updating {item.name}{item.step ? `: ${item.step}` : "..."}</span>
@@ -263,16 +271,7 @@
                           · {versionsText(hostInfo)}
                         </span>{/if}
                     </span>
-                    {@render gateInfo(target.id)}
-                    {#if canRun}<Button
-                        variant="ghost"
-                        size="sm"
-                        class="h-9 w-fit px-1.5 text-primary hover:bg-primary/10 hover:text-primary"
-                        disabled={busy || !allowed(target.id)}
-                        onclick={() => updateNodes([target])}
-                      >
-                        <ArrowUp width={16} height={16} aria-hidden="true" />Update to {target.target}
-                      </Button>{/if}
+                    {@render controls(target.id, `Update to ${target.target}`, () => updateNodes([target]))}
                   </li>
                 {/each}
               </ul>
@@ -280,12 +279,11 @@
                   The update restarts the sessions on {windowsNames(item.hosts, hosts).join(", ")}.
                 </span>{/if}
               {#if item.hosts.length > 1}
-                {@const all = combineGates(item.hosts.map((host) => gates[host.id]?.gate ?? "loading"))}
-                {@render action(
-                  "Update all nodes",
-                  all === "locked" || all === "loading" || !item.hosts.every((host) => allowed(host.id)),
-                  () => updateNodes(item.hosts),
+                {@const blocked = allBlocked(item.hosts)}
+                {@render action("Update all nodes", !item.hosts.every((host) => gates[host.id]?.gate === "open"), () =>
+                  updateNodes(item.hosts),
                 )}
+                {#if canRun && blocked}<span class="text-xs text-muted-foreground">{blocked}</span>{/if}
               {/if}
             {:else}
               <span>Out of date: {item.hosts.map((host) => host.name).join(", ")}.</span>
@@ -379,4 +377,20 @@
       </Table.Root>
     {/if}
   </Alert>
+{/if}
+
+{#if full && review && gates[review.id]}
+  {@const entry = gates[review.id]!}
+  {@const label = review.id === "local" ? "Update hub" : `Update ${nameOf(review.id)}`}
+  {#key entry.key}
+    <UpdateDialog
+      title="Update {review.id === 'local' ? 'hub' : nameOf(review.id)} to {review.target}"
+      action={label}
+      gate={entry.gate}
+      releases={entry.releases}
+      to={review.target}
+      onconfirm={canRun ? confirmReview : undefined}
+      onclose={() => (reviewing = undefined)}
+    />
+  {/key}
 {/if}

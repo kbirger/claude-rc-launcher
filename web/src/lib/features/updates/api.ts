@@ -27,7 +27,15 @@ export const updateHost = (host: string, release?: string) =>
     release ? { release } : {},
   );
 
-export type ReleaseNote = { version: string; name: string; body: string; url: string; publishedAt: string };
+export type ReleaseNote = {
+  version: string;
+  name: string;
+  body: string;
+  url: string;
+  publishedAt: string;
+  breakingSteps?: string;
+  manualSteps?: string;
+};
 export type ReleaseNotes = { releases: ReleaseNote[]; complete: boolean; breaking: boolean; manual: boolean };
 export const getReleaseNotes = (from: string, to: string) =>
   request<ReleaseNotes>("GET", `/api/release-notes?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
