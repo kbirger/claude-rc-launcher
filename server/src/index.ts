@@ -29,8 +29,7 @@ if (process.argv[2] === "gen-secret") {
 }
 
 if (process.argv[2] === "authentik-setup") {
-  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
-  process.exit(await authentikSetupMain(process.argv.slice(3), process.env));
+  exitWith(await authentikSetupMain(process.argv.slice(3), process.env));
 }
 
 if (process.argv[2] === "sshd-dropin") {
@@ -38,8 +37,7 @@ if (process.argv[2] === "sshd-dropin") {
 }
 
 if (process.argv[2] === "elevate") {
-  // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
-  process.exit(await elevateMain(process.argv.slice(3)));
+  exitWith(await elevateMain(process.argv.slice(3)));
 }
 
 let cfg: Config;
