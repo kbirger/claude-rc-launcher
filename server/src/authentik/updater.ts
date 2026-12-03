@@ -18,6 +18,7 @@ const INSTANCES = "/api/v3/managed/blueprints/";
 const INSTANCE_MODEL = "authentik_blueprints.blueprintinstance";
 const ROLES = "/api/v3/rbac/roles/";
 const ASSIGNED = "/api/v3/rbac/permissions/assigned_by_roles/";
+const PERMISSIONS = "/api/v3/rbac/permissions/";
 const APPLICATIONS = "/api/v3/core/applications/";
 /** The models that the role may view as a whole, so that the checks of the update see bindings that nobody granted. */
 const GLOBAL_VIEWS = ["authentik_flows.flowstagebinding", "authentik_policies.policybinding"];
@@ -132,7 +133,17 @@ async function ensureAccount(ctx: Ctx, name: string): Promise<Pk | undefined> {
   const found = await guarded(`read ${what}`, () => ctx.find("/api/v3/core/users/?page_size=200", "username", name));
 
   if (found) {
-    ctx.log(`ok: ${what} exists`);
+    // An account that exists by this name is reused only when it can do nothing but view. Else the token would too.
+    const faults: string[] = [];
+    if (found.type !== "service_account") faults.push(`it is not a service account (type ${String(found.type)})`);
+    if (found.is_superuser === true) faults.push("it is a superuser");
+    if (Array.isArray(found.groups) && found.groups.length > 0) faults.push("it is in a group");
+
+    if (faults.length > 0)
+      ctx.problems.push(
+        `${what} exists, but ${faults.join(" and ")}. Delete it or change it in authentik, and the setup makes a new one that can only view`,
+      );
+    else ctx.log(`ok: ${what} exists`);
     return found.pk;
   }
 
@@ -161,6 +172,11 @@ async function ensureRole(ctx: Ctx, name: string, account: Pk | undefined): Prom
   );
   const roles: unknown = user?.roles;
   const member = found?.pk !== undefined && Array.isArray(roles) && roles.includes(found.pk);
+  // The account may have only this role. Another role can give the token more rights than view.
+  if (role?.pk !== undefined && Array.isArray(roles) && roles.some((item) => item !== role.pk))
+    ctx.problems.push(
+      `the service account has another role than ${what}. Remove the account from the other roles in authentik`,
+    );
   const text = `add the account to ${what}`;
   if (member) ctx.log(`ok: the account is in ${what}`);
   else if (role?.pk !== undefined || !ctx.apply)
@@ -243,6 +259,19 @@ async function ensureViewRights(ctx: Ctx, roleName: string, role: Json | undefin
     else await ctx.write(`give the role "${roleName}" view rights on the sudo objects`, "POST", ASSIGNED);
     return;
   }
+
+  // A role that exists by this name may hold rights that nobody here granted. They are reported, not removed.
+  const held = await guarded(`read the permissions of the role "${roleName}"`, () =>
+    ctx.call("GET", `${PERMISSIONS}?role=${encodeURIComponent(String(role.pk))}&page_size=200`),
+  );
+  const extra = (held?.results ?? [])
+    .map((item) => (typeof item.codename === "string" ? item.codename : ""))
+    .filter((codename) => codename !== "" && !codename.startsWith("view_"));
+
+  if (extra.length > 0)
+    ctx.problems.push(
+      `the role "${roleName}" holds rights that are not view rights (${extra.join(", ")}). Remove them in authentik, because the update token must only view`,
+    );
 
   // With object rights only, authentik lists just the objects that were granted, so the checks could not see an extra
   // stage binding or a policy on a binding that someone added by hand. View on all bindings holds no secret.

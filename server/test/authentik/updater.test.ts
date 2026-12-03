@@ -5,6 +5,7 @@ import { DEFAULTS, sudoNames } from "../../src/authentik/settings";
 import type { Settings } from "../../src/authentik/settings";
 import { runSetup } from "../../src/authentik/setup";
 import { sudoStructureProblems } from "../../src/authentik/sudochecks";
+import { ReadBack } from "../../src/platform/linux/ReadBack";
 import { defined, rejection } from "../support";
 import { fakeAuthentik } from "./fake";
 
@@ -247,6 +248,68 @@ describe("the updater access of the sudo setup", () => {
     const authentik = fakeAuthentik();
     authentik.tokens.push({ pk: "t", identifier: "claude-rc-sudo-updater", intent: "api", user: 7, key: "other" });
     expect((await rejection(setup(authentik, true).run())).message).toContain("does not belong to the service account");
+  });
+
+  describe("an account, a role or a token that exists by the name must be view-only", () => {
+    const NAME = "claude-rc-sudo-updater";
+    const account = (authentik: ReturnType<typeof fakeAuthentik>) =>
+      defined(authentik.users.find((json) => json.username === NAME));
+    const role = (authentik: ReturnType<typeof fakeAuthentik>) =>
+      defined(authentik.collections[ROLES].find((json) => json.name === NAME));
+
+    test("an account that is not a service account is refused", async () => {
+      const authentik = fakeAuthentik();
+      authentik.users.push({ pk: 300, username: NAME, type: "internal" });
+      expect((await rejection(setup(authentik, true).run())).message).toContain("not a service account");
+    });
+
+    test("a superuser account and an account in a group are refused", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      Object.assign(account(authentik), { is_superuser: true, groups: ["g1"] });
+      const message = (await rejection(setup(authentik, true).run())).message;
+      expect(message).toContain("it is a superuser");
+      expect(message).toContain("it is in a group");
+    });
+
+    test("an account with another role is refused", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      account(authentik).roles = [role(authentik).pk, "other-role"];
+      expect((await rejection(setup(authentik, true).run())).message).toContain("another role");
+    });
+
+    test("a role with a right that is not a view right is reported, and the right is not removed", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      authentik.grants.push({
+        role: String(role(authentik).pk),
+        model: "authentik_core.user",
+        object_pk: "",
+        permission: "authentik_core.change_user",
+        global: true,
+      });
+      const before = authentik.grants.length;
+      const message = (await rejection(setup(authentik, true).run())).message;
+      expect(message).toContain("not view rights (change_user)");
+      expect(authentik.grants).toHaveLength(before);
+    });
+
+    test("the read-back refuses a token of a superuser", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      const asToken = (key: string) =>
+        makeCtx({
+          url: "https://auth.example.com",
+          token: key,
+          apply: false,
+          fetch: authentik.fetch,
+          log: () => undefined,
+        });
+      expect(await ReadBack.viewerProblem(asToken(String(authentik.tokens[0].key)))).toBeUndefined();
+      account(authentik).is_superuser = true;
+      expect(await ReadBack.viewerProblem(asToken(String(authentik.tokens[0].key)))).toContain("superuser");
+    });
   });
 
   test("a token file that cannot be written does not lose the key", async () => {
