@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -131,6 +132,33 @@ func TestRequestModeTooBig(t *testing.T) {
 	}
 	if _, code = runSelf(t, nil, "bogus"); code != 2 {
 		t.Fatalf("usage: code %d", code)
+	}
+}
+
+func TestRequestModeUsesRoot(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "elevate.json")
+	err := os.WriteFile(cfg, []byte(`{"node":"n1","issuer":"https://i","clientId":"c","keys":[{"kid":"k","kty":"EC","crv":"P-256","x":"","y":""}],"path":"/usr/bin:/bin"}`), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run from a temp folder: the request must not carry it.
+	cmd := exec.Command(os.Args[0], "request", "--", "sh", "-c", "true")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "ELEVATE_TEST_AS_MAIN=1", "ELEVATE_REQUEST_CONFIG="+cfg)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v, output %q", err, out)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("not base64url: %v, output %q", err, out)
+	}
+	req, err := DecodeRequest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Cwd != "/" {
+		t.Fatalf("cwd is %q, want /", req.Cwd)
 	}
 }
 

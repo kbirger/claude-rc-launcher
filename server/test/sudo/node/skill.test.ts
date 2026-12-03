@@ -66,6 +66,9 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
     ["elevate/main.go", '"claude-rc-elevate: "'],
     ["elevate/run.go", '"program not found: %s"'],
   ],
+  "claude-rc-elevate: program: <path> can be written by a user other than root (...)": [
+    ["elevate/paths.go", "can be written by a user other than root ("],
+  ],
   "claude-rc-elevate: the command is too long: ...": [["elevate/main.go", '"the command is too long: ']],
   "cannot read the script <file>: ...": [
     [CLI, "`cannot read the script ${"],
