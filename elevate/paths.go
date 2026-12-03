@@ -58,27 +58,29 @@ func osLstat(p string) (fileInfo, error) {
 }
 
 // checkRequestPaths resolves the program and the working folder of the request, with every link resolved, and
-// requires both to be reachable only through paths that root alone can write.
-func checkRequestPaths(req Request) error {
+// requires both to be reachable only through paths that root alone can write. It returns the two resolved paths. The
+// caller must run the resolved program and change to the resolved folder, not the paths of the request: a link in a
+// folder that a user can write could point to another target by the time of the exec.
+func checkRequestPaths(req Request) (prog, cwd string, err error) {
 	if len(req.Argv) == 0 || !filepath.IsAbs(req.Argv[0]) {
 		if len(req.Argv) == 0 {
-			return fmt.Errorf("program: argv is empty")
+			return "", "", fmt.Errorf("program: argv is empty")
 		}
-		return fmt.Errorf("program: %q is not an absolute path", req.Argv[0])
+		return "", "", fmt.Errorf("program: %q is not an absolute path", req.Argv[0])
 	}
-	prog, err := filepath.EvalSymlinks(req.Argv[0])
+	prog, err = filepath.EvalSymlinks(req.Argv[0])
 	if err != nil {
-		return fmt.Errorf("program: %v", err)
+		return "", "", fmt.Errorf("program: %v", err)
 	}
 	if err := rootOnly(prog, osLstat); err != nil {
-		return fmt.Errorf("program: %v", err)
+		return "", "", fmt.Errorf("program: %v", err)
 	}
-	cwd, err := filepath.EvalSymlinks(req.Cwd)
+	cwd, err = filepath.EvalSymlinks(req.Cwd)
 	if err != nil {
-		return fmt.Errorf("folder: %v", err)
+		return "", "", fmt.Errorf("folder: %v", err)
 	}
 	if err := rootOnly(cwd, osLstat); err != nil {
-		return fmt.Errorf("folder: %v", err)
+		return "", "", fmt.Errorf("folder: %v", err)
 	}
-	return nil
+	return prog, cwd, nil
 }

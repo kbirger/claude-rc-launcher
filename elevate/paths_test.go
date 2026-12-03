@@ -85,7 +85,7 @@ func TestCheckRequestPathsResolvesLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The link is the working folder, so the leaf that rootOnly checks first is the 0777 folder itself.
-	err = checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: link})
+	_, _, err = checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: link})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
 		t.Fatalf("got %v", err)
 	}
@@ -102,15 +102,39 @@ func TestCheckRequestPathsSessionFolder(t *testing.T) {
 	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	err := checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: dir})
+	_, _, err := checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: dir})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
 		t.Fatalf("got %v", err)
 	}
 }
 
 func TestCheckRequestPathsRelativeProgram(t *testing.T) {
-	err := checkRequestPaths(Request{Argv: []string{"env"}, Cwd: "/"})
+	_, _, err := checkRequestPaths(Request{Argv: []string{"env"}, Cwd: "/"})
 	if err == nil || !strings.HasPrefix(err.Error(), "program: ") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A link to a root-owned program passes the check, because the check follows the link. The caller must then run the
+// resolved path, so checkRequestPaths must return it.
+func TestCheckRequestPathsReturnsResolved(t *testing.T) {
+	linkDir := t.TempDir()
+	link := filepath.Join(linkDir, "env-link")
+	if err := os.Symlink("/usr/bin/env", link); err != nil {
+		t.Fatal(err)
+	}
+	wantProg, err := filepath.EvalSymlinks("/usr/bin/env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, cwd, err := checkRequestPaths(Request{Argv: []string{link}, Cwd: "/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prog != wantProg {
+		t.Fatalf("program %q, want the resolved %q", prog, wantProg)
+	}
+	if cwd != "/" {
+		t.Fatalf("folder %q", cwd)
 	}
 }
