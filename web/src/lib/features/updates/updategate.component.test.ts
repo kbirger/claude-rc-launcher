@@ -156,6 +156,7 @@ test("a tick for missing notes does not count after the notes load with breaking
   let fail = true;
   answer = async () => {
     if (fail) throw new Error("boom");
+
     return notes({ breaking: true });
   };
 
