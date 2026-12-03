@@ -701,7 +701,18 @@ describe("hub key log line", () => {
 
 describe("entry points", () => {
   test("startNode rejects without TLS names", async () => {
-    const base = { ...common, mode: "node", name: "x", port: 0, host: "127.0.0.1", roots: ["/x"], hosts: [] };
+    // These drivers have the real instances and the real runner. An empty unit folder of their own keeps the daemon
+    // unit refresh away from the units of the machine, also if a start gets that far.
+    const base = {
+      ...common,
+      unitDir: tmp(),
+      mode: "node",
+      name: "x",
+      port: 0,
+      host: "127.0.0.1",
+      roots: ["/x"],
+      hosts: [],
+    };
     await rejectsWith(
       startNode({ ...base } as unknown as Config, { driver: testDriver(base as unknown as Config) }),
       /tls/i,
@@ -857,6 +868,139 @@ describe("one updater per process", () => {
 
     ac.abort();
     expect(defined(defined(snapshot).logs).local.map((entry) => entry.line)).toEqual(["a line of the hub update"]);
+  });
+});
+
+describe("the daemon unit refresh at the start", () => {
+  /** Fake instances with a refresh that counts its calls. `hang` keeps the refresh open until `release`. */
+  function refreshing(tag: string, hang = false) {
+    const state = { calls: 0, release: () => {} };
+    const held = new Promise<void>((resolve) => {
+      state.release = resolve;
+    });
+
+    const svc = {
+      ...fakeInstances(tag).svc,
+      refreshDaemonUnits: () => {
+        state.calls++;
+        return hang ? held : Promise.resolve();
+      },
+    } as unknown as Instances;
+
+    return { state, svc };
+  }
+
+  const nodeCfg = () =>
+    ({
+      ...common,
+      mode: "node",
+      name: "x",
+      port: 0,
+      host: "127.0.0.1",
+      roots: ["/x"],
+      hosts: [],
+      node: { tls: { stateDir: tmp(), names: ["localhost"] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } },
+    }) as unknown as Config;
+
+  const hubCfg = () =>
+    ({
+      ...common,
+      mode: "hub",
+      stateDir: tmp(),
+      name: "hub",
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://rc.example.com",
+      roots: [tmp()],
+      userAuth: {
+        mode: "oidc",
+        sessionSecret: "s3cret-s3cret-s3cret",
+        oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+        roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+      },
+      hosts: [],
+    }) as unknown as Config;
+
+  const startNodeWith = (svc: Instances) => {
+    const cfg = nodeCfg();
+    return quiet(() =>
+      startNode(cfg, { driver: fakeDriver(cfg, svc), sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill }),
+    );
+  };
+
+  const startHubWith = (svc: Instances) => {
+    const cfg = hubCfg();
+    return quiet(() =>
+      startHub(cfg, {
+        driver: fakeDriver(cfg, svc),
+        oidc: stubOidc,
+        sshDir: path.join(tmp(), "ssh"),
+        deploySkill: noSkill,
+      }),
+    );
+  };
+
+  /** Lets the background refresh run. */
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  test("startNode refreshes the daemon units of its instances once", async () => {
+    const fake = refreshing("x");
+    const node = await startNodeWith(fake.svc);
+    stoppers.push(() => {
+      node.stop();
+    });
+    await tick();
+    expect(fake.state.calls).toBe(1);
+  });
+
+  test("startHub refreshes the daemon units of its instances once", async () => {
+    const fake = refreshing("hub");
+    const hub = await startHubWith(fake.svc);
+    stoppers.push(() => {
+      hub.stop();
+    });
+    await tick();
+    expect(fake.state.calls).toBe(1);
+  });
+
+  test("a refresh that never ends does not delay the start of a node or a hub", async () => {
+    const nodeFake = refreshing("x", true);
+    const node = await startNodeWith(nodeFake.svc);
+    const hubFake = refreshing("hub", true);
+    const hub = await startHubWith(hubFake.svc);
+    stoppers.push(() => {
+      node.stop();
+      hub.stop();
+      nodeFake.state.release();
+      hubFake.state.release();
+    });
+    await tick();
+    expect(nodeFake.state.calls).toBe(1);
+    expect(hubFake.state.calls).toBe(1);
+  });
+
+  test("a refresh that fails is one error line and does not stop the start of a node", async () => {
+    const svc = {
+      ...fakeInstances("x").svc,
+      refreshDaemonUnits: () => Promise.reject(new Error("units broke")),
+    } as unknown as Instances;
+    const errors: string[] = [];
+    const error = console.error;
+    console.error = (...parts: unknown[]) => void errors.push(parts.join(" "));
+    let node: Awaited<ReturnType<typeof startNodeWith>>;
+
+    try {
+      node = await startNodeWith(svc);
+      await tick();
+    } finally {
+      console.error = error;
+    }
+
+    stoppers.push(() => {
+      node.stop();
+    });
+    expect(node.port).toBeGreaterThan(0);
+    expect(errors.filter((line) => line.includes("units broke"))).toHaveLength(1);
   });
 });
 

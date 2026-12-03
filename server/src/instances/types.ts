@@ -64,6 +64,11 @@ export interface Instances {
   }>;
   /** Makes sure that the persistent Claude Code daemon of the user runs. Linux only. */
   ensureDaemon?(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }>;
+  /**
+   * Rewrites each daemon unit file that exists and differs from the unit that `ensureDaemon` writes today. It creates,
+   * starts and restarts no unit. It never throws: each failure is one line to `log`. Linux only.
+   */
+  refreshDaemonUnits?(log: (line: string) => void): Promise<void>;
   /** Trusts an absolute folder for the user of the instance. A no-op for a trusted folder. */
   trustInstanceFolder?(id: string, absPath: string): Promise<void>;
   /** Adds an absolute folder to the trust list of `user`. A no-op for a trusted folder. The cloner calls it. */

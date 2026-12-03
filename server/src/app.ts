@@ -93,6 +93,8 @@ export interface Deps {
   latest?: ReturnType<typeof createLatestRelease>;
   releaseList?: ReturnType<typeof createReleaseList>;
   updates?: UpdateRecord;
+  /** Aborts when the hub stops. The update tracker then ends its waits for nodes, so that no probe outlives the hub. */
+  stopSignal?: AbortSignal;
   history?: UpdateHistory;
   updateLog?: UpdateLog;
   presence?: { list(): Presence[]; onChange(fn: (presence: Presence) => void): () => void };
@@ -603,6 +605,7 @@ export function createApp(deps: Deps): Hono {
           hubVersion: VERSION,
           probe: probeVersion,
           ...(deps.presence ? { presence: deps.presence } : {}),
+          ...(deps.stopSignal ? { signal: deps.stopSignal } : {}),
         }),
         probe: probeVersion,
       }

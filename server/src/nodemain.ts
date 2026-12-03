@@ -4,6 +4,7 @@ import type { Config } from "./config/parse";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { ensureNodeCert } from "./hosts/tls";
 import { instanceCloner } from "./instances/cloner";
+import { refreshDaemonUnits } from "./instances/daemonrefresh";
 import type { PlatformDriver } from "./platform/driver";
 import { withLongUpdates } from "./serve";
 import type { ServeLimits } from "./serve";
@@ -76,6 +77,8 @@ export async function startNode(
     ...(backgroundPlatform ? { backgroundPlatform } : {}),
   });
   await sshNode.start();
+  // A daemon unit with an older text gets the text of today, in the background, so that it never delays the listener.
+  const daemonRefresh = refreshDaemonUnits(baseInstances);
   const server = Bun.serve({
     port: cfg.port,
     hostname: cfg.host,
@@ -92,7 +95,8 @@ export async function startNode(
     fingerprint: cert.fingerprintSha256,
     stop: () => {
       stopServer(server, app);
-      void sshNode.stop();
+      // The SSH parts stop after the refresh of the daemon units, which never rejects.
+      void daemonRefresh.then(() => sshNode.stop());
     },
   };
 }

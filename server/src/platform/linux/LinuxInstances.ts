@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../../config";
 import {
@@ -52,6 +52,12 @@ const ID_RE = /^[0-9a-f]{12}$/;
 /** The limit for each systemctl and loginctl call of ensureDaemon. */
 const DAEMON_COMMAND_TIMEOUT_MS = 10_000;
 const UNIT_FILE_RE = /^claude-rc-([0-9a-f]{12})\.service$/;
+/** The file name that `daemonUnitName` gives, with the user. */
+const DAEMON_UNIT_FILE_RE = /^claude-rc-daemon-(.+)\.service$/;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 function nameFromUnit(content: string): string {
   const match = /^ExecStart=.*?\s--name\s+("(?:[^"\\]|\\.)*"|\S+)/m.exec(content);
@@ -214,13 +220,94 @@ export class LinuxInstances implements Instances {
   async ensureDaemon(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }> {
     const target = await this.target(user);
     const file = join(this.cfg.unitDir, daemonUnitName(target.runAs.user));
-    const run = (this.daemonRuns.get(file) ?? Promise.resolve()).then(() => this.ensureDaemonOnce(target, file));
+    return this.serialDaemon(file, () => this.ensureDaemonOnce(target, file));
+  }
+
+  /**
+   * Rewrites each daemon unit file that exists and differs from the unit that `ensureDaemon` would write today, then runs
+   * one daemon-reload. It never creates a unit and never starts, stops or restarts one: a running daemon keeps running.
+   * systemd uses the new text at the next start of the unit, and the next `ensureDaemon` restarts a daemon that started
+   * before the file was written. Only the unit of the service user or of the user of an
+   * instance is refreshed. It never throws: each failure is one line to `log`.
+   */
+  async refreshDaemonUnits(log: (line: string) => void): Promise<void> {
+    // The same cases as the user switch: a user-scope node, or a node that is not root, cannot write these units.
+    if (this.cfg.scope !== "system" || !this.isRoot()) return;
+    let files: string[];
+
+    try {
+      files = await readdir(this.cfg.unitDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        log(`daemon units: cannot read ${this.cfg.unitDir}: ${messageOf(error)}`);
+      return;
+    }
+
+    const daemonFiles = files.filter((file) => DAEMON_UNIT_FILE_RE.test(file)).sort();
+    if (daemonFiles.length === 0) return;
+    const users = new Set([this.cfg.serviceUser]);
+    for (const unit of await this.managedUnits(files)) users.add(parseUnitUser(unit.content) ?? this.cfg.serviceUser);
+    let changed = false;
+
+    for (const file of daemonFiles) {
+      const user = DAEMON_UNIT_FILE_RE.exec(file)?.[1] ?? "";
+
+      if (!users.has(user)) {
+        log(
+          `daemon unit ${file}: left as it is, because ${user} is not the service user or the user of an instance. ` +
+            `To keep it, start a background session in an instance of ${user}, and the node rewrites the unit. ` +
+            `If nobody needs it, run systemctl disable --now ${file}, then delete ${join(this.cfg.unitDir, file)}.`,
+        );
+        continue;
+      }
+
+      try {
+        if (await this.refreshDaemonUnit(user)) changed = true;
+      } catch (error) {
+        log(`daemon unit ${file}: cannot refresh: ${messageOf(error)}`);
+      }
+    }
+
+    if (!changed) return;
+
+    try {
+      const reloaded = await this.sysctl(["daemon-reload"], { timeoutMs: DAEMON_COMMAND_TIMEOUT_MS });
+      if (reloaded.code !== 0)
+        log(`daemon units: daemon-reload failed: ${reloaded.stderr.trim() || `exit ${reloaded.code}`}`);
+    } catch (error) {
+      log(`daemon units: daemon-reload failed: ${messageOf(error)}`);
+    }
+  }
+
+  /** Rewrites the daemon unit of the user when it exists and differs, as `ensureDaemon` would. True when it wrote it. */
+  private async refreshDaemonUnit(user: string): Promise<boolean> {
+    const target = await this.target(user);
+    const file = join(this.cfg.unitDir, daemonUnitName(target.runAs.user));
+
+    return this.serialDaemon(file, async () => {
+      const { content, old } = await this.daemonUnitState(target.runAs, file);
+      if (old === undefined || old === content) return false;
+      await this.replaceFile(file, content);
+      return true;
+    });
+  }
+
+  /** Runs `step` after the last run for the daemon unit file. One run at a time per file. */
+  private serialDaemon<T>(file: string, step: () => Promise<T>): Promise<T> {
+    const run = (this.daemonRuns.get(file) ?? Promise.resolve()).then(step);
     const tail = run.catch(() => {});
     this.daemonRuns.set(file, tail);
     void tail.then(() => {
       if (this.daemonRuns.get(file) === tail) this.daemonRuns.delete(file);
     });
     return run;
+  }
+
+  /** The daemon unit text for the user today, and the text of the file now. `old` is undefined when there is no file. */
+  private async daemonUnitState(runAs: RunAs, file: string): Promise<{ content: string; old: string | undefined }> {
+    const content = renderDaemonUnit({ scope: this.cfg.scope, ...runAs });
+    const old = await readFile(file, "utf8").catch(() => undefined);
+    return { content, old };
   }
 
   private async ensureDaemonOnce(
@@ -246,8 +333,7 @@ export class LinuxInstances implements Instances {
     let old: string | undefined;
 
     try {
-      content = renderDaemonUnit({ scope: this.cfg.scope, ...runAs });
-      old = await readFile(file, "utf8").catch(() => undefined);
+      ({ content, old } = await this.daemonUnitState(runAs, file));
       if (old === undefined) await mkdir(this.cfg.unitDir, { recursive: true });
       // A temp file and a rename, so that systemd never reads half a unit.
       if (old !== content) await this.replaceFile(file, content);
@@ -264,14 +350,17 @@ export class LinuxInstances implements Instances {
         await unlink(file).catch(() => {});
         return notStarted();
       }
-    } else if (old !== content) {
-      // A changed claude program, PATH or template. KillMode=process keeps the background sessions over the restart.
+    } else if (old !== content || (await this.daemonIsStale(unit, file, timeout))) {
+      // A changed claude program, PATH or template, or a daemon that runs an older text of the file. The refresh at the
+      // start of the node writes the file but never restarts, so this is where its text takes effect.
+      // KillMode=process keeps the background sessions over the restart.
       const reloaded = await this.sysctl(["daemon-reload"], timeout);
       const restarted = reloaded.code === 0 ? await this.sysctl(["restart", unit], timeout) : reloaded;
 
       if (restarted.code !== 0) {
-        // Put the old bytes back, so that the next call sees the difference and tries again.
-        await this.replaceFile(file, old).catch(() => {});
+        // Put the old bytes back, so that the next call sees the difference and tries again. For a stale daemon the bytes
+        // are the same, and the next call sees the same older start time and tries again.
+        if (old !== content) await this.replaceFile(file, old).catch(() => {});
         return notStarted();
       }
     }
@@ -298,6 +387,32 @@ export class LinuxInstances implements Instances {
     }
 
     return fail(502, "The daemon unit runs, but the daemon did not answer.");
+  }
+
+  /**
+   * Whether the daemon of the unit runs an older definition than the unit file. That is so when systemd needs a reload, or
+   * when the main process of an active unit started before the file was last written. An inactive unit, or one without
+   * a main start time, is not stale: the `start` that follows reads the file anyway.
+   */
+  private async daemonIsStale(unit: string, file: string, timeout: { timeoutMs: number }): Promise<boolean> {
+    const shown = await this.sysctl(
+      ["show", "--timestamp=unix", "-p", "ActiveState,ExecMainStartTimestamp,NeedDaemonReload", unit],
+      timeout,
+    );
+    if (shown.code !== 0) return false;
+    const values = showValues(shown.stdout);
+    if (values.NeedDaemonReload === "yes") return true;
+    if (values.ActiveState !== "active") return false;
+    const started = parseUnixTimestamp(values.ExecMainStartTimestamp);
+    if (started === null) return false;
+    const written = await stat(file).then(
+      (info) => info.mtimeMs,
+      () => undefined,
+    );
+    if (written === undefined) return false;
+    // systemd gives whole seconds. A start in the same second as the write counts as newer, so that a daemon that
+    // started just after its unit was written does not restart.
+    return Date.parse(started) < Math.floor(written / 1000) * 1000;
   }
 
   private sysctl(args: string[], options?: { timeoutMs: number }) {
@@ -423,7 +538,19 @@ export class LinuxInstances implements Instances {
 
     const out: Instance[] = [];
 
-    for (const file of files.sort()) {
+    for (const unit of await this.managedUnits(files)) {
+      const inst = await this.describe(unit.id, unit.content);
+      if (inst) out.push(inst);
+    }
+
+    return out;
+  }
+
+  /** The id and the text of each managed instance unit among `files` of the unit folder, by name. It runs no command. */
+  private async managedUnits(files: string[]): Promise<{ id: string; content: string }[]> {
+    const out: { id: string; content: string }[] = [];
+
+    for (const file of [...files].sort()) {
       const match = UNIT_FILE_RE.exec(file);
       if (!match) continue;
       let content: string;
@@ -434,8 +561,7 @@ export class LinuxInstances implements Instances {
         continue;
       }
 
-      const inst = await this.describe(match[1], content);
-      if (inst) out.push(inst);
+      if (parseManaged(content)) out.push({ id: match[1], content });
     }
 
     return out;

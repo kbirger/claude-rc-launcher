@@ -42,6 +42,19 @@ describe("daemon unit", () => {
     }
   });
 
+  test("renderDaemonUnit stops a left-over daemon before the start and keeps its sessions", () => {
+    const lines = unit().split("\n");
+    const stop = "ExecStartPre=-/home/u/.local/bin/claude daemon stop --any --keep-workers";
+    expect(lines).toContain(stop);
+    expect(lines.indexOf(stop)).toBeLessThan(lines.indexOf("ExecStart=/home/u/.local/bin/claude daemon run"));
+  });
+
+  test("renderDaemonUnit quotes the program of the stop command", () => {
+    const lines = unit({ claudeBin: "/home/my user/claude" }).split("\n");
+    expect(lines).toContain('ExecStartPre=-"/home/my user/claude" daemon stop --any --keep-workers');
+    expect(lines).toContain('ExecStart="/home/my user/claude" daemon run');
+  });
+
   test("renderDaemonUnit for user scope", () => {
     const lines = unit({ scope: "user" }).split("\n");
     expect(lines.some((line) => line.startsWith("User="))).toBe(false);

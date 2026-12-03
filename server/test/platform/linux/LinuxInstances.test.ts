@@ -1,10 +1,11 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
-import { mkdtemp, readdir, readFile, writeFile, rm, mkdir, unlink } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile, rm, mkdir, stat, unlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../../src/config/parse";
 import { instanceId } from "../../../src/instances/naming";
 import type { TrustStore } from "../../../src/instances/types";
+import { renderDaemonUnit } from "../../../src/platform/linux/daemonunit";
 import { LinuxInstances } from "../../../src/platform/linux/LinuxInstances";
 import { renderUnit, runAsFor, unitName } from "../../../src/platform/linux/unit";
 import { HttpError } from "../../../src/shared/HttpError";
@@ -1236,12 +1237,47 @@ describe("background daemon", () => {
     const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
     expect(sysCalls).toEqual(["daemon-reload", `restart ${daemonUnit}`, `start ${daemonUnit}`]);
     expect(await readdir(dir)).toEqual([daemonUnit]);
-    // The same content again: no write, no reload, no restart.
+    // The same content again: no write, no reload, no restart. The fake show has no main start time.
     calls = [];
     expect(await service.ensureDaemon()).toEqual({ ok: true });
     expect(calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "))).toEqual([
+      `show --timestamp=unix -p ActiveState,ExecMainStartTimestamp,NeedDaemonReload ${daemonUnit}`,
       `start ${daemonUnit}`,
     ]);
+  });
+  test("ensureDaemon replaces the unit of an older node, which had no stop before the start", async () => {
+    // The exact text that nodes wrote before the ExecStartPre line. Such a unit loops after Claude Code updates itself.
+    const older = [
+      "[Unit]",
+      "Description=Claude Code background daemon",
+      "After=network-online.target",
+      "Wants=network-online.target",
+      "",
+      "[Service]",
+      "Type=simple",
+      "User=u",
+      'Environment="HOME=/home/u"',
+      'Environment="PATH=/usr/bin:/bin"',
+      "ExecStart=/usr/bin/claude daemon run",
+      "KillMode=process",
+      "Restart=always",
+      "RestartSec=5",
+      "",
+      "[Install]",
+      "WantedBy=multi-user.target",
+      "",
+    ].join("\n");
+    await writeFile(join(dir, daemonUnit), older);
+    hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
+    const service = svc(
+      { serviceUser: "u", serviceHome: "/home/u", servicePath: "/usr/bin:/bin", claudeBin: "/usr/bin/claude" },
+      noSleep,
+    );
+    expect(await service.ensureDaemon()).toEqual({ ok: true });
+    const stop = "ExecStartPre=-/usr/bin/claude daemon stop --any --keep-workers\n";
+    expect(await readFile(join(dir, daemonUnit), "utf8")).toBe(older.replace("ExecStart=", `${stop}ExecStart=`));
+    const sysCalls = calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+    expect(sysCalls).toEqual(["daemon-reload", `restart ${daemonUnit}`, `start ${daemonUnit}`]);
   });
   test("ensureDaemon puts the old unit file back when the restart after a rewrite fails", async () => {
     hook = (_cmd, args) => (isStatus(args) ? { code: 0, stdout: FOREGROUND, stderr: "" } : undefined);
@@ -1372,6 +1408,238 @@ describe("background daemon", () => {
       claudeBin: "/root/.local/bin/claude",
       user: "root",
       scope: "system",
+    });
+  });
+});
+
+describe("refreshDaemonUnits at the start of the node", () => {
+  const SERVICE = {
+    serviceUser: "u",
+    serviceHome: "/home/u",
+    servicePath: "/usr/bin:/bin",
+    claudeBin: "/usr/bin/claude",
+  };
+  const serviceUnit = "claude-rc-daemon-u.service";
+  const aliceUnit = "claude-rc-daemon-alice.service";
+  const alice = defined(USERS[1]);
+  const currentFor = (runAs: { user: string; home: string; path: string; claudeBin: string }) =>
+    renderDaemonUnit({ scope: "system", ...runAs });
+  const serviceText = currentFor({ user: "u", home: "/home/u", path: "/usr/bin:/bin", claudeBin: "/usr/bin/claude" });
+  const aliceText = currentFor(runAsFor(cfg(), alice));
+  // The unit text of an older node: no stop before the start.
+  const older = (text: string) => text.replace(/^ExecStartPre=.*\n/m, "");
+  let lines: string[];
+  const log = (line: string) => void lines.push(line);
+  const refresher = (over: Partial<Config> = {}, deps: Deps = {}) =>
+    svc({ ...SERVICE, ...over }, { isRoot: () => true, ...deps });
+  const sysCalls = () => calls.filter((call) => call.cmd === "systemctl").map((call) => call.args.join(" "));
+  /** An instance of alice, so that alice is a user of the node. */
+  const aliceInstance = () =>
+    writeFile(
+      join(dir, unitName(instanceId("/srv/a"))),
+      renderUnit(cfg(SERVICE), "/srv/a", "a", runAsFor(cfg(), alice)),
+    );
+
+  beforeEach(() => {
+    lines = [];
+  });
+
+  test("an old unit of the service user and of an instance user is rewritten, and daemon-reload runs once", async () => {
+    await aliceInstance();
+    await writeFile(join(dir, serviceUnit), older(serviceText));
+    await writeFile(join(dir, aliceUnit), older(aliceText));
+    expect(older(serviceText)).not.toBe(serviceText);
+    await refresher().refreshDaemonUnits(log);
+    expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(serviceText);
+    expect(await readFile(join(dir, aliceUnit), "utf8")).toBe(aliceText);
+    expect(sysCalls()).toEqual(["daemon-reload"]);
+    expect(lines).toEqual([]);
+  });
+
+  test("an up-to-date unit is not written, and daemon-reload does not run", async () => {
+    await writeFile(join(dir, serviceUnit), serviceText);
+    const before = await stat(join(dir, serviceUnit));
+    await refresher().refreshDaemonUnits(log);
+    const after = await stat(join(dir, serviceUnit));
+    // A write is a temp file and a rename, so it would give the file a new inode.
+    expect(after.ino).toBe(before.ino);
+    expect(after.mtimeMs).toBe(before.mtimeMs);
+    expect(calls).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  test("a unit of a user that is not the service user and has no instance is left alone, with one log line", async () => {
+    // alice is in passwd, but no instance runs as her.
+    await writeFile(join(dir, aliceUnit), older(aliceText));
+    await refresher().refreshDaemonUnits(log);
+    expect(await readFile(join(dir, aliceUnit), "utf8")).toBe(older(aliceText));
+    expect(calls).toEqual([]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(aliceUnit);
+    // The line says what to do: keep the unit through a background session, or remove it.
+    expect(lines[0]).toContain("background session");
+    expect(lines[0]).toContain(`systemctl disable --now ${aliceUnit}`);
+    expect(lines[0]).toContain(join(dir, aliceUnit));
+  });
+
+  test("a unit of an instance user that is gone from passwd is left alone, with one log line", async () => {
+    const bob = { user: "bob", home: "/home/bob", path: "/usr/bin", claudeBin: "/home/bob/.local/bin/claude" };
+    await writeFile(join(dir, unitName(instanceId("/srv/b"))), renderUnit(cfg(SERVICE), "/srv/b", "b", bob));
+    await writeFile(join(dir, "claude-rc-daemon-bob.service"), older(currentFor(bob)));
+    await refresher().refreshDaemonUnits(log);
+    expect(await readFile(join(dir, "claude-rc-daemon-bob.service"), "utf8")).toBe(older(currentFor(bob)));
+    expect(calls).toEqual([]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("claude-rc-daemon-bob.service");
+  });
+
+  test("no unit is created for the service user or an instance user that has none", async () => {
+    await aliceInstance();
+    const before = await readdir(dir);
+    await refresher().refreshDaemonUnits(log);
+    expect(await readdir(dir)).toEqual(before);
+    expect(calls).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  test("a missing unit folder does nothing and logs nothing", async () => {
+    await refresher({ unitDir: join(dir, "missing") }).refreshDaemonUnits(log);
+    expect(calls).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  test("a write that fails logs one line and does not throw, and the other units are still refreshed", async () => {
+    await aliceInstance();
+    await writeFile(join(dir, serviceUnit), older(serviceText));
+    await writeFile(join(dir, aliceUnit), older(aliceText));
+    // A folder in place of the temp file makes the write fail, also for root.
+    await mkdir(join(dir, `${serviceUnit}.tmp`));
+    await refresher().refreshDaemonUnits(log);
+    expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(older(serviceText));
+    expect(await readFile(join(dir, aliceUnit), "utf8")).toBe(aliceText);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(serviceUnit);
+    expect(sysCalls()).toEqual(["daemon-reload"]);
+  });
+
+  test("a failed daemon-reload logs one line and does not throw", async () => {
+    await writeFile(join(dir, serviceUnit), older(serviceText));
+    hook = (_cmd, args) => (args.includes("daemon-reload") ? { code: 1, stdout: "", stderr: "boom" } : undefined);
+    await refresher().refreshDaemonUnits(log);
+    expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(serviceText);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("daemon-reload");
+  });
+
+  test("a node that is not root does nothing", async () => {
+    await writeFile(join(dir, serviceUnit), older(serviceText));
+    await refresher({}, { isRoot: () => false }).refreshDaemonUnits(log);
+    expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(older(serviceText));
+    expect(calls).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  test("a user-scope node does nothing", async () => {
+    await writeFile(join(dir, serviceUnit), older(serviceText));
+    await refresher({ scope: "user" }).refreshDaemonUnits(log);
+    expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(older(serviceText));
+    expect(calls).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  test("no start, stop, restart or enable is ever issued, so the running daemons keep running", async () => {
+    await aliceInstance();
+    await writeFile(join(dir, serviceUnit), older(serviceText));
+    await writeFile(join(dir, aliceUnit), older(aliceText));
+    await writeFile(join(dir, "claude-rc-daemon-root.service"), "stale");
+    await refresher().refreshDaemonUnits(log);
+    expect(calls.map((call) => `${call.cmd} ${call.args.join(" ")}`)).toEqual(["systemctl daemon-reload"]);
+  });
+
+  describe("ensureDaemon after the unit file was written", () => {
+    const FOREGROUND = "pid: 5\norigin:  foreground\n";
+    const isStatus = (args: string[]) => args.includes("daemon") && args.includes("status");
+    /** A whole second, as `systemctl show --timestamp=unix` gives it. */
+    const WRITTEN = 2_000_000_000;
+    const noShow = () => sysCalls().filter((line) => !line.startsWith("show"));
+
+    /** The fake answers the show of the daemon unit with these values. */
+    function daemonShows(values: { active?: string; mainStart?: number; needReload?: boolean }): void {
+      hook = (_cmd, args) => {
+        if (isStatus(args)) return { code: 0, stdout: FOREGROUND, stderr: "" };
+        if (!args.some((arg) => arg.includes("ExecMainStartTimestamp"))) return undefined;
+        const stdout = [
+          `ActiveState=${values.active ?? "active"}`,
+          `ExecMainStartTimestamp=${values.mainStart === undefined ? "" : `@${values.mainStart}`}`,
+          `NeedDaemonReload=${values.needReload ? "yes" : "no"}`,
+          "",
+        ].join("\n");
+        return { code: 0, stdout, stderr: "" };
+      };
+    }
+
+    const writtenAt = (seconds: number) => utimes(join(dir, serviceUnit), seconds, seconds);
+    const ensure = () => refresher({}, { sleep: () => Promise.resolve() }).ensureDaemon();
+
+    test("after a refresh, the next background start reloads and restarts the daemon that runs the old text", async () => {
+      await writeFile(join(dir, serviceUnit), older(serviceText));
+      await refresher().refreshDaemonUnits(log);
+      expect(sysCalls()).toEqual(["daemon-reload"]);
+      // The daemon started an hour before the refresh wrote the file.
+      const written = Math.floor((await stat(join(dir, serviceUnit))).mtimeMs / 1000);
+      daemonShows({ mainStart: written - 3600 });
+      calls = [];
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual(["daemon-reload", `restart ${serviceUnit}`, `start ${serviceUnit}`]);
+      expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(serviceText);
+    });
+
+    test("NeedDaemonReload=yes reloads and restarts, also when the daemon is newer than the file", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN);
+      daemonShows({ mainStart: WRITTEN + 60, needReload: true });
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual(["daemon-reload", `restart ${serviceUnit}`, `start ${serviceUnit}`]);
+    });
+
+    test("a daemon that started after the file was written is not restarted", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN);
+      daemonShows({ mainStart: WRITTEN + 60 });
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual([`start ${serviceUnit}`]);
+    });
+
+    test("a daemon that started in the same second as the write is not restarted", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN + 0.7);
+      daemonShows({ mainStart: WRITTEN });
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual([`start ${serviceUnit}`]);
+    });
+
+    test("an inactive unit, or one without a main start time, is only started", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN);
+      daemonShows({ active: "inactive", mainStart: WRITTEN - 3600 });
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual([`start ${serviceUnit}`]);
+      calls = [];
+      daemonShows({});
+      expect(await ensure()).toEqual({ ok: true });
+      expect(noShow()).toEqual([`start ${serviceUnit}`]);
+    });
+
+    test("a failed restart of a stale daemon answers 502 and leaves the file as it is", async () => {
+      await writeFile(join(dir, serviceUnit), serviceText);
+      await writtenAt(WRITTEN);
+      daemonShows({ mainStart: WRITTEN - 3600 });
+      const shows = hook;
+      hook = (cmd, args, opts) =>
+        args[0] === "restart" ? { code: 1, stdout: "", stderr: "" } : shows?.(cmd, args, opts);
+      expect(await ensure()).toEqual({ ok: false, status: 502, error: "The daemon unit did not start." });
+      expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(serviceText);
+      expect(noShow()).toEqual(["daemon-reload", `restart ${serviceUnit}`]);
     });
   });
 });

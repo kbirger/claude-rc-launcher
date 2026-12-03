@@ -25,6 +25,7 @@ const setup = async (
   probe: (value: string) => Promise<string | undefined>,
   presence?: ReturnType<typeof fakePresence>,
   hold = false,
+  signal?: AbortSignal,
 ) => {
   const record = await UpdateRecord.load({ stateDir: mkdtempSync(path.join(os.tmpdir(), "rc-trk-")) });
   const sleeps: number[] = [];
@@ -34,6 +35,7 @@ const setup = async (
     hubVersion: "1.0.0",
     probe,
     ...(presence ? { presence } : {}),
+    ...(signal ? { signal } : {}),
     now: () => new Date(clock.now),
     sleep: hold
       ? () => new Promise<void>(() => {})
@@ -104,6 +106,47 @@ describe("update tracker", () => {
     await harness.tracker.finish("nas", rep("restarting"));
     await until(() => harness.entry("nas").status !== "running");
     expect(harness.entry("nas")).toMatchObject({ status: "unknown", error: UNKNOWN_REASON });
+  });
+  test("the stop signal ends a wait for a node: no more probe and no write", async () => {
+    const stop = new AbortController();
+    const presence = fakePresence();
+    let probes = 0;
+    const harness = await setup(
+      () => {
+        probes++;
+        return Promise.resolve(undefined);
+      },
+      presence,
+      true,
+      stop.signal,
+    );
+    await harness.tracker.begin("nas", "kir", "1.0.0");
+    await harness.tracker.finish("nas", rep("restarting"));
+    expect(presence.count()).toBe(1);
+    stop.abort();
+    await until(() => presence.count() === 0);
+    await quiet();
+    expect(probes).toBe(0);
+    expect(harness.entry("nas").status).toBe("running");
+  });
+  test("a wait that starts after the stop signal does not probe", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    let probes = 0;
+    const harness = await setup(
+      () => {
+        probes++;
+        return Promise.resolve("1.1.0");
+      },
+      undefined,
+      false,
+      stop.signal,
+    );
+    await harness.tracker.begin("nas", "kir", "1.0.0");
+    await harness.tracker.finish("nas", rep("restarting"));
+    await quiet();
+    expect(probes).toBe(0);
+    expect(harness.entry("nas").status).toBe("running");
   });
   test("restarting on local leaves running", async () => {
     const harness = await setup(() => Promise.resolve("1.1.0"));

@@ -32,6 +32,10 @@ export function renderDaemonUnit(unit: {
     ...(userScope ? [] : [`User=${unit.user}`]),
     envLine("HOME", unit.home),
     envLine("PATH", unit.path),
+    // When Claude Code updates itself, the daemon starts its successor and exits. KillMode=process keeps the successor
+    // in the unit, and a new `daemon run` cannot displace it. This line stops any left-over daemon before each start.
+    // The sessions keep running, and the new daemon adopts them. If no daemon runs, the "-" lets the start go on.
+    `ExecStartPre=-${[unit.claudeBin, "daemon", "stop", "--any", "--keep-workers"].map(execWord).join(" ")}`,
     `ExecStart=${[unit.claudeBin, "daemon", "run"].map(execWord).join(" ")}`,
     "KillMode=process",
     "Restart=always",

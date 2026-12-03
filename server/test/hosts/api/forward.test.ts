@@ -158,6 +158,8 @@ function hub(
     clientVersions?: () => Promise<{ path: string; version?: string }[]>;
     update?: { run(release?: string): Promise<UpdateReport> };
     updates?: UpdateRecord;
+    presence?: Parameters<typeof createApp>[0]["presence"];
+    stopSignal?: AbortSignal;
   } = {},
 ) {
   const cfg = { name: "box", hosts, roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config;
@@ -1529,6 +1531,32 @@ describe("update record", () => {
     expect(logged.filter((line) => line.startsWith("audit"))).toEqual([
       "audit user=kir role=admin host=nas POST /api/hosts/nas/update 200",
     ]);
+  });
+  test("the stop signal of the hub ends the wait for a restarting node", async () => {
+    const record = await newRecord();
+    const stop = new AbortController();
+    const subs = new Set<unknown>();
+    const presence = {
+      list: () => [],
+      onChange: (fn: unknown) => (subs.add(fn), () => void subs.delete(fn)),
+    };
+    const client = nodeClient([
+      { status: 202, body: { status: "restarting", from: "1.0.0", to: "1.1.0", clients: [] } },
+    ]);
+    const app = hub([hostCfg("nas")], new Map([["nas", client]]), {
+      updates: record,
+      presence,
+      stopSignal: stop.signal,
+    });
+    const before = subs.size;
+    expect((await upPost(app, "/api/hosts/nas/update")).status).toBe(202);
+    // The wait for the node listens for its presence until it ends.
+    expect(subs.size).toBe(before + 1);
+    stop.abort();
+    const end = Date.now() + 5000;
+    while (subs.size !== before && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(subs.size).toBe(before);
+    expect(entryOf(record, "nas")).toMatchObject({ status: "running" });
   });
   test("local starts from the hub version and stays running after a restart answer", async () => {
     const record = await newRecord();
