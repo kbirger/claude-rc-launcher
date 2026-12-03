@@ -183,7 +183,10 @@ export async function applyBlueprint(
         return failed(
           `the view token was refused (HTTP ${code}). Check the token in ${settings.tokenFile}: ${message(error)}`,
         );
-      reason = `authentik did not answer: ${message(error)}`;
+      // The last poll is cut short by the limit. Its timeout must not hide the problem that the earlier polls found.
+      const cut =
+        (error as { name?: unknown }).name === "TimeoutError" || (error as { name?: unknown }).name === "AbortError";
+      if (!(cut && reason !== "")) reason = `authentik did not answer: ${message(error)}`;
     }
 
     if (io.now() >= deadline) break;
