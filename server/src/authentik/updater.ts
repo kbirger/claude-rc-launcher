@@ -108,7 +108,9 @@ async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): 
 
   if (!found) {
     ctx.log(`note: ${needFile}`);
-    return await refused(`make ${what}`, () => ctx.write(`make ${what}`, "POST", INSTANCES, body));
+    const made = await refused(`make ${what}`, () => ctx.write(`make ${what}`, "POST", INSTANCES, body));
+    await applyInstance(ctx, what, made?.pk);
+    return made;
   }
 
   const differs = (["name", "path", "enabled", "context"] as const).filter(
@@ -116,7 +118,15 @@ async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): 
   );
 
   if (differs.length === 0) {
-    ctx.log(`ok: ${what} is up to date`);
+    if (found.status === "successful") {
+      ctx.log(`ok: ${what} is up to date`);
+      return found;
+    }
+    // A change of the context does not make authentik apply the file again. An instance that a former run left in
+    // `error` stays so until an apply, so the setup applies it now.
+
+    ctx.log(`${what} is up to date, but its status is ${String(found.status)}`);
+    await applyInstance(ctx, what, found.pk);
     return found;
   }
 
@@ -124,7 +134,47 @@ async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): 
   const change = { path: BLUEPRINT_PATH, ...Object.fromEntries(differs.map((field) => [field, body[field]])) };
   const text = `update ${what} (${differs.join(", ")})`;
   await refused(text, () => ctx.write(text, "PATCH", `${INSTANCES}${String(found.pk)}/`, change));
+  await applyInstance(ctx, what, found.pk);
   return found;
+}
+
+const APPLY_WAIT_MS = 60_000;
+const APPLY_STEP_MS = 3_000;
+
+/**
+ * Applies the blueprint instance and waits for the result. Authentik applies a file when the file changes, on an
+ * explicit apply and in its hourly scan, but not when the context changes. So the setup applies it itself, with the
+ * admin token. The agent of a node never does this.
+ */
+async function applyInstance(ctx: Ctx, what: string, pk: Pk | undefined): Promise<void> {
+  const text = `apply ${what}`;
+  const path = `${INSTANCES}${pk === undefined ? "<pk>" : String(pk)}/`;
+  // The apply is a task of the worker: the call answers at once, and the status of the instance changes later. The
+  // time of the last apply tells a new result from the old one.
+  const before = ctx.apply && pk !== undefined ? await guarded(`read ${what}`, () => ctx.call("GET", path)) : undefined;
+  await guarded(text, () => ctx.write(text, "POST", `${path}apply/`));
+  if (!ctx.apply || pk === undefined) return;
+
+  const advice = "Look at the blueprint instance in authentik (Customization, Blueprints)";
+  let status: unknown;
+
+  for (let waited = 0; ; waited += APPLY_STEP_MS) {
+    const read = await guarded(`read ${what}`, () => ctx.call("GET", path));
+    status = read?.status;
+    const fresh = read?.last_applied !== before?.last_applied;
+
+    if (status === "successful" && fresh) {
+      ctx.log(`ok: ${what} is applied`);
+      return;
+    }
+
+    // An error is final only when it comes from this apply. Else the worker may not have run it yet.
+    if ((status === "error" && fresh) || waited >= APPLY_WAIT_MS) break;
+
+    await new Promise((resolve) => setTimeout(resolve, APPLY_STEP_MS));
+  }
+
+  ctx.problems.push(`${what} has the status "${String(status)}" after the apply. ${advice}`);
 }
 
 /**
@@ -418,6 +468,9 @@ export async function ensureUpdaterAccess(ctx: Ctx, settings: Settings, publicUr
   if (ctx.problems.length > before) return {};
 
   const instance = await ensureInstance(ctx, settings, publicUrl);
+  // A failed apply stops the setup before it makes an account or a token. A token made now would be lost with the
+  // error, because only its creation shows the key. The next run applies the instance again.
+  if (ctx.problems.length > before) return instance?.pk !== undefined ? { instance: String(instance.pk) } : {};
   const accountPk = await ensureAccount(ctx, name, checked.account);
   const role = await ensureRole(ctx, name, accountPk, checked.role);
   const targets = await viewTargets(ctx, settings, publicUrl);

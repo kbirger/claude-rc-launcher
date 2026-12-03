@@ -222,6 +222,7 @@ export function fakeAuthentik(
       if (
         collection === "/api/v3/managed/blueprints/" &&
         (method === "POST" || method === "PATCH") &&
+        !item.endsWith("/apply/") &&
         body.path === undefined &&
         body.content === undefined
       )
@@ -239,6 +240,23 @@ export function fakeAuthentik(
 
       const found = items.find((json) => item === `${collection}${json.pk}/`);
       if (found && method === "GET") return Promise.resolve(out(200, found));
+      const applied =
+        collection === "/api/v3/managed/blueprints/" && method === "POST"
+          ? items.find((json) => item === `${collection}${json.pk}/apply/`)
+          : undefined;
+
+      if (applied) {
+        // As in authentik: the apply reads the file with the context. The release file needs `public_url`.
+        const context = (applied.context ?? {}) as Json;
+        const good = typeof context.public_url === "string" && context.public_url !== "";
+        const stamp = { last_applied: `fake-time-${++id}` };
+        Object.assign(
+          applied,
+          good ? { status: "successful", last_applied_hash: "fake-sha512", ...stamp } : { status: "error", ...stamp },
+        );
+        return Promise.resolve(out(200, applied));
+      }
+
       if (found && method === "PATCH") return Promise.resolve(out(200, Object.assign(found, body)));
     }
 

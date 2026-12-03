@@ -128,7 +128,8 @@ describe("the updater access of the sudo setup", () => {
     const [instance] = authentik.collections[INSTANCES];
     Object.assign(instance, { path: "other.yaml", context: { public_url: "https://old.example.com" } });
     const outcome = await setup(authentik, true).run();
-    expect(outcome.changes).toBe(1);
+    // The change of the instance and its apply.
+    expect(outcome.changes).toBe(2);
     expect(instance).toMatchObject({ path: "claude-rc/sudo.yaml", context: { public_url: "https://rc.example.com" } });
   });
 
@@ -161,6 +162,100 @@ describe("the updater access of the sudo setup", () => {
       context: { public_url: "https://rc.example.com", slug: "claude-rc-sudo", admin_group: "ak-clauderc-admins" },
     });
     expect(authentik.writes().some((call) => call.method === "POST" && call.path === INSTANCES)).toBe(false);
+  });
+
+  describe("the apply of the instance", () => {
+    const applies = (authentik: ReturnType<typeof fakeAuthentik>) =>
+      authentik.calls.filter(
+        (call) => call.method === "POST" && call.path.endsWith("/apply/") && call.path.startsWith(INSTANCES),
+      );
+
+    test("a new instance is applied once and ends successful", async () => {
+      const authentik = fakeAuthentik();
+      const outcome = await setup(authentik, true).run();
+      expect(outcome.changes).toBeGreaterThan(0);
+      expect(applies(authentik)).toHaveLength(1);
+      expect(authentik.collections[INSTANCES][0]).toMatchObject({
+        status: "successful",
+        last_applied_hash: "fake-sha512",
+      });
+    });
+
+    test("an instance that authentik made with an empty context is patched, then applied", async () => {
+      const authentik = fakeAuthentik({ autoInstance: true });
+      const outcome = await setup(authentik, true).run();
+      const methods = authentik
+        .writes()
+        .filter((call) => call.path.startsWith(INSTANCES))
+        .map((call) => call.method);
+      expect(methods.slice(0, 2)).toEqual(["PATCH", "POST"]);
+      expect(applies(authentik)).toHaveLength(1);
+      expect(outcome.changes).toBeGreaterThan(0);
+      expect(authentik.collections[INSTANCES][0]).toMatchObject({ status: "successful" });
+    });
+
+    test("an unchanged successful instance is not applied, and counts no change", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      const before = applies(authentik).length;
+      const outcome = await setup(authentik, true).run();
+      expect(applies(authentik)).toHaveLength(before);
+      expect(outcome.changes).toBe(0);
+    });
+
+    test("an unchanged instance in error is applied, so a second run repairs it", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      Object.assign(authentik.collections[INSTANCES][0], { status: "error" });
+      const before = applies(authentik).length;
+      const outcome = await setup(authentik, true).run();
+      expect(applies(authentik)).toHaveLength(before + 1);
+      expect(outcome.changes).toBeGreaterThan(0);
+      expect(authentik.collections[INSTANCES][0]).toMatchObject({ status: "successful" });
+    });
+
+    test("an apply that ends in error is a problem that names the status", async () => {
+      // The fake fails an apply when the context has no public_url. Here the PATCH loses the context, as if
+      // authentik had refused to keep it.
+      const failing = fakeAuthentik({ autoInstance: true });
+      const real = failing.fetch;
+      const patched = ((input: string, init?: RequestInit) => {
+        if (init?.method === "PATCH" && input.includes(INSTANCES) && init.body) {
+          const sent = JSON.parse(init.body as string) as Record<string, unknown>;
+          delete sent.context;
+
+          return real(input, { ...init, body: JSON.stringify(sent) });
+        }
+
+        return real(input, init);
+      }) as typeof fetch;
+      const message = (
+        await rejection(
+          runSetup({
+            url: "https://auth.example.com/",
+            token: "t",
+            apply: true,
+            removeOldHub: false,
+            settings: SUDO,
+            publicUrl: "https://rc.example.com",
+            fetch: patched,
+            log: () => undefined,
+          }),
+        )
+      ).message;
+      expect(message).toContain('status "error"');
+      expect(message).toContain("Customization, Blueprints");
+      // No token was made, so no key is lost.
+      expect(failing.tokens).toHaveLength(0);
+    });
+
+    test("a plan describes the apply and sends none", async () => {
+      const authentik = fakeAuthentik({ autoInstance: true });
+      const plan = setup(authentik, false);
+      await plan.run();
+      expect(plan.log.some((line) => line.startsWith("would apply the blueprint instance"))).toBe(true);
+      expect(authentik.calls.some((call) => call.method === "POST" && call.path.endsWith("/apply/"))).toBe(false);
+    });
   });
 
   test("a missing release file is named, when authentik refuses the instance", async () => {

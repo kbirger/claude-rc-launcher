@@ -987,6 +987,8 @@ async function blueprintCases(
       expect(instance.name === BLUEPRINT_INSTANCE_NAME, `the instance is named ${String(instance.name)}`);
       expect(instance.path === "claude-rc/sudo.yaml", `the instance path is ${String(instance.path)}`);
       expect(instance.enabled === true, "the instance is not enabled");
+      // The setup applies the instance itself, so it is applied now, with no wait for the hourly scan of authentik.
+      expect(instance.status === "successful", `the instance status is ${String(instance.status)}, not successful`);
       const context = instance.context as JsonObject;
       expect(
         context.public_url === PUBLIC_URL &&

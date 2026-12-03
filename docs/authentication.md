@@ -319,7 +319,7 @@ Do this once, on the authentik host. The host must run a node or hub agent that 
 
 The setup makes these objects. A second run changes nothing.
 
-- The blueprint instance `claude-rc sudo`. Its path is `claude-rc/sudo.yaml`. Its context holds `public_url`, `slug` and `admin_group`. If authentik already made an instance for the file, the setup takes it over by its path and sets the context.
+- The blueprint instance `claude-rc sudo`. Its path is `claude-rc/sudo.yaml`. Its context holds `public_url`, `slug` and `admin_group`. If authentik already made an instance for the file, the setup takes it over by its path and sets the context. Authentik does not apply a file again when the context changes. So the setup applies the instance itself after it makes or changes it, and it waits up to 60 seconds for the status `successful`. A run also applies an instance that is not `successful`, so you can run the setup again to repair one. If the apply fails, the setup names the status. Then look at the instance in authentik, under Customization, Blueprints.
 - The service account `<slug>-updater` and a role with the same name.
 - An API token for the account. The setup writes it to the given file with mode 600, or it prints the token once. A later run does not show it again.
 
