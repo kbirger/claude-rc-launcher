@@ -61,6 +61,7 @@ test("words in a subject make no section", () => {
 });
 test("a 'Word: text' line ends a footer", () => {
   const out = notes("fix: a\n\nMANUAL-UPDATE: first.\nNote: second.");
+  expect(out).toContain("### Manual update\n- first.");
   expect(out).not.toContain("second.");
 });
 ```
@@ -96,7 +97,8 @@ In `commit_parsers`, add these three lines after the `^perf` line and before the
 - [ ] **Step 5: Document the footers** in `CLAUDE.md` and `docs/development.md`. State all of these:
   - A breaking commit has a `BREAKING CHANGE:` footer that says what broke and lists the steps.
   - A commit has a `MANUAL-UPDATE:` footer, with the steps, when the web UI must not run the update.
-  - A squash merge keeps the footers in the squash commit message.
+  - The squash message of this repository defaults to the list of commit messages. At the merge, move each footer to the end of the squash message, just before the `Co-authored-by` lines. A footer in the middle takes the following text into the release notes.
+  - A breaking pull request also has `!` in its title.
   - Inside a footer, no line starts with `Word: ` or `Word #`, because that starts a new footer.
 - [ ] **Step 6:** Commit: `feat(release): write breaking and manual update steps into the notes`.
 
@@ -209,7 +211,8 @@ test("combineGates", () => {
   - `"a new target clears the tick"`: tick, change the hub `target` prop, the button is disabled again.
 - [ ] **Step 2:** Run `bun run --cwd web test updategate.component`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-  - In `UpdateBanner`, use `createQueries` over the pending ranges (hub and each node of `node-update`). Disable the query for an undefined range.
+  - In `UpdateBanner`, use `createQueries` over the pending ranges (hub and each node of `node-update`). Enable a query only when `full` is set and the range is defined.
+  - Give these queries `staleTime: 60_000` in place of the one from `releaseNotesQuery`, so a heading that is added on GitHub later takes effect without a reload.
   - Keep ticks in a `$state` record keyed `` `${id}:${from}:${to}` ``. Do not save them.
   - A button is enabled for `open`, or for `review` and `unknown` when its own tick is set. `Update all nodes` needs every needed row tick and no `loading` or `locked` row.
   - For `review` and `locked`, show `NotesList` above the button.
