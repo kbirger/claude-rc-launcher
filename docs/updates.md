@@ -137,7 +137,9 @@ On the authentik host only, the update puts the release file `claude-rc-sudo-blu
 
 1. It downloads the blueprint and `claude-rc-sudo-blueprint.expect.json`. It checks both against `SHA256SUMS`.
 2. If the file in the folder has the same sum, it writes nothing. Otherwise it copies the old file to `/var/lib/claude-rc-launcher/authentik/sudo.yaml.prev`, outside the watched folder. It writes the new file to a dot file and renames it to `sudo.yaml`, with mode 0644.
-3. It reads authentik with the view token every 3 seconds, for up to 90 seconds. The step is `applying-authentik`.
+3. It reads authentik with the view token about every 3 seconds, or less often when authentik is slow. The step is `applying-authentik`. The limit is 90 seconds. It is shorter when the update has already used much time, because the hub stops waiting for a node after 180 seconds. The limit is 150 seconds minus the time that the update has used, but never more than 90 seconds and never less than 5 seconds.
+
+Before step 2, the agent checks the blueprint folder. The folder and every folder above it must belong to root, and group and others must not be able to write them. Authentik applies every file in the folder with system rights, so a user who can write there controls authentik. If the check fails, the `authentik` entry fails and names the folder. The agent writes nothing. Before the first read, the agent also asks authentik who the view token belongs to. If that user is a superuser, the entry fails.
 
 The read-back passes when all of these are true:
 
@@ -188,7 +190,11 @@ Keep these limits in mind:
 - A successful update shows no success message. The banner item disappears and the version text changes.
 - The watchdog can roll back a new hub binary that starts and then fails within its first 30 seconds. The record may
   still say `updated` until the next update.
-- A node that has the sudo helper cannot update to a release that has no `claude-rc-elevate-linux-*` asset. The update fails at the helper download, before the agent changes. A release from before the helper has no such asset. To update to such a release, first run `sudo claude-rc-launcher elevate remove` on the node.
+- A node that has the sudo helper cannot update to a release that has no `claude-rc-elevate-linux-*` asset. The update fails at the helper download, before the agent changes. A release from before the helper has no such asset. The update does not skip the helper, because the helper and the agent must come from the same release. To update to such a release, do these steps on the node:
+  1. Save the values of `/etc/claude-rc/elevate.json` (the issuer, the client id, the approvers and the run-as users), because `remove` deletes the file.
+  2. Run `sudo claude-rc-launcher elevate remove`. It deletes the sudoers file, the configuration and the helper.
+  3. Update the node.
+  4. When you want sudo approval again, run `sudo claude-rc-launcher elevate install ...` with the saved values. Read [The sudo node files](install.md#the-sudo-node-files). Install only works with a release that has the helper.
 - A node that is too old to have the update route needs `claude-rc node update` once.
 - Update the nodes first, then the hub. A node without the event route shows as `error (bad response)` until you
   update it. `claude-rc update --all-nodes` already uses this order.

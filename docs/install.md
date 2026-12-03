@@ -115,6 +115,8 @@ Sudo approval lets a session run one command as root after the owner approves th
 - `/var/lib/claude-rc-elevate/` (mode 700) holds the list of used numbers.
 - `/etc/sudoers.d/claude-rc-elevate` (mode 440) has one line for each session user.
 
+The helper refuses a program or a folder if a user other than root can write it or any folder above it. On a host where `/usr/local` is group-writable (for example `root:staff` with mode 2775 on older Debian), the helper therefore refuses every program under `/usr/local`. Change the mode of the folder, or use a program under `/usr` or `/bin`.
+
 The launcher writes them with one command. Run it as root:
 
 ```sh
