@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -10,6 +11,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -33,7 +35,15 @@ func TestMain(m *testing.M) {
 
 func runSelf(t *testing.T, env []string, args ...string) (string, int) {
 	t.Helper()
+	return runSelfStdin(t, nil, env, args...)
+}
+
+// runSelfStdin is runSelf with a standard input. A non-nil reader makes the
+// child's descriptor 0 a pipe.
+func runSelfStdin(t *testing.T, stdin io.Reader, env []string, args ...string) (string, int) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], args...)
+	cmd.Stdin = stdin
 	cmd.Env = append([]string{"ELEVATE_TEST_AS_MAIN=1"}, env...)
 	out, err := cmd.CombinedOutput()
 	var ee *exec.ExitError
@@ -143,7 +153,8 @@ func startChild(t *testing.T, req Request, target *user.User, parentEnv []string
 		t.Fatal(err)
 	}
 	env := append([]string{"ELEVATE_TEST_START=" + string(reqJSON), "ELEVATE_TEST_TARGET=" + target.Username}, parentEnv...)
-	return runSelf(t, env)
+	// The child's standard input is a pipe, so a test can tell it from /dev/null.
+	return runSelfStdin(t, strings.NewReader("input\n"), env)
 }
 
 // runStartChild is the child side of startChild.
@@ -177,14 +188,26 @@ func printProcess() {
 	cwd, _ := os.Getwd()
 	fmt.Println("CWD:" + cwd)
 	fmt.Printf("UID:%d\n", os.Getuid())
+	if fi, err := os.Stdin.Stat(); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			fmt.Printf("STDIN:%d:%d\n", st.Dev, st.Ino)
+		}
+	}
 	for _, e := range os.Environ() {
 		fmt.Println("ENV:" + e)
 	}
 }
 
 func parsePrinted(out string) (args, envs []string, cwd, uid string) {
+	args, envs, cwd, uid, _ = parsePrintedStdin(out)
+	return
+}
+
+func parsePrintedStdin(out string) (args, envs []string, cwd, uid, stdin string) {
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
 		switch {
+		case strings.HasPrefix(l, "STDIN:"):
+			stdin = l[6:]
 		case strings.HasPrefix(l, "ARG:"):
 			args = append(args, l[4:])
 		case strings.HasPrefix(l, "ENV:"):
@@ -231,7 +254,14 @@ func TestStartApproved(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("code %d, output %q", code, out)
 		}
-		args, envs, gotCwd, uid := parsePrinted(out)
+		args, envs, gotCwd, uid, stdin := parsePrintedStdin(out)
+		var null syscall.Stat_t
+		if err := syscall.Stat("/dev/null", &null); err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf("%d:%d", null.Dev, null.Ino); stdin != want {
+			t.Fatalf("stdin %q, want /dev/null %q", stdin, want)
+		}
 		if want := []string{bin, "__print__", "a b", "--flag=1"}; !reflect.DeepEqual(args, want) {
 			t.Fatalf("argv %v, want %v", args, want)
 		}

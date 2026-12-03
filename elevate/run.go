@@ -98,6 +98,19 @@ func startApproved(req Request, c creds, env []string) error {
 	if err := os.Chdir(req.Cwd); err != nil {
 		return fmt.Errorf("cannot change to %s: %v", req.Cwd, err)
 	}
+	// The approved command must not read the caller's standard input.
+	null, err := syscall.Open("/dev/null", syscall.O_RDONLY, 0)
+	if err != nil {
+		return fmt.Errorf("cannot close standard input: %v", err)
+	}
+	// Dup3 rather than Dup2: linux/arm64 has no dup2 system call.
+	// When descriptor 0 was closed, open returned 0 and there is nothing to copy.
+	if null != 0 {
+		if err := syscall.Dup3(null, 0, 0); err != nil {
+			return fmt.Errorf("cannot close standard input: %v", err)
+		}
+		syscall.Close(null)
+	}
 	if err := syscall.Exec(req.Argv[0], req.Argv, env); err != nil {
 		return fmt.Errorf("cannot run %s: %v", req.Argv[0], err)
 	}
