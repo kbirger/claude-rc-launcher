@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { makeCtx } from "../../src/authentik/ctx";
+import type { ApplyWait } from "../../src/authentik/ctx";
 import { authentikSetupMain } from "../../src/authentik/main";
 import { DEFAULTS, sudoNames } from "../../src/authentik/settings";
 import type { Settings } from "../../src/authentik/settings";
@@ -13,7 +14,7 @@ const SUDO: Settings = { ...DEFAULTS, sudo: true };
 const INSTANCES = "/api/v3/managed/blueprints/";
 const ROLES = "/api/v3/rbac/roles/";
 
-const setup = (fake: ReturnType<typeof fakeAuthentik>, apply: boolean) => {
+const setup = (fake: ReturnType<typeof fakeAuthentik>, apply: boolean, wait?: ApplyWait) => {
   const log: string[] = [];
   return {
     log,
@@ -26,6 +27,7 @@ const setup = (fake: ReturnType<typeof fakeAuthentik>, apply: boolean) => {
         settings: SUDO,
         publicUrl: "https://rc.example.com",
         fetch: fake.fetch,
+        ...(wait ? { wait } : {}),
         log: (line: string) => log.push(line),
       }),
   };
@@ -247,6 +249,42 @@ describe("the updater access of the sudo setup", () => {
       expect(message).toContain("Customization, Blueprints");
       // No token was made, so no key is lost.
       expect(failing.tokens).toHaveLength(0);
+    });
+
+    test("a stale error is not final: the setup waits for the late apply of the worker", async () => {
+      // The apply call answers at once. The instance still shows the old `error` for two more reads.
+      const authentik = fakeAuthentik({ autoInstance: true, applyAfterReads: 3 });
+      const waits: number[] = [];
+      const run = setup(authentik, true, {
+        stepMs: 3000,
+        waitMs: 60000,
+        sleep: (ms) => Promise.resolve(void waits.push(ms)),
+      });
+      const outcome = await run.run();
+      expect(outcome.changes).toBeGreaterThan(0);
+      expect(waits.length).toBeGreaterThanOrEqual(2);
+      expect(waits.every((ms) => ms === 3000)).toBe(true);
+      expect(authentik.collections[INSTANCES][0]).toMatchObject({ status: "successful" });
+    });
+
+    test("a worker that never applies gives a timeout problem, not the stale status", async () => {
+      const authentik = fakeAuthentik({ autoInstance: true, applyAfterReads: Infinity });
+      // The old status is `successful`, so a message that repeats it would mislead.
+      Object.assign(authentik.collections[INSTANCES][0], { status: "successful" });
+      const waits: number[] = [];
+      const run = setup(authentik, true, {
+        stepMs: 3000,
+        waitMs: 9000,
+        sleep: (ms) => Promise.resolve(void waits.push(ms)),
+      });
+      const message = (await rejection(run.run())).message;
+      expect(waits).toEqual([3000, 3000, 3000]);
+      expect(message).toContain("did not apply");
+      expect(message).toContain("within 9 seconds");
+      expect(message).toContain("worker");
+      expect(message).toContain('last status was "successful"');
+      expect(message).not.toContain("after the apply");
+      expect(authentik.tokens).toHaveLength(0);
     });
 
     test("a plan describes the apply and sends none", async () => {

@@ -138,9 +138,6 @@ async function ensureInstance(ctx: Ctx, settings: Settings, publicUrl: string): 
   return found;
 }
 
-const APPLY_WAIT_MS = 60_000;
-const APPLY_STEP_MS = 3_000;
-
 /**
  * Applies the blueprint instance and waits for the result. Authentik applies a file when the file changes, on an
  * explicit apply and in its hourly scan, but not when the context changes. So the setup applies it itself, with the
@@ -155,10 +152,9 @@ async function applyInstance(ctx: Ctx, what: string, pk: Pk | undefined): Promis
   await guarded(text, () => ctx.write(text, "POST", `${path}apply/`));
   if (!ctx.apply || pk === undefined) return;
 
-  const advice = "Look at the blueprint instance in authentik (Customization, Blueprints)";
   let status: unknown;
 
-  for (let waited = 0; ; waited += APPLY_STEP_MS) {
+  for (let waited = 0; ; waited += ctx.wait.stepMs) {
     const read = await guarded(`read ${what}`, () => ctx.call("GET", path));
     status = read?.status;
     const fresh = read?.last_applied !== before?.last_applied;
@@ -169,12 +165,22 @@ async function applyInstance(ctx: Ctx, what: string, pk: Pk | undefined): Promis
     }
 
     // An error is final only when it comes from this apply. Else the worker may not have run it yet.
-    if ((status === "error" && fresh) || waited >= APPLY_WAIT_MS) break;
+    if (status === "error" && fresh) {
+      ctx.problems.push(
+        `${what} has the status "error" after the apply. Look at the blueprint instance in authentik (Customization, Blueprints)`,
+      );
+      return;
+    }
 
-    await new Promise((resolve) => setTimeout(resolve, APPLY_STEP_MS));
+    if (waited >= ctx.wait.waitMs) break;
+
+    await ctx.wait.sleep(ctx.wait.stepMs);
   }
 
-  ctx.problems.push(`${what} has the status "${String(status)}" after the apply. ${advice}`);
+  // No fresh result: the status that was read may be the one from before the apply.
+  ctx.problems.push(
+    `authentik did not apply ${what} within ${Math.round(ctx.wait.waitMs / 1000)} seconds. Check that the authentik worker runs. The last status was "${String(status)}". Look at the blueprint instance in authentik (Customization, Blueprints)`,
+  );
 }
 
 /**

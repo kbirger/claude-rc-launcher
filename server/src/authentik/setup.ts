@@ -7,7 +7,7 @@ import type { AppsResult } from "./apps";
 import { checkBlueprintFolder, realFolderIo } from "./blueprintfolder";
 import type { FolderIo } from "./blueprintfolder";
 import { makeCtx } from "./ctx";
-import type { Json, Pk } from "./ctx";
+import type { ApplyWait, Json, Pk } from "./ctx";
 import { describeBinding, ensureRoles } from "./roles";
 import { DEFAULTS } from "./settings";
 import type { Settings } from "./settings";
@@ -31,6 +31,8 @@ export interface Options {
   folderIo?: FolderIo;
   fetch?: typeof fetch;
   log?: (line: string) => void;
+  /** The wait for the apply of the blueprint instance. Tests make it short. */
+  wait?: ApplyWait;
 }
 
 /** Runs the plan. Throws when a provider, a group, or the user that the plan needs is missing, after it has done what it can. */

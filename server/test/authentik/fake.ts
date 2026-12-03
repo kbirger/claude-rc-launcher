@@ -52,6 +52,11 @@ export function fakeAuthentik(
     blueprintFile?: boolean;
     /** True: authentik has already made an instance for the release file, with no context. */
     autoInstance?: boolean;
+    /**
+     * The worker runs an apply only on the Nth read of the instance after the apply call (default 0: at once).
+     * `Infinity` is a worker that never runs.
+     */
+    applyAfterReads?: number;
   } = {},
 ) {
   let id = 0;
@@ -118,6 +123,20 @@ export function fakeAuthentik(
       names.every((key) => !searchParams.has(key) || json[key] === searchParams.get(key)),
     ),
   });
+  // Applies that the worker has not run yet, by instance: the number of reads that still show the old result.
+  const pendingApplies = new Map<Json, { reads: number }>();
+
+  const settleApply = (instance: Json) => {
+    // As in authentik: the apply reads the file with the context. The release file needs `public_url`.
+    const context = (instance.context ?? {}) as Json;
+    const good = typeof context.public_url === "string" && context.public_url !== "";
+    const stamp = { last_applied: `fake-time-${++id}` };
+    Object.assign(
+      instance,
+      good ? { status: "successful", last_applied_hash: "fake-sha512", ...stamp } : { status: "error", ...stamp },
+    );
+  };
+
   const handle = ((input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(requestUrl(input));
     const method = init?.method ?? "GET";
@@ -239,24 +258,37 @@ export function fakeAuthentik(
       }
 
       const found = items.find((json) => item === `${collection}${json.pk}/`);
-      if (found && method === "GET") return Promise.resolve(out(200, found));
+
+      if (found && method === "GET") {
+        // The worker applies later: the result shows on the Nth read after the apply call.
+        const waiting = pendingApplies.get(found);
+
+        if (waiting !== undefined && --waiting.reads <= 0) {
+          pendingApplies.delete(found);
+          settleApply(found);
+        }
+
+        return Promise.resolve(out(200, found));
+      }
+
       const applied =
         collection === "/api/v3/managed/blueprints/" && method === "POST"
           ? items.find((json) => item === `${collection}${json.pk}/apply/`)
           : undefined;
 
       if (applied) {
-        // As in authentik: the apply reads the file with the context. The release file needs `public_url`.
-        const context = (applied.context ?? {}) as Json;
-        const good = typeof context.public_url === "string" && context.public_url !== "";
-        const stamp = { last_applied: `fake-time-${++id}` };
-        Object.assign(
-          applied,
-          good ? { status: "successful", last_applied_hash: "fake-sha512", ...stamp } : { status: "error", ...stamp },
-        );
+        // Authentik answers at once and a worker task does the apply. `applyAfterReads` delays the result.
+        const reads = opts.applyAfterReads ?? 0;
+
+        if (reads > 0) pendingApplies.set(applied, { reads });
+        else settleApply(applied);
+
         return Promise.resolve(out(200, applied));
       }
 
+      // `last_applied` is `auto_now` in authentik: each save of the instance moves it.
+      if (found && method === "PATCH" && collection === "/api/v3/managed/blueprints/")
+        return Promise.resolve(out(200, Object.assign(found, body, { last_applied: `fake-time-${++id}` })));
       if (found && method === "PATCH") return Promise.resolve(out(200, Object.assign(found, body)));
     }
 
