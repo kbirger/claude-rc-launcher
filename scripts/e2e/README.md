@@ -5,7 +5,7 @@
 `sudo-authentik.ts` tests the whole sudo approval chain with real parts:
 
 1. It starts authentik 2026.8.4 and an `ubuntu:24.04` node in Docker. The stack is in `sudo-compose.yml`.
-2. It runs the real `claude-rc-launcher authentik-setup --sudo --apply` two times. The second run must make no changes.
+2. It runs the real `claude-rc-launcher authentik-setup --sudo --apply` two times. The second run must make no changes. A folder of the script, with the release blueprint, is mounted at `/blueprints/claude-rc` in the authentik containers.
 3. It enrolls a virtual passkey for a test user in headless Chromium.
 4. On the node, the real Go helper builds each request with `claude-rc-elevate request`.
 5. The test user approves the request on the real authentik page with the passkey.
@@ -55,6 +55,8 @@ The script makes all secrets at run time. It gives them to Docker in the environ
 - The hub path. The link of the hub has `code_challenge_method=S256` and the redirect address of the hub. The captured redirect goes to `service.callback` on another origin, as through a proxy. The code exchange checks the state, the nonce and the PKCE verifier. The node gets the ticket, and `claude-rc sudo -- id -un` prints `root`.
 - A request of about 5600 bytes, near the 5632-byte limit, goes through the hub path. The page shows the long argument and its SHA-256, the approval works, and the helper runs `/usr/bin/true` with it.
 - `claude-rc sudo --script` goes through the hub path. The page names the script as `argument 3, below` and shows it as numbered lines, with its size and SHA-256. The approved script runs as root.
+- The blueprint cases run first. The setup made the blueprint instance, the updater token file (mode 600) and the `[authentik_blueprint]` settings. The view token can read the instance and the stage bindings. It cannot write, and it cannot read the provider. `applyBlueprint` runs in the script, with the real disk and the view token, as the agent would run it. It finds the release file applied, with the `last_applied_hash` of authentik and every field of `expect.json`. A release with a changed `show` expression goes into the folder and authentik applies it. The old file is kept. Then the release goes back, so that the approval cases run with the release expressions.
+- After the approval cases, the script changes a stage order by hand. `applyBlueprint` reports it and names the repair command. The script then puts the order back.
 - Before the cases, the published key at `<issuer>jwks/` must be exactly the one key that the setup printed. The node installer reads that address.
 
 If the valid request fails, the cases after it fail too, because a broken setup also gives "no code".
