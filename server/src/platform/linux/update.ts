@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { AuthentikBlueprintSettings } from "../../config";
 import type { RunResult } from "../../shared/runner";
 import {
   CLIENT,
@@ -12,6 +13,8 @@ import {
   UpdateRefused,
 } from "../../updates";
 import type { ClientResult, ComponentResult, ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
+import { applyBlueprint, fetchBlueprint } from "./authentikupdate";
+import type { Blueprint, BlueprintIo } from "./authentikupdate";
 import { fetchHelper, installHelper } from "./elevateupdate";
 
 /** The installed service. The updater works on this layout only. */
@@ -37,6 +40,10 @@ export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered
   runAsync?(args: string[], opts?: { timeoutMs?: number }): Promise<RunResult>;
   /** Starts the watchdog script outside this service, so that it survives the restart. */
   startWatchdog(script: string): void;
+  /** Only on the authentik host: the update then puts the release blueprint there and reads authentik back. */
+  authentik?: AuthentikBlueprintSettings;
+  /** The disk and network of the blueprint step. Needed with `authentik`. */
+  blueprintIo?: BlueprintIo;
 }
 
 export interface FindClientsInput {
@@ -230,11 +237,13 @@ export function createServiceUpdater(
     const clients: ClientResult[] = [];
     let helper: ComponentResult | undefined;
     const withHelper = () => (helper ? { helper } : {});
+    let authentik: ComponentResult | undefined;
+    const withAuthentik = () => (authentik ? { authentik } : {});
 
     const failed = (error: string): UpdateReport => {
       step({ step: "failed", detail: error });
       log(error);
-      return { status: "failed", from, clients, ...withHelper(), error };
+      return { status: "failed", from, clients, ...withHelper(), ...withAuthentik(), error };
     };
 
     const cpu = env.arch === "x64" || env.arch === "arm64" ? env.arch : undefined;
@@ -264,6 +273,22 @@ export function createServiceUpdater(
     } catch (error) {
       if (error instanceof ReleaseError) return failed(error.message);
       throw error;
+    }
+
+    // The authentik blueprint, only on the authentik host. A failure here never stops the update: authentik is not
+    // the agent, so it only shows in the report.
+    let blueprint: Blueprint | undefined;
+    let blueprintError: string | undefined;
+
+    if (env.authentik) {
+      try {
+        blueprint = await fetchBlueprint(env, release);
+        log("downloaded the authentik blueprint; sha256 matches SHA256SUMS");
+      } catch (error) {
+        if (!(error instanceof ReleaseError)) throw error;
+        blueprintError = `the authentik blueprint could not be downloaded: ${error.message}`;
+        log(blueprintError);
+      }
     }
 
     // The client copies, before the helper and the service
@@ -302,6 +327,22 @@ export function createServiceUpdater(
       if (helper.status === "failed") return failed(`the helper update failed: ${helper.error}`);
     }
 
+    // The authentik blueprint, after the helper and before the service. It never fails the update.
+    if (env.authentik) {
+      step({ step: "applying-authentik" });
+
+      try {
+        authentik =
+          blueprint && env.blueprintIo
+            ? await applyBlueprint(env.blueprintIo, env.authentik, blueprint.yaml, blueprint.expect, log)
+            : { status: "failed", error: blueprintError ?? "the authentik blueprint step has no disk and network" };
+      } catch (error) {
+        authentik = { status: "failed", error: message(error) };
+      }
+
+      if (authentik.status === "failed") log(`authentik: ${authentik.error ?? "failed"}`);
+    }
+
     // The service
     if (sha256(env.readFile(SERVICE_BIN)) === sha256(service)) {
       if (clientErrors.length > 0) return failed(`the client update failed: ${clientErrors.join("; ")}`);
@@ -315,6 +356,7 @@ export function createServiceUpdater(
         from,
         clients,
         ...withHelper(),
+        ...withAuthentik(),
       };
     }
 
@@ -346,7 +388,7 @@ export function createServiceUpdater(
       return rollBack(`the watchdog did not start: ${message(error)}`);
     }
 
-    return { status: "restarting", from, to, clients, ...withHelper() };
+    return { status: "restarting", from, to, clients, ...withHelper(), ...withAuthentik() };
   };
 
   return {

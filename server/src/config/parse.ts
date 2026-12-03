@@ -4,7 +4,7 @@ import { DEFAULT_ROLES, isRole, isRoleValue } from "../roles";
 import type { RoleSettings, RoleValue } from "../roles";
 import { HOST_ID_RE } from "../shared/hostid";
 import { validPeer } from "../shared/ipnet";
-import { isObject, Tbl } from "./Tbl";
+import { isAbs, isObject, Tbl } from "./Tbl";
 
 export type HostAuth = { type: "hub_key" } | { type: "secret"; secret: string };
 export interface HostConfig {
@@ -70,6 +70,17 @@ export interface Config {
   stateDir: string; // hub: holds managed hosts. Node: unused (see node.tls.stateDir)
   cliAuth?: CliAuthSettings; // hub: present when CLI login is enabled
   sudo?: SudoSettings; // hub: present when sudo approval is set up
+  authentik?: AuthentikBlueprintSettings; // hub or node: present on the authentik host only
+}
+
+/**
+ * The authentik host: where the update puts the release blueprint, and how it reads authentik back. `folder` holds
+ * `sudo.yaml`. It is the `claude-rc` folder inside the folder that authentik watches. The token only has view rights.
+ */
+export interface AuthentikBlueprintSettings {
+  folder: string;
+  url: string;
+  token: string;
 }
 
 /** The authentik application that signs the sudo requests. Its client has a secret, for the code exchange. */
@@ -204,6 +215,18 @@ function parseSudo(tbl: Tbl): SudoSettings | undefined {
   if (issuer) checkUrl(sudo, "issuer", issuer);
   sudo.finish();
   return issuer && clientId && clientSecret ? { issuer, clientId, clientSecret } : undefined;
+}
+
+function parseAuthentikBlueprint(tbl: Tbl): AuthentikBlueprintSettings | undefined {
+  const table = tbl.table("authentik_blueprint");
+  if (!table) return undefined;
+  const folder = table.str("folder", { req: true });
+  const url = table.str("url", { req: true });
+  const token = table.file("token_file", "secret", { req: true });
+  if (folder && !isAbs(folder)) table.problems.push(`${table.path("folder")} must be an absolute path: ${folder}`);
+  if (url) checkUrl(table, "url", url);
+  table.finish();
+  return folder && isAbs(folder) && url && token ? { folder, url, token: token.trim() } : undefined;
 }
 
 /** `undefined` when `url` is an https origin without a path, query, fragment or credentials. */
@@ -455,6 +478,7 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Con
   const stateDir = (mode === "hub" ? tbl.absStr("state_dir") : undefined) ?? HUB_STATE_DIR;
   const cliAuth = mode === "hub" ? parseCliAuth(tbl) : undefined;
   const sudo = mode === "hub" ? parseSudo(tbl) : undefined;
+  const authentik = parseAuthentikBlueprint(tbl);
   const hosts = mode === "hub" ? parseHosts(tbl) : [];
   const ua = mode === "hub" ? tbl.table("user_auth") : undefined;
   if (mode === "hub" && !ua) problems.push("user_auth is required");
@@ -560,6 +584,7 @@ export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Con
     ...(node ? { node } : {}),
     ...(cliAuth ? { cliAuth } : {}),
     ...(sudo ? { sudo } : {}),
+    ...(authentik ? { authentik } : {}),
     stateDir,
     hosts,
   };

@@ -8,6 +8,15 @@ import { VERSION } from "../../../src/shared/version";
 import { defined } from "../../support";
 
 describe("realUpdateEnv", () => {
+  test("the authentik settings and the blueprint io are there only on the authentik host", () => {
+    const settings = { folder: "/opt/ak/claude-rc", url: "https://auth.example.com", token: "t" };
+    const host = realUpdateEnv({ serviceHome: "/root", scope: "system", authentik: settings });
+    expect(host.authentik).toEqual(settings);
+    expect(host.blueprintIo).toBeDefined();
+    const other = realUpdateEnv({ serviceHome: "/root", scope: "system" });
+    expect("authentik" in other).toBe(false);
+    expect("blueprintIo" in other).toBe(false);
+  });
   test("fills every field from the process and the configuration", () => {
     const env = realUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
     expect(env.homes).toEqual(["/home/svc", "/root"]);

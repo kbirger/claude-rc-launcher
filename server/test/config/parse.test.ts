@@ -495,3 +495,48 @@ describe("hub [sudo]", () => {
     expect(problems({ ...node, sudo: {} })).toContain("sudo is not allowed in node mode");
   });
 });
+
+describe("[authentik_blueprint]", () => {
+  const table = (record: Record<string, unknown> = {}) => ({
+    ...base(),
+    authentik_blueprint: {
+      folder: "/opt/authentik/blueprints/claude-rc",
+      url: "https://auth.example.com",
+      token_file: "updater.token",
+      ...record,
+    },
+  });
+  const node = { mode: "node", tls: { names: ["n"] }, node_auth: { secret: [{ sha256: "a".repeat(64) }] } };
+
+  test("absent means the node does not touch authentik", () => {
+    expect(parseConfig(base(), io, linux).authentik).toBeUndefined();
+  });
+  test("parses the folder, the url and the token from the file", () => {
+    expect(parseConfig(table(), io, linux).authentik).toEqual({
+      folder: "/opt/authentik/blueprints/claude-rc",
+      url: "https://auth.example.com",
+      token: "x".repeat(40),
+    });
+  });
+  test("it is allowed in node mode", () => {
+    const record = table().authentik_blueprint;
+    expect(parseConfig({ ...node, authentik_blueprint: record }, io, linux).authentik?.url).toBe(
+      "https://auth.example.com",
+    );
+  });
+  test("a relative folder is a problem", () => {
+    expect(problems(table({ folder: "blueprints/claude-rc" }))).toContain(
+      "authentik_blueprint.folder must be an absolute path",
+    );
+  });
+  test("every key is required", () => {
+    for (const key of ["folder", "url", "token_file"]) {
+      const record: Record<string, unknown> = { ...table().authentik_blueprint };
+      Reflect.deleteProperty(record, key);
+      expect(problems({ ...base(), authentik_blueprint: record })).toContain(`authentik_blueprint.${key} is required`);
+    }
+  });
+  test("an unknown key is a problem", () => {
+    expect(problems(table({ extra: 1 }))).toContain("unknown key authentik_blueprint.extra");
+  });
+});
