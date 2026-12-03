@@ -56,6 +56,15 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `instance.install_skill` | `true` | The node puts the `ssh-access` skill into the home of each user that its instances run as. Set `false` to turn this off. See [SSH delegation](ssh-delegation.md#the-ssh-access-skill) |
 | `instance.name_prefix` | empty | Prefix for the default `--name`. Names must match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$` |
 
+The table `[authentik_blueprint]` is for the authentik host only. `authentik-setup --sudo --apply` prints it. Read [Keep the sudo objects in step with the release](authentication.md#keep-the-sudo-objects-in-step-with-the-release). An example:
+
+```toml
+[authentik_blueprint]
+folder = "/opt/claude-rc/authentik-blueprints"
+url = "https://auth.example.com"
+token_file = "/etc/claude-rc/authentik-updater.token"
+```
+
 Sudo approval needs `public_url`. Authentik sends the browser back to `public_url/sudo/callback`, so that address is the only redirect address of the sudo application. Without the `[sudo]` table, the hub is not set up for sudo. It refuses every sudo request with the text `sudo approval is not set up on the hub`.
 
 The default does not contain `--no-create-session-in-dir`. A server that starts with this flag refuses to restart while its folder has a recoverable session.
