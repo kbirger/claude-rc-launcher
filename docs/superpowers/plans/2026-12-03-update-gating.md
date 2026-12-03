@@ -66,6 +66,19 @@ test("a 'Word: text' line ends a footer", () => {
 });
 ```
 
+Also add the squash shape that GitHub makes:
+
+```ts
+test("a footer in a squash message ends where the next commit starts", () => {
+  const out = notes(
+    "feat: a (#9)\n\n* feat: a\n\nBREAKING CHANGE: move it.\n\nMANUAL-UPDATE: run it.\n\n* docs: later\n\n---------\n\nCo-authored-by: X <x@y>",
+  );
+  expect(out).toContain("### Breaking changes\n- move it.\n\n### Manual update\n- run it.\n");
+  expect(out).not.toContain("docs: later");
+  expect(out).not.toContain("---");
+});
+```
+
 - [ ] **Step 2:** Run `bun test server/test/cliff.test.ts`. Expected: the new tests fail, except the subject test.
 - [ ] **Step 3: Change `cliff.toml`.** This was tried with git-cliff 2.14.2. Put this at the start of `body`, before the `{% for group` loop:
 
@@ -73,14 +86,14 @@ test("a 'Word: text' line ends a footer", () => {
 {% set breaking = commits | filter(attribute="breaking", value=true) %}\
 {% if breaking %}### Breaking changes
 {% for commit in breaking %}\
-- {{ commit.breaking_description | indent(prefix="  ") }}
+- {{ commit.breaking_description | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
 {% endfor %}
 {% endif %}\
 {% set_global manual = [] %}\
 {% for commit in commits %}{% for footer in commit.footers %}{% if footer.token | upper == "MANUAL-UPDATE" %}{% set_global manual = manual | concat(with=footer.value) %}{% endif %}{% endfor %}{% endfor %}\
 {% if manual %}### Manual update
 {% for step in manual %}\
-- {{ step | indent(prefix="  ") }}
+- {{ step | split(pat="\n\n* ") | first | split(pat="\n---------") | first | trim | indent(prefix="  ") }}
 {% endfor %}
 {% endif %}\
 ```
@@ -97,9 +110,8 @@ In `commit_parsers`, add these three lines after the `^perf` line and before the
 - [ ] **Step 5: Document the footers** in `CLAUDE.md` and `docs/development.md`. State all of these:
   - A breaking commit has a `BREAKING CHANGE:` footer that says what broke and lists the steps.
   - A commit has a `MANUAL-UPDATE:` footer, with the steps, when the web UI must not run the update.
-  - The squash message of this repository defaults to the list of commit messages. At the merge, move each footer to the end of the squash message, just before the `Co-authored-by` lines. A footer in the middle takes the following text into the release notes.
+  - The footer text ends at a blank line followed by `* `, so steps use numbered or `-` lists.
   - A breaking pull request also has `!` in its title.
-  - Inside a footer, no line starts with `Word: ` or `Word #`, because that starts a new footer.
 - [ ] **Step 6:** Commit: `feat(release): write breaking and manual update steps into the notes`.
 
 ### Task 2: Server flags
