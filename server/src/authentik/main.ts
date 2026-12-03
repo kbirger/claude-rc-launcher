@@ -42,12 +42,20 @@ function printUpdater(updater: UpdaterResult, parsed: Parsed): void {
   const tokenFile = parsed.updaterTokenFile ?? DEFAULT_TOKEN_FILE;
 
   if (updater.token) {
-    if (parsed.updaterTokenFile)
-      console.log(`The updater token file ${tokenFile}: ${writeSecret(tokenFile, updater.token, true)}`);
-    else
+    const shown = (reason: string) => {
       console.log(
-        `\nThe API token of the updater (shown once, keep it in ${tokenFile} with mode 600, owned by root):\n${updater.token}`,
+        `\n${reason}\nThe API token of the updater (shown once, keep it in ${tokenFile} with mode 600, owned by root):\n${updater.token}`,
       );
+    };
+
+    if (parsed.updaterTokenFile) {
+      try {
+        console.log(`The updater token file ${tokenFile}: ${writeSecret(tokenFile, updater.token, true)}`);
+      } catch (error) {
+        // The key cannot be read again later, so it must not be lost with the write error.
+        shown(`The updater token file ${tokenFile} could not be written: ${(error as Error).message}.`);
+      }
+    } else shown("No --updater-token-file was given.");
   } else console.log("The updater token already exists, so it is not shown again.");
 
   console.log(

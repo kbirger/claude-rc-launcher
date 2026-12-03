@@ -43,6 +43,17 @@ export class ApiError extends Error {
   }
 }
 
+/** Runs one API step. On 403, it names the object, because the token then lacks the rights of an admin. */
+export async function guarded<Value>(what: string, step: () => Promise<Value>): Promise<Value> {
+  try {
+    return await step();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403)
+      throw new Error(`authentik answered 403 to "${what}": the token needs admin rights in authentik`);
+    throw error;
+  }
+}
+
 export interface CtxOptions {
   url: string;
   token: string;

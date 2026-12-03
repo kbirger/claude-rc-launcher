@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { ensureApplication, sameRedirects, scopeMappingPk } from "./apps";
 import type { Redirect } from "./apps";
-import { ApiError } from "./ctx";
+import { guarded } from "./ctx";
 import type { Ctx, Json, Pk } from "./ctx";
 // Text imports, so that the expressions are in the compiled binary.
 import CHECK from "./expressions/check.py" with { type: "text" };
@@ -45,17 +45,6 @@ export function jwkFingerprint(jwk: Pick<Jwk, "crv" | "kty" | "x" | "y">): strin
 
 /** The nodes pin this key. A short life would make every node stop working at the end of it. */
 const KEY_VALIDITY_DAYS = 3650;
-
-/** Runs one API step. On 403, it names the object, because the token then lacks the rights of an admin. */
-async function guarded<Value>(what: string, step: () => Promise<Value>): Promise<Value> {
-  try {
-    return await step();
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 403)
-      throw new Error(`authentik answered 403 to "${what}": the token needs admin rights in authentik`);
-    throw error;
-  }
-}
 
 const isPk = (pk: Pk | undefined): pk is Pk => pk !== undefined;
 

@@ -3,6 +3,7 @@
  * run them. The setup runs them after it has made the objects, and the update of a node runs them with its view token.
  * A blueprint states what must exist. These checks state what must not exist.
  */
+import { ApiError } from "./ctx";
 import type { Ctx, Json, Pk } from "./ctx";
 import { describeBinding } from "./roles";
 import type { sudoNames } from "./settings";
@@ -27,6 +28,16 @@ export const policyTarget = (json: Json): Pk | undefined => {
   const pointer = json.policybindingmodel_ptr_id;
   return typeof pointer === "string" ? pointer : json.pk;
 };
+
+/** The application by its slug. `undefined` when authentik answers 404, which it also does for an object the caller may not view. */
+async function readApplication(ctx: Ctx, slug: string): Promise<Json | undefined> {
+  try {
+    return await ctx.call("GET", `/api/v3/core/applications/${slug}/`);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return undefined;
+    throw error;
+  }
+}
 
 export interface StructureOptions {
   /**
@@ -92,7 +103,11 @@ export async function sudoStructureProblems(
     }
   }
 
-  const app = await ctx.find("/api/v3/core/applications/?superuser_full_list=true", "slug", names.application);
+  // By slug, not from the list: authentik lists an application only for a caller that may open it, and a view token
+  // that is not a superuser may not. The object right is enough to read it.
+  const app = await readApplication(ctx, names.application);
+  if (!options.plan && !flow) problems.push(`flow not found: ${names.flow}`);
+  if (!options.plan && !app) problems.push(`application not found: ${names.application}`);
 
   if (app?.pk !== undefined) {
     const group = options.adminGroup
@@ -102,7 +117,7 @@ export async function sudoStructureProblems(
     for (const json of await targeting(ctx, POLICY_BINDINGS, app.pk)) {
       const allowed = options.adminGroup
         ? group?.pk !== undefined && json.group === group.pk
-        : json.group !== undefined;
+        : typeof json.group === "string";
       if (!allowed)
         problems.push(
           `"${names.application}" has a binding for ${describeBinding(json, `the group ${options.adminGroup ?? "of the admins"}`)}. Only the admin role group may approve sudo, so remove it in authentik`,

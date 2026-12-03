@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULTS } from "../../src/authentik/settings";
+import { makeCtx } from "../../src/authentik/ctx";
+import { authentikSetupMain } from "../../src/authentik/main";
+import { DEFAULTS, sudoNames } from "../../src/authentik/settings";
 import type { Settings } from "../../src/authentik/settings";
 import { runSetup } from "../../src/authentik/setup";
-import { defined } from "../support";
+import { sudoStructureProblems } from "../../src/authentik/sudochecks";
+import { defined, rejection } from "../support";
 import { fakeAuthentik } from "./fake";
 
 const SUDO: Settings = { ...DEFAULTS, sudo: true };
@@ -42,7 +45,7 @@ describe("the updater access of the sudo setup", () => {
 
     const account = defined(authentik.users.find((json) => json.username === "claude-rc-sudo-updater"));
     const role = defined(authentik.collections[ROLES].find((json) => json.name === "claude-rc-sudo-updater"));
-    expect(role.users).toEqual([account.pk]);
+    expect(account.roles).toEqual([role.pk]);
 
     const [token] = authentik.tokens;
     expect(token).toMatchObject({ intent: "api", user: account.pk, expiring: false });
@@ -59,7 +62,8 @@ describe("the updater access of the sudo setup", () => {
 
     expect(authentik.grants.every((grant) => grant.role === role.pk)).toBe(true);
     expect(authentik.grants.every((grant) => /^[a-z_]+\.view_[a-z]+$/.test(grant.permission))).toBe(true);
-    const byModel = (model: string) => authentik.grants.filter((grant) => grant.model === model).length;
+    const byModel = (model: string) =>
+      authentik.grants.filter((grant) => grant.model === model && !grant.global).length;
     expect(byModel("authentik_flows.flowstagebinding")).toBe(2);
     expect(byModel("authentik_flows.flow")).toBe(1);
     expect(byModel("authentik_stages_prompt.prompt")).toBe(2);
@@ -70,7 +74,12 @@ describe("the updater access of the sudo setup", () => {
     expect(byModel("authentik_policies.policybinding")).toBe(1);
     expect(byModel("authentik_core.group")).toBe(1);
     expect(byModel("authentik_blueprints.blueprintinstance")).toBe(1);
-    expect(authentik.grants).toHaveLength(12);
+    expect(authentik.grants.filter((grant) => !grant.global)).toHaveLength(12);
+    // The two rights on a whole model, so that the checks of the update see bindings that nobody granted.
+    expect(authentik.grants.filter((grant) => grant.global).map((grant) => grant.permission)).toEqual([
+      "authentik_flows.view_flowstagebinding",
+      "authentik_policies.view_policybinding",
+    ]);
 
     const group = defined(authentik.groups.find((json) => json.name === DEFAULTS.adminGroup));
     expect(authentik.grants.find((grant) => grant.model === "authentik_core.group")?.object_pk).toBe(String(group.pk));
@@ -136,5 +145,136 @@ describe("the updater access of the sudo setup", () => {
     });
     expect(outcome.updater).toBeUndefined();
     expect(authentik.tokens).toHaveLength(0);
+  });
+
+  test("the instance that authentik made for the release file is taken over, not doubled", async () => {
+    const authentik = fakeAuthentik({ autoInstance: true });
+    const [auto] = authentik.collections[INSTANCES];
+    const outcome = await setup(authentik, true).run();
+
+    expect(authentik.collections[INSTANCES]).toHaveLength(1);
+    expect(outcome.updater?.instance).toBe(String(auto.pk));
+    expect(auto).toMatchObject({
+      name: "claude-rc sudo",
+      path: "claude-rc/sudo.yaml",
+      context: { public_url: "https://rc.example.com", slug: "claude-rc-sudo", admin_group: "ak-clauderc-admins" },
+    });
+    expect(authentik.writes().some((call) => call.method === "POST" && call.path === INSTANCES)).toBe(false);
+  });
+
+  test("a missing release file is named, when authentik refuses the instance", async () => {
+    const authentik = fakeAuthentik({ blueprintFile: false });
+    const run = setup(authentik, true);
+    const message = (await rejection(run.run())).message;
+    expect(message).toContain("claude-rc-sudo-blueprint.yaml");
+    expect(message).toContain("claude-rc/sudo.yaml");
+    expect(authentik.collections[INSTANCES]).toHaveLength(0);
+  });
+
+  describe("the checks as the view token", () => {
+    const names = sudoNames("claude-rc-sudo");
+    const asViewer = (authentik: ReturnType<typeof fakeAuthentik>) =>
+      makeCtx({
+        url: "https://auth.example.com",
+        token: String(authentik.tokens[0].key),
+        apply: false,
+        fetch: authentik.fetch,
+        log: () => undefined,
+      });
+
+    const addStrays = (authentik: ReturnType<typeof fakeAuthentik>) => {
+      const flow = defined(authentik.flows.find((json) => json.slug === "claude-rc-sudo-authorization"));
+      const stages = authentik.collections["/api/v3/stages/prompt/stages/"];
+      const bindings = authentik.collections["/api/v3/flows/bindings/"];
+      const promptStage = defined(stages.find((json) => json.name === "claude-rc-sudo prompt"));
+      const promptBinding = defined(bindings.find((json) => json.stage === promptStage.pk));
+      bindings.push({ pk: "extra", policybindingmodel_ptr_id: "pbm-x", target: flow.pk, stage: "other", order: 5 });
+      authentik.bindings.push({
+        pk: "on-stage",
+        target: String(promptBinding.policybindingmodel_ptr_id),
+        policy: "p2",
+        policy_obj: { name: "skip the prompt" },
+      });
+    };
+
+    test("it finds an extra stage binding and a policy on a stage binding that were added by hand", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      expect(await sudoStructureProblems(asViewer(authentik), names)).toEqual([]);
+
+      addStrays(authentik);
+      const problems = (await sudoStructureProblems(asViewer(authentik), names)).join("; ");
+      expect(problems).toContain("has another stage");
+      expect(problems).toContain("has a policy binding for the policy skip the prompt");
+      expect(
+        authentik.calls.filter((call) => call.auth === `Bearer ${String(authentik.tokens[0].key)}`),
+      ).not.toHaveLength(0);
+    });
+
+    test("without the two rights on the whole model, the same token would not see them", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      addStrays(authentik);
+      const kept = authentik.grants.filter((grant) => !grant.global);
+      authentik.grants.splice(0, authentik.grants.length, ...kept);
+      expect(await sudoStructureProblems(asViewer(authentik), names)).toEqual([]);
+    });
+
+    test("the application is found by its slug, and a missing one is a problem", async () => {
+      const authentik = fakeAuthentik();
+      await setup(authentik, true).run();
+      authentik.bindings.push({
+        pk: "stray",
+        target: defined(authentik.apps.find((json) => json.slug === "claude-rc-sudo")).pk,
+        policy: "p1",
+      });
+      expect((await sudoStructureProblems(asViewer(authentik), names)).join("; ")).toContain(
+        '"claude-rc-sudo" has a binding for',
+      );
+
+      authentik.apps.splice(
+        authentik.apps.findIndex((json) => json.slug === "claude-rc-sudo"),
+        1,
+      );
+      expect(await sudoStructureProblems(asViewer(authentik), names)).toContain(
+        "application not found: claude-rc-sudo",
+      );
+      expect(await sudoStructureProblems(asViewer(authentik), names, { plan: true })).toEqual([]);
+    });
+  });
+
+  test("a token of the name that belongs to another account is reported, not reused", async () => {
+    const authentik = fakeAuthentik();
+    authentik.tokens.push({ pk: "t", identifier: "claude-rc-sudo-updater", intent: "api", user: 7, key: "other" });
+    expect((await rejection(setup(authentik, true).run())).message).toContain("does not belong to the service account");
+  });
+
+  test("a token file that cannot be written does not lose the key", async () => {
+    const authentik = fakeAuthentik();
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (line: unknown) => void lines.push(String(line));
+
+    try {
+      const code = await authentikSetupMain(
+        [
+          "--public-url",
+          "https://rc.example.com",
+          "--sudo",
+          "--apply",
+          "--updater-token-file",
+          "/nonexistent-dir/updater.token",
+        ],
+        { AUTHENTIK_URL: "https://auth.example.com", AUTHENTIK_TOKEN: "sekret-token" },
+        authentik.fetch,
+      );
+      expect(code).toBe(0);
+    } finally {
+      console.log = original;
+    }
+
+    const output = lines.join("\n");
+    expect(output).toContain("could not be written");
+    expect(output).toContain(String(authentik.tokens[0].key));
   });
 });

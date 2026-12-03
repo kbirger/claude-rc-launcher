@@ -48,6 +48,10 @@ export function fakeAuthentik(
     rejectProviders?: boolean;
     /** A write to a path that starts with one of these gets 403, as for a token without admin rights. */
     forbid?: string[];
+    /** False: the release blueprint file is not in the watched folder, so a blueprint instance with a path is refused. */
+    blueprintFile?: boolean;
+    /** True: authentik has already made an instance for the release file, with no context. */
+    autoInstance?: boolean;
   } = {},
 ) {
   let id = 0;
@@ -93,8 +97,18 @@ export function fakeAuthentik(
   };
   // The service account, its tokens and the object permissions of the roles.
   const tokens: Json[] = [];
-  const grants: { role: string; model: string; object_pk: string; permission: string }[] = [];
+  const grants: { role: string; model: string; object_pk: string; permission: string; global: boolean }[] = [];
   let userPk = 200;
+  if (opts.autoInstance)
+    // Authentik makes this instance itself when the release file lands in the watched folder. It has no context.
+    collections["/api/v3/managed/blueprints/"].push({
+      pk: uuid(),
+      name: "claude-rc-launcher sudo approval",
+      path: "claude-rc/sudo.yaml",
+      context: {},
+      enabled: true,
+      status: "error",
+    });
 
   const list = (items: Json[], searchParams: URLSearchParams, key: string) => ({
     results: items.filter((json) => !searchParams.has(key) || json[key] === searchParams.get(key)),
@@ -104,7 +118,7 @@ export function fakeAuthentik(
       names.every((key) => !searchParams.has(key) || json[key] === searchParams.get(key)),
     ),
   });
-  const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+  const handle = ((input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(requestUrl(input));
     const method = init?.method ?? "GET";
     const sent = init?.body ? (JSON.parse(init.body as string) as Json) : undefined;
@@ -126,6 +140,8 @@ export function fakeAuthentik(
     if (role && method === "POST") {
       const members = role.users ?? [];
       role.users = [...members, body.pk];
+      const member = users.find((json) => json.pk === body.pk);
+      if (member) member.roles = [...((member.roles as unknown[] | undefined) ?? []), role.pk];
       return Promise.resolve(out(204));
     }
 
@@ -154,22 +170,36 @@ export function fakeAuthentik(
     const assign = /^\/api\/v3\/rbac\/permissions\/assigned_by_roles\/([^/]+)\/assign\/$/.exec(item);
 
     if (assign && method === "POST") {
-      for (const permission of body.permissions as string[])
-        grants.push({ role: assign[1], model: String(body.model), object_pk: String(body.object_pk), permission });
+      for (const permission of body.permissions as string[]) {
+        // No model and no object: a right on the whole model, such as `authentik_flows.view_flowstagebinding`.
+        const [appLabel, codename] = permission.split(".");
+        const whole = body.model === undefined;
+        grants.push({
+          role: assign[1],
+          model: whole ? `${appLabel}.${codename.replace(/^view_/, "")}` : String(body.model),
+          object_pk: whole ? "" : String(body.object_pk),
+          permission,
+          global: whole,
+        });
+      }
+
       return Promise.resolve(out(204));
     }
 
     if (item === "/api/v3/rbac/permissions/assigned_by_roles/" && method === "GET") {
+      const whole = !url.searchParams.has("object_pk");
       const found = grants.filter(
         (grant) =>
-          grant.model === url.searchParams.get("model") && grant.object_pk === url.searchParams.get("object_pk"),
+          grant.model === url.searchParams.get("model") &&
+          grant.global === whole &&
+          (whole || grant.object_pk === url.searchParams.get("object_pk")),
       );
       const roles = [...new Set(found.map((grant) => grant.role))];
       return Promise.resolve(
         out(200, {
           results: roles.map((roleId) => ({
             role_pk: roleId,
-            object_permissions: found
+            [whole ? "model_permissions" : "object_permissions"]: found
               .filter((grant) => grant.role === roleId)
               .map((grant) => ({ codename: grant.permission.split(".")[1] })),
           })),
@@ -181,6 +211,13 @@ export function fakeAuthentik(
 
     if (collection) {
       const items = collections[collection];
+      if (
+        collection === "/api/v3/managed/blueprints/" &&
+        (method === "POST" || method === "PATCH") &&
+        body.path !== undefined &&
+        opts.blueprintFile === false
+      )
+        return Promise.resolve(out(400, { path: ["Blueprint file does not exist"] }));
       if (item === collection && method === "GET")
         return Promise.resolve(out(200, listBy(items, url.searchParams, ["name", "target"])));
 
@@ -321,15 +358,64 @@ export function fakeAuthentik(
     const bm = bindings.find((json) => item === `/api/v3/policies/bindings/${String(json.pk)}/`);
     if (bm && method === "PATCH") return Promise.resolve(out(200, Object.assign(bm, body)));
 
+    const userItem = /^\/api\/v3\/core\/users\/(\d+)\/$/.exec(item);
+    const account = userItem ? users.find((json) => String(json.pk) === userItem[1]) : undefined;
+    if (account && method === "GET") return Promise.resolve(out(200, account));
     if (item === "/api/v3/core/users/" && method === "GET")
       return Promise.resolve(out(200, list(users, url.searchParams, "username")));
     if (item === "/api/v3/core/applications/" && method === "GET")
       return Promise.resolve(out(200, list(apps, url.searchParams, "slug")));
     const am = apps.find((json) => item === `/api/v3/core/applications/${json.slug}/`);
-    if (am && method === "PATCH") return Promise.resolve(out(200, Object.assign(am, body)));
+    if (am && method === "GET") return Promise.resolve(out(200, am));
     if (am && method === "PATCH") return Promise.resolve(out(200, Object.assign(am, body)));
     if (am && method === "DELETE") return Promise.resolve((apps.splice(apps.indexOf(am), 1), out(204)));
     return Promise.resolve(out(404, { detail: `no route ${method} ${item}` }));
+  }) as unknown as typeof globalThis.fetch;
+
+  // The models of the objects that a view token reads. Authentik shows such a caller only the objects that its roles may view.
+  const MODELS: Record<string, string> = {
+    "/api/v3/flows/instances/": "authentik_flows.flow",
+    "/api/v3/flows/bindings/": "authentik_flows.flowstagebinding",
+    "/api/v3/policies/bindings/": "authentik_policies.policybinding",
+    "/api/v3/core/applications/": "authentik_core.application",
+    "/api/v3/core/groups/": "authentik_core.group",
+    "/api/v3/stages/authenticator/validate/": "authentik_stages_authenticator_validate.authenticatorvalidatestage",
+    "/api/v3/stages/prompt/prompts/": "authentik_stages_prompt.prompt",
+    "/api/v3/stages/prompt/stages/": "authentik_stages_prompt.promptstage",
+    "/api/v3/policies/expression/": "authentik_policies_expression.expressionpolicy",
+    "/api/v3/managed/blueprints/": "authentik_blueprints.blueprintinstance",
+  };
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await handle(input, init);
+    const bearer = new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "");
+    const token = tokens.find((json) => json.key === bearer);
+    if (!token || response.status !== 200 || (init?.method ?? "GET") !== "GET") return response;
+
+    const path = new URL(requestUrl(input)).pathname;
+    const prefix = Object.keys(MODELS).find((candidate) => path.startsWith(candidate));
+    if (!prefix) return response;
+
+    // The roles of the token's account. The assignment of rights is read from the grants of those roles.
+    const roleIds = collections["/api/v3/rbac/roles/"]
+      .filter((json) => json.users?.includes(token.user))
+      .map((json) => json.pk);
+    const model = MODELS[prefix];
+    const permission = `view_${model.split(".")[1]}`;
+    const visible = (json: Json) =>
+      grants.some(
+        (grant) =>
+          roleIds.includes(grant.role) &&
+          grant.model === model &&
+          grant.permission.endsWith(`.${permission}`) &&
+          (grant.global || grant.object_pk === String(json.pk)),
+      );
+    const data = (await response.json()) as Json;
+
+    if (Array.isArray(data.results))
+      return new Response(JSON.stringify({ ...data, results: data.results.filter(visible) }), { status: 200 });
+    return visible(data)
+      ? new Response(JSON.stringify(data), { status: 200 })
+      : new Response(JSON.stringify({ detail: "Not found." }), { status: 404 });
   }) as unknown as typeof globalThis.fetch;
   return {
     fetch,
