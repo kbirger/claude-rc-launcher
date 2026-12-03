@@ -5,10 +5,12 @@
   import type { HostInfo } from "../hosts";
   import UpdateBanner from "./UpdateBanner.svelte";
 
-  let { hosts }: { hosts: HostInfo[] } = $props();
+  import type { UpdateEntry } from "./api";
+
+  let { hosts, updates = [] }: { hosts: HostInfo[]; updates?: UpdateEntry[] } = $props();
   const client = createQueryClient();
 </script>
 
 <QueryClientProvider {client}>
-  <UpdateBanner full {hosts} updates={[]} latestError={false} />
+  <UpdateBanner full {hosts} {updates} latestError={false} />
 </QueryClientProvider>

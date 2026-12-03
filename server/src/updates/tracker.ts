@@ -135,7 +135,20 @@ export function createUpdateTracker(options: {
         });
       if (report.status === "clients-only")
         return settle(host, { status: "updated", ...(report.to !== undefined ? { to: report.to } : {}), ...warning });
-      if (host === "local") return;
+
+      if (host === "local") {
+        // The hub restarts: keep the warning on the running entry, `reconcileHub` settles it in the next process.
+        const token = tokens.get(host);
+        if (warning.warning === undefined || token === undefined) return;
+        const cur = current(host);
+        if (cur?.status !== "running") return;
+        await options.record.setIf(
+          { ...cur, ...warning },
+          (latest) => tokens.get(host) === token && latest?.status === "running",
+        );
+        return;
+      }
+
       void waitForNode(host, report, tokens.get(host) ?? 0, warning).catch((error: unknown) => {
         console.error(`update wait for ${host} failed: ${error instanceof Error ? error.message : String(error)}`);
       });
