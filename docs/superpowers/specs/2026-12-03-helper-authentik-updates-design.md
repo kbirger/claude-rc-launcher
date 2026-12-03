@@ -141,7 +141,7 @@ In the update, on the authentik host only:
 - Otherwise copy the old file to a `.prev` file outside the watched folder, for example under `/var/lib/claude-rc-launcher/`. A `.prev` inside the folder would be applied as a blueprint. Then write the new file to a temporary dot file in the same folder and rename it over `sudo.yaml`, mode `0644`, owner root.
 - Read back, for up to 90 seconds, with the view token. New step `applying-authentik`. The read-back has three parts:
   - The blueprint instance: its `status` is successful and its last applied hash belongs to the new file. Authentik's task log always says "finished without errors", so only the instance status counts.
-  - The three expression values, compared with the text in the downloaded blueprint, not with `SUDO_EXPRESSIONS` of the running agent, which is the old release.
+  - Every field that the downloaded blueprint sets on an object that the view token can read, compared with the value in the file: the three expressions, the stages, the prompt fields, the flow, its stage bindings and their order, the application and its admin binding. The provider is left out, because the token has no right on it. The values come from the downloaded file, not from `SUDO_EXPRESSIONS` of the running agent, which is the old release. This part also runs when the file did not change, so it finds a hand edit.
   - The read-only safety checks of `sudo.ts`: no extra stage on the flow, no policy on the flow or on a stage binding.
 - If all three parts pass, log `authentik matches the release`.
 - If they do not match in time, or a check fails, the update goes on with the agent, and the report marks authentik as `failed` with the reason. The Updates page shows it in the error color. The agent does not put the old file back by itself, because the new file is a verified release file and a mismatch means authentik did not apply it.
@@ -150,7 +150,8 @@ In the update, on the authentik host only:
 Which source wins (my call):
 
 - `authentik-setup --sudo --apply` keeps creating and writing the objects through the API, because the first setup runs before the blueprint file exists.
-- Once the blueprint file is in place, it wins. Authentik applies it again at each hourly discovery, so a hand edit of a field that the blueprint sets, or an older `authentik-setup`, is undone without a message. This also puts back a changed stage order. The docs say so. A person who wants other objects changes the release, not authentik.
+- Authentik applies the file only when the file changes. Its hourly `blueprints_discovery` compares the hash of the file, not the objects (blueprint test, report line 99). So a hand edit, or a run of an older `authentik-setup`, stays until a release changes the file.
+- The read-back of each update finds such a change and reports it as an authentik failure, with the field that differs. The docs say that the release is the source of the sudo objects, and that a person who wants other objects changes the release, not authentik.
 
 Compatibility rule:
 
@@ -167,7 +168,7 @@ Compatibility rule:
 - Go tests for the helper: standard input is `/dev/null`, and the program and folder rules, with links, sticky folders, group-writable folders and folders owned by another user.
 - Update tests with the injected machine, as the existing update tests do: no helper installed, helper up to date, helper updated, bad sum, failed `version` with a restore, a node that is not the authentik host, a blueprint match, a mismatch, a failed safety check.
 - The generator test that reads the YAML back.
-- `scripts/e2e/sudo-authentik.ts`: add a case that moves a changed blueprint file into the folder and waits for the new expression, and a case that changes a stage order by hand and sees the blueprint put it back. Run the existing approval cases against objects that the blueprint applied. Run the script after each authentik update.
+- `scripts/e2e/sudo-authentik.ts`: add a case that moves a changed blueprint file into the folder and waits for the new expression, and a case that changes a stage order by hand and sees the read-back of the next update report it. Run the existing approval cases against objects that the blueprint applied. Run the script after each authentik update.
 
 ## Left to the builder
 
