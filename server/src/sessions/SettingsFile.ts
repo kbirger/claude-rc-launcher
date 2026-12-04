@@ -14,14 +14,18 @@
  *   managed       /etc/claude-code/managed-settings.json on Linux (read-only)
  * The layers are listed with the highest precedence first: managed, local, legacy-local, project, user.
  */
-import { constants } from "node:fs";
-import { lstat, mkdir, open, realpath, rmdir } from "node:fs/promises";
-import type { FileHandle } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
-import { HostPlatform } from "../shared/HostPlatform";
+import { lstat } from "node:fs/promises";
+import { dirname } from "node:path";
+import { isObject } from "../shared/requests";
 import { FileConflict, FileRefused, readUserFile, writeUserFile } from "../shared/safefile";
+import type { FileRead } from "../shared/safefile";
+import { ClaudeFolderMaker } from "./ClaudeFolderMaker";
+import type { FolderOptions } from "./ClaudeFolderMaker";
+import { SettingsError } from "./errors";
 import { parseRule, rulesOf, withRule, withoutRule } from "./permrules";
 import type { MarkedRule, RuleList } from "./permrules";
+
+export { SettingsError } from "./errors";
 
 export type LayerScope = "user" | "project" | "local" | "legacy-local" | "managed";
 
@@ -46,17 +50,6 @@ export interface PermissionLayers {
   layers: Layer[];
 }
 
-/** A failed edit. `status` is the HTTP status that a route maps it to. */
-export class SettingsError extends Error {
-  constructor(
-    readonly status: 400 | 403 | 404 | 409 | 422,
-    message: string,
-  ) {
-    super(message);
-    this.name = "SettingsError";
-  }
-}
-
 const WRITABLE_SCOPES: readonly LayerScope[] = ["user", "project", "local"];
 const MAX_RULE_CHARS = 2000;
 const RULE_LISTS: readonly string[] = ["allow", "ask", "deny"];
@@ -70,20 +63,43 @@ export function checkRule(list: string, raw: unknown): asserts raw is string {
   if (!parseRule(raw)) throw new SettingsError(400, "the rule is malformed: use Tool or Tool(specifier)");
 }
 
+/** The text of a settings file as a JSON object, or the reason why it is not one. */
+function parseObject(text: string): { doc: Record<string, unknown> } | { reason: string } {
+  let doc: unknown;
+
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return { reason: "it is not valid JSON" };
+  }
+
+  return isObject(doc) ? { doc } : { reason: "it is not a JSON object" };
+}
+
+/** Runs the change on the text. A failure that is not already a SettingsError becomes a 422. */
+function applyChange(
+  change: (text: string | null) => { text: string; changed: boolean },
+  text: string | null,
+): { text: string; changed: boolean } {
+  try {
+    return change(text);
+  } catch (error) {
+    if (error instanceof SettingsError) throw error;
+    throw new SettingsError(422, `the file cannot be edited: ${(error as Error).message}`);
+  }
+}
+
+/** A file that was read for an edit: what the read said and the text of a file that exists. */
+interface ReadForEdit {
+  fileRead: Exclude<FileRead, { kind: "invalid" }>;
+  text: string | null;
+}
+
 export class SettingsFile {
   constructor(
     readonly scope: LayerScope,
     readonly path: string | null,
-    private readonly opts: {
-      unknownReason?: string;
-      ownerUid?: number;
-      /** Tests: replace the root check, the chown and the handle-path lookup of the folder step. */
-      isRoot?: () => boolean;
-      chown?: (fh: FileHandle, uid: number, gid: number) => Promise<void>;
-      verifyPath?: (fh: FileHandle) => Promise<string>;
-      /** Tests: the host facts. Defaults to the host of this process. */
-      host?: HostPlatform;
-    } = {},
+    private readonly opts: FolderOptions & { unknownReason?: string } = {},
   ) {}
 
   private get writable(): boolean {
@@ -100,23 +116,12 @@ export class SettingsFile {
     if (path === null)
       return this.layer("unknown-path", { reason: this.opts.unknownReason ?? "the path is not known" });
     // Symlinks are followed (a settings file kept in a dotfiles repo is common). The real file must belong to the instance user.
-    const fileRead = await readUserFile(path, {
-      follow: true,
-      ...(this.opts.ownerUid !== undefined ? { ownerUid: this.opts.ownerUid } : {}),
-    });
+    const fileRead = await readUserFile(path, { follow: true, ...this.ownerOption() });
     if (fileRead.kind === "missing") return this.layer("missing");
     if (fileRead.kind === "invalid") return this.layer("invalid", { reason: fileRead.reason });
-    let doc: unknown;
-
-    try {
-      doc = JSON.parse(fileRead.bytes.toString("utf8"));
-    } catch {
-      return this.layer("invalid", { reason: "it is not valid JSON" });
-    }
-
-    if (typeof doc !== "object" || doc === null || Array.isArray(doc))
-      return this.layer("invalid", { reason: "it is not a JSON object" });
-    const { rules, warnings } = rulesOf(doc as Record<string, unknown>);
+    const parsed = parseObject(fileRead.bytes.toString("utf8"));
+    if ("reason" in parsed) return this.layer("invalid", { reason: parsed.reason });
+    const { rules, warnings } = rulesOf(parsed.doc);
     return this.layer("ok", {
       hash: fileRead.hash,
       ...(fileRead.realPath !== undefined && fileRead.realPath !== path ? { resolvedPath: fileRead.realPath } : {}),
@@ -140,69 +145,8 @@ export class SettingsFile {
     });
   }
 
-  /**
-   * Makes the `.claude` folder of a new file, one level only. The parent must be a real folder (lstat: not a symlink) of the
-   * instance user. The new folder is opened with O_DIRECTORY|O_NOFOLLOW and checked through the handle: a folder, made by
-   * this process, at the expected place (through the host, /proc/self/fd on Linux). Only then does a root node chown it, through the handle,
-   * so a path that the user swaps for a symlink in between is never followed. Anything wrong gives 403. Nothing that this
-   * function did not create is removed or changed. A parent that is swapped after its check is a gap that we accept.
-   */
-  private async makeFolder(dir: string): Promise<void> {
-    if (
-      await lstat(dir).then(
-        () => true,
-        () => false,
-      )
-    )
-      return; // the write checks an existing entry (a symlink is refused)
-    const parent = await lstat(dirname(dir)).catch(() => null);
-    if (!parent?.isDirectory()) throw new SettingsError(403, "its folder is not a real folder");
-    const isRoot = this.opts.isRoot ?? (() => process.getuid?.() === 0);
-    // Fail closed: a root node that does not know the owner would leave a root-owned folder in the user's tree.
-    if (isRoot() && this.opts.ownerUid === undefined)
-      throw new SettingsError(403, "the owner of the folder is not known");
-    if (this.opts.ownerUid !== undefined && parent.uid !== this.opts.ownerUid)
-      throw new SettingsError(403, "its folder is owned by another user");
-
-    try {
-      await mkdir(dir, { mode: 0o700 });
-    } catch {
-      throw new SettingsError(403, "its folder cannot be made");
-    }
-
-    // What mkdir made, by device and inode. A failed check below removes this folder, and only if it is still this one.
-    const made = await lstat(dir, { bigint: true }).catch(() => null);
-    let fh: FileHandle | undefined;
-
-    try {
-      fh = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      const st = await fh.stat();
-      if (!st.isDirectory() || st.uid !== process.getuid?.()) throw new Error("not the folder that was made");
-
-      const fdPath = (this.opts.host ?? HostPlatform.current()).fdPath;
-
-      if (fdPath) {
-        const expected = join(await realpath(dirname(dir)), basename(dir));
-        const opened = await (this.opts.verifyPath ?? ((fileHandle: FileHandle) => fdPath(fileHandle.fd)))(fh);
-        if (opened !== expected) throw new Error("not at the expected place");
-      }
-
-      if (isRoot() && this.opts.ownerUid !== undefined) {
-        await (this.opts.chown ?? ((fileHandle, uid, gid) => fileHandle.chown(uid, gid)))(
-          fh,
-          this.opts.ownerUid,
-          parent.gid,
-        );
-      }
-    } catch {
-      // rmdir only removes an empty folder and never follows a symlink. The identity check keeps it off anything else.
-      const now = made ? await lstat(dir, { bigint: true }).catch(() => null) : null;
-      if (made && now && now.isDirectory() && now.dev === made.dev && now.ino === made.ino)
-        await rmdir(dir).catch(() => {});
-      throw new SettingsError(403, "its folder is not safe to use");
-    } finally {
-      await fh?.close().catch(() => {});
-    }
+  private ownerOption(): { ownerUid?: number } {
+    return this.opts.ownerUid === undefined ? {} : { ownerUid: this.opts.ownerUid };
   }
 
   /**
@@ -214,44 +158,46 @@ export class SettingsFile {
     expectedHash: string | null,
     change: (text: string | null) => { text: string; changed: boolean },
   ): Promise<Layer> {
-    const path = this.path;
-    if (path === null) throw new SettingsError(403, this.opts.unknownReason ?? "the path is not known");
+    const path = this.editablePath();
+    const { fileRead, text } = await this.readForEdit(path, expectedHash);
+    const next = applyChange(change, text);
+    if (!next.changed) return this.read();
+    const target = fileRead.kind === "ok" && fileRead.realPath !== undefined ? fileRead.realPath : path;
+    // A new file may need its `.claude` folder (one level only, never a path). As root the folder goes to the instance user.
+    if (fileRead.kind === "missing") await new ClaudeFolderMaker(this.opts).make(dirname(target));
+    await this.write(target, next.text, expectedHash);
+    return this.read();
+  }
+
+  /** The path of the file, only when the node knows it and the scope may be written. */
+  private editablePath(): string {
+    if (this.path === null) throw new SettingsError(403, this.opts.unknownReason ?? "the path is not known");
     if (!this.writable) throw new SettingsError(403, `the ${this.scope} settings file is read-only`);
-    const ownerOpt = this.opts.ownerUid !== undefined ? { ownerUid: this.opts.ownerUid } : {};
-    const fileRead = await readUserFile(path, { follow: true, ...ownerOpt });
+    return this.path;
+  }
+
+  /**
+   * Reads the file for an edit. A file that cannot be read, or is not a JSON object, is 422. A file that is not what the
+   * caller saw (another hash, or a file where the caller saw none) is 409.
+   */
+  private async readForEdit(path: string, expectedHash: string | null): Promise<ReadForEdit> {
+    const fileRead = await readUserFile(path, { follow: true, ...this.ownerOption() });
     if (fileRead.kind === "invalid") throw new SettingsError(422, `the file cannot be edited: ${fileRead.reason}`);
     let text: string | null = null;
 
     if (fileRead.kind === "ok") {
       text = fileRead.bytes.toString("utf8");
-      let doc: unknown;
-
-      try {
-        doc = JSON.parse(text);
-      } catch {
-        throw new SettingsError(422, "the file cannot be edited: it is not valid JSON");
-      }
-
-      if (typeof doc !== "object" || doc === null || Array.isArray(doc))
-        throw new SettingsError(422, "the file cannot be edited: it is not a JSON object");
+      const parsed = parseObject(text);
+      if ("reason" in parsed) throw new SettingsError(422, `the file cannot be edited: ${parsed.reason}`);
     }
 
     if ((fileRead.kind === "ok" ? fileRead.hash : null) !== expectedHash)
       throw new SettingsError(409, "the file changed since it was read");
-    let next: { text: string; changed: boolean };
+    return { fileRead, text };
+  }
 
-    try {
-      next = change(text);
-    } catch (error) {
-      if (error instanceof SettingsError) throw error;
-      throw new SettingsError(422, `the file cannot be edited: ${(error as Error).message}`);
-    }
-
-    if (!next.changed) return this.read();
-    const target = fileRead.kind === "ok" && fileRead.realPath !== undefined ? fileRead.realPath : path;
-    // A new file may need its `.claude` folder (one level only, never a path). As root the folder goes to the instance user.
-    if (fileRead.kind === "missing") await this.makeFolder(dirname(target));
-    // A new file gets the group of its folder. The folder is the instance user's (the write checks that).
+  /** Writes the new text to the real file. A new file gets the group of its folder (the write checks that the folder is the user's). */
+  private async write(target: string, text: string, expectedHash: string | null): Promise<void> {
     let gid: number | undefined;
 
     try {
@@ -261,8 +207,8 @@ export class SettingsFile {
     }
 
     try {
-      await writeUserFile(target, Buffer.from(next.text, "utf8"), {
-        ...ownerOpt,
+      await writeUserFile(target, Buffer.from(text, "utf8"), {
+        ...this.ownerOption(),
         ...(gid !== undefined ? { gid } : {}),
         expectedHash,
         follow: true,
@@ -273,7 +219,5 @@ export class SettingsFile {
       if (error instanceof FileRefused) throw new SettingsError(403, error.reason);
       throw error;
     }
-
-    return this.read();
   }
 }
