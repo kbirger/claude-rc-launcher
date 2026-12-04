@@ -12,7 +12,7 @@
   import { createSshPageModel } from "./page.svelte";
   import ProvisionerKey from "./ProvisionerKey.svelte";
   import NotifySwitch from "../push/NotifySwitch.svelte";
-  import { SudoRequestList } from "../sudo";
+  import { SudoRequestList, type SudoResult } from "../sudo";
   import RecoveryFlow from "./RecoveryFlow.svelte";
   import SetupForm from "./SetupForm.svelte";
   import TargetList from "./TargetList.svelte";
@@ -25,7 +25,17 @@
     provisioner = false,
     onclose,
     canAdmin = false,
-  }: { target?: string | null; provisioner?: boolean; onclose?: () => void; canAdmin?: boolean } = $props();
+    sudoResult,
+    ondismisssudo,
+  }: {
+    target?: string | null;
+    provisioner?: boolean;
+    onclose?: () => void;
+    canAdmin?: boolean;
+    /** The result of a sudo approval, after the hub's callback sent the browser back here. */
+    sudoResult?: SudoResult | undefined;
+    ondismisssudo?: () => void;
+  } = $props();
 
   const model = createSshPageModel({
     client: useQueryClient(),
@@ -41,6 +51,16 @@
 </script>
 
 <h2 class="font-heading mb-3 text-lg font-bold">SSH access</h2>
+{#if sudoResult}
+  <Alert.Root class="mb-3" variant={sudoResult.ok ? "default" : "destructive"} role="status">
+    <Alert.Description class="flex flex-wrap items-center justify-between gap-3">
+      <span>{sudoResult.text}</span>
+      {#if ondismisssudo}
+        <Button variant="outline" size="touch" onclick={ondismisssudo}>Dismiss</Button>
+      {/if}
+    </Alert.Description>
+  </Alert.Root>
+{/if}
 <!-- On a set-up hub, the notify switch is in Settings. Elsewhere (setup, loading, error) it stays on top, as before. -->
 {#if canAdmin && !grouped}
   <div class="mb-3">
