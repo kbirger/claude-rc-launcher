@@ -1244,6 +1244,101 @@ describe("update", () => {
     expect(updateResult.instance).toMatchObject({ user: "alice", name: "al" });
     expect(await readFile(join(dir, unitName(inst.id)), "utf8")).toContain("User=alice");
   });
+
+  test("a file that is not a managed unit is 404 and nothing runs", async () => {
+    const id = instanceId("/srv/a");
+    await writeFile(join(dir, unitName(id)), "[Unit]\n");
+    const err = await rejectionOf(svc({}, noSleep).update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(404);
+    expect(err.message).toBe("instance not found");
+    expect(calls).toEqual([]);
+  });
+
+  test("a change while another operation runs is 409, and the lock is free when that operation ends", async () => {
+    const id = await seed("/srv/a");
+    let release!: () => void;
+    const gateStop = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    hook = async (_cmd, args) => {
+      if (args[0] === "disable") await gateStop;
+      return undefined;
+    };
+
+    const instanceService = svc({}, noSleep);
+    const stopping = instanceService.stop(id);
+    const err = await rejectionOf(instanceService.update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(409);
+    expect(err.message).toBe("operation in progress");
+    release();
+    await stopping;
+    // The stop removed the unit. A new unit with the same id shows that the refused call did not keep the change lock.
+    await seed("/srv/a");
+    expect((await instanceService.update(id, { createSession: false })).applied).toBe(true);
+  });
+
+  test("a unit file that cannot be written is 500, names the unit, and frees the instance", async () => {
+    const id = await seed("/srv/a");
+    const before = await readFile(join(dir, unitName(id)), "utf8");
+    await mkdir(join(dir, `${unitName(id)}.tmp`));
+    const instanceService = svc({}, noSleep);
+    const err = await rejectionOf(instanceService.update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(500);
+    expect(err.message.startsWith(`failed to write ${unitName(id)}: `)).toBe(true);
+    expect(await readFile(join(dir, unitName(id)), "utf8")).toBe(before);
+    expect(calls.some((call) => call.args[0] === "restart")).toBe(false);
+    await rm(join(dir, `${unitName(id)}.tmp`), { recursive: true });
+    expect((await instanceService.update(id, { createSession: false })).applied).toBe(true);
+  });
+
+  test("an undo whose write fails is 500 undo_failed and names both failures", async () => {
+    const id = await seed("/srv/a");
+
+    hook = async (_cmd, args) => {
+      if (args[0] !== "restart") return undefined;
+      await mkdir(join(dir, `${unitName(id)}.tmp`));
+      return { code: 1, stdout: "", stderr: "no restart" };
+    };
+
+    const err = await rejectionOf(svc({}, noSleep).update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(500);
+    expect(err.extra).toEqual({ code: "undo_failed" });
+    expect(err.message).toContain(`failed to restart ${unitName(id)}: no restart. The undo also failed: `);
+    expect(err.message).toContain(`failed to write ${unitName(id)}: `);
+  });
+
+  test("an undo whose daemon-reload fails is 500 undo_failed", async () => {
+    const id = await seed("/srv/a");
+    let reloads = 0;
+
+    hook = (_cmd, args) => {
+      if (args[0] === "restart") return { code: 1, stdout: "", stderr: "no restart" };
+      if (args[0] === "daemon-reload" && ++reloads === 2) return { code: 1, stdout: "", stderr: "reload broke" };
+      return undefined;
+    };
+
+    const err = await rejectionOf(svc({}, noSleep).update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(500);
+    expect(err.extra).toEqual({ code: "undo_failed" });
+    expect(err.message).toBe(
+      `failed to restart ${unitName(id)}: no restart. The undo also failed: daemon-reload failed: reload broke`,
+    );
+    expect(restarts()).toBe(1);
+  });
+
+  test("a failed first daemon-reload on a running unit is settings_failed and names daemon-reload", async () => {
+    const id = await seed("/srv/a");
+    let reloads = 0;
+
+    hook = (_cmd, args) =>
+      args[0] === "daemon-reload" && ++reloads === 1 ? { code: 1, stdout: "", stderr: "reload broke" } : undefined;
+    const err = await rejectionOf(svc({}, noSleep).update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(409);
+    expect(err.message).toBe("daemon-reload failed: reload broke");
+    expect(err.extra).toMatchObject({ code: "settings_failed" });
+    expect(restarts()).toBe(1);
+  });
 });
 
 describe("background daemon", () => {
