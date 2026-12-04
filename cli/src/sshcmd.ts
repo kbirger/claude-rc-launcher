@@ -1,5 +1,6 @@
 import { connect } from "node:net";
 import { ExitError } from "./creds";
+import { isObject } from "./json";
 
 /** The message when the control socket of the instance is not known. */
 export const SSH_OFF_MESSAGE = "SSH access is not turned on for this instance";
@@ -58,6 +59,73 @@ export async function askControl(control: string, message: object, token?: strin
   }
 }
 
+/** One answer line of the node. A line that is not JSON, or that the node refused, is an `ExitError`. */
+function parseControlLine(line: string): Record<string, unknown> {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    throw new ExitError("the node sent a bad answer", 1);
+  }
+
+  if (typeof parsed !== "object" || parsed === null) throw new ExitError("the node sent a bad answer", 1);
+  if (isObject(parsed) && parsed.ok === true) return parsed;
+  const text = isObject(parsed) && typeof parsed.error === "string" ? parsed.error : "the node refused the request";
+  throw new ExitError(text, 1);
+}
+
+/** The answer of the `sudo` op: two lines. The first goes to `onFirst`, and the second is the result. */
+class TwoLineAnswer {
+  readonly done: Promise<Record<string, unknown>>;
+  private buffer = "";
+  private seen = 0;
+  private settle: (value: Record<string, unknown>) => void = () => {};
+  private reject: (error: Error) => void = () => {};
+
+  constructor(private readonly onFirst: (first: Record<string, unknown>) => void) {
+    this.done = new Promise<Record<string, unknown>>((resolve, reject) => {
+      this.settle = resolve;
+      this.reject = reject;
+    });
+  }
+
+  fail(error: Error): void {
+    this.reject(error);
+  }
+
+  /** Reads each complete line once. A bad or refused line ends the wait. */
+  feed(chunk: Uint8Array, connection: { end: () => void }): void {
+    this.buffer += Buffer.from(chunk).toString("utf8");
+
+    for (let end = this.buffer.indexOf("\n"); end !== -1; end = this.buffer.indexOf("\n")) {
+      const line = this.buffer.slice(0, end);
+      this.buffer = this.buffer.slice(end + 1);
+
+      let result: Record<string, unknown>;
+
+      try {
+        result = parseControlLine(line);
+      } catch (error) {
+        this.reject(error instanceof Error ? error : new ExitError("the node sent a bad answer", 1));
+        connection.end();
+        return;
+      }
+
+      this.seen += 1;
+
+      if (this.seen === 1) {
+        this.onFirst(result);
+        continue;
+      }
+
+      this.settle(result);
+      connection.end();
+      return;
+    }
+  }
+}
+
 /**
  * Like `askControl`, for an op that answers with two lines (the `sudo` op). `onFirst` gets the first line when it is
  * `{ok:true}`, for example to print a link. The result is the second line. A refusal in either line is an
@@ -68,60 +136,7 @@ export async function askControlTwice(
   message: object,
   onFirst: (first: Record<string, unknown>) => void,
 ): Promise<Record<string, unknown>> {
-  let buffer = "";
-  let seen = 0;
-
-  let settle: (value: Record<string, unknown>) => void = () => {};
-
-  let fail: (error: Error) => void = () => {};
-
-  const answer = new Promise<Record<string, unknown>>((resolve, reject) => {
-    settle = resolve;
-    fail = reject;
-  });
-
-  /** Reads each complete line once. A bad or refused line ends the wait. */
-  const readLines = (connection: { end: () => void }) => {
-    for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
-      const line = buffer.slice(0, end);
-      buffer = buffer.slice(end + 1);
-
-      let parsed: unknown;
-
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        fail(new ExitError("the node sent a bad answer", 1));
-        connection.end();
-        return;
-      }
-
-      if (typeof parsed !== "object" || parsed === null) {
-        fail(new ExitError("the node sent a bad answer", 1));
-        connection.end();
-        return;
-      }
-
-      const result = parsed as Record<string, unknown>;
-
-      if (result.ok !== true) {
-        fail(new ExitError(typeof result.error === "string" ? result.error : "the node refused the request", 1));
-        connection.end();
-        return;
-      }
-
-      seen += 1;
-
-      if (seen === 1) {
-        onFirst(result);
-        continue;
-      }
-
-      settle(result);
-      connection.end();
-      return;
-    }
-  };
+  const answer = new TwoLineAnswer(onFirst);
 
   const socket = await Bun.connect({
     unix: control,
@@ -130,22 +145,24 @@ export async function askControlTwice(
         connection.write(`${JSON.stringify(message)}\n`);
       },
       data: (connection, chunk) => {
-        buffer += Buffer.from(chunk).toString("utf8");
-        readLines(connection);
+        answer.feed(chunk, connection);
       },
       close: () => {
-        fail(new ExitError("the node closed the connection", 1));
+        answer.fail(new ExitError("the node closed the connection", 1));
       },
       error: (_connection, error) => {
-        fail(error);
+        answer.fail(error);
       },
     },
   }).catch((error: unknown) => {
-    throw new ExitError(`cannot reach the SSH control socket ${control}: ${(error as Error).message}`, 1);
+    throw new ExitError(
+      `cannot reach the SSH control socket ${control}: ${error instanceof Error ? error.message : String(error)}`,
+      1,
+    );
   });
 
   try {
-    return await answer;
+    return await answer.done;
   } finally {
     socket.end();
   }
