@@ -9,25 +9,20 @@ import {
   NO_PROVISIONER_KEY_TEXT,
   parseAnswer,
 } from "../../server/src/ssh/provisioner";
-import { keyFileProblem } from "../../server/src/ssh/TargetStore";
 import type { Flags } from "./args";
 import { ExitError } from "./creds";
 import { HubError } from "./hub";
 import type { HubClient } from "./hub";
 import { isObject } from "./json";
 import { approveMaintenance, asGrant } from "./sshmaintenance";
+import { ACCOUNT_RE, ADDRESS_RE, DEFAULT_PORT, parseAddFlags, SSH_TARGET_USAGE } from "./sshtargetargs";
+import type { AddRequest } from "./sshtargetargs";
 
-const SYSTEM_TYPES = ["linux", "windows", "synology", "dropbear"];
-// The same rules as the hub. A value that starts with "-" would be read by ssh as an option.
-const ADDRESS_RE = /^[A-Za-z0-9_.:][A-Za-z0-9._:-]{0,254}$/;
-const ACCOUNT_RE = /^[A-Za-z0-9_.][^\s"',\\]{0,127}$/;
-const DEFAULT_PORT = 22;
 const POLL_MS = 2000;
 const POLL_LIMIT_MS = 10 * 60 * 1000;
 const BASE = "/cli/api/ssh";
 
-export const SSH_TARGET_USAGE =
-  "usage: claude-rc ssh target add <id> --type <type> --account <user> --node <ids> (--address <host> --identity <file> | --managed <host id>) [--port <n>] [--key-file <name>] [--fingerprint <f>] [--provisioner] [--no-test]\n--managed local needs --address: the LAN address of this machine as the other nodes see it\n--provisioner (an external linux, synology or dropbear target) also installs the provisioner key, so that the hub changes the node list later with one approval. On a dropbear target (Asuswrt-Merlin) the key list is in nvram and the script in /jffs/scripts";
+export { SSH_TARGET_USAGE };
 
 export const SSH_TARGET_UPDATE_USAGE =
   "usage: claude-rc ssh target update <id> --node <id>[,<id>...] [--yes]\n--yes confirms a new list that allows none of the addresses that work now";
@@ -67,9 +62,247 @@ export interface SshTargetAddOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const usage = (reason?: string) => new ExitError(reason ? `${SSH_TARGET_USAGE}\n${reason}` : SSH_TARGET_USAGE, 1);
-
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const PASSPHRASE_PROMPT = "Passphrase for the SSH keys: ";
+
+type UnlockMethod = "prf" | "passphrase";
+
+/** The steps of `ssh target add`, one method each. The failure text of a step says whether the draft target exists. */
+class TargetAdd {
+  private created = false;
+  private hostKey = "";
+  private madeKeyFile: string | undefined;
+  private readonly target: string;
+  private readonly link: string;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(
+    private readonly options: SshTargetAddOptions,
+    private readonly request: AddRequest,
+  ) {
+    this.target = `${BASE}/targets/${encodeURIComponent(request.id)}`;
+    this.link = `${options.hubUrl.replace(/\/+$/, "")}/settings/ssh?target=${encodeURIComponent(request.id)}`;
+    this.sleep = options.sleep ?? defaultSleep;
+  }
+
+  /** Runs one step. A failure names the step and says that the target stays a draft. */
+  private readonly step: StepRunner = async (name, action) => {
+    try {
+      return await action();
+    } catch (error) {
+      const stay = this.created ? `. The target ${this.request.id} stays in draft on the hub` : "";
+      throw new ExitError(`${name} failed: ${messageOf(error)}${stay}`, 1);
+    }
+  };
+
+  async run(): Promise<void> {
+    const { flags, out } = this.options;
+    const method = await this.readUnlockMethod();
+    await this.createTarget();
+    await this.makeKey(method);
+    this.hostKey = await this.pinHostKey();
+    await this.installKey();
+    const proof = this.proofContext(method);
+
+    if (flags.provisioner) {
+      const { account, address, port, keyFile } = this.request;
+      const setUp = { ...proof, options: this.options, keyFile, link: this.link, step: this.step, isAdd: true };
+      await setUpProvisioner(setUp, { address: address ?? "", account, port, hostKey: this.hostKey });
+    }
+
+    if (flags["no-test"]) return;
+    await this.runTest(method);
+    out(`test passed: ${this.request.id} is ready`);
+    if (flags.provisioner) await proveProvisioner(proof);
+  }
+
+  private proofContext(method: UnlockMethod): ProofContext {
+    const { hub, hubUrl, readSecret, out } = this.options;
+    return { id: this.request.id, hub, hubUrl, method, readSecret, out, sleep: this.sleep };
+  }
+
+  /** Polls the target until `done` holds. It stops after 10 minutes. */
+  private async waitFor(what: string, done: (view: TargetView) => boolean): Promise<TargetView> {
+    for (let waited = 0; waited <= POLL_LIMIT_MS; waited += POLL_MS) {
+      const view = await this.options.hub.request<TargetView>("GET", this.target);
+      if (done(view)) return view;
+      await this.sleep(POLL_MS);
+    }
+
+    throw new Error(`${what} did not happen in 10 minutes`);
+  }
+
+  /** Asks for the passphrase. Every grant needs a new unlock, so the test step asks again. */
+  private async readUnlock(): Promise<Unlock> {
+    const typed = await this.step("reading the passphrase", () => this.options.readSecret(PASSPHRASE_PROMPT));
+    if (!typed)
+      throw new ExitError(
+        `reading the passphrase failed: no passphrase. The target ${this.request.id} stays in draft on the hub`,
+        1,
+      );
+    return unlockOf(typed);
+  }
+
+  /** The unlock method is read before anything is made: a hub without SSH access stops the command at once. */
+  private async readUnlockMethod(): Promise<UnlockMethod> {
+    const status = await this.step("reading the SSH status", () =>
+      this.options.hub.request<{ setUp?: boolean; method?: UnlockMethod }>("GET", `${BASE}/status`),
+    );
+    if (!status.setUp || !status.method) throw new ExitError("SSH access is not set up on the hub", 1);
+    return status.method;
+  }
+
+  private async createTarget(): Promise<void> {
+    const { id, type, account, nodes, address, port, portGiven, isManaged, managedHost, keyFileName } = this.request;
+    const made = await this.step("creating the target", () =>
+      this.options.hub.request<{ keyFile?: string }>("POST", `${BASE}/targets`, {
+        id,
+        systemType: type,
+        account,
+        nodes,
+        ...(address !== undefined ? { address } : {}),
+        ...(portGiven || !isManaged ? { port } : {}),
+        ...(managedHost !== undefined ? { managedHost } : {}),
+        ...(keyFileName !== undefined ? { keyFile: keyFileName } : {}),
+      }),
+    );
+    this.created = true;
+    this.madeKeyFile = made.keyFile;
+    this.options.out(`target ${id} created`);
+    // The hub picks the key file of a new managed linux target when --key-file is not given.
+    if (made.keyFile !== undefined) this.options.out(`key file: ~/.ssh/${made.keyFile}`);
+  }
+
+  /** The key of the target: the hub makes it with the passphrase, or the owner makes it on the web page. */
+  private async makeKey(method: UnlockMethod): Promise<void> {
+    const { out, hub } = this.options;
+
+    if (method === "passphrase") {
+      const unlock = await this.readUnlock();
+      const made = await this.step("creating the key", () =>
+        hub.request<{ fingerprint: string }>("POST", `${this.target}/key`, { unlock }),
+      );
+      out(`key created (${made.fingerprint})`);
+      return;
+    }
+
+    out(`open ${this.link} to unlock with your passkey`);
+    const view = await this.step("waiting for the key", () => this.waitFor("the key", (item) => !!item.keyFingerprint));
+    out(`key created (${view.keyFingerprint ?? ""})`);
+  }
+
+  /** Pins the host key of the target and returns its line. */
+  private async pinHostKey(): Promise<string> {
+    const { hub, out } = this.options;
+
+    if (this.request.isManaged) {
+      const found = await this.step("pinning the host key", () =>
+        hub.request<{ keys: HostKeyLine[] }>("POST", `${this.target}/pin-managed`),
+      );
+      out("host key pinned");
+      return found.keys[0]?.line ?? "";
+    }
+
+    const chosen = await this.chooseScannedKey();
+    await this.step("pinning the host key", () => hub.request("POST", `${this.target}/pin`, { hostKey: chosen.line }));
+    out("host key pinned");
+    return chosen.line;
+  }
+
+  /** Scans the host key and takes the one that `--fingerprint` names, or the one that the owner confirms. */
+  private async chooseScannedKey(): Promise<HostKeyLine> {
+    const scanned = await this.step("scanning the host key", () =>
+      this.options.hub.request<{ keys: HostKeyLine[] }>("POST", `${this.target}/scan`, { node: this.request.nodes[0] }),
+    );
+    if (scanned.keys.length === 0)
+      throw new ExitError(
+        `scanning the host key failed: no key found. The target ${this.request.id} stays in draft on the hub`,
+        1,
+      );
+    const { fingerprint } = this.options.flags;
+    return fingerprint === undefined
+      ? this.confirmScannedKey(scanned.keys)
+      : this.matchScannedKey(scanned.keys, fingerprint);
+  }
+
+  private matchScannedKey(keys: HostKeyLine[], fingerprint: string): HostKeyLine {
+    const wanted = keys.find((item) => item.fingerprint === fingerprint);
+    if (wanted) return wanted;
+    throw new ExitError(
+      `the host key does not match --fingerprint. Scanned: ${keys.map((item) => item.fingerprint).join(", ")}. Nothing was pinned. The target ${this.request.id} stays in draft on the hub`,
+      1,
+    );
+  }
+
+  /** Shows the fingerprints and asks. The ed25519 key is the one that is pinned, when there is one. */
+  private async confirmScannedKey(keys: HostKeyLine[]): Promise<HostKeyLine> {
+    const chosen = keys.find((item) => item.line.startsWith("ssh-ed25519 ")) ?? keys[0];
+    for (const item of keys) this.options.out(`host key ${item.fingerprint}`);
+    const answer = (await this.options.readLine("Do they match the target? [y/N] ")).trim().toLowerCase();
+    if (answer === "y" || answer === "yes") return chosen;
+    throw new ExitError(
+      `the host key was not confirmed. Nothing was pinned. The target ${this.request.id} stays in draft on the hub`,
+      1,
+    );
+  }
+
+  /** Installs the key: the node of a managed target does it, and for an external target it runs here through ssh. */
+  private async installKey(): Promise<void> {
+    const sshdCheck = await this.step("installing the key", () =>
+      this.request.isManaged ? this.authorizeManaged() : this.installWithSsh(),
+    );
+    this.options.out("key installed");
+    if (sshdCheck === "skipped")
+      this.options.out(
+        `note: the node did not check that sshd reads ~/.ssh/${this.madeKeyFile ?? ""}. It is not root, or its version is older. If the test fails, run sudo claude-rc node sshd check on the machine.`,
+      );
+  }
+
+  private async authorizeManaged(): Promise<"passed" | "skipped" | undefined> {
+    const installed = await this.options.hub.request<{ sshdCheck?: "passed" | "skipped" }>(
+      "POST",
+      `${this.target}/authorize`,
+    );
+    return installed.sshdCheck;
+  }
+
+  private async installWithSsh(): Promise<undefined> {
+    const { hub } = this.options;
+    const { keyFile, address, account, port } = this.request;
+    const pinned = (await hub.request<TargetView>("GET", this.target)).hostKey ?? this.hostKey;
+    const script = await hub.request<Script>("GET", `${this.target}/provision`);
+    const result = await runSsh(this.options, { keyFile, address: address ?? "", account, port, pinned, script });
+    if (result.code !== 0) throw new Error(sshFailure(result, keyFile));
+  }
+
+  /** The test grant: with a passphrase it is sent from here, with a passkey the owner runs it on the web page. */
+  private async runTest(method: UnlockMethod): Promise<void> {
+    const { hub, out } = this.options;
+
+    if (method === "passphrase") {
+      // Every grant needs a new unlock, and the test grant is a grant.
+      const unlock = await this.readUnlock();
+      const result = await this.step("testing the target", () =>
+        hub.request<{ ok: boolean; error?: string }>("POST", `${this.target}/test`, {
+          node: this.request.nodes[0],
+          unlock,
+        }),
+      );
+      if (!result.ok)
+        throw new ExitError(
+          `testing the target failed: ${result.error ?? "the test did not pass"}. The target ${this.request.id} stays in draft on the hub`,
+          1,
+        );
+      return;
+    }
+
+    out(`open ${this.link} to run the test with your passkey`);
+    await this.step("waiting for the test", () => this.waitFor("the test", (item) => item.state === "ready"));
+  }
+}
 
 /**
  * Adds an SSH target from the command line, with the steps of the web wizard: create the draft target, make its key,
@@ -78,222 +311,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
  * keeps the draft target.
  */
 export async function sshTargetAdd(options: SshTargetAddOptions): Promise<void> {
-  const { id, flags, hub, out } = options;
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const isManaged = flags.managed !== undefined;
-  const type = flags.type;
-  const account = flags.account;
-  const address = flags.address;
-  const identity = flags.identity;
-  const sshAddress = address ?? "";
-  // An absolute path cannot start with a dash, so ssh never reads it as an option.
-  const keyFile = identity ? path.resolve(identity) : "";
-
-  if (isManaged && identity !== undefined) throw usage("--managed does not take --identity");
-  if (identity === "") throw usage("--identity is empty");
-  if (!HOST_ID_RE.test(id)) throw usage("the target id is not valid");
-  if (type === undefined || account === undefined || flags.node === undefined) throw usage();
-  if (!isManaged && (address === undefined || identity === undefined)) throw usage();
-  if (!SYSTEM_TYPES.includes(type)) throw usage(`--type must be one of ${SYSTEM_TYPES.join(", ")}`);
-  if (!ACCOUNT_RE.test(account)) throw usage("--account is not valid");
-  if (address !== undefined && !ADDRESS_RE.test(address)) throw usage("--address is not valid");
-  if (flags.managed !== undefined && !HOST_ID_RE.test(flags.managed)) throw usage("--managed is not a host id");
-  const keyFileName = flags["key-file"];
-
-  if (keyFileName !== undefined) {
-    // The same rule as the hub: a managed linux or synology target, and a name that starts with authorized_keys.
-    const bad = keyFileProblem(keyFileName, type, isManaged);
-    if (bad) throw usage(`--key-file: ${bad}`);
-  }
-
-  if (flags.provisioner) {
-    if (isManaged) throw usage("--provisioner does not work with --managed: a managed node keeps its own key file");
-    if (type === "windows") throw usage("--provisioner does not work with a windows target: the script needs sh");
-  }
-
-  const nodes = flags.node.split(",");
-  if (nodes.length === 0 || !nodes.every((node) => HOST_ID_RE.test(node))) throw usage("--node must list host ids");
-  const port = flags.port === undefined ? DEFAULT_PORT : Number(flags.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw usage("--port must be a number from 1 to 65535");
-  const node = nodes[0] ?? "";
-  const target = `${BASE}/targets/${encodeURIComponent(id)}`;
-  const link = `${options.hubUrl.replace(/\/+$/, "")}/settings/ssh?target=${encodeURIComponent(id)}`;
-  let created = false;
-
-  /** Runs one step. A failure names the step and says that the target stays a draft. */
-  const step = async <Value>(name: string, action: () => Promise<Value>): Promise<Value> => {
-    try {
-      return await action();
-    } catch (error) {
-      const stay = created ? `. The target ${id} stays in draft on the hub` : "";
-      throw new ExitError(`${name} failed: ${messageOf(error)}${stay}`, 1);
-    }
-  };
-
-  /** Polls the target until `done` holds. It stops after 10 minutes. */
-  const waitFor = async (what: string, done: (view: TargetView) => boolean): Promise<TargetView> => {
-    for (let waited = 0; waited <= POLL_LIMIT_MS; waited += POLL_MS) {
-      const view = await hub.request<TargetView>("GET", target);
-      if (done(view)) return view;
-      await sleep(POLL_MS);
-    }
-
-    throw new Error(`${what} did not happen in 10 minutes`);
-  };
-
-  const status = await step("reading the SSH status", () =>
-    hub.request<{ setUp?: boolean; method?: "prf" | "passphrase" }>("GET", `${BASE}/status`),
-  );
-  if (!status.setUp || !status.method) throw new ExitError("SSH access is not set up on the hub", 1);
-  const method = status.method;
-
-  const made = await step("creating the target", () =>
-    hub.request<{ keyFile?: string }>("POST", `${BASE}/targets`, {
-      id,
-      systemType: type,
-      account,
-      nodes,
-      ...(address !== undefined ? { address } : {}),
-      ...(flags.port !== undefined || !isManaged ? { port } : {}),
-      ...(flags.managed !== undefined ? { managedHost: flags.managed } : {}),
-      ...(keyFileName !== undefined ? { keyFile: keyFileName } : {}),
-    }),
-  );
-  created = true;
-  out(`target ${id} created`);
-  // The hub picks the key file of a new managed linux target when --key-file is not given.
-  if (made.keyFile !== undefined) out(`key file: ~/.ssh/${made.keyFile}`);
-
-  // The key.
-  if (method === "passphrase") {
-    const typed = await step("reading the passphrase", () => options.readSecret("Passphrase for the SSH keys: "));
-    if (!typed)
-      throw new ExitError(
-        `reading the passphrase failed: no passphrase. The target ${id} stays in draft on the hub`,
-        1,
-      );
-    const secret: Unlock = { method, secret: Buffer.from(typed, "utf8").toString("base64url") };
-    const keyMade = await step("creating the key", () =>
-      hub.request<{ fingerprint: string }>("POST", `${target}/key`, { unlock: secret }),
-    );
-    out(`key created (${keyMade.fingerprint})`);
-  } else {
-    out(`open ${link} to unlock with your passkey`);
-    const view = await step("waiting for the key", () => waitFor("the key", (item) => !!item.keyFingerprint));
-    out(`key created (${view.keyFingerprint ?? ""})`);
-  }
-
-  // The host key.
-  let hostKey: string;
-
-  if (isManaged) {
-    const found = await step("pinning the host key", () =>
-      hub.request<{ keys: HostKeyLine[] }>("POST", `${target}/pin-managed`),
-    );
-    hostKey = found.keys[0]?.line ?? "";
-    out("host key pinned");
-  } else {
-    const scanned = await step("scanning the host key", () =>
-      hub.request<{ keys: HostKeyLine[] }>("POST", `${target}/scan`, { node }),
-    );
-    if (scanned.keys.length === 0)
-      throw new ExitError(`scanning the host key failed: no key found. The target ${id} stays in draft on the hub`, 1);
-    let chosen: HostKeyLine;
-
-    if (flags.fingerprint !== undefined) {
-      const wanted = scanned.keys.find((item) => item.fingerprint === flags.fingerprint);
-      if (!wanted)
-        throw new ExitError(
-          `the host key does not match --fingerprint. Scanned: ${scanned.keys.map((item) => item.fingerprint).join(", ")}. Nothing was pinned. The target ${id} stays in draft on the hub`,
-          1,
-        );
-      chosen = wanted;
-    } else {
-      chosen = scanned.keys.find((item) => item.line.startsWith("ssh-ed25519 ")) ?? scanned.keys[0];
-      for (const item of scanned.keys) out(`host key ${item.fingerprint}`);
-      const answer = (await options.readLine("Do they match the target? [y/N] ")).trim().toLowerCase();
-      if (answer !== "y" && answer !== "yes")
-        throw new ExitError(
-          `the host key was not confirmed. Nothing was pinned. The target ${id} stays in draft on the hub`,
-          1,
-        );
-    }
-
-    hostKey = chosen.line;
-    await step("pinning the host key", () => hub.request("POST", `${target}/pin`, { hostKey }));
-    out("host key pinned");
-  }
-
-  // The install.
-  let sshdCheck: "passed" | "skipped" | undefined;
-
-  if (isManaged) {
-    const installed = await step("installing the key", () =>
-      hub.request<{ sshdCheck?: "passed" | "skipped" }>("POST", `${target}/authorize`),
-    );
-    sshdCheck = installed.sshdCheck;
-  } else {
-    await step("installing the key", () => installWithSsh());
-  }
-
-  out("key installed");
-  if (sshdCheck === "skipped")
-    out(
-      `note: the node did not check that sshd reads ~/.ssh/${made.keyFile ?? ""}. It is not root, or its version is older. If the test fails, run sudo claude-rc node sshd check on the machine.`,
-    );
-
-  async function installWithSsh(): Promise<void> {
-    const pinned = (await hub.request<TargetView>("GET", target)).hostKey ?? hostKey;
-    const script = await hub.request<Script>("GET", `${target}/provision`);
-    const result = await runSsh(options, {
-      keyFile,
-      address: sshAddress,
-      account: account ?? "",
-      port,
-      pinned,
-      script,
-    });
-    if (result.code !== 0) throw new Error(sshFailure(result, keyFile));
-  }
-
-  const proof = { id, hub, hubUrl: options.hubUrl, method, readSecret: options.readSecret, out, sleep };
-  const setUp = {
-    ...proof,
-    options,
-    keyFile,
-    link,
-    step: step,
-    isAdd: true,
-  };
-  if (flags.provisioner) await setUpProvisioner(setUp, { address: sshAddress, account, port, hostKey });
-
-  // The test.
-  if (flags["no-test"]) return;
-
-  if (method === "passphrase") {
-    // Every grant needs a new unlock, and the test grant is a grant.
-    const typed = await step("reading the passphrase", () => options.readSecret("Passphrase for the SSH keys: "));
-    if (!typed)
-      throw new ExitError(
-        `reading the passphrase failed: no passphrase. The target ${id} stays in draft on the hub`,
-        1,
-      );
-    const secret: Unlock = { method, secret: Buffer.from(typed, "utf8").toString("base64url") };
-    const result = await step("testing the target", () =>
-      hub.request<{ ok: boolean; error?: string }>("POST", `${target}/test`, { node, unlock: secret }),
-    );
-    if (!result.ok)
-      throw new ExitError(
-        `testing the target failed: ${result.error ?? "the test did not pass"}. The target ${id} stays in draft on the hub`,
-        1,
-      );
-  } else {
-    out(`open ${link} to run the test with your passkey`);
-    await step("waiting for the test", () => waitFor("the test", (item) => item.state === "ready"));
-  }
-
-  out(`test passed: ${id} is ready`);
-  if (flags.provisioner) await proveProvisioner(proof);
+  await new TargetAdd(options, parseAddFlags(options.id, options.flags)).run();
 }
 
 type StepRunner = <Value>(name: string, action: () => Promise<Value>) => Promise<Value>;
