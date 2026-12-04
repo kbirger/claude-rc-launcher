@@ -57,11 +57,19 @@ Version routes (see [Version check and updates in the web UI](updates.md#version
 
 Event route of a node. The hub opens it for each node, with the same authentication as the other node routes.
 
-- `GET /api/events` is a server-sent event stream. The first event is `snapshot` with `{ version, update, sessions }`.
+- `GET /api/events` is a server-sent event stream. The first event is `snapshot` with `{ version, update, sessions, instances }`.
   `sessions` is the last sessions payload of the node, or `null` before the first scan. The kept
   lines of the current update follow as `log` events, each `{ line, at }`. Then each step of an update sends a `step`
   event, and each line sends a `log` event. The node sends keepalive comments. A node accepts 8 open connections.
   The ninth gets 429.
+
+### The instance list and memory
+
+Each entry of `GET /instances` can have `memory`, in bytes. It is the process memory of the instance, with its background sessions. On Linux it is the anonymous memory of the unit, and on Windows the private bytes of the process tree. A paused instance, or one that cannot be read, has no field. The answer has the header `x-instances-read-at`, the time of the read by the node clock.
+
+`GET /api/instances/events` on the hub is a server-sent event stream for browsers, with the role `read`. The first event is `snapshot` with `{ hosts }`. Each entry is `{ host, instances }`. A `host` event replaces one entry. `host.status` is `ok`, `offline`, `error`, `loading` or `unsupported`. A node that is too old to send its list is `unsupported`.
+
+A node sends `instances` events with `{ scannedAt, instances }` on its event stream. `POST /api/instance-watch` is the heartbeat of the hub. For 60 000 ms after a call, the node reads its list every 5 seconds. Without a call, it reads every 5 minutes. For memory alone, it sends an update only after a change of at least 16 MiB and 5 percent. The call writes no audit line.
 
 ### Start a session in the background
 

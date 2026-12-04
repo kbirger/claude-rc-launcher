@@ -65,6 +65,24 @@ function setup(routes: Record<string, () => unknown> = {}) {
 }
 
 describe("commands", () => {
+  test("list shows a MEMORY column only when a node sends memory", async () => {
+    const row = { id: ID, path: "/p", name: "n", state: "active", startedAt: null };
+    const withMemory = setup({
+      "GET /cli/api/hosts/local/instances": () => [
+        { ...row, memory: 314572800 },
+        { ...row, id: "bbbbbbbbbbbb" },
+      ],
+    });
+    await withMemory.run("list");
+    const text = withMemory.out.join("\n");
+    expect(text).toMatch(/STATE\s+MEMORY\s+SETTINGS/);
+    expect(text).toContain("300 MB");
+    expect(text).toMatch(/bbbbbbbbbbbb\s+n\s+active\s+-\s/);
+    const old = setup({ "GET /cli/api/hosts/local/instances": () => [row] });
+    await old.run("list");
+    expect(old.out.join("\n")).not.toContain("MEMORY");
+  });
+
   test("hosts prints a table and --json prints the response", async () => {
     const hosts = [
       { id: "local", name: "box", status: "ok" },

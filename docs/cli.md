@@ -93,7 +93,7 @@ The exit codes are: 0 for success, 1 for an error, and 2 for a login that you mu
 | Command | What it does |
 |---|---|
 | `hosts` | List the id, name and status of every host. |
-| `list` | List the instances of a host, with a SETTINGS column. |
+| `list` | List the instances of a host, with a SETTINGS column. A MEMORY column shows if the node reports memory. |
 | `start <path> [--name <n>] [--user <u>] [--force] [--create-session\|--no-create-session] [--spawn same-dir\|worktree]` | Start an instance in a folder. Prints the instance id. |
 | `settings <id> [--create-session\|--no-create-session] [--spawn same-dir\|worktree] [--yes]` | Show or change the settings of an instance. A change restarts a running instance. A paused one only saves it. |
 | `stop <id>` | Stop and remove an instance. |

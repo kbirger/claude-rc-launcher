@@ -84,6 +84,10 @@ A tab that is not visible drops its streams. If the tab stays hidden for 30 seco
 
 ## Instances
 
+Each card of a running instance shows its memory, for example `1.2 GB`. It is the memory of the processes of the instance, with its background sessions. File cache is not counted, so the number is lower than the one that `systemctl status` shows. The Claude daemon itself counts for no instance.
+
+The list does not poll. The hub sends each change over a stream. For a node that is older than the hub, the page reads the list every 30 seconds, with no memory.
+
 The Instances view has two modes. From the bottom bar it is global: the title is "Instances", the node filter shows, and the view lists the instances of the selected hosts. If more than one host shows, each host has a heading below the title. From the Nodes page it shows one host: the title is "Instances on <host>", there is no node filter, and "+ New" starts on that host. If you have more than one host, the New dialog starts with a Node field. If exactly one host is ticked, or you opened one host from the Nodes page, the dialog starts on that host. Each card shows:
 
 - The name of the instance. This is the `--name` that the Claude app shows.
