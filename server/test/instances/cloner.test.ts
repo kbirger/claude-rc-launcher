@@ -40,13 +40,18 @@ const inner = (cmd: string, args: string[]) =>
     ? { cmd: args[args.indexOf("--") + 1], args: args.slice(args.indexOf("--") + 2) }
     : { cmd, args };
 
+/** The parts of the fake cloner that a test can replace. */
+interface SetupHooks {
+  chownOverride?: () => Promise<void>;
+  adoptOverride?: AdoptDir;
+  trustFolder?: (user: string | undefined, path: string) => Promise<void>;
+  loginClock?: { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (timer: unknown) => void };
+}
+
 function setup(
   res: RunResult | ((target: string) => Promise<RunResult>),
   identity: Ident = id,
-  chownOverride?: () => Promise<void>,
-  adoptOverride?: AdoptDir,
-  trustFolder?: (user: string | undefined, path: string) => Promise<void>,
-  loginClock?: { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (timer: unknown) => void },
+  { chownOverride, adoptOverride, trustFolder, loginClock }: SetupHooks = {},
 ) {
   const calls: Call[] = [];
   const chowns: [string, number, number][] = [];
@@ -192,8 +197,10 @@ describe("clone", () => {
     const { cloner } = setup(
       ok,
       { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
-      () => {
-        return Promise.reject(new Error("EPERM"));
+      {
+        chownOverride: () => {
+          return Promise.reject(new Error("EPERM"));
+        },
       },
     );
     await status(cloner.cloneStart({ repo: "octo/refused", parent: root }));
@@ -341,8 +348,10 @@ describe("clone", () => {
     const { cloner, calls } = setup(
       ok,
       { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
-      () => {
-        return Promise.reject(new Error("EPERM"));
+      {
+        chownOverride: () => {
+          return Promise.reject(new Error("EPERM"));
+        },
       },
     );
     expect(await status(cloner.cloneStart({ repo: "octo/chownfail", parent: root }))).toEqual([
@@ -369,12 +378,13 @@ describe("clone", () => {
     const { cloner, calls } = setup(
       ok,
       { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
-      undefined,
-      async (item, dirOwnerIds) => {
-        // The instance user renames the new folder and puts a symlink in its place; then the real adoptNewDir runs.
-        await rm(target, { recursive: true });
-        await symlink(victim, target);
-        return adoptNewDir(item, dirOwnerIds);
+      {
+        adoptOverride: async (item, dirOwnerIds) => {
+          // The instance user renames the new folder and puts a symlink in its place; then the real adoptNewDir runs.
+          await rm(target, { recursive: true });
+          await symlink(victim, target);
+          return adoptNewDir(item, dirOwnerIds);
+        },
       },
     );
     expect(await status(cloner.cloneStart({ repo: "octo/swapped", parent: root }))).toEqual([
@@ -395,11 +405,12 @@ describe("clone", () => {
     const { cloner, calls } = setup(
       ok,
       { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
-      undefined,
-      async (item, dirOwnerIds) => {
-        await rmdir(target);
-        await rename(foreign, target);
-        return adoptNewDir(item, dirOwnerIds);
+      {
+        adoptOverride: async (item, dirOwnerIds) => {
+          await rmdir(target);
+          await rename(foreign, target);
+          return adoptNewDir(item, dirOwnerIds);
+        },
       },
     );
     expect(await status(cloner.cloneStart({ repo: "octo/renamed", parent: root }))).toEqual([
@@ -416,9 +427,10 @@ describe("clone", () => {
     const { cloner, calls } = setup(
       ok,
       { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
-      undefined,
-      () => {
-        return Promise.reject(new DirChanged("owned by 4242"));
+      {
+        adoptOverride: () => {
+          return Promise.reject(new DirChanged("owned by 4242"));
+        },
       },
     );
     expect(await status(cloner.cloneStart({ repo: "octo/wrongowner", parent: root }))).toEqual([
@@ -433,10 +445,11 @@ describe("clone", () => {
     const { cloner, calls } = setup(
       ok,
       { ...id, uid: 1001, gid: 1002, wrap: setprivWrap(1001, 1002, () => "/usr/bin/setpriv") },
-      undefined,
-      async (path) => {
-        const st = await lstat(path);
-        return { dev: st.dev, ino: st.ino + 1 };
+      {
+        adoptOverride: async (path) => {
+          const st = await lstat(path);
+          return { dev: st.dev, ino: st.ino + 1 };
+        },
       },
     );
     expect(await status(cloner.cloneStart({ repo: "octo/otherinode", parent: root }))).toEqual([
@@ -541,9 +554,11 @@ describe("trust after a clone", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const { cloner } = setup(ok, id, undefined, undefined, async (item, entry) => {
-      seen.push([item, entry]);
-      await gate;
+    const { cloner } = setup(ok, id, {
+      trustFolder: async (item, entry) => {
+        seen.push([item, entry]);
+        await gate;
+      },
     });
     const started = await cloner.cloneStart({ repo: "octo/trusty", parent: root, user: "alice" });
     while (seen.length === 0) await Bun.sleep(2);
@@ -562,9 +577,11 @@ describe("trust after a clone", () => {
 
   test("an omitted user is passed as undefined", async () => {
     const seen: (string | undefined)[] = [];
-    const { cloner } = setup(ok, id, undefined, undefined, (item) => {
-      seen.push(item);
-      return Promise.resolve();
+    const { cloner } = setup(ok, id, {
+      trustFolder: (item) => {
+        seen.push(item);
+        return Promise.resolve();
+      },
     });
     await runClone(cloner, { repo: "octo/nouser", parent: root });
     expect(seen).toEqual([undefined]);
@@ -578,12 +595,12 @@ describe("trust after a clone", () => {
       return Promise.resolve();
     };
 
-    const harness = setup({ code: 128, stdout: "", stderr: "fatal: nope\n" }, id, undefined, undefined, helper);
+    const harness = setup({ code: 128, stdout: "", stderr: "fatal: nope\n" }, id, { trustFolder: helper });
     expect((await runClone(harness.cloner, { repo: "octo/tfail", parent: root })).state).toBe("failed");
-    const fixture = setup({ code: 143, stdout: "", stderr: "", timedOut: true }, id, undefined, undefined, helper);
+    const fixture = setup({ code: 143, stdout: "", stderr: "", timedOut: true }, id, { trustFolder: helper });
     expect((await runClone(fixture.cloner, { repo: "octo/ttime", parent: root })).state).toBe("failed");
     await mkdir(join(root, "texists"));
-    const ctx = setup(ok, id, undefined, undefined, helper);
+    const ctx = setup(ok, id, { trustFolder: helper });
     expect((await status(ctx.cloner.cloneStart({ repo: "octo/texists", parent: root })))[0]).toBe(409);
     expect(count).toBe(0);
   });
@@ -597,8 +614,10 @@ describe("trust after a clone", () => {
     };
 
     try {
-      const { cloner } = setup(ok, id, undefined, undefined, () => {
-        return Promise.reject(new Error("trust boom"));
+      const { cloner } = setup(ok, id, {
+        trustFolder: () => {
+          return Promise.reject(new Error("trust boom"));
+        },
       });
       const clone = await runClone(cloner, { repo: "octo/tthrow", parent: root });
       expect(clone.state).toBe("done");
@@ -634,11 +653,11 @@ describe("trust after a clone", () => {
           return ok;
         },
         id,
-        undefined,
-        undefined,
-        () => {
-          count++;
-          return Promise.resolve();
+        {
+          trustFolder: () => {
+            count++;
+            return Promise.resolve();
+          },
         },
       );
       const clone = await runClone(cloner, { repo: "octo/swapped", parent: root });
@@ -665,10 +684,13 @@ describe("trust after a clone", () => {
     let cleared = 0;
 
     try {
-      const { cloner } = setup(ok, id, undefined, undefined, () => new Promise<void>(() => {}), {
-        setTimeout: (fn, ms) => (timers.push([fn, ms]), timers.length),
-        clearTimeout: () => {
-          cleared++;
+      const { cloner } = setup(ok, id, {
+        trustFolder: () => new Promise<void>(() => {}),
+        loginClock: {
+          setTimeout: (fn, ms) => (timers.push([fn, ms]), timers.length),
+          clearTimeout: () => {
+            cleared++;
+          },
         },
       });
       const started = await cloner.cloneStart({ repo: "octo/hung", parent: root });

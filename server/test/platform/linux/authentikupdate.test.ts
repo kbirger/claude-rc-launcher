@@ -22,6 +22,7 @@ const EXPECT: ExpectFile = { version: 1, objects: expectObjects() };
 const BLUEPRINT = { yaml: YAML, expect: EXPECT };
 
 type Row = Record<string, unknown>;
+type ExpectEntry = ExpectFile["objects"][number];
 
 /** A small authentik: the objects of expect.json with their pks, and the blueprint instance. */
 function fakeAuthentik(options: { appliedAfterReads?: number; hash?: string; slug?: string } = {}) {
@@ -55,20 +56,27 @@ function fakeAuthentik(options: { appliedAfterReads?: number; hash?: string; slu
     return row;
   };
 
-  for (const object of EXPECT.objects) {
+  const referenced = (refs: ExpectEntry["refs"]): Row =>
+    Object.fromEntries(
+      Object.entries(refs ?? {}).map(([field, value]) => [
+        field,
+        Array.isArray(value) ? value.map((item) => named(item).pk) : named(value).pk,
+      ]),
+    );
+  const matched = (match: ExpectEntry["match"]): Row =>
+    Object.fromEntries(
+      Object.entries(match ?? {}).map(([field, value]) => [field, typeof value === "object" ? named(value).pk : value]),
+    );
+
+  const rowOf = (object: ExpectEntry): Row => {
     const row: Row = { pk: `pk-${++counter}` };
     for (const [field, value] of Object.entries(object.fields))
       row[field] = typeof value === "string" ? fill(value) : value;
     if (object.key !== undefined && object.value !== undefined) row[object.key] = fill(object.value);
+    return Object.assign(row, referenced(object.refs), matched(object.match));
+  };
 
-    for (const [field, value] of Object.entries(object.refs ?? {}))
-      row[field] = Array.isArray(value) ? value.map((item) => named(item).pk) : named(value).pk;
-
-    for (const [field, value] of Object.entries(object.match ?? {}))
-      row[field] = typeof value === "object" ? named(value).pk : value;
-
-    table(object.path).push(row);
-  }
+  for (const object of EXPECT.objects) table(object.path).push(rowOf(object));
 
   let reads = 0;
   const appliedAfter = options.appliedAfterReads ?? 1;

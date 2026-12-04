@@ -1182,9 +1182,9 @@ async function maintenanceSetup(
     hasSsh: () => options.hasSsh ?? true,
     localReady: () => options.localReady ?? true,
     timers,
-    ...(options.commitTimeoutMs !== undefined ? { commitTimeoutMs: options.commitTimeoutMs } : {}),
-    ...(options.notifyMaintenance ? { notifyMaintenance: options.notifyMaintenance } : {}),
-    ...(options.notifyClose ? { notifyClose: options.notifyClose } : {}),
+    commitTimeoutMs: options.commitTimeoutMs,
+    notifyMaintenance: options.notifyMaintenance,
+    notifyClose: options.notifyClose,
   });
   hook.service = service;
   return { service, keys, targets, grants, local, nodes, audit, timers, runner, opened, recovery };

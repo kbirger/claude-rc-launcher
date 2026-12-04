@@ -135,19 +135,35 @@ afterEach(() => {
   logs.length = 0;
 });
 
-async function setup(
-  options: {
-    setUp?: boolean;
+interface SetupOptions {
+  setUp?: boolean;
+  replies?: Record<string, { status: number; body?: unknown } | Error>;
+  replies2?: Record<string, { status: number; body?: unknown } | Error>;
+  /** The hub host `local` with SSH wiring, a fake ssh runner and the replies of `local`. For the provisioner. */
+  local?: {
     replies?: Record<string, { status: number; body?: unknown } | Error>;
-    replies2?: Record<string, { status: number; body?: unknown } | Error>;
-    /** The hub host `local` with SSH wiring, a fake ssh runner and the replies of `local`. For the provisioner. */
-    local?: {
-      replies?: Record<string, { status: number; body?: unknown } | Error>;
-      runner?: ReturnType<typeof fakeRunner>;
-      commitTimeoutMs?: number;
-    };
-  } = {},
-) {
+    runner?: ReturnType<typeof fakeRunner>;
+    commitTimeoutMs?: number;
+  };
+}
+
+/** The SSH service wiring of the hub host `local`: a fake ssh runner and the timers. None without `local`. */
+const localSshDeps = (
+  local: SetupOptions["local"],
+  runner: ReturnType<typeof fakeRunner>,
+  timers: ReturnType<typeof fakeTimers>,
+) =>
+  local
+    ? {
+        runSsh: runner.runner,
+        hasSsh: () => true,
+        localReady: () => true,
+        timers,
+        ...(local.commitTimeoutMs !== undefined ? { commitTimeoutMs: local.commitTimeoutMs } : {}),
+      }
+    : {};
+
+async function setup(options: SetupOptions = {}) {
   const timers = fakeTimers(1_000_000);
   const node1 = fakeNode(options.replies);
   const node2 = fakeNode(options.replies2);
@@ -178,15 +194,7 @@ async function setup(
     grants,
     client: (hostId) => (nodes as Partial<typeof nodes>)[hostId]?.client,
     audit: options.local ? (line) => logs.push(line) : () => {},
-    ...(options.local
-      ? {
-          runSsh: runner.runner,
-          hasSsh: () => true,
-          localReady: () => true,
-          timers,
-          ...(options.local.commitTimeoutMs !== undefined ? { commitTimeoutMs: options.local.commitTimeoutMs } : {}),
-        }
-      : {}),
+    ...localSshDeps(options.local, runner, timers),
   });
   hook.service = service;
   const configs = [hostConfig("node1", "192.168.1.10"), hostConfig("node2", "192.168.1.20")];
@@ -221,16 +229,22 @@ async function setup(
     },
   });
 
-  const call = async (method: string, path: string, role = "admin", body?: unknown, prefix = "/api/ssh") => {
-    const response = await app.request(`${prefix}${path}`, {
-      method,
-      headers: { "content-type": "application/json", "x-role": role },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    // The one place that gives the parsed answer its type.
-    return { status: response.status, body: (text ? JSON.parse(text) : {}) as Body, text };
-  };
+  /** A call to the routes under `prefix`. */
+  const callUnder =
+    (prefix: string) =>
+    async (method: string, path: string, role = "admin", body?: unknown) => {
+      const response = await app.request(`${prefix}${path}`, {
+        method,
+        headers: { "content-type": "application/json", "x-role": role },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const text = await response.text();
+      // The one place that gives the parsed answer its type.
+      return { status: response.status, body: (text ? JSON.parse(text) : {}) as Body, text };
+    };
+
+  const call = callUnder("/api/ssh");
+  const cliCall = callUnder("/cli/api/ssh");
 
   /** A target that is ready for a grant: node access, a key, a pinned host key. */
   const readyTarget = async (id = "nas") => {
@@ -292,6 +306,7 @@ async function setup(
   return {
     app,
     call,
+    cliCall,
     keys,
     targets,
     grants,
@@ -372,15 +387,15 @@ describe("roles", () => {
   });
 
   test("the same routes answer under /cli/api/ssh", async () => {
-    const { call } = await setup({ setUp: false });
-    const status = await call("GET", "/status", "write", undefined, "/cli/api/ssh");
+    const { cliCall } = await setup({ setUp: false });
+    const status = await cliCall("GET", "/status", "write");
     expect(status.status).toBe(200);
     expect(status.body.setUp).toBe(false);
-    expect((await call("POST", "/setup", "write", { method: "passphrase" }, "/cli/api/ssh")).status).toBe(403);
-    const made = await call("POST", "/setup", "admin", { method: "passphrase" }, "/cli/api/ssh");
+    expect((await cliCall("POST", "/setup", "write", { method: "passphrase" })).status).toBe(403);
+    const made = await cliCall("POST", "/setup", "admin", { method: "passphrase" });
     expect(made.status).toBe(200);
     expect(typeof made.body.recoveryCode).toBe("string");
-    expect((await call("GET", "/targets", "admin", undefined, "/cli/api/ssh")).status).toBe(200);
+    expect((await cliCall("GET", "/targets", "admin")).status).toBe(200);
   });
 });
 
@@ -636,10 +651,10 @@ describe("targets", () => {
   });
 
   test("two setups at once, one for each mount, give one 200 and one 409", async () => {
-    const { call, keys } = await setup({ setUp: false });
+    const { call, cliCall, keys } = await setup({ setUp: false });
     const answers = await Promise.all([
       call("POST", "/setup", "admin", { method: "passphrase" }),
-      call("POST", "/setup", "admin", { method: "passphrase" }, "/cli/api/ssh"),
+      cliCall("POST", "/setup", "admin", { method: "passphrase" }),
     ]);
     expect(answers.map((item) => item.status).sort()).toEqual([200, 409]);
     expect(keys.isSetUp()).toBe(true);

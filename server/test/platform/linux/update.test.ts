@@ -150,6 +150,59 @@ function fakeMachine(
   const scripts: string[] = [];
   const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
   const fail = (stderr: string): RunResult => ({ code: 1, stdout: "", stderr });
+  const segfault: RunResult = { code: 139, stdout: "", stderr: "segfault" };
+
+  const copyFile = (rest: string[]) => {
+    if (!files.has(rest[1])) return fail("no such file");
+    files.set(rest[2], defined(files.get(rest[1])));
+    return ok();
+  };
+
+  // The file commands of the fake: `install`, `cp`, `mv` and `rm`, by name.
+  const fileCommands = new Map<string, (rest: string[]) => RunResult>([
+    [
+      "install",
+      (rest) => {
+        files.set(rest[3], defined(files.get(rest[2])));
+        return ok();
+      },
+    ],
+    ["cp", copyFile],
+    [
+      "mv",
+      (rest) => {
+        const copied = copyFile(rest);
+        if (copied.code === 0) files.delete(rest[1]);
+        return copied;
+      },
+    ],
+    [
+      "rm",
+      (rest) => {
+        files.delete(rest[1]);
+        return ok();
+      },
+    ],
+  ]);
+
+  /** A fake binary is a file with the text `<kind> <version>`. `<binary> version` answers for a helper. */
+  const helperVersion = (cmd: string) => {
+    const response = files.get(cmd);
+    if (!response) return fail("not found");
+    const [kind, value] = dec(response).split(" ");
+    return kind === "helper" ? ok(`${value}\n`) : segfault;
+  };
+
+  /** `<binary> --version` answers for a client and for a service. */
+  const binaryVersion = (cmd: string) => {
+    const response = files.get(cmd);
+    if (!response) return fail("not found");
+    const [kind, value] = dec(response).split(" ");
+    if (kind === "client") return ok(`claude-rc ${value}\n`);
+    if (kind === "service") return ok(`claude-rc-launcher ${value}\n`);
+    return segfault;
+  };
+
   const env: UpdateEnv = {
     platform: "linux",
     arch: "x64",
@@ -176,46 +229,10 @@ function fakeMachine(
     run(args) {
       calls.push(args);
       const [cmd, ...rest] = args;
-
-      if (cmd === "install") {
-        files.set(rest[3], defined(files.get(rest[2])));
-        return ok();
-      }
-
-      if (cmd === "cp") {
-        if (!files.has(rest[1])) return fail("no such file");
-        files.set(rest[2], defined(files.get(rest[1])));
-        return ok();
-      }
-
-      if (cmd === "mv") {
-        if (!files.has(rest[1])) return fail("no such file");
-        files.set(rest[2], defined(files.get(rest[1])));
-        files.delete(rest[1]);
-        return ok();
-      }
-
-      if (cmd === "rm") {
-        files.delete(rest[1]);
-        return ok();
-      }
-
-      if (rest[0] === "version") {
-        const response = files.get(cmd);
-        if (!response) return fail("not found");
-        const [kind, value] = dec(response).split(" ");
-        return kind === "helper" ? ok(`${value}\n`) : { code: 139, stdout: "", stderr: "segfault" };
-      }
-
-      if (rest[0] === "--version") {
-        const response = files.get(cmd);
-        if (!response) return fail("not found");
-        const [kind, value] = dec(response).split(" ");
-        if (kind === "client") return ok(`claude-rc ${value}\n`);
-        if (kind === "service") return ok(`claude-rc-launcher ${value}\n`);
-        return { code: 139, stdout: "", stderr: "segfault" };
-      }
-
+      const fileCommand = fileCommands.get(cmd);
+      if (fileCommand) return fileCommand(rest);
+      if (rest[0] === "version") return helperVersion(cmd);
+      if (rest[0] === "--version") return binaryVersion(cmd);
       return fail(`unexpected ${args.join(" ")}`);
     },
     writeTemp(name, data) {

@@ -37,6 +37,10 @@ beforeAll(async () => {
   fingerprint = `sha256:${createHash("sha256").update(new X509Certificate(nodeCert.certPem).raw).digest("hex")}`;
 });
 
+/** Whether `args` are `timeout -k 5 <seconds> <BIN> <subcommand> ...`. */
+const isBinCall = (args: string[], subcommand: string) =>
+  args[0] === "timeout" && args[4] === BIN && args[5] === subcommand;
+
 interface World {
   calls: string[];
   written: Map<string, string | Uint8Array>;
@@ -65,6 +69,24 @@ function fake(
   const world: World = { calls: [], written: new Map(), fetched: [], started: false };
   const existing = new Set(options.existing ?? []);
   let clock = 0;
+
+  const sudoAnswer = (args: string[]) => {
+    if (args[0] === "cat" && args[1] === CERT)
+      return world.started ? { code: 0, stdout: certPem, stderr: "" } : { code: 1, stdout: "", stderr: "no such file" };
+    if (isBinCall(args, "sshd-dropin"))
+      return (
+        options.dropin ?? {
+          code: 0,
+          stdout: "sshd reads .ssh/authorized_keys.claude-rc already. No change.\n",
+          stderr: "",
+        }
+      );
+    if (isBinCall(args, "elevate"))
+      return options.elevate ?? { code: 0, stdout: "installed /etc/claude-rc/elevate.json (mode 644)\n", stderr: "" };
+    if (args[0] === "journalctl") return { code: 0, stdout: "Nov 07 node[1]: startup failed: port in use", stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+
   const sys: Sys = {
     platform: options.platform ?? "linux",
     arch: options.arch ?? "x64",
@@ -83,23 +105,7 @@ function fake(
       world.calls.push(`sudo ${args.join(" ")}`);
       if (args[0] === "tee") world.written.set(args[1], input ?? "");
       if (args[0] === "systemctl" && args[1] === "enable") world.started = true;
-      if (args[0] === "cat" && args[1] === CERT)
-        return world.started
-          ? { code: 0, stdout: certPem, stderr: "" }
-          : { code: 1, stdout: "", stderr: "no such file" };
-      if (args[0] === "timeout" && args[4] === BIN && args[5] === "sshd-dropin")
-        return (
-          options.dropin ?? {
-            code: 0,
-            stdout: "sshd reads .ssh/authorized_keys.claude-rc already. No change.\n",
-            stderr: "",
-          }
-        );
-      if (args[0] === "timeout" && args[4] === BIN && args[5] === "elevate")
-        return options.elevate ?? { code: 0, stdout: "installed /etc/claude-rc/elevate.json (mode 644)\n", stderr: "" };
-      if (args[0] === "journalctl")
-        return { code: 0, stdout: "Nov 07 node[1]: startup failed: port in use", stderr: "" };
-      return { code: 0, stdout: "", stderr: "" };
+      return sudoAnswer(args);
     },
     readFile: (file) => new TextEncoder().encode(options.files?.[file] ?? ""),
     writeTemp(name, data) {

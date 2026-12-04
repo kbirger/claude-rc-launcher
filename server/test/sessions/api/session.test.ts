@@ -41,24 +41,25 @@ function transcripts(roots: Record<string, string>): TranscriptFs {
   };
 }
 
-function build(
-  opts: {
-    home?: boolean;
-    roots?: Record<string, string>;
-    path?: string;
-    live?: Parameters<typeof sessionApi>[0]["live"];
-    run?: Parameters<typeof sessionApi>[0]["run"];
-    identity?: object;
-    claudeBin?: string | false;
-    background?: Parameters<typeof sessionApi>[0]["background"];
-    stop?: Parameters<typeof sessionApi>[0]["stop"];
-    platform?: NodeJS.Platform;
-    backgroundPlatform?: BackgroundPlatform;
-    instance?: object;
-    homeDir?: string;
-    log?: (line: string) => void;
-  } = {},
-) {
+interface BuildOptions {
+  home?: boolean;
+  roots?: Record<string, string>;
+  path?: string;
+  live?: Parameters<typeof sessionApi>[0]["live"];
+  run?: Parameters<typeof sessionApi>[0]["run"];
+  identity?: object;
+  claudeBin?: string | false;
+  background?: Parameters<typeof sessionApi>[0]["background"];
+  stop?: Parameters<typeof sessionApi>[0]["stop"];
+  platform?: NodeJS.Platform;
+  backgroundPlatform?: BackgroundPlatform;
+  instance?: object;
+  homeDir?: string;
+  log?: (line: string) => void;
+}
+
+/** The instances service: it knows one instance (ID). `home: false` leaves out `claudeHome`. */
+function fakeInstances(opts: BuildOptions) {
   const inst = {
     claudeHome: (id: string) => {
       if (id !== ID) return Promise.reject(new HttpError(404, "instance not found"));
@@ -72,6 +73,11 @@ function build(
     ...(opts.instance ?? {}),
   } as unknown as Instances;
   if (opts.home === false) delete (inst as { claudeHome?: unknown }).claudeHome;
+  return inst;
+}
+
+function build(opts: BuildOptions = {}) {
+  const inst = fakeInstances(opts);
   const app = new Hono();
   app.route(
     "/instances/:id/sessions",

@@ -35,6 +35,21 @@ let hook:
     ) => Promise<RunResult | undefined> | RunResult | undefined)
   | null = null;
 
+/** A failing enable or disable, when the test asks for one. */
+const failedUnitAnswer = (args: string[]): RunResult | undefined => {
+  if (args.includes("disable") && failDisable) return { code: 1, stdout: "", stderr: "nope" };
+  if (args.includes("enable") && failEnable) return { code: 1, stdout: "", stderr: "boom" };
+  return undefined;
+};
+
+/** The answers for `show` and `journalctl`, and the empty success for every other call. */
+const readAnswer = (cmd: string, args: string[]): RunResult => {
+  if (args.includes("show")) return { code: 0, stdout: showOverride ?? SHOW, stderr: "" };
+  if (cmd === "journalctl" && journalFail) return { code: 1, stdout: "", stderr: "journal boom" };
+  if (cmd === "journalctl") return { code: 0, stdout: "log line\n", stderr: "" };
+  return { code: 0, stdout: "", stderr: "" };
+};
+
 const fake: Runner = async (cmd, args, opts) => {
   calls.push({ cmd, args });
   const runResult = hook ? await hook(cmd, args, opts) : undefined;
@@ -44,12 +59,7 @@ const fake: Runner = async (cmd, args, opts) => {
       ((await readdir(dir).catch(() => [])).length ? " [file]" : " [nofile]"),
   );
   if (args.includes("enable") && gate) await gate;
-  if (args.includes("disable") && failDisable) return { code: 1, stdout: "", stderr: "nope" };
-  if (args.includes("enable") && failEnable) return { code: 1, stdout: "", stderr: "boom" };
-  if (args.includes("show")) return { code: 0, stdout: showOverride ?? SHOW, stderr: "" };
-  if (cmd === "journalctl" && journalFail) return { code: 1, stdout: "", stderr: "journal boom" };
-  if (cmd === "journalctl") return { code: 0, stdout: "log line\n", stderr: "" };
-  return { code: 0, stdout: "", stderr: "" };
+  return failedUnitAnswer(args) ?? readAnswer(cmd, args);
 };
 
 function cfg(over: Partial<Config> = {}): Config {

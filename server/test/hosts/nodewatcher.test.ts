@@ -187,12 +187,12 @@ function setup(
       steps.push([host, event]);
       options.onStep?.(host, event);
     },
-    ...(options.onInstances ? { onInstances: options.onInstances } : {}),
-    ...(options.onSsh ? { onSsh: options.onSsh } : {}),
-    ...(options.onSudo ? { onSudo: options.onSudo } : {}),
-    ...(options.onOnline ? { onOnline: options.onOnline } : {}),
-    ...(options.onOffline ? { onOffline: options.onOffline } : {}),
-    ...(options.onRemoved ? { onRemoved: options.onRemoved } : {}),
+    onInstances: options.onInstances,
+    onSsh: options.onSsh,
+    onSudo: options.onSudo,
+    onOnline: options.onOnline,
+    onOffline: options.onOffline,
+    onRemoved: options.onRemoved,
     now: clock.now,
     sleep: clock.sleep,
     random: options.random ?? (() => 0),

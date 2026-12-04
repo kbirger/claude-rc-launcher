@@ -909,12 +909,18 @@ describe("clone routes", () => {
       cloner: cloner as never,
     });
   const base = "/api/hosts/local";
-  const req = async (app: App, method: string, route: string, body?: unknown, headers = authHeaders()) =>
+  const reqWith = async (
+    app: App,
+    method: string,
+    route: string,
+    init: { body?: unknown; headers?: ReturnType<typeof authHeaders> },
+  ) =>
     await app.request(base + route, {
       method,
-      headers,
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      headers: init.headers ?? authHeaders(),
+      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     });
+  const req = (app: App, method: string, route: string, body?: unknown) => reqWith(app, method, route, { body });
 
   test("each route returns the cloner's result", async () => {
     calls.length = 0;
@@ -963,8 +969,10 @@ describe("clone routes", () => {
   test("POST routes need a JSON content type", async () => {
     const app = withCloner();
     const plain = { cookie, "content-type": "text/plain" };
-    expect((await req(app, "POST", "/clone", { repo: "o/x", parent: "/r" }, plain)).status).toBe(415);
-    expect((await req(app, "POST", "/github/login", {}, plain)).status).toBe(415);
+    expect((await reqWith(app, "POST", "/clone", { body: { repo: "o/x", parent: "/r" }, headers: plain })).status).toBe(
+      415,
+    );
+    expect((await reqWith(app, "POST", "/github/login", { body: {}, headers: plain })).status).toBe(415);
   });
   test("/node reports clone: true", async () => {
     expect((await bodyOf(await req(withCloner(), "GET", "/node"))).clone).toBe(true);
