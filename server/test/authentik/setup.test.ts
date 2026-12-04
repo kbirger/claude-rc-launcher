@@ -262,13 +262,13 @@ describe("authentik-setup from an empty authentik", () => {
     expect(writeSecret(join(file, "oidc-client.secret"), defined(defined(outcome.apps).webClientSecret), false)).toBe(
       "written",
     );
-    writeHubConfig(file, defined(outcome.apps), DEFAULTS, false);
+    writeHubConfig(file, { apps: defined(outcome.apps), settings: DEFAULTS }, false);
     const again = await run(base(harness, withUrl).options);
     expect(again.changes).toBe(0);
     expect(writeSecret(join(file, "oidc-client.secret"), defined(defined(again.apps).webClientSecret), false)).toBe(
       "kept",
     );
-    expect(writeHubConfig(file, defined(again.apps), DEFAULTS, false).changed).toEqual([]);
+    expect(writeHubConfig(file, { apps: defined(again.apps), settings: DEFAULTS }, false).changed).toEqual([]);
     expect(readFileSync(join(file, "config.toml"), "utf8")).toContain(
       `client_id = "${defined(outcome.apps).webClientId}"`,
     );

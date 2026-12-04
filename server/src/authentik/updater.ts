@@ -151,27 +151,35 @@ async function applyInstance(ctx: Ctx, what: string, pk: Pk | undefined): Promis
   const before = ctx.apply && pk !== undefined ? await guarded(`read ${what}`, () => ctx.call("GET", path)) : undefined;
   await guarded(text, () => ctx.write(text, "POST", `${path}apply/`));
   if (!ctx.apply || pk === undefined) return;
+  await waitForApply(ctx, what, { path, before });
+}
 
+/**
+ * Records the result of an apply when it is final: the file was applied, or it failed. An error is final only when it
+ * comes from this apply. Else the worker may not have run it yet. It returns whether the result is final.
+ */
+function settleApply(ctx: Ctx, what: string, status: unknown): boolean {
+  if (status === "successful") {
+    ctx.log(`ok: ${what} is applied`);
+    return true;
+  }
+
+  if (status !== "error") return false;
+  ctx.problems.push(
+    `${what} has the status "error" after the apply. Look at the blueprint instance in authentik (Customization, Blueprints)`,
+  );
+  return true;
+}
+
+/** Reads the instance until the apply has a result, or until the wait is over. Then it records a problem. */
+async function waitForApply(ctx: Ctx, what: string, instance: { path: string; before?: Json }): Promise<void> {
   let status: unknown;
 
   for (let waited = 0; ; waited += ctx.wait.stepMs) {
-    const read = await guarded(`read ${what}`, () => ctx.call("GET", path));
+    const read = await guarded(`read ${what}`, () => ctx.call("GET", instance.path));
     status = read?.status;
-    const fresh = read?.last_applied !== before?.last_applied;
-
-    if (status === "successful" && fresh) {
-      ctx.log(`ok: ${what} is applied`);
-      return;
-    }
-
-    // An error is final only when it comes from this apply. Else the worker may not have run it yet.
-    if (status === "error" && fresh) {
-      ctx.problems.push(
-        `${what} has the status "error" after the apply. Look at the blueprint instance in authentik (Customization, Blueprints)`,
-      );
-      return;
-    }
-
+    const fresh = read?.last_applied !== instance.before?.last_applied;
+    if (fresh && settleApply(ctx, what, status)) return;
     if (waited >= ctx.wait.waitMs) break;
 
     await ctx.wait.sleep(ctx.wait.stepMs);
@@ -224,34 +232,36 @@ async function checkAccount(ctx: Ctx, name: string): Promise<Json | undefined> {
 async function checkRole(ctx: Ctx, name: string, account: Json | undefined): Promise<Json | undefined> {
   const what = roleText(name);
   const found = await guarded(`read ${what}`, () => ctx.find(`${ROLES}?page_size=200`, "name", name));
-
-  if (found?.pk !== undefined) {
-    const held = await guarded(`read the permissions of ${what}`, () =>
-      ctx.call("GET", `${PERMISSIONS}?role=${encodeURIComponent(String(found.pk))}&page_size=200`),
-    );
-    const extra = (held?.results ?? [])
-      .map((item) => (typeof item.codename === "string" ? item.codename : ""))
-      .filter((codename) => codename !== "" && !codename.startsWith("view_"));
-
-    if (extra.length > 0)
-      ctx.problems.push(
-        `${what} holds rights that are not view rights (${extra.join(", ")}). Remove them in authentik, because the update token must only view`,
-      );
-  }
-
-  if (account?.pk !== undefined) {
-    // The account may have only this role. Another role can give the token more rights than view.
-    const user = await guarded("read the service account", () =>
-      ctx.call("GET", `/api/v3/core/users/${String(account.pk)}/`),
-    );
-    const roles: unknown = user?.roles;
-    if (Array.isArray(roles) && roles.some((item) => item !== found?.pk))
-      ctx.problems.push(
-        `the service account has another role than ${what}. Remove the account from the other roles in authentik`,
-      );
-  }
-
+  if (found?.pk !== undefined) await checkHeldRights(ctx, what, found.pk);
+  if (account?.pk !== undefined) await checkOtherRoles(ctx, what, { account: account.pk, role: found?.pk });
   return found;
+}
+
+/** Records a problem for each right of the role that is not a view right. */
+async function checkHeldRights(ctx: Ctx, what: string, rolePk: Pk): Promise<void> {
+  const held = await guarded(`read the permissions of ${what}`, () =>
+    ctx.call("GET", `${PERMISSIONS}?role=${encodeURIComponent(String(rolePk))}&page_size=200`),
+  );
+  const extra = (held?.results ?? [])
+    .map((item) => (typeof item.codename === "string" ? item.codename : ""))
+    .filter((codename) => codename !== "" && !codename.startsWith("view_"));
+
+  if (extra.length > 0)
+    ctx.problems.push(
+      `${what} holds rights that are not view rights (${extra.join(", ")}). Remove them in authentik, because the update token must only view`,
+    );
+}
+
+/** The account may have only this role. Another role can give the token more rights than view. */
+async function checkOtherRoles(ctx: Ctx, what: string, ids: { account: Pk; role?: Pk }): Promise<void> {
+  const user = await guarded("read the service account", () =>
+    ctx.call("GET", `/api/v3/core/users/${String(ids.account)}/`),
+  );
+  const roles: unknown = user?.roles;
+  if (Array.isArray(roles) && roles.some((item) => item !== ids.role))
+    ctx.problems.push(
+      `the service account has another role than ${what}. Remove the account from the other roles in authentik`,
+    );
 }
 
 /** Reads the token and records a problem when it is not an API token of the service account. It writes nothing. */
@@ -305,18 +315,23 @@ async function ensureRole(
   if (found) ctx.log(`ok: ${what} exists`);
   if (account === undefined) return role;
 
-  // Membership is read from the account, which lists its roles. If it does not, the account is added again: that call is
-  // idempotent in authentik, and it counts as a change.
+  const text = `add the account to ${what}`;
+  if (await isMember(ctx, account, found)) ctx.log(`ok: the account is in ${what}`);
+  else if (role?.pk !== undefined || !ctx.apply)
+    await guarded(text, () => ctx.write(text, "POST", `${ROLES}${String(role?.pk)}/add_user/`, { pk: account }));
+  return role;
+}
+
+/**
+ * Whether the account is in the role. Membership is read from the account, which lists its roles. If it does not, the
+ * account is added again: that call is idempotent in authentik, and it counts as a change.
+ */
+async function isMember(ctx: Ctx, account: Pk, role: Json | undefined): Promise<boolean> {
   const user = await guarded("read the service account", () =>
     ctx.call("GET", `/api/v3/core/users/${String(account)}/`),
   );
   const roles: unknown = user?.roles;
-  const member = found?.pk !== undefined && Array.isArray(roles) && roles.includes(found.pk);
-  const text = `add the account to ${what}`;
-  if (member) ctx.log(`ok: the account is in ${what}`);
-  else if (role?.pk !== undefined || !ctx.apply)
-    await guarded(text, () => ctx.write(text, "POST", `${ROLES}${String(role?.pk)}/add_user/`, { pk: account }));
-  return role;
+  return role?.pk !== undefined && Array.isArray(roles) && roles.includes(role.pk);
 }
 
 /**
@@ -397,28 +412,41 @@ async function ensureViewRights(ctx: Ctx, roleName: string, role: Json | undefin
 
   // With object rights only, authentik lists just the objects that were granted, so the checks could not see an extra
   // stage binding or a policy on a binding that someone added by hand. View on all bindings holds no secret.
-  const globals = [...GLOBAL_VIEWS].map((model) => ({ model, what: `all of ${model}` }));
+  const globals: ViewTarget[] = GLOBAL_VIEWS.map((model) => ({ model, what: `all of ${model}` }));
 
-  for (const { model, pk, what } of [...targets, ...globals.map((item) => ({ ...item, pk: undefined }))]) {
-    const permission = viewPermission(model);
-    const query = `${ASSIGNED}?model=${model}${pk === undefined ? "" : `&object_pk=${encodeURIComponent(pk)}`}`;
-    const assigned = await guarded(`read the rights of the role "${roleName}"`, () => ctx.call("GET", query));
-    const entry = assigned?.results?.find((json) => json.role_pk === role.pk);
-    // An object right is listed in `object_permissions`, a right on the whole model in `model_permissions`.
-    const listed: unknown = pk === undefined ? entry?.model_permissions : entry?.object_permissions;
-    const has = Array.isArray(listed)
-      ? (listed as { codename?: string }[]).some((item) => item.codename === permission.split(".")[1])
-      : false;
-    if (has) continue;
-
-    const text = `let the role "${roleName}" view ${what}`;
-    await guarded(text, () =>
-      ctx.write(text, "POST", `${ASSIGNED}${String(role.pk)}/assign/`, {
-        permissions: [permission],
-        ...(pk === undefined ? {} : { model, object_pk: pk }),
-      }),
-    );
+  for (const target of [...targets, ...globals]) {
+    if (await holdsView(ctx, { name: roleName, pk: role.pk }, target)) continue;
+    await grantView(ctx, { name: roleName, pk: role.pk }, target);
   }
+}
+
+/** What the role must be able to view. Without a `pk`, it is the whole model. */
+interface ViewTarget {
+  model: string;
+  pk?: string;
+  what: string;
+}
+
+/** Whether the role already has the view right on the target. An object right is listed apart from a right on the whole model. */
+async function holdsView(ctx: Ctx, role: { name: string; pk: Pk }, target: ViewTarget): Promise<boolean> {
+  const { model, pk } = target;
+  const query = `${ASSIGNED}?model=${model}${pk === undefined ? "" : `&object_pk=${encodeURIComponent(pk)}`}`;
+  const assigned = await guarded(`read the rights of the role "${role.name}"`, () => ctx.call("GET", query));
+  const entry = assigned?.results?.find((json) => json.role_pk === role.pk);
+  const listed: unknown = pk === undefined ? entry?.model_permissions : entry?.object_permissions;
+  if (!Array.isArray(listed)) return false;
+  return (listed as { codename?: string }[]).some((item) => item.codename === viewPermission(model).split(".")[1]);
+}
+
+async function grantView(ctx: Ctx, role: { name: string; pk: Pk }, target: ViewTarget): Promise<void> {
+  const { model, pk, what } = target;
+  const text = `let the role "${role.name}" view ${what}`;
+  await guarded(text, () =>
+    ctx.write(text, "POST", `${ASSIGNED}${String(role.pk)}/assign/`, {
+      permissions: [viewPermission(model)],
+      ...(pk === undefined ? {} : { model, object_pk: pk }),
+    }),
+  );
 }
 
 /** The API token of the account. Authentik shows the key on request, so it is read once, right after the creation. */
