@@ -11,10 +11,12 @@
   import Play from "~icons/tabler/player-play";
   import Stop from "~icons/tabler/player-stop";
   import SettingsIcon from "~icons/tabler/settings";
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import { PermissionsLink } from "#lib/features/permissions";
   import { SessionsLink } from "#lib/features/sessions";
+  import { connectInstances } from "../../realtime/instances";
+  import { formatMemory } from "../../shared/memory";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import InstanceLogsDialog from "./InstanceLogsDialog.svelte";
   import InstanceSettingsDialog from "./InstanceSettingsDialog.svelte";
@@ -32,10 +34,14 @@
     /** False hides pause, resume, stop and settings: the hub only lets a writer use them. */ canWrite?: boolean;
   } = $props();
 
+  const client = useQueryClient();
+  // A browser without EventSource (the tests) shows the list that it reads over HTTP.
+  onMount(() => (typeof EventSource === "undefined" ? undefined : connectInstances(client)));
+
   // The model holds the state and the rules. This file draws it. App remounts the list (#key) when the host changes.
   const model = createInstancesModel({
     host: untrack(() => host),
-    client: useQueryClient(),
+    client,
     startError: () => startError,
   });
   // The instance whose logs dialog shows. It stays set after a close, so the dialog can animate out.
@@ -150,8 +156,15 @@
       {#snippet subtitle()}
         {#if instance}
           <p class="font-mono [overflow-wrap:anywhere]">{instance.path}</p>
-          {#if instance.user || uptime(instance.state, instance.startedAt)}
-            <p>{[instance.user, uptime(instance.state, instance.startedAt)].filter(Boolean).join(" · ")}</p>
+          {@const facts = [
+            instance.user,
+            uptime(instance.state, instance.startedAt),
+            instance.memory === undefined ? "" : formatMemory(instance.memory),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          {#if facts}
+            <p>{facts}</p>
           {/if}
         {/if}
       {/snippet}

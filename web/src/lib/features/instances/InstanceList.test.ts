@@ -659,3 +659,9 @@ test("the back chevron of the logs dialog has a tooltip", async () => {
   await openLogs();
   expect(logsDialog()!.querySelector('button[aria-label="Close"]')!.getAttribute("title")).toBe("Close");
 });
+
+test("the card shows the memory after the user and the uptime", async () => {
+  list = [inst({ memory: 314572800 })];
+  const shown = await show();
+  await until(() => !!shown.textContent?.includes("bob · up 3h 1m · 300 MB"));
+});
