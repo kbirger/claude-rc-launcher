@@ -433,8 +433,6 @@ const trigger = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('[data-slot="accordion-trigger"]')].find((item) =>
     item.textContent?.includes(name),
   )!;
-const contentOf = (name: string) =>
-  trigger(name).closest('[data-slot="accordion-item"]')!.querySelector<HTMLElement>('[data-slot="accordion-content"]')!;
 const isOpen = (name: string) => trigger(name).getAttribute("aria-expanded") === "true";
 const SESSION_GRANT = {
   id: "g1",
@@ -449,15 +447,13 @@ const SESSION_GRANT = {
 
 test("the sections come in order, with Targets open and no requests on this page", async () => {
   showReady({ canAdmin: true }, [SESSION_GRANT], [SUDO]);
-  await vi.waitFor(() => expect(trigger("Settings")).toBeDefined());
+  await vi.waitFor(() => expect(trigger("Targets")).toBeDefined());
   const names = [...document.querySelectorAll('[data-slot="accordion-trigger"]')].map((item) =>
     item.textContent!.replace(/\s+/g, " ").trim(),
   );
-  expect(names).toEqual(["Targets", "Nodes", "Settings"]);
+  expect(names).toEqual(["Targets", "Nodes"]);
   expect(isOpen("Targets")).toBe(true);
   expect(isOpen("Nodes")).toBe(false);
-  expect(isOpen("Settings")).toBe(false);
-  expect(contentOf("Settings").hidden).toBe(true);
   expect(squashed()).toContain("A target is a machine that you connect to. The hub holds one key for each target.");
   expect(squashed()).toContain(
     "A node is a machine that runs the launcher. Choose which nodes can ask for SSH access, and the address that targets see for each.",
@@ -467,37 +463,31 @@ test("the sections come in order, with Targets open and no requests on this page
   expect(sudoCalls).toEqual([]);
 });
 
-test("a closed Settings shows its content in order, without a notify switch", async () => {
-  vi.stubGlobal("PushManager", class {});
-  vi.stubGlobal("Notification", { permission: "default", requestPermission: async () => "default" });
-  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { ready: new Promise(() => {}) } });
-
-  try {
-    showCheck(PRF_STATUS);
-    await vi.waitFor(() => expect(trigger("Settings")).toBeDefined());
-    trigger("Settings").click();
-    flushSync();
-    expect(contentOf("Settings").hidden).toBe(false);
-    const text = contentOf("Settings").textContent!;
-    expect(text.indexOf(CHECK)).toBeLessThan(text.indexOf("Lost your passkey? Recover"));
-    expect(document.body.textContent).not.toContain("Notify this device");
-  } finally {
-    Reflect.deleteProperty(navigator, "serviceWorker");
-  }
+test("the unlock method, the passkey check and Recover show without a tap, above the sections", async () => {
+  showCheck(PRF_STATUS);
+  await vi.waitFor(() => expect(button(CHECK)).toBeDefined());
+  expect(button(CHECK).closest("[hidden]")).toBeNull();
+  expect(button(CHECK).closest('[data-slot="accordion"]')).toBeNull();
+  const text = squashed();
+  const order = ["Unlock method", CHECK, "Lost your passkey? Recover", "A target is a machine"].map((label) =>
+    text.indexOf(label),
+  );
+  expect(order.every((index) => index >= 0)).toBe(true);
+  expect([...order].sort((left, right) => left - right)).toEqual(order);
 });
 
 test("the owner's choice is remembered in the browser", async () => {
   showCheck(PRF_STATUS);
-  await vi.waitFor(() => expect(trigger("Settings")).toBeDefined());
-  trigger("Settings").click();
+  await vi.waitFor(() => expect(trigger("Nodes")).toBeDefined());
+  trigger("Nodes").click();
   trigger("Targets").click();
   flushSync();
-  expect(JSON.parse(localStorage.getItem("ssh-sections")!)).toEqual(["settings"]);
+  expect(JSON.parse(localStorage.getItem("ssh-sections")!)).toEqual(["nodes"]);
   for (const helper of open.splice(0)) helper();
   document.body.innerHTML = "";
   showCheck(PRF_STATUS);
-  await vi.waitFor(() => expect(trigger("Settings")).toBeDefined());
-  expect(isOpen("Settings")).toBe(true);
+  await vi.waitFor(() => expect(trigger("Nodes")).toBeDefined());
+  expect(isOpen("Nodes")).toBe(true);
   expect(isOpen("Targets")).toBe(false);
 });
 

@@ -101,6 +101,6 @@ test("without SSH setup, the sudo requests show with a link to set it up", async
   await vi.waitFor(() => expect(document.querySelector("[data-sudo]")).not.toBeNull());
   await vi.waitFor(() => expect(text()).toContain("Set up SSH access"));
   const link = [...document.querySelectorAll("a")].find((item) => item.textContent?.trim() === "Set up SSH access")!;
-  expect(link.getAttribute("href")).toBe("/ssh");
+  expect(link.getAttribute("href")).toBe("/settings/ssh");
   expect(document.querySelector("[data-grant]")).toBeNull();
 });

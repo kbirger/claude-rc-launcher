@@ -179,7 +179,7 @@ describe("sshTargetUpdate with a provisioner", () => {
     );
     await rg.run({ node: "pi" });
     expect(rg.secrets).toEqual([]);
-    expect(rg.out.join("\n")).toContain("https://hub.example/ssh?target=nas");
+    expect(rg.out.join("\n")).toContain("https://hub.example/settings/ssh?target=nas");
     expect(polls).toBe(3);
     expect(rg.out).toContain("target nas nodes: pi");
   });
@@ -198,7 +198,7 @@ describe("sshTargetUpdate with a provisioner", () => {
       },
     );
     await rg.run({ node: "pi" });
-    expect(rg.out.join("\n")).toContain("https://hub.example/ssh?target=nas and approve");
+    expect(rg.out.join("\n")).toContain("https://hub.example/settings/ssh?target=nas and approve");
     expect(rg.out.at(-1)).toBe(
       "the key line on the router stays the same, because Dropbear does not limit a key by address",
     );

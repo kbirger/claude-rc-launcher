@@ -64,7 +64,22 @@
         </Alert.Root>
       {/if}
     {/if}
-    <!-- The accordion is outside the status branches, so that a failed refetch keeps the passkey check result. -->
+    <!-- This block is outside the status branches too, so that a failed refetch keeps the passkey check result. -->
+    {#if (canAdmin && query.data.method === "prf" && query.data.credentialId) || !query.error}
+      <div class="mt-3 grid gap-3">
+        {#if canAdmin && query.data.method === "prf" && query.data.credentialId}
+          <CheckPasskey credentialId={query.data.credentialId} busy={model.busy} />
+        {/if}
+        {#if !query.error}
+          <div>
+            <Button variant="outline" size="touch" onclick={model.recover}>
+              {query.data.method === "passphrase" ? "Forgot your passphrase? Recover" : "Lost your passkey? Recover"}
+            </Button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+    <!-- The accordion is outside the status branches, so that a failed refetch keeps the open sections. -->
     <Accordion.Root
       type="multiple"
       class="mt-2"
@@ -90,21 +105,6 @@
             targets see for each.
           </p>
           <NodeAccess nodes={query.data.nodes} />
-        </Accordion.Content>
-      </Accordion.Item>
-      <Accordion.Item value="settings">
-        <Accordion.Trigger>Settings</Accordion.Trigger>
-        <Accordion.Content class="grid gap-3">
-          {#if canAdmin && query.data.method === "prf" && query.data.credentialId}
-            <CheckPasskey credentialId={query.data.credentialId} busy={model.busy} />
-          {/if}
-          {#if !query.error}
-            <div>
-              <Button variant="outline" size="touch" onclick={model.recover}>
-                {query.data.method === "passphrase" ? "Forgot your passphrase? Recover" : "Lost your passkey? Recover"}
-              </Button>
-            </div>
-          {/if}
         </Accordion.Content>
       </Accordion.Item>
     </Accordion.Root>

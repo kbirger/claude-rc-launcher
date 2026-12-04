@@ -507,8 +507,14 @@ describe("approveMaintenance", () => {
   test("with a passkey, the link opens the page of the target, where the approval opens", async () => {
     const rg = rig({ [`GET ${BASE}/grants`]: () => [done()] }, { method: "prf" });
     await rg.approve();
-    expect(rg.out.join("\n")).toContain(`open ${HUB}/ssh?target=nas and approve the change with your passkey`);
+    expect(rg.out.join("\n")).toContain(`open ${HUB}/settings/ssh?target=nas and approve the change with your passkey`);
     expect(rg.out.join("\n")).not.toContain("provisioner=1 and approve");
+  });
+
+  test("with a passkey and no target, the link opens Access requests", async () => {
+    const rg = rig({ [`GET ${BASE}/grants`]: () => [done()] }, { method: "prf" });
+    await rg.approve({ ...grant(), targetId: undefined } as never);
+    expect(rg.out.join("\n")).toContain(`open ${HUB}/access and approve`);
   });
 
   test("a grant that ends without a result is reported", async () => {

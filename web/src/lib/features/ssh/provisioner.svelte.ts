@@ -28,7 +28,7 @@ export function provisionerLoadProblem(error: unknown, targetId: string): string
   return "The hub did not load the target. Open the link again.";
 }
 
-// The state of the card of the link `/ssh?target=<id>&provisioner=1`, which `claude-rc ssh target add --provisioner`
+// The state of the card of the link `/settings/ssh?target=<id>&provisioner=1`, which `claude-rc ssh target add --provisioner`
 // prints for an owner with a passkey. ProvisionerKey only draws this. It must run inside a component or an
 // $effect.root. It reads `targetId` once: mount a fresh card for each use. A secret (a passkey output, a passphrase)
 // lives in a local variable of one call, and the passphrase field is cleared when the call ends.

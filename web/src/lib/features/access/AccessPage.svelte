@@ -32,7 +32,7 @@
   <GrantList onapprove={(grant) => (approving = grant)} />
 {:else if status.data}
   <p class="text-sm text-muted-foreground">SSH access is not set up.</p>
-  <Button variant="outline" size="touch" class="mt-2" href={resolve("/ssh")}>Set up SSH access</Button>
+  <Button variant="outline" size="touch" class="mt-2" href={resolve("/settings/ssh")}>Set up SSH access</Button>
 {/if}
 {#if approving && status.data?.setUp}
   {#key approving.id}

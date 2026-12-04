@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { handleClick, notificationOptions, parsePush, safeUrl, showPush } from "./worker";
 
-const message = { title: "SSH", body: "Node wants access", url: "/ssh", tag: "ssh-g1", grantId: "g1" };
+const message = { title: "SSH", body: "Node wants access", url: "/access", tag: "ssh-g1", grantId: "g1" };
 
 test("parsePush returns undefined for bad JSON", () => {
   expect(parsePush("not json")).toBeUndefined();
@@ -15,7 +15,7 @@ test("options carry tag and two actions only with a grant id", () => {
   expect(withGrant.tag).toBe("ssh-g1");
   expect(withGrant.body).toBe("Node wants access");
   expect(withGrant.icon).toBe("/icon-192.png");
-  expect(withGrant.data).toEqual({ url: "/ssh", grantId: "g1" });
+  expect(withGrant.data).toEqual({ url: "/access", grantId: "g1" });
   expect(withGrant.actions).toEqual([
     { action: "open", title: "Open" },
     { action: "deny", title: "Deny" },
@@ -32,49 +32,49 @@ const deps = (deny: (id: string) => Promise<Response>) => ({
 
 test("deny action calls deny and does not open", async () => {
   const fake = deps(async () => new Response("{}", { status: 200 }));
-  await handleClick("deny", { url: "/ssh", grantId: "g1" }, fake);
+  await handleClick("deny", { url: "/access", grantId: "g1" }, fake);
   expect(fake.deny).toHaveBeenCalledWith("g1");
   expect(fake.open).not.toHaveBeenCalled();
 });
 
-test("a 409 from deny opens /ssh", async () => {
+test("a 409 from deny opens /access", async () => {
   const fake = deps(async () => new Response("{}", { status: 409 }));
-  await handleClick("deny", { url: "/ssh", grantId: "g1" }, fake);
-  expect(fake.open).toHaveBeenCalledWith("/ssh");
+  await handleClick("deny", { url: "/access", grantId: "g1" }, fake);
+  expect(fake.open).toHaveBeenCalledWith("/access");
 });
 
-test("a thrown deny opens /ssh", async () => {
+test("a thrown deny opens /access", async () => {
   const fake = deps(async () => {
     throw new Error("offline");
   });
-  await handleClick("deny", { url: "/ssh", grantId: "g1" }, fake);
-  expect(fake.open).toHaveBeenCalledWith("/ssh");
+  await handleClick("deny", { url: "/access", grantId: "g1" }, fake);
+  expect(fake.open).toHaveBeenCalledWith("/access");
 });
 
 test("no action opens the url", async () => {
   const fake = deps(async () => new Response("{}"));
-  await handleClick("", { url: "/ssh", grantId: "g1" }, fake);
-  await handleClick("open", { url: "/ssh" }, fake);
+  await handleClick("", { url: "/access", grantId: "g1" }, fake);
+  await handleClick("open", { url: "/access" }, fake);
   expect(fake.open).toHaveBeenCalledTimes(2);
   expect(fake.deny).not.toHaveBeenCalled();
 });
 
-test("safeUrl keeps a path of this site and replaces anything else with /ssh", () => {
-  expect(safeUrl("/ssh")).toBe("/ssh");
-  expect(safeUrl("/ssh?target=a")).toBe("/ssh?target=a");
-  expect(safeUrl("https://evil.example")).toBe("/ssh");
-  expect(safeUrl("//evil.example")).toBe("/ssh");
-  expect(safeUrl("/\\evil.example")).toBe("/ssh");
-  expect(safeUrl("javascript:alert(1)")).toBe("/ssh");
-  expect(safeUrl(undefined)).toBe("/ssh");
+test("safeUrl keeps a path of this site and replaces anything else with /access", () => {
+  expect(safeUrl("/access")).toBe("/access");
+  expect(safeUrl("/access?target=a")).toBe("/access?target=a");
+  expect(safeUrl("https://evil.example")).toBe("/access");
+  expect(safeUrl("//evil.example")).toBe("/access");
+  expect(safeUrl("/\\evil.example")).toBe("/access");
+  expect(safeUrl("javascript:alert(1)")).toBe("/access");
+  expect(safeUrl(undefined)).toBe("/access");
 });
 
 test("a bad url in a push or in click data never reaches open", async () => {
-  expect(parsePush(JSON.stringify({ ...message, url: "https://evil.example" }))?.url).toBe("/ssh");
-  expect(notificationOptions({ ...message, url: "//evil.example" }).data).toEqual({ url: "/ssh", grantId: "g1" });
+  expect(parsePush(JSON.stringify({ ...message, url: "https://evil.example" }))?.url).toBe("/access");
+  expect(notificationOptions({ ...message, url: "//evil.example" }).data).toEqual({ url: "/access", grantId: "g1" });
   const fake = deps(async () => new Response("{}"));
   await handleClick("open", { url: "https://evil.example" }, fake);
-  expect(fake.open).toHaveBeenCalledWith("/ssh");
+  expect(fake.open).toHaveBeenCalledWith("/access");
 });
 
 test("a close message shows a notification with the same tag and closes it and the earlier one", async () => {
@@ -89,7 +89,7 @@ test("a close message shows a notification with the same tag and closes it and t
   };
 
   await showPush(
-    { title: "SSH request answered", body: "", url: "/ssh", tag: "ssh-g1", grantId: "g1", close: true },
+    { title: "SSH request answered", body: "", url: "/access", tag: "ssh-g1", grantId: "g1", close: true },
     registration,
   );
 
@@ -122,7 +122,7 @@ test("a close message never rejects when the lookup fails once, and nothing of t
   };
 
   await expect(
-    showPush({ title: "x", body: "", url: "/ssh", tag: "ssh-g1", close: true }, registration),
+    showPush({ title: "x", body: "", url: "/access", tag: "ssh-g1", close: true }, registration),
   ).resolves.toBeUndefined();
   expect(open.size).toBe(0);
 });
@@ -135,7 +135,7 @@ test("a close message does not reject when every lookup fails", async () => {
     }),
   };
   await expect(
-    showPush({ title: "x", body: "", url: "/ssh", tag: "ssh-g1", close: true }, registration),
+    showPush({ title: "x", body: "", url: "/access", tag: "ssh-g1", close: true }, registration),
   ).resolves.toBeUndefined();
 });
 

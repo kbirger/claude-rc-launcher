@@ -1,5 +1,5 @@
 /** The accordion sections of the SSH page, in page order. */
-export const SECTIONS = ["targets", "nodes", "settings"] as const;
+export const SECTIONS = ["targets", "nodes"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 /** The sections that are open when the browser has no saved choice. */

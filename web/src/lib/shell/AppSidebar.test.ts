@@ -168,7 +168,7 @@ const settings = () =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent!.trim() === "Settings")!;
 const hrefs = () =>
   Object.fromEntries(
-    [...document.querySelectorAll('a[href^="/settings"], a[href="/ssh"]')]
+    [...document.querySelectorAll('a[href^="/settings"]')]
       .filter((link) => !link.closest("[hidden]"))
       .map((link) => [link.textContent!.trim(), link.getAttribute("href")]),
   );
@@ -183,7 +183,7 @@ test("Settings is closed on another page, and a click shows the three views", ()
   expect(hrefs()).toEqual({
     Appearance: "/settings/appearance",
     Notifications: "/settings/notifications",
-    "SSH access": "/ssh",
+    "SSH access": "/settings/ssh",
   });
 });
 

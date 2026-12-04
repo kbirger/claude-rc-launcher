@@ -14,7 +14,7 @@ export function requestMessage(grant: Grant, target: Target, instanceName: strin
   return {
     title: "SSH access requested",
     body: `${plain(target.id, 80)} on ${plain(instanceName, 80)}, ${grant.minutes} min${reason}`,
-    url: "/ssh",
+    url: "/access",
     tag: `ssh-${grant.id}`,
     grantId: grant.id,
   };
@@ -35,7 +35,7 @@ export function maintenanceMessage(grant: Grant, target: Target): PushMessage {
   return {
     title: "SSH maintenance requested",
     body: `${plain(target.id, 80)}: ${action ? MAINTENANCE_BODY[action] : "maintenance"}`,
-    url: "/ssh",
+    url: "/access",
     tag: `ssh-${grant.id}`,
     grantId: grant.id,
   };
@@ -49,7 +49,7 @@ export function closeMessage(grant: Grant): PushMessage {
   return {
     title: "SSH request answered",
     body: "",
-    url: "/ssh",
+    url: "/access",
     tag: `ssh-${grant.id}`,
     grantId: grant.id,
     close: true,

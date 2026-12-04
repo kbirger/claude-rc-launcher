@@ -453,7 +453,7 @@ describe("sshTargetAdd unlock", () => {
       { method: "prf" },
     );
     await rg.run({ ...external, "no-test": true });
-    expect(rg.out).toContain(`open ${HUB}/ssh?target=nas to unlock with your passkey`);
+    expect(rg.out).toContain(`open ${HUB}/settings/ssh?target=nas to unlock with your passkey`);
     expect(rg.paths()).not.toContain("POST /cli/api/ssh/targets/nas/key");
     expect(rg.sleeps).toEqual([2000, 2000]);
     expect(rg.out).toContain(`key created (${FP})`);
@@ -490,7 +490,7 @@ describe("sshTargetAdd unlock", () => {
     });
     await run;
     expect(rg.paths()).not.toContain("POST /cli/api/ssh/targets/nas/test");
-    expect(rg.out.filter((line) => line.includes("/ssh?target=nas"))).toHaveLength(2);
+    expect(rg.out.filter((line) => line.includes("/settings/ssh?target=nas"))).toHaveLength(2);
     expect(rg.out.at(-1)).toBe("test passed: nas is ready");
   });
 });

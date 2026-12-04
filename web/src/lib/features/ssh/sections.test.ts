@@ -37,13 +37,13 @@ describe("loadOpen", () => {
   });
 
   test("a saved value keeps only the known sections", () => {
-    expect(loadOpen(memory({ [SECTIONS_KEY]: '["settings","nope",3]' }))).toEqual(["settings"]);
+    expect(loadOpen(memory({ [SECTIONS_KEY]: '["targets","nope",3]' }))).toEqual(["targets"]);
     expect(loadOpen(memory({ [SECTIONS_KEY]: "[]" }))).toEqual([]);
   });
 });
 
 describe("sections model", () => {
-  test("by default Targets is open, Nodes and Settings are closed", () => {
+  test("by default Targets is open and Nodes is closed", () => {
     const page = mount(memory());
     expect(page.model.open).toEqual(["targets"]);
     page.dispose();
@@ -52,13 +52,13 @@ describe("sections model", () => {
   test("a change by the owner is saved under one key and read back on the next mount", () => {
     const storage = memory();
     const first = mount(storage);
-    first.model.setOpen(["settings"]);
-    expect(first.model.open).toEqual(["settings"]);
-    expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["settings"]);
+    first.model.setOpen(["targets"]);
+    expect(first.model.open).toEqual(["targets"]);
+    expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["targets"]);
     expect([...storage.items.keys()]).toEqual([SECTIONS_KEY]);
     first.dispose();
     const second = mount(storage);
-    expect(second.model.open).toEqual(["settings"]);
+    expect(second.model.open).toEqual(["targets"]);
     second.dispose();
   });
 
@@ -73,6 +73,10 @@ describe("sections model", () => {
     page.model.setOpen(["nodes"]);
     expect(page.model.open).toEqual(["nodes"]);
     page.dispose();
+  });
+
+  test("a saved value with the old section names keeps the valid ones", () => {
+    expect(loadOpen(memory({ [SECTIONS_KEY]: '["requests","nodes","settings"]' }))).toEqual(["nodes"]);
   });
 
   test("a need opens its section over a saved closed state", () => {
@@ -105,22 +109,22 @@ describe("sections model", () => {
   });
 
   test("a need adds its section to the ones that are open already", () => {
-    const page = mount(memory({ [SECTIONS_KEY]: '["settings"]' }));
+    const page = mount(memory({ [SECTIONS_KEY]: '["targets"]' }));
     page.props.needs = [{ section: "targets", token: "box" }];
     flushSync();
-    expect(page.model.open).toEqual(["targets", "settings"]);
+    expect(page.model.open).toEqual(["targets"]);
     page.dispose();
   });
 
   test("opening another section does not save a section that a need opened", () => {
     const storage = memory({ [SECTIONS_KEY]: "[]" });
     const page = mount(storage, [{ section: "nodes", token: "g1" }]);
-    page.model.setOpen(["nodes", "settings"]);
-    expect(page.model.open).toEqual(["nodes", "settings"]);
-    expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["settings"]);
+    page.model.setOpen(["targets", "nodes"]);
+    expect(page.model.open).toEqual(["targets", "nodes"]);
+    expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["targets"]);
     page.props.needs = [];
     flushSync();
-    expect(page.model.open).toEqual(["settings"]);
+    expect(page.model.open).toEqual(["targets"]);
     page.dispose();
   });
 });

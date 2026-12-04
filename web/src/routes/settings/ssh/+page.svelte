@@ -16,5 +16,5 @@
   {target}
   {provisioner}
   canAdmin={shell.can("admin")}
-  onclose={() => target && goto(resolve("/ssh"), { replaceState: true })}
+  onclose={() => target && goto(resolve("/settings/ssh"), { replaceState: true })}
 />

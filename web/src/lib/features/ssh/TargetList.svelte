@@ -131,7 +131,11 @@
           {/if}
           <div class="flex flex-wrap gap-2">
             {#if target.state === "draft"}
-              <Button variant="outline" size="touch" href={resolve(`/ssh?target=${encodeURIComponent(target.id)}`)}>
+              <Button
+                variant="outline"
+                size="touch"
+                href={resolve(`/settings/ssh?target=${encodeURIComponent(target.id)}`)}
+              >
                 Continue setup
               </Button>
             {:else if target.state === "ready"}

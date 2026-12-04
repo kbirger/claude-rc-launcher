@@ -27,7 +27,7 @@ export function navItems(isAdmin: boolean): NavEntry[] {
   if (isAdmin) {
     settings.push(
       { href: resolve("/settings/notifications"), label: "Notifications", icon: Bell },
-      { href: resolve("/ssh"), label: "SSH access", icon: Key },
+      { href: resolve("/settings/ssh"), label: "SSH access", icon: Key },
     );
   }
 
