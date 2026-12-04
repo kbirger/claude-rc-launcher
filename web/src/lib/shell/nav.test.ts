@@ -1,18 +1,29 @@
 import { expect, test } from "vitest";
 import { isActive, navItems } from "./nav";
 
-const labels = (admin: boolean) => navItems(admin).map((item) => item.label);
+const shape = (admin: boolean) =>
+  navItems(admin).map((entry) =>
+    "children" in entry ? [entry.label, entry.children.map((child) => child.label)] : entry.label,
+  );
 
-test("the pages are in menu order", () => {
-  expect(labels(false)).toEqual(["Sessions", "Instances", "Nodes", "Updates", "Appearance"]);
+test("a non-admin has Settings with Appearance only", () => {
+  expect(shape(false)).toEqual(["Sessions", "Instances", "Nodes", "Updates", ["Settings", ["Appearance"]]]);
 });
 
-test("an admin also gets SSH access, last", () => {
-  expect(labels(true)).toEqual(["Sessions", "Instances", "Nodes", "Updates", "Appearance", "SSH access"]);
+test("an admin has the three settings views", () => {
+  expect(shape(true)).toEqual([
+    "Sessions",
+    "Instances",
+    "Nodes",
+    "Updates",
+    ["Settings", ["Appearance", "Notifications", "SSH access"]],
+  ]);
 });
 
 test("Updates is active on /updates and /history, and not on /nodes", () => {
-  const updates = navItems(false).find((item) => item.label === "Updates")!;
+  const updates = navItems(false)
+    .filter((item) => !("children" in item))
+    .find((item) => item.label === "Updates")!;
   expect(isActive(updates, "/updates")).toBe(true);
   expect(isActive(updates, "/history")).toBe(true);
   expect(isActive(updates, "/nodes")).toBe(false);

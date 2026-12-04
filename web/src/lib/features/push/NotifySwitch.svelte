@@ -4,7 +4,7 @@
   import { onMount } from "svelte";
   import { createPushSubscriptionModel } from "./subscription.svelte";
 
-  // A switch that makes this browser receive a push notification for each SSH request. It is hidden when the browser
+  // A switch that makes this browser receive a push notification for each request. It says so when the browser
   // cannot do push. The subscription model holds the state and the permission flow.
   const model = createPushSubscriptionModel();
 
@@ -18,7 +18,9 @@
       <!-- The switch shows the state that stays: model.on changes only when the change succeeds. -->
       <Switch bind:checked={() => model.on, (want) => void model.change(want)} disabled={model.busy || model.denied} />
     </Label>
-    <p class="text-sm text-muted-foreground">Get a notification on this device when a node asks for SSH access.</p>
+    <p class="text-sm text-muted-foreground">
+      Get a notification on this device when a node asks for SSH or sudo access.
+    </p>
     {#if model.denied}
       <p class="text-sm text-muted-foreground">
         Notifications are blocked for this site. To turn them on, allow notifications for this site in your browser
@@ -29,4 +31,6 @@
       <p role="alert" class="text-sm text-destructive">{model.problem}</p>
     {/if}
   </section>
+{:else}
+  <p class="text-sm text-muted-foreground">This browser cannot receive notifications.</p>
 {/if}

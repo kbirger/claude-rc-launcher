@@ -3,7 +3,10 @@ import { flushSync, mount, unmount } from "svelte";
 import { QueryClient } from "@tanstack/svelte-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-vi.mock("$app/state", () => ({ page: { url: { pathname: "/sessions" } } }));
+const at = vi.hoisted(() => ({ page: { url: { pathname: "/sessions" } } }));
+vi.mock("$app/state", () => at);
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock("$app/navigation", async (actual) => ({ ...(await actual<object>()), ...nav }));
 
 import AppSidebarHarness from "./AppSidebarHarness.svelte";
 
@@ -28,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   for (const close of open.splice(0)) close();
+  at.page.url.pathname = "/sessions";
   document.body.innerHTML = "";
 });
 
@@ -40,7 +44,10 @@ function show(role: "read" | "write" | "admin", client?: QueryClient) {
   return target;
 }
 
-const pages = (item: ParentNode) => [...item.querySelectorAll<HTMLAnchorElement>('[data-slot="sidebar-content"] a')];
+const pages = (item: ParentNode) =>
+  [...item.querySelectorAll<HTMLAnchorElement>('[data-slot="sidebar-content"] a')].filter(
+    (link) => !link.closest("[hidden]"),
+  );
 const text = (link: Element) => link.textContent!.trim();
 
 const grant = (id: string, state: string) => ({
@@ -63,12 +70,14 @@ test("the sidebar is hidden below 1024px by a wrapper, so the shadcn files keep 
 
 test("the sidebar lists the pages in menu order", () => {
   const item = show("write");
-  expect(pages(item).map(text)).toEqual(["Sessions", "Instances", "Nodes", "Updates", "Appearance"]);
+  expect(pages(item).map(text)).toEqual(["Sessions", "Instances", "Nodes", "Updates"]);
 });
 
 test("an admin also gets SSH access, with the count of pending requests", async () => {
   grants = [grant("a", "pending"), grant("b", "pending"), grant("c", "active")];
   const item = show("admin");
+  settings().click();
+  flushSync();
   const ssh = pages(item).find((link) => text(link).includes("SSH access"));
   expect(ssh).toBeDefined();
   await vi.waitFor(() => expect(item.querySelector('[data-slot="sidebar-menu-badge"]')?.textContent?.trim()).toBe("2"));
@@ -141,4 +150,42 @@ test("the toggle collapses the sidebar", () => {
   flushSync();
 
   expect(sidebar.getAttribute("data-state")).toBe("collapsed");
+});
+
+const settings = () =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent!.trim() === "Settings")!;
+const hrefs = () =>
+  Object.fromEntries(
+    [...document.querySelectorAll('a[href^="/settings"], a[href="/ssh"]')]
+      .filter((link) => !link.closest("[hidden]"))
+      .map((link) => [link.textContent!.trim(), link.getAttribute("href")]),
+  );
+
+test("Settings is closed on another page, and a click shows the three views", () => {
+  show("admin");
+  expect(settings().getAttribute("aria-expanded")).toBe("false");
+  expect(hrefs()).toEqual({});
+  settings().click();
+  flushSync();
+  expect(settings().getAttribute("aria-expanded")).toBe("true");
+  expect(hrefs()).toEqual({
+    Appearance: "/settings/appearance",
+    Notifications: "/settings/notifications",
+    "SSH access": "/ssh",
+  });
+});
+
+test("Settings is open on one of its views, and that view is marked", () => {
+  at.page.url.pathname = "/settings/appearance";
+  show("admin");
+  expect(settings().getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelector('a[href="/settings/appearance"]')!.getAttribute("aria-current")).toBe("page");
+});
+
+test("in the icon-only sidebar, Settings goes to Appearance", () => {
+  const item = show("admin");
+  item.querySelector<HTMLButtonElement>('[data-slot="sidebar-trigger"]')!.click();
+  flushSync();
+  item.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click();
+  expect(nav.goto).toHaveBeenCalledWith("/settings/appearance");
 });

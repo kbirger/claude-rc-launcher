@@ -9,7 +9,9 @@
   import { getShell } from "./context";
   import { REPO_URL } from "./links";
   import { pendingGrants } from "./pending.svelte";
-  import { SSH_HREF, isActive, navItems } from "./nav";
+  import * as Collapsible from "#lib/components/ui/collapsible/index.js";
+  import ChevronDown from "~icons/tabler/chevron-down";
+  import { SSH_HREF, isActive, navItems, type NavLink } from "./nav";
 
   let { open = $bindable(false) }: { open: boolean } = $props();
   const shell = getShell();
@@ -17,7 +19,30 @@
   const isAdmin = $derived(shell.can("admin"));
   const shown = $derived(navItems(isAdmin));
   const pending = pendingGrants(() => isAdmin);
+  // A group is open while one of its views shows. The owner can open and close it.
+  const inGroup = $derived(
+    shown.some((it) => "children" in it && it.children.some((child) => isActive(child, page.url.pathname))),
+  );
+  let groupOpen = $derived(inGroup);
 </script>
+
+{#snippet link(it: NavLink)}
+  <Button
+    variant={isActive(it, page.url.pathname) ? "secondary" : "ghost"}
+    size="touch"
+    class="justify-start"
+    href={it.href}
+    aria-current={isActive(it, page.url.pathname) ? "page" : undefined}
+    onclick={() => (open = false)}
+  >
+    <it.icon width={20} height={20} aria-hidden="true" />{it.label}
+    {#if it.href === SSH_HREF && pending.count > 0}
+      <Badge data-pending-grants class="ml-auto" aria-label="{pending.count} pending requests">
+        {pending.count}
+      </Badge>
+    {/if}
+  </Button>
+{/snippet}
 
 <Sheet.Root bind:open>
   <Sheet.Content
@@ -35,21 +60,26 @@
       <Sheet.Description class="sr-only">Pages and links.</Sheet.Description>
     </Sheet.Header>
     <nav class="grid gap-1 px-4" aria-label="Menu">
-      {#each shown as it (it.href)}
-        <Button
-          variant={isActive(it, page.url.pathname) ? "secondary" : "ghost"}
-          size="touch"
-          class="justify-start"
-          href={it.href}
-          onclick={() => (open = false)}
-        >
-          <it.icon width={20} height={20} aria-hidden="true" />{it.label}
-          {#if it.href === SSH_HREF && pending.count > 0}
-            <Badge data-pending-grants class="ml-auto" aria-label="{pending.count} pending requests">
-              {pending.count}
-            </Badge>
-          {/if}
-        </Button>
+      {#each shown as it (it.label)}
+        {#if "children" in it}
+          <Collapsible.Root bind:open={() => groupOpen, (value) => (groupOpen = value)}>
+            <Collapsible.Trigger>
+              {#snippet child({ props })}
+                <Button {...props} variant="ghost" size="touch" class="w-full justify-start">
+                  <it.icon width={20} height={20} aria-hidden="true" />{it.label}
+                  <ChevronDown class={["ml-auto", groupOpen && "rotate-180"]} aria-hidden="true" />
+                </Button>
+              {/snippet}
+            </Collapsible.Trigger>
+            <Collapsible.Content class="grid gap-1 pl-6">
+              {#each it.children as sub (sub.href)}
+                {@render link(sub)}
+              {/each}
+            </Collapsible.Content>
+          </Collapsible.Root>
+        {:else}
+          {@render link(it)}
+        {/if}
       {/each}
       <Button
         variant="ghost"

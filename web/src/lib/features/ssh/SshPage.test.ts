@@ -443,27 +443,6 @@ test("the check button is absent unless canAdmin is passed", async () => {
   expect(button(CHECK)).toBeUndefined();
 });
 
-test("the notify switch shows for an admin in a browser with push, and not for a non-admin", async () => {
-  vi.stubGlobal("PushManager", class {});
-  vi.stubGlobal("Notification", { permission: "default", requestPermission: async () => "default" });
-  Object.defineProperty(navigator, "serviceWorker", {
-    configurable: true,
-    value: { ready: new Promise(() => {}) },
-  });
-
-  try {
-    showCheck(PRF_STATUS, false);
-    await vi.waitFor(() => expect(button("Lost your passkey? Recover")).toBeDefined());
-    expect(document.body.textContent).not.toContain("Notify this device");
-    for (const helper of open.splice(0)) helper();
-    document.body.innerHTML = "";
-    showCheck(PRF_STATUS, true);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Notify this device"));
-  } finally {
-    Reflect.deleteProperty(navigator, "serviceWorker");
-  }
-});
-
 test("a link with provisioner=1 shows the card that makes the provisioner key", async () => {
   const onclose = vi.fn();
   showReady({ target: "box", provisioner: true, onclose });
@@ -517,23 +496,20 @@ test("the sections come in order, with Access requests and Targets open and Sett
   );
 });
 
-test("a closed Settings shows its content in order when the owner opens it", async () => {
+test("a closed Settings shows its content in order, without a notify switch", async () => {
   vi.stubGlobal("PushManager", class {});
   vi.stubGlobal("Notification", { permission: "default", requestPermission: async () => "default" });
   Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { ready: new Promise(() => {}) } });
 
   try {
     showCheck(PRF_STATUS);
-    await vi.waitFor(() => expect(contentOf("Settings").textContent).toContain("Notify this device"));
-    expect(contentOf("Settings").hidden).toBe(true);
+    await vi.waitFor(() => expect(trigger("Settings")).toBeDefined());
     trigger("Settings").click();
     flushSync();
-    expect(isOpen("Settings")).toBe(true);
     expect(contentOf("Settings").hidden).toBe(false);
     const text = contentOf("Settings").textContent!;
-    const order = ["Notify this device", CHECK, "Lost your passkey? Recover"].map((label) => text.indexOf(label));
-    expect(order.every((index) => index >= 0)).toBe(true);
-    expect([...order].sort((left, right) => left - right)).toEqual(order);
+    expect(text.indexOf(CHECK)).toBeLessThan(text.indexOf("Lost your passkey? Recover"));
+    expect(document.body.textContent).not.toContain("Notify this device");
   } finally {
     Reflect.deleteProperty(navigator, "serviceWorker");
   }
@@ -608,21 +584,4 @@ test("a target link and a provisioner link open a closed Targets", async () => {
   await vi.waitFor(() => expect(document.body.textContent).toContain("Make the provisioner key"));
   expect(isOpen("Targets")).toBe(true);
   expect(isOpen("Access requests")).toBe(false);
-});
-
-test("the setup page has no accordion, and the notify switch stays above the setup form", async () => {
-  vi.stubGlobal("PushManager", class {});
-  vi.stubGlobal("Notification", { permission: "default", requestPermission: async () => "default" });
-  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { ready: new Promise(() => {}) } });
-
-  try {
-    showCheck({ setUp: false, nodes: [] });
-    await vi.waitFor(() => expect(document.body.textContent).toContain("SSH access setup"));
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Notify this device"));
-    expect(document.querySelector('[data-slot="accordion"]')).toBeNull();
-    const text = squashed();
-    expect(text.indexOf("Notify this device")).toBeLessThan(text.indexOf("SSH access setup"));
-  } finally {
-    Reflect.deleteProperty(navigator, "serviceWorker");
-  }
 });

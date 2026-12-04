@@ -2,7 +2,8 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-vi.mock("$app/state", () => ({ page: { url: { pathname: "/sessions" } } }));
+const at = vi.hoisted(() => ({ page: { url: { pathname: "/sessions" } } }));
+vi.mock("$app/state", () => at);
 
 import MenuSheetHarness from "./MenuSheetHarness.svelte";
 
@@ -24,6 +25,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   for (const close of open.splice(0)) close();
+  at.page.url.pathname = "/sessions";
   document.body.innerHTML = "";
 });
 
@@ -39,14 +41,22 @@ function links(role: "read" | "write" | "admin") {
   ]);
 }
 
-test("the SSH access link is in the menu of an admin", () => {
-  expect(links("admin")).toContainEqual(["SSH access", "/ssh"]);
-});
+function openSettings(role: "read" | "write" | "admin") {
+  links(role);
+  settings().click();
+  flushSync();
+  return [...document.querySelectorAll("nav[aria-label=Menu] a")].map((link) => link.textContent!.trim());
+}
 
-test("the SSH access link is not in the menu of a write or read user", () => {
-  expect(links("write").map(([label]) => label)).not.toContain("SSH access");
-  document.body.innerHTML = "";
-  expect(links("read").map(([label]) => label)).not.toContain("SSH access");
+test("a write or read user sees Appearance only under Settings", () => {
+  for (const role of ["write", "read"] as const) {
+    const labels = openSettings(role);
+    expect(labels).toContain("Appearance");
+    expect(labels).not.toContain("SSH access");
+    expect(labels).not.toContain("Notifications");
+    for (const close of open.splice(0)) close();
+    document.body.innerHTML = "";
+  }
 });
 
 const grant = (id: string, state: string) => ({
@@ -63,7 +73,7 @@ const badge = () => document.querySelector("[data-pending-grants]");
 
 test("the menu badge shows the number of pending grants", async () => {
   grants = [grant("a", "pending"), grant("b", "pending"), grant("c", "active"), grant("d", "ended")];
-  links("admin");
+  openSettings("admin");
   await vi.waitFor(() => expect(badge()?.textContent?.trim()).toBe("2"));
   expect(badge()!.closest("a")!.textContent).toContain("SSH access");
 });
@@ -87,4 +97,34 @@ test("the menu reads no grants when SSH is not set up, and none for a user who i
   links("write");
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(calls).toEqual([]);
+});
+
+const settings = () =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent!.trim() === "Settings")!;
+const hrefs = () =>
+  Object.fromEntries(
+    [...document.querySelectorAll('a[href^="/settings"], a[href="/ssh"]')]
+      .filter((link) => !link.closest("[hidden]"))
+      .map((link) => [link.textContent!.trim(), link.getAttribute("href")]),
+  );
+
+test("Settings is closed on another page, and a click shows the three views", () => {
+  links("admin");
+  expect(settings().getAttribute("aria-expanded")).toBe("false");
+  expect(hrefs()).toEqual({});
+  settings().click();
+  flushSync();
+  expect(settings().getAttribute("aria-expanded")).toBe("true");
+  expect(hrefs()).toEqual({
+    Appearance: "/settings/appearance",
+    Notifications: "/settings/notifications",
+    "SSH access": "/ssh",
+  });
+});
+
+test("Settings is open on one of its views, and that view is marked", () => {
+  at.page.url.pathname = "/settings/appearance";
+  links("admin");
+  expect(settings().getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelector('a[href="/settings/appearance"]')!.getAttribute("aria-current")).toBe("page");
 });

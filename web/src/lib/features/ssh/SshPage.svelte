@@ -11,7 +11,6 @@
   import NodeAccess from "./NodeAccess.svelte";
   import { createSshPageModel } from "./page.svelte";
   import ProvisionerKey from "./ProvisionerKey.svelte";
-  import NotifySwitch from "../push/NotifySwitch.svelte";
   import { SudoRequestList } from "../sudo";
   import RecoveryFlow from "./RecoveryFlow.svelte";
   import SetupForm from "./SetupForm.svelte";
@@ -41,12 +40,6 @@
 </script>
 
 <h2 class="font-heading mb-3 text-lg font-bold">SSH access</h2>
-<!-- On a set-up hub, the notify switch is in Settings. Elsewhere (setup, loading, error) it stays on top, as before. -->
-{#if canAdmin && !grouped}
-  <div class="mb-3">
-    <NotifySwitch />
-  </div>
-{/if}
 {#if model.holding || (query.data && !query.data.setUp)}
   <SetupForm bind:holding={model.holding} />
 {:else if query.isPending}
@@ -122,9 +115,6 @@
       <Accordion.Item value="settings">
         <Accordion.Trigger>Settings</Accordion.Trigger>
         <Accordion.Content class="grid gap-3">
-          {#if canAdmin}
-            <NotifySwitch />
-          {/if}
           {#if canAdmin && query.data.method === "prf" && query.data.credentialId}
             <CheckPasskey credentialId={query.data.credentialId} busy={model.busy} />
           {/if}

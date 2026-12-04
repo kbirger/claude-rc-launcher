@@ -77,7 +77,7 @@ async function show() {
 const toggle = (target: HTMLElement) => target.querySelector<HTMLButtonElement>('[data-slot="switch"]')!;
 const isOn = (target: HTMLElement) => toggle(target).getAttribute("aria-checked") === "true";
 
-test("NotifySwitch is hidden without PushManager", async () => {
+test("NotifySwitch says so without PushManager", async () => {
   vi.stubGlobal("PushManager", undefined);
   Reflect.deleteProperty(globalThis, "PushManager");
   const target = document.createElement("div");
@@ -86,7 +86,7 @@ test("NotifySwitch is hidden without PushManager", async () => {
   open.push(() => unmount(mounted));
   flushSync();
   await Promise.resolve();
-  expect(target.textContent?.trim()).toBe("");
+  expect(target.textContent?.trim()).toBe("This browser cannot receive notifications.");
   expect(target.querySelector('[data-slot="switch"]')).toBeNull();
 });
 
