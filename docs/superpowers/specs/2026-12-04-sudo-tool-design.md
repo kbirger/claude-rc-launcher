@@ -206,6 +206,17 @@ These items decide whether the tool model works at all. They run on a node befor
 
 If item 1 or 2 fails, the tool model does not work as designed, and the CLI draft is the fallback.
 
+### Spike results (KIRSTATION4, 2026-12-04, Claude Code 2.1.336)
+
+The spike used a throwaway server `rc-spike` with one tool `wait(seconds)`, installed with `claude mcp add --scope user`. The sessions "sudo spike" and "rc-spike-check" ran it. The server and its allow rule were removed afterward.
+
+1. Passed. Headless `claude -p` sessions and a new Remote Control session ("rc-spike-check") listed `mcp__rc-spike__wait`. The tool was deferred: the agent loaded it with ToolSearch first, which costs one turn. The skill must name the tool exactly.
+2. Passed. In the Remote Control session, a 150-second call returned after 120 seconds with: `MCP tool "rc-spike/wait" is still running after 120s. It was moved to the background as task kkh2c2kc1 ... To stop it, use TaskStop ... Note: it does not survive exiting this session.` The result came later as a task notification with `<status>completed</status>` and `waited 150 s`, which started a new turn.
+3. Passed. Claude Code sent a `progressToken` (the request id). With `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=60000`, a 120-second call with progress every 20 seconds succeeded. The same call without progress failed after 60 seconds with `MCP server "rc-spike" tool "wait" sent no response or progress for 60s; aborting.` The server got no `notifications/cancelled`. It only saw its stdin close when the process ended, and Claude Code killed it. The design must not rely on a cancel message.
+4. Not answered. No call prompted, with or without the allow rule, but the owner's settings use `defaultMode` `auto`, so the auto-mode check approved the calls. What a session in the default mode does is still unknown. The node keeps writing the allow rule, because it is harmless.
+
+Not done: the Claude Code version on the Linux nodes.
+
 ## Known limits
 
 - The limits of the CLI draft that remain: the "(admin)" session, a bug in the elevate service runs as SYSTEM, the pipe-name race, the ticket race, no per-user tools, file contents not bound.

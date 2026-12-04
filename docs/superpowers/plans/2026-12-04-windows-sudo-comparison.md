@@ -37,7 +37,7 @@ The tool model is larger by the tool server, its deployment and the spike. It is
 ## Open unknowns
 
 - CLI model: whether `DuplicateHandle` works from a LocalSystem service on a restricted client. The high-integrity spike ("elevated-spike2") has not reported back, and a LocalSystem test was never planned before the first hand check (H1). If it fails, E6 needs a new design.
-- Tool model: the four spike items of S0. If the MCP entry does not load in Remote Control sessions, or the call does not move to the background, the model does not work as designed.
+- Tool model: spike S0 ran on 2026-12-04 and passed its two deciding items. A Remote Control session loads the user-scope server, and a long call moves to the background with a notification at the end. Progress keeps a call alive. Open: whether a session in the default permission mode prompts (the owner's sessions use auto mode). Details in the spike results of the tool design.
 - Both: the Go dependency (`golang.org/x/sys/windows` assumed). The owner has not decided.
 
 ## A gap found in both designs while planning
