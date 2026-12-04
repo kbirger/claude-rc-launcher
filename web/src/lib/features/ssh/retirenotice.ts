@@ -22,14 +22,19 @@ function leftBehindNotice(result: RetireResult, comments: string[]): string {
   return `Retired ${result.id}. The hub did not remove the key lines from ${where(result)}: ${detail}.${named ? "" : ` ${remove}`}${named && script ? script : ""}`;
 }
 
-const NOTICES: Record<RetireResult["line"], (result: RetireResult) => string> = {
-  removed: (result) => `Retired ${result.id}. The key line was removed from ${where(result)}.`,
-  "not-found": (result) => `Retired ${result.id}. The key line was not on ${where(result)}.`,
-  failed: (result) =>
-    `Retired ${result.id}. The hub could not remove the key line from ${where(result)}: ${detailOf(result)}. You can remove the line that ends with claude-rc:${result.id} yourself. It no longer works.`,
-  manual: (result) =>
-    `Retired ${result.id}. You can remove the line that ends with claude-rc:${result.id} from the authorized_keys file of ${where(result)}. It no longer works.`,
-};
+// The notice for a target that has no lines left behind, by what the hub did with the key line.
+function lineNotice(result: RetireResult): string {
+  switch (result.line) {
+    case "removed":
+      return `Retired ${result.id}. The key line was removed from ${where(result)}.`;
+    case "not-found":
+      return `Retired ${result.id}. The key line was not on ${where(result)}.`;
+    case "failed":
+      return `Retired ${result.id}. The hub could not remove the key line from ${where(result)}: ${detailOf(result)}. You can remove the line that ends with claude-rc:${result.id} yourself. It no longer works.`;
+    case "manual":
+      return `Retired ${result.id}. You can remove the line that ends with claude-rc:${result.id} from the authorized_keys file of ${where(result)}. It no longer works.`;
+  }
+}
 
 const leavesLines = (result: RetireResult, comments: string[]) =>
   comments.length > 0 && (result.line === "failed" || result.line === "manual");
@@ -37,5 +42,5 @@ const leavesLines = (result: RetireResult, comments: string[]) =>
 /** The text of the one-time notice after a retire. */
 export function retireNotice(result: RetireResult): string {
   const comments = result.comments ?? [];
-  return leavesLines(result, comments) ? leftBehindNotice(result, comments) : NOTICES[result.line](result);
+  return leavesLines(result, comments) ? leftBehindNotice(result, comments) : lineNotice(result);
 }
