@@ -2,21 +2,30 @@ import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
 import type { User } from "../../auth";
 import { logToken } from "../../roles";
-import { HOST_ID_RE } from "../../shared/hostid";
 import { HttpError } from "../../shared/HttpError";
-import { isObject, readObject } from "../../shared/requests";
+import { readObject } from "../../shared/requests";
 import { GrantError } from "../hub/GrantStore";
 import type { Grant, GrantStore, Maintenance } from "../hub/GrantStore";
 import { NodeError } from "../hub/NodeError";
 import { KeyError } from "../hub/SshKeyStore";
-import type { KeySlot, SshKeyStore, UnlockSecret } from "../hub/SshKeyStore";
+import type { SshKeyStore } from "../hub/SshKeyStore";
 import type { SshService } from "../hub/SshService";
 import { SshTargetService } from "../hub/SshTargetService";
 import type { ApproveResult } from "../hub/SshTargetService";
 import { TargetLocks } from "../hub/TargetLocks";
 import { newRecovery } from "../hub/wrap";
-import { HOST_KEY_RE, installNotes, isSystemType, keyFileProblem, MAX_NODES, TargetError } from "../TargetStore";
-import type { TargetState, TargetStore } from "../TargetStore";
+import { HOST_KEY_RE, installNotes, TargetError } from "../TargetStore";
+import type { Target, TargetStore } from "../TargetStore";
+import {
+  parseMethod,
+  parseMinutes,
+  parseNewTarget,
+  parseTargetChange,
+  recoveryCode,
+  slotOf,
+  text,
+} from "./hubrequests";
+import { UnlockParser } from "./UnlockParser";
 
 // The routes of SSH delegation on the hub, mounted at `/ssh` of the browser API and of the CLI API. They set up the
 // unlock method, manage targets and the access of nodes, install and pin keys, and approve, deny and revoke grants.
@@ -37,9 +46,6 @@ import type { TargetState, TargetStore } from "../TargetStore";
 // is gone, the node list is as it was, and a retire leaves the target `disabled` with both keys. The owner then sends
 // the DELETE again, or `DELETE /targets/:id?cleanup=none` (the retire without the run, `line: "manual"`).
 
-const B64URL_RE = /^[A-Za-z0-9_-]+$/;
-const MAX_SECRET_CHARS = 4096;
-
 export interface SshApiOptions {
   service: SshService;
   keys: SshKeyStore;
@@ -53,6 +59,15 @@ export interface SshApiOptions {
   user: (context: Context) => string;
   /** Where the audit lines go. Default: the console. */
   audit?: (line: string) => void;
+}
+
+/** What each group of routes needs: the options, the rules of targets and the reader of unlocks. */
+interface RouteKit {
+  options: SshApiOptions;
+  domain: SshTargetService;
+  unlock: UnlockParser;
+  /** The target of the `:id` of the route, or 404. */
+  needTarget: (context: Context) => Target;
 }
 
 /** The work of a maintenance grant: the action, the lists as plain strings and the result. No key, no secret. */
@@ -90,19 +105,6 @@ function projection(grant: Grant) {
   };
 }
 
-/** The key slot of a request: `main` when absent, else `main` or `provisioner`. */
-function slotOf(value: unknown): KeySlot {
-  if (value === undefined || value === "main") return "main";
-  if (value === "provisioner") return "provisioner";
-  throw new HttpError(400, "key must be main or provisioner");
-}
-
-function text(body: Record<string, unknown>, name: string): string {
-  const value = body[name];
-  if (typeof value !== "string" || !value) throw new HttpError(400, `${name} is required`);
-  return value;
-}
-
 /** The answer of an approve. */
 function approveAnswer(result: ApproveResult) {
   if (result.kind === "sources")
@@ -110,6 +112,46 @@ function approveAnswer(result: ApproveResult) {
   if (result.kind === "uninstall") return { ...projection(result.grant), retired: result.retired };
   return projection(result.grant);
 }
+
+/** The status of the answer to a key error. */
+function keyErrorStatus(error: KeyError): 400 | 403 | 409 {
+  if (error.code === "wrong-unlock" || error.code === "wrong-recovery-code") return 403;
+  return error.code === "bad-recovery-key" ? 400 : 409;
+}
+
+/** The status and the text of the answer to an error of a route. An error that is not one of ours is logged and hidden. */
+function errorAnswer(error: Error): { status: number; body: string } {
+  if (error instanceof HttpError || error instanceof GrantError || error instanceof TargetError)
+    return { status: error.status, body: error.message };
+
+  if (error instanceof KeyError) {
+    const body = error.code === "wrong-recovery-code" ? "wrong recovery code" : error.message;
+    return { status: keyErrorStatus(error), body };
+  }
+
+  if (error instanceof NodeError) return { status: 502, body: error.message };
+  console.error(error);
+  return { status: 500, body: "internal error" };
+}
+
+/** Writes one audit line for each write: the user, the role, the method, the path and the status. */
+function auditWrites(options: SshApiOptions, audit: (line: string) => void): MiddlewareHandler {
+  return async (context, next) => {
+    await next();
+    if (context.req.method === "GET" || context.req.method === "HEAD" || context.req.method === "OPTIONS") return;
+    const user = context.get("user" as never) as User | undefined;
+    audit(
+      `audit user=${logToken(options.user(context))} role=${user?.role ?? "read"} ssh ${context.req.method} ${new URL(context.req.url).pathname} ${context.res.status}`,
+    );
+  };
+}
+
+const needSetUp =
+  (keys: SshKeyStore): MiddlewareHandler =>
+  async (_context, next) => {
+    if (!keys.isSetUp()) throw new HttpError(409, "SSH access is not set up");
+    await next();
+  };
 
 /**
  * The routes parse and check a request, call one method of `SshTargetService` (or of `SshService` and the stores for
@@ -123,118 +165,46 @@ export function sshApi(options: SshApiOptions): Hono {
     ((line: string) => {
       console.log(line);
     });
-  const locks = new TargetLocks(service);
   const domain = new SshTargetService({
     service,
     keys,
     targets,
     grants,
-    locks,
+    locks: new TargetLocks(service),
     hostAddress: options.hostAddress,
     hostIds: options.hostIds,
     audit,
   });
+  const unlock = new UnlockParser(keys);
+  const kit: RouteKit = {
+    options,
+    domain,
+    unlock,
+    needTarget: (context) => domain.need(context.req.param("id") ?? ""),
+  };
   const hono = new Hono();
-  let settingUp = false;
-
-  /** The bytes of each unlock of a request. The `wipeUnlocks` middleware zeroes them when the request ends. */
-  const unlocks = new WeakMap<Request, Uint8Array[]>();
-
-  const parseUnlock = (context: Context, value: unknown): UnlockSecret => {
-    if (!isObject(value)) throw new HttpError(400, "unlock is required");
-    const { method, secret } = value;
-    if (method !== "prf" && method !== "passphrase") throw new HttpError(400, "unlock.method is not valid");
-    if (typeof secret !== "string" || !B64URL_RE.test(secret) || secret.length > MAX_SECRET_CHARS)
-      throw new HttpError(400, "unlock.secret must be base64url text");
-    if (method !== keys.method()) throw new HttpError(400, "the unlock method is not the one of this hub");
-    const decoded = Buffer.from(secret, "base64url");
-    const bytes = new Uint8Array(decoded);
-    decoded.fill(0);
-    unlocks.get(context.req.raw)?.push(bytes);
-    return { method, secret: bytes };
-  };
-
-  const wipeUnlocks: MiddlewareHandler = async (context, next) => {
-    const list: Uint8Array[] = [];
-    unlocks.set(context.req.raw, list);
-
-    try {
-      await next();
-    } finally {
-      for (const bytes of list) bytes.fill(0);
-      unlocks.delete(context.req.raw);
-    }
-  };
-
-  const needTarget = (context: Context) => domain.need(context.req.param("id") ?? "");
-
-  /** The list of nodes of a PATCH: the rules of a new target, and each host must exist. */
-  const parseNodes = (value: unknown): string[] => {
-    if (!Array.isArray(value) || !value.every((node) => typeof node === "string"))
-      throw new HttpError(400, "nodes must be a list of host ids");
-    if (value.length > MAX_NODES) throw new HttpError(400, `nodes can hold at most ${MAX_NODES} host ids`);
-    if (!value.every((node: string) => HOST_ID_RE.test(node))) throw new HttpError(400, "a node id is not valid");
-    if (new Set(value).size !== value.length) throw new HttpError(400, "nodes has a duplicate");
-    const known = options.hostIds();
-    const unknown = value.find((node: string) => !known.includes(node));
-    if (unknown !== undefined) throw new HttpError(400, `no such host: ${unknown}`);
-    return [...value];
-  };
-
-  /** The `method` and `credentialId` of a setup or a recovery. */
-  const parseMethod = (body: Record<string, unknown>): { method: "prf" | "passphrase"; credentialId?: string } => {
-    const { method, credentialId } = body;
-    if (method !== "prf" && method !== "passphrase") throw new HttpError(400, "method must be prf or passphrase");
-
-    if (method === "prf") {
-      if (typeof credentialId !== "string" || !B64URL_RE.test(credentialId) || credentialId.length > MAX_SECRET_CHARS)
-        throw new HttpError(400, "credentialId must be base64url text");
-    } else if (credentialId !== undefined) throw new HttpError(400, "credentialId is for a passkey only");
-
-    return { method, ...(typeof credentialId === "string" ? { credentialId } : {}) };
-  };
 
   hono.onError((error, context) => {
-    let status = 500;
-    let body = "internal error";
-
-    if (error instanceof HttpError || error instanceof GrantError || error instanceof TargetError) {
-      status = error.status;
-      body = error.message;
-    } else if (error instanceof KeyError) {
-      status =
-        error.code === "wrong-unlock" || error.code === "wrong-recovery-code"
-          ? 403
-          : error.code === "bad-recovery-key"
-            ? 400
-            : 409;
-      body = error.code === "wrong-recovery-code" ? "wrong recovery code" : error.message;
-    } else if (error instanceof NodeError) {
-      status = 502;
-      body = error.message;
-    } else console.error(error);
-
+    const { status, body } = errorAnswer(error);
     return context.json({ error: body }, status as 400);
   });
-
-  const auditWrites: MiddlewareHandler = async (context, next) => {
-    await next();
-    if (context.req.method === "GET" || context.req.method === "HEAD" || context.req.method === "OPTIONS") return;
-    const user = context.get("user" as never) as User | undefined;
-    audit(
-      `audit user=${logToken(options.user(context))} role=${user?.role ?? "read"} ssh ${context.req.method} ${new URL(context.req.url).pathname} ${context.res.status}`,
-    );
-  };
-
-  const needSetUp: MiddlewareHandler = async (_context, next) => {
-    if (!keys.isSetUp()) throw new HttpError(409, "SSH access is not set up");
-    await next();
-  };
-
-  hono.use("*", auditWrites);
-  hono.use("*", wipeUnlocks);
+  hono.use("*", auditWrites(options, audit));
+  hono.use("*", unlock.wipe);
   for (const path of ["/recovery/*", "/nodes/*", "/targets", "/targets/*", "/grants", "/grants/*"])
-    hono.use(path, needSetUp);
+    hono.use(path, needSetUp(keys));
+
+  mountSetupRoutes(hono, kit);
+  mountTargetRoutes(hono, kit);
+  mountKeyRoutes(hono, kit);
+  mountMachineRoutes(hono, kit);
+  mountGrantRoutes(hono, kit);
+  return hono;
+}
+
+/** The status, the setup of the unlock method, the recovery and the access of nodes. */
+function mountSetupRoutes(hono: Hono, { options, domain }: RouteKit): void {
+  const { keys } = options;
+  let settingUp = false;
 
   hono.get("/status", (context) => context.json(domain.status()));
 
@@ -256,8 +226,7 @@ export function sshApi(options: SshApiOptions): Hono {
 
   hono.post("/recovery/begin", async (context) => {
     const body = await readObject(context);
-    const code = text(body, "code");
-    if (code.length > MAX_SECRET_CHARS) throw new HttpError(400, "code is too long");
+    const code = recoveryCode(body);
     const method = parseMethod(body);
     return context.json(await domain.beginRecovery({ code, ...method }, options.user(context)));
   });
@@ -276,36 +245,14 @@ export function sshApi(options: SshApiOptions): Hono {
       ...(result.staleProvisioners ? { staleProvisioners: result.staleProvisioners } : {}),
     });
   });
+}
 
-  hono.get("/targets", (context) => context.json(targets.list()));
+/** The list, the add, the change and the retire of targets. */
+function mountTargetRoutes(hono: Hono, { options, domain, needTarget }: RouteKit): void {
+  hono.get("/targets", (context) => context.json(options.targets.list()));
 
   hono.post("/targets", async (context) => {
-    const body = await readObject(context);
-    const id = text(body, "id");
-    const account = text(body, "account");
-    if (!isSystemType(body.systemType)) throw new HttpError(400, "systemType is not valid");
-    if (!Array.isArray(body.nodes) || !body.nodes.every((node) => typeof node === "string"))
-      throw new HttpError(400, "nodes must be a list of host ids");
-    if (body.managedHost !== undefined && typeof body.managedHost !== "string")
-      throw new HttpError(400, "managedHost must be a host id");
-    if (body.keyFile !== undefined && typeof body.keyFile !== "string")
-      throw new HttpError(400, "keyFile must be text");
-    const keyFileBad = keyFileProblem(body.keyFile, body.systemType, body.managedHost !== undefined);
-    if (keyFileBad) throw new HttpError(400, keyFileBad);
-    if (body.address !== undefined && typeof body.address !== "string")
-      throw new HttpError(400, "address must be text");
-    if (body.port !== undefined && typeof body.port !== "number") throw new HttpError(400, "port must be a number");
-
-    const target = await domain.addTarget({
-      id,
-      account,
-      systemType: body.systemType,
-      nodes: body.nodes,
-      ...(body.managedHost !== undefined ? { managedHost: body.managedHost } : {}),
-      ...(body.keyFile !== undefined ? { keyFile: body.keyFile } : {}),
-      ...(body.address !== undefined ? { address: body.address } : {}),
-      ...(body.port !== undefined ? { port: body.port } : {}),
-    });
+    const target = await domain.addTarget(parseNewTarget(await readObject(context)));
     return context.json(target, 201);
   });
 
@@ -321,23 +268,8 @@ export function sshApi(options: SshApiOptions): Hono {
   // and `GET /targets/:id/provision` gives it later.
   hono.patch("/targets/:id", async (context) => {
     needTarget(context);
-    const body = await readObject(context);
-    const hasState = body.state !== undefined;
-    const hasNodes = body.nodes !== undefined;
-    if (!hasState && !hasNodes) throw new HttpError(400, "give state, nodes or both");
-    if (hasState && body.state !== "disabled" && body.state !== "draft")
-      throw new HttpError(400, "state must be disabled or draft");
-    const nodes = hasNodes ? parseNodes(body.nodes) : undefined;
-    const state = hasState ? (body.state as TargetState) : undefined;
-    if (body.confirm !== undefined && typeof body.confirm !== "boolean")
-      throw new HttpError(400, "confirm must be true or false");
-
-    const result = await domain.changeTarget(context.req.param("id"), {
-      ...(state !== undefined ? { state } : {}),
-      ...(nodes !== undefined ? { nodes } : {}),
-      ...(body.confirm !== undefined ? { confirm: body.confirm } : {}),
-      by: options.user(context),
-    });
+    const change = parseTargetChange(await readObject(context), options.hostIds);
+    const result = await domain.changeTarget(context.req.param("id"), { ...change, by: options.user(context) });
     if (result.kind === "maintenance") return context.json({ maintenance: projection(result.grant) }, 202);
     return context.json({
       ...result.target,
@@ -361,7 +293,10 @@ export function sshApi(options: SshApiOptions): Hono {
     if (result.kind === "maintenance") return context.json({ maintenance: projection(result.grant) }, 202);
     return context.json(result.report);
   });
+}
 
+/** The salt, the re-wrap, the main key, the provisioner key and its install. */
+function mountKeyRoutes(hono: Hono, { options, domain, unlock, needTarget }: RouteKit): void {
   hono.get("/targets/:id/salt", async (context) => {
     const target = needTarget(context);
     const slot = slotOf(context.req.query("key"));
@@ -371,19 +306,17 @@ export function sshApi(options: SshApiOptions): Hono {
   hono.post("/targets/:id/rewrap", async (context) => {
     const target = needTarget(context);
     const body = await readObject(context);
-    const code = text(body, "code");
-    if (code.length > MAX_SECRET_CHARS) throw new HttpError(400, "code is too long");
-    const unlock = parseUnlock(context, body.unlock);
+    const code = recoveryCode(body);
+    const secret = unlock.parse(context, body.unlock);
     const slot = slotOf(body.key);
-    await domain.rewrap(target, code, unlock, slot, options.user(context));
+    await domain.rewrap(target, { code, unlock: secret }, slot, options.user(context));
     return context.body(null, 204);
   });
 
   hono.post("/targets/:id/key", async (context) => {
     const target = needTarget(context);
     const body = await readObject(context);
-    const unlock = parseUnlock(context, body.unlock);
-    return context.json(await domain.createKey(target.id, unlock));
+    return context.json(await domain.createKey(target.id, unlock.parse(context, body.unlock)));
   });
 
   // The provisioner key: a second key that the hub holds for an external target. It is made like the main key, with
@@ -395,8 +328,7 @@ export function sshApi(options: SshApiOptions): Hono {
   hono.post("/targets/:id/provisioner-key", async (context) => {
     const target = needTarget(context);
     const body = await readObject(context);
-    const unlock = parseUnlock(context, body.unlock);
-    return context.json(await domain.createProvisionerKey(target, unlock));
+    return context.json(await domain.createProvisionerKey(target, unlock.parse(context, body.unlock)));
   });
 
   hono.delete("/targets/:id/provisioner-key", async (context) => {
@@ -426,6 +358,11 @@ export function sshApi(options: SshApiOptions): Hono {
     const grant = domain.reinstall(needTarget(context), options.user(context));
     return context.json({ maintenance: projection(grant) }, 202);
   });
+}
+
+/** The routes that reach the machine of a target: the host key scan and pin, the install line, and the test. */
+function mountMachineRoutes(hono: Hono, { options, domain, unlock, needTarget }: RouteKit): void {
+  const { service, targets } = options;
 
   hono.post("/targets/:id/scan", async (context) => {
     const target = needTarget(context);
@@ -459,19 +396,23 @@ export function sshApi(options: SshApiOptions): Hono {
     const target = needTarget(context);
     const body = await readObject(context);
     const node = text(body, "node");
-    const unlock = parseUnlock(context, body.unlock);
-    return context.json(await service.test(target.id, node, options.user(context), unlock));
+    const secret = unlock.parse(context, body.unlock);
+    return context.json(await service.test(target.id, node, options.user(context), secret));
   });
+}
+
+/** The list, the approve, the deny and the revoke of grants. */
+function mountGrantRoutes(hono: Hono, { options, domain, unlock }: RouteKit): void {
+  const { service, grants } = options;
 
   hono.get("/grants", (context) => context.json(grants.list().map(projection)));
 
   // For a maintenance grant, the approve runs the action and commits the change: read the comment at the top.
   hono.post("/grants/:id/approve", async (context) => {
     const body = await readObject(context);
-    const unlock = parseUnlock(context, body.unlock);
-    if (body.minutes !== undefined && typeof body.minutes !== "number")
-      throw new HttpError(400, "minutes must be a number");
-    const result = await domain.approve(context.req.param("id"), unlock, body.minutes, options.user(context));
+    const secret = unlock.parse(context, body.unlock);
+    const minutes = parseMinutes(body);
+    const result = await domain.approve(context.req.param("id"), secret, minutes, options.user(context));
     return context.json(approveAnswer(result));
   });
 
@@ -482,6 +423,4 @@ export function sshApi(options: SshApiOptions): Hono {
   hono.post("/grants/:id/revoke", async (context) =>
     context.json(projection(await service.revoke(context.req.param("id"), options.user(context)))),
   );
-
-  return hono;
 }

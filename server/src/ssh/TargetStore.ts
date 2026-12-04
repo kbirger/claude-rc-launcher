@@ -130,22 +130,41 @@ function copy(target: Target): Target {
   return { ...target, nodes: [...target.nodes] };
 }
 
+type TargetFields = Omit<Target, "state">;
+
+/** One check of a target: the reason it fails, or undefined when it passes. The checks run in this order. */
+const TARGET_CHECKS: readonly ((target: TargetFields) => string | undefined)[] = [
+  (target) => (HOST_ID_RE.test(target.id) ? undefined : "the target id is not valid"),
+  (target) =>
+    typeof target.address === "string" && ADDRESS_RE.test(target.address) ? undefined : "the address is not valid",
+  (target) =>
+    Number.isInteger(target.port) && target.port >= 1 && target.port <= 65535
+      ? undefined
+      : "the port must be from 1 to 65535",
+  (target) =>
+    typeof target.account === "string" && ACCOUNT_RE.test(target.account) ? undefined : "the account is not valid",
+  (target) => (isSystemType(target.systemType) ? undefined : "the system type is not valid"),
+  (target) =>
+    Array.isArray(target.nodes) && target.nodes.length <= MAX_NODES ? undefined : "the node list is not valid",
+  (target) =>
+    target.nodes.every((node) => typeof node === "string" && HOST_ID_RE.test(node))
+      ? undefined
+      : "a node id is not valid",
+  (target) =>
+    target.managedHost === undefined || (typeof target.managedHost === "string" && HOST_ID_RE.test(target.managedHost))
+      ? undefined
+      : "the managed host is not a host id",
+  (target) => keyFileProblem(target.keyFile, target.systemType, target.managedHost !== undefined),
+];
+
 /** Why a target is not valid, or undefined when it is. The state is not checked here. */
-function problem(target: Omit<Target, "state">): string | undefined {
-  if (!HOST_ID_RE.test(target.id)) return "the target id is not valid";
-  if (typeof target.address !== "string" || !ADDRESS_RE.test(target.address)) return "the address is not valid";
-  if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535)
-    return "the port must be from 1 to 65535";
-  if (typeof target.account !== "string" || !ACCOUNT_RE.test(target.account)) return "the account is not valid";
-  if (!isSystemType(target.systemType)) return "the system type is not valid";
-  if (!Array.isArray(target.nodes) || target.nodes.length > MAX_NODES) return "the node list is not valid";
-  if (!target.nodes.every((node) => typeof node === "string" && HOST_ID_RE.test(node))) return "a node id is not valid";
-  if (
-    target.managedHost !== undefined &&
-    !(typeof target.managedHost === "string" && HOST_ID_RE.test(target.managedHost))
-  )
-    return "the managed host is not a host id";
-  return keyFileProblem(target.keyFile, target.systemType, target.managedHost !== undefined);
+function problem(target: TargetFields): string | undefined {
+  for (const check of TARGET_CHECKS) {
+    const found = check(target);
+    if (found) return found;
+  }
+
+  return undefined;
 }
 
 /** One line of text of a limited size, for the host key and the fingerprint. */
@@ -167,50 +186,68 @@ function parseTarget(id: string, value: unknown): Target | undefined {
   if (value.managedHost !== undefined) target.managedHost = value.managedHost as string;
   if (value.keyFile !== undefined) target.keyFile = value.keyFile as string;
   if (problem(target) || value.id !== id) return undefined;
-  if (singleLine(value.hostKey)) target.hostKey = value.hostKey;
-  if (singleLine(value.keyFingerprint)) target.keyFingerprint = value.keyFingerprint;
+  return copy({ ...target, ...singleLineFieldsOf(value), ...provisionerFieldsOf(target, value) });
+}
 
-  // The three fields of the provisioner go together, and only an external target has them.
-  if (
-    target.managedHost === undefined &&
-    target.systemType !== "windows" &&
-    singleLine(value.provisionerFingerprint) &&
-    typeof value.provisionerScript === "string" &&
-    SCRIPT_PATH_RE.test(value.provisionerScript) &&
-    singleLine(value.provisionerSource)
-  ) {
-    target.provisionerFingerprint = value.provisionerFingerprint;
-    target.provisionerScript = value.provisionerScript;
-    target.provisionerSource = value.provisionerSource;
+/** The pinned host key and the key fingerprint of a stored record, when each is one line of text. */
+function singleLineFieldsOf(value: Record<string, unknown>): Pick<Target, "hostKey" | "keyFingerprint"> {
+  const { hostKey, keyFingerprint } = value;
+  return { ...(singleLine(hostKey) ? { hostKey } : {}), ...(singleLine(keyFingerprint) ? { keyFingerprint } : {}) };
+}
+
+type ProvisionerFields = Pick<Target, "provisionerFingerprint" | "provisionerScript" | "provisionerSource">;
+
+/** The three provisioner fields when all three values are valid, otherwise undefined. */
+function readProvisionerFields(fingerprint: unknown, script: unknown, source: unknown): ProvisionerFields | undefined {
+  if (!singleLine(fingerprint) || typeof script !== "string" || !SCRIPT_PATH_RE.test(script) || !singleLine(source))
+    return undefined;
+  return { provisionerFingerprint: fingerprint, provisionerScript: script, provisionerSource: source };
+}
+
+/** The three fields of the provisioner go together, and only an external target has them. */
+function provisionerFieldsOf(target: Target, value: Record<string, unknown>): ProvisionerFields {
+  if (target.managedHost !== undefined || target.systemType === "windows") return {};
+  return readProvisionerFields(value.provisionerFingerprint, value.provisionerScript, value.provisionerSource) ?? {};
+}
+
+function readTargets(raw: unknown): Map<string, Target> {
+  const targets = new Map<string, Target>();
+  if (!isRecord(raw)) return targets;
+
+  for (const [id, value] of Object.entries(raw)) {
+    if (targets.size >= MAX_TARGETS) break;
+    const target = parseTarget(id, value);
+    if (target) targets.set(id, target);
   }
 
-  return copy(target);
+  return targets;
+}
+
+function readNodeAccess(id: string, value: unknown): NodeAccess | undefined {
+  if (!HOST_ID_RE.test(id) || !isRecord(value)) return undefined;
+  const { enabled, sourceAddress } = value;
+  if (typeof enabled !== "boolean" || typeof sourceAddress !== "string") return undefined;
+  return { enabled, sourceAddress };
+}
+
+function readNodes(raw: unknown): Map<string, NodeAccess> {
+  const nodes = new Map<string, NodeAccess>();
+  if (!isRecord(raw)) return nodes;
+
+  for (const [id, value] of Object.entries(raw)) {
+    if (nodes.size >= MAX_NODES) break;
+    const access = readNodeAccess(id, value);
+    if (access) nodes.set(id, access);
+  }
+
+  return nodes;
 }
 
 function parse(text: string): State {
-  const state: State = { targets: new Map(), nodes: new Map() };
-  if (text.length > MAX_BYTES) return state;
+  if (text.length > MAX_BYTES) return { targets: new Map(), nodes: new Map() };
   const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed) || parsed.version !== VERSION) return state;
-
-  if (isRecord(parsed.targets)) {
-    for (const [id, value] of Object.entries(parsed.targets)) {
-      if (state.targets.size >= MAX_TARGETS) break;
-      const target = parseTarget(id, value);
-      if (target) state.targets.set(id, target);
-    }
-  }
-
-  if (isRecord(parsed.nodes)) {
-    for (const [id, value] of Object.entries(parsed.nodes)) {
-      if (state.nodes.size >= MAX_NODES) break;
-      if (!HOST_ID_RE.test(id) || !isRecord(value) || typeof value.enabled !== "boolean") continue;
-      if (typeof value.sourceAddress !== "string") continue;
-      state.nodes.set(id, { enabled: value.enabled, sourceAddress: value.sourceAddress });
-    }
-  }
-
-  return state;
+  if (!isRecord(parsed) || parsed.version !== VERSION) return { targets: new Map(), nodes: new Map() };
+  return { targets: readTargets(parsed.targets), nodes: readNodes(parsed.nodes) };
 }
 
 export class TargetStore {
@@ -279,15 +316,7 @@ export class TargetStore {
     id: string,
     value: { fingerprint: string; script: string; source: string } | undefined,
   ): Promise<void> {
-    if (
-      value !== undefined &&
-      !(
-        singleLine(value.fingerprint) &&
-        singleLine(value.source) &&
-        typeof value.script === "string" &&
-        SCRIPT_PATH_RE.test(value.script)
-      )
-    )
+    if (value !== undefined && !readProvisionerFields(value.fingerprint, value.script, value.source))
       throw new TargetError(400, "the provisioner fields are not valid");
 
     await this.update(id, (target) => {

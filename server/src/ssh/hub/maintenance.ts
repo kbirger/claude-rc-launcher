@@ -181,12 +181,17 @@ export async function runProvisioner(
     throw new NodeError(oneLine(`ssh could not run: ${error instanceof Error ? error.message : String(error)}`));
   }
 
+  requireGoodRun(result);
+  const answer = parseAnswer(result.stdout);
+  if (!answer) throw new NodeError("the script gave no valid answer");
+  return answer;
+}
+
+/** Throws a `NodeError` with one short line when the run did not start, timed out or exited with a code other than 0. */
+function requireGoodRun(result: { code: number; stderr: string }): void {
   const own = result.stderr.trim();
   if (result.code === 127 && own === NOT_STARTED) throw new NodeError(NO_SSH);
   if (result.code === TIMEOUT_CODE && own === TIMED_OUT)
     throw new NodeError("the run on the target took longer than 15 seconds");
   if (result.code !== 0) throw new NodeError(failureText(result.code, result.stderr));
-  const answer = parseAnswer(result.stdout);
-  if (!answer) throw new NodeError("the script gave no valid answer");
-  return answer;
 }
