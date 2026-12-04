@@ -9,6 +9,10 @@ import { enrollmentApi } from "./hosts/api/enrollment";
 import { hostsApi } from "./hosts/api/forward";
 import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
+import { InstanceIndex, listWithMemory } from "./instances";
+import type { BackgroundLookup } from "./instances";
+import { backgroundPids } from "./sessions";
+import { INSTANCES_READ_HEADER } from "./shared/instancesread";
 import type { NodeEvents } from "./hosts/NodeEvents";
 import type { Instances } from "./instances";
 import type { Cloner } from "./instances/cloner";
@@ -176,6 +180,8 @@ export interface InstanceApiDeps {
   definition?: () => DefinitionStatus | undefined;
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
+  /** The index that a change under `/instances` makes scan again. */
+  instanceIndex?: Pick<InstanceIndex, "trigger">;
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
 }
@@ -207,6 +213,19 @@ function sessionIndexFor(
   return index;
 }
 
+/** The process ids of the background sessions of each instance. An instance with no readable home has none. */
+function backgroundLookupFor(instances: Instances): BackgroundLookup {
+  return async (list) => {
+    const targets = await Promise.all(
+      list.map(async (item) => {
+        const found = await instances.claudeHome?.(item.id).catch(() => undefined);
+        return found ? [{ id: item.id, path: found.path, home: found.home }] : [];
+      }),
+    );
+    return backgroundPids(targets.flat());
+  };
+}
+
 /** The instance, filesystem, node and update routes of one host (served for `local` by the hub and by a node). */
 export function instanceApi(deps: InstanceApiDeps): Hono {
   const { cfg, instances, dirOwner, update, cloner, adoptDir, clientVersions, sshUsable } = deps;
@@ -217,7 +236,9 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   // A start, stop, pause, resume, restart or settings change moves sessions in or out of the list: scan again at once.
   hono.use("/instances/*", async (context, next) => {
     await next();
-    if (context.req.method !== "GET" && context.res.status < 400) index.trigger({ scope: "all" });
+    if (context.req.method === "GET" || context.res.status >= 400) return;
+    index.trigger({ scope: "all" });
+    deps.instanceIndex?.trigger({ scope: "all" });
   });
   hono.get("/sessions", async (context) => context.json(await index.get()));
 
@@ -267,7 +288,14 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
     return context.json(report, report.status === "restarting" ? 202 : 200);
   });
 
-  hono.get("/instances", async (context) => context.json(await instances.list()));
+  const background = backgroundLookupFor(instances);
+  hono.get("/instances", async (context) => {
+    // The web drops a pushed list that is older than this read.
+    const readAt = new Date().toISOString();
+    const list = await listWithMemory(instances, background);
+    context.header(INSTANCES_READ_HEADER, readAt);
+    return context.json(list);
+  });
   hono.post("/instances", async (context) => {
     const input = parseStartRequest(await readJson(context));
     // A folder that git still writes to is not ready, and a failed clone removes it. This check comes before trust.
@@ -413,6 +441,9 @@ export function onError(err: Error, context: Context) {
 
 const isWrite = (method: string) => method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 
+/** The heartbeats of a hub. They change nothing, so they write no audit line. */
+const WATCH_PATHS = new Set(["/api/sessions/watch", "/api/instance-watch"]);
+
 /** A node accepts at most this many open event connections. */
 const MAX_EVENT_CONNECTIONS = 8;
 
@@ -429,6 +460,7 @@ export function createNodeApp(deps: {
   keepaliveMs?: number;
   definition?: () => DefinitionStatus | undefined;
   sessionSource?: ChangeSource;
+  instanceSource?: ChangeSource;
   watchTimers?: Timers;
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
@@ -461,7 +493,7 @@ export function createNodeApp(deps: {
     // The hub heartbeat comes every 20 seconds from each hub and changes nothing that an audit needs.
     if (
       isWrite(context.req.method) &&
-      !(context.req.method === "POST" && new URL(context.req.url).pathname === "/api/sessions/watch")
+      !(context.req.method === "POST" && WATCH_PATHS.has(new URL(context.req.url).pathname))
     ) {
       const act = context.get("act" as never) as { actSub?: string; actRole?: string } | undefined;
       const actPart = act?.actSub ? ` act=${logToken(act.actSub)}/${logToken(act.actRole ?? "unknown")}` : "";
@@ -497,6 +529,7 @@ export function createNodeApp(deps: {
                 version: VERSION,
                 update: events.snapshotUpdate(),
                 sessions: events.latestSessions(),
+                instances: events.latestInstances(),
               }),
             }),
           ];
@@ -535,6 +568,30 @@ export function createNodeApp(deps: {
     watch.beat();
     return context.body(null, 204);
   });
+  // Only a node with an event stream has somewhere to send the list.
+  let instanceIndex: InstanceIndex | undefined;
+
+  if (events) {
+    instanceIndex = new InstanceIndex({
+      instances,
+      background: backgroundLookupFor(instances),
+      ...(deps.instanceSource ? { source: deps.instanceSource } : {}),
+    });
+    instanceIndex.subscribe((event) => {
+      events.emit(event);
+    });
+    instanceIndex.start();
+    const instanceWatch = new WatchFlag({
+      target: instanceIndex,
+      ...(deps.watchTimers ? { timers: deps.watchTimers } : {}),
+    });
+    // Not under `/instances/`: each write there starts a session scan.
+    api.post("/instance-watch", (context) => {
+      instanceWatch.beat();
+      return context.body(null, 204);
+    });
+  }
+
   // The managed routes come first. A path they do not know falls through to the grant router.
   if (deps.sshManaged) api.route("/ssh", sshManagedApi(deps.sshManaged));
   api.route("/ssh", deps.ssh ? sshNodeApi(deps.ssh) : unsupportedSshApi());
@@ -547,6 +604,7 @@ export function createNodeApp(deps: {
       dirOwner,
       sessions,
       sessionIndex,
+      ...(instanceIndex ? { instanceIndex } : {}),
       ...(deps.definition ? { definition: deps.definition } : {}),
       ...(update ? { update } : {}),
       ...(cloner ? { cloner } : {}),
