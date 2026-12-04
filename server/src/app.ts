@@ -732,6 +732,9 @@ export function createApp(deps: Deps): Hono {
     new InstancesStore({ localName: cfg.name, registry, presence: deps.presence ?? NO_PRESENCE });
   let instanceIndex = deps.instanceIndex;
 
+  // The hub (hubmain.ts) passes its own index and stops it. An index that is built here is never stopped, and neither is
+  // the session index above: their poll timers run until the process ends. Only tests come this way, and the timers do
+  // not keep a process alive. This is left on purpose.
   if (!instanceIndex) {
     instanceIndex = new InstanceIndex({ instances, background: backgroundLookupFor(instances) });
     instanceIndex.subscribe((event) => {
