@@ -27,7 +27,12 @@ async function childMap(reads: MemoryReads): Promise<Map<number, number[]>> {
   await Promise.all(
     pids.map(async (pid) => {
       const line = await read(reads, `/proc/${pid}/stat`);
-      const parent = Number(line?.slice(line.lastIndexOf(")") + 1).trim().split(/\s+/)[1]);
+      const parent = Number(
+        line
+          ?.slice(line.lastIndexOf(")") + 1)
+          .trim()
+          .split(/\s+/)[1],
+      );
       if (parent > 0) children.set(parent, [...(children.get(parent) ?? []), pid]);
     }),
   );

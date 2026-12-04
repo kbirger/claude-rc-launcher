@@ -28,7 +28,7 @@ export async function processSnapshot(): Promise<WinProcess[]> {
     K32GetProcessMemoryInfo: { args: ["u64", "ptr", "u32"], returns: "i32" },
     CloseHandle: { args: ["u64"], returns: "i32" },
   }).symbols;
-  const snapshot = BigInt(k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+  const snapshot = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snapshot === INVALID_HANDLE) throw new Error("CreateToolhelp32Snapshot failed");
   const out: WinProcess[] = [];
 
@@ -99,7 +99,11 @@ export function treeMemory(
 
   for (const [id, pids] of background) {
     const total = out.get(id);
-    if (total !== undefined) out.set(id, pids.reduce((value, pid) => value + sum(pid), total));
+    if (total !== undefined)
+      out.set(
+        id,
+        pids.reduce((value, pid) => value + sum(pid), total),
+      );
   }
 
   return out;

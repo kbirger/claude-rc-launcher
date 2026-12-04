@@ -4,16 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../../src/config";
 import { LinuxInstances } from "../../../src/platform/linux/LinuxInstances";
-import type { Runner } from "../../../src/shared/runner";
 import { instanceMemory } from "../../../src/platform/linux/memory";
 import type { MemoryReads } from "../../../src/platform/linux/memory";
+import type { Runner } from "../../../src/shared/runner";
 
 const I1 = "aaaaaaaaaaaa";
 const I2 = "bbbbbbbbbbbb";
 const unit = (id: string) => ({ id, cgroup: `/system.slice/claude-rc-${id}.service` });
 const STAT = (id: string) => `/sys/fs/cgroup/system.slice/claude-rc-${id}.service/memory.stat`;
 
-function reads(files: Record<string, string>, pids: number[] = []): MemoryReads {
+function reads(files: Partial<Record<string, string>>, pids: number[] = []): MemoryReads {
   return {
     readFile: (path) => {
       const text = files[path];
@@ -73,8 +73,7 @@ test("a paused unit has no entry", async () => {
   const cfg = { unitDir: dir, scope: "system" } as Config;
   const unitFile = "# managed-by: claude-rc-launcher path=/work/p\n[Service]\n";
   await writeFile(join(dir, `claude-rc-${I1}.service`), unitFile);
-  const run: Runner = () =>
-    Promise.resolve({ code: 0, stdout: "ActiveState=inactive\nControlGroup=\n", stderr: "" });
+  const run: Runner = () => Promise.resolve({ code: 0, stdout: "ActiveState=inactive\nControlGroup=\n", stderr: "" });
   const instances = new LinuxInstances(cfg, run, undefined, { memoryReads: reads({}) });
   expect((await instances.memory(new Map())).size).toBe(0);
   await rm(dir, { recursive: true, force: true });

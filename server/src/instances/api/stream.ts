@@ -3,10 +3,10 @@
  * `host` event for each change of one host. Each open stream is one viewer of the instance beat loop.
  */
 import type { Context } from "hono";
+import type { BeatLoop } from "../../sessions";
 import { realTimers } from "../../shared/PollSource";
 import type { Timers } from "../../shared/PollSource";
 import { sseResponse } from "../../shared/sse";
-import type { BeatLoop } from "../../sessions";
 import type { InstancesStore } from "../InstancesStore";
 
 export function instancesStream(options: {

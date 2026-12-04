@@ -10,10 +10,10 @@ import {
   parseStartRequest,
 } from "../../instances";
 import { parseRuleEdit } from "../../sessions";
-import { INSTANCES_READ_HEADER } from "../../shared/instancesread";
 import { downloadHeaders, lastSegment } from "../../shared/disposition";
 import { HOST_ID_RE } from "../../shared/hostid";
 import { HttpError } from "../../shared/HttpError";
+import { INSTANCES_READ_HEADER } from "../../shared/instancesread";
 import { isObject, readJson } from "../../shared/requests";
 import { VERSION } from "../../shared/version";
 import { installableRelease, isStale, normalizeVersion, releaseOf, stalestVersion } from "../../shared/versions";
