@@ -141,3 +141,127 @@ describe("approve model", () => {
     sheet.dispose();
   });
 });
+
+const FAILED = { ...SOURCES, result: "failed" as const };
+
+async function submitWith(grant: Grant) {
+  const sheet = mount(grant);
+  sheet.model.passphrase = "pass phrase";
+  await sheet.model.submit();
+  return sheet;
+}
+
+describe("approve model submit", () => {
+  test("a failed run with no detail says that the run gave none", async () => {
+    approve = () => ({ body: { ...SESSION, maintenance: { ...FAILED, detail: "" } } });
+    const sheet = await submitWith({ ...SESSION, maintenance: SOURCES });
+    expect(sheet.model.problem).toBe("The change failed. The run gave no detail.");
+    expect(sheet.model.finished).toBe(true);
+    sheet.dispose();
+  });
+
+  test("a maintenance run that worked closes the sheet", async () => {
+    approve = () => ({ body: { ...SESSION, maintenance: { ...SOURCES, result: "ok" } } });
+    const sheet = await submitWith({ ...SESSION, maintenance: SOURCES });
+    expect(sheet.onclose).toHaveBeenCalledTimes(1);
+    expect(sheet.model.finished).toBe(false);
+    expect(sheet.model.problem).toBe("");
+    sheet.dispose();
+  });
+
+  test("a session error shows its text, does not finish and reads no grant list", async () => {
+    approve = () => ({ status: 500, body: { error: "server broke" } });
+    let listed = 0;
+    grants = () => (listed++, { body: [] });
+    const sheet = await submitWith(SESSION);
+    expect(sheet.model.problem).toBe("server broke");
+    expect(sheet.model.finished).toBe(false);
+    expect(sheet.model.busy).toBe(false);
+    expect(sheet.model.passphrase).toBe("");
+    expect(sheet.onclose).not.toHaveBeenCalled();
+    expect(listed).toBe(0);
+    sheet.dispose();
+  });
+
+  test("a 409 with another text does not finish", async () => {
+    approve = () => ({ status: 409, body: { error: "somebody else approved" } });
+    const sheet = await submitWith(SESSION);
+    expect(sheet.model.problem).toBe("somebody else approved");
+    expect(sheet.model.finished).toBe(false);
+    sheet.dispose();
+  });
+
+  test("an error of a maintenance run keeps its text when the grant list has no failed result", async () => {
+    approve = () => ({ status: 502, body: { error: "the node is gone" } });
+    grants = () => ({ body: [{ ...SESSION, maintenance: { ...SOURCES, result: "ok" } }] });
+    const sheet = await submitWith({ ...SESSION, maintenance: SOURCES });
+    expect(sheet.model.problem).toBe("the node is gone");
+    expect(sheet.model.finished).toBe(false);
+    sheet.dispose();
+  });
+
+  test("an error of a maintenance run keeps its text when the grant list cannot be read", async () => {
+    approve = () => ({ status: 502, body: { error: "the node is gone" } });
+    grants = () => ({ status: 500, body: { error: "list broke" } });
+    const sheet = await submitWith({ ...SESSION, maintenance: SOURCES });
+    expect(sheet.model.problem).toBe("the node is gone");
+    expect(sheet.model.finished).toBe(false);
+    sheet.dispose();
+  });
+
+  test("a failed result in the grant list gives its own detail", async () => {
+    approve = () => ({ status: 502, body: { error: "the node is gone" } });
+    grants = () => ({ body: [{ ...SESSION, maintenance: { ...FAILED, detail: "disk full" } }] });
+    const sheet = await submitWith({ ...SESSION, maintenance: SOURCES });
+    expect(sheet.model.problem).toBe("The change failed. disk full");
+    expect(sheet.model.finished).toBe(true);
+    sheet.dispose();
+  });
+
+  test("a grant that is not in the list changes nothing", async () => {
+    approve = () => ({ status: 502, body: { error: "the node is gone" } });
+    grants = () => ({ body: [{ ...SESSION, id: "other", maintenance: { ...FAILED, detail: "x" } }] });
+    const sheet = await submitWith({ ...SESSION, maintenance: SOURCES });
+    expect(sheet.model.problem).toBe("the node is gone");
+    sheet.dispose();
+  });
+
+  test("a grant that ended early with a maintenance run also reads the list", async () => {
+    approve = () => ({ status: 409, body: { error: "the grant ended before the run started" } });
+    grants = () => ({ body: [{ ...SESSION, maintenance: { ...FAILED, detail: "late" } }] });
+    const sheet = await submitWith({ ...SESSION, maintenance: SOURCES });
+    expect(sheet.model.problem).toBe("The change failed. late");
+    expect(sheet.model.finished).toBe(true);
+    sheet.dispose();
+  });
+
+  test("a retire notice is the text of retireNotice and ends the sheet without closing", async () => {
+    approve = () => ({ body: { ...SESSION, retired: { removed: ["box"], failed: [], skipped: [] } } });
+    const sheet = await submitWith({ ...SESSION, maintenance: { ...SOURCES, action: "uninstall" } });
+    expect(sheet.model.finished).toBe(true);
+    expect(sheet.onclose).not.toHaveBeenCalled();
+    sheet.dispose();
+  });
+
+  test("the minutes of 1 and 480 are accepted", async () => {
+    const sheet = mount();
+    for (const value of [1, 480]) {
+      sheet.model.minutes = value;
+      sheet.model.passphrase = "pass phrase";
+      await sheet.model.submit();
+    }
+    expect(posts.map((post) => (post.body as { minutes: number }).minutes)).toEqual([1, 480]);
+    sheet.dispose();
+  });
+
+  test("a new submit clears the old problem", async () => {
+    approve = () => ({ status: 500, body: { error: "server broke" } });
+    const sheet = await submitWith(SESSION);
+    expect(sheet.model.problem).toBe("server broke");
+    approve = () => ({ body: { ...SESSION, state: "active" } });
+    sheet.model.passphrase = "pass phrase";
+    await sheet.model.submit();
+    expect(sheet.model.problem).toBe("");
+    sheet.dispose();
+  });
+});
