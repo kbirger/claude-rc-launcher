@@ -1,4 +1,5 @@
 // Which processes are the background sessions of each instance. The memory of an instance includes them.
+import { join } from "node:path";
 import { listBackgroundProcesses } from "./live";
 import type { ProcReads } from "./live";
 import { scan } from "./scan";
@@ -22,6 +23,8 @@ export async function backgroundPids(
 ): Promise<Map<string, { pid: number; procStart?: string }[]>> {
   const fs = deps.fs ?? defaultTranscriptFs;
   const homes = new Map<string, Promise<{ sessionId: string; pid: number; procStart?: string }[]>>();
+  // The names in the projects folder of each home, read once for all instances and sessions of that home.
+  const listings = new Map<string, Promise<string[]>>();
   const sessions = new Set<string>();
   const pids = new Set<number>();
   const out = new Map<string, { pid: number; procStart?: string }[]>();
@@ -37,7 +40,15 @@ export async function backgroundPids(
     for (const { sessionId, ...proc } of await running) {
       const { pid } = proc;
       if (sessions.has(sessionId) || pids.has(pid)) continue;
-      const found = await scan({ home: target.home, path: target.path, fs, only: sessionId }).catch(() => []);
+      let listing = listings.get(target.home);
+
+      if (!listing) {
+        listing = fs.readdir(join(target.home, ".claude", "projects")).catch(() => []);
+        listings.set(target.home, listing);
+      }
+
+      const projects = await listing;
+      const found = await scan({ home: target.home, path: target.path, fs, only: sessionId, projects }).catch(() => []);
       if (found.length === 0) continue;
       sessions.add(sessionId);
       pids.add(pid);

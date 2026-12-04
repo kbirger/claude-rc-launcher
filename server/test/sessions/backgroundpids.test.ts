@@ -111,3 +111,14 @@ test("the lookup of one session lists no transcript folder", async () => {
   expect(found.get("i1")).toHaveLength(1);
   expect(counted.listed.filter((path) => path !== join(home, ".claude", "projects"))).toEqual([]);
 });
+
+test("the projects folder is listed once for each home, not once for each instance and session", async () => {
+  await live(10, FIRST);
+  await live(11, SECOND);
+  await transcript("/work/c", "/work/c", FIRST);
+  const counted = countingFs();
+  const targets = ["a", "b", "c"].map((id) => ({ id, path: `/work/${id}`, home }));
+  const found = await backgroundPids(targets, { proc, fs: counted.fs });
+  expect(found.get("c")).toHaveLength(1);
+  expect(counted.listed).toEqual([join(home, ".claude", "projects")]);
+});
