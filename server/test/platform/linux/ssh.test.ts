@@ -320,8 +320,8 @@ describe("the SSH parts of a node on Linux", () => {
   });
 
   test("on a user-scope node an instance without a user is owned by the node user", async () => {
-    const uid = process.getuid?.();
-    const gid = process.getgid?.();
+    const uid = defined(process.getuid?.());
+    const gid = defined(process.getgid?.());
     const { ssh } = build([instance(ID1, true)], { cfg: { ...cfg, scope: "user" } });
     await ssh.start();
     expect(chowns).toContainEqual([join(dir, ID1), uid, gid]);
