@@ -1,9 +1,9 @@
 /** The accordion sections of the SSH page, in page order. */
-export const SECTIONS = ["requests", "targets", "nodes", "settings"] as const;
+export const SECTIONS = ["targets", "nodes", "settings"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 /** The sections that are open when the browser has no saved choice. */
-export const DEFAULT_OPEN: Section[] = ["requests", "targets"];
+export const DEFAULT_OPEN: Section[] = ["targets"];
 
 /** The one localStorage key that holds the open sections. */
 export const SECTIONS_KEY = "ssh-sections";
@@ -50,8 +50,8 @@ export function browserStorage(): Storage | undefined {
   }
 }
 
-// Which accordion sections of the SSH page are open. The owner's choice is saved in the browser. A need (a pending
-// request, a link to a target) opens its section over that choice, but it is not saved. The owner can close a section
+// Which accordion sections of the SSH page are open. The owner's choice is saved in the browser. A need (a link
+// to a target) opens its section over that choice, but it is not saved. The owner can close a section
 // that needs them. The same need does not open it again. Only a new token does.
 //
 // The needs are compared as one string, so a refetch that gives equal needs changes nothing. No effect is used: the

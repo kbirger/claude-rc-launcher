@@ -13,9 +13,11 @@ import AppSidebarHarness from "./AppSidebarHarness.svelte";
 const open: Array<() => void> = [];
 let status: unknown;
 let grants: unknown[];
+let sudo: unknown[];
 beforeEach(() => {
   status = { setUp: true, method: "passphrase", nodes: [] };
   grants = [];
+  sudo = [];
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,
     media: query,
@@ -24,7 +26,14 @@ beforeEach(() => {
   }));
   vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
     const path = String(url);
-    const body = path === "/api/ssh/status" ? status : path === "/api/ssh/grants" ? grants : {};
+    const body =
+      path === "/api/ssh/status"
+        ? status
+        : path === "/api/ssh/grants"
+          ? grants
+          : path === "/api/sudo/requests"
+            ? sudo
+            : {};
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   });
 });
@@ -73,14 +82,17 @@ test("the sidebar lists the pages in menu order", () => {
   expect(pages(item).map(text)).toEqual(["Sessions", "Instances", "Nodes", "Updates"]);
 });
 
-test("an admin also gets SSH access, with the count of pending requests", async () => {
-  grants = [grant("a", "pending"), grant("b", "pending"), grant("c", "active")];
+test("an admin gets Access requests, which alone counts the grants and the sudo requests", async () => {
+  grants = [grant("a", "pending"), grant("c", "active")];
+  sudo = [{ id: "s1" }];
   const item = show("admin");
   settings().click();
   flushSync();
-  const ssh = pages(item).find((link) => text(link).includes("SSH access"));
-  expect(ssh).toBeDefined();
+  const access = pages(item).find((link) => text(link).includes("Access requests"))!;
+  expect(access.getAttribute("href")).toBe("/access");
   await vi.waitFor(() => expect(item.querySelector('[data-slot="sidebar-menu-badge"]')?.textContent?.trim()).toBe("2"));
+  expect(item.querySelectorAll('[data-slot="sidebar-menu-badge"]')).toHaveLength(1);
+  expect(item.querySelector('[data-slot="sidebar-menu-badge"]')!.parentElement).toBe(access.parentElement);
 });
 
 test("the current page is marked", () => {

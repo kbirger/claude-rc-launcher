@@ -43,9 +43,9 @@ describe("loadOpen", () => {
 });
 
 describe("sections model", () => {
-  test("by default Access requests and Targets are open, Nodes and Settings are closed", () => {
+  test("by default Targets is open, Nodes and Settings are closed", () => {
     const page = mount(memory());
-    expect(page.model.open).toEqual(["requests", "targets"]);
+    expect(page.model.open).toEqual(["targets"]);
     page.dispose();
   });
 
@@ -77,30 +77,30 @@ describe("sections model", () => {
 
   test("a need opens its section over a saved closed state", () => {
     const storage = memory({ [SECTIONS_KEY]: "[]" });
-    const page = mount(storage, [{ section: "requests", token: "g1" }]);
-    expect(page.model.open).toEqual(["requests"]);
+    const page = mount(storage, [{ section: "nodes", token: "g1" }]);
+    expect(page.model.open).toEqual(["nodes"]);
     // The forced open is not a choice of the owner, so it is not saved.
     expect(storage.items.get(SECTIONS_KEY)).toBe("[]");
     page.dispose();
   });
 
   test("the owner can close a section that needs them, and the same need does not open it again", () => {
-    const page = mount(memory({ [SECTIONS_KEY]: "[]" }), [{ section: "requests", token: "g1" }]);
+    const page = mount(memory({ [SECTIONS_KEY]: "[]" }), [{ section: "nodes", token: "g1" }]);
     page.model.setOpen([]);
     expect(page.model.open).toEqual([]);
     // A refetch gives an equal list of needs: nothing changes.
-    page.props.needs = [{ section: "requests", token: "g1" }];
+    page.props.needs = [{ section: "nodes", token: "g1" }];
     flushSync();
     expect(page.model.open).toEqual([]);
     page.dispose();
   });
 
   test("a new need opens the section again", () => {
-    const page = mount(memory({ [SECTIONS_KEY]: "[]" }), [{ section: "requests", token: "g1" }]);
+    const page = mount(memory({ [SECTIONS_KEY]: "[]" }), [{ section: "nodes", token: "g1" }]);
     page.model.setOpen([]);
-    page.props.needs = [{ section: "requests", token: "g1,g2" }];
+    page.props.needs = [{ section: "nodes", token: "g1,g2" }];
     flushSync();
-    expect(page.model.open).toEqual(["requests"]);
+    expect(page.model.open).toEqual(["nodes"]);
     page.dispose();
   });
 
@@ -114,9 +114,9 @@ describe("sections model", () => {
 
   test("opening another section does not save a section that a need opened", () => {
     const storage = memory({ [SECTIONS_KEY]: "[]" });
-    const page = mount(storage, [{ section: "requests", token: "g1" }]);
-    page.model.setOpen(["requests", "settings"]);
-    expect(page.model.open).toEqual(["requests", "settings"]);
+    const page = mount(storage, [{ section: "nodes", token: "g1" }]);
+    page.model.setOpen(["nodes", "settings"]);
+    expect(page.model.open).toEqual(["nodes", "settings"]);
     expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["settings"]);
     page.props.needs = [];
     flushSync();

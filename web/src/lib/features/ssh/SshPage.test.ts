@@ -201,43 +201,18 @@ test("a failed status refetch leaves the wizard open", async () => {
 });
 
 test("a failed status refetch leaves an open approval sheet on screen", async () => {
-  let statusFails = false;
-  const grant = {
-    id: "g1",
-    nodeId: "node1",
-    instanceId: "inst1",
-    targetId: "nas",
-    minutes: 30,
-    test: false,
-    state: "pending",
-    requestedAt: 1,
+  const maintenance = {
+    ...SESSION_GRANT,
+    id: "m1",
+    maintenance: { action: "sources", fromNodes: ["node1"], toNodes: ["node2"], fromSources: [], toSources: [] },
   };
-  vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
-    const path = String(url);
-    if (path === "/api/ssh/status" && statusFails) return new Response("{}", { status: 500 });
-    const body =
-      path === "/api/ssh/status"
-        ? { setUp: true, method: "passphrase", nodes: [] }
-        : path === "/api/ssh/grants"
-          ? [grant]
-          : path === "/api/ssh/targets" || path === "/api/hosts"
-            ? []
-            : {};
-    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-  });
-  const client = createQueryClient();
-  const target = document.createElement("div");
-  document.body.append(target);
-  const mounted = mount(SshPageHarness, { target, props: { client } });
-  open.push(() => unmount(mounted));
-  await vi.waitFor(() => expect(button("Approve")).toBeDefined());
-  button("Approve").click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain("claimed by the session"));
-  statusFails = true;
+  const client = showReady({ target: "box" }, [maintenance]);
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Approve SSH maintenance"));
+  statusAnswer = { status: 500, body: { error: "boom" } };
   await client.refetchQueries({ queryKey: [...SSH_KEY, "status"] });
   flushSync();
   expect(client.getQueryState([...SSH_KEY, "status"])?.status).toBe("error");
-  expect(document.body.textContent).toContain("claimed by the session");
+  expect(document.body.textContent).toContain("Approve SSH maintenance");
 });
 
 const squashed = () => document.body.textContent!.replace(/\s+/g, " ");
@@ -268,12 +243,6 @@ function showWith(status: unknown) {
 test("the page shows the banner when targets are pending and the Recover button for an admin", async () => {
   showWith(PENDING);
   await vi.waitFor(() => expect(squashed()).toContain("2 targets need their keys recovered."));
-  expect(button("Forgot your passphrase? Recover")).toBeDefined();
-  expect(document.body.textContent).not.toContain("Recover SSH access");
-
-  button("Recover keys").click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Recover SSH access"));
-  expect(squashed()).toContain("2 targets wait for a re-lock.");
 });
 
 test("the page shows no banner when no target is pending, and the Recover button opens the flow", async () => {
@@ -478,14 +447,13 @@ const SESSION_GRANT = {
   requestedAt: 1,
 };
 
-test("the sections come in order, with Access requests and Targets open and Settings closed", async () => {
-  showCheck(PRF_STATUS);
+test("the sections come in order, with Targets open and no requests on this page", async () => {
+  showReady({ canAdmin: true }, [SESSION_GRANT], [SUDO]);
   await vi.waitFor(() => expect(trigger("Settings")).toBeDefined());
   const names = [...document.querySelectorAll('[data-slot="accordion-trigger"]')].map((item) =>
     item.textContent!.replace(/\s+/g, " ").trim(),
   );
-  expect(names).toEqual(["Access requests", "Targets", "Nodes", "Settings"]);
-  expect(isOpen("Access requests")).toBe(true);
+  expect(names).toEqual(["Targets", "Nodes", "Settings"]);
   expect(isOpen("Targets")).toBe(true);
   expect(isOpen("Nodes")).toBe(false);
   expect(isOpen("Settings")).toBe(false);
@@ -494,6 +462,9 @@ test("the sections come in order, with Access requests and Targets open and Sett
   expect(squashed()).toContain(
     "A node is a machine that runs the launcher. Choose which nodes can ask for SSH access, and the address that targets see for each.",
   );
+  expect(document.body.textContent).not.toContain("Access requests");
+  expect(document.body.textContent).not.toContain("Sudo requests");
+  expect(sudoCalls).toEqual([]);
 });
 
 test("a closed Settings shows its content in order, without a notify switch", async () => {
@@ -515,62 +486,19 @@ test("a closed Settings shows its content in order, without a notify switch", as
   }
 });
 
-test("the Access requests header counts the pending requests, and shows no badge without one", async () => {
-  showReady({}, [SESSION_GRANT, { ...SESSION_GRANT, id: "g2" }, { ...SESSION_GRANT, id: "g3", state: "active" }]);
-  await vi.waitFor(() =>
-    expect(trigger("Access requests").querySelector('[data-slot="badge"]')?.textContent?.trim()).toBe("2 pending"),
-  );
-  for (const helper of open.splice(0)) helper();
-  document.body.innerHTML = "";
-  showReady();
-  await vi.waitFor(() => expect(trigger("Access requests")).toBeDefined());
-  await vi.waitFor(() => expect(document.body.textContent).toContain("No requests yet."));
-  expect(trigger("Access requests").querySelector('[data-slot="badge"]')).toBeNull();
-});
-
-test("the Sudo requests card is absent for a non-admin, and the page never reads the sudo route", async () => {
-  for (const canAdmin of [false, undefined]) {
-    showReady({ canAdmin }, [], [SUDO]);
-    await vi.waitFor(() => expect(trigger("Access requests")).toBeDefined());
-    await vi.waitFor(() => expect(document.body.textContent).toContain("No requests yet."));
-    expect(sudoCalls).toEqual([]);
-    expect(document.body.textContent).not.toContain("Sudo requests");
-    expect(trigger("Access requests").querySelector('[data-slot="badge"]')).toBeNull();
-    for (const helper of open.splice(0)) helper();
-    document.body.innerHTML = "";
-  }
-});
-
-test("an admin sees the Sudo requests card, and a sudo request counts in the Access requests badge", async () => {
-  showReady({ canAdmin: true }, [SESSION_GRANT], [SUDO]);
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Sudo requests"));
-  expect(document.querySelector("[data-sudo]")).not.toBeNull();
-  await vi.waitFor(() =>
-    expect(trigger("Access requests").querySelector('[data-slot="badge"]')?.textContent?.trim()).toBe("2 pending"),
-  );
-});
-
 test("the owner's choice is remembered in the browser", async () => {
   showCheck(PRF_STATUS);
   await vi.waitFor(() => expect(trigger("Settings")).toBeDefined());
   trigger("Settings").click();
-  trigger("Access requests").click();
+  trigger("Targets").click();
   flushSync();
-  expect(JSON.parse(localStorage.getItem("ssh-sections")!)).toEqual(["targets", "settings"]);
+  expect(JSON.parse(localStorage.getItem("ssh-sections")!)).toEqual(["settings"]);
   for (const helper of open.splice(0)) helper();
   document.body.innerHTML = "";
   showCheck(PRF_STATUS);
   await vi.waitFor(() => expect(trigger("Settings")).toBeDefined());
   expect(isOpen("Settings")).toBe(true);
-  expect(isOpen("Access requests")).toBe(false);
-});
-
-test("a pending request opens a closed Access requests", async () => {
-  localStorage.setItem("ssh-sections", "[]");
-  showReady({}, [SESSION_GRANT]);
-  await vi.waitFor(() => expect(isOpen("Access requests")).toBe(true));
   expect(isOpen("Targets")).toBe(false);
-  expect(contentOf("Access requests").hidden).toBe(false);
 });
 
 test("a target link and a provisioner link open a closed Targets", async () => {
@@ -583,5 +511,5 @@ test("a target link and a provisioner link open a closed Targets", async () => {
   showReady({ target: "box", provisioner: true });
   await vi.waitFor(() => expect(document.body.textContent).toContain("Make the provisioner key"));
   expect(isOpen("Targets")).toBe(true);
-  expect(isOpen("Access requests")).toBe(false);
+  expect(isOpen("Nodes")).toBe(false);
 });

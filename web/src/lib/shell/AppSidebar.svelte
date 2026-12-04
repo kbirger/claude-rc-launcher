@@ -15,7 +15,7 @@
   import Avatar from "./Avatar.svelte";
   import { getShell } from "./context";
   import { REPO_URL } from "./links";
-  import { APPEARANCE_HREF, SSH_HREF, isActive, navItems } from "./nav";
+  import { ACCESS_HREF, APPEARANCE_HREF, isActive, navItems } from "./nav";
   import { pendingGrants } from "./pending.svelte";
   import { refreshWithMinimum } from "./refresh";
 
@@ -104,11 +104,6 @@
                               </a>
                             {/snippet}
                           </Sidebar.MenuSubButton>
-                          {#if sub.href === SSH_HREF && pending.count > 0}
-                            <Sidebar.MenuBadge aria-label="{pending.count} pending requests">
-                              {pending.count}
-                            </Sidebar.MenuBadge>
-                          {/if}
                         </Sidebar.MenuSubItem>
                       {/each}
                     </Sidebar.MenuSub>
@@ -126,6 +121,9 @@
                     </a>
                   {/snippet}
                 </Sidebar.MenuButton>
+                {#if it.href === ACCESS_HREF && pending.count > 0}
+                  <Sidebar.MenuBadge aria-label="{pending.count} pending requests">{pending.count}</Sidebar.MenuBadge>
+                {/if}
               </Sidebar.MenuItem>
             {/if}
           {/each}

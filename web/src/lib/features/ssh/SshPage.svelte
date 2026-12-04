@@ -2,16 +2,13 @@
   import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Accordion from "#lib/components/ui/accordion/index.js";
   import * as Alert from "#lib/components/ui/alert/index.js";
-  import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import CheckPasskey from "./CheckPasskey.svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import ApproveSheet from "./ApproveSheet.svelte";
-  import GrantList from "./GrantList.svelte";
   import NodeAccess from "./NodeAccess.svelte";
   import { createSshPageModel } from "./page.svelte";
   import ProvisionerKey from "./ProvisionerKey.svelte";
-  import { SudoRequestList } from "../sudo";
   import RecoveryFlow from "./RecoveryFlow.svelte";
   import SetupForm from "./SetupForm.svelte";
   import TargetList from "./TargetList.svelte";
@@ -30,7 +27,6 @@
     client: useQueryClient(),
     target: () => target,
     provisioner: () => provisioner,
-    canAdmin: () => canAdmin,
     onclose: () => onclose?.(),
   });
   const query = model.status;
@@ -74,22 +70,6 @@
       class="mt-2"
       bind:value={() => model.sections.open, (value) => model.sections.setOpen(value)}
     >
-      <Accordion.Item value="requests">
-        <Accordion.Trigger>
-          <span class="flex min-w-0 flex-wrap items-center gap-2">
-            Access requests
-            {#if model.pendingRequests > 0}
-              <Badge>{model.pendingRequests} pending</Badge>
-            {/if}
-          </span>
-        </Accordion.Trigger>
-        <Accordion.Content>
-          {#if canAdmin}
-            <SudoRequestList />
-          {/if}
-          <GrantList onapprove={model.approve} />
-        </Accordion.Content>
-      </Accordion.Item>
       <Accordion.Item value="targets">
         <Accordion.Trigger>Targets</Accordion.Trigger>
         <Accordion.Content class="grid gap-3">

@@ -11,14 +11,23 @@ const open: Array<() => void> = [];
 let calls: string[];
 let status: unknown;
 let grants: unknown[];
+let sudo: unknown[];
 beforeEach(() => {
   calls = [];
   status = { setUp: true, method: "passphrase", nodes: [] };
   grants = [];
+  sudo = [];
   vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
     const path = String(url);
     calls.push(path);
-    const body = path === "/api/ssh/status" ? status : path === "/api/ssh/grants" ? grants : {};
+    const body =
+      path === "/api/ssh/status"
+        ? status
+        : path === "/api/ssh/grants"
+          ? grants
+          : path === "/api/sudo/requests"
+            ? sudo
+            : {};
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   });
 });
@@ -75,7 +84,9 @@ test("the menu badge shows the number of pending grants", async () => {
   grants = [grant("a", "pending"), grant("b", "pending"), grant("c", "active"), grant("d", "ended")];
   openSettings("admin");
   await vi.waitFor(() => expect(badge()?.textContent?.trim()).toBe("2"));
-  expect(badge()!.closest("a")!.textContent).toContain("SSH access");
+  expect(badge()!.closest("a")!.textContent).toContain("Access requests");
+  expect(document.querySelectorAll("[data-pending-grants]")).toHaveLength(1);
+  expect(settings().querySelector("[data-pending-grants]")).toBeNull();
 });
 
 test("the menu shows no badge when no grant is pending", async () => {
@@ -97,6 +108,18 @@ test("the menu reads no grants when SSH is not set up, and none for a user who i
   links("write");
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(calls).toEqual([]);
+});
+
+test("a sudo request counts in the badge, with a grant and also when SSH is not set up", async () => {
+  grants = [grant("a", "pending")];
+  sudo = [{ id: "s1" }];
+  links("admin");
+  await vi.waitFor(() => expect(badge()?.getAttribute("aria-label")).toBe("2 pending requests"));
+  for (const close of open.splice(0)) close();
+  document.body.innerHTML = "";
+  status = { setUp: false, nodes: [] };
+  links("admin");
+  await vi.waitFor(() => expect(badge()?.textContent?.trim()).toBe("1"));
 });
 
 const settings = () =>

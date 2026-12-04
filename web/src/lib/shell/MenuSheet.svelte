@@ -11,11 +11,11 @@
   import { pendingGrants } from "./pending.svelte";
   import * as Collapsible from "#lib/components/ui/collapsible/index.js";
   import ChevronDown from "~icons/tabler/chevron-down";
-  import { SSH_HREF, isActive, navItems, type NavLink } from "./nav";
+  import { ACCESS_HREF, isActive, navItems, type NavLink } from "./nav";
 
   let { open = $bindable(false) }: { open: boolean } = $props();
   const shell = getShell();
-  // Only an admin sets up and approves SSH access. The hub refuses everyone else anyway: this hides what would be refused.
+  // Only an admin approves requests and sets up SSH access. The hub refuses everyone else anyway: this hides what would be refused.
   const isAdmin = $derived(shell.can("admin"));
   const shown = $derived(navItems(isAdmin));
   const pending = pendingGrants(() => isAdmin);
@@ -36,7 +36,7 @@
     onclick={() => (open = false)}
   >
     <it.icon width={20} height={20} aria-hidden="true" />{it.label}
-    {#if it.href === SSH_HREF && pending.count > 0}
+    {#if it.href === ACCESS_HREF && pending.count > 0}
       <Badge data-pending-grants class="ml-auto" aria-label="{pending.count} pending requests">
         {pending.count}
       </Badge>
