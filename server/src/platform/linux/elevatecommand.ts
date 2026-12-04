@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import { ElevateInstaller } from "../../sudo";
 import type { ElevateInstallOptions, ElevateStatus } from "../../sudo";
+import { ElevateInstallFlags, UsageError } from "./ElevateInstallFlags";
 import { LinuxElevateMachine } from "./LinuxElevateMachine";
 
 // The `install`, `remove` and `status` words of the sudo node files, as a command: `claude-rc-launcher elevate` on a
@@ -23,82 +24,11 @@ export interface ElevateCommandDeps {
   platform: NodeJS.Platform;
 }
 
-/** A wrong flag. The command exits with 2. */
-class UsageError extends Error {}
-
 const isWord = (word: string | undefined): word is Word => WORDS.includes(word as Word);
-
-const VALUE_FLAGS = ["--issuer", "--client-id", "--node-name", "--key-fingerprint", "--key-file", "--helper"] as const;
-const LIST_FLAGS = ["--user", "--approver", "--runas"] as const;
 
 /** Reads the flags of `install`. A flag that is wrong, repeated (when it is not a list) or without a value is a usage error. */
 export function parseElevateInstall(args: string[]): ElevateInstallOptions {
-  const values = new Map<string, string>();
-  const lists = new Map<string, string[]>();
-  let interactive = false;
-  let fixSudoers = false;
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? "";
-    const equals = arg.indexOf("=");
-    const flag = arg.startsWith("--") && equals > 0 ? arg.slice(0, equals) : arg;
-
-    if (flag === "--interactive" && flag === arg) {
-      interactive = true;
-      continue;
-    }
-
-    if (flag === "--fix-sudoers" && flag === arg) {
-      fixSudoers = true;
-      continue;
-    }
-
-    const isList = (LIST_FLAGS as readonly string[]).includes(flag);
-    if (!isList && !(VALUE_FLAGS as readonly string[]).includes(flag)) throw new UsageError(`unknown argument ${arg}`);
-
-    let value = arg.slice(equals + 1);
-
-    if (flag === arg) {
-      index += 1;
-      if (index >= args.length) throw new UsageError(`${flag} needs a value`);
-      value = args[index] ?? "";
-    }
-
-    if (isList) {
-      lists.set(flag, [...(lists.get(flag) ?? []), value]);
-    } else {
-      if (values.has(flag)) throw new UsageError(`${flag} was given twice`);
-      values.set(flag, value);
-    }
-  }
-
-  const issuer = values.get("--issuer");
-  const clientId = values.get("--client-id");
-  const users = lists.get("--user") ?? [];
-  const approvers = lists.get("--approver") ?? [];
-  if (issuer === undefined) throw new UsageError("missing --issuer");
-  if (clientId === undefined) throw new UsageError("missing --client-id");
-  if (users.length === 0) throw new UsageError("missing --user");
-  if (approvers.length === 0) throw new UsageError("missing --approver");
-  const runAs = lists.get("--runas");
-  const nodeName = values.get("--node-name");
-  const keyFingerprint = values.get("--key-fingerprint");
-  const keyFile = values.get("--key-file");
-  const helperFile = values.get("--helper");
-
-  return {
-    issuer,
-    clientId,
-    users,
-    approvers,
-    interactive,
-    ...(fixSudoers ? { fixSudoers } : {}),
-    ...(runAs ? { runAs } : {}),
-    ...(nodeName === undefined ? {} : { nodeName }),
-    ...(keyFingerprint === undefined ? {} : { keyFingerprint }),
-    ...(keyFile === undefined ? {} : { keyFile }),
-    ...(helperFile === undefined ? {} : { helperFile }),
-  };
+  return ElevateInstallFlags.parse(args);
 }
 
 /** Runs one word. */
