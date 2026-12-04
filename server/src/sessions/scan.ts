@@ -4,31 +4,10 @@
  */
 import { isAbsolute, join, resolve } from "node:path";
 import { within } from "../shared/paths";
-import {
-  encodeProjectDir,
-  dig,
-  encodeUnits,
-  MAX_ENCODED,
-  parse,
-  SESSION_ID,
-  trimSeparators,
-  WORKTREE_MARK,
-} from "./transcript";
+import { HeadScan } from "./HeadScan";
+import type { Head } from "./HeadScan";
+import { encodeProjectDir, encodeUnits, MAX_ENCODED, SESSION_ID, trimSeparators, WORKTREE_MARK } from "./transcript";
 import type { TranscriptFs } from "./transcriptfs";
-
-/** After the first record with a cwd, at most this many more records are read to find a `/clear` command. */
-const CLEAR_LOOKAHEAD = 30;
-
-/** The time (epoch ms) of a record that holds the `/clear` command that started this transcript. */
-function clearTime(record: Record<string, unknown>): number | undefined {
-  if (record.type !== "user" || typeof record.timestamp !== "string") return undefined;
-  const content: unknown = dig(record, "message", "content");
-  const firstText: unknown = Array.isArray(content) ? dig(content[0], "text") : undefined;
-  const text = typeof content === "string" ? content : typeof firstText === "string" ? firstText : "";
-  if (!text.trimStart().startsWith("<command-name>/clear</command-name>")) return undefined;
-  const time = Date.parse(record.timestamp);
-  return Number.isFinite(time) ? time : undefined;
-}
 
 /**
  * One transcript that belongs to the instance folder, as scan found it: the session id, the transcript file, its
@@ -50,6 +29,119 @@ export interface Found {
   entrypoint?: string;
 }
 
+/** A project folder to look in, and the folder that the first cwd of a session in it must be inside. */
+interface Folder {
+  dir: string;
+  allowed: string;
+  worktree: boolean;
+}
+
+const MAX_ENTRYPOINT = 32;
+
+/**
+ * The project folders of `path`: the main folder, then the work tree folders. A work tree folder is named by encoding
+ * `<path>/.claude/worktrees/<name>`, which can pass 200 characters and then be cut and hashed, so its name may not hold
+ * the whole marker. Its first 200 characters always start with (e + marker).slice(0, 200), where e is the untruncated
+ * project name, so that is the cheap test that cannot miss.
+ * The name filter can let lookalikes through: /work/proj/.claude/worktrees-old/x, the sibling /work/proj--claude-worktrees-x,
+ * or any project with the same first 200 encoded characters when the path is 200 or longer. The gate is the check of the
+ * first cwd (`within` the <path>/.claude/worktrees folder).
+ */
+async function foldersOf(options: {
+  home: string;
+  path: string;
+  fs: TranscriptFs;
+  projects?: string[];
+}): Promise<Folder[]> {
+  const base = join(options.home, ".claude", "projects");
+  const enc = encodeProjectDir(options.path);
+  const prefix = (encodeUnits(trimSeparators(options.path)) + WORKTREE_MARK).slice(0, MAX_ENCODED);
+  const folders: Folder[] = [{ dir: join(base, enc), allowed: options.path, worktree: false }];
+
+  try {
+    for (const name of options.projects ?? (await options.fs.readdir(base))) {
+      if (name !== enc && name.startsWith(prefix)) {
+        folders.push({ dir: join(base, name), allowed: join(options.path, ".claude", "worktrees"), worktree: true });
+      }
+    }
+  } catch {
+    // no projects folder
+  }
+
+  return folders;
+}
+
+/**
+ * The file names to look at in a folder. One session id names one file, so with `only` the folder is not listed: a
+ * file that is not there fails the stat. A folder that cannot be listed gives none.
+ */
+async function namesIn(fs: TranscriptFs, folder: Folder, only: string | undefined): Promise<string[]> {
+  try {
+    return only ? [`${only}.jsonl`] : await fs.readdir(folder.dir);
+  } catch {
+    return [];
+  }
+}
+
+/** The session id of a file name `<id>.jsonl`, or undefined for any other name or an id that is not the one asked for. */
+function sessionIdOf(name: string, only: string | undefined): string | undefined {
+  if (!name.endsWith(".jsonl")) return undefined;
+  const id = name.slice(0, -".jsonl".length);
+  if (!SESSION_ID.test(id) || (only && id !== only)) return undefined;
+  return id;
+}
+
+async function statOf(fs: TranscriptFs, file: string): Promise<{ mtimeMs: number; size?: number } | undefined> {
+  try {
+    const stat = await fs.stat(file);
+    return { mtimeMs: stat.mtimeMs, size: stat.size };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The session folder from the first cwd, only when it is absolute and inside the folder that is allowed. */
+function rootOf(head: Head, folder: Folder): string | undefined {
+  const { cwd } = head.first;
+  // A relative cwd would resolve against the node's own working folder.
+  if (typeof cwd !== "string" || !isAbsolute(cwd)) return undefined;
+  const root = resolve(cwd);
+  // The folder name rule is lossy, so check the real cwd.
+  return within(root, resolve(folder.allowed)) ? root : undefined;
+}
+
+/** The fields of a Found that come from the first record of the transcript. */
+function factsOf(head: Head): Pick<Found, "branch" | "startedAt" | "clearedAt" | "entrypoint"> {
+  const { first, clearedAt } = head;
+  const { entrypoint } = first;
+  const shortEntrypoint =
+    typeof entrypoint === "string" && entrypoint.length > 0 && entrypoint.length <= MAX_ENTRYPOINT;
+  return {
+    branch: typeof first.gitBranch === "string" && first.gitBranch ? first.gitBranch : undefined,
+    startedAt: typeof first.timestamp === "string" ? first.timestamp : undefined,
+    ...(clearedAt === undefined ? {} : { clearedAt }),
+    ...(shortEntrypoint ? { entrypoint } : {}),
+  };
+}
+
+/** The transcript of one file name in a folder, or undefined when it is not a session of this instance folder. */
+async function foundIn(
+  fs: TranscriptFs,
+  folder: Folder,
+  name: string,
+  only: string | undefined,
+): Promise<Found | undefined> {
+  const id = sessionIdOf(name, only);
+  if (id === undefined) return undefined;
+  const file = join(folder.dir, name);
+  const stat = await statOf(fs, file);
+  if (!stat) return undefined;
+  const head = await HeadScan.read(fs, file);
+  if (!head) return undefined;
+  const root = rootOf(head, folder);
+  return root === undefined ? undefined : { id, file, ...stat, root, worktree: folder.worktree, ...factsOf(head) };
+}
+
 /**
  * Find every transcript for `path`: the main folder and the work tree folders. Keep a session only when its first cwd
  * fits. It does not scan for touched files: it reads only the head of each transcript, up to the first record with a
@@ -63,95 +155,12 @@ export async function scan(options: {
   only?: string;
   projects?: string[];
 }): Promise<Found[]> {
-  const base = join(options.home, ".claude", "projects");
-  const enc = encodeProjectDir(options.path);
-  // A work tree folder is named by encoding `<path>/.claude/worktrees/<name>`, which can pass 200 characters and then be
-  // cut and hashed, so its name may not hold the whole marker. Its first 200 characters always start with
-  // (e + marker).slice(0, 200), where e is the untruncated project name, so that is the cheap test that cannot miss.
-  // The name filter can let lookalikes through: /work/proj/.claude/worktrees-old/x, the sibling /work/proj--claude-worktrees-x,
-  // or any project with the same first 200 encoded characters when the path is 200 or longer. The gate is the check of the
-  // first cwd below (`within` the <path>/.claude/worktrees folder).
-  const prefix = (encodeUnits(trimSeparators(options.path)) + WORKTREE_MARK).slice(0, MAX_ENCODED);
-  const dirs: { dir: string; allowed: string; worktree: boolean }[] = [
-    { dir: join(base, enc), allowed: options.path, worktree: false },
-  ];
-
-  try {
-    for (const name of options.projects ?? (await options.fs.readdir(base))) {
-      if (name !== enc && name.startsWith(prefix)) {
-        dirs.push({ dir: join(base, name), allowed: join(options.path, ".claude", "worktrees"), worktree: true });
-      }
-    }
-  } catch {
-    // no projects folder
-  }
-
   const out: Found[] = [];
 
-  for (const { dir, allowed, worktree } of dirs) {
-    // One session id names one file, so the folder is not listed. A file that is not there fails the stat below.
-    let names: string[];
-
-    try {
-      names = options.only ? [`${options.only}.jsonl`] : await options.fs.readdir(dir);
-    } catch {
-      continue;
-    }
-
-    for (const name of names) {
-      if (!name.endsWith(".jsonl")) continue;
-      const id = name.slice(0, -".jsonl".length);
-      if (!SESSION_ID.test(id) || (options.only && id !== options.only)) continue;
-      const file = join(dir, name);
-      let mtimeMs: number;
-      let size: number | undefined;
-
-      try {
-        const st = await options.fs.stat(file);
-        mtimeMs = st.mtimeMs;
-        size = st.size;
-      } catch {
-        continue;
-      }
-
-      let first: Record<string, unknown> | undefined;
-      let clearedAt: number | undefined;
-
-      try {
-        let count = 0;
-
-        for await (const line of options.fs.lines(file)) {
-          const record = parse(line);
-          if (record && !first && typeof record.cwd === "string" && record.cwd.length > 0) first = record;
-          // The /clear command is written a few records after the first record with a cwd.
-          if (record && clearedAt === undefined) clearedAt = clearTime(record);
-          if (first && (clearedAt !== undefined || ++count > CLEAR_LOOKAHEAD)) break;
-        }
-      } catch {
-        // A read that fails after the first record with a cwd keeps the session: it was found, only the `/clear` look-ahead failed.
-        if (!first) continue;
-      }
-
-      // A relative cwd would resolve against the node's own working folder.
-      const cwd = first?.cwd;
-      if (!first || typeof cwd !== "string" || !isAbsolute(cwd)) continue;
-      const root = resolve(cwd);
-      // The folder name rule is lossy, so check the real cwd.
-      if (!within(root, resolve(allowed))) continue;
-      out.push({
-        id,
-        file,
-        mtimeMs,
-        size,
-        root,
-        worktree,
-        branch: typeof first.gitBranch === "string" && first.gitBranch ? first.gitBranch : undefined,
-        startedAt: typeof first.timestamp === "string" ? first.timestamp : undefined,
-        ...(clearedAt !== undefined ? { clearedAt } : {}),
-        ...(typeof first.entrypoint === "string" && first.entrypoint.length > 0 && first.entrypoint.length <= 32
-          ? { entrypoint: first.entrypoint }
-          : {}),
-      });
+  for (const folder of await foldersOf(options)) {
+    for (const name of await namesIn(options.fs, folder, options.only)) {
+      const found = await foundIn(options.fs, folder, name, options.only);
+      if (found) out.push(found);
     }
   }
 
