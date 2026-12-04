@@ -73,6 +73,49 @@ export interface DeauthorizeInput {
 }
 
 /** The managed key lines of a node: the host key of its sshd, and the add and the removal of a key line. */
+/** The error to throw for an sshd check that failed. An `HttpError` or a `ManagedKeyError` keeps its status. */
+function sshdCheckFailure(error: unknown, keyFile: string): Error {
+  if (error instanceof HttpError || error instanceof ManagedKeyError) return error;
+  const detail = error instanceof Error ? error.message : String(error);
+  if (error instanceof SshdDropinError && error.code === "bad-account") return new ManagedKeyError(400, detail);
+  // The check runs before the script, so the key line is not written. The install words do not belong here.
+  const reason = detail.replace(/\s*Nothing was changed\.\s*$/, "").replace(/\.$/, "");
+  return new ManagedKeyError(
+    500,
+    `cannot check that sshd reads ~/.ssh/${keyFile}: ${reason}. The key line was not written.`,
+  );
+}
+
+/** Gives the answer of sshd when it reads the file, else throws the 400 that tells the owner what to change. */
+function requireSshdReads(
+  answer: Awaited<ReturnType<SshdReads>>,
+  account: string,
+  keyFile: string,
+): "passed" | "skipped" {
+  // The install command changes the global list only, so it cannot help an account with a Match block.
+  if (answer === "match-block") {
+    throw new ManagedKeyError(
+      400,
+      `A Match block in the sshd configuration sets another AuthorizedKeysFile list for ${account}. The owner must add .ssh/${keyFile} to the list of that Match block on this machine.`,
+    );
+  }
+
+  if (answer !== "missing") return answer;
+
+  // The install command adds only the managed file to the list of sshd. Another file needs an edit by the owner.
+  if (keyFile === MANAGED_KEY_FILE) {
+    throw new ManagedKeyError(
+      400,
+      `sshd does not read ~/.ssh/${keyFile} for ${account}. Run on this machine: sudo claude-rc node sshd install`,
+    );
+  }
+
+  throw new ManagedKeyError(
+    400,
+    `~/.ssh/${keyFile} is not in the AuthorizedKeysFile list of sshd for ${account}. The owner must add .ssh/${keyFile} to that list on this machine.`,
+  );
+}
+
 export class ManagedKeyInstaller {
   private readonly queue: AccountQueue;
 
@@ -128,41 +171,10 @@ export class ManagedKeyInstaller {
     try {
       answer = await this.deps.sshdReads(account, keyFile);
     } catch (error) {
-      if (error instanceof HttpError || error instanceof ManagedKeyError) throw error;
-      const detail = error instanceof Error ? error.message : String(error);
-      if (error instanceof SshdDropinError && error.code === "bad-account") throw new ManagedKeyError(400, detail);
-      // The check runs before the script, so the key line is not written. The install words do not belong here.
-      const reason = detail.replace(/\s*Nothing was changed\.\s*$/, "").replace(/\.$/, "");
-      throw new ManagedKeyError(
-        500,
-        `cannot check that sshd reads ~/.ssh/${keyFile}: ${reason}. The key line was not written.`,
-      );
+      throw sshdCheckFailure(error, keyFile);
     }
 
-    // The install command changes the global list only, so it cannot help an account with a Match block.
-    if (answer === "match-block") {
-      throw new ManagedKeyError(
-        400,
-        `A Match block in the sshd configuration sets another AuthorizedKeysFile list for ${account}. The owner must add .ssh/${keyFile} to the list of that Match block on this machine.`,
-      );
-    }
-
-    // The install command adds only the managed file to the list of sshd. Another file needs an edit by the owner.
-    if (answer === "missing" && keyFile === MANAGED_KEY_FILE) {
-      throw new ManagedKeyError(
-        400,
-        `sshd does not read ~/.ssh/${keyFile} for ${account}. Run on this machine: sudo claude-rc node sshd install`,
-      );
-    }
-
-    if (answer === "missing") {
-      throw new ManagedKeyError(
-        400,
-        `~/.ssh/${keyFile} is not in the AuthorizedKeysFile list of sshd for ${account}. The owner must add .ssh/${keyFile} to that list on this machine.`,
-      );
-    }
-
-    return answer;
+    return requireSshdReads(answer, account, keyFile);
   }
 
   /**
