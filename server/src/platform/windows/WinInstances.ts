@@ -1,3 +1,5 @@
+import { processSnapshot, treeMemory } from "./memory";
+import type { WinProcess } from "./memory";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -77,6 +79,8 @@ export interface WinDeps {
   ) => Spawned;
   /** Ends a process and its children. Resolves if the process is already gone. */
   killTree: (pid: number) => Promise<void>;
+  /** The running processes with their memory. */
+  snapshot: () => Promise<WinProcess[]>;
   /** Like `spawn`, but with a restricted copy of the service token. Required when `serviceIsAdmin` is true. */
   spawnRestricted?: WinDeps["spawn"];
   sleep: (ms: number) => Promise<void>;
@@ -190,6 +194,7 @@ export class WinInstances implements Instances {
   ) {
     this.deps = {
       spawn: bunSpawn(),
+      snapshot: processSnapshot,
       sleep: sleepUnref,
       now: () => new Date(),
       resolvePath: resolveWithinRoots,
@@ -256,8 +261,12 @@ export class WinInstances implements Instances {
     );
   }
 
-  memory(_background: Map<string, number[]>): Promise<Map<string, number>> {
-    return Promise.resolve(new Map());
+  async memory(background: Map<string, number[]>): Promise<Map<string, number>> {
+    const roots = new Map<string, number>();
+    for (const entry of this.entries.values())
+      if (entry.state === "active" && entry.proc) roots.set(entry.id, entry.proc.pid);
+    const processes = await this.deps.snapshot().catch(() => []);
+    return treeMemory(processes, roots, background);
   }
 
   /** Saves the list. A save waits for the one before it and reads the list when it runs, so the last call wins. */
