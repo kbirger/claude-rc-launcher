@@ -6,8 +6,7 @@ const mk = (
   id: string,
   host: string,
   inst: string,
-  instName = inst,
-  over: Partial<GlobalSession> = {},
+  { instName = inst, over = {} }: { instName?: string; over?: Partial<GlobalSession> } = {},
 ): GlobalSession => ({
   id,
   root: "/r",
@@ -33,7 +32,10 @@ test("unknown nodes come after the known ones, by name", () => {
 });
 
 test("instances of a node sort by name", () => {
-  const groups = groupSessions([mk("1", "a", "z1", "zeta"), mk("2", "a", "a1", "alpha")], ["a"]);
+  const groups = groupSessions(
+    [mk("1", "a", "z1", { instName: "zeta" }), mk("2", "a", "a1", { instName: "alpha" })],
+    ["a"],
+  );
   expect(groups[0].instances.map((inst) => inst.name)).toEqual(["alpha", "zeta"]);
 });
 
@@ -49,8 +51,8 @@ test("rows in a group keep their input order", () => {
 
 test("running counts the live rows of a group", () => {
   const rows = [
-    mk("1", "a", "x", "x", { live: { status: "busy", remoteControl: true } }),
-    mk("2", "a", "x", "x", { live: { status: "idle", remoteControl: true } }),
+    mk("1", "a", "x", { over: { live: { status: "busy", remoteControl: true } } }),
+    mk("2", "a", "x", { over: { live: { status: "idle", remoteControl: true } } }),
     mk("3", "a", "x"),
   ];
   const inst = groupSessions(rows, ["a"])[0].instances[0];

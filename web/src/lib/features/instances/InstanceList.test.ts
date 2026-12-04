@@ -28,6 +28,44 @@ let logReads: number;
 let help: unknown;
 let patches: { url: string; body: unknown }[];
 let patchAnswer: () => Response | Promise<Response>;
+
+/** The answer of the fake hub to a write: a PATCH, a DELETE, or a POST to restart or pause. Undefined for any other call. */
+function answerWrite(text: string, init: RequestInit): Response | Promise<Response> | undefined {
+  if (init.method === "PATCH") {
+    patches.push({ url: text, body: JSON.parse(String(init.body)) });
+    return patchAnswer();
+  }
+
+  if (init.method === "DELETE") {
+    stops.push(decodeURIComponent(text.split("/").pop()!));
+    if (stopHangs) return new Promise(() => {});
+    return new Response(null, { status: 204 });
+  }
+
+  if (init.method === "POST" && text.endsWith("/restart")) {
+    restarts.push(text);
+    return new Response(null, { status: 204 });
+  }
+
+  if (init.method === "POST" && text.endsWith("/pause")) {
+    pauses.push(text);
+    return new Response(null, { status: 204 });
+  }
+
+  return undefined;
+}
+
+const fakeHub = async (url: string, init: RequestInit = {}) => {
+  const text = String(url);
+  if (text.endsWith("/instance-settings") && help) return new Response(JSON.stringify(help), { status: 200 });
+  const written = answerWrite(text, init);
+  if (written) return written;
+  if (text.includes("/sessions") || text.includes("/permissions")) return new Response("[]", { status: 200 });
+  if (text.includes("/logs")) return (logReads++, new Response(JSON.stringify({ log: "LOG LINE" }), { status: 200 }));
+  if (/\/instances(\?|$)/.test(text)) return (listReads++, new Response(JSON.stringify(list), { status: 200 }));
+  return new Response(JSON.stringify({ error: "no" }), { status: 404 });
+};
+
 beforeEach(() => {
   help = null;
   patches = [];
@@ -39,36 +77,7 @@ beforeEach(() => {
   stopHangs = false;
   listReads = 0;
   logReads = 0;
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
-    const text = String(url);
-    if (text.endsWith("/instance-settings") && help) return new Response(JSON.stringify(help), { status: 200 });
-
-    if (init.method === "PATCH") {
-      patches.push({ url: text, body: JSON.parse(String(init.body)) });
-      return patchAnswer();
-    }
-
-    if (init.method === "DELETE") {
-      stops.push(decodeURIComponent(text.split("/").pop()!));
-      if (stopHangs) return new Promise(() => {});
-      return new Response(null, { status: 204 });
-    }
-
-    if (init.method === "POST" && text.endsWith("/restart")) {
-      restarts.push(text);
-      return new Response(null, { status: 204 });
-    }
-
-    if (init.method === "POST" && text.endsWith("/pause")) {
-      pauses.push(text);
-      return new Response(null, { status: 204 });
-    }
-
-    if (text.includes("/sessions") || text.includes("/permissions")) return new Response("[]", { status: 200 });
-    if (text.includes("/logs")) return (logReads++, new Response(JSON.stringify({ log: "LOG LINE" }), { status: 200 }));
-    if (/\/instances(\?|$)/.test(text)) return (listReads++, new Response(JSON.stringify(list), { status: 200 }));
-    return new Response(JSON.stringify({ error: "no" }), { status: 404 });
-  });
+  vi.stubGlobal("fetch", fakeHub);
 });
 afterEach(() => {
   for (const helper of open.splice(0)) helper();
