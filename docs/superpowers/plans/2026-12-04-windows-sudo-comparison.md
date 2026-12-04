@@ -36,8 +36,8 @@ The tool model is larger by the tool server, its deployment and the spike. It is
 
 ## Open unknowns
 
-- CLI model: whether `DuplicateHandle` works from a LocalSystem service on a restricted client. The high-integrity spike ("elevated-spike2") has not reported back, and a LocalSystem test was never planned before the first hand check (H1). If it fails, E6 needs a new design.
-- Tool model: spike S0 ran on 2026-12-04 and passed its two deciding items. A Remote Control session loads the user-scope server, and a long call moves to the background with a notification at the end. Progress keeps a call alive. Open: whether a session in the default permission mode prompts (the owner's sessions use auto mode). Details in the spike results of the tool design.
+- CLI model: whether `DuplicateHandle` works from a LocalSystem service on a restricted client. The high-integrity test was not run (2026-12-04). The permission check of "sudo spike" refused to send an admin session the commands to run code that a restricted session compiled, and "elevated-spike2" refused to run it. A high-integrity result would not prove the LocalSystem case anyway. If the CLI model is picked, the owner starts the test server by hand in an elevated PowerShell before task E6. If it fails, E6 needs a new design.
+- Tool model: spike S0 ran on 2026-12-04 and passed its two deciding items. A Remote Control session loads the user-scope server, and a long call moves to the background with a notification at the end. Progress keeps a call alive. `TaskStop` sends a cancel, so the tool server can end the script. Open: whether a session in the default permission mode prompts (the owner's sessions use auto mode). Details in the spike results of the tool design.
 - Both: the Go dependency (`golang.org/x/sys/windows` assumed). The owner has not decided.
 
 ## A gap found in both designs while planning

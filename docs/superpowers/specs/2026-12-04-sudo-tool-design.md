@@ -215,6 +215,9 @@ The spike used a throwaway server `rc-spike` with one tool `wait(seconds)`, inst
 3. Passed. Claude Code sent a `progressToken` (the request id). With `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=60000`, a 120-second call with progress every 20 seconds succeeded. The same call without progress failed after 60 seconds with `MCP server "rc-spike" tool "wait" sent no response or progress for 60s; aborting.` The server got no `notifications/cancelled`. It only saw its stdin close when the process ended, and Claude Code killed it. The design must not rely on a cancel message.
 4. Not answered. No call prompted, with or without the allow rule, but the owner's settings use `defaultMode` `auto`, so the auto-mode check approved the calls. What a session in the default mode does is still unknown. The node keeps writing the allow rule, because it is harmless.
 
+5. Stop. `TaskStop` on a background call sends `notifications/cancelled` with the request id at once (`{"requestId":3,"reason":"AbortError: The operation was aborted."}`). The tool result says that cancellations are fire and forget. The spike server ignored the cancel and ran to the end, so the server must act on it: the tool server ends the run when the cancel comes. On Windows it closes the elevate connection, and the service ends the job. On Linux it ends the helper and its process group. A stop after the idle limit sends no cancel (item 3), but regular progress prevents that case.
+6. Session end. A background call "does not survive exiting this session". The tool server dies with the session. On Windows the service then ends the job. On Linux the tool server must make sure that the root process does not outlive it.
+
 Not done: the Claude Code version on the Linux nodes.
 
 ## Known limits
