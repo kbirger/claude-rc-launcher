@@ -16,29 +16,24 @@ import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import type { NodeEvents } from "./hosts/NodeEvents";
 import { nodeProbe } from "./hosts/nodeprobe";
-import { HubInstanceFeed, InstanceList, NodeInstanceFeed } from "./instances";
+import { HubInstanceFeed, NodeInstanceFeed } from "./instances";
 import type { Instances } from "./instances";
+import { cloneApi } from "./instances/api/clone";
 import { instancesEvents } from "./instances/api/events";
-import { listInstancesRoute } from "./instances/api/list";
+import { foldersApi } from "./instances/api/folders";
+import { instancesApi } from "./instances/api/instances";
+import { rescanAfterWrite } from "./instances/api/rescan";
 import { watchInstancesRoute } from "./instances/api/watch";
 import type { Cloner } from "./instances/cloner";
-import { listDirs, makeDir, resolveChecked } from "./instances/folders";
 import type { DirOwner } from "./instances/folders";
 import type { AdoptDir } from "./instances/ownedir";
-import {
-  parseCloneRequest,
-  parseLoginRequest,
-  parseMkdirRequest,
-  parseSettingsPatch,
-  parseStartRequest,
-} from "./instances/requests";
-import { settingsFromArgs, settingsHelpFor } from "./instances/settings";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
 import { enforceRoles, logToken } from "./roles";
 import { BackgroundSessions } from "./sessions";
 import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
+import { localSessionsRoute } from "./sessions/api/local";
 import { permissionsApi } from "./sessions/api/permissions";
 import { sessionApi } from "./sessions/api/session";
 import { sessionsStream } from "./sessions/api/stream";
@@ -50,12 +45,11 @@ import type { SessionIndexOptions, SessionsEvent } from "./sessions/SessionIndex
 import { SessionsStore } from "./sessions/SessionsStore";
 import { WatchFlag } from "./sessions/WatchFlag";
 import { LOCAL_HOST } from "./shared/hostid";
-import { HostPlatform } from "./shared/HostPlatform";
 import { HttpError } from "./shared/HttpError";
-import { PathError, within } from "./shared/paths";
+import { PathError } from "./shared/paths";
 import type { ChangeSource, Timers } from "./shared/PollSource";
 import type { Presence } from "./shared/presence";
-import { isObject, readJson } from "./shared/requests";
+import { isObject } from "./shared/requests";
 import { trackStreams } from "./shared/sse";
 import { VERSION } from "./shared/version";
 import { sshApi } from "./ssh/api/hub";
@@ -70,21 +64,14 @@ import { sudoApi, sudoPages } from "./sudo/api/hub";
 import { sudoNodeApi } from "./sudo/api/node";
 import type { SudoService } from "./sudo/hub/SudoService";
 import type { SudoNodeOptions } from "./sudo/node/types";
-import { UpdateRefused } from "./updates";
-import type {
-  ClientVersion,
-  ClientVersionsLookup,
-  DefinitionStatus,
-  Updater,
-  UpdateReport,
-  UpdateTracker,
-} from "./updates";
+import type { ClientVersionsLookup, DefinitionStatus, Updater, UpdateTracker } from "./updates";
 import { hubEventsRoute } from "./updates/api/events";
 import { updatesApi } from "./updates/api/hub";
+import { nodeApi } from "./updates/api/node";
 import { HubEventsService } from "./updates/HubEventsService";
 import type { createLatestRelease } from "./updates/latest";
+import { NodeService } from "./updates/NodeService";
 import type { createReleaseList } from "./updates/releaselist";
-import { parseUpdateRequest } from "./updates/requests";
 import { createUpdateTracker } from "./updates/tracker";
 import type { UpdateHistory } from "./updates/UpdateHistory";
 import type { UpdateLog } from "./updates/UpdateLog";
@@ -154,9 +141,6 @@ export interface Deps {
 }
 
 const NO_PRESENCE = { list: (): Presence[] => [], onChange: () => () => {} };
-
-const ID_RE = /^[0-9a-f]{12}$/;
-const LOGIN_ID_RE = /^[0-9a-f]{32}$/;
 
 /** The caller that an earlier middleware stored for the audit line. */
 const callerOf = (context: { get: (key: never) => unknown }): string => {
@@ -233,184 +217,28 @@ function sessionIndexFor(
 
 /** The instance, filesystem, node and update routes of one host (served for `local` by the hub and by a node). */
 export function instanceApi(deps: InstanceApiDeps): Hono {
-  const { cfg, instances, dirOwner, update, cloner, adoptDir, clientVersions, sshUsable } = deps;
+  const { cfg, instances, cloner } = deps;
   const hono = new Hono();
   const sessionCatalog = deps.sessions ?? sessionCatalogFor(cfg);
   const index = deps.sessionIndex ?? new SessionIndex({ instances, catalog: sessionCatalog });
 
-  // A start, stop, pause, resume, restart or settings change moves sessions in or out of the list: scan again at once.
-  hono.use("/instances/*", async (context, next) => {
-    await next();
-    if (context.req.method === "GET" || context.res.status >= 400) return;
-    index.trigger({ scope: "all" });
-    deps.instanceFeed?.trigger({ scope: "all" });
-  });
-  hono.get("/sessions", async (context) => context.json(await index.get()));
-
-  hono.get("/node", async (context) => {
-    let clients: ClientVersion[] | undefined = [];
-
-    try {
-      clients = (await clientVersions?.()) ?? [];
-    } catch (caught) {
-      clients = undefined; // no `clients` field: the hub shows "client not reported", not "no client"
-      console.error(`client versions failed: ${caught instanceof Error ? caught.message : String(caught)}`);
-    }
-
-    const definition = deps.definition?.();
-    return context.json({
-      ok: true,
-      name: cfg.name,
-      version: VERSION,
-      platform: process.platform,
-      clone: cloner !== undefined,
-      ...(clients ? { clients } : {}),
-      ...(definition ? { definition } : {}),
-    });
-  });
-  hono.post("/update", async (context) => {
-    const { release } = parseUpdateRequest(await readJson(context));
-    if (!update) throw new HttpError(501, "update is not available on this host");
-    let report: UpdateReport;
-
-    try {
-      report = await update.run(release);
-    } catch (caught) {
-      if (caught instanceof UpdateRefused) throw new HttpError(caught.status, caught.message);
-      console.error(caught);
-      // On purpose the message goes back to the caller: an authenticated admin needs the reason in the update report.
-      throw new HttpError(500, caught instanceof Error ? caught.message : String(caught));
-    }
-
-    // Client files changed, so the cached client versions are old.
-    if (
-      report.status === "clients-only" ||
-      report.status === "restarting" ||
-      report.clients.some((clientResult) => clientResult.status === "updated")
-    )
-      clientVersions?.reset?.();
-    // 202: the watchdog restarts the service a moment after this answer is sent.
-    return context.json(report, report.status === "restarting" ? 202 : 200);
-  });
-
-  hono.get("/instances", listInstancesRoute(new InstanceList(instances, new BackgroundSessions(instances))));
-  hono.post("/instances", async (context) => {
-    const input = parseStartRequest(await readJson(context));
-    // A folder that git still writes to is not ready, and a failed clone removes it. This check comes before trust.
-    const busy = cloner?.activeClones() ?? [];
-
-    if (busy.length > 0) {
-      // Resolved as `start` resolves it. A path that does not resolve goes on to `start`, which gives its own error.
-      const real = await resolveChecked(input.path, cfg.roots).catch(() => undefined);
-      if (real !== undefined && busy.some((item) => within(real, item)))
-        throw new HttpError(409, "a clone is still running in that folder");
-    }
-
-    const { createSession, spawnMode, sshRequests, sudoRequests, ...rest } = input;
-    const settings = {
-      ...(createSession === undefined ? {} : { createSession }),
-      ...(spawnMode === undefined ? {} : { spawnMode }),
-      ...(sshRequests === undefined ? {} : { sshRequests }),
-      ...(sudoRequests === undefined ? {} : { sudoRequests }),
-    };
-    return context.json(
-      await instances.start({ ...rest, ...(Object.keys(settings).length > 0 ? { settings } : {}) }),
-      201,
-    );
-  });
-  hono.delete("/instances/:id", async (context) => {
-    const id = context.req.param("id");
-    if (!ID_RE.test(id)) throw new HttpError(400, "invalid instance id");
-    await instances.stop(id);
-    return context.body(null, 204);
-  });
-  hono.post("/instances/:id/pause", async (context) => {
-    const id = context.req.param("id");
-    if (!ID_RE.test(id)) throw new HttpError(400, "invalid instance id");
-    if (!instances.pause) throw new HttpError(501, "pause is not supported on this node");
-    await instances.pause(id);
-    return context.body(null, 204);
-  });
-  hono.post("/instances/:id/resume", async (context) => {
-    const id = context.req.param("id");
-    if (!ID_RE.test(id)) throw new HttpError(400, "invalid instance id");
-    if (!instances.resume) throw new HttpError(501, "resume is not supported on this node");
-    await instances.resume(id);
-    return context.body(null, 204);
-  });
-  // The defaults are what a start that names no settings gets: the operator list claude_rc_args decides them.
-  hono.get("/instance-settings", async (context) =>
-    context.json({
-      ...settingsHelpFor(await sshUsable(), HostPlatform.current().name === "linux"),
-      defaults: settingsFromArgs(cfg.claudeRcArgs),
-    }),
+  hono.use("/instances/*", rescanAfterWrite(index, deps.instanceFeed));
+  hono.get("/sessions", localSessionsRoute(index));
+  hono.route(
+    "/",
+    nodeApi(
+      new NodeService({
+        name: cfg.name,
+        clone: cloner !== undefined,
+        update: deps.update,
+        clientVersions: deps.clientVersions,
+        definition: deps.definition,
+      }),
+    ),
   );
-  hono.patch("/instances/:id", async (context) => {
-    const id = context.req.param("id");
-    if (!ID_RE.test(id)) throw new HttpError(400, "invalid instance id");
-    const patch = parseSettingsPatch(await readJson(context));
-    if (!instances.update) throw new HttpError(501, "settings are not supported on this node");
-    return context.json(await instances.update(id, patch));
-  });
-  hono.post("/instances/:id/restart", async (context) => {
-    const id = context.req.param("id");
-    if (!ID_RE.test(id)) throw new HttpError(400, "invalid instance id");
-    if (!instances.restart) throw new HttpError(501, "restart is not supported on this node");
-    await instances.restart(id);
-    return context.body(null, 204);
-  });
-  hono.get("/instances/:id/logs", async (context) => {
-    const id = context.req.param("id");
-    if (!ID_RE.test(id)) throw new HttpError(400, "invalid instance id");
-    const raw = context.req.query("lines");
-    let lines = 100;
-
-    if (raw !== undefined) {
-      if (!/^-?\d+$/.test(raw)) throw new HttpError(400, "lines must be an integer");
-      lines = Number.parseInt(raw, 10);
-    }
-
-    return context.json({ log: await instances.logs(id, lines) });
-  });
-
-  hono.get("/users", async (context) => context.json(await instances.users()));
-  hono.get("/fs", async (context) => {
-    const user = context.req.query("user");
-    if (user === "") throw new HttpError(400, "user must not be empty");
-    const trusted = await instances.trustFilter(user);
-    return context.json(await listDirs(context.req.query("path"), cfg.roots, false, { trusted }));
-  });
-  hono.post("/fs/mkdir", async (context) => {
-    const body = parseMkdirRequest(await readJson(context));
-    // The owner is resolved first, so an unknown user makes no folder.
-    const owner = body.user === undefined ? dirOwner : ((await instances.dirOwnerFor(body.user)) ?? dirOwner);
-    return context.json(await makeDir(body.parent, body.name, cfg.roots, { owner, adoptDir }), 201);
-  });
-
-  if (cloner) {
-    hono.post("/clone", async (context) =>
-      context.json(await cloner.cloneStart(parseCloneRequest(await readJson(context))), 202),
-    );
-    hono.get("/clone/:id", async (context) => {
-      const id = context.req.param("id");
-      if (!LOGIN_ID_RE.test(id)) throw new HttpError(400, "invalid clone id");
-      return context.json(await cloner.cloneStatus(id));
-    });
-    hono.get("/github/repos", async (context) => {
-      const user = context.req.query("user");
-      if (user === "") throw new HttpError(400, "user must not be empty");
-      return context.json(await cloner.repos(user));
-    });
-    hono.post("/github/login", async (context) =>
-      context.json(await cloner.loginStart(parseLoginRequest(await readJson(context)).user), 202),
-    );
-    hono.get("/github/login/:id", async (context) => {
-      const id = context.req.param("id");
-      if (!LOGIN_ID_RE.test(id)) throw new HttpError(400, "invalid login id");
-      return context.json(await cloner.loginStatus(id));
-    });
-  }
-
+  hono.route("/", instancesApi({ cfg, instances, cloner, sshUsable: deps.sshUsable }));
+  hono.route("/", foldersApi({ cfg, instances, dirOwner: deps.dirOwner, adoptDir: deps.adoptDir }));
+  if (cloner) hono.route("/", cloneApi(cloner));
   hono.route(
     "/instances/:id/sessions",
     sessionApi({
@@ -421,7 +249,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   );
   hono.route("/instances/:id", permissionsApi({ instances, sessions: sessionCatalog }));
 
-  hono.all("*", (context) => context.json({ error: "not found" }, 404));
+  hono.all("*", notFound);
   // A caller that serves these routes by `request()` (the hub list of all sessions) gets the JSON error, not Hono's plain 500.
   hono.onError(onError);
   return hono;
