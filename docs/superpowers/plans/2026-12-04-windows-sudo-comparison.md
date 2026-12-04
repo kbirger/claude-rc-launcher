@@ -42,4 +42,9 @@ The tool model is larger by the tool server, its deployment and the spike. It is
 
 ## A gap found in both designs while planning
 
-Both designs give `C:\ProgramData\claude-rc-elevate` to SYSTEM and Administrators only. A restricted session has Administrators as deny-only, so `claude-rc-elevate.exe request` could not read `elevate.json`. Both plans fix it in task I1: the session accounts get read access to the folder and to `elevate.json`, not to `used\` (or `work\`). Both designs need that line when one is approved.
+Both designs give `C:\ProgramData\claude-rc-elevate` to SYSTEM and Administrators only. A restricted session has Administrators as deny-only, so `claude-rc-elevate.exe request` could not read `elevate.json`. Both designs and both plans (task I1) now give the session accounts read access to the folder and to `elevate.json`, not to `used\` (or `work\`).
+
+## Found in review of the tool plan
+
+- On Linux the node runs as root and writes the allow rule into the account's `~/.claude/settings.json`. The plan requires the `ownerUid` guard of `SettingsFile`, so a link to a file of another owner is refused (tasks F3 and L3).
+- Windows PowerShell 5.1 writes redirected output in the OEM code page. The plan sends the code page with the exit code and decodes a stream that is not UTF-8 with it (tasks E6 and F2).

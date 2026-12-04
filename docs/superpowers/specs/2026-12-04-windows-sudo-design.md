@@ -153,7 +153,7 @@ The Windows install puts these files in place. Only SYSTEM and Administrators ca
 - `C:\ProgramData\claude-rc-elevate\elevate.json`, with the keys of the Linux file plus the session accounts (name and SID). It holds no secret.
 - `C:\ProgramData\claude-rc-elevate\used\`, the used-number store.
 
-The folder `C:\ProgramData\claude-rc-elevate` has a protected access list with SYSTEM and Administrators only. It is not under `C:\ProgramData\claude-rc-launcher`, because that folder grants the node service account, and a restricted session has that account's SID.
+The folder `C:\ProgramData\claude-rc-elevate` has a protected access list with SYSTEM and Administrators. The session accounts also get read access to the folder and to `elevate.json`, because `request` mode runs as the session and reads the node name and `PATH` there. A restricted session has Administrators as deny-only, so it cannot use the Administrators entry. `used\` gets no session access. It is not under `C:\ProgramData\claude-rc-launcher`, because that folder grants the node service account, and a restricted session has that account's SID.
 
 The service `claude-rc-elevate` runs as LocalSystem and starts automatically. The pipe `\\.\pipe\claude-rc-elevate`:
 

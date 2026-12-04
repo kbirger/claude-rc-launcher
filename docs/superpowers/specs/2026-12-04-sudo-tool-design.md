@@ -158,7 +158,7 @@ On Linux this replaces the folder `/`, also for `claude-rc sudo`. The helper's `
 
 ### Node files and the elevate service
 
-As in the CLI draft, with three changes. The service reads no handles and calls no `DuplicateHandle`. It creates output pipes. The work folder is new. The service's connection protocol is the ticket line in and framed output out.
+As in the CLI draft, including read access for the session accounts to the folder and to `elevate.json`, but not to `used\` or `work\`. There are three changes. The service reads no handles and calls no `DuplicateHandle`. It creates output pipes. The work folder is new. The service's connection protocol is the ticket line in and framed output out.
 
 ### Node service changes
 

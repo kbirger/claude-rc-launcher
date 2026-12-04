@@ -28,7 +28,7 @@
 
 ## Review Focus
 
-1. A restricted session must read `elevate.json` in `request` mode, but the spec gives the folder SYSTEM and Administrators only. Expected: `request` works for a session account. Pinned in task I1 (read access for session SIDs on the folder and `elevate.json`, not on `used\`).
+1. A restricted session must read `elevate.json` in `request` mode, and its Administrators group is deny-only. Expected: `request` works for a session account. Pinned in task I1 (read access for session SIDs on the folder and `elevate.json`, not on `used\`).
 2. The agent runs `claude-rc sudo` with output to a disk file that the Bash tool shares for stdout and stderr. Expected: both handle values copy, and the output keeps its order. Pinned in task E6 (same handle value for both streams).
 3. The client is killed while the owner has not approved yet. Expected: nothing runs later, and the ticket stays unused. Pinned in task F1 (abort before the pipe exchange).
 4. A program path with spaces (`C:\Program Files\Git\cmd\git.exe`). Expected: the command line quotes it, and the page shows it. Pinned in task C3.
