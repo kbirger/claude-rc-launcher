@@ -9,7 +9,12 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<Value>(method: string, url: string, body?: unknown): Promise<Value> {
+export async function request<Value>(
+  method: string,
+  url: string,
+  body?: unknown,
+  onResponse?: (res: Response) => void,
+): Promise<Value> {
   const init: RequestInit = { method, headers: {} };
 
   if (body !== undefined) {
@@ -45,6 +50,7 @@ export async function request<Value>(method: string, url: string, body?: unknown
     );
   }
 
+  onResponse?.(res);
   if (res.status === 204) return undefined as Value;
   return (await res.json()) as Value;
 }

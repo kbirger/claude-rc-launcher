@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 import { instanceLogsQuery, instancesQuery, settingsHelpQuery } from "./queries";
 
-test("instance list polls every 5 seconds and stays fresh for 2 seconds", () => {
+test("instance list does not poll by default and stays fresh for 2 seconds", () => {
   const query = instancesQuery("h");
   expect(query.queryKey).toEqual(["instances", "h"]);
-  expect(query.refetchInterval).toBe(5000);
+  expect(query.refetchInterval()).toBe(false);
   expect(query.staleTime).toBe(2000);
   expect(query.retry).toBe(false);
   expect(query.refetchOnWindowFocus).toBe(true);
