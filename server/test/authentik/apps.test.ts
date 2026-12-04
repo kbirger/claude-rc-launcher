@@ -157,6 +157,64 @@ describe("ensureApplications", () => {
     expect(harness.writes()).toEqual([]);
     expect(ctx.problems.join(" ")).toContain("flow not found");
   });
+  test("a provider of the wrong client type gets no write, and the problem names the type that it must have", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    harness.providers[0].client_type = "public";
+    const before = harness.writes().length;
+    const { ctx } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(harness.writes()).toHaveLength(before);
+    expect(ctx.problems).toEqual([
+      `the provider "${DEFAULTS.webApp.provider}" has client type public, but it must be confidential. Change it in authentik or delete the provider`,
+    ]);
+  });
+  test("an existing provider that lacks a mapping gets it added and keeps its own", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    harness.providers[0].property_mappings = ["own-mapping"];
+    const { ctx, log } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(ctx.changes()).toBe(1);
+    expect(log).toContain(`done: update the provider "${DEFAULTS.webApp.provider}"`);
+    expect(harness.providers[0].property_mappings).toEqual([
+      "own-mapping",
+      "managed-openid",
+      "managed-email",
+      "managed-profile",
+      "map-1",
+    ]);
+  });
+  test("an existing provider with a changed authorization flow or invalidation flow is set back", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    harness.providers[0].authorization_flow = "other-flow";
+    harness.providers[1].invalidation_flow = "other-flow";
+    const { ctx } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(ctx.changes()).toBe(2);
+    expect(harness.providers[0].authorization_flow).toBe("flow-default-provider-authorization-implicit-consent");
+    expect(harness.providers[1].invalidation_flow).toBe("flow-default-provider-invalidation-flow");
+  });
+  test("an existing provider with a string redirect is repaired with a string, and a plan only says so", async () => {
+    const harness = empty({ redirectAsString: true });
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    harness.providers[0].redirect_uris = "https://old.example.com/auth/callback";
+    const plan = ctxOf(harness, false);
+    await ensureApplications(plan.ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(plan.log).toContain(`would update the provider "${DEFAULTS.webApp.provider}"`);
+    expect(harness.providers[0].redirect_uris).toBe("https://old.example.com/auth/callback");
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(harness.providers[0].redirect_uris).toBe("https://rc.example.com/auth/callback");
+  });
+  test("a provider that is up to date is logged as ok and not written", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    const { ctx, log } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(log).toContain(`ok: the provider "${DEFAULTS.webApp.provider}" is up to date`);
+    expect(log).toContain(`ok: the provider "${DEFAULTS.cliApp.provider}" is up to date`);
+  });
   test("a 400 that is not about the redirect is not retried", async () => {
     const harness = empty({ rejectProviders: true });
     const { ctx } = ctxOf(harness);
