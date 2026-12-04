@@ -5,6 +5,7 @@ import path from "node:path";
 import type { Flags } from "./args";
 import { ExitError } from "./creds";
 import type { HubClient } from "./hub";
+import { isObject } from "./json";
 
 export interface Enrollment {
   hub_keys: { public_key: string }[];
@@ -208,6 +209,44 @@ export function nodeFlags(flags: Flags, usage: string, hubHost?: string): NodeFl
   };
 }
 
+const NODE_CONFIG_USAGE =
+  "usage: claude-rc node config --listen <address> [--names <name,name,...>] [--port <n>] [--name <n>] [--roots </dir,/dir>] [--service-user <user>] [--output <file>|-] [--force]";
+
+/** The file of `--output`. `-` means the screen. Anything else must be an absolute path. */
+function outputFileOf(flags: Flags): string {
+  const file = flags.output ?? DEFAULT_NODE_CONFIG;
+  if (file !== "-" && !isAbs(file)) throw new ExitError(`--output must be an absolute path or "-": ${file}`, 1);
+  return file;
+}
+
+/** The error code of a failed file call, for example `EACCES`. */
+const errnoCode = (error: unknown): string | undefined =>
+  isObject(error) && typeof error.code === "string" ? error.code : undefined;
+
+/** Writes the file. When this user may not write there, it asks sudo, unless it is root or this is Windows. */
+function writeConfigFile(
+  fs: NodeFs,
+  target: { file: string; text: string; exists: boolean },
+  out: (line: string) => void,
+): void {
+  const { file, text, exists } = target;
+
+  try {
+    if (exists) fs.backup(file);
+    fs.write(file, text);
+    out(`wrote ${file}`);
+  } catch (error) {
+    const code = errnoCode(error);
+
+    if ((code !== "EACCES" && code !== "EPERM") || fs.isRoot() || process.platform === "win32") {
+      throw new ExitError(`cannot write ${file}: ${error instanceof Error ? error.message : String(error)}`, 1);
+    }
+
+    fs.sudoWrite(file, text, exists);
+    out(`wrote ${file} (with sudo)`);
+  }
+}
+
 /**
  * `claude-rc node config`: writes the node configuration for this machine. The file is written by this command
  * (through sudo when the directory is not writable), and a single status line is printed. `--output -` prints it.
@@ -219,13 +258,10 @@ export async function nodeConfig(options: {
   out: (line: string) => void;
   fs?: NodeFs;
 }): Promise<void> {
-  const usage =
-    "usage: claude-rc node config --listen <address> [--names <name,name,...>] [--port <n>] [--name <n>] [--roots </dir,/dir>] [--service-user <user>] [--output <file>|-] [--force]";
   const { flags } = options;
   const fs = options.fs ?? realNodeFs;
-  const nf = nodeFlags(flags, usage);
-  const file = flags.output ?? DEFAULT_NODE_CONFIG;
-  if (file !== "-" && !isAbs(file)) throw new ExitError(`--output must be an absolute path or "-": ${file}`, 1);
+  const nf = nodeFlags(flags, NODE_CONFIG_USAGE);
+  const file = outputFileOf(flags);
   const exists = file !== "-" && fs.exists(file);
   if (exists && !flags.force)
     throw new ExitError(`${file} already exists. Use --force to replace it (the old file is kept as ${file}.bak)`, 1);
@@ -238,18 +274,5 @@ export async function nodeConfig(options: {
     return;
   }
 
-  try {
-    if (exists) fs.backup(file);
-    fs.write(file, text);
-    options.out(`wrote ${file}`);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-
-    if ((code !== "EACCES" && code !== "EPERM") || fs.isRoot() || process.platform === "win32") {
-      throw new ExitError(`cannot write ${file}: ${(error as Error).message}`, 1);
-    }
-
-    fs.sudoWrite(file, text, exists);
-    options.out(`wrote ${file} (with sudo)`);
-  }
+  writeConfigFile(fs, { file, text, exists }, options.out);
 }

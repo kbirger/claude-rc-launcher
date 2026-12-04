@@ -489,6 +489,61 @@ function installSshdDropin(sys: Sys, flags: Flags, out: (line: string) => void):
 }
 
 const words = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean);
+const isYes = (answer: string): boolean => /^y(es)?$/i.test(answer);
+
+type Ask = (question: string) => Promise<string>;
+
+/** The question function of `--interactive`. It trims the answer. Without a terminal, the command stops. */
+function requireTerminal(options: { ask?: (question: string) => Promise<string>; isTerminal?: () => boolean }): Ask {
+  const { ask } = options;
+  const hasTerminal = options.isTerminal ? options.isTerminal() : process.stdin.isTTY;
+  if (!hasTerminal || !ask) throw new ExitError("--interactive needs a terminal", 1);
+  return async (question) => (await ask(`${question} `)).trim();
+}
+
+/** The list that a flag gave, or the words of the answer to the question. */
+async function listOrAsk(given: string[] | undefined, ask: Ask, question: string): Promise<string[]> {
+  return given?.length ? given : words(await ask(question));
+}
+
+/** The key that signs the sudo tickets: a fingerprint or a key file. The flags win. An empty fingerprint asks for a file. */
+async function askKey(
+  flags: Flags,
+  ask: Ask,
+): Promise<{ fingerprint: string | undefined; keyFile: string | undefined }> {
+  const fingerprint = flags["sudo-key-fingerprint"];
+  const keyFile = flags["sudo-key-file"];
+  if (fingerprint !== undefined || keyFile !== undefined) return { fingerprint, keyFile };
+  const typed = await ask("Key fingerprint that the authentik setup printed (empty to give a key file):");
+  if (typed !== "") return { fingerprint: typed, keyFile };
+  return { fingerprint: undefined, keyFile: await ask("Path of the key file:") };
+}
+
+/** What the questions of `--interactive` gave. An empty text is left out. */
+interface SudoAnswers {
+  issuer: string;
+  clientId: string;
+  users: string[];
+  approvers: string[];
+  fingerprint: string | undefined;
+  keyFile: string | undefined;
+  fixSudoers: boolean;
+}
+
+/** The flags plus the answers, as if the user had typed them. */
+function withSudoAnswers(flags: Flags, answers: SudoAnswers): Flags {
+  return {
+    ...flags,
+    sudo: true,
+    ...(answers.fixSudoers ? { "sudo-fix-sudoers": true } : {}),
+    ...(answers.issuer ? { "sudo-issuer": answers.issuer } : {}),
+    ...(answers.clientId ? { "sudo-client-id": answers.clientId } : {}),
+    "sudo-user": answers.users,
+    "sudo-approver": answers.approvers,
+    ...(answers.fingerprint ? { "sudo-key-fingerprint": answers.fingerprint } : {}),
+    ...(answers.keyFile ? { "sudo-key-file": answers.keyFile } : {}),
+  };
+}
 
 /**
  * `--interactive`: asks whether to set up sudo approval on this node, and then for the values that the flags did not
@@ -500,52 +555,31 @@ async function askSudoValues(options: {
   isTerminal?: () => boolean;
 }): Promise<Flags> {
   const { flags } = options;
-  const hasTerminal = options.isTerminal ? options.isTerminal() : process.stdin.isTTY;
-  if (!hasTerminal || !options.ask) throw new ExitError("--interactive needs a terminal", 1);
-  const ask = options.ask;
-  const text = async (question: string) => (await ask(`${question} `)).trim();
-  if (!flags.sudo && !/^y(es)?$/i.test(await text("Set up sudo approval on this node? [y/N]"))) return flags;
+  const ask = requireTerminal(options);
+  if (!flags.sudo && !isYes(await ask("Set up sudo approval on this node? [y/N]"))) return flags;
 
-  const issuer = flags["sudo-issuer"] ?? (await text("Issuer address of the sudo application:"));
-  const clientId = flags["sudo-client-id"] ?? (await text("Client id of the sudo application:"));
-  const users = flags["sudo-user"]?.length
-    ? flags["sudo-user"]
-    : words(await text("Session users on this node that may use sudo (names separated by spaces):"));
-  const approvers = flags["sudo-approver"]?.length
-    ? flags["sudo-approver"]
-    : words(await text("authentik users who can approve (names separated by spaces):"));
-  let fingerprint = flags["sudo-key-fingerprint"];
-  let keyFile = flags["sudo-key-file"];
-
-  if (fingerprint === undefined && keyFile === undefined) {
-    fingerprint = await text("Key fingerprint that the authentik setup printed (empty to give a key file):");
-
-    if (fingerprint === "") {
-      fingerprint = undefined;
-      keyFile = await text("Path of the key file:");
-    }
-  }
-
+  const issuer = flags["sudo-issuer"] ?? (await ask("Issuer address of the sudo application:"));
+  const clientId = flags["sudo-client-id"] ?? (await ask("Client id of the sudo application:"));
+  const users = await listOrAsk(
+    flags["sudo-user"],
+    ask,
+    "Session users on this node that may use sudo (names separated by spaces):",
+  );
+  const approvers = await listOrAsk(
+    flags["sudo-approver"],
+    ask,
+    "authentik users who can approve (names separated by spaces):",
+  );
+  const { fingerprint, keyFile } = await askKey(flags, ask);
   // Only root reads /etc/sudoers, so the question comes before the install finds out whether the line is missing.
   const fixSudoers =
     flags["sudo-fix-sudoers"] ??
-    /^y(es)?$/i.test(
-      await text(
+    isYes(
+      await ask(
         "If /etc/sudoers does not read /etc/sudoers.d, may the install add the include line? A backup is kept. [y/N]",
       ),
     );
-
-  return {
-    ...flags,
-    sudo: true,
-    ...(fixSudoers ? { "sudo-fix-sudoers": true } : {}),
-    ...(issuer ? { "sudo-issuer": issuer } : {}),
-    ...(clientId ? { "sudo-client-id": clientId } : {}),
-    "sudo-user": users,
-    "sudo-approver": approvers,
-    ...(fingerprint ? { "sudo-key-fingerprint": fingerprint } : {}),
-    ...(keyFile ? { "sudo-key-file": keyFile } : {}),
-  };
+  return withSudoAnswers(flags, { issuer, clientId, users, approvers, fingerprint, keyFile, fixSudoers });
 }
 
 /** One argument of a command that a person pastes into a shell: single quotes when it has a character that needs them. */
@@ -558,27 +592,22 @@ const ELEVATE_TIMEOUT_S = 60;
 const SUDO_VALUE_FLAGS = ["sudo-issuer", "sudo-client-id", "sudo-key-fingerprint", "sudo-key-file"] as const;
 const SUDO_LIST_FLAGS = ["sudo-user", "sudo-approver"] as const;
 
-/**
- * The arguments of `elevate install` for `--sudo`, or `undefined` without `--sudo`. It checks the flags before the
- * install changes anything: a `--sudo-*` flag without `--sudo`, and a missing value, stop the command.
- */
-export function sudoElevateArgs(flags: Flags): string[] | undefined {
+/** A `--sudo-*` flag without `--sudo` is a mistake: it would be ignored. */
+function checkNoSudoFlags(flags: Flags): void {
+  const stray = [...SUDO_VALUE_FLAGS, ...SUDO_LIST_FLAGS].find((name) => {
+    const value = flags[name];
+    return Array.isArray(value) ? value.length > 0 : value !== undefined;
+  });
+  if (stray) throw new ExitError(`--${stray} needs --sudo`, 1);
+  if (flags["sudo-fix-sudoers"]) throw new ExitError("--sudo-fix-sudoers needs --sudo", 1);
+}
+
+/** The values that `--sudo` needs, in the order of the usage text. */
+function requireSudoValues(flags: Flags): { issuer: string; clientId: string; users: string[]; approvers: string[] } {
   const issuer = flags["sudo-issuer"];
   const clientId = flags["sudo-client-id"];
   const users = flags["sudo-user"] ?? [];
   const approvers = flags["sudo-approver"] ?? [];
-  const fingerprint = flags["sudo-key-fingerprint"];
-  const keyFile = flags["sudo-key-file"];
-
-  if (!flags.sudo) {
-    const stray = [...SUDO_VALUE_FLAGS, ...SUDO_LIST_FLAGS].find((name) => {
-      const value = flags[name];
-      return Array.isArray(value) ? value.length > 0 : value !== undefined;
-    });
-    if (stray) throw new ExitError(`--${stray} needs --sudo`, 1);
-    if (flags["sudo-fix-sudoers"]) throw new ExitError("--sudo-fix-sudoers needs --sudo", 1);
-    return undefined;
-  }
 
   if (issuer === undefined)
     throw new ExitError("--sudo needs --sudo-issuer: the issuer address of the sudo application", 1);
@@ -586,10 +615,32 @@ export function sudoElevateArgs(flags: Flags): string[] | undefined {
     throw new ExitError("--sudo needs --sudo-client-id: the client id of the sudo application", 1);
   if (users.length === 0) throw new ExitError("--sudo needs --sudo-user: a user whose sessions may use sudo", 1);
   if (approvers.length === 0) throw new ExitError("--sudo needs --sudo-approver: an authentik user who can approve", 1);
+  return { issuer, clientId, users, approvers };
+}
+
+/** Exactly one of the fingerprint and the key file must be given. */
+function checkKeyChoice(flags: Flags): void {
+  const fingerprint = flags["sudo-key-fingerprint"];
+  const keyFile = flags["sudo-key-file"];
   if (fingerprint === undefined && keyFile === undefined)
     throw new ExitError("--sudo needs --sudo-key-fingerprint or --sudo-key-file", 1);
   if (fingerprint !== undefined && keyFile !== undefined)
     throw new ExitError("use --sudo-key-fingerprint or --sudo-key-file, not both", 1);
+}
+
+/**
+ * The arguments of `elevate install` for `--sudo`, or `undefined` without `--sudo`. It checks the flags before the
+ * install changes anything: a `--sudo-*` flag without `--sudo`, and a missing value, stop the command.
+ */
+export function sudoElevateArgs(flags: Flags): string[] | undefined {
+  if (!flags.sudo) {
+    checkNoSudoFlags(flags);
+    return undefined;
+  }
+
+  const { issuer, clientId, users, approvers } = requireSudoValues(flags);
+  checkKeyChoice(flags);
+  const fingerprint = flags["sudo-key-fingerprint"];
 
   return [
     "elevate",
@@ -600,7 +651,7 @@ export function sudoElevateArgs(flags: Flags): string[] | undefined {
     clientId,
     ...users.flatMap((user) => ["--user", user]),
     ...approvers.flatMap((approver) => ["--approver", approver]),
-    ...(fingerprint === undefined ? ["--key-file", keyFile ?? ""] : ["--key-fingerprint", fingerprint]),
+    ...(fingerprint === undefined ? ["--key-file", flags["sudo-key-file"] ?? ""] : ["--key-fingerprint", fingerprint]),
     ...(flags["sudo-fix-sudoers"] ? ["--fix-sudoers"] : []),
   ];
 }
@@ -633,16 +684,8 @@ function installElevate(sys: Sys, elevateArgs: string[], out: (line: string) => 
   out(`warning: sudo approval was not set up: ${detail}. ${later}`);
 }
 
-/**
- * `claude-rc node update`: replaces the server binary of an installed node and restarts the service. The previous
- * binary is kept as `.prev` and comes back if the service does not stay active. The config, the unit, the
- * certificate and the registration are not touched, and the hub is not called.
- */
-export async function nodeUpdate(options: { flags: Flags; out: (line: string) => void; sys?: Sys }): Promise<void> {
-  const sys = options.sys ?? realSys;
-  const { flags, out } = options;
-
-  // 1. Checks
+/** The checks of `node update`: Linux with systemd, a build for this CPU, and a machine that is a node already. */
+function checkNodeUpdate(sys: Sys, flags: Flags): "x64" | "arm64" | undefined {
   if (sys.platform !== "linux")
     throw new ExitError(`node update works on Linux with systemd only (this is ${sys.platform})`, 1);
   if (!sys.hasCommand("systemctl"))
@@ -660,32 +703,21 @@ export async function nodeUpdate(options: { flags: Flags; out: (line: string) =>
       `this machine is not set up as a node (${BIN} or ${UNIT_PATH} is missing). Run "claude-rc node setup" first`,
       1,
     );
+  return cpu;
+}
 
-  // 2. The new binary
-  const binary = await obtainBinary(sys, flags, `${NAME}-linux-${cpu}`, out);
-
-  if (sha256(binary) === sha256(sys.readFile(BIN))) {
-    out("already up to date");
-    return;
-  }
-
-  // 3. Install
+/** Puts the new binary in place. The old one is kept as `.prev`. */
+function installNodeBinary(sys: Sys, binary: Uint8Array): void {
   try {
     installWithBackup(sudoIo(sys), BIN, binary);
   } catch (error) {
     if (error instanceof ReleaseError) throw new ExitError(error.message, 1);
     throw error;
   }
+}
 
-  // 4. Restart and wait for the service to stay active
-  const healthy = sys.sudo(["systemctl", "restart", NAME]).code === 0 && (await waitForActive(sys));
-
-  if (healthy) {
-    out(`updated ${BIN} (the previous binary is kept as ${BIN}.prev) and restarted ${NAME}`);
-    return;
-  }
-
-  // 5. Roll back
+/** Puts the previous binary back after a failed update and says what happened. It always throws. */
+function rollBackNodeUpdate(sys: Sys, out: (line: string) => void): never {
   const log = () => {
     const text = sys.sudo(["journalctl", "-u", NAME, "-n", "15", "--no-pager"]).stdout.trim();
     if (text) out(text);
@@ -707,4 +739,32 @@ export async function nodeUpdate(options: { flags: Flags; out: (line: string) =>
       : `the update failed: ${NAME} did not become active and stay active within ${HEALTH_WAIT_MS / 1000} seconds. The previous binary is back in place at ${BIN}, but the service did not restart. Last log lines are above`,
     1,
   );
+}
+
+/**
+ * `claude-rc node update`: replaces the server binary of an installed node and restarts the service. The previous
+ * binary is kept as `.prev` and comes back if the service does not stay active. The config, the unit, the
+ * certificate and the registration are not touched, and the hub is not called.
+ */
+export async function nodeUpdate(options: { flags: Flags; out: (line: string) => void; sys?: Sys }): Promise<void> {
+  const sys = options.sys ?? realSys;
+  const { flags, out } = options;
+  const cpu = checkNodeUpdate(sys, flags);
+  const binary = await obtainBinary(sys, flags, `${NAME}-linux-${cpu}`, out);
+
+  if (sha256(binary) === sha256(sys.readFile(BIN))) {
+    out("already up to date");
+    return;
+  }
+
+  installNodeBinary(sys, binary);
+  // Restart and wait for the service to stay active.
+  const healthy = sys.sudo(["systemctl", "restart", NAME]).code === 0 && (await waitForActive(sys));
+
+  if (healthy) {
+    out(`updated ${BIN} (the previous binary is kept as ${BIN}.prev) and restarted ${NAME}`);
+    return;
+  }
+
+  rollBackNodeUpdate(sys, out);
 }
