@@ -650,3 +650,226 @@ describe("the host decides how the opened handle is checked", () => {
     expect((await listIn(root, "", false, { host })).entries.length).toBeGreaterThan(0);
   });
 });
+
+/** The status and the message of a refusal, or the word "ok". */
+async function refusal(promise: Promise<unknown>): Promise<[number | string, string]> {
+  try {
+    await promise;
+    return ["ok", ""];
+  } catch (error) {
+    if (error instanceof PathError) return [error.status, error.message];
+    throw error;
+  }
+}
+
+describe("every refusal of a file open, with its status and message", () => {
+  const OUTSIDE = "path outside the session folder";
+  const opens = {
+    previewIn: (path: string, hooks?: Parameters<typeof previewIn>[2]) => previewIn(root, path, hooks),
+    openDownload: async (path: string, hooks?: Parameters<typeof openDownload>[2]) => {
+      const download = await openDownload(root, path, hooks);
+      download.close();
+      return download;
+    },
+  };
+
+  for (const [label, open] of Object.entries(opens)) {
+    describe(label, () => {
+      test("a path that is not a string, has a control character or is not relative is 400", async () => {
+        expect(await refusal(open(5 as unknown as string))).toEqual([400, "path required"]);
+        expect(await refusal(open("a\u0000.txt"))).toEqual([400, "invalid characters in path"]);
+        expect(await refusal(open("a\u007f.txt"))).toEqual([400, "invalid characters in path"]);
+        expect(await refusal(open("/etc/passwd"))).toEqual([400, "path must be relative"]);
+        expect(await refusal(open("\\share\\x"))).toEqual([400, "path must be relative"]);
+        expect(await refusal(open("C:x"))).toEqual([400, "path must be relative"]);
+      });
+
+      test("a .. segment is 403, also when it would stay in the root", async () => {
+        expect(await refusal(open("../outside/secret.txt"))).toEqual([403, OUTSIDE]);
+        expect(await refusal(open("sub/../a.txt"))).toEqual([403, OUTSIDE]);
+      });
+
+      test("a missing file, a missing parent and a file used as a folder are 404", async () => {
+        expect(await refusal(open("nope.txt"))).toEqual([404, "path not found"]);
+        expect(await refusal(open("nope/a.txt"))).toEqual([404, "path not found"]);
+        expect(await refusal(open("a.txt/x"))).toEqual([404, "path not found"]);
+      });
+
+      test("a folder and the root are 400 not a file", async () => {
+        expect(await refusal(open("sub"))).toEqual([400, "not a file"]);
+        expect(await refusal(open(""))).toEqual([400, "not a file"]);
+        expect(await refusal(open("."))).toEqual([400, "not a file"]);
+      });
+
+      test("a root that is missing is 404, and a root that is the filesystem root is 404", async () => {
+        expect(await refusal(previewIn(join(base, "no-root"), "a.txt"))).toEqual([404, "path not found"]);
+        expect(await refusal(previewIn("/", "etc/hostname"))).toEqual([404, "session folder not found"]);
+      });
+
+      test.skipIf(win)("a socket is 400 not a file", async () => {
+        const path = join(root, "sock");
+        const server = Bun.listen({ unix: path, socket: { data: () => undefined } });
+
+        try {
+          expect(await refusal(open("sock"))).toEqual([400, "not a file"]);
+        } finally {
+          server.stop(true);
+          await rm(path, { force: true });
+        }
+      });
+
+      test.skipIf(win)("a symlink inside the root is served, one that leaves it is 403", async () => {
+        await symlink(join(root, "a.txt"), join(root, "ok-link"));
+        await symlink(join(outside, "secret.txt"), join(root, "bad-link"));
+
+        try {
+          expect((await refusal(open("ok-link")))[0]).toBe("ok");
+          expect(await refusal(open("bad-link"))).toEqual([403, OUTSIDE]);
+        } finally {
+          await rm(join(root, "ok-link"));
+          await rm(join(root, "bad-link"));
+        }
+      });
+
+      test.skipIf(win)("with exactPath any link below the root is 403, also one that stays inside", async () => {
+        await symlink(join(root, "sub", "f.txt"), join(root, "in-link"));
+        await symlink("sub", join(root, "in-dir"));
+
+        try {
+          const hooks = { exactRoot: true, exactPath: true };
+          expect(await refusal(open("in-link", hooks))).toEqual([403, OUTSIDE]);
+          expect(await refusal(open("in-dir/f.txt", hooks))).toEqual([403, OUTSIDE]);
+          expect((await refusal(open("sub/f.txt", hooks)))[0]).toBe("ok");
+        } finally {
+          await rm(join(root, "in-link"));
+          await rm(join(root, "in-dir"));
+        }
+      });
+
+      test.skipIf(win)("a file removed between the check and the open is 404", async () => {
+        await writeFile(join(root, "vanish.txt"), "x");
+        const hooks = { beforeOpen: (real: string) => rm(real) };
+
+        try {
+          expect(await refusal(open("vanish.txt", hooks))).toEqual([404, "path not found"]);
+        } finally {
+          await rm(join(root, "vanish.txt"), { force: true });
+        }
+      });
+
+      test.skipIf(win)("a file replaced by a folder between the check and the open is 400 not a file", async () => {
+        await writeFile(join(root, "tofolder"), "x");
+        const hooks = {
+          beforeOpen: async (real: string) => {
+            await rm(real);
+            await mkdir(real);
+          },
+        };
+
+        try {
+          const [status, message] = await refusal(open("tofolder", hooks));
+          expect([status, message]).toEqual([400, "not a file"]);
+        } finally {
+          await rm(join(root, "tofolder"), { recursive: true, force: true });
+        }
+      });
+
+      test("a failing fdPath is 403, and the handle is closed", async () => {
+        const host = HostPlatform.of("linux").with({ fdPath: () => Promise.reject(new Error("no /proc")) });
+        const before = linux ? await fdCount() : 0;
+        expect(await refusal(open("a.txt", { host }))).toEqual([403, "cannot verify the opened file"]);
+        if (linux) expect(await fdsReach(before)).toBe(before);
+      });
+
+      test("an fdPath outside the root is 403, and one inside is served", async () => {
+        const outsidePath = HostPlatform.of("linux").with({ fdPath: () => Promise.resolve(join(outside, "x")) });
+        expect(await refusal(open("a.txt", { host: outsidePath }))).toEqual([403, OUTSIDE]);
+        const insidePath = HostPlatform.of("linux").with({ fdPath: () => Promise.resolve(join(root, "a.txt")) });
+        expect((await refusal(open("a.txt", { host: insidePath })))[0]).toBe("ok");
+      });
+    });
+  }
+
+  test("the result names the last segment and gives the size seen at open", async () => {
+    const preview = await previewIn(root, "./sub//f.txt");
+    expect(preview).toEqual({ name: "f.txt", size: 10, kind: "text", text: "inside sub" });
+    const download = await openDownload(root, "sub/f.txt");
+    download.close();
+    expect([download.name, download.size]).toEqual(["f.txt", 10]);
+  });
+
+  test("a refused open does not call beforeOpen, and an allowed one calls it once with the real path", async () => {
+    const seen: string[] = [];
+    const hooks = { beforeOpen: (real: string) => Promise.resolve(void seen.push(real)) };
+    await refusal(previewIn(root, "nope.txt", hooks));
+    await refusal(previewIn(root, "sub", hooks));
+    expect(seen).toEqual([]);
+    await previewIn(root, "a.txt", hooks);
+    expect(seen).toEqual([join(root, "a.txt")]);
+  });
+});
+
+describe("listIn edge cases", () => {
+  test("names that differ only by case sort by the lower case name, then by the exact name", async () => {
+    const dir = join(root, "case");
+    await mkdir(dir);
+
+    try {
+      for (const name of ["b", "B", "a", "A", "c"]) await writeFile(join(dir, name), "x");
+      const names = (await listIn(root, "case", false)).entries.map((entry) => entry.name);
+      expect(names).toEqual(["A", "a", "B", "b", "c"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(win)("a dangling link and a link to a missing folder are left out", async () => {
+    await symlink(join(root, "missing"), join(root, "sub", "dangling"));
+
+    try {
+      const names = (await listIn(root, "sub", false)).entries.map((entry) => entry.name);
+      expect(names).not.toContain("dangling");
+      expect(names).toContain("f.txt");
+    } finally {
+      await rm(join(root, "sub", "dangling"));
+    }
+  });
+
+  test("a hidden segment anywhere in the path is 404 unless hidden names are shown", async () => {
+    await mkdir(join(root, ".hidden-dir", "inner"), { recursive: true });
+
+    try {
+      expect(await refusal(listIn(root, ".hidden-dir/inner", false))).toEqual([404, "path not found"]);
+      expect((await refusal(listIn(root, ".hidden-dir/inner", true)))[0]).toBe("ok");
+    } finally {
+      await rm(join(root, ".hidden-dir", "inner"), { recursive: true });
+    }
+  });
+
+  test("a file is 400 not a directory, and a bad path gives the same refusal as an open", async () => {
+    expect(await refusal(listIn(root, "a.txt", false))).toEqual([400, "not a directory"]);
+    expect(await refusal(listIn(root, "../x", false))).toEqual([403, "path outside the session folder"]);
+    expect(await refusal(listIn(root, "nope", false))).toEqual([404, "path not found"]);
+    expect(await refusal(listIn(root, "a\u0000", false))).toEqual([400, "invalid characters in path"]);
+  });
+
+  test("beforeOpen sees the real folder before it is read", async () => {
+    const seen: string[] = [];
+    await listIn(root, "sub", false, { beforeOpen: (real) => Promise.resolve(void seen.push(real)) });
+    expect(seen).toEqual([join(root, "sub")]);
+  });
+
+  test("an entry that disappears while the folder is read is left out", async () => {
+    await mkdir(join(root, "gone"));
+    await writeFile(join(root, "gone", "stay.txt"), "x");
+    await writeFile(join(root, "gone", "leave.txt"), "x");
+
+    try {
+      const hooks = { beforeOpen: () => rm(join(root, "gone", "leave.txt")) };
+      const listing = await listIn(root, "gone", false, hooks);
+      expect(listing.entries.map((entry) => entry.name)).toEqual(["stay.txt"]);
+    } finally {
+      await rm(join(root, "gone"), { recursive: true, force: true });
+    }
+  });
+});
