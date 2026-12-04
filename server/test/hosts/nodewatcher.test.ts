@@ -1124,6 +1124,7 @@ describe("createNodeWatchers sessions", () => {
 
 describe("createNodeWatchers instances", () => {
   const list = { scannedAt: "2026-01-01T00:00:00.000Z", instances: [] };
+
   const rigWith = () => {
     const got: unknown[] = [];
     const rig = setup(["nas"], { onInstances: (_host, payload) => void got.push(payload) });

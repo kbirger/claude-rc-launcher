@@ -1,4 +1,3 @@
-import { InstanceIndex, InstancesStore } from "./instances";
 import path from "node:path";
 import { backgroundLookupFor, createApp, onError, sessionCatalogFor } from "./app";
 import type { CliDeps } from "./app";
@@ -19,6 +18,7 @@ import type { Authorizer, HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { createNodeWatchers } from "./hosts/nodewatcher";
+import { InstanceIndex, InstancesStore } from "./instances";
 import { instanceCloner } from "./instances/cloner";
 import { refreshDaemonUnits } from "./instances/daemonrefresh";
 import type { PlatformDriver } from "./platform/driver";

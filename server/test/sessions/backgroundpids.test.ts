@@ -6,8 +6,8 @@ import { backgroundPids } from "../../src/sessions/backgroundpids";
 import type { ProcReads } from "../../src/sessions/live";
 import { encodeProjectDir } from "../../src/sessions/transcript";
 
-const A = "11111111-1111-4111-8111-111111111111";
-const B = "22222222-2222-4222-8222-222222222222";
+const FIRST = "11111111-1111-4111-8111-111111111111";
+const SECOND = "22222222-2222-4222-8222-222222222222";
 const PROJ = "/work/proj";
 let home: string;
 
@@ -44,8 +44,8 @@ beforeEach(async () => {
 afterEach(() => rm(home, { recursive: true, force: true }));
 
 test("a bg session goes to the instance that holds its transcript", async () => {
-  await live(10, A);
-  await transcript(PROJ, PROJ, A);
+  await live(10, FIRST);
+  await transcript(PROJ, PROJ, FIRST);
   const found = await run([
     { id: "i1", path: PROJ },
     { id: "i2", path: "/work/other" },
@@ -54,29 +54,29 @@ test("a bg session goes to the instance that holds its transcript", async () => 
 });
 
 test("a worktree transcript counts for the parent instance", async () => {
-  await live(10, A);
+  await live(10, FIRST);
   const tree = `${PROJ}/.claude/worktrees/w1`;
-  await transcript(tree, tree, A);
+  await transcript(tree, tree, FIRST);
   expect([...(await run([{ id: "i1", path: PROJ }]))]).toEqual([["i1", [10]]]);
 });
 
 test("an interactive entry is ignored", async () => {
-  await live(10, A, { kind: "interactive" });
-  await transcript(PROJ, PROJ, A);
+  await live(10, FIRST, { kind: "interactive" });
+  await transcript(PROJ, PROJ, FIRST);
   expect((await run([{ id: "i1", path: PROJ }])).size).toBe(0);
 });
 
 test("a dead or reused pid is ignored", async () => {
-  await live(999, A);
-  await live(11, B, { kind: "bg", procStart: "1" });
-  await transcript(PROJ, PROJ, A);
-  await transcript(PROJ, PROJ, B);
+  await live(999, FIRST);
+  await live(11, SECOND, { kind: "bg", procStart: "1" });
+  await transcript(PROJ, PROJ, FIRST);
+  await transcript(PROJ, PROJ, SECOND);
   expect((await run([{ id: "i1", path: PROJ }])).size).toBe(0);
 });
 
 test("two instances with the same transcript count it once, first by id", async () => {
-  await live(10, A);
-  await transcript(PROJ, PROJ, A);
+  await live(10, FIRST);
+  await transcript(PROJ, PROJ, FIRST);
   const found = await run([
     { id: "b", path: PROJ },
     { id: "a", path: PROJ },

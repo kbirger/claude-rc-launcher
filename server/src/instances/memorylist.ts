@@ -12,9 +12,12 @@ export async function listWithMemory(
   timeoutMs = MEMORY_TIMEOUT_MS,
 ): Promise<Instance[]> {
   const list = await instances.list();
+
   let cancel = () => {};
+
   const late = new Promise<undefined>((resolve) => {
     const timer = setTimeout(resolve, timeoutMs);
+
     cancel = () => {
       clearTimeout(timer);
     };

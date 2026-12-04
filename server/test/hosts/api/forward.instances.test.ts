@@ -10,7 +10,9 @@ const host = { id: "pi", name: "Pi", url: "https://pi:1", ca: "x" } as never;
 
 test("the host client keeps the response headers", async () => {
   const fetch = (() =>
-    Promise.resolve(new Response("[]", { headers: { "x-instances-read-at": "T" } }))) as unknown as typeof globalThis.fetch;
+    Promise.resolve(
+      new Response("[]", { headers: { "x-instances-read-at": "T" } }),
+    )) as unknown as typeof globalThis.fetch;
   const client = createHostClient(host, () => Promise.resolve("a"), { fetch });
   expect((await client.call("GET", "/api/instances")).headers?.get("x-instances-read-at")).toBe("T");
 });

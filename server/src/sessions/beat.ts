@@ -39,9 +39,7 @@ export function createBeatLoop(options: {
 
     // A failed call is ignored: the next beat tries again.
     try {
-      void Promise.resolve(
-        entry.client.call("POST", path, { json: {}, timeoutMs: CALL_TIMEOUT_MS }),
-      ).catch(() => {});
+      void Promise.resolve(entry.client.call("POST", path, { json: {}, timeoutMs: CALL_TIMEOUT_MS })).catch(() => {});
     } catch {}
   };
 

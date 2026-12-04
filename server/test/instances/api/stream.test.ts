@@ -5,13 +5,21 @@ import type { InstanceStoreChange } from "../../../src/instances/InstancesStore"
 
 test("the stream sends a snapshot, then a host event, and releases the viewer at close", async () => {
   let emit = (_change: InstanceStoreChange) => {};
+
   const viewers = { open: 0 };
   const app = new Hono();
   app.get(
     "/",
     instancesStream({
       store: { answer: () => ({ hosts: [] }), subscribe: (fn) => ((emit = fn), () => {}) },
-      viewers: { opened: () => void viewers.open++, closed: () => void viewers.open-- },
+      viewers: {
+        opened: () => {
+          viewers.open++;
+        },
+        closed: () => {
+          viewers.open--;
+        },
+      },
     }),
   );
   const res = await app.request("/");

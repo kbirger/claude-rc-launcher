@@ -35,12 +35,12 @@ import type { Runner } from "../../shared/runner";
 import type { UserDirectory } from "../../shared/users";
 import { switchedIdentity } from "./asuser";
 import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "./daemonunit";
+import { instanceMemory, procMemoryReads } from "./memory";
+import type { MemoryReads } from "./memory";
 import { fileTrust } from "./trust";
 import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
 import type { RunAs } from "./unit";
 import { passwdDirectory } from "./users";
-import { instanceMemory, procMemoryReads } from "./memory";
-import type { MemoryReads } from "./memory";
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */
 interface Target {

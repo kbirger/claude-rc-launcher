@@ -21,10 +21,10 @@ function fake() {
 }
 
 function setup(clock = { now: 1000 }) {
-  const f = fake();
+  const made = fake();
   const events: InstancesEvent[] = [];
   const index = new InstanceIndex({
-    instances: f.instances,
+    instances: made.instances,
     background: none,
     combineMs: 0,
     now: () => clock.now,
@@ -33,47 +33,49 @@ function setup(clock = { now: 1000 }) {
   });
   index.subscribe((event) => events.push(event));
   index.start();
+
   const scan = async () => {
     index.trigger({ scope: "all" });
     await index.settled();
   };
-  return { ...f, index, events, scan };
+
+  return { ...made, index, events, scan };
 }
 
 test("memory is merged by id", async () => {
-  const f = fake();
-  f.state.memory.set("a", 5);
-  expect(await listWithMemory(f.instances, none)).toEqual([{ ...base, memory: 5 }]);
+  const made = fake();
+  made.state.memory.set("a", 5);
+  expect(await listWithMemory(made.instances, none)).toEqual([{ ...base, memory: 5 }]);
 });
 
 test("a failing or hanging memory read gives the list without memory", async () => {
-  const f = fake();
-  const failing = { ...f.instances, memory: () => Promise.reject(new Error("x")) } as Instances;
-  const hanging = { ...f.instances, memory: () => new Promise<never>(() => {}) } as Instances;
+  const made = fake();
+  const failing = { ...made.instances, memory: () => Promise.reject(new Error("x")) } as Instances;
+  const hanging = { ...made.instances, memory: () => new Promise<never>(() => {}) } as Instances;
   expect(await listWithMemory(failing, none)).toEqual([base]);
   expect(await listWithMemory(hanging, none, 10)).toEqual([base]);
 });
 
 test("a failing lookup still gives unit memory", async () => {
-  const f = fake();
-  f.state.memory.set("a", 5);
-  const list = await listWithMemory(f.instances, () => Promise.reject(new Error("x")));
+  const made = fake();
+  made.state.memory.set("a", 5);
+  const list = await listWithMemory(made.instances, () => Promise.reject(new Error("x")));
   expect(list[0].memory).toBe(5);
 });
 
 test("the first scan emits, and no change emits nothing", async () => {
-  const t = setup();
-  await t.index.settled();
-  await t.scan();
-  expect(t.events).toHaveLength(1);
+  const rig = setup();
+  await rig.index.settled();
+  await rig.scan();
+  expect(rig.events).toHaveLength(1);
 });
 
 test("a state change emits", async () => {
-  const t = setup();
-  await t.index.settled();
-  t.state.list = [{ ...base, state: "failed" }];
-  await t.scan();
-  expect(t.events.at(-1)?.instances[0].state).toBe("failed");
+  const rig = setup();
+  await rig.index.settled();
+  rig.state.list = [{ ...base, state: "failed" }];
+  await rig.scan();
+  expect(rig.events.at(-1)?.instances[0].state).toBe("failed");
 });
 
 for (const [name, from, to, emits] of [
@@ -82,32 +84,32 @@ for (const [name, from, to, emits] of [
   ["10 MiB on 100 MiB is below 16 MiB", 100, 110, false],
 ] as const) {
   test(`memory change: ${name}`, async () => {
-    const t = setup();
-    await t.index.settled();
-    t.state.memory.set("a", from * MIB);
-    await t.scan();
-    const before = t.events.length;
-    t.state.memory.set("a", to * MIB);
-    await t.scan();
-    expect(t.events.length - before).toBe(emits ? 1 : 0);
+    const rig = setup();
+    await rig.index.settled();
+    rig.state.memory.set("a", from * MIB);
+    await rig.scan();
+    const before = rig.events.length;
+    rig.state.memory.set("a", to * MIB);
+    await rig.scan();
+    expect(rig.events.length - before).toBe(emits ? 1 : 0);
   });
 }
 
 test("memory that appears or disappears emits", async () => {
-  const t = setup();
-  await t.index.settled();
-  t.state.memory.set("a", 1);
-  await t.scan();
-  t.state.memory.delete("a");
-  await t.scan();
-  expect(t.events).toHaveLength(3);
+  const rig = setup();
+  await rig.index.settled();
+  rig.state.memory.set("a", 1);
+  await rig.scan();
+  rig.state.memory.delete("a");
+  await rig.scan();
+  expect(rig.events).toHaveLength(3);
 });
 
 test("scannedAt is the start of the scan", async () => {
   const clock = { now: 1000 };
-  const f = fake();
+  const made = fake();
   const index = new InstanceIndex({
-    instances: { ...f.instances, list: () => ((clock.now = 9000), Promise.resolve([base])) } as Instances,
+    instances: { ...made.instances, list: () => ((clock.now = 9000), Promise.resolve([base])) },
     background: none,
     combineMs: 0,
     now: () => clock.now,
@@ -119,24 +121,24 @@ test("scannedAt is the start of the scan", async () => {
 });
 
 test("a trigger during a scan scans again", async () => {
-  const t = setup();
-  t.index.trigger({ scope: "all" });
-  await t.index.settled();
-  expect(t.state.scans).toBe(2);
+  const rig = setup();
+  rig.index.trigger({ scope: "all" });
+  await rig.index.settled();
+  expect(rig.state.scans).toBe(2);
 });
 
 test("the live scope is ignored", async () => {
-  const t = setup();
-  await t.index.settled();
-  t.index.trigger({ scope: "live" });
-  await t.index.settled();
-  expect(t.state.scans).toBe(1);
+  const rig = setup();
+  await rig.index.settled();
+  rig.index.trigger({ scope: "live" });
+  await rig.index.settled();
+  expect(rig.state.scans).toBe(1);
 });
 
 test("a failing list keeps the last event", async () => {
-  const t = setup();
-  await t.index.settled();
-  t.state.failList = true;
-  await t.scan();
-  expect(t.index.latest()?.instances).toEqual([base]);
+  const rig = setup();
+  await rig.index.settled();
+  rig.state.failList = true;
+  await rig.scan();
+  expect(rig.index.latest()?.instances).toEqual([base]);
 });
