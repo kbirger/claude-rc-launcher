@@ -495,3 +495,8 @@ test("only the chosen item of each selector is selected", () => {
     "false",
   ]);
 });
+
+test("the blocked command shows in a code block", () => {
+  show({ call: call() });
+  expect(document.querySelector("pre code")!.textContent).toBe("git push origin main");
+});

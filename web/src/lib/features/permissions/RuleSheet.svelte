@@ -9,6 +9,8 @@
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
   import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
+  import ChevronDown from "~icons/tabler/chevron-down";
+  import CodeBlock from "../../shared/ui/CodeBlock.svelte";
   import { untrack } from "svelte";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "../../shared/http";
@@ -147,12 +149,23 @@
     </Sheet.Header>
     <div class="grid min-w-0 gap-3 px-4">
       {#if call}
-        <Collapsible.Root class="text-sm">
-          <Collapsible.Trigger class="min-h-11 cursor-pointer text-left {wrap}">
-            Blocked: {summaryOf(call)}
+        <Collapsible.Root class="min-w-0 rounded-lg border px-3 pb-3 text-sm">
+          <Collapsible.Trigger class="group flex min-h-11 w-full cursor-pointer items-center justify-between gap-2">
+            <span class="font-medium">Blocked: {call.tool}</span>
+            <span class="flex items-center gap-1 text-xs text-muted-foreground">
+              Reason
+              <ChevronDown aria-hidden="true" class="group-data-[state=open]:rotate-180" />
+            </span>
           </Collapsible.Trigger>
+          <!-- The whole Bash command: the block scrolls, and a cut could leave an open quote that confuses the colors. -->
+          {@const command = call.tool === "Bash" && typeof call.input.command === "string" ? call.input.command : ""}
+          {#if command}
+            <CodeBlock code={command} shell />
+          {:else if summaryOf(call) !== call.tool}
+            <CodeBlock code={summaryOf(call)} />
+          {/if}
           <Collapsible.Content>
-            <p class="mt-1 whitespace-pre-wrap text-muted-foreground {wrap}">{call.text}</p>
+            <p class="mt-2 whitespace-pre-wrap text-muted-foreground {wrap}">{call.text}</p>
           </Collapsible.Content>
         </Collapsible.Root>
       {/if}
