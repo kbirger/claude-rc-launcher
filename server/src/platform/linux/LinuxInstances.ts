@@ -39,6 +39,8 @@ import { fileTrust } from "./trust";
 import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
 import type { RunAs } from "./unit";
 import { passwdDirectory } from "./users";
+import { instanceMemory, procMemoryReads } from "./memory";
+import type { MemoryReads } from "./memory";
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */
 interface Target {
@@ -111,6 +113,7 @@ export class LinuxInstances implements Instances {
   private repoKind: (dir: string) => Promise<RepoKind | undefined>;
   private sleep?: (ms: number) => Promise<void>;
   private now: () => number;
+  private memoryReads: MemoryReads;
 
   constructor(
     private cfg: Config,
@@ -124,9 +127,11 @@ export class LinuxInstances implements Instances {
       repoKind?: (dir: string) => Promise<RepoKind | undefined>;
       sleep?: (ms: number) => Promise<void>;
       now?: () => number;
+      memoryReads?: MemoryReads;
     } = {},
   ) {
     this.now = deps.now ?? Date.now;
+    this.memoryReads = deps.memoryReads ?? procMemoryReads;
     this.repoKind = deps.repoKind ?? repoKind;
     this.sleep = deps.sleep;
     this.userDir = deps.users ?? passwdDirectory();
@@ -545,6 +550,20 @@ export class LinuxInstances implements Instances {
     }
 
     return out;
+  }
+
+  async memory(background: Map<string, number[]>): Promise<Map<string, number>> {
+    const files = await readdir(this.cfg.unitDir).catch(() => []);
+    const units: { id: string; cgroup: string }[] = [];
+
+    for (const { id } of await this.managedUnits(files)) {
+      const result = await this.sysctl(["show", "-p", "ActiveState,ControlGroup", unitName(id)]);
+      const kv = showValues(result.stdout);
+      if (result.code === 0 && kv.ActiveState === "active" && kv.ControlGroup)
+        units.push({ id, cgroup: kv.ControlGroup });
+    }
+
+    return instanceMemory(units, background, this.memoryReads);
   }
 
   /** The id and the text of each managed instance unit among `files` of the unit folder, by name. It runs no command. */

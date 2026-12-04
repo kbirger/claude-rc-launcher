@@ -61,7 +61,7 @@ The argument holds the process ids of the background sessions of each instance. 
 
 The number is process memory (anonymous memory, not backed by a file).
 
-- Unit part: add `ControlGroup` to the `systemctl show` call in `LinuxInstances.show`. Read `anon` from `/sys/fs/cgroup<group>/memory.stat`.
+- Unit part: `LinuxInstances.memory` asks `systemctl show` for `ControlGroup` and `ActiveState`. Read `anon` from `/sys/fs/cgroup<group>/memory.stat`.
 - Background part: for each background process id of the instance, add `RssAnon` from `/proc/<pid>/status` of the process and its descendants.
 - Skip a process that is in the cgroup of an instance unit, because the unit part already counts it. Count each process once.
 - The background part is approximate, because processes can share memory pages.
