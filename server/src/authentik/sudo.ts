@@ -4,14 +4,15 @@
  * Like the rest of the setup, it only describes a change unless `apply` is set, and it changes only what differs.
  */
 import { createHash } from "node:crypto";
-import { ensureApplication, sameRedirects, scopeMappingPk } from "./apps";
-import type { Redirect } from "./apps";
+import { ensureApplication, scopeMappingPk } from "./apps";
 import { guarded } from "./ctx";
 import type { Ctx, Json, Pk } from "./ctx";
 // Text imports, so that the expressions are in the compiled binary.
 import CHECK from "./expressions/check.py" with { type: "text" };
 import SHOW from "./expressions/show.py" with { type: "text" };
 import VALIDATE from "./expressions/validate.py" with { type: "text" };
+import { sameRedirects } from "./redirects";
+import type { Redirect } from "./redirects";
 import { sudoNames } from "./settings";
 import type { Settings } from "./settings";
 import { POLICY_BINDINGS, sudoStructureProblems, targeting } from "./sudochecks";

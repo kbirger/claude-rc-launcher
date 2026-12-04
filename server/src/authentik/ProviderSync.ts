@@ -1,0 +1,111 @@
+import { ApiError } from "./ctx";
+import type { Ctx, Json } from "./ctx";
+import { redirectsAsText, sameRedirects } from "./redirects";
+import type { Redirect } from "./redirects";
+
+/** The ids that a provider points to. A missing one means that authentik lacks the object, and the setup reports it. */
+export interface ProviderRefs {
+  authz?: string;
+  invalid?: string;
+  key?: string;
+}
+
+/** What one OAuth2 provider must be: the web client is confidential, the CLI client is public. */
+export interface ProviderSpec {
+  name: string;
+  kind: "web" | "cli";
+  redirects: Redirect[];
+  mappings: string[];
+}
+
+const PROVIDERS = "/api/v3/providers/oauth2/";
+
+/** Makes one OAuth2 provider, or brings an existing one in line with its spec. */
+export class ProviderSync {
+  constructor(
+    private readonly ctx: Ctx,
+    private readonly spec: ProviderSpec,
+    private readonly refs: ProviderRefs,
+  ) {}
+
+  private get clientType(): "confidential" | "public" {
+    return this.spec.kind === "web" ? "confidential" : "public";
+  }
+
+  /** It returns the provider, or `undefined` when the provider does not exist and the objects for it are missing. */
+  async ensure(): Promise<Json | undefined> {
+    const found = await this.ctx.find(PROVIDERS, "name", this.spec.name);
+    return found ? this.ensureExisting(found) : this.create();
+  }
+
+  private async ensureExisting(found: Json): Promise<Json> {
+    const { name } = this.spec;
+    const json: Json = (await this.ctx.call("GET", `${PROVIDERS}${found.pk}/`)) ?? found;
+
+    if (json.client_type && json.client_type !== this.clientType) {
+      this.ctx.problems.push(
+        `the provider "${name}" has client type ${json.client_type}, but it must be ${this.clientType}. Change it in authentik or delete the provider`,
+      );
+      return json;
+    }
+
+    const have: string[] = json.property_mappings ?? [];
+    const missing = this.spec.mappings.filter((mapping) => !have.includes(mapping));
+    const drift = this.driftedRefs(json);
+
+    if (
+      sameRedirects(json.redirect_uris, this.spec.redirects) &&
+      missing.length === 0 &&
+      Object.keys(drift).length === 0
+    )
+      this.ctx.log(`ok: the provider "${name}" is up to date`);
+    else await this.update(json, [...have, ...missing], drift);
+
+    return json;
+  }
+
+  /** The key and the flows that differ from what the setup found. */
+  private driftedRefs(json: Json): Json {
+    const { authz, invalid, key } = this.refs;
+    const drift: Json = {};
+    if (key && json.signing_key !== key) drift.signing_key = key;
+    if (authz && json.authorization_flow !== authz) drift.authorization_flow = authz;
+    if (invalid && json.invalidation_flow !== invalid) drift.invalidation_flow = invalid;
+    return drift;
+  }
+
+  private async update(json: Json, mappings: string[], drift: Json): Promise<void> {
+    const keepsList = Array.isArray(json.redirect_uris) || json.redirect_uris === undefined;
+    await this.ctx.write(`update the provider "${this.spec.name}"`, "PATCH", `${PROVIDERS}${json.pk}/`, {
+      redirect_uris: keepsList ? this.spec.redirects : redirectsAsText(this.spec.redirects),
+      property_mappings: mappings,
+      ...drift,
+    });
+  }
+
+  private async create(): Promise<Json | undefined> {
+    const { authz, invalid, key } = this.refs;
+    if (!authz || !invalid || !key) return undefined;
+    const what = `create the provider "${this.spec.name}" (${this.clientType} client)`;
+
+    try {
+      return await this.ctx.write(what, "POST", PROVIDERS, this.newBody(this.spec.redirects));
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 400 && error.message.includes("redirect_uris"))) throw error;
+      // An older authentik takes the redirects as one string.
+      return await this.ctx.write(what, "POST", PROVIDERS, this.newBody(redirectsAsText(this.spec.redirects)));
+    }
+  }
+
+  private newBody(redirectUris: unknown): Json {
+    return {
+      name: this.spec.name,
+      client_type: this.clientType,
+      authorization_flow: this.refs.authz,
+      invalidation_flow: this.refs.invalid,
+      signing_key: this.refs.key,
+      property_mappings: this.spec.mappings,
+      redirect_uris: redirectUris,
+    };
+  }
+}
