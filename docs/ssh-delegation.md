@@ -19,7 +19,7 @@ The hub makes one Ed25519 key for each target. It locks the private key with a s
 The flow has five steps:
 
 1. A session runs `claude-rc ssh request <target>`. The node sends the request to the hub.
-2. The hub shows a pending request on the SSH access page. A badge on the menu counts the pending requests.
+2. The hub shows a pending request on the Access requests page. A badge on the menu counts the pending requests.
 3. You approve the request, and you unlock the key with your passkey or passphrase. Every grant needs a new unlock.
 4. The hub holds the key in memory for the length of the grant. The node opens a socket that has no key. It forwards each sign request to the hub, and the hub signs.
 5. The grant ends. The hub destroys the key in memory, and the node closes the socket.
@@ -40,7 +40,7 @@ Do these setups in order. You do the hub setup once. You do the node, target and
 
 ### Hub setup
 
-1. Open the SSH access page from the menu. The menu shows the entry only to an admin.
+1. Open Settings in the menu, then SSH access. The menu shows the entry only to an admin.
 2. Choose the unlock method. You use it for every grant.
 3. For a passkey, tap Continue. The browser registers the passkey. If the passkey gave no secret yet, tap Test your passkey. If the passkey has no PRF support, the page offers the passphrase.
 4. Write down the recovery code that the page shows. The hub shows it once.
@@ -370,7 +370,7 @@ Inside a session of an enabled instance, do these steps:
 
 1. Run `claude-rc ssh targets`. The command lists each target as `<id>  <account>@<address>`.
 2. Run `claude-rc ssh request <target> --minutes 30 --reason "read logs"`. Both options are optional. The command waits.
-3. On your phone, open the SSH access page. The request shows the node, the instance, the target, the account and the time. It also shows a warning about the power of the account.
+3. On your phone, open the Access requests page. The request shows the node, the instance, the target, the account and the time. It also shows a warning about the power of the account.
 4. Tap Approve, set the minutes, and unlock the key.
 5. The command prints the line `approved`, the end time of the access, the path of the socket, the path of the SSH configuration file and the command to run.
 6. Run the printed command. It has the form `ssh -F <config> <target>`.
@@ -393,7 +393,7 @@ A passphrase works on any device. The hub derives a wrapping key from the passph
 
 A password manager can generate, save and fill the passphrase. It can fill the passphrase field on the first key and on the test step. It can also fill it on each approval and on a recovery. It does not fill the recovery code or the target fields. A passphrase needs at least 12 characters when you set it. The hub counts characters, not bytes. An older shorter passphrase keeps working until you recover and set a new one.
 
-With a passkey, the Settings section of the SSH access page has a `Check my passkey` button for admins. A tap asks the passkey for one secret and sends nothing to the hub. A good result proves that the passkey returns a PRF secret now. It does not make sure that the hub keys open.
+With a passkey, the top of the SSH access page has a `Check my passkey` button for admins. A tap asks the passkey for one secret and sends nothing to the hub. A good result proves that the passkey returns a PRF secret now. It does not make sure that the hub keys open.
 
 A wrong unlock fails with `the unlock does not open the key`. No grant is lost. Try again.
 
@@ -407,7 +407,7 @@ Keep the code away from the hub. Without it and without your unlock method, nobo
 
 Use the recovery code when you lose your passkey or forget your passphrase. A recovery chooses a new unlock method. It keeps the keys, the targets and the lines on the targets.
 
-1. Open the SSH access page, then open Settings. Tap Lost your passkey? Recover, or Forgot your passphrase? Recover.
+1. Open the SSH access page. Tap Lost your passkey? Recover, or Forgot your passphrase? Recover.
 2. Type the recovery code.
 3. Choose the new unlock method. For a passkey, the browser registers it. If the passkey gave no secret yet, tap Test your passkey. If the passkey has no PRF support, the page offers the passphrase.
 4. For a passphrase, type it twice. The two must match, because a typo locks every key under a passphrase that nobody knows.
@@ -719,13 +719,13 @@ Do these checks once after you install a provisioner on a Linux target:
 
 ## Notifications
 
-If a session asks for SSH access, the hub sends a push message to each registered device. The message tells you that a request waits. You still approve on the SSH access page.
+If a session asks for SSH access, the hub sends a push message to each registered device. The message tells you that a request waits. You still approve on the Access requests page.
 
-- Only an admin can register a device. Turn on Notify this device in the Settings section of the SSH access page. Read [Web UI](web-ui.md#ssh-access).
+- Only an admin can register a device. Turn on Notify this device on the Notifications page, under Settings in the menu. Read [Web UI](web-ui.md#notifications).
 - The message holds the target id, the instance name, the minutes and the reason. The reason is cut to 120 characters. If the instance has no name, the message shows the instance id.
 - A test grant sends no message.
 - On Android Chrome, the message has an Open button and a Deny button. Deny refuses the request. There is no Approve button, because the unlock needs a passkey or passphrase on the page.
-- Safari and iOS show no buttons. If you tap the message, it opens the SSH access page.
+- Safari and iOS show no buttons. If you tap the message, it opens the Access requests page.
 - When a request is approved, denied or expired, the hub sends a close message. The device then removes the notification. The notification can flash for a moment, because Chrome needs each push to show a notification.
 - A hub restart ends all pending requests. It sends no close message, so an old notification can stay on a device.
 

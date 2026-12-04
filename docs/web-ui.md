@@ -17,7 +17,7 @@ The header has two parts:
 
 On a phone (480 px wide or less) the header is hidden to give the lists more room. The bottom bar has Sessions, and the menu sheet shows your name and has Log out. The thin line that shows a refresh moves to the top edge of the screen.
 
-From 1024 px there is no top bar. The sidebar on the left has the logo, the pages, Refresh, GitHub and your name with Log out. The arrow button next to the logo, or Cmd+B or Ctrl+B, collapses it to icons. The app remembers the choice. The bottom bar is hidden, so the menu sheet does not open.
+From 1024 px there is no top bar. The sidebar on the left has the logo, the pages, the Settings group, Refresh, GitHub and your name with Log out. The arrow button next to the logo, or Cmd+B or Ctrl+B, collapses it to icons. The app remembers the choice. The bottom bar is hidden, so the menu sheet does not open.
 
 On a wider screen, the Sessions list, the Instances page and the Nodes page use a column of up to 1536 px. Their cards are in columns. The number of columns follows the width of the list:
 
@@ -30,7 +30,9 @@ On a wider screen, the Sessions list, the Instances page and the Nodes page use 
 
 All cards in a row have the same height, and the buttons of each card are on its bottom edge. The other pages, and the page of one session, keep a column of 720 px.
 
-The bar at the bottom has three buttons: Sessions, the Menu button in the middle, and Instances. The menu opens a sheet with these entries: Sessions, Instances, Nodes, Updates, Appearance, SSH access (for an admin only), a link to the GitHub repository, and Log out with your name.
+The bar at the bottom has three buttons: Sessions, the Menu button in the middle, and Instances. The menu opens a sheet with these entries: Sessions, Instances, Nodes, Updates, Access requests (for an admin only), the Settings group, a link to the GitHub repository, and Log out with your name.
+
+Settings opens and closes a group with three entries: Appearance, Notifications and SSH access. Only an admin sees Notifications and SSH access. The group is open when one of its pages shows. In the sidebar that is collapsed to icons, Settings opens Appearance.
 
 <img src="images/screens/menu.png" alt="The menu sheet" width="300">
 
@@ -464,22 +466,26 @@ The Nodes page shows one card for each host:
 - Update updates that node. Read [Updates](updates.md).
 - Show instances opens the Instances view for that host only. The title reads "Instances on <host>" and there is no node filter. The node filter of the other views does not change. A host that is not running shows a disabled Unavailable button.
 
+## Access requests
+
+An admin sees the entry Access requests in the menu. A badge on the entry counts the SSH and sudo requests that wait for you. The menu reads them every 15 seconds.
+
+An admin first sees the card Sudo requests, only while a sudo request waits. Each row shows the node, the instance, the reason and the time left. Open goes to the authentik page, where you read the command and approve it. The page never shows the command. Deny ends the request. The notification of a sudo request has the same Open and Deny buttons.
+
+Below the card, under SSH requests, each SSH request shows the target, the node, the instance and the time. A pending request has Approve and Deny buttons. An active grant has a Revoke button. While the page is open, the SSH requests refresh every 5 seconds. The Sudo requests card refreshes every 5 seconds while it shows a request. If SSH access is not set up, the page shows a button that opens the setup.
+
 ## SSH access
 
-An admin sees the entry SSH access in the menu. A badge on the entry counts the requests that wait for you. Read [SSH delegation](ssh-delegation.md) for the whole setup.
+An admin opens SSH access from Settings in the menu. Read [SSH delegation](ssh-delegation.md) for the whole setup.
 
-On the first visit, the page asks you to choose an unlock method, a passkey or a passphrase. It then shows the recovery code once. After the setup, the page groups its parts in sections that open and close. A tap on the header of a section opens or closes it. The browser remembers which sections you opened or closed. On the first visit, Access requests and Targets are open. Nodes and Settings are closed. The sections are, in this order:
+On the first visit, the page asks you to choose an unlock method, a passkey or a passphrase. It then shows the recovery code once. After the setup, the top of the page shows the unlock method, the button Check my passkey and the recovery button. The recovery button is Lost your passkey? Recover. With a passphrase, it is Forgot your passphrase? Recover. Read [SSH delegation](ssh-delegation.md#recover-with-the-recovery-code).
 
-- Access requests. An admin first sees the card Sudo requests, only while a sudo request waits. Each row shows the node, the instance, the reason and the time left. Open goes to the authentik page, where you read the command and approve it. The page never shows the command. Deny ends the request. The notification of a sudo request has the same Open and Deny buttons. Below the card, each SSH request shows the target, the node, the instance and the time. A pending request has Approve and Deny buttons. An active grant has a Revoke button. While Access requests is open, the SSH requests refresh every 5 seconds. The Sudo requests card refreshes every 5 seconds while it shows a request. For an admin, the page also reads the sudo requests every 15 seconds while it is open, also when there are none. A new sudo request then opens Access requests. The header shows a badge with the number of pending requests, sudo requests included.
+Below them are two sections that open and close: Targets and Nodes. The browser remembers which sections you opened or closed. On the first visit, Targets is open and Nodes is closed.
+
 - Targets. Each target shows its state: `draft`, `ready` or `disabled`. The buttons are Continue setup, Disable, Enable, Edit nodes and Retire. Edit nodes needs the `admin` role. It lists the nodes with access turned on. After you press Save, an external target without a provisioner shows the new key line with a Copy button. Install it in place of the old line. A `dropbear` target is an exception: its line has no address limit, so the page says that the line stays the same. A managed target gets the new line from the hub. A target with a provisioner waits for your approval. Read [Provisioner key and maintenance](#provisioner-key-and-maintenance). A retire deletes the target. A notice then tells what happened to the key line on the machine.
   - Add target. This opens a wizard with these steps: the form, the key, the host key, the install and the test. The form has an optional Key file field for a managed target of the type `linux` or `synology`. For `linux`, an empty field gives `authorized_keys.claude-rc`. Type `authorized_keys` to use the main file. For `synology`, an empty field gives `authorized_keys`. On the Test step, the wizard can show a note about the sshd check. Read [SSH delegation](ssh-delegation.md#keys-that-a-job-overwrites).
 - Nodes. A switch turns SSH access on for a node. Enter the source address that targets see when the node connects.
-- Settings. It holds the switch Notify this device, the button Check my passkey and the recovery button, in this order.
-  - Lost your passkey? Recover. This button starts a recovery with the recovery code. With a passphrase, the button is Forgot your passphrase? Recover. Read [SSH delegation](ssh-delegation.md#recover-with-the-recovery-code).
-
-A section opens by itself when it needs you, also when you closed it before. A new pending request opens Access requests. A link to a target, for example from a notification or from the command line, opens Targets. When targets wait for a re-lock, a banner above the sections names how many. Its button opens the recovery flow.
-
-The switch Notify this device is for admins. If you turn it on, the browser asks for permission to show notifications. The hub then sends a push message to this device for each new request. If you turn it off, the hub forgets the device. The switch is hidden if the browser cannot do push. If the permission is blocked, the page tells you to allow notifications for the site in the browser settings. Before the setup, the switch is above the setup form. Read [SSH delegation](ssh-delegation.md#notifications).
+A link to a target, for example from the command line, opens Targets. When targets wait for a re-lock, a banner above the sections names how many. Its button opens the recovery flow.
 
 Approve opens a sheet. The sheet shows the node, the instance, the target, the account and a warning about the power of the account. The instance name is a claim of the session. Set the minutes, from 1 to 480, and unlock with your passkey or passphrase.
 
@@ -492,7 +498,7 @@ The page cannot install the provisioner, because the install needs your own key.
 A change of nodes, a retire and Reinstall key line start a maintenance request. These parts of the page change for it:
 
 - The target card shows a box with the text Waiting for your approval and the action. The box has an Approve button. The text says that nothing changed yet. Edit nodes, Reinstall key line and Retire are hidden while a request waits.
-- In Access requests, a maintenance request has the badge `maintenance` and the action in place of the instance.
+- On Access requests, a maintenance request has the badge `maintenance` and the action in place of the instance.
 - The approve sheet is titled Approve SSH maintenance. It names the target and the action, and it has no field for the minutes. For a change of nodes, it shows the old and the new list with their addresses.
 - The sheet warns: "It uses the provisioner key, not the key of a session. The change runs as soon as you approve." For a router, it says that the router does not limit the key by address. Your approval is the control.
 - You unlock with your passkey or passphrase, as for any grant. The passkey opens the provisioner key and not the main key.
@@ -511,11 +517,15 @@ If the removal failed, a retire notice names both lines that end with `claude-rc
 
 A link with `provisioner=1` opens the card that makes the provisioner key. If you use a passkey, the command prints this link.
 
-If a target has a pending maintenance request, the link `/ssh?target=<id>` opens its approve sheet. The command prints this link for a passkey approval. Without such a request, the link opens the wizard.
+If a target has a pending maintenance request, the link `/settings/ssh?target=<id>` opens its approve sheet. The command prints this link for a passkey approval. Without such a request, the link opens the wizard.
 
 When a recovery needs a re-lock, a provisioner key is a second row for the target. The hub refuses a maintenance request for the target until you re-lock both keys.
 
 Only an `admin` can use this page.
+
+## Notifications
+
+Open Notifications from Settings in the menu. The switch Notify this device is for admins. If you turn it on, the browser asks for permission to show notifications. The hub then sends a push message to this device for each new request. If you turn it off, the hub forgets the device. If the browser cannot do push, the page says so. If the permission is blocked, the page tells you to allow notifications for the site in the browser settings. Read [SSH delegation](ssh-delegation.md#notifications).
 
 ## Updates
 
