@@ -19,12 +19,12 @@ export interface BackgroundTargetFolder {
 export async function backgroundPids(
   targets: BackgroundTargetFolder[],
   deps: { fs?: TranscriptFs; proc?: ProcReads; alive?: (pid: number) => boolean } = {},
-): Promise<Map<string, number[]>> {
+): Promise<Map<string, { pid: number; procStart?: string }[]>> {
   const fs = deps.fs ?? defaultTranscriptFs;
-  const homes = new Map<string, Promise<{ sessionId: string; pid: number }[]>>();
+  const homes = new Map<string, Promise<{ sessionId: string; pid: number; procStart?: string }[]>>();
   const sessions = new Set<string>();
   const pids = new Set<number>();
-  const out = new Map<string, number[]>();
+  const out = new Map<string, { pid: number; procStart?: string }[]>();
 
   for (const target of [...targets].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))) {
     let running = homes.get(target.home);
@@ -34,13 +34,14 @@ export async function backgroundPids(
       homes.set(target.home, running);
     }
 
-    for (const { sessionId, pid } of await running) {
+    for (const { sessionId, ...proc } of await running) {
+      const { pid } = proc;
       if (sessions.has(sessionId) || pids.has(pid)) continue;
       const found = await scan({ home: target.home, path: target.path, fs, only: sessionId }).catch(() => []);
       if (found.length === 0) continue;
       sessions.add(sessionId);
       pids.add(pid);
-      out.set(target.id, [...(out.get(target.id) ?? []), pid]);
+      out.set(target.id, [...(out.get(target.id) ?? []), proc]);
     }
   }
 

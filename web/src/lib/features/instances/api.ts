@@ -40,16 +40,23 @@ export type Instance = {
 
 /** The time of the last read of the list of each host, by the clock of its node. A pushed list that is older is dropped. */
 export const lastReadAt = new Map<string, string>();
+/** The last list that the stream applied for each host, with the time of its scan. */
+export const pushedLists = new Map<string, { scannedAt: string; instances: Instance[] }>();
 /** The hosts whose node is too old to push its list. Only their lists are polled. */
 export const unsupportedHosts = new Set<string>();
 
 export type StartOpts = { user?: string; addTrust?: boolean; createSession?: boolean; spawnMode?: SpawnMode };
 
-export const listInstances = (host: string) =>
-  request<Instance[]>("GET", `${hostUrl(host)}/instances`, undefined, (res) => {
-    const readAt = res.headers?.get("x-instances-read-at");
+export async function listInstances(host: string): Promise<Instance[]> {
+  let readAt: string | null | undefined;
+  const list = await request<Instance[]>("GET", `${hostUrl(host)}/instances`, undefined, (res) => {
+    readAt = res.headers?.get("x-instances-read-at");
     if (readAt) lastReadAt.set(host, readAt);
   });
+  // A list that the node scanned after this read started is newer: the node will not send it again.
+  const pushed = pushedLists.get(host);
+  return readAt && pushed && pushed.scannedAt > readAt ? pushed.instances : list;
+}
 export const startInstance = (host: string, path: string, name?: string, opts?: StartOpts) =>
   request<Instance>("POST", `${hostUrl(host)}/instances`, {
     path,

@@ -386,8 +386,12 @@ export async function listBackgroundProcesses(options: {
   alive?: (pid: number) => boolean;
   proc?: ProcReads;
   host?: HostPlatform;
-}): Promise<{ sessionId: string; pid: number }[]> {
+}): Promise<{ sessionId: string; pid: number; procStart?: string }[]> {
   return [...newest(await liveEntries(options)).values()]
     .filter((entry) => entry.kind === "bg")
-    .map((entry) => ({ sessionId: entry.sessionId, pid: entry.pid }));
+    .map((entry) => ({
+      sessionId: entry.sessionId,
+      pid: entry.pid,
+      ...(entry.procStart === undefined ? {} : { procStart: entry.procStart }),
+    }));
 }
