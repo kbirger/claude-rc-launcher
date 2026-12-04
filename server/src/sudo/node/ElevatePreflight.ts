@@ -71,6 +71,14 @@ export function readsSudoersDir(text: string): boolean {
   return text.split("\n").some((line) => INCLUDE_RE.test(line.trim()));
 }
 
+/** Why this sudo cannot be used, or `undefined` when it is new enough. */
+function sudoVersionProblem(version: SudoVersion | undefined): string | undefined {
+  if (!version) return "sudo is not installed, or `sudo -V` gives no version of sudo or sudo-rs";
+  const minimum = version.kind === "sudo-rs" ? MIN_SUDO_RS : MIN_SUDO;
+  if (compare(version.version, minimum) >= 0) return undefined;
+  return `${version.kind} ${version.version.join(".")} is too old: ${version.kind} ${minimum.join(".")} or later is needed`;
+}
+
 /** The passwd entries: name and primary group id. */
 function passwdEntries(text: string): Map<string, string> {
   const entries = new Map<string, string>();
@@ -99,33 +107,18 @@ export class ElevatePreflight {
    */
   async checkSystem(accounts: PreflightAccounts): Promise<SudoVersion> {
     const problems: string[] = [];
-    const cpu = this.machine.arch();
-    if (cpu !== "x64" && cpu !== "arm64")
-      problems.push(`the CPU architecture ${cpu} has no helper build (x64 or arm64)`);
+    const cpuProblem = this.cpuProblem();
+    if (cpuProblem) problems.push(cpuProblem);
 
     const version = parseSudoVersion((await this.machine.sudoVersion()) ?? "");
-    const minimum = version?.kind === "sudo-rs" ? MIN_SUDO_RS : MIN_SUDO;
-    if (!version) problems.push("sudo is not installed, or `sudo -V` gives no version of sudo or sudo-rs");
-    else if (compare(version.version, minimum) < 0)
-      problems.push(
-        `${version.kind} ${version.version.join(".")} is too old: ${version.kind} ${minimum.join(".")} or later is needed`,
-      );
+    const sudoProblem = sudoVersionProblem(version);
+    if (sudoProblem) problems.push(sudoProblem);
 
     if (!this.machine.hasVisudo()) problems.push("visudo is not installed, so the sudoers file cannot be checked");
-
-    if (!(await this.machine.isSocket(LOG_SOCKET))) {
-      problems.push(
-        `${LOG_SOCKET} is not a socket, and the helper refuses to run a command without its audit line. Run systemd-journald or a syslog daemon`,
-      );
-    }
-
-    await this.checkAccounts(accounts, problems);
-
-    for (const folder of WRITTEN) {
-      if (!(await this.machine.writable(folder))) {
-        problems.push(`${folder} cannot be written (a read-only system, such as Fedora Silverblue or NixOS)`);
-      }
-    }
+    const socketProblem = await this.logSocketProblem();
+    if (socketProblem) problems.push(socketProblem);
+    problems.push(...(await this.accountProblems(accounts)));
+    problems.push(...(await this.unwritableFolderProblems()));
 
     if (problems.length > 0 || !version) {
       throw new ElevateError(
@@ -208,7 +201,31 @@ export class ElevatePreflight {
     }
   }
 
-  private async checkAccounts(accounts: PreflightAccounts, problems: string[]): Promise<void> {
+  private cpuProblem(): string | undefined {
+    const cpu = this.machine.arch();
+    if (cpu === "x64" || cpu === "arm64") return undefined;
+    return `the CPU architecture ${cpu} has no helper build (x64 or arm64)`;
+  }
+
+  private async logSocketProblem(): Promise<string | undefined> {
+    if (await this.machine.isSocket(LOG_SOCKET)) return undefined;
+    return `${LOG_SOCKET} is not a socket, and the helper refuses to run a command without its audit line. Run systemd-journald or a syslog daemon`;
+  }
+
+  private async unwritableFolderProblems(): Promise<string[]> {
+    const problems: string[] = [];
+
+    for (const folder of WRITTEN) {
+      if (!(await this.machine.writable(folder))) {
+        problems.push(`${folder} cannot be written (a read-only system, such as Fedora Silverblue or NixOS)`);
+      }
+    }
+
+    return problems;
+  }
+
+  private async accountProblems(accounts: PreflightAccounts): Promise<string[]> {
+    const problems: string[] = [];
     const passwd = passwdEntries(decode(await this.machine.readFile(PASSWD)));
     const groups = groupIds(decode(await this.machine.readFile(GROUP)));
     const hint = "the helper reads only /etc/passwd and /etc/group, so LDAP or sssd accounts do not work";
@@ -223,5 +240,7 @@ export class ElevatePreflight {
       else if (!groups.has(gid))
         problems.push(`the group ${gid} of the run-as user ${name} is not in ${GROUP} (${hint})`);
     }
+
+    return problems;
   }
 }

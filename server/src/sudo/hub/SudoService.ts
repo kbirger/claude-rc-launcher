@@ -70,6 +70,25 @@ function expOf(nonce: string): number | undefined {
   }
 }
 
+interface SudoRequestFields {
+  instanceId: string;
+  nonce: string;
+  /** The expiry of the request, in seconds. */
+  exp: number;
+  reason?: string;
+}
+
+/** Reads the fields of a `sudo.request`. `undefined` when a field is missing or the life of the request is wrong. */
+function readRequestFields(data: Record<string, unknown>, nowSeconds: number): SudoRequestFields | undefined {
+  const { instanceId, nonce } = data;
+  if (typeof instanceId !== "string" || typeof nonce !== "string") return undefined;
+  const exp = expOf(nonce);
+  if (exp === undefined || exp <= nowSeconds || exp > nowSeconds + MAX_LIFE_SECONDS) return undefined;
+  const reason =
+    typeof data.reason === "string" && data.reason !== "" ? plain(data.reason, MAX_REASON_CHARS) : undefined;
+  return { instanceId, nonce, exp, ...(reason ? { reason } : {}) };
+}
+
 export class SudoService {
   private readonly pending = new SudoPending();
   private readonly now: () => number;
@@ -143,8 +162,23 @@ export class SudoService {
     const { oidc } = this.deps;
     if (!state || !entry || !oidc || entry.claimed || entry.pending.link === "") return { ok: false, error: UNKNOWN };
     entry.claimed = true;
-    let token: string | undefined;
+    const token = await this.exchangeIdToken(entry, oidc, url);
 
+    if (!token) {
+      await this.end(entry, SIGN_IN_FAILED);
+      return { ok: false, error: SIGN_IN_FAILED };
+    }
+
+    if (!this.pending.get(state)) return { ok: false, error: UNKNOWN };
+    return this.giveTicket(entry, token);
+  }
+
+  /** Exchanges the code of the callback for the ID token. `undefined` when the exchange fails. */
+  private async exchangeIdToken(
+    entry: SudoEntry,
+    oidc: NonNullable<SudoServiceDeps["oidc"]>,
+    url: URL,
+  ): Promise<string | undefined> {
     try {
       // openid-client takes the redirect_uri of the token request from this URL. Behind a proxy the request URL has
       // another origin, so the URL is the configured redirect address with the query of the request.
@@ -155,19 +189,17 @@ export class SudoService {
         expectedNonce: entry.nonce,
         pkceCodeVerifier: entry.codeVerifier,
       });
-      token = tokens.id_token;
+      return tokens.id_token;
     } catch (error) {
       this.note(
         `exchange id=${logToken(entry.pending.id)} failed=${logToken(error instanceof Error ? error.name : "error")}`,
       );
+      return undefined;
     }
+  }
 
-    if (!token) {
-      await this.end(entry, SIGN_IN_FAILED);
-      return { ok: false, error: SIGN_IN_FAILED };
-    }
-
-    if (!this.pending.get(state)) return { ok: false, error: UNKNOWN };
+  /** Gives the ID token to the node and ends the request by the answer. */
+  private async giveTicket(entry: SudoEntry, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
     const result = await this.post(entry.pending, "ticket", { token });
 
     if (result === "ok") {
@@ -203,24 +235,20 @@ export class SudoService {
       return;
     }
 
-    const { instanceId, nonce } = data;
-    const exp = typeof nonce === "string" ? expOf(nonce) : undefined;
-    const nowSeconds = this.now() / 1000;
+    const fields = readRequestFields(data, this.now() / 1000);
 
-    if (
-      typeof instanceId !== "string" ||
-      typeof nonce !== "string" ||
-      exp === undefined ||
-      exp <= nowSeconds ||
-      exp > nowSeconds + MAX_LIFE_SECONDS
-    ) {
+    if (!fields) {
       await this.refuse(hostId, requestId, NOT_VALID);
       return;
     }
 
     if (this.pending.find(hostId, requestId)) return;
-    const reason =
-      typeof data.reason === "string" && data.reason !== "" ? plain(data.reason, MAX_REASON_CHARS) : undefined;
+    const entry = this.addEntry(hostId, requestId, fields);
+    await this.prepare(entry, oidc);
+  }
+
+  /** Adds a request to the list and starts its expiry timer. */
+  private addEntry(hostId: string, requestId: string, fields: SudoRequestFields): SudoEntry {
     const id = this.newId();
 
     const entry: SudoEntry = {
@@ -228,14 +256,14 @@ export class SudoService {
         id,
         nodeId: hostId,
         requestId,
-        instanceId,
-        ...(reason ? { reason } : {}),
+        instanceId: fields.instanceId,
+        ...(fields.reason ? { reason: fields.reason } : {}),
         createdAt: this.now(),
-        expiresAt: exp * 1000,
+        expiresAt: fields.exp * 1000,
         link: "",
       },
       codeVerifier: client.randomPKCECodeVerifier(),
-      nonce,
+      nonce: fields.nonce,
       pushed: false,
       claimed: false,
     };
@@ -246,8 +274,8 @@ export class SudoService {
       },
       Math.max(0, entry.pending.expiresAt - this.now()),
     );
-    this.note(`new id=${logToken(id)} node=${logToken(hostId)} instance=${logToken(instanceId)}`);
-    await this.prepare(entry, oidc);
+    this.note(`new id=${logToken(id)} node=${logToken(hostId)} instance=${logToken(fields.instanceId)}`);
+    return entry;
   }
 
   /** Makes the link, gives it to the node, then sends the push. Each step checks that the entry still exists. */

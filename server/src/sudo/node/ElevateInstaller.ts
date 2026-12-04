@@ -158,6 +158,66 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const unique = (items: string[]): string[] => [...new Set(items)];
 
+/** The jwks address of the discovery document. It must be an https address on the host of the issuer, with no login. */
+function requireIssuerJwksUrl(uri: unknown, issuer: string, discoveryUrl: string): URL {
+  const issuerHost = new URL(issuer).host;
+  let jwksUrl: URL | undefined;
+
+  try {
+    jwksUrl = typeof uri === "string" ? new URL(uri) : undefined;
+  } catch {
+    jwksUrl = undefined;
+  }
+
+  if (jwksUrl?.protocol !== "https:" || jwksUrl.host !== issuerHost || jwksUrl.username || jwksUrl.password) {
+    throw new ElevateError(`the jwks_uri of ${discoveryUrl} is not an https address on ${issuerHost}`);
+  }
+
+  return jwksUrl;
+}
+
+/** The files that `status` checks: path, mode and type. */
+const EXPECTED_FILES: [string, number, "file" | "dir"][] = [
+  [ELEVATE_HELPER_PATH, HELPER_MODE, "file"],
+  [ELEVATE_CONFIG_PATH, CONFIG_MODE, "file"],
+  [ELEVATE_STATE_DIR, STATE_MODE, "dir"],
+  [ELEVATE_SUDOERS_PATH, SUDOERS_MODE, "file"],
+];
+
+interface CheckedElevateOptions {
+  issuer: string;
+  clientId: string;
+  node: string;
+  users: string[];
+  approvers: string[];
+  runAs: string[];
+}
+
+function requireSomeEntries(users: string[], approvers: string[], runAs: string[]): void {
+  if (users.length === 0) throw new ElevateError("at least one session user is needed");
+  if (approvers.length === 0) throw new ElevateError("at least one approver is needed");
+  if (runAs.length === 0) throw new ElevateError("at least one run-as user is needed");
+}
+
+function requireApprovers(approvers: string[]): void {
+  for (const name of approvers) {
+    if (name.length > MAX_APPROVER || !APPROVER_RE.test(name)) {
+      throw new ElevateError(
+        `the approver ${JSON.stringify(name)} is not valid: use letters, digits and . _ @ + - only, up to ${MAX_APPROVER} characters`,
+      );
+    }
+  }
+}
+
+/** A name that goes into a file: letters, digits and . _ - only, up to `max` characters. */
+function requireWord(value: string, label: string, max: number): void {
+  if (value.length > max || !WORD_RE.test(value)) {
+    throw new ElevateError(
+      `the ${label} ${JSON.stringify(value)} is not valid: use letters, digits and . _ - only, up to ${max} characters`,
+    );
+  }
+}
+
 /** Writes, removes and checks the node files. */
 export class ElevateInstaller {
   private readonly version: string;
@@ -217,45 +277,45 @@ export class ElevateInstaller {
 
   /** Reads the files. It changes nothing. `visudo -c` needs root, so another user skips it. */
   async status(): Promise<ElevateStatus> {
-    const expected: [string, number, "file" | "dir"][] = [
-      [ELEVATE_HELPER_PATH, HELPER_MODE, "file"],
-      [ELEVATE_CONFIG_PATH, CONFIG_MODE, "file"],
-      [ELEVATE_STATE_DIR, STATE_MODE, "dir"],
-      [ELEVATE_SUDOERS_PATH, SUDOERS_MODE, "file"],
-    ];
-
     const files: FileStatus[] = [];
     let ok = true;
 
-    for (const [path, mode, kind] of expected) {
-      const stat = await this.machine.stat(path);
-
-      if (!stat) {
-        files.push({ path, expected: mode, state: "missing" });
-        ok = false;
-        continue;
-      }
-
-      const actual = stat.mode & 0o777;
-      const owner = stat.uid === 0 ? "root" : `uid ${stat.uid}`;
-      const wrongType = stat.kind === kind ? undefined : wrongTypeText(stat.kind, kind);
-      files.push({ path, expected: mode, state: { mode: actual, owner, ...(wrongType ? { wrongType } : {}) } });
-      if (actual !== mode || stat.uid !== 0 || stat.kind !== kind) ok = false;
+    for (const [path, mode, kind] of EXPECTED_FILES) {
+      const checked = await this.checkFile(path, mode, kind);
+      files.push(checked.file);
+      ok = ok && checked.ok;
     }
 
     const status: ElevateStatus = { files, visudo: "skipped", sudoersDir: "skipped", ok };
     await this.readConfig(status);
-
-    if (this.machine.isRoot()) {
-      const result = await this.machine.visudo();
-      status.visudo = result.code === 0 ? "ok" : "failed";
-      if (result.code !== 0) status.ok = false;
-      const sudoers = await this.machine.readFile(SUDOERS_PATH);
-      status.sudoersDir = sudoers && readsSudoersDir(new TextDecoder().decode(sudoers)) ? "yes" : "no";
-      if (status.sudoersDir === "no") status.ok = false;
-    }
-
+    if (this.machine.isRoot()) await this.checkSudoers(status);
     return status;
+  }
+
+  /** The mode, owner and type of one file. `ok` is true when all three are as expected. */
+  private async checkFile(
+    path: string,
+    mode: number,
+    kind: "file" | "dir",
+  ): Promise<{ file: FileStatus; ok: boolean }> {
+    const stat = await this.machine.stat(path);
+    if (!stat) return { file: { path, expected: mode, state: "missing" }, ok: false };
+
+    const actual = stat.mode & 0o777;
+    const owner = stat.uid === 0 ? "root" : `uid ${stat.uid}`;
+    const wrongType = stat.kind === kind ? undefined : wrongTypeText(stat.kind, kind);
+    const state = { mode: actual, owner, ...(wrongType ? { wrongType } : {}) };
+    return { file: { path, expected: mode, state }, ok: actual === mode && stat.uid === 0 && stat.kind === kind };
+  }
+
+  /** Runs `visudo -c` and checks that /etc/sudoers reads /etc/sudoers.d. Only root can do both. */
+  private async checkSudoers(status: ElevateStatus): Promise<void> {
+    const result = await this.machine.visudo();
+    status.visudo = result.code === 0 ? "ok" : "failed";
+    if (result.code !== 0) status.ok = false;
+    const sudoers = await this.machine.readFile(SUDOERS_PATH);
+    status.sudoersDir = sudoers && readsSudoersDir(new TextDecoder().decode(sudoers)) ? "yes" : "no";
+    if (status.sudoersDir === "no") status.ok = false;
   }
 
   private async readConfig(status: ElevateStatus): Promise<void> {
@@ -284,45 +344,19 @@ export class ElevateInstaller {
   }
 
   /** Checks every value that goes into a file. Nothing is read or written before this passes. */
-  private checkOptions(options: ElevateInstallOptions): {
-    issuer: string;
-    clientId: string;
-    node: string;
-    users: string[];
-    approvers: string[];
-    runAs: string[];
-  } {
+  private checkOptions(options: ElevateInstallOptions): CheckedElevateOptions {
     const users = unique(options.users);
     const approvers = unique(options.approvers);
     const runAs = unique(options.runAs ?? ["root"]);
-    if (users.length === 0) throw new ElevateError("at least one session user is needed");
-    if (approvers.length === 0) throw new ElevateError("at least one approver is needed");
-    if (runAs.length === 0) throw new ElevateError("at least one run-as user is needed");
+    requireSomeEntries(users, approvers, runAs);
 
     for (const name of users) requireAccount(name, "session user");
     for (const name of runAs) requireAccount(name, "run-as user");
-
-    for (const name of approvers) {
-      if (name.length > MAX_APPROVER || !APPROVER_RE.test(name)) {
-        throw new ElevateError(
-          `the approver ${JSON.stringify(name)} is not valid: use letters, digits and . _ @ + - only, up to ${MAX_APPROVER} characters`,
-        );
-      }
-    }
+    requireApprovers(approvers);
 
     const node = options.nodeName ?? this.machine.hostname();
-
-    if (node.length > 64 || !WORD_RE.test(node)) {
-      throw new ElevateError(
-        `the node name ${JSON.stringify(node)} is not valid: use letters, digits and . _ - only, up to 64 characters`,
-      );
-    }
-
-    if (options.clientId.length > 128 || !WORD_RE.test(options.clientId)) {
-      throw new ElevateError(
-        `the client id ${JSON.stringify(options.clientId)} is not valid: use letters, digits and . _ - only, up to 128 characters`,
-      );
-    }
+    requireWord(node, "node name", 64);
+    requireWord(options.clientId, "client id", 128);
 
     return { issuer: requireIssuer(options.issuer), clientId: options.clientId, node, users, approvers, runAs };
   }
@@ -381,20 +415,26 @@ export class ElevateInstaller {
 
   /** The one signing key: from a file, or from the issuer over https. */
   private async getKey(issuer: string, file: string | undefined): Promise<Jwk> {
-    if (file !== undefined) {
-      const data = await this.machine.readFile(file);
-      if (data === undefined) throw new ElevateError(`cannot read the key file ${file}`);
-      let parsed: unknown;
+    if (file !== undefined) return this.readKeyFile(file);
+    return this.fetchIssuerKey(issuer);
+  }
 
-      try {
-        parsed = JSON.parse(new TextDecoder().decode(data));
-      } catch (error) {
-        throw new ElevateError(`the key file ${file} is not JSON: ${(error as Error).message}`);
-      }
+  private async readKeyFile(file: string): Promise<Jwk> {
+    const data = await this.machine.readFile(file);
+    if (data === undefined) throw new ElevateError(`cannot read the key file ${file}`);
+    let parsed: unknown;
 
-      return pickKey(isRecord(parsed) && Array.isArray(parsed.keys) ? parsed.keys : [parsed]);
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(data));
+    } catch (error) {
+      throw new ElevateError(`the key file ${file} is not JSON: ${(error as Error).message}`);
     }
 
+    return pickKey(isRecord(parsed) && Array.isArray(parsed.keys) ? parsed.keys : [parsed]);
+  }
+
+  /** Reads the discovery document of the issuer, then the key set that it points to. */
+  private async fetchIssuerKey(issuer: string): Promise<Jwk> {
     const discoveryUrl = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
     const discovery = await this.getJson(discoveryUrl);
     const claimed = isRecord(discovery) ? discovery.issuer : undefined;
@@ -406,20 +446,7 @@ export class ElevateInstaller {
       );
     }
 
-    const uri = isRecord(discovery) ? discovery.jwks_uri : undefined;
-    const issuerHost = new URL(issuer).host;
-    let jwksUrl: URL | undefined;
-
-    try {
-      jwksUrl = typeof uri === "string" ? new URL(uri) : undefined;
-    } catch {
-      jwksUrl = undefined;
-    }
-
-    if (jwksUrl?.protocol !== "https:" || jwksUrl.host !== issuerHost || jwksUrl.username || jwksUrl.password) {
-      throw new ElevateError(`the jwks_uri of ${discoveryUrl} is not an https address on ${issuerHost}`);
-    }
-
+    const jwksUrl = requireIssuerJwksUrl(isRecord(discovery) ? discovery.jwks_uri : undefined, issuer, discoveryUrl);
     const jwks = await this.getJson(jwksUrl.href);
     return pickKey(isRecord(jwks) && Array.isArray(jwks.keys) ? jwks.keys : []);
   }

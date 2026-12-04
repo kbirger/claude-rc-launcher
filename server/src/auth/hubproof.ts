@@ -8,6 +8,7 @@ import {
   importPKCS8,
   jwtVerify,
 } from "jose";
+import type { JWTPayload } from "jose";
 import { X509Certificate, createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -146,56 +147,90 @@ export function createProofVerifier(options: {
     byKid.set(kid, importJWK({ kty: "OKP", crv: "Ed25519", x: key }, "EdDSA"));
   }
 
-  const seen = new Map<string, number>(); // jti -> exp (seconds)
+  const acceptOnce = createReplayGuard();
 
   return async (jwt, req) => {
-    // The explicit type lets TypeScript see that a call never returns, so the checks below narrow the claims.
-    const fail: (reason: string, cause?: unknown) => never = (reason, cause) => {
-      throw new ProofError(`invalid hub proof: ${reason}`, { cause });
-    };
-
-    let kid: string | undefined;
-
-    try {
-      kid = decodeProtectedHeader(jwt).kid;
-    } catch (error) {
-      return fail("malformed token", error);
-    }
-
-    const key = kid ? byKid.get(kid) : undefined;
-    if (!key) return fail("unknown key");
-
-    let entry;
-
-    try {
-      ({ payload: entry } = await jwtVerify(jwt, await key, {
-        algorithms: ["EdDSA"],
-        currentDate: new Date(now()),
-        clockTolerance: CLOCK_TOLERANCE_S,
-        requiredClaims: ["exp", "iat"],
-      }));
-    } catch (error) {
-      return fail((error as Error).message, error);
-    }
-
+    const entry = await verifySignedClaims(jwt, byKid, now);
     const nowSeconds = Math.floor(now() / 1000);
-    if (entry.iss !== ISSUER) fail("wrong issuer");
-    if (entry.aud !== options.selfFingerprint) fail("wrong audience");
-    const { exp, iat, jti } = entry;
-    if (exp === undefined || iat === undefined) fail("missing time claims");
-    if (exp - iat > MAX_LIFETIME_S) fail("lifetime too long");
-    if (iat > nowSeconds + CLOCK_TOLERANCE_S) fail("issued in the future");
-    if (entry.htm !== req.method) fail("method mismatch");
-    if (entry.htu !== req.pathAndQuery) fail("path mismatch");
-    if (entry.bh !== sha256Hex(req.body)) fail("body mismatch");
-    if (typeof jti !== "string" || !jti) fail("missing jti");
-
-    for (const [jti, exp] of seen) if (exp + CLOCK_TOLERANCE_S < nowSeconds) seen.delete(jti);
-    if (seen.has(jti)) fail("replayed");
-    seen.set(jti, exp);
-    const str = (value: unknown) => (typeof value === "string" && value ? value.slice(0, ACT_MAX) : undefined);
-    const actSub = str(entry.act_sub);
-    const actRole = str(entry.act_role);
-    return { ...(actSub ? { actSub } : {}), ...(actRole ? { actRole } : {}) };
+    checkAddressing(entry, options.selfFingerprint);
+    const exp = checkLifetime(entry, nowSeconds);
+    checkRequestBinding(entry, req);
+    acceptOnce(requireJti(entry), exp, nowSeconds);
+    return actorOf(entry);
   };
+}
+
+// The explicit return type lets TypeScript see that a call never returns, so the checks narrow the claims.
+function failProof(reason: string, cause?: unknown): never {
+  throw new ProofError(`invalid hub proof: ${reason}`, { cause });
+}
+
+/** Finds the trusted key that signed the token and checks the signature and the time claims. */
+async function verifySignedClaims(jwt: string, byKid: Map<string, Promise<CryptoKey>>, now: () => number) {
+  let kid: string | undefined;
+
+  try {
+    kid = decodeProtectedHeader(jwt).kid;
+  } catch (error) {
+    return failProof("malformed token", error);
+  }
+
+  const key = kid ? byKid.get(kid) : undefined;
+  if (!key) return failProof("unknown key");
+
+  try {
+    const { payload } = await jwtVerify(jwt, await key, {
+      algorithms: ["EdDSA"],
+      currentDate: new Date(now()),
+      clockTolerance: CLOCK_TOLERANCE_S,
+      requiredClaims: ["exp", "iat"],
+    });
+    return payload;
+  } catch (error) {
+    return failProof((error as Error).message, error);
+  }
+}
+
+function checkAddressing(entry: JWTPayload, selfFingerprint: string): void {
+  if (entry.iss !== ISSUER) failProof("wrong issuer");
+  if (entry.aud !== selfFingerprint) failProof("wrong audience");
+}
+
+/** Checks the lifetime of the proof against the clock. Returns the expiry in seconds. */
+function checkLifetime(entry: JWTPayload, nowSeconds: number): number {
+  const { exp, iat } = entry;
+  if (exp === undefined || iat === undefined) return failProof("missing time claims");
+  if (exp - iat > MAX_LIFETIME_S) failProof("lifetime too long");
+  if (iat > nowSeconds + CLOCK_TOLERANCE_S) failProof("issued in the future");
+  return exp;
+}
+
+function checkRequestBinding(entry: JWTPayload, req: ProofRequest): void {
+  if (entry.htm !== req.method) failProof("method mismatch");
+  if (entry.htu !== req.pathAndQuery) failProof("path mismatch");
+  if (entry.bh !== sha256Hex(req.body)) failProof("body mismatch");
+}
+
+function requireJti(entry: JWTPayload): string {
+  const { jti } = entry;
+  if (typeof jti !== "string" || !jti) return failProof("missing jti");
+  return jti;
+}
+
+/** Remembers each `jti` until it expires. A second use of the same `jti` is refused. */
+function createReplayGuard(): (jti: string, exp: number, nowSeconds: number) => void {
+  const seen = new Map<string, number>(); // jti -> exp (seconds)
+
+  return (jti, exp, nowSeconds) => {
+    for (const [oldJti, oldExp] of seen) if (oldExp + CLOCK_TOLERANCE_S < nowSeconds) seen.delete(oldJti);
+    if (seen.has(jti)) failProof("replayed");
+    seen.set(jti, exp);
+  };
+}
+
+function actorOf(entry: JWTPayload): ProofActor {
+  const str = (value: unknown) => (typeof value === "string" && value ? value.slice(0, ACT_MAX) : undefined);
+  const actSub = str(entry.act_sub);
+  const actRole = str(entry.act_role);
+  return { ...(actSub ? { actSub } : {}), ...(actRole ? { actRole } : {}) };
 }

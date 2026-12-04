@@ -57,6 +57,19 @@ function isSubscription(value: unknown): value is PushSubscriptionJson {
   );
 }
 
+/** Reads the subscriptions file. Text that is too big or has the wrong shape gives no subscriptions. Throws on invalid JSON. */
+function subscriptionsFromText(text: string): Map<string, PushSubscriptionJson[]> {
+  const subs = new Map<string, PushSubscriptionJson[]>();
+  const parsed: unknown = text.length > MAX_BYTES ? undefined : JSON.parse(text);
+  if (!isRecord(parsed) || parsed.version !== VERSION || !isRecord(parsed.subscriptions)) return subs;
+
+  for (const [user, list] of Object.entries(parsed.subscriptions)) {
+    if (Array.isArray(list)) subs.set(user, list.filter(isSubscription).slice(-MAX_PER_USER));
+  }
+
+  return subs;
+}
+
 /** The default transport: `web-push` encrypts the payload (aes128gcm) and signs the VAPID header. */
 const defaultTransport: PushTransport = async (sub, payload, vapid, options) => {
   try {
@@ -237,23 +250,17 @@ export class PushService {
   /** The subscriptions in memory. The first call reads the file. A file that is missing, too big or not valid is empty. */
   private loadSubs(): Map<string, PushSubscriptionJson[]> {
     if (this.subs) return this.subs;
-    const subs = new Map<string, PushSubscriptionJson[]>();
+    this.subs = this.readSubs();
+    return this.subs;
+  }
 
+  private readSubs(): Map<string, PushSubscriptionJson[]> {
     try {
       const text = readFileSync(join(this.dir, "subscriptions.json"), "utf8");
-      const parsed: unknown = text.length > MAX_BYTES ? undefined : JSON.parse(text);
-
-      if (isRecord(parsed) && parsed.version === VERSION && isRecord(parsed.subscriptions)) {
-        for (const [user, list] of Object.entries(parsed.subscriptions)) {
-          if (Array.isArray(list)) subs.set(user, list.filter(isSubscription).slice(-MAX_PER_USER));
-        }
-      }
+      return subscriptionsFromText(text);
     } catch {
-      // missing or not valid: empty
+      return new Map(); // missing or not valid: empty
     }
-
-    this.subs = subs;
-    return subs;
   }
 
   private async saveSubs(subs: Map<string, PushSubscriptionJson[]>): Promise<void> {

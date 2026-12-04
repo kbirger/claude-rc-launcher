@@ -1,4 +1,4 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createProofVerifier, ProofError } from "./hubproof";
 import type { ProofActor } from "./hubproof";
@@ -50,12 +50,14 @@ async function readCapped(stream: ReadableStream<Uint8Array> | null, max: number
   return Buffer.concat(chunks).toString("utf8");
 }
 
+const bodyTooLarge = (context: Context) => context.json({ error: "request body too large" }, 413);
+
 /**
  * Authentication for a node. The Authorization scheme picks the check and there is no fallback:
  * `Hub-Proof <jwt>` is a hub-signed proof for this exact request; `Bearer <secret>` is a shared secret.
  */
 export function nodeAuth(nodeAuthSettings: NodeAuthSettings): MiddlewareHandler {
-  const deny = (context: Parameters<MiddlewareHandler>[0]) => context.json({ error: "unauthorized" }, 401);
+  const deny = (context: Context) => context.json({ error: "unauthorized" }, 401);
   const verifyProof = createProofVerifier({
     keys: nodeAuthSettings.hubKeys,
     selfFingerprint: nodeAuthSettings.selfFingerprint,
@@ -74,37 +76,43 @@ export function nodeAuth(nodeAuthSettings: NodeAuthSettings): MiddlewareHandler 
     console.warn(`hub proof rejected: ${reason}`);
   };
 
+  /** Checks a hub-signed proof for this exact request. Returns the refusal, or undefined when the proof is good. */
+  const checkHubProof = async (context: Context, token: string): Promise<Response | undefined> => {
+    const declared = Number(context.req.header("content-length") ?? 0);
+    if (declared > MAX_BODY_BYTES) return bodyTooLarge(context);
+    const body = await readCapped(context.req.raw.body, MAX_BODY_BYTES);
+    if (body === null) return bodyTooLarge(context);
+    (context.req.bodyCache as Record<string, unknown>).text = Promise.resolve(body); // handlers can still call c.req.text() / c.req.json()
+    const url = new URL(context.req.url);
+    let act: ProofActor;
+
+    try {
+      act = await verifyProof(token, { method: context.req.method, pathAndQuery: url.pathname + url.search, body });
+    } catch (error) {
+      warn(error);
+      return deny(context);
+    }
+
+    context.set("caller" as never, "hub" as never);
+    context.set("act" as never, act as never);
+    return undefined;
+  };
+
+  /** Checks a shared secret. Returns the refusal, or undefined when the secret is known. */
+  const checkSecret = (context: Context, token: string): Response | undefined => {
+    const hash = hashSecret(token);
+    let ok = false;
+    for (const stored of nodeAuthSettings.secretHashes) ok = hexEqual(hash, stored) || ok; // no early exit
+    if (!ok) return deny(context);
+    context.set("caller" as never, "secret" as never);
+    return undefined;
+  };
+
   return async (context, next) => {
     const match = /^(Hub-Proof|Bearer) (\S+)$/.exec(context.req.header("authorization") ?? "");
     if (!match) return deny(context);
-    const token = match[2];
-
-    if (match[1] === "Hub-Proof") {
-      const declared = Number(context.req.header("content-length") ?? 0);
-      if (declared > MAX_BODY_BYTES) return context.json({ error: "request body too large" }, 413);
-      const body = await readCapped(context.req.raw.body, MAX_BODY_BYTES);
-      if (body === null) return context.json({ error: "request body too large" }, 413);
-      (context.req.bodyCache as Record<string, unknown>).text = Promise.resolve(body); // handlers can still call c.req.text() / c.req.json()
-      const url = new URL(context.req.url);
-      let act: ProofActor;
-
-      try {
-        act = await verifyProof(token, { method: context.req.method, pathAndQuery: url.pathname + url.search, body });
-      } catch (error) {
-        warn(error);
-        return deny(context);
-      }
-
-      context.set("caller" as never, "hub" as never);
-      context.set("act" as never, act as never);
-    } else {
-      const hash = hashSecret(token);
-      let ok = false;
-      for (const stored of nodeAuthSettings.secretHashes) ok = hexEqual(hash, stored) || ok; // no early exit
-      if (!ok) return deny(context);
-      context.set("caller" as never, "secret" as never);
-    }
-
+    const refusal = match[1] === "Hub-Proof" ? await checkHubProof(context, match[2]) : checkSecret(context, match[2]);
+    if (refusal) return refusal;
     await next();
   };
 }
