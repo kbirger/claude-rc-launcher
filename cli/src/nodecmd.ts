@@ -135,43 +135,69 @@ export function urlHost(url: string | undefined): string | undefined {
   }
 }
 
+const DNS_NAME_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/;
+const isDnsOrIp = (name: string) => isIP(name) !== 0 || DNS_NAME_RE.test(name);
+const isWildcard = (address: string) => address === "0.0.0.0" || address === "::";
+
+/** The names of `--names`. Every one must be a DNS name or an IP address. */
+function parseNames(text: string | undefined): string[] {
+  const names = csv(text ?? "");
+  const bad = names.find((name) => !isDnsOrIp(name));
+  if (bad)
+    throw new ExitError(
+      `--names has an invalid name: ${JSON.stringify(bad)}. Names are DNS names or IP addresses, separated by commas without spaces`,
+      1,
+    );
+  return names;
+}
+
+/**
+ * Adds what the certificate must cover. The hub will almost always connect to the address that the node binds. It
+ * checks the certificate against the host in --url too, so that host must be listed.
+ */
+function withCertificateNames(names: string[], listen: string, hubHost: string | undefined, usage: string): string[] {
+  const result = [...names];
+  if (isIP(listen) !== 0 && !isWildcard(listen) && !result.includes(listen)) result.push(listen);
+  if (hubHost && isDnsOrIp(hubHost) && !result.some((name) => name.toLowerCase() === hubHost.toLowerCase()))
+    result.push(hubHost);
+  if (result.length === 0)
+    throw new ExitError(
+      `--names is required when --listen is not an IP address: the DNS names and IP addresses of THIS node that the hub will use in --url. ${usage}`,
+      1,
+    );
+  return result;
+}
+
+function parsePortFlag(text: string | undefined): number {
+  const port = text === undefined ? 8443 : Number(text);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new ExitError("--port must be a number from 1 to 65535", 1);
+  return port;
+}
+
+function parseRootsFlag(text: string | undefined): string[] | undefined {
+  if (text === undefined) return undefined;
+  const roots = csv(text);
+  for (const root of roots) if (!isAbs(root)) throw new ExitError(`--roots entries must be absolute paths: ${root}`, 1);
+  return roots;
+}
+
+function checkServiceUser(serviceUser: string | undefined): void {
+  if (serviceUser !== undefined && !/^[a-z_][a-z0-9_-]{0,31}$/.test(serviceUser))
+    throw new ExitError(`--service-user is not a valid user name: ${serviceUser}`, 1);
+}
+
 /**
  * Validates the flags that `node config` and `node setup` share. `hubHost` is the host that the hub will connect to
  * (the host of `--url` in `node setup`). The certificate must cover it, so it is added to the names.
  */
 export function nodeFlags(flags: Flags, usage: string, hubHost?: string): NodeFlags {
   if (!flags.listen) throw new ExitError(`--listen is required: the private address this node binds. ${usage}`, 1);
-  const names = csv(flags.names ?? "");
-  const bad = names.find((name) => !isIP(name) && !/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(name));
-  if (bad)
-    throw new ExitError(
-      `--names has an invalid name: ${JSON.stringify(bad)}. Names are DNS names or IP addresses, separated by commas without spaces`,
-      1,
-    );
-  // The hub will almost always connect to the address that the node binds, so the certificate must cover it.
-  if (isIP(flags.listen) && flags.listen !== "0.0.0.0" && flags.listen !== "::" && !names.includes(flags.listen))
-    names.push(flags.listen);
-  // The same holds for the host in --url: the hub checks the certificate against that name, so it must be listed.
-  if (
-    hubHost &&
-    (isIP(hubHost) || /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(hubHost)) &&
-    !names.some((name) => name.toLowerCase() === hubHost.toLowerCase())
-  )
-    names.push(hubHost);
-  if (names.length === 0)
-    throw new ExitError(
-      `--names is required when --listen is not an IP address: the DNS names and IP addresses of THIS node that the hub will use in --url. ${usage}`,
-      1,
-    );
-  const port = flags.port === undefined ? 8443 : Number(flags.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw new ExitError("--port must be a number from 1 to 65535", 1);
-  const roots = flags.roots === undefined ? undefined : csv(flags.roots);
-  for (const root of roots ?? [])
-    if (!isAbs(root)) throw new ExitError(`--roots entries must be absolute paths: ${root}`, 1);
+  const names = withCertificateNames(parseNames(flags.names), flags.listen, hubHost, usage);
+  const port = parsePortFlag(flags.port);
+  const roots = parseRootsFlag(flags.roots);
   const serviceUser = flags["service-user"];
-  if (serviceUser !== undefined && !/^[a-z_][a-z0-9_-]{0,31}$/.test(serviceUser))
-    throw new ExitError(`--service-user is not a valid user name: ${serviceUser}`, 1);
+  checkServiceUser(serviceUser);
   return {
     listen: flags.listen,
     port,
