@@ -11,3 +11,5 @@ export { statStartTime } from "./live";
 export type { LiveProcess } from "./live";
 export { parseRuleEdit } from "./requests";
 export type { SessionsEvent, SessionsPayload } from "./SessionIndex";
+export { backgroundPids } from "./backgroundpids";
+export type { BackgroundTargetFolder } from "./backgroundpids";

@@ -378,3 +378,16 @@ export async function findSessionProcess(options: {
   if (entry.info.status !== undefined) out.status = entry.info.status;
   return out;
 }
+
+/** The process of each live background session under `home`, one per session id. Same checks as readLiveSessions. */
+export async function listBackgroundProcesses(options: {
+  home: string;
+  fs?: LiveFs;
+  alive?: (pid: number) => boolean;
+  proc?: ProcReads;
+  host?: HostPlatform;
+}): Promise<{ sessionId: string; pid: number }[]> {
+  return [...newest(await liveEntries(options)).values()]
+    .filter((entry) => entry.kind === "bg")
+    .map((entry) => ({ sessionId: entry.sessionId, pid: entry.pid }));
+}
