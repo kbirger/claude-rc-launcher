@@ -13,7 +13,6 @@
   import CodeBlock from "../../shared/ui/CodeBlock.svelte";
   import { untrack } from "svelte";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { ApiError } from "../../shared/http";
   import type { BlockedCall, Layer, NudgeResult } from "./api";
   import {
     blockWarning,
@@ -23,12 +22,12 @@
     NUDGE_LABEL,
     NUDGE_SENT,
     nudgeFailure,
-    RELOAD_MESSAGE,
     scopeBadge,
     scopeWarning,
     summaryOf,
   } from "./format";
   import { addRuleMutation, removeRuleMutation } from "./mutations";
+  import { saveErrorText, saveRule } from "./rulesave";
   import { suggestRules } from "./suggest";
 
   // Confirms one change to one file. Mount it fresh for each change: it reads `initial` and `call` once, when it is created.
@@ -115,28 +114,13 @@
         rule: trimmed,
         expectedHash: layer.hash ?? null,
       };
+      const calls = { add: add.mutateAsync, remove: remove.mutateAsync };
+      const nudged = await saveRule(mode, edit, canNudge && nudge && live === true, calls);
 
-      if (mode === "add") {
-        const asked = canNudge && nudge && live === true;
-        const out = await add.mutateAsync(asked ? { ...edit, nudge: true } : edit);
-
-        // An older node ignores the flag and answers without a `nudge` key.
-        if (out.nudge || asked) {
-          result = out.nudge ?? { sent: false, reason: "unsupported" };
-          return;
-        }
-      } else {
-        await remove.mutateAsync(edit);
-      }
-
-      open = false;
+      if (nudged) result = nudged;
+      else open = false;
     } catch (caught) {
-      error =
-        caught instanceof ApiError && caught.status === 409
-          ? RELOAD_MESSAGE
-          : caught instanceof Error
-            ? caught.message
-            : "The change failed.";
+      error = saveErrorText(caught);
     }
   }
 </script>
