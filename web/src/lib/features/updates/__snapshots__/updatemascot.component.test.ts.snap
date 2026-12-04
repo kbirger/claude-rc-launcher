@@ -1,0 +1,116 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a bounce that is still going when the update ends finishes and returns to float 1`] = `
+[
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=190 hash=fc9b965f",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=192 hash=c45ec3a0",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=181 hash=a686a6fa",
+]
+`;
+
+exports[`a celebration waits until the bouncing crab is back to float 1`] = `
+[
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=192 hash=3320e8c1",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=190 hash=fc9b965f",
+  "calls=1419 rects=1282 transforms=102 styles=#000|#080808|#e97050 alphaKinds=129 hash=9d15b684",
+  "calls=1419 rects=1282 transforms=102 styles=#000|#080808|#e97050 alphaKinds=187 hash=afd0ba4",
+  "calls=1359 rects=1270 transforms=66 styles=#000|#080808|#e97050 alphaKinds=165 hash=a09fc440",
+]
+`;
+
+exports[`a celebration waits until the twirling crab has settled 1`] = `
+[
+  "calls=1257 rects=1256 transforms=0 styles=#000|#080808|#e97050 alphaKinds=249 hash=76422423",
+  "calls=1250 rects=1249 transforms=0 styles=#000|#080808|#e97050 alphaKinds=245 hash=df0e382b",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=154 hash=71c1d86c",
+  "calls=1419 rects=1282 transforms=102 styles=#000|#080808|#e97050 alphaKinds=181 hash=24ddc0c",
+  "calls=1254 rects=1249 transforms=3 styles=#000|#080808|#e97050 alphaKinds=181 hash=411015dc",
+]
+`;
+
+exports[`a crab that failed stands up when the next update starts 1`] = `
+[
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|color-mix(in srgb, #c62828 100%, #e97050) alphaKinds=126 hash=3dbcefe1",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|color-mix(in srgb, #c62828 41%, #e97050) alphaKinds=136 hash=65391d4e",
+  "calls=1250 rects=1249 transforms=0 styles=#000|#080808|#e97050 alphaKinds=258 hash=352cf759",
+]
+`;
+
+exports[`a crab that fails while idle sags over time 1`] = `
+[
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=134 hash=6b0c3183",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|color-mix(in srgb, #c62828 36%, #e97050) alphaKinds=137 hash=dbda7cdb",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|color-mix(in srgb, #c62828 100%, #e97050) alphaKinds=125 hash=1ac3ad6c",
+]
+`;
+
+exports[`a crab that is updating does not celebrate 1`] = `
+[
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=192 hash=c45ec3a0",
+]
+`;
+
+exports[`a finished update makes an idle crab celebrate with confetti 1`] = `
+[
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=127 hash=41ea564c",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=137 hash=3a22e404",
+  "calls=1419 rects=1282 transforms=102 styles=#000|#080808|#e97050 alphaKinds=171 hash=3c9ffa07",
+  "calls=1419 rects=1282 transforms=102 styles=#000|#080808|#e97050 alphaKinds=173 hash=db62e94c",
+  "calls=1269 rects=1252 transforms=12 styles=#000|#080808|#e97050 alphaKinds=129 hash=7f9c8d97",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=165 hash=15c5da1e",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=145 hash=6ed17383",
+]
+`;
+
+exports[`a still crab floats facing front for someone who wants less motion 1`] = `"calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=7 hash=18cb5e6f"`;
+
+exports[`a still crab sags when the update failed 1`] = `"calls=1249 rects=1248 transforms=0 styles=#000|#080808|color-mix(in srgb, #c62828 100%, #e97050) alphaKinds=7 hash=c914ec7b"`;
+
+exports[`an idle crab floats 1`] = `
+[
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=129 hash=43d159f6",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=144 hash=8d25a2cc",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=199 hash=1a7d7355",
+]
+`;
+
+exports[`an update bounces the crab and then twirls it 1`] = `
+[
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=139 hash=ba89d975",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=192 hash=659abb0c",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=180 hash=305af36a",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=145 hash=392cfcfd",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=133 hash=97ae17ec",
+  "calls=1204 rects=1203 transforms=0 styles=#000|#080808|#e97050 alphaKinds=244 hash=72f0bc6a",
+  "calls=1221 rects=1220 transforms=0 styles=#000|#080808|#e97050 alphaKinds=248 hash=a380d995",
+]
+`;
+
+exports[`an update that comes back while the crab settles keeps it twirling 1`] = `
+[
+  "calls=1257 rects=1256 transforms=0 styles=#000|#080808|#e97050 alphaKinds=249 hash=76422423",
+  "calls=1247 rects=1246 transforms=0 styles=#000|#080808|#e97050 alphaKinds=147 hash=2d1d2b9",
+  "calls=1253 rects=1252 transforms=0 styles=#000|#080808|#e97050 alphaKinds=245 hash=59a23d0e",
+  "calls=1279 rects=1278 transforms=0 styles=#000|#080808|#e97050 alphaKinds=262 hash=82c6474e",
+]
+`;
+
+exports[`celebrate that turns on again during a celebration restarts it 1`] = `
+[
+  "calls=1419 rects=1282 transforms=102 styles=#000|#080808|#e97050 alphaKinds=193 hash=820a25f9",
+  "calls=1419 rects=1282 transforms=102 styles=#000|#080808|#e97050 alphaKinds=195 hash=4232c553",
+  "calls=1419 rects=1282 transforms=102 styles=#000|#080808|#e97050 alphaKinds=128 hash=b79be32d",
+  "calls=1304 rects=1259 transforms=33 styles=#000|#080808|#e97050 alphaKinds=146 hash=f5545d82",
+]
+`;
+
+exports[`the crab slows down and settles when the update ends 1`] = `
+[
+  "calls=1278 rects=1277 transforms=0 styles=#000|#080808|#e97050 alphaKinds=232 hash=3200a2f7",
+  "calls=1281 rects=1280 transforms=0 styles=#000|#080808|#e97050 alphaKinds=232 hash=7c209a91",
+  "calls=1272 rects=1271 transforms=0 styles=#000|#080808|#e97050 alphaKinds=255 hash=d6b9f595",
+  "calls=1234 rects=1233 transforms=0 styles=#000|#080808|#e97050 alphaKinds=250 hash=c01f6699",
+  "calls=1226 rects=1225 transforms=0 styles=#000|#080808|#e97050 alphaKinds=254 hash=c6a352b1",
+  "calls=1249 rects=1248 transforms=0 styles=#000|#080808|#e97050 alphaKinds=175 hash=ad793672",
+]
+`;
