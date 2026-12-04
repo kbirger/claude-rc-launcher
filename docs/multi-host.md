@@ -15,6 +15,8 @@ implicit host `local`.
 
 ## Session lists from nodes
 
+The hub keeps the last list of instances of each host too. A node sends it as `instances` events on the same stream. Read [The instance list and memory](api.md#the-instance-list-and-memory).
+
 The hub keeps the last list of sessions of each host in memory. A node sends its list over the event stream that the hub already holds (`GET /api/events`). The `snapshot` event has a field `sessions` with the full list. After that, the node sends a `sessions` event with the full list each time the list changes. The body is `{ scannedAt, available, sessions }`. A node with no session files sends `available: false`. The hub shows such a host as `unavailable`. If the list is over 900 000 bytes of JSON, the node sends only the newest rows that fit and adds `truncated: true`. Read [Known limits](session-files.md#known-limits).
 
 A node scans fast only while a hub watches. While a browser has the sessions stream open, the hub calls `POST /api/sessions/watch` on each online node every 20 seconds. The node drops back to slow scans 60 seconds after the last call. If a node returns online, the hub sends it a call at once. The hub does not call a node that is not online. Read [The list of all sessions](session-files.md#the-list-of-all-sessions) and [The sessions stream](api.md#the-sessions-stream).
