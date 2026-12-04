@@ -12,122 +12,137 @@ export type PageSheet =
 export const waitingMaintenance = (grants: Grant[] | undefined, targetId: string) =>
   grants?.find((grant) => grant.targetId === targetId && grant.maintenance && grant.state === "pending");
 
-// The state of the SSH page: which sheet is open, and the counts of the status. SshPage only draws this.
-// It must run inside a component or an $effect.root, because it makes queries.
-//
-// `target` is the id of the `?target=` link of a draft target: the wizard opens on it. If the target has a pending
-// maintenance request, the link of the command line asks for its approval, so the approval sheet opens instead. With
-// `provisioner` (the link `?target=<id>&provisioner=1`), the card that makes the provisioner key opens. `onclose` lets
-// the route drop the parameters, so that the same link opens it again.
-//
-// The page groups its content in accordion sections. A link to a target opens
-// Targets, because the target card holds the wizard state, the provisioner key and the waiting maintenance request.
-// `storage` holds the open sections. It defaults to the localStorage of the browser.
-export function createSshPageModel(opts: {
+type SshPageOptions = {
   client: QueryClient;
   target: () => string | null;
   provisioner: () => boolean;
   onclose: () => void;
   storage?: Pick<Storage, "getItem" | "setItem">;
-}) {
-  const { client } = opts;
-  const status = createQuery(
+};
+
+const createStatusQuery = (client: QueryClient) =>
+  createQuery(
     () => statusQuery(),
     () => client,
   );
-  const grants = createQuery(
+const createGrantsQuery = (client: QueryClient) =>
+  createQuery(
     () => grantsQuery(),
     () => client,
   );
-  // Flips once, when the first answer (or error) of the grants comes. A refetch never changes it.
-  const grantsReady = $derived(!grants.isPending);
 
+/**
+ * The state of the SSH page: which sheet is open, and the counts of the status. SshPage only draws this.
+ * It must run inside a component or an $effect.root, because it makes queries.
+ *
+ * `target` is the id of the `?target=` link of a draft target: the wizard opens on it. If the target has a pending
+ * maintenance request, the link of the command line asks for its approval, so the approval sheet opens instead. With
+ * `provisioner` (the link `?target=<id>&provisioner=1`), the card that makes the provisioner key opens. `onclose` lets
+ * the route drop the parameters, so that the same link opens it again.
+ *
+ * The page groups its content in accordion sections. A link to a target opens
+ * Targets, because the target card holds the wizard state, the provisioner key and the waiting maintenance request.
+ * `storage` holds the open sections. It defaults to the localStorage of the browser.
+ */
+export class SshPageModel {
+  readonly #opts: SshPageOptions;
+  /** The status query. The page reads its data, error and pending state. */
+  readonly status: ReturnType<typeof createStatusQuery>;
+  readonly #grants: ReturnType<typeof createGrantsQuery>;
+  /** Which accordion sections are open. */
+  readonly sections: ReturnType<typeof createSectionsModel>;
+  // Flips once, when the first answer (or error) of the grants comes. A refetch never changes it.
+  readonly #grantsReady = $derived(this.#answered());
   // The sheet that the link asks for. It is worked out again only when the link changes, or once when the grants first
-  // load: a refetch of the grants never opens, closes or swaps a sheet. A link without a provisioner waits for the
-  // grants, to choose between the wizard and the approval sheet.
-  const linked = $derived.by((): PageSheet => {
-    const id = opts.target();
-    if (!id) return null;
-    if (opts.provisioner()) return { kind: "provisioner", id };
-    if (!grantsReady) return null;
-    const waiting = waitingMaintenance(
-      untrack(() => grants.data),
-      id,
-    );
-    return waiting ? { kind: "approve", grant: waiting } : { kind: "wizard", id };
-  });
+  // load: a refetch of the grants never opens, closes or swaps a sheet.
+  readonly #linked = $derived(this.#linkedSheet());
   // The open sheet. It follows the link, and the buttons of the page write over it. The sheets are outside the branches
   // of the status, so that a failed refetch of the status cannot unmount them. The approval sheet holds the grant as it
   // was when the owner opened it.
-  let sheet = $derived<PageSheet>(linked);
+  #sheet = $derived<PageSheet>(this.#linked);
   // True while the setup form holds the recovery code. It wins over every other branch (a failed or a set-up status
   // included): the hub shows the code once, so the form must stay mounted until Finish.
-  let holding = $state(false);
+  holding = $state(false);
   // The recovery flow holds the recovery code, so a failed refetch must not drop it.
-  let recovering = $state(false);
-
+  #recovering = $state(false);
   // Count each target once: a target with two keys to re-lock is one target.
-  const pending = $derived.by(() => {
-    const ids = [...(status.data?.pendingRewrap ?? []), ...(status.data?.pendingProvisionerRewrap ?? [])];
+  readonly pending = $derived(this.#pendingTargets());
+  readonly nodeCount = $derived(this.#countNodes());
+
+  constructor(opts: SshPageOptions) {
+    this.#opts = opts;
+    this.status = createStatusQuery(opts.client);
+    this.#grants = createGrantsQuery(opts.client);
+    this.sections = createSectionsModel({
+      storage: "storage" in opts ? opts.storage : browserStorage(),
+      needs: () => {
+        const id = opts.target();
+        return [{ section: "targets", token: id ? `${id}${opts.provisioner() ? "/provisioner" : ""}` : "" }];
+      },
+    });
+  }
+
+  get sheet() {
+    return this.#sheet;
+  }
+
+  get recovering() {
+    return this.#recovering;
+  }
+
+  /** True while a sheet or the recovery flow is open: the passkey check then waits. */
+  get busy() {
+    return this.#recovering || this.#sheet !== null;
+  }
+
+  addTarget = () => {
+    this.#sheet = { kind: "wizard" };
+  };
+
+  approve = (grant: Grant) => {
+    this.#sheet = { kind: "approve", grant };
+  };
+
+  recover = () => {
+    this.#recovering = true;
+  };
+
+  closeRecovery = () => {
+    this.#recovering = false;
+  };
+
+  /** Closes the wizard, the provisioner card or the approval sheet, and tells the route. */
+  closeSheet = () => {
+    this.#sheet = null;
+    this.#opts.onclose();
+  };
+
+  #answered(): boolean {
+    return !this.#grants.isPending;
+  }
+
+  // A link without a provisioner waits for the grants, to choose between the wizard and the approval sheet.
+  #linkedSheet(): PageSheet {
+    const id = this.#opts.target();
+    if (!id) return null;
+    if (this.#opts.provisioner()) return { kind: "provisioner", id };
+    if (!this.#grantsReady) return null;
+    const waiting = waitingMaintenance(
+      untrack(() => this.#grants.data),
+      id,
+    );
+    return waiting ? { kind: "approve", grant: waiting } : { kind: "wizard", id };
+  }
+
+  #pendingTargets(): string[] {
+    const data = this.status.data;
+    const ids = [...(data?.pendingRewrap ?? []), ...(data?.pendingProvisionerRewrap ?? [])];
     return ids.filter((id, index) => ids.indexOf(id) === index);
-  });
-  const nodeCount = $derived(status.data?.nodes.length ?? 0);
+  }
 
-  const sections = createSectionsModel({
-    storage: "storage" in opts ? opts.storage : browserStorage(),
-    needs: () => {
-      const id = opts.target();
-      return [{ section: "targets", token: id ? `${id}${opts.provisioner() ? "/provisioner" : ""}` : "" }];
-    },
-  });
-
-  const close = () => {
-    sheet = null;
-    opts.onclose();
-  };
-
-  return {
-    /** The status query. The page reads its data, error and pending state. */
-    get status() {
-      return status;
-    },
-    get sheet() {
-      return sheet;
-    },
-    get holding() {
-      return holding;
-    },
-    set holding(value: boolean) {
-      holding = value;
-    },
-    get recovering() {
-      return recovering;
-    },
-    get pending() {
-      return pending;
-    },
-    get nodeCount() {
-      return nodeCount;
-    },
-    /** Which accordion sections are open. */
-    sections,
-    /** True while a sheet or the recovery flow is open: the passkey check then waits. */
-    get busy() {
-      return recovering || sheet !== null;
-    },
-    addTarget() {
-      sheet = { kind: "wizard" };
-    },
-    approve(grant: Grant) {
-      sheet = { kind: "approve", grant };
-    },
-    recover() {
-      recovering = true;
-    },
-    closeRecovery() {
-      recovering = false;
-    },
-    /** Closes the wizard, the provisioner card or the approval sheet, and tells the route. */
-    closeSheet: close,
-  };
+  #countNodes(): number {
+    return this.status.data?.nodes.length ?? 0;
+  }
 }
+
+export const createSshPageModel = (opts: SshPageOptions) => new SshPageModel(opts);
