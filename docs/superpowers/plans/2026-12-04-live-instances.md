@@ -86,7 +86,7 @@ Reads: `/sys/fs/cgroup<group>/memory.stat` line `anon N`; `/proc/<pid>/status` l
 **Files:**
 - Create: `server/src/platform/windows/memory.ts`
 - Modify: `server/src/platform/windows/WinInstances.ts`, `package.json` (`test:win`)
-- Test: `server/test/platform/windows/memory.test.ts`
+- Test: `server/test/platform/windows/memory.win.test.ts`
 
 **Interfaces:**
 - Produces: `interface WinProcess { pid: number; ppid: number; created: bigint; privateBytes: number }`, `processSnapshot(): Promise<WinProcess[]>`, `treeMemory(processes: WinProcess[], roots: Map<string, number>, background: Map<string, number[]>): Map<string, number>`.
@@ -95,7 +95,7 @@ Reads: `/sys/fs/cgroup<group>/memory.stat` line `anon N`; `/proc/<pid>/status` l
 FFI, loaded inside the function as in `pipe.ts`: `CreateToolhelp32Snapshot(2, 0)`, `Process32FirstW`/`NextW` with `PROCESSENTRY32W` (size 568; pid at 8, parent at 32), `OpenProcess(0x1000, 0, pid)`, `GetProcessTimes` (creation time), `K32GetProcessMemoryInfo` with `PROCESS_MEMORY_COUNTERS_EX` (size 80; `PrivateUsage` at 72), `CloseHandle` for each handle. A process that cannot be opened is left out. These offsets are for x64 and need a check on a real node.
 
 - [ ] **Step 1: Write failing tests** for `treeMemory`: `sums the root and all descendants`; `a child older than its parent is a reused pid and is skipped`; `background trees are added once, also when inside the instance tree`; `a root that is not in the snapshot gives no entry`; `a parent cycle ends`. Add the file to `test:win`.
-- [ ] **Step 2: Run** `bun test server/test/platform/windows/memory.test.ts`. Expected: FAIL.
+- [ ] **Step 2: Run** `bun test server/test/platform/windows/memory.win.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.** If the snapshot throws, `WinInstances.memory` returns an empty map.
 - [ ] **Step 4: Run** the test, `server/test/testwin.test.ts`, `server/test/platform-boundary.test.ts`. Expected: PASS. Commit `feat(instances): report memory on Windows`.
 
