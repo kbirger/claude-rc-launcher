@@ -167,6 +167,15 @@ describe("runElevateCommand", () => {
     expect(result.out).toContain(`${ELEVATE_SUDOERS_PATH}: mode 440 owner root (a link)`);
   });
 
+  test("status prints the expected mode of a file with another mode", async () => {
+    const fixture = setup();
+    await run(["install", ...INSTALL_ARGS], {}, fixture);
+    fixture.machine.statOf.set(ELEVATE_SUDOERS_PATH, { kind: "file", mode: 0o666, uid: 0 });
+    const result = await run(["status"], {}, fixture);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain(`${ELEVATE_SUDOERS_PATH}: mode 666 (expected 440) owner root`);
+  });
+
   test("remove on a clean machine says there is nothing to remove", async () => {
     const result = await run(["remove"]);
     expect(result.code).toBe(0);

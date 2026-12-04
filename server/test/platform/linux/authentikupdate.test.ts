@@ -303,6 +303,51 @@ describe("applyBlueprint: the read-back", () => {
     expect(result.error).toContain(REPAIR);
   });
 
+  const instanceOnly = (authentik: ReturnType<typeof fakeAuthentik>, instances: unknown[]): typeof fetch =>
+    ((input: string | URL | Request, init?: RequestInit) =>
+      requestUrl(input).includes("/managed/blueprints/")
+        ? Promise.resolve(new Response(JSON.stringify({ results: instances })))
+        : authentik.fetch(input, init)) as typeof fetch;
+
+  test("a blueprint instance that does not exist yet: failed, with the instance name", async () => {
+    const authentik = fakeAuthentik();
+    const machine = fakeIo({ authentik, fetch: instanceOnly(authentik, []) });
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 6000 });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain('the blueprint instance "claude-rc sudo" does not exist in authentik yet');
+  });
+
+  test("a context without slug and admin group falls back to the defaults", async () => {
+    const authentik = fakeAuthentik();
+    const known = { pk: "i", name: "claude-rc sudo", path: "claude-rc/sudo.yaml", status: "successful", context: {} };
+    const machine = fakeIo({
+      authentik,
+      fetch: instanceOnly(authentik, [{ ...known, last_applied_hash: blueprintHash(YAML) }]),
+    });
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
+    expect(result.status).toBe("updated");
+  });
+
+  test("an object that is missing in authentik: failed, names the object and its list", async () => {
+    const authentik = fakeAuthentik();
+    authentik.table("/api/v3/stages/authenticator/validate/").splice(0);
+    const machine = fakeIo({ authentik });
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 6000 });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain('the object "claude-rc-sudo passkey" (/api/v3/stages/authenticator/validate/)');
+    expect(result.error).toContain("is missing in authentik");
+  });
+
+  test("a field value that is long is cut at 80 characters in the message", async () => {
+    const authentik = fakeAuthentik();
+    authentik.row("/api/v3/stages/authenticator/validate/", "name", "claude-rc-sudo passkey").not_configured_action =
+      "x".repeat(200);
+    const machine = fakeIo({ authentik });
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 6000 });
+    expect(result.error).toContain(`"${"x".repeat(76)}...`);
+    expect(result.error).not.toContain("x".repeat(78));
+  });
+
   test("the last applied hash belongs to another file: failed", async () => {
     const machine = fakeIo({ authentik: fakeAuthentik({ hash: blueprintHash(enc("old")) }) });
     const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });

@@ -342,3 +342,68 @@ describe("unit settings", () => {
     expect(renderUnit(config, item, "n")).toContain("--name n --no-create-session-in-dir --x\n");
   });
 });
+
+describe("execWords edge cases", () => {
+  test("words split on spaces and tabs, and runs of blanks make no empty word", () => {
+    expect(execWords("a  b\tc")).toEqual(["a", "b", "c"]);
+    expect(execWords("  a  ")).toEqual(["a"]);
+    expect(execWords("")).toEqual([]);
+  });
+
+  test("a quoted blank is part of the word, and an empty quoted word is a word", () => {
+    expect(execWords('"a b" c')).toEqual(["a b", "c"]);
+    expect(execWords('"" x')).toEqual(["", "x"]);
+    expect(execWords('a"b c"d')).toEqual(["ab cd"]);
+  });
+
+  test("a backslash keeps the next character, and a backslash at the end stays", () => {
+    expect(execWords("a\\ b")).toEqual(["a b"]);
+    expect(execWords('a\\"b')).toEqual(['a"b']);
+    expect(execWords("a\\\\b")).toEqual(["a\\b"]);
+    expect(execWords("ab\\")).toEqual(["ab\\"]);
+  });
+
+  test("a doubled percent or dollar is one character, and a single one stays", () => {
+    expect(execWords("%%a $$b")).toEqual(["%a", "$b"]);
+    expect(execWords("%a $b %%%")).toEqual(["%a", "$b", "%%"]);
+  });
+});
+
+describe("renderUnit checks, in order", () => {
+  const alice = { name: "alice", uid: 1000, gid: 1000, home: "/home/alice" };
+  const withUser = (user: string) => ({ ...runAsFor(cfg(), alice), user });
+  const defaultSettings = {
+    createSession: true,
+    spawnMode: "same-dir" as const,
+    sshRequests: false,
+    sudoRequests: false,
+  };
+
+  test("the name is checked before the path, and the path before the user", () => {
+    expect(() => renderUnit(cfg(), "relative", "bad name")).toThrow("invalid instance name");
+    expect(() => renderUnit(cfg(), "relative", "n")).toThrow("path must be absolute");
+    expect(() => renderUnit(cfg(), item, "n", withUser("a b"))).toThrow("invalid service user");
+    expect(() => renderUnit(cfg(), "relative", "n", withUser("a b"))).toThrow("path must be absolute");
+  });
+
+  test("each path error has its own message", () => {
+    expect(() => renderUnit(cfg(), "/a\nb", "n")).toThrow("path contains control characters");
+    expect(() => renderUnit(cfg(), "/a\\b", "n")).toThrow("path must not contain backslashes");
+    expect(() => renderUnit(cfg(), "/a ", "n")).toThrow("path must not have leading or trailing whitespace");
+  });
+
+  test("a user with a control character, a backslash or an equals sign is refused with its own message", () => {
+    expect(() => renderUnit(cfg(), item, "n", withUser("a\nb"))).toThrow("User contains control characters");
+    expect(() => renderUnit(cfg(), item, "n", withUser("a\\b"))).toThrow("invalid service user");
+    expect(() => renderUnit(cfg(), item, "n", withUser("a=b"))).toThrow("invalid service user");
+  });
+
+  test("the environment lines come in the order HOME, PATH, SSH_AUTH_SOCK, control and allow", () => {
+    const out = renderUnit(withSock(), item, "n", undefined, { ...defaultSettings, sshRequests: true });
+    const keys = out
+      .split("\n")
+      .filter((line) => line.startsWith("Environment="))
+      .map((line) => /^Environment="([A-Z_]+)=/.exec(line)?.[1]);
+    expect(keys).toEqual(["HOME", "PATH", "SSH_AUTH_SOCK", "CLAUDE_RC_SSH_CONTROL", "CLAUDE_RC_CONTROL_ALLOW"]);
+  });
+});
