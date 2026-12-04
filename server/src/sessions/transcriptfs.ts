@@ -4,6 +4,7 @@
  */
 import { createReadStream } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
+import { LineSplitter } from "./LineSplitter";
 
 export interface TranscriptFs {
   readdir(dir: string): Promise<string[]>;
@@ -21,38 +22,10 @@ const MAX_LINE = 1024 * 1024;
  * The measured cost and the proposed threading decision are in docs/session-files.md ("Cost and threading").
  */
 async function* streamLines(text: string): AsyncIterable<string> {
-  let parts: Buffer[] = [];
-  let size = 0;
-  let skipping = false;
-
-  for await (const chunk of createReadStream(text) as AsyncIterable<Buffer>) {
-    let start = 0;
-
-    while (start <= chunk.length) {
-      const nl = chunk.indexOf(0x0a, start);
-      const end = nl === -1 ? chunk.length : nl;
-
-      if (!skipping) {
-        size += end - start;
-
-        if (size > MAX_LINE) {
-          skipping = true;
-          parts = [];
-        } else if (end > start) {
-          parts.push(chunk.subarray(start, end));
-        }
-      }
-
-      if (nl === -1) break;
-      if (!skipping) yield Buffer.concat(parts).toString("utf8");
-      parts = [];
-      size = 0;
-      skipping = false;
-      start = nl + 1;
-    }
-  }
-
-  if (!skipping && size > 0) yield Buffer.concat(parts).toString("utf8");
+  const splitter = new LineSplitter(MAX_LINE);
+  for await (const chunk of createReadStream(text) as AsyncIterable<Buffer>) yield* splitter.push(chunk);
+  const last = splitter.end();
+  if (last !== undefined) yield last;
 }
 
 /**
