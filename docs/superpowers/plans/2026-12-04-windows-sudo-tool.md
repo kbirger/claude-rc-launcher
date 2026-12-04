@@ -305,7 +305,7 @@ Tool plan only. It replaces task F1 of the CLI plan.
 
 - [ ] **Step 1:** `outputcap.test.ts`: 3 MiB in 1 KiB chunks keeps the first 512 KiB and the last 512 KiB and reports 2 MiB dropped. A UTF-8 character cut at the border shows as one replacement character, not a crash.
 - [ ] **Step 2:** `sudorun.test.ts` with a fake pipe server: chunks of both streams arrive in order, `{"ok":true,"exit":3}` gives exit 3, `{"ok":false,"error":"x"}` throws `ExitError("x", 1)`, the byte `0x82` with `codePage` 850 decodes to `é` while valid UTF-8 stays as it is, a dropped connection before `exit` throws `the elevate service ended the connection`.
-- [ ] **Step 3:** `mcpserver.test.ts` with the SDK's in-memory transport and fakes for `askApproval` and `RunStep`: `tools/list` shows exactly `sudo`. A call returns the exit code and both streams. A call with a `progressToken` gets a progress notification each 60 s of fake time while waiting for approval and while running. A call without `CLAUDE_RC_SSH_CONTROL` returns `isError` with `sudo requests are off for this instance`. A cancelled call aborts `askApproval` and does not start `RunStep`.
+- [ ] **Step 3:** `mcpserver.test.ts` with the SDK's in-memory transport and fakes for `askApproval` and `RunStep`: `tools/list` shows exactly `sudo`. A call returns the exit code and both streams. A call with a `progressToken` gets a progress notification each 60 s of fake time while waiting for approval and while running. A call without `CLAUDE_RC_SSH_CONTROL` returns `isError` with `sudo requests are off for this instance`. A cancelled call aborts `askApproval` and does not start `RunStep`. A `notifications/cancelled` during the run aborts the `RunStep` signal, and `WindowsPipeRun` closes the pipe at once (spike S0 showed that `TaskStop` sends this cancel).
 - [ ] **Step 4:** Run `bun test cli/test`. Expected: FAIL.
 - [ ] **Step 5:** Implement.
 - [ ] **Step 6:** Run `bun test cli/test` and `bun run build:cli`. Expected: PASS, and the binary answers `claude-rc mcp` on stdin with an `initialize` result.
@@ -430,9 +430,9 @@ Can ship later as its own PR. Until then Linux keeps `claude-rc sudo` as today.
 - Test: `cli/test/sudorun.test.ts`
 
 **Interfaces:**
-- Produces: `class LinuxSudoRun implements RunStep` runs `sudo -n /usr/local/libexec/claude-rc-elevate run <token>` with stdin ignored and stdout and stderr piped into `OutputCap`. On abort it sends SIGTERM to `sudo`.
+- Produces: `class LinuxSudoRun implements RunStep` runs `sudo -n /usr/local/libexec/claude-rc-elevate run <token>` with stdin ignored and stdout and stderr piped into `OutputCap`. On abort it sends SIGTERM to `sudo`. The root process must not outlive the tool server when the session ends (spike S0: a background call dies with the session). The builder picks the mechanism and proves it in the test, for example the helper sets `PR_SET_PDEATHSIG` before `exec`, or it watches a pipe from the tool server and ends its process group when the pipe closes.
 
-- [ ] **Step 1:** Tests with a fake spawn: both streams arrive capped, the exit code returns, abort sends SIGTERM.
+- [ ] **Step 1:** Tests with a fake spawn: both streams arrive capped, the exit code returns, abort sends SIGTERM. A real test: kill the tool server with SIGKILL during `sleep 30` run by the helper, and the `sleep` process is gone within 2 seconds.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run. Expected: PASS.
