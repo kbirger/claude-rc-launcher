@@ -131,27 +131,75 @@ function shScript(line: string, synology: boolean, keyFile: string): string {
   ].join("\n");
 }
 
+/**
+ * The lines that set `$admin` and `$profileDir` for the account that runs the script, or for `account` when it is given.
+ * With an account, the script looks up its SID and its profile folder, and it fails when the account has no profile.
+ */
+function powershellAccountLines(account: string | undefined): string[] {
+  if (account === undefined)
+    return [
+      "$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+      "$profileDir = $env:USERPROFILE",
+    ];
+
+  return [
+    `$sid = (New-Object Security.Principal.NTAccount(${psQuote(account)})).Translate([Security.Principal.SecurityIdentifier])`,
+    "$admin = @(Get-LocalGroupMember -SID 'S-1-5-32-544' | ForEach-Object { $_.SID.Value }) -contains $sid.Value",
+    '$entry = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$($sid.Value)"',
+    `if (-not (Test-Path -LiteralPath $entry)) { throw "no profile for account " + ${psQuote(account)} + ": the account has never logged on" }`,
+    "$profileDir = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath $entry).ProfileImagePath)",
+  ];
+}
+
+/** The lines that add `$line` at the end of the file. A file with no newline at its end gets one first. */
+const POWERSHELL_APPEND_LINES = [
+  "    $text = [IO.File]::ReadAllText($file)",
+  "    $prefix = ''",
+  '    if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $prefix = "`r`n" }',
+  '    [IO.File]::AppendAllText($file, $prefix + $line + "`r`n", $utf8)',
+];
+
+/** The lines that put `$line` into the file when the file holds the key of the line: the old lines of the key go. */
+function powershellReplaceLines(identity: { blob: string; comment: string }): string[] {
+  return [
+    // Lines of the same key (blob and comment) are the old lines of this target. Without one, the line is appended.
+    // With the exact line once and nothing else, nothing changes. Otherwise one replace writes the file without the old lines.
+    `  $blob = ${psQuote(identity.blob)}`,
+    `  $comment = ${psQuote(identity.comment)}`,
+    "  $kept = @()",
+    "  $matched = 0",
+    "  foreach ($entryLine in $lines) {",
+    "    $fields = @($entryLine.Trim() -split '\\s+')",
+    "    if ($fields.Count -ge 3 -and -not $fields[0].StartsWith('#') -and $fields[-1] -ceq $comment -and $fields[-2] -ceq $blob -and $fields[-3] -ceq 'ssh-ed25519') { $matched++; continue }",
+    "    $kept += $entryLine",
+    "  }",
+    "  if ($matched -eq 1 -and $lines -ccontains $line) {",
+    "    # the line is there already",
+    "  } elseif ($matched -eq 0) {",
+    ...POWERSHELL_APPEND_LINES,
+    "  } else {",
+    '    $text = ($kept -join "`r`n")',
+    '    if ($kept.Count -gt 0) { $text += "`r`n" }',
+    '    $text += $line + "`r`n"',
+    "    $tmp = $file + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'",
+    "    [IO.File]::WriteAllText($tmp, $text, $utf8)",
+    "    [IO.File]::Replace($tmp, $file, $null)",
+    "    $tmp = $null",
+    "  }",
+  ];
+}
+
+/** The lines that put `$line` into the file when it is not there yet. */
+const POWERSHELL_PLAIN_LINES = ["  if ($lines -cnotcontains $line) {", ...POWERSHELL_APPEND_LINES, "  }"];
+
 function powershellScript(line: string, account: string | undefined): string {
   const identity = keyIdentity(line);
-  const body =
-    account === undefined
-      ? [
-          "$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
-          "$profileDir = $env:USERPROFILE",
-        ]
-      : [
-          `$sid = (New-Object Security.Principal.NTAccount(${psQuote(account)})).Translate([Security.Principal.SecurityIdentifier])`,
-          "$admin = @(Get-LocalGroupMember -SID 'S-1-5-32-544' | ForEach-Object { $_.SID.Value }) -contains $sid.Value",
-          '$entry = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$($sid.Value)"',
-          `if (-not (Test-Path -LiteralPath $entry)) { throw "no profile for account " + ${psQuote(account)} + ": the account has never logged on" }`,
-          "$profileDir = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath $entry).ProfileImagePath)",
-        ];
   return [
     "$ErrorActionPreference = 'Stop'",
     "try {",
     "  $tmp = $null",
     `  $line = ${psQuote(line)}`,
-    ...body.map((text) => `  ${text}`),
+    ...powershellAccountLines(account).map((text) => `  ${text}`),
     "  if ($admin) {",
     "    $file = Join-Path $env:ProgramData 'ssh\\administrators_authorized_keys'",
     "    $dir = Split-Path -Parent $file",
@@ -163,44 +211,7 @@ function powershellScript(line: string, account: string | undefined): string {
     "  if (-not (Test-Path -LiteralPath $file)) { New-Item -ItemType File -Path $file | Out-Null }",
     "  $lines = @([IO.File]::ReadAllLines($file))",
     "  $utf8 = New-Object System.Text.UTF8Encoding $false",
-    ...(identity
-      ? [
-          // Lines of the same key (blob and comment) are the old lines of this target. Without one, the line is appended.
-          // With the exact line once and nothing else, nothing changes. Otherwise one replace writes the file without the old lines.
-          `  $blob = ${psQuote(identity.blob)}`,
-          `  $comment = ${psQuote(identity.comment)}`,
-          "  $kept = @()",
-          "  $matched = 0",
-          "  foreach ($entryLine in $lines) {",
-          "    $fields = @($entryLine.Trim() -split '\\s+')",
-          "    if ($fields.Count -ge 3 -and -not $fields[0].StartsWith('#') -and $fields[-1] -ceq $comment -and $fields[-2] -ceq $blob -and $fields[-3] -ceq 'ssh-ed25519') { $matched++; continue }",
-          "    $kept += $entryLine",
-          "  }",
-          "  if ($matched -eq 1 -and $lines -ccontains $line) {",
-          "    # the line is there already",
-          "  } elseif ($matched -eq 0) {",
-          "    $text = [IO.File]::ReadAllText($file)",
-          "    $prefix = ''",
-          '    if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $prefix = "`r`n" }',
-          '    [IO.File]::AppendAllText($file, $prefix + $line + "`r`n", $utf8)',
-          "  } else {",
-          '    $text = ($kept -join "`r`n")',
-          '    if ($kept.Count -gt 0) { $text += "`r`n" }',
-          '    $text += $line + "`r`n"',
-          "    $tmp = $file + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'",
-          "    [IO.File]::WriteAllText($tmp, $text, $utf8)",
-          "    [IO.File]::Replace($tmp, $file, $null)",
-          "    $tmp = $null",
-          "  }",
-        ]
-      : [
-          "  if ($lines -cnotcontains $line) {",
-          "    $text = [IO.File]::ReadAllText($file)",
-          "    $prefix = ''",
-          '    if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $prefix = "`r`n" }',
-          '    [IO.File]::AppendAllText($file, $prefix + $line + "`r`n", $utf8)',
-          "  }",
-        ]),
+    ...(identity ? powershellReplaceLines(identity) : POWERSHELL_PLAIN_LINES),
     "  if ($admin) {",
     // SIDs, not names: S-1-5-18 is SYSTEM and S-1-5-32-544 is Administrators, on any display language.
     "    icacls.exe $file /inheritance:r /grant '*S-1-5-18:(F)' /grant '*S-1-5-32-544:(F)' | Out-Null",
@@ -268,26 +279,13 @@ function shRemoveScript(blob: string, comment: string, keyFile: string): string 
 }
 
 function powershellRemoveScript(blob: string, comment: string, account: string | undefined): string {
-  const body =
-    account === undefined
-      ? [
-          "$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
-          "$profileDir = $env:USERPROFILE",
-        ]
-      : [
-          `$sid = (New-Object Security.Principal.NTAccount(${psQuote(account)})).Translate([Security.Principal.SecurityIdentifier])`,
-          "$admin = @(Get-LocalGroupMember -SID 'S-1-5-32-544' | ForEach-Object { $_.SID.Value }) -contains $sid.Value",
-          '$entry = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$($sid.Value)"',
-          `if (-not (Test-Path -LiteralPath $entry)) { throw "no profile for account " + ${psQuote(account)} + ": the account has never logged on" }`,
-          "$profileDir = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath $entry).ProfileImagePath)",
-        ];
   return [
     "$ErrorActionPreference = 'Stop'",
     "try {",
     `  $blob = ${psQuote(blob)}`,
     `  $comment = ${psQuote(comment)}`,
     "  $tmp = $null",
-    ...body.map((text) => `  ${text}`),
+    ...powershellAccountLines(account).map((text) => `  ${text}`),
     "  if ($admin) {",
     "    $file = Join-Path $env:ProgramData 'ssh\\administrators_authorized_keys'",
     "  } else {",
