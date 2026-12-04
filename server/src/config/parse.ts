@@ -4,6 +4,7 @@ import type { RoleSettings } from "../roles";
 import { HOST_ID_RE } from "../shared/hostid";
 import { checkUrl } from "./checkurl";
 import { InstanceParser } from "./InstanceParser";
+import { parseNode } from "./node";
 import { isAbs, isObject, Tbl } from "./Tbl";
 import { parseUserAuth } from "./userauth";
 
@@ -253,8 +254,6 @@ function parseHosts(tbl: Tbl): HostConfig[] {
   return out;
 }
 
-const HEX64 = /^[0-9a-f]{64}$/;
-
 /** The state folder of a hub. A hub runs on Linux only, so this value does not depend on the platform defaults. */
 export const HUB_STATE_DIR = "/var/lib/claude-rc-launcher";
 
@@ -276,62 +275,6 @@ export interface ConfigDefaults {
     unitDir(scope: "system" | "user", home: string): string;
     servicePath(home: string): string;
   };
-}
-
-function parseNode(tbl: Tbl, defaults: ConfigDefaults): NodeConfig | undefined {
-  const tls = tbl.table("tls");
-  if (!tls) tbl.problems.push("tls is required in node mode");
-  const stateDir = tls?.absStr("state_dir") ?? defaults.stateDir;
-  const names = tls?.strs("names", { nonEmpty: true });
-  if (tls && !tls.has("names")) tbl.problems.push("tls.names is required (certificate SANs, at least one)");
-  tls?.finish();
-
-  const na = tbl.table("node_auth");
-  if (!na)
-    tbl.problems.push("node_auth is required in node mode (at least one of node_auth.hub_key or node_auth.secret)");
-
-  if (na?.has("oidc")) {
-    tbl.problems.push("node_auth.oidc was removed; list the hub's public key under [[node_auth.hub_key]] instead");
-    na.skip("oidc");
-  }
-
-  const hubKeys: string[] = [];
-
-  for (const row of na?.tables("hub_key") ?? []) {
-    const key = row.str("public_key", { req: true });
-
-    if (key !== undefined) {
-      if (/^[A-Za-z0-9_-]+$/.test(key) && Buffer.from(key, "base64url").length === 32) hubKeys.push(key);
-      else
-        tbl.problems.push(
-          `${row.path("public_key")} must be base64url of exactly 32 bytes (the public key the hub prints)`,
-        );
-    }
-
-    row.finish();
-  }
-
-  const secretHashes: string[] = [];
-
-  for (const row of na?.tables("secret") ?? []) {
-    const sha256 = row.str("sha256", { req: true });
-
-    if (sha256 !== undefined) {
-      if (HEX64.test(sha256)) secretHashes.push(sha256);
-      else
-        tbl.problems.push(
-          `${row.path("sha256")} must be 64 lowercase hex characters (the sha256 printed by gen-secret)`,
-        );
-    }
-
-    row.finish();
-  }
-
-  if (na && !na.has("hub_key") && !na.has("secret") && !na.has("oidc"))
-    tbl.problems.push("node_auth needs at least one of node_auth.hub_key or node_auth.secret");
-  na?.finish();
-  if (!tls || !names) return undefined;
-  return { tls: { stateDir, names }, auth: { hubKeys, secretHashes } };
 }
 
 /**
