@@ -34,11 +34,22 @@ export type Instance = {
   startedAt: string | null;
   user?: string;
   settings?: InstanceSettings;
+  /** Bytes of process memory. Missing on an old node and for an instance that does not run. */
+  memory?: number;
 };
+
+/** The time of the last read of the list of each host, by the clock of its node. A pushed list that is older is dropped. */
+export const lastReadAt = new Map<string, string>();
+/** The hosts whose node is too old to push its list. Only their lists are polled. */
+export const unsupportedHosts = new Set<string>();
 
 export type StartOpts = { user?: string; addTrust?: boolean; createSession?: boolean; spawnMode?: SpawnMode };
 
-export const listInstances = (host: string) => request<Instance[]>("GET", `${hostUrl(host)}/instances`);
+export const listInstances = (host: string) =>
+  request<Instance[]>("GET", `${hostUrl(host)}/instances`, undefined, (res) => {
+    const readAt = res.headers?.get("x-instances-read-at");
+    if (readAt) lastReadAt.set(host, readAt);
+  });
 export const startInstance = (host: string, path: string, name?: string, opts?: StartOpts) =>
   request<Instance>("POST", `${hostUrl(host)}/instances`, {
     path,
