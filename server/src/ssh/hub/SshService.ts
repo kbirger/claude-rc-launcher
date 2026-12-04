@@ -1,7 +1,6 @@
 import type { HostClient } from "../../hosts";
 import { logToken } from "../../roles";
-import { HOST_ID_RE, LOCAL_HOST } from "../../shared/hostid";
-import { HttpError } from "../../shared/HttpError";
+import { LOCAL_HOST } from "../../shared/hostid";
 import { realTimers } from "../../shared/PollSource";
 import type { Timers } from "../../shared/PollSource";
 import { isObject } from "../../shared/requests";
@@ -9,15 +8,16 @@ import { NO_WAITING_REQUEST } from "../constants";
 import { namesOtherKeyFile, needsSshdCheck } from "../keyfile";
 import { formatCommand, validSources } from "../provisioner";
 import type { ProvisionerAnswer, ProvisionerCommand } from "../provisioner";
-import { authorizedKeysLine, hasProvisioner, MAX_NODES, TargetError } from "../TargetStore";
+import { authorizedKeysLine, TargetError } from "../TargetStore";
 import type { Target, TargetStore } from "../TargetStore";
 import { GrantError } from "./GrantStore";
 import type { Grant, GrantStore, Maintenance, MaintenanceAction } from "./GrantStore";
 import { defaultRunner, runProvisioner } from "./maintenance";
 import type { SshRunner } from "./maintenance";
+import { MaintenancePlanner } from "./MaintenancePlanner";
 import { NodeError } from "./NodeError";
 import { KeyError } from "./SshKeyStore";
-import type { KeySlot, SshKeyStore, UnlockSecret } from "./SshKeyStore";
+import type { KeySlot, SshKeyStore, UnlockedKey, UnlockSecret } from "./SshKeyStore";
 
 // Hub service for SSH delegation. It joins the key store, the target store and the grant store to the nodes. A node
 // asks for a grant with the `ssh.request` event. An admin approves it with an unlock, and the service then gives the
@@ -41,7 +41,6 @@ const STOPPED_WAITING = "The session stopped waiting. Ask the session to request
 export const MAINTENANCE_INSTANCE = "maintenance";
 export const MAINTENANCE_BUSY = "a maintenance request waits for this target";
 export const OUT_OF_DATE = "the change is out of date: start it again";
-const NO_SSH_PROGRAM = "the hub has no ssh program: install the OpenSSH client on the hub machine";
 /** The time that the `commit` of a maintenance run gets. The grant lasts one minute, and the restore needs time too. */
 const COMMIT_TIMEOUT_MS = 10_000;
 export const COMMIT_TIMEOUT_TEXT = "the change could not be stored in time";
@@ -94,6 +93,13 @@ interface Step {
   wrong: string;
 }
 
+/** What one `ssh` child process gave: the answer of the script, or the exit code and the error text. */
+interface StepRun {
+  answer?: ProvisionerAnswer;
+  code?: number;
+  error?: string;
+}
+
 /** The outcome of a maintenance run. */
 interface Outcome {
   result: "done" | "failed";
@@ -136,8 +142,79 @@ export function errorKind(error: unknown): string {
   return logToken(code === undefined ? error.name : `${error.name}:${code}`);
 }
 
+/** Options of a call to a node route. */
+interface NodeCallOptions {
+  json?: unknown;
+  timeoutMs?: number;
+}
+
+interface NodeReply {
+  status: number;
+  body: unknown;
+}
+
+/** The fields of an `ssh.request` event that the service needs. */
+interface RequestEvent {
+  requestId: string;
+  instanceId: string;
+  targetId: string;
+  minutes?: number;
+  reason?: string;
+}
+
+function readRequestEvent(data: unknown): RequestEvent | undefined {
+  if (!isObject(data)) return undefined;
+  const { requestId, instanceId, targetId, minutes, reason } = data;
+  if (typeof requestId !== "string" || typeof instanceId !== "string" || typeof targetId !== "string") return undefined;
+
+  return {
+    requestId,
+    instanceId,
+    targetId,
+    ...(typeof minutes === "number" ? { minutes } : {}),
+    ...(typeof reason === "string" ? { reason: reason.slice(0, MAX_REASON) } : {}),
+  };
+}
+
+/** Why a node may not request this target, or undefined when it may. Only a target that passed its test can be requested. */
+function requestProblem(target: Target, hostId: string): string | undefined {
+  if (!target.nodes.includes(hostId)) return "the node is not listed for the target";
+  // A draft is for the test grant of the hub alone.
+  if (target.state !== "ready") return `the target is ${target.state}`;
+  return undefined;
+}
+
+/** The three fields of a valid sign request. Throws a `GrantError` 400 when a field is missing or too big. */
+function readSignRequest(data: Record<string, unknown>): { grantId: string; keyBlob: string; payload: string } {
+  const { grantId, keyBlob, data: payload } = data;
+  if (typeof grantId !== "string" || typeof keyBlob !== "string" || typeof payload !== "string")
+    throw new GrantError(400, "the sign request is not valid");
+  if (keyBlob.length > MAX_BLOB_CHARS || payload.length > MAX_BLOB_CHARS)
+    throw new GrantError(400, "the sign request is too big");
+  return { grantId, keyBlob, payload };
+}
+
+/**
+ * True when the preconditions of a maintenance grant, planned again now, differ from the ones of the request. An
+ * uninstall removes the line whatever its list, so only the other actions care about the sources.
+ */
+function differsFromRequest(now: Maintenance, work: Maintenance): boolean {
+  if (work.action !== "uninstall" && !sameList(now.fromSources, work.fromSources)) return true;
+  if (!sameList(now.toSources ?? [], work.toSources ?? [])) return true;
+  return work.action === "sources" && !sameList(now.fromNodes, work.fromNodes);
+}
+
 export class SshService {
-  constructor(private readonly deps: Deps) {}
+  private readonly planner: MaintenancePlanner;
+
+  constructor(private readonly deps: Deps) {
+    this.planner = new MaintenancePlanner({
+      keys: deps.keys,
+      targets: deps.targets,
+      localReady: deps.localReady ?? (() => deps.client(LOCAL_HOST) !== undefined),
+      hasSsh: deps.hasSsh ?? (() => Bun.which("ssh") !== null),
+    });
+  }
 
   /** A node event whose name starts with `ssh.`. It never throws, and it does not wait for the work. */
   onNodeEvent(hostId: string, event: string, data: unknown): void {
@@ -195,10 +272,9 @@ export class SshService {
     grantId: string,
     by: string,
     unlock: UnlockSecret,
-    minutes?: number,
-    options: { commit?: MaintenanceCommit } = {},
+    options: { minutes?: number; commit?: MaintenanceCommit } = {},
   ): Promise<Grant> {
-    const { grants, keys } = this.deps;
+    const { grants } = this.deps;
     const grant = grants.get(grantId);
     if (!grant) throw new GrantError(404, "no such grant");
     if (grant.state !== "pending") throw new GrantError(409, `grant is ${grant.state}`);
@@ -206,9 +282,28 @@ export class SshService {
     this.checkStillCurrent(grant);
     const target = this.usableTarget(grant);
     if (!target.hostKey) throw new TargetError(409, "the host key of the target is not pinned");
-    const slot: KeySlot = grant.maintenance ? "provisioner" : "main";
+    const key = await this.openKeyFor(grant, unlock);
 
-    let key;
+    // The grant store holds the key from here, and destroys it when the grant ends. It destroys it at once if this fails.
+    const publicKey = Buffer.from(key.publicBlob).toString("base64");
+    const active = grants.approve(grantId, by, key, options.minutes);
+
+    if (!active.maintenance) {
+      await this.activate(active, target, publicKey);
+      return grants.get(grantId) ?? active;
+    }
+
+    return this.approveMaintenance(active, target, publicKey, { by, commit: options.commit });
+  }
+
+  /**
+   * Opens the key of the grant: the provisioner key for a maintenance grant, the main key for any other. It then reads the
+   * target again, because the derive takes a while and a disable, a retire or a recovery begin can land meanwhile.
+   */
+  private async openKeyFor(grant: Grant, unlock: UnlockSecret): Promise<UnlockedKey> {
+    const { keys } = this.deps;
+    const slot: KeySlot = grant.maintenance ? "provisioner" : "main";
+    let key: UnlockedKey;
 
     try {
       key = await keys.open(grant.targetId, unlock, slot);
@@ -220,7 +315,6 @@ export class SshService {
       throw error;
     }
 
-    // The derive takes a while: a disable, a retire or a recovery begin can land meanwhile. Read the target again.
     try {
       this.usableTarget(grant);
       if (keys.pendingRewraps(slot).includes(grant.targetId))
@@ -231,15 +325,16 @@ export class SshService {
       throw error;
     }
 
-    // The grant store holds the key from here, and destroys it when the grant ends. It destroys it at once if this fails.
-    const publicKey = Buffer.from(key.publicBlob).toString("base64");
-    const active = grants.approve(grantId, by, key, minutes);
+    return key;
+  }
 
-    if (!active.maintenance) {
-      await this.activate(active, target, publicKey);
-      return grants.get(grantId) ?? active;
-    }
-
+  /** The approve of a maintenance grant: gives it to the node, runs the action and ends the grant. */
+  private async approveMaintenance(
+    active: Grant,
+    target: Target,
+    publicKey: string,
+    { by, commit }: { by: string; commit: MaintenanceCommit | undefined },
+  ): Promise<Grant> {
     // From here the run of a maintenance grant holds the lock of the target, also after the grant ended.
     this.running.set(active.targetId, active.id);
 
@@ -253,19 +348,23 @@ export class SshService {
         throw error;
       }
 
-      return await this.runMaintenance(active, config, by, options.commit);
+      return await this.runMaintenance(active, config, by, commit);
     } finally {
-      const clear = () => {
-        if (this.running.get(active.targetId) === active.id) this.running.delete(active.targetId);
-      };
-
-      // A commit that passed its time limit can still write the store: the lock holds until it settles, so no new
-      // change of the target starts before the store is final.
-      const late = this.lateCommits.get(active.id);
-      this.lateCommits.delete(active.id);
-      if (late) void late.then(clear, clear);
-      else clear();
+      this.releaseMaintenanceLock(active);
     }
+  }
+
+  private releaseMaintenanceLock(active: Grant): void {
+    const clear = () => {
+      if (this.running.get(active.targetId) === active.id) this.running.delete(active.targetId);
+    };
+
+    // A commit that passed its time limit can still write the store: the lock holds until it settles, so no new
+    // change of the target starts before the store is final.
+    const late = this.lateCommits.get(active.id);
+    this.lateCommits.delete(active.id);
+    if (late) void late.then(clear, clear);
+    else clear();
   }
 
   /**
@@ -277,26 +376,7 @@ export class SshService {
     let files: { socket: string; config: string };
 
     try {
-      const reply = await this.nodeCall(grant.nodeId, "POST", "/grants", {
-        grantId: grant.id,
-        ...(grant.requestId !== undefined ? { requestId: grant.requestId } : {}),
-        instanceId: grant.instanceId,
-        targetId: grant.targetId,
-        publicKey,
-        address: target.address,
-        port: target.port,
-        account: target.account,
-        hostKey: target.hostKey,
-        endsAt: grant.endsAt,
-      });
-      if (!isOk(reply.status)) throw new Error(errorText(reply.body, reply.status));
-      const body = isObject(reply.body) ? reply.body : {};
-      files = {
-        socket: typeof body.socket === "string" ? body.socket : "",
-        config: typeof body.config === "string" ? body.config : "",
-      };
-      // The hub runs ssh with the config file of a maintenance grant: without it there is nothing to run.
-      if (grant.maintenance && !files.config) throw new Error("the node gave no config file for the grant");
+      files = await this.postGrant(grant, target, publicKey);
     } catch (error) {
       grants.endWhere((item) => item.id === grant.id, "node-lost");
       if (error instanceof GrantError) throw error;
@@ -313,6 +393,37 @@ export class SshService {
       });
     }
 
+    return files;
+  }
+
+  /** The `POST /grants` call. It throws when the node does not take the grant. */
+  private async postGrant(
+    grant: Grant,
+    target: Target,
+    publicKey: string,
+  ): Promise<{ socket: string; config: string }> {
+    const reply = await this.nodeCall(grant.nodeId, "POST", "/grants", {
+      json: {
+        grantId: grant.id,
+        ...(grant.requestId !== undefined ? { requestId: grant.requestId } : {}),
+        instanceId: grant.instanceId,
+        targetId: grant.targetId,
+        publicKey,
+        address: target.address,
+        port: target.port,
+        account: target.account,
+        hostKey: target.hostKey,
+        endsAt: grant.endsAt,
+      },
+    });
+    if (!isOk(reply.status)) throw new Error(errorText(reply.body, reply.status));
+    const body = isObject(reply.body) ? reply.body : {};
+    const files = {
+      socket: typeof body.socket === "string" ? body.socket : "",
+      config: typeof body.config === "string" ? body.config : "",
+    };
+    // The hub runs ssh with the config file of a maintenance grant: without it there is nothing to run.
+    if (grant.maintenance && !files.config) throw new Error("the node gave no config file for the grant");
     return files;
   }
 
@@ -337,7 +448,7 @@ export class SshService {
    */
   requestMaintenance(input: { targetId: string; action: MaintenanceAction; toNodes?: string[]; by: string }): Grant {
     const target = this.needTarget(input.targetId);
-    const maintenance = this.planMaintenance(target, input.action, input.toNodes);
+    const maintenance = this.planner.plan(target, input.action, input.toNodes);
     if (this.maintenanceFor(target.id)) throw new TargetError(409, MAINTENANCE_BUSY);
     const grant = this.deps.grants.request({
       nodeId: LOCAL_HOST,
@@ -377,68 +488,6 @@ export class SshService {
   /** The commits that passed their time limit and have not settled yet, by grant id. */
   private readonly lateCommits = new Map<string, Promise<void>>();
 
-  /** The preconditions of a maintenance grant, and its lists. It throws the first refusal, with a plain text. */
-  private planMaintenance(target: Target, action: MaintenanceAction, toNodes: string[] | undefined): Maintenance {
-    const { keys, targets } = this.deps;
-    if (target.managedHost !== undefined) throw new TargetError(409, "the target is a managed target");
-    if (!hasProvisioner(target) || !this.hasKey(target.id, "provisioner"))
-      throw new TargetError(409, "this target has no provisioner");
-    const localReady = this.deps.localReady ?? (() => this.deps.client(LOCAL_HOST) !== undefined);
-    if (!localReady()) throw new HttpError(501, "the hub cannot run maintenance on this system");
-    const hasSsh = this.deps.hasSsh ?? (() => Bun.which("ssh") !== null);
-    if (!hasSsh()) throw new TargetError(409, NO_SSH_PROGRAM);
-    const local = targets.nodeAccess(LOCAL_HOST);
-    if (local?.enabled !== true || !local.sourceAddress)
-      throw new TargetError(409, "turn on SSH access for the node local with a source address");
-    if (local.sourceAddress !== target.provisionerSource)
-      throw new TargetError(
-        409,
-        `the source address of local changed since the provisioner was installed: run claude-rc ssh target provisioner ${target.id} --identity <file>`,
-      );
-    if (keys.pendingRewraps("main").includes(target.id) || keys.pendingRewraps("provisioner").includes(target.id))
-      throw new TargetError(409, "this target needs its key to be recovered");
-    if (!target.hostKey) throw new TargetError(409, "the host key of the target is not pinned");
-
-    const fromNodes = [...target.nodes];
-    const fromSources = targets.sourcesOf(target);
-
-    if (action !== "sources") {
-      if (toNodes !== undefined) throw new TargetError(400, "only the action sources takes a new node list");
-      // `install` sends the stored list first, so the list must be one that the script takes.
-      if (action === "install")
-        this.needSources(fromSources, "no node of this target has access enabled with a source address");
-      return { action, fromNodes, fromSources };
-    }
-
-    if (
-      !Array.isArray(toNodes) ||
-      toNodes.length > MAX_NODES ||
-      !toNodes.every((id) => typeof id === "string" && HOST_ID_RE.test(id)) ||
-      new Set(toNodes).size !== toNodes.length
-    )
-      throw new TargetError(400, "the new node list must be distinct host ids");
-    const toSources = targets.sourcesOf({ nodes: toNodes });
-    this.needSources(toSources, "no node of the new list has access enabled with a source address");
-    return { action, fromNodes, toNodes: [...toNodes], fromSources, toSources };
-  }
-
-  private needSources(list: string[], empty: string): void {
-    if (list.length === 0) throw new TargetError(409, empty);
-    // A ruling of the owner: the script takes exact addresses and host names only, no pattern.
-    if (!validSources(list))
-      throw new TargetError(409, "a source address of the list is not an exact address or host name");
-  }
-
-  private hasKey(targetId: string, slot: KeySlot): boolean {
-    try {
-      this.deps.keys.publicLine(targetId, slot);
-      return true;
-    } catch (error) {
-      if (error instanceof KeyError && error.code === "no-key") return false;
-      throw error;
-    }
-  }
-
   /**
    * For a maintenance grant: the preconditions still hold and the lists are the ones of the request. A grant whose
    * change is out of date can never run, so it ends at once and the lock of the target clears.
@@ -448,14 +497,8 @@ export class SshService {
     if (!work) return;
 
     try {
-      const now = this.planMaintenance(this.needTarget(grant.targetId), work.action, work.toNodes);
-      // An uninstall removes the line whatever its list, so only the other actions care about the sources.
-      if (
-        (work.action !== "uninstall" && !sameList(now.fromSources, work.fromSources)) ||
-        !sameList(now.toSources ?? [], work.toSources ?? []) ||
-        (work.action === "sources" && !sameList(now.fromNodes, work.fromNodes))
-      )
-        throw new TargetError(409, OUT_OF_DATE);
+      const now = this.planner.plan(this.needTarget(grant.targetId), work.action, work.toNodes);
+      if (differsFromRequest(now, work)) throw new TargetError(409, OUT_OF_DATE);
     } catch (error) {
       if (this.deps.grants.get(grant.id)?.state === "pending") {
         this.deps.grants.setResult(grant.id, "failed", message(error));
@@ -582,20 +625,28 @@ export class SshService {
       this.markStarted(grant.id);
       const run = await this.runStep(grant, config, step.command);
 
-      if (run.answer === undefined || !step.check(run.answer)) {
-        const why = run.answer === undefined ? (run.error ?? "the run failed") : step.wrong;
-        // A changing step that failed can still have written: a timeout, a lost connection or a wrong answer can come
-        // after the write. Only a refusal of the script itself says that it wrote nothing.
-        const refused = run.answer === undefined && run.code !== undefined && NOTHING_WRITTEN_CODES.has(run.code);
-        const maybe = changed || (step.command.kind !== "status" && !refused);
-        const restored = await this.restore(grant, config);
-        return this.failure(why, restored.attempted ? !restored.ok && maybe : maybe, restored);
-      }
-
+      if (run.answer === undefined || !step.check(run.answer))
+        return this.failedStep(grant, config, { step, run, changed });
       if (step.command.kind !== "status") changed = true;
     }
 
     return { result: "done", changed };
+  }
+
+  /** The outcome of a step that failed: the old list goes back, and the outcome tells if the target can hold a change. */
+  private async failedStep(
+    grant: Grant,
+    config: string,
+    failure: { step: Step; run: StepRun; changed: boolean },
+  ): Promise<Outcome> {
+    const { step, run, changed } = failure;
+    const why = run.answer === undefined ? (run.error ?? "the run failed") : step.wrong;
+    // A changing step that failed can still have written: a timeout, a lost connection or a wrong answer can come
+    // after the write. Only a refusal of the script itself says that it wrote nothing.
+    const refused = run.answer === undefined && run.code !== undefined && NOTHING_WRITTEN_CODES.has(run.code);
+    const maybe = changed || (step.command.kind !== "status" && !refused);
+    const restored = await this.restore(grant, config);
+    return this.failure(why, restored.attempted ? !restored.ok && maybe : maybe, restored);
   }
 
   private markStarted(grantId: string): void {
@@ -635,13 +686,20 @@ export class SshService {
     }
   }
 
+  /** The old list of a change of the list, when it can go back now: the grant is still active and the list is valid. */
+  private restorableList(grant: Grant): string[] | undefined {
+    const work = grant.maintenance;
+    if (work?.action !== "sources" || !validSources(work.fromSources)) return undefined;
+    if (this.deps.grants.get(grant.id)?.state !== "active") return undefined;
+    return work.fromSources;
+  }
+
   /** A failed change of the list: the old list goes back on the target, in the same grant. Best effort. */
   private async restore(grant: Grant, config: string): Promise<Restore> {
-    const work = grant.maintenance;
-    if (work?.action !== "sources" || !validSources(work.fromSources)) return { attempted: false, ok: false };
-    if (this.deps.grants.get(grant.id)?.state !== "active") return { attempted: false, ok: false };
-    const run = await this.runStep(grant, config, { kind: "sources", list: work.fromSources });
-    const ok = run.answer?.kind === "sources" && sameList(run.answer.list, work.fromSources);
+    const list = this.restorableList(grant);
+    if (!list) return { attempted: false, ok: false };
+    const run = await this.runStep(grant, config, { kind: "sources", list });
+    const ok = run.answer?.kind === "sources" && sameList(run.answer.list, list);
     // The audit line holds a fixed word and the exit code only: the text of ssh can hold an address.
     this.maintenanceNote(grant, ok ? "event=restored" : `event=restore-failed code=${run.code ?? "none"}`);
     if (ok) return { attempted: true, ok };
@@ -652,11 +710,7 @@ export class SshService {
    * One `ssh` child process. It never throws: a failure is the `error` text. The audit line names the command word,
    * the exit code and the answer word only.
    */
-  private async runStep(
-    grant: Grant,
-    config: string,
-    command: ProvisionerCommand,
-  ): Promise<{ answer?: ProvisionerAnswer; code?: number; error?: string }> {
+  private async runStep(grant: Grant, config: string, command: ProvisionerCommand): Promise<StepRun> {
     const run = this.deps.runSsh ?? defaultRunner;
     const seen: { code?: number } = {};
 
@@ -694,13 +748,10 @@ export class SshService {
   async scanHostKey(targetId: string, hostId: string): Promise<HostKeyLine[]> {
     const target = this.needTarget(targetId);
     if (!target.nodes.includes(hostId)) throw new TargetError(409, "the node is not listed for this target");
-    const reply = await this.nodeReply(
-      hostId,
-      "POST",
-      "/scan",
-      { address: target.address, port: target.port },
-      SCAN_TIMEOUT_MS,
-    );
+    const reply = await this.nodeReply(hostId, "POST", "/scan", {
+      json: { address: target.address, port: target.port },
+      timeoutMs: SCAN_TIMEOUT_MS,
+    });
     return keysOf(reply.body);
   }
 
@@ -728,41 +779,41 @@ export class SshService {
     if (sources.length === 0)
       throw new TargetError(409, "no node of this target has access enabled with a source address");
     const line = authorizedKeysLine(keys.publicLine(targetId), sources, target.systemType);
-    const reply = await this.nodeReply(
-      target.managedHost,
-      "POST",
-      "/authorize",
-      {
+    const reply = await this.nodeReply(target.managedHost, "POST", "/authorize", {
+      json: {
         account: target.account,
         systemType: target.systemType,
         line,
         ...(target.keyFile !== undefined ? { keyFile: target.keyFile } : {}),
       },
-      SCRIPT_TIMEOUT_MS,
-    );
-
-    // An old node ignores the key file and writes `authorized_keys`. It answers without the name, so the install
-    // would look fine. The node must name the file back. When it does not, the line is already in `authorized_keys`:
-    // ask the same node to remove it from there (no key file), and keep the refusal. A stored `authorized_keys` is
-    // the file an old node writes anyway: it counts as no key file, so the check and the cleanup skip it.
-    if (namesOtherKeyFile(target.keyFile)) {
-      const answered = isObject(reply.body) ? reply.body.keyFile : undefined;
-
-      if (answered !== target.keyFile) {
-        const cleanup = await this.removeLine(target, undefined);
-        // `not-found`: the node did not write the line into `authorized_keys`, so nothing is left to remove by hand.
-        this.note(`target=${logToken(target.id)} old node cleanup line=${cleanup.line}`);
-        const byHand =
-          cleanup.line === "failed"
-            ? ". The node may have written the key line into ~/.ssh/authorized_keys: remove the line from ~/.ssh/authorized_keys by hand"
-            : "";
-        throw new NodeError(`the node does not know key files: update the node first, then install again${byHand}`);
-      }
-    }
+      timeoutMs: SCRIPT_TIMEOUT_MS,
+    });
+    await this.requireKeyFileNamedBack(target, reply.body);
 
     if (!needsSshdCheck(target.systemType, target.keyFile)) return {};
     const check = isObject(reply.body) ? reply.body.sshdCheck : undefined;
     return { sshdCheck: check === "passed" ? "passed" : "skipped" };
+  }
+
+  /**
+   * An old node ignores the key file and writes `authorized_keys`. It answers without the name, so the install
+   * would look fine. The node must name the file back. When it does not, the line is already in `authorized_keys`:
+   * ask the same node to remove it from there (no key file), and keep the refusal. A stored `authorized_keys` is
+   * the file an old node writes anyway: it counts as no key file, so the check and the cleanup skip it.
+   */
+  private async requireKeyFileNamedBack(target: Target & { managedHost: string }, body: unknown): Promise<void> {
+    if (!namesOtherKeyFile(target.keyFile)) return;
+    const answered = isObject(body) ? body.keyFile : undefined;
+    if (answered === target.keyFile) return;
+
+    const cleanup = await this.removeLine(target, undefined);
+    // `not-found`: the node did not write the line into `authorized_keys`, so nothing is left to remove by hand.
+    this.note(`target=${logToken(target.id)} old node cleanup line=${cleanup.line}`);
+    const byHand =
+      cleanup.line === "failed"
+        ? ". The node may have written the key line into ~/.ssh/authorized_keys: remove the line from ~/.ssh/authorized_keys by hand"
+        : "";
+    throw new NodeError(`the node does not know key files: update the node first, then install again${byHand}`);
   }
 
   /**
@@ -799,19 +850,16 @@ export class SshService {
       }
 
       if (!blob) return failed("the public key has no blob");
-      const reply = await this.nodeReply(
-        target.managedHost,
-        "POST",
-        "/deauthorize",
-        {
+      const reply = await this.nodeReply(target.managedHost, "POST", "/deauthorize", {
+        json: {
           account: target.account,
           systemType: target.systemType,
           key: blob,
           id: targetId,
           ...(keyFile !== undefined ? { keyFile } : {}),
         },
-        DEAUTHORIZE_TIMEOUT_MS,
-      );
+        timeoutMs: DEAUTHORIZE_TIMEOUT_MS,
+      });
       const result = isObject(reply.body) ? reply.body.result : undefined;
       if (result === "removed" || result === "not-found") return { line: result };
       return failed("the node gave no result");
@@ -830,17 +878,35 @@ export class SshService {
     by: string,
     unlock: UnlockSecret,
   ): Promise<{ ok: boolean; error?: string }> {
-    const { grants, targets } = this.deps;
+    const { grants } = this.deps;
     const target = this.needTarget(targetId);
     if (!target.nodes.includes(hostId)) throw new TargetError(409, "the node is not listed for this target");
     const grant = grants.request({ nodeId: hostId, instanceId: "test", targetId, test: true });
+    const refused = await this.approveTestGrant(grant, by, unlock);
+    if (refused) return refused;
+
+    try {
+      return await this.probe(target, hostId, grant.id);
+    } catch (error) {
+      return { ok: false, error: message(error) };
+    } finally {
+      if (grants.get(grant.id)?.state === "active") grants.revoke(grant.id, by);
+    }
+  }
+
+  /** Approves the grant of a test. Gives the failure when the grant ended at once, because the node did not take it. */
+  private async approveTestGrant(
+    grant: Grant,
+    by: string,
+    unlock: UnlockSecret,
+  ): Promise<{ ok: false; error: string } | undefined> {
+    const { grants } = this.deps;
 
     try {
       await this.approve(grant.id, by, unlock);
+      return undefined;
     } catch (error) {
-      const now = grants.get(grant.id);
-
-      if (now?.state === "pending") {
+      if (grants.get(grant.id)?.state === "pending") {
         grants.deny(grant.id, by);
         throw error;
       }
@@ -849,26 +915,23 @@ export class SshService {
       if (error instanceof GrantError || error instanceof TargetError) return { ok: false, error: error.message };
       throw error;
     }
+  }
 
-    try {
-      const reply = await this.nodeCall(hostId, "POST", `/grants/${grant.id}/probe`, undefined, PROBE_TIMEOUT_MS);
-      if (!isOk(reply.status)) return { ok: false, error: errorText(reply.body, reply.status) };
-      const { code, stderr } = isObject(reply.body) ? reply.body : { code: undefined, stderr: undefined };
+  /** Runs `ssh true` through the grant. An exit code 0 makes the target `ready`, and the nodes learn about it. */
+  private async probe(target: Target, hostId: string, grantId: string): Promise<{ ok: boolean; error?: string }> {
+    const reply = await this.nodeCall(hostId, "POST", `/grants/${grantId}/probe`, { timeoutMs: PROBE_TIMEOUT_MS });
+    if (!isOk(reply.status)) return { ok: false, error: errorText(reply.body, reply.status) };
+    const { code, stderr } = isObject(reply.body) ? reply.body : { code: undefined, stderr: undefined };
 
-      if (code === 0) {
-        await targets.setState(targetId, "ready");
-        // The nodes list only ready targets: tell them that this one can be requested now.
-        await this.pushAll(target.nodes);
-        return { ok: true };
-      }
-
-      const text = typeof stderr === "string" ? stderr.trim() : "";
-      return { ok: false, error: text || `ssh exited with code ${typeof code === "number" ? code : "unknown"}` };
-    } catch (error) {
-      return { ok: false, error: message(error) };
-    } finally {
-      if (grants.get(grant.id)?.state === "active") grants.revoke(grant.id, by);
+    if (code === 0) {
+      await this.deps.targets.setState(target.id, "ready");
+      // The nodes list only ready targets: tell them that this one can be requested now.
+      await this.pushAll(target.nodes);
+      return { ok: true };
     }
+
+    const text = typeof stderr === "string" ? stderr.trim() : "";
+    return { ok: false, error: text || `ssh exited with code ${typeof code === "number" ? code : "unknown"}` };
   }
 
   /** Sends the id, account and address of each `ready` target that lists the host. A draft is not requestable. */
@@ -877,7 +940,7 @@ export class SshService {
       .list()
       .filter((target) => target.nodes.includes(hostId) && target.state === "ready")
       .map((target) => ({ id: target.id, account: target.account, address: target.address }));
-    const reply = await this.nodeCall(hostId, "PUT", "/targets", { targets });
+    const reply = await this.nodeCall(hostId, "PUT", "/targets", { json: { targets } });
     if (!isOk(reply.status)) throw new Error(errorText(reply.body, reply.status));
   }
 
@@ -898,12 +961,12 @@ export class SshService {
    */
   onGrantEnd(grant: Grant): void {
     try {
-      let call: Promise<{ status: number; body: unknown }> | undefined;
+      let call: Promise<NodeReply> | undefined;
 
       if (grant.state === "ended" && grant.approvedAt === undefined) {
         if (grant.requestId === undefined) return;
         call = this.nodeCall(grant.nodeId, "POST", `/requests/${grant.requestId}/reject`, {
-          reason: `the grant ended: ${grant.endReason ?? "ended"}`,
+          json: { reason: `the grant ended: ${grant.endReason ?? "ended"}` },
         });
       } else if (grant.approvedAt !== undefined) {
         call = this.nodeCall(grant.nodeId, "DELETE", `/grants/${grant.id}`);
@@ -950,44 +1013,33 @@ export class SshService {
   }
 
   private async onRequest(hostId: string, data: unknown): Promise<void> {
-    if (
-      !isObject(data) ||
-      typeof data.requestId !== "string" ||
-      typeof data.instanceId !== "string" ||
-      typeof data.targetId !== "string"
-    ) {
+    const event = readRequestEvent(data);
+
+    if (!event) {
       this.note(`dropped request node=${logToken(hostId)} bad event`);
       return;
     }
 
-    const { requestId, instanceId, targetId } = data;
+    const { requestId, targetId } = event;
     const target = this.deps.targets.get(targetId);
 
     const refuse = async (why: string) => {
       this.note(`dropped request node=${logToken(hostId)} target=${logToken(targetId)} ${why}`);
       const reply = await this.nodeCall(hostId, "POST", `/requests/${encodeURIComponent(requestId)}/reject`, {
-        reason: why,
+        json: { reason: why },
       });
       if (!isOk(reply.status))
         this.note(`reject failed node=${logToken(hostId)} failed=${logToken(errorText(reply.body, reply.status))}`);
     };
 
     if (!target) return refuse("no such target");
-    if (!target.nodes.includes(hostId)) return refuse("the node is not listed for the target");
-    // Only a target that passed its test can be requested. A draft is for the test grant of the hub alone.
-    if (target.state !== "ready") return refuse(`the target is ${target.state}`);
+    const problem = requestProblem(target, hostId);
+    if (problem) return refuse(problem);
 
     let grant: Grant;
 
     try {
-      grant = this.deps.grants.request({
-        nodeId: hostId,
-        instanceId,
-        targetId,
-        requestId,
-        ...(typeof data.minutes === "number" ? { minutes: data.minutes } : {}),
-        ...(typeof data.reason === "string" ? { reason: data.reason.slice(0, MAX_REASON) } : {}),
-      });
+      grant = this.deps.grants.request({ nodeId: hostId, ...event });
     } catch (error) {
       return refuse(message(error));
     }
@@ -1005,15 +1057,20 @@ export class SshService {
       return;
     }
 
-    const signId = data.signId;
-    let body: { signId: string; signature: string } | { signId: string; error: string };
+    const body = this.signResult(hostId, data.signId, data);
+    const reply = await this.nodeCall(hostId, "POST", "/sign-result", { json: body });
+    if (!isOk(reply.status))
+      this.note(`sign-result node=${logToken(hostId)} failed=${logToken(errorText(reply.body, reply.status))}`);
+  }
 
+  /** Signs for a node. The answer holds the signature, or a short error text: never the reason of a failure. */
+  private signResult(
+    hostId: string,
+    signId: string,
+    data: Record<string, unknown>,
+  ): { signId: string; signature: string } | { signId: string; error: string } {
     try {
-      const { grantId, keyBlob, data: payload } = data;
-      if (typeof grantId !== "string" || typeof keyBlob !== "string" || typeof payload !== "string")
-        throw new GrantError(400, "the sign request is not valid");
-      if (keyBlob.length > MAX_BLOB_CHARS || payload.length > MAX_BLOB_CHARS)
-        throw new GrantError(400, "the sign request is too big");
+      const { grantId, keyBlob, payload } = readSignRequest(data);
       const grant = this.deps.grants.get(grantId);
       if (grant && grant.nodeId !== hostId) throw new GrantError(403, "the grant belongs to another node");
       const signature = this.deps.grants.sign(
@@ -1021,14 +1078,10 @@ export class SshService {
         new Uint8Array(Buffer.from(keyBlob, "base64")),
         new Uint8Array(Buffer.from(payload, "base64")),
       );
-      body = { signId, signature: Buffer.from(signature).toString("base64") };
+      return { signId, signature: Buffer.from(signature).toString("base64") };
     } catch (error) {
-      body = { signId, error: error instanceof GrantError ? error.message : "signing failed" };
+      return { signId, error: error instanceof GrantError ? error.message : "signing failed" };
     }
-
-    const reply = await this.nodeCall(hostId, "POST", "/sign-result", body);
-    if (!isOk(reply.status))
-      this.note(`sign-result node=${logToken(hostId)} failed=${logToken(errorText(reply.body, reply.status))}`);
   }
 
   private needTarget(targetId: string): Target {
@@ -1048,13 +1101,12 @@ export class SshService {
     hostId: string,
     method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
-    json?: unknown,
-    timeoutMs?: number,
-  ): Promise<{ status: number; body: unknown }> {
-    let reply: { status: number; body: unknown };
+    options: NodeCallOptions = {},
+  ): Promise<NodeReply> {
+    let reply: NodeReply;
 
     try {
-      reply = await this.nodeCall(hostId, method, path, json, timeoutMs);
+      reply = await this.nodeCall(hostId, method, path, options);
     } catch (error) {
       throw new NodeError(message(error));
     }
@@ -1068,14 +1120,13 @@ export class SshService {
     hostId: string,
     method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
-    json?: unknown,
-    timeoutMs?: number,
-  ): Promise<{ status: number; body: unknown }> {
+    options: NodeCallOptions = {},
+  ): Promise<NodeReply> {
     const client = this.deps.client(hostId);
     if (!client) return Promise.reject(new Error(`node ${hostId} is not connected`));
     return client.call(method, `${NODE_API}${path}`, {
-      ...(json !== undefined ? { json } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(options.json !== undefined ? { json: options.json } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     });
   }
 
