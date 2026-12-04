@@ -132,14 +132,18 @@ async function readSession(
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!isObject(parsed) || typeof parsed.exp !== "number" || parsed.exp <= now()) return null;
-    const user = parsed.user;
-    if (!isObject(user) || typeof user.sub !== "string" || typeof user.name !== "string") return null;
-    const out: User = { sub: user.sub, name: user.name };
-    if (typeof user.email === "string") out.email = user.email;
-    if (typeof user.username === "string") out.username = user.username;
-    if (isRole(user.role)) out.role = user.role; // a cookie from before roles, or an unknown value, has no role and acts as read
-    return out;
+    return userFromSessionCookie(parsed.user);
   } catch {
     return null;
   }
+}
+
+/** Rebuilds the user from the session cookie, keeping only the fields that have the right type. */
+function userFromSessionCookie(user: unknown): User | null {
+  if (!isObject(user) || typeof user.sub !== "string" || typeof user.name !== "string") return null;
+  const out: User = { sub: user.sub, name: user.name };
+  if (typeof user.email === "string") out.email = user.email;
+  if (typeof user.username === "string") out.username = user.username;
+  if (isRole(user.role)) out.role = user.role; // a cookie from before roles, or an unknown value, has no role and acts as read
+  return out;
 }
