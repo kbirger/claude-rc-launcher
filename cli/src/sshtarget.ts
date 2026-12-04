@@ -15,6 +15,7 @@ import { HubError } from "./hub";
 import type { HubClient } from "./hub";
 import { isObject } from "./json";
 import { approveMaintenance, asGrant } from "./sshmaintenance";
+import type { MaintenanceGrant } from "./sshmaintenance";
 import { ACCOUNT_RE, ADDRESS_RE, DEFAULT_PORT, parseAddFlags, SSH_TARGET_USAGE } from "./sshtargetargs";
 import type { AddRequest } from "./sshtargetargs";
 
@@ -595,19 +596,130 @@ export interface SshTargetUpdateOptions {
 }
 
 interface UpdatedTarget {
-  nodes?: string[];
-  managedHost?: string;
-  installLine?: string;
-  lineUpdated?: boolean;
-  pushed?: boolean;
-  systemType?: string;
-  keyFingerprint?: string;
+  nodes?: string[] | undefined;
+  managedHost?: string | undefined;
+  installLine?: string | undefined;
+  lineUpdated?: boolean | undefined;
+  pushed?: boolean | undefined;
+  systemType?: string | undefined;
+  keyFingerprint?: string | undefined;
 }
 
 /** A Dropbear line has no address limit, so a change of the nodes does not change it. */
 const ROUTER_SAME_LINE = "the key line on the router stays the same, because Dropbear does not limit a key by address";
 
 const updateUsage = (reason: string) => new ExitError(`${SSH_TARGET_UPDATE_USAGE}\n${reason}`, 1);
+
+const NODES_LATE_TEXT = "some nodes could not be told about the change. They get it when they connect again";
+
+/** The list of `--node`, checked before any call. */
+function parseUpdateNodes(id: string, flags: Flags): string[] {
+  if (!HOST_ID_RE.test(id)) throw updateUsage("the target id is not valid");
+  if (flags.node === undefined) throw new ExitError(SSH_TARGET_UPDATE_USAGE, 1);
+  const nodes = flags.node.split(",");
+  if (!nodes.every((node) => HOST_ID_RE.test(node))) throw updateUsage("--node must list host ids");
+  const repeated = nodes.find((node, index) => nodes.indexOf(node) !== index);
+  if (repeated !== undefined) throw updateUsage(`the node id "${repeated}" is named more than once in --node`);
+  return nodes;
+}
+
+/** The unlock method is read before the change, so a failure there leaves nothing waiting on the hub. Only a 202 needs it. */
+async function readUpdateMethod(hub: HubClient): Promise<UnlockMethod | undefined> {
+  try {
+    const status = await hub.request<{ method?: UnlockMethod }>("GET", `${BASE}/status`);
+    return status.method === "prf" || status.method === "passphrase" ? status.method : undefined;
+  } catch (error) {
+    throw new ExitError(`reading the SSH status failed: ${messageOf(error)}`, 1);
+  }
+}
+
+/** Sends the new list. The answer is a maintenance grant (202) or the target. */
+async function sendNodeList(hub: HubClient, id: string, nodes: string[], confirm: boolean): Promise<unknown> {
+  try {
+    return await hub.request<unknown>("PATCH", `${BASE}/targets/${encodeURIComponent(id)}`, {
+      nodes,
+      ...(confirm ? { confirm: true } : {}),
+    });
+  } catch (error) {
+    if (error instanceof HubError && error.status === 409 && error.message.endsWith(CONFIRM_NODES_SUFFIX))
+      throw new ExitError(
+        `updating the target failed: ${error.message.slice(0, -CONFIRM_NODES_SUFFIX.length)}. Nothing was changed. To go on, run the command again with --yes`,
+        1,
+      );
+    throw new ExitError(`updating the target failed: ${messageOf(error)}`, 1);
+  }
+}
+
+/** A polled grant (passkey) carries no target: the system type is read from the hub. */
+async function approvedSystemType(hub: HubClient, id: string, done: MaintenanceGrant): Promise<string | undefined> {
+  if (done.target?.systemType !== undefined) return done.target.systemType;
+  return hub
+    .request<{ systemType?: string }>("GET", `${BASE}/targets/${encodeURIComponent(id)}`)
+    .then((view) => view.systemType)
+    .catch(() => undefined);
+}
+
+/** The target has a provisioner: the owner approves the grant, and the hub then changes the key line and the list. */
+async function finishApprovedChange(
+  options: SshTargetUpdateOptions,
+  grant: MaintenanceGrant,
+  method: UnlockMethod | undefined,
+  nodes: string[],
+): Promise<void> {
+  const { id, hub, out } = options;
+  out(`target ${id}: the change waits for the approval of the owner. Nothing has changed yet`);
+
+  try {
+    if (method === undefined) throw new Error("SSH access is not set up");
+    const done = await approveMaintenance(grant, {
+      hub,
+      hubUrl: options.hubUrl,
+      method,
+      readSecret: options.readSecret,
+      out,
+      ...(options.sleep ? { sleep: options.sleep } : {}),
+    });
+    out(`target ${id} nodes: ${(done.target?.nodes ?? done.maintenance?.toNodes ?? nodes).join(", ")}`);
+    const systemType = await approvedSystemType(hub, id, done);
+    out(systemType === "dropbear" ? ROUTER_SAME_LINE : "the key line on the machine was updated");
+    if (done.pushed === false) out(NODES_LATE_TEXT);
+  } catch (error) {
+    throw new ExitError(`updating the target failed: ${messageOf(error)}`, 1);
+  }
+}
+
+/** The fields of the target that the answer of the hub can carry. A field of another type counts as missing. */
+function readUpdatedTarget(reply: unknown): UpdatedTarget {
+  const fields = isObject(reply) ? reply : {};
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  const flag = (value: unknown) => (typeof value === "boolean" ? value : undefined);
+
+  return {
+    nodes: Array.isArray(fields.nodes)
+      ? fields.nodes.filter((node): node is string => typeof node === "string")
+      : undefined,
+    managedHost: text(fields.managedHost),
+    installLine: text(fields.installLine),
+    lineUpdated: flag(fields.lineUpdated),
+    pushed: flag(fields.pushed),
+    systemType: text(fields.systemType),
+    keyFingerprint: text(fields.keyFingerprint),
+  };
+}
+
+/** What the owner must know about the key line on the machine. */
+function keyLineLines(id: string, updated: UpdatedTarget): string[] {
+  if (updated.installLine !== undefined)
+    return [
+      "The key line of the target changed. On the target machine, replace the old line that ends with",
+      `claude-rc:${id} with this line:`,
+      updated.installLine,
+    ];
+  if (updated.lineUpdated === true) return ["the key line on the machine was updated"];
+  if (updated.systemType === "dropbear" && updated.keyFingerprint !== undefined) return [ROUTER_SAME_LINE];
+  if (updated.managedHost !== undefined) return ["the target has no key yet, so it has no key line on the machine"];
+  return [];
+}
 
 /**
  * `claude-rc ssh target update <id> --node <ids> [--yes]`: replaces the list of nodes of a target. The hub answers in
@@ -619,82 +731,18 @@ const updateUsage = (reason: string) => new ExitError(`${SSH_TARGET_UPDATE_USAGE
  */
 export async function sshTargetUpdate(options: SshTargetUpdateOptions): Promise<void> {
   const { id, flags, hub, out } = options;
-  if (!HOST_ID_RE.test(id)) throw updateUsage("the target id is not valid");
-  if (flags.node === undefined) throw new ExitError(SSH_TARGET_UPDATE_USAGE, 1);
-  const nodes = flags.node.split(",");
-  if (!nodes.every((node) => HOST_ID_RE.test(node))) throw updateUsage("--node must list host ids");
-  const repeated = nodes.find((node, index) => nodes.indexOf(node) !== index);
-  if (repeated !== undefined) throw updateUsage(`the node id "${repeated}" is named more than once in --node`);
-
-  // The unlock method is read before the change, so a failure there leaves nothing waiting on the hub. Only a 202 needs it.
-  let method: "prf" | "passphrase" | undefined;
-
-  try {
-    const status = await hub.request<{ method?: "prf" | "passphrase" }>("GET", `${BASE}/status`);
-    method = status.method === "prf" || status.method === "passphrase" ? status.method : undefined;
-  } catch (error) {
-    throw new ExitError(`reading the SSH status failed: ${messageOf(error)}`, 1);
-  }
-
-  let reply: unknown;
-
-  try {
-    reply = await hub.request<unknown>("PATCH", `${BASE}/targets/${encodeURIComponent(id)}`, {
-      nodes,
-      ...(flags.yes ? { confirm: true } : {}),
-    });
-  } catch (error) {
-    if (error instanceof HubError && error.status === 409 && error.message.endsWith(CONFIRM_NODES_SUFFIX))
-      throw new ExitError(
-        `updating the target failed: ${error.message.slice(0, -CONFIRM_NODES_SUFFIX.length)}. Nothing was changed. To go on, run the command again with --yes`,
-        1,
-      );
-    throw new ExitError(`updating the target failed: ${messageOf(error)}`, 1);
-  }
-
+  const nodes = parseUpdateNodes(id, flags);
+  const method = await readUpdateMethod(hub);
+  const reply = await sendNodeList(hub, id, nodes, !!flags.yes);
   const grant = isObject(reply) ? asGrant(reply.maintenance) : undefined;
 
   if (grant) {
-    out(`target ${id}: the change waits for the approval of the owner. Nothing has changed yet`);
-
-    try {
-      if (method === undefined) throw new Error("SSH access is not set up");
-      const done = await approveMaintenance(grant, {
-        hub,
-        hubUrl: options.hubUrl,
-        method,
-        readSecret: options.readSecret,
-        out,
-        ...(options.sleep ? { sleep: options.sleep } : {}),
-      });
-      out(`target ${id} nodes: ${(done.target?.nodes ?? done.maintenance?.toNodes ?? nodes).join(", ")}`);
-      // A polled grant (passkey) carries no target: read the system type from the hub.
-      const systemType =
-        done.target?.systemType ??
-        (await hub
-          .request<{ systemType?: string }>("GET", `${BASE}/targets/${encodeURIComponent(id)}`)
-          .then((view) => view.systemType)
-          .catch(() => undefined));
-      out(systemType === "dropbear" ? ROUTER_SAME_LINE : "the key line on the machine was updated");
-      if (done.pushed === false)
-        out("some nodes could not be told about the change. They get it when they connect again");
-    } catch (error) {
-      throw new ExitError(`updating the target failed: ${messageOf(error)}`, 1);
-    }
-
+    await finishApprovedChange(options, grant, method, nodes);
     return;
   }
 
-  const updated = (isObject(reply) ? reply : {}) as UpdatedTarget;
+  const updated = readUpdatedTarget(reply);
   out(`target ${id} nodes: ${(updated.nodes ?? nodes).join(", ")}`);
-  if (updated.pushed === false)
-    out("some nodes could not be told about the change. They get it when they connect again");
-
-  if (updated.installLine !== undefined) {
-    out("The key line of the target changed. On the target machine, replace the old line that ends with");
-    out(`claude-rc:${id} with this line:`);
-    out(updated.installLine);
-  } else if (updated.lineUpdated === true) out("the key line on the machine was updated");
-  else if (updated.systemType === "dropbear" && updated.keyFingerprint !== undefined) out(ROUTER_SAME_LINE);
-  else if (updated.managedHost !== undefined) out("the target has no key yet, so it has no key line on the machine");
+  if (updated.pushed === false) out(NODES_LATE_TEXT);
+  for (const line of keyLineLines(id, updated)) out(line);
 }
