@@ -134,7 +134,8 @@ A test build is an unreviewed build of any branch. Use it to try a branch on a r
 3. Run it with `dry_run` on first. The run prints the tag and the notes and builds nothing.
 4. Read the tag and the notes. If they are right, run the workflow again with `dry_run` off.
 
-If no commit needs a new version, the test build is based on the latest released version and not on a next version.
+If no commit needs a new version, the test build takes the next patch number. A test build never has the number of a
+release that exists already.
 
 The tag looks like `v0.33.1-test.feat.ssh.delegation.5bf4ca1`. It has the next version, the word `test`, the branch name, and
 the first seven characters of the commit. The branch name is lower case. Each group of characters that are not letters or digits becomes one dot. The name is cut to 30 characters.

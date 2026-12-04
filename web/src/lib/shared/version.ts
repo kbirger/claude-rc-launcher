@@ -63,9 +63,14 @@ function compareReleases(left: string, right: string): number {
   return comparePre(ma[4], mb[4]);
 }
 
-/** True when the release of `v` is lower than the release `latest`. A version without a release (`dev`, missing) is never behind. */
+/**
+ * True when `value` is older than `latest`: its release is lower, or it is a test build of that release.
+ * A version without a release (`dev`, missing) is never behind.
+ */
 export function isBehind(value?: string, latest?: string): boolean {
   const release = releaseOf(value);
   const latestRelease = releaseOf(latest);
-  return release !== undefined && latestRelease !== undefined && compareReleases(release, latestRelease) < 0;
+  if (release === undefined || latestRelease === undefined) return false;
+  const order = compareReleases(release, latestRelease);
+  return order < 0 || (order === 0 && isTestBuild(value) && !isTestBuild(latest));
 }

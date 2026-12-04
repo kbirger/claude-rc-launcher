@@ -24,6 +24,11 @@ test("pendingRange starts at the older of service and client", () => {
   expect(pendingRange(host({}), "1.2.0")).toBeUndefined();
   expect(pendingRange(host({ version: "dev" }), "1.2.0")).toBeUndefined();
 });
+test("pendingRange keeps a test build as it is", () => {
+  const test = "1.2.0-test.main.abcdef0";
+  expect(pendingRange(host({ version: "1.2.0", clientVersion: test }), "1.2.0")).toEqual({ from: test, to: "1.2.0" });
+});
+
 test("gateOf", () => {
   expect(gate({})).toBe("open");
   expect(gate({ breaking: true })).toBe("review");

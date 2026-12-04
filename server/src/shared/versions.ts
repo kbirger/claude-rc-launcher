@@ -86,13 +86,16 @@ export function compareVersions(left: string, right: string): number {
   return comparePre(preA, preB);
 }
 
-/** True only when both versions have a release (see `releaseOf`) and the release of `current` is lower. */
+/**
+ * True only when both versions have a release (see `releaseOf`) and `current` is older: its release is lower, or it is a
+ * test build of the target release. A test build is made before the release that has its number.
+ */
 export function isStale(current: string | undefined, target: string | undefined): boolean {
   const currentRelease = releaseOf(current);
   const targetRelease = releaseOf(target);
-  return (
-    currentRelease !== undefined && targetRelease !== undefined && compareVersions(currentRelease, targetRelease) < 0
-  );
+  if (currentRelease === undefined || targetRelease === undefined) return false;
+  const order = compareVersions(currentRelease, targetRelease);
+  return order < 0 || (order === 0 && isTestBuild(current) && !isTestBuild(target));
 }
 
 /** The version with the lowest release, as it was given (a local build stays a local build), or undefined if none has a release. */
@@ -103,7 +106,8 @@ export function stalestVersion(versions: (string | undefined)[]): string | undef
     const release = releaseOf(version);
     if (version === undefined || release === undefined) continue;
     const lowestRelease = releaseOf(lowest);
-    if (lowestRelease === undefined || compareVersions(release, lowestRelease) < 0) lowest = version;
+    if (lowestRelease === undefined || compareVersions(release, lowestRelease) < 0 || isStale(version, lowest))
+      lowest = version;
   }
 
   return lowest;
