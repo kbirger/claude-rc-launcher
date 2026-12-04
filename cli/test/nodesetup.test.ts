@@ -683,3 +683,96 @@ describe("nodeSetup", () => {
     });
   });
 });
+
+describe("nodeSetup texts", () => {
+  const failureOf = async (sysOptions: Parameters<typeof fake>[0], flags: Record<string, unknown> = {}) =>
+    (await fails(run(fake(sysOptions).sys, fakeHub().hub, flags)))?.message;
+
+  test("the checks name what is wrong", async () => {
+    expect(await failureOf({ platform: "darwin" })).toBe(
+      "node setup works on Linux with systemd only (this is darwin)",
+    );
+    expect(await failureOf({ arch: "ia32" })).toBe(
+      "unsupported CPU architecture: ia32. Use --binary with a build for this machine",
+    );
+    expect(await failureOf({}, { listen: "0.0.0.0", names: "kirhub" })).toBe(
+      "--url is required when --listen is a wildcard address: the https URL that the hub will use for this node",
+    );
+    expect(await failureOf({ addresses: ["10.0.0.5", "fe80::1"] })).toBe(
+      "192.168.1.111 is not an address of this machine (its IPv4 addresses: 10.0.0.5)",
+    );
+    expect(await failureOf({}, { "service-user": "nobody-here" })).toBe(
+      "the user nobody-here does not exist on this machine",
+    );
+  });
+
+  test("the URL checks name the URL", async () => {
+    expect(await failureOf({}, { url: "not a url" })).toBe("--url is not a valid URL: not a url");
+    const text = "--url must be an https:// origin without a path (for example https://10.0.0.5:8443): ";
+    expect(await failureOf({}, { url: "http://192.168.1.111:8443" })).toBe(`${text}http://192.168.1.111:8443`);
+    expect(await failureOf({}, { url: "https://192.168.1.111:8443/x" })).toBe(`${text}https://192.168.1.111:8443/x`);
+    expect(await failureOf({}, { url: "https://u@192.168.1.111:8443" })).toBe(`${text}https://u@192.168.1.111:8443`);
+  });
+
+  test("a host id that is not valid, or is local, is refused", async () => {
+    const reason = (id: string) =>
+      `the host id ${JSON.stringify(id)} is not valid: use --id with lower-case letters, digits and hyphens (up to 32)`;
+    expect(await failureOf({}, { id: "Bad_Id" })).toBe(reason("Bad_Id"));
+    expect(await failureOf({}, { id: "local" })).toBe(reason("local"));
+  });
+
+  test("a machine that is set up already says what it found", async () => {
+    const tail = ". Use --force to replace it. Old files are kept as .bak";
+    expect(await failureOf({ existing: [CONFIG] })).toBe(`this machine is already set up (${CONFIG})${tail}`);
+    expect(await failureOf({ active: true })).toBe(
+      `this machine is already set up (a running claude-rc-launcher service)${tail}`,
+    );
+    expect(await failureOf({ existing: [CONFIG, UNIT_PATH], active: true })).toBe(
+      `this machine is already set up (${CONFIG}, ${UNIT_PATH}, a running claude-rc-launcher service)${tail}`,
+    );
+  });
+
+  test("a privileged command that fails names the step and the exit code", async () => {
+    const { sys } = fake();
+    const failing = (stderr: string): Sys => ({
+      ...sys,
+      sudo: (args, input) => (args[0] === "mkdir" ? { code: 5, stdout: "", stderr } : sys.sudo(args, input)),
+    });
+    const withText = await fails(run(failing(" no space \n"), fakeHub().hub));
+    expect(withText?.message).toBe("creating the configuration directory failed (mkdir exit 5): no space");
+    const bare = await fails(run(failing(""), fakeHub().hub));
+    expect(bare?.message).toBe("creating the configuration directory failed (mkdir exit 5)");
+  });
+
+  test("a running service is restarted after it is enabled", async () => {
+    const { sys, world } = fake({ active: true });
+    await run(sys, fakeHub().hub, { force: true });
+    const calls = world.calls.filter((call) => call.startsWith("sudo systemctl"));
+    expect(calls).toEqual([
+      "sudo systemctl daemon-reload",
+      "sudo systemctl enable --now claude-rc-launcher",
+      "sudo systemctl restart claude-rc-launcher",
+    ]);
+  });
+
+  test("the lines of a good setup", async () => {
+    const { sys } = fake();
+    const out = await run(sys, fakeHub().hub);
+    expect(out[0]).toBe("downloading claude-rc-launcher-linux-x64 (latest release)");
+    expect(out).toContain(`installed ${BIN}, ${CONFIG} and ${UNIT_PATH}`);
+    expect(out.slice(-4)).toEqual([
+      "registered host kirhub at https://192.168.1.111:8443",
+      `  fingerprint: ${fingerprint}`,
+      `  config:      ${CONFIG}`,
+      "To remove it: claude-rc host remove kirhub   and on this machine: sudo systemctl disable --now claude-rc-launcher",
+    ]);
+  });
+
+  test("a node that is not healthy after 30 seconds says so", async () => {
+    const { sys } = fake({ healthy: false });
+    const message = (await fails(run(sys, fakeHub().hub)))?.message;
+    expect(message).toBe(
+      "the node did not become healthy within 30 seconds. Last log lines:\nNov 07 node[1]: startup failed: port in use",
+    );
+  });
+});
