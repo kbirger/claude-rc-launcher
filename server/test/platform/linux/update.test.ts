@@ -1072,3 +1072,78 @@ describe("createServiceUpdater hook safety and edge steps", () => {
     expect(last.endsWith("...")).toBe(true);
   });
 });
+
+describe("createServiceUpdater pinned edge behavior", () => {
+  const CLIENT_PATH = "/usr/local/bin/claude-rc";
+
+  const withMissingAsset = (machine: ReturnType<typeof fakeMachine>, asset: string) => {
+    const realFetch = machine.env.fetch;
+    machine.env.fetch = (async (url: string | URL | Request) =>
+      requestUrl(url).endsWith(asset) ? new Response("missing", { status: 404 }) : realFetch(url)) as typeof fetch;
+  };
+
+  test("an unsupported CPU is refused with 409 before any download, and the lock is released", async () => {
+    const machine = fakeMachine({ overrides: { arch: "ia32" } });
+    const updater = createServiceUpdater(machine.env);
+    const updateRefused = await refused(updater.run());
+    expect(updateRefused.status).toBe(409);
+    expect(updateRefused.message).toBe("unsupported CPU architecture: ia32");
+    expect(machine.requested).toEqual([]);
+    expect((await refused(updater.run())).message).toBe("unsupported CPU architecture: ia32");
+  });
+
+  test("a client asset that cannot be downloaded fails every client with the download error, and the service is updated", async () => {
+    const machine = fakeMachine({ clients: { [CLIENT_PATH]: "client 1.0.0" } });
+    withMissingAsset(machine, "claude-rc-linux-x64");
+    const lines: string[] = [];
+    const updateReport = await createServiceUpdater(machine.env, { onLog: (line) => lines.push(line) }).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.clients).toHaveLength(1);
+    expect(updateReport.clients[0].path).toBe(CLIENT_PATH);
+    expect(updateReport.clients[0].status).toBe("failed");
+    expect(updateReport.clients[0].error).toContain("HTTP 404");
+    expect(machine.text(CLIENT_PATH)).toBe("client 1.0.0");
+    expect(machine.text(BIN)).toBe("service 2.0.0");
+    expect(lines.filter((line) => line.includes("HTTP 404"))).toHaveLength(1);
+  });
+
+  test("the authentik settings without a blueprint io give a failed authentik entry and a log line", async () => {
+    const machine = fakeMachine({
+      release: { service: "service 2.0.0", client: "client 2.0.0", blueprint: true },
+      overrides: {
+        authentik: { folder: "/opt/authentik/blueprints/claude-rc", url: "https://auth.example.com", tokenFile: "/t" },
+      },
+    });
+    const lines: string[] = [];
+    const updateReport = await createServiceUpdater(machine.env, { onLog: (line) => lines.push(line) }).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.authentik).toEqual({
+      status: "failed",
+      error: "the authentik blueprint step has no disk and network",
+    });
+    expect(lines).toContain("authentik: the authentik blueprint step has no disk and network");
+  });
+
+  test("a failed service download is a failed report without clients", async () => {
+    const machine = fakeMachine();
+    withMissingAsset(machine, "claude-rc-launcher-linux-x64");
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.from).toBe("1.0.0");
+    expect(updateReport.clients).toEqual([]);
+    expect(updateReport.error).toContain("HTTP 404");
+  });
+
+  test("a service that does not answer --version fails the report and still carries the helper", async () => {
+    const machine = fakeMachine({
+      helper: "helper 1.0.0",
+      release: { service: "broken", client: "client 2.0.0", helper: "helper 2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.helper?.status).toBe("updated");
+    expect(updateReport.error).toBe(
+      "the new service binary did not answer --version. The previous service binary was restored",
+    );
+  });
+});
