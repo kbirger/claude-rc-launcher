@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { HostPlatform } from "../shared/HostPlatform";
@@ -16,38 +17,34 @@ async function findGitRoot(root: string, home: string, ownerUid?: number): Promi
 
   for (;;) {
     if (dir === home) return { reason: "no git repository below the home folder" };
-    let self;
-
-    try {
-      self = await lstat(dir);
-    } catch {
-      return { reason: "the session folder cannot be read" };
-    }
-
-    if (self.isSymbolicLink()) return { reason: "a folder on the way to the git root is a symlink" };
-    let git;
-
-    try {
-      git = await lstat(join(dir, ".git"));
-    } catch {
-      git = undefined;
-    }
-
-    if (git) {
-      if (git.isFile()) return { reason: "this is a git work tree" };
-      if (git.isSymbolicLink()) return { reason: "the .git entry is a symlink" };
-
-      if (git.isDirectory()) {
-        if (ownerUid !== undefined && (git.uid !== ownerUid || self.uid !== ownerUid))
-          return { reason: "the git root is owned by another user" };
-        return { root: dir };
-      }
-    }
-
+    const self = await lstatOrUndefined(dir);
+    if (!self) return { reason: "the session folder cannot be read" };
+    const verdict = await verdictOf(dir, self, ownerUid);
+    if (verdict) return verdict;
     const parent = dirname(dir);
     if (parent === dir) return { reason: "no git repository found" };
     dir = parent;
   }
+}
+
+async function lstatOrUndefined(path: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** What one folder on the way up says: the git root, a reason to stop, or undefined to go on to its parent. */
+async function verdictOf(dir: string, self: Stats, ownerUid: number | undefined): Promise<GitRoot | undefined> {
+  if (self.isSymbolicLink()) return { reason: "a folder on the way to the git root is a symlink" };
+  const git = await lstatOrUndefined(join(dir, ".git"));
+  if (!git) return undefined;
+  if (git.isFile()) return { reason: "this is a git work tree" };
+  if (git.isSymbolicLink()) return { reason: "the .git entry is a symlink" };
+  if (!git.isDirectory()) return undefined;
+  const foreign = ownerUid !== undefined && (git.uid !== ownerUid || self.uid !== ownerUid);
+  return foreign ? { reason: "the git root is owned by another user" } : { root: dir };
 }
 
 export class ClaudeSettings {
