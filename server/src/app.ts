@@ -2,15 +2,20 @@ import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
 import { join } from "node:path";
 import { cliConfigRoute } from "./auth/api/cli";
-import type { User, UserAuthStrategy } from "./auth/user";
+import { browserMeRoute, cliMeRoute } from "./auth/api/me";
+import { userNameOf } from "./auth/user";
+import type { UserAuthStrategy } from "./auth/user";
 import type { Config, HostConfig } from "./config/parse";
-import { hostAdminApi, renameHandler } from "./hosts/api/admin";
+import { hostAddressOf } from "./hosts/address";
+import { hostAdminApi } from "./hosts/api/admin";
 import { enrollmentApi } from "./hosts/api/enrollment";
 import { hostsApi } from "./hosts/api/forward";
 import { nodeEventsRoute } from "./hosts/api/nodeevents";
+import { auditedRename } from "./hosts/api/rename";
 import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import type { NodeEvents } from "./hosts/NodeEvents";
+import { nodeProbe } from "./hosts/nodeprobe";
 import { HubInstanceFeed, InstanceList, NodeInstanceFeed } from "./instances";
 import type { Instances } from "./instances";
 import { instancesEvents } from "./instances/api/events";
@@ -30,7 +35,7 @@ import {
 import { settingsFromArgs, settingsHelpFor } from "./instances/settings";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
-import { atLeast, enforceRoles, logToken } from "./roles";
+import { enforceRoles, logToken } from "./roles";
 import { BackgroundSessions } from "./sessions";
 import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
@@ -51,7 +56,7 @@ import { PathError, within } from "./shared/paths";
 import type { ChangeSource, Timers } from "./shared/PollSource";
 import type { Presence } from "./shared/presence";
 import { isObject, readJson } from "./shared/requests";
-import { sseResponse, trackStreams } from "./shared/sse";
+import { trackStreams } from "./shared/sse";
 import { VERSION } from "./shared/version";
 import { sshApi } from "./ssh/api/hub";
 import { sshManagedApi, sshNodeApi, unsupportedSshApi } from "./ssh/api/node";
@@ -60,13 +65,23 @@ import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
 import type { SshService } from "./ssh/hub/SshService";
 import type { SshManagedRoutes, SshNodeOptions } from "./ssh/node/types";
 import type { TargetStore } from "./ssh/TargetStore";
+import { adminOnlyPage } from "./sudo/api/admin";
 import { sudoApi, sudoPages } from "./sudo/api/hub";
 import { sudoNodeApi } from "./sudo/api/node";
 import type { SudoService } from "./sudo/hub/SudoService";
 import type { SudoNodeOptions } from "./sudo/node/types";
 import { UpdateRefused } from "./updates";
-import type { ClientVersion, ClientVersionsLookup, DefinitionStatus, Updater, UpdateReport } from "./updates";
-import { LatestError } from "./updates/latest";
+import type {
+  ClientVersion,
+  ClientVersionsLookup,
+  DefinitionStatus,
+  Updater,
+  UpdateReport,
+  UpdateTracker,
+} from "./updates";
+import { hubEventsRoute } from "./updates/api/events";
+import { updatesApi } from "./updates/api/hub";
+import { HubEventsService } from "./updates/HubEventsService";
 import type { createLatestRelease } from "./updates/latest";
 import type { createReleaseList } from "./updates/releaselist";
 import { parseUpdateRequest } from "./updates/requests";
@@ -607,122 +622,106 @@ function mountHubStreams(
   );
 }
 
-export function createApp(deps: Deps): Hono {
-  const { cfg, instances, userAuth, staticHandler, dirOwner, update, cloner, adoptDir, clientVersions } = deps;
-  const app = new Hono();
-  trackStreams(app);
+/** The sudo pages. The callback needs no login (the state of the request is the proof). The open page is the target of
+ * the push: the hub login, then the admin role. The login does not keep a deep link, so after it the user lands on `/`. */
+function mountSudoPages(app: Hono, deps: Deps): void {
+  app.route("/sudo", sudoPages({ service: deps.sudo, guards: [deps.userAuth.middleware, adminOnlyPage] }));
+}
 
-  app.get("/healthz", (context) => context.json({ ok: true }));
-  if (userAuth.routes) app.route("/auth", userAuth.routes);
+/** What the routes of the hub work on. Each part is the one the caller passed, or a fallback that is built here. */
+interface HubParts {
+  registry: HostRegistry;
+  updates:
+    { record: UpdateRecord; tracker: UpdateTracker; probe: (host: string) => Promise<string | undefined> } | undefined;
+  sessions: SessionCatalog;
+  store: SessionsStore;
+  sessionIndex: SessionIndex;
+  instanceFeed: HubInstanceFeed;
+}
 
-  // The sudo pages. The callback needs no login (the state of the request is the proof). The open page is the target of
-  // the push: the hub login, then the admin role. The login does not keep a deep link, so after it the user lands on `/`.
-  const adminOnly: MiddlewareHandler = async (context, next) => {
-    const user = context.get("user" as never) as User | undefined;
-    const role = user?.role ?? "read";
-    if (role === "none" || !atLeast(role, "admin")) return context.html("<p>This page needs the admin role.</p>", 403);
-    await next();
-  };
+function updateTrackingFor(deps: Deps, registry: HostRegistry): HubParts["updates"] {
+  if (!deps.updates) return undefined;
+  const probe = nodeProbe(registry, deps.probeTimeoutMs);
 
-  app.route(
-    "/sudo",
-    sudoPages({
-      service: deps.sudo,
-      guards: [userAuth.middleware, adminOnly],
+  return {
+    record: deps.updates,
+    tracker: createUpdateTracker({
+      record: deps.updates,
+      hubVersion: VERSION,
+      probe,
+      ...(deps.presence ? { presence: deps.presence } : {}),
+      ...(deps.stopSignal ? { signal: deps.stopSignal } : {}),
     }),
-  );
-
-  const api = new Hono();
-  api.use("*", userAuth.middleware);
-  api.use("*", enforceRoles("/api"));
-  api.use("*", csrf(cfg));
-
-  api.get("/me", (context) =>
-    context.json({
-      ...(context.get("user" as never) as User),
-      ...(userAuth.logoutUrl ? { logoutUrl: userAuth.logoutUrl } : {}),
-    }),
-  );
-
-  api.get("/latest", async (context) => {
-    if (!deps.latest) throw new HttpError(501, "latest release is not available on this host");
-
-    try {
-      return context.json(await deps.latest.get());
-    } catch (error) {
-      if (error instanceof LatestError) throw new HttpError(503, error.message);
-      throw error;
-    }
-  });
-
-  api.get("/release-notes", async (context) => {
-    if (!deps.releaseList) throw new HttpError(501, "release notes are not available on this host");
-    const from = context.req.query("from");
-    const to = context.req.query("to");
-    if (!from || !to) throw new HttpError(400, "from and to are required");
-    return context.json(await deps.releaseList.between(from, to));
-  });
-
-  const registry = deps.hosts ?? HostRegistry.memory(cfg.hosts, deps.hostClients ?? new Map<string, HostClient>());
-
-  const probeVersion = async (host: string): Promise<string | undefined> => {
-    try {
-      const response = await registry
-        .get(host)
-        ?.client.call("GET", "/api/node", { timeoutMs: deps.probeTimeoutMs ?? 3_000 });
-      const value = response && isObject(response.body) ? response.body.version : undefined;
-      return typeof value === "string" ? value : undefined;
-    } catch {
-      return undefined;
-    }
+    probe,
   };
+}
 
-  const updates = deps.updates
-    ? {
-        record: deps.updates,
-        tracker: createUpdateTracker({
-          record: deps.updates,
-          hubVersion: VERSION,
-          probe: probeVersion,
-          ...(deps.presence ? { presence: deps.presence } : {}),
-          ...(deps.stopSignal ? { signal: deps.stopSignal } : {}),
-        }),
-        probe: probeVersion,
-      }
-    : undefined;
-  // One catalog for both calls of forwarding(), so that the hub keeps one name cache.
-  const sessions = deps.sessions ?? sessionCatalogFor(cfg);
-  const store =
-    deps.sessionsStore ?? new SessionsStore({ localName: cfg.name, registry, presence: deps.presence ?? NO_PRESENCE });
-
+function resolveSessionIndex(deps: Deps, sessions: SessionCatalog, store: SessionsStore): SessionIndex {
   const feedLocal = (event: SessionsEvent) => {
     store.set("local", event);
   };
 
-  let sessionIndex: SessionIndex;
+  if (!deps.sessionIndex) return sessionIndexFor(deps.instances, sessions, feedLocal);
+  const index = deps.sessionIndex;
 
-  if (!deps.sessionIndex) sessionIndex = sessionIndexFor(instances, sessions, feedLocal);
-  else {
-    sessionIndex = deps.sessionIndex;
-
-    // A given index with a store built here: the caller could not feed it, so feed it now, with what it already sent.
-    if (!deps.sessionsStore) {
-      sessionIndex.subscribe(feedLocal);
-      const last = sessionIndex.latest();
-      if (last) feedLocal(last);
-    }
+  // A given index with a store built here: the caller could not feed it, so feed it now, with what it already sent.
+  if (!deps.sessionsStore) {
+    index.subscribe(feedLocal);
+    const last = index.latest();
+    if (last) feedLocal(last);
   }
 
-  const instanceFeed = deps.instanceFeed ?? fallbackInstanceFeed(deps, registry);
+  return index;
+}
 
-  // The node API of this machine: the host `local` for the forwarding routes.
-  const localApi = instanceApi({
+function resolveHubParts(deps: Deps): HubParts {
+  const { cfg } = deps;
+  const registry = deps.hosts ?? HostRegistry.memory(cfg.hosts, deps.hostClients ?? new Map<string, HostClient>());
+  const updates = updateTrackingFor(deps, registry);
+  // One catalog for both calls of forwarding(), so that the hub keeps one name cache.
+  const sessions = deps.sessions ?? sessionCatalogFor(cfg);
+  const store =
+    deps.sessionsStore ?? new SessionsStore({ localName: cfg.name, registry, presence: deps.presence ?? NO_PRESENCE });
+  const sessionIndex = resolveSessionIndex(deps, sessions, store);
+  const instanceFeed = deps.instanceFeed ?? fallbackInstanceFeed(deps, registry);
+  return { registry, updates, sessions, store, sessionIndex, instanceFeed };
+}
+
+/** The routers that the browser API and the CLI API both mount, and the registry that the CLI host routes manage. */
+interface HubRoutes {
+  registry: HostRegistry;
+  forwarding: () => Hono;
+  allSessions: Hono;
+  ssh: Hono | undefined;
+  push: Hono | undefined;
+  sudo: Hono;
+  events: (context: Context) => Response;
+}
+
+/** The SSH routes. The hub passes the host `local` as a host of SSH only when it has the SSH wiring of a node. */
+function sshRoutesFor(deps: Deps, registry: HostRegistry): Hono | undefined {
+  if (!deps.ssh) return undefined;
+  const { local, ...rest } = deps.ssh;
+
+  return sshApi({
+    ...rest,
+    hostAddress: (hostId) => hostAddressOf(registry, hostId),
+    hostIds: () => [...(local ? [LOCAL_HOST] : []), ...registry.list().map((entry) => entry.host.id)],
+    user: userNameOf,
+  });
+}
+
+/** The node API of this machine, the host `local` of the forwarding routes. */
+function localInstanceApi(deps: Deps, parts: HubParts): Hono {
+  const { cfg, instances, dirOwner, update, cloner, adoptDir, clientVersions } = deps;
+
+  return instanceApi({
     cfg,
     instances,
     dirOwner,
-    sessions,
-    sessionIndex,
-    instanceFeed,
+    sessions: parts.sessions,
+    sessionIndex: parts.sessionIndex,
+    instanceFeed: parts.instanceFeed,
     sshUsable: deps.sshUsable,
     ...(update ? { update } : {}),
     ...(cloner ? { cloner } : {}),
@@ -730,10 +729,16 @@ export function createApp(deps: Deps): Hono {
     ...(clientVersions ? { clientVersions } : {}),
     ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
   });
+}
+
+function hubRoutes(deps: Deps, parts: HubParts): HubRoutes {
+  const local = localInstanceApi(deps, parts);
+  const { registry, updates, store } = parts;
+
   const forwarding = () =>
     hostsApi({
-      cfg,
-      local: localApi,
+      cfg: deps.cfg,
+      local,
       registry,
       probeTimeoutMs: deps.probeTimeoutMs,
       requestTimeoutMs: deps.requestTimeoutMs,
@@ -741,162 +746,92 @@ export function createApp(deps: Deps): Hono {
       ...(updates ? { updates } : {}),
       sessionsAvailable: (host) => store.available(host),
     });
-  // The web page renames a host. It cannot add or remove one: that stays with the CLI.
-  api.patch("/hosts/:id", async (context, next) => {
-    await renameHandler(registry)(context, next);
-    const response = context.get("user" as never) as User | undefined;
-    console.log(
-      `audit user=${response?.username ?? response?.sub ?? "unknown"} role=${response?.role ?? "read"} host=${context.req.param("id")} PATCH ${new URL(context.req.url).pathname} ${context.res.status}`,
-    );
-  });
-  const allSessions = allSessionsApi({ store });
-  mountHubStreams(api, { deps, registry, store, sessionIndex, instanceFeed, allSessions });
-  api.route("/hosts", forwarding());
-
-  const ssh = () => {
-    const { ssh: parts } = deps;
-    if (!parts) return undefined;
-    const { local, ...rest } = parts;
-    return sshApi({
-      ...rest,
-      hostAddress: (hostId) => {
-        // The address of `local` is never derived: the public URL names another machine.
-        if (hostId === LOCAL_HOST) return undefined;
-        const url = registry.get(hostId)?.host.url;
-
-        try {
-          return url ? new URL(url).hostname.replace(/^\[|\]$/g, "") : undefined;
-        } catch {
-          return undefined;
-        }
-      },
-      hostIds: () => [...(local ? [LOCAL_HOST] : []), ...registry.list().map((entry) => entry.host.id)],
-      user: (context) => {
-        const current = context.get("user" as never) as User | undefined;
-        return current?.username ?? current?.sub ?? "unknown";
-      },
-    });
-  };
-
-  const sshRoutes = ssh();
-  if (sshRoutes) api.route("/ssh", sshRoutes);
-
-  const pushRoutes = deps.push
-    ? pushApi({
-        push: deps.push,
-        user: (context) => {
-          const current = context.get("user" as never) as User | undefined;
-          return current?.username ?? current?.sub ?? "unknown";
-        },
+  const events = deps.updates
+    ? new HubEventsService({
+        record: deps.updates,
+        updateLog: deps.updateLog,
+        presence: deps.presence,
+        keepaliveMs: deps.keepaliveMs,
       })
     : undefined;
-  if (pushRoutes) api.route("/push", pushRoutes);
-  const sudoRoutes = sudoApi({
-    service: deps.sudo,
-    user: (context) => {
-      const current = context.get("user" as never) as User | undefined;
-      return current?.username ?? current?.sub ?? "unknown";
-    },
-  });
-  api.route("/sudo", sudoRoutes);
-  api.get("/updates/history", (context) =>
-    deps.history ? context.json(deps.history.list()) : context.json({ error: "update history not available" }, 501),
-  );
-  api.get("/updates", (context) =>
-    deps.updates ? context.json(deps.updates.list()) : context.json({ error: "update record not available" }, 501),
-  );
-  /** The hub stream: a snapshot, then `update`, `log` and `presence` events. Used by the browser route and the CLI route. */
-  let openStreams = 0;
 
-  const hubEvents = (context: Context): Response => {
-    const record = deps.updates;
-    if (!record) return context.json({ error: "update record not available" }, 501);
-    const keepaliveMs = deps.keepaliveMs ?? 15_000;
-    return sseResponse(context, async (stream) => {
-      const openedAt = Date.now();
-      openStreams++;
-      console.log(`[events] stream opened (${openStreams} open)`);
-      const send = (event: string, data: unknown) =>
-        void stream.writeSSE({ event, data: JSON.stringify(data) }).catch(() => {});
-      // Listen before reading the state so a change in between is not lost (a duplicate is fine: the client replaces by host).
-      const offs = [
-        record.onChange((updateEntry) => {
-          send("update", updateEntry);
-        }),
-        deps.updateLog
-          ? deps.updateLog.onLine((event) => {
-              send("log", event);
-            })
-          : () => {},
-        deps.presence
-          ? deps.presence.onChange((presence) => {
-              send("presence", presence);
-            })
-          : () => {},
-      ];
-      const timer = setInterval(() => void stream.write(": keepalive\n\n").catch(() => {}), keepaliveMs);
-      let closed = false;
-
-      const close = () => {
-        if (closed) return;
-        closed = true;
-        clearInterval(timer);
-        for (const off of offs) off();
-        openStreams--;
-        console.log(
-          `[events] stream closed after ${Math.round((Date.now() - openedAt) / 1000)}s (${openStreams} open)`,
-        );
-      };
-
-      const done = new Promise<void>((resolve) => {
-        stream.onAbort(() => {
-          close();
-          resolve();
-        });
-      });
-
-      try {
-        await stream.writeSSE({
-          event: "snapshot",
-          data: JSON.stringify({
-            updates: record.list(),
-            logs: deps.updateLog?.all() ?? {},
-            presence: deps.presence?.list() ?? [],
-          }),
-        });
-        await done;
-      } finally {
-        close();
-      }
-    });
+  return {
+    registry,
+    forwarding,
+    allSessions: allSessionsApi({ store }),
+    ssh: sshRoutesFor(deps, registry),
+    push: deps.push ? pushApi({ push: deps.push, user: userNameOf }) : undefined,
+    sudo: sudoApi({ service: deps.sudo, user: userNameOf }),
+    events: hubEventsRoute(events),
   };
+}
 
-  api.get("/events", hubEvents);
-  api.all("*", (context) => context.json({ error: "not found" }, 404));
-  app.route("/api", api);
+const notFound = (context: Context) => context.json({ error: "not found" }, 404);
 
-  if (deps.cli) {
-    const cli = deps.cli;
-    app.route("/cli/config", cliConfigRoute(cli));
-    const cliApi = new Hono();
-    cliApi.use("*", cli.auth);
-    cliApi.use("*", enforceRoles("/cli/api"));
-    cliApi.use("*", csrf(cfg));
-    cliApi.get("/me", (context) => context.json(context.get("user" as never) as User));
-    cliApi.get("/events", hubEvents);
-    cliApi.route("/node-enrollment", enrollmentApi(cli.enrollment));
-    cliApi.route("/sessions", allSessions);
-    // Host management first, so that `probe` is never read as a host id by the forwarding routes.
-    cliApi.route("/hosts", hostAdminApi({ registry, makeClient: cli.makeClient }));
-    cliApi.route("/hosts", forwarding());
-    // The same router as the browser API, so that both mounts share one setup guard.
-    if (sshRoutes) cliApi.route("/ssh", sshRoutes);
-    if (pushRoutes) cliApi.route("/push", pushRoutes);
-    cliApi.route("/sudo", sudoRoutes);
-    cliApi.all("*", (context) => context.json({ error: "not found" }, 404));
-    app.route("/cli/api", cliApi);
-    app.all("/cli/*", (context) => context.json({ error: "not found" }, 404));
-  }
+/** The API of the browser: the login, the roles and the CSRF check first, then the routes of each area. */
+function browserApi(deps: Deps, parts: HubParts, routes: HubRoutes): Hono {
+  const api = new Hono();
+  api.use("*", deps.userAuth.middleware);
+  api.use("*", enforceRoles("/api"));
+  api.use("*", csrf(deps.cfg));
+  api.get("/me", browserMeRoute(deps.userAuth.logoutUrl));
+  api.route(
+    "/",
+    updatesApi({ latest: deps.latest, releaseList: deps.releaseList, history: deps.history, record: deps.updates }),
+  );
+  // The web page renames a host. It cannot add or remove one: that stays with the CLI.
+  api.patch("/hosts/:id", auditedRename(parts.registry));
+  mountHubStreams(api, {
+    deps,
+    registry: parts.registry,
+    store: parts.store,
+    sessionIndex: parts.sessionIndex,
+    instanceFeed: parts.instanceFeed,
+    allSessions: routes.allSessions,
+  });
+  api.route("/hosts", routes.forwarding());
+  if (routes.ssh) api.route("/ssh", routes.ssh);
+  if (routes.push) api.route("/push", routes.push);
+  api.route("/sudo", routes.sudo);
+  api.get("/events", routes.events);
+  api.all("*", notFound);
+  return api;
+}
+
+/** The API of the command-line client: bearer login instead of the browser login, and host management. */
+function mountCli(app: Hono, cli: CliDeps, cfg: Config, routes: HubRoutes): void {
+  app.route("/cli/config", cliConfigRoute(cli));
+  const cliApi = new Hono();
+  cliApi.use("*", cli.auth);
+  cliApi.use("*", enforceRoles("/cli/api"));
+  cliApi.use("*", csrf(cfg));
+  cliApi.get("/me", cliMeRoute());
+  cliApi.get("/events", routes.events);
+  cliApi.route("/node-enrollment", enrollmentApi(cli.enrollment));
+  cliApi.route("/sessions", routes.allSessions);
+  // Host management first, so that `probe` is never read as a host id by the forwarding routes.
+  cliApi.route("/hosts", hostAdminApi({ registry: routes.registry, makeClient: cli.makeClient }));
+  cliApi.route("/hosts", routes.forwarding());
+  // The same router as the browser API, so that both mounts share one setup guard.
+  if (routes.ssh) cliApi.route("/ssh", routes.ssh);
+  if (routes.push) cliApi.route("/push", routes.push);
+  cliApi.route("/sudo", routes.sudo);
+  cliApi.all("*", notFound);
+  app.route("/cli/api", cliApi);
+  app.all("/cli/*", notFound);
+}
+
+export function createApp(deps: Deps): Hono {
+  const { cfg, userAuth, staticHandler } = deps;
+  const app = new Hono();
+  trackStreams(app);
+  app.get("/healthz", (context) => context.json({ ok: true }));
+  if (userAuth.routes) app.route("/auth", userAuth.routes);
+  mountSudoPages(app, deps);
+  const parts = resolveHubParts(deps);
+  const routes = hubRoutes(deps, parts);
+  app.route("/api", browserApi(deps, parts, routes));
+  if (deps.cli) mountCli(app, deps.cli, cfg, routes);
 
   if (staticHandler)
     app.get(
