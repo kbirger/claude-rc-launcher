@@ -24,9 +24,46 @@ function sameValue(have: unknown, want: Scalar | Scalar[]): boolean {
   return have === want;
 }
 
+/** A reason when a field of the object in authentik differs from the release. */
+function fieldsProblem(
+  found: Json,
+  object: ExpectObject,
+  what: string,
+  values: Record<string, string>,
+): string | undefined {
+  for (const [field, want] of Object.entries(object.fields)) {
+    // A multi-line value is an expression. The blueprint keeps it as it is, without placeholders.
+    const expected = typeof want === "string" && !want.includes("\n") ? fill(want, values) : want;
+    if (!sameValue(found[field], expected))
+      return `${what} has ${field} ${show(found[field])}, the release has ${show(expected)}`;
+  }
+
+  return undefined;
+}
+
+/** Whether the references of a field, by pk, are the pks that the release names. Both are sets. */
+function samePks(field: unknown, wanted: string[]): boolean {
+  const have = Array.isArray(field) ? (field as unknown[]).map(String) : [String(field)];
+  return JSON.stringify([...have].sort()) === JSON.stringify([...wanted].sort());
+}
+
 /** `{slug}` and `{admin_group}` of a one-line string, from the context of the blueprint instance. */
 const fill = (text: string, values: Record<string, string>) =>
   text.replace(/\{(\w+)\}/g, (whole, name: string) => values[name] ?? whole);
+
+/** A setting of the instance context that is a text and not empty, or its default. */
+const textOrDefault = (value: unknown, fallback: string): string =>
+  typeof value === "string" && value !== "" ? value : fallback;
+
+/** The slug and the admin group of the blueprint instance, and the values for the placeholders of the release. */
+function contextValues(raw: unknown): { slug: string; adminGroup: string; values: Record<string, string> } {
+  const context = (raw ?? {}) as Record<string, unknown>;
+  const slug = textOrDefault(context.slug, DEFAULT_SLUG);
+  const adminGroup = textOrDefault(context.admin_group, DEFAULT_ADMIN_GROUP);
+  const values: Record<string, string> = { slug, admin_group: adminGroup };
+  if (typeof context.public_url === "string") values.public_url = context.public_url;
+  return { slug, adminGroup, values };
+}
 
 /**
  * One poll of authentik, with GET calls only. Every field of `expect.json` is compared with the value of the release,
@@ -58,22 +95,9 @@ export class ReadBack {
   /** `undefined` when authentik holds what the release says. Else the reason. */
   async problem(): Promise<string | undefined> {
     const instance = await this.instance();
-    if (!instance) return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" does not exist in authentik yet`;
-
-    if (instance.status !== "successful") {
-      return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" has the status ${show(instance.status)}, not "successful"`;
-    }
-
-    if (instance.last_applied_hash !== this.yamlHash) {
-      return `the blueprint instance has applied another file: its last applied hash is ${String(instance.last_applied_hash).slice(0, 16)}..., the release file has ${this.yamlHash.slice(0, 16)}...`;
-    }
-
-    const context = (instance.context ?? {}) as Record<string, unknown>;
-    const slug = typeof context.slug === "string" && context.slug !== "" ? context.slug : DEFAULT_SLUG;
-    const adminGroup =
-      typeof context.admin_group === "string" && context.admin_group !== "" ? context.admin_group : DEFAULT_ADMIN_GROUP;
-    const values: Record<string, string> = { slug, admin_group: adminGroup };
-    if (typeof context.public_url === "string") values.public_url = context.public_url;
+    const instanceProblem = this.instanceProblem(instance);
+    if (instanceProblem !== undefined) return instanceProblem;
+    const { slug, adminGroup, values } = contextValues(instance?.context);
 
     for (const object of this.expectFile.objects) {
       const reason = await this.compare(object, values);
@@ -84,6 +108,21 @@ export class ReadBack {
 
     if (problems.length > 0)
       return `somebody changed the flow, or an object of it, in authentik: ${problems.join("; ")}`;
+    return undefined;
+  }
+
+  /** A reason when the blueprint instance is missing, did not succeed or applied another file. */
+  private instanceProblem(instance: Json | undefined): string | undefined {
+    if (!instance) return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" does not exist in authentik yet`;
+
+    if (instance.status !== "successful") {
+      return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" has the status ${show(instance.status)}, not "successful"`;
+    }
+
+    if (instance.last_applied_hash !== this.yamlHash) {
+      return `the blueprint instance has applied another file: its last applied hash is ${String(instance.last_applied_hash).slice(0, 16)}..., the release file has ${this.yamlHash.slice(0, 16)}...`;
+    }
+
     return undefined;
   }
 
@@ -112,27 +151,39 @@ export class ReadBack {
     return this.ctx.find(`${reference.path}?page_size=200`, reference.key, value);
   }
 
+  /** A reason when the object of the release is missing in authentik or differs from it. */
   private async compare(object: ExpectObject, values: Record<string, string>): Promise<string | undefined> {
-    let found: Json | undefined;
-    let what: string;
-
-    if (object.key !== undefined && object.value !== undefined) {
-      what = `the object ${show(fill(object.value, values))} (${object.path})`;
-      found = await this.lookup({ path: object.path, key: object.key, value: object.value }, values);
-    } else {
-      what = `the object of ${object.path} that matches ${show(object.match)}`;
-      found = await this.byMatch(object, values);
-    }
-
+    const { what, found } = await this.locate(object, values);
     if (!found) return `${what} is missing in authentik`;
+    return fieldsProblem(found, object, what, values) ?? (await this.refsProblem(found, object, what, values));
+  }
 
-    for (const [field, want] of Object.entries(object.fields)) {
-      // A multi-line value is an expression. The blueprint keeps it as it is, without placeholders.
-      const expected = typeof want === "string" && !want.includes("\n") ? fill(want, values) : want;
-      if (!sameValue(found[field], expected))
-        return `${what} has ${field} ${show(found[field])}, the release has ${show(expected)}`;
+  /** The object in authentik that the release object names or matches, and a text that says which one it is. */
+  private async locate(
+    object: ExpectObject,
+    values: Record<string, string>,
+  ): Promise<{ what: string; found: Json | undefined }> {
+    if (object.key !== undefined && object.value !== undefined) {
+      const reference = { path: object.path, key: object.key, value: object.value };
+      return {
+        what: `the object ${show(fill(object.value, values))} (${object.path})`,
+        found: await this.lookup(reference, values),
+      };
     }
 
+    return {
+      what: `the object of ${object.path} that matches ${show(object.match)}`,
+      found: await this.byMatch(object, values),
+    };
+  }
+
+  /** A reason when a reference of the object names a missing object, or the object holds other objects than named. */
+  private async refsProblem(
+    found: Json,
+    object: ExpectObject,
+    what: string,
+    values: Record<string, string>,
+  ): Promise<string | undefined> {
     for (const [field, reference] of Object.entries(object.refs ?? {})) {
       const wanted = Array.isArray(reference) ? reference : [reference];
       const pks: string[] = [];
@@ -145,9 +196,7 @@ export class ReadBack {
         pks.push(String(target.pk));
       }
 
-      const have = Array.isArray(found[field]) ? (found[field] as unknown[]).map(String) : [String(found[field])];
-
-      if (JSON.stringify([...have].sort()) !== JSON.stringify([...pks].sort()))
+      if (!samePks(found[field], pks))
         return `${what} has other objects in ${field} than the release names (${wanted.map((item) => show(fill(item.value, values))).join(", ")})`;
     }
 
