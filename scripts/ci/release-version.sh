@@ -21,7 +21,12 @@ if [ "$test_build" = "true" ]; then
     exit 1
   fi
   bumped="$(bunx git-cliff --config cliff.toml --bumped-version)"
-  tag="$(bun scripts/testbuild.ts "${bumped#v}" "$GITHUB_REF_NAME" "$GITHUB_SHA")"
+  next="${bumped#v}"
+  # A test build counts as older than the release with its number. So its number is never one that is released already.
+  if git rev-parse -q --verify "refs/tags/v$next" >/dev/null; then
+    next="${next%.*}.$((${next##*.} + 1))"
+  fi
+  tag="$(bun scripts/testbuild.ts "$next" "$GITHUB_REF_NAME" "$GITHUB_SHA")"
   if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
     echo "::error::The tag $tag exists already."
     exit 1

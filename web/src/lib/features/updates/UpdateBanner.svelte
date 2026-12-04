@@ -217,7 +217,9 @@
       {#if BADGES[gate]}<Badge variant="outline" class="border-warning/50 text-warning">{BADGES[gate]}</Badge>{/if}
     </div>
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <span class="text-xs text-muted-foreground">{info?.range?.from ?? "unknown"} → {info?.target}</span>
+      <span class="text-xs text-muted-foreground">
+        {info?.range ? versionLabel(info.range.from) : "unknown"} → {info?.target}
+      </span>
       {#if gate === "open" || gate === "loading"}
         {@render action("Update", gate === "loading", run, label)}
       {:else if entry}

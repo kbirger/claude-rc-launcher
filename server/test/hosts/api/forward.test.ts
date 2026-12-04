@@ -1412,7 +1412,12 @@ describe("host list stale flags", () => {
     expect(rows[1].stale).toBe(false);
     expect("target" in rows[1]).toBe(false);
   });
-  test("a node that runs a test build is judged by its base against the hub release", async () => {
+  test("a hub on a test build is offered the release with the same number", async () => {
+    const version = "0.39.0-test.main.9458f5f";
+    const rows = await list({ version, latest: latest("0.39.0"), localClients: [{ version }] });
+    expect(rows[0]).toMatchObject({ stale: true, target: "0.39.0" });
+  });
+  test("a node on a test build is stale against a hub release with the same or a higher number", async () => {
     const nodes = {
       new: fakeNode(nodeBody("0.33.1-test.ssh.5bf4ca1")),
       same: fakeNode(nodeBody("0.33.0-test.ssh.5bf4ca1")),
@@ -1420,7 +1425,7 @@ describe("host list stale flags", () => {
     };
     const rows = await list({ version: "0.33.0", nodes });
     expect(rowOf(rows, "new")).toMatchObject({ stale: false, target: "0.33.0" });
-    expect(rowOf(rows, "same")).toMatchObject({ stale: false, target: "0.33.0" });
+    expect(rowOf(rows, "same")).toMatchObject({ stale: true, target: "0.33.0" });
     expect(rowOf(rows, "old")).toMatchObject({ stale: true, target: "0.33.0" });
   });
   test("a hub and a client that run test builds are not stale against the latest release", async () => {

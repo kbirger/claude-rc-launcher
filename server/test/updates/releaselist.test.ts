@@ -46,6 +46,12 @@ function setup(releases: Rel[] | Error = four) {
 }
 
 describe("createReleaseList", () => {
+  test("a test build reads the notes of the release with its number", async () => {
+    const notes = await setup().list.between("0.22.2-test.main.abcdef0", "0.22.2");
+    expect(notes.releases.map((release) => release.version)).toEqual(["0.22.2"]);
+    expect(notes.complete).toBe(true);
+  });
+
   test("a code block in typed steps keeps its comments, lists and indentation", async () => {
     const body =
       "### Breaking changes\nRun this:\n```sh\n# back up\n- one\n  two\n```\nThen restart.\n### Features\n- a";

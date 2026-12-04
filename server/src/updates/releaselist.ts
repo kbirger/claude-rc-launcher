@@ -1,4 +1,4 @@
-import { compareVersions, isKnownVersion, isTestBuild, normalizeVersion, releaseOf } from "../shared/versions";
+import { compareVersions, isKnownVersion, isStale, isTestBuild, normalizeVersion, releaseOf } from "../shared/versions";
 import { RELEASE_REPO } from "./release";
 
 export interface ReleaseNote {
@@ -181,7 +181,9 @@ export function createReleaseList(options: {
       try {
         const fromRelease = releaseOf(normalizeVersion(from));
         const toRelease = releaseOf(normalizeVersion(to));
-        if (fromRelease === undefined || toRelease === undefined || compareVersions(fromRelease, toRelease) >= 0)
+        // A test build is older than the release with its number, so the notes of that release are part of the range.
+        const newer = (version: string) => isStale(normalizeVersion(from), version);
+        if (fromRelease === undefined || toRelease === undefined || !newer(toRelease))
           return { releases: [], complete: true, ...noFlags };
         const before = cached?.at;
         let all = await list();
@@ -201,9 +203,7 @@ export function createReleaseList(options: {
 
         if (!all) return { releases: [], complete: false, ...noFlags };
         const releases = all.filter(
-          (releaseNote) =>
-            compareVersions(releaseNote.version, fromRelease) > 0 &&
-            compareVersions(releaseNote.version, toRelease) <= 0,
+          (releaseNote) => newer(releaseNote.version) && compareVersions(releaseNote.version, toRelease) <= 0,
         );
         const newest = all.at(0);
         const oldest = all.at(-1);

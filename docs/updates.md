@@ -23,9 +23,8 @@ suffix, for example `0.33.1-test.ssh.5bf4ca1`. The suffix has the word `test`, t
 other characters, and the short commit.
 
 A test build never counts as the latest release. The hub ignores it when it looks for the latest release, and the
-release notes never list it. The hub compares a test build by the release it is based on, as for a local build. The
-suffix does not count. A machine that runs a test build is never stale only because the suffix differs from the latest
-release. The hub never offers a test build as the target of an update. The banner never offers an older release to a
+release notes never list it. A test build is older than the release with its number. When that release is published, a
+machine that runs the test build is stale. The notes of that release then count for the update. The hub never offers a test build as the target of an update. The banner never offers an older release to a
 machine that runs a test build. A hub that runs a test build gives its nodes no update target, because the base release
 can be unpublished. Update the nodes with `claude-rc update --node <id> --release <tag>`.
 
@@ -52,7 +51,7 @@ A machine is stale in these cases:
 - The hub is older than the latest GitHub release. This applies to the service and to the client.
 - A node is older than the hub. This applies to the service and to the client.
 - A local build such as `0.8.3+branch.sha` is compared by the release it is based on (`0.8.3`). The `+branch.sha` part does not count. The page shows the raw version, for example `0.8.3+branch.sha`.
-- A test build such as `0.33.1-test.ssh.5bf4ca1` is compared by the release it is based on (`0.33.1`). Read [Test builds](#test-builds).
+- A test build such as `0.33.1-test.ssh.5bf4ca1` is older than the release `0.33.1` and newer than every release before it. Read [Test builds](#test-builds).
 - A version of `dev` has no release. It is never stale.
 - If a machine has two client copies, the older copy decides.
 

@@ -30,6 +30,15 @@ const entry = (item: Partial<UpdateEntry>): UpdateEntry => ({
 const model = (hosts: HostInfo[], updates: UpdateEntry[] = [], latestError = false) =>
   bannerModel({ hosts, updates, latestError, now });
 
+test("a hub and a node on a test build are offered the release with the same number", () => {
+  const version = "1.3.0-test.main.abcdef0";
+  const stale = { version, clientVersion: version, stale: true, target: "1.3.0" };
+  expect(model([hub(stale)])).toEqual([{ kind: "hub-update", target: "1.3.0" }]);
+  expect(model([hub({ version: "1.3.0" }), node(stale)])).toEqual([
+    { kind: "node-update", hosts: [{ id: "n1", name: "node one", target: "1.3.0" }] },
+  ]);
+});
+
 test("nothing stale gives no items", () => {
   expect(model([hub(), node()])).toEqual([]);
 });

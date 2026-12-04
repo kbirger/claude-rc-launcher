@@ -25,11 +25,11 @@ test("isTestBuild is true only for X.Y.Z-test.<branch>.<sha>", () => {
   expect(isTestBuild(undefined)).toBe(false);
 });
 
-test("a test build is based on its release and is never behind the latest for its suffix", () => {
+test("a test build is based on its release and is older than the release with its number", () => {
   expect(releaseOf("0.33.1-test.ssh.5bf4ca1")).toBe("0.33.1");
-  expect(isBehind("0.33.1-test.ssh.5bf4ca1", "0.33.1")).toBe(false);
+  expect(isBehind("0.33.1-test.ssh.5bf4ca1", "0.33.1")).toBe(true);
   expect(isBehind("0.33.1-test.ssh.5bf4ca1", "0.33.0")).toBe(false);
-  expect(isBehind("0.33.0-test.ssh.5bf4ca1", "0.33.0")).toBe(false);
+  expect(isBehind("0.33.0-test.ssh.5bf4ca1", "0.33.0")).toBe(true);
   expect(isBehind("0.33.0-test.ssh.5bf4ca1", "0.33.1")).toBe(true);
 });
 
@@ -44,7 +44,7 @@ test("a local build on top of a test tag is a test build based on the release", 
   const value = "0.33.1-test.ssh.5bf4ca1+branch.sha";
   expect(isTestBuild(value)).toBe(true);
   expect(releaseOf(value)).toBe("0.33.1");
-  expect(isBehind(value, "0.33.1")).toBe(false);
+  expect(isBehind(value, "0.33.1")).toBe(true);
   expect(isBehind("0.33.0-test.ssh.5bf4ca1+branch.sha", "0.33.1")).toBe(true);
   expect(versionLabel(value)).toBe("0.33.1 (test build)");
 });

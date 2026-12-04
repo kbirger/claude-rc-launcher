@@ -81,15 +81,16 @@ describe("versions", () => {
     expect(isKnownVersion("0.33.1-test.ssh.5bf4ca1")).toBe(true);
   });
 
-  test("a test build is never stale for differing from the latest release in its suffix", () => {
-    expect(isStale("0.33.1-test.ssh.5bf4ca1", "0.33.1")).toBe(false);
+  test("a test build is older than the release with its number", () => {
+    expect(isStale("0.33.1-test.ssh.5bf4ca1", "0.33.1")).toBe(true);
     expect(isStale("0.33.1-test.ssh.5bf4ca1", "0.33.0")).toBe(false);
     expect(isStale("0.33.1-test.ssh.5bf4ca1", "0.33.1-test.other.abcdef1")).toBe(false);
   });
 
   test("a test build on an older base is stale by the same base rule", () => {
     expect(isStale("0.33.0-test.ssh.5bf4ca1", "0.33.1")).toBe(true);
-    expect(isStale("0.33.0-test.ssh.5bf4ca1", "0.33.0")).toBe(false);
+    expect(isStale("0.33.0-test.ssh.5bf4ca1", "0.33.0")).toBe(true);
+    expect(stalestVersion(["0.33.0", "0.33.0-test.ssh.5bf4ca1"])).toBe("0.33.0-test.ssh.5bf4ca1");
   });
 
   test("a test build is not an installable target, a release and a local build are", () => {
@@ -108,7 +109,7 @@ describe("versions", () => {
     const value = "0.33.1-test.ssh.5bf4ca1+branch.sha";
     expect(isTestBuild(value)).toBe(true);
     expect(releaseOf(value)).toBe("0.33.1");
-    expect(isStale(value, "0.33.1")).toBe(false);
+    expect(isStale(value, "0.33.1")).toBe(true);
     expect(isStale(value, "0.33.0")).toBe(false);
     expect(isStale("0.33.0-test.ssh.5bf4ca1+branch.sha", "0.33.1")).toBe(true);
     expect(installableRelease(value)).toBeUndefined();
