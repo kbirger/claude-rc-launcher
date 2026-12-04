@@ -83,6 +83,29 @@ function parseGrant(body: Record<string, unknown>): GrantRequest {
   };
 }
 
+/** The list of targets that the hub sends to the node. */
+function parseTargetList(value: unknown): TargetSummary[] {
+  if (!Array.isArray(value)) throw new HttpError(400, "targets must be a list");
+
+  return value.map((item: unknown): TargetSummary => {
+    if (!isObject(item) || typeof item.id !== "string" || !HOST_ID_RE.test(item.id))
+      throw new HttpError(400, "a target needs a valid id");
+    return { id: item.id, account: word(item.account, "account"), address: word(item.address, "address") };
+  });
+}
+
+/** The answer of the hub to a sign request: the error text, else the signature in base64. */
+function parseSignOutcome(body: Record<string, unknown>): SignOutcome {
+  if (typeof body.error === "string") return { error: body.error };
+  return { signature: typeof body.signature === "string" ? Buffer.from(body.signature, "base64") : Buffer.alloc(0) };
+}
+
+/** A host key line with its fingerprint, for the answer of `/scan` and `/hostkey`. */
+function hostKeyEntry(line: string): { line: string; fingerprint: string } {
+  const blob = Buffer.from(line.split(" ")[1] ?? "", "base64");
+  return { line, fingerprint: keyFingerprint(new Uint8Array(blob)) };
+}
+
 /** The routes of a node that has no SSH grants (a Windows node): every route answers 501. */
 export function unsupportedSshApi(): Hono {
   const app = new Hono();
@@ -138,15 +161,7 @@ export function sshNodeApi(options: SshNodeOptions): Hono {
 
   app.put("/targets", async (context) => {
     const body = await readObject(context);
-    if (!Array.isArray(body.targets)) throw new HttpError(400, "targets must be a list");
-
-    const targets = body.targets.map((item: unknown): TargetSummary => {
-      if (!isObject(item) || typeof item.id !== "string" || !HOST_ID_RE.test(item.id))
-        throw new HttpError(400, "a target needs a valid id");
-      return { id: item.id, account: word(item.account, "account"), address: word(item.address, "address") };
-    });
-
-    broker.setTargets(targets);
+    broker.setTargets(parseTargetList(body.targets));
     return context.body(null, 204);
   });
 
@@ -163,10 +178,7 @@ export function sshNodeApi(options: SshNodeOptions): Hono {
   app.post("/sign-result", async (context) => {
     const body = await readObject(context);
     const signId = typeof body.signId === "string" ? body.signId : "";
-    const outcome: SignOutcome =
-      typeof body.error === "string"
-        ? { error: body.error }
-        : { signature: typeof body.signature === "string" ? Buffer.from(body.signature, "base64") : Buffer.alloc(0) };
+    const outcome = parseSignOutcome(body);
     await mapped(() => {
       grants.settleSign(signId, outcome);
     });
@@ -181,13 +193,7 @@ export function sshNodeApi(options: SshNodeOptions): Hono {
   app.post("/scan", async (context) => {
     const body = await readObject(context);
     const lines = await keyscan(word(body.address, "address"), portOf(body.port));
-
-    const keys = lines.map((line) => {
-      const blob = Buffer.from(line.split(" ")[1] ?? "", "base64");
-      return { line, fingerprint: keyFingerprint(new Uint8Array(blob)) };
-    });
-
-    return context.json({ keys });
+    return context.json({ keys: lines.map(hostKeyEntry) });
   });
 
   return app;
@@ -253,8 +259,7 @@ export function sshManagedApi(
 
   app.get("/hostkey", async (context) => {
     const line = await mapped(() => installer.hostKey());
-    const blob = Buffer.from(line.split(" ")[1] ?? "", "base64");
-    return context.json({ keys: [{ line, fingerprint: keyFingerprint(new Uint8Array(blob)) }] });
+    return context.json({ keys: [hostKeyEntry(line)] });
   });
 
   app.post("/authorize", async (context) => {

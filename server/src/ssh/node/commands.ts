@@ -64,10 +64,8 @@ const SCRIPT_TIMEOUT_MS = 60_000;
 
 /** Runs a command with the script on stdin. A command that cannot start gives code 127. */
 async function runWithStdin(
-  cmd: string,
-  args: string[],
+  { cmd, args, env }: { cmd: string; args: string[]; env?: Record<string, string> },
   script: string,
-  env?: Record<string, string>,
   timeoutMs: number = SCRIPT_TIMEOUT_MS,
 ): Promise<{ code: number; stderr: string; stdout: string }> {
   let child: ReturnType<typeof Bun.spawn>;
@@ -110,10 +108,8 @@ export function defaultRunAs(identityFor?: IdentityFor): NonNullable<SshManagedO
     if (shell === "powershell") {
       refuseUnderTest();
       return runWithStdin(
-        "powershell",
-        ["-NoProfile", "-NonInteractive", "-Command", "-"],
+        { cmd: "powershell", args: ["-NoProfile", "-NonInteractive", "-Command", "-"] },
         script,
-        undefined,
         timeoutMs,
       );
     }
@@ -123,7 +119,7 @@ export function defaultRunAs(identityFor?: IdentityFor): NonNullable<SshManagedO
     // identityFor rejects an unknown account with a 400.
     const wrapped = asUser(await identityFor(account), "sh", ["-s"]);
     refuseUnderTest();
-    return runWithStdin(wrapped.cmd, wrapped.args, script, wrapped.env, timeoutMs);
+    return runWithStdin(wrapped, script, timeoutMs);
   };
 }
 

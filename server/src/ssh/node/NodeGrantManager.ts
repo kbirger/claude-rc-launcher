@@ -6,7 +6,7 @@ import type { Chown } from "./files";
 import { GrantAgent } from "./GrantAgent";
 import type { GrantAgentOptions } from "./GrantAgent";
 import { grantConfig, knownHostsLine } from "./grantconfig";
-import type { GrantPlatform } from "./GrantPlatform";
+import type { GrantPlatform, GrantSetup, Owner } from "./GrantPlatform";
 import type { PendingSigns } from "./PendingSigns";
 import type { AccessResult } from "./SshBroker";
 
@@ -111,52 +111,16 @@ export class NodeGrantManager {
   async open(request: GrantRequest): Promise<AccessResult> {
     const { dir, platform, broker } = this.deps;
     const folder = join(dir, request.instanceId);
-    const socketPath = this.pathOf(folder, request.grantId, ".sock");
-    if (!platform.socketFits(socketPath))
-      throw new NodeGrantError(400, `the socket path is longer than ${MAX_SOCKET_PATH} bytes`);
-    if (this.grants.has(request.grantId)) throw new NodeGrantError(409, "a grant with that id exists");
-    // An answer to a request that ended (a timeout, a node restart) would start an agent that no session uses.
-    if (request.requestId !== undefined && !broker.isWaiting(request.requestId))
-      throw new NodeGrantError(409, NO_WAITING_REQUEST);
+    this.requireOpenable(request, folder);
 
     const setup = await platform.prepare(folder, request.instanceId);
     if (!setup.ok) throw new NodeGrantError(409, setup.reason);
-    const { owner, sshPath } = setup;
-    const transport = platform.transport(request.grantId);
-
-    const agent = this.createAgent({
-      dir: folder,
-      topDir: dir,
-      ...(transport ? { transport } : {}),
-      ...(this.deps.chown ? { chown: this.deps.chown } : {}),
-      grantId: request.grantId,
-      publicBlob: request.publicBlob,
-      comment: `claude-rc:${request.targetId}`,
-      forwardSign: this.deps.signs.forwarder(request.grantId),
-      signTimeoutMs: this.deps.signTimeoutMs,
-      ...(owner ? { uid: owner.uid, gid: owner.gid } : {}),
-    });
+    const agent = this.makeAgent(request, folder, setup.owner);
     this.grants.set(request.grantId, { agent, folder, targetId: request.targetId });
-
     let result: AccessResult;
 
     try {
-      const socket = await agent.start();
-      const config = this.pathOf(folder, request.grantId, ".config");
-      const knownHosts = this.pathOf(folder, request.grantId, ".known_hosts");
-      const identity = this.pathOf(folder, request.grantId, ".pub");
-      await platform.writePrivate(knownHosts, knownHostsLine(request.address, request.port, request.hostKey), owner);
-      await platform.writePrivate(
-        identity,
-        `ssh-ed25519 ${Buffer.from(request.publicBlob).toString("base64")}\n`,
-        owner,
-      );
-      await platform.writePrivate(
-        config,
-        grantConfig({ ...request, socket, identity, knownHosts, ...(platform.windows ? { windows: true } : {}) }),
-        owner,
-      );
-      result = { socket, config, endsAt: request.endsAt, ...(sshPath ? { ssh: sshPath } : {}) };
+      result = await this.startAndWrite(request, { agent, folder, setup });
     } catch (error) {
       await this.close(request.grantId);
       throw error;
@@ -169,6 +133,63 @@ export class NodeGrantManager {
     }
 
     return result;
+  }
+
+  /** The rules that a grant must pass before the node makes any folder or agent for it. */
+  private requireOpenable(request: GrantRequest, folder: string): void {
+    const socketPath = this.pathOf(folder, request.grantId, ".sock");
+    if (!this.deps.platform.socketFits(socketPath))
+      throw new NodeGrantError(400, `the socket path is longer than ${MAX_SOCKET_PATH} bytes`);
+    if (this.grants.has(request.grantId)) throw new NodeGrantError(409, "a grant with that id exists");
+    // An answer to a request that ended (a timeout, a node restart) would start an agent that no session uses.
+    if (request.requestId !== undefined && !this.deps.broker.isWaiting(request.requestId))
+      throw new NodeGrantError(409, NO_WAITING_REQUEST);
+  }
+
+  private makeAgent(request: GrantRequest, folder: string, owner: Owner | undefined): GrantAgentLike {
+    const transport = this.deps.platform.transport(request.grantId);
+
+    return this.createAgent({
+      dir: folder,
+      topDir: this.deps.dir,
+      ...(transport ? { transport } : {}),
+      ...(this.deps.chown ? { chown: this.deps.chown } : {}),
+      grantId: request.grantId,
+      publicBlob: request.publicBlob,
+      comment: `claude-rc:${request.targetId}`,
+      forwardSign: this.deps.signs.forwarder(request.grantId),
+      signTimeoutMs: this.deps.signTimeoutMs,
+      ...(owner ? { uid: owner.uid, gid: owner.gid } : {}),
+    });
+  }
+
+  /** Starts the agent, writes the three files of the grant and gives the answer for the session. */
+  private async startAndWrite(
+    request: GrantRequest,
+    started: { agent: GrantAgentLike; folder: string; setup: GrantSetup & { ok: true } },
+  ): Promise<AccessResult> {
+    const { agent, folder, setup } = started;
+    const { platform } = this.deps;
+    const socket = await agent.start();
+    const config = this.pathOf(folder, request.grantId, ".config");
+    const knownHosts = this.pathOf(folder, request.grantId, ".known_hosts");
+    const identity = this.pathOf(folder, request.grantId, ".pub");
+    await platform.writePrivate(
+      knownHosts,
+      knownHostsLine(request.address, request.port, request.hostKey),
+      setup.owner,
+    );
+    await platform.writePrivate(
+      identity,
+      `ssh-ed25519 ${Buffer.from(request.publicBlob).toString("base64")}\n`,
+      setup.owner,
+    );
+    await platform.writePrivate(
+      config,
+      grantConfig({ ...request, socket, identity, knownHosts, ...(platform.windows ? { windows: true } : {}) }),
+      setup.owner,
+    );
+    return { socket, config, endsAt: request.endsAt, ...(setup.sshPath ? { ssh: setup.sshPath } : {}) };
   }
 
   /** Ends a grant: its sign requests fail, its agent stops and its files go. An unknown id is ignored. */
