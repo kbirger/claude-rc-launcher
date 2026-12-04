@@ -1,0 +1,45 @@
+# Windows sudo: the two plans compared
+
+Status: 2026-12-04, for the owner. Neither design is approved. The two plans are:
+
+- CLI model: `2026-12-04-windows-sudo-cli.md`, from the design `specs/2026-12-04-windows-sudo-design.md`.
+- Tool model: `2026-12-04-windows-sudo-tool.md`, from the design `specs/2026-12-04-sudo-tool-design.md`.
+
+Tasks with the same id have the same text in both plans, unless the task says "Differs from the CLI plan".
+
+## The same in both
+
+C1 (Go split by platform), C2 (shared token check), C5 (sudo op on the Windows control pipe), C6 (SudoBroker on Windows and the setting gate), E1 (configuration and caller), E2 (path rule), E4 (pipe server), E5 (job object), I2 (node update), I3 (CI and release). These are 10 of the 18 tasks of the CLI plan. E3 and I1 differ only in a few fields.
+
+## Tasks that differ
+
+| Task | CLI model | Tool model |
+| --- | --- | --- |
+| S0 | none | Spike in a Remote Control session: the MCP entry loads, the call moves to the background, progress keeps it alive, the permission prompt. Needs the owner's OK to touch the `kir` Claude configuration. |
+| C3 | v2 with `prog` and `cmdline`, a command-line join, `.exe` only | v2 with `shell` and `script`, `-EncodedCommand`, no join |
+| C4 | page shows program and command line | page shows the script with line numbers |
+| E3 | audit holds `prog` and `cmdline` | audit holds `shell` and the script hash |
+| E6 | copies the client's stdout and stderr with `DuplicateHandle`, refuses a console | creates its own pipes and relays framed output |
+| F1 | `claude-rc sudo` on Windows, handle values through `bun:ffi` | shared approval module (refactor of `sudocmd.ts`) |
+| F2, F3 | none | tool server `claude-rc mcp` with the MCP SDK, output cap and progress; node installs the MCP entry and the allow rule |
+| FS | skill explains the CLI on Windows | skill explains the tool |
+| I1 | elevate folder | elevate folder plus the work folder |
+| H1 | hand checks with `claude-rc sudo` | hand checks with the tool, including the background move |
+| L1 to L3, H2 | none | Linux moves to the tool (can ship later) |
+
+## Size
+
+- CLI model: 18 tasks, all on Windows.
+- Tool model: 21 tasks for Windows (with the spike), and 4 more for Linux.
+
+The tool model is larger by the tool server, its deployment and the spike. It is smaller in E6, the hardest Windows task: no handle copy across processes of different rights.
+
+## Open unknowns
+
+- CLI model: whether `DuplicateHandle` works from a LocalSystem service on a restricted client. The high-integrity spike ("elevated-spike2") has not reported back, and a LocalSystem test was never planned before the first hand check (H1). If it fails, E6 needs a new design.
+- Tool model: the four spike items of S0. If the MCP entry does not load in Remote Control sessions, or the call does not move to the background, the model does not work as designed.
+- Both: the Go dependency (`golang.org/x/sys/windows` assumed). The owner has not decided.
+
+## A gap found in both designs while planning
+
+Both designs give `C:\ProgramData\claude-rc-elevate` to SYSTEM and Administrators only. A restricted session has Administrators as deny-only, so `claude-rc-elevate.exe request` could not read `elevate.json`. Both plans fix it in task I1: the session accounts get read access to the folder and to `elevate.json`, not to `used\` (or `work\`). Both designs need that line when one is approved.
