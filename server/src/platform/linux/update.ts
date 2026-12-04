@@ -25,7 +25,7 @@ export const SERVICE_UNIT_PATH = `/etc/systemd/system/${SERVICE_UNIT}.service`;
 export const STAY_ACTIVE_SECONDS = 30;
 
 const VERSION_TIMEOUT_MS = 10_000;
-/** The hub waits 180 seconds for an update (`UPDATE_TIMEOUT_MS` in hosts/api/forward.ts). The read-back stops well before. */
+/** The hub waits 180 seconds for an update (`UPDATE_TIMEOUT_MS` in hosts/api/constants.ts). The read-back stops well before. */
 const HUB_BUDGET_MS = 150_000;
 const READ_BACK_MAX_MS = 90_000;
 /** The read-back always gets this much, so that it reads authentik once. */

@@ -3,7 +3,7 @@ import type { Server } from "bun";
 /**
  * Bun closes a request that sends nothing for `idleTimeout` seconds (10 by default). `POST /update` downloads two
  * release assets and runs `--version` before it answers, and the hub waits up to 180 s for a node
- * (`UPDATE_TIMEOUT_MS` in hosts/api/forward.ts). So the update routes, and only those, get this longer limit. It is above 180 s
+ * (`UPDATE_TIMEOUT_MS` in hosts/api/constants.ts). So the update routes, and only those, get this longer limit. It is above 180 s
  * and below Bun's maximum of 255 s.
  */
 export const UPDATE_IDLE_TIMEOUT_SECONDS = 190;
@@ -37,7 +37,7 @@ const SSH_APPROVE_RE = /^\/(?:cli\/)?api\/ssh\/grants\/[^/]+\/approve$/;
 
 /**
  * Starting a background session takes up to about 120 s on the node, and the hub waits up to 150 s for it
- * (`BACKGROUND_TIMEOUT_MS` in hosts/api/forward.ts). So `POST .../sessions/<id>/background` gets 155 s, above that wait and below Bun's
+ * (`BACKGROUND_TIMEOUT_MS` in hosts/api/constants.ts). So `POST .../sessions/<id>/background` gets 155 s, above that wait and below Bun's
  * maximum of 255 s. It applies to the browser-to-hub request and to the hub-to-node request.
  * Stopping a session (`.../sessions/<id>/stop`) takes up to about 15 s on the node, and the hub waits 60 s for it
  * (`STOP_TIMEOUT_MS`). It reuses the same limit, which is above that wait.
