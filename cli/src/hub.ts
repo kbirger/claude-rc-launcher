@@ -19,25 +19,44 @@ export type Renew = (credentials: Credentials) => Promise<Credentials>;
 
 const RENEW_WINDOW_S = 60;
 
-/** Calls the hub's `/cli/api` with the ID token, renewing it before it expires and once after a 401. */
-export function hubClient(options: {
+interface HubClientOptions {
   creds: Credentials;
   save: (credentials: Credentials) => void;
   renew: Renew;
   fetch?: typeof fetch;
   now?: () => number;
-}) {
-  const doFetch = options.fetch ?? fetch;
-  const now = options.now ?? (() => Date.now() / 1000);
-  let creds = options.creds;
+}
 
+/** Reads the JSON body of an answer. A body that is not JSON counts as no body. */
+async function readBody(res: Response): Promise<unknown> {
+  try {
+    return await res.json();
+  } catch {
+    return undefined; // handled by the caller
+  }
+}
+
+/** Calls the hub's `/cli/api` with the ID token, renewing it before it expires and once after a 401. */
+class HubConnection {
+  private creds: Credentials;
+  private readonly doFetch: typeof fetch;
+  private readonly now: () => number;
   // Two calls near expiry share one renewal: the second one waits for the first.
-  let renewing: Promise<void> | undefined;
-  const refresh = (): Promise<void> => (renewing ??= renewOnce().finally(() => (renewing = undefined)));
+  private renewing: Promise<void> | undefined;
 
-  const renewOnce = async () => {
+  constructor(private readonly options: HubClientOptions) {
+    this.creds = options.creds;
+    this.doFetch = options.fetch ?? fetch;
+    this.now = options.now ?? (() => Date.now() / 1000);
+  }
+
+  private refresh(): Promise<void> {
+    return (this.renewing ??= this.renewOnce().finally(() => (this.renewing = undefined)));
+  }
+
+  private async renewOnce(): Promise<void> {
     try {
-      creds = await options.renew(creds);
+      this.creds = await this.options.renew(this.creds);
     } catch (error) {
       // `renew` reports a rejected refresh token as code 2. Any other failure (the identity provider is down, an
       // unexpected error) is not an expired login, so it keeps its own message and does not tell the user to log in.
@@ -46,15 +65,23 @@ export function hubClient(options: {
         : new ExitError(`could not renew the login: ${error instanceof Error ? error.message : String(error)}`, 1);
     }
 
-    options.save(creds);
-  };
+    this.options.save(this.creds);
+  }
 
-  const send = async (method: string, path: string, body: unknown, timeoutMs?: number): Promise<Response> => {
-    const headers: Record<string, string> = { authorization: `Bearer ${creds.idToken}`, accept: "application/json" };
+  /** Renews the login when it expires within a minute. */
+  private async renewIfNearExpiry(): Promise<void> {
+    if (this.creds.expiresAt - this.now() < RENEW_WINDOW_S) await this.refresh();
+  }
+
+  private async send(method: string, path: string, body: unknown, timeoutMs?: number): Promise<Response> {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${this.creds.idToken}`,
+      accept: "application/json",
+    };
     if (method !== "GET") headers["content-type"] = "application/json";
 
     try {
-      return await doFetch(new URL(path, creds.hub), {
+      return await this.doFetch(new URL(path, this.creds.hub), {
         method,
         headers,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -62,86 +89,95 @@ export function hubClient(options: {
         ...(timeoutMs !== undefined ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
       });
     } catch (error) {
-      throw new ExitError(`cannot reach ${creds.hub}: ${(error as Error).message}`, 1);
+      throw new ExitError(
+        `cannot reach ${this.creds.hub}: ${error instanceof Error ? error.message : String(error)}`,
+        1,
+      );
     }
-  };
+  }
 
   /** Opens a GET that stays open. The signal cancels the connect and the reading. */
-  const sendStream = async (path: string, signal: AbortSignal | undefined): Promise<Response> => {
+  private async sendStream(path: string, signal: AbortSignal | undefined): Promise<Response> {
     try {
-      return await doFetch(new URL(path, creds.hub), {
+      return await this.doFetch(new URL(path, this.creds.hub), {
         method: "GET",
-        headers: { authorization: `Bearer ${creds.idToken}`, accept: "text/event-stream" },
+        headers: { authorization: `Bearer ${this.creds.idToken}`, accept: "text/event-stream" },
         redirect: "manual",
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
-      throw new ExitError(`cannot reach ${creds.hub}: ${(error as Error).message}`, 1);
+      throw new ExitError(
+        `cannot reach ${this.creds.hub}: ${error instanceof Error ? error.message : String(error)}`,
+        1,
+      );
     }
-  };
+  }
 
-  return {
-    /**
-     * Server-Sent Events from the hub. The login renews as in `request`, and one 401 renews once and retries. A
-     * non-2xx answer throws. The stream ends when the hub closes it or when `opts.signal` aborts.
-     */
-    async *stream(path: string, opts?: { signal?: AbortSignal }): AsyncGenerator<SseEvent> {
-      if (creds.expiresAt - now() < RENEW_WINDOW_S) await refresh();
-      let res = await sendStream(path, opts?.signal);
+  /** Opens the stream. One 401 renews the login once and tries again. */
+  private async openStream(path: string, signal: AbortSignal | undefined): Promise<Response> {
+    let res = await this.sendStream(path, signal);
+    if (res.status !== 401) return res;
+    await res.body?.cancel().catch(() => {});
+    await this.refresh();
+    res = await this.sendStream(path, signal);
+    if (res.status === 401) throw new ExitError(LOGIN_MESSAGE, 2);
+    return res;
+  }
 
-      if (res.status === 401) {
-        await res.body?.cancel().catch(() => {});
-        await refresh();
-        res = await sendStream(path, opts?.signal);
-        if (res.status === 401) throw new ExitError(LOGIN_MESSAGE, 2);
-      }
+  /**
+   * Server-Sent Events from the hub. The login renews as in `request`, and one 401 renews once and retries. A
+   * non-2xx answer throws. The stream ends when the hub closes it or when `opts.signal` aborts.
+   */
+  async *stream(path: string, opts?: { signal?: AbortSignal }): AsyncGenerator<SseEvent> {
+    await this.renewIfNearExpiry();
+    const res = await this.openStream(path, opts?.signal);
 
-      if (!res.ok || !res.body) {
-        await res.body?.cancel().catch(() => {});
-        throw new HubError(`HTTP ${res.status}`, res.status, undefined);
-      }
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      throw new HubError(`HTTP ${res.status}`, res.status, undefined);
+    }
 
-      try {
-        yield* readSse(res.body);
-      } catch (error) {
-        if (opts?.signal?.aborted) return;
-        throw error;
-      }
-    },
+    try {
+      yield* readSse(res.body);
+    } catch (error) {
+      if (opts?.signal?.aborted) return;
+      throw error;
+    }
+  }
 
-    /** `opts.timeoutMs` limits each attempt. Without it, a call has no time limit of its own. */
-    async request<Value>(
-      method: "GET" | "POST" | "PATCH" | "DELETE",
-      path: string,
-      body?: unknown,
-      opts?: { timeoutMs?: number },
-    ): Promise<Value> {
-      if (creds.expiresAt - now() < RENEW_WINDOW_S) await refresh();
-      let res = await send(method, path, body, opts?.timeoutMs);
+  /** Sends the request. One 401 renews the login once and sends it again. */
+  private async sendRenewing(method: string, path: string, body: unknown, timeoutMs?: number): Promise<Response> {
+    const res = await this.send(method, path, body, timeoutMs);
+    if (res.status !== 401) return res;
+    await this.refresh();
+    const again = await this.send(method, path, body, timeoutMs);
+    if (again.status === 401) throw new ExitError(LOGIN_MESSAGE, 2);
+    return again;
+  }
 
-      if (res.status === 401) {
-        await refresh();
-        res = await send(method, path, body, opts?.timeoutMs);
-        if (res.status === 401) throw new ExitError(LOGIN_MESSAGE, 2);
-      }
+  /** `opts.timeoutMs` limits each attempt. Without it, a call has no time limit of its own. */
+  async request<Value>(
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    path: string,
+    body?: unknown,
+    opts?: { timeoutMs?: number },
+  ): Promise<Value> {
+    await this.renewIfNearExpiry();
+    const res = await this.sendRenewing(method, path, body, opts?.timeoutMs);
+    if (res.status === 204) return undefined as Value;
+    const parsed = await readBody(res);
 
-      if (res.status === 204) return undefined as Value;
-      let parsed: unknown;
+    if (!res.ok) {
+      const reason = isObject(parsed) ? parsed.error : undefined;
+      throw new HubError(typeof reason === "string" ? reason : `HTTP ${res.status}`, res.status, parsed);
+    }
 
-      try {
-        parsed = await res.json();
-      } catch {
-        /* handled below */
-      }
-
-      if (!res.ok) {
-        const reason = isObject(parsed) ? parsed.error : undefined;
-        throw new HubError(typeof reason === "string" ? reason : `HTTP ${res.status}`, res.status, parsed);
-      }
-
-      return parsed as Value;
-    },
-  };
+    return parsed as Value;
+  }
 }
 
-export type HubClient = ReturnType<typeof hubClient>;
+export function hubClient(options: HubClientOptions): HubClient {
+  return new HubConnection(options);
+}
+
+export type HubClient = HubConnection;
