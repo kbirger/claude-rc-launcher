@@ -1,10 +1,11 @@
 import { X509Certificate } from "node:crypto";
 import os from "node:os";
-import { DEFAULT_ROLES, isRole, isRoleValue } from "../roles";
-import type { RoleSettings, RoleValue } from "../roles";
+import type { RoleSettings } from "../roles";
 import { HOST_ID_RE } from "../shared/hostid";
-import { validPeer } from "../shared/ipnet";
+import { checkUrl } from "./checkurl";
+import { InstanceParser } from "./InstanceParser";
 import { isAbs, isObject, Tbl } from "./Tbl";
+import { parseUserAuth } from "./userauth";
 
 export type HostAuth = { type: "hub_key" } | { type: "secret"; secret: string };
 export interface HostConfig {
@@ -108,86 +109,6 @@ export class ConfigError extends Error {
 /** Reads a file referenced from the config. The implementation resolves relative paths and checks permissions. */
 export interface ConfigIo {
   readFile(path: string, kind: "secret" | "public"): string;
-}
-
-const LOOPBACK = ["localhost", "127.0.0.1", "[::1]", "::1"];
-
-/** https, or http only for loopback (or when `allowInsecure`). Pushes a problem and returns false otherwise. */
-export function checkUrl(
-  tbl: Tbl,
-  key: string,
-  value: string,
-  options: { allowInsecure?: boolean; hint?: string } = {},
-): boolean {
-  let parsedUrl: URL;
-
-  try {
-    parsedUrl = new URL(value);
-  } catch {
-    tbl.problems.push(`${tbl.path(key)} is not a valid URL: ${value}`);
-    return false;
-  }
-
-  if (parsedUrl.protocol === "https:") return true;
-  const loopback = LOOPBACK.includes(parsedUrl.hostname);
-  if (parsedUrl.protocol === "http:" && (loopback || options.allowInsecure)) return true;
-  tbl.problems.push(
-    `${tbl.path(key)} must be https (http is only accepted for localhost/127.0.0.1/::1${options.hint ?? ""})`,
-  );
-  return false;
-}
-
-const DEFAULT_SESSION_TTL_HOURS = 12;
-
-/** Reads `default_role`, `role_claim`, `role_scope` and `[role_map]` of `user_auth`. */
-function parseRoles(ua: Tbl): RoleSettings {
-  const claim = ua.str("role_claim") ?? DEFAULT_ROLES.claim;
-  let defaultRole = DEFAULT_ROLES.defaultRole;
-  const dr = ua.str("default_role");
-
-  if (dr !== undefined) {
-    if (isRole(dr)) defaultRole = dr;
-    else ua.problems.push(`user_auth.default_role must be "read", "write" or "admin" (got ${JSON.stringify(dr)})`);
-  }
-
-  // An empty string turns the extra scope off, so this key reads the raw value.
-  let scope = DEFAULT_ROLES.scope;
-
-  if (ua.has("role_scope")) {
-    const value = ua.v.role_scope;
-    if (typeof value !== "string") ua.problems.push("user_auth.role_scope must be a string");
-    else scope = value === "" ? undefined : value;
-    ua.skip("role_scope");
-  }
-
-  const map: Record<string, RoleValue> = {};
-  const rm = ua.table("role_map");
-
-  if (rm) {
-    for (const key of Object.keys(rm.v)) {
-      const value = rm.str(key);
-      if (value === undefined) continue;
-      if (isRoleValue(value)) map[key] = value;
-      else
-        ua.problems.push(`${rm.path(key)} must be "read", "write", "admin" or "none" (got ${JSON.stringify(value)})`);
-    }
-  }
-
-  return { claim, scope, defaultRole, map };
-}
-
-/** `session_ttl_hours`: a whole number of hours, at least 1. */
-function parseSessionTtl(ua: Tbl): number {
-  if (!ua.has("session_ttl_hours")) return DEFAULT_SESSION_TTL_HOURS;
-  const value = ua.v.session_ttl_hours;
-  ua.skip("session_ttl_hours");
-
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-    ua.problems.push("user_auth.session_ttl_hours must be a whole number of hours, at least 1");
-    return DEFAULT_SESSION_TTL_HOURS;
-  }
-
-  return value;
 }
 
 function parseCliAuth(tbl: Tbl): CliAuthSettings | undefined {
@@ -421,176 +342,81 @@ export interface ParseOptions {
   defaults: ConfigDefaults;
 }
 
-export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Config {
-  const { defaults } = opts;
-  const problems: string[] = [];
-  if (!isObject(raw)) throw new ConfigError(["config must be a TOML table"]);
-  const tbl = new Tbl(raw, "", problems, io);
+type GeneralSettings = Pick<Config, "mode" | "name" | "port" | "host" | "publicUrl">;
 
-  const modeRaw = tbl.str("mode") ?? defaults.mode;
-  if (modeRaw !== "hub" && modeRaw !== "node") problems.push(`mode must be "hub" or "node"`);
-  const mode: "hub" | "node" = modeRaw === "node" ? "node" : "hub";
-  if (!defaults.hubAllowed && modeRaw === "hub")
-    problems.push(`mode must be "node": a ${defaults.name} machine runs as a node only`);
+/** The fields of `Config` that only one mode has, or that have another meaning in each mode. */
+type ModeSettings = Pick<Config, "stateDir" | "hosts"> &
+  Partial<Pick<Config, "userAuth" | "node" | "cliAuth" | "sudo" | "authentik">>;
 
+const HUB_ONLY_KEYS = ["user_auth", "hub_auth", "hosts", "cli_auth", "sudo", "state_dir"];
+const NODE_ONLY_KEYS = ["tls", "node_auth"];
+
+const HUB_AUTH_REMOVED =
+  "hub_auth was removed: the hub now signs each request with its own key. Hosts use the hub key (auth type hub_key), so delete the [hub_auth] section";
+
+/** Reports each key that is in the file, and marks all of them as read. */
+function refuseKeys(tbl: Tbl, keys: string[], reason: string): void {
+  for (const key of keys) if (tbl.has(key)) tbl.problems.push(`${key} ${reason}`);
+  tbl.skip(...keys);
+}
+
+function parseMode(tbl: Tbl, defaults: ConfigDefaults): Config["mode"] {
+  const raw = tbl.str("mode") ?? defaults.mode;
+  if (raw !== "hub" && raw !== "node") tbl.problems.push(`mode must be "hub" or "node"`);
+  if (!defaults.hubAllowed && raw === "hub")
+    tbl.problems.push(`mode must be "node": a ${defaults.name} machine runs as a node only`);
+  return raw === "node" ? "node" : "hub";
+}
+
+/** The top-level keys that both modes have: the mode, the name, the listen address and the public URL. */
+function parseGeneral(tbl: Tbl, defaults: ConfigDefaults): GeneralSettings {
+  const mode = parseMode(tbl, defaults);
   const name = tbl.str("name") ?? os.hostname();
   const port = tbl.port("port") ?? 8080;
   const host = tbl.str("host") ?? "0.0.0.0";
   const publicUrl = tbl.str("public_url", { req: mode === "hub" }) ?? "";
-  if (mode === "node" && publicUrl) problems.push("public_url is not allowed in node mode");
+  if (mode === "node" && publicUrl) tbl.problems.push("public_url is not allowed in node mode");
+  return { mode, name, port, host, publicUrl };
+}
 
-  const inst = tbl.table("instance");
-
-  // These keys describe a systemd unit. A node on another platform has none: an error stops a copied Linux config.
-  for (const key of defaults.refusedInstanceKeys) {
-    if (inst?.has(key)) problems.push(`instance.${key} is not supported on ${defaults.name}`);
-    inst?.skip(key);
-  }
-
-  const scopeRaw = (defaults.systemd ? inst?.str("scope") : undefined) ?? "system";
-  if (scopeRaw !== "system" && scopeRaw !== "user") problems.push(`instance.scope must be "system" or "user"`);
-  const scope = scopeRaw === "user" ? "user" : "system";
-  const serviceUser = inst?.str("service_user") ?? defaults.serviceUser();
-  const serviceHome = inst?.absStr("service_home") ?? defaults.serviceHome(serviceUser);
-  const unitDir = defaults.systemd ? (inst?.absStr("unit_dir") ?? defaults.systemd.unitDir(scope, serviceHome)) : "";
-  const roots = inst?.strs("roots", { abs: true, nonEmpty: true }) ?? [serviceHome];
-  const claudeBin = inst?.absStr("claude_bin") ?? defaults.claudeBin(serviceHome);
-  const claudeRcArgs = inst?.strs("claude_rc_args") ?? ["--spawn", "same-dir"];
-  const servicePath = defaults.systemd ? (inst?.str("service_path") ?? defaults.systemd.servicePath(serviceHome)) : "";
-  const sshAuthSock = defaults.systemd ? inst?.str("ssh_auth_sock") : undefined;
-  const namePrefix = inst?.str("name_prefix") ?? "";
-  const installSkill = inst?.bool("install_skill") ?? true;
-  inst?.finish();
-
-  let userAuth: OidcUserAuth | ProxyJwtUserAuth | undefined;
-  let node: NodeConfig | undefined;
-
-  if (mode === "node") {
-    for (const key of ["user_auth", "hub_auth", "hosts", "cli_auth", "sudo", "state_dir"])
-      if (tbl.has(key)) problems.push(`${key} is not allowed in node mode`);
-    tbl.skip("user_auth", "hub_auth", "hosts", "cli_auth", "sudo", "state_dir");
-    node = parseNode(tbl, defaults);
-  } else {
-    for (const key of ["tls", "node_auth"]) if (tbl.has(key)) problems.push(`${key} is only allowed in node mode`);
-    tbl.skip("tls", "node_auth");
-    if (tbl.has("hub_auth"))
-      problems.push(
-        "hub_auth was removed: the hub now signs each request with its own key. Hosts use the hub key (auth type hub_key), so delete the [hub_auth] section",
-      );
-    tbl.skip("hub_auth");
-  }
-
-  const stateDir = (mode === "hub" ? tbl.absStr("state_dir") : undefined) ?? HUB_STATE_DIR;
-  const cliAuth = mode === "hub" ? parseCliAuth(tbl) : undefined;
-  const sudo = mode === "hub" ? parseSudo(tbl) : undefined;
+/** The sections of a node file. The hub sections are an error. */
+function parseNodeSettings(tbl: Tbl, defaults: ConfigDefaults): ModeSettings {
+  refuseKeys(tbl, HUB_ONLY_KEYS, "is not allowed in node mode");
+  const node = parseNode(tbl, defaults);
   const authentik = parseAuthentikBlueprint(tbl);
-  const hosts = mode === "hub" ? parseHosts(tbl) : [];
-  const ua = mode === "hub" ? tbl.table("user_auth") : undefined;
-  if (mode === "hub" && !ua) problems.push("user_auth is required");
+  return { stateDir: HUB_STATE_DIR, hosts: [], ...(node ? { node } : {}), ...(authentik ? { authentik } : {}) };
+}
 
-  if (ua) {
-    const item = ua.str("mode", { req: true });
-    const allowedUsers = ua.strs("allowed_users", { nonEmpty: true });
-    const roles = parseRoles(ua);
-
-    const forbid = (...ks: string[]) => {
-      for (const key of ks)
-        if (ua.has(key)) problems.push(`user_auth.${key} is not allowed when user_auth.mode = "${item}"`);
-    };
-
-    if (item === "oidc") {
-      forbid("proxy_jwt");
-      ua.skip("proxy_jwt");
-      const oi = ua.table("oidc");
-      if (!oi) problems.push('user_auth.oidc is required when user_auth.mode = "oidc"');
-      const allowInsecure = oi?.bool("allow_insecure") ?? false;
-      const issuer = oi?.str("issuer", { req: true }) ?? "";
-      const clientId = oi?.str("client_id", { req: true }) ?? "";
-      const clientSecret = oi?.file("client_secret_file", "secret", { req: true }) ?? "";
-
-      if (oi && issuer) {
-        checkUrl(oi, "issuer", issuer, {
-          allowInsecure,
-          hint: ", or when user_auth.oidc.allow_insecure = true is set; insecure: ID tokens are not signature-verified, so a network attacker can forge logins",
-        });
-      }
-
-      oi?.finish();
-      const sessionSecret = ua.file("session_secret_file", "secret", { req: true }) ?? "";
-      if (sessionSecret && sessionSecret.length < 32)
-        problems.push("user_auth.session_secret_file must contain at least 32 characters");
-      const sessionTtlHours = parseSessionTtl(ua);
-      userAuth = {
-        mode: "oidc",
-        oidc: { issuer, clientId, clientSecret, allowInsecure },
-        sessionSecret,
-        sessionTtlHours,
-        roles,
-        ...(allowedUsers ? { allowedUsers } : {}),
-      };
-    } else if (item === "proxy-jwt") {
-      forbid("oidc", "session_secret_file", "session_ttl_hours");
-      ua.skip("oidc", "session_secret_file", "session_ttl_hours");
-      const pj = ua.table("proxy_jwt");
-      if (!pj) problems.push('user_auth.proxy_jwt is required when user_auth.mode = "proxy-jwt"');
-      const header = pj?.str("header", { req: true }) ?? "";
-      if (header && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(header))
-        problems.push("user_auth.proxy_jwt.header must be a valid HTTP header name");
-      const jwksUrl = pj?.str("jwks_url", { req: true }) ?? "";
-      if (pj && jwksUrl) checkUrl(pj, "jwks_url", jwksUrl);
-      const issuer = pj?.str("issuer", { req: true }) ?? "";
-      const audience = pj?.str("audience", { req: true }) ?? "";
-      const trustedPeers = pj?.strs("trusted_peers") ?? [];
-      for (const trustedPeer of trustedPeers)
-        if (!validPeer(trustedPeer))
-          problems.push(`user_auth.proxy_jwt.trusted_peers entry is not an IP address or CIDR: ${trustedPeer}`);
-      const logoutUrl = pj?.str("logout_url");
-      pj?.finish();
-      userAuth = {
-        mode: "proxy-jwt",
-        header,
-        jwksUrl,
-        issuer,
-        audience,
-        trustedPeers,
-        roles,
-        ...(logoutUrl ? { logoutUrl } : {}),
-        ...(allowedUsers ? { allowedUsers } : {}),
-      };
-    } else if (item !== undefined) {
-      problems.push(`user_auth.mode must be "oidc" or "proxy-jwt" (got ${JSON.stringify(item)})`);
-      ua.skip("oidc", "session_secret_file", "proxy_jwt");
-    }
-
-    ua.finish();
-  }
-
-  tbl.finish();
-  if (problems.length) throw new ConfigError(problems);
+/** The sections of a hub file. The node sections are an error. */
+function parseHubSettings(tbl: Tbl): ModeSettings {
+  refuseKeys(tbl, NODE_ONLY_KEYS, "is only allowed in node mode");
+  if (tbl.has("hub_auth")) tbl.problems.push(HUB_AUTH_REMOVED);
+  tbl.skip("hub_auth");
+  const stateDir = tbl.absStr("state_dir") ?? HUB_STATE_DIR;
+  const cliAuth = parseCliAuth(tbl);
+  const sudo = parseSudo(tbl);
+  const authentik = parseAuthentikBlueprint(tbl);
+  const hosts = parseHosts(tbl);
+  const userAuth = parseUserAuth(tbl);
 
   return {
-    mode,
-    name,
-    port,
-    host,
-    publicUrl,
-    roots,
-    scope,
-    unitDir,
-    serviceUser,
-    serviceHome,
-    servicePath,
-    sshAuthSock,
-    claudeBin,
-    claudeRcArgs,
-    namePrefix,
-    installSkill,
+    stateDir,
+    hosts,
     ...(userAuth ? { userAuth } : {}),
-    ...(node ? { node } : {}),
     ...(cliAuth ? { cliAuth } : {}),
     ...(sudo ? { sudo } : {}),
     ...(authentik ? { authentik } : {}),
-    stateDir,
-    hosts,
   };
+}
+
+export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Config {
+  const { defaults } = opts;
+  if (!isObject(raw)) throw new ConfigError(["config must be a TOML table"]);
+  const tbl = new Tbl(raw, "", [], io);
+  const general = parseGeneral(tbl, defaults);
+  const instance = new InstanceParser(tbl.tableOrEmpty("instance"), defaults).parse();
+  const sections = general.mode === "node" ? parseNodeSettings(tbl, defaults) : parseHubSettings(tbl);
+  tbl.finish();
+  if (tbl.problems.length) throw new ConfigError(tbl.problems);
+  return { ...general, ...instance, ...sections };
 }
