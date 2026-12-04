@@ -164,6 +164,47 @@ async function ensureFlowBindings(
   }
 }
 
+/** Sets back each binding of the admin role group that is not enabled, or that is negated. */
+async function repairAdminBindings(ctx: Ctx, settings: Settings, slug: string, admins: Json[]): Promise<void> {
+  for (const json of admins) {
+    const what = `enable the binding of "${settings.adminGroup}" on "${slug}" and turn off its negate`;
+    if (json.enabled !== false && json.negate !== true) ctx.log(`ok: "${settings.adminGroup}" can open "${slug}"`);
+    else
+      await guarded(what, () =>
+        ctx.write(what, "PATCH", `${POLICY_BINDINGS}${String(json.pk)}/`, { enabled: true, negate: false }),
+      );
+  }
+}
+
+/** Makes the binding that lets the admin role group open the application. In an apply run it needs both objects. */
+async function bindAdminGroup(
+  ctx: Ctx,
+  settings: Settings,
+  slug: string,
+  objects: { app?: Json; group?: Json },
+): Promise<void> {
+  const { app, group } = objects;
+  const what = `let "${settings.adminGroup}" open "${slug}"`;
+
+  if (ctx.apply && (app?.pk === undefined || group?.pk === undefined)) {
+    ctx.problems.push(
+      app?.pk === undefined ? `application not found: ${slug}` : `group not found: ${settings.adminGroup}`,
+    );
+    return;
+  }
+
+  await guarded(what, () =>
+    ctx.write(what, "POST", POLICY_BINDINGS, {
+      target: app?.pk,
+      group: group?.pk,
+      order: 10,
+      enabled: true,
+      negate: false,
+      timeout: 30,
+    }),
+  );
+}
+
 /**
  * Only the admin role group may open the sudo application. Its binding must be enabled and not negated: a negated
  * binding lets in everyone except the admins, and an application without an enabled binding is open to every user.
@@ -180,32 +221,8 @@ async function ensureAdminAccess(ctx: Ctx, settings: Settings, slug: string, app
       : await guarded(`read the access of "${slug}"`, () => targeting(ctx, POLICY_BINDINGS, appPk));
   const admins = bound.filter((json) => group?.pk !== undefined && json.group === group.pk);
 
-  for (const json of admins) {
-    const what = `enable the binding of "${settings.adminGroup}" on "${slug}" and turn off its negate`;
-    if (json.enabled !== false && json.negate !== true) ctx.log(`ok: "${settings.adminGroup}" can open "${slug}"`);
-    else
-      await guarded(what, () =>
-        ctx.write(what, "PATCH", `${POLICY_BINDINGS}${String(json.pk)}/`, { enabled: true, negate: false }),
-      );
-  }
-
-  const what = `let "${settings.adminGroup}" open "${slug}"`;
-  if (admins.length > 0) return;
-  if (!ctx.apply || (app?.pk !== undefined && group?.pk !== undefined))
-    await guarded(what, () =>
-      ctx.write(what, "POST", POLICY_BINDINGS, {
-        target: app?.pk,
-        group: group?.pk,
-        order: 10,
-        enabled: true,
-        negate: false,
-        timeout: 30,
-      }),
-    );
-  else
-    ctx.problems.push(
-      app?.pk === undefined ? `application not found: ${slug}` : `group not found: ${settings.adminGroup}`,
-    );
+  await repairAdminBindings(ctx, settings, slug, admins);
+  if (admins.length === 0) await bindAdminGroup(ctx, settings, slug, { app, group });
 }
 
 /** The public key that authentik publishes for the application. The node install reads the same document. */
@@ -248,15 +265,10 @@ export async function ensureSudo(ctx: Ctx, settings: Settings, publicUrl: string
   return result;
 }
 
-async function makeSudo(
-  ctx: Ctx,
-  settings: Settings,
-  publicUrl: string,
-  state: { applicationTaken: boolean },
-): Promise<SudoResult | undefined> {
-  const names = sudoNames(settings.sudoSlug);
-  const { key, usable } = await ensureKey(ctx, names.key);
-  const passkey = await ensure(ctx, {
+type SudoNames = ReturnType<typeof sudoNames>;
+
+const ensurePasskeyStage = (ctx: Ctx, names: SudoNames): Promise<Json | undefined> =>
+  ensure(ctx, {
     what: `the stage "${names.passkey}"`,
     path: "/api/v3/stages/authenticator/validate/",
     key: "name",
@@ -270,6 +282,9 @@ async function makeSudo(
       webauthn_user_verification: "required",
     },
   });
+
+/** The two fields of the prompt stage: the text that shows the request, and the code that the browser sends back. */
+async function ensurePromptFields(ctx: Ctx, names: SudoNames): Promise<Pk[]> {
   const prompts = "/api/v3/stages/prompt/prompts/";
   const field = (name: string, body: Record<string, unknown>) =>
     ensure(ctx, {
@@ -297,6 +312,12 @@ async function makeSudo(
     initial_value: SUDO_EXPRESSIONS.check,
     order: 1,
   });
+  return [show?.pk, check?.pk].filter(isPk);
+}
+
+/** The prompt stage with its two fields and its validation policy. */
+async function ensurePromptStage(ctx: Ctx, names: SudoNames): Promise<Json | undefined> {
+  const fields = await ensurePromptFields(ctx, names);
   const policy = await ensure(ctx, {
     what: `the policy "${names.validate}"`,
     path: "/api/v3/policies/expression/",
@@ -305,7 +326,7 @@ async function makeSudo(
     itemPath: byPk("/api/v3/policies/expression/"),
     body: { name: names.validate, expression: SUDO_EXPRESSIONS.validate },
   });
-  const prompt = await ensure(ctx, {
+  return ensure(ctx, {
     what: `the stage "${names.prompt}"`,
     path: "/api/v3/stages/prompt/stages/",
     key: "name",
@@ -313,11 +334,14 @@ async function makeSudo(
     itemPath: byPk("/api/v3/stages/prompt/stages/"),
     body: {
       name: names.prompt,
-      fields: [show?.pk, check?.pk].filter(isPk),
+      fields,
       validation_policies: [policy?.pk].filter(isPk),
     },
   });
-  const flow = await ensure(ctx, {
+}
+
+const ensureFlow = (ctx: Ctx, settings: Settings, names: SudoNames): Promise<Json | undefined> =>
+  ensure(ctx, {
     what: `the flow "${names.flow}"`,
     path: "/api/v3/flows/instances/",
     key: "slug",
@@ -332,13 +356,14 @@ async function makeSudo(
       policy_engine_mode: "all",
     },
   });
-  await ensureFlowBindings(ctx, flow, names.flow, [
-    { name: names.prompt, stage: prompt, order: 10 },
-    { name: names.passkey, stage: passkey, order: 20 },
-  ]);
 
-  // A provider on a wrong key would sign tickets that no node accepts, so it stays as it is. The problem is recorded.
-  if (!usable) return undefined;
+/** The provider of the sudo application. Its key and its flow are the objects that the setup made before. */
+async function ensureSudoProvider(
+  ctx: Ctx,
+  names: SudoNames,
+  publicUrl: string,
+  made: { key?: Json; flow?: Json },
+): Promise<Json | undefined> {
   const invalid = await guarded("read the flow default-provider-invalidation-flow", () =>
     ctx.find("/api/v3/flows/instances/", "slug", "default-provider-invalidation-flow"),
   );
@@ -347,7 +372,7 @@ async function makeSudo(
   if (!openid) ctx.problems.push("scope mapping not found: openid");
   const redirects: Redirect[] = [{ matching_mode: "strict", url: `${publicUrl}/sudo/callback` }];
   const providers = "/api/v3/providers/oauth2/";
-  const provider = await ensure(ctx, {
+  return ensure(ctx, {
     what: `the provider "${names.provider}"`,
     path: providers,
     key: "name",
@@ -363,8 +388,8 @@ async function makeSudo(
       // The token `iss` is then the issuer that the setup prints and the nodes pin.
       issuer_mode: "per_provider",
       redirect_uris: redirects,
-      signing_key: key?.pk,
-      authorization_flow: flow?.pk,
+      signing_key: made.key?.pk,
+      authorization_flow: made.flow?.pk,
       invalidation_flow: invalid?.pk,
       property_mappings: [openid].filter((pk) => pk !== undefined),
       access_code_validity: "minutes=1",
@@ -375,29 +400,29 @@ async function makeSudo(
     // The full provider holds the client id and secret, which the hub needs.
     readInFull: true,
   });
+}
 
-  // An application with this slug that uses another provider, such as the hub login, is never taken over.
+/**
+ * Whether an application with the sudo slug uses another provider, such as the hub login. It is never taken over, and
+ * the problem is recorded.
+ */
+async function reportTakenApplication(ctx: Ctx, names: SudoNames, provider: Json | undefined): Promise<boolean> {
   const existing = await guarded(`read the application "${names.application}"`, () =>
     ctx.find("/api/v3/core/applications/?superuser_full_list=true", "slug", names.application),
   );
 
   // Authentik sends `null` for an application without a provider. Such an application is linked, as before.
   const linked: unknown = existing?.provider;
+  if (linked === undefined || linked === null || linked === provider?.pk) return false;
 
-  if (linked !== undefined && linked !== null && linked !== provider?.pk) {
-    ctx.problems.push(
-      `the application "${names.application}" exists and uses another provider than "${names.provider}". Choose another --sudo-slug, or remove that application in authentik`,
-    );
-    state.applicationTaken = true;
-    return undefined;
-  }
-
-  const app = await guarded(`create the application "${names.application}"`, () =>
-    ensureApplication(ctx, names.application, names.application, provider),
+  ctx.problems.push(
+    `the application "${names.application}" exists and uses another provider than "${names.provider}". Choose another --sudo-slug, or remove that application in authentik`,
   );
-  await ensureAdminAccess(ctx, settings, names.application, app);
+  return true;
+}
 
-  if (!ctx.apply) return undefined;
+/** The values for the hub and the nodes: the public key from authentik, and the client of the provider. */
+async function sudoResult(ctx: Ctx, names: SudoNames, provider: Json | undefined): Promise<SudoResult | undefined> {
   const jwk = await publishedKey(ctx, names.application);
   const clientId = typeof provider?.client_id === "string" ? provider.client_id : undefined;
   if (!clientId) ctx.problems.push(`the provider "${names.provider}" has no client id`);
@@ -409,4 +434,36 @@ async function makeSudo(
     jwk,
     fingerprint: jwkFingerprint(jwk),
   };
+}
+
+async function makeSudo(
+  ctx: Ctx,
+  settings: Settings,
+  publicUrl: string,
+  state: { applicationTaken: boolean },
+): Promise<SudoResult | undefined> {
+  const names = sudoNames(settings.sudoSlug);
+  const { key, usable } = await ensureKey(ctx, names.key);
+  const passkey = await ensurePasskeyStage(ctx, names);
+  const prompt = await ensurePromptStage(ctx, names);
+  const flow = await ensureFlow(ctx, settings, names);
+  await ensureFlowBindings(ctx, flow, names.flow, [
+    { name: names.prompt, stage: prompt, order: 10 },
+    { name: names.passkey, stage: passkey, order: 20 },
+  ]);
+
+  // A provider on a wrong key would sign tickets that no node accepts, so it stays as it is. The problem is recorded.
+  if (!usable) return undefined;
+  const provider = await ensureSudoProvider(ctx, names, publicUrl, { key, flow });
+
+  if (await reportTakenApplication(ctx, names, provider)) {
+    state.applicationTaken = true;
+    return undefined;
+  }
+
+  const app = await guarded(`create the application "${names.application}"`, () =>
+    ensureApplication(ctx, names.application, names.application, provider),
+  );
+  await ensureAdminAccess(ctx, settings, names.application, app);
+  return ctx.apply ? sudoResult(ctx, names, provider) : undefined;
 }

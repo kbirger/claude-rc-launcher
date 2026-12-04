@@ -54,6 +54,54 @@ export async function ensureApplication(
   return app;
 }
 
+/** The pk of an authentik flow by its slug. */
+const flowPk = async (ctx: Ctx, slug: string): Promise<string | undefined> =>
+  textOf((await ctx.find("/api/v3/flows/instances/", "slug", slug))?.pk);
+
+/** The first key pair by name, but never the dedicated key of the sudo application, which the nodes pin. */
+async function signingKeyPk(ctx: Ctx, settings: Settings): Promise<string | undefined> {
+  const pairs = await ctx.call("GET", "/api/v3/crypto/certificatekeypairs/?has_key=true&ordering=name");
+  return textOf(pairs?.results?.find((json) => json.name !== sudoNames(settings.sudoSlug).key)?.pk);
+}
+
+/** The flows and the key that every provider needs. */
+async function findProviderRefs(ctx: Ctx, settings: Settings): Promise<ProviderRefs> {
+  return {
+    authz: await flowPk(ctx, "default-provider-authorization-implicit-consent"),
+    invalid: await flowPk(ctx, "default-provider-invalidation-flow"),
+    key: await signingKeyPk(ctx, settings),
+  };
+}
+
+/** Reports each missing object as a problem. It returns whether the providers can be made. */
+function reportMissingRefs(ctx: Ctx, refs: ProviderRefs): boolean {
+  if (!refs.authz) ctx.problems.push("flow not found: default-provider-authorization-implicit-consent");
+  if (!refs.invalid) ctx.problems.push("flow not found: default-provider-invalidation-flow");
+  if (!refs.key) ctx.problems.push("no signing key found: make or import a certificate key pair in authentik");
+  return Boolean(refs.authz && refs.invalid && refs.key);
+}
+
+/** The default scope mappings, the extra scopes, and the role mapping, as the ids that a provider takes. */
+async function providerMappings(ctx: Ctx, extraScopes: string[], roleMappingPk?: string): Promise<string[]> {
+  const pks = await Promise.all(
+    ["openid", "email", "profile", ...extraScopes].map((scope) => scopeMappingPk(ctx, scope)),
+  );
+  return [...pks.filter((pk): pk is string => !!pk), ...(roleMappingPk ? [roleMappingPk] : [])];
+}
+
+/** What the hub needs of the two applications. The client secret is returned in an apply run only, and never logged. */
+function hubValues(
+  ctx: Ctx,
+  web: Json | undefined,
+  cli: Json | undefined,
+): Omit<AppsResult, "issuer" | "cliIssuer" | "cliJwksUrl"> {
+  return {
+    ...(web?.client_id ? { webClientId: web.client_id } : {}),
+    ...(ctx.apply && web?.client_secret ? { webClientSecret: web.client_secret } : {}),
+    ...(cli?.client_id ? { cliClientId: cli.client_id } : {}),
+  };
+}
+
 /** The two providers and the two applications. It returns the values that the hub needs. The client secret is returned, never logged. */
 export async function ensureApplications(
   ctx: Ctx,
@@ -61,32 +109,14 @@ export async function ensureApplications(
   publicUrl: string,
   roleMappingPk?: string,
 ): Promise<AppsResult> {
-  const refs: ProviderRefs = {
-    authz: textOf(
-      (await ctx.find("/api/v3/flows/instances/", "slug", "default-provider-authorization-implicit-consent"))?.pk,
-    ),
-    invalid: textOf((await ctx.find("/api/v3/flows/instances/", "slug", "default-provider-invalidation-flow"))?.pk),
-    // The first key pair by name, but never the dedicated key of the sudo application, which the nodes pin.
-    key: textOf(
-      (await ctx.call("GET", "/api/v3/crypto/certificatekeypairs/?has_key=true&ordering=name"))?.results?.find(
-        (json) => json.name !== sudoNames(settings.sudoSlug).key,
-      )?.pk,
-    ),
-  };
-  if (!refs.authz) ctx.problems.push("flow not found: default-provider-authorization-implicit-consent");
-  if (!refs.invalid) ctx.problems.push("flow not found: default-provider-invalidation-flow");
-  if (!refs.key) ctx.problems.push("no signing key found: make or import a certificate key pair in authentik");
+  const refs = await findProviderRefs(ctx, settings);
+  const complete = reportMissingRefs(ctx, refs);
   const urls = {
     issuer: `${ctx.url}/application/o/${settings.webApp.slug}/`,
     cliIssuer: `${ctx.url}/application/o/${settings.cliApp.slug}/`,
     cliJwksUrl: `${ctx.url}/application/o/${settings.cliApp.slug}/jwks/`,
   };
-  if (!refs.authz || !refs.invalid || !refs.key) return urls;
-
-  const base = async (extra: string[]) => {
-    const pks = await Promise.all(["openid", "email", "profile", ...extra].map((scope) => scopeMappingPk(ctx, scope)));
-    return [...pks.filter((pk): pk is string => !!pk), ...(roleMappingPk ? [roleMappingPk] : [])];
-  };
+  if (!complete) return urls;
 
   const web = await new ProviderSync(
     ctx,
@@ -94,7 +124,7 @@ export async function ensureApplications(
       name: settings.webApp.provider,
       kind: "web",
       redirects: [{ matching_mode: "strict", url: `${publicUrl}/auth/callback` }],
-      mappings: await base([]),
+      mappings: await providerMappings(ctx, [], roleMappingPk),
     },
     refs,
   ).ensure();
@@ -104,17 +134,11 @@ export async function ensureApplications(
       name: settings.cliApp.provider,
       kind: "cli",
       redirects: [{ matching_mode: "regex", url: CLI_REDIRECT }],
-      mappings: await base(["offline_access"]),
+      mappings: await providerMappings(ctx, ["offline_access"], roleMappingPk),
     },
     refs,
   ).ensure();
   await ensureApplication(ctx, settings.webApp.slug, settings.webApp.name, web);
   await ensureApplication(ctx, settings.cliApp.slug, settings.cliApp.name, cli);
-
-  return {
-    ...urls,
-    ...(web?.client_id ? { webClientId: web.client_id } : {}),
-    ...(ctx.apply && web?.client_secret ? { webClientSecret: web.client_secret } : {}),
-    ...(cli?.client_id ? { cliClientId: cli.client_id } : {}),
-  };
+  return { ...urls, ...hubValues(ctx, web, cli) };
 }

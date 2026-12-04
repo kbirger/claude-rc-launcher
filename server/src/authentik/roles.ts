@@ -17,91 +17,101 @@ export const describeBinding = (json: Json, expected: string): string =>
         ? `the policy ${json.policy_obj.name}`
         : `something that is not ${expected}`;
 
-/** The scope mapping, the role groups, and the admin user. Older authentik versions keep the mapping under another path. */
-export async function ensureRoles(
-  ctx: Ctx,
-  settings: Settings,
-): Promise<{ mappingPk?: string; groups: Map<string, Json | undefined> }> {
-  const expression = mappingExpression(settings.claim);
-  let mappingsPath = "/api/v3/propertymappings/provider/scope/";
-  let mapping: Json | undefined;
+const MAPPING_PATHS = ["/api/v3/propertymappings/provider/scope/", "/api/v3/propertymappings/scope/"] as const;
+
+/** The scope mapping by its name, and the path that answered. Older authentik versions keep the mapping under another path. */
+async function findMapping(ctx: Ctx, name: string): Promise<{ mapping?: Json; path: string }> {
+  const [current, older] = MAPPING_PATHS;
 
   try {
-    mapping = await ctx.find(mappingsPath, "name", settings.mappingName);
+    return { mapping: await ctx.find(current, "name", name), path: current };
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 404)) throw error;
-    mappingsPath = "/api/v3/propertymappings/scope/";
-    mapping = await ctx.find(mappingsPath, "name", settings.mappingName);
+    return { mapping: await ctx.find(older, "name", name), path: older };
   }
+}
 
-  let mappingPk = textOf(mapping?.pk);
+/** Makes the scope mapping or sets it right. It returns the id of the mapping, which a plan that would make it does not have. */
+async function ensureMapping(ctx: Ctx, settings: Settings): Promise<string | undefined> {
+  const expression = mappingExpression(settings.claim);
+  const { mapping, path } = await findMapping(ctx, settings.mappingName);
+
   if (!mapping) {
     const made = await ctx.write(
       `create the scope mapping "${settings.mappingName}" (scope ${settings.scope})`,
       "POST",
-      mappingsPath,
+      path,
       { name: settings.mappingName, scope_name: settings.scope, expression },
     );
-    mappingPk = textOf(made?.pk);
-  } else if (mapping.expression !== expression || mapping.scope_name !== settings.scope) {
-    await ctx.write(`update the scope mapping "${settings.mappingName}"`, "PATCH", `${mappingsPath}${mapping.pk}/`, {
+    return textOf(made?.pk);
+  }
+
+  if (mapping.expression === expression && mapping.scope_name === settings.scope)
+    ctx.log(`ok: the scope mapping "${settings.mappingName}" is up to date`);
+  else
+    await ctx.write(`update the scope mapping "${settings.mappingName}"`, "PATCH", `${path}${mapping.pk}/`, {
       scope_name: settings.scope,
       expression,
     });
-  } else ctx.log(`ok: the scope mapping "${settings.mappingName}" is up to date`);
 
+  return textOf(mapping.pk);
+}
+
+/** Makes one role group or sets its role attribute right. It returns the group, which a plan that would make it does not have. */
+async function ensureGroup(ctx: Ctx, settings: Settings, group: Settings["groups"][number]): Promise<Json | undefined> {
+  const found = await ctx.find("/api/v3/core/groups/?include_users=true", "name", group.name);
+
+  if (!found)
+    return ctx.write(
+      `create the group "${group.name}" with ${settings.claim}: ${group.role}`,
+      "POST",
+      "/api/v3/core/groups/",
+      { name: group.name, attributes: { [settings.claim]: group.role } },
+    );
+
+  if (found.attributes?.[settings.claim] === group.role)
+    ctx.log(`ok: the group "${group.name}" has ${settings.claim}: ${group.role}`);
+  else
+    await ctx.write(
+      `set ${settings.claim}: ${group.role} on the group "${group.name}"`,
+      "PATCH",
+      `/api/v3/core/groups/${found.pk}/`,
+      { attributes: { ...(found.attributes ?? {}), [settings.claim]: group.role } },
+    );
+
+  return found;
+}
+
+/** Puts the admin user in the admin group. A plan may say so for a group that it would make. */
+async function ensureAdminMember(ctx: Ctx, settings: Settings, groups: Map<string, Json | undefined>): Promise<void> {
+  const { adminUser, adminGroup } = settings;
+  if (!adminUser) return;
+  const user = await ctx.find("/api/v3/core/users/", "username", adminUser);
+
+  if (!user) {
+    ctx.problems.push(`user not found: ${adminUser}`);
+    return;
+  }
+
+  const group = groups.get(adminGroup);
+  if (user.pk !== undefined && group?.users?.includes(user.pk)) ctx.log(`ok: ${adminUser} is in "${adminGroup}"`);
+  else if (group)
+    await ctx.write(`add ${adminUser} to "${adminGroup}"`, "POST", `/api/v3/core/groups/${group.pk}/add_user/`, {
+      pk: user.pk,
+    });
+  else if (ctx.apply) ctx.problems.push(`group not found: ${adminGroup}`);
+  else await ctx.write(`add ${adminUser} to "${adminGroup}"`, "POST", "(new group)/add_user/", {});
+}
+
+/** The scope mapping, the role groups, and the admin user. */
+export async function ensureRoles(
+  ctx: Ctx,
+  settings: Settings,
+): Promise<{ mappingPk?: string; groups: Map<string, Json | undefined> }> {
+  const mappingPk = await ensureMapping(ctx, settings);
   const groups = new Map<string, Json | undefined>();
+  for (const group of settings.groups) groups.set(group.name, await ensureGroup(ctx, settings, group));
 
-  for (const group of settings.groups) {
-    const found = await ctx.find("/api/v3/core/groups/?include_users=true", "name", group.name);
-
-    if (!found) {
-      groups.set(
-        group.name,
-        await ctx.write(
-          `create the group "${group.name}" with ${settings.claim}: ${group.role}`,
-          "POST",
-          "/api/v3/core/groups/",
-          {
-            name: group.name,
-            attributes: { [settings.claim]: group.role },
-          },
-        ),
-      );
-    } else if (found.attributes?.[settings.claim] !== group.role) {
-      groups.set(group.name, found);
-      await ctx.write(
-        `set ${settings.claim}: ${group.role} on the group "${group.name}"`,
-        "PATCH",
-        `/api/v3/core/groups/${found.pk}/`,
-        { attributes: { ...(found.attributes ?? {}), [settings.claim]: group.role } },
-      );
-    } else {
-      groups.set(group.name, found);
-      ctx.log(`ok: the group "${group.name}" has ${settings.claim}: ${group.role}`);
-    }
-  }
-
-  if (settings.adminUser) {
-    const user = await ctx.find("/api/v3/core/users/", "username", settings.adminUser);
-
-    if (!user) ctx.problems.push(`user not found: ${settings.adminUser}`);
-    else {
-      const group = groups.get(settings.adminGroup);
-      if (user.pk !== undefined && group?.users?.includes(user.pk))
-        ctx.log(`ok: ${settings.adminUser} is in "${settings.adminGroup}"`);
-      else if (!group && !ctx.apply)
-        await ctx.write(`add ${settings.adminUser} to "${settings.adminGroup}"`, "POST", "(new group)/add_user/", {});
-      else if (group)
-        await ctx.write(
-          `add ${settings.adminUser} to "${settings.adminGroup}"`,
-          "POST",
-          `/api/v3/core/groups/${group.pk}/add_user/`,
-          { pk: user.pk },
-        );
-      else ctx.problems.push(`group not found: ${settings.adminGroup}`);
-    }
-  }
-
+  await ensureAdminMember(ctx, settings, groups);
   return { mappingPk, groups };
 }
