@@ -245,11 +245,13 @@ describe("approve model submit", () => {
 
   test("the minutes of 1 and 480 are accepted", async () => {
     const sheet = mount();
+
     for (const value of [1, 480]) {
       sheet.model.minutes = value;
       sheet.model.passphrase = "pass phrase";
       await sheet.model.submit();
     }
+
     expect(posts.map((post) => (post.body as { minutes: number }).minutes)).toEqual([1, 480]);
     sheet.dispose();
   });
