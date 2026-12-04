@@ -6,34 +6,13 @@
  */
 import { HostPlatform } from "../shared/HostPlatform";
 import { FileCallReader } from "./FileCallReader";
+import { toolRecordOf } from "./toolrecords";
+import type { ToolRecord } from "./toolrecords";
 import { TouchedTracker } from "./TouchedTracker";
 import type { TouchedFile } from "./TouchedTracker";
-import { dig, parse } from "./transcript";
 import type { TranscriptFs } from "./transcriptfs";
 
 export type { TouchedFile } from "./TouchedTracker";
-
-/** A transcript record that can hold tool blocks: its type, its time and the blocks of its message content. */
-interface ToolRecord {
-  type: unknown;
-  timestamp: unknown;
-  blocks: unknown[];
-}
-
-/**
- * The tool record of a transcript line, or undefined for a line that cannot change the lists.
- * Most lines are prompts, answers and progress records: they are skipped before the costly parse. Only a line with a
- * tool_use or tool_result block can change the lists. A line that hides the word (a JSON escape) is skipped, which can
- * only leave a path out or unconfirmed (fail closed). "tool_use_id" does not contain `"tool_use"`.
- */
-function toolRecordOf(line: string): ToolRecord | undefined {
-  if (!line.includes('"tool_use"') && !line.includes('"tool_result"')) return undefined;
-  const record = parse(line);
-  const content: unknown = dig(record, "message", "content");
-  if (!record || !Array.isArray(content)) return undefined;
-  const blocks: unknown[] = content;
-  return { type: record.type, timestamp: record.timestamp, blocks };
-}
 
 /** A `user` record holds the results. An `assistant` record holds the calls. Any other record type changes nothing. */
 function applyRecord(record: ToolRecord, reader: FileCallReader, tracker: TouchedTracker): void {

@@ -1,4 +1,5 @@
 import type { FileCall, Use } from "./FileCallReader";
+import { putNewest } from "./toolrecords";
 import { isRecord } from "./transcript";
 
 /** `confirmed`: the tool call has a result without an error, so the file was really written. */
@@ -12,13 +13,6 @@ export interface TouchedFile {
 
 const PENDING_MAX = 1000;
 const TOUCHED_MAX = 10000;
-
-/** Sets `key` last in `map` (newest), and drops the oldest entries over `max`. */
-function putNewest<Key, Value>(map: Map<Key, Value>, key: Key, value: Value, max: number): void {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > max) map.delete(map.keys().next().value as Key);
-}
 
 /** A result confirms a call only with no `is_error`, or `is_error: false`. */
 function failed(block: Record<string, unknown>): boolean {
