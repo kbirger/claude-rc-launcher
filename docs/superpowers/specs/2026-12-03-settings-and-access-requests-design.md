@@ -48,18 +48,16 @@ The owner can change each of these.
 - Notifications: the "Notify this device" switch. Its text names SSH and sudo requests.
 - SSH access: setup form, unlock method, key recovery, passkey check, Targets and Nodes. Targets and Nodes stay as
   sections that open. A target with a waiting request still opens its approval here.
-- `/ssh?target=<id>` (also with `&provisioner=1`) redirects to `/settings/ssh` and keeps the parameters. Older
-  command-line clients print this form.
-- `/ssh` without parameters redirects to `/access`. Earlier notifications use it.
-- `/appearance` redirects to `/settings/appearance`. `/settings` redirects to `/settings/appearance`.
-- New links use the new addresses: the hub notifications (`server/src/ssh/hub/notify.ts`), the service worker
-  default and the command-line client.
+- No redirects. The owner decided this: update all links and remove the `/ssh` and `/appearance` routes.
+- The links to update are in the web app, the service worker default, the hub notifications
+  (`server/src/ssh/hub/notify.ts`) and the command-line client (`/settings/ssh?target=<id>`).
+- Accepted result: an older command-line client and an earlier notification link to `/ssh`, which no longer exists.
 
 ## Goals and limits
 
 - Goal: requests that wait for the owner are separate from settings.
 - Not in this change: new settings, a test notification, changes to the approval steps or to the server API routes.
-- Failure: an old link or notification opens the wrong view or loses its target.
+- Failure: a link in this release opens the wrong view or loses its target.
 
 ## Approaches
 
@@ -79,9 +77,9 @@ Component structure, how the page model splits, and the saved open state of the 
 - `web/src/lib/shell/nav.ts`, `AppSidebar.svelte`, `MenuSheet.svelte`: entries, sub-entries, badge.
 - `web/src/lib/features/ssh/SshPage.svelte`, `page.svelte.ts`, `sections.svelte.ts`: the page splits in two. The
   setup form, the key recovery alert and the sheets need a place.
-- `web/src/routes/ssh/`, `web/src/routes/appearance/`: new routes and redirects.
+- `web/src/routes/ssh/`, `web/src/routes/appearance/`: moved to the new routes.
 - `server/src/ssh/hub/notify.ts`: three notifications link to `/ssh`.
 - `web/src/service-worker.ts`, `web/src/lib/features/push/worker.ts`: the default address of a notification is `/ssh`.
 - `web/src/lib/features/ssh/TargetList.svelte`: links to `/ssh?target=<id>`.
-- The CLI prints links of the form `/ssh?target=<id>`.
+- `cli/src/sshtarget.ts`: prints links of the form `/ssh?target=<id>`.
 - `docs/web-ui.md`.
