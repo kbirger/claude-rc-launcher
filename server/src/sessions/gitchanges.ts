@@ -45,6 +45,11 @@ export interface GitDeps {
   identity: Identity;
 }
 
+/** The user that git runs as: the identity of the instance, or this process with its PATH when the instance has none. */
+export function gitIdentity(target: { identity?: Identity; home: string }): Identity {
+  return target.identity ?? { home: target.home, path: process.env.PATH ?? "/usr/bin:/bin" };
+}
+
 /** The result of one git call as lines of NUL-separated text, or undefined when git failed or did not finish. */
 async function git(gitDeps: GitDeps, cwd: string, args: string[]): Promise<string | undefined> {
   const user = asUser(gitDeps.identity, "git", [...SAFE, ...args]);

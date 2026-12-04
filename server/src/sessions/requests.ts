@@ -34,6 +34,26 @@ export function parseRuleEdit<Item extends LayerScope>(
   return { scope, list: ruleListOf(list), rule, expectedHash, nudge };
 }
 
+/**
+ * The `restart` flag of the body of a background start. An empty body means no restart. A body that is not a JSON object,
+ * or a `restart` that is not a boolean, is 400.
+ */
+export function parseRestart(text: string): boolean {
+  const trimmed = text.trim();
+  let body: unknown = {};
+
+  try {
+    if (trimmed !== "") body = JSON.parse(trimmed);
+  } catch {
+    body = undefined;
+  }
+
+  const restart = isObject(body) ? body.restart : undefined;
+  if (!isObject(body) || (restart !== undefined && typeof restart !== "boolean"))
+    throw new HttpError(400, "restart must be true or false");
+  return restart === true;
+}
+
 /** The scope of the body, one of the scopes that the route accepts. */
 function scopeOf<Item extends LayerScope>(value: unknown, scopes: readonly Item[]): Item {
   const scope = scopes.find((item) => item === value);

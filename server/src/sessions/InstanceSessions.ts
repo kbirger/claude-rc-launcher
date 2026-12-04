@@ -56,6 +56,16 @@ export class InstanceSessions {
   }
 
   /**
+   * When the first session of the chain of `id` started. `/clear` joins sessions into a chain, and the chain started with
+   * the first of them. The epoch when no session of the chain has a start time.
+   */
+  async chainStartedAt(id: string): Promise<string> {
+    const members = await this.catalog.chains.chainOf(id);
+    const starts = await Promise.all(members.map(async (member) => (await this.find(member))?.startedAt));
+    return starts.filter((start): start is string => typeof start === "string").sort()[0] ?? new Date(0).toISOString();
+  }
+
+  /**
    * The session with this id, or undefined for a bad id or no transcript.
    * Its root is lexical only: the caller must check the real place of `root` before it reads files there.
    */
