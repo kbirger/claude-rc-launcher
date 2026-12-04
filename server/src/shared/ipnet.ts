@@ -8,24 +8,32 @@ interface Ip {
 function parseIp(raw: string): Ip | null {
   if (isIPv4(raw))
     return { version: 4, value: raw.split(".").reduce((total, octet) => (total << 8n) | BigInt(octet), 0n) };
-  if (!isIPv6(raw)) return null;
-  let address = raw;
+  return isIPv6(raw) ? parseIpv6(raw) : null;
+}
+
+/** An address that ends in an IPv4 tail, with the tail written as two hex groups. Other addresses stay as they are. */
+function withHexTail(address: string): string | null {
   const lastColon = address.lastIndexOf(":");
   const tail = address.slice(lastColon + 1);
+  if (!tail.includes(".")) return address;
+  if (!isIPv4(tail)) return null;
+  const [first, second, third, fourth] = tail.split(".").map(Number) as [number, number, number, number];
+  return `${address.slice(0, lastColon + 1)}${((first << 8) | second).toString(16)}:${((third << 8) | fourth).toString(16)}`;
+}
 
-  if (tail.includes(".")) {
-    if (!isIPv4(tail)) return null;
-    const [first, second, third, fourth] = tail.split(".").map(Number) as [number, number, number, number];
-    address = `${address.slice(0, lastColon + 1)}${((first << 8) | second).toString(16)}:${((third << 8) | fourth).toString(16)}`;
-  }
-
+/** The groups of an address that is made of hex groups only, with the `::` filled in by zero groups. */
+function groupsOf(address: string): string[] {
   const [head, rest] = address.split("::") as [string, string | undefined];
   const headGroups = head ? head.split(":") : [];
-  const tailGroups = rest === undefined ? [] : rest ? rest.split(":") : [];
-  const groups =
-    rest === undefined
-      ? headGroups
-      : [...headGroups, ...Array<string>(8 - headGroups.length - tailGroups.length).fill("0"), ...tailGroups];
+  if (rest === undefined) return headGroups;
+  const tailGroups = rest ? rest.split(":") : [];
+  return [...headGroups, ...Array<string>(8 - headGroups.length - tailGroups.length).fill("0"), ...tailGroups];
+}
+
+function parseIpv6(raw: string): Ip | null {
+  const address = withHexTail(raw);
+  if (address === null) return null;
+  const groups = groupsOf(address);
   if (groups.length !== 8) return null;
   const bits = groups.reduce((group, hex) => (group << 16n) | BigInt(`0x${hex}`), 0n);
   // ::ffff:a.b.c.d is IPv4 in IPv6 clothing

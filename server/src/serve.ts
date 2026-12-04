@@ -56,30 +56,58 @@ const EVENTS_PATH_RE = /^\/(?:(?:cli\/)?api\/events|api\/sessions\/events)$/;
 
 type Fetch = (req: Request, server: Server<undefined>) => Response | Promise<Response>;
 
+/** The idle limits that a caller can set. */
+interface IdleLimits {
+  seconds: number;
+  githubSeconds: number;
+}
+
+/** A kind of request that needs its own idle limit, and the limit. */
+interface IdleRule {
+  matches: (method: string, pathname: string) => boolean;
+  seconds: (limits: IdleLimits) => number;
+}
+
+/** The first rule that matches a request decides its limit. A request that matches none keeps the server limit. */
+const IDLE_RULES: readonly IdleRule[] = [
+  { matches: (method, pathname) => method === "GET" && EVENTS_PATH_RE.test(pathname), seconds: () => 0 },
+  {
+    matches: (method, pathname) => method === "POST" && UPDATE_PATH_RE.test(pathname),
+    seconds: (limits) => limits.seconds,
+  },
+  {
+    matches: (method, pathname) =>
+      INSTANCE_CHANGE_RE.test(pathname) && (pathname.endsWith("/restart") ? method === "POST" : method === "PATCH"),
+    seconds: (limits) => limits.seconds,
+  },
+  {
+    matches: (method, pathname) => method === "POST" && BACKGROUND_PATH_RE.test(pathname),
+    seconds: () => BACKGROUND_IDLE_TIMEOUT_SECONDS,
+  },
+  {
+    matches: (method, pathname) =>
+      GITHUB_PATH_RE.test(pathname) &&
+      ((method === "GET" && pathname.endsWith("/repos")) || (method === "POST" && pathname.endsWith("/login"))),
+    seconds: (limits) => limits.githubSeconds,
+  },
+  {
+    matches: (method, pathname) => method === "POST" && SSH_APPROVE_RE.test(pathname),
+    seconds: () => SSH_APPROVE_IDLE_TIMEOUT_SECONDS,
+  },
+];
+
 /** Wraps an app's fetch so that an update route (`POST`) may stay idle for `seconds`, and the GitHub repo list and login start for `githubSeconds`. */
 export function withLongUpdates(
   app: { fetch(req: Request, env?: unknown): Response | Promise<Response> },
   seconds: number = UPDATE_IDLE_TIMEOUT_SECONDS,
   githubSeconds: number = GITHUB_IDLE_TIMEOUT_SECONDS,
 ): Fetch {
+  const limits = { seconds, githubSeconds };
+
   return (req, server) => {
     const { pathname } = new URL(req.url);
-    if (req.method === "GET" && EVENTS_PATH_RE.test(pathname)) server.timeout(req, 0);
-    else if (req.method === "POST" && UPDATE_PATH_RE.test(pathname)) server.timeout(req, seconds);
-    else if (
-      INSTANCE_CHANGE_RE.test(pathname) &&
-      (pathname.endsWith("/restart") ? req.method === "POST" : req.method === "PATCH")
-    )
-      server.timeout(req, seconds);
-    else if (req.method === "POST" && BACKGROUND_PATH_RE.test(pathname))
-      server.timeout(req, BACKGROUND_IDLE_TIMEOUT_SECONDS);
-    else if (
-      GITHUB_PATH_RE.test(pathname) &&
-      ((req.method === "GET" && pathname.endsWith("/repos")) || (req.method === "POST" && pathname.endsWith("/login")))
-    )
-      server.timeout(req, githubSeconds);
-    else if (req.method === "POST" && SSH_APPROVE_RE.test(pathname))
-      server.timeout(req, SSH_APPROVE_IDLE_TIMEOUT_SECONDS);
+    const rule = IDLE_RULES.find((candidate) => candidate.matches(req.method, pathname));
+    if (rule) server.timeout(req, rule.seconds(limits));
     return app.fetch(req, server);
   };
 }

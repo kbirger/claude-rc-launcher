@@ -19,17 +19,26 @@ const MAX_FIELD = 500;
 
 const isStr = (value: unknown): value is string => typeof value === "string";
 
+type StoredEntry = Record<string, unknown> & {
+  host: string;
+  startedAt: string;
+  startedBy: string;
+  from: string;
+  status: string;
+};
+
+/** An entry with the five texts that every entry has. An entry that still runs is not history. */
+const isStoredEntry = (value: unknown): value is StoredEntry =>
+  isObject(value) &&
+  isStr(value.host) &&
+  isStr(value.startedAt) &&
+  isStr(value.startedBy) &&
+  isStr(value.from) &&
+  isStr(value.status) &&
+  value.status !== "running";
+
 function cleanEntry(value: unknown): UpdateEntry | undefined {
-  if (
-    !isObject(value) ||
-    !isStr(value.host) ||
-    !isStr(value.startedAt) ||
-    !isStr(value.startedBy) ||
-    !isStr(value.from) ||
-    !isStr(value.status) ||
-    value.status === "running"
-  )
-    return undefined;
+  if (!isStoredEntry(value)) return undefined;
   const cut = (field: unknown) => (isStr(field) ? field.slice(0, MAX_FIELD) : undefined);
   const out: UpdateEntry = {
     host: value.host.slice(0, MAX_FIELD),
