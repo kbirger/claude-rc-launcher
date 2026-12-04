@@ -118,36 +118,73 @@ function emptyState(): State {
   return { salts: new Map(), keys: new Map(), pending: new Set() };
 }
 
+/** The unlock method, the passkey id and the recovery key of the file. A field of the wrong type is left out. */
+function readUnlockSettings(
+  parsed: Record<string, unknown>,
+): Pick<State, "method" | "credentialId" | "recoveryPublicKey"> {
+  const { method, credentialId, recoveryPublicKey } = parsed;
+
+  return {
+    ...(method === "prf" || method === "passphrase" ? { method } : {}),
+    ...(typeof credentialId === "string" ? { credentialId } : {}),
+    ...(typeof recoveryPublicKey === "string" ? { recoveryPublicKey } : {}),
+  };
+}
+
+function readSalts(raw: unknown): Map<string, string> {
+  const salts = new Map<string, string>();
+  if (!isRecord(raw)) return salts;
+
+  for (const [id, salt] of Object.entries(raw)) {
+    if (isStoreKey(id) && typeof salt === "string") salts.set(id, salt);
+  }
+
+  return salts;
+}
+
+function readKeyRecord(record: unknown): KeyRecord | undefined {
+  if (!isRecord(record)) return undefined;
+  const { publicKey, wrapped, recovery } = record;
+  if (typeof publicKey !== "string" || !isSealed(wrapped) || typeof recovery !== "string") return undefined;
+  return { publicKey, wrapped, recovery };
+}
+
+function readKeyRecords(raw: unknown): Map<string, KeyRecord> {
+  const keys = new Map<string, KeyRecord>();
+  if (!isRecord(raw)) return keys;
+
+  for (const [id, entry] of Object.entries(raw)) {
+    const record = isStoreKey(id) ? readKeyRecord(entry) : undefined;
+    if (record) keys.set(id, record);
+  }
+
+  return keys;
+}
+
+/** The pending re-wraps. An id without a key is dropped. */
+function readPending(raw: unknown, keys: Map<string, KeyRecord>): Set<string> {
+  const pending = new Set<string>();
+  if (!Array.isArray(raw)) return pending;
+
+  for (const id of raw) {
+    if (typeof id === "string" && keys.has(id)) pending.add(id);
+  }
+
+  return pending;
+}
+
 function parse(text: string): State {
-  const state = emptyState();
-  if (text.length > MAX_BYTES) return state;
+  if (text.length > MAX_BYTES) return emptyState();
   const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed) || parsed.version !== VERSION) return state;
+  if (!isRecord(parsed) || parsed.version !== VERSION) return emptyState();
+  const keys = readKeyRecords(parsed.keys);
 
-  if (parsed.method === "prf" || parsed.method === "passphrase") state.method = parsed.method;
-  if (typeof parsed.credentialId === "string") state.credentialId = parsed.credentialId;
-  if (typeof parsed.recoveryPublicKey === "string") state.recoveryPublicKey = parsed.recoveryPublicKey;
-
-  if (isRecord(parsed.salts)) {
-    for (const [id, salt] of Object.entries(parsed.salts)) {
-      if (isStoreKey(id) && typeof salt === "string") state.salts.set(id, salt);
-    }
-  }
-
-  if (isRecord(parsed.keys)) {
-    for (const [id, record] of Object.entries(parsed.keys)) {
-      if (!isStoreKey(id) || !isRecord(record)) continue;
-      if (typeof record.publicKey !== "string" || !isSealed(record.wrapped) || typeof record.recovery !== "string")
-        continue;
-      state.keys.set(id, { publicKey: record.publicKey, wrapped: record.wrapped, recovery: record.recovery });
-    }
-  }
-
-  if (Array.isArray(parsed.pending)) {
-    for (const id of parsed.pending) {
-      if (typeof id === "string" && state.keys.has(id)) state.pending.add(id);
-    }
-  }
+  const state: State = {
+    ...readUnlockSettings(parsed),
+    salts: readSalts(parsed.salts),
+    keys,
+    pending: readPending(parsed.pending, keys),
+  };
 
   // Without a method the store is not set up, so nothing else counts.
   return state.method && state.recoveryPublicKey ? state : emptyState();
