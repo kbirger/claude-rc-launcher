@@ -1,4 +1,6 @@
+import { transcriptContinuedIn } from "./names";
 import { scan } from "./scan";
+import type { Found } from "./scan";
 import { Session } from "./Session";
 import type { SessionCatalog, SessionSummary } from "./SessionCatalog";
 import { SessionFolding } from "./SessionFolding";
@@ -49,10 +51,18 @@ export class InstanceSessions {
     const live = await this.catalog.readLive(this.home).catch(() => undefined);
     const jobs = await this.catalog.readJobs(this.home).catch(() => new Map<string, never>());
     const found = await scan({ home: this.home, path: this.path, fs: this.catalog.fs });
-    const { visible, earlier } = await new SessionFolding(this.catalog.chains).fold(found, live);
+    const moves = await this.movesOf(found);
+    const { visible, earlier } = await new SessionFolding(this.catalog.chains).fold(found, live, moves);
     const builder = new SessionSummaryBuilder(this.catalog, { live, jobs });
     const sessions = await mapLimit(visible, NAME_READS, (item) => builder.build(item, earlier.get(item.id)));
     return sessions.sort(newestFirst);
+  }
+
+  /** Pairs (older id, newer id) of the sessions that moved to the background. */
+  private async movesOf(found: readonly Found[]): Promise<[string, string][]> {
+    const { fs, names } = this.catalog;
+    const successors = await mapLimit(found, NAME_READS, (item) => transcriptContinuedIn(fs, item, names));
+    return successors.flatMap((successor, index) => (successor ? [[found[index].id, successor]] : []));
   }
 
   /**

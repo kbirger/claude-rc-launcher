@@ -266,7 +266,7 @@ If the setting "Create a session at start" is off, the unit has `--no-create-ses
 
 ## Start a session in the background
 
-A session that is not remote controlled has the action "Start in background with Remote Control". The action is a play button in the session view and on each row of the session list. The node then runs the session as a Claude Code background session with Remote Control on. After that, you can reach the session from claude.ai or the Claude app. The session keeps its id and its history. You need the role `write`.
+A session that is not remote controlled has the action "Start in background with Remote Control". The action is a play button in the session view and on each row of the session list. If the session already runs, the button has a restart icon and the label "Restart with Remote Control". The node then runs the session as a Claude Code background session with Remote Control on. After that, you can reach the session from claude.ai or the Claude app. The session keeps its id and its history. You need the role `write`.
 
 The action has two cases:
 

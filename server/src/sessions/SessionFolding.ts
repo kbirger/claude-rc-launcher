@@ -44,11 +44,17 @@ function newestOf(members: readonly Found[]): Found {
  * Folds the transcripts of one chain (sessions that `/clear` joined) into the newest one. It first remembers which
  * session ids belong together, in the chain store: the same Remote Control connection (exact), and the first session
  * of a running process (exact, Linux only). Then a `/clear` that no running file showed is matched by time.
+ * A move to the background also joins two transcripts, but it is never stored: when someone uses the old session
+ * again, the two split.
  */
 export class SessionFolding {
   constructor(private readonly chains: SessionChains) {}
 
-  async fold(found: readonly Found[], live: ReadonlyMap<string, LiveInfo> | undefined): Promise<FoldedSessions> {
+  async fold(
+    found: readonly Found[],
+    live: ReadonlyMap<string, LiveInfo> | undefined,
+    moves: readonly [string, string][] = [],
+  ): Promise<FoldedSessions> {
     if (live) await this.rememberLiveLinks(live);
     for (const [pred, succ] of matchByTime(found)) await this.chains.link(pred, succ);
     const byId = new Map(found.map((item) => [item.id, item]));
@@ -57,7 +63,7 @@ export class SessionFolding {
 
     for (const item of found) {
       if (hidden.has(item.id)) continue;
-      const members = await this.membersOf(item.id, byId);
+      const members = await this.membersOf(item.id, byId, moves);
       if (members.length < 2) continue;
       const head = newestOf(members);
       for (const member of members) if (member !== head) hidden.add(member.id);
@@ -80,8 +86,20 @@ export class SessionFolding {
     }
   }
 
-  /** The transcripts of this folder that are in the chain of `id`. */
-  private async membersOf(id: string, byId: ReadonlyMap<string, Found>): Promise<Found[]> {
-    return (await this.chains.chainOf(id)).flatMap((memberId) => byId.get(memberId) ?? []);
+  /** The transcripts of this folder that are joined to `id`: by its stored chain and by moves, directly or through others. */
+  private async membersOf(
+    id: string,
+    byId: ReadonlyMap<string, Found>,
+    moves: readonly [string, string][],
+  ): Promise<Found[]> {
+    const joined = new Set([id]);
+
+    // A set also visits the ids that the loop adds.
+    for (const next of joined) {
+      const moved = moves.filter((pair) => pair.includes(next)).flat();
+      for (const other of [...(await this.chains.chainOf(next)), ...moved]) joined.add(other);
+    }
+
+    return [...joined].flatMap((memberId) => byId.get(memberId) ?? []);
   }
 }

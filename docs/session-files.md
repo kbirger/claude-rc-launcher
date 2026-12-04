@@ -212,6 +212,13 @@ The node runs git as the user of the instance (`setpriv`, as the clone and login
 the session. It passes `--no-optional-locks`, `core.fsmonitor=false` (a program that the repository config can name) and
 no pager. The files open by their path inside the session folder, so the same checks as for the Folder tab apply.
 
+## Sessions that moved to the background
+
+When you move a terminal session to the background, Claude Code copies it to a new session id. The old transcript ends
+with a `continued-in` record that names the new one. The list then shows one row, for the new session. If the old
+session gets a new message after that record, the list shows both. This record is internal to Claude Code and can
+change with a version.
+
 ## Sessions that `/clear` joins
 
 `/clear` starts a new transcript with a new session id, but the process keeps its Remote Control connection and its
