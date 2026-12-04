@@ -48,11 +48,8 @@ export const atLeast = (have: Role, need: Role): boolean => RANK[have] >= RANK[n
  * only when it is the only value that maps to something.
  */
 export function resolveRole(claims: Record<string, unknown>, roleSettings: RoleSettings): RoleValue {
-  const raw = claims[roleSettings.claim];
   // No value means no role information: the default role applies. An empty list is the same as a missing claim.
-  const values = (Array.isArray(raw) ? raw : [raw]).filter(
-    (value) => value !== undefined && value !== null && value !== "",
-  );
+  const values = claimValues(claims[roleSettings.claim]);
   if (values.length === 0) return roleSettings.defaultRole;
   let best: Role | undefined;
   let none = false;
@@ -61,12 +58,19 @@ export function resolveRole(claims: Record<string, unknown>, roleSettings: RoleS
     if (typeof value !== "string") continue;
     const mapped = hasOwn(roleSettings.map, value) ? roleSettings.map[value] : value;
     if (mapped === "none") none = true;
-    else if (isRole(mapped) && (best === undefined || RANK[mapped] > RANK[best])) best = mapped;
+    else if (isRole(mapped)) best = higherRole(best, mapped);
   }
 
   if (best !== undefined) return best;
   return none ? "none" : "read";
 }
+
+/** The values of a claim that say something. A claim can be one value or a list. A missing value and an empty text say nothing. */
+const claimValues = (raw: unknown): unknown[] =>
+  (Array.isArray(raw) ? raw : [raw]).filter((value) => value !== undefined && value !== null && value !== "");
+
+const higherRole = (best: Role | undefined, candidate: Role): Role =>
+  best === undefined || RANK[candidate] > RANK[best] ? candidate : best;
 
 interface Rule {
   method: string;
@@ -215,18 +219,23 @@ export function enforceRoles(prefix: string): MiddlewareHandler {
     const role: RoleValue = user?.role ?? "read";
     const who = user?.username ?? user?.sub ?? "unknown";
     const path = new URL(context.req.url).pathname;
-    const sub = path.slice(prefix.length) || "/";
+    const error = await refusalOf(context, path.slice(prefix.length) || "/", role);
 
-    const refuse = (error: string) => {
+    if (error !== undefined) {
       console.log(`audit user=${who} role=${role} ${context.req.method} ${path} 403 refused (${error})`);
       return context.json({ error }, 403);
-    };
+    }
 
-    if (role === "none") return refuse("access refused");
-    const need = requiredRole(context.req.method, sub) ?? "admin";
-    if (!atLeast(role, need)) return refuse(`needs role ${need}`);
-    if (!atLeast(role, "admin") && namesUser(context.req.method, sub) && (await requestNamesUser(context)))
-      return refuse("needs role admin to name a user");
     await actStore.run({ sub: who, role }, () => next());
   };
+}
+
+/** Why a request is refused, or `undefined` when its user may make it. `sub` is the path below the mount. */
+async function refusalOf(context: Context, sub: string, role: RoleValue): Promise<string | undefined> {
+  if (role === "none") return "access refused";
+  const need = requiredRole(context.req.method, sub) ?? "admin";
+  if (!atLeast(role, need)) return `needs role ${need}`;
+  const namesUserNow =
+    !atLeast(role, "admin") && namesUser(context.req.method, sub) && (await requestNamesUser(context));
+  return namesUserNow ? "needs role admin to name a user" : undefined;
 }
