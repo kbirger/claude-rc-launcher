@@ -688,14 +688,14 @@ describe("updateAll live output: safety and scope", () => {
     const hub = { stream: () => asyncItems([{ event: "log", data: "{}" }]) } as unknown as HubClient;
     const sys = { now: () => 0, sleep: () => new Promise<void>(() => {}) } as unknown as Sys; // a sleep that never ends
     const ac = new AbortController();
-    const done = watchLogs(
+    const done = watchLogs({
       hub,
       sys,
-      () => undefined,
-      () => {},
-      ac.signal,
-      () => {},
-    );
+      current: () => undefined,
+      print: () => {},
+      signal: ac.signal,
+      ready: () => {},
+    });
     await new Promise((resolve) => setTimeout(resolve, 20)); // now it is in the wait
     ac.abort();
     expect(
