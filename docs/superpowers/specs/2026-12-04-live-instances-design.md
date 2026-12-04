@@ -1,6 +1,6 @@
 # Live instance list with memory
 
-Date: 2026-12-04. Status: draft, waits for approval.
+Date: 2026-12-04. Status: approved and built.
 
 ## Intent
 
