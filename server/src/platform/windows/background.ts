@@ -78,31 +78,39 @@ export interface WinProcessInfo {
 export function powershellProcess(run: Runner = bunRunner): (pid: number) => Promise<WinProcessInfo | undefined> {
   return async (pid) => {
     if (!Number.isInteger(pid) || pid <= 0) return undefined;
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      `$p = Get-Process -Id ${pid}`,
-      `$c = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'`,
-      "$o = Invoke-CimMethod -InputObject $c -MethodName GetOwner",
-      "$u = ''",
-      "if ($o.User) { $u = [string]$o.Domain + '\\' + [string]$o.User }",
-      "[pscustomobject]@{ start = [string]$p.StartTime.ToFileTimeUtc(); path = [string]$p.Path; owner = $u } | ConvertTo-Json -Compress",
-    ].join("; ");
-    const result = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    const result = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", processScript(pid)], {
       timeoutMs: QUERY_TIMEOUT_MS,
     });
     if (result.code !== 0 || result.timedOut) return undefined;
-
-    try {
-      const info: unknown = JSON.parse(result.stdout.trim());
-      if (typeof info !== "object" || info === null || Array.isArray(info)) return undefined;
-      const { start, path, owner } = info as Record<string, unknown>;
-      if (typeof start !== "string" || !/^\d+$/.test(start)) return undefined;
-      if (typeof path !== "string" || typeof owner !== "string") return undefined;
-      return { start, path, owner };
-    } catch {
-      return undefined;
-    }
+    return parseProcessInfo(result.stdout);
   };
+}
+
+/** The PowerShell script that prints the start time, the program path and the owner of `pid` as one JSON line. */
+function processScript(pid: number): string {
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$p = Get-Process -Id ${pid}`,
+    `$c = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'`,
+    "$o = Invoke-CimMethod -InputObject $c -MethodName GetOwner",
+    "$u = ''",
+    "if ($o.User) { $u = [string]$o.Domain + '\\' + [string]$o.User }",
+    "[pscustomobject]@{ start = [string]$p.StartTime.ToFileTimeUtc(); path = [string]$p.Path; owner = $u } | ConvertTo-Json -Compress",
+  ].join("; ");
+}
+
+/** The process info in the answer of `processScript`, or undefined when the answer is bad. */
+function parseProcessInfo(stdout: string): WinProcessInfo | undefined {
+  try {
+    const info: unknown = JSON.parse(stdout.trim());
+    if (typeof info !== "object" || info === null || Array.isArray(info)) return undefined;
+    const { start, path, owner } = info as Record<string, unknown>;
+    if (typeof start !== "string" || !/^\d+$/.test(start)) return undefined;
+    if (typeof path !== "string" || typeof owner !== "string") return undefined;
+    return { start, path, owner };
+  } catch {
+    return undefined;
+  }
 }
 
 /** An account name with or without its machine or domain prefix, in any case. Two prefixes must match too. */
