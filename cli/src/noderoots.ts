@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Flags } from "./args";
 import { ExitError } from "./creds";
+import { isObject } from "./json";
 import { DEFAULT_NODE_CONFIG } from "./nodecmd";
 import { realSys, waitForActive } from "./nodesetup";
 import type { Sys } from "./nodesetup";
@@ -11,10 +12,7 @@ export const ROOTS_USAGE =
 
 export type NodeConfig = Record<string, unknown>;
 
-const instanceOf = (cfg: NodeConfig): Record<string, unknown> => {
-  const value = cfg.instance;
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-};
+const instanceOf = (cfg: NodeConfig): Record<string, unknown> => (isObject(cfg.instance) ? cfg.instance : {});
 
 /** Folds `.`, `..`, repeated slashes and a trailing slash. It accepts any entry, so that a root already in the file never blocks a command. */
 export function lenientRoot(input: string): string {
@@ -87,6 +85,100 @@ export function renderChecked(before: NodeConfig, after: NodeConfig): string {
   return text;
 }
 
+type RootsCommand = { kind: "list" } | { kind: "add" | "remove"; dir: string };
+
+/** `list`, `add <dir>` or `remove <dir>`. Anything else is the usage error. */
+function parseRootsArgs(args: string[]): RootsCommand {
+  const [sub, dir] = args;
+  if (sub === "list" && args.length === 1) return { kind: "list" };
+  if ((sub === "add" || sub === "remove") && args.length === 2 && dir) return { kind: sub, dir };
+  throw new ExitError(ROOTS_USAGE, 1);
+}
+
+/** The node runs as a systemd service on Linux. A change that restarts it needs `systemctl`. */
+function checkRootsHost(sys: Sys, command: RootsCommand, restart: boolean): void {
+  if (sys.platform !== "linux")
+    throw new ExitError(`node roots works on Linux with systemd only (this is ${sys.platform})`, 1);
+  if (command.kind !== "list" && restart && !sys.hasCommand("systemctl"))
+    throw new ExitError("systemctl was not found. The node runs as a systemd service", 1);
+}
+
+/** Reads the configuration file of the node. */
+function readNodeConfig(sys: Sys, file: string): NodeConfig {
+  if (!file.startsWith("/")) throw new ExitError(`--config must be an absolute path: ${file}`, 1);
+  if (!sys.exists(file))
+    throw new ExitError(`no node configuration at ${file}. Run this on a node, or pass --config <file>`, 1);
+
+  try {
+    const parsed: unknown = Bun.TOML.parse(new TextDecoder().decode(sys.readFile(file)));
+    return isObject(parsed) ? parsed : {};
+  } catch (error) {
+    throw new ExitError(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`, 1);
+  }
+}
+
+/** `list`: prints the roots, or a JSON list with `--json`. The roots that the node takes by default are marked. */
+function printRoots(cfg: NodeConfig, json: boolean, out: (line: string) => void): void {
+  const { roots, implicit } = effectiveRoots(cfg);
+
+  if (json) {
+    out(JSON.stringify(roots));
+    return;
+  }
+
+  for (const entry of roots) out(implicit ? `${entry} (default)` : entry);
+}
+
+/** The new configuration for `add`, or `undefined` when the folder is a root already. */
+function planAdd(sys: Sys, cfg: NodeConfig, dir: string, out: (line: string) => void): RootChange | undefined {
+  const root = normalizeRoot(dir);
+  const added = addRoot(cfg, root);
+
+  if (!added.changed) {
+    out(`${root} is already a root`);
+    return undefined;
+  }
+
+  if (added.seeded) out(`roots was not set: kept ${added.seeded} as the first root`);
+  if (!sys.exists(root)) out(`warning: ${root} does not exist on this machine`);
+  return { root, next: added.cfg, report: "added" };
+}
+
+function planRemove(cfg: NodeConfig, dir: string): RootChange {
+  const root = lenientRoot(dir);
+  return { root, next: removeRoot(cfg, root).cfg, report: "removed" };
+}
+
+interface RootChange {
+  root: string;
+  next: NodeConfig;
+  report: "added" | "removed";
+}
+
+/** Keeps the old file as `.bak` and writes the new text. The new text is checked before anything is written. */
+function writeNodeConfig(sys: Sys, file: string, before: NodeConfig, after: NodeConfig): void {
+  const text = renderChecked(before, after);
+  if (sys.sudo(["cp", "-p", file, `${file}.bak`]).code !== 0) throw new ExitError(`backing up ${file} failed`, 1);
+  if (sys.sudo(["tee", file], text).code !== 0) throw new ExitError(`writing ${file} failed`, 1);
+}
+
+/** Restarts the service and waits until it is active. A failure says how to go on by hand. */
+async function restartNode(sys: Sys, file: string, out: (line: string) => void): Promise<void> {
+  const hand = `sudo systemctl restart ${SERVICE}`;
+
+  if (sys.sudo(["systemctl", "restart", SERVICE]).code !== 0) {
+    throw new ExitError(`${file} was changed, but the service did not restart. Run: ${hand}`, 1);
+  }
+
+  if (await waitForActive(sys)) return;
+  const log = sys.sudo(["journalctl", "-u", SERVICE, "-n", "15", "--no-pager"]).stdout.trim();
+  if (log) out(log);
+  throw new ExitError(
+    `${file} was changed, but ${SERVICE} did not become active and stay active within 30 seconds. The old file is at ${file}.bak. To restore it, run: sudo cp -p ${file}.bak ${file} && ${hand}`,
+    1,
+  );
+}
+
 /** `claude-rc node roots`: lists, adds or removes the root folders in the configuration of this node, then restarts the service. */
 export async function nodeRoots(options: {
   args: string[];
@@ -96,82 +188,26 @@ export async function nodeRoots(options: {
 }): Promise<void> {
   const sys = options.sys ?? realSys;
   const { flags, out } = options;
-  const [sub, dir] = options.args;
-  const valid =
-    sub === "list"
-      ? options.args.length === 1
-      : (sub === "add" || sub === "remove") && options.args.length === 2 && !!dir;
-  if (!valid) throw new ExitError(ROOTS_USAGE, 1);
-  if (sys.platform !== "linux")
-    throw new ExitError(`node roots works on Linux with systemd only (this is ${sys.platform})`, 1);
   const restart = !flags["no-restart"];
-  if (sub !== "list" && restart && !sys.hasCommand("systemctl"))
-    throw new ExitError("systemctl was not found. The node runs as a systemd service", 1);
-
+  const command = parseRootsArgs(options.args);
+  checkRootsHost(sys, command, restart);
   const file = flags.config ?? DEFAULT_NODE_CONFIG;
-  if (!file.startsWith("/")) throw new ExitError(`--config must be an absolute path: ${file}`, 1);
-  if (!sys.exists(file))
-    throw new ExitError(`no node configuration at ${file}. Run this on a node, or pass --config <file>`, 1);
-  let cfg: NodeConfig;
+  const cfg = readNodeConfig(sys, file);
 
-  try {
-    cfg = Bun.TOML.parse(new TextDecoder().decode(sys.readFile(file))) as NodeConfig;
-  } catch (error) {
-    throw new ExitError(`cannot read ${file}: ${(error as Error).message}`, 1);
-  }
-
-  if (sub === "list") {
-    const { roots, implicit } = effectiveRoots(cfg);
-
-    if (flags.json) {
-      out(JSON.stringify(roots));
-      return;
-    }
-
-    for (const entry of roots) out(implicit ? `${entry} (default)` : entry);
+  if (command.kind === "list") {
+    printRoots(cfg, !!flags.json, out);
     return;
   }
 
-  const root = sub === "add" ? normalizeRoot(dir) : lenientRoot(dir);
-  let next: NodeConfig;
-
-  if (sub === "add") {
-    const added = addRoot(cfg, root);
-
-    if (!added.changed) {
-      out(`${root} is already a root`);
-      return;
-    }
-
-    if (added.seeded) out(`roots was not set: kept ${added.seeded} as the first root`);
-    if (!sys.exists(root)) out(`warning: ${root} does not exist on this machine`);
-    next = added.cfg;
-  } else {
-    next = removeRoot(cfg, root).cfg;
-  }
-
-  const text = renderChecked(cfg, next);
-  if (sys.sudo(["cp", "-p", file, `${file}.bak`]).code !== 0) throw new ExitError(`backing up ${file} failed`, 1);
-  if (sys.sudo(["tee", file], text).code !== 0) throw new ExitError(`writing ${file} failed`, 1);
-  out(`${sub === "add" ? "added" : "removed"} ${root} ${sub === "add" ? "to" : "from"} the roots of ${file}`);
-
-  const hand = `sudo systemctl restart ${SERVICE}`;
+  const change = command.kind === "add" ? planAdd(sys, cfg, command.dir, out) : planRemove(cfg, command.dir);
+  if (!change) return;
+  writeNodeConfig(sys, file, cfg, change.next);
+  out(`${change.report} ${change.root} ${command.kind === "add" ? "to" : "from"} the roots of ${file}`);
 
   if (!restart) {
-    out(`the service was not restarted. Run: ${hand}`);
+    out(`the service was not restarted. Run: sudo systemctl restart ${SERVICE}`);
     return;
   }
 
-  if (sys.sudo(["systemctl", "restart", SERVICE]).code !== 0) {
-    throw new ExitError(`${file} was changed, but the service did not restart. Run: ${hand}`, 1);
-  }
-
-  if (!(await waitForActive(sys))) {
-    const log = sys.sudo(["journalctl", "-u", SERVICE, "-n", "15", "--no-pager"]).stdout.trim();
-    if (log) out(log);
-    throw new ExitError(
-      `${file} was changed, but ${SERVICE} did not become active and stay active within 30 seconds. The old file is at ${file}.bak. To restore it, run: sudo cp -p ${file}.bak ${file} && ${hand}`,
-      1,
-    );
-  }
+  await restartNode(sys, file, out);
 }
