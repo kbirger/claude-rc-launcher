@@ -95,11 +95,11 @@ const as = (role: string) => ({ headers: { "x-role": role } });
 const post = (role: string) => ({ method: "POST", headers: { "x-role": role, "content-type": "application/json" } });
 
 describe("GET /sudo/callback", () => {
-  test("needs no session and redirects to the SSH page with the approved code", async () => {
+  test("needs no session and redirects to Access requests with the approved code", async () => {
     const { app, fake } = setup();
     const res = await app.request("/sudo/callback?code=c&state=r1");
     expect(res.status).toBe(303);
-    expect(res.headers.get("location")).toBe("/ssh?sudo=approved");
+    expect(res.headers.get("location")).toBe("/access?sudo=approved");
     expect(fake.callbacks).toEqual(["http://localhost/sudo/callback?code=c&state=r1"]);
   });
 
@@ -112,7 +112,7 @@ describe("GET /sudo/callback", () => {
     const { app } = setup({ result: { ok: false, error } });
     const res = await app.request("/sudo/callback?code=c&state=r1");
     expect(res.status).toBe(303);
-    expect(res.headers.get("location")).toBe(`/ssh?sudo=${code}`);
+    expect(res.headers.get("location")).toBe(`/access?sudo=${code}`);
   });
 
   test("never caches and sends no referrer", async () => {
@@ -125,7 +125,7 @@ describe("GET /sudo/callback", () => {
   test("any other error gives the fixed code failed, never its text", async () => {
     const { app } = setup({ result: { ok: false, error: '<script>alert(1)</script> & "q"' } });
     const res = await app.request("/sudo/callback?code=c&state=r1");
-    expect(res.headers.get("location")).toBe("/ssh?sudo=failed");
+    expect(res.headers.get("location")).toBe("/access?sudo=failed");
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
@@ -133,7 +133,7 @@ describe("GET /sudo/callback", () => {
     const { bare } = setup();
     const res = await bare.request("/sudo/callback?code=c&state=r1");
     expect(res.status).toBe(303);
-    expect(res.headers.get("location")).toBe("/ssh?sudo=off");
+    expect(res.headers.get("location")).toBe("/access?sudo=off");
   });
 });
 

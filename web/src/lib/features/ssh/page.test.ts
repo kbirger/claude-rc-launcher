@@ -32,22 +32,13 @@ let grants: { status: number; body: unknown };
 let hold: boolean;
 let release: (() => void) | null;
 let status: unknown;
-let sudo: unknown[];
-let sudoCalls: string[];
 beforeEach(() => {
-  sudo = [];
-  sudoCalls = [];
   grants = { status: 200, body: [] };
   hold = false;
   release = null;
   status = { setUp: true, method: "passphrase", nodes: [] };
   vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
     const path = String(url);
-
-    if (path === "/api/sudo/requests") {
-      sudoCalls.push(path);
-      return new Response(JSON.stringify(sudo), { status: 200 });
-    }
 
     if (path === "/api/ssh/grants") {
       const answer = grants;
@@ -69,7 +60,7 @@ const closed = () => {
   };
 };
 
-function mount(link: { target: string | null; provisioner: boolean }, storage = closed(), canAdmin = false) {
+function mount(link: { target: string | null; provisioner: boolean }, storage = closed()) {
   const client = new QueryClient();
   const props = reactive(link);
   const onclose = vi.fn();
@@ -79,7 +70,6 @@ function mount(link: { target: string | null; provisioner: boolean }, storage = 
       target: () => props.target,
       provisioner: () => props.provisioner,
       onclose,
-      canAdmin: () => canAdmin,
       storage,
     }),
   );
@@ -228,55 +218,7 @@ describe("ssh page model", () => {
     await loaded(page.client);
     flushSync();
     expect(page.model.sections.open).toEqual([]);
-    expect(page.model.pendingRequests).toBe(0);
     page.dispose();
-  });
-
-  test("a pending request opens Access requests and counts in the badge; an active grant does not", async () => {
-    grants = { status: 200, body: [grant(), grant({ id: "g2", state: "active" }), maintenance()] };
-    const page = mount({ target: null, provisioner: false });
-    await vi.waitFor(() => expect(page.model.sections.open).toEqual(["requests"]));
-    expect(page.model.pendingRequests).toBe(2);
-    page.dispose();
-  });
-
-  test("a sudo request opens Access requests and counts for an admin, and never for a non-admin", async () => {
-    sudo = [{ id: "s1" }];
-    const admin = mount({ target: null, provisioner: false }, closed(), true);
-    await vi.waitFor(() => expect(admin.model.sections.open).toEqual(["requests"]));
-    expect(admin.model.pendingRequests).toBe(1);
-    admin.dispose();
-    const other = mount({ target: null, provisioner: false });
-    await loaded(other.client);
-    flushSync();
-    expect(other.model.sections.open).toEqual([]);
-    expect(other.model.pendingRequests).toBe(0);
-    other.dispose();
-    expect(sudoCalls.length).toBe(1);
-  });
-
-  test("for an admin, the page reads the sudo list again every 15 seconds, also while it is empty", async () => {
-    vi.useFakeTimers();
-
-    try {
-      const other = mount({ target: null, provisioner: false });
-      await vi.advanceTimersByTimeAsync(31_000);
-      expect(sudoCalls.length).toBe(0);
-      other.dispose();
-      const admin = mount({ target: null, provisioner: false }, closed(), true);
-      await vi.advanceTimersByTimeAsync(100);
-      expect(sudoCalls.length).toBe(1);
-      await vi.advanceTimersByTimeAsync(14_000);
-      expect(sudoCalls.length).toBe(1);
-      sudo = [{ id: "s1" }];
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(sudoCalls.length).toBe(2);
-      flushSync();
-      expect(admin.model.sections.open).toEqual(["requests"]);
-      admin.dispose();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   test("a target link opens Targets at once", () => {
@@ -292,24 +234,11 @@ describe("ssh page model", () => {
     page.dispose();
   });
 
-  test("the link of a pending maintenance request opens Access requests and Targets", async () => {
+  test("the link of a pending maintenance request opens Targets", async () => {
     grants = { status: 200, body: [maintenance()] };
     const page = mount({ target: "box", provisioner: false });
     await vi.waitFor(() => expect(page.model.sheet?.kind).toBe("approve"));
-    expect(page.model.sections.open).toEqual(["requests", "targets"]);
-    page.dispose();
-  });
-
-  test("a refetch with the same pending request does not open a section that the owner closed", async () => {
-    grants = { status: 200, body: [grant()] };
-    const page = mount({ target: null, provisioner: false });
-    await vi.waitFor(() => expect(page.model.sections.open).toEqual(["requests"]));
-    page.model.sections.setOpen([]);
-    await refetchGrants(page.client);
-    expect(page.model.sections.open).toEqual([]);
-    grants = { status: 200, body: [grant(), grant({ id: "g3" })] };
-    await refetchGrants(page.client);
-    expect(page.model.sections.open).toEqual(["requests"]);
+    expect(page.model.sections.open).toEqual(["targets"]);
     page.dispose();
   });
 });

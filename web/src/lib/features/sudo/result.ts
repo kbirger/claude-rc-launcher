@@ -1,4 +1,4 @@
-// The result of a sudo approval. The hub's callback sends the browser back to the SSH page with `?sudo=<code>`. The
+// The result of a sudo approval. The hub's callback sends the browser back to Access requests with `?sudo=<code>`. The
 // link holds only the code: this table holds the text, so that a made-up link cannot show any other text.
 
 export type SudoResult = { ok: boolean; text: string };

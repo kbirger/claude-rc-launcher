@@ -38,7 +38,7 @@ describe("requestMessage", () => {
     expect(requestMessage(grant({ reason: "deploy" }), target, "work")).toEqual({
       title: "SSH access requested",
       body: "nas on work, 30 min: deploy",
-      url: "/ssh",
+      url: "/access",
       tag: "ssh-g1",
       grantId: "g1",
     });
@@ -127,7 +127,7 @@ describe("closeMessage", () => {
     expect(message).toEqual({
       title: "SSH request answered",
       body: "",
-      url: "/ssh",
+      url: "/access",
       tag: "ssh-g1",
       grantId: "g1",
       close: true,
@@ -180,7 +180,7 @@ describe("maintenanceMessage", () => {
     expect(maintenanceMessage(work("sources"), target)).toEqual({
       title: "SSH maintenance requested",
       body: "nas: change of nodes",
-      url: "/ssh",
+      url: "/access",
       tag: "ssh-g1",
       grantId: "g1",
     });

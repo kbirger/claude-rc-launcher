@@ -37,28 +37,28 @@ describe("loadOpen", () => {
   });
 
   test("a saved value keeps only the known sections", () => {
-    expect(loadOpen(memory({ [SECTIONS_KEY]: '["settings","nope",3]' }))).toEqual(["settings"]);
+    expect(loadOpen(memory({ [SECTIONS_KEY]: '["targets","nope",3]' }))).toEqual(["targets"]);
     expect(loadOpen(memory({ [SECTIONS_KEY]: "[]" }))).toEqual([]);
   });
 });
 
 describe("sections model", () => {
-  test("by default Access requests and Targets are open, Nodes and Settings are closed", () => {
+  test("by default Targets is open and Nodes is closed", () => {
     const page = mount(memory());
-    expect(page.model.open).toEqual(["requests", "targets"]);
+    expect(page.model.open).toEqual(["targets"]);
     page.dispose();
   });
 
   test("a change by the owner is saved under one key and read back on the next mount", () => {
     const storage = memory();
     const first = mount(storage);
-    first.model.setOpen(["settings"]);
-    expect(first.model.open).toEqual(["settings"]);
-    expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["settings"]);
+    first.model.setOpen(["targets"]);
+    expect(first.model.open).toEqual(["targets"]);
+    expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["targets"]);
     expect([...storage.items.keys()]).toEqual([SECTIONS_KEY]);
     first.dispose();
     const second = mount(storage);
-    expect(second.model.open).toEqual(["settings"]);
+    expect(second.model.open).toEqual(["targets"]);
     second.dispose();
   });
 
@@ -75,52 +75,56 @@ describe("sections model", () => {
     page.dispose();
   });
 
+  test("a saved value with the old section names keeps the valid ones", () => {
+    expect(loadOpen(memory({ [SECTIONS_KEY]: '["requests","nodes","settings"]' }))).toEqual(["nodes"]);
+  });
+
   test("a need opens its section over a saved closed state", () => {
     const storage = memory({ [SECTIONS_KEY]: "[]" });
-    const page = mount(storage, [{ section: "requests", token: "g1" }]);
-    expect(page.model.open).toEqual(["requests"]);
+    const page = mount(storage, [{ section: "nodes", token: "g1" }]);
+    expect(page.model.open).toEqual(["nodes"]);
     // The forced open is not a choice of the owner, so it is not saved.
     expect(storage.items.get(SECTIONS_KEY)).toBe("[]");
     page.dispose();
   });
 
   test("the owner can close a section that needs them, and the same need does not open it again", () => {
-    const page = mount(memory({ [SECTIONS_KEY]: "[]" }), [{ section: "requests", token: "g1" }]);
+    const page = mount(memory({ [SECTIONS_KEY]: "[]" }), [{ section: "nodes", token: "g1" }]);
     page.model.setOpen([]);
     expect(page.model.open).toEqual([]);
     // A refetch gives an equal list of needs: nothing changes.
-    page.props.needs = [{ section: "requests", token: "g1" }];
+    page.props.needs = [{ section: "nodes", token: "g1" }];
     flushSync();
     expect(page.model.open).toEqual([]);
     page.dispose();
   });
 
   test("a new need opens the section again", () => {
-    const page = mount(memory({ [SECTIONS_KEY]: "[]" }), [{ section: "requests", token: "g1" }]);
+    const page = mount(memory({ [SECTIONS_KEY]: "[]" }), [{ section: "nodes", token: "g1" }]);
     page.model.setOpen([]);
-    page.props.needs = [{ section: "requests", token: "g1,g2" }];
+    page.props.needs = [{ section: "nodes", token: "g1,g2" }];
     flushSync();
-    expect(page.model.open).toEqual(["requests"]);
+    expect(page.model.open).toEqual(["nodes"]);
     page.dispose();
   });
 
   test("a need adds its section to the ones that are open already", () => {
-    const page = mount(memory({ [SECTIONS_KEY]: '["settings"]' }));
+    const page = mount(memory({ [SECTIONS_KEY]: '["targets"]' }));
     page.props.needs = [{ section: "targets", token: "box" }];
     flushSync();
-    expect(page.model.open).toEqual(["targets", "settings"]);
+    expect(page.model.open).toEqual(["targets"]);
     page.dispose();
   });
 
   test("opening another section does not save a section that a need opened", () => {
     const storage = memory({ [SECTIONS_KEY]: "[]" });
-    const page = mount(storage, [{ section: "requests", token: "g1" }]);
-    page.model.setOpen(["requests", "settings"]);
-    expect(page.model.open).toEqual(["requests", "settings"]);
-    expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["settings"]);
+    const page = mount(storage, [{ section: "nodes", token: "g1" }]);
+    page.model.setOpen(["targets", "nodes"]);
+    expect(page.model.open).toEqual(["targets", "nodes"]);
+    expect(JSON.parse(storage.items.get(SECTIONS_KEY)!)).toEqual(["targets"]);
     page.props.needs = [];
     flushSync();
-    expect(page.model.open).toEqual(["settings"]);
+    expect(page.model.open).toEqual(["targets"]);
     page.dispose();
   });
 });

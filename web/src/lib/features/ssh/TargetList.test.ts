@@ -206,7 +206,7 @@ test("TargetList links a draft target to the wizard with ?target=<id>", async ()
   const link = [...shown.querySelectorAll<HTMLAnchorElement>("a")].find(
     (item) => item.textContent?.trim() === "Continue setup",
   );
-  expect(link?.getAttribute("href")).toBe("/ssh?target=box");
+  expect(link?.getAttribute("href")).toBe("/settings/ssh?target=box");
 });
 
 // The node checkboxes are bits-ui buttons: the host is in data-value and the state in aria-checked.

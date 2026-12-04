@@ -14,16 +14,16 @@ export type ClickData = { url: string; grantId?: string; sudoRequestId?: string 
 
 /**
  * A link that stays on this site: one `/` and then a path. Anything else (another origin, `//host`, `/\host`, a
- * `javascript:` link, text that is not a link) becomes `/ssh`, so that a push can never open another site.
+ * `javascript:` link, text that is not a link) becomes `/access`, so that a push can never open another site.
  */
 export function safeUrl(url: unknown): string {
-  if (typeof url !== "string" || !url.startsWith("/") || url[1] === "/" || url[1] === "\\") return "/ssh";
+  if (typeof url !== "string" || !url.startsWith("/") || url[1] === "/" || url[1] === "\\") return "/access";
   const base = "https://site.invalid";
 
   try {
-    return new URL(url, base).origin === base ? url : "/ssh";
+    return new URL(url, base).origin === base ? url : "/access";
   } catch {
-    return "/ssh";
+    return "/access";
   }
 }
 

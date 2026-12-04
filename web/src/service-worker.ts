@@ -48,9 +48,9 @@ self.addEventListener("push", (event) => {
     ? showPush(message, self.registration)
     : self.registration.showNotification("SSH access requested", {
         tag: "ssh-request",
-        body: "Open the SSH page to answer.",
+        body: "Open Access requests to answer.",
         icon: "/icon-192.png",
-        data: { url: "/ssh" },
+        data: { url: "/access" },
       });
   event.waitUntil(show);
 });
@@ -76,7 +76,7 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     handleClick(
       event.action,
-      { url: data?.url ?? "/ssh", grantId: data?.grantId, sudoRequestId: data?.sudoRequestId },
+      { url: data?.url ?? "/access", grantId: data?.grantId, sudoRequestId: data?.sudoRequestId },
       {
         // Same call as `denyGrant` in the page: JSON content type, and the cookie goes along on a same-origin fetch.
         // A forward-auth redirect is an opaque redirect (not ok), so the page opens instead of a false success.

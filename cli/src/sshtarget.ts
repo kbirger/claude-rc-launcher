@@ -117,7 +117,7 @@ export async function sshTargetAdd(options: SshTargetAddOptions): Promise<void> 
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw usage("--port must be a number from 1 to 65535");
   const node = nodes[0] ?? "";
   const target = `${BASE}/targets/${encodeURIComponent(id)}`;
-  const link = `${options.hubUrl.replace(/\/+$/, "")}/ssh?target=${encodeURIComponent(id)}`;
+  const link = `${options.hubUrl.replace(/\/+$/, "")}/settings/ssh?target=${encodeURIComponent(id)}`;
   let created = false;
 
   /** Runs one step. A failure names the step and says that the target stays a draft. */
@@ -554,7 +554,7 @@ export async function sshTargetProvisioner(options: SshTargetAddOptions): Promis
   }
 
   const proof = { id, hub, hubUrl: options.hubUrl, method: status.method, readSecret: options.readSecret, out, sleep };
-  const link = `${options.hubUrl.replace(/\/+$/, "")}/ssh?target=${encodeURIComponent(id)}`;
+  const link = `${options.hubUrl.replace(/\/+$/, "")}/settings/ssh?target=${encodeURIComponent(id)}`;
   await setUpProvisioner(
     { ...proof, options, keyFile, link, step, isAdd: false },
     { address, account, port, hostKey: view.hostKey },

@@ -84,8 +84,10 @@ export async function approveMaintenance(
         throw error;
       }
     } else {
-      const target = grant.targetId === undefined ? "" : `?target=${encodeURIComponent(grant.targetId)}`;
-      const link = `${deps.hubUrl.replace(/\/+$/, "")}/ssh${target}`;
+      // The approval opens on the page of the target. Without a target id, the request is listed on Access requests.
+      const page =
+        grant.targetId === undefined ? "/access" : `/settings/ssh?target=${encodeURIComponent(grant.targetId)}`;
+      const link = `${deps.hubUrl.replace(/\/+$/, "")}${page}`;
       deps.out(`open ${link} and approve the change with your passkey (one approval)`);
       final = await waitForEnd(grant.id, link, deps, sleep);
     }

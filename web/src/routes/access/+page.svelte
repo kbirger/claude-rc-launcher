@@ -1,0 +1,19 @@
+<script lang="ts">
+  import { AccessPage } from "#lib/features/access";
+  import { sudoResult } from "#lib/features/sudo";
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { getShell } from "#lib/shell/context";
+
+  const shell = getShell();
+
+  // `?sudo=<code>`: the hub's sudo callback sent the browser back here with the result of the approval.
+  const sudo = $derived(sudoResult(page.url.searchParams.get("sudo")));
+</script>
+
+<AccessPage
+  canAdmin={shell.can("admin")}
+  sudoResult={sudo}
+  ondismisssudo={() => goto(resolve("/access"), { replaceState: true })}
+/>

@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+import { flushSync, mount, unmount } from "svelte";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { createQueryClient } from "#lib/shared/query";
+import { SSH_KEY } from "../ssh/queries";
+import { sudoResult, type SudoResult } from "../sudo/result";
+import AccessPageHarness from "./AccessPageHarness.svelte";
+
+const GRANT = {
+  id: "g1",
+  nodeId: "node1",
+  instanceId: "inst1",
+  targetId: "nas",
+  minutes: 30,
+  test: false,
+  state: "pending",
+  requestedAt: 1,
+};
+const SUDO = {
+  id: "s1",
+  nodeId: "node1",
+  requestId: "r1",
+  instanceId: "inst1",
+  createdAt: Date.now(),
+  expiresAt: Date.now() + 5 * 60_000,
+  link: "https://auth.example/authorize",
+};
+
+const open: Array<() => void> = [];
+let status: { code: number; body: unknown };
+let calls: string[];
+
+beforeEach(() => {
+  status = { code: 200, body: { setUp: true, method: "passphrase", nodes: [] } };
+  calls = [];
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
+    const path = String(url);
+    calls.push(path);
+    const body =
+      path === "/api/ssh/status"
+        ? status.body
+        : path === "/api/ssh/grants"
+          ? [GRANT]
+          : path === "/api/sudo/requests"
+            ? [SUDO]
+            : path === "/api/hosts" || path === "/api/ssh/targets" || path.endsWith("/instances")
+              ? []
+              : {};
+    const code = path === "/api/ssh/status" ? status.code : 200;
+    return new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json" } });
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const close of open.splice(0)) close();
+  document.body.innerHTML = "";
+});
+
+function show(canAdmin = true, extra: { sudoResult?: SudoResult; ondismisssudo?: () => void } = {}) {
+  const client = createQueryClient();
+  const target = document.createElement("div");
+  document.body.append(target);
+  const mounted = mount(AccessPageHarness, { target, props: { client, canAdmin, ...extra } });
+  open.push(() => unmount(mounted));
+  return client;
+}
+
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label)!;
+const text = () => document.body.textContent!;
+
+test("an admin sees the sudo requests and the SSH requests, with no accordion", async () => {
+  show();
+  await vi.waitFor(() => expect(document.querySelector("[data-sudo]")).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector("[data-grant]")).not.toBeNull());
+  expect(text()).toContain("Access requests");
+  expect(text()).toContain("SSH requests");
+  expect(document.querySelector('[data-slot="accordion"]')).toBeNull();
+});
+
+test("a user who is not an admin never reads the sudo route", async () => {
+  show(false);
+  await vi.waitFor(() => expect(document.querySelector("[data-grant]")).not.toBeNull());
+  expect(calls).not.toContain("/api/sudo/requests");
+});
+
+test("Approve opens the approval, and a failed status refetch keeps it", async () => {
+  const client = show();
+  await vi.waitFor(() => expect(button("Approve")).toBeDefined());
+  button("Approve").click();
+  await vi.waitFor(() => expect(text()).toContain("claimed by the session"));
+  status = { code: 500, body: {} };
+  await client.refetchQueries({ queryKey: [...SSH_KEY, "status"] });
+  flushSync();
+  expect(client.getQueryState([...SSH_KEY, "status"])?.status).toBe("error");
+  expect(text()).toContain("claimed by the session");
+});
+
+test("without SSH setup, the sudo requests show with a link to set it up", async () => {
+  status = { code: 200, body: { setUp: false, nodes: [] } };
+  show();
+  await vi.waitFor(() => expect(document.querySelector("[data-sudo]")).not.toBeNull());
+  await vi.waitFor(() => expect(text()).toContain("Set up SSH access"));
+  const link = [...document.querySelectorAll("a")].find((item) => item.textContent?.trim() === "Set up SSH access")!;
+  expect(link.getAttribute("href")).toBe("/settings/ssh");
+  expect(document.querySelector("[data-grant]")).toBeNull();
+});
+
+test("a sudo result shows its text, and Dismiss calls ondismisssudo", async () => {
+  const ondismisssudo = vi.fn();
+  show(true, { sudoResult: sudoResult("approved")!, ondismisssudo });
+  await vi.waitFor(() => expect(text()).toContain("Request approved: The command will now run."));
+  button("Dismiss").click();
+  expect(ondismisssudo).toHaveBeenCalledTimes(1);
+});
+
+test("a failed sudo result shows as an error", async () => {
+  show(true, { sudoResult: sudoResult("gone")! });
+  await vi.waitFor(() =>
+    expect(text()).toContain("Request not approved: The requesting session has ended or is missing."),
+  );
+  expect(document.querySelector('[data-slot="alert"]')?.className).toContain("destructive");
+});

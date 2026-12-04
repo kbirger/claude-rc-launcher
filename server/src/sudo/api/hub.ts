@@ -9,7 +9,7 @@ import type { SudoService } from "../hub/SudoService";
 //   (no verifier, and the nonce only inside the `link` that Open uses, never shown as text) and
 //   `POST /requests/:id/deny` refuses one. Both need the admin role (`roles.ts`).
 // - `sudoPages` is mounted at `/sudo` of the app root. `GET /callback` is where authentik sends the browser back. It has
-//   no hub login, like `/auth`: the state of the request is the proof. It redirects to the SSH page with a result code. `GET /open/:id` is the target of the push. It
+//   no hub login, like `/auth`: the state of the request is the proof. It redirects to Access requests with a result code. `GET /open/:id` is the target of the push. It
 //   needs the hub login and the admin role, and redirects to the authentik link of the request.
 // Without a service (a hub with no sudo wiring) the list is empty and the other routes answer 404.
 
@@ -73,7 +73,7 @@ export function sudoPages(options: SudoPagesOptions): Hono {
     // Back to the access requests in the app, so that the owner does not have to go back through the authentik pages.
     // The link holds a fixed code only: the app chooses the text, so a made-up link cannot show any other text.
     const code = result.ok ? "approved" : (RESULT_CODES[result.error] ?? "failed");
-    return context.redirect(`/ssh?sudo=${code}`, 303);
+    return context.redirect(`/access?sudo=${code}`, 303);
   });
 
   app.get("/open/:id", ...options.guards, (context) => {

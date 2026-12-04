@@ -2,17 +2,13 @@
   import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Accordion from "#lib/components/ui/accordion/index.js";
   import * as Alert from "#lib/components/ui/alert/index.js";
-  import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import CheckPasskey from "./CheckPasskey.svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import ApproveSheet from "./ApproveSheet.svelte";
-  import GrantList from "./GrantList.svelte";
   import NodeAccess from "./NodeAccess.svelte";
   import { createSshPageModel } from "./page.svelte";
   import ProvisionerKey from "./ProvisionerKey.svelte";
-  import NotifySwitch from "../push/NotifySwitch.svelte";
-  import { SudoRequestList, type SudoResult } from "../sudo";
   import RecoveryFlow from "./RecoveryFlow.svelte";
   import SetupForm from "./SetupForm.svelte";
   import TargetList from "./TargetList.svelte";
@@ -25,23 +21,12 @@
     provisioner = false,
     onclose,
     canAdmin = false,
-    sudoResult,
-    ondismisssudo,
-  }: {
-    target?: string | null;
-    provisioner?: boolean;
-    onclose?: () => void;
-    canAdmin?: boolean;
-    /** The result of a sudo approval, after the hub's callback sent the browser back here. */
-    sudoResult?: SudoResult | undefined;
-    ondismisssudo?: () => void;
-  } = $props();
+  }: { target?: string | null; provisioner?: boolean; onclose?: () => void; canAdmin?: boolean } = $props();
 
   const model = createSshPageModel({
     client: useQueryClient(),
     target: () => target,
     provisioner: () => provisioner,
-    canAdmin: () => canAdmin,
     onclose: () => onclose?.(),
   });
   const query = model.status;
@@ -51,22 +36,6 @@
 </script>
 
 <h2 class="font-heading mb-3 text-lg font-bold">SSH access</h2>
-{#if sudoResult}
-  <Alert.Root class="mb-3" variant={sudoResult.ok ? "default" : "destructive"} role="status">
-    <Alert.Description class="flex flex-wrap items-center justify-between gap-3">
-      <span>{sudoResult.text}</span>
-      {#if ondismisssudo}
-        <Button variant="outline" size="touch" onclick={ondismisssudo}>Dismiss</Button>
-      {/if}
-    </Alert.Description>
-  </Alert.Root>
-{/if}
-<!-- On a set-up hub, the notify switch is in Settings. Elsewhere (setup, loading, error) it stays on top, as before. -->
-{#if canAdmin && !grouped}
-  <div class="mb-3">
-    <NotifySwitch />
-  </div>
-{/if}
 {#if model.holding || (query.data && !query.data.setUp)}
   <SetupForm bind:holding={model.holding} />
 {:else if query.isPending}
@@ -95,28 +64,27 @@
         </Alert.Root>
       {/if}
     {/if}
-    <!-- The accordion is outside the status branches, so that a failed refetch keeps the passkey check result. -->
+    <!-- This block is outside the status branches too, so that a failed refetch keeps the passkey check result. -->
+    {#if (canAdmin && query.data.method === "prf" && query.data.credentialId) || !query.error}
+      <div class="mt-3 grid gap-3">
+        {#if canAdmin && query.data.method === "prf" && query.data.credentialId}
+          <CheckPasskey credentialId={query.data.credentialId} busy={model.busy} />
+        {/if}
+        {#if !query.error}
+          <div>
+            <Button variant="outline" size="touch" onclick={model.recover}>
+              {query.data.method === "passphrase" ? "Forgot your passphrase? Recover" : "Lost your passkey? Recover"}
+            </Button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+    <!-- The accordion is outside the status branches, so that a failed refetch keeps the open sections. -->
     <Accordion.Root
       type="multiple"
       class="mt-2"
       bind:value={() => model.sections.open, (value) => model.sections.setOpen(value)}
     >
-      <Accordion.Item value="requests">
-        <Accordion.Trigger>
-          <span class="flex min-w-0 flex-wrap items-center gap-2">
-            Access requests
-            {#if model.pendingRequests > 0}
-              <Badge>{model.pendingRequests} pending</Badge>
-            {/if}
-          </span>
-        </Accordion.Trigger>
-        <Accordion.Content>
-          {#if canAdmin}
-            <SudoRequestList />
-          {/if}
-          <GrantList onapprove={model.approve} />
-        </Accordion.Content>
-      </Accordion.Item>
       <Accordion.Item value="targets">
         <Accordion.Trigger>Targets</Accordion.Trigger>
         <Accordion.Content class="grid gap-3">
@@ -137,24 +105,6 @@
             targets see for each.
           </p>
           <NodeAccess nodes={query.data.nodes} />
-        </Accordion.Content>
-      </Accordion.Item>
-      <Accordion.Item value="settings">
-        <Accordion.Trigger>Settings</Accordion.Trigger>
-        <Accordion.Content class="grid gap-3">
-          {#if canAdmin}
-            <NotifySwitch />
-          {/if}
-          {#if canAdmin && query.data.method === "prf" && query.data.credentialId}
-            <CheckPasskey credentialId={query.data.credentialId} busy={model.busy} />
-          {/if}
-          {#if !query.error}
-            <div>
-              <Button variant="outline" size="touch" onclick={model.recover}>
-                {query.data.method === "passphrase" ? "Forgot your passphrase? Recover" : "Lost your passkey? Recover"}
-              </Button>
-            </div>
-          {/if}
         </Accordion.Content>
       </Accordion.Item>
     </Accordion.Root>

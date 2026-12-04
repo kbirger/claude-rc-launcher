@@ -1,6 +1,9 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
+  import { goto } from "$app/navigation";
+  import ChevronDown from "~icons/tabler/chevron-down";
+  import * as Collapsible from "#lib/components/ui/collapsible/index.js";
   import { useQueryClient } from "@tanstack/svelte-query";
   import Github from "~icons/tabler/brand-github-filled";
   import IconRefresh from "~icons/tabler/refresh";
@@ -12,7 +15,7 @@
   import Avatar from "./Avatar.svelte";
   import { getShell } from "./context";
   import { REPO_URL } from "./links";
-  import { SSH_HREF, isActive, navItems } from "./nav";
+  import { ACCESS_HREF, APPEARANCE_HREF, isActive, navItems } from "./nav";
   import { pendingGrants } from "./pending.svelte";
   import { refreshWithMinimum } from "./refresh";
 
@@ -21,6 +24,18 @@
   const isAdmin = $derived(shell.can("admin"));
   const shown = $derived(navItems(isAdmin));
   const pending = pendingGrants(() => isAdmin);
+  const sidebar = Sidebar.useSidebar();
+  // A group is open while one of its views shows. The owner can open and close it.
+  const inGroup = $derived(
+    shown.some((it) => "children" in it && it.children.some((child) => isActive(child, page.url.pathname))),
+  );
+  let groupOpen = $derived(inGroup);
+
+  // The icon-only sidebar has no room for sub-entries, so the group button goes to its first view.
+  function toggleGroup(value: boolean) {
+    if (sidebar.state === "collapsed") void goto(APPEARANCE_HREF);
+    else groupOpen = value;
+  }
   let busy = $state(false);
 
   // The same refresh as pull to refresh. A click while a refresh runs does nothing.
@@ -55,21 +70,62 @@
     <Sidebar.Content>
       <Sidebar.Group>
         <Sidebar.Menu>
-          {#each shown as it (it.href)}
-            {@const active = isActive(it, page.url.pathname)}
-            <Sidebar.MenuItem>
-              <Sidebar.MenuButton isActive={active} tooltipContent={it.label}>
-                {#snippet child({ props })}
-                  <a {...props} href={it.href} aria-current={active ? "page" : undefined}>
-                    <it.icon width={20} height={20} aria-hidden="true" />
-                    <span>{it.label}</span>
-                  </a>
-                {/snippet}
-              </Sidebar.MenuButton>
-              {#if it.href === SSH_HREF && pending.count > 0}
-                <Sidebar.MenuBadge aria-label="{pending.count} pending requests">{pending.count}</Sidebar.MenuBadge>
-              {/if}
-            </Sidebar.MenuItem>
+          {#each shown as it (it.label)}
+            {#if "children" in it}
+              <Collapsible.Root bind:open={() => groupOpen, toggleGroup}>
+                <Sidebar.MenuItem>
+                  <Collapsible.Trigger>
+                    {#snippet child({ props })}
+                      <Sidebar.MenuButton
+                        {...props}
+                        isActive={inGroup && sidebar.state === "collapsed"}
+                        tooltipContent={it.label}
+                        aria-label={it.label}
+                      >
+                        <it.icon width={20} height={20} aria-hidden="true" />
+                        <span>{it.label}</span>
+                        <ChevronDown
+                          class={["ml-auto group-data-[collapsible=icon]:hidden", groupOpen && "rotate-180"]}
+                          aria-hidden="true"
+                        />
+                      </Sidebar.MenuButton>
+                    {/snippet}
+                  </Collapsible.Trigger>
+                  <Collapsible.Content>
+                    <Sidebar.MenuSub>
+                      {#each it.children as sub (sub.href)}
+                        {@const active = isActive(sub, page.url.pathname)}
+                        <Sidebar.MenuSubItem>
+                          <Sidebar.MenuSubButton isActive={active}>
+                            {#snippet child({ props })}
+                              <a {...props} href={sub.href} aria-current={active ? "page" : undefined}>
+                                <sub.icon aria-hidden="true" />
+                                <span>{sub.label}</span>
+                              </a>
+                            {/snippet}
+                          </Sidebar.MenuSubButton>
+                        </Sidebar.MenuSubItem>
+                      {/each}
+                    </Sidebar.MenuSub>
+                  </Collapsible.Content>
+                </Sidebar.MenuItem>
+              </Collapsible.Root>
+            {:else}
+              {@const active = isActive(it, page.url.pathname)}
+              <Sidebar.MenuItem>
+                <Sidebar.MenuButton isActive={active} tooltipContent={it.label}>
+                  {#snippet child({ props })}
+                    <a {...props} href={it.href} aria-current={active ? "page" : undefined}>
+                      <it.icon width={20} height={20} aria-hidden="true" />
+                      <span>{it.label}</span>
+                    </a>
+                  {/snippet}
+                </Sidebar.MenuButton>
+                {#if it.href === ACCESS_HREF && pending.count > 0}
+                  <Sidebar.MenuBadge aria-label="{pending.count} pending requests">{pending.count}</Sidebar.MenuBadge>
+                {/if}
+              </Sidebar.MenuItem>
+            {/if}
           {/each}
         </Sidebar.Menu>
       </Sidebar.Group>

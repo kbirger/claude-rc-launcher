@@ -13,7 +13,7 @@
   import { createProvisionerKeyModel } from "./provisioner.svelte";
   import UsernameHint from "./UsernameHint.svelte";
 
-  // The card of the link `/ssh?target=<id>&provisioner=1`. The CLI cannot tap a passkey, so the owner makes the
+  // The card of the link `/settings/ssh?target=<id>&provisioner=1`. The CLI cannot tap a passkey, so the owner makes the
   // provisioner key here. The command waits for the key and goes on by itself. Mount it fresh for each use.
   let {
     targetId,

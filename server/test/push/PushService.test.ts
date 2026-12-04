@@ -22,7 +22,7 @@ const sub = (num: number | string, path = "token"): PushSubscriptionJson => ({
   endpoint: `https://push.example.com/${path}/${num}`,
   keys: { p256dh: `p256dh-${num}`, auth: `auth-${num}` },
 });
-const message: PushMessage = { title: "SSH request", body: "node-1 wants access", url: "/ssh", tag: "ssh-1" };
+const message: PushMessage = { title: "SSH request", body: "node-1 wants access", url: "/access", tag: "ssh-1" };
 
 function fake(status: number | ((sub: PushSubscriptionJson) => number) = 201) {
   const calls: { sub: PushSubscriptionJson; payload: string }[] = [];
