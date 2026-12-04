@@ -98,172 +98,205 @@ const ADMIN_GROUP: Found = {
 
 const PROMPTS = "/api/v3/stages/prompt/prompts/";
 
-/** The sudo objects, in the order of the YAML. The same objects as `ensureSudo` makes. */
-export function sudoModel(expressions: Expressions): ModelObject[] {
-  const prompt = (id: string, attrs: Record<string, Attr>): ModelObject => ({
-    id,
-    model: "authentik_stages_prompt.prompt",
-    path: PROMPTS,
-    identifiers: { name: `{slug} ${id}` },
-    attrs: { ...attrs, initial_value_expression: true },
-    expected: true,
+const prompt = (id: string, attrs: Record<string, Attr>): ModelObject => ({
+  id,
+  model: "authentik_stages_prompt.prompt",
+  path: PROMPTS,
+  identifiers: { name: `{slug} ${id}` },
+  attrs: { ...attrs, initial_value_expression: true },
+  expected: true,
+});
+
+/** The dedicated signing key. The blueprint only finds it. */
+const keyObject = (): ModelObject => ({
+  id: "key",
+  model: "authentik_crypto.certificatekeypair",
+  comment: [
+    "The dedicated ES256 key is made once by the operator (authentik cannot generate a key pair from a blueprint).",
+    'This entry only finds it. If it is missing, "created" tries to create it without certificate data, the',
+    "serializer refuses, and the whole blueprint fails instead of building a provider without a signing key.",
+  ],
+  state: "created",
+  path: "/api/v3/crypto/certificatekeypairs/",
+  identifiers: { name: "{slug} signing" },
+  attrs: {},
+  expected: false,
+});
+
+/** The passkey stage. */
+const passkeyObject = (): ModelObject => ({
+  id: "passkey",
+  model: "authentik_stages_authenticator_validate.authenticatorvalidatestage",
+  path: "/api/v3/stages/authenticator/validate/",
+  identifiers: { name: "{slug} passkey" },
+  attrs: {
+    device_classes: ["webauthn"],
+    not_configured_action: "deny",
+    last_auth_threshold: "seconds=0",
+    webauthn_user_verification: "required",
+  },
+  expected: true,
+});
+
+/** The prompt field that shows the request. */
+const showField = (expressions: Expressions): ModelObject =>
+  prompt("show", {
+    field_key: "sudo_display",
+    label: "Request",
+    type: "static",
+    required: false,
+    order: 0,
+    initial_value: expressions.show,
   });
 
-  return [
-    {
-      id: "key",
-      model: "authentik_crypto.certificatekeypair",
-      comment: [
-        "The dedicated ES256 key is made once by the operator (authentik cannot generate a key pair from a blueprint).",
-        'This entry only finds it. If it is missing, "created" tries to create it without certificate data, the',
-        "serializer refuses, and the whole blueprint fails instead of building a provider without a signing key.",
-      ],
-      state: "created",
-      path: "/api/v3/crypto/certificatekeypairs/",
-      identifiers: { name: "{slug} signing" },
-      attrs: {},
-      expected: false,
-    },
-    {
-      id: "passkey",
-      model: "authentik_stages_authenticator_validate.authenticatorvalidatestage",
-      path: "/api/v3/stages/authenticator/validate/",
-      identifiers: { name: "{slug} passkey" },
-      attrs: {
-        device_classes: ["webauthn"],
-        not_configured_action: "deny",
-        last_auth_threshold: "seconds=0",
-        webauthn_user_verification: "required",
+/** The prompt field with the request code, which the browser sends back. */
+const checkField = (expressions: Expressions): ModelObject => ({
+  ...prompt("check", {
+    field_key: "sudo_check",
+    label: "Request code",
+    type: "text",
+    required: true,
+    order: 1,
+    initial_value: expressions.check,
+  }),
+  comment: [
+    "The browser must send this value back. A hidden, static or read-only field is filled again from the current plan.",
+  ],
+});
+
+/** The policy that checks the request code. */
+const validatePolicy = (expressions: Expressions): ModelObject => ({
+  id: "validate",
+  model: "authentik_policies_expression.expressionpolicy",
+  path: "/api/v3/policies/expression/",
+  identifiers: { name: "{slug} validate" },
+  attrs: { expression: expressions.validate },
+  expected: true,
+});
+
+/** The prompt stage with its two fields and the validation policy. */
+const promptStage = (): ModelObject => ({
+  id: "prompt",
+  model: "authentik_stages_prompt.promptstage",
+  path: "/api/v3/stages/prompt/stages/",
+  identifiers: { name: "{slug} prompt" },
+  attrs: { fields: [ref("show"), ref("check")], validation_policies: [ref("validate")] },
+  expected: true,
+});
+
+/** The authorization flow of the approval. */
+const flowObject = (): ModelObject => ({
+  id: "flow",
+  model: "authentik_flows.flow",
+  path: "/api/v3/flows/instances/",
+  identifiers: { slug: "{slug}-authorization" },
+  attrs: {
+    name: "{slug} authorization",
+    title: "Approve sudo",
+    designation: "authorization",
+    authentication: "require_authenticated",
+    policy_engine_mode: "all",
+  },
+  expected: true,
+});
+
+/** The binding of the prompt stage to the flow, at order 10. */
+const promptBinding = (): ModelObject => ({
+  id: "binding-prompt",
+  model: "authentik_flows.flowstagebinding",
+  comment: ["Identified by flow and stage, so that a changed order is set back on the next apply."],
+  path: "/api/v3/flows/bindings/",
+  identifiers: { target: ref("flow"), stage: ref("prompt") },
+  attrs: { order: 10 },
+  expected: true,
+});
+
+/** The binding of the passkey stage to the flow, at order 20. */
+const passkeyBinding = (): ModelObject => ({
+  id: "binding-passkey",
+  model: "authentik_flows.flowstagebinding",
+  path: "/api/v3/flows/bindings/",
+  identifiers: { target: ref("flow"), stage: ref("passkey") },
+  attrs: { order: 20 },
+  expected: true,
+});
+
+/** The OAuth2 provider of the sudo application. */
+const providerObject = (): ModelObject => ({
+  // The token has no right on providers, so the provider is not in expect.json.
+  id: "provider",
+  model: "authentik_providers_oauth2.oauth2provider",
+  path: "/api/v3/providers/oauth2/",
+  comment: ["No client_id or client_secret here: authentik makes them on creation, and a partial update keeps them."],
+  identifiers: { name: "Provider for {slug}" },
+  attrs: {
+    client_type: "confidential",
+    grant_types: ["authorization_code"],
+    sub_mode: "user_username",
+    issuer_mode: "per_provider",
+    redirect_uris: { redirects: ["{public_url}/sudo/callback"] },
+    signing_key: ref("key"),
+    authorization_flow: ref("flow"),
+    invalidation_flow: {
+      find: {
+        model: "authentik_flows.flow",
+        path: "/api/v3/flows/instances/",
+        key: "slug",
+        value: "default-provider-invalidation-flow",
       },
-      expected: true,
     },
-    prompt("show", {
-      field_key: "sudo_display",
-      label: "Request",
-      type: "static",
-      required: false,
-      order: 0,
-      initial_value: expressions.show,
-    }),
-    {
-      ...prompt("check", {
-        field_key: "sudo_check",
-        label: "Request code",
-        type: "text",
-        required: true,
-        order: 1,
-        initial_value: expressions.check,
-      }),
-      comment: [
-        "The browser must send this value back. A hidden, static or read-only field is filled again from the current plan.",
-      ],
-    },
-    {
-      id: "validate",
-      model: "authentik_policies_expression.expressionpolicy",
-      path: "/api/v3/policies/expression/",
-      identifiers: { name: "{slug} validate" },
-      attrs: { expression: expressions.validate },
-      expected: true,
-    },
-    {
-      id: "prompt",
-      model: "authentik_stages_prompt.promptstage",
-      path: "/api/v3/stages/prompt/stages/",
-      identifiers: { name: "{slug} prompt" },
-      attrs: { fields: [ref("show"), ref("check")], validation_policies: [ref("validate")] },
-      expected: true,
-    },
-    {
-      id: "flow",
-      model: "authentik_flows.flow",
-      path: "/api/v3/flows/instances/",
-      identifiers: { slug: "{slug}-authorization" },
-      attrs: {
-        name: "{slug} authorization",
-        title: "Approve sudo",
-        designation: "authorization",
-        authentication: "require_authenticated",
-        policy_engine_mode: "all",
-      },
-      expected: true,
-    },
-    {
-      id: "binding-prompt",
-      model: "authentik_flows.flowstagebinding",
-      comment: ["Identified by flow and stage, so that a changed order is set back on the next apply."],
-      path: "/api/v3/flows/bindings/",
-      identifiers: { target: ref("flow"), stage: ref("prompt") },
-      attrs: { order: 10 },
-      expected: true,
-    },
-    {
-      id: "binding-passkey",
-      model: "authentik_flows.flowstagebinding",
-      path: "/api/v3/flows/bindings/",
-      identifiers: { target: ref("flow"), stage: ref("passkey") },
-      attrs: { order: 20 },
-      expected: true,
-    },
-    {
-      // The token has no right on providers, so the provider is not in expect.json.
-      id: "provider",
-      model: "authentik_providers_oauth2.oauth2provider",
-      path: "/api/v3/providers/oauth2/",
-      comment: [
-        "No client_id or client_secret here: authentik makes them on creation, and a partial update keeps them.",
-      ],
-      identifiers: { name: "Provider for {slug}" },
-      attrs: {
-        client_type: "confidential",
-        grant_types: ["authorization_code"],
-        sub_mode: "user_username",
-        issuer_mode: "per_provider",
-        redirect_uris: { redirects: ["{public_url}/sudo/callback"] },
-        signing_key: ref("key"),
-        authorization_flow: ref("flow"),
-        invalidation_flow: {
-          find: {
-            model: "authentik_flows.flow",
-            path: "/api/v3/flows/instances/",
-            key: "slug",
-            value: "default-provider-invalidation-flow",
-          },
+    property_mappings: [
+      {
+        find: {
+          model: "authentik_providers_oauth2.scopemapping",
+          path: "/api/v3/propertymappings/provider/scope/",
+          key: "managed",
+          value: "goauthentik.io/providers/oauth2/scope-openid",
         },
-        property_mappings: [
-          {
-            find: {
-              model: "authentik_providers_oauth2.scopemapping",
-              path: "/api/v3/propertymappings/provider/scope/",
-              key: "managed",
-              value: "goauthentik.io/providers/oauth2/scope-openid",
-            },
-          },
-        ],
-        access_code_validity: "minutes=1",
-        access_token_validity: "minutes=5",
-        include_claims_in_id_token: true,
       },
-      expected: false,
-    },
-    {
-      id: "app",
-      model: "authentik_core.application",
-      path: "/api/v3/core/applications/",
-      identifiers: { slug: "{slug}" },
-      attrs: { name: "{slug}", provider: ref("provider") },
-      expected: true,
-    },
-    {
-      id: "admin-binding",
-      model: "authentik_policies.policybinding",
-      path: "/api/v3/policies/bindings/",
-      identifiers: { target: ref("app"), group: ADMIN_GROUP },
-      attrs: { order: 10, enabled: true, negate: false, timeout: 30 },
-      expected: true,
-    },
-  ];
-}
+    ],
+    access_code_validity: "minutes=1",
+    access_token_validity: "minutes=5",
+    include_claims_in_id_token: true,
+  },
+  expected: false,
+});
+
+/** The sudo application. */
+const appObject = (): ModelObject => ({
+  id: "app",
+  model: "authentik_core.application",
+  path: "/api/v3/core/applications/",
+  identifiers: { slug: "{slug}" },
+  attrs: { name: "{slug}", provider: ref("provider") },
+  expected: true,
+});
+
+/** The binding that lets the admin role group open the application. */
+const adminBinding = (): ModelObject => ({
+  id: "admin-binding",
+  model: "authentik_policies.policybinding",
+  path: "/api/v3/policies/bindings/",
+  identifiers: { target: ref("app"), group: ADMIN_GROUP },
+  attrs: { order: 10, enabled: true, negate: false, timeout: 30 },
+  expected: true,
+});
+
+/** The sudo objects, in the order of the YAML. The same objects as `ensureSudo` makes. */
+export const sudoModel = (expressions: Expressions): ModelObject[] => [
+  keyObject(),
+  passkeyObject(),
+  showField(expressions),
+  checkField(expressions),
+  validatePolicy(expressions),
+  promptStage(),
+  flowObject(),
+  promptBinding(),
+  passkeyBinding(),
+  providerObject(),
+  appObject(),
+  adminBinding(),
+];
 
 // ---- YAML ----
 
@@ -385,46 +418,60 @@ function lookup(object: ModelObject): ExpectRef {
   return { path: object.path, key: entries[0][0], value: entries[0][1] };
 }
 
+/** The objects of the model by their id. */
+type ModelIndex = Map<string, ModelObject>;
+
+/** How an object that `expect.json` holds is found, for a reference to it. */
+function referenceTarget(byId: ModelIndex, item: Ref): ExpectRef {
+  const object = byId.get(item.ref);
+  if (!object?.expected) throw new Error(`${item.ref} is not an object of expect.json`);
+  return lookup(object);
+}
+
+/** The lookup of an object that a `match` field points to. */
+const matchReference = (byId: ModelIndex, item: Ref | Found): ExpectRef =>
+  isFound(item) ? { path: item.find.path, key: item.find.key, value: item.find.value } : referenceTarget(byId, item);
+
+/** The plain values of an object, and the fields that hold other objects. */
+function expectedAttrs(
+  object: ModelObject,
+  byId: ModelIndex,
+): { fields: ExpectObject["fields"]; refs: Record<string, ExpectRef | ExpectRef[]> } {
+  const fields: ExpectObject["fields"] = {};
+  const refs: Record<string, ExpectRef | ExpectRef[]> = {};
+
+  for (const [key, value] of Object.entries(object.attrs)) {
+    // The token cannot read the provider, so the application field that points to it is left out.
+    if (isRef(value) && !byId.get(value.ref)?.expected) continue;
+    if (isRef(value)) refs[key] = referenceTarget(byId, value);
+    else if (Array.isArray(value) && value.some(isRef))
+      refs[key] = (value as Ref[]).map((item) => referenceTarget(byId, item));
+    else fields[key] = value as Scalar | Scalar[];
+  }
+
+  return { fields, refs };
+}
+
+function expectObject(object: ModelObject, byId: ModelIndex): ExpectObject {
+  const { fields, refs } = expectedAttrs(object, byId);
+  const entries = Object.entries(object.identifiers);
+  const single = entries.length === 1 && typeof entries[0][1] === "string";
+  const match = Object.fromEntries(
+    entries.map(([key, value]) => [key, isRef(value) || isFound(value) ? matchReference(byId, value) : value]),
+  );
+  if (!object.path) throw new Error(`the object ${object.id} has no list path`);
+  return {
+    path: object.path,
+    ...(single ? { key: entries[0][0], value: entries[0][1] as string } : { match }),
+    ...(Object.keys(refs).length > 0 ? { refs } : {}),
+    fields,
+  };
+}
+
 export function expectObjects(expressions: Expressions = EXPRESSIONS): ExpectObject[] {
   const model = sudoModel(expressions);
-  const byId = new Map(model.map((object) => [object.id, object]));
-
-  const target = (item: Ref): ExpectRef => {
-    const object = byId.get(item.ref);
-    if (!object?.expected) throw new Error(`${item.ref} is not an object of expect.json`);
-    return lookup(object);
-  };
-
-  const toRef = (item: Ref | Found): ExpectRef =>
-    isFound(item) ? { path: item.find.path, key: item.find.key, value: item.find.value } : target(item);
-
-  return model
-    .filter((object) => object.expected)
-    .map((object) => {
-      const fields: ExpectObject["fields"] = {};
-      const refs: Record<string, ExpectRef | ExpectRef[]> = {};
-
-      for (const [key, value] of Object.entries(object.attrs)) {
-        // The token cannot read the provider, so the application field that points to it is left out.
-        if (isRef(value) && !byId.get(value.ref)?.expected) continue;
-        if (isRef(value)) refs[key] = target(value);
-        else if (Array.isArray(value) && value.some(isRef)) refs[key] = (value as Ref[]).map(target);
-        else fields[key] = value as Scalar | Scalar[];
-      }
-
-      const entries = Object.entries(object.identifiers);
-      const single = entries.length === 1 && typeof entries[0][1] === "string";
-      const match = Object.fromEntries(
-        entries.map(([key, value]) => [key, isRef(value) || isFound(value) ? toRef(value) : value]),
-      );
-      if (!object.path) throw new Error(`the object ${object.id} has no list path`);
-      return {
-        path: object.path,
-        ...(single ? { key: entries[0][0], value: entries[0][1] as string } : { match }),
-        ...(Object.keys(refs).length > 0 ? { refs } : {}),
-        fields,
-      };
-    });
+  const byId: ModelIndex = new Map(model.map((object) => [object.id, object]));
+  return model.filter((object) => object.expected).map((object) => expectObject(object, byId));
 }
 
 export function expectJson(expressions: Expressions = EXPRESSIONS): string {

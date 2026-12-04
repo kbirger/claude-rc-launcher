@@ -60,28 +60,64 @@ const PLATFORM_ENTRY = { linux: "index.ts", windows: "index.win.ts" };
 
 const isOsFolder = (name) => name === "linux" || name === "windows";
 
+// The driver folder (linux or windows) that a file below server/src sits in, else null.
+const osFolderOf = (fileSegments) =>
+  fileSegments[0] === "platform" && isOsFolder(fileSegments[1]) ? fileSegments[1] : null;
+
+// The rules (i) and (j) for an import of platform/linux or platform/windows: only the folder itself and the one entry
+// point of that platform may import it, and never the folder of the other platform.
+function osFolderProblems(fileSegments, target) {
+  const os = target[1];
+  const fileOs = osFolderOf(fileSegments);
+
+  if (fileOs === os) return [];
+  if (fileOs) return ["platformCross"];
+
+  return fileSegments.length === 1 && fileSegments[0] === PLATFORM_ENTRY[os] && target.length === 2
+    ? []
+    : ["platformEntry"];
+}
+
+// An import of platform/driver.ts: the composition root and the files of platform/ may import it.
+const driverProblems = (fileSegments) =>
+  isRootFile(fileSegments) || fileSegments[0] === "platform" ? [] : ["platformEntry"];
+
+// Any other target under platform/ fails closed. A new folder needs a rule of its own before a file imports it.
+// A file inside that folder may import it.
+const otherPlatformProblems = (fileSegments, target) =>
+  fileSegments[0] === "platform" && target.length > 1 && fileSegments[1] === target[1] ? [] : ["platformEntry"];
+
 // The rules (i) and (j) for one import: the platform folders and platform/driver.ts. Every other target under platform/
 // is refused.
 function platformProblems(fileSegments, target) {
-  const os = isOsFolder(target[1]) ? target[1] : null;
-  const root = isRootFile(fileSegments);
-  const fileOs = fileSegments[0] === "platform" && isOsFolder(fileSegments[1]) ? fileSegments[1] : null;
+  if (isOsFolder(target[1])) return osFolderProblems(fileSegments, target);
+  if (target[1] === "driver" && target.length === 2) return driverProblems(fileSegments);
 
-  if (os) {
-    if (fileOs === os) return [];
-    if (fileOs) return ["platformCross"];
+  return otherPlatformProblems(fileSegments, target);
+}
 
-    return fileSegments.length === 1 && fileSegments[0] === PLATFORM_ENTRY[os] && target.length === 2
-      ? []
-      : ["platformEntry"];
-  }
+// The feature folder of a file, or null for a file at the top of server/src.
+const featureOf = (fileSegments) => (fileSegments.length > 1 ? fileSegments[0] : null);
 
-  if (target[1] === "driver" && target.length === 2)
-    return root || fileSegments[0] === "platform" ? [] : ["platformEntry"];
+// Another feature is imported only through its index.ts.
+const featureProblems = (own, target) =>
+  target.length > 1 && target[0] !== own && !OPEN_FOLDERS.has(target[0]) ? ["feature"] : [];
 
-  // Any other target under platform/ fails closed. A new folder needs a rule of its own before a file imports it.
-  // A file inside that folder may import it.
-  return fileSegments[0] === "platform" && target.length > 1 && fileSegments[1] === target[1] ? [] : ["platformEntry"];
+// shared/ imports nothing outside shared/.
+const sharedProblems = (own, target) => (own === "shared" && target[0] !== "shared" ? ["shared"] : []);
+
+// Only the api/ folder of the same feature imports an api/ file.
+const apiProblems = (fileSegments, target) =>
+  target[1] === "api" && !(featureOf(fileSegments) === target[0] && fileSegments[1] === "api") ? ["api"] : [];
+
+// The hub part and the node part of ssh/ never import each other.
+function sshPartProblems(fileSegments, target) {
+  const from = sshPart(fileSegments);
+  const to = sshPart(target);
+
+  if (!from || !to || from === to) return [];
+
+  return [from === "hub" ? "hubToNode" : "nodeToHub"];
 }
 
 // The broken rules for one import, as message ids. A file of platform/ counts as a feature named platform here, so the
@@ -93,19 +129,14 @@ export function importProblems(fileSegments, specifier) {
   if (!target) return [];
   if (target[0] === "platform") return platformProblems(fileSegments, target);
   if (isRootFile(fileSegments)) return [];
-  const own = fileSegments.length > 1 ? fileSegments[0] : null;
-  const folder = target[0];
-  const problems = [];
+  const own = featureOf(fileSegments);
 
-  if (target.length > 1 && folder !== own && !OPEN_FOLDERS.has(folder)) problems.push("feature");
-  if (own === "shared" && folder !== "shared") problems.push("shared");
-  if (target[1] === "api" && !(own === folder && fileSegments[1] === "api")) problems.push("api");
-  const from = sshPart(fileSegments);
-  const to = sshPart(target);
-
-  if (from && to && from !== to) problems.push(from === "hub" ? "hubToNode" : "nodeToHub");
-
-  return problems;
+  return [
+    ...featureProblems(own, target),
+    ...sharedProblems(own, target),
+    ...apiProblems(fileSegments, target),
+    ...sshPartProblems(fileSegments, target),
+  ];
 }
 
 // The string of a literal or of a template without expressions, else null.
