@@ -12,7 +12,7 @@
     "prepare": "svelte-kit sync || true",
     "check": "bun --bun svelte-kit sync && bun --bun svelte-check --tsconfig ./tsconfig.json",
     "test": "bun --bun vitest run",
-    "lint": "eslint . --max-warnings=55"
+    "lint": "eslint . --max-warnings=52"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

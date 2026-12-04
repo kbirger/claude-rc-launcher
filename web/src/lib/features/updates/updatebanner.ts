@@ -34,136 +34,204 @@ const unknownVersion = (value?: string) => value !== undefined && releaseOf(valu
 
 // A machine is offered an update only to a release that is an upgrade. A test build is never a target. A machine that
 // runs a test build is offered one only when the release is at or above the number of its build. This also guards
-// against a hub that does not have this rule and marks a test build as stale.
-function offersUpdate(host: HostInfo): boolean {
-  if (!host.target || isTestBuild(host.target)) return false;
-  if (!isTestBuild(host.version) && !isTestBuild(host.clientVersion)) return true;
-  return isBehind(host.version, host.target) || isBehind(host.clientVersion, host.target);
+// against a hub that does not have this rule and marks a test build as stale. Gives the release, or nothing.
+function offeredTarget(host: HostInfo): string | undefined {
+  const { target } = host;
+  if (!target || isTestBuild(target)) return undefined;
+  if (!isTestBuild(host.version) && !isTestBuild(host.clientVersion)) return target;
+  return isBehind(host.version, target) || isBehind(host.clientVersion, target) ? target : undefined;
 }
 
-export function bannerModel(options: {
+type BannerOptions = {
   hosts: HostInfo[];
   updates: UpdateEntry[];
   latestError: boolean;
   now: Date;
-}): BannerItem[] {
-  const now = options.now;
-  const items: BannerItem[] = [];
-  const hub = options.hosts.find((host) => host.id === "local");
-  const last = (id: string) => lastEntry(options.updates, id);
-  const nameOf = (id: string) => options.hosts.find((host) => host.id === id)?.name ?? id;
-  const hubEntry = last("local");
+};
 
-  for (const id of new Set(options.updates.map((update) => update.host))) {
-    const updateEntry = last(id);
+type HostEntry = { id: string; entry: UpdateEntry };
 
-    if (updateEntry && isRunning(updateEntry, options.now)) {
-      const step = stepText(updateEntry);
-      items.push({ kind: "updating", host: id, name: nameOf(id), ...(step ? { step } : {}) });
+// A client download that fails with 404 is not the service asset problem that BY_HAND_NODE explains.
+const CLIENT_FAILED = /^the client update failed/i;
+
+// Only right after the update. Later, a stale hub means that a newer release came out since.
+function hubNeedsHand(entry: UpdateEntry, hub: HostInfo | undefined, now: Date): boolean {
+  const age = now.getTime() - Date.parse(entry.finishedAt ?? entry.startedAt);
+  return entry.status === "updated" && !!hub?.stale && age <= OFFLINE_WINDOW_MS;
+}
+
+function nodeNeedsHand(entry: UpdateEntry): boolean {
+  const { error } = entry;
+  if (entry.status !== "failed" || !error) return false;
+  return !CLIENT_FAILED.test(error) && /404|not found/i.test(error);
+}
+
+/** What the banner model reads from the hosts and the update entries, worked out once. */
+class BannerContext {
+  readonly hosts: HostInfo[];
+  readonly now: Date;
+  readonly latestError: boolean;
+  readonly hub: HostInfo | undefined;
+  /** The last entry of each host that has one, in the order that the hosts first appear in the updates. */
+  readonly entries: HostEntry[];
+  /** The hosts that need an update by hand (the id, with the advice for it). */
+  readonly byHand: Map<string, string>;
+
+  constructor(options: BannerOptions) {
+    this.hosts = options.hosts;
+    this.now = options.now;
+    this.latestError = options.latestError;
+    this.hub = options.hosts.find((host) => host.id === "local");
+    this.entries = [...new Set(options.updates.map((update) => update.host))].flatMap((id) => {
+      const entry = lastEntry(options.updates, id);
+      return entry ? [{ id, entry }] : [];
+    });
+    this.byHand = this.findByHand();
+  }
+
+  get hubRunning(): boolean {
+    return this.isRunning("local");
+  }
+
+  isRunning(id: string): boolean {
+    return isRunning(this.entries.find((hostEntry) => hostEntry.id === id)?.entry, this.now);
+  }
+
+  nameOf(id: string): string {
+    return this.hosts.find((host) => host.id === id)?.name ?? id;
+  }
+
+  /** The nodes that answer (not the hub). */
+  okNodes(): HostInfo[] {
+    return this.hosts.filter((host) => host.id !== "local" && host.status === "ok");
+  }
+
+  private findByHand(): Map<string, string> {
+    const advice = new Map<string, string>();
+
+    for (const { id, entry } of this.entries) {
+      const message = this.handAdvice(id, entry);
+      if (message) advice.set(id, message);
     }
+
+    return advice;
   }
 
-  if (hub?.stale && offersUpdate(hub) && !isRunning(hubEntry, options.now))
-    items.push({ kind: "hub-update", target: hub.target as string });
-
-  if (!isRunning(hubEntry, options.now)) {
-    const nodes = options.hosts
-      .filter(
-        (host) =>
-          host.id !== "local" &&
-          host.status === "ok" &&
-          host.stale &&
-          offersUpdate(host) &&
-          !isRunning(last(host.id), options.now),
-      )
-      .map((host) => ({ id: host.id, name: host.name, target: host.target as string }));
-    if (nodes.length) items.push({ kind: "node-update", hosts: nodes });
-    // A node can only be updated to the version of the hub. While the hub is behind the latest release, the nodes that
-    // are behind it too (and are not listed above) wait for the hub update. They are named so that none looks forgotten.
-    const latest = hub?.target;
-
-    if (hub?.stale && latest) {
-      const waiting = options.hosts
-        .filter(
-          (host) =>
-            host.id !== "local" &&
-            host.status === "ok" &&
-            !nodes.some((node) => node.id === host.id) &&
-            !isRunning(last(host.id), options.now) &&
-            (isBehind(host.version, latest) || isBehind(host.clientVersion, latest)),
-        )
-        .map((host) => host.name);
-      if (waiting.length) items.push({ kind: "nodes-after-hub", hosts: waiting });
-    }
+  private handAdvice(id: string, entry: UpdateEntry): string | undefined {
+    if (id === "local") return hubNeedsHand(entry, this.hub, this.now) ? BY_HAND_HUB : undefined;
+    return nodeNeedsHand(entry) ? BY_HAND_NODE : undefined;
   }
+}
 
-  if (hub && unknownVersion(hub.version)) items.push({ kind: "hub-local-build" });
+type Section = (ctx: BannerContext) => BannerItem[];
 
-  // A client download that fails with 404 is not the service asset problem that BY_HAND_NODE explains.
-  const CLIENT_FAILED = /^the client update failed/i;
-  const byHand = new Set<string>();
+const updatingItems: Section = (ctx) =>
+  ctx.entries
+    .filter(({ entry }) => isRunning(entry, ctx.now))
+    .map(({ id, entry }): BannerItem => {
+      const step = stepText(entry);
+      return { kind: "updating", host: id, name: ctx.nameOf(id), ...(step ? { step } : {}) };
+    });
 
-  for (const id of new Set(options.updates.map((update) => update.host))) {
-    const updateEntry = last(id);
-    if (!updateEntry) continue;
+const hubUpdateItems: Section = (ctx) => {
+  const target = ctx.hub?.stale ? offeredTarget(ctx.hub) : undefined;
+  return target && !ctx.hubRunning ? [{ kind: "hub-update", target }] : [];
+};
 
-    if (id === "local") {
-      // Only right after the update. Later, a stale hub means that a newer release came out since.
-      const age = now.getTime() - Date.parse(updateEntry.finishedAt ?? updateEntry.startedAt);
+function nodesToUpdate(ctx: BannerContext): { id: string; name: string; target: string }[] {
+  return ctx.okNodes().flatMap((host) => {
+    const target = offeredTarget(host);
+    return host.stale && target && !ctx.isRunning(host.id) ? [{ id: host.id, name: host.name, target }] : [];
+  });
+}
 
-      if (updateEntry.status === "updated" && hub?.stale && age <= OFFLINE_WINDOW_MS) {
-        byHand.add(id);
-        items.push({ kind: "by-hand", host: nameOf(id), message: BY_HAND_HUB });
-      }
-    } else if (
-      updateEntry.status === "failed" &&
-      updateEntry.error &&
-      !CLIENT_FAILED.test(updateEntry.error) &&
-      /404|not found/i.test(updateEntry.error)
-    ) {
-      byHand.add(id);
-      items.push({ kind: "by-hand", host: nameOf(id), message: BY_HAND_NODE });
-    }
-  }
-
-  if (hubEntry?.status === "updated" && hubEntry.finishedAt) {
-    const age = options.now.getTime() - Date.parse(hubEntry.finishedAt);
-    const offline = options.hosts.filter((host) => host.status === "offline").map((host) => host.name);
-    if (age <= OFFLINE_WINDOW_MS && offline.length) items.push({ kind: "offline-after-hub-update", hosts: offline });
-  }
-
-  for (const id of new Set(options.updates.map((update) => update.host))) {
-    const updateEntry = last(id);
-    if (!updateEntry || byHand.has(id)) continue;
-
-    if (updateEntry.status === "failed" || updateEntry.status === "unknown") {
-      if (updateEntry.error) items.push({ kind: "failed", host: nameOf(id), error: updateEntry.error, id });
-    } else if (updateEntry.status === "rolled back") {
-      items.push({ kind: "failed", host: nameOf(id), error: updateEntry.error || ROLLED_BACK, id });
-    }
-  }
-
-  // A part of an update failed while the update went on (for example the authentik blueprint).
-  for (const id of new Set(options.updates.map((update) => update.host))) {
-    const updateEntry = last(id);
-    if (updateEntry?.warning && updateEntry.status !== "running")
-      items.push({ kind: "warning", host: nameOf(id), warning: updateEntry.warning, id });
-  }
-
-  // The binary update never rewrites the service definition. A node that reports an older one needs install.ps1 again.
-  const reinstall = options.hosts
+// A node can only be updated to the version of the hub. While the hub is behind the latest release, the nodes that
+// are behind it too (and are not offered an update) wait for the hub update. They are named so that none looks forgotten.
+function nodesWaitingForHub(ctx: BannerContext, offered: { id: string }[]): string[] {
+  const latest = ctx.hub?.target;
+  if (!ctx.hub?.stale || !latest) return [];
+  return ctx
+    .okNodes()
     .filter(
       (host) =>
-        host.id !== "local" &&
-        host.status === "ok" &&
-        host.definition &&
-        host.definition.installed < host.definition.required,
+        !offered.some((node) => node.id === host.id) &&
+        !ctx.isRunning(host.id) &&
+        (isBehind(host.version, latest) || isBehind(host.clientVersion, latest)),
     )
     .map((host) => host.name);
-  if (reinstall.length) items.push({ kind: "reinstall-service", hosts: reinstall });
+}
 
-  if (options.latestError) items.push({ kind: "latest-unknown" });
+const nodeUpdateItems: Section = (ctx) => {
+  if (ctx.hubRunning) return [];
+  const offered = nodesToUpdate(ctx);
+  const waiting = nodesWaitingForHub(ctx, offered);
+  const items: BannerItem[] = [];
+  if (offered.length) items.push({ kind: "node-update", hosts: offered });
+  if (waiting.length) items.push({ kind: "nodes-after-hub", hosts: waiting });
   return items;
+};
+
+const hubLocalBuildItems: Section = (ctx) =>
+  ctx.hub && unknownVersion(ctx.hub.version) ? [{ kind: "hub-local-build" }] : [];
+
+const byHandItems: Section = (ctx) =>
+  [...ctx.byHand].map(([id, message]): BannerItem => ({ kind: "by-hand", host: ctx.nameOf(id), message }));
+
+const offlineAfterHubUpdateItems: Section = (ctx) => {
+  const entry = ctx.entries.find((hostEntry) => hostEntry.id === "local")?.entry;
+  if (entry?.status !== "updated" || !entry.finishedAt) return [];
+  const age = ctx.now.getTime() - Date.parse(entry.finishedAt);
+  const offline = ctx.hosts.filter((host) => host.status === "offline").map((host) => host.name);
+  return age <= OFFLINE_WINDOW_MS && offline.length ? [{ kind: "offline-after-hub-update", hosts: offline }] : [];
+};
+
+function failedItem(ctx: BannerContext, { id, entry }: HostEntry): BannerItem[] {
+  const host = ctx.nameOf(id);
+  if (entry.status === "failed" || entry.status === "unknown")
+    return entry.error ? [{ kind: "failed", host, error: entry.error, id }] : [];
+  if (entry.status === "rolled back") return [{ kind: "failed", host, error: entry.error || ROLLED_BACK, id }];
+  return [];
+}
+
+const failedItems: Section = (ctx) =>
+  ctx.entries.filter(({ id }) => !ctx.byHand.has(id)).flatMap((hostEntry) => failedItem(ctx, hostEntry));
+
+// A part of an update failed while the update went on (for example the authentik blueprint).
+const warningItems: Section = (ctx) =>
+  ctx.entries.flatMap(({ id, entry }): BannerItem[] =>
+    entry.warning && entry.status !== "running"
+      ? [{ kind: "warning", host: ctx.nameOf(id), warning: entry.warning, id }]
+      : [],
+  );
+
+// The binary update never rewrites the service definition. A node that reports an older one needs install.ps1 again.
+const reinstallItems: Section = (ctx) => {
+  const hosts = ctx
+    .okNodes()
+    .filter((host) => host.definition && host.definition.installed < host.definition.required)
+    .map((host) => host.name);
+  return hosts.length ? [{ kind: "reinstall-service", hosts }] : [];
+};
+
+const latestUnknownItems: Section = (ctx) => (ctx.latestError ? [{ kind: "latest-unknown" }] : []);
+
+// The order of the sections is the order of the items in the banner.
+const SECTIONS: Section[] = [
+  updatingItems,
+  hubUpdateItems,
+  nodeUpdateItems,
+  hubLocalBuildItems,
+  byHandItems,
+  offlineAfterHubUpdateItems,
+  failedItems,
+  warningItems,
+  reinstallItems,
+  latestUnknownItems,
+];
+
+export function bannerModel(options: BannerOptions): BannerItem[] {
+  const ctx = new BannerContext(options);
+  return SECTIONS.flatMap((section) => section(ctx));
 }
 
 export function bannerKey(item: BannerItem): string {
@@ -218,6 +286,19 @@ export function mergeCallErrors(items: BannerItem[], callErrors: Record<string, 
 
 export type CallError = { error: string; at: number };
 
+// The host finished an update after the call was made: the call error is out of date.
+function finishedAfter(updateEntry: UpdateEntry | undefined, callError: CallError): boolean {
+  if (updateEntry?.status !== "updated" && updateEntry?.status !== "up-to-date") return false;
+  return Date.parse(updateEntry.finishedAt ?? updateEntry.startedAt) > callError.at;
+}
+
+// A call error is kept while the host is still stale, does not run an update and did not finish one after the call.
+function callErrorHolds(callError: CallError, hostInfo: HostInfo | undefined, updates: UpdateEntry[], now: Date) {
+  if (!hostInfo?.stale) return false;
+  const updateEntry = lastEntry(updates, hostInfo.id);
+  return !isRunning(updateEntry, now) && !finishedAfter(updateEntry, callError);
+}
+
 // Drops call errors that are out of date: the host finished an update after the call, is no longer stale, or runs a new update.
 export function pruneCallErrors(
   callErrors: Record<string, CallError>,
@@ -225,20 +306,13 @@ export function pruneCallErrors(
   updates: UpdateEntry[],
   now: Date,
 ): Record<string, CallError> {
-  const out: Record<string, CallError> = {};
-
-  for (const [name, callError] of Object.entries(callErrors)) {
-    const hostInfo = hosts.find((host) => host.name === name);
-    const updateEntry = hostInfo ? lastEntry(updates, hostInfo.id) : undefined;
-    if (!hostInfo || !hostInfo.stale || isRunning(updateEntry, now)) continue;
-    if (
-      updateEntry &&
-      (updateEntry.status === "updated" || updateEntry.status === "up-to-date") &&
-      Date.parse(updateEntry.finishedAt ?? updateEntry.startedAt) > callError.at
-    )
-      continue;
-    out[name] = callError;
-  }
-
-  return out;
+  const kept = Object.entries(callErrors).filter(([name, callError]) =>
+    callErrorHolds(
+      callError,
+      hosts.find((host) => host.name === name),
+      updates,
+      now,
+    ),
+  );
+  return Object.fromEntries(kept);
 }
