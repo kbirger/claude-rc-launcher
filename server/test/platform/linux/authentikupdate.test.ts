@@ -482,4 +482,76 @@ describe("applyBlueprint: nothing to write to", () => {
     expect(result.error).toContain("EXDEV");
     expect([...machine.files.keys()].some((file) => file.startsWith(`${FOLDER}/.`))).toBe(false);
   });
+
+  test("a failed cleanup of the dot file does not hide the write error", async () => {
+    const machine = fakeIo();
+
+    machine.io.rename = () => {
+      throw new Error("EXDEV cross-device link");
+    };
+
+    machine.io.remove = () => {
+      throw new Error("EACCES remove");
+    };
+
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(result).toEqual({
+      status: "failed",
+      error: `the authentik blueprint was not written: EXDEV cross-device link. ${REPAIR}`,
+    });
+    expect(machine.authentik.calls).toEqual([]);
+  });
+
+  test("a copy of the old file that fails stops before the new file is written", async () => {
+    const machine = fakeIo({ files: { [TARGET]: "blueprint v1" } });
+    const writeFile = machine.io.writeFile.bind(machine.io);
+
+    machine.io.writeFile = (file, data, mode) => {
+      if (file === BLUEPRINT_PREV) throw new Error("ENOSPC no space");
+      writeFile(file, data, mode);
+    };
+
+    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe(`the authentik blueprint was not written: ENOSPC no space. ${REPAIR}`);
+    expect(machine.renames).toEqual([]);
+    expect(machine.text(TARGET)).toBe("blueprint v1");
+    expect(machine.authentik.calls).toEqual([]);
+  });
+
+  test("the logs of a replaced file name the copy, the new file and the match, in this order", async () => {
+    const machine = fakeIo({ files: { [TARGET]: "blueprint v1" } });
+    await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(machine.logs).toEqual([
+      `copied the old authentik blueprint to ${BLUEPRINT_PREV}`,
+      `wrote the authentik blueprint to ${TARGET}`,
+      "authentik matches the release",
+    ]);
+  });
+
+  test("the token is trimmed, and a token file check that throws is named in the failure", async () => {
+    const seen: (string | null)[] = [];
+    const authentik = fakeAuthentik();
+    const machine = fakeIo({
+      authentik,
+      files: { [TOKEN_FILE]: "  view-token \n" },
+      fetch: ((input: string | URL | Request, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("authorization"));
+        return authentik.fetch(input, init);
+      }) as typeof fetch,
+    });
+    await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    expect(seen.every((auth) => auth === "Bearer view-token")).toBe(true);
+
+    const unsafe = fakeIo();
+
+    unsafe.io.assertOwnerOnly = () => {
+      throw new Error("mode 644");
+    };
+
+    expect(await applyBlueprint(unsafe.io, SETTINGS, YAML, EXPECT, unsafe.log)).toEqual({
+      status: "failed",
+      error: `the authentik token file ${TOKEN_FILE} cannot be used: mode 644. ${REPAIR}`,
+    });
+  });
 });
