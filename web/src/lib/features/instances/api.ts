@@ -57,6 +57,7 @@ export async function listInstances(host: string): Promise<Instance[]> {
   const pushed = pushedLists.get(host);
   return readAt && pushed && pushed.scannedAt > readAt ? pushed.instances : list;
 }
+
 export const startInstance = (host: string, path: string, name?: string, opts?: StartOpts) =>
   request<Instance>("POST", `${hostUrl(host)}/instances`, {
     path,
