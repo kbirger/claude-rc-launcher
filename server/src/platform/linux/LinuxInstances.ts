@@ -828,7 +828,10 @@ export class LinuxInstances implements Instances {
     if (sameSettings(previous, next)) return { instance: await this.describeManaged(id, old), previous, applied: true };
     await this.checkWorktree(patch, managed.path);
     const target = await this.target(parseUnitUser(old) ?? undefined);
-    const content = renderUnitOrRefuse(this.cfg, managed.path, nameFromUnit(old), { runAs: target.runAs, settings: next });
+    const content = renderUnitOrRefuse(this.cfg, managed.path, nameFromUnit(old), {
+      runAs: target.runAs,
+      settings: next,
+    });
     const paused = await this.isPaused(id);
     await new UnitReplacement(this.unitControl(), id, this.file(id)).replace({ content, old, paused, previous });
     return { instance: await this.describeManaged(id, content), previous, applied: !paused };

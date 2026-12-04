@@ -124,24 +124,21 @@ async function remove(deps: ElevateCommandDeps): Promise<number> {
 
 async function status(deps: ElevateCommandDeps): Promise<number> {
   const result: ElevateStatus = await deps.installer.status();
-
-  for (const file of result.files) {
-    if (file.state === "missing") {
-      deps.out(`${file.path}: missing`);
-      continue;
-    }
-
-    const wrong = file.state.mode === file.expected ? "" : ` (expected ${octal(file.expected)})`;
-    const type = file.state.wrongType ? ` (${file.state.wrongType})` : "";
-    deps.out(`${file.path}: mode ${octal(file.state.mode)}${wrong} owner ${file.state.owner}${type}`);
-  }
-
+  for (const file of result.files) deps.out(fileLine(file));
   if (result.node !== undefined) deps.out(`node: ${result.node}`);
   for (const id of result.keyIds ?? []) deps.out(`key id: ${id}`);
   if (result.configError) deps.out(result.configError);
-  deps.out(`visudo -c: ${result.visudo === "skipped" ? "skipped (needs root)" : result.visudo}`);
-  deps.out(
-    `/etc/sudoers reads /etc/sudoers.d: ${result.sudoersDir === "skipped" ? "skipped (needs root)" : result.sudoersDir}`,
-  );
+  deps.out(`visudo -c: ${skippedNeedsRoot(result.visudo)}`);
+  deps.out(`/etc/sudoers reads /etc/sudoers.d: ${skippedNeedsRoot(result.sudoersDir)}`);
   return result.ok ? 0 : 1;
 }
+
+/** The line of `status` for one file: its mode and owner, with the expected mode and the wrong type when they differ. */
+function fileLine(file: ElevateStatus["files"][number]): string {
+  if (file.state === "missing") return `${file.path}: missing`;
+  const wrong = file.state.mode === file.expected ? "" : ` (expected ${octal(file.expected)})`;
+  const type = file.state.wrongType ? ` (${file.state.wrongType})` : "";
+  return `${file.path}: mode ${octal(file.state.mode)}${wrong} owner ${file.state.owner}${type}`;
+}
+
+const skippedNeedsRoot = (check: string): string => (check === "skipped" ? "skipped (needs root)" : check);
