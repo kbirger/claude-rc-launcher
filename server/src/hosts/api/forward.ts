@@ -10,6 +10,7 @@ import {
   parseStartRequest,
 } from "../../instances";
 import { parseRuleEdit } from "../../sessions";
+import { INSTANCES_READ_HEADER } from "../../shared/instancesread";
 import { downloadHeaders, lastSegment } from "../../shared/disposition";
 import { HOST_ID_RE } from "../../shared/hostid";
 import { HttpError } from "../../shared/HttpError";
@@ -346,12 +347,15 @@ export function hostsApi(options: {
 
   /** Runs a forward, turning a HostError into the hub's 502. */
   const forward =
-    (fn: (context: Context, client: HostClient) => Promise<{ status: number; body: unknown }>) =>
+    (fn: (context: Context, client: HostClient) => Promise<{ status: number; body: unknown; headers?: Headers }>) =>
     async (context: Context) => {
       const { id, client } = clientOf(context);
 
       try {
         const harness = await fn(context, client);
+        // The one header of a node that the web needs.
+        const readAt = harness.headers?.get(INSTANCES_READ_HEADER);
+        if (readAt) context.header(INSTANCES_READ_HEADER, readAt);
         return harness.status === 204 ? context.body(null, 204) : context.json(harness.body, harness.status as 200);
       } catch (error) {
         if (error instanceof HostError) return context.json({ error: error.message, host: id }, 502);

@@ -29,3 +29,5 @@ export { InstanceIndex } from "./InstanceIndex";
 export type { InstancesEvent, InstancesPayload } from "./InstanceIndex";
 export { listWithMemory } from "./memorylist";
 export type { BackgroundLookup } from "./memorylist";
+export { InstancesStore } from "./InstancesStore";
+export type { InstanceHostPart, InstanceStoreChange } from "./InstancesStore";

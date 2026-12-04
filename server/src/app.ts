@@ -9,7 +9,8 @@ import { enrollmentApi } from "./hosts/api/enrollment";
 import { hostsApi } from "./hosts/api/forward";
 import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
-import { InstanceIndex, listWithMemory } from "./instances";
+import { InstanceIndex, InstancesStore, listWithMemory } from "./instances";
+import { instancesStream } from "./instances/api/stream";
 import type { BackgroundLookup } from "./instances";
 import { backgroundPids } from "./sessions";
 import { INSTANCES_READ_HEADER } from "./shared/instancesread";
@@ -112,6 +113,9 @@ export interface Deps {
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
   sessionsStore?: SessionsStore;
+  instanceIndex?: InstanceIndex;
+  instancesStore?: InstancesStore;
+  instanceBeatLoop?: BeatLoop;
   /** The platform pieces of background sessions of this machine. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
   /** Whether SSH requests work on this machine, the host `local`. The settings help offers the SSH setting only then. */
@@ -214,7 +218,7 @@ function sessionIndexFor(
 }
 
 /** The process ids of the background sessions of each instance. An instance with no readable home has none. */
-function backgroundLookupFor(instances: Instances): BackgroundLookup {
+export function backgroundLookupFor(instances: Instances): BackgroundLookup {
   return async (list) => {
     const targets = await Promise.all(
       list.map(async (item) => {
@@ -724,6 +728,19 @@ export function createApp(deps: Deps): Hono {
     }
   }
 
+  const instancesStore =
+    deps.instancesStore ??
+    new InstancesStore({ localName: cfg.name, registry, presence: deps.presence ?? NO_PRESENCE });
+  let instanceIndex = deps.instanceIndex;
+
+  if (!instanceIndex) {
+    instanceIndex = new InstanceIndex({ instances, background: backgroundLookupFor(instances) });
+    instanceIndex.subscribe((event) => {
+      instancesStore.set("local", event);
+    });
+    instanceIndex.start();
+  }
+
   // The node API of this machine: the host `local` for the forwarding routes.
   const localApi = instanceApi({
     cfg,
@@ -731,6 +748,7 @@ export function createApp(deps: Deps): Hono {
     dirOwner,
     sessions,
     sessionIndex,
+    instanceIndex,
     sshUsable: deps.sshUsable,
     ...(update ? { update } : {}),
     ...(cloner ? { cloner } : {}),
@@ -774,6 +792,24 @@ export function createApp(deps: Deps): Hono {
     sessionsStream({ store, viewers: beat, ...(deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {}) }),
   );
   api.route("/sessions", allSessions);
+  // A second beat loop: watching instances must not speed up the session scans.
+  const instanceBeat =
+    deps.instanceBeatLoop ??
+    createBeatLoop({
+      registry,
+      presence: deps.presence ?? NO_PRESENCE,
+      local: new WatchFlag({ target: instanceIndex, ...timerOpt }),
+      path: "/api/instance-watch",
+      ...timerOpt,
+    });
+  api.get(
+    "/instances/events",
+    instancesStream({
+      store: instancesStore,
+      viewers: instanceBeat,
+      ...(deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {}),
+    }),
+  );
   api.route("/hosts", forwarding());
 
   const ssh = () => {

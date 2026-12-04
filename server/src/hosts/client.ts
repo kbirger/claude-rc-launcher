@@ -1,6 +1,7 @@
 import { certFingerprint, signProof } from "../auth";
 import type { HubKey, ProofRequest } from "../auth";
 import type { HostConfig } from "../config";
+import { INSTANCES_READ_HEADER } from "../shared/instancesread";
 import { readSse, SseProtocolError } from "../shared/ssereader";
 import type { SseEvent } from "../shared/ssereader";
 
@@ -22,7 +23,7 @@ export interface HostClient {
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     options?: { query?: Record<string, string>; json?: unknown; timeoutMs?: number },
-  ): Promise<{ status: number; body: unknown }>;
+  ): Promise<{ status: number; body: unknown; headers?: Headers }>;
   /**
    * Opens `GET <path>` as an event stream. No body timeout. Aborting `signal` ends the iteration without an error.
    * `onActivity` runs each time bytes arrive, keepalive comments included. Breaking out of the loop closes the connection. A clean server close ends the iteration silently, so the caller
@@ -176,7 +177,9 @@ export function createHostClient(
       if (text === "") return fail("bad response", "empty body");
 
       try {
-        return { status: res.status, body: JSON.parse(text) };
+        // The headers come back only with the read time of the instance list, the one header that the hub passes on.
+        const headers = res.headers.has(INSTANCES_READ_HEADER) ? { headers: res.headers } : {};
+        return { status: res.status, body: JSON.parse(text), ...headers };
       } catch {
         return fail("bad response", "non-JSON body");
       }
