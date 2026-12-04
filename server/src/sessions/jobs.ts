@@ -2,7 +2,7 @@ import { open, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { within } from "../shared/paths";
 import { OPEN_READ_NO_FOLLOW } from "./openflags";
-import { SESSION_ID } from "./transcript";
+import { isRecord, SESSION_ID } from "./transcript";
 
 // The background jobs. Each job keeps `<home>/.claude/jobs/<folder>/state.json` with the session id of the job and, when
 // it is attached to Remote Control, `bridgeSessionId`. The instance user owns these files, so they are untrusted: the
@@ -56,19 +56,19 @@ async function* entries(dir: string): AsyncIterable<{ name: string; folder: bool
 
 const defaultFs: JobsFs = { entries, readHead, realpath: (path) => realpath(path) };
 
-/** The jobs under `home`, by session id. A missing or unreadable folder, or one that is not inside the real home, gives an empty map. */
-export async function readJobs(home: string, fs: JobsFs = defaultFs): Promise<Map<string, JobInfo>> {
-  const out = new Map<string, JobInfo>();
-  let dir: string;
-
+/** The real jobs folder, only when it is inside the real home (a link out is refused). Undefined when it cannot be resolved. */
+async function jobsDir(fs: JobsFs, home: string): Promise<string | undefined> {
   try {
     const realHome = await fs.realpath(home);
-    dir = await fs.realpath(join(home, ".claude", "jobs"));
-    if (!within(dir, realHome)) return out;
+    const dir = await fs.realpath(join(home, ".claude", "jobs"));
+    return within(dir, realHome) ? dir : undefined;
   } catch {
-    return out;
+    return undefined;
   }
+}
 
+/** The names of the job folders, at most 500. Links and files are not job folders. Undefined when the listing fails. */
+async function jobFolders(fs: JobsFs, dir: string): Promise<string[] | undefined> {
   const names: string[] = [];
 
   try {
@@ -79,25 +79,40 @@ export async function readJobs(home: string, fs: JobsFs = defaultFs): Promise<Ma
       if (++seen >= MAX_ENTRIES || names.length >= MAX_FOLDERS) break;
     }
   } catch {
-    return out;
+    return undefined;
   }
 
-  for (const name of names) {
-    try {
-      const bytes = await fs.readHead(join(dir, name, "state.json"), MAX_BYTES + 1);
-      if (bytes.length > MAX_BYTES) continue;
-      const parsed: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-      const { sessionId, bridgeSessionId } = parsed as Record<string, unknown>;
-      if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) continue;
-      const bridgeId =
-        typeof bridgeSessionId === "string" && bridgeSessionId.length > 0 && bridgeSessionId.length <= MAX_BRIDGE
-          ? bridgeSessionId
-          : undefined;
-      out.set(sessionId, bridgeId === undefined ? {} : { bridgeId });
-    } catch {
-      // a missing, bad or oversized state file: skip this job
-    }
+  return names;
+}
+
+/** The session id and the bridge id of a state file, or undefined when the file is missing, bad or too big. */
+async function jobOf(fs: JobsFs, path: string): Promise<[string, JobInfo] | undefined> {
+  try {
+    const bytes = await fs.readHead(path, MAX_BYTES + 1);
+    if (bytes.length > MAX_BYTES) return undefined;
+    const parsed: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
+    if (!isRecord(parsed)) return undefined;
+    const { sessionId, bridgeSessionId } = parsed;
+    if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return undefined;
+    const bridgeId =
+      typeof bridgeSessionId === "string" && bridgeSessionId.length > 0 && bridgeSessionId.length <= MAX_BRIDGE
+        ? bridgeSessionId
+        : undefined;
+    return [sessionId, bridgeId === undefined ? {} : { bridgeId }];
+  } catch {
+    return undefined; // a missing, bad or oversized state file: skip this job
+  }
+}
+
+/** The jobs under `home`, by session id. A missing or unreadable folder, or one that is not inside the real home, gives an empty map. */
+export async function readJobs(home: string, fs: JobsFs = defaultFs): Promise<Map<string, JobInfo>> {
+  const out = new Map<string, JobInfo>();
+  const dir = await jobsDir(fs, home);
+  if (dir === undefined) return out;
+
+  for (const name of (await jobFolders(fs, dir)) ?? []) {
+    const job = await jobOf(fs, join(dir, name, "state.json"));
+    if (job) out.set(job[0], job[1]);
   }
 
   return out;
