@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
 import SshPageHarness from "./SshPageHarness.svelte";
 import { SSH_KEY } from "./queries";
+import { sudoResult, type SudoResult } from "../sudo/result";
 
 const prf = vi.hoisted(() => ({ registerPasskey: vi.fn(), unlockWithPasskey: vi.fn() }));
 vi.mock("./prf", async (importActual) => ({ ...(await importActual<typeof import("./prf")>()), ...prf }));
@@ -89,7 +90,14 @@ const SUDO = {
 let sudoCalls: string[] = [];
 
 function showReady(
-  props: { target?: string | null; provisioner?: boolean; onclose?: () => void; canAdmin?: boolean } = {},
+  props: {
+    target?: string | null;
+    provisioner?: boolean;
+    onclose?: () => void;
+    canAdmin?: boolean;
+    sudoResult?: SudoResult;
+    ondismisssudo?: () => void;
+  } = {},
   grants: unknown[] = [],
   sudo: unknown[] = [],
 ) {
@@ -129,6 +137,20 @@ function showReady(
   open.push(() => unmount(mounted));
   return client;
 }
+
+test("a sudo result shows its text, and Dismiss calls ondismisssudo", async () => {
+  const ondismisssudo = vi.fn();
+  showReady({ sudoResult: sudoResult("approved"), ondismisssudo });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Sudo request approved. The command runs now."));
+  button("Dismiss").click();
+  expect(ondismisssudo).toHaveBeenCalledTimes(1);
+});
+
+test("a failed sudo result shows as an error", async () => {
+  showReady({ sudoResult: sudoResult("gone") });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Not approved: the session that asked is gone."));
+  expect(document.querySelector('[data-slot="alert"]')?.className).toContain("destructive");
+});
 
 test("Add target opens the wizard on the form", async () => {
   showReady();

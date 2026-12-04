@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
 import { HttpError } from "../../shared/HttpError";
-import { NOT_SET_UP } from "../hub/SudoService";
+import { GONE, NO_TICKET, NOT_SET_UP, SIGN_IN_FAILED, UNKNOWN } from "../hub/SudoService";
 import type { SudoService } from "../hub/SudoService";
 
 // The routes of sudo approval on the hub. They only parse a request, call the service and map the result.
@@ -9,7 +9,7 @@ import type { SudoService } from "../hub/SudoService";
 //   (no verifier, and the nonce only inside the `link` that Open uses, never shown as text) and
 //   `POST /requests/:id/deny` refuses one. Both need the admin role (`roles.ts`).
 // - `sudoPages` is mounted at `/sudo` of the app root. `GET /callback` is where authentik sends the browser back. It has
-//   no hub login, like `/auth`: the state of the request is the proof. `GET /open/:id` is the target of the push. It
+//   no hub login, like `/auth`: the state of the request is the proof. It redirects to the SSH page with a result code. `GET /open/:id` is the target of the push. It
 //   needs the hub login and the admin role, and redirects to the authentik link of the request.
 // Without a service (a hub with no sudo wiring) the list is empty and the other routes answer 404.
 
@@ -24,6 +24,15 @@ export interface SudoPagesOptions {
   /** The hub login, then the admin check, in this order. They guard `/open/:id` only. */
   guards: [MiddlewareHandler, MiddlewareHandler];
 }
+
+/** The result code that the callback puts in the link to the app, for each error of the service. Others are `failed`. */
+const RESULT_CODES: Record<string, string> = {
+  [NOT_SET_UP]: "off",
+  [UNKNOWN]: "ended",
+  [SIGN_IN_FAILED]: "sign-in",
+  [GONE]: "gone",
+  [NO_TICKET]: "no-ticket",
+};
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -58,10 +67,13 @@ export function sudoPages(options: SudoPagesOptions): Hono {
     // The URL holds the code: no cache, and no referrer to any other page.
     context.header("Cache-Control", "no-store");
     context.header("Referrer-Policy", "no-referrer");
-    if (!service) return context.html(page(`Not approved: ${NOT_SET_UP}`), 404);
-    const result = await service.callback(new URL(context.req.url));
-    if (result.ok) return context.html(page("Approved. The command runs now. You can close this page."));
-    return context.html(page(`Not approved: ${result.error}`), 400);
+    const result = service
+      ? await service.callback(new URL(context.req.url))
+      : { ok: false as const, error: NOT_SET_UP };
+    // Back to the access requests in the app, so that the owner does not have to go back through the authentik pages.
+    // The link holds a fixed code only: the app chooses the text, so a made-up link cannot show any other text.
+    const code = result.ok ? "approved" : (RESULT_CODES[result.error] ?? "failed");
+    return context.redirect(`/ssh?sudo=${code}`, 303);
   });
 
   app.get("/open/:id", ...options.guards, (context) => {

@@ -95,13 +95,24 @@ const as = (role: string) => ({ headers: { "x-role": role } });
 const post = (role: string) => ({ method: "POST", headers: { "x-role": role, "content-type": "application/json" } });
 
 describe("GET /sudo/callback", () => {
-  test("needs no session and answers the approved page", async () => {
+  test("needs no session and redirects to the SSH page with the approved code", async () => {
     const { app, fake } = setup();
     const res = await app.request("/sudo/callback?code=c&state=r1");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/html");
-    expect(await res.text()).toContain("Approved. The command runs now. You can close this page.");
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/ssh?sudo=approved");
     expect(fake.callbacks).toEqual(["http://localhost/sudo/callback?code=c&state=r1"]);
+  });
+
+  test.each([
+    ["unknown or finished request", "ended"],
+    ["the sign-in failed", "sign-in"],
+    ["the requester is gone", "gone"],
+    ["the node did not take the ticket", "no-ticket"],
+  ])("the error %p gives the code %p", async (error, code) => {
+    const { app } = setup({ result: { ok: false, error } });
+    const res = await app.request("/sudo/callback?code=c&state=r1");
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(`/ssh?sudo=${code}`);
   });
 
   test("never caches and sends no referrer", async () => {
@@ -111,20 +122,18 @@ describe("GET /sudo/callback", () => {
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");
   });
 
-  test("a failure answers 400 and escapes the error", async () => {
+  test("any other error gives the fixed code failed, never its text", async () => {
     const { app } = setup({ result: { ok: false, error: '<script>alert(1)</script> & "q"' } });
     const res = await app.request("/sudo/callback?code=c&state=r1");
-    expect(res.status).toBe(400);
-    const html = await res.text();
-    expect(html).toContain("Not approved: ");
-    expect(html).not.toContain("<script>");
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;q&quot;");
+    expect(res.headers.get("location")).toBe("/ssh?sudo=failed");
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
-  test("answers 404 when the hub has no sudo service", async () => {
+  test("gives the code off when the hub has no sudo service", async () => {
     const { bare } = setup();
-    expect((await bare.request("/sudo/callback?code=c&state=r1")).status).toBe(404);
+    const res = await bare.request("/sudo/callback?code=c&state=r1");
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/ssh?sudo=off");
   });
 });
 
