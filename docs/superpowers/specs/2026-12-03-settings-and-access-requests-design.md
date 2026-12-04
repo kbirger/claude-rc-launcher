@@ -1,6 +1,6 @@
 # Settings page and Access requests page
 
-Status: waiting for the approval of the owner.
+Status: approved by the owner on 2026-12-03.
 
 ## Source
 
