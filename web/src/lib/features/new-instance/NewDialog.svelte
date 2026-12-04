@@ -208,9 +208,9 @@
         {host}
         parent={model.listing.path}
         user={model.chosenUser}
-        oncloned={model.cloned}
-        onclose={model.closeClone}
-        onbusy={model.setCloneBusy}
+        oncloned={(path) => model.cloned(path)}
+        onclose={() => model.closeClone()}
+        onbusy={(busy) => model.setCloneBusy(busy)}
         canSignIn={canSignInGitHub}
       />
     {:else}
