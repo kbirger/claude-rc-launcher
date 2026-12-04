@@ -26,16 +26,26 @@ export async function resolveWithinRoots(input: string, roots: string[]): Promis
   if (CONTROL.test(input)) throw new PathError(400, "invalid characters in path");
   if (!isAbsolute(input)) throw new PathError(400, "path must be absolute");
 
-  let real: string;
+  const real = await realPathOf(input);
+  const realRoots = await realRootsOf(roots);
+  if (!realRoots.some((realRoot) => within(real, realRoot))) throw new PathError(403, "path outside allowed roots");
+  await requireDirectory(real);
+  return real;
+}
 
+/** The real path of an absolute path. A path that is not there is a 404, and any other failure is a 400. */
+async function realPathOf(input: string): Promise<string> {
   try {
-    real = await realpath(resolve(input));
+    return await realpath(resolve(input));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") throw new PathError(404, "path not found");
     throw new PathError(400, "path not accessible");
   }
+}
 
+/** The real paths of the roots that can be resolved. A root that cannot is left out. */
+async function realRootsOf(roots: string[]): Promise<string[]> {
   const realRoots: string[] = [];
 
   for (const root of roots) {
@@ -46,8 +56,10 @@ export async function resolveWithinRoots(input: string, roots: string[]): Promis
     }
   }
 
-  if (!realRoots.some((realRoot) => within(real, realRoot))) throw new PathError(403, "path outside allowed roots");
+  return realRoots;
+}
 
+async function requireDirectory(real: string): Promise<void> {
   let st;
 
   try {
@@ -57,7 +69,6 @@ export async function resolveWithinRoots(input: string, roots: string[]): Promis
   }
 
   if (!st.isDirectory()) throw new PathError(400, "not a directory");
-  return real;
 }
 
 /** Pseudo file systems of the node itself: reading there shows its memory, environment and devices. */
