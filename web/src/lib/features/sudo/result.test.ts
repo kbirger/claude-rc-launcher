@@ -2,14 +2,14 @@ import { expect, test } from "vitest";
 import { sudoResult } from "./result";
 
 test("approved is a success", () => {
-  expect(sudoResult("approved")).toEqual({ ok: true, text: "Sudo request approved. The command runs now." });
+  expect(sudoResult("approved")).toEqual({ ok: true, text: "Request approved: The command will now run." });
 });
 
 test("each failure code has a fixed text", () => {
   for (const code of ["ended", "sign-in", "gone", "no-ticket", "off", "failed"]) {
     const result = sudoResult(code);
     expect(result?.ok).toBe(false);
-    expect(result?.text).toMatch(/^Not approved: /);
+    expect(result?.text).toMatch(/^Request not approved: /);
   }
 });
 

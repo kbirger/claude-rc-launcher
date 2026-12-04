@@ -141,14 +141,18 @@ function showReady(
 test("a sudo result shows its text, and Dismiss calls ondismisssudo", async () => {
   const ondismisssudo = vi.fn();
   showReady({ sudoResult: sudoResult("approved"), ondismisssudo });
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Sudo request approved. The command runs now."));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Request approved: The command will now run."));
   button("Dismiss").click();
   expect(ondismisssudo).toHaveBeenCalledTimes(1);
 });
 
 test("a failed sudo result shows as an error", async () => {
   showReady({ sudoResult: sudoResult("gone") });
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Not approved: the session that asked is gone."));
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain(
+      "Request not approved: The requesting session has ended or is missing.",
+    ),
+  );
   expect(document.querySelector('[data-slot="alert"]')?.className).toContain("destructive");
 });
 
