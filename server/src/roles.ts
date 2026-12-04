@@ -161,6 +161,7 @@ const RULES: Rule[] = [
     "/hosts/:host/instances/:id/sessions",
     "/sessions",
     "/sessions/events",
+    "/instances/events",
     "/hosts/:host/sessions",
     "/hosts/:host/users",
     "/hosts/:host/clone/:id",

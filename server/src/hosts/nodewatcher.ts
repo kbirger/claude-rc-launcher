@@ -1,3 +1,4 @@
+import type { InstancesPayload } from "../instances";
 import type { SessionsPayload } from "../sessions";
 import type { Presence } from "../shared/presence";
 import { isObject } from "../shared/requests";
@@ -54,6 +55,14 @@ function asSessions(value: unknown): SessionsPayload | undefined {
     : undefined;
 }
 
+function asInstances(value: unknown): InstancesPayload | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  return isStr(record.scannedAt) && Array.isArray(record.instances)
+    ? (record as unknown as InstancesPayload)
+    : undefined;
+}
+
 function parse(data: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(data);
@@ -74,6 +83,8 @@ export function createNodeWatchers(options: {
   onPresence(presence: Presence): void;
   onStep(host: string, stepEvent: StepEvent): void;
   onSessions?(host: string, payload: SessionsPayload): void;
+  /** The instance list of a node. `undefined` means that the node is too old to send one. */
+  onInstances?(host: string, payload: InstancesPayload | undefined): void;
   /** Every event of the node whose name starts with `ssh.`, with its parsed data. */
   onSsh?(host: string, event: string, data: Record<string, unknown>): void;
   /** Every event of the node whose name starts with `sudo.`, with its parsed data. */
@@ -279,6 +290,13 @@ export function createNodeWatchers(options: {
             publish("online", isStr(snap.version) ? { version: snap.version.slice(0, MAX_VERSION) } : {});
             const list = asSessions(snap.sessions);
             if (list) safe(() => options.onSessions?.(id, list));
+            // A node of this version sends the field, with null before its first scan.
+            const instances = asInstances(snap.instances);
+            if (!("instances" in snap)) safe(() => options.onInstances?.(id, undefined));
+            else if (instances) safe(() => options.onInstances?.(id, instances));
+          } else if (ev.event === "instances") {
+            const instances = asInstances(parse(ev.data));
+            if (instances) safe(() => options.onInstances?.(id, instances));
           } else if (ev.event === "log") {
             const record = parse(ev.data);
             if (!record || !isStr(record.line)) continue;

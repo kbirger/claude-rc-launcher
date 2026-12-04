@@ -23,8 +23,11 @@ export function createBeatLoop(options: {
   local: { beat(): void };
   intervalMs?: number;
   timers?: Timers;
+  /** The heartbeat route of the nodes. */
+  path?: string;
 }): BeatLoop {
   const every = options.intervalMs ?? BEAT_MS;
+  const path = options.path ?? "/api/sessions/watch";
   const timers = options.timers ?? realTimers;
   let count = 0;
   let handle: unknown;
@@ -37,7 +40,7 @@ export function createBeatLoop(options: {
     // A failed call is ignored: the next beat tries again.
     try {
       void Promise.resolve(
-        entry.client.call("POST", "/api/sessions/watch", { json: {}, timeoutMs: CALL_TIMEOUT_MS }),
+        entry.client.call("POST", path, { json: {}, timeoutMs: CALL_TIMEOUT_MS }),
       ).catch(() => {});
     } catch {}
   };

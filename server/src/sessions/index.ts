@@ -13,3 +13,4 @@ export { parseRuleEdit } from "./requests";
 export type { SessionsEvent, SessionsPayload } from "./SessionIndex";
 export { backgroundPids } from "./backgroundpids";
 export type { BackgroundTargetFolder } from "./backgroundpids";
+export type { BeatLoop } from "./beat";

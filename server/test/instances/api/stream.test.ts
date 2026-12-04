@@ -1,0 +1,27 @@
+import { Hono } from "hono";
+import { expect, test } from "bun:test";
+import { instancesStream } from "../../../src/instances/api/stream";
+import type { InstanceStoreChange } from "../../../src/instances/InstancesStore";
+
+test("the stream sends a snapshot, then a host event, and releases the viewer at close", async () => {
+  let emit = (_change: InstanceStoreChange) => {};
+  const viewers = { open: 0 };
+  const app = new Hono();
+  app.get(
+    "/",
+    instancesStream({
+      store: { answer: () => ({ hosts: [] }), subscribe: (fn) => ((emit = fn), () => {}) },
+      viewers: { opened: () => void viewers.open++, closed: () => void viewers.open-- },
+    }),
+  );
+  const res = await app.request("/");
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const read = async () => new TextDecoder().decode((await reader.read()).value);
+  expect(await read()).toContain('event: snapshot\ndata: {"hosts":[]}');
+  expect(viewers.open).toBe(1);
+  emit({ type: "host", part: { host: { id: "pi", name: "Pi", status: "loading" }, instances: [] } });
+  expect(await read()).toContain("event: host");
+  await reader.cancel();
+  await Bun.sleep(10);
+  expect(viewers.open).toBe(0);
+});
