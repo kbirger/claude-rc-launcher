@@ -7,14 +7,10 @@ import {
   instanceId,
   isValidName,
   isValidPatch,
-  PROBE_INTERVAL_MS,
   REFUSED_EXIT_CODE,
   repoKind,
   sameSettings,
-  SETTLE_MS,
   settingsFromArgs,
-  settleReason,
-  waitSettled,
 } from "../../instances";
 import type {
   BackgroundProcess,
@@ -41,6 +37,8 @@ import type { MemoryReads } from "./memory";
 import { fileTrust } from "./trust";
 import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
 import type { RunAs } from "./unit";
+import { UnitReplacement } from "./UnitReplacement";
+import type { UnitControl } from "./UnitReplacement";
 import { passwdDirectory } from "./users";
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */
@@ -102,6 +100,15 @@ function parseUnixTimestamp(text: string | undefined): string | null {
 }
 
 const MEMORY_SHOW_TIMEOUT_MS = 2000;
+
+/** The unit text for the arguments. A value that the unit cannot hold is 400. */
+function renderUnitOrRefuse(...args: Parameters<typeof renderUnit>): string {
+  try {
+    return renderUnit(...args);
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : "invalid unit");
+  }
+}
 
 export class LinuxInstances implements Instances {
   /** In-flight ids, with the user of an in-flight start when known (for the 409 message). */
@@ -490,16 +497,7 @@ export class LinuxInstances implements Instances {
     scope: "system" | "user";
   }> {
     if (typeof id !== "string" || !ID_RE.test(id)) throw new HttpError(404, "instance not found");
-    let content: string;
-
-    try {
-      content = await readFile(this.file(id), "utf8");
-    } catch {
-      throw new HttpError(404, "instance not found");
-    }
-
-    const managed = parseManaged(content);
-    if (!managed) throw new HttpError(404, "instance not found");
+    const { content, managed } = await this.readManagedUnit(id);
     let target: Target;
 
     try {
@@ -525,6 +523,11 @@ export class LinuxInstances implements Instances {
   /** Validate id and require an existing managed unit file; otherwise 400/404. Runner is never touched. */
   private async requireManaged(id: string): Promise<void> {
     if (typeof id !== "string" || !ID_RE.test(id)) throw new HttpError(404, "instance not found");
+    await this.readManagedUnit(id);
+  }
+
+  /** The text and the folder of the managed unit of the id (already checked). A missing or foreign file is 404. */
+  private async readManagedUnit(id: string): Promise<{ content: string; managed: { path: string } }> {
     let content: string;
 
     try {
@@ -533,7 +536,9 @@ export class LinuxInstances implements Instances {
       throw new HttpError(404, "instance not found");
     }
 
-    if (!parseManaged(content)) throw new HttpError(404, "instance not found");
+    const managed = parseManaged(content);
+    if (!managed) throw new HttpError(404, "instance not found");
+    return { content, managed };
   }
 
   async list(): Promise<Instance[]> {
@@ -647,13 +652,7 @@ export class LinuxInstances implements Instances {
     this.inflight.set(id, unitUser);
 
     try {
-      let content: string;
-
-      try {
-        content = renderUnit(this.cfg, real, name, target.runAs, settings);
-      } catch (error) {
-        throw new HttpError(400, error instanceof Error ? error.message : "invalid unit");
-      }
+      const content = renderUnitOrRefuse(this.cfg, real, name, target.runAs, settings);
 
       // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
       if (
@@ -812,84 +811,36 @@ export class LinuxInstances implements Instances {
     this.inflight.set(id, undefined);
 
     try {
-      if (!isValidPatch(patch)) throw new HttpError(400, "invalid settings");
-      const file = this.file(id);
-      let old: string;
-
-      try {
-        old = await readFile(file, "utf8");
-      } catch {
-        throw new HttpError(404, "instance not found");
-      }
-
-      const managed = parseManaged(old);
-      if (!managed) throw new HttpError(404, "instance not found");
-      const previous = parseUnitSettings(old);
-      const next: InstanceSettings = { ...previous, ...definedFields(patch) };
-      // Nothing changes, so there is nothing to apply later: the answer is applied true.
-      if (sameSettings(previous, next))
-        return { instance: await this.describeManaged(id, old), previous, applied: true };
-      await this.checkWorktree(patch, managed.path);
-      const target = await this.target(parseUnitUser(old) ?? undefined);
-      let content: string;
-
-      try {
-        content = renderUnit(this.cfg, managed.path, nameFromUnit(old), target.runAs, next);
-      } catch (error) {
-        throw new HttpError(400, error instanceof Error ? error.message : "invalid unit");
-      }
-
-      const unit = unitName(id);
-      const paused = await this.isPaused(id);
-
-      try {
-        await this.replaceFile(file, content);
-      } catch (error) {
-        throw new HttpError(500, `failed to write ${unit}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-
-      let failure: { code: "settings_refused" | "settings_failed"; reason: string } | undefined;
-      const reload = await this.sysctl(["daemon-reload"]);
-      // A paused instance is not restarted. The new settings apply when the user resumes it.
-      const runResult = reload.code === 0 && !paused ? await this.sysctl(["restart", unit]) : reload;
-
-      if (runResult.code !== 0) {
-        const what = reload.code !== 0 ? "daemon-reload failed" : `failed to restart ${unit}`;
-        failure = { code: "settings_failed", reason: `${what}: ${runResult.stderr.trim()}` };
-      } else if (!paused) {
-        const settled = await waitSettled(() => this.probe(id), {
-          timeoutMs: SETTLE_MS,
-          intervalMs: PROBE_INTERVAL_MS,
-          sleep: this.sleep,
-        });
-        if (settled !== "ok")
-          failure = {
-            code: settled === "refused" ? "settings_refused" : "settings_failed",
-            reason: settleReason(settled),
-          };
-      }
-
-      if (!failure) return { instance: await this.describeManaged(id, content), previous, applied: !paused };
-
-      // Undo: the old bytes go back, and the unit restarts with them.
-      const undoFailed = (why: string) =>
-        new HttpError(500, `${failure.reason}. The undo also failed: ${why}`, { code: "undo_failed" });
-
-      try {
-        await this.replaceFile(file, old);
-      } catch (error) {
-        throw undoFailed(`failed to write ${unit}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-
-      const reload2 = await this.sysctl(["daemon-reload"]);
-      if (reload2.code !== 0) throw undoFailed(`daemon-reload failed: ${reload2.stderr.trim()}`);
-      const r2 = paused ? reload2 : await this.sysctl(["restart", unit]);
-      if (r2.code !== 0) throw undoFailed(`failed to restart ${unit}: ${r2.stderr.trim()}`);
-      throw new HttpError(409, failure.reason, { code: failure.code, settings: previous });
+      return await this.changeSettings(id, patch);
     } finally {
       this.inflight.delete(id);
       release();
     }
+  }
+
+  /** The change of one instance. The caller holds the change lock and the in-flight mark of the id. */
+  private async changeSettings(id: string, patch: SettingsPatch): Promise<UpdateResult> {
+    if (!isValidPatch(patch)) throw new HttpError(400, "invalid settings");
+    const { content: old, managed } = await this.readManagedUnit(id);
+    const previous = parseUnitSettings(old);
+    const next: InstanceSettings = { ...previous, ...definedFields(patch) };
+    // Nothing changes, so there is nothing to apply later: the answer is applied true.
+    if (sameSettings(previous, next)) return { instance: await this.describeManaged(id, old), previous, applied: true };
+    await this.checkWorktree(patch, managed.path);
+    const target = await this.target(parseUnitUser(old) ?? undefined);
+    const content = renderUnitOrRefuse(this.cfg, managed.path, nameFromUnit(old), target.runAs, next);
+    const paused = await this.isPaused(id);
+    await new UnitReplacement(this.unitControl(), id, this.file(id)).replace({ content, old, paused, previous });
+    return { instance: await this.describeManaged(id, content), previous, applied: !paused };
+  }
+
+  private unitControl(): UnitControl {
+    return {
+      systemctl: (args) => this.sysctl(args),
+      replaceFile: (file, content) => this.replaceFile(file, content),
+      probe: (id) => this.probe(id),
+      sleep: this.sleep,
+    };
   }
 
   private async change(id: string, args: string[], verb: string): Promise<void> {
