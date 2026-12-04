@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
 import { SSH_KEY } from "../ssh/queries";
+import { sudoResult, type SudoResult } from "../sudo/result";
 import AccessPageHarness from "./AccessPageHarness.svelte";
 
 const GRANT = {
@@ -55,11 +56,11 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function show(canAdmin = true) {
+function show(canAdmin = true, extra: { sudoResult?: SudoResult; ondismisssudo?: () => void } = {}) {
   const client = createQueryClient();
   const target = document.createElement("div");
   document.body.append(target);
-  const mounted = mount(AccessPageHarness, { target, props: { client, canAdmin } });
+  const mounted = mount(AccessPageHarness, { target, props: { client, canAdmin, ...extra } });
   open.push(() => unmount(mounted));
   return client;
 }
@@ -103,4 +104,20 @@ test("without SSH setup, the sudo requests show with a link to set it up", async
   const link = [...document.querySelectorAll("a")].find((item) => item.textContent?.trim() === "Set up SSH access")!;
   expect(link.getAttribute("href")).toBe("/settings/ssh");
   expect(document.querySelector("[data-grant]")).toBeNull();
+});
+
+test("a sudo result shows its text, and Dismiss calls ondismisssudo", async () => {
+  const ondismisssudo = vi.fn();
+  show(true, { sudoResult: sudoResult("approved")!, ondismisssudo });
+  await vi.waitFor(() => expect(text()).toContain("Request approved: The command will now run."));
+  button("Dismiss").click();
+  expect(ondismisssudo).toHaveBeenCalledTimes(1);
+});
+
+test("a failed sudo result shows as an error", async () => {
+  show(true, { sudoResult: sudoResult("gone")! });
+  await vi.waitFor(() =>
+    expect(text()).toContain("Request not approved: The requesting session has ended or is missing."),
+  );
+  expect(document.querySelector('[data-slot="alert"]')?.className).toContain("destructive");
 });

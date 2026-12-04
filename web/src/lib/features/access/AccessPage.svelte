@@ -5,11 +5,20 @@
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApproveSheet, GrantList, statusQuery, type Grant } from "../ssh";
-  import { SudoRequestList } from "../sudo";
+  import { SudoRequestList, type SudoResult } from "../sudo";
 
   // The requests that wait for the owner: sudo (admin only) and SSH, with the active SSH grants. A sudo request needs no
   // SSH setup. The approval sheet is outside the status branches, so that a failed refetch cannot unmount it.
-  let { canAdmin }: { canAdmin: boolean } = $props();
+  let {
+    canAdmin,
+    sudoResult,
+    ondismisssudo,
+  }: {
+    canAdmin: boolean;
+    /** The result of a sudo approval, after the hub's callback sent the browser back here. */
+    sudoResult?: SudoResult | undefined;
+    ondismisssudo?: () => void;
+  } = $props();
 
   const status = createQuery(() => statusQuery());
   // The grant as it was when the owner opened its approval.
@@ -17,6 +26,16 @@
 </script>
 
 <h2 class="font-heading mb-3 text-lg font-bold">Access requests</h2>
+{#if sudoResult}
+  <Alert.Root class="mb-3" variant={sudoResult.ok ? "default" : "destructive"} role="status">
+    <Alert.Description class="flex flex-wrap items-center justify-between gap-3">
+      <span>{sudoResult.text}</span>
+      {#if ondismisssudo}
+        <Button variant="outline" size="touch" onclick={ondismisssudo}>Dismiss</Button>
+      {/if}
+    </Alert.Description>
+  </Alert.Root>
+{/if}
 {#if canAdmin}
   <SudoRequestList />
 {/if}

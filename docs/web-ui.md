@@ -470,7 +470,7 @@ The Nodes page shows one card for each host:
 
 An admin sees the entry Access requests in the menu. A badge on the entry counts the SSH and sudo requests that wait for you. The menu reads them every 15 seconds.
 
-An admin first sees the card Sudo requests, only while a sudo request waits. Each row shows the node, the instance, the reason and the time left. Open goes to the authentik page, where you read the command and approve it. The page never shows the command. Deny ends the request. The notification of a sudo request has the same Open and Deny buttons.
+An admin first sees the card Sudo requests, only while a sudo request waits. Each row shows the node, the instance, the reason and the time left. Open goes to the authentik page, where you read the command and approve it. The page never shows the command. After you answer on the authentik page, authentik sends you back to Access requests, which shows the result at the top, for example `Request approved: The command will now run.` Dismiss hides it. Deny ends the request. The notification of a sudo request has the same Open and Deny buttons.
 
 Below the card, under SSH requests, each SSH request shows the target, the node, the instance and the time. A pending request has Approve and Deny buttons. An active grant has a Revoke button. While the page is open, the SSH requests refresh every 5 seconds. The Sudo requests card refreshes every 5 seconds while it shows a request. If SSH access is not set up, the page shows a button that opens the setup.
 

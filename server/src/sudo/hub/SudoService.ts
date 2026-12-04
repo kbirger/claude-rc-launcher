@@ -25,9 +25,10 @@ const NAMES_TIMEOUT_MS = 3000;
 
 export const NOT_SET_UP = "sudo approval is not set up on the hub";
 const NOT_VALID = "the request is not valid";
-const UNKNOWN = "unknown or finished request";
-const GONE = "the requester is gone";
-const NO_TICKET = "the node did not take the ticket";
+export const UNKNOWN = "unknown or finished request";
+export const SIGN_IN_FAILED = "the sign-in failed";
+export const GONE = "the requester is gone";
+export const NO_TICKET = "the node did not take the ticket";
 
 /** `authorizationCodeGrant` of openid-client, narrowed to what the service needs. Tests give a fake. */
 export type SudoExchange = (
@@ -162,8 +163,8 @@ export class SudoService {
     }
 
     if (!token) {
-      await this.end(entry, "the sign-in failed");
-      return { ok: false, error: "the sign-in failed" };
+      await this.end(entry, SIGN_IN_FAILED);
+      return { ok: false, error: SIGN_IN_FAILED };
     }
 
     if (!this.pending.get(state)) return { ok: false, error: UNKNOWN };
