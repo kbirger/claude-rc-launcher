@@ -1156,3 +1156,76 @@ describe("createNodeWatchers instances", () => {
     expect(got).toEqual([undefined]);
   });
 });
+
+describe("createNodeWatchers replay memory and unknown events", () => {
+  test("two identical lines that the node replays are each matched once, a third is new", async () => {
+    const rig = setup();
+    await flush();
+    let conn = rig.nodes.nas.last;
+    conn.snapshot();
+    conn.push("log", { line: "same", at: "t1" });
+    conn.push("log", { line: "same", at: "t1" });
+    conn.close();
+    await flush();
+    await rig.clock.advance(1_000);
+    conn = rig.nodes.nas.last;
+    conn.snapshot();
+    conn.push("log", { line: "same", at: "t1" });
+    conn.push("log", { line: "same", at: "t1" });
+    conn.push("log", { line: "same", at: "t1" });
+    await flush();
+    expect(rig.log.get("nas").map((entry) => entry.line)).toEqual(["same", "same", "same"]);
+  });
+
+  test("the hub remembers 200 lines for the replay match, so the oldest one is added again", async () => {
+    const rig = setup();
+    await flush();
+    let conn = rig.nodes.nas.last;
+    conn.snapshot();
+    for (let index = 0; index < 201; index++) conn.push("log", { line: `line ${index}`, at: "t" });
+    await flush();
+    expect(rig.log.get("nas").at(-1)?.line).toBe("line 200");
+    conn.close();
+    await flush();
+    await rig.clock.advance(1_000);
+    conn = rig.nodes.nas.last;
+    conn.snapshot();
+    for (let index = 0; index < 201; index++) conn.push("log", { line: `line ${index}`, at: "t" });
+    await flush();
+    expect(rig.log.get("nas").at(-1)?.line).toBe("line 0");
+  });
+
+  test("an unknown event and an instances event with a bad shape are ignored and the stream stays up", async () => {
+    const got: unknown[] = [];
+    const rig = setup(["nas"], { onInstances: (_host, payload) => void got.push(payload) });
+    await flush();
+    const conn = rig.nodes.nas.last;
+    conn.push("snapshot", { version: "1", update: null, instances: null });
+    conn.push("whatever", { value: 1 });
+    conn.push("instances", { scannedAt: 5, instances: [] });
+    conn.push("instances", null);
+    conn.push("ssh.thing", null);
+    await flush();
+    expect(got).toEqual([]);
+    expect(rig.statuses()).toEqual(["online"]);
+    expect(rig.nodes.nas.conns.length).toBe(1);
+  });
+
+  test("a snapshot clears the restart window, so a later drop starts a new 90 second window", async () => {
+    const rig = setup();
+    await flush();
+    rig.nodes.nas.last.snapshot();
+    rig.nodes.nas.last.push("step", { step: "restarting" });
+    rig.nodes.nas.last.close();
+    await flush();
+    await rig.clock.advance(60_000);
+    rig.nodes.nas.last.snapshot("1.0.0", { step: "restarting" });
+    await flush();
+    rig.nodes.nas.last.close();
+    await flush();
+    await rig.clock.advance(80_000);
+    expect(rig.statuses()).toEqual(["online", "restarting", "online", "restarting"]);
+    await rig.clock.advance(20_000);
+    expect(rig.statuses().at(-1)).toBe("offline");
+  });
+});
