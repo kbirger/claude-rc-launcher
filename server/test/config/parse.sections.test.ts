@@ -759,6 +759,12 @@ describe("parseConfig: [[hosts]]", () => {
     expect(failure(hosts(host({ auth: { type: "hub_key", other: 1 } })))).toBe(list("unknown key hosts[0].auth.other"));
   });
 
+  test("a secret_file without a type is an unknown key, because no type reads it", () => {
+    expect(failure(hosts(host({ auth: { secret_file: "x" } })))).toBe(
+      list("hosts[0].auth.type is required", "unknown key hosts[0].auth.secret_file"),
+    );
+  });
+
   test("a key that is not known is named", () => {
     expect(failure(hosts(host({ bogus: 1 })))).toBe(list("unknown key hosts[0].bogus"));
   });

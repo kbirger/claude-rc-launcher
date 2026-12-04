@@ -1,12 +1,13 @@
-import { X509Certificate } from "node:crypto";
 import os from "node:os";
 import type { RoleSettings } from "../roles";
-import { HOST_ID_RE } from "../shared/hostid";
 import { checkUrl } from "./checkurl";
+import { parseHosts } from "./hosts";
 import { InstanceParser } from "./InstanceParser";
 import { parseNode } from "./node";
 import { isAbs, isObject, Tbl } from "./Tbl";
 import { parseUserAuth } from "./userauth";
+
+export { hostUrlProblem } from "./hosts";
 
 export type HostAuth = { type: "hub_key" } | { type: "secret"; secret: string };
 export interface HostConfig {
@@ -112,21 +113,32 @@ export interface ConfigIo {
   readFile(path: string, kind: "secret" | "public"): string;
 }
 
-function parseCliAuth(tbl: Tbl): CliAuthSettings | undefined {
-  const ca = tbl.table("cli_auth");
-  if (!ca) return undefined;
-  const oi = ca.table("oidc");
-  if (!oi) tbl.problems.push("cli_auth.oidc is required");
-  const allowInsecure = oi?.bool("allow_insecure") ?? false;
-  const issuer = oi?.str("issuer", { req: true });
-  const clientId = oi?.str("client_id", { req: true });
-  const jwksUrl = oi?.str("jwks_url", { req: true });
-  if (oi && issuer)
-    checkUrl(oi, "issuer", issuer, { allowInsecure, hint: ", or when cli_auth.oidc.allow_insecure = true is set" });
-  if (oi && jwksUrl) checkUrl(oi, "jwks_url", jwksUrl);
-  oi?.finish();
-  ca.finish();
+/** The `[cli_auth.oidc]` table: the public client of the command-line client. A missing table is a problem. */
+function readCliOidc(cliAuth: Tbl): CliAuthSettings | undefined {
+  const table = cliAuth.table("oidc");
+
+  if (!table) {
+    cliAuth.problems.push("cli_auth.oidc is required");
+    return undefined;
+  }
+
+  const allowInsecure = table.bool("allow_insecure") ?? false;
+  const issuer = table.str("issuer", { req: true });
+  const clientId = table.str("client_id", { req: true });
+  const jwksUrl = table.str("jwks_url", { req: true });
+  if (issuer)
+    checkUrl(table, "issuer", issuer, { allowInsecure, hint: ", or when cli_auth.oidc.allow_insecure = true is set" });
+  if (jwksUrl) checkUrl(table, "jwks_url", jwksUrl);
+  table.finish();
   return issuer && clientId && jwksUrl ? { issuer, clientId, jwksUrl } : undefined;
+}
+
+function parseCliAuth(tbl: Tbl): CliAuthSettings | undefined {
+  const cliAuth = tbl.table("cli_auth");
+  if (!cliAuth) return undefined;
+  const settings = readCliOidc(cliAuth);
+  cliAuth.finish();
+  return settings;
 }
 
 function parseSudo(tbl: Tbl): SudoSettings | undefined {
@@ -140,6 +152,14 @@ function parseSudo(tbl: Tbl): SudoSettings | undefined {
   return issuer && clientId && clientSecret ? { issuer, clientId, clientSecret } : undefined;
 }
 
+/** An absolute path from the file, or `undefined` with a problem when the value is a path that is not absolute. */
+function checkedAbsolute(table: Tbl, key: string, value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (isAbs(value)) return value;
+  table.problems.push(`${table.path(key)} must be an absolute path: ${value}`);
+  return undefined;
+}
+
 function parseAuthentikBlueprint(tbl: Tbl): AuthentikBlueprintSettings | undefined {
   const table = tbl.table("authentik_blueprint");
   if (!table) return undefined;
@@ -148,110 +168,13 @@ function parseAuthentikBlueprint(tbl: Tbl): AuthentikBlueprintSettings | undefin
   // The token file is not read here. A missing or unreadable file must not stop the agent: the update step reads it
   // and reports the reason in its own result.
   const tokenFile = table.str("token_file", { req: true });
-  if (folder && !isAbs(folder)) table.problems.push(`${table.path("folder")} must be an absolute path: ${folder}`);
-  if (tokenFile && !isAbs(tokenFile))
-    table.problems.push(`${table.path("token_file")} must be an absolute path: ${tokenFile}`);
+  const absoluteFolder = checkedAbsolute(table, "folder", folder);
+  const absoluteTokenFile = checkedAbsolute(table, "token_file", tokenFile);
   if (url) checkUrl(table, "url", url);
   table.finish();
-  return folder && isAbs(folder) && url && tokenFile && isAbs(tokenFile) ? { folder, url, tokenFile } : undefined;
-}
-
-/** `undefined` when `url` is an https origin without a path, query, fragment or credentials. */
-export function hostUrlProblem(url: string): string | undefined {
-  let parsedUrl: URL;
-
-  try {
-    parsedUrl = new URL(url);
-  } catch {
-    return `is not a valid URL: ${url}`;
-  }
-
-  if (
-    parsedUrl.protocol !== "https:" ||
-    parsedUrl.pathname !== "/" ||
-    parsedUrl.search ||
-    parsedUrl.hash ||
-    parsedUrl.username ||
-    parsedUrl.password ||
-    url.replace(/\/$/, "").split("/").length > 3
-  ) {
-    return "must be an https:// origin without a path (e.g. https://10.0.0.5:8443)";
-  }
-
-  return undefined;
-}
-
-function parseHosts(tbl: Tbl): HostConfig[] {
-  const out: HostConfig[] = [];
-  const seen = new Set<string>();
-
-  for (const hostTable of tbl.tables("hosts") ?? []) {
-    const id = hostTable.str("id", { req: true });
-
-    if (id !== undefined) {
-      if (id === "local") tbl.problems.push(`${hostTable.path("id")}: "local" is reserved for this host`);
-      else if (!HOST_ID_RE.test(id)) tbl.problems.push(`${hostTable.path("id")} must match ${HOST_ID_RE.source}`);
-      else if (seen.has(id)) tbl.problems.push(`${hostTable.path("id")}: duplicate host id ${id}`);
-      seen.add(id);
-    }
-
-    const name = hostTable.str("name") ?? id ?? "";
-    const url = hostTable.str("url", { req: true });
-
-    if (url !== undefined) {
-      const problem = hostUrlProblem(url);
-      if (problem) tbl.problems.push(`${hostTable.path("url")} ${problem}`);
-    }
-
-    const ca = hostTable.file("ca_file", "public", { req: true });
-
-    if (ca !== undefined) {
-      try {
-        new X509Certificate(ca);
-      } catch {
-        tbl.problems.push(
-          `${hostTable.path("ca_file")} is not a valid PEM certificate (copy the node's node-cert.pem)`,
-        );
-      }
-    }
-
-    const serverName = hostTable.str("server_name");
-    let auth: HostConfig["auth"] | undefined;
-    const authTable = hostTable.table("auth");
-
-    if (!authTable) tbl.problems.push(`${hostTable.path("auth")} is required`);
-    else {
-      const type = authTable.str("type", { req: true });
-
-      if (type === "hub_key") {
-        auth = { type: "hub_key" };
-        if (authTable.has("secret_file"))
-          tbl.problems.push(`${authTable.path("secret_file")} is only for type = "secret"`);
-        authTable.skip("secret_file");
-      } else if (type === "secret") {
-        const secret = authTable.file("secret_file", "secret", { req: true });
-        if (secret !== undefined) auth = { type: "secret", secret };
-      } else if (type === "oidc") {
-        tbl.problems.push(
-          `${authTable.path("type")} = "oidc" was replaced by "hub_key" (the hub signs each request with its own key)`,
-        );
-        authTable.skip("secret_file");
-      } else if (type !== undefined) {
-        tbl.problems.push(`${authTable.path("type")} must be "hub_key" or "secret"`);
-        authTable.skip("secret_file");
-      }
-
-      authTable.finish();
-    }
-
-    hostTable.finish();
-
-    if (id !== undefined && url !== undefined && ca !== undefined && auth) {
-      out.push({ id, name, url, ca, ...(serverName ? { serverName } : {}), auth });
-    }
-  }
-
-  return out;
+  return absoluteFolder && url && absoluteTokenFile
+    ? { folder: absoluteFolder, url, tokenFile: absoluteTokenFile }
+    : undefined;
 }
 
 /** The state folder of a hub. A hub runs on Linux only, so this value does not depend on the platform defaults. */

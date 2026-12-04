@@ -19,40 +19,52 @@ const DEFAULT_SESSION_TTL_HOURS = 12;
 const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const MIN_SESSION_SECRET_LENGTH = 32;
 
-/** Reads `default_role`, `role_claim`, `role_scope` and `[role_map]` of `user_auth`. */
+/** `default_role`: the role of a user that the role claim does not name. */
+function readDefaultRole(ua: Tbl): RoleSettings["defaultRole"] {
+  const value = ua.str("default_role");
+  if (value === undefined) return DEFAULT_ROLES.defaultRole;
+  if (isRole(value)) return value;
+  ua.problems.push(`user_auth.default_role must be "read", "write" or "admin" (got ${JSON.stringify(value)})`);
+  return DEFAULT_ROLES.defaultRole;
+}
+
+/** `role_scope`: an empty string turns the extra scope off, so this key reads the raw value. */
+function readRoleScope(ua: Tbl): RoleSettings["scope"] {
+  if (!ua.has("role_scope")) return DEFAULT_ROLES.scope;
+  const value = ua.v.role_scope;
+  ua.skip("role_scope");
+
+  if (typeof value !== "string") {
+    ua.problems.push("user_auth.role_scope must be a string");
+    return DEFAULT_ROLES.scope;
+  }
+
+  return value === "" ? undefined : value;
+}
+
+/** `[role_map]`: the role for each value of the role claim. */
+function readRoleMap(ua: Tbl): Record<string, RoleValue> {
+  const map: Record<string, RoleValue> = {};
+  const table = ua.table("role_map");
+  if (!table) return map;
+
+  for (const key of Object.keys(table.v)) {
+    const value = table.str(key);
+    if (value === undefined) continue;
+    if (isRoleValue(value)) map[key] = value;
+    else
+      ua.problems.push(`${table.path(key)} must be "read", "write", "admin" or "none" (got ${JSON.stringify(value)})`);
+  }
+
+  return map;
+}
+
+/** Reads `role_claim`, `default_role`, `role_scope` and `[role_map]` of `user_auth`, in this order. */
 function parseRoles(ua: Tbl): RoleSettings {
   const claim = ua.str("role_claim") ?? DEFAULT_ROLES.claim;
-  let defaultRole = DEFAULT_ROLES.defaultRole;
-  const dr = ua.str("default_role");
-
-  if (dr !== undefined) {
-    if (isRole(dr)) defaultRole = dr;
-    else ua.problems.push(`user_auth.default_role must be "read", "write" or "admin" (got ${JSON.stringify(dr)})`);
-  }
-
-  // An empty string turns the extra scope off, so this key reads the raw value.
-  let scope = DEFAULT_ROLES.scope;
-
-  if (ua.has("role_scope")) {
-    const value = ua.v.role_scope;
-    if (typeof value !== "string") ua.problems.push("user_auth.role_scope must be a string");
-    else scope = value === "" ? undefined : value;
-    ua.skip("role_scope");
-  }
-
-  const map: Record<string, RoleValue> = {};
-  const rm = ua.table("role_map");
-
-  if (rm) {
-    for (const key of Object.keys(rm.v)) {
-      const value = rm.str(key);
-      if (value === undefined) continue;
-      if (isRoleValue(value)) map[key] = value;
-      else
-        ua.problems.push(`${rm.path(key)} must be "read", "write", "admin" or "none" (got ${JSON.stringify(value)})`);
-    }
-  }
-
+  const defaultRole = readDefaultRole(ua);
+  const scope = readRoleScope(ua);
+  const map = readRoleMap(ua);
   return { claim, scope, defaultRole, map };
 }
 
