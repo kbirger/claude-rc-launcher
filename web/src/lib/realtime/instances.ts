@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/svelte-query";
-import { lastReadAt, unsupportedHosts, type Instance } from "../features/instances/api";
+import { lastReadAt, pushedLists, unsupportedHosts, type Instance } from "../features/instances/api";
 import { keepStream } from "./stream";
 
 type StreamOptions = Omit<Parameters<typeof keepStream>[0], "url" | "name" | "listeners" | "onOpen">;
@@ -33,6 +33,7 @@ function apply(client: QueryClient, part: HostPart) {
   const readAt = lastReadAt.get(id);
   // A list that the node took before the last read can still hold an instance that was stopped since.
   if (status !== "ok" || (readAt && scannedAt && scannedAt < readAt)) return;
+  if (scannedAt) pushedLists.set(id, { scannedAt, instances: part.instances });
   client.setQueryData<Instance[]>(["instances", id], part.instances);
 }
 

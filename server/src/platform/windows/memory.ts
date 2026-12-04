@@ -16,10 +16,16 @@ const ENTRY_BYTES = 568; // PROCESSENTRY32W: the pid at 8, the parent pid at 32
 const COUNTERS_BYTES = 80; // PROCESS_MEMORY_COUNTERS_EX: PrivateUsage at 72
 const INVALID_HANDLE = 0xffffffffffffffffn;
 
-/** One snapshot of the processes that this account can open. A process that cannot be opened is left out. */
-export async function processSnapshot(): Promise<WinProcess[]> {
+/** Loads once and gives the same value after that. */
+export function once<Value>(load: () => Promise<Value>): () => Promise<Value> {
+  let value: Promise<Value> | undefined;
+  return () => (value ??= load());
+}
+
+// One load for the life of the node: a load for each sample would keep growing.
+const kernel32 = once(async () => {
   const { dlopen, ptr } = await import("bun:ffi");
-  const k32 = dlopen("kernel32.dll", {
+  const { symbols } = dlopen("kernel32.dll", {
     CreateToolhelp32Snapshot: { args: ["u32", "u32"], returns: "u64" },
     Process32FirstW: { args: ["u64", "ptr"], returns: "i32" },
     Process32NextW: { args: ["u64", "ptr"], returns: "i32" },
@@ -27,7 +33,13 @@ export async function processSnapshot(): Promise<WinProcess[]> {
     GetProcessTimes: { args: ["u64", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
     K32GetProcessMemoryInfo: { args: ["u64", "ptr", "u32"], returns: "i32" },
     CloseHandle: { args: ["u64"], returns: "i32" },
-  }).symbols;
+  });
+  return { k32: symbols, ptr };
+});
+
+/** One snapshot of the processes that this account can open. A process that cannot be opened is left out. */
+export async function processSnapshot(): Promise<WinProcess[]> {
+  const { k32, ptr } = await kernel32();
   const snapshot = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snapshot === INVALID_HANDLE) throw new Error("CreateToolhelp32Snapshot failed");
   const out: WinProcess[] = [];
@@ -71,7 +83,7 @@ export async function processSnapshot(): Promise<WinProcess[]> {
 export function treeMemory(
   processes: WinProcess[],
   roots: Map<string, number>,
-  background: Map<string, number[]>,
+  background: Map<string, { pid: number; procStart?: string }[]>,
 ): Map<string, number> {
   const byPid = new Map(processes.map((item) => [item.pid, item]));
   const children = new Map<number, WinProcess[]>();
@@ -97,13 +109,13 @@ export function treeMemory(
   // All instance trees first: a background process inside one belongs to that tree.
   for (const [id, pid] of roots) if (byPid.has(pid)) out.set(id, sum(pid));
 
-  for (const [id, pids] of background) {
-    const total = out.get(id);
-    if (total !== undefined)
-      out.set(
-        id,
-        pids.reduce((value, pid) => value + sum(pid), total),
-      );
+  for (const [id, list] of background) {
+    let total = out.get(id);
+    if (total === undefined) continue;
+    // A pid counts only with the start time of its live file: Windows gives the pid of a dead process out again.
+    for (const { pid, procStart } of list)
+      if (procStart !== undefined && String(byPid.get(pid)?.created) === procStart) total += sum(pid);
+    out.set(id, total);
   }
 
   return out;

@@ -45,10 +45,10 @@ The owner picked approach 3.
 `list()` does not read memory, because session scans and the SSH code call it often. `Instances` gets a separate method, which every backend must have:
 
 ```ts
-memory(background: Map<string, number[]>): Promise<Map<string, number>>;
+memory(background: Map<string, BackgroundProcess[]>): Promise<Map<string, number>>;
 ```
 
-The argument holds the process ids of the background sessions of each instance. The result is the memory of each instance. An instance that is paused or cannot be read has no entry. Only `InstanceIndex` and the `GET /instances` route call it and merge the result.
+The argument holds the process id and the start time of each background session, by instance. The result is the memory of each instance. An instance that is paused or cannot be read has no entry. On Linux, a background process counts only if it runs as the user of the instance. On Windows, it counts only if its start time matches the live file. A read that fails or takes more than 3 seconds shows the last numbers for at most 30 seconds. Only `InstanceIndex` and the `GET /instances` route call it and merge the result.
 
 ## Background sessions
 

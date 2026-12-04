@@ -6,7 +6,7 @@ import type { Instance, Instances } from "../../src/instances/types";
 
 const MIB = 1024 * 1024;
 const base: Instance = { id: "a", path: "/p", name: "n", state: "active", startedAt: null };
-const none = () => Promise.resolve(new Map<string, number[]>());
+const none = () => Promise.resolve(new Map<string, { pid: number }[]>());
 
 function fake() {
   const state = { list: [base], memory: new Map<string, number>(), failList: false, scans: 0 };
@@ -141,4 +141,19 @@ test("a failing list keeps the last event", async () => {
   rig.state.failList = true;
   await rig.scan();
   expect(rig.index.latest()?.instances).toEqual([base]);
+});
+
+test("a read that hangs keeps the last memory and starts no second read", async () => {
+  const made = fake();
+  let reads = 0;
+  let hang = false;
+  const instances = {
+    ...made.instances,
+    memory: () => (reads++, hang ? new Promise<never>(() => {}) : Promise.resolve(new Map([["a", 5]]))),
+  } as Instances;
+  await listWithMemory(instances, none, 10);
+  hang = true;
+  expect((await listWithMemory(instances, none, 10))[0].memory).toBe(5);
+  expect((await listWithMemory(instances, none, 10))[0].memory).toBe(5);
+  expect(reads).toBe(2);
 });

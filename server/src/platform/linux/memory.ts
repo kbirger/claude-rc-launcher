@@ -39,11 +39,21 @@ async function childMap(reads: MemoryReads): Promise<Map<number, number[]>> {
   return children;
 }
 
-/** RssAnon in bytes. A process that is gone, or that an instance unit already counts, gives 0. */
-async function processAnon(reads: MemoryReads, pid: number): Promise<number> {
+/** The real uid of a process, or undefined. */
+async function uidOf(reads: MemoryReads, pid: number): Promise<string | undefined> {
+  return /^Uid:\s+(\d+)/m.exec((await read(reads, `/proc/${pid}/status`)) ?? "")?.[1];
+}
+
+/**
+ * RssAnon in bytes. A process that is gone, that an instance unit already counts, or that does not run as `uid` (the
+ * user of the instance) gives 0: the instance user names these pids, so they must not read the memory of others.
+ */
+async function processAnon(reads: MemoryReads, pid: number, uid: string): Promise<number> {
   const cgroup = await read(reads, `/proc/${pid}/cgroup`);
   if (cgroup === undefined || INSTANCE_UNIT.test(cgroup)) return 0;
-  const match = /^RssAnon:\s+(\d+) kB$/m.exec((await read(reads, `/proc/${pid}/status`)) ?? "");
+  const status = (await read(reads, `/proc/${pid}/status`)) ?? "";
+  if (/^Uid:\s+(\d+)/m.exec(status)?.[1] !== uid) return 0;
+  const match = /^RssAnon:\s+(\d+) kB$/m.exec(status);
   return match ? Number(match[1]) * 1024 : 0;
 }
 
@@ -52,24 +62,28 @@ async function processAnon(reads: MemoryReads, pid: number): Promise<number> {
  * background part is approximate, because processes can share pages.
  */
 export async function instanceMemory(
-  units: { id: string; cgroup: string }[],
-  background: Map<string, number[]>,
+  units: { id: string; cgroup: string; mainPid: number }[],
+  background: Map<string, { pid: number }[]>,
   reads: MemoryReads,
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   const children = units.some((item) => background.get(item.id)?.length) ? await childMap(reads) : undefined;
   const seen = new Set<number>();
 
-  for (const { id, cgroup } of units) {
+  for (const { id, cgroup, mainPid } of units) {
     const anon = /^anon (\d+)$/m.exec((await read(reads, `/sys/fs/cgroup${cgroup}/memory.stat`)) ?? "");
     if (!anon) continue;
     let total = Number(anon[1]);
-    const queue = [...(background.get(id) ?? [])];
+    const queue = (background.get(id) ?? []).map((item) => item.pid);
+    const uid = queue.length ? await uidOf(reads, mainPid) : undefined;
 
     for (let pid = queue.pop(); pid !== undefined; pid = queue.pop()) {
-      if (seen.has(pid)) continue;
+      if (uid === undefined || seen.has(pid)) continue;
+      const bytes = await processAnon(reads, pid, uid);
+      // A process of another user stays free for its own instance.
+      if (bytes === 0) continue;
       seen.add(pid);
-      total += await processAnon(reads, pid);
+      total += bytes;
       queue.push(...(children?.get(pid) ?? []));
     }
 

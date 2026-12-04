@@ -18,16 +18,17 @@ import {
   isValidName,
 } from "../../instances";
 import type {
-  ProbeResult,
+  BackgroundProcess,
   Instance,
   Instances,
-  UpdateResult,
-  UsersInfo,
-  RepoKind,
   InstanceSettings,
+  ProbeResult,
+  RepoKind,
   SettingsPatch,
   SpawnMode,
   TrustStore,
+  UpdateResult,
+  UsersInfo,
 } from "../../instances";
 import type { ClaudeRun } from "../../sessions";
 import { HttpError } from "../../shared/HttpError";
@@ -261,7 +262,7 @@ export class WinInstances implements Instances {
     );
   }
 
-  async memory(background: Map<string, number[]>): Promise<Map<string, number>> {
+  async memory(background: Map<string, BackgroundProcess[]>): Promise<Map<string, number>> {
     const roots = new Map<string, number>();
     for (const entry of this.entries.values())
       if (entry.state === "active" && entry.proc) roots.set(entry.id, entry.proc.pid);

@@ -24,7 +24,7 @@ export {
 export { argsWith, settingsFromArgs } from "./settings";
 export type { InstanceSettings, SettingsPatch, SpawnMode } from "./settings";
 export { defaultName, instanceId, isValidName } from "./naming";
-export type { Instance, Instances, TrustOwner, TrustStore, UpdateResult, UsersInfo } from "./types";
+export type { BackgroundProcess, Instance, Instances, TrustOwner, TrustStore, UpdateResult, UsersInfo } from "./types";
 export { InstanceIndex } from "./InstanceIndex";
 export type { InstancesEvent, InstancesPayload } from "./InstanceIndex";
 export { listWithMemory } from "./memorylist";

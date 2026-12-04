@@ -17,6 +17,7 @@ import {
   waitSettled,
 } from "../../instances";
 import type {
+  BackgroundProcess,
   Instance,
   Instances,
   InstanceSettings,
@@ -99,6 +100,8 @@ function parseUnixTimestamp(text: string | undefined): string | null {
   const date = new Date(secs * 1000);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
+
+const MEMORY_SHOW_TIMEOUT_MS = 2000;
 
 export class LinuxInstances implements Instances {
   /** In-flight ids, with the user of an in-flight start when known (for the 409 message). */
@@ -552,17 +555,22 @@ export class LinuxInstances implements Instances {
     return out;
   }
 
-  async memory(background: Map<string, number[]>): Promise<Map<string, number>> {
+  async memory(background: Map<string, BackgroundProcess[]>): Promise<Map<string, number>> {
     const files = await readdir(this.cfg.unitDir).catch(() => []);
-    const units: { id: string; cgroup: string }[] = [];
-
-    for (const { id } of await this.managedUnits(files)) {
-      const result = await this.sysctl(["show", "-p", "ActiveState,ControlGroup", unitName(id)]);
-      const kv = showValues(result.stdout);
-      if (result.code === 0 && kv.ActiveState === "active" && kv.ControlGroup)
-        units.push({ id, cgroup: kv.ControlGroup });
-    }
-
+    const ids = new Map((await this.managedUnits(files)).map(({ id }) => [unitName(id), id]));
+    if (ids.size === 0) return new Map();
+    // One call for all units, with a time limit: a sample runs every few seconds.
+    const result = await this.sysctl(["show", "-p", "Id,ActiveState,ControlGroup,MainPID", ...ids.keys()], {
+      timeoutMs: MEMORY_SHOW_TIMEOUT_MS,
+    });
+    if (result.code !== 0) throw new Error("systemctl show failed");
+    const units = result.stdout.split("\n\n").flatMap((block) => {
+      const kv = showValues(block);
+      const id = ids.get(kv.Id);
+      return id && kv.ActiveState === "active" && kv.ControlGroup
+        ? [{ id, cgroup: kv.ControlGroup, mainPid: Number(kv.MainPID) }]
+        : [];
+    });
     return instanceMemory(units, background, this.memoryReads);
   }
 

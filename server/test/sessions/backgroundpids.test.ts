@@ -50,14 +50,14 @@ test("a bg session goes to the instance that holds its transcript", async () => 
     { id: "i1", path: PROJ },
     { id: "i2", path: "/work/other" },
   ]);
-  expect([...found]).toEqual([["i1", [10]]]);
+  expect([...found]).toEqual([["i1", [{ pid: 10, procStart: "100" }]]]);
 });
 
 test("a worktree transcript counts for the parent instance", async () => {
   await live(10, FIRST);
   const tree = `${PROJ}/.claude/worktrees/w1`;
   await transcript(tree, tree, FIRST);
-  expect([...(await run([{ id: "i1", path: PROJ }]))]).toEqual([["i1", [10]]]);
+  expect([...(await run([{ id: "i1", path: PROJ }]))]).toEqual([["i1", [{ pid: 10, procStart: "100" }]]]);
 });
 
 test("an interactive entry is ignored", async () => {
@@ -81,7 +81,7 @@ test("two instances with the same transcript count it once, first by id", async 
     { id: "b", path: PROJ },
     { id: "a", path: PROJ },
   ]);
-  expect([...found]).toEqual([["a", [10]]]);
+  expect([...found]).toEqual([["a", [{ pid: 10, procStart: "100" }]]]);
 });
 
 test("a home that cannot be read gives no entry and no throw", async () => {

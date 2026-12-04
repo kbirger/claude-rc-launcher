@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/svelte-query";
 import { createInstancesStream, INSTANCE_STATUS_KEY } from "./instances";
-import { lastReadAt, listInstances, unsupportedHosts, type Instance } from "../features/instances/api";
+import { lastReadAt, listInstances, pushedLists, unsupportedHosts, type Instance } from "../features/instances/api";
 import { instancesQuery } from "../features/instances/queries";
 
 class FakeES {
@@ -44,6 +44,7 @@ beforeEach(() => {
   client = new QueryClient();
   lastReadAt.clear();
   unsupportedHosts.clear();
+  pushedLists.clear();
 });
 
 test("two callers share one stream, and the last release closes it", () => {
@@ -99,5 +100,16 @@ test("a read keeps its time", async () => {
   );
   await listInstances("a");
   expect(lastReadAt.get("a")).toBe("2026-01-01T00:00:00.000Z");
+  vi.unstubAllGlobals();
+});
+
+test("an HTTP answer older than a pushed list does not overwrite it", async () => {
+  let answer!: (response: Response) => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answer = resolve)));
+  stream().acquire();
+  const read = listInstances("a");
+  FakeES.all[0].send("host", part("a", [inst("new")]));
+  answer(new Response("[]", { headers: { "x-instances-read-at": "2026-01-01T00:00:00.000Z" } }));
+  expect(await read).toEqual([inst("new")]);
   vi.unstubAllGlobals();
 });
