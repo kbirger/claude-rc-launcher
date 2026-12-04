@@ -10,6 +10,8 @@ export interface Instance {
   startedAt: string | null;
   user?: string;
   settings?: InstanceSettings;
+  /** Bytes of process memory, background sessions included. Absent when unknown or paused. */
+  memory?: number;
 }
 /** The answer of a settings change. `applied` is false when the change was only saved (a paused instance). */
 export interface UpdateResult {
@@ -30,6 +32,11 @@ export interface UsersInfo {
  */
 export interface Instances {
   list(): Promise<Instance[]>;
+  /**
+   * Bytes of memory by instance id. `background` holds the process ids of the background sessions of each instance. An
+   * instance that is paused or cannot be read has no entry. `list` reads no memory, because it is called often.
+   */
+  memory(background: Map<string, number[]>): Promise<Map<string, number>>;
   start(input: {
     path: string;
     name?: string;

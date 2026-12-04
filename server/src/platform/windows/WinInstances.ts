@@ -256,6 +256,10 @@ export class WinInstances implements Instances {
     );
   }
 
+  memory(_background: Map<string, number[]>): Promise<Map<string, number>> {
+    return Promise.resolve(new Map());
+  }
+
   /** Saves the list. A save waits for the one before it and reads the list when it runs, so the last call wins. */
   private persist(): Promise<void> {
     const next = this.saving.catch(() => {}).then(() => this.writeState());
