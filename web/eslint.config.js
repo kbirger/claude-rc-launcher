@@ -69,6 +69,18 @@ export default tseslint.config(
       ],
     },
   },
+  // Size and complexity limits. They are warnings while the old code is over them. The lint script holds the number of
+  // warnings with --max-warnings, so a new one fails. Lower that number when you remove warnings.
+  {
+    rules: {
+      complexity: ["warn", { max: 10, variant: "modified" }],
+      "max-depth": ["warn", 3],
+      "max-params": ["warn", 4],
+      "max-lines-per-function": ["warn", { max: 60, skipBlankLines: true, skipComments: true }],
+    },
+  },
+  // A describe block is long by design.
+  { files: ["**/test/**", "**/*.test.ts", "**/*Harness.svelte"], rules: { "max-lines-per-function": "off" } },
   prettier,
   ...svelte.configs.prettier,
 );
