@@ -25,12 +25,13 @@ C1 (Go split by platform), C2 (shared token check), C5 (sudo op on the Windows c
 | FS | skill explains the CLI on Windows | skill explains the tool |
 | I1 | elevate folder | elevate folder plus the work folder |
 | H1 | hand checks with `claude-rc sudo` | hand checks with the tool, including the background move |
-| L1 to L3, H2 | none | Linux moves to the tool (can ship later) |
+| S1 | none | Check that the tool server inherits the control variables of the instance. Not yet run. |
+| L1 to L3, H2 | none | Linux moves to the tool. Since 2026-12-04 this is its own plan, `2026-12-04-linux-sudo-tool.md`, and it waits for a design decision. |
 
 ## Size
 
 - CLI model: 18 tasks, all on Windows.
-- Tool model: 21 tasks for Windows (with the spike), and 4 more for Linux.
+- Tool model: 22 tasks for Windows (with the spike S0, which is done, and the check S1), and 4 more for Linux in the Linux plan.
 
 The tool model is larger by the tool server, its deployment and the spike. It is smaller in E6, the hardest Windows task: no handle copy across processes of different rights.
 
@@ -47,4 +48,14 @@ Both designs give `C:\ProgramData\claude-rc-elevate` to SYSTEM and Administrator
 ## Found in review of the tool plan
 
 - On Linux the node runs as root and writes the allow rule into the account's `~/.claude/settings.json`. The plan requires the `ownerUid` guard of `SettingsFile`, so a link to a file of another owner is refused (tasks F3 and L3).
-- Windows PowerShell 5.1 writes redirected output in the OEM code page. The plan sends the code page with the exit code and decodes a stream that is not UTF-8 with it (tasks E6 and F2).
+- Windows PowerShell 5.1 writes redirected output in the OEM code page. The elevate service converts it to UTF-8 before it sends it (task E6).
+
+## Changes of the second review (2026-12-04)
+
+- Encoding: the first version let the tool server decode the code page. `TextDecoder` of Bun 1.4.4 refuses `ibm850`, `cp850`, `ibm437` and `cp437`, so the conversion moved into the Go service.
+- New task S1: spike S0 did not test that an MCP server process of a Remote Control session inherits the control variables of the instance. The tool server needs them. S1 runs before F2 and needs the owner's OK.
+- F3: the MCP entry holds the absolute path of `claude-rc`, a stale path is replaced, and the node removes the entry and the allow rule when sudo goes off for the last instance of an account.
+- FS and F2: the skill and the tool description give the exact tool name, `$ErrorActionPreference = 'Stop'` and `exit $LASTEXITCODE`.
+- E6: a test for `#< CLIXML` text on stderr, with `-OutputFormat Text` as the first fix to try. That flag is not tested yet.
+- H1: checks for `TaskStop`, for a session in the default permission mode, and for the removal.
+- The Linux phase left the Windows plan. It needs a design decision on how the root process ends with the tool server.
