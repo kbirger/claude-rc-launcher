@@ -1,28 +1,15 @@
-import { createHash, randomBytes } from "node:crypto";
-import path from "node:path";
-import { makeCtx } from "../../authentik";
 import type { AuthentikBlueprintSettings } from "../../config";
 import { downloadAsset, ReleaseError } from "../../updates";
 import type { ComponentResult, ReleaseIo } from "../../updates";
-import { ReadBack } from "./ReadBack";
+import { BlueprintPoll } from "./BlueprintPoll";
+import { BLUEPRINT_FILE, BLUEPRINT_PREV, BlueprintFailure, BlueprintWriter, blueprintHash } from "./BlueprintWriter";
+import type { WrittenBlueprint } from "./BlueprintWriter";
 
-/** The blueprint file in the watched folder. */
-export const BLUEPRINT_FILE = "sudo.yaml";
-/** The copy of the old file. It lies outside the watched folder, because authentik applies every `.yaml` file in it. */
-export const BLUEPRINT_PREV = "/var/lib/claude-rc-launcher/authentik/sudo.yaml.prev";
+export { BLUEPRINT_FILE, BLUEPRINT_PREV, blueprintHash };
 export const BLUEPRINT_ASSET = "claude-rc-sudo-blueprint.yaml";
 export const EXPECT_ASSET = "claude-rc-sudo-blueprint.expect.json";
 
 const REPAIR = "run authentik-setup --sudo --apply to repair it";
-const POLL_MS = 3000;
-/** One poll never waits less than this for authentik, also at the end of the limit. */
-const MIN_POLL_TIMEOUT_MS = 500;
-
-/**
- * What authentik 2026.8.4 stores in `last_applied_hash` of a blueprint instance: the lowercase hex of the SHA-512 of the
- * file bytes (`sha512(content).hexdigest()` in `authentik/blueprints/v1/tasks.py`, where the hash is made and compared).
- */
-export const blueprintHash = (bytes: Uint8Array): string => createHash("sha512").update(bytes).digest("hex");
 
 // ---- expect.json (made by scripts/authentik/blueprint-model.ts; the convention is described at its top) ----
 
@@ -74,8 +61,6 @@ export interface Blueprint {
   expect: ExpectFile;
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 /** The two release files, each checked against SHA256SUMS. Throws ReleaseError when one fails or the JSON has no objects. */
 export async function fetchBlueprint(io: ReleaseIo, release: string | undefined): Promise<Blueprint> {
   const yaml = await downloadAsset(io, BLUEPRINT_ASSET, release);
@@ -111,108 +96,23 @@ export async function applyBlueprint(
   limitMs = 90_000,
 ): Promise<ComponentResult> {
   const failed = (why: string): ComponentResult => ({ status: "failed", error: `${why}. ${REPAIR}` });
-  const target = path.join(settings.folder, BLUEPRINT_FILE);
-  const hash = blueprintHash(yaml);
-  let wrote = false;
-  let token: string;
+  let written: WrittenBlueprint;
 
   try {
-    // Read here, not at config load, so that a bad token file shows in this result and does not stop the agent.
-    try {
-      io.assertOwnerOnly?.(settings.tokenFile);
-      token = new TextDecoder().decode(io.readFile(settings.tokenFile)).trim();
-    } catch (error) {
-      return failed(`the authentik token file ${settings.tokenFile} cannot be used: ${message(error)}`);
-    }
-
-    if (token === "") return failed(`the authentik token file ${settings.tokenFile} is empty`);
-
-    if (!io.exists(settings.folder))
-      return failed(
-        `the authentik blueprint folder ${settings.folder} does not exist, so the blueprint was not written`,
-      );
-
-    try {
-      io.assertRootOnlyFolder?.(settings.folder);
-    } catch (error) {
-      return failed(
-        `the authentik blueprint folder ${settings.folder} is not safe, so the blueprint was not written: ${message(error)}`,
-      );
-    }
-
-    if (io.exists(target) && blueprintHash(io.readFile(target)) === hash) {
-      log("the authentik blueprint is up to date");
-    } else {
-      if (io.exists(target)) {
-        io.mkdirp(path.dirname(BLUEPRINT_PREV));
-        io.writeFile(BLUEPRINT_PREV, io.readFile(target), 0o600);
-        log(`copied the old authentik blueprint to ${BLUEPRINT_PREV}`);
-      }
-
-      const temporary = path.join(settings.folder, `.${BLUEPRINT_FILE}.${randomBytes(6).toString("hex")}`);
-
-      try {
-        io.writeFile(temporary, yaml, 0o644);
-        io.rename(temporary, target);
-      } catch (error) {
-        try {
-          io.remove(temporary);
-        } catch {
-          // the write error is the one that counts
-        }
-
-        throw error;
-      }
-
-      wrote = true;
-      log(`wrote the authentik blueprint to ${target}`);
-    }
+    written = new BlueprintWriter(io, settings, log).write(yaml);
   } catch (error) {
-    return failed(`the authentik blueprint was not written: ${message(error)}`);
+    if (error instanceof BlueprintFailure) return failed(error.message);
+    throw error;
   }
 
-  const deadline = io.now() + limitMs;
-  let reason = "";
-  let viewerChecked = false;
-
-  for (;;) {
-    const signal = AbortSignal.timeout(Math.max(deadline - io.now(), MIN_POLL_TIMEOUT_MS));
-    // Every call of this poll shares one signal, so a hung authentik cannot hold the update past the limit.
-    const bounded = ((input: string | URL | Request, init?: RequestInit) =>
-      io.fetch(input, { ...init, signal })) as typeof fetch;
-    const ctx = makeCtx({ url: settings.url, token, apply: false, fetch: bounded, log: () => {} });
-
-    try {
-      if (!viewerChecked) {
-        const viewer = await ReadBack.viewerProblem(ctx);
-        if (viewer !== undefined) return failed(viewer);
-        viewerChecked = true;
-      }
-
-      const problem = await new ReadBack(ctx, hash, expect).problem();
-
-      if (problem === undefined) {
-        log("authentik matches the release");
-        return { status: wrote ? "updated" : "up-to-date" };
-      }
-
-      reason = problem;
-    } catch (error) {
-      // A refused token stays refused, so there is no use in polling for 90 seconds.
-      const code = (error as { status?: unknown }).status;
-      if (code === 401 || code === 403)
-        return failed(
-          `the view token was refused (HTTP ${code}). Check the token in ${settings.tokenFile}: ${message(error)}`,
-        );
-      // The last poll is cut short by the limit. Its timeout must not hide the problem that the earlier polls found.
-      const cut =
-        (error as { name?: unknown }).name === "TimeoutError" || (error as { name?: unknown }).name === "AbortError";
-      if (!(cut && reason !== "")) reason = `authentik did not answer: ${message(error)}`;
-    }
-
-    if (io.now() >= deadline) break;
-    await io.sleep(Math.min(POLL_MS, deadline - io.now()));
-  }
-
-  return failed(`authentik does not match the release after ${Math.round(limitMs / 1000)} seconds. ${reason}`);
+  const failure = await new BlueprintPoll(io, {
+    settings,
+    token: written.token,
+    hash: blueprintHash(yaml),
+    expect,
+    limitMs,
+  }).run();
+  if (failure !== undefined) return failed(failure);
+  log("authentik matches the release");
+  return { status: written.wrote ? "updated" : "up-to-date" };
 }
