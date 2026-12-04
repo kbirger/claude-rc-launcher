@@ -122,3 +122,13 @@ test("the projects folder is listed once for each home, not once for each instan
   expect(found.get("c")).toHaveLength(1);
   expect(counted.listed).toEqual([join(home, ".claude", "projects")]);
 });
+
+test("the lookup does not search the open files of a process for its first session", async () => {
+  await live(10, FIRST);
+  await transcript(PROJ, PROJ, FIRST);
+  const asked: number[] = [];
+  const watched: ProcReads = { ...proc, firstSession: (pid) => (asked.push(pid), Promise.resolve(undefined)) };
+  const found = await backgroundPids([{ id: "i1", path: PROJ, home }], { proc: watched });
+  expect(found.get("i1")).toHaveLength(1);
+  expect(asked).toEqual([]);
+});
