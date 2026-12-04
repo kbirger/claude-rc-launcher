@@ -2,7 +2,15 @@ import { untrack } from "svelte";
 import { createMutation, createQuery, type QueryClient } from "@tanstack/svelte-query";
 import { ApiError } from "../../shared/http";
 import { hostsQuery } from "../hosts";
-import { getSalt, listGrants, type Grant, type Maintenance, type SshStatus, type Unlock } from "./api";
+import {
+  getSalt,
+  listGrants,
+  type ApprovedGrant,
+  type Grant,
+  type Maintenance,
+  type SshStatus,
+  type Unlock,
+} from "./api";
 import { hostLabel } from "./hostlabel";
 import { approveGrantMutation } from "./mutations";
 import { retireNotice } from "./retirenotice";
@@ -21,156 +29,178 @@ export function maintenanceHeadline(maintenance: Maintenance, id: string, router
   return `This changes the key line on ${id}.`;
 }
 
-// The state of the sheet where the owner reads one request and approves it. ApproveSheet only draws this. It must run
-// inside a component or an $effect.root. It reads `grant` once, so a refetch of the list that changes or drops the
-// grant never changes the sheet: mount a fresh one for each grant. Approval needs a new unlock: a secret (a passphrase,
-// a PRF output) lives in a local variable of one call, and the passphrase field is cleared when the call ends,
-// whatever the answer.
-export function createApproveModel(opts: {
+const createTargetsQuery = (client: QueryClient) =>
+  createQuery(
+    () => targetsQuery(),
+    () => client,
+  );
+const createHostsQuery = (client: QueryClient) =>
+  createQuery(
+    () => hostsQuery(),
+    () => client,
+  );
+const createApproveMutation = (client: QueryClient) =>
+  createMutation(
+    () => approveGrantMutation(client),
+    () => client,
+  );
+
+const validMinutes = (count: number | null): boolean =>
+  count !== null && Number.isInteger(count) && count >= 1 && count <= 480;
+
+type ApproveOptions = {
   client: QueryClient;
   grant: Grant;
   /** The last status that loaded. A failed refetch keeps it. */
   status: () => SshStatus;
   onclose: () => void;
-}) {
-  const { client, grant } = opts;
-  const targets = createQuery(
-    () => targetsQuery(),
-    () => client,
-  );
-  const hosts = createQuery(
-    () => hostsQuery(),
-    () => client,
-  );
-  const approve = createMutation(
-    () => approveGrantMutation(client),
-    () => client,
-  );
-  const work = grant.maintenance;
+};
 
+/**
+ * The state of the sheet where the owner reads one request and approves it. ApproveSheet only draws this. It must run
+ * inside a component or an $effect.root. It reads `grant` once, so a refetch of the list that changes or drops the
+ * grant never changes the sheet: mount a fresh one for each grant. Approval needs a new unlock: a secret (a passphrase,
+ * a PRF output) lives in a local variable of one call, and the passphrase field is cleared when the call ends,
+ * whatever the answer.
+ */
+export class ApproveModel {
+  readonly #opts: ApproveOptions;
+  readonly #targets: ReturnType<typeof createTargetsQuery>;
+  readonly #hosts: ReturnType<typeof createHostsQuery>;
+  readonly #approve: ReturnType<typeof createApproveMutation>;
+  /** The maintenance work of the request, or undefined for the request of a session. */
+  readonly work: Maintenance | undefined;
+  /** True when the addresses of a change of nodes stay the same. */
+  readonly sameAddresses: boolean;
   // After a failed run the grant has ended, so a second approve can only give 409.
-  let finished = $state(false);
+  #finished = $state(false);
   // The text after a retire: the run is done and the target is gone, whatever the run gave.
-  let notice = $state("");
+  #notice = $state("");
   // A number input binds a number, or null while the field is empty.
-  let minutes = $state<number | null>(untrack(() => grant.minutes));
-  let passphrase = $state("");
-  let busy = $state(false);
-  let problem = $state("");
-
-  const target = $derived(targets.data?.find((item) => item.id === grant.targetId));
+  minutes = $state<number | null>(null);
+  passphrase = $state("");
+  #busy = $state(false);
+  #problem = $state("");
+  readonly target = $derived(this.#findTarget());
   // A Dropbear router has no address limit on the key line (Dropbear has no `from=`), so the address texts are false.
-  const router = $derived(target?.systemType === "dropbear");
-  const sameAddresses = work?.action === "sources" && listText(work.fromSources) === listText(work.toSources ?? []);
+  readonly router = $derived(this.target?.systemType === "dropbear");
 
-  async function withUnlock<T>(use: (unlock: Unlock) => Promise<T>): Promise<T> {
+  constructor(opts: ApproveOptions) {
+    this.#opts = opts;
+    this.#targets = createTargetsQuery(opts.client);
+    this.#hosts = createHostsQuery(opts.client);
+    this.#approve = createApproveMutation(opts.client);
+    const work = opts.grant.maintenance;
+    this.work = work;
+    this.sameAddresses = work?.action === "sources" && listText(work.fromSources) === listText(work.toSources ?? []);
+    this.minutes = untrack(() => opts.grant.minutes);
+  }
+
+  get finished() {
+    return this.#finished;
+  }
+
+  get notice() {
+    return this.#notice;
+  }
+
+  get busy() {
+    return this.#busy;
+  }
+
+  get problem() {
+    return this.#problem;
+  }
+
+  /** The node ids as names, or "none". */
+  nodeNames = (ids: string[]) => (ids.length ? ids.map((id) => this.hostName(id)).join(", ") : "none");
+
+  /** The name of a node. */
+  hostName = (id: string) => hostLabel(id, this.#hosts.data);
+
+  async submit() {
+    const count = this.minutes;
+    this.#problem = "";
+
+    if (!this.work && !validMinutes(count)) {
+      this.#problem = "The minutes must be a whole number from 1 to 480.";
+      return;
+    }
+
+    this.#busy = true;
+
     try {
-      const salt = () => getSalt(grant.targetId, work ? "provisioner" : "main");
-      return await use(await makeUnlock(opts.status(), passphrase, salt));
+      this.#finish(await this.#send(count));
+    } catch (error) {
+      await this.#fail(error);
     } finally {
-      passphrase = "";
+      this.#approve.reset();
+      this.#busy = false;
     }
   }
 
-  return {
-    /** The maintenance work of the request, or undefined for the request of a session. */
-    work,
-    /** True when the addresses of a change of nodes stay the same. */
-    sameAddresses,
-    get target() {
-      return target;
-    },
-    get router() {
-      return router;
-    },
-    get finished() {
-      return finished;
-    },
-    get notice() {
-      return notice;
-    },
-    get minutes() {
-      return minutes;
-    },
-    set minutes(value: number | null) {
-      minutes = value;
-    },
-    get passphrase() {
-      return passphrase;
-    },
-    set passphrase(value: string) {
-      passphrase = value;
-    },
-    get busy() {
-      return busy;
-    },
-    get problem() {
-      return problem;
-    },
-    /** The node ids as names, or "none". */
-    nodeNames: (ids: string[]) => (ids.length ? ids.map((id) => hostLabel(id, hosts.data)).join(", ") : "none"),
-    /** The name of a node. */
-    hostName: (id: string) => hostLabel(id, hosts.data),
+  #findTarget() {
+    return this.#targets.data?.find((item) => item.id === this.#opts.grant.targetId);
+  }
 
-    async submit() {
-      const count = minutes;
-      problem = "";
+  #send(count: number | null) {
+    const { grant } = this.#opts;
+    const minutes = this.work || count === null ? {} : { minutes: count };
+    return this.#withUnlock((unlock) => this.#approve.mutateAsync({ id: grant.id, unlock, ...minutes }));
+  }
 
-      if (!work && (count === null || !Number.isInteger(count) || count < 1 || count > 480)) {
-        problem = "The minutes must be a whole number from 1 to 480.";
-        return;
-      }
+  async #withUnlock<T>(use: (unlock: Unlock) => Promise<T>): Promise<T> {
+    try {
+      const salt = () => getSalt(this.#opts.grant.targetId, this.work ? "provisioner" : "main");
+      return await use(await makeUnlock(this.#opts.status(), this.passphrase, salt));
+    } finally {
+      this.passphrase = "";
+    }
+  }
 
-      busy = true;
+  #finish(done: ApprovedGrant) {
+    // An uninstall always retires once it was approved. The notice tells what happened to the lines on the machine.
+    if (done.retired) {
+      this.#notice = retireNotice(done.retired);
+      this.#finished = true;
+      return;
+    }
 
-      try {
-        const done = await withUnlock((unlock) =>
-          approve.mutateAsync({ id: grant.id, unlock, ...(work || count === null ? {} : { minutes: count }) }),
-        );
+    // A maintenance run that failed ends the grant, and the hub still answers 200. The owner must read why.
+    if (done.maintenance?.result === "failed") {
+      this.#problem = `The change failed. ${done.maintenance.detail || "The run gave no detail."}`;
+      this.#finished = true;
+      return;
+    }
 
-        // An uninstall always retires once it was approved. The notice tells what happened to the lines on the machine.
-        if (done.retired) {
-          notice = retireNotice(done.retired);
-          finished = true;
-          return;
-        }
+    this.#opts.onclose();
+  }
 
-        // A maintenance run that failed ends the grant, and the hub still answers 200. The owner must read why.
-        if (done.maintenance?.result === "failed") {
-          problem = `The change failed. ${done.maintenance.detail || "The run gave no detail."}`;
-          finished = true;
-          return;
-        }
+  async #fail(error: unknown) {
+    this.#problem = error instanceof Error ? error.message : "The approval failed.";
 
-        opts.onclose();
-      } catch (error) {
-        problem = error instanceof Error ? error.message : "The approval failed.";
+    // The grant ended before the run started: nothing ran, and a second approve can only give 409.
+    if (error instanceof ApiError && error.status === 409 && error.message.startsWith(ENDED_EARLY)) {
+      this.#problem = `${this.#problem.charAt(0).toUpperCase()}${this.#problem.slice(1)}`;
+      this.#finished = true;
+    }
 
-        // The grant ended before the run started: nothing ran, and a second approve can only give 409.
-        if (error instanceof ApiError && error.status === 409 && error.message.startsWith(ENDED_EARLY)) {
-          problem = `${problem.charAt(0).toUpperCase()}${problem.slice(1)}`;
-          finished = true;
-        }
+    if (this.work) await this.#readFailedRun(error);
+  }
 
-        // The hub answers an error with a text only. The record of the grant holds the result and the detail.
-        if (work) {
-          try {
-            const found = (await listGrants()).find((item) => item.id === grant.id)?.maintenance;
-
-            if (found?.result === "failed") {
-              // An empty detail says nothing: the text of the error does.
-              const why = found.detail || (error instanceof Error ? error.message : "") || "The run gave no detail.";
-              problem = `The change failed. ${why}`;
-              finished = true;
-            }
-          } catch {
-            /* keep the error text */
-          }
-        }
-      } finally {
-        approve.reset();
-        busy = false;
-      }
-    },
-  };
+  // The hub answers an error with a text only. The record of the grant holds the result and the detail.
+  async #readFailedRun(error: unknown) {
+    try {
+      const found = (await listGrants()).find((item) => item.id === this.#opts.grant.id)?.maintenance;
+      if (found?.result !== "failed") return;
+      // An empty detail says nothing: the text of the error does.
+      const why = found.detail || (error instanceof Error ? error.message : "") || "The run gave no detail.";
+      this.#problem = `The change failed. ${why}`;
+      this.#finished = true;
+    } catch {
+      /* keep the error text */
+    }
+  }
 }
+
+export const createApproveModel = (opts: ApproveOptions) => new ApproveModel(opts);
