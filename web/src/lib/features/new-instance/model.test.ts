@@ -675,3 +675,139 @@ describe("instance settings in the start form", () => {
     expect(mounted.model.settings).toEqual({ createSession: false, spawnMode: "worktree" });
   });
 });
+
+describe("the fields and messages of the new dialog model", () => {
+  const offline = () => Promise.reject(new TypeError("offline"));
+
+  test("a browse failure that is not an API error says Failed to browse", async () => {
+    api.fs = offline;
+    const mounted = mount();
+    expect(mounted.model.error).toBe("");
+    await tick();
+    expect(mounted.model.error).toBe("Failed to browse");
+  });
+
+  test("a mkdir failure that is not an API error says Failed to create folder", async () => {
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    api.mkdir = offline;
+    mounted.model.folderName = "new";
+    mounted.model.createFolder();
+    await tick();
+    expect(mounted.model.error).toBe("Failed to create folder");
+  });
+
+  test("a browse error wins over a mkdir error", async () => {
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    api.mkdir = () => res({ error: "exists" }, 409);
+    mounted.model.folderName = "new";
+    mounted.model.createFolder();
+    await tick();
+    expect(mounted.model.error).toBe("exists");
+    api.fs = () => res({ error: "no access" }, 403);
+    mounted.model.go(`${HOME}/a`);
+    await tick();
+    expect(mounted.model.error).toBe("no access");
+  });
+
+  test("the dialog opens with the folder, name, user, trust question and settings of the first prompt", async () => {
+    api.help = () => res(HELP);
+    const settings = { createSession: false, spawnMode: "worktree" as const };
+    const mounted = mount({
+      initial: { path: HOME, name: "first", user: "alice", trust: trust(HOME, "alice"), settings },
+    });
+    await tick();
+    expect(mounted.model.path).toBe(HOME);
+    expect(mounted.model.name).toBe("first");
+    expect(mounted.model.user).toBe("alice");
+    expect(mounted.model.chosenUser).toBe("alice");
+    expect(mounted.model.trustPrompt).toEqual(trust(HOME, "alice"));
+    expect(mounted.model.settings).toEqual(settings);
+  });
+
+  test("a dialog with no prompt opens with no folder, no name, the default user and an empty trust question", async () => {
+    const mounted = mount();
+    await tick();
+    expect(mounted.model.path).toBeUndefined();
+    expect(mounted.model.name).toBe("");
+    expect(mounted.model.user).toBe("dev");
+    expect(mounted.model.trustPrompt).toBeNull();
+    expect(mounted.model.folderName).toBe("");
+    expect(mounted.model.creating).toBe(false);
+    expect(mounted.model.cloning).toBe(false);
+    expect(mounted.model.cloneBusy).toBe(false);
+  });
+
+  test("the fields that the dialog binds can be set", async () => {
+    const mounted = mount();
+    mounted.model.name = "typed";
+    mounted.model.ack = true;
+    mounted.model.creating = true;
+    mounted.model.folderName = "folder";
+    expect(mounted.model.name).toBe("typed");
+    expect(mounted.model.ack).toBe(true);
+    expect(mounted.model.creating).toBe(true);
+    expect(mounted.model.folderName).toBe("folder");
+  });
+
+  test("a start sends the name trimmed and no settings while the node has no settings route", async () => {
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    mounted.model.name = "  spaced  ";
+    mounted.model.start();
+    expect(mounted.started).toEqual([{ path: HOME, name: "spaced", user: "dev", addTrust: false }]);
+  });
+
+  test("openClone turns creating off and the clone view on", async () => {
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    mounted.model.creating = true;
+    mounted.model.openClone();
+    expect(mounted.model.cloning).toBe(true);
+    expect(mounted.model.creating).toBe(false);
+  });
+
+  test("createFolder names the folder in the listing, trimmed, for the chosen user", async () => {
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    mounted.model.folderName = "  made  ";
+    mounted.model.createFolder();
+    await tick();
+    expect(api.calls.find((call) => call.path === "/fs/mkdir")?.body).toEqual({
+      parent: HOME,
+      name: "made",
+      user: "dev",
+    });
+  });
+
+  test("a mkdir that works clears the folder error and enters the folder", async () => {
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    mounted.model.creating = true;
+    mounted.model.folderName = "made";
+    mounted.model.createFolder();
+    await tick();
+    expect(mounted.model.path).toBe(`${HOME}/made`);
+    expect(mounted.model.creating).toBe(false);
+    expect(mounted.model.folderName).toBe("");
+  });
+
+  test("the settings setter keeps only the fields that differ from the node defaults", async () => {
+    api.help = () => res(HELP);
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    mounted.model.settings = { createSession: true, spawnMode: "worktree" };
+    mounted.model.start();
+    mounted.model.settings = { createSession: true, spawnMode: "same-dir" };
+    mounted.model.start();
+    expect(mounted.started.map((startArgs) => startArgs.spawnMode)).toEqual(["worktree", undefined]);
+  });
+});
