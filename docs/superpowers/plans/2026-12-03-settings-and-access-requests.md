@@ -90,7 +90,14 @@ In `SshPage.test.ts`: replace the two tests of the notify switch with one that a
 
 - [ ] **Step 4: Run** `bun run --cwd web test` and `bun run --cwd web check`. Expected: PASS.
 
-- [ ] **Step 5: Commit** `feat(web): a Settings group with Appearance and Notifications views`
+- [ ] **Step 5: Hand check the built app**
+
+This is the first nested route. Run `bun run build`, then run it with the local config
+(`docs/configuration.md#run-from-a-checkout`). Open `/settings/appearance` directly and reload.
+Expected: the styled app, on the Appearance view. (`paths.relative` is `false` and `server/src/web/static.ts` serves
+`index.html` for unknown paths.)
+
+- [ ] **Step 6: Commit** `feat(web): a Settings group with Appearance and Notifications views`
 
 ### Task 2: Access requests view
 
@@ -106,12 +113,13 @@ In `SshPage.test.ts`: replace the two tests of the notify switch with one that a
 
 - [ ] **Step 1: Write the failing tests**
 - `nav.test.ts`: for an admin, `Access requests` (`/access`) comes after `Updates` and before `Settings`. A non-admin does not have it.
+- Menu tests: SSH access and the closed Settings button have no badge.
 - Menu tests: 1 pending grant and 1 sudo request give a badge `2 pending requests` on Access requests. With `setUp: false` and 1 sudo request, the badge is `1`.
 - `AccessPage.test.ts`:
   - Admin: the Sudo requests card and the grant list show, with no accordion.
   - Non-admin: no call to the sudo route.
   - Approve on a pending grant opens the approval sheet.
-  - A failed status refetch keeps an open approval sheet (move this test from `SshPage.test.ts`).
+  - A failed status refetch keeps an open approval sheet (copy this test from `SshPage.test.ts` and keep the original, because the SSH page still opens the sheet).
   - `setUp: false`: the sudo card shows, with a link "Set up SSH access" to `/ssh`.
 - `SshPage.test.ts`: the page has no "Access requests" section and no Sudo requests card.
 
@@ -160,23 +168,17 @@ Expected: no output. API paths in `web/src/lib/features/ssh/api.ts` are the exce
 
 - [ ] **Step 6: Hand check the built app**
 
-Run `bun run build`, then run it with the local config (`docs/configuration.md#run-from-a-checkout`). Open `/settings/ssh?target=x` directly and reload.
-Expected: the styled app, on the SSH access view, with the address unchanged.
+Build and run as in Task 1. Open `/settings/ssh?target=x` directly and reload.
+Expected: the SSH access view, with the address unchanged.
 
-- [ ] **Step 7: Commit** `feat!: move SSH access to /settings/ssh and remove the old addresses`
-
-Add this footer, because older clients print the removed address:
-
-```
-BREAKING CHANGE: The web addresses /ssh and /appearance no longer exist.
-1. Update the claude-rc client on each machine.
-2. Open SSH access from Settings in the menu.
-```
+- [ ] **Step 7: Commit** `feat(web): move SSH access to /settings/ssh and remove the old addresses`
 
 ### Task 4: Documentation
 
-**Files:** Modify `docs/web-ui.md`, `docs/ssh-delegation.md`, `docs/security.md`
+**Files:** Modify `docs/web-ui.md`, `docs/ssh-delegation.md`, `docs/security.md`, `server/src/ssh/node/skill.ts` (and its test, if one asserts the text)
 
 - [ ] **Step 1:** Update the text to the new names. Requests are on "Access requests". Targets, Nodes and recovery are on "Settings, SSH access". "Notify this device" is on "Settings, Notifications". The link form is `/settings/ssh?target=<id>`.
-- [ ] **Step 2: Run** `grep -rnE "SSH access page|/ssh\?target|Settings section" docs/*.md`. Expected: no old page name or link remains.
+In the skill text, "waiting on the SSH access page" becomes "waiting on the Access requests page".
+
+- [ ] **Step 2: Run** `grep -rnE "SSH access page|/ssh\?target|Settings section" docs/*.md server/src cli/src`. Expected: no old page name or link remains. Then run `bun run test`.
 - [ ] **Step 3: Commit** `docs: the Settings views and Access requests`
