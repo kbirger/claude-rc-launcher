@@ -14,7 +14,7 @@ const REPO = join(import.meta.dir, "..", "..", "..", "..");
 const HUB = "server/src/sudo/hub/SudoService.ts";
 const BROKER = "server/src/sudo/node/SudoBroker.ts";
 const CONTROL = "server/src/platform/linux/LinuxSshControl.ts";
-const WIRING = "server/src/platform/linux/ssh.ts";
+const WIRING = "server/src/platform/linux/LinuxSshControls.ts";
 const CLI = "cli/src/sudocmd.ts";
 const CLI_SOCKET = "cli/src/sshcmd.ts";
 
