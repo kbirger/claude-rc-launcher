@@ -109,6 +109,42 @@ function mount(startError = "") {
 }
 
 describe("instances model", () => {
+  test("the clock of the page advances with no new data", async () => {
+    const mounted = mount();
+    await settle();
+    const before = mounted.model.now;
+    await vi.advanceTimersByTimeAsync(30_000);
+    flushSync();
+    expect(mounted.model.now - before).toBeGreaterThanOrEqual(30_000);
+    mounted.stop();
+  });
+
+  test("a stop error leaves after 10 s with no new data", async () => {
+    const mounted = mount();
+    await settle();
+    api.stopFails = "cannot stop";
+    mounted.model.stop("a");
+    await settle();
+    expect(mounted.model.errors).toEqual(["cannot stop"]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    flushSync();
+    expect(mounted.model.errors).toEqual([]);
+    mounted.stop();
+  });
+
+  test("an offline host shows an error, an unsupported one does not", async () => {
+    const mounted = mount();
+    await settle();
+    const status = (value: object) => mounted.client.setQueryData(["instance-status", "h"], value);
+    status({ status: "offline", error: "unreachable" });
+    await settle();
+    expect(mounted.model.errors).toEqual(["Cannot reach this node: unreachable"]);
+    status({ status: "unsupported" });
+    await settle();
+    expect(mounted.model.errors).toEqual([]);
+    mounted.stop();
+  });
+
   test("shows the list once it loads", async () => {
     const mounted = mount();
     expect(mounted.model.loaded).toBe(false);
