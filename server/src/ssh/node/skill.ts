@@ -153,7 +153,14 @@ function firstLine(text: string): string {
   return text.trim().split("\n")[0] ?? "";
 }
 
-async function runScript(user: SkillUser, run: Runner, dir: string, mode: "read" | "write", stdin?: string) {
+/** Where the script of a switching node runs: the user, the runner and the skill folder name. */
+interface ScriptContext {
+  user: SkillUser;
+  run: Runner;
+  dir: string;
+}
+
+async function runScript({ user, run, dir }: ScriptContext, mode: "read" | "write", stdin?: string) {
   const command = asUser(user, "sh", ["-c", SCRIPT, "sh", dir, mode]);
   const result = await run(command.cmd, command.args, {
     env: { ...command.env, PATH: SCRIPT_PATH },
@@ -167,8 +174,8 @@ async function runScript(user: SkillUser, run: Runner, dir: string, mode: "read"
 }
 
 /** The node switches to the user: the script reads, TypeScript decides, the script writes. */
-async function viaRunner(user: SkillUser, content: string, run: Runner, dir: string): Promise<SkillResult | Verdict> {
-  const output = await runScript(user, run, dir, "read");
+async function viaRunner(script: ScriptContext, content: string): Promise<SkillResult | Verdict> {
+  const output = await runScript(script, "read");
   const newline = output.indexOf("\n");
   const status = newline < 0 ? output.trim() : output.slice(0, newline);
 
@@ -179,7 +186,7 @@ async function viaRunner(user: SkillUser, content: string, run: Runner, dir: str
     throw new Error(`unexpected answer: ${firstLine(output)}`);
   }
 
-  const answer = (await runScript(user, run, dir, "write", content)).trim().split("\n").pop();
+  const answer = (await runScript(script, "write", content)).trim().split("\n").pop();
   if (answer === "written") return "written";
   throw new Error(`unexpected answer: ${answer ?? ""}`);
 }
@@ -254,29 +261,16 @@ export async function ensureSkill(user: SkillUser, deps: SkillDeps): Promise<Ski
       console.error(line);
     });
   const content = deps.content ?? SSH_SKILL;
-  const isRoot = deps.isRoot ?? (() => process.getuid?.() === 0);
   const dir = deps.dir ?? SSH_SKILL_DIR;
   const label = dir.replace(/-access$/, "");
 
   try {
-    if (!/^[a-z][a-z-]*$/.test(dir)) throw new Error(`the skill folder name ${dir} is not allowed`);
-    if (!isAbsolute(user.home)) throw new Error(`the home ${user.home} is not an absolute path`);
-    const switching = user.uid !== undefined && user.gid !== undefined;
-    // A root node that has no uid to switch to must never write by path: the folders belong to the user.
-    if (!switching && isRoot()) throw new Error("the node runs as root and has no user to switch to");
-    const result = switching ? await viaRunner(user, content, deps.run, dir) : await direct(user.home, content, dir);
-    const where = `${user.home}/.claude/skills/${dir}/SKILL.md`;
-
-    if ((result === "foreign" || result === "edited") && !reported.has(`${result}:${user.home}`)) {
-      reported.add(`${result}:${user.home}`);
-      log(
-        result === "foreign"
-          ? `${label} skill for ${user.name}: ${where} is not managed by the launcher, left as it is`
-          : `${label} skill for ${user.name}: ${where} was edited, left as it is; delete it to get the new version`,
-      );
-    }
-
-    return result === "foreign" || result === "edited" ? "kept-foreign" : result === "update" ? "written" : result;
+    const switching = requireInstallable(user, dir, deps.isRoot ?? (() => process.getuid?.() === 0));
+    const result = switching
+      ? await viaRunner({ user, run: deps.run, dir }, content)
+      : await direct(user.home, content, dir);
+    reportKeptFile(result, { user, dir, label, log });
+    return skillResultOf(result);
   } catch (error) {
     log(
       `${label} skill for ${user.name}: cannot install: ${error instanceof Error ? error.message : String(error)}; will retry at the next instance change`,
@@ -284,6 +278,38 @@ export async function ensureSkill(user: SkillUser, deps: SkillDeps): Promise<Ski
 
     return "failed";
   }
+}
+
+/** Checks the folder name and the home. Gives true when the node switches to the user, and throws when it cannot install. */
+function requireInstallable(user: SkillUser, dir: string, isRoot: () => boolean): boolean {
+  if (!/^[a-z][a-z-]*$/.test(dir)) throw new Error(`the skill folder name ${dir} is not allowed`);
+  if (!isAbsolute(user.home)) throw new Error(`the home ${user.home} is not an absolute path`);
+  const switching = user.uid !== undefined && user.gid !== undefined;
+  // A root node that has no uid to switch to must never write by path: the folders belong to the user.
+  if (!switching && isRoot()) throw new Error("the node runs as root and has no user to switch to");
+  return switching;
+}
+
+/** Logs once for each home that a file of another maker, or an edited file, stays as it is. */
+function reportKeptFile(
+  result: SkillResult | Verdict,
+  report: { user: SkillUser; dir: string; label: string; log: (line: string) => void },
+): void {
+  const { user, dir, label, log } = report;
+  if (result !== "foreign" && result !== "edited") return;
+  if (reported.has(`${result}:${user.home}`)) return;
+  reported.add(`${result}:${user.home}`);
+  const where = `${user.home}/.claude/skills/${dir}/SKILL.md`;
+  log(
+    result === "foreign"
+      ? `${label} skill for ${user.name}: ${where} is not managed by the launcher, left as it is`
+      : `${label} skill for ${user.name}: ${where} was edited, left as it is; delete it to get the new version`,
+  );
+}
+
+function skillResultOf(result: SkillResult | Verdict): SkillResult {
+  if (result === "foreign" || result === "edited") return "kept-foreign";
+  return result === "update" ? "written" : result;
 }
 
 /** The SHA-256 of the whole skill text: a change of the skill changes it. */
