@@ -15,22 +15,22 @@ function optionalUser(body: Record<string, unknown>): string | undefined {
 
 const SPAWN_MODES: readonly SpawnMode[] = ["same-dir", "worktree"];
 
-function optionalCreateSession(body: Record<string, unknown>): boolean | undefined {
-  if (body.createSession === undefined) return undefined;
-  if (typeof body.createSession !== "boolean") throw new HttpError(400, "createSession must be a boolean");
-  return body.createSession;
+const SETTINGS_FIELDS: ReadonlySet<string> = new Set(["createSession", "spawnMode", "sshRequests", "sudoRequests"]);
+
+/** `undefined` when absent. Throws 400 for a value that is not a boolean. */
+function optionalBoolean(body: Record<string, unknown>, field: string): boolean | undefined {
+  const value = body[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new HttpError(400, `${field} must be a boolean`);
+  return value;
 }
 
-function optionalSshRequests(body: Record<string, unknown>): boolean | undefined {
-  if (body.sshRequests === undefined) return undefined;
-  if (typeof body.sshRequests !== "boolean") throw new HttpError(400, "sshRequests must be a boolean");
-  return body.sshRequests;
-}
-
-function optionalSudoRequests(body: Record<string, unknown>): boolean | undefined {
-  if (body.sudoRequests === undefined) return undefined;
-  if (typeof body.sudoRequests !== "boolean") throw new HttpError(400, "sudoRequests must be a boolean");
-  return body.sudoRequests;
+/** `undefined` when absent. Throws 400 for a value that is not a string. */
+function optionalString(body: Record<string, unknown>, field: string): string | undefined {
+  const value = body[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be a string`);
+  return value;
 }
 
 function optionalSpawnMode(body: Record<string, unknown>): SpawnMode | undefined {
@@ -51,21 +51,12 @@ export interface StartRequest {
   sudoRequests?: boolean;
 }
 
-/** The body of `PATCH /instances/:id`. At least one known field is required. An unknown field is an error. */
-export function parseSettingsPatch(body: unknown): SettingsPatch {
-  if (!isObject(body)) throw new HttpError(400, "body must be an object");
-
-  for (const key of Object.keys(body)) {
-    if (key !== "createSession" && key !== "spawnMode" && key !== "sshRequests" && key !== "sudoRequests")
-      throw new HttpError(400, `unknown field: ${key}`);
-  }
-
-  const createSession = optionalCreateSession(body);
+/** The four settings fields of a body. A field that is absent is left out of the result. */
+function parseSettingsFields(body: Record<string, unknown>): SettingsPatch {
+  const createSession = optionalBoolean(body, "createSession");
   const spawnMode = optionalSpawnMode(body);
-  const sshRequests = optionalSshRequests(body);
-  const sudoRequests = optionalSudoRequests(body);
-  if (createSession === undefined && spawnMode === undefined && sshRequests === undefined && sudoRequests === undefined)
-    throw new HttpError(400, "at least one of createSession, spawnMode, sshRequests and sudoRequests is required");
+  const sshRequests = optionalBoolean(body, "sshRequests");
+  const sudoRequests = optionalBoolean(body, "sudoRequests");
   return {
     ...(createSession === undefined ? {} : { createSession }),
     ...(spawnMode === undefined ? {} : { spawnMode }),
@@ -74,27 +65,36 @@ export function parseSettingsPatch(body: unknown): SettingsPatch {
   };
 }
 
+/** The body of `PATCH /instances/:id`. At least one known field is required. An unknown field is an error. */
+export function parseSettingsPatch(body: unknown): SettingsPatch {
+  if (!isObject(body)) throw new HttpError(400, "body must be an object");
+
+  for (const key of Object.keys(body)) {
+    if (!SETTINGS_FIELDS.has(key)) throw new HttpError(400, `unknown field: ${key}`);
+  }
+
+  const patch = parseSettingsFields(body);
+
+  if (Object.keys(patch).length === 0) {
+    throw new HttpError(400, "at least one of createSession, spawnMode, sshRequests and sudoRequests is required");
+  }
+
+  return patch;
+}
+
 /** The body of `POST /instances`. Only the known fields are returned. */
 export function parseStartRequest(body: unknown): StartRequest {
   if (!isObject(body)) throw new HttpError(400, "body must be an object");
   if (typeof body.path !== "string" || !body.path) throw new HttpError(400, "path is required");
-  if (body.name !== undefined && typeof body.name !== "string") throw new HttpError(400, "name must be a string");
+  const name = optionalString(body, "name");
   const user = optionalUser(body);
-  if (body.addTrust !== undefined && typeof body.addTrust !== "boolean")
-    throw new HttpError(400, "addTrust must be a boolean");
-  const createSession = optionalCreateSession(body);
-  const spawnMode = optionalSpawnMode(body);
-  const sshRequests = optionalSshRequests(body);
-  const sudoRequests = optionalSudoRequests(body);
+  const addTrust = optionalBoolean(body, "addTrust");
   return {
     path: body.path,
-    ...(body.name === undefined ? {} : { name: body.name }),
+    ...(name === undefined ? {} : { name }),
     ...(user === undefined ? {} : { user }),
-    ...(body.addTrust === undefined ? {} : { addTrust: body.addTrust }),
-    ...(createSession === undefined ? {} : { createSession }),
-    ...(spawnMode === undefined ? {} : { spawnMode }),
-    ...(sshRequests === undefined ? {} : { sshRequests }),
-    ...(sudoRequests === undefined ? {} : { sudoRequests }),
+    ...(addTrust === undefined ? {} : { addTrust }),
+    ...parseSettingsFields(body),
   };
 }
 

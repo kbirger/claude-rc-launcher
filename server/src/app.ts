@@ -363,13 +363,13 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
     const user = context.req.query("user");
     if (user === "") throw new HttpError(400, "user must not be empty");
     const trusted = await instances.trustFilter(user);
-    return context.json(await listDirs(context.req.query("path"), cfg.roots, false, trusted));
+    return context.json(await listDirs(context.req.query("path"), cfg.roots, false, { trusted }));
   });
   hono.post("/fs/mkdir", async (context) => {
     const body = parseMkdirRequest(await readJson(context));
     // The owner is resolved first, so an unknown user makes no folder.
     const owner = body.user === undefined ? dirOwner : ((await instances.dirOwnerFor(body.user)) ?? dirOwner);
-    return context.json(await makeDir(body.parent, body.name, cfg.roots, owner, adoptDir), 201);
+    return context.json(await makeDir(body.parent, body.name, cfg.roots, { owner, adoptDir }), 201);
   });
 
   if (cloner) {

@@ -49,7 +49,7 @@ describe("listDirs", () => {
     expect(dirListing.path).toBe(root);
   });
   test("listDirs marks each dir trusted from the callback", async () => {
-    const dirListing = await listDirs(root, roots, false, (item) => item.endsWith("beta"));
+    const dirListing = await listDirs(root, roots, false, { trusted: (item) => item.endsWith("beta") });
     expect(dirListing.dirs.map((dir) => [dir.name, dir.trusted])).toEqual([
       ["Alpha", false],
       ["beta", true],
@@ -61,20 +61,20 @@ describe("listDirs", () => {
     for (const dirEntry of dirListing.dirs) expect("trusted" in dirEntry).toBe(false);
   });
   test("root listing carries trusted too", async () => {
-    const dirListing = await listDirs(undefined, roots, false, (item) => item === root);
+    const dirListing = await listDirs(undefined, roots, false, { trusted: (item) => item === root });
     expect(dirListing.dirs).toEqual([{ name: root, path: root, trusted: true }]);
   });
   test.skipIf(win)("symlink trust follows the real path", async () => {
     await symlink(join(root, "beta"), join(root, "lnk-t"));
 
     try {
-      const dirListing = await listDirs(root, roots, false, (entry) => entry === join(root, "beta"));
+      const dirListing = await listDirs(root, roots, false, { trusted: (entry) => entry === join(root, "beta") });
       expect(dirListing.dirs.find((dir) => dir.name === "lnk-t")).toEqual({
         name: "lnk-t",
         path: join(root, "lnk-t"),
         trusted: true,
       });
-      const item = await listDirs(root, roots, false, (entry) => entry === join(root, "lnk-t"));
+      const item = await listDirs(root, roots, false, { trusted: (entry) => entry === join(root, "lnk-t") });
       expect(item.dirs.find((dir) => dir.name === "lnk-t")?.trusted).toBe(false);
     } finally {
       await rm(join(root, "lnk-t"));
@@ -143,22 +143,30 @@ describe("makeDir", () => {
   test("adoptDir called with created path and owner; none without owner", async () => {
     const calls: unknown[][] = [];
     const owner = { uid: 1234, gid: 5678 };
-    const dir = await makeDir(root, "owned", roots, owner, async (item, dirOwnerIds) => {
-      calls.push([item, dirOwnerIds.uid, dirOwnerIds.gid]);
-      return adopted(item);
+    const dir = await makeDir(root, "owned", roots, {
+      owner,
+      adoptDir: async (item, dirOwnerIds) => {
+        calls.push([item, dirOwnerIds.uid, dirOwnerIds.gid]);
+        return adopted(item);
+      },
     });
     expect(calls).toEqual([[dir.path, 1234, 5678]]);
     const none: unknown[][] = [];
-    await makeDir(root, "unowned", roots, undefined, async (item, dirOwnerIds) => {
-      none.push([item, dirOwnerIds.uid, dirOwnerIds.gid]);
-      return adopted(item);
+    await makeDir(root, "unowned", roots, {
+      adoptDir: async (item, dirOwnerIds) => {
+        none.push([item, dirOwnerIds.uid, dirOwnerIds.gid]);
+        return adopted(item);
+      },
     });
     expect(none).toEqual([]);
   });
   test("owner change failure removes the directory and returns 500", async () => {
     const entry = await httpFailure(
-      makeDir(root, "willfail", roots, { uid: 1, gid: 1 }, () => {
-        return Promise.reject(new Error("EPERM"));
+      makeDir(root, "willfail", roots, {
+        owner: { uid: 1, gid: 1 },
+        adoptDir: () => {
+          return Promise.reject(new Error("EPERM"));
+        },
       }),
     );
     expect([entry.status, entry.message]).toEqual([500, "cannot set directory owner"]);
@@ -166,8 +174,11 @@ describe("makeDir", () => {
   });
   test("a changed folder (DirChanged) gives the same 500 and removes the empty folder", async () => {
     const entry = await httpFailure(
-      makeDir(root, "changed", roots, { uid: 1, gid: 1 }, () => {
-        return Promise.reject(new DirChanged("swapped"));
+      makeDir(root, "changed", roots, {
+        owner: { uid: 1, gid: 1 },
+        adoptDir: () => {
+          return Promise.reject(new DirChanged("swapped"));
+        },
       }),
     );
     expect([entry.status, entry.message]).toEqual([500, "cannot set directory owner"]);
@@ -180,17 +191,14 @@ describe("makeDir", () => {
       await writeFile(join(root, "other", "keep"), "x");
       const target = join(root, "raced");
       const entry = await httpFailure(
-        makeDir(
-          root,
-          "raced",
-          roots,
-          { uid: defined(process.getuid)(), gid: defined(process.getgid)() },
-          async (item, dirOwnerIds) => {
+        makeDir(root, "raced", roots, {
+          owner: { uid: defined(process.getuid)(), gid: defined(process.getgid)() },
+          adoptDir: async (item, dirOwnerIds) => {
             await rmdir(target);
             await rename(join(root, "other"), target);
             return adoptNewDir(item, dirOwnerIds);
           },
-        ),
+        }),
       );
       expect([entry.status, entry.message]).toEqual([500, "cannot set directory owner"]);
       expect(await readdir(target)).toEqual(["keep"]);
@@ -202,17 +210,14 @@ describe("makeDir", () => {
     async () => {
       const target = join(root, "linked");
       const entry = await httpFailure(
-        makeDir(
-          root,
-          "linked",
-          roots,
-          { uid: defined(process.getuid)(), gid: defined(process.getgid)() },
-          async (item, dirOwnerIds) => {
+        makeDir(root, "linked", roots, {
+          owner: { uid: defined(process.getuid)(), gid: defined(process.getgid)() },
+          adoptDir: async (item, dirOwnerIds) => {
             await rmdir(target);
             await symlink(join(base, "outside", "secret"), target);
             return adoptNewDir(item, dirOwnerIds);
           },
-        ),
+        }),
       );
       expect([entry.status, entry.message]).toEqual([500, "cannot set directory owner"]);
       expect(await realpath(join(base, "outside", "secret"))).toBe(join(base, "outside", "secret"));
@@ -253,7 +258,7 @@ describe("listDirs kind", () => {
     expect("kind" in dirListing.dirs[2]).toBe(false);
   });
   test("keeps trusted next to kind", async () => {
-    const dirListing = await listDirs(kroot, [kroot], false, (item) => item.endsWith("c-hub"));
+    const dirListing = await listDirs(kroot, [kroot], false, { trusted: (item) => item.endsWith("c-hub") });
     expect(dirListing.dirs.map((dirEntry) => [dirEntry.name, dirEntry.trusted, dirEntry.kind])).toEqual([
       ["b-git", false, "git"],
       ["c-hub", true, "github"],
@@ -265,9 +270,11 @@ describe("listDirs kind", () => {
     const dirListing = await listDirs(kroot, [kroot]);
     expect(dirListing.dirs.find((dirEntry) => dirEntry.name === "d-link")?.kind).toBe("github");
     const seen: string[] = [];
-    await listDirs(kroot, [kroot], false, undefined, (item) => {
-      seen.push(item);
-      return Promise.resolve(undefined);
+    await listDirs(kroot, [kroot], false, {
+      classify: (item) => {
+        seen.push(item);
+        return Promise.resolve(undefined);
+      },
     });
     expect(seen).toContain(join(kroot, "c-hub"));
     expect(seen.filter((item) => item.endsWith("c-hub")).length).toBe(2); // the folder and the link, both by real path
@@ -275,9 +282,11 @@ describe("listDirs kind", () => {
     await rm(join(kroot, "d-link"));
   });
   test("a failing classification does not fail the listing", async () => {
-    const dirListing = await listDirs(kroot, [kroot], false, undefined, (item) => {
-      if (item.endsWith("b-git")) return Promise.reject(new Error("boom"));
-      return Promise.resolve("git");
+    const dirListing = await listDirs(kroot, [kroot], false, {
+      classify: (item) => {
+        if (item.endsWith("b-git")) return Promise.reject(new Error("boom"));
+        return Promise.resolve("git");
+      },
     });
     expect(dirListing.dirs.map((dirEntry) => [dirEntry.name, dirEntry.kind])).toEqual([
       ["b-git", undefined],
@@ -291,12 +300,14 @@ describe("listDirs kind", () => {
     for (let index = 0; index < 40; index++) await mkdir(join(croot, `d${index}`), { recursive: true });
     let cur = 0;
     let max = 0;
-    await listDirs(croot, [croot], false, undefined, async () => {
-      cur++;
-      max = Math.max(max, cur);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      cur--;
-      return undefined;
+    await listDirs(croot, [croot], false, {
+      classify: async () => {
+        cur++;
+        max = Math.max(max, cur);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        cur--;
+        return undefined;
+      },
     });
     expect(max).toBe(16);
   });

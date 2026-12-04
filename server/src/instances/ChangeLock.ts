@@ -1,6 +1,7 @@
 /**
  * Parts of a settings change that every platform shares. This file must not use systemd or the file system.
  */
+import { isObject } from "../shared/requests";
 import type { InstanceSettings, SettingsPatch } from "./settings";
 
 export type ProbeResult = "up" | "refused" | "down";
@@ -62,15 +63,20 @@ export class ChangeLock {
   }
 }
 
+const isMissingOrBoolean = (field: unknown): boolean => field === undefined || typeof field === "boolean";
+const isMissingOrSpawnMode = (field: unknown): boolean =>
+  field === undefined || field === "same-dir" || field === "worktree";
+
 /** True if each field of the patch is missing or has an allowed value. */
 export function isValidPatch(value: unknown): value is SettingsPatch {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const { createSession, spawnMode, sshRequests, sudoRequests } = value as Record<string, unknown>;
-  if (createSession !== undefined && typeof createSession !== "boolean") return false;
-  if (spawnMode !== undefined && spawnMode !== "same-dir" && spawnMode !== "worktree") return false;
-  if (sshRequests !== undefined && typeof sshRequests !== "boolean") return false;
-  if (sudoRequests !== undefined && typeof sudoRequests !== "boolean") return false;
-  return true;
+  if (!isObject(value)) return false;
+  const { createSession, spawnMode, sshRequests, sudoRequests } = value;
+  return (
+    isMissingOrBoolean(createSession) &&
+    isMissingOrSpawnMode(spawnMode) &&
+    isMissingOrBoolean(sshRequests) &&
+    isMissingOrBoolean(sudoRequests)
+  );
 }
 
 export function sameSettings(instanceSettings: InstanceSettings, right: InstanceSettings): boolean {
