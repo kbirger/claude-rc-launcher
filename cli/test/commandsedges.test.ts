@@ -38,15 +38,14 @@ async function run(name: CommandName, args: string[], flags: Flags, routes: Part
     renew: (credentials) => Promise.resolve(credentials),
     fetch: Object.assign(answer, { preconnect: () => {} }),
   });
-  const failure = await runCommand(
-    name,
+  const failure = await runCommand(name, {
     args,
     flags,
     hub,
-    (line) => out.push(line),
-    () => Promise.resolve(),
-    () => Promise.resolve("y"),
-  ).then(
+    out: (line) => out.push(line),
+    sleep: () => Promise.resolve(),
+    readLine: () => Promise.resolve("y"),
+  }).then(
     () => undefined,
     (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
   );

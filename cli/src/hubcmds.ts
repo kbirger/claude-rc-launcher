@@ -173,6 +173,13 @@ export async function runHubCommand(context: HubContext): Promise<number> {
   const name = instanceCommandName(context.name);
   if (!name) throw new ExitError(`unknown command "${context.name}"`, 1);
   const { args, flags, hub, io, env } = context;
-  await runCommand(name, args, flags, hub, io.out, env.sleep, env.readLine);
+  await runCommand(name, {
+    args,
+    flags,
+    hub,
+    out: io.out,
+    ...(env.sleep ? { sleep: env.sleep } : {}),
+    readLine: env.readLine,
+  });
   return 0;
 }
