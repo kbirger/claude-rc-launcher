@@ -1,7 +1,7 @@
 /*
  * The HTTP routes that show and edit the permission rules, and show the blocked tool calls. They are a thin layer over
- * ClaudeSettings (ClaudeSettings.ts) and Session.permissions, Session.settings and Session.blocked (Session.ts).
- * See docs/superpowers/specs/2026-11-14-permissions-design.md.
+ * ClaudeSettings (ClaudeSettings.ts), RuleEditor (RuleEditor.ts) and Session.permissions, Session.settings and
+ * Session.blocked (Session.ts). See docs/superpowers/specs/2026-11-14-permissions-design.md.
  *
  * Mount at `/instances/:id`:
  *   GET /permissions                 the user settings file of the instance (the home folder of its user).
@@ -19,15 +19,13 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Instances } from "../../instances";
-import { HttpError } from "../../shared/HttpError";
-import { isObject, readJson } from "../../shared/requests";
+import { readJson } from "../../shared/requests";
 import { ClaudeSettings } from "../ClaudeSettings";
-import { nudge as realNudge, nudgeMessage } from "../nudge";
-import type { NudgeResult } from "../nudge";
-import { parseRuleEdit } from "../requests";
-import type { RuleEdit } from "../requests";
+import type { nudge as realNudge } from "../nudge";
+import { NODE_SCOPES } from "../requests";
+import { RuleEditor } from "../RuleEditor";
+import type { RuleEditRequest } from "../RuleEditor";
 import type { SessionCatalog } from "../SessionCatalog";
-import { SettingsError } from "../SettingsFile";
 import type { LayerScope } from "../SettingsFile";
 import { sessionLookup } from "./session";
 
@@ -42,96 +40,40 @@ export interface PermissionsApiDeps {
   nudge?: typeof realNudge;
 }
 
-/** The scopes that the node reads from a body. Whether the file can be written is decided by SettingsFile (managed is 403). */
-const NODE_SCOPES: readonly LayerScope[] = ["user", "project", "local", "legacy-local", "managed"];
+/** What differs between the four edit routes: the action, the scopes, and where the file of a scope is. */
+interface EditRoute {
+  action: "add" | "remove";
+  scopes: readonly LayerScope[];
+  allowNudge: boolean;
+  settingsFile: RuleEditRequest["settingsFile"];
+}
+
+const printLine = (line: string): void => {
+  console.log(line);
+};
 
 export function permissionsApi(deps: PermissionsApiDeps): Hono {
   const { home, sessionOf } = sessionLookup(deps.instances, deps.sessions);
-  const log =
-    deps.log ??
-    ((item: string) => {
-      console.log(item);
-    });
+  const editor = new RuleEditor({ log: deps.log ?? printLine, nudge: deps.nudge });
   const rootOpt = deps.isRoot ? { isRoot: deps.isRoot } : {};
   const hono = new Hono();
 
-  /**
-   * Runs one edit and writes its audit line. The line is written once the body names a scope, list and rule as strings,
-   * also when the edit fails. A SettingsError or HttpError becomes its status with { error }.
-   */
-  async function edit(
-    context: Context,
-    action: "add" | "remove",
-    scopes: readonly LayerScope[],
-    fileOf: (scope: LayerScope) => Promise<ReturnType<ClaudeSettings["file"]>>,
-    allowNudge = false,
-  ) {
+  /** Reads the body, hands the edit to the editor and gives its status and answer. */
+  async function edit(context: Context, route: EditRoute) {
     const body = await readJson(context);
-    const record = isObject(body) ? body : {};
-    // A request value is printed bare only when it is in its known set, else as "?". The rule is JSON-quoted. The caller
-    // comes from the login, and is JSON-quoted when it has anything but plain name characters.
-    const known = (value: unknown, set: readonly string[]) =>
-      typeof value === "string" && set.includes(value) ? value : "?";
-    const rawCaller = String(context.get("caller" as never) ?? "unknown");
-    const caller = /^[\w.@:-]+$/.test(rawCaller) ? rawCaller : JSON.stringify(rawCaller);
-    const rawId = context.req.param("id") ?? "";
-    const instance = /^[0-9a-f]{12}$/.test(rawId) ? rawId : "?";
-    let status = 500;
-    let nudgeValue = "off";
 
-    try {
-      const ruleEdit = parseRuleEdit(body, scopes, { allowNudge, remove: action === "remove" });
-      const file = await fileOf(ruleEdit.scope);
-      if (!file)
-        throw ruleEdit.scope === "managed" || ruleEdit.scope === "legacy-local"
-          ? new HttpError(403, `the ${ruleEdit.scope} settings file is read-only`)
-          : new HttpError(404, "settings file not found");
-      const layer =
-        action === "add"
-          ? await file.addRule({ list: ruleEdit.list, raw: ruleEdit.rule, expectedHash: ruleEdit.expectedHash })
-          : await file.removeRule({
-              list: ruleEdit.list,
-              raw: ruleEdit.rule,
-              expectedHash: ruleEdit.expectedHash ?? "",
-            });
-      status = 200;
-
-      if (action === "add" && ruleEdit.nudge) {
-        const result = await runNudge(context, ruleEdit, layer.path);
-        nudgeValue = result.sent ? "sent" : result.reason;
-        return context.json({ ...layer, nudge: result });
-      }
-
-      return context.json(layer);
-    } catch (err) {
-      if (err instanceof SettingsError || err instanceof HttpError) {
-        status = err.status;
-        return context.json({ error: err.message }, err.status as 400);
-      }
-
-      throw err;
-    } finally {
-      log(
-        `audit caller=${caller} instance=${instance} scope=${known(record.scope, NODE_SCOPES)} action=${action} list=${known(record.list, ["allow", "ask", "deny"])} rule=${JSON.stringify(typeof record.rule === "string" ? record.rule : "?")} status=${status} nudge=${nudgeValue}`,
-      );
-    }
-  }
-
-  /** Sends the nudge after a successful add. Any failure, a throw included, is send_failed and never changes the add. */
-  async function runNudge(context: Context, ruleEdit: RuleEdit, path: string | null): Promise<NudgeResult> {
-    try {
-      if (path === null) return { sent: false, reason: "send_failed" };
-      const target = await home(context);
-      const session = await sessionOf(context);
-      return await (deps.nudge ?? realNudge)({
-        home: target.home,
-        sessionId: session.id,
-        message: nudgeMessage({ list: ruleEdit.list, path }),
-        ...(target.identity ? { identity: target.identity } : {}),
-      });
-    } catch {
-      return { sent: false, reason: "send_failed" };
-    }
+    const result = await editor.run({
+      ...route,
+      body,
+      caller: String(context.get("caller" as never) ?? "unknown"),
+      instance: context.req.param("id") ?? "",
+      nudgeTarget: async () => {
+        const target = await home(context);
+        const session = await sessionOf(context);
+        return { home: target.home, identity: target.identity, sessionId: session.id };
+      },
+    });
+    return context.json(result.body, result.status as 400);
   }
 
   const userFile = async (context: Context) => {
@@ -145,14 +87,24 @@ export function permissionsApi(deps: PermissionsApiDeps): Hono {
     return (await session.settings({ ownerUid: target.identity?.uid, ...rootOpt })).file(scope);
   };
 
-  hono.post("/permissions/rules", (context) => edit(context, "add", ["user"], () => userFile(context)));
-  hono.delete("/permissions/rules", (context) => edit(context, "remove", ["user"], () => userFile(context)));
-  hono.post("/sessions/:sid/permissions/rules", (context) =>
-    edit(context, "add", NODE_SCOPES, (layerScope) => sessionFile(context, layerScope), true),
-  );
-  hono.delete("/sessions/:sid/permissions/rules", (context) =>
-    edit(context, "remove", NODE_SCOPES, (layerScope) => sessionFile(context, layerScope), true),
-  );
+  const userRoute = (context: Context, action: "add" | "remove"): EditRoute => ({
+    action,
+    scopes: ["user"],
+    allowNudge: false,
+    settingsFile: () => userFile(context),
+  });
+
+  const sessionRoute = (context: Context, action: "add" | "remove"): EditRoute => ({
+    action,
+    scopes: NODE_SCOPES,
+    allowNudge: true,
+    settingsFile: (scope) => sessionFile(context, scope),
+  });
+
+  hono.post("/permissions/rules", (context) => edit(context, userRoute(context, "add")));
+  hono.delete("/permissions/rules", (context) => edit(context, userRoute(context, "remove")));
+  hono.post("/sessions/:sid/permissions/rules", (context) => edit(context, sessionRoute(context, "add")));
+  hono.delete("/sessions/:sid/permissions/rules", (context) => edit(context, sessionRoute(context, "remove")));
 
   hono.get("/permissions", async (context) => {
     const target = await home(context);

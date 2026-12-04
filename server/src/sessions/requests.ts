@@ -4,6 +4,9 @@ import type { RuleList } from "./permrules";
 import { checkRule, SettingsError } from "./SettingsFile";
 import type { LayerScope } from "./SettingsFile";
 
+/** The scopes that the node reads from a body. Whether the file can be written is decided by SettingsFile (managed is 403). */
+export const NODE_SCOPES: readonly LayerScope[] = ["user", "project", "local", "legacy-local", "managed"];
+
 export interface RuleEdit {
   scope: LayerScope;
   list: RuleList;
