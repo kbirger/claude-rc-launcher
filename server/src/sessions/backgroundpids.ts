@@ -1,0 +1,48 @@
+// Which processes are the background sessions of each instance. The memory of an instance includes them.
+import { listBackgroundProcesses } from "./live";
+import type { ProcReads } from "./live";
+import { scan } from "./scan";
+import { defaultTranscriptFs } from "./transcriptfs";
+import type { TranscriptFs } from "./transcriptfs";
+
+export interface BackgroundTargetFolder {
+  id: string;
+  path: string;
+  home: string;
+}
+
+/**
+ * The process ids of the live background sessions, by instance id. A session belongs to the instance whose folder holds
+ * its transcript (the lookup of the session list, for one id). Each session id and each pid counts once, for the first
+ * instance by id. A home or a folder that cannot be read gives nothing.
+ */
+export async function backgroundPids(
+  targets: BackgroundTargetFolder[],
+  deps: { fs?: TranscriptFs; proc?: ProcReads; alive?: (pid: number) => boolean } = {},
+): Promise<Map<string, number[]>> {
+  const fs = deps.fs ?? defaultTranscriptFs;
+  const homes = new Map<string, Promise<{ sessionId: string; pid: number }[]>>();
+  const sessions = new Set<string>();
+  const pids = new Set<number>();
+  const out = new Map<string, number[]>();
+
+  for (const target of [...targets].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))) {
+    let running = homes.get(target.home);
+
+    if (!running) {
+      running = listBackgroundProcesses({ home: target.home, proc: deps.proc, alive: deps.alive }).catch(() => []);
+      homes.set(target.home, running);
+    }
+
+    for (const { sessionId, pid } of await running) {
+      if (sessions.has(sessionId) || pids.has(pid)) continue;
+      const found = await scan({ home: target.home, path: target.path, fs, only: sessionId }).catch(() => []);
+      if (found.length === 0) continue;
+      sessions.add(sessionId);
+      pids.add(pid);
+      out.set(target.id, [...(out.get(target.id) ?? []), pid]);
+    }
+  }
+
+  return out;
+}

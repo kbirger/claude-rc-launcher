@@ -54,7 +54,7 @@ The argument holds the process ids of the background sessions of each instance. 
 
 - The node reads the live session files in the home of each instance user, which `claudeHome(id)` gives.
 - A background session is a live entry with `kind: bg` that passes the start time check. The node does not run `claude agents`.
-- A session belongs to the instance whose folder lookup finds its transcript. This is the lookup that the session list uses (`InstanceSessions.list`). If two instances find it, only the first by id counts it.
+- A session belongs to the instance whose folder lookup finds its transcript. This is the lookup that the session list uses (`scan` with one session id). If two instances find it, only the first by id counts it.
 - `sessions/index.ts` exports the lookup of session ids and process ids. The platform folders receive only process ids.
 
 ## Memory on Linux
