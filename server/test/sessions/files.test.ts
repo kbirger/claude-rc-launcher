@@ -810,7 +810,7 @@ describe("every refusal of a file open, with its status and message", () => {
 });
 
 describe("listIn edge cases", () => {
-  test("names that differ only by case sort by the lower case name, then by the exact name", async () => {
+  test.skipIf(win)("names that differ only by case sort by the lower case name, then by the exact name", async () => {
     const dir = join(root, "case");
     await mkdir(dir);
 
