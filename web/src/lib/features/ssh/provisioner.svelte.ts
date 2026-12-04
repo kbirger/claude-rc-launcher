@@ -28,101 +28,121 @@ export function provisionerLoadProblem(error: unknown, targetId: string): string
   return "The hub did not load the target. Open the link again.";
 }
 
-// The state of the card of the link `/settings/ssh?target=<id>&provisioner=1`, which `claude-rc ssh target add --provisioner`
-// prints for an owner with a passkey. ProvisionerKey only draws this. It must run inside a component or an
-// $effect.root. It reads `targetId` once: mount a fresh card for each use. A secret (a passkey output, a passphrase)
-// lives in a local variable of one call, and the passphrase field is cleared when the call ends.
-export function createProvisionerKeyModel(opts: {
+type ProvisionerKeyOptions = {
   client: QueryClient;
   targetId: string;
   /** The last status that loaded. A failed refetch keeps it. */
   status: () => SshStatus;
-}) {
-  const { client, targetId } = opts;
-  const make = createMutation(
+};
+
+const createMakeMutation = (client: QueryClient) =>
+  createMutation(
     () => createProvisionerKeyMutation(client),
     () => client,
   );
-  const loaded = createQuery(
-    () => targetQuery(targetId),
-    () => client,
+const createTargetLoad = (opts: ProvisionerKeyOptions) =>
+  createQuery(
+    () => targetQuery(opts.targetId),
+    () => opts.client,
   );
 
-  let passphrase = $state("");
-  let busy = $state(false);
-  let problem = $state("");
-  let fingerprint = $state("");
-  let existing = $state(false);
+/**
+ * The state of the card of the link `/settings/ssh?target=<id>&provisioner=1`, which `claude-rc ssh target add --provisioner`
+ * prints for an owner with a passkey. ProvisionerKey only draws this. It must run inside a component or an
+ * $effect.root. It reads `targetId` once: mount a fresh card for each use. A secret (a passkey output, a passphrase)
+ * lives in a local variable of one call, and the passphrase field is cleared when the call ends.
+ */
+export class ProvisionerKeyModel {
+  readonly #opts: ProvisionerKeyOptions;
+  readonly #make: ReturnType<typeof createMakeMutation>;
+  readonly #loaded: ReturnType<typeof createTargetLoad>;
+  passphrase = $state("");
+  #busy = $state(false);
+  #problem = $state("");
+  #fingerprint = $state("");
+  // True when the hub already held a provisioner key.
+  #existing = $state(false);
+  readonly refusal = $derived(this.#refusalText());
+  readonly eligible = $derived(this.#isEligible());
+  readonly loadProblem = $derived(this.#loadProblemText());
+  readonly finished = $derived(this.#fingerprint !== "" || this.#existing);
 
-  const refusal = $derived(loaded.data === undefined ? "" : provisionerRefusal(loaded.data));
-  const eligible = $derived(loaded.data !== undefined && refusal === "");
-  const loadProblem = $derived(provisionerLoadProblem(loaded.error, targetId));
-  const finished = $derived(fingerprint !== "" || existing);
+  constructor(opts: ProvisionerKeyOptions) {
+    this.#opts = opts;
+    this.#make = createMakeMutation(opts.client);
+    this.#loaded = createTargetLoad(opts);
+  }
 
-  async function withUnlock<T>(use: (unlock: Unlock) => Promise<T>): Promise<T> {
+  get loading() {
+    return this.#loaded.isPending;
+  }
+
+  /** True when the target did not load. `loadProblem` says why. */
+  get failed() {
+    return !!this.#loaded.error;
+  }
+
+  get existing() {
+    return this.#existing;
+  }
+
+  get fingerprint() {
+    return this.#fingerprint;
+  }
+
+  get busy() {
+    return this.#busy;
+  }
+
+  get problem() {
+    return this.#problem;
+  }
+
+  submit = async () => {
+    if (this.#busy) return;
+    this.#busy = true;
+    this.#problem = "";
+
     try {
-      return await use(await makeUnlock(opts.status(), passphrase, () => getSalt(targetId, "provisioner")));
+      const made = await this.#withUnlock((unlock) => this.#make.mutateAsync({ id: this.#opts.targetId, unlock }));
+      this.#fingerprint = made.fingerprint;
+    } catch (error) {
+      this.#refused(error);
     } finally {
-      passphrase = "";
+      this.#make.reset();
+      this.#busy = false;
+    }
+  };
+
+  // A second key is refused. The command that waits can use the key that exists, so this is not a dead end.
+  #refused(error: unknown) {
+    if (error instanceof ApiError && error.status === 409 && error.message === HAS_PROVISIONER_KEY_TEXT)
+      this.#existing = true;
+    else this.#problem = error instanceof Error ? error.message : "The hub did not make the key.";
+  }
+
+  async #withUnlock<T>(use: (unlock: Unlock) => Promise<T>): Promise<T> {
+    const { targetId, status } = this.#opts;
+
+    try {
+      return await use(await makeUnlock(status(), this.passphrase, () => getSalt(targetId, "provisioner")));
+    } finally {
+      this.passphrase = "";
     }
   }
 
-  return {
-    get loading() {
-      return loaded.isPending;
-    },
-    /** True when the target did not load. `loadProblem` says why. */
-    get failed() {
-      return !!loaded.error;
-    },
-    get loadProblem() {
-      return loadProblem;
-    },
-    get refusal() {
-      return refusal;
-    },
-    get eligible() {
-      return eligible;
-    },
-    get finished() {
-      return finished;
-    },
-    /** True when the hub already held a provisioner key. */
-    get existing() {
-      return existing;
-    },
-    get fingerprint() {
-      return fingerprint;
-    },
-    get passphrase() {
-      return passphrase;
-    },
-    set passphrase(value: string) {
-      passphrase = value;
-    },
-    get busy() {
-      return busy;
-    },
-    get problem() {
-      return problem;
-    },
-    async submit() {
-      if (busy) return;
-      busy = true;
-      problem = "";
+  #refusalText(): string {
+    const data = this.#loaded.data;
+    return data === undefined ? "" : provisionerRefusal(data);
+  }
 
-      try {
-        const made = await withUnlock((unlock) => make.mutateAsync({ id: targetId, unlock }));
-        fingerprint = made.fingerprint;
-      } catch (error) {
-        // A second key is refused. The command that waits can use the key that exists, so this is not a dead end.
-        if (error instanceof ApiError && error.status === 409 && error.message === HAS_PROVISIONER_KEY_TEXT)
-          existing = true;
-        else problem = error instanceof Error ? error.message : "The hub did not make the key.";
-      } finally {
-        make.reset();
-        busy = false;
-      }
-    },
-  };
+  #isEligible(): boolean {
+    return this.#loaded.data !== undefined && this.refusal === "";
+  }
+
+  #loadProblemText(): string {
+    return provisionerLoadProblem(this.#loaded.error, this.#opts.targetId);
+  }
 }
+
+export const createProvisionerKeyModel = (opts: ProvisionerKeyOptions) => new ProvisionerKeyModel(opts);
