@@ -8,10 +8,15 @@
 import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { HostPlatform } from "../shared/HostPlatform";
 import { PathError, within } from "../shared/paths";
-import { OPEN_READ_NO_FOLLOW } from "./openflags";
+import { FileOpener } from "./FileOpener";
+import type { OpenedFile } from "./FileOpener";
+import { notFoundOr, realRoot, resolveParts, segments } from "./pathchecks";
+import type { OpenHooks } from "./pathchecks";
+
+export type { OpenHooks } from "./pathchecks";
 
 // Files inside a session root, for preview and download. The node runs as its service account and serves any
 // signed-in hub user, so the gate here is that a path stays inside the root. The caller (PinnedRoot.pin) checks
@@ -42,84 +47,11 @@ export interface Download {
   stream: ReadableStream<Uint8Array>;
   close(): void;
 }
-/**
- * `beforeOpen` is a test seam that runs between the path check and the open. `exactRoot` requires the root to be a
- * real path already (as sessionapi checked it): a root that became a link since then is 404. `exactPath` refuses a
- * path that goes through any link below the root, even one that stays inside it (a touched file outside the session
- * folder: its parent is the root, and a link would name a file that is not on the touched list). With `exactPath` a
- * file that has more than one hard link is 404 as well.
- */
-export interface OpenHooks {
-  beforeOpen?: (real: string) => Promise<void>;
-  exactRoot?: boolean;
-  exactPath?: boolean;
-  /** Tests: the host facts. Defaults to the host of this process. */
-  host?: HostPlatform;
-}
-
 export const PREVIEW_LIMIT = 512 * 1024;
 /** The hub reads at most 1 MB of a JSON answer, so a preview stays below this many bytes once encoded. */
 export const PREVIEW_JSON_LIMIT = 900_000;
 const SNIFF_BYTES = 8 * 1024;
 const CHUNK = 64 * 1024;
-
-// A control character: the C0 controls and DEL (the C1 range is left out of \p{Cc}).
-const CONTROL = /[^\P{Cc}\u0080-\u009f]/u;
-// O_NOFOLLOW and O_NONBLOCK do not exist on Windows; there the real path and dev/ino checks carry the load.
-const OPEN_FLAGS = OPEN_READ_NO_FOLLOW;
-
-/** Splits a relative path into its names. Refuses absolute paths, `..`, and bad characters. */
-function segments(rel: string): string[] {
-  if (typeof rel !== "string") throw new PathError(400, "path required");
-  if (CONTROL.test(rel)) throw new PathError(400, "invalid characters in path");
-
-  if (rel.startsWith("/") || rel.startsWith("\\") || isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) {
-    throw new PathError(400, "path must be relative");
-  }
-
-  // A colon on Windows names a drive or an alternate data stream.
-  const rules = HostPlatform.current().paths;
-  if (rules.family === "win32" && rel.includes(":")) throw new PathError(400, "invalid characters in path");
-  const parts = rules.split(rel).filter((part) => part !== "" && part !== ".");
-  if (parts.includes("..")) throw new PathError(403, "path outside the session folder");
-  return parts;
-}
-
-function notFoundOr(error: unknown, fallback: PathError): PathError {
-  const code = (error as NodeJS.ErrnoException).code;
-  if (code === "ENOENT" || code === "ENOTDIR") return new PathError(404, "path not found");
-  return fallback;
-}
-
-async function realRoot(root: string, exact = false): Promise<string> {
-  let top: string;
-
-  try {
-    top = await realpath(resolve(root));
-  } catch (error) {
-    throw notFoundOr(error, new PathError(400, "session folder not accessible"));
-  }
-
-  // A root swapped for a link to the filesystem root after the caller's check.
-  if (dirname(top) === top) throw new PathError(404, "session folder not found");
-  // A root swapped for a link to any other place after the caller's check.
-  if (exact && !(within(top, resolve(root)) && within(resolve(root), top)))
-    throw new PathError(404, "session folder not found");
-  return top;
-}
-
-async function resolveParts(real: string, parts: string[]): Promise<string> {
-  let target: string;
-
-  try {
-    target = await realpath(join(real, ...parts));
-  } catch (error) {
-    throw notFoundOr(error, new PathError(400, "path not accessible"));
-  }
-
-  if (!within(target, real)) throw new PathError(403, "path outside the session folder");
-  return target;
-}
 
 /** Real path of `rel` inside `root`. Throws PathError for a path outside the root, a missing path, or a bad character. */
 export async function resolveIn(root: string, rel: string): Promise<string> {
@@ -127,98 +59,9 @@ export async function resolveIn(root: string, rel: string): Promise<string> {
   return resolveParts(await realRoot(root), parts);
 }
 
-interface Ident {
-  dev: bigint;
-  ino: bigint;
-}
-
-/** Same dev and ino, compared as bigints. On Windows an ino of 0 means the identity is unknown, so it is not refused there. */
-function sameFile(ident: Ident, right: Ident): boolean {
-  if (ident.ino === 0n || right.ino === 0n)
-    return HostPlatform.current().paths.family === "win32" && ident.ino === right.ino && ident.dev === right.dev;
-  return ident.dev === right.dev && ident.ino === right.ino;
-}
-
 /** Opens a regular file inside the root and proves the handle is the file that was checked. */
-async function openChecked(
-  root: string,
-  rel: string,
-  hooks?: OpenHooks,
-): Promise<{ handle: FileHandle; name: string; size: number }> {
-  const parts = segments(rel);
-  const top = await realRoot(root, hooks?.exactRoot);
-  const real = await resolveParts(top, parts);
-  if (hooks?.exactPath && real !== join(top, ...parts)) throw new PathError(403, "path outside the session folder");
-  let pre;
-
-  try {
-    pre = await stat(real, { bigint: true });
-  } catch (error) {
-    throw notFoundOr(error, new PathError(400, "path not accessible"));
-  }
-
-  if (!pre.isFile()) throw new PathError(400, "not a file");
-  // A file with a second hard link could be named on the touched list by its other name: 404, like an untouched file.
-  if (hooks?.exactPath && pre.nlink > 1n) throw new PathError(404, "path not found");
-  await hooks?.beforeOpen?.(real);
-
-  let handle: FileHandle;
-
-  try {
-    handle = await open(real, OPEN_FLAGS);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    // ELOOP: the final name became a symlink after the check.
-    if (code === "ELOOP" || code === "EMLINK") throw new PathError(403, "path outside the session folder");
-    throw notFoundOr(error, new PathError(400, "cannot open file"));
-  }
-
-  try {
-    const st = await handle.stat({ bigint: true });
-    if (!st.isFile()) throw new PathError(400, "not a file");
-    if (!sameFile(st, pre)) throw new PathError(403, "path outside the session folder");
-    // Checked again on the open handle: a link made after the first check.
-    if (hooks?.exactPath && st.nlink > 1n) throw new PathError(404, "path not found");
-    // The path must still lead to the same place and the same file once the handle is open (the only check on
-    // Windows, where there is no /proc and an ino can be 0).
-    let again: string;
-
-    try {
-      again = await realpath(join(top, ...parts));
-    } catch {
-      throw new PathError(403, "path outside the session folder");
-    }
-
-    if (again !== real) throw new PathError(403, "path outside the session folder");
-    let now;
-
-    try {
-      now = await stat(again, { bigint: true });
-    } catch {
-      throw new PathError(403, "path outside the session folder");
-    }
-
-    if (!sameFile(now, st)) throw new PathError(403, "path outside the session folder");
-
-    const fdPath = (hooks?.host ?? HostPlatform.current()).fdPath;
-
-    if (fdPath) {
-      let opened: string;
-
-      try {
-        opened = await fdPath(handle.fd);
-      } catch {
-        throw new PathError(403, "cannot verify the opened file");
-      }
-
-      if (!within(opened, top)) throw new PathError(403, "path outside the session folder");
-    }
-
-    return { handle, name: parts[parts.length - 1], size: Number(st.size) };
-  } catch (error) {
-    await handle.close().catch(() => {});
-    throw error;
-  }
+async function openChecked(root: string, rel: string, hooks?: OpenHooks): Promise<OpenedFile> {
+  return (await FileOpener.check(root, rel, hooks)).open();
 }
 
 async function mapLimit<Value>(items: Value[], limit: number, fn: (value: Value) => Promise<void>): Promise<void> {
@@ -322,26 +165,35 @@ async function fdLister(dir: string, top: string, fdPath: (fd: number) => Promis
   }
 }
 
-/** Lists a folder inside the root. Never opens a file. Links that leave the root or dangle are left out. */
-export async function listIn(root: string, rel: string, showHidden: boolean, hooks?: OpenHooks): Promise<Listing> {
-  const parts = segments(rel);
-  // Hidden means a dot name at any segment, so a hidden folder is not listed unless hidden names are shown.
-  if (!showHidden && parts.some((part) => part.startsWith("."))) throw new PathError(404, "path not found");
-  const top = await realRoot(root, hooks?.exactRoot);
-  const dir = await resolveParts(top, parts);
-  let lister: Lister;
-
+/** The lister of a folder that was checked to be one. The caller closes it. */
+async function openLister(dir: string, top: string, hooks?: OpenHooks): Promise<Lister> {
   try {
     if (!(await stat(dir)).isDirectory()) throw new PathError(400, "not a directory");
     await hooks?.beforeOpen?.(dir);
     // fdLister reads the folder through /proc/self/fd, so it needs a host with procfs.
     const fdPath = (hooks?.host ?? HostPlatform.current()).fdPath;
-    lister = fdPath ? await fdLister(dir, top, fdPath) : pathLister(dir, top, await readdir(dir));
+    return fdPath ? await fdLister(dir, top, fdPath) : pathLister(dir, top, await readdir(dir));
   } catch (error) {
     if (error instanceof PathError) throw error;
     throw notFoundOr(error, new PathError(400, "cannot read directory"));
   }
+}
 
+/** The entry of a name, or undefined when it is gone, dangling, unreadable or a link that leaves the root. */
+async function entryOf(lister: Lister, name: string): Promise<Entry | undefined> {
+  try {
+    const st = await lister.entry(name);
+    if (!st) return undefined;
+    const kind = kindOf(st);
+    const mtime = st.mtime.toISOString();
+    return kind === "file" ? { name, kind, size: st.size, mtime } : { name, kind, mtime };
+  } catch {
+    return undefined; // gone, dangling, or unreadable: leave it out
+  }
+}
+
+/** The entries of the folder in no set order. The lister is closed when the entries are read. */
+async function entriesOf(lister: Lister, showHidden: boolean): Promise<Entry[]> {
   const entries: Entry[] = [];
 
   try {
@@ -349,40 +201,36 @@ export async function listIn(root: string, rel: string, showHidden: boolean, hoo
       lister.names.filter((name) => showHidden || !name.startsWith(".")),
       16,
       async (name) => {
-        try {
-          const st = await lister.entry(name);
-          if (!st) return;
-          const kind = kindOf(st);
-          entries.push(
-            kind === "file"
-              ? { name, kind, size: st.size, mtime: st.mtime.toISOString() }
-              : { name, kind, mtime: st.mtime.toISOString() },
-          );
-        } catch {
-          // gone, dangling, or unreadable: leave it out
-        }
+        const entry = await entryOf(lister, name);
+        if (entry) entries.push(entry);
       },
     );
   } finally {
     await lister.close();
   }
 
-  entries.sort((left, right) => {
-    const da = left.kind === "dir" ? 0 : 1;
-    const db = right.kind === "dir" ? 0 : 1;
-    if (da !== db) return da - db;
-    const lowered = left.name.toLowerCase();
-    const rightName = right.name.toLowerCase();
-    return lowered < rightName
-      ? -1
-      : lowered > rightName
-        ? 1
-        : left.name < right.name
-          ? -1
-          : left.name > right.name
-            ? 1
-            : 0;
-  });
+  return entries;
+}
+
+const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
+/** Folders first. Then by lower case name, and by the exact name when the lower case names are equal. */
+function compareEntries(left: Entry, right: Entry): number {
+  const leftRank = left.kind === "dir" ? 0 : 1;
+  const rightRank = right.kind === "dir" ? 0 : 1;
+  if (leftRank !== rightRank) return leftRank - rightRank;
+  return compareText(left.name.toLowerCase(), right.name.toLowerCase()) || compareText(left.name, right.name);
+}
+
+/** Lists a folder inside the root. Never opens a file. Links that leave the root or dangle are left out. */
+export async function listIn(root: string, rel: string, showHidden: boolean, hooks?: OpenHooks): Promise<Listing> {
+  const parts = segments(rel);
+  // Hidden means a dot name at any segment, so a hidden folder is not listed unless hidden names are shown.
+  if (!showHidden && parts.some((part) => part.startsWith("."))) throw new PathError(404, "path not found");
+  const top = await realRoot(root, hooks?.exactRoot);
+  const dir = await resolveParts(top, parts);
+  const entries = await entriesOf(await openLister(dir, top, hooks), showHidden);
+  entries.sort(compareEntries);
   return { path: parts.join("/"), parent: parts.length === 0 ? null : parts.slice(0, -1).join("/"), entries };
 }
 
