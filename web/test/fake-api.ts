@@ -27,6 +27,19 @@ const HOST = { id: "local", name: "local", status: "ok", version: "0.0.0-fake", 
 const READS_BEFORE_DONE = 2;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
+const notFound = () => json({ error: "not found" }, 404);
+
+/** A call to a path below `/api/hosts/local/`. `element` and `part` are the path segments after the area. */
+type HostCall = {
+  method: string;
+  url: URL;
+  body: Record<string, unknown>;
+  element?: string;
+  part?: string;
+};
+
+/** The answer of a route, or `undefined` when the route has nothing for this call. */
+type HostRoute = (call: HostCall) => Response | undefined;
 
 export function startFakeApi(opts: { port?: number } = {}) {
   let rules: (FailRule & { left: number })[] = [];
@@ -81,132 +94,165 @@ export function startFakeApi(opts: { port?: number } = {}) {
     return new Response(body, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
   };
 
-  async function route(req: Request, url: URL): Promise<Response> {
-    const method = req.method;
-    const item = url.pathname;
-    const body =
-      method === "GET" || method === "DELETE" ? {} : ((await req.json().catch(() => ({}))) as Record<string, unknown>);
+  // The paths that do not belong to a host. They answer for every method.
+  const globalRoutes = new Map<string, () => Response>([
+    ["/healthz", () => json({ ok: true })],
+    ["/api/me", () => json({ sub: "fake", name: "Fake Dev", username: USER })],
+    ["/api/events", events],
+    ["/api/hosts", () => json([HOST])],
+    ["/api/latest", () => json({ version: HOST.version, checkedAt: new Date().toISOString() })],
+    ["/api/updates", () => json([])],
+    ["/api/updates/history", () => json({})],
+  ]);
 
-    if (item === "/healthz") return json({ ok: true });
-    if (item === "/api/me") return json({ sub: "fake", name: "Fake Dev", username: USER });
-    if (item === "/api/events") return events();
-    if (item === "/api/hosts") return json([HOST]);
-    if (item === "/api/latest") return json({ version: HOST.version, checkedAt: new Date().toISOString() });
-    if (item === "/api/updates") return json([]);
-    if (item === "/api/updates/history") return json({});
+  /** A start request needs a trusted folder. A folder that is not trusted answers 428, unless the request adds trust. */
+  const requireTrust = (path: string, body: Record<string, unknown>) => {
+    if (trusted.has(path)) return undefined;
+    if (body.addTrust !== true) return json({ code: "untrusted", path, user: String(body.user ?? USER) }, 428);
+    trusted.add(path);
+    return undefined;
+  };
 
-    const entry = /^\/api\/hosts\/([^/]+)\/(.*)$/.exec(item);
-    if (!entry) return json({ error: "not found" }, 404);
+  const startInstance = (body: Record<string, unknown>) => {
+    const path = String(body.path ?? "");
+    if (!path) return json({ error: "path required" }, 400);
+
+    const untrusted = requireTrust(path, body);
+    if (untrusted) return untrusted;
+
+    const inst: Instance = {
+      id: `i${++seq}`,
+      path,
+      name: body.name || path.split("/").pop() || path,
+      state: "running",
+      startedAt: new Date().toISOString(),
+      user: String(body.user ?? USER),
+    };
+    instances.push(inst);
+    return json(inst);
+  };
+
+  const stopInstance = (id: string) => {
+    const count = instances.length;
+    instances = instances.filter((instance) => instance.id !== id);
+    return count === instances.length ? json({ error: "no such instance" }, 404) : new Response(null, { status: 204 });
+  };
+
+  const instancesRoute: HostRoute = ({ method, body, element, part }) => {
+    if (!element && method === "GET") return json(instances);
+    if (!element && method === "POST") return startInstance(body);
+    if (element && !part && method === "DELETE") return stopInstance(element);
+    if (element && part === "logs") return json({ log: `fake log for ${element}\nstarted\nready\n` });
+    return undefined;
+  };
+
+  const makeFolder = (body: Record<string, unknown>) => {
+    const parent = String(body.parent ?? HOME);
+    const path = `${parent.replace(/\/$/, "")}/${body.name}`;
+    trusted.add(path);
+    return json({ path });
+  };
+
+  const browseFolder = (url: URL) => {
+    const path = url.searchParams.get("path") || HOME;
+    if (path === HOME)
+      return json({
+        path,
+        parent: "/home",
+        dirs: DIRS.map((DIRSItem) => ({
+          name: DIRSItem.name,
+          path: `${HOME}/${DIRSItem.name}`,
+          trusted: trusted.has(`${HOME}/${DIRSItem.name}`),
+          ...(DIRSItem.kind ? { kind: DIRSItem.kind } : {}),
+        })),
+      });
+    const parent = path.slice(0, path.lastIndexOf("/")) || "/";
+    return json({ path, parent, dirs: [] });
+  };
+
+  const fsRoute: HostRoute = ({ method, url, body, element }) => {
+    if (element === "mkdir" && method === "POST") return makeFolder(body);
+    if (!element && method === "GET") return browseFolder(url);
+    return undefined;
+  };
+
+  const startClone = (body: Record<string, unknown>) => {
+    const id = `c${++seq}`;
+    const path = `${String(body.parent ?? HOME).replace(/\/$/, "")}/${String(body.repo ?? "repo")
+      .split("/")
+      .pop()}`;
+    clones.set(id, { path, reads: 0 });
+    return json({ id, path });
+  };
+
+  const readClone = (id: string) => {
+    const job = clones.get(id);
+    if (!job) return json({ error: "unknown job" }, 404);
+    if (job.reads++ < READS_BEFORE_DONE) return json({ state: "running" });
+    trusted.add(job.path);
+    return json({ state: "done", path: job.path });
+  };
+
+  const cloneRoute: HostRoute = ({ method, body, element }) => {
+    if (!element && method === "POST") return startClone(body);
+    if (element && method === "GET") return readClone(element);
+    return undefined;
+  };
+
+  const startLogin = () => {
+    const id = `l${++seq}`;
+    logins.set(id, { reads: 0 });
+    return json({ id, code: "ABCD-1234", url: "https://github.com/login/device" });
+  };
+
+  const readLogin = (id: string) => {
+    const job = logins.get(id);
+    if (!job) return json({ error: "unknown job" }, 404);
+    if (job.reads++ < READS_BEFORE_DONE) return json({ state: "pending" });
+    loggedIn = true;
+    return json({ state: "done" });
+  };
+
+  const listRepos = () =>
+    loggedIn ? json({ groups: REPOS }) : json({ code: "github-login-required", error: "GitHub login required" }, 409);
+
+  const githubRoute: HostRoute = ({ method, element, part }) => {
+    if (element === "repos" && method === "GET") return listRepos();
+    if (element === "login" && !part && method === "POST") return startLogin();
+    if (element === "login" && part && method === "GET") return readLogin(part);
+    return undefined;
+  };
+
+  // The areas below `/api/hosts/local/`, by their first path segment.
+  const hostRoutes = new Map<string, HostRoute>([
+    ["node", () => json({ clone: true })],
+    ["users", () => json({ selectable: false, default: USER, users: [{ name: USER }] })],
+    ["update", ({ method }) => (method === "POST" ? json({ status: "up-to-date", from: HOST.version }) : undefined)],
+    ["instances", instancesRoute],
+    ["fs", fsRoute],
+    ["clone", cloneRoute],
+    ["github", githubRoute],
+  ]);
+
+  async function readBody(req: Request) {
+    return req.method === "GET" || req.method === "DELETE"
+      ? {}
+      : ((await req.json().catch(() => ({}))) as Record<string, unknown>);
+  }
+
+  function routeHost(req: Request, url: URL, body: Record<string, unknown>) {
+    const entry = /^\/api\/hosts\/([^/]+)\/(.*)$/.exec(url.pathname);
+    if (!entry) return notFound();
     if (decodeURIComponent(entry[1]!) !== "local") return json({ error: "unknown host" }, 404);
-    const rest = entry[2]!.split("/").map(decodeURIComponent);
-    const [value, element, part] = rest;
+    const [value, element, part] = entry[2]!.split("/").map(decodeURIComponent);
+    const hostRoute = hostRoutes.get(String(value));
+    return hostRoute?.({ method: req.method, url, body, element, part }) ?? notFound();
+  }
 
-    if (value === "node") return json({ clone: true });
-    if (value === "users") return json({ selectable: false, default: USER, users: [{ name: USER }] });
-    if (value === "update" && method === "POST") return json({ status: "up-to-date", from: HOST.version });
-
-    if (value === "instances") {
-      if (!element && method === "GET") return json(instances);
-
-      if (!element && method === "POST") {
-        const path = String(body.path ?? "");
-        if (!path) return json({ error: "path required" }, 400);
-
-        if (!trusted.has(path)) {
-          if (body.addTrust !== true) return json({ code: "untrusted", path, user: String(body.user ?? USER) }, 428);
-          trusted.add(path);
-        }
-
-        const inst: Instance = {
-          id: `i${++seq}`,
-          path,
-          name: body.name || path.split("/").pop() || path,
-          state: "running",
-          startedAt: new Date().toISOString(),
-          user: String(body.user ?? USER),
-        };
-        instances.push(inst);
-        return json(inst);
-      }
-
-      if (element && !part && method === "DELETE") {
-        const count = instances.length;
-        instances = instances.filter((instance) => instance.id !== element);
-        return count === instances.length
-          ? json({ error: "no such instance" }, 404)
-          : new Response(null, { status: 204 });
-      }
-
-      if (element && part === "logs") return json({ log: `fake log for ${element}\nstarted\nready\n` });
-    }
-
-    if (value === "fs") {
-      if (element === "mkdir" && method === "POST") {
-        const parent = String(body.parent ?? HOME);
-        const path = `${parent.replace(/\/$/, "")}/${body.name}`;
-        trusted.add(path);
-        return json({ path });
-      }
-
-      if (!element && method === "GET") {
-        const path = url.searchParams.get("path") || HOME;
-        if (path === HOME)
-          return json({
-            path,
-            parent: "/home",
-            dirs: DIRS.map((DIRSItem) => ({
-              name: DIRSItem.name,
-              path: `${HOME}/${DIRSItem.name}`,
-              trusted: trusted.has(`${HOME}/${DIRSItem.name}`),
-              ...(DIRSItem.kind ? { kind: DIRSItem.kind } : {}),
-            })),
-          });
-        const parent = path.slice(0, path.lastIndexOf("/")) || "/";
-        return json({ path, parent, dirs: [] });
-      }
-    }
-
-    if (value === "clone") {
-      if (!element && method === "POST") {
-        const id = `c${++seq}`;
-        const path = `${String(body.parent ?? HOME).replace(/\/$/, "")}/${String(body.repo ?? "repo")
-          .split("/")
-          .pop()}`;
-        clones.set(id, { path, reads: 0 });
-        return json({ id, path });
-      }
-
-      if (element && method === "GET") {
-        const job = clones.get(element);
-        if (!job) return json({ error: "unknown job" }, 404);
-        if (job.reads++ < READS_BEFORE_DONE) return json({ state: "running" });
-        trusted.add(job.path);
-        return json({ state: "done", path: job.path });
-      }
-    }
-
-    if (value === "github") {
-      if (element === "repos" && method === "GET")
-        return loggedIn
-          ? json({ groups: REPOS })
-          : json({ code: "github-login-required", error: "GitHub login required" }, 409);
-
-      if (element === "login" && !part && method === "POST") {
-        const id = `l${++seq}`;
-        logins.set(id, { reads: 0 });
-        return json({ id, code: "ABCD-1234", url: "https://github.com/login/device" });
-      }
-
-      if (element === "login" && part && method === "GET") {
-        const job = logins.get(part);
-        if (!job) return json({ error: "unknown job" }, 404);
-        if (job.reads++ < READS_BEFORE_DONE) return json({ state: "pending" });
-        loggedIn = true;
-        return json({ state: "done" });
-      }
-    }
-
-    return json({ error: "not found" }, 404);
+  async function route(req: Request, url: URL): Promise<Response> {
+    const body = await readBody(req);
+    const global = globalRoutes.get(url.pathname);
+    return global ? global() : routeHost(req, url, body);
   }
 
   const server = Bun.serve({
