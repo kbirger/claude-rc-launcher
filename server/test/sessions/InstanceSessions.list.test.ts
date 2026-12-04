@@ -245,3 +245,44 @@ describe("InstanceSessions.find", () => {
     expect((await instance.find(ID1))?.file).toBe(fileOf(ID1));
   });
 });
+
+describe("InstanceSessions.chainStartedAt", () => {
+  const instanceOf = (catalog: SessionCatalog) => catalog.instance({ path: PATH, home: HOME });
+
+  test("a session in no chain gives its own start", async () => {
+    const catalog = catalogOf({ [ID1]: { mtimeMs: 1, startedAt: "2026-01-01T05:00:00.000Z", prompt: "a" } });
+    expect(await instanceOf(catalog).chainStartedAt(ID1)).toBe("2026-01-01T05:00:00.000Z");
+  });
+
+  test("a chain gives the earliest start of its members, whichever member is asked", async () => {
+    const catalog = catalogOf({
+      [ID1]: { mtimeMs: 1, startedAt: "2026-01-01T05:00:00.000Z", prompt: "a" },
+      [ID2]: { mtimeMs: 2, startedAt: "2026-01-01T01:00:00.000Z", prompt: "b" },
+      [ID3]: { mtimeMs: 3, startedAt: "2026-01-01T03:00:00.000Z", prompt: "c" },
+    });
+    await catalog.chains.observe([
+      ["cse_1", ID1],
+      ["cse_1", ID2],
+      ["cse_1", ID3],
+    ]);
+
+    for (const id of [ID1, ID2, ID3]) {
+      expect(await instanceOf(catalog).chainStartedAt(id)).toBe("2026-01-01T01:00:00.000Z");
+    }
+  });
+
+  test("a member with no transcript in the folder is left out", async () => {
+    const catalog = catalogOf({ [ID2]: { mtimeMs: 1, startedAt: "2026-01-01T03:00:00.000Z", prompt: "b" } });
+    await catalog.chains.observe([
+      ["cse_1", ID1],
+      ["cse_1", ID2],
+    ]);
+    expect(await instanceOf(catalog).chainStartedAt(ID2)).toBe("2026-01-01T03:00:00.000Z");
+  });
+
+  test("an id with no transcript, or a transcript with no start time, gives the epoch", async () => {
+    const catalog = catalogOf({ [ID2]: { mtimeMs: 1, prompt: "b" } });
+    expect(await instanceOf(catalog).chainStartedAt(ID1)).toBe(new Date(0).toISOString());
+    expect(await instanceOf(catalog).chainStartedAt("../x")).toBe(new Date(0).toISOString());
+  });
+});

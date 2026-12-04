@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedIn } from "../../src/sessions/gitchanges";
+import { changedIn, gitIdentity } from "../../src/sessions/gitchanges";
 import type { RunResult, Runner } from "../../src/shared/runner";
 
 const identity = { home: "/tmp", path: "/usr/bin" };
@@ -156,5 +156,16 @@ describe("changedIn with a fake git", () => {
   test("the list stops at 2000 files", async () => {
     const files: [string, string][] = Array.from({ length: 2100 }, (_item, index) => ["M", `f${index}.txt`]);
     expect(await changed({ log: commit("2026-01-03T00:00:00Z", ...files) })).toHaveLength(2000);
+  });
+});
+
+describe("gitIdentity", () => {
+  test("the identity of the instance is used as it is", () => {
+    const own = { home: "/home/u", path: "/bin", uid: 5, gid: 6 };
+    expect(gitIdentity({ identity: own, home: "/other" })).toBe(own);
+  });
+
+  test("an instance with no identity runs as this process, with its home and PATH", () => {
+    expect(gitIdentity({ home: "/home/u" })).toEqual({ home: "/home/u", path: process.env.PATH ?? "/usr/bin:/bin" });
   });
 });

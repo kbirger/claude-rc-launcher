@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseRuleEdit } from "../../src/sessions/requests";
+import { parseRestart, parseRuleEdit } from "../../src/sessions/requests";
 import type { LayerScope } from "../../src/sessions/SettingsFile";
 import { HttpError } from "../../src/shared/HttpError";
 
@@ -99,5 +99,42 @@ describe("parseRuleEdit", () => {
     expect(refusal({ ...good, nudge: 1, rule: "(" })[1]).toBe("nudge must be true or false");
     expect(refusal({ ...good, nudge: true, list: "nope", rule: "(" })[1]).toBe("nudge needs a session");
     expect(refusal({ ...good, list: "nope", rule: "(" })[1]).toBe("the list must be allow, ask or deny");
+  });
+});
+
+describe("parseRestart", () => {
+  const restartOf = (text: string): boolean | [number, string] => {
+    try {
+      return parseRestart(text);
+    } catch (error) {
+      if (error instanceof HttpError) return [error.status, error.message];
+      throw error;
+    }
+  };
+
+  const REFUSED: [number, string] = [400, "restart must be true or false"];
+
+  test("an empty body, or one with white space only, means no restart", () => {
+    expect(restartOf("")).toBe(false);
+    expect(restartOf(" \n\t ")).toBe(false);
+  });
+
+  test("an object gives its restart flag, and a missing flag means no restart", () => {
+    expect(restartOf('{"restart":true}')).toBe(true);
+    expect(restartOf(' {"restart": false} ')).toBe(false);
+    expect(restartOf("{}")).toBe(false);
+    expect(restartOf('{"other":1}')).toBe(false);
+  });
+
+  test("a restart that is not a boolean is 400", () => {
+    for (const text of ['{"restart":"true"}', '{"restart":1}', '{"restart":null}', '{"restart":[true]}']) {
+      expect(restartOf(text)).toEqual(REFUSED);
+    }
+  });
+
+  test("a body that is not a JSON object is 400", () => {
+    for (const text of ["not json", "[true]", "null", "true", '"text"', "7", '{"restart":true']) {
+      expect(restartOf(text)).toEqual(REFUSED);
+    }
   });
 });
