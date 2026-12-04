@@ -29,7 +29,11 @@ function transcripts(roots: Record<string, string>): TranscriptFs {
     JSON.stringify({ type: "user", cwd, timestamp: "2026-11-11T10:00:00Z", sessionId: "x" });
   return {
     readdir: () => Promise.resolve(Object.keys(roots).map((key) => `${key}.jsonl`)),
-    stat: () => Promise.resolve({ mtimeMs: 1000 }),
+    // As on disk: a file that no listing shows is not there.
+    stat: (path: string) =>
+      Object.keys(roots).some((key) => path.endsWith(`${key}.jsonl`))
+        ? Promise.resolve({ mtimeMs: 1000 })
+        : Promise.reject(new Error("ENOENT")),
     lines: (path: string) => {
       const sid = defined(Object.keys(roots).find((key) => path.endsWith(`${key}.jsonl`)));
       return asyncItems([line(roots[sid])]);
@@ -313,7 +317,10 @@ describe("a session root reached through a symlink", () => {
     const mk = (cwd: string): TranscriptFs => ({
       readdir: (path) =>
         Promise.resolve(path.endsWith("projects") ? [wtDir] : path.endsWith(wtDir) ? [`${SID}.jsonl`] : []),
-      stat: () => Promise.resolve({ mtimeMs: 1000 }),
+      stat: (path) =>
+        path.endsWith(`${wtDir}/${SID}.jsonl`)
+          ? Promise.resolve({ mtimeMs: 1000 })
+          : Promise.reject(new Error("ENOENT")),
       lines: () => asyncItems([line(cwd)]),
     });
     const wt = join(root, ".claude", "worktrees", "x");

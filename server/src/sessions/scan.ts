@@ -82,10 +82,11 @@ export async function scan(options: { home: string; path: string; fs: Transcript
   const out: Found[] = [];
 
   for (const { dir, allowed, worktree } of dirs) {
+    // One session id names one file, so the folder is not listed. A file that is not there fails the stat below.
     let names: string[];
 
     try {
-      names = await options.fs.readdir(dir);
+      names = options.only ? [`${options.only}.jsonl`] : await options.fs.readdir(dir);
     } catch {
       continue;
     }
