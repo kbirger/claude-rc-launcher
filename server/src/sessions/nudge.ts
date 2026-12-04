@@ -63,6 +63,57 @@ export function sendLine(socket: string, line: string, options: { timeoutMs?: nu
   });
 }
 
+const printLine = (entry: string): void => {
+  console.log(entry);
+};
+
+/** The send child. It is killed at the timeout, and `stop` kills it when it is still there and clears the timer. */
+interface SendChild {
+  proc: Bun.Subprocess<"pipe", "ignore", "ignore">;
+  stop(): void;
+}
+
+/** Starts `argv0 nudge-send` as the instance user, with a pipe for its input. */
+function startSendChild(identity: Identity, argv0: string[], timeoutMs: number): SendChild {
+  const user = asUser(identity, argv0[0], [...argv0.slice(1), "nudge-send"]);
+  const proc = Bun.spawn([user.cmd, ...user.args], {
+    env: user.env,
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  let exited = false;
+  void proc.exited.then(() => {
+    exited = true;
+  });
+  const timer = setTimeout(() => {
+    proc.kill("SIGKILL");
+  }, timeoutMs);
+
+  return {
+    proc,
+    stop() {
+      clearTimeout(timer);
+      if (!exited) proc.kill("SIGKILL");
+    },
+  };
+}
+
+/**
+ * Writes the input of the child and closes it. True when that failed. A child that ends before it has read its input
+ * leaves a broken pipe (EPIPE) on the write. It is not a different failure: the exit code of the child, read next, says
+ * why it ended, and the log line has it. The send fails anyway.
+ */
+async function feed(proc: SendChild["proc"], text: string): Promise<boolean> {
+  try {
+    await proc.stdin.write(text);
+    await proc.stdin.end();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Runs the send child as the instance user. `argv0` is the child command before "nudge-send". The socket path and the line
  * go to the child on stdin (two lines), so the path is not in the command line. Kills it at the timeout. A failure logs one
@@ -74,52 +125,24 @@ export async function sendAsUser(
   identity: Identity,
   options: { argv0?: string[]; timeoutMs?: number; log?: (line: string) => void } = {},
 ): Promise<void> {
-  const argv0 = options.argv0 ?? [process.execPath];
-  const log =
-    options.log ??
-    ((entry: string) => {
-      console.log(entry);
-    });
+  const log = options.log ?? printLine;
   let code: number | undefined;
-  let proc: Bun.Subprocess<"pipe", "ignore", "ignore"> | undefined;
-  let exited = false;
-  const hasExited = () => exited;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let child: SendChild | undefined;
 
   try {
-    const user = asUser(identity, argv0[0], [...argv0.slice(1), "nudge-send"]);
-    proc = Bun.spawn([user.cmd, ...user.args], { env: user.env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
-    const child = proc;
-    void child.exited.then(() => {
-      exited = true;
-    });
-    timer = setTimeout(() => {
-      child.kill("SIGKILL");
-    }, options.timeoutMs ?? 3000);
-    // A child that ends before it has read its input leaves a broken pipe (EPIPE) on the write. It is not a different
-    // failure: the exit code of the child, read next, says why it ended, and the log line has it. The send fails anyway.
-    let inputLost = false;
-
-    try {
-      await child.stdin.write(socket + "\n" + line + "\n");
-      await child.stdin.end();
-    } catch {
-      inputLost = true;
-    }
-
-    code = await child.exited;
+    child = startSendChild(identity, options.argv0 ?? [process.execPath], options.timeoutMs ?? 3000);
+    const inputLost = await feed(child.proc, socket + "\n" + line + "\n");
+    code = await child.proc.exited;
     if (code !== 0 || inputLost) throw new Error("send failed");
   } catch (error) {
     log(code === undefined ? "nudge child failed" : `nudge child failed exit=${code}`);
     throw error;
   } finally {
-    clearTimeout(timer);
-    if (proc && !hasExited()) proc.kill("SIGKILL");
+    child?.stop();
   }
 }
 
-/** Sends `message` as a user turn to the live session's socket. Never returns or logs the socket path. */
-export async function nudge(options: {
+interface NudgeOptions {
   home: string;
   sessionId: string;
   message: string;
@@ -127,36 +150,76 @@ export async function nudge(options: {
   platform?: NodeJS.Platform;
   host?: HostPlatform;
   find?: typeof findSessionSocket;
-  send?: (socket: string, line: string, identity?: Identity) => Promise<void>;
+  send?: Sender;
   /** Tests: replace the root check. */
   isRoot?: () => boolean;
   /** Where the fixed child failure line goes. Defaults to console.log. */
   log?: (line: string) => void;
-}): Promise<NudgeResult> {
-  const host = options.host ?? (options.platform ? HostPlatform.of(options.platform) : HostPlatform.current());
-  if (!host.procfs) return { sent: false, reason: "unsupported" };
-  // On a root node a missing uid must never fall back to connecting as root in this process.
-  if ((options.isRoot ?? (() => process.getuid?.() === 0))() && options.identity?.uid === undefined)
-    return { sent: false, reason: "send_failed" };
+}
+
+type Sender = (socket: string, line: string, identity?: Identity) => Promise<void>;
+
+function hostOf(options: NudgeOptions): HostPlatform {
+  if (options.host) return options.host;
+  return options.platform ? HostPlatform.of(options.platform) : HostPlatform.current();
+}
+
+/** On a root node a missing uid must never fall back to connecting as root in this process. */
+function rootWithoutUid(options: NudgeOptions): boolean {
+  return (options.isRoot ?? (() => process.getuid?.() === 0))() && options.identity?.uid === undefined;
+}
+
+/** True when the identity names a user other than this process: the send child switches to that user. */
+function isOtherUser(identity: Identity | undefined, self: number): boolean {
+  return identity?.uid !== undefined && identity.uid !== self;
+}
+
+/** A uid of another user without a gid must never fall back to connecting as the server user. */
+function lacksGid(identity: Identity | undefined, self: number): boolean {
+  return isOtherUser(identity, self) && identity?.gid === undefined;
+}
+
+/** The injected sender, or the child of the instance user for another user, or a connection of this process. */
+function senderOf(options: NudgeOptions, self: number): Sender {
+  if (options.send) return options.send;
+  const { identity, log } = options;
+
+  if (identity && isOtherUser(identity, self)) {
+    return (entry, value) => sendAsUser(entry, value, identity, log ? { log } : {});
+  }
+
+  return (entry, value) => sendLine(entry, value);
+}
+
+const selfUid = (): number => process.getuid?.() ?? -1;
+
+type Refusal = Extract<NudgeResult, { sent: false }>["reason"];
+
+/** The reason to refuse before the session is looked up, or undefined. */
+function refusalBeforeFind(options: NudgeOptions): Refusal | undefined {
+  if (!hostOf(options).procfs) return "unsupported";
+  return rootWithoutUid(options) ? "send_failed" : undefined;
+}
+
+/** The reason to refuse a socket that was found, or undefined when it may be used. */
+async function socketRefusal(socket: string, identity: Identity | undefined): Promise<Refusal | undefined> {
+  const self = selfUid();
+  if (lacksGid(identity, self)) return "send_failed";
+  return (await checkSocket(socket, identity?.uid ?? self)) === "ok" ? undefined : "socket_refused";
+}
+
+/** Sends `message` as a user turn to the live session's socket. Never returns or logs the socket path. */
+export async function nudge(options: NudgeOptions): Promise<NudgeResult> {
+  const early = refusalBeforeFind(options);
+  if (early) return { sent: false, reason: early };
   const socket = await (options.find ?? findSessionSocket)({ home: options.home, sessionId: options.sessionId });
   if (!socket) return { sent: false, reason: "not_live" };
-  const self = process.getuid?.() ?? -1;
-  // A uid without a gid must never fall back to connecting as the server user.
-  if (options.identity?.uid !== undefined && options.identity.uid !== self && options.identity.gid === undefined)
-    return { sent: false, reason: "send_failed" };
-  const owner = options.identity?.uid ?? self;
-  if ((await checkSocket(socket, owner)) !== "ok") return { sent: false, reason: "socket_refused" };
+  const refusal = await socketRefusal(socket, options.identity);
+  if (refusal) return { sent: false, reason: refusal };
   const line = JSON.stringify({ type: "user", message: { role: "user", content: options.message } });
-  const asOther = options.identity?.uid !== undefined && options.identity.uid !== self;
-  const identity = asOther ? options.identity : undefined;
-  const send =
-    options.send ??
-    (identity
-      ? (entry: string, value: string) => sendAsUser(entry, value, identity, options.log ? { log: options.log } : {})
-      : (entry: string, value: string) => sendLine(entry, value));
 
   try {
-    await send(socket, line, options.identity);
+    await senderOf(options, selfUid())(socket, line, options.identity);
     return { sent: true };
   } catch {
     return { sent: false, reason: "send_failed" };
