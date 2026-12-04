@@ -123,6 +123,14 @@ interface Entry {
 
 type EntryBase = Pick<Entry, "id" | "path" | "name" | "admin" | "settings">;
 
+/** Why a change of settings did not take: the code that the 409 carries, and the reason. */
+interface SettingsFailure {
+  code: "settings_refused" | "settings_failed";
+  reason: string;
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 /** A node with no SSH wiring (`sshEnv` is not set) refuses the setting, and so does a node with no usable SSH client. */
 async function refuseSshRequests(
   patch: SettingsPatch | undefined,
@@ -133,6 +141,54 @@ async function refuseSshRequests(
   if (!options.sshEnv) throw new HttpError(400, "SSH requests are not turned on for this node");
   const reason = await options.sshRefusal?.();
   if (reason) throw new HttpError(400, reason);
+}
+
+/** One record of the state file, as far as it is valid. The settings fields can be anything, from an older version. */
+interface StateRecord {
+  id: string;
+  path: string;
+  name: string;
+  admin: unknown;
+  createSession: unknown;
+  spawnMode: unknown;
+}
+
+/** The list of records in the parsed state file. Anything else is an empty list. */
+function recordsOf(doc: unknown): unknown[] {
+  const list: unknown = typeof doc === "object" && doc !== null ? Reflect.get(doc, "instances") : undefined;
+  return Array.isArray(list) ? list : [];
+}
+
+/** The record, or undefined when it has no valid id, path or name. */
+function parseStateRecord(item: unknown): StateRecord | undefined {
+  if (typeof item !== "object" || item === null) return undefined;
+  const id: unknown = Reflect.get(item, "id");
+  const path: unknown = Reflect.get(item, "path");
+  const name: unknown = Reflect.get(item, "name");
+
+  if (typeof id !== "string" || !ID_RE.test(id)) return undefined;
+  if (typeof path !== "string" || typeof name !== "string" || !isValidName(name)) return undefined;
+
+  return {
+    id,
+    path,
+    name,
+    admin: Reflect.get(item, "admin"),
+    createSession: Reflect.get(item, "createSession"),
+    spawnMode: Reflect.get(item, "spawnMode"),
+  };
+}
+
+/** The settings of a restored instance: what the record holds, and the node defaults for what it lacks. */
+function restoredSettings(record: StateRecord, defaults: InstanceSettings): InstanceSettings {
+  const { createSession, spawnMode } = record;
+
+  return {
+    createSession: typeof createSession === "boolean" ? createSession : defaults.createSession,
+    spawnMode: spawnMode === "same-dir" || spawnMode === "worktree" ? spawnMode : defaults.spawnMode,
+    sshRequests: false,
+    sudoRequests: false,
+  };
 }
 
 /** Copies only the fields of the patch that have a value. */
@@ -352,46 +408,55 @@ export class WinInstances implements Instances {
 
     while (!entry.stopping) {
       if (!proc) {
-        entry.skipWait = false;
-
-        try {
-          proc = this.spawnFor(entry);
-        } catch (err) {
-          if (err instanceof RestrictedTokenError) {
-            // Permanent: trying again cannot help, and there is no fallback to the full token.
-            console.error(`instance ${entry.id}: cannot start claude with a restricted token: ${err.message}`);
-            entry.state = "failed";
-            entry.startedAt = null;
-            entry.lastExit = undefined;
-            return;
-          }
-
-          console.error(
-            `instance ${entry.id}: cannot start claude: ${err instanceof Error ? err.message : String(err)}`,
-          );
-          entry.state = "failed";
-          entry.startedAt = null;
-          entry.lastExit = undefined;
-          this.started(entry);
-          await this.wait(entry);
-          continue;
-        }
+        const next = await this.spawnNext(entry);
+        if (next === "stop") return;
+        if (next === "retry") continue;
+        proc = next;
       }
 
-      entry.proc = proc;
-      entry.state = "active";
-      entry.startedAt = this.deps.now().toISOString();
-      entry.lastExit = undefined;
-      this.started(entry);
-      const code = await proc.exited.catch(() => null);
-      entry.lastExit = { code };
-      entry.proc = undefined;
+      await this.runProcess(entry, proc);
       proc = undefined;
       if (isStopping()) break;
       entry.state = "activating";
       entry.startedAt = null;
       await this.wait(entry);
     }
+  }
+
+  /**
+   * Starts the next process of the entry. "stop" ends the supervisor: a restricted token that cannot be made is
+   * permanent, because trying again cannot help and there is no fallback to the full token. "retry" means that the start
+   * failed and the restart delay has passed.
+   */
+  private async spawnNext(entry: Entry): Promise<Spawned | "stop" | "retry"> {
+    entry.skipWait = false;
+
+    try {
+      return this.spawnFor(entry);
+    } catch (err) {
+      const permanent = err instanceof RestrictedTokenError;
+      const what = permanent ? "cannot start claude with a restricted token" : "cannot start claude";
+      console.error(`instance ${entry.id}: ${what}: ${messageOf(err)}`);
+      entry.state = "failed";
+      entry.startedAt = null;
+      entry.lastExit = undefined;
+      if (permanent) return "stop";
+      this.started(entry);
+      await this.wait(entry);
+      return "retry";
+    }
+  }
+
+  /** Marks the entry active while `proc` runs, and keeps its exit code. */
+  private async runProcess(entry: Entry, proc: Spawned): Promise<void> {
+    entry.proc = proc;
+    entry.state = "active";
+    entry.startedAt = this.deps.now().toISOString();
+    entry.lastExit = undefined;
+    this.started(entry);
+    const code = await proc.exited.catch(() => null);
+    entry.lastExit = { code };
+    entry.proc = undefined;
   }
 
   private track(base: EntryBase, first?: Spawned): Entry {
@@ -415,6 +480,26 @@ export class WinInstances implements Instances {
     addTrust?: boolean;
     settings?: SettingsPatch;
   }): Promise<Instance> {
+    const base = await this.planStart(input);
+    if (this.inflight.has(base.id) || this.entries.has(base.id)) throw this.conflict(base);
+    this.inflight.add(base.id);
+
+    try {
+      // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
+      await this.ensureTrusted(base, input.addTrust);
+      return await this.launch(base);
+    } finally {
+      this.inflight.delete(base.id);
+    }
+  }
+
+  /** Checks the input of `start` and works out the folder, the id, the name, the user and the settings. */
+  private async planStart(input: {
+    path: string;
+    name?: string;
+    user?: string;
+    settings?: SettingsPatch;
+  }): Promise<EntryBase> {
     if (input.name !== undefined && !isValidName(input.name)) throw new HttpError(400, "invalid name");
     if (input.settings !== undefined && !isValidPatch(input.settings)) throw new HttpError(400, "invalid settings");
     await refuseSshRequests(input.settings, this.o);
@@ -426,72 +511,72 @@ export class WinInstances implements Instances {
       ...definedFields(input.settings ?? {}),
     };
     await this.checkWorktree(settings.spawnMode, real);
-    const id = instanceId(real);
     const name = input.name ?? defaultName(this.o, real);
+    return { id: instanceId(real), path: real, name, admin, settings };
+  }
 
-    const conflict = (): HttpError => {
-      const existing = this.entries.get(id);
-      const inst: Instance = existing
-        ? this.describe(existing)
-        : {
-            id,
-            path: real,
-            name,
-            state: "activating",
-            startedAt: null,
-            settings,
-            ...(this.o.serviceIsAdmin ? { user: admin ? this.adminName() : this.o.serviceUser } : {}),
-          };
-      return new HttpError(409, "instance already exists", { instance: inst });
-    };
+  /** The user that an instance shows: the service account, or its `(admin)` entry on an administrator service. */
+  private userLabel(admin: boolean): string {
+    return admin ? this.adminName() : this.o.serviceUser;
+  }
 
-    if (this.inflight.has(id) || this.entries.has(id)) throw conflict();
-    this.inflight.add(id);
+  /** The 409 for a folder that has an instance or is just getting one. */
+  private conflict(base: EntryBase): HttpError {
+    const existing = this.entries.get(base.id);
+    const inst: Instance = existing
+      ? this.describe(existing)
+      : {
+          id: base.id,
+          path: base.path,
+          name: base.name,
+          state: "activating",
+          startedAt: null,
+          settings: base.settings,
+          ...(this.o.serviceIsAdmin ? { user: this.userLabel(base.admin) } : {}),
+        };
+    return new HttpError(409, "instance already exists", { instance: inst });
+  }
+
+  /** Makes sure that the folder is trusted, or throws 428 when it is not and `addTrust` is not set. */
+  private async ensureTrusted(base: EntryBase, addTrust: boolean | undefined): Promise<void> {
+    const isTrusted = await this.deps.trust.checker(this.o.serviceHome);
+    if (isTrusted(base.path)) return;
+
+    if (!addTrust) {
+      throw new HttpError(428, `folder is not trusted for ${this.o.serviceUser}`, {
+        code: "untrusted",
+        user: this.userLabel(base.admin),
+        path: base.path,
+      });
+    }
+
+    // The trust is kept on purpose if a later step fails: the person asked to trust this folder.
+    await this.deps.trust.add({ home: this.o.serviceHome }, base.path);
+  }
+
+  /** Starts the process, tracks it and saves the list. When the list cannot be saved, the process ends again. */
+  private async launch(base: EntryBase): Promise<Instance> {
+    let proc: Spawned;
 
     try {
-      // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
-      const isTrusted = await this.deps.trust.checker(this.o.serviceHome);
-
-      if (!isTrusted(real)) {
-        if (!input.addTrust) {
-          throw new HttpError(428, `folder is not trusted for ${this.o.serviceUser}`, {
-            code: "untrusted",
-            user: admin ? this.adminName() : this.o.serviceUser,
-            path: real,
-          });
-        }
-
-        // The trust is kept on purpose if a later step fails: the person asked to trust this folder.
-        await this.deps.trust.add({ home: this.o.serviceHome }, real);
-      }
-
-      let proc: Spawned;
-
-      try {
-        proc = this.spawnFor({ id, path: real, name, admin, settings });
-      } catch (error) {
-        throw new HttpError(500, `failed to start claude: ${error instanceof Error ? error.message : String(error)}`);
-      }
-
-      const entry = this.track({ id, path: real, name, admin, settings }, proc);
-
-      try {
-        await this.persist();
-      } catch (err) {
-        // Nothing may run that the state file does not list: undo the start.
-        entry.stopping = true;
-        this.entries.delete(id);
-        await this.deps.killTree(proc.pid).catch(() => {});
-        throw new HttpError(
-          500,
-          `failed to save the instance list: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-
-      return this.describe(entry);
-    } finally {
-      this.inflight.delete(id);
+      proc = this.spawnFor(base);
+    } catch (error) {
+      throw new HttpError(500, `failed to start claude: ${messageOf(error)}`);
     }
+
+    const entry = this.track(base, proc);
+
+    try {
+      await this.persist();
+    } catch (err) {
+      // Nothing may run that the state file does not list: undo the start.
+      entry.stopping = true;
+      this.entries.delete(base.id);
+      await this.deps.killTree(proc.pid).catch(() => {});
+      throw new HttpError(500, `failed to save the instance list: ${messageOf(err)}`);
+    }
+
+    return this.describe(entry);
   }
 
   private requireEntry(id: string): Entry {
@@ -673,84 +758,101 @@ export class WinInstances implements Instances {
     this.inflight.add(id);
 
     try {
-      if (!isValidPatch(patch)) throw new HttpError(400, "invalid settings");
-      await refuseSshRequests(patch, this.o);
-      const entry = this.requireEntry(id);
-      const previous: InstanceSettings = { ...entry.settings };
-      const next: InstanceSettings = { ...previous, ...definedFields(patch) };
-      // Windows has no pause, so a change is always applied.
-      if (sameSettings(previous, next)) return { instance: this.describe(entry), previous, applied: true };
-      await this.checkWorktree(patch.spawnMode, entry.path);
-
-      const logFrom = await this.logSize(id);
-      entry.settings = next;
-
-      try {
-        await this.persist();
-      } catch (err) {
-        entry.settings = previous;
-        throw new HttpError(
-          500,
-          `failed to save the instance list: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-
-      let failure: { code: "settings_refused" | "settings_failed"; reason: string } | undefined;
-      let restarted = true;
-
-      try {
-        await this.respawnNow(entry);
-      } catch (err) {
-        // The old process may still run with the old settings. Then only the record goes back.
-        restarted = entry.proc === undefined;
-        failure = {
-          code: "settings_failed",
-          reason: `failed to restart ${id}: ${err instanceof Error ? err.message : String(err)}`,
-        };
-      }
-
-      if (!failure) {
-        const settled = await waitSettled(() => this.probe(entry, logFrom), {
-          timeoutMs: SETTLE_MS,
-          intervalMs: PROBE_INTERVAL_MS,
-          sleep: this.deps.sleep,
-        });
-        if (settled === "ok") return { instance: this.describe(entry), previous, applied: true };
-        failure = {
-          code: settled === "refused" ? "settings_refused" : "settings_failed",
-          reason: settleReason(settled),
-        };
-      }
-
-      // Undo: the old record comes back, and a new process starts with the old settings.
-      const undoFailed = (why: string) =>
-        new HttpError(500, `${failure.reason}. The undo also failed: ${why}`, { code: "undo_failed" });
-      entry.settings = previous;
-      let saveError: unknown;
-
-      try {
-        await this.persist();
-      } catch (err) {
-        saveError = err;
-      }
-
-      if (restarted) {
-        try {
-          await this.respawnNow(entry);
-        } catch (err) {
-          throw undoFailed(`failed to restart ${id}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-
-      if (saveError !== undefined)
-        throw undoFailed(
-          `failed to save the instance list: ${saveError instanceof Error ? saveError.message : JSON.stringify(saveError)}`,
-        );
-      throw new HttpError(409, failure.reason, { code: failure.code, settings: previous });
+      return await this.changeSettings(id, patch);
     } finally {
       this.inflight.delete(id);
       release();
     }
+  }
+
+  /** The change of one instance. The caller holds the change lock and the in-flight mark of the id. */
+  private async changeSettings(id: string, patch: SettingsPatch): Promise<UpdateResult> {
+    if (!isValidPatch(patch)) throw new HttpError(400, "invalid settings");
+    await refuseSshRequests(patch, this.o);
+    const entry = this.requireEntry(id);
+    const previous: InstanceSettings = { ...entry.settings };
+    const next: InstanceSettings = { ...previous, ...definedFields(patch) };
+    // Windows has no pause, so a change is always applied.
+    if (sameSettings(previous, next)) return { instance: this.describe(entry), previous, applied: true };
+    await this.checkWorktree(patch.spawnMode, entry.path);
+
+    const logFrom = await this.logSize(id);
+    entry.settings = next;
+
+    try {
+      await this.persist();
+    } catch (err) {
+      entry.settings = previous;
+      throw new HttpError(500, `failed to save the instance list: ${messageOf(err)}`);
+    }
+
+    const rollout = await this.restartAndSettle(entry, logFrom);
+    if (!rollout.failure) return { instance: this.describe(entry), previous, applied: true };
+    return this.undoSettings(entry, previous, { restarted: rollout.restarted, failure: rollout.failure });
+  }
+
+  /** Starts a new process with the new settings and waits until it settles. `restarted` is false when the old process may still run. */
+  private async restartAndSettle(
+    entry: Entry,
+    logFrom: number,
+  ): Promise<{ restarted: boolean; failure: SettingsFailure | undefined }> {
+    try {
+      await this.respawnNow(entry);
+    } catch (err) {
+      // The old process may still run with the old settings. Then only the record goes back.
+      return {
+        restarted: entry.proc === undefined,
+        failure: { code: "settings_failed", reason: `failed to restart ${entry.id}: ${messageOf(err)}` },
+      };
+    }
+
+    const settled = await waitSettled(() => this.probe(entry, logFrom), {
+      timeoutMs: SETTLE_MS,
+      intervalMs: PROBE_INTERVAL_MS,
+      sleep: this.deps.sleep,
+    });
+    if (settled === "ok") return { restarted: true, failure: undefined };
+
+    return {
+      restarted: true,
+      failure: {
+        code: settled === "refused" ? "settings_refused" : "settings_failed",
+        reason: settleReason(settled),
+      },
+    };
+  }
+
+  /** The old record comes back, and a new process starts with the old settings. It always throws: 409, or 500 when the undo fails. */
+  private async undoSettings(
+    entry: Entry,
+    previous: InstanceSettings,
+    outcome: { restarted: boolean; failure: SettingsFailure },
+  ): Promise<never> {
+    const { restarted, failure } = outcome;
+    const undoFailed = (why: string) =>
+      new HttpError(500, `${failure.reason}. The undo also failed: ${why}`, { code: "undo_failed" });
+    entry.settings = previous;
+    let saveError: unknown;
+
+    try {
+      await this.persist();
+    } catch (err) {
+      saveError = err;
+    }
+
+    if (restarted) {
+      try {
+        await this.respawnNow(entry);
+      } catch (err) {
+        throw undoFailed(`failed to restart ${entry.id}: ${messageOf(err)}`);
+      }
+    }
+
+    if (saveError !== undefined)
+      throw undoFailed(
+        `failed to save the instance list: ${saveError instanceof Error ? saveError.message : JSON.stringify(saveError)}`,
+      );
+    throw new HttpError(409, failure.reason, { code: failure.code, settings: previous });
   }
 
   async logs(id: string, lines: number): Promise<string> {
@@ -787,73 +889,58 @@ export class WinInstances implements Instances {
 
   /** Starts again what the state file lists. Call once at start-up. Returns how many instances started. */
   async restore(): Promise<number> {
-    let doc: unknown;
-
-    try {
-      doc = JSON.parse(await readFile(this.stateFile(), "utf8"));
-    } catch (caught) {
-      if ((caught as NodeJS.ErrnoException).code !== "ENOENT")
-        console.error(`cannot read ${this.stateFile()}: ${caught instanceof Error ? caught.message : String(caught)}`);
-      return 0;
-    }
-
-    const list =
-      typeof doc === "object" && doc !== null && Array.isArray((doc as { instances?: unknown }).instances)
-        ? (doc as { instances: unknown[] }).instances
-        : [];
+    const list = await this.readStateList();
     // A record from before settings existed reads as the current default list of the node (claude_rc_args).
     // That can differ from what the old process ran with, for example on a node that used the built-in list.
     const defaults = settingsFromArgs(this.o.claudeRcArgs);
     let total = 0;
 
     for (const item of list) {
-      const it = item as {
-        id?: unknown;
-        path?: unknown;
-        name?: unknown;
-        admin?: unknown;
-        createSession?: unknown;
-        spawnMode?: unknown;
-      };
-
-      if (
-        typeof it.id !== "string" ||
-        !ID_RE.test(it.id) ||
-        typeof it.path !== "string" ||
-        typeof it.name !== "string" ||
-        !isValidName(it.name)
-      ) {
-        console.error("skipping an invalid entry in the instance list");
-        continue;
-      }
-
-      let real: string;
-
-      try {
-        real = await this.deps.resolvePath(it.path, this.o.roots);
-      } catch {
-        console.error(`skipping instance ${it.id}: ${it.path} is gone or outside the allowed roots`);
-        continue;
-      }
-
-      if (instanceId(real) !== it.id || this.entries.has(it.id)) continue;
-      const settings: InstanceSettings = {
-        createSession: typeof it.createSession === "boolean" ? it.createSession : defaults.createSession,
-        spawnMode: it.spawnMode === "same-dir" || it.spawnMode === "worktree" ? it.spawnMode : defaults.spawnMode,
-        sshRequests: false,
-        sudoRequests: false,
-      };
-      this.track({
-        id: it.id,
-        path: real,
-        name: it.name,
-        admin: this.o.serviceIsAdmin === true && it.admin === true,
-        settings,
-      });
-      total++;
+      if (await this.restoreOne(item, defaults)) total++;
     }
 
     return total;
+  }
+
+  /** The records of the state file. A missing file is an empty list. Another failure is a line, and an empty list. */
+  private async readStateList(): Promise<unknown[]> {
+    try {
+      return recordsOf(JSON.parse(await readFile(this.stateFile(), "utf8")));
+    } catch (caught) {
+      if ((caught as NodeJS.ErrnoException).code !== "ENOENT")
+        console.error(`cannot read ${this.stateFile()}: ${messageOf(caught)}`);
+      return [];
+    }
+  }
+
+  /** Tracks the instance of one record of the state file. False when the record is skipped. */
+  private async restoreOne(item: unknown, defaults: InstanceSettings): Promise<boolean> {
+    const record = parseStateRecord(item);
+
+    if (!record) {
+      console.error("skipping an invalid entry in the instance list");
+      return false;
+    }
+
+    let real: string;
+
+    try {
+      real = await this.deps.resolvePath(record.path, this.o.roots);
+    } catch {
+      console.error(`skipping instance ${record.id}: ${record.path} is gone or outside the allowed roots`);
+      return false;
+    }
+
+    if (instanceId(real) !== record.id || this.entries.has(record.id)) return false;
+
+    this.track({
+      id: record.id,
+      path: real,
+      name: record.name,
+      admin: this.o.serviceIsAdmin === true && record.admin === true,
+      settings: restoredSettings(record, defaults),
+    });
+    return true;
   }
 
   /** Ends every instance and waits for the supervisors. The state file is kept, so `restore()` brings them back. */
