@@ -1,0 +1,87 @@
+import type { LiveInfo } from "./live";
+import type { Found } from "./scan";
+import type { SessionChains } from "./SessionChains";
+
+/** A `/clear` starts its transcript a moment after the old one gets its last write (0.11 to 0.23 s in the real data). */
+const CLEAR_BEFORE_MS = 500;
+const CLEAR_AFTER_MS = 2500;
+
+/**
+ * Pairs (older id, newer id) for transcripts that start with `/clear`. The older transcript is the only other transcript
+ * of the folder whose last write is within a moment of the `/clear` command. A second candidate, or an older transcript
+ * that two `/clear` transcripts want, gives no pair: a wrong join is worse than a missing one.
+ */
+export function matchByTime(found: readonly Found[]): [string, string][] {
+  const wanted = new Map<string, string[]>();
+
+  for (const session of found) {
+    const { clearedAt } = session;
+    if (clearedAt === undefined) continue;
+    const founds = found.filter(
+      (item) =>
+        item.id !== session.id &&
+        item.mtimeMs >= clearedAt - CLEAR_BEFORE_MS &&
+        item.mtimeMs <= clearedAt + CLEAR_AFTER_MS,
+    );
+    if (founds.length === 1) wanted.set(founds[0].id, [...(wanted.get(founds[0].id) ?? []), session.id]);
+  }
+
+  return [...wanted].flatMap(([pred, succ]) => (succ.length === 1 ? [[pred, succ[0]] as [string, string]] : []));
+}
+
+/** The transcripts that show in the list, and for each of them the earlier transcripts that were folded into it. */
+export interface FoldedSessions {
+  visible: Found[];
+  earlier: Map<string, Found[]>;
+}
+
+/** The newest transcript of a chain is the one that shows. */
+function newestOf(members: readonly Found[]): Found {
+  return members.reduce((member, candidate) => (candidate.mtimeMs > member.mtimeMs ? candidate : member));
+}
+
+/**
+ * Folds the transcripts of one chain (sessions that `/clear` joined) into the newest one. It first remembers which
+ * session ids belong together, in the chain store: the same Remote Control connection (exact), and the first session
+ * of a running process (exact, Linux only). Then a `/clear` that no running file showed is matched by time.
+ */
+export class SessionFolding {
+  constructor(private readonly chains: SessionChains) {}
+
+  async fold(found: readonly Found[], live: ReadonlyMap<string, LiveInfo> | undefined): Promise<FoldedSessions> {
+    if (live) await this.rememberLiveLinks(live);
+    for (const [pred, succ] of matchByTime(found)) await this.chains.link(pred, succ);
+    const byId = new Map(found.map((item) => [item.id, item]));
+    const hidden = new Set<string>();
+    const earlier = new Map<string, Found[]>();
+
+    for (const item of found) {
+      if (hidden.has(item.id)) continue;
+      const members = await this.membersOf(item.id, byId);
+      if (members.length < 2) continue;
+      const head = newestOf(members);
+      for (const member of members) if (member !== head) hidden.add(member.id);
+      earlier.set(
+        head.id,
+        members.filter((member) => member !== head),
+      );
+    }
+
+    return { visible: found.filter((item) => !hidden.has(item.id)), earlier };
+  }
+
+  private async rememberLiveLinks(live: ReadonlyMap<string, LiveInfo>): Promise<void> {
+    await this.chains.observe(
+      [...live].flatMap(([id, liveInfo]) => (liveInfo.bridgeId ? [[liveInfo.bridgeId, id] as const] : [])),
+    );
+
+    for (const [id, liveInfo] of live) {
+      if (liveInfo.firstSessionId) await this.chains.link(liveInfo.firstSessionId, id);
+    }
+  }
+
+  /** The transcripts of this folder that are in the chain of `id`. */
+  private async membersOf(id: string, byId: ReadonlyMap<string, Found>): Promise<Found[]> {
+    return (await this.chains.chainOf(id)).flatMap((memberId) => byId.get(memberId) ?? []);
+  }
+}
