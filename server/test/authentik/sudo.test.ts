@@ -6,6 +6,7 @@ import type { Settings } from "../../src/authentik/settings";
 import { runSetup } from "../../src/authentik/setup";
 import { jwkFingerprint, SUDO_EXPRESSIONS } from "../../src/authentik/sudo";
 import { sudoStructureProblems } from "../../src/authentik/sudochecks";
+import type { StructureOptions } from "../../src/authentik/sudochecks";
 import { defined, rejection } from "../support";
 import { fakeAuthentik, fakeJwk } from "./fake";
 import type { Json } from "./fake";
@@ -430,5 +431,101 @@ describe("sudoStructureProblems", () => {
       policy_obj: { name: "skip the prompt" },
     });
     expect((await check(authentik)).join("; ")).toContain("has a policy binding for the policy skip the prompt");
+  });
+
+  describe("the exact problems, and the plan and admin group options", () => {
+    const FLOW = 'the flow "claude-rc-sudo-authorization"';
+    const checkWith = async (fake: ReturnType<typeof fakeAuthentik>, options?: StructureOptions) =>
+      sudoStructureProblems(
+        makeCtx({ url: "https://auth.example.com", token: "t", apply: false, fetch: fake.fetch, log: () => {} }),
+        sudoNames("claude-rc-sudo"),
+        options,
+      );
+
+    const unbind = (authentik: Awaited<ReturnType<typeof built>>, stageName: string, collection: string) => {
+      const stage = named(authentik.collections[collection], stageName);
+      const bindings = authentik.collections[FLOW_BINDINGS];
+      bindings.splice(
+        bindings.findIndex((json) => json.stage === stage.pk),
+        1,
+      );
+    };
+
+    test("a stage without a binding is a problem, but not in a plan", async () => {
+      const authentik = await built();
+      unbind(authentik, "claude-rc-sudo passkey", PASSKEY);
+      expect(await checkWith(authentik)).toEqual([`the stage "claude-rc-sudo passkey" is not bound to ${FLOW}`]);
+      expect(await checkWith(authentik, { plan: true })).toEqual([]);
+    });
+
+    test("a wrong order is a problem with both orders, but not in a plan", async () => {
+      const authentik = await built();
+      const prompt = named(authentik.collections[STAGES], "claude-rc-sudo prompt");
+      defined(authentik.collections[FLOW_BINDINGS].find((json) => json.stage === prompt.pk)).order = 15;
+      expect(await checkWith(authentik)).toEqual([
+        `the stage "claude-rc-sudo prompt" is at order 15 in ${FLOW}, not 10`,
+      ]);
+      expect(await checkWith(authentik, { plan: true })).toEqual([]);
+    });
+
+    test("a bound twice stage is reported also in a plan", async () => {
+      const authentik = await built();
+      const flow = defined(authentik.flows.find((json) => json.slug === "claude-rc-sudo-authorization"));
+      const passkey = named(authentik.collections[PASSKEY], "claude-rc-sudo passkey");
+      authentik.collections[FLOW_BINDINGS].push({
+        pk: "again",
+        policybindingmodel_ptr_id: "pbm-again",
+        target: flow.pk,
+        stage: passkey.pk,
+        order: 30,
+      });
+      const expected = [
+        `the stage "claude-rc-sudo passkey" is bound 2 times to ${FLOW}. Remove the extra bindings in authentik`,
+      ];
+      expect(await checkWith(authentik)).toEqual(expected);
+      expect(await checkWith(authentik, { plan: true })).toEqual(expected);
+    });
+
+    test("a missing flow and a missing application are problems, but not in a plan", async () => {
+      const authentik = fakeAuthentik();
+      expect(await checkWith(authentik)).toEqual([
+        "flow not found: claude-rc-sudo-authorization",
+        "application not found: claude-rc-sudo",
+      ]);
+      expect(await checkWith(authentik, { plan: true })).toEqual([]);
+    });
+
+    test("without an admin group name, a binding for a group is allowed and any other binding is not", async () => {
+      const authentik = await built();
+      const app = defined(authentik.apps.find((json) => json.slug === "claude-rc-sudo"));
+      const writers = named(authentik.groups, "ak-clauderc-writers");
+      authentik.bindings.push({
+        pk: "other-group",
+        target: app.pk,
+        group: writers.pk,
+        group_obj: { name: writers.name },
+      });
+      expect(await checkWith(authentik)).toEqual([]);
+      authentik.bindings.push({ pk: "user", target: app.pk, user: 7, user_obj: { username: "kir" } });
+      expect(await checkWith(authentik)).toEqual([
+        '"claude-rc-sudo" has a binding for the user kir. Only the admin role group may approve sudo, so remove it in authentik',
+      ]);
+    });
+
+    test("with the admin group name, only a binding for that group is allowed", async () => {
+      const authentik = await built();
+      const app = defined(authentik.apps.find((json) => json.slug === "claude-rc-sudo"));
+      const writers = named(authentik.groups, "ak-clauderc-writers");
+      expect(await checkWith(authentik, { adminGroup: DEFAULTS.adminGroup })).toEqual([]);
+      authentik.bindings.push({
+        pk: "other-group",
+        target: app.pk,
+        group: writers.pk,
+        group_obj: { name: writers.name },
+      });
+      expect(await checkWith(authentik, { adminGroup: DEFAULTS.adminGroup })).toEqual([
+        `"claude-rc-sudo" has a binding for the group ak-clauderc-writers. Only the admin role group may approve sudo, so remove it in authentik`,
+      ]);
+    });
   });
 });
