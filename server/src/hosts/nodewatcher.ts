@@ -163,6 +163,17 @@ export function createNodeWatchers(options: {
       });
   };
 
+  const reportInstances = (id: string, value: unknown) => {
+    const list = asInstances(value);
+    if (list) safe(() => options.onInstances?.(id, list));
+  };
+
+  // A node of this version sends the field, with null before its first scan. An older node does not send it.
+  const reportSnapshotInstances = (id: string, snapshot: Record<string, unknown>) => {
+    if ("instances" in snapshot) reportInstances(id, snapshot.instances);
+    else safe(() => options.onInstances?.(id, undefined));
+  };
+
   async function watch(id: string, ctl: AbortController): Promise<void> {
     const signal = ctl.signal;
 
@@ -290,13 +301,9 @@ export function createNodeWatchers(options: {
             publish("online", isStr(snap.version) ? { version: snap.version.slice(0, MAX_VERSION) } : {});
             const list = asSessions(snap.sessions);
             if (list) safe(() => options.onSessions?.(id, list));
-            // A node of this version sends the field, with null before its first scan.
-            const instances = asInstances(snap.instances);
-            if (!("instances" in snap)) safe(() => options.onInstances?.(id, undefined));
-            else if (instances) safe(() => options.onInstances?.(id, instances));
+            reportSnapshotInstances(id, snap);
           } else if (ev.event === "instances") {
-            const instances = asInstances(parse(ev.data));
-            if (instances) safe(() => options.onInstances?.(id, instances));
+            reportInstances(id, parse(ev.data));
           } else if (ev.event === "log") {
             const record = parse(ev.data);
             if (!record || !isStr(record.line)) continue;

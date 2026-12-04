@@ -16,16 +16,21 @@ type HostPart = { host: InstanceHostStatus; instances: Instance[] };
 /** The status of one host in the stream is under `[...INSTANCE_STATUS_KEY, host]`. */
 export const INSTANCE_STATUS_KEY = ["instance-status"] as const;
 
+/** An older node sends no list, so the page polls it from now on. */
+function pollFrom(client: QueryClient, id: string) {
+  if (unsupportedHosts.has(id)) return;
+  unsupportedHosts.add(id);
+  // A new read makes the query look at its poll interval again.
+  void client.invalidateQueries({ queryKey: ["instances", id] });
+}
+
 function apply(client: QueryClient, part: HostPart) {
   if (!part?.host || !Array.isArray(part.instances)) return;
   const { id, status, scannedAt } = part.host;
   client.setQueryData([...INSTANCE_STATUS_KEY, id], part.host);
 
   if (status === "unsupported") {
-    if (unsupportedHosts.has(id)) return;
-    unsupportedHosts.add(id);
-    // A new read makes the query look at its poll interval again.
-    void client.invalidateQueries({ queryKey: ["instances", id] });
+    pollFrom(client, id);
     return;
   }
 

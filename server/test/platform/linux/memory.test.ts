@@ -24,7 +24,8 @@ function reads(files: Partial<Record<string, string>>, pids: number[] = []): Mem
   };
 }
 
-function proc(pid: number, ppid: number, kb: number, cgroup = "/system.slice/claude-daemon.service", uid = 1000) {
+function proc(pid: number, ppid: number, kb: number, at: { cgroup?: string; uid?: number } = {}) {
+  const { cgroup = "/system.slice/claude-daemon.service", uid = 1000 } = at;
   return {
     "/proc/2/status": "Uid:\t1000\t1000\t1000\t1000\n",
     [`/proc/${pid}/stat`]: `${pid} (a ) b) S ${ppid} 1 1`,
@@ -45,7 +46,7 @@ test("a background tree adds RssAnon of the process and its child", async () => 
 });
 
 test("a process in an instance unit is not added again", async () => {
-  const files = { [STAT(I1)]: "anon 1000\n", ...proc(10, 1, 10, `/system.slice/claude-rc-${I2}.service`) };
+  const files = { [STAT(I1)]: "anon 1000\n", ...proc(10, 1, 10, { cgroup: `/system.slice/claude-rc-${I2}.service` }) };
   const got = await instanceMemory([unit(I1)], new Map([[I1, bg(10)]]), reads(files, [10]));
   expect(got.get(I1)).toBe(1000);
 });
@@ -84,7 +85,7 @@ test("a paused unit has no entry", async () => {
 test("a claimed process of another user adds nothing, nor do its children", async () => {
   const files = {
     [STAT(I1)]: "anon 1000\n",
-    ...proc(10, 1, 10, "/init.scope", 0),
+    ...proc(10, 1, 10, { cgroup: "/init.scope", uid: 0 }),
     ...proc(11, 10, 5),
   };
   const got = await instanceMemory([unit(I1)], new Map([[I1, bg(10)]]), reads(files, [10, 11]));

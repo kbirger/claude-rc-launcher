@@ -58,6 +58,31 @@ async function processAnon(reads: MemoryReads, pid: number, uid: string): Promis
 }
 
 /**
+ * RssAnon of the process trees under `roots` that run as `uid`. A pid in `seen` is counted already, and each counted
+ * pid is added to it. A process of another user stays free for its own instance.
+ */
+async function treeAnon(
+  reads: MemoryReads,
+  tree: { roots: number[]; uid: string; children: Map<number, number[]> | undefined },
+  seen: Set<number>,
+): Promise<number> {
+  let total = 0;
+  const queue = [...tree.roots];
+
+  for (let pid = queue.pop(); pid !== undefined; pid = queue.pop()) {
+    if (seen.has(pid)) continue;
+    const bytes = await processAnon(reads, pid, tree.uid);
+    // Nothing to count, so the children are not followed.
+    if (bytes === 0) continue;
+    seen.add(pid);
+    total += bytes;
+    queue.push(...(tree.children?.get(pid) ?? []));
+  }
+
+  return total;
+}
+
+/**
  * Bytes by instance id. An instance whose memory.stat cannot be read has no entry. Each process counts once. The
  * background part is approximate, because processes can share pages.
  */
@@ -73,21 +98,10 @@ export async function instanceMemory(
   for (const { id, cgroup, mainPid } of units) {
     const anon = /^anon (\d+)$/m.exec((await read(reads, `/sys/fs/cgroup${cgroup}/memory.stat`)) ?? "");
     if (!anon) continue;
-    let total = Number(anon[1]);
-    const queue = (background.get(id) ?? []).map((item) => item.pid);
-    const uid = queue.length ? await uidOf(reads, mainPid) : undefined;
-
-    for (let pid = queue.pop(); pid !== undefined; pid = queue.pop()) {
-      if (uid === undefined || seen.has(pid)) continue;
-      const bytes = await processAnon(reads, pid, uid);
-      // A process of another user stays free for its own instance.
-      if (bytes === 0) continue;
-      seen.add(pid);
-      total += bytes;
-      queue.push(...(children?.get(pid) ?? []));
-    }
-
-    out.set(id, total);
+    const roots = (background.get(id) ?? []).map((item) => item.pid);
+    const uid = roots.length ? await uidOf(reads, mainPid) : undefined;
+    const extra = uid === undefined ? 0 : await treeAnon(reads, { roots, uid, children }, seen);
+    out.set(id, Number(anon[1]) + extra);
   }
 
   return out;

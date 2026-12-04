@@ -37,9 +37,29 @@ const kernel32 = once(async () => {
   return { k32: symbols, ptr };
 });
 
+type Kernel32 = Awaited<ReturnType<typeof kernel32>>;
+
+/** The times and the private bytes of one process, or undefined when it cannot be opened or read. */
+function readProcess({ k32, ptr }: Kernel32, pid: number): { created: bigint; privateBytes: number } | undefined {
+  const handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  if (!handle) return undefined;
+
+  try {
+    const times = Buffer.alloc(32);
+    const counters = Buffer.alloc(COUNTERS_BYTES);
+    counters.writeUInt32LE(COUNTERS_BYTES, 0);
+    const timed = k32.GetProcessTimes(handle, ptr(times, 0), ptr(times, 8), ptr(times, 16), ptr(times, 24));
+    if (!timed || !k32.K32GetProcessMemoryInfo(handle, ptr(counters), COUNTERS_BYTES)) return undefined;
+    return { created: times.readBigUInt64LE(0), privateBytes: Number(counters.readBigUInt64LE(72)) };
+  } finally {
+    k32.CloseHandle(handle);
+  }
+}
+
 /** One snapshot of the processes that this account can open. A process that cannot be opened is left out. */
 export async function processSnapshot(): Promise<WinProcess[]> {
-  const { k32, ptr } = await kernel32();
+  const library = await kernel32();
+  const { k32, ptr } = library;
   const snapshot = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snapshot === INVALID_HANDLE) throw new Error("CreateToolhelp32Snapshot failed");
   const out: WinProcess[] = [];
@@ -47,27 +67,11 @@ export async function processSnapshot(): Promise<WinProcess[]> {
   try {
     const entry = Buffer.alloc(ENTRY_BYTES);
     entry.writeUInt32LE(ENTRY_BYTES, 0);
-    const times = Buffer.alloc(32);
-    const counters = Buffer.alloc(COUNTERS_BYTES);
 
     for (let more = k32.Process32FirstW(snapshot, ptr(entry)); more; more = k32.Process32NextW(snapshot, ptr(entry))) {
       const pid = entry.readUInt32LE(8);
-      const handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-      if (!handle) continue;
-
-      try {
-        counters.writeUInt32LE(COUNTERS_BYTES, 0);
-        const timed = k32.GetProcessTimes(handle, ptr(times, 0), ptr(times, 8), ptr(times, 16), ptr(times, 24));
-        if (!timed || !k32.K32GetProcessMemoryInfo(handle, ptr(counters), COUNTERS_BYTES)) continue;
-        out.push({
-          pid,
-          ppid: entry.readUInt32LE(32),
-          created: times.readBigUInt64LE(0),
-          privateBytes: Number(counters.readBigUInt64LE(72)),
-        });
-      } finally {
-        k32.CloseHandle(handle);
-      }
+      const found = readProcess(library, pid);
+      if (found) out.push({ pid, ppid: entry.readUInt32LE(32), ...found });
     }
   } finally {
     k32.CloseHandle(snapshot);
@@ -105,17 +109,19 @@ export function treeMemory(
     return total;
   };
 
+  // A pid counts only with the start time of its live file: Windows gives the pid of a dead process out again.
+  const named = (list: { pid: number; procStart?: string }[]): number =>
+    list
+      .filter(({ pid, procStart }) => procStart !== undefined && String(byPid.get(pid)?.created) === procStart)
+      .reduce((value, { pid }) => value + sum(pid), 0);
+
   const out = new Map<string, number>();
   // All instance trees first: a background process inside one belongs to that tree.
   for (const [id, pid] of roots) if (byPid.has(pid)) out.set(id, sum(pid));
 
   for (const [id, list] of background) {
-    let total = out.get(id);
-    if (total === undefined) continue;
-    // A pid counts only with the start time of its live file: Windows gives the pid of a dead process out again.
-    for (const { pid, procStart } of list)
-      if (procStart !== undefined && String(byPid.get(pid)?.created) === procStart) total += sum(pid);
-    out.set(id, total);
+    const total = out.get(id);
+    if (total !== undefined) out.set(id, total + named(list));
   }
 
   return out;

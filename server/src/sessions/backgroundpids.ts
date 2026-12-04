@@ -6,6 +6,15 @@ import { scan } from "./scan";
 import { defaultTranscriptFs } from "./transcriptfs";
 import type { TranscriptFs } from "./transcriptfs";
 
+/** The value of `key`, loaded at the first ask. */
+function cached<Value>(values: Map<string, Value>, key: string, load: () => Value): Value {
+  const found = values.get(key);
+  if (found !== undefined) return found;
+  const value = load();
+  values.set(key, value);
+  return value;
+}
+
 export interface BackgroundTargetFolder {
   id: string;
   path: string;
@@ -30,23 +39,16 @@ export async function backgroundPids(
   const out = new Map<string, { pid: number; procStart?: string }[]>();
 
   for (const target of [...targets].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))) {
-    let running = homes.get(target.home);
-
-    if (!running) {
-      running = listBackgroundProcesses({ home: target.home, proc: deps.proc, alive: deps.alive }).catch(() => []);
-      homes.set(target.home, running);
-    }
+    const running = cached(homes, target.home, () =>
+      listBackgroundProcesses({ home: target.home, proc: deps.proc, alive: deps.alive }).catch(() => []),
+    );
 
     for (const { sessionId, ...proc } of await running) {
       const { pid } = proc;
       if (sessions.has(sessionId) || pids.has(pid)) continue;
-      let listing = listings.get(target.home);
-
-      if (!listing) {
-        listing = fs.readdir(join(target.home, ".claude", "projects")).catch(() => []);
-        listings.set(target.home, listing);
-      }
-
+      const listing = cached(listings, target.home, () =>
+        fs.readdir(join(target.home, ".claude", "projects")).catch(() => []),
+      );
       const projects = await listing;
       const found = await scan({ home: target.home, path: target.path, fs, only: sessionId, projects }).catch(() => []);
       if (found.length === 0) continue;
