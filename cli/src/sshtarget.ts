@@ -395,6 +395,106 @@ const unlockOf = (typed: string): Unlock => ({
   secret: Buffer.from(typed, "utf8").toString("base64url"),
 });
 
+/** The text that every failure after the key exists ends with, so that the owner knows how to go on. */
+function repairText(id: string): string {
+  return `run: claude-rc ssh target provisioner ${id} --identity <file>`;
+}
+
+const PROVISIONER_KEY_REPLACED = "the target has a provisioner key already: it is replaced";
+
+/** Posts the provisioner key. The hub checks the passphrase before it answers 409, so a 409 means that the passphrase is right. */
+async function postProvisionerKey(
+  ctx: SetUpContext,
+  target: string,
+  body: { unlock: Unlock },
+): Promise<{ fingerprint: string }> {
+  const { hub, out } = ctx;
+  const repair = repairText(ctx.id);
+
+  try {
+    return await hub.request<{ fingerprint: string }>("POST", `${target}/provisioner-key`, body);
+  } catch (error) {
+    if (!(error instanceof HubError) || error.status !== 409 || error.message !== HAS_PROVISIONER_KEY_TEXT) throw error;
+    out(PROVISIONER_KEY_REPLACED);
+    await hub.request("DELETE", `${target}/provisioner-key`);
+
+    try {
+      return await hub.request<{ fingerprint: string }>("POST", `${target}/provisioner-key`, body);
+    } catch (again) {
+      throw new Error(
+        `${messageOf(again)}. The old provisioner key was removed from the hub and no new key was made. To make one, ${repair}`,
+      );
+    }
+  }
+}
+
+/** With a passphrase the hub makes the provisioner key here. A key that exists already is replaced. */
+async function createProvisionerKey(ctx: SetUpContext, target: string): Promise<void> {
+  const typed = await ctx.step("reading the passphrase", () => ctx.readSecret("Passphrase for the SSH keys: "));
+  if (!typed) throw new ExitError("reading the passphrase failed: no passphrase", 1);
+  const made = await ctx.step("creating the provisioner key", () =>
+    postProvisionerKey(ctx, target, { unlock: unlockOf(typed) }),
+  );
+  ctx.out(`provisioner key created (${made.fingerprint})`);
+}
+
+/** The install script, or `undefined` while the key does not exist: its route answers 409 until then. */
+async function readInstallScript(hub: HubClient, target: string): Promise<Script | undefined> {
+  try {
+    return await hub.request<Script>("GET", `${target}/provisioner-install`);
+  } catch (error) {
+    if (error instanceof HubError && error.status === 409 && error.message === NO_PROVISIONER_KEY_TEXT)
+      return undefined;
+    throw error;
+  }
+}
+
+/** With a passkey the owner makes the provisioner key on the web page. This waits for it, and returns the install script. */
+async function waitForProvisionerKey(ctx: SetUpContext, target: string): Promise<Script> {
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let first = true;
+
+  const script = await ctx.step("waiting for the provisioner key", async () => {
+    for (let waited = 0; waited <= POLL_LIMIT_MS; waited += POLL_MS) {
+      const found = await readInstallScript(ctx.hub, target);
+
+      if (found) {
+        if (first) ctx.out("the hub holds a provisioner key already: it is used");
+        return found;
+      }
+
+      if (first) ctx.out(`open ${ctx.link}&provisioner=1 to make the provisioner key with your passkey`);
+      first = false;
+      await sleep(POLL_MS);
+    }
+
+    throw new Error("the provisioner key was not made in 10 minutes");
+  });
+  ctx.out("provisioner key created");
+  return script;
+}
+
+/** Runs the install script on the target through ssh, and returns the path of the script and the info lines. */
+async function runProvisionerScript(
+  ctx: SetUpContext,
+  target: string,
+  script: Script,
+  where: { address: string; account: string; port: number; hostKey: string },
+): Promise<{ path: string; info: string[] }> {
+  const pinned = (await ctx.hub.request<TargetView>("GET", target)).hostKey ?? where.hostKey;
+  const result = await runSsh(ctx.options, { keyFile: ctx.keyFile, ...where, pinned, script });
+  if (result.code !== 0) throw new Error(sshFailure(result, ctx.keyFile));
+  const answer = parseAnswer(result.stdout ?? "");
+  if (answer?.kind !== "installed") throw new Error("the install script gave no valid answer");
+  // The router version adds lines with what it found (counts and the Dropbear version, no key), for the manual check.
+  const info = (result.stdout ?? "")
+    .split("\n")
+    .slice(1)
+    .filter((line) => line.startsWith("info "))
+    .map((line) => line.slice("info ".length));
+  return { path: answer.path, info };
+}
+
 /**
  * The provisioner key and its install on the target, with the key of the owner. The key comes first: with a passphrase
  * the hub makes it here, with a passkey the owner makes it on the web page and this command waits for it. A key that
@@ -408,7 +508,7 @@ async function setUpProvisioner(
 ): Promise<void> {
   const { id, hub, out, step } = ctx;
   const target = `${BASE}/targets/${encodeURIComponent(id)}`;
-  const repair = `run: claude-rc ssh target provisioner ${id} --identity <file>`;
+  const repair = repairText(id);
   const later = ctx.isAdd
     ? `. The test did not run: run it from the web page, or add the target again. To install the provisioner again, ${repair}`
     : `. To install the provisioner again, ${repair}`;
@@ -424,72 +524,13 @@ async function setUpProvisioner(
 
   let script: Script | undefined;
 
-  if (ctx.method === "passphrase") {
-    const typed = await step("reading the passphrase", () => ctx.readSecret("Passphrase for the SSH keys: "));
-    if (!typed) throw new ExitError("reading the passphrase failed: no passphrase", 1);
-    const made = await step("creating the provisioner key", async () => {
-      const body = { unlock: unlockOf(typed) };
-
-      try {
-        return await hub.request<{ fingerprint: string }>("POST", `${target}/provisioner-key`, body);
-      } catch (error) {
-        // The hub checks the passphrase before it answers 409, so a 409 here means that the passphrase is right.
-        if (!(error instanceof HubError) || error.status !== 409 || error.message !== HAS_PROVISIONER_KEY_TEXT)
-          throw error;
-        out("the target has a provisioner key already: it is replaced");
-        await hub.request("DELETE", `${target}/provisioner-key`);
-
-        try {
-          return await hub.request<{ fingerprint: string }>("POST", `${target}/provisioner-key`, body);
-        } catch (again) {
-          throw new Error(
-            `${messageOf(again)}. The old provisioner key was removed from the hub and no new key was made. To make one, ${repair}`,
-          );
-        }
-      }
-    });
-    out(`provisioner key created (${made.fingerprint})`);
-  } else {
-    // The route of the install script answers 409 until the key exists.
-    let first = true;
-    script = await step("waiting for the provisioner key", async () => {
-      for (let waited = 0; waited <= POLL_LIMIT_MS; waited += POLL_MS) {
-        try {
-          const found = await hub.request<Script>("GET", `${target}/provisioner-install`);
-          if (first) out("the hub holds a provisioner key already: it is used");
-          return found;
-        } catch (error) {
-          if (!(error instanceof HubError) || error.status !== 409 || error.message !== NO_PROVISIONER_KEY_TEXT)
-            throw error;
-        }
-
-        if (first) out(`open ${ctx.link}&provisioner=1 to make the provisioner key with your passkey`);
-        first = false;
-        await (ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(POLL_MS);
-      }
-
-      throw new Error("the provisioner key was not made in 10 minutes");
-    });
-    out("provisioner key created");
-  }
+  if (ctx.method === "passphrase") await createProvisionerKey(ctx, target);
+  else script = await waitForProvisionerKey(ctx, target);
 
   const toRun =
     script ??
     (await guarded("reading the install script", () => hub.request<Script>("GET", `${target}/provisioner-install`)));
-  const installed = await guarded("installing the provisioner", async () => {
-    const pinned = (await hub.request<TargetView>("GET", target)).hostKey ?? where.hostKey;
-    const result = await runSsh(ctx.options, { keyFile: ctx.keyFile, ...where, pinned, script: toRun });
-    if (result.code !== 0) throw new Error(sshFailure(result, ctx.keyFile));
-    const answer = parseAnswer(result.stdout ?? "");
-    if (answer?.kind !== "installed") throw new Error("the install script gave no valid answer");
-    // The router version adds lines with what it found (counts and the Dropbear version, no key), for the manual check.
-    const info = (result.stdout ?? "")
-      .split("\n")
-      .slice(1)
-      .filter((line) => line.startsWith("info "))
-      .map((line) => line.slice("info ".length));
-    return { path: answer.path, info };
-  });
+  const installed = await guarded("installing the provisioner", () => runProvisionerScript(ctx, target, toRun, where));
   await guarded("storing the provisioner", () =>
     hub.request("POST", `${target}/provisioner-installed`, { script: installed.path }),
   );
@@ -514,19 +555,61 @@ async function proveProvisioner(ctx: ProofContext): Promise<void> {
   ctx.out(`provisioner works: ${ctx.id} can change its node list with one approval`);
 }
 
+type ProvisionerView = TargetView & {
+  address?: string;
+  account?: string;
+  port?: number;
+  systemType?: string;
+  managedHost?: string;
+};
+
+/** Checks the id and the flags. This command takes only `--identity`, `--fingerprint` and `--no-test`. Returns the key file. */
+function checkProvisionerFlags(id: string, flags: Flags): string {
+  const fail = (reason: string) => new ExitError(`${SSH_TARGET_PROVISIONER_USAGE}\n${reason}`, 1);
+  if (!HOST_ID_RE.test(id)) throw fail("the target id is not valid");
+  for (const name of ["type", "address", "account", "node", "managed", "key-file", "port", "provisioner"] as const)
+    if (flags[name] !== undefined) throw fail(`--${name} is not used by this command`);
+  if (flags.identity === undefined || flags.identity === "") throw new ExitError(SSH_TARGET_PROVISIONER_USAGE, 1);
+  return path.resolve(flags.identity);
+}
+
+/** The target must be an external one that has a key and a pinned host key, and the hub must know where it is. */
+function checkProvisionerTarget(
+  id: string,
+  view: ProvisionerView,
+): { address: string; account: string; port: number; hostKey: string } {
+  if (view.managedHost !== undefined) throw new ExitError("a managed target has no provisioner key", 1);
+  if (view.systemType === "windows")
+    throw new ExitError("a windows target has no provisioner key: the script needs sh", 1);
+  if (!view.keyFingerprint)
+    throw new ExitError(`the target ${id} has no key yet: finish its add first (make and install the key)`, 1);
+  if (!view.hostKey)
+    throw new ExitError(
+      `the target ${id} has no pinned host key: pin its host key first (add the target again, or use the web page)`,
+      1,
+    );
+  const { address, account } = view;
+  if (address === undefined || !ADDRESS_RE.test(address) || account === undefined || !ACCOUNT_RE.test(account))
+    throw new ExitError("the hub gave no valid address and account for the target", 1);
+  return { address, account, port: view.port ?? DEFAULT_PORT, hostKey: view.hostKey };
+}
+
+/** With `--fingerprint`, the pinned host key must be the one that the owner expects. */
+function checkPinnedFingerprint(hostKey: string, expected: string | undefined): void {
+  if (expected === undefined) return;
+  const blob = hostKey.split(" ")[1] ?? "";
+  const actual = keyFingerprint(new Uint8Array(Buffer.from(blob, "base64")));
+  if (actual !== expected)
+    throw new ExitError(`the pinned host key does not match --fingerprint (it is ${actual}). Nothing was installed`, 1);
+}
+
 /**
  * `claude-rc ssh target provisioner <id> --identity <file>`: installs the provisioner key on an external target that
  * exists, or installs it again. The target needs a pinned host key. The key of the owner stays on this machine.
  */
 export async function sshTargetProvisioner(options: SshTargetAddOptions): Promise<void> {
   const { id, flags, hub, out } = options;
-  const sleep = options.sleep;
-  const fail = (reason: string) => new ExitError(`${SSH_TARGET_PROVISIONER_USAGE}\n${reason}`, 1);
-  if (!HOST_ID_RE.test(id)) throw fail("the target id is not valid");
-  for (const name of ["type", "address", "account", "node", "managed", "key-file", "port", "provisioner"] as const)
-    if (flags[name] !== undefined) throw fail(`--${name} is not used by this command`);
-  if (flags.identity === undefined || flags.identity === "") throw new ExitError(SSH_TARGET_PROVISIONER_USAGE, 1);
-  const keyFile = path.resolve(flags.identity);
+  const keyFile = checkProvisionerFlags(id, flags);
   const target = `${BASE}/targets/${encodeURIComponent(id)}`;
 
   const step: StepRunner = async (name, action) => {
@@ -541,43 +624,21 @@ export async function sshTargetProvisioner(options: SshTargetAddOptions): Promis
     hub.request<{ setUp?: boolean; method?: "prf" | "passphrase" }>("GET", `${BASE}/status`),
   );
   if (!status.setUp || !status.method) throw new ExitError("SSH access is not set up on the hub", 1);
-  const view = await step("reading the target", () =>
-    hub.request<
-      TargetView & { address?: string; account?: string; port?: number; systemType?: string; managedHost?: string }
-    >("GET", target),
-  );
+  const view = await step("reading the target", () => hub.request<ProvisionerView>("GET", target));
+  const where = checkProvisionerTarget(id, view);
+  checkPinnedFingerprint(where.hostKey, flags.fingerprint);
 
-  if (view.managedHost !== undefined) throw new ExitError("a managed target has no provisioner key", 1);
-  if (view.systemType === "windows")
-    throw new ExitError("a windows target has no provisioner key: the script needs sh", 1);
-  if (!view.keyFingerprint)
-    throw new ExitError(`the target ${id} has no key yet: finish its add first (make and install the key)`, 1);
-  if (!view.hostKey)
-    throw new ExitError(
-      `the target ${id} has no pinned host key: pin its host key first (add the target again, or use the web page)`,
-      1,
-    );
-  const { address, account } = view;
-  const port = view.port ?? DEFAULT_PORT;
-  if (address === undefined || !ADDRESS_RE.test(address) || account === undefined || !ACCOUNT_RE.test(account))
-    throw new ExitError("the hub gave no valid address and account for the target", 1);
-
-  if (flags.fingerprint !== undefined) {
-    const blob = view.hostKey.split(" ")[1] ?? "";
-    const actual = keyFingerprint(new Uint8Array(Buffer.from(blob, "base64")));
-    if (actual !== flags.fingerprint)
-      throw new ExitError(
-        `the pinned host key does not match --fingerprint (it is ${actual}). Nothing was installed`,
-        1,
-      );
-  }
-
-  const proof = { id, hub, hubUrl: options.hubUrl, method: status.method, readSecret: options.readSecret, out, sleep };
+  const proof = {
+    id,
+    hub,
+    hubUrl: options.hubUrl,
+    method: status.method,
+    readSecret: options.readSecret,
+    out,
+    sleep: options.sleep,
+  };
   const link = `${options.hubUrl.replace(/\/+$/, "")}/settings/ssh?target=${encodeURIComponent(id)}`;
-  await setUpProvisioner(
-    { ...proof, options, keyFile, link, step, isAdd: false },
-    { address, account, port, hostKey: view.hostKey },
-  );
+  await setUpProvisioner({ ...proof, options, keyFile, link, step, isAdd: false }, where);
   if (flags["no-test"]) return;
   await proveProvisioner(proof);
 }
