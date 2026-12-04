@@ -36,6 +36,29 @@ type Api = {
 };
 let api: Api;
 
+const parseCall = (url: string, init: RequestInit): Call => {
+  const [item, entry = ""] = url.split("?");
+  return {
+    method: init.method ?? "GET",
+    path: item!.replace("/api/hosts/h", ""),
+    query: new URLSearchParams(entry),
+    body: init.body ? JSON.parse(String(init.body)) : undefined,
+  };
+};
+
+/** The fake hub: it records the call and answers by its path. */
+const fakeFetch = async (url: string, init: RequestInit) => {
+  const call = parseCall(url, init);
+  api.calls.push(call);
+  const { method, path, query, body } = call;
+  if (path === "/users") return api.users();
+  if (path === "/node") return res({ clone: true });
+  if (path === "/instance-settings") return api.help();
+  if (path === "/fs/mkdir" && method === "POST") return api.mkdir(body);
+  if (path === "/fs") return api.fs(query.get("path") ?? "", query.get("user") ?? "");
+  return res({ error: `no route ${method} ${path}` }, 500);
+};
+
 beforeEach(() => {
   // Only the timers are fake: Svelte's effect flush and the fetch promises need real microtasks.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -46,20 +69,7 @@ beforeEach(() => {
     help: () => res({ error: "not found" }, 404),
     calls: [],
   };
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-    const method = init.method ?? "GET";
-    const [item, entry = ""] = url.split("?");
-    const path = item!.replace("/api/hosts/h", "");
-    const query = new URLSearchParams(entry);
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
-    api.calls.push({ method, path, query, body });
-    if (path === "/users") return api.users();
-    if (path === "/node") return res({ clone: true });
-    if (path === "/instance-settings") return api.help();
-    if (path === "/fs/mkdir" && method === "POST") return api.mkdir(body);
-    if (path === "/fs") return api.fs(query.get("path") ?? "", query.get("user") ?? "");
-    return res({ error: `no route ${method} ${path}` }, 500);
-  });
+  vi.stubGlobal("fetch", fakeFetch);
 });
 
 let disposers: (() => void)[] = [];

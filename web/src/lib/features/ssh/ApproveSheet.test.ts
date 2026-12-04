@@ -42,6 +42,19 @@ let closed: number;
 let listed: Grant[];
 const open: Array<() => void> = [];
 
+/** The answer of the fake hub for a path. An empty object for a path that it does not know. */
+function answerFor(path: string): { status: number; body: unknown } {
+  const answers: Record<string, { status: number; body: unknown }> = {
+    "/api/ssh/targets": { status: 200, body: [targetBody] },
+    "/api/ssh/grants": { status: 200, body: listed },
+    "/api/hosts": { status: 200, body: [] },
+    "/api/ssh/targets/nas/salt?key=provisioner": { status: 200, body: { salt: "cHJvdg" } },
+    "/api/ssh/targets/nas/salt": { status: 200, body: { salt: "c2FsdA" } },
+    "/api/ssh/grants/g1/approve": approveAnswer,
+  };
+  return answers[path] ?? { status: 200, body: {} };
+}
+
 beforeEach(() => {
   calls = [];
   targetBody = TARGET;
@@ -54,13 +67,7 @@ beforeEach(() => {
     const path = String(url);
     const method = init?.method ?? "GET";
     calls.push({ method, url: path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    let out: { status: number; body: unknown } = { status: 200, body: {} };
-    if (path === "/api/ssh/targets") out = { status: 200, body: [targetBody] };
-    else if (path === "/api/ssh/grants") out = { status: 200, body: listed };
-    else if (path === "/api/hosts") out = { status: 200, body: [] };
-    else if (path === "/api/ssh/targets/nas/salt?key=provisioner") out = { status: 200, body: { salt: "cHJvdg" } };
-    else if (path === "/api/ssh/targets/nas/salt") out = { status: 200, body: { salt: "c2FsdA" } };
-    else if (path === "/api/ssh/grants/g1/approve") out = approveAnswer;
+    const out = answerFor(path);
     return new Response(JSON.stringify(out.body), {
       status: out.status,
       headers: { "content-type": "application/json" },
