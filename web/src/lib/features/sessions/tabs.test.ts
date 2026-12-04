@@ -202,6 +202,14 @@ test("the section buttons switch between Files and Permissions without a navigat
   expect(replaceState).toHaveBeenLastCalledWith("/sessions?host=h&instance=i&session=s1&view=touched", {});
 });
 
+test("the Permissions section tab shows a mark when the session has blocked calls", async () => {
+  const item = await show("touched");
+  await vi.waitFor(() => expect(item.querySelector('[role="tab"] [data-blocked-mark]')).not.toBeNull());
+  // Absolute: the mark takes no room in the tab.
+  expect(item.querySelector("[data-blocked-mark]")!.getAttribute("class")).toContain("absolute");
+  expect(item.querySelector("[data-blocked-mark]")!.closest('[role="tab"]')!.textContent!.trim()).toBe("Permissions");
+});
+
 test("the Back link goes to the list of all sessions", async () => {
   const item = await show("touched");
   const back = [...item.querySelectorAll("a")].find((left) => left.textContent?.includes("Back to"))!;

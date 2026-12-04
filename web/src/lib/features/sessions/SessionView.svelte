@@ -19,7 +19,8 @@
   import OriginIcon from "./OriginIcon.svelte";
   import SessionLine from "./SessionLine.svelte";
   import TouchedList from "./TouchedList.svelte";
-  import { SessionPermissions } from "../permissions";
+  import BlockedMark from "~icons/tabler/alert-triangle-filled";
+  import { blockedQuery, SessionPermissions } from "../permissions";
   import { connectSessions } from "../../realtime/sessions";
   import {
     ago,
@@ -76,6 +77,8 @@
   onMount(() => connectSessions(client));
   // The session comes from the hub list of all nodes, which the sessions stream keeps fresh.
   const allSessions = createQuery(allSessionsQuery);
+  // The same query as the Blocked tab. A node without permissions gives an error, and then there is no mark.
+  const blocked = createQuery(() => blockedQuery(host, instance, session));
   const summary = $derived(
     allSessions.data?.sessions.find(
       (entry) => entry.host.id === host && entry.instance.id === instance && entry.id === session,
@@ -315,7 +318,17 @@
     >
       <Tabs.List aria-label="Session sections" class="group-data-horizontal/tabs:h-auto w-full">
         <Tabs.Trigger value="files" class="h-11 text-sm">Files</Tabs.Trigger>
-        <Tabs.Trigger value="permissions" class="h-11 text-sm">Permissions</Tabs.Trigger>
+        <Tabs.Trigger value="permissions" class="h-11 text-sm">
+          <!-- The mark is absolute, so it does not move the word or change the size of the tab. -->
+          <span class="relative">
+            Permissions{#if blocked.data?.length}<BlockedMark
+                role="img"
+                aria-label="has blocked requests"
+                data-blocked-mark
+                class="absolute top-1/2 left-full ml-1 -translate-y-1/2 text-warning"
+              />{/if}
+          </span>
+        </Tabs.Trigger>
       </Tabs.List>
     </Tabs.Root>
   {/if}
