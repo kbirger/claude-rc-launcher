@@ -918,19 +918,15 @@ class BlueprintRig {
   }
 
   apply(release: Release, limitMs?: number) {
-    return applyBlueprint(this.io, this.settings, release.yaml, release.expect, (line) => this.log.push(line), limitMs);
+    return applyBlueprint(this.io, this.settings, release, { log: (line) => this.log.push(line), limitMs });
   }
 
   /** The same run as `apply`, for another blueprint folder. */
   applyIn(folder: string, release: Release, limitMs?: number) {
-    return applyBlueprint(
-      this.io,
-      { ...this.settings, folder },
-      release.yaml,
-      release.expect,
-      (line) => this.log.push(line),
+    return applyBlueprint(this.io, { ...this.settings, folder }, release, {
+      log: (line) => this.log.push(line),
       limitMs,
-    );
+    });
   }
 
   get file(): string {

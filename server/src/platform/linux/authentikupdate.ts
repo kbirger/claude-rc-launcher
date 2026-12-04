@@ -61,6 +61,15 @@ export interface Blueprint {
   expect: ExpectFile;
 }
 
+/** How the blueprint step reports and how long it waits for authentik. */
+export interface ApplyOptions {
+  log: (line: string) => void;
+  /** The most time that the read-back may use. The default is 90 seconds. */
+  limitMs?: number;
+}
+
+const DEFAULT_LIMIT_MS = 90_000;
+
 /** The two release files, each checked against SHA256SUMS. Throws ReleaseError when one fails or the JSON has no objects. */
 export async function fetchBlueprint(io: ReleaseIo, release: string | undefined): Promise<Blueprint> {
   const yaml = await downloadAsset(io, BLUEPRINT_ASSET, release);
@@ -90,16 +99,14 @@ export async function fetchBlueprint(io: ReleaseIo, release: string | undefined)
 export async function applyBlueprint(
   io: BlueprintIo,
   settings: AuthentikBlueprintSettings,
-  yaml: Uint8Array,
-  expect: ExpectFile,
-  log: (line: string) => void,
-  limitMs = 90_000,
+  blueprint: Blueprint,
+  options: ApplyOptions,
 ): Promise<ComponentResult> {
   const failed = (why: string): ComponentResult => ({ status: "failed", error: `${why}. ${REPAIR}` });
   let written: WrittenBlueprint;
 
   try {
-    written = new BlueprintWriter(io, settings, log).write(yaml);
+    written = new BlueprintWriter(io, settings, options.log).write(blueprint.yaml);
   } catch (error) {
     if (error instanceof BlueprintFailure) return failed(error.message);
     throw error;
@@ -108,11 +115,11 @@ export async function applyBlueprint(
   const failure = await new BlueprintPoll(io, {
     settings,
     token: written.token,
-    hash: blueprintHash(yaml),
-    expect,
-    limitMs,
+    hash: blueprintHash(blueprint.yaml),
+    expect: blueprint.expect,
+    limitMs: options.limitMs ?? DEFAULT_LIMIT_MS,
   }).run();
   if (failure !== undefined) return failed(failure);
-  log("authentik matches the release");
+  options.log("authentik matches the release");
   return { status: written.wrote ? "updated" : "up-to-date" };
 }

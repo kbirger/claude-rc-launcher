@@ -208,7 +208,7 @@ export class ServiceUpdateRun {
     }
 
     const limit = readBackLimit(io.now() - this.started);
-    return applyBlueprint(io, settings, this.blueprint.yaml, this.blueprint.expect, this.logLine, limit);
+    return applyBlueprint(io, settings, this.blueprint, { log: this.logLine, limitMs: limit });
   }
 
   /** The report of a run that has nothing to do for the service, or undefined when the service must be replaced. */
