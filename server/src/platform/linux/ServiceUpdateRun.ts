@@ -9,7 +9,7 @@ import {
   sha256,
   UpdateRefused,
 } from "../../updates";
-import type { ClientResult, ComponentResult, UpdateReport } from "../../updates";
+import type { ClientResult, ComponentResult, UpdateReport, UpdateReporter } from "../../updates";
 import { applyBlueprint, fetchBlueprint } from "./authentikupdate";
 import type { Blueprint, BlueprintIo } from "./authentikupdate";
 import { clientsOf } from "./clientsearch";
@@ -17,7 +17,6 @@ import { ClientUpdate } from "./ClientUpdate";
 import { fetchHelper, installHelper } from "./elevateupdate";
 import { binaryVersion, SERVICE_BIN, SERVICE_UNIT, STAY_ACTIVE_SECONDS, watchdogScript } from "./installedservice";
 import type { UpdateEnv } from "./update";
-import type { UpdateReporter } from "./UpdateReporter";
 
 /** The hub waits 180 seconds for an update (`UPDATE_TIMEOUT_MS` in hosts/api/constants.ts). The read-back stops well before. */
 const HUB_BUDGET_MS = 150_000;

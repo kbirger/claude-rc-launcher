@@ -1,6 +1,5 @@
-import type { UpdateHooks } from "../../updates";
-
-const MAX_LINE = 500;
+import { cutLine } from "./UpdateLog";
+import type { UpdateHooks } from "./updater";
 
 /** Passes the steps and the lines of an update to the hooks. A hook must never change the outcome of an update. */
 export class UpdateReporter {
@@ -14,9 +13,10 @@ export class UpdateReporter {
     }
   }
 
+  /** One line, cut at 500 characters. */
   log(line: string): void {
     try {
-      this.hooks.onLog?.(line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 3)}...` : line);
+      this.hooks.onLog?.(cutLine(line));
     } catch {
       // a hook must never change the outcome of an update
     }

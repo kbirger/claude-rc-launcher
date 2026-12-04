@@ -1,9 +1,8 @@
 import path from "node:path";
 import { CLIENT, installWithBackup, restorePrevious, sha256 } from "../../updates";
-import type { ClientResult } from "../../updates";
+import type { ClientResult, UpdateReporter } from "../../updates";
 import { binaryVersion } from "./installedservice";
 import type { UpdateEnv } from "./update";
-import type { UpdateReporter } from "./UpdateReporter";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 

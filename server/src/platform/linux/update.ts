@@ -1,13 +1,12 @@
 import type { AuthentikBlueprintSettings } from "../../config";
 import type { RunResult } from "../../shared/runner";
-import { RELEASE_TAG_RE, UpdateRefused } from "../../updates";
+import { RELEASE_TAG_RE, UpdateReporter, UpdateRefused } from "../../updates";
 import type { ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
 import type { BlueprintIo } from "./authentikupdate";
 import { clientsOf, findClients } from "./clientsearch";
 import type { FindClientsInput } from "./clientsearch";
 import { SERVICE_BIN, SERVICE_UNIT, SERVICE_UNIT_PATH, STAY_ACTIVE_SECONDS, watchdogScript } from "./installedservice";
 import { readBackLimit, ServiceUpdateRun } from "./ServiceUpdateRun";
-import { UpdateReporter } from "./UpdateReporter";
 
 export {
   clientsOf,
