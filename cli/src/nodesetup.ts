@@ -17,6 +17,7 @@ import type { Flags } from "./args";
 import { ExitError } from "./creds";
 import type { HubClient } from "./hub";
 import { nodeFlags, renderNodeConfig, urlHost, requireHubKeys } from "./nodecmd";
+import type { NodeFlags } from "./nodecmd";
 
 /** The same file as `deploy/claude-rc-launcher.service`, compiled into the CLI. */
 export const UNIT: string = UNIT_TEXT;
@@ -182,6 +183,230 @@ export async function obtainBinary(
   }
 }
 
+const SETUP_USAGE =
+  "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--interactive] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file> [--sudo-fix-sudoers]]";
+
+/** What the checks of `node setup` found out. Nothing on the machine has changed when this exists. */
+interface SetupPlan {
+  nf: NodeFlags;
+  /** The arguments of `elevate install`, when `--sudo` is given. */
+  elevateArgs: string[] | undefined;
+  cpu: "x64" | "arm64";
+  url: string;
+  origin: URL;
+  id: string;
+  /** True when the node service runs already (only with `--force`). */
+  active: boolean;
+}
+
+/** This machine must be Linux with systemd and a CPU that has a release build. */
+function checkMachine(sys: Sys): "x64" | "arm64" {
+  if (sys.platform !== "linux")
+    throw new ExitError(`node setup works on Linux with systemd only (this is ${sys.platform})`, 1);
+  const cpu = releaseCpu(sys);
+  if (!cpu)
+    throw new ExitError(`unsupported CPU architecture: ${sys.arch}. Use --binary with a build for this machine`, 1);
+  if (!sys.hasCommand("systemctl"))
+    throw new ExitError("systemctl was not found. The node runs as a systemd service", 1);
+  return cpu;
+}
+
+/** A wildcard address needs `--url`. Any other address must belong to this machine. */
+function checkListenAddress(sys: Sys, listen: string, url: string | undefined): void {
+  const wildcard = listen === "0.0.0.0" || listen === "::";
+  if (wildcard && !url)
+    throw new ExitError(
+      "--url is required when --listen is a wildcard address: the https URL that the hub will use for this node",
+      1,
+    );
+  if (wildcard || sys.localAddresses().includes(listen)) return;
+  const ipv4 = sys
+    .localAddresses()
+    .filter((localAddress) => !localAddress.includes(":"))
+    .slice(0, 8)
+    .join(", ");
+  throw new ExitError(`${listen} is not an address of this machine (its IPv4 addresses: ${ipv4})`, 1);
+}
+
+/** The origin that the hub will use for this node: an https URL without a path. */
+function parseNodeUrl(url: string): URL {
+  let origin: URL;
+
+  try {
+    origin = new URL(url);
+  } catch {
+    throw new ExitError(`--url is not a valid URL: ${url}`, 1);
+  }
+
+  if (origin.protocol !== "https:" || origin.pathname !== "/" || origin.search || origin.hash || origin.username)
+    throw new ExitError(
+      `--url must be an https:// origin without a path (for example https://10.0.0.5:8443): ${url}`,
+      1,
+    );
+  return origin;
+}
+
+/** The host id of the node: `--id`, or a short form of `--name` or of the host name. */
+function hostIdOf(flags: Flags): string {
+  const id = flags.id ?? slug(flags.name ?? os.hostname());
+  if (HOST_ID_RE.test(id) && id !== "local") return id;
+  throw new ExitError(
+    `the host id ${JSON.stringify(id)} is not valid: use --id with lower-case letters, digits and hyphens (up to 32)`,
+    1,
+  );
+}
+
+/** A machine that has the files or the service of a node is refused without `--force`. Returns whether the service runs. */
+function checkNotSetUp(sys: Sys, flags: Flags): boolean {
+  const present = [CONFIG, UNIT_PATH].filter((file) => sys.exists(file));
+  const active = sys.run(["systemctl", "is-active", NAME]).code === 0;
+  if ((present.length === 0 && !active) || flags.force) return active;
+  const what = [...present, ...(active ? [`a running ${NAME} service`] : [])].join(", ");
+  throw new ExitError(
+    `this machine is already set up (${what}). Use --force to replace it. Old files are kept as .bak`,
+    1,
+  );
+}
+
+/** Runs every check of `node setup`, in order, before the hub is asked and before anything changes. */
+function planSetup(sys: Sys, flags: Flags): SetupPlan {
+  const nf = nodeFlags(flags, SETUP_USAGE, urlHost(flags.url));
+  const elevateArgs = sudoElevateArgs(flags);
+  const cpu = checkMachine(sys);
+  checkListenAddress(sys, nf.listen, flags.url);
+  const url = flags.url ?? `https://${nf.listen}:${nf.port}`;
+  const origin = parseNodeUrl(url);
+  if (nf.serviceUser && sys.run(["id", "-u", nf.serviceUser]).code !== 0)
+    throw new ExitError(`the user ${nf.serviceUser} does not exist on this machine`, 1);
+  const id = hostIdOf(flags);
+  return { nf, elevateArgs, cpu, url, origin, id, active: checkNotSetUp(sys, flags) };
+}
+
+/** The privileged part of `node setup`: the files, the service and the wait for its first good answer. */
+class NodeInstaller {
+  constructor(
+    private readonly sys: Sys,
+    private readonly out: (line: string) => void,
+  ) {}
+
+  /** Runs a command through sudo. A failure names the step. */
+  private privileged(args: string[], what: string, input?: string | Uint8Array): Result {
+    const result = this.sys.sudo(args, input);
+    if (result.code !== 0)
+      throw new ExitError(
+        `${what} failed (${args[0]} exit ${result.code})${result.stderr ? `: ${result.stderr.trim()}` : ""}`,
+        1,
+      );
+    return result;
+  }
+
+  private installBinary(binary: Uint8Array): void {
+    const tmp = this.sys.writeTemp(NAME, binary);
+
+    try {
+      this.privileged(["install", "-m", "755", tmp, `${BIN}.new`], "installing the binary");
+      this.privileged(["mv", "-f", `${BIN}.new`, BIN], "installing the binary");
+    } finally {
+      this.sys.removeTemp(tmp);
+    }
+  }
+
+  /** Writes the config and the unit. A file that exists is kept as `.bak`. */
+  private writeFiles(config: string): void {
+    this.privileged(["mkdir", "-p", CONFIG_DIR], "creating the configuration directory");
+
+    for (const [file, text] of [
+      [CONFIG, config],
+      [UNIT_PATH, UNIT],
+    ] as const) {
+      if (this.sys.exists(file)) this.privileged(["cp", "-p", file, `${file}.bak`], `backing up ${file}`);
+      this.privileged(["tee", file], `writing ${file}`, text);
+    }
+  }
+
+  /** Installs the binary, the config and the unit, and the optional sshd drop-in and sudo approval files. */
+  install(binary: Uint8Array, config: string, plan: SetupPlan, flags: Flags): void {
+    this.installBinary(binary);
+    this.writeFiles(config);
+    this.out(`installed ${BIN}, ${CONFIG} and ${UNIT_PATH}`);
+    const { serviceUser } = plan.nf;
+
+    if (serviceUser && !this.sys.exists(`/home/${serviceUser}/.local/bin/claude`)) {
+      this.out(
+        `warning: /home/${serviceUser}/.local/bin/claude was not found. Instances run as ${serviceUser}, so claude must be installed for that user`,
+      );
+    }
+
+    installSshdDropin(this.sys, flags, this.out);
+    if (plan.elevateArgs) installElevate(this.sys, plan.elevateArgs, this.out);
+  }
+
+  /** Enables and starts the service. A service that ran before is restarted, to read the new files. */
+  start(wasActive: boolean): void {
+    this.privileged(["systemctl", "daemon-reload"], "systemctl daemon-reload");
+    this.privileged(["systemctl", "enable", "--now", NAME], "starting the service");
+    if (wasActive) this.privileged(["systemctl", "restart", NAME], "restarting the service");
+  }
+
+  /** The certificate of the node, or `undefined` while it is not there yet. */
+  private readCertificate(): string | undefined {
+    const result = this.sys.sudo(["cat", CERT]);
+    return result.code === 0 && result.stdout.includes("BEGIN CERTIFICATE") ? result.stdout : undefined;
+  }
+
+  private async answersHealth(origin: string, pem: string): Promise<boolean> {
+    try {
+      const response = await this.sys.fetch(`${origin}/healthz`, {
+        tls: { ca: pem },
+        signal: AbortSignal.timeout(3000),
+      });
+      return response.ok;
+    } catch {
+      return false; // not up yet
+    }
+  }
+
+  /** Waits until the node answers over TLS with its own certificate, and returns that certificate. */
+  async waitHealthy(origin: string): Promise<string> {
+    const deadline = this.sys.now() + HEALTH_WAIT_MS;
+
+    for (;;) {
+      if (this.sys.now() >= deadline) {
+        const log = this.sys.sudo(["journalctl", "-u", NAME, "-n", "15", "--no-pager"]).stdout.trim();
+        throw new ExitError(
+          `the node did not become healthy within ${HEALTH_WAIT_MS / 1000} seconds. Last log lines:\n${log}`,
+          1,
+        );
+      }
+
+      const pem = this.readCertificate();
+      if (pem !== undefined && (await this.answersHealth(origin, pem))) return pem;
+      await this.sys.sleep(500);
+    }
+  }
+}
+
+/** Registers the node with the hub. A failure says how to register by hand, because the node runs already. */
+async function registerNode(
+  hub: HubClient,
+  host: { id: string; name: string | undefined; url: string; fingerprint: string },
+): Promise<void> {
+  try {
+    await hub.request("POST", "/cli/api/hosts", {
+      id: host.id,
+      ...(host.name ? { name: host.name } : {}),
+      url: host.url,
+      fingerprint: host.fingerprint,
+    });
+  } catch (error) {
+    if (!(error instanceof ExitError)) throw error;
+    throw new ExitError(
+      `${error.message}. The node is installed and running at ${host.url}. After fixing the cause, register it with: claude-rc host add ${host.id} --url ${host.url} --fingerprint ${host.fingerprint}`,
+      error.code,
+    );
+  }
+}
+
 /**
  * `claude-rc node setup`: installs this machine as a node and registers it with the hub. Nothing on the machine
  * changes until the checks, the hub's answer and the download have all succeeded.
@@ -200,180 +425,32 @@ export async function nodeSetup(options: {
   const sys = options.sys ?? realSys;
   const { out } = options;
   const flags = options.flags.interactive ? await askSudoValues(options) : options.flags;
-  const usage =
-    "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--interactive] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file> [--sudo-fix-sudoers]]";
-  const nf = nodeFlags(flags, usage, urlHost(flags.url));
-  const elevateArgs = sudoElevateArgs(flags);
-  const wildcard = nf.listen === "0.0.0.0" || nf.listen === "::";
 
   // 1. Checks
-  if (sys.platform !== "linux")
-    throw new ExitError(`node setup works on Linux with systemd only (this is ${sys.platform})`, 1);
-  const cpu = releaseCpu(sys);
-  if (!cpu)
-    throw new ExitError(`unsupported CPU architecture: ${sys.arch}. Use --binary with a build for this machine`, 1);
-  if (!sys.hasCommand("systemctl"))
-    throw new ExitError("systemctl was not found. The node runs as a systemd service", 1);
-  if (wildcard && !flags.url)
-    throw new ExitError(
-      "--url is required when --listen is a wildcard address: the https URL that the hub will use for this node",
-      1,
-    );
-
-  if (!wildcard && !sys.localAddresses().includes(nf.listen)) {
-    throw new ExitError(
-      `${nf.listen} is not an address of this machine (its IPv4 addresses: ${sys
-        .localAddresses()
-        .filter((localAddress) => !localAddress.includes(":"))
-        .slice(0, 8)
-        .join(", ")})`,
-      1,
-    );
-  }
-
-  const url = flags.url ?? `https://${nf.listen}:${nf.port}`;
-  let origin: URL;
-
-  try {
-    origin = new URL(url);
-  } catch {
-    throw new ExitError(`--url is not a valid URL: ${url}`, 1);
-  }
-
-  if (origin.protocol !== "https:" || origin.pathname !== "/" || origin.search || origin.hash || origin.username) {
-    throw new ExitError(
-      `--url must be an https:// origin without a path (for example https://10.0.0.5:8443): ${url}`,
-      1,
-    );
-  }
-
-  if (nf.serviceUser && sys.run(["id", "-u", nf.serviceUser]).code !== 0)
-    throw new ExitError(`the user ${nf.serviceUser} does not exist on this machine`, 1);
-  const id = flags.id ?? slug(flags.name ?? os.hostname());
-  if (!HOST_ID_RE.test(id) || id === "local")
-    throw new ExitError(
-      `the host id ${JSON.stringify(id)} is not valid: use --id with lower-case letters, digits and hyphens (up to 32)`,
-      1,
-    );
-
-  const present = [sys.exists(CONFIG) && CONFIG, sys.exists(UNIT_PATH) && UNIT_PATH].filter(Boolean) as string[];
-  const active = sys.run(["systemctl", "is-active", NAME]).code === 0;
-
-  if ((present.length || active) && !flags.force) {
-    const what = [...present, ...(active ? [`a running ${NAME} service`] : [])].join(", ");
-    throw new ExitError(
-      `this machine is already set up (${what}). Use --force to replace it. Old files are kept as .bak`,
-      1,
-    );
-  }
+  const plan = planSetup(sys, flags);
 
   // 2. The hub's values
   const enrollment = requireHubKeys(await options.hub.request<unknown>("GET", "/cli/api/node-enrollment"));
 
   // 3. The server binary
-  const binary = await obtainBinary(sys, flags, `${NAME}-linux-${cpu}`, out);
-  const config = renderNodeConfig({ hub: options.hubUrl, enrollment, ...nf });
+  const binary = await obtainBinary(sys, flags, `${NAME}-linux-${plan.cpu}`, out);
+  const config = renderNodeConfig({ hub: options.hubUrl, enrollment, ...plan.nf });
 
-  // 4. Install
-  const sudo = (args: string[], what: string, input?: string | Uint8Array) => {
-    const result = sys.sudo(args, input);
-    if (result.code !== 0)
-      throw new ExitError(
-        `${what} failed (${args[0]} exit ${result.code})${result.stderr ? `: ${result.stderr.trim()}` : ""}`,
-        1,
-      );
-    return result;
-  };
-
-  const tmp = sys.writeTemp(NAME, binary);
-
-  try {
-    sudo(["install", "-m", "755", tmp, `${BIN}.new`], "installing the binary");
-    sudo(["mv", "-f", `${BIN}.new`, BIN], "installing the binary");
-  } finally {
-    sys.removeTemp(tmp);
-  }
-
-  sudo(["mkdir", "-p", CONFIG_DIR], "creating the configuration directory");
-
-  for (const [file, text] of [
-    [CONFIG, config],
-    [UNIT_PATH, UNIT],
-  ] as const) {
-    if (sys.exists(file)) sudo(["cp", "-p", file, `${file}.bak`], `backing up ${file}`);
-    sudo(["tee", file], `writing ${file}`, text);
-  }
-
-  out(`installed ${BIN}, ${CONFIG} and ${UNIT_PATH}`);
-
-  if (nf.serviceUser && !sys.exists(`/home/${nf.serviceUser}/.local/bin/claude`)) {
-    out(
-      `warning: /home/${nf.serviceUser}/.local/bin/claude was not found. Instances run as ${nf.serviceUser}, so claude must be installed for that user`,
-    );
-  }
-
-  installSshdDropin(sys, flags, out);
-  if (elevateArgs) installElevate(sys, elevateArgs, out);
-
-  // 5. Start and wait
-  sudo(["systemctl", "daemon-reload"], "systemctl daemon-reload");
-  sudo(["systemctl", "enable", "--now", NAME], "starting the service");
-  if (active) sudo(["systemctl", "restart", NAME], "restarting the service");
-  let pem = "";
-  const deadline = sys.now() + HEALTH_WAIT_MS;
-
-  for (let healthy = false; !healthy;) {
-    if (sys.now() >= deadline) {
-      const log = sys.sudo(["journalctl", "-u", NAME, "-n", "15", "--no-pager"]).stdout.trim();
-      throw new ExitError(
-        `the node did not become healthy within ${HEALTH_WAIT_MS / 1000} seconds. Last log lines:\n${log}`,
-        1,
-      );
-    }
-
-    const result = sys.sudo(["cat", CERT]);
-
-    if (result.code === 0 && result.stdout.includes("BEGIN CERTIFICATE")) {
-      pem = result.stdout;
-
-      try {
-        healthy = (
-          await sys.fetch(`${origin.origin}/healthz`, {
-            tls: { ca: pem },
-            signal: AbortSignal.timeout(3000),
-          } as RequestInit)
-        ).ok;
-      } catch {
-        /* not up yet */
-      }
-    }
-
-    if (!healthy) await sys.sleep(500);
-  }
+  // 4. Install, 5. Start and wait
+  const installer = new NodeInstaller(sys, out);
+  installer.install(binary, config, plan, flags);
+  installer.start(plan.active);
+  const pem = await installer.waitHealthy(plan.origin.origin);
 
   // 6. Register: the fingerprint comes from the node's own certificate file
   const fingerprint = `sha256:${sha256(new X509Certificate(pem).raw)}`;
-
-  try {
-    await options.hub.request("POST", "/cli/api/hosts", {
-      id,
-      ...(flags.name ? { name: flags.name } : {}),
-      url,
-      fingerprint,
-    });
-  } catch (error) {
-    if (!(error instanceof ExitError)) throw error;
-    throw new ExitError(
-      `${error.message}. The node is installed and running at ${url}. After fixing the cause, register it with: claude-rc host add ${id} --url ${url} --fingerprint ${fingerprint}`,
-      error.code,
-    );
-  }
+  await registerNode(options.hub, { id: plan.id, name: flags.name, url: plan.url, fingerprint });
 
   // 7. Summary
-  out(`registered host ${id} at ${url}`);
+  out(`registered host ${plan.id} at ${plan.url}`);
   out(`  fingerprint: ${fingerprint}`);
   out(`  config:      ${CONFIG}`);
-  out(`To remove it: claude-rc host remove ${id}   and on this machine: sudo systemctl disable --now ${NAME}`);
+  out(`To remove it: claude-rc host remove ${plan.id}   and on this machine: sudo systemctl disable --now ${NAME}`);
 }
 
 /**
