@@ -652,7 +652,7 @@ export class LinuxInstances implements Instances {
     this.inflight.set(id, unitUser);
 
     try {
-      const content = renderUnitOrRefuse(this.cfg, real, name, target.runAs, settings);
+      const content = renderUnitOrRefuse(this.cfg, real, name, { runAs: target.runAs, settings });
 
       // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
       if (
@@ -828,7 +828,7 @@ export class LinuxInstances implements Instances {
     if (sameSettings(previous, next)) return { instance: await this.describeManaged(id, old), previous, applied: true };
     await this.checkWorktree(patch, managed.path);
     const target = await this.target(parseUnitUser(old) ?? undefined);
-    const content = renderUnitOrRefuse(this.cfg, managed.path, nameFromUnit(old), target.runAs, next);
+    const content = renderUnitOrRefuse(this.cfg, managed.path, nameFromUnit(old), { runAs: target.runAs, settings: next });
     const paused = await this.isPaused(id);
     await new UnitReplacement(this.unitControl(), id, this.file(id)).replace({ content, old, paused, previous });
     return { instance: await this.describeManaged(id, content), previous, applied: !paused };

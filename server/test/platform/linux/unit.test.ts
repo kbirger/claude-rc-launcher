@@ -53,13 +53,13 @@ describe("sshRequests in a unit", () => {
   const line = `Environment="CLAUDE_RC_SSH_CONTROL=/run/claude-rc-ssh/${instanceId(item)}/control.sock"`;
 
   test("renderUnit adds the CLAUDE_RC_SSH_CONTROL line only when sshRequests is true", () => {
-    expect(renderUnit(cfg(), item, "n", undefined, on).split("\n")).toContain(line);
-    expect(renderUnit(cfg(), item, "n", undefined, off)).not.toContain("CLAUDE_RC_SSH_CONTROL");
+    expect(renderUnit(cfg(), item, "n", { settings: on }).split("\n")).toContain(line);
+    expect(renderUnit(cfg(), item, "n", { settings: off })).not.toContain("CLAUDE_RC_SSH_CONTROL");
     expect(renderUnit(cfg(), item, "n")).not.toContain("CLAUDE_RC_SSH_CONTROL");
   });
   test("parseUnitSettings reads sshRequests from that line", () => {
-    expect(parseUnitSettings(renderUnit(cfg(), item, "n", undefined, on))).toEqual(on);
-    expect(parseUnitSettings(renderUnit(cfg(), item, "n", undefined, off))).toEqual(off);
+    expect(parseUnitSettings(renderUnit(cfg(), item, "n", { settings: on }))).toEqual(on);
+    expect(parseUnitSettings(renderUnit(cfg(), item, "n", { settings: off }))).toEqual(off);
   });
   test("a unit from before this change parses as false", () => {
     const old = [
@@ -80,11 +80,11 @@ describe("sudoRequests in a unit", () => {
   const line = `Environment="CLAUDE_RC_SSH_CONTROL=/run/claude-rc-ssh/${instanceId(item)}/control.sock"`;
 
   test("a unit with only sudoRequests has the control line", () => {
-    expect(renderUnit(cfg(), item, "n", undefined, sudoOnly).split("\n")).toContain(line);
+    expect(renderUnit(cfg(), item, "n", { settings: sudoOnly }).split("\n")).toContain(line);
   });
   test("the settings of the unit round-trip, sudo only and both", () => {
-    expect(parseUnitSettings(renderUnit(cfg(), item, "n", undefined, sudoOnly))).toEqual(sudoOnly);
-    expect(parseUnitSettings(renderUnit(cfg(), item, "n", undefined, both))).toEqual(both);
+    expect(parseUnitSettings(renderUnit(cfg(), item, "n", { settings: sudoOnly }))).toEqual(sudoOnly);
+    expect(parseUnitSettings(renderUnit(cfg(), item, "n", { settings: both }))).toEqual(both);
   });
   test("a unit with the control line and no allow line (from before sudo) reads as SSH only", () => {
     const old = [
@@ -229,7 +229,7 @@ describe("flag injection and scope", () => {
 describe("renderUnit run-as user", () => {
   const alice = { name: "alice", uid: 1000, gid: 1000, home: "/home/alice" };
   test("uses the user, HOME, PATH and claude binary of runAs", () => {
-    const out = renderUnit(cfg(), item, "n", runAsFor(cfg(), alice));
+    const out = renderUnit(cfg(), item, "n", { runAs: runAsFor(cfg(), alice) });
     expect(out).toContain("\nUser=alice\n");
     expect(out).toContain('Environment="HOME=/home/alice"');
     expect(out).toContain(
@@ -240,12 +240,12 @@ describe("renderUnit run-as user", () => {
   test("rejects a user name with a space, newline or equals sign", () => {
     for (const bad of ["a b", "a\nb", "a=b"]) {
       const ra = { user: bad, home: "/home/x", path: "/bin", claudeBin: "/home/x/.local/bin/claude" };
-      expect(() => renderUnit(cfg(), item, "n", ra)).toThrow();
+      expect(() => renderUnit(cfg(), item, "n", { runAs: ra })).toThrow();
       expect(() => runAsFor(cfg(), { ...alice, name: bad })).toThrow();
     }
   });
   test("omits User= in user scope for any runAs", () => {
-    const out = renderUnit(cfg({ SYSTEMD_SCOPE: "user" }), item, "n", runAsFor(cfg(), alice));
+    const out = renderUnit(cfg({ SYSTEMD_SCOPE: "user" }), item, "n", { runAs: runAsFor(cfg(), alice) });
     expect(out).not.toContain("User=");
   });
 });
@@ -261,11 +261,8 @@ describe("unit settings", () => {
   test("round trip keeps settings with spaces and a percent sign in the binary path", () => {
     const config = cfg({ CLAUDE_RC_ARGS: "--verbose" });
     config.claudeBin = "/opt/my bin/100%/claude";
-    const out = renderUnit(config, item, "my-proj", undefined, {
-      createSession: false,
-      spawnMode: "worktree",
-      sshRequests: false,
-      sudoRequests: false,
+    const out = renderUnit(config, item, "my-proj", {
+      settings: { createSession: false, spawnMode: "worktree", sshRequests: false, sudoRequests: false },
     });
     expect(out).toContain(
       '"/opt/my bin/100%%/claude" remote-control --name my-proj --verbose --spawn worktree --no-create-session-in-dir',
@@ -280,11 +277,8 @@ describe("unit settings", () => {
   test("operator args with quotes and backslashes survive", () => {
     const config = cfg();
     config.claudeRcArgs = ["--note", 'a "b" c\\d $x', "--spawn", "worktree"];
-    const out = renderUnit(config, item, "n", undefined, {
-      createSession: false,
-      spawnMode: "worktree",
-      sshRequests: false,
-      sudoRequests: false,
+    const out = renderUnit(config, item, "n", {
+      settings: { createSession: false, spawnMode: "worktree", sshRequests: false, sudoRequests: false },
     });
     expect(parseUnitSettings(out)).toEqual({
       createSession: false,
@@ -328,11 +322,8 @@ describe("unit settings", () => {
   test("settings keep other operator flags", () => {
     const config = cfg();
     config.claudeRcArgs = ["--spawn", "worktree", "--permission-mode", "plan"];
-    const out = renderUnit(config, item, "n", undefined, {
-      createSession: true,
-      spawnMode: "same-dir",
-      sshRequests: false,
-      sudoRequests: false,
+    const out = renderUnit(config, item, "n", {
+      settings: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
     });
     expect(out).toContain("--name n --permission-mode plan --spawn same-dir\n");
   });
@@ -371,7 +362,7 @@ describe("execWords edge cases", () => {
 
 describe("renderUnit checks, in order", () => {
   const alice = { name: "alice", uid: 1000, gid: 1000, home: "/home/alice" };
-  const withUser = (user: string) => ({ ...runAsFor(cfg(), alice), user });
+  const withUser = (user: string) => ({ runAs: { ...runAsFor(cfg(), alice), user } });
   const defaultSettings = {
     createSession: true,
     spawnMode: "same-dir" as const,
@@ -399,7 +390,7 @@ describe("renderUnit checks, in order", () => {
   });
 
   test("the environment lines come in the order HOME, PATH, SSH_AUTH_SOCK, control and allow", () => {
-    const out = renderUnit(withSock(), item, "n", undefined, { ...defaultSettings, sshRequests: true });
+    const out = renderUnit(withSock(), item, "n", { settings: { ...defaultSettings, sshRequests: true } });
     const keys = out
       .split("\n")
       .filter((line) => line.startsWith("Environment="))

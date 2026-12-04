@@ -854,11 +854,8 @@ describe("update", () => {
     expect(updateResult.applied).toBe(true);
     const content = await readFile(join(dir, unitName(id)), "utf8");
     expect(content).toBe(
-      renderUnit(cfg(), "/srv/a", "alpha", undefined, {
-        createSession: false,
-        spawnMode: "same-dir",
-        sshRequests: false,
-        sudoRequests: false,
+      renderUnit(cfg(), "/srv/a", "alpha", {
+        settings: { createSession: false, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
       }),
     );
     expect(calls.filter((call) => call.args[0] !== "show").slice(0, 2)).toEqual([
@@ -1032,11 +1029,8 @@ describe("update", () => {
     });
     expect(updateResult.applied).toBe(false);
     expect(await readFile(join(dir, unitName(id)), "utf8")).toBe(
-      renderUnit(cfg(), "/srv/a", "alpha", undefined, {
-        createSession: false,
-        spawnMode: "same-dir",
-        sshRequests: false,
-        sudoRequests: false,
+      renderUnit(cfg(), "/srv/a", "alpha", {
+        settings: { createSession: false, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
       }),
     );
     expect(calls.some((call) => call.args[0] === "daemon-reload")).toBe(true);
@@ -1533,7 +1527,10 @@ describe("background daemon", () => {
     addFail = null;
     trusted = new Set();
     const id = instanceId("/srv/proj");
-    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my", runAsFor(cfg(), USERS[1])));
+    await writeFile(
+      join(dir, unitName(id)),
+      renderUnit(cfg(), "/srv/proj", "my", { runAs: runAsFor(cfg(), USERS[1]) }),
+    );
     await tsvc().trustInstanceFolder(id, "/srv/proj/sub");
     expect(trustLog).toEqual(["check /home/alice", "add /home/alice 1000 1001 /srv/proj/sub"]);
   });
@@ -1542,7 +1539,10 @@ describe("background daemon", () => {
     addFail = null;
     trusted = new Set(["/srv/proj/sub"]);
     const id = instanceId("/srv/proj");
-    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my", runAsFor(cfg(), USERS[1])));
+    await writeFile(
+      join(dir, unitName(id)),
+      renderUnit(cfg(), "/srv/proj", "my", { runAs: runAsFor(cfg(), USERS[1]) }),
+    );
     await tsvc().trustInstanceFolder(id, "/srv/proj/sub");
     expect(trustLog).toEqual(["check /home/alice"]);
   });
@@ -1582,7 +1582,7 @@ describe("refreshDaemonUnits at the start of the node", () => {
   const aliceInstance = () =>
     writeFile(
       join(dir, unitName(instanceId("/srv/a"))),
-      renderUnit(cfg(SERVICE), "/srv/a", "a", runAsFor(cfg(), alice)),
+      renderUnit(cfg(SERVICE), "/srv/a", "a", { runAs: runAsFor(cfg(), alice) }),
     );
 
   beforeEach(() => {
@@ -1629,7 +1629,7 @@ describe("refreshDaemonUnits at the start of the node", () => {
 
   test("a unit of an instance user that is gone from passwd is left alone, with one log line", async () => {
     const bob = { user: "bob", home: "/home/bob", path: "/usr/bin", claudeBin: "/home/bob/.local/bin/claude" };
-    await writeFile(join(dir, unitName(instanceId("/srv/b"))), renderUnit(cfg(SERVICE), "/srv/b", "b", bob));
+    await writeFile(join(dir, unitName(instanceId("/srv/b"))), renderUnit(cfg(SERVICE), "/srv/b", "b", { runAs: bob }));
     await writeFile(join(dir, "claude-rc-daemon-bob.service"), older(currentFor(bob)));
     await refresher().refreshDaemonUnits(log);
     expect(await readFile(join(dir, "claude-rc-daemon-bob.service"), "utf8")).toBe(older(currentFor(bob)));
