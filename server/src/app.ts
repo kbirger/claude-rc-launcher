@@ -11,6 +11,7 @@ import { hostAdminApi } from "./hosts/api/admin";
 import { enrollmentApi } from "./hosts/api/enrollment";
 import { hostsApi } from "./hosts/api/forward";
 import { nodeEventsRoute } from "./hosts/api/nodeevents";
+import { auditNodeWrites, requireJsonWrites } from "./hosts/api/nodeguards";
 import { auditedRename } from "./hosts/api/rename";
 import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
@@ -29,7 +30,7 @@ import type { DirOwner } from "./instances/folders";
 import type { AdoptDir } from "./instances/ownedir";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
-import { enforceRoles, logToken } from "./roles";
+import { enforceRoles } from "./roles";
 import { BackgroundSessions } from "./sessions";
 import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
@@ -141,12 +142,6 @@ export interface Deps {
 }
 
 const NO_PRESENCE = { list: (): Presence[] => [], onChange: () => () => {} };
-
-/** The caller that an earlier middleware stored for the audit line. */
-const callerOf = (context: { get: (key: never) => unknown }): string => {
-  const caller: unknown = context.get("caller" as never);
-  return typeof caller === "string" ? caller : "unknown";
-};
 
 function csrf(cfg: Config): MiddlewareHandler {
   let allowed: string;
@@ -265,11 +260,6 @@ export function onError(err: Error, context: Context) {
   return context.json({ error: "internal error" }, 500);
 }
 
-const isWrite = (method: string) => method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-
-/** The heartbeats of a hub. They change nothing, so they write no audit line. */
-const WATCH_PATHS = new Set(["/api/sessions/watch", "/api/instance-watch"]);
-
 /** The event stream of a node, when it has events. */
 function mountNodeEvents(api: Hono, deps: { events?: NodeEvents; keepaliveMs?: number; sudo?: SudoNodeOptions }): void {
   const { events, keepaliveMs, sudo } = deps;
@@ -297,8 +287,8 @@ function mountInstanceFeed(
   return feed;
 }
 
-/** The API of a node: no browser surface, bearer auth, JSON-only writes, audit log. */
-export function createNodeApp(deps: {
+/** What a node is built from. */
+export interface NodeAppDeps {
   cfg: Config;
   instances: Instances;
   auth: MiddlewareHandler;
@@ -323,39 +313,13 @@ export function createNodeApp(deps: {
   sshManaged?: SshManagedRoutes;
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
-}): Hono {
-  const { cfg, instances, auth, dirOwner, update, cloner, clientVersions, events } = deps;
-  const app = new Hono();
-  trackStreams(app);
-  app.get("/healthz", (context) => context.json({ ok: true }));
+}
 
-  const api = new Hono();
-  api.use("*", auth);
-  api.use("*", async (context, next) => {
-    if (!isWrite(context.req.method)) return next();
-    const media = (context.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
-    if (media !== "application/json") return context.json({ error: "content-type must be application/json" }, 415);
-    await next();
-  });
-  api.use("*", async (context, next) => {
-    await next();
-
-    // The hub heartbeat comes every 20 seconds from each hub and changes nothing that an audit needs.
-    if (
-      isWrite(context.req.method) &&
-      !(context.req.method === "POST" && WATCH_PATHS.has(new URL(context.req.url).pathname))
-    ) {
-      const act = context.get("act" as never) as { actSub?: string; actRole?: string } | undefined;
-      const actPart = act?.actSub ? ` act=${logToken(act.actSub)}/${logToken(act.actRole ?? "unknown")}` : "";
-      console.log(
-        `audit caller=${callerOf(context)}${actPart} ${context.req.method} ${new URL(context.req.url).pathname} ${context.res.status}`,
-      );
-    }
-  });
-
-  mountNodeEvents(api, deps);
-
+/** The session catalog and the started session index of a node. The index tells the event stream of every change. */
+function nodeSessions(deps: NodeAppDeps): { sessions: SessionCatalog; sessionIndex: SessionIndex } {
+  const { cfg, instances, events } = deps;
   const sessions = deps.sessions ?? sessionCatalogFor(cfg);
+
   const sessionIndex = sessionIndexFor(
     instances,
     sessions,
@@ -366,18 +330,42 @@ export function createNodeApp(deps: {
       : undefined,
     deps.sessionSource ? { source: deps.sessionSource } : {},
   );
-  // A hub that watches this node sends a heartbeat. Node only: the hub forwards /api/hosts/local/* to instanceApi as a whole.
-  const watch = new WatchFlag({ target: sessionIndex, ...(deps.watchTimers ? { timers: deps.watchTimers } : {}) });
+  return { sessions, sessionIndex };
+}
+
+/** A hub that watches this node sends a heartbeat. Node only: the hub forwards /api/hosts/local/* to instanceApi as a whole. */
+function mountSessionWatch(api: Hono, sessionIndex: SessionIndex, watchTimers: Timers | undefined): void {
+  const watch = new WatchFlag({ target: sessionIndex, ...(watchTimers ? { timers: watchTimers } : {}) });
   api.post("/sessions/watch", (context) => {
     watch.beat();
     return context.body(null, 204);
   });
-  const instanceFeed = mountInstanceFeed(api, deps);
+}
 
+/** The SSH and sudo routes of a node. */
+function mountNodeSsh(api: Hono, deps: Pick<NodeAppDeps, "sshManaged" | "ssh" | "sudo">): void {
   // The managed routes come first. A path they do not know falls through to the grant router.
   if (deps.sshManaged) api.route("/ssh", sshManagedApi(deps.sshManaged));
   api.route("/ssh", deps.ssh ? sshNodeApi(deps.ssh) : unsupportedSshApi());
   if (deps.sudo) api.route("/sudo", sudoNodeApi(deps.sudo));
+}
+
+/** The API of a node: no browser surface, bearer auth, JSON-only writes, audit log. */
+export function createNodeApp(deps: NodeAppDeps): Hono {
+  const { cfg, instances, dirOwner, update, cloner, clientVersions } = deps;
+  const app = new Hono();
+  trackStreams(app);
+  app.get("/healthz", (context) => context.json({ ok: true }));
+
+  const api = new Hono();
+  api.use("*", deps.auth);
+  api.use("*", requireJsonWrites);
+  api.use("*", auditNodeWrites);
+  mountNodeEvents(api, deps);
+  const { sessions, sessionIndex } = nodeSessions(deps);
+  mountSessionWatch(api, sessionIndex, deps.watchTimers);
+  const instanceFeed = mountInstanceFeed(api, deps);
+  mountNodeSsh(api, deps);
   api.route(
     "/",
     instanceApi({
