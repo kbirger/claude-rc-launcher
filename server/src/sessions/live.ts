@@ -1,7 +1,7 @@
 import { open, opendir, readdir, readFile, readlink, realpath } from "node:fs/promises";
-import { join } from "node:path";
 import { HostPlatform } from "../shared/HostPlatform";
-import { within } from "../shared/paths";
+import { LiveSessionFiles } from "./LiveSessionFiles";
+import type { Entry } from "./LiveSessionFiles";
 import { OPEN_READ_NO_FOLLOW } from "./openflags";
 
 // The running-session files. Each running Claude Code session keeps `<home>/.claude/sessions/<pid>.json` with its
@@ -61,18 +61,6 @@ const TASKS_LINK =
   /^\/tmp\/claude-\d+\/[^/]+\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/tasks(?: \(deleted\))?$/;
 const MAX_FDS = 512;
 
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const MAX_BYTES = 64 * 1024;
-/** At most this many `.json` files are opened. */
-const MAX_FILES = 500;
-/** At most this many names are taken from the folder, of any kind. */
-const MAX_ENTRIES = 5000;
-const MAX_NAME = 1024;
-const MAX_BRIDGE = 256;
-const MAX_ENTRYPOINT = 64;
-/** `linux:<machine id>:pid:[<pid namespace inode>]`, for example "linux:9b88...cc:pid:[4026532689]". */
-const PID_DOMAIN = /^linux:([0-9a-f]+):pid:\[(\d+)\]$/;
-
 /** Opens without following a final link and without blocking (a FIFO named `x.json` must not hang the node). */
 async function readHead(path: string, max: number): Promise<Uint8Array> {
   const fh = await open(path, OPEN_READ_NO_FOLLOW);
@@ -112,6 +100,15 @@ export function statStartTime(line: string): string | undefined {
   return part && /^\d+$/.test(part) ? part : undefined;
 }
 
+/** The session id in the target of one open file of a process, or undefined when it is another kind of file. */
+async function tasksSessionOf(pid: number, fd: string): Promise<string | undefined> {
+  try {
+    return TASKS_LINK.exec(await readlink(`/proc/${pid}/fd/${fd}`))?.[1];
+  } catch {
+    return undefined; // the descriptor closed
+  }
+}
+
 const linuxProc: ProcReads = {
   async startTime(pid) {
     try {
@@ -139,12 +136,8 @@ const linuxProc: ProcReads = {
       const fds = (await readdir(`/proc/${pid}/fd`)).slice(0, MAX_FDS);
 
       for (const fd of fds) {
-        try {
-          const match = TASKS_LINK.exec(await readlink(`/proc/${pid}/fd/${fd}`));
-          if (match) return match[1];
-        } catch {
-          // the descriptor closed
-        }
+        const sessionId = await tasksSessionOf(pid, fd);
+        if (sessionId !== undefined) return sessionId;
       }
     } catch {
       // another user's process, or no /proc entry
@@ -177,23 +170,6 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
-interface Entry {
-  sessionId: string;
-  info: LiveInfo;
-  updatedAt: number;
-  socketPath?: string;
-  pid: number;
-  procStart?: string;
-  kind: "interactive" | "bg" | "other";
-}
-
-/** The socket path of a session file, only when it is a usable absolute path (a string, under 1025 characters, no NUL). */
-function socketOf(value: unknown): string | undefined {
-  if (typeof value !== "string" || !value.startsWith("/") || value.length > 1024 || value.includes("\0"))
-    return undefined;
-  return value;
-}
-
 /**
  * The live entries under `home`, one per valid `.json` file, in folder order. A missing or unreadable folder, or a
  * sessions folder whose real place is not inside the real home (a link out), gives none.
@@ -210,105 +186,13 @@ async function liveEntries(options: {
   /** False leaves out `firstSessionId`, which needs a search of the open files of each process. */
   chain?: boolean;
 }): Promise<Entry[]> {
-  const fs = options.fs ?? defaultFs;
-  const alive = options.alive ?? pidAlive;
-  const proc = options.proc ?? ((options.host ?? HostPlatform.current()).procfs ? linuxProc : noProc);
-  let dir: string;
-
-  try {
-    // O_NOFOLLOW covers only the final name: a link at .claude or .claude/sessions is caught here.
-    const realHome = await fs.realpath(options.home);
-    dir = await fs.realpath(join(options.home, ".claude", "sessions"));
-    if (!within(dir, realHome)) return [];
-  } catch {
-    return [];
-  }
-
-  const names: string[] = [];
-
-  try {
-    let seen = 0;
-
-    for await (const name of fs.entries(dir)) {
-      // Filter before any open: a `.key` file is never touched.
-      if (name.endsWith(".json")) names.push(name);
-      if (++seen >= MAX_ENTRIES || names.length >= MAX_FILES) break;
-    }
-  } catch {
-    return [];
-  }
-
-  const [machine, ns] = names.length
-    ? await Promise.all([proc.machineId(), proc.pidNamespace()])
-    : [undefined, undefined];
-  const out: Entry[] = [];
-
-  for (const name of names) {
-    let record: Record<string, unknown>;
-
-    try {
-      const bytes = await fs.readHead(join(dir, name), MAX_BYTES + 1);
-      if (bytes.length > MAX_BYTES) continue;
-      const parsed: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-      record = parsed as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-
-    const {
-      pid,
-      sessionId,
-      status,
-      name: appName,
-      nameSource,
-      bridgeSessionId,
-      updatedAt,
-      procStart,
-      pidDomain,
-      messagingSocketPath,
-      kind,
-      entrypoint,
-    } = record;
-    // pid 0 and negative pids name process groups, and kill(0) or kill(-1) would succeed.
-    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || name !== `${pid}.json`) continue;
-    if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) continue;
-
-    if (typeof pidDomain === "string") {
-      const match = PID_DOMAIN.exec(pidDomain);
-      if (match && ((machine !== undefined && match[1] !== machine) || (ns !== undefined && match[2] !== ns))) continue;
-    }
-
-    const start = await proc.startTime(pid);
-    if (start === "gone") continue;
-    if (start !== undefined) {
-      if (typeof procStart === "string" && procStart !== start) continue;
-    } else if (!alive(pid)) continue;
-    const at = typeof updatedAt === "number" ? updatedAt : 0;
-    const info: LiveInfo = { remoteControl: typeof bridgeSessionId === "string" && bridgeSessionId.length > 0 };
-    if (status === "busy" || status === "idle") info.status = status;
-    if (typeof appName === "string" && appName.length > 0 && appName.length <= MAX_NAME) info.name = appName;
-    if (typeof bridgeSessionId === "string" && bridgeSessionId.length > 0 && bridgeSessionId.length <= MAX_BRIDGE)
-      info.bridgeId = bridgeSessionId;
-    // Only a different id says anything: the first session of the process, when this file names a later one.
-    const first = options.chain === false ? undefined : await proc.firstSession(pid);
-    if (first !== undefined && first !== sessionId) info.firstSessionId = first;
-    if (info.name !== undefined && nameSource === "derived") info.nameIsDefault = true;
-    if (kind === "bg") info.background = true;
-    if (typeof entrypoint === "string" && entrypoint.length > 0 && entrypoint.length <= MAX_ENTRYPOINT)
-      info.entrypoint = entrypoint;
-    out.push({
-      sessionId,
-      info,
-      updatedAt: at,
-      socketPath: socketOf(messagingSocketPath),
-      pid,
-      procStart: typeof procStart === "string" ? procStart : undefined,
-      kind: kind === "interactive" || kind === "bg" ? kind : "other",
-    });
-  }
-
-  return out;
+  const files = new LiveSessionFiles({
+    fs: options.fs ?? defaultFs,
+    alive: options.alive ?? pidAlive,
+    proc: options.proc ?? ((options.host ?? HostPlatform.current()).procfs ? linuxProc : noProc),
+    chain: options.chain !== false,
+  });
+  return files.entries(options.home);
 }
 
 /** The newest entry per session id (a later file wins only with a strictly newer `updatedAt`). */

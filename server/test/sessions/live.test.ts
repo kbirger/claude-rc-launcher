@@ -529,10 +529,12 @@ describe("liveEntries edge cases", () => {
 
   test("a file of exactly 64 KB is read, and one byte more is skipped", async () => {
     const limit = 64 * 1024;
+
     const sized = (size: number) => {
       const base = file(100, { pad: "" });
       return file(100, { pad: "x".repeat(size - base.length) });
     };
+
     expect(sized(limit).length).toBe(limit);
     expect((await live({ "100.json": sized(limit) }, [100])).size).toBe(1);
     expect((await live({ "100.json": sized(limit + 1) }, [100])).size).toBe(0);
@@ -546,7 +548,8 @@ describe("liveEntries edge cases", () => {
     const base = fakeFs({ "100.json": file(100), "200.json": file(200, { sessionId: S2 }) });
     const failing: LiveFs = {
       ...base,
-      readHead: (path, max) => (path.endsWith("100.json") ? Promise.reject(new Error("EIO")) : base.readHead(path, max)),
+      readHead: (path, max) =>
+        path.endsWith("100.json") ? Promise.reject(new Error("EIO")) : base.readHead(path, max),
     };
     const result = await readLiveSessions({ home: HOME, fs: failing, alive: alive([100, 200]), proc: NO_PROC });
     expect([...result.keys()]).toEqual([S2]);
