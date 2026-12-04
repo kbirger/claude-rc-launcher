@@ -78,7 +78,7 @@ The tool server offers one tool, `sudo`, with these inputs:
 - `script` (string, required): the script text. On Linux it is a bash script. On Windows it is a PowerShell script.
 - `reason` (string, required): one line for the owner, as `--reason` today.
 
-The tool's description says what the skill says today in short form: the script runs as root or SYSTEM in the work folder, stdin is closed, absolute paths only, the owner sees the whole script, and a script file must never be run by name.
+The tool's description says what the skill says today in short form: the script runs as root or SYSTEM in the work folder, stdin is closed, absolute paths only, the owner sees the whole script, and a script file must never be run by name. On Windows it also says to start the script with `$ErrorActionPreference = 'Stop'`, because a failed cmdlet does not stop a script without it, and to end with `exit $LASTEXITCODE` after a native program, because PowerShell otherwise returns only 0 or 1.
 
 The result is text. It has the exit code, then stdout, then stderr. Each stream keeps at most 1 MiB. Above that, the tool server keeps the start and the end and says how many bytes it dropped. Claude Code saves a result over 25,000 tokens to a file and gives the agent the path, so the tool server does no more than that.
 
@@ -99,9 +99,9 @@ Limits:
 
 A settings file cannot define an MCP server. The places that can are the account's `~/.claude.json` (user scope), a project's `.mcp.json`, a plugin, and the machine-wide `managed-mcp.json`. A project file is writable by the session and depends on the folder. The managed file turns off every other MCP server of every user. So the node uses user scope.
 
-The node installs the server in the same way and at the same time as the `sudo-access` skill (`server/src/platform/linux/ssh.ts`, `scheduleSkills`): for each account of an instance that has `sudoRequests` on, as that account, with `claude mcp add --scope user claude-rc -- claude-rc mcp`. It changes nothing when the entry is already there. On Windows, the node deploys the `ssh-access` skill into the home of the service account today (`deployWindowsSkill` in `server/src/platform/windows/ssh.ts`). It gets the `sudo-access` skill and the MCP entry in the same place.
+The node installs the server in the same way and at the same time as the `sudo-access` skill (`server/src/platform/linux/ssh.ts`, `scheduleSkills`): for each account of an instance that has `sudoRequests` on, as that account, with `claude mcp add --scope user claude-rc -- <absolute path of claude-rc> mcp`. The entry holds the absolute path, because nothing puts `claude-rc` on the session's `PATH`. It changes nothing when the entry is already there with that path, and it replaces an entry with another path. When no instance of the account has sudo on, the node removes the entry and the allow rule. On Windows, the node deploys the `ssh-access` skill into the home of the service account today (`deployWindowsSkill` in `server/src/platform/windows/ssh.ts`). It gets the `sudo-access` skill and the MCP entry in the same place.
 
-The entry reaches every session of the account, also sessions of instances that have sudo off. The tool server then answers each call with "sudo requests are off for this instance". It knows this from the instance's environment, which holds the control address and the allowed operations (`CONTROL_ALLOW_KEY`), as `claude-rc sudo` does today. The skill has the same reach today.
+The entry reaches every session of the account, also sessions of instances that have sudo off. The tool server then answers each call with "sudo requests are off for this instance". It knows this from the instance's environment, which holds the control address and the allowed operations (`CONTROL_ALLOW_KEY`), as `claude-rc sudo` does today. The skill has the same reach today. Not yet tested: that Claude Code gives these variables to an MCP server process of a Remote Control session. Task S1 of the plan tests it before the tool server is built.
 
 Permission: the tool only asks. The owner's passkey is the real check. A permission prompt in Claude Code before each call would ask the owner twice. The node adds the allow rule `mcp__claude-rc__sudo` to the account's `~/.claude/settings.json`, with the settings code of the permissions feature (`server/src/sessions/SettingsFile.ts`).
 
@@ -140,7 +140,7 @@ The tool server connects to `\\.\pipe\claude-rc-elevate` and sends one JSON line
 4. claims `rand`, writes the Event Log record, and stops if either fails,
 5. creates two pipes for stdout and stderr and a job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`,
 6. starts `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` suspended, with the command line `powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <base64 of the script as UTF-16LE>`, the work folder, the fixed environment of the CLI draft plus `NoDefaultCurrentDirectoryInExePath=1`, stdin the NUL device, and a handle list of three. It puts the process in the job and resumes it,
-7. sends each chunk of output to the client as a framed message, with the stream name,
+7. converts each chunk of output from the OEM code page (`GetOEMCP()`) to UTF-8 and sends it to the client as a framed message, with the stream name. Windows PowerShell 5.1 writes redirected output in the OEM code page. The service converts it, because Bun (1.4.4) cannot decode those code pages,
 8. sends the exit code when the script ends and closes the connection. If the client goes away first, it closes the job, and Windows ends the script and its children.
 
 `-EncodedCommand` carries the script without any quoting. The script is at most about 5.5 KiB, so the encoded form stays far below the 32,767-character limit of a command line.
@@ -177,7 +177,7 @@ As in the CLI draft, including read access for the session accounts to the folde
 
 ### The agent skill
 
-`sudo-access` changes on both systems: call the `sudo` tool with the whole script and a reason, give the link to the owner, and read the result. It keeps the rules about absolute paths, closed stdin, script files and the 5632-byte limit. A Windows part says that the script is PowerShell and runs as SYSTEM without the session account's tools and settings.
+`sudo-access` changes on both systems: call the `sudo` tool with the whole script and a reason, give the link to the owner, and read the result. It keeps the rules about absolute paths, closed stdin, script files and the 5632-byte limit. A Windows part says that the script is PowerShell and runs as SYSTEM without the session account's tools and settings. The skill gives the exact tool name `mcp__claude-rc__sudo`, because the tool is deferred and the agent must load it by name first (spike item 1). The Windows part also has the two script rules of the tool description (`$ErrorActionPreference = 'Stop'` and `exit $LASTEXITCODE`).
 
 ### Install, update and CI
 
@@ -220,6 +220,8 @@ The spike used a throwaway server `rc-spike` with one tool `wait(seconds)`, inst
 
 Not done: the Claude Code version on the Linux nodes.
 
+Not tested: whether the MCP server process inherits the control variables of its instance (`CLAUDE_RC_SSH_CONTROL` and the others that the node sets). The spike sessions were not launcher instances with these variables. The tool server needs them. Task S1 of the plan tests this.
+
 ## Known limits
 
 - The limits of the CLI draft that remain: the "(admin)" session, a bug in the elevate service runs as SYSTEM, the pipe-name race, the ticket race, no per-user tools, file contents not bound.
@@ -243,6 +245,8 @@ Not done: the Claude Code version on the Linux nodes.
 ## Open questions
 
 - Go dependencies (shared with the CLI draft).
+- Linux: how the root process ends when the tool server dies with the session (spike item 6). Two candidates are in `plans/2026-12-04-linux-sudo-tool.md`. The Linux move does not start before the owner picks one.
+- Whether PowerShell progress output reaches stderr as `#< CLIXML` text. Task E6 of the plan tests it and tries `-OutputFormat Text` first.
 
 ## Left to the builder
 

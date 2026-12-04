@@ -4,7 +4,7 @@
 
 > **Status:** written for comparison with `2026-12-04-windows-sudo-cli.md`. The design is not approved. Do not execute this plan until the owner picks a model. The comparison is in `2026-12-04-windows-sudo-comparison.md`. Tasks with the same id in both plans have the same text, except where a task says "Differs from the CLI plan".
 
-**Goal:** A session on a Windows node calls the MCP tool `sudo` with a PowerShell script and a reason, the owner approves the exact script on the authentik page, and a LocalSystem elevate service runs it as SYSTEM in a fixed, empty work folder and returns the exit code and the output. A last phase moves Linux to the same tool.
+**Goal:** A session on a Windows node calls the MCP tool `sudo` with a PowerShell script and a reason, the owner approves the exact script on the authentik page, and a LocalSystem elevate service runs it as SYSTEM in a fixed, empty work folder and returns the exit code and the output. The move of Linux to the same tool is in its own plan, `2026-12-04-linux-sudo-tool.md`.
 
 **Architecture:** The approval half is the Linux flow: helper `request` mode, control pipe `sudo` op, `SudoBroker`, hub, authentik. A new version 2 request carries `shell` and `script`. A new Windows service, `claude-rc-elevate.exe serve`, checks the ticket, starts `powershell.exe -EncodedCommand` with pipes that it creates itself, and sends the output back. The tool server `claude-rc mcp` runs as the session account, asks for the approval, waits and returns the result.
 
@@ -20,7 +20,8 @@
 - Interpreter: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` with `-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <base64 of UTF-16LE script>`.
 - Stdin of the script is the NUL device. The environment adds `NoDefaultCurrentDirectoryInExePath=1`.
 - Pipe name `\\.\pipe\claude-rc-elevate`. Service name `claude-rc-elevate`. Event Log source `claude-rc-elevate` in the Application log.
-- Files: `C:\Program Files\claude-rc\bin\claude-rc-elevate.exe`, `C:\ProgramData\claude-rc-elevate\elevate.json`, `C:\ProgramData\claude-rc-elevate\used\`, `C:\ProgramData\claude-rc-elevate\work\`. Linux work folder (phase 5): `/var/lib/claude-rc-elevate-work`.
+- Files: `C:\Program Files\claude-rc\bin\claude-rc-elevate.exe`, `C:\ProgramData\claude-rc-elevate\elevate.json`, `C:\ProgramData\claude-rc-elevate\used\`, `C:\ProgramData\claude-rc-elevate\work\`.
+- Output encoding: the elevate service sends UTF-8 only. It converts the script's output from the OEM code page. The tool server does not decode code pages, because `TextDecoder` of Bun 1.4.4 refuses `ibm850` and `ibm437`.
 - Tool: server name `claude-rc`, tool `sudo`, full name `mcp__claude-rc__sudo`, inputs `script` and `reason` (both required strings). Progress every 60 s. Each output stream keeps at most 1 MiB (head and tail).
 - No streaming (owner, 2026-12-04).
 - Go dependency: ASSUMPTION `golang.org/x/sys/windows`, pending the owner's decision (spec "Open questions"). If the owner picks the standard library, tasks C1 and E1 to E6 replace each `windows.X` call with a hand-written `syscall` binding.
@@ -35,7 +36,9 @@
 3. The session ends (the tool server dies) while the owner has not approved yet. Expected: nothing runs later, and the ticket stays unused. Pinned in task F2 (abort before the pipe exchange).
 4. A script that prints more than 1 MiB, or prints nothing for 10 minutes. Expected: the result keeps the head and the tail with a dropped-byte count, and the call stays alive. Pinned in task F2.
 5. The elevate service is stopped while `sudoRequests` is on. Expected: the tool answers "sudo requests are not set up on this node" before any request, and the setting shows the reason. Pinned in tasks C6 and F2.
-6. Non-ASCII output. Windows PowerShell 5.1 with redirected output writes in the OEM code page, not UTF-8, so `Write-Output 'é'` would arrive garbled. Expected: the result shows `é`. Pinned in tasks E6 (the final message carries `codePage` = `GetOEMCP()`) and F2 (a stream that is not valid UTF-8 is decoded with that code page). Whether PowerShell progress output arrives on stderr as `#< CLIXML` text is a hand check in H1.
+6. Non-ASCII output. Windows PowerShell 5.1 with redirected output writes in the OEM code page, not UTF-8, so `Write-Output 'é'` would arrive garbled. Expected: the result shows `é`. Pinned in task E6 (the service converts each chunk from the code page `GetOEMCP()` to UTF-8 before it sends the chunk). Whether PowerShell progress output arrives on stderr as `#< CLIXML` text is a test in E6.
+7. The tool server needs the control variables of the instance. Expected: an MCP server process of a Remote Control session inherits them. Spike S0 did not test this. Pinned in task S1, which runs before F2.
+8. Sudo goes off for the last instance of an account. Expected: the MCP entry and the allow rule go away. Pinned in task F3 (`remove`).
 
 ---
 
@@ -43,9 +46,19 @@
 
 ### Task S0: The tool model works in Remote Control sessions
 
-Not product code. It needs the owner's OK first, because it writes to the `kir` account's Claude configuration. Write the results into the spec's "Spike" section and stop the plan if item 1 or 2 fails.
+Done on 2026-12-04 on KIRSTATION4 with Claude Code 2.1.336. Items 1 to 3 passed. Item 4 (the permission prompt in the default mode) has no answer yet and is a hand check in H1. The results are in the spec, section "Spike results". The steps below stay as the record of what ran.
 
-- [ ] **Step 1:** On KIRSTATION4, record `claude --version`. On each Linux node, record it too.
+### Task S1: The tool server gets the control variables
+
+Not product code. Spike S0 did not test this. It needs the owner's OK first, because it writes to the `kir` account's Claude configuration. Run it before task F2. If it fails, stop and change the design: the tool server needs another way to find the control address and the token of its instance.
+
+- [ ] **Step 1:** Write a throwaway stdio MCP server with one tool `env()` that returns the names (not the values) of its environment variables that start with `CLAUDE_RC_`. Install it with `claude mcp add --scope user rc-env -- bun <file>`.
+- [ ] **Step 2:** In a new session of a launcher instance on KIRSTATION4 that has `sshAccess` on, call `env()`. Expected: the list holds `CLAUDE_RC_SSH_CONTROL` and every other variable that `issueEnv` in `server/src/platform/windows/ssh.ts` sets.
+- [ ] **Step 3:** Remove the server (`claude mcp remove --scope user rc-env`). Write the result into the spec's "Spike results" section.
+
+### Record of S0
+
+- [x] **Step 1:** On KIRSTATION4, record `claude --version`. On each Linux node, record it too.
 - [ ] **Step 2:** Write a throwaway stdio MCP server (scratchpad, about 40 lines with the SDK) with one tool `wait(seconds)` that sleeps and sends `notifications/progress` every 20 s when the request has a `progressToken`. Install it with `claude mcp add --scope user rc-spike -- bun <file>`.
 - [ ] **Step 3:** In a new session of a `claude remote-control` instance, check that the tool is listed. Expected: `mcp__rc-spike__wait` is there.
 - [ ] **Step 4:** Call `wait(150)`. Expected: after 2 minutes the call moves to the background, the agent can answer a message, and a task notification arrives at the end.
@@ -255,9 +268,12 @@ Differs from the CLI plan: the service creates the output pipes and sends the ou
 
 **Interfaces:**
 - Consumes: `callerFromPipe` (E1), `CheckTicketV2` and `powershellCommandLine` (C3), `adminOnly` (E2), `UsedStore.Claim`, `auditEvent` (E3), `startInJob` (E5).
-- Produces: `func handleRun(conn *pipeConn, cfg Config, now func() time.Time) error`. Message in: `{"ticket": string}`. Messages out, one JSON object per line: `{"stream":"stdout"|"stderr","data":<base64>}` for each chunk (at most 32 KiB of data, raw bytes), then `{"ok":true,"exit":n,"codePage":<GetOEMCP()>}`, or `{"ok":false,"error":text}` before the start. Order: caller, ticket, path rule on `powershell.exe` and `cfg.WorkDir`, claim, audit, pipes and job, start, relay, exit. The interpreter path is `GetSystemDirectory() + \WindowsPowerShell\v1.0\powershell.exe`, never from the message.
+- Produces: `func handleRun(conn *pipeConn, cfg Config, now func() time.Time) error`. Message in: `{"ticket": string}`. Messages out, one JSON object per line: `{"stream":"stdout"|"stderr","data":<base64>}` for each chunk (at most 32 KiB of data, UTF-8), then `{"ok":true,"exit":n}`, or `{"ok":false,"error":text}` before the start. Order: caller, ticket, path rule on `powershell.exe` and `cfg.WorkDir`, claim, audit, pipes and job, start, relay, exit. The interpreter path is `GetSystemDirectory() + \WindowsPowerShell\v1.0\powershell.exe`, never from the message.
+  - `func newOEMDecoder(codePage uint32) *oemDecoder` and `func (d *oemDecoder) write(chunk []byte) []byte`: converts bytes of the code page to UTF-8 with `windows.MultiByteToWideChar`. It keeps a lead byte of a double-byte code page (`IsDBCSLeadByteEx`) that ends a chunk and puts it before the next chunk. One decoder for each stream. The code page is `GetOEMCP()`.
 
-- [ ] **Step 1:** Tests with a signed test ticket and a client in the test: the script `Write-Output a; [Console]::Error.WriteLine("b"); exit 3` gives a stdout chunk `a\r\n`, a stderr chunk `b\r\n` and exit 3. A ticket for another user is refused before any process starts. A reused ticket is refused. A missing work folder is refused with its path. A script that reads stdin (`[Console]::In.ReadToEnd()`) gets an empty string and ends. `Write-Output 'é'` gives bytes that decode to `é` with the sent `codePage`.
+- [ ] **Step 1:** Tests with a signed test ticket and a client in the test: the script `Write-Output a; [Console]::Error.WriteLine("b"); exit 3` gives a stdout chunk `a\r\n`, a stderr chunk `b\r\n` and exit 3. A ticket for another user is refused before any process starts. A reused ticket is refused. A missing work folder is refused with its path. A script that reads stdin (`[Console]::In.ReadToEnd()`) gets an empty string and ends. `Write-Output 'é'` arrives as the UTF-8 bytes `C3 A9`.
+- [ ] **Step 1a:** Decoder tests: the byte `0x82` with code page 850 gives `é`. With code page 932, a two-byte character that is split over two chunks gives one character and no replacement character.
+- [ ] **Step 1b:** A test for progress output: the script `Write-Progress -Activity x -Status y; Write-Output done` gives stdout `done` and a stderr that does not hold `#< CLIXML`. If the test fails, add `-OutputFormat Text` to the fixed flags (Global Constraints, task C3 and the spec) and run it again. If it still fails, the service drops stderr text from a line that starts with `#< CLIXML` to the end of that line, and the tool description says so.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run. Expected: PASS.
@@ -297,15 +313,16 @@ Tool plan only. It replaces task F1 of the CLI plan.
 - Consumes: `askApproval` (F1), the run protocol of E6.
 - Produces:
   - `interface RunStep { run(token: string, signal: AbortSignal): Promise<RunResult> }`, `interface RunResult { exit: number; stdout: CappedText; stderr: CappedText }`.
-  - `class WindowsPipeRun implements RunStep` (connects to `\\.\pipe\claude-rc-elevate`, sends `{"ticket"}`, decodes chunks, ends on `exit`). `LinuxSudoRun` comes in task L2.
+  - `class WindowsPipeRun implements RunStep` (connects to `\\.\pipe\claude-rc-elevate`, sends `{"ticket"}`, decodes chunks, ends on `exit`). The chunks are UTF-8 (task E6). `LinuxSudoRun` comes in the Linux plan.
   - `class OutputCap { constructor(limit = 1024 * 1024); push(chunk: Uint8Array): void; result(): CappedText }`, `interface CappedText { text: string; dropped: number }`. It keeps the first half and the last half of the limit.
   - `function startMcpServer(deps: McpDeps): Promise<void>` with tool `sudo` (input schema: `script` string, `reason` string, both required). Result text: `exit code: <n>`, then `stdout:` and `stderr:` blocks, each with `[<n> bytes dropped]` when cut. A refusal is a tool result with `isError: true` and the `ExitError` text.
+  - The tool description (constant `SUDO_TOOL_DESCRIPTION`) says: the script is Windows PowerShell and runs as SYSTEM in the work folder, stdin is closed, use absolute paths, the owner reads the whole script, never run a script file by name, start the script with `$ErrorActionPreference = 'Stop'`, and end it with `exit $LASTEXITCODE` after a native program, because PowerShell otherwise returns only 0 or 1.
   - Progress: every `PROGRESS_MS = 60_000` while the call runs, `notifications/progress` when the request has a `progressToken`.
   - The helper is called as `request --script` with the script on stdin. On Windows the helper path is `join(dirname(process.execPath), "claude-rc-elevate.exe")`.
 
 - [ ] **Step 1:** `outputcap.test.ts`: 3 MiB in 1 KiB chunks keeps the first 512 KiB and the last 512 KiB and reports 2 MiB dropped. A UTF-8 character cut at the border shows as one replacement character, not a crash.
-- [ ] **Step 2:** `sudorun.test.ts` with a fake pipe server: chunks of both streams arrive in order, `{"ok":true,"exit":3}` gives exit 3, `{"ok":false,"error":"x"}` throws `ExitError("x", 1)`, the byte `0x82` with `codePage` 850 decodes to `é` while valid UTF-8 stays as it is, a dropped connection before `exit` throws `the elevate service ended the connection`.
-- [ ] **Step 3:** `mcpserver.test.ts` with the SDK's in-memory transport and fakes for `askApproval` and `RunStep`: `tools/list` shows exactly `sudo`. A call returns the exit code and both streams. A call with a `progressToken` gets a progress notification each 60 s of fake time while waiting for approval and while running. A call without `CLAUDE_RC_SSH_CONTROL` returns `isError` with `sudo requests are off for this instance`. A cancelled call aborts `askApproval` and does not start `RunStep`. A `notifications/cancelled` during the run aborts the `RunStep` signal, and `WindowsPipeRun` closes the pipe at once (spike S0 showed that `TaskStop` sends this cancel).
+- [ ] **Step 2:** `sudorun.test.ts` with a fake pipe server: chunks of both streams arrive in order, `{"ok":true,"exit":3}` gives exit 3, `{"ok":false,"error":"x"}` throws `ExitError("x", 1)`, a chunk with the UTF-8 bytes of `é` shows as `é`, a dropped connection before `exit` throws `the elevate service ended the connection`.
+- [ ] **Step 3:** `mcpserver.test.ts` with the SDK's in-memory transport and fakes for `askApproval` and `RunStep`: `tools/list` shows exactly `sudo`, and its description holds `$ErrorActionPreference = 'Stop'` and `exit $LASTEXITCODE`. A call returns the exit code and both streams. A call with a `progressToken` gets a progress notification each 60 s of fake time while waiting for approval and while running. A call without `CLAUDE_RC_SSH_CONTROL` returns `isError` with `sudo requests are off for this instance`. A cancelled call aborts `askApproval` and does not start `RunStep`. A `notifications/cancelled` during the run aborts the `RunStep` signal, and `WindowsPipeRun` closes the pipe at once (spike S0 showed that `TaskStop` sends this cancel).
 - [ ] **Step 4:** Run `bun test cli/test`. Expected: FAIL.
 - [ ] **Step 5:** Implement.
 - [ ] **Step 6:** Run `bun test cli/test` and `bun run build:cli`. Expected: PASS, and the binary answers `claude-rc mcp` on stdin with an `initialize` result.
@@ -321,10 +338,14 @@ Tool plan only.
 - Test: `server/test/sudo/node/McpEntry.test.ts`, `server/test/platform/windows/ssh.win.test.ts`
 
 **Interfaces:**
-- Produces: `class McpEntry { constructor(deps: { run: (argv: string[], user: SkillUser) => Promise<{ code: number; stdout: string }>; settings: (home: string, ownerUid?: number) => SettingsFile; log: (line: string) => void }); ensure(user: SkillUser & { uid?: number }, claudeBin: string): Promise<"installed" | "unchanged" | "failed"> }`. It runs `<claude> mcp get claude-rc` as the account. When that exits non-zero, it runs `<claude> mcp add --scope user claude-rc -- claude-rc mcp` as the account. Then it adds `mcp__claude-rc__sudo` to `permissions.allow` of `<home>/.claude/settings.json` when it is missing, with `SettingsFile.addRule` (scope `user`). When the node runs as root (Linux, task L3), the `SettingsFile` gets `ownerUid` = the account's uid, so a link to a file of another owner is refused.
+- Produces: `class McpEntry { constructor(deps: { run: (argv: string[], user: SkillUser) => Promise<{ code: number; stdout: string }>; settings: (home: string, ownerUid?: number) => SettingsFile; log: (line: string) => void }); ensure(user: SkillUser & { uid?: number }, claudeBin: string, cliBin: string): Promise<"installed" | "unchanged" | "failed">; remove(user: SkillUser & { uid?: number }, claudeBin: string): Promise<"removed" | "unchanged" | "failed"> }`.
+  - `cliBin` is the absolute path of the `claude-rc` binary. The entry never holds the bare name, because the plan does not put `claude-rc` on the session's `PATH`. On Windows the caller passes `join(dirname(process.execPath), "claude-rc.exe")`. If that file is missing, `ensure` returns `"failed"` and logs the path.
+  - `ensure` runs `<claude> mcp get claude-rc` as the account. When that exits non-zero, it runs `<claude> mcp add --scope user claude-rc -- <cliBin> mcp` as the account. When the entry is there but the output of `mcp get` does not hold `cliBin`, it runs `mcp remove --scope user claude-rc` and then the `mcp add`. Then it adds `mcp__claude-rc__sudo` to `permissions.allow` of `<home>/.claude/settings.json` when it is missing, with `SettingsFile.addRule` (scope `user`).
+  - `remove` runs `<claude> mcp remove --scope user claude-rc` when `mcp get` finds the entry, and takes the rule out with `SettingsFile.removeRule`. The Windows wiring calls it when no instance of the account has `sudoRequests` on: at node start, and after a settings change that turns the last one off.
+  - When the node runs as root (Linux, in the Linux plan), the `SettingsFile` gets `ownerUid` = the account's uid, so a link to a file of another owner is refused.
 
-- [ ] **Step 1:** Tests with a fake runner and a temp home: a first `ensure` runs `mcp add` and writes the rule. A second one runs only `mcp get` and changes no file. A failing `mcp add` returns `"failed"` and logs one line with the user name. An existing user rule list keeps its other rules. With `ownerUid` set, a `settings.json` that links to a file of another owner is refused and logged, and that file is unchanged.
-- [ ] **Step 2:** Test the Windows wiring: an instance with `sudoRequests` on leads to one `ensure` for the service account. With it off, none.
+- [ ] **Step 1:** Tests with a fake runner and a temp home: a first `ensure` runs `mcp add` and writes the rule. A second one runs only `mcp get` and changes no file. A failing `mcp add` returns `"failed"` and logs one line with the user name. An existing user rule list keeps its other rules. With `ownerUid` set, a `settings.json` that links to a file of another owner is refused and logged, and that file is unchanged. The `mcp add` command holds the absolute `cliBin`. An entry whose `mcp get` output holds another path is removed and added again. A missing `cliBin` file returns `"failed"`. `remove` after `ensure` runs `mcp remove`, takes out only the rule `mcp__claude-rc__sudo`, and a second `remove` returns `"unchanged"`.
+- [ ] **Step 2:** Test the Windows wiring: an instance with `sudoRequests` on leads to one `ensure` for the service account. With no such instance, one `remove` and no `ensure`. A settings change that turns the last one off leads to one `remove`.
 - [ ] **Step 3:** Run. Expected: FAIL.
 - [ ] **Step 4:** Implement.
 - [ ] **Step 5:** Run. Expected: PASS.
@@ -339,9 +360,9 @@ Differs from the CLI plan: the text tells the agent to use the tool.
 - Test: `server/test/sudo/node/skill.test.ts`, `server/test/platform/windows/ssh.win.test.ts`
 
 **Interfaces:**
-- Produces: `sudoSkill(platform: "linux" | "windows"): string`. `SUDO_SKILL` stays the Linux text until task L3.
+- Produces: `sudoSkill(platform: "linux" | "windows"): string`. `SUDO_SKILL` stays the Linux text until the Linux plan.
 
-- [ ] **Step 1:** Tests: the Windows text says: call the `sudo` tool with the whole script and a reason, give the owner the link, the script is Windows PowerShell and runs as SYSTEM in `C:\ProgramData\claude-rc-elevate\work`, stdin is closed, use absolute paths, never run a script file by name, the 5632-byte limit. It does not mention `claude-rc sudo`, `/dev/null` or `run_in_background`. The Windows ssh wiring deploys `sudo-access` only when an instance has `sudoRequests` on.
+- [ ] **Step 1:** Tests: the Windows text holds the exact tool name `mcp__claude-rc__sudo` and says to load it by that name when it is not in the tool list (spike S0: the tool is deferred). It holds `$ErrorActionPreference = 'Stop'` as the first line of every script, and `exit $LASTEXITCODE` after a native program. The text says: call the tool with the whole script and a reason, give the owner the link, the script is Windows PowerShell and runs as SYSTEM in `C:\ProgramData\claude-rc-elevate\work`, stdin is closed, use absolute paths, never run a script file by name, the 5632-byte limit. It does not mention `claude-rc sudo`, `/dev/null` or `run_in_background`. The Windows ssh wiring deploys `sudo-access` only when an instance has `sudoRequests` on.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run. Expected: PASS.
@@ -356,9 +377,9 @@ Differs from the CLI plan: the text tells the agent to use the tool.
 - Test: `server/test/win-install.test.ts` (runs in `bun run test:win` on the Windows CI job)
 
 **Interfaces:**
-- Produces: parameters `-Sudo`, `-SudoIssuer`, `-SudoClientId`, `-SudoApprover` (repeatable), `-SudoKeyFingerprint` or `-SudoKeyFile`, `-ElevateBinary`. It writes `elevate.json` with `accounts` = the service account (name and SID), `path` = the machine `PATH` folders that pass the path rule, and `workDir` = `C:\ProgramData\claude-rc-elevate\work`. It creates the work folder with no session access (differs from the CLI plan only in this folder). Folder ACL: protected, SYSTEM and Administrators full control, read and execute for each session SID on the folder and on `elevate.json` only. `used\` gets no session access. It registers the Event Log source, creates the service as LocalSystem with automatic start, and starts it. `-Uninstall` removes all of it.
+- Produces: parameters `-Sudo`, `-SudoIssuer`, `-SudoClientId`, `-SudoApprover` (repeatable), `-SudoKeyFingerprint` or `-SudoKeyFile`, `-ElevateBinary`. It writes `elevate.json` with `accounts` = the service account (name and SID), `path` = the machine `PATH` folders that pass the path rule, and `workDir` = `C:\ProgramData\claude-rc-elevate\work`. It creates the work folder with no session access (differs from the CLI plan only in this folder). Folder ACL: protected, SYSTEM and Administrators full control, read and execute for each session SID on the folder and on `elevate.json` only. `used\` gets no session access. It registers the Event Log source, creates the service as LocalSystem with automatic start, and starts it. `-Uninstall` removes all of it. `-Uninstall` cannot run `claude` as the session account, so it prints the two steps that are left for that account: `claude mcp remove --scope user claude-rc`, and the removal of `mcp__claude-rc__sudo` from `permissions.allow` in `.claude\settings.json`. `docs/install.md` gives the same steps.
 
-- [ ] **Step 1:** Tests in `win-install.test.ts`: the ACLs of `used\` and `work\` grant no session SID. `elevate.json` holds the account SID. A second run changes nothing. `-Uninstall` removes the service and the source.
+- [ ] **Step 1:** Tests in `win-install.test.ts`: the ACLs of `used\` and `work\` grant no session SID. The output of `-Uninstall` holds `claude mcp remove --scope user claude-rc`. `elevate.json` holds the account SID. A second run changes nothing. `-Uninstall` removes the service and the source.
 - [ ] **Step 2:** Run on the Windows CI job. Expected: FAIL.
 - [ ] **Step 3:** Implement. The key fingerprint is confirmed as on Linux.
 - [ ] **Step 4:** Run. Expected: PASS.
@@ -401,55 +422,12 @@ Not code. Run each check and write the result in the PR.
 - [ ] A refused ticket, a reused ticket, an expired request.
 - [ ] `Start-Sleep 150; 'done'`: the call moves to the background after 2 minutes, the agent answers a message meanwhile, and the notification brings `done`.
 - [ ] The session ends during `Start-Sleep 300`: the PowerShell process ends.
+- [ ] `TaskStop` on a background call during `Start-Sleep 300`: the PowerShell process ends within a few seconds.
+- [ ] A session in the default permission mode (start the instance with `defaultMode` `default`, not `auto`): the first call does not ask for permission. This answers item 4 of spike S0. Then take the allow rule out by hand and note whether the call asks.
+- [ ] Turn `sudoRequests` off for the last instance: `claude mcp get claude-rc` fails for the account, and the allow rule is gone.
 - [ ] A script of 5.6 KiB is refused by the helper with the size message.
-- [ ] `Write-Output 'é'; Get-ChildItem C:\` shows `é` and readable output. `Invoke-WebRequest https://example.com -UseBasicParsing | Out-Null` leaves no `#< CLIXML` text in stderr. If it does, record it as a follow-up.
+- [ ] `Write-Output 'é'; Get-ChildItem C:\` shows `é` and readable output. `Invoke-WebRequest https://example.com -UseBasicParsing | Out-Null` leaves no `#< CLIXML` text in stderr (task E6 has the test for it).
 
-## Phase 6: Linux moves to the tool
+## Linux
 
-Can ship later as its own PR. Until then Linux keeps `claude-rc sudo` as today.
-
-### Task L1: Linux helper: work folder and script on stdin
-
-**Files:**
-- Modify: `elevate/main.go` (`requestMode`: `Cwd` from `cfg.WorkDir`, `/` when `workDir` is absent, `--script` reads stdin), `elevate/config.go` (`WorkDir` validated as absolute on Linux), `server/src/sudo/node/ElevateInstaller.ts` (writes `workDir` and creates `/var/lib/claude-rc-elevate-work` as root, mode `0755`), `elevate/main_test.go`
-- Test: `elevate/main_test.go`, `server/test/sudo/node/ElevateInstaller.test.ts`
-
-**Interfaces:**
-- Produces: `request --script` on Linux builds v1 with `argv` = `["/bin/bash", "-c", <stdin>]`, as `claude-rc sudo --script` does today.
-
-- [ ] **Step 1:** Tests: with `workDir` set, `req.Cwd` is that folder (replaces the `req.Cwd != "/"` check in `main_test.go:160`). Without it, `/`. `request --script` with `echo hi` on stdin gives `argv` `["/bin/bash","-c","echo hi"]`. The installer creates the folder and writes the key. A `workDir` that a user can write is refused by `run` through `checkRequestPaths`.
-- [ ] **Step 2:** Run `go test ./...` and `bun test server/test/sudo`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(elevate): a fixed work folder and scripts on stdin` with a `MANUAL-UPDATE-NODE:` footer if `claude-rc-launcher elevate install` must run again on Linux nodes.
-
-### Task L2: Linux run step of the tool server
-
-**Files:**
-- Modify: `cli/src/sudorun.ts` (`LinuxSudoRun`), `cli/src/mcpserver.ts` (choose the run step by platform)
-- Test: `cli/test/sudorun.test.ts`
-
-**Interfaces:**
-- Produces: `class LinuxSudoRun implements RunStep` runs `sudo -n /usr/local/libexec/claude-rc-elevate run <token>` with stdin ignored and stdout and stderr piped into `OutputCap`. On abort it sends SIGTERM to `sudo`. The root process must not outlive the tool server when the session ends (spike S0: a background call dies with the session). The builder picks the mechanism and proves it in the test, for example the helper sets `PR_SET_PDEATHSIG` before `exec`, or it watches a pipe from the tool server and ends its process group when the pipe closes.
-
-- [ ] **Step 1:** Tests with a fake spawn: both streams arrive capped, the exit code returns, abort sends SIGTERM. A real test: kill the tool server with SIGKILL during `sleep 30` run by the helper, and the `sleep` process is gone within 2 seconds.
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(cli): the sudo tool on Linux nodes`.
-
-### Task L3: Linux deploys the tool and the new skill
-
-**Files:**
-- Modify: `server/src/platform/linux/ssh.ts` (`scheduleSkills` also runs `McpEntry.ensure` for `sudoAccounts`, as the account), `server/src/sudo/node/skill.ts` (Linux text points to the tool, keeps `claude-rc sudo` as the terminal route)
-- Test: `server/test/sudo/node/skill.test.ts`, the Linux ssh wiring test
-
-- [ ] **Step 1:** Tests: an account with a sudo instance gets one `ensure` call, with the commands run as that account (as `ensureSkill` runs through `bunRunner`) and the settings write with `ownerUid` = its uid. The Linux skill says to call the `sudo` tool with a bash script, the folder is `/var/lib/claude-rc-elevate-work`, and `claude-rc sudo` is for a person at a terminal.
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(sudo): Linux sessions use the sudo tool`.
-
-### Task H2: Linux hand checks
-
-- [ ] On aihub or kirhub: a new session lists the tool, one approved script prints `root` for `id -un` and the work folder for `pwd`, and `claude-rc sudo` still works from a terminal.
+The move of Linux to the tool is in `2026-12-04-linux-sudo-tool.md` (tasks L1 to L3 and H2). It is its own plan and its own PR, and it waits for a design decision. Until then Linux keeps `claude-rc sudo` as today.
