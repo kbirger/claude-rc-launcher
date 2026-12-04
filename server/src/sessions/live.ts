@@ -207,6 +207,8 @@ async function liveEntries(options: {
   alive?: (pid: number) => boolean;
   proc?: ProcReads;
   host?: HostPlatform;
+  /** False leaves out `firstSessionId`, which needs a search of the open files of each process. */
+  chain?: boolean;
 }): Promise<Entry[]> {
   const fs = options.fs ?? defaultFs;
   const alive = options.alive ?? pidAlive;
@@ -289,7 +291,7 @@ async function liveEntries(options: {
     if (typeof bridgeSessionId === "string" && bridgeSessionId.length > 0 && bridgeSessionId.length <= MAX_BRIDGE)
       info.bridgeId = bridgeSessionId;
     // Only a different id says anything: the first session of the process, when this file names a later one.
-    const first = await proc.firstSession(pid);
+    const first = options.chain === false ? undefined : await proc.firstSession(pid);
     if (first !== undefined && first !== sessionId) info.firstSessionId = first;
     if (info.name !== undefined && nameSource === "derived") info.nameIsDefault = true;
     if (kind === "bg") info.background = true;
@@ -387,7 +389,8 @@ export async function listBackgroundProcesses(options: {
   proc?: ProcReads;
   host?: HostPlatform;
 }): Promise<{ sessionId: string; pid: number; procStart?: string }[]> {
-  return [...newest(await liveEntries(options)).values()]
+  // The caller needs no session chain.
+  return [...newest(await liveEntries({ ...options, chain: false })).values()]
     .filter((entry) => entry.kind === "bg")
     .map((entry) => ({
       sessionId: entry.sessionId,

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { backgroundPids } from "../../src/sessions/backgroundpids";
 import type { ProcReads } from "../../src/sessions/live";
 import { encodeProjectDir } from "../../src/sessions/transcript";
+import { defaultTranscriptFs } from "../../src/sessions/transcriptfs";
+import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -86,4 +88,47 @@ test("two instances with the same transcript count it once, first by id", async 
 
 test("a home that cannot be read gives no entry and no throw", async () => {
   expect((await run([{ id: "i1", path: PROJ, home: "/nonexistent-home" }])).size).toBe(0);
+});
+
+/** The real file system, with a record of the folders that it lists. */
+function countingFs() {
+  const listed: string[] = [];
+  const fs: TranscriptFs = {
+    ...defaultTranscriptFs,
+    readdir: (path) => {
+      listed.push(path);
+      return defaultTranscriptFs.readdir(path);
+    },
+  };
+  return { fs, listed };
+}
+
+test("the lookup of one session lists no transcript folder", async () => {
+  await live(10, FIRST);
+  await transcript(PROJ, PROJ, FIRST);
+  const counted = countingFs();
+  const found = await backgroundPids([{ id: "i1", path: PROJ, home }], { proc, fs: counted.fs });
+  expect(found.get("i1")).toHaveLength(1);
+  expect(counted.listed.filter((path) => path !== join(home, ".claude", "projects"))).toEqual([]);
+});
+
+test("the projects folder is listed once for each home, not once for each instance and session", async () => {
+  await live(10, FIRST);
+  await live(11, SECOND);
+  await transcript("/work/c", "/work/c", FIRST);
+  const counted = countingFs();
+  const targets = ["a", "b", "c"].map((id) => ({ id, path: `/work/${id}`, home }));
+  const found = await backgroundPids(targets, { proc, fs: counted.fs });
+  expect(found.get("c")).toHaveLength(1);
+  expect(counted.listed).toEqual([join(home, ".claude", "projects")]);
+});
+
+test("the lookup does not search the open files of a process for its first session", async () => {
+  await live(10, FIRST);
+  await transcript(PROJ, PROJ, FIRST);
+  const asked: number[] = [];
+  const watched: ProcReads = { ...proc, firstSession: (pid) => (asked.push(pid), Promise.resolve(undefined)) };
+  const found = await backgroundPids([{ id: "i1", path: PROJ, home }], { proc: watched });
+  expect(found.get("i1")).toHaveLength(1);
+  expect(asked).toEqual([]);
 });
