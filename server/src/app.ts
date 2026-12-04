@@ -10,9 +10,11 @@ import { hostsApi } from "./hosts/api/forward";
 import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import type { NodeEvents } from "./hosts/NodeEvents";
-import { InstanceIndex, InstancesStore, listWithMemory } from "./instances";
-import type { BackgroundLookup, Instances } from "./instances";
-import { instancesStream } from "./instances/api/stream";
+import { HubInstanceFeed, InstanceList, NodeInstanceFeed } from "./instances";
+import type { Instances } from "./instances";
+import { instancesEvents } from "./instances/api/events";
+import { listInstancesRoute } from "./instances/api/list";
+import { watchInstancesRoute } from "./instances/api/watch";
 import type { Cloner } from "./instances/cloner";
 import { listDirs, makeDir, resolveChecked } from "./instances/folders";
 import type { DirOwner } from "./instances/folders";
@@ -28,7 +30,7 @@ import { settingsFromArgs, settingsHelpFor } from "./instances/settings";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
 import { atLeast, enforceRoles, logToken } from "./roles";
-import { backgroundPids } from "./sessions";
+import { BackgroundSessions } from "./sessions";
 import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
 import { permissionsApi } from "./sessions/api/permissions";
@@ -44,7 +46,6 @@ import { WatchFlag } from "./sessions/WatchFlag";
 import { LOCAL_HOST } from "./shared/hostid";
 import { HostPlatform } from "./shared/HostPlatform";
 import { HttpError } from "./shared/HttpError";
-import { INSTANCES_READ_HEADER } from "./shared/instancesread";
 import { PathError, within } from "./shared/paths";
 import type { ChangeSource, Timers } from "./shared/PollSource";
 import type { Presence } from "./shared/presence";
@@ -112,9 +113,7 @@ export interface Deps {
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
   sessionsStore?: SessionsStore;
-  instanceIndex?: InstanceIndex;
-  instancesStore?: InstancesStore;
-  instanceBeatLoop?: BeatLoop;
+  instanceFeed?: HubInstanceFeed;
   /** The platform pieces of background sessions of this machine. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
   /** Whether SSH requests work on this machine, the host `local`. The settings help offers the SSH setting only then. */
@@ -183,8 +182,8 @@ export interface InstanceApiDeps {
   definition?: () => DefinitionStatus | undefined;
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
-  /** The index that a change under `/instances` makes scan again. */
-  instanceIndex?: Pick<InstanceIndex, "trigger">;
+  /** The pushed instance list, which a change under `/instances` makes read again. */
+  instanceFeed?: { trigger(request: { scope: "all" }): void };
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
 }
@@ -216,19 +215,6 @@ function sessionIndexFor(
   return index;
 }
 
-/** The process ids of the background sessions of each instance. An instance with no readable home has none. */
-export function backgroundLookupFor(instances: Instances): BackgroundLookup {
-  return async (list) => {
-    const targets = await Promise.all(
-      list.map(async (item) => {
-        const found = await instances.claudeHome?.(item.id).catch(() => undefined);
-        return found ? [{ id: item.id, path: found.path, home: found.home }] : [];
-      }),
-    );
-    return backgroundPids(targets.flat());
-  };
-}
-
 /** The instance, filesystem, node and update routes of one host (served for `local` by the hub and by a node). */
 export function instanceApi(deps: InstanceApiDeps): Hono {
   const { cfg, instances, dirOwner, update, cloner, adoptDir, clientVersions, sshUsable } = deps;
@@ -241,7 +227,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
     await next();
     if (context.req.method === "GET" || context.res.status >= 400) return;
     index.trigger({ scope: "all" });
-    deps.instanceIndex?.trigger({ scope: "all" });
+    deps.instanceFeed?.trigger({ scope: "all" });
   });
   hono.get("/sessions", async (context) => context.json(await index.get()));
 
@@ -291,14 +277,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
     return context.json(report, report.status === "restarting" ? 202 : 200);
   });
 
-  const background = backgroundLookupFor(instances);
-  hono.get("/instances", async (context) => {
-    // The web drops a pushed list that is older than this read.
-    const readAt = new Date().toISOString();
-    const list = await listWithMemory(instances, background);
-    context.header(INSTANCES_READ_HEADER, readAt);
-    return context.json(list);
-  });
+  hono.get("/instances", listInstancesRoute(new InstanceList(instances, new BackgroundSessions(instances))));
   hono.post("/instances", async (context) => {
     const input = parseStartRequest(await readJson(context));
     // A folder that git still writes to is not ready, and a failed clone removes it. This check comes before trust.
@@ -572,28 +551,17 @@ export function createNodeApp(deps: {
     return context.body(null, 204);
   });
   // Only a node with an event stream has somewhere to send the list.
-  let instanceIndex: InstanceIndex | undefined;
-
-  if (events) {
-    instanceIndex = new InstanceIndex({
-      instances,
-      background: backgroundLookupFor(instances),
-      ...(deps.instanceSource ? { source: deps.instanceSource } : {}),
-    });
-    instanceIndex.subscribe((event) => {
-      events.emit(event);
-    });
-    instanceIndex.start();
-    const instanceWatch = new WatchFlag({
-      target: instanceIndex,
-      ...(deps.watchTimers ? { timers: deps.watchTimers } : {}),
-    });
-    // Not under `/instances/`: each write there starts a session scan.
-    api.post("/instance-watch", (context) => {
-      instanceWatch.beat();
-      return context.body(null, 204);
-    });
-  }
+  const instanceFeed = events
+    ? new NodeInstanceFeed({
+        instances,
+        background: new BackgroundSessions(instances),
+        events,
+        ...(deps.instanceSource ? { source: deps.instanceSource } : {}),
+        ...(deps.watchTimers ? { timers: deps.watchTimers } : {}),
+      })
+    : undefined;
+  // Not under `/instances/`: each write there starts a session scan.
+  if (instanceFeed) api.post("/instance-watch", watchInstancesRoute(instanceFeed));
 
   // The managed routes come first. A path they do not know falls through to the grant router.
   if (deps.sshManaged) api.route("/ssh", sshManagedApi(deps.sshManaged));
@@ -607,7 +575,7 @@ export function createNodeApp(deps: {
       dirOwner,
       sessions,
       sessionIndex,
-      ...(instanceIndex ? { instanceIndex } : {}),
+      ...(instanceFeed ? { instanceFeed } : {}),
       ...(deps.definition ? { definition: deps.definition } : {}),
       ...(update ? { update } : {}),
       ...(cloner ? { cloner } : {}),
@@ -727,21 +695,19 @@ export function createApp(deps: Deps): Hono {
     }
   }
 
-  const instancesStore =
-    deps.instancesStore ??
-    new InstancesStore({ localName: cfg.name, registry, presence: deps.presence ?? NO_PRESENCE });
-  let instanceIndex = deps.instanceIndex;
-
-  // The hub (hubmain.ts) passes its own index and stops it. An index that is built here is never stopped, and neither is
+  // The hub (hubmain.ts) passes its own feed and stops it. A feed that is built here is never stopped, and neither is
   // the session index above: their poll timers run until the process ends. Only tests come this way, and the timers do
   // not keep a process alive. This is left on purpose.
-  if (!instanceIndex) {
-    instanceIndex = new InstanceIndex({ instances, background: backgroundLookupFor(instances) });
-    instanceIndex.subscribe((event) => {
-      instancesStore.set("local", event);
+  const instanceFeed =
+    deps.instanceFeed ??
+    new HubInstanceFeed({
+      localName: cfg.name,
+      registry,
+      presence: deps.presence ?? NO_PRESENCE,
+      instances,
+      background: new BackgroundSessions(instances),
+      ...(deps.watchTimers ? { timers: deps.watchTimers } : {}),
     });
-    instanceIndex.start();
-  }
 
   // The node API of this machine: the host `local` for the forwarding routes.
   const localApi = instanceApi({
@@ -750,7 +716,7 @@ export function createApp(deps: Deps): Hono {
     dirOwner,
     sessions,
     sessionIndex,
-    instanceIndex,
+    instanceFeed,
     sshUsable: deps.sshUsable,
     ...(update ? { update } : {}),
     ...(cloner ? { cloner } : {}),
@@ -794,23 +760,11 @@ export function createApp(deps: Deps): Hono {
     sessionsStream({ store, viewers: beat, ...(deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {}) }),
   );
   api.route("/sessions", allSessions);
-  // A second beat loop: watching instances must not speed up the session scans.
-  const instanceBeat =
-    deps.instanceBeatLoop ??
-    createBeatLoop({
-      registry,
-      presence: deps.presence ?? NO_PRESENCE,
-      local: new WatchFlag({ target: instanceIndex, ...timerOpt }),
-      path: "/api/instance-watch",
-      ...timerOpt,
-    });
+  // Its own heartbeat: watching instances must not speed up the session scans.
+  const keepalive = deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {};
   api.get(
     "/instances/events",
-    instancesStream({
-      store: instancesStore,
-      viewers: instanceBeat,
-      ...(deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {}),
-    }),
+    instancesEvents({ store: instanceFeed.store, viewers: instanceFeed.viewers, ...keepalive }),
   );
   api.route("/hosts", forwarding());
 

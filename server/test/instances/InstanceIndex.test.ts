@@ -6,7 +6,7 @@ import type { Instance, Instances } from "../../src/instances/types";
 
 const MIB = 1024 * 1024;
 const base: Instance = { id: "a", path: "/p", name: "n", state: "active", startedAt: null };
-const none = () => Promise.resolve(new Map<string, { pid: number }[]>());
+const none = { find: () => Promise.resolve(new Map<string, { pid: number }[]>()) };
 
 function fake() {
   const state = { list: [base], memory: new Map<string, number>(), failList: false, scans: 0 };
@@ -59,7 +59,7 @@ test("a failing or hanging memory read gives the list without memory", async () 
 test("a failing lookup still gives unit memory", async () => {
   const made = fake();
   made.state.memory.set("a", 5);
-  const list = await listWithMemory(made.instances, () => Promise.reject(new Error("x")));
+  const list = await listWithMemory(made.instances, { find: () => Promise.reject(new Error("x")) });
   expect(list[0].memory).toBe(5);
 });
 

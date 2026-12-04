@@ -14,3 +14,7 @@ export type { SessionsEvent, SessionsPayload } from "./SessionIndex";
 export { backgroundPids } from "./backgroundpids";
 export type { BackgroundTargetFolder } from "./backgroundpids";
 export type { BeatLoop } from "./beat";
+export { BackgroundSessions } from "./BackgroundSessions";
+export { createBeatLoop } from "./beat";
+export type { HostList } from "./hostlist";
+export { WatchFlag } from "./WatchFlag";

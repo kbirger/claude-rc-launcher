@@ -31,3 +31,6 @@ export { listWithMemory } from "./memorylist";
 export type { BackgroundLookup } from "./memorylist";
 export { InstancesStore } from "./InstancesStore";
 export type { InstanceHostPart, InstanceStoreChange } from "./InstancesStore";
+export { HubInstanceFeed } from "./HubInstanceFeed";
+export { InstanceList } from "./InstanceList";
+export { NodeInstanceFeed } from "./NodeInstanceFeed";

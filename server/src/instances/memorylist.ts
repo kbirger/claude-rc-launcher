@@ -1,7 +1,9 @@
 import type { BackgroundProcess, Instance, Instances } from "./types";
 
-/** The processes of the background sessions of each instance. */
-export type BackgroundLookup = (list: Instance[]) => Promise<Map<string, BackgroundProcess[]>>;
+/** Finds the processes of the background sessions of each instance. */
+export interface BackgroundLookup {
+  find(list: Instance[]): Promise<Map<string, BackgroundProcess[]>>;
+}
 
 export const MEMORY_TIMEOUT_MS = 3000;
 /** For this long, a read that fails or takes too long shows the last good numbers. */
@@ -17,7 +19,7 @@ const states = new WeakMap<Instances, State>();
 function readMemory(instances: Instances, background: BackgroundLookup, list: Instance[], state: State) {
   state.running ??= (async () => {
     try {
-      const processes = await background(list).catch(() => new Map<string, BackgroundProcess[]>());
+      const processes = await background.find(list).catch(() => new Map<string, BackgroundProcess[]>());
       const memory = await instances.memory(processes);
       state.last = { at: Date.now(), memory };
       return memory;

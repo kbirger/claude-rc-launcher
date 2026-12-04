@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { expect, test } from "bun:test";
-import { instancesStream } from "../../../src/instances/api/stream";
+import { instancesEvents } from "../../../src/instances/api/events";
 import type { InstanceStoreChange } from "../../../src/instances/InstancesStore";
 
 test("the stream sends a snapshot, then a host event, and releases the viewer at close", async () => {
@@ -10,7 +10,7 @@ test("the stream sends a snapshot, then a host event, and releases the viewer at
   const app = new Hono();
   app.get(
     "/",
-    instancesStream({
+    instancesEvents({
       store: { answer: () => ({ hosts: [] }), subscribe: (fn) => ((emit = fn), () => {}) },
       viewers: {
         opened: () => {

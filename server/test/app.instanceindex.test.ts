@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createNodeApp, instanceApi, onError } from "../src/app";
 import type { Config } from "../src/config/parse";
 import { NodeEvents } from "../src/hosts/NodeEvents";
-import type { InstanceIndex } from "../src/instances/InstanceIndex";
 import type { Instances } from "../src/instances/types";
 
 const ID = "0123456789ab";
@@ -68,10 +67,10 @@ test("instance-watch answers 204, writes no audit line and leaves the session sc
 
 test("a pause triggers an instance scan", async () => {
   const triggers: unknown[] = [];
-  const instanceIndex = { trigger: (value: unknown) => void triggers.push(value) } as unknown as InstanceIndex;
+  const instanceFeed = { trigger: (value: unknown) => void triggers.push(value) };
   const app = new Hono();
   app.onError(onError);
-  app.route("/", instanceApi({ cfg, instances, sshUsable, instanceIndex }));
+  app.route("/", instanceApi({ cfg, instances, sshUsable, instanceFeed }));
   expect((await app.request(`/instances/${ID}/pause`, post)).status).toBe(204);
   expect(triggers).toEqual([{ scope: "all" }]);
 });
