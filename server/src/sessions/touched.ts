@@ -5,35 +5,49 @@
  * "tool_use" or "tool_result".
  */
 import { HostPlatform } from "../shared/HostPlatform";
-import { PathRules } from "../shared/PathRules";
-import { absRefused, within } from "../shared/paths";
-import { dig, isRecord, parse } from "./transcript";
+import { FileCallReader } from "./FileCallReader";
+import { TouchedTracker } from "./TouchedTracker";
+import type { TouchedFile } from "./TouchedTracker";
+import { dig, parse } from "./transcript";
 import type { TranscriptFs } from "./transcriptfs";
 
-/** `confirmed`: the tool call has a result without an error, so the file was really written. */
-export interface TouchedFile {
-  path: string;
-  inside: boolean;
-  tool: "write" | "edit";
-  at: string;
-  confirmed: boolean;
+export type { TouchedFile } from "./TouchedTracker";
+
+/** A transcript record that can hold tool blocks: its type, its time and the blocks of its message content. */
+interface ToolRecord {
+  type: unknown;
+  timestamp: unknown;
+  blocks: unknown[];
 }
 
-const PENDING_MAX = 1000;
-const TOUCHED_MAX = 10000;
-
-/** Sets `k` last in `m` (newest), and drops the oldest entries over `max`. */
-function putNewest<Key, Value>(map: Map<Key, Value>, key: Key, value: Value, max: number): void {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > max) map.delete(map.keys().next().value as Key);
+/**
+ * The tool record of a transcript line, or undefined for a line that cannot change the lists.
+ * Most lines are prompts, answers and progress records: they are skipped before the costly parse. Only a line with a
+ * tool_use or tool_result block can change the lists. A line that hides the word (a JSON escape) is skipped, which can
+ * only leave a path out or unconfirmed (fail closed). "tool_use_id" does not contain `"tool_use"`.
+ */
+function toolRecordOf(line: string): ToolRecord | undefined {
+  if (!line.includes('"tool_use"') && !line.includes('"tool_result"')) return undefined;
+  const record = parse(line);
+  const content: unknown = dig(record, "message", "content");
+  if (!record || !Array.isArray(content)) return undefined;
+  const blocks: unknown[] = content;
+  return { type: record.type, timestamp: record.timestamp, blocks };
 }
 
-interface Use {
-  path: string;
-  inside: boolean;
-  tool: "write" | "edit";
-  at: string;
+/** A `user` record holds the results. An `assistant` record holds the calls. Any other record type changes nothing. */
+function applyRecord(record: ToolRecord, reader: FileCallReader, tracker: TouchedTracker): void {
+  if (record.type === "user") {
+    for (const block of record.blocks) tracker.answer(block);
+    return;
+  }
+
+  if (record.type !== "assistant") return;
+
+  for (const block of record.blocks) {
+    const call = reader.read(block, record.timestamp);
+    if (call) tracker.call(call);
+  }
 }
 
 /**
@@ -75,83 +89,17 @@ export async function touchedIn(options: {
    */
   dirs?: readonly string[];
 }): Promise<TouchedFile[]> {
-  const fs = options.fs;
-  const file = options.file;
-  const platform = options.platform ?? HostPlatform.current().name;
-  const path = PathRules.for(platform);
-  const root = path.resolve(options.root);
-  // tool_use id -> the call and its tool name, or null when the id was seen with two different calls (no result may
-  // confirm it then).
-  const pending = new Map<string, { use: Use; name: string } | null>();
-  // Ids whose result was read: a later use with the same id is ignored.
-  const answered = new Map<string, true>();
-  const confirmed = new Map<string, Use>();
-  const tried = new Map<string, Use>();
+  const reader = new FileCallReader(options.root, options.platform ?? HostPlatform.current().name, options.dirs);
+  const tracker = new TouchedTracker();
 
   try {
-    for await (const line of fs.lines(file)) {
-      // Most lines are prompts, answers and progress records: skip them before the costly parse. Only a line with a
-      // tool_use or tool_result block can change the lists. A line that hides the word (a JSON escape) is skipped,
-      // which can only leave a path out or unconfirmed (fail closed). "tool_use_id" does not contain `"tool_use"`.
-      if (!line.includes('"tool_use"') && !line.includes('"tool_result"')) continue;
-      const record = parse(line);
-      const content: unknown = dig(record, "message", "content");
-      if (!Array.isArray(content)) continue;
-      const blocks: unknown[] = content;
-
-      if (record?.type === "user") {
-        for (const block of blocks) {
-          if (!isRecord(block) || block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue;
-          const id = block.tool_use_id;
-          if (!pending.has(id)) continue;
-          const use = pending.get(id)?.use;
-          pending.delete(id);
-          putNewest(answered, id, true, TOUCHED_MAX);
-          if (!use || (block.is_error !== undefined && block.is_error !== false)) continue;
-          putNewest(confirmed, use.path, use, TOUCHED_MAX);
-          tried.delete(use.path);
-        }
-
-        continue;
-      }
-
-      if (record?.type !== "assistant") continue;
-
-      for (const block of blocks) {
-        if (!isRecord(block) || block.type !== "tool_use" || !isRecord(block.input) || typeof block.name !== "string")
-          continue;
-        const { name } = block;
-        const raw =
-          name === "NotebookEdit"
-            ? block.input.notebook_path
-            : name === "Write" || name === "Edit" || name === "MultiEdit"
-              ? block.input.file_path
-              : undefined;
-        if (typeof raw !== "string" || raw.length === 0) continue;
-        const resolved = path.resolve(root, raw);
-        if (absRefused(resolved, { platform, dirs: options.dirs })) continue;
-        const at = typeof record.timestamp === "string" ? record.timestamp : "";
-        const use: Use = {
-          path: resolved,
-          inside: within(resolved, root),
-          tool: name === "Write" ? "write" : "edit",
-          at,
-        };
-        const id = block.id;
-        // The same call again (same id, tool and resolved path): keep the first, ignore the repeat.
-        const prior = typeof id === "string" ? pending.get(id) : undefined;
-        if (prior?.name === name && prior.use.path === resolved) continue;
-        if (!confirmed.has(resolved)) putNewest(tried, resolved, use, TOUCHED_MAX);
-        if (typeof id !== "string" || answered.has(id)) continue;
-        if (pending.has(id)) pending.set(id, null);
-        else putNewest(pending, id, { use: use, name }, PENDING_MAX);
-      }
+    for await (const line of options.fs.lines(options.file)) {
+      const record = toolRecordOf(line);
+      if (record) applyRecord(record, reader, tracker);
     }
   } catch {
     // The transcript vanished or could not be read further: keep what was found.
   }
 
-  const list = (map: Map<string, Use>, entry: boolean) =>
-    [...map.values()].reverse().map((use): TouchedFile => ({ ...use, confirmed: entry }));
-  return [...list(confirmed, true), ...list(tried, false)];
+  return tracker.files();
 }
