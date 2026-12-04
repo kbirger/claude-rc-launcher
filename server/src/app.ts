@@ -7,10 +7,15 @@ import type { Config, HostConfig } from "./config/parse";
 import { hostAdminApi, renameHandler } from "./hosts/api/admin";
 import { enrollmentApi } from "./hosts/api/enrollment";
 import { hostsApi } from "./hosts/api/forward";
+import { nodeEventsRoute } from "./hosts/api/nodeevents";
 import type { HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import type { NodeEvents } from "./hosts/NodeEvents";
+import { HubInstanceFeed, InstanceList, NodeInstanceFeed } from "./instances";
 import type { Instances } from "./instances";
+import { instancesEvents } from "./instances/api/events";
+import { listInstancesRoute } from "./instances/api/list";
+import { watchInstancesRoute } from "./instances/api/watch";
 import type { Cloner } from "./instances/cloner";
 import { listDirs, makeDir, resolveChecked } from "./instances/folders";
 import type { DirOwner } from "./instances/folders";
@@ -26,6 +31,7 @@ import { settingsFromArgs, settingsHelpFor } from "./instances/settings";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
 import { atLeast, enforceRoles, logToken } from "./roles";
+import { BackgroundSessions } from "./sessions";
 import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
 import { permissionsApi } from "./sessions/api/permissions";
@@ -108,6 +114,7 @@ export interface Deps {
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
   sessionsStore?: SessionsStore;
+  instanceFeed?: HubInstanceFeed;
   /** The platform pieces of background sessions of this machine. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
   /** Whether SSH requests work on this machine, the host `local`. The settings help offers the SSH setting only then. */
@@ -176,6 +183,8 @@ export interface InstanceApiDeps {
   definition?: () => DefinitionStatus | undefined;
   sessions?: SessionCatalog;
   sessionIndex?: SessionIndex;
+  /** The pushed instance list, which a change under `/instances` makes read again. */
+  instanceFeed?: { trigger(request: { scope: "all" }): void };
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
 }
@@ -217,7 +226,9 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   // A start, stop, pause, resume, restart or settings change moves sessions in or out of the list: scan again at once.
   hono.use("/instances/*", async (context, next) => {
     await next();
-    if (context.req.method !== "GET" && context.res.status < 400) index.trigger({ scope: "all" });
+    if (context.req.method === "GET" || context.res.status >= 400) return;
+    index.trigger({ scope: "all" });
+    deps.instanceFeed?.trigger({ scope: "all" });
   });
   hono.get("/sessions", async (context) => context.json(await index.get()));
 
@@ -267,7 +278,7 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
     return context.json(report, report.status === "restarting" ? 202 : 200);
   });
 
-  hono.get("/instances", async (context) => context.json(await instances.list()));
+  hono.get("/instances", listInstancesRoute(new InstanceList(instances, new BackgroundSessions(instances))));
   hono.post("/instances", async (context) => {
     const input = parseStartRequest(await readJson(context));
     // A folder that git still writes to is not ready, and a failed clone removes it. This check comes before trust.
@@ -413,8 +424,35 @@ export function onError(err: Error, context: Context) {
 
 const isWrite = (method: string) => method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 
-/** A node accepts at most this many open event connections. */
-const MAX_EVENT_CONNECTIONS = 8;
+/** The heartbeats of a hub. They change nothing, so they write no audit line. */
+const WATCH_PATHS = new Set(["/api/sessions/watch", "/api/instance-watch"]);
+
+/** The event stream of a node, when it has events. */
+function mountNodeEvents(api: Hono, deps: { events?: NodeEvents; keepaliveMs?: number; sudo?: SudoNodeOptions }): void {
+  const { events, keepaliveMs, sudo } = deps;
+  if (!events) return;
+  const hubStream = sudo ? { hubStream: () => sudo.broker.hubStream() } : {};
+  api.get("/events", nodeEventsRoute({ events, keepaliveMs, ...hubStream }));
+}
+
+/** The pushed instance list of a node and its heartbeat. Only a node with an event stream has somewhere to send it. */
+function mountInstanceFeed(
+  api: Hono,
+  deps: { instances: Instances; events?: NodeEvents; instanceSource?: ChangeSource; watchTimers?: Timers },
+): NodeInstanceFeed | undefined {
+  const { instances, events, instanceSource, watchTimers } = deps;
+  if (!events) return undefined;
+  const feed = new NodeInstanceFeed({
+    instances,
+    background: new BackgroundSessions(instances),
+    events,
+    ...(instanceSource ? { source: instanceSource } : {}),
+    ...(watchTimers ? { timers: watchTimers } : {}),
+  });
+  // Not under `/instances/`: each write there starts a session scan.
+  api.post("/instance-watch", watchInstancesRoute(feed));
+  return feed;
+}
 
 /** The API of a node: no browser surface, bearer auth, JSON-only writes, audit log. */
 export function createNodeApp(deps: {
@@ -429,6 +467,7 @@ export function createNodeApp(deps: {
   keepaliveMs?: number;
   definition?: () => DefinitionStatus | undefined;
   sessionSource?: ChangeSource;
+  instanceSource?: ChangeSource;
   watchTimers?: Timers;
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
@@ -461,7 +500,7 @@ export function createNodeApp(deps: {
     // The hub heartbeat comes every 20 seconds from each hub and changes nothing that an audit needs.
     if (
       isWrite(context.req.method) &&
-      !(context.req.method === "POST" && new URL(context.req.url).pathname === "/api/sessions/watch")
+      !(context.req.method === "POST" && WATCH_PATHS.has(new URL(context.req.url).pathname))
     ) {
       const act = context.get("act" as never) as { actSub?: string; actRole?: string } | undefined;
       const actPart = act?.actSub ? ` act=${logToken(act.actSub)}/${logToken(act.actRole ?? "unknown")}` : "";
@@ -471,52 +510,7 @@ export function createNodeApp(deps: {
     }
   });
 
-  if (events) {
-    let open = 0;
-    api.get("/events", (context) => {
-      if (open >= MAX_EVENT_CONNECTIONS) return context.json({ error: "too many event connections" }, 429);
-      open++;
-      const keepaliveMs = deps.keepaliveMs ?? 15_000;
-      return sseResponse(context, async (stream) => {
-        let unsubscribe = () => {};
-
-        // Only a hub reads this stream. A sudo request that it carried ends when it closes (SudoBroker.hubStream).
-        let endHubStream = () => {};
-
-        const timer = setInterval(() => void stream.write(": keepalive\n\n").catch(() => {}), keepaliveMs);
-        const done = new Promise<void>((resolve) => {
-          stream.onAbort(resolve);
-        });
-
-        try {
-          // Queue the snapshot and the kept lines, then listen, all without a gap. The stream keeps the order of the writes.
-          const first = [
-            stream.writeSSE({
-              event: "snapshot",
-              data: JSON.stringify({
-                version: VERSION,
-                update: events.snapshotUpdate(),
-                sessions: events.latestSessions(),
-              }),
-            }),
-          ];
-          for (const line of events.lines()) first.push(stream.writeSSE({ event: "log", data: JSON.stringify(line) }));
-          unsubscribe = events.subscribe((nodeEvent) => {
-            const { type, ...data } = nodeEvent;
-            void stream.writeSSE({ event: type, data: JSON.stringify(data) }).catch(() => {});
-          });
-          if (deps.sudo) endHubStream = deps.sudo.broker.hubStream();
-          await Promise.all(first);
-          await done;
-        } finally {
-          clearInterval(timer);
-          unsubscribe();
-          endHubStream();
-          open--;
-        }
-      });
-    });
-  }
+  mountNodeEvents(api, deps);
 
   const sessions = deps.sessions ?? sessionCatalogFor(cfg);
   const sessionIndex = sessionIndexFor(
@@ -535,6 +529,8 @@ export function createNodeApp(deps: {
     watch.beat();
     return context.body(null, 204);
   });
+  const instanceFeed = mountInstanceFeed(api, deps);
+
   // The managed routes come first. A path they do not know falls through to the grant router.
   if (deps.sshManaged) api.route("/ssh", sshManagedApi(deps.sshManaged));
   api.route("/ssh", deps.ssh ? sshNodeApi(deps.ssh) : unsupportedSshApi());
@@ -547,6 +543,7 @@ export function createNodeApp(deps: {
       dirOwner,
       sessions,
       sessionIndex,
+      ...(instanceFeed ? { instanceFeed } : {}),
       ...(deps.definition ? { definition: deps.definition } : {}),
       ...(update ? { update } : {}),
       ...(cloner ? { cloner } : {}),
@@ -558,6 +555,56 @@ export function createNodeApp(deps: {
   app.route("/api", api);
   app.onError(onError);
   return app;
+}
+
+/**
+ * The feed of a hub that was given none. The hub (hubmain.ts) passes its own feed and stops it. A feed that is built
+ * here is never stopped, and neither is the session index of createApp: their poll timers run until the process ends.
+ * Only tests come this way, and the timers do not keep a process alive. This is left on purpose.
+ */
+function fallbackInstanceFeed(deps: Deps, registry: HostRegistry): HubInstanceFeed {
+  return new HubInstanceFeed({
+    localName: deps.cfg.name,
+    registry,
+    presence: deps.presence ?? NO_PRESENCE,
+    instances: deps.instances,
+    background: new BackgroundSessions(deps.instances),
+    ...(deps.watchTimers ? { timers: deps.watchTimers } : {}),
+  });
+}
+
+/** The browser streams of the hub, and the list of all sessions. */
+function mountHubStreams(
+  api: Hono,
+  options: {
+    deps: Deps;
+    registry: HostRegistry;
+    store: SessionsStore;
+    sessionIndex: SessionIndex;
+    instanceFeed: HubInstanceFeed;
+    allSessions: Hono;
+  },
+): void {
+  const { deps, registry, store, sessionIndex, instanceFeed, allSessions } = options;
+  const keepalive = deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {};
+  // While a sessions stream is open, the beat loop tells every node, and the local index, that somebody watches.
+  const timerOpt = deps.watchTimers ? { timers: deps.watchTimers } : {};
+  const beat =
+    deps.beatLoop ??
+    createBeatLoop({
+      registry,
+      presence: deps.presence ?? NO_PRESENCE,
+      local: new WatchFlag({ target: sessionIndex, ...timerOpt }),
+      ...timerOpt,
+    });
+  // Browsers only: a CLI client must never count as a viewer. Before the /sessions mount, so that it wins.
+  api.get("/sessions/events", sessionsStream({ store, viewers: beat, ...keepalive }));
+  api.route("/sessions", allSessions);
+  // Its own heartbeat: watching instances must not speed up the session scans.
+  api.get(
+    "/instances/events",
+    instancesEvents({ store: instanceFeed.store, viewers: instanceFeed.viewers, ...keepalive }),
+  );
 }
 
 export function createApp(deps: Deps): Hono {
@@ -666,6 +713,8 @@ export function createApp(deps: Deps): Hono {
     }
   }
 
+  const instanceFeed = deps.instanceFeed ?? fallbackInstanceFeed(deps, registry);
+
   // The node API of this machine: the host `local` for the forwarding routes.
   const localApi = instanceApi({
     cfg,
@@ -673,6 +722,7 @@ export function createApp(deps: Deps): Hono {
     dirOwner,
     sessions,
     sessionIndex,
+    instanceFeed,
     sshUsable: deps.sshUsable,
     ...(update ? { update } : {}),
     ...(cloner ? { cloner } : {}),
@@ -700,22 +750,7 @@ export function createApp(deps: Deps): Hono {
     );
   });
   const allSessions = allSessionsApi({ store });
-  // While a sessions stream is open, the beat loop tells every node, and the local index, that somebody watches.
-  const timerOpt = deps.watchTimers ? { timers: deps.watchTimers } : {};
-  const beat =
-    deps.beatLoop ??
-    createBeatLoop({
-      registry,
-      presence: deps.presence ?? NO_PRESENCE,
-      local: new WatchFlag({ target: sessionIndex, ...timerOpt }),
-      ...timerOpt,
-    });
-  // Browsers only: a CLI client must never count as a viewer. Before the /sessions mount, so that it wins.
-  api.get(
-    "/sessions/events",
-    sessionsStream({ store, viewers: beat, ...(deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {}) }),
-  );
-  api.route("/sessions", allSessions);
+  mountHubStreams(api, { deps, registry, store, sessionIndex, instanceFeed, allSessions });
   api.route("/hosts", forwarding());
 
   const ssh = () => {

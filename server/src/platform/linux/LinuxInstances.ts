@@ -17,6 +17,7 @@ import {
   waitSettled,
 } from "../../instances";
 import type {
+  BackgroundProcess,
   Instance,
   Instances,
   InstanceSettings,
@@ -35,6 +36,8 @@ import type { Runner } from "../../shared/runner";
 import type { UserDirectory } from "../../shared/users";
 import { switchedIdentity } from "./asuser";
 import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "./daemonunit";
+import { instanceMemory, procMemoryReads } from "./memory";
+import type { MemoryReads } from "./memory";
 import { fileTrust } from "./trust";
 import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
 import type { RunAs } from "./unit";
@@ -98,6 +101,8 @@ function parseUnixTimestamp(text: string | undefined): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+const MEMORY_SHOW_TIMEOUT_MS = 2000;
+
 export class LinuxInstances implements Instances {
   /** In-flight ids, with the user of an in-flight start when known (for the 409 message). */
   private inflight = new Map<string, string | undefined>();
@@ -111,6 +116,7 @@ export class LinuxInstances implements Instances {
   private repoKind: (dir: string) => Promise<RepoKind | undefined>;
   private sleep?: (ms: number) => Promise<void>;
   private now: () => number;
+  private memoryReads: MemoryReads;
 
   constructor(
     private cfg: Config,
@@ -124,9 +130,11 @@ export class LinuxInstances implements Instances {
       repoKind?: (dir: string) => Promise<RepoKind | undefined>;
       sleep?: (ms: number) => Promise<void>;
       now?: () => number;
+      memoryReads?: MemoryReads;
     } = {},
   ) {
     this.now = deps.now ?? Date.now;
+    this.memoryReads = deps.memoryReads ?? procMemoryReads;
     this.repoKind = deps.repoKind ?? repoKind;
     this.sleep = deps.sleep;
     this.userDir = deps.users ?? passwdDirectory();
@@ -545,6 +553,25 @@ export class LinuxInstances implements Instances {
     }
 
     return out;
+  }
+
+  async memory(background: Map<string, BackgroundProcess[]>): Promise<Map<string, number>> {
+    const files = await readdir(this.cfg.unitDir).catch(() => []);
+    const ids = new Map((await this.managedUnits(files)).map(({ id }) => [unitName(id), id]));
+    if (ids.size === 0) return new Map();
+    // One call for all units, with a time limit: a sample runs every few seconds.
+    const result = await this.sysctl(["show", "-p", "Id,ActiveState,ControlGroup,MainPID", ...ids.keys()], {
+      timeoutMs: MEMORY_SHOW_TIMEOUT_MS,
+    });
+    if (result.code !== 0) throw new Error("systemctl show failed");
+    const units = result.stdout.split("\n\n").flatMap((block) => {
+      const kv = showValues(block);
+      const id = ids.get(kv.Id);
+      return id && kv.ActiveState === "active" && kv.ControlGroup
+        ? [{ id, cgroup: kv.ControlGroup, mainPid: Number(kv.MainPID) }]
+        : [];
+    });
+    return instanceMemory(units, background, this.memoryReads);
   }
 
   /** The id and the text of each managed instance unit among `files` of the unit folder, by name. It runs no command. */

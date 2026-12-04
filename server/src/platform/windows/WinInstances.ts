@@ -18,22 +18,25 @@ import {
   isValidName,
 } from "../../instances";
 import type {
-  ProbeResult,
+  BackgroundProcess,
   Instance,
   Instances,
-  UpdateResult,
-  UsersInfo,
-  RepoKind,
   InstanceSettings,
+  ProbeResult,
+  RepoKind,
   SettingsPatch,
   SpawnMode,
   TrustStore,
+  UpdateResult,
+  UsersInfo,
 } from "../../instances";
 import type { ClaudeRun } from "../../sessions";
 import { HttpError } from "../../shared/HttpError";
 import { resolveWithinRoots } from "../../shared/paths";
 import type { Runner } from "../../shared/runner";
 import { winRunner } from "./background";
+import { processSnapshot, treeMemory } from "./memory";
+import type { WinProcess } from "./memory";
 import { RestrictedTokenError } from "./token";
 import { windowsTrust } from "./trust";
 
@@ -77,6 +80,8 @@ export interface WinDeps {
   ) => Spawned;
   /** Ends a process and its children. Resolves if the process is already gone. */
   killTree: (pid: number) => Promise<void>;
+  /** The running processes with their memory. */
+  snapshot: () => Promise<WinProcess[]>;
   /** Like `spawn`, but with a restricted copy of the service token. Required when `serviceIsAdmin` is true. */
   spawnRestricted?: WinDeps["spawn"];
   sleep: (ms: number) => Promise<void>;
@@ -190,6 +195,7 @@ export class WinInstances implements Instances {
   ) {
     this.deps = {
       spawn: bunSpawn(),
+      snapshot: processSnapshot,
       sleep: sleepUnref,
       now: () => new Date(),
       resolvePath: resolveWithinRoots,
@@ -254,6 +260,14 @@ export class WinInstances implements Instances {
         .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
         .map((entry) => this.describe(entry)),
     );
+  }
+
+  async memory(background: Map<string, BackgroundProcess[]>): Promise<Map<string, number>> {
+    const roots = new Map<string, number>();
+    for (const entry of this.entries.values())
+      if (entry.state === "active" && entry.proc) roots.set(entry.id, entry.proc.pid);
+    const processes = await this.deps.snapshot().catch(() => []);
+    return treeMemory(processes, roots, background);
   }
 
   /** Saves the list. A save waits for the one before it and reads the list when it runs, so the last call wins. */

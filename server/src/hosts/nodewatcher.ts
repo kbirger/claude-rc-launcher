@@ -1,3 +1,4 @@
+import type { InstancesPayload } from "../instances";
 import type { SessionsPayload } from "../sessions";
 import type { Presence } from "../shared/presence";
 import { isObject } from "../shared/requests";
@@ -54,6 +55,14 @@ function asSessions(value: unknown): SessionsPayload | undefined {
     : undefined;
 }
 
+function asInstances(value: unknown): InstancesPayload | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  return isStr(record.scannedAt) && Array.isArray(record.instances)
+    ? (record as unknown as InstancesPayload)
+    : undefined;
+}
+
 function parse(data: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(data);
@@ -74,6 +83,8 @@ export function createNodeWatchers(options: {
   onPresence(presence: Presence): void;
   onStep(host: string, stepEvent: StepEvent): void;
   onSessions?(host: string, payload: SessionsPayload): void;
+  /** The instance list of a node. `undefined` means that the node is too old to send one. */
+  onInstances?(host: string, payload: InstancesPayload | undefined): void;
   /** Every event of the node whose name starts with `ssh.`, with its parsed data. */
   onSsh?(host: string, event: string, data: Record<string, unknown>): void;
   /** Every event of the node whose name starts with `sudo.`, with its parsed data. */
@@ -150,6 +161,17 @@ export function createNodeWatchers(options: {
       safe(() => {
         options.onOffline?.(id);
       });
+  };
+
+  const reportInstances = (id: string, value: unknown) => {
+    const list = asInstances(value);
+    if (list) safe(() => options.onInstances?.(id, list));
+  };
+
+  // A node of this version sends the field, with null before its first scan. An older node does not send it.
+  const reportSnapshotInstances = (id: string, snapshot: Record<string, unknown>) => {
+    if ("instances" in snapshot) reportInstances(id, snapshot.instances);
+    else safe(() => options.onInstances?.(id, undefined));
   };
 
   async function watch(id: string, ctl: AbortController): Promise<void> {
@@ -279,6 +301,9 @@ export function createNodeWatchers(options: {
             publish("online", isStr(snap.version) ? { version: snap.version.slice(0, MAX_VERSION) } : {});
             const list = asSessions(snap.sessions);
             if (list) safe(() => options.onSessions?.(id, list));
+            reportSnapshotInstances(id, snap);
+          } else if (ev.event === "instances") {
+            reportInstances(id, parse(ev.data));
           } else if (ev.event === "log") {
             const record = parse(ev.data);
             if (!record || !isStr(record.line)) continue;

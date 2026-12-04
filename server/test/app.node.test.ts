@@ -304,6 +304,8 @@ describe("node events route", () => {
       const { value, done } = await reader.read();
       if (done) break;
       text += decoder.decode(value);
+      // The instance list of the node comes at any time. The tests of this block are about other events.
+      text = text.replace(/event: instances\ndata: .*\n\n/g, "");
     }
 
     return text;
@@ -418,6 +420,8 @@ describe("node sessions stream and heartbeat", () => {
       const { value, done } = await reader.read();
       if (done) break;
       text += decoder.decode(value);
+      // The instance list of the node comes at any time. The tests of this block are about other events.
+      text = text.replace(/event: instances\ndata: .*\n\n/g, "");
     }
 
     return text;

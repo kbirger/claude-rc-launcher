@@ -1,5 +1,3 @@
-import { untrack } from "svelte";
-import { SvelteMap } from "svelte/reactivity";
 import { createMutation, createQuery, useMutationState, type QueryClient } from "@tanstack/svelte-query";
 import { ApiError } from "../../shared/http";
 import { DEFAULT_SETTINGS, type Instance, type InstanceSettings, type SettingsPatch } from "./api";
@@ -14,6 +12,7 @@ import {
 } from "./mutations";
 import { mergePending } from "./pending";
 import { instancesQuery, settingsHelpQuery } from "./queries";
+import { createHostStreamError, createPageClock, createStopErrors } from "./listparts.svelte";
 
 // The state and rules of the instance list for one host. InstanceList only draws this.
 // It must run inside a component or an $effect.root, because it makes queries and effects. The host is read once:
@@ -110,33 +109,15 @@ export function createInstancesModel(opts: { host: string; client: QueryClient; 
       ...applying.map((id) => ({ id, kind: "applying" as const })),
     ]),
   );
-  // Reading dataUpdatedAt makes the uptimes recompute (with a fresh Date.now()) on each list refresh.
-  const now = $derived.by(() => (listQ.dataUpdatedAt, Date.now()));
-
-  // A message stays until the next successful list refresh after it, or the next stop. The value is the list time at the
-  // error (-1: hidden). Failures that are already in the cache at mount are old, so they start hidden.
-  const shownAt = new SvelteMap<number, number>(
-    untrack(() => stopFailures.map((stopFailure) => [stopFailure.key, -1] as [number, number])),
-  );
-  let hideTick = $state(0);
-  $effect(() => {
-    for (const stopFailure of stopFailures)
-      if (!shownAt.has(stopFailure.key))
-        shownAt.set(
-          stopFailure.key,
-          untrack(() => listQ.dataUpdatedAt),
-        );
-  });
-  const stopErrors = $derived.by(() => {
-    void hideTick;
-    return stopFailures
-      .filter((stopFailure) => listQ.dataUpdatedAt <= (shownAt.get(stopFailure.key) ?? Infinity))
-      .map((stopFailure) => stopFailure.message);
-  });
+  const listTime = () => listQ.dataUpdatedAt;
+  const clock = createPageClock(listTime);
+  const streamError = createHostStreamError(host, client);
+  const stopErrors = createStopErrors(() => stopFailures, listTime);
   const errors = $derived(
     [
       listQ.isError ? (listQ.error instanceof ApiError ? listQ.error.message : "Failed to load instances") : "",
-      ...stopErrors,
+      streamError.message,
+      ...stopErrors.messages,
       actionError,
       opts.startError?.() ?? "",
     ].filter(Boolean),
@@ -147,7 +128,7 @@ export function createInstancesModel(opts: { host: string; client: QueryClient; 
       return rows;
     },
     get now() {
-      return now;
+      return clock.now;
     },
     get errors() {
       return errors;
@@ -187,8 +168,7 @@ export function createInstancesModel(opts: { host: string; client: QueryClient; 
     },
     /** The caller asks the user first. This hides the old stop messages and starts the stop. */
     stop(id: string) {
-      for (const stopFailure of stopFailures) shownAt.set(stopFailure.key, -1);
-      hideTick++;
+      stopErrors.hideAll();
       stopM.mutate(id);
     },
   };

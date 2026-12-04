@@ -18,6 +18,7 @@ import type { Authorizer, HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import { NodeEvents } from "./hosts/NodeEvents";
 import { createNodeWatchers } from "./hosts/nodewatcher";
+import { HubInstanceFeed } from "./instances";
 import { instanceCloner } from "./instances/cloner";
 import { refreshDaemonUnits } from "./instances/daemonrefresh";
 import type { PlatformDriver } from "./platform/driver";
@@ -25,6 +26,7 @@ import { PushService } from "./push/PushService";
 import { logToken, rolesFrom } from "./roles";
 import { withLongUpdates } from "./serve";
 import type { ServeLimits } from "./serve";
+import { BackgroundSessions } from "./sessions";
 import { createBeatLoop } from "./sessions/beat";
 import { SessionIndex } from "./sessions/SessionIndex";
 import { SessionsStore } from "./sessions/SessionsStore";
@@ -269,6 +271,13 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     store.set("local", event);
   });
   sessionIndex.start();
+  const instanceFeed = new HubInstanceFeed({
+    localName: cfg.name,
+    registry: hosts,
+    presence,
+    instances,
+    background: new BackgroundSessions(instances),
+  });
   // SSH delegation. The grant store ends grants through the service, and the service needs the store: the hook is set
   // right after both exist. No grant can end before that, because a grant starts only from a request of a node.
   const sshDir = path.join(cfg.stateDir, "ssh");
@@ -410,6 +419,9 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     onSessions: (host, payload) => {
       store.set(host, payload);
     },
+    onInstances: (host, payload) => {
+      instanceFeed.set(host, payload);
+    },
     onSsh: (host, event, data) => {
       ssh.onNodeEvent(host, event, data);
     },
@@ -465,6 +477,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     sessionIndex,
     sessionsStore: store,
     beatLoop,
+    instanceFeed,
     push,
     sudo,
     ssh: {
@@ -522,6 +535,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
       stopping.abort();
       watchers.stop();
       beatLoop.stop();
+      instanceFeed.stop();
       watch.stop();
       sessionIndex.stop();
       store.stop();

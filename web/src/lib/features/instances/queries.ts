@@ -1,13 +1,14 @@
-import { getInstanceSettingsHelp, getLogs, listInstances } from "./api";
+import { getInstanceSettingsHelp, getLogs, listInstances, unsupportedHosts } from "./api";
 
-export const INSTANCES_POLL_MS = 5000;
+/** The hub pushes the list. Only a host whose node cannot do that is polled. */
+export const INSTANCES_POLL_MS = 30_000;
 export const INSTANCES_STALE_MS = 2000;
 
 export const instancesQuery = (host: string) => ({
   queryKey: ["instances", host] as const,
   queryFn: () => listInstances(host),
   staleTime: INSTANCES_STALE_MS,
-  refetchInterval: INSTANCES_POLL_MS,
+  refetchInterval: () => (unsupportedHosts.has(host) ? INSTANCES_POLL_MS : false),
   refetchOnWindowFocus: true,
   retry: false as const,
 });

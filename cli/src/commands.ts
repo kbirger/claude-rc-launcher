@@ -12,7 +12,13 @@ interface Instance {
   startedAt: string | null;
   user?: string;
   settings?: Settings;
+  /** Bytes. An older node does not send it. */
+  memory?: number;
 }
+
+/** The same text as on the web card: "300 MB" below 1 GiB, "1.2 GB" from there. */
+const formatMemory = (bytes: number): string =>
+  bytes < 1024 ** 3 ? `${Math.round(bytes / 1024 ** 2)} MB` : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 interface Settings {
   createSession: boolean;
   spawnMode: string;
@@ -234,17 +240,19 @@ export async function runCommand(
     case "list": {
       const list = await hub.request<Instance[]>("GET", `${host}/instances`);
       const withUser = list.some((instance) => instance.user);
+      const withMemory = list.some((instance) => instance.memory !== undefined);
       const settingsCell = (instance: Instance) =>
         instance.settings
           ? `session:${instance.settings.createSession ? "on" : "off"} spawn:${sanitizeLine(instance.settings.spawnMode)}`
           : "-";
       show(list, () =>
         table([
-          ["ID", "NAME", "STATE", ...(withUser ? ["USER"] : []), "SETTINGS", "PATH"],
+          ["ID", "NAME", "STATE", ...(withMemory ? ["MEMORY"] : []), ...(withUser ? ["USER"] : []), "SETTINGS", "PATH"],
           ...list.map((instance) => [
             instance.id,
             instance.name,
             instance.state,
+            ...(withMemory ? [instance.memory === undefined ? "-" : formatMemory(instance.memory)] : []),
             ...(withUser ? [instance.user ?? ""] : []),
             settingsCell(instance),
             instance.path,

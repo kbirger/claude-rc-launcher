@@ -1,3 +1,4 @@
+import type { InstancesEvent, InstancesPayload } from "../instances";
 import type { SessionsEvent, SessionsPayload } from "../sessions";
 import type { StepName, UpdateHooks } from "../updates";
 
@@ -14,7 +15,8 @@ export type NodeEvent =
   | { type: "sudo.instance-off"; instanceId: string }
   /** The session that asked went away before the answer. The hub ends the entry and closes its push. */
   | { type: "sudo.cancel"; requestId: string }
-  | SessionsEvent;
+  | SessionsEvent
+  | InstancesEvent;
 
 interface Line {
   line: string;
@@ -28,6 +30,7 @@ export class NodeEvents {
   private readonly subs = new Set<(value: NodeEvent) => void>();
   private buffer: Line[] = [];
   private sessions: SessionsPayload | null = null;
+  private instances: InstancesPayload | null = null;
   private current: { step: StepName; to?: string; startedAt: string } | null = null;
 
   constructor(options: { now?: () => Date; maxLines?: number } = {}) {
@@ -50,6 +53,9 @@ export class NodeEvents {
     if (nodeEvent.type === "sessions") {
       const { type: _type, ...payload } = nodeEvent;
       this.sessions = payload;
+    } else if (nodeEvent.type === "instances") {
+      const { type: _type, ...payload } = nodeEvent;
+      this.instances = payload;
     } else if (
       nodeEvent.type === "ssh.request" ||
       nodeEvent.type === "ssh.sign" ||
@@ -91,6 +97,10 @@ export class NodeEvents {
 
   latestSessions(): SessionsPayload | null {
     return this.sessions;
+  }
+
+  latestInstances(): InstancesPayload | null {
+    return this.instances;
   }
 
   lines(): { line: string; at: string }[] {

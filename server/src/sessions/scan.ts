@@ -53,9 +53,16 @@ export interface Found {
 /**
  * Find every transcript for `path`: the main folder and the work tree folders. Keep a session only when its first cwd
  * fits. It does not scan for touched files: it reads only the head of each transcript, up to the first record with a
- * cwd. With `only` it looks at that one session id.
+ * cwd. With `only` it looks at that one session id. A caller that scans one home many times can give `projects`, the
+ * names in its `.claude/projects` folder.
  */
-export async function scan(options: { home: string; path: string; fs: TranscriptFs; only?: string }): Promise<Found[]> {
+export async function scan(options: {
+  home: string;
+  path: string;
+  fs: TranscriptFs;
+  only?: string;
+  projects?: string[];
+}): Promise<Found[]> {
   const base = join(options.home, ".claude", "projects");
   const enc = encodeProjectDir(options.path);
   // A work tree folder is named by encoding `<path>/.claude/worktrees/<name>`, which can pass 200 characters and then be
@@ -70,7 +77,7 @@ export async function scan(options: { home: string; path: string; fs: Transcript
   ];
 
   try {
-    for (const name of await options.fs.readdir(base)) {
+    for (const name of options.projects ?? (await options.fs.readdir(base))) {
       if (name !== enc && name.startsWith(prefix)) {
         dirs.push({ dir: join(base, name), allowed: join(options.path, ".claude", "worktrees"), worktree: true });
       }
@@ -82,10 +89,11 @@ export async function scan(options: { home: string; path: string; fs: Transcript
   const out: Found[] = [];
 
   for (const { dir, allowed, worktree } of dirs) {
+    // One session id names one file, so the folder is not listed. A file that is not there fails the stat below.
     let names: string[];
 
     try {
-      names = await options.fs.readdir(dir);
+      names = options.only ? [`${options.only}.jsonl`] : await options.fs.readdir(dir);
     } catch {
       continue;
     }

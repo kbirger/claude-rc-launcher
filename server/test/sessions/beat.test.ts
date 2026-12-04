@@ -4,7 +4,7 @@ import type { Presence } from "../../src/shared/presence";
 import { fakeTimers } from "../faketimers";
 import { defined } from "../support";
 
-function setup(opts: { fail?: boolean } = {}) {
+function setup(opts: { fail?: boolean; path?: string } = {}) {
   const timers = fakeTimers();
   const calls: { node: string; method: string; path: string; options: unknown }[] = [];
   const hosts = new Map<string, { client: { call: (m: string, p: string, o?: unknown) => Promise<unknown> } }>();
@@ -32,6 +32,7 @@ function setup(opts: { fail?: boolean } = {}) {
   };
 
   const loop = createBeatLoop({
+    ...(opts.path ? { path: opts.path } : {}),
     registry: {
       list: () => [...hosts.keys()].map((id) => hosts.get(id)) as never,
       get: (id) => hosts.get(id) as never,
@@ -48,6 +49,13 @@ function setup(opts: { fail?: boolean } = {}) {
 }
 
 describe("beat loop", () => {
+  test("a loop with its own path posts to it", () => {
+    const rig = setup({ path: "/api/instance-watch" });
+    rig.add("a");
+    rig.loop.opened();
+    expect(rig.calls.map((call) => call.path)).toEqual(["/api/instance-watch"]);
+  });
+
   test("the first opened() beats at once", () => {
     const rig = setup();
     rig.add("a");

@@ -152,6 +152,7 @@ function setup(
     random?: () => number;
     onStep?: (host: string, event: StepEvent) => void;
     onSessions?: (host: string, payload: SessionsPayload) => void;
+    onInstances?: (host: string, payload: unknown) => void;
     pre?: (nodes: Record<string, FakeNode>) => void;
     onSsh?: (host: string, event: string, data: unknown) => void;
     onSudo?: (host: string, event: string, data: unknown) => void;
@@ -186,6 +187,7 @@ function setup(
       steps.push([host, event]);
       options.onStep?.(host, event);
     },
+    ...(options.onInstances ? { onInstances: options.onInstances } : {}),
     ...(options.onSsh ? { onSsh: options.onSsh } : {}),
     ...(options.onSudo ? { onSudo: options.onSudo } : {}),
     ...(options.onOnline ? { onOnline: options.onOnline } : {}),
@@ -1117,5 +1119,40 @@ describe("createNodeWatchers sessions", () => {
     await flush();
     expect(rig.sessions.length).toBe(2);
     expect(rig.statuses()).toEqual(["online"]);
+  });
+});
+
+describe("createNodeWatchers instances", () => {
+  const list = { scannedAt: "2026-01-01T00:00:00.000Z", instances: [] };
+
+  const rigWith = () => {
+    const got: unknown[] = [];
+    const rig = setup(["nas"], { onInstances: (_host, payload) => void got.push(payload) });
+    return { rig, got };
+  };
+
+  test("a snapshot list and an instances event go to onInstances", async () => {
+    const { rig, got } = rigWith();
+    await flush();
+    rig.nodes.nas.last.push("snapshot", { version: "1", update: null, instances: list });
+    rig.nodes.nas.last.push("instances", list);
+    await flush();
+    expect(got).toEqual([list, list]);
+  });
+
+  test("a snapshot with instances null calls nothing", async () => {
+    const { rig, got } = rigWith();
+    await flush();
+    rig.nodes.nas.last.push("snapshot", { version: "1", update: null, instances: null });
+    await flush();
+    expect(got).toEqual([]);
+  });
+
+  test("a snapshot of an older node gives undefined", async () => {
+    const { rig, got } = rigWith();
+    await flush();
+    rig.nodes.nas.last.push("snapshot", { version: "1", update: null });
+    await flush();
+    expect(got).toEqual([undefined]);
   });
 });
