@@ -24,8 +24,18 @@ export function liveOf(info: LiveInfo): { status?: string; remoteControl: boolea
  * terminal that ran `claude --resume <v5 id>` has the same id.
  */
 function originOf(item: Found, liveInfo: LiveInfo | undefined, job: JobInfo | undefined): SessionSummary["origin"] {
-  if (isServerSessionId(item.id)) return liveInfo && liveInfo.entrypoint !== "sdk-cli" ? "terminal" : "server";
+  if (isServerSessionId(item.id)) return serverIdOrigin(liveInfo);
   if (liveInfo?.background === true || job) return "background";
+  return entrypointOrigin(item);
+}
+
+/** The origin of a session with a server id: a live one with another entrypoint is a terminal. */
+function serverIdOrigin(liveInfo: LiveInfo | undefined): SessionSummary["origin"] {
+  return liveInfo && liveInfo.entrypoint !== "sdk-cli" ? "terminal" : "server";
+}
+
+/** The origin that the entrypoint of the transcript tells, or undefined when it tells none. */
+function entrypointOrigin(item: Found): SessionSummary["origin"] {
   if (item.entrypoint === "cli") return "terminal";
   return item.entrypoint === "sdk-cli" && V4_ID.test(item.id) ? "script" : undefined;
 }
@@ -104,10 +114,20 @@ export class SessionSummaryBuilder {
   async build(item: Found, earlier: readonly Found[] | undefined): Promise<SessionSummary> {
     const first = startOf(earlier);
     const liveInfo = this.sources.live?.get(item.id);
-    const job = this.sources.jobs.get(item.id);
     const summary = baseOf(item, first);
     const name = await this.nameOf(item, earlier, first, liveInfo);
     if (name) summary.name = name;
+    await this.addConnection(summary, item, liveInfo);
+    // The branch it is on now (the tail of the transcript). A session that never wrote one there keeps the branch it started on.
+    const branch = (await transcriptBranch(this.catalog.fs, item, this.catalog.names)) ?? item.branch;
+    if (branch) summary.branch = branch;
+    if (earlier?.length) summary.earlier = idsOldestFirst(earlier);
+    return summary;
+  }
+
+  /** The running state, the origin and the Remote Control facts. */
+  private async addConnection(summary: SessionSummary, item: Found, liveInfo: LiveInfo | undefined): Promise<void> {
+    const job = this.sources.jobs.get(item.id);
     // Field by field: nothing else from the running-session file reaches the answer.
     if (liveInfo) summary.live = liveOf(liveInfo);
     const origin = originOf(item, liveInfo, job);
@@ -115,11 +135,6 @@ export class SessionSummaryBuilder {
     summary.remoteControl = usesRemoteControl(origin, liveInfo);
     const claudeUrl = await this.claudeUrlOf(item, liveInfo, job);
     if (claudeUrl) summary.claudeUrl = claudeUrl;
-    // The branch it is on now (the tail of the transcript). A session that never wrote one there keeps the branch it started on.
-    const branch = (await transcriptBranch(this.catalog.fs, item, this.catalog.names)) ?? item.branch;
-    if (branch) summary.branch = branch;
-    if (earlier?.length) summary.earlier = idsOldestFirst(earlier);
-    return summary;
   }
 
   /**

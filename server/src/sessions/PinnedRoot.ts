@@ -50,6 +50,14 @@ async function inRoot<Value>(root: string, fn: () => Promise<Value>): Promise<Va
   return fn();
 }
 
+/** The real path of the instance folder, which must be the stored path itself. */
+async function unmovedFolder(instance: string): Promise<string> {
+  // The instance path was stored as a real path, so a different real path means the folder or a parent became a link.
+  const real = await realOrMissing(instance);
+  if (!(within(real, instance) && within(instance, real))) throw new HttpError(404, "session folder not found");
+  return real;
+}
+
 export class PinnedRoot {
   /** No I/O here. Only `pin` builds one, after the check. */
   private constructor(
@@ -67,11 +75,8 @@ export class PinnedRoot {
     const { root, worktree } = session;
     if (dirname(root) === root) throw new HttpError(404, "session not found");
     const real = await realOrMissing(root);
-    // The instance path was stored as a real path, so a different real path means the folder or a parent became a link.
     const instance = resolve(session.instance.path);
-    const realInstance = await realOrMissing(instance);
-    if (!(within(realInstance, instance) && within(instance, realInstance)))
-      throw new HttpError(404, "session folder not found");
+    const realInstance = await unmovedFolder(instance);
     if (!within(real, realInstance)) throw new HttpError(404, "session folder not found");
     if (worktree && !within(real, await realOrMissing(join(instance, ".claude", "worktrees"))))
       throw new HttpError(404, "session folder not found");

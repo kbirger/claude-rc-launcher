@@ -35,6 +35,11 @@ async function lstatOrUndefined(path: string): Promise<Stats | undefined> {
   }
 }
 
+/** True when the instance user is known and does not own all of these. */
+function isForeign(entries: Stats[], ownerUid: number | undefined): boolean {
+  return ownerUid !== undefined && entries.some((entry) => entry.uid !== ownerUid);
+}
+
 /** What one folder on the way up says: the git root, a reason to stop, or undefined to go on to its parent. */
 async function verdictOf(dir: string, self: Stats, ownerUid: number | undefined): Promise<GitRoot | undefined> {
   if (self.isSymbolicLink()) return { reason: "a folder on the way to the git root is a symlink" };
@@ -43,8 +48,17 @@ async function verdictOf(dir: string, self: Stats, ownerUid: number | undefined)
   if (git.isFile()) return { reason: "this is a git work tree" };
   if (git.isSymbolicLink()) return { reason: "the .git entry is a symlink" };
   if (!git.isDirectory()) return undefined;
-  const foreign = ownerUid !== undefined && (git.uid !== ownerUid || self.uid !== ownerUid);
-  return foreign ? { reason: "the git root is owned by another user" } : { root: dir };
+  return isForeign([git, self], ownerUid) ? { reason: "the git root is owned by another user" } : { root: dir };
+}
+
+function hostOf(options: { host?: HostPlatform; platform?: NodeJS.Platform }): HostPlatform {
+  return options.host ?? (options.platform ? HostPlatform.of(options.platform) : HostPlatform.current());
+}
+
+/** The managed file, on a host that has one. `managedPath` replaces its path (tests). */
+function managedFiles(host: HostPlatform, managedPath: string | undefined): SettingsFile[] {
+  if (host.managedSettingsPath === undefined) return [];
+  return [new SettingsFile("managed", managedPath ?? host.managedSettingsPath, {})];
 }
 
 export class ClaudeSettings {
@@ -82,13 +96,10 @@ export class ClaudeSettings {
     managedPath?: string;
   }): Promise<ClaudeSettings> {
     const { home, root, ownerUid } = options;
-    const host = options.host ?? (options.platform ? HostPlatform.of(options.platform) : HostPlatform.current());
+    const host = hostOf(options);
     const found = await findGitRoot(root, home, ownerUid);
-    const files: SettingsFile[] = [];
+    const files = managedFiles(host, options.managedPath);
     const own = { ownerUid, ...(options.isRoot ? { isRoot: options.isRoot } : {}) };
-    const managedPath =
-      host.managedSettingsPath === undefined ? undefined : (options.managedPath ?? host.managedSettingsPath);
-    if (managedPath !== undefined) files.push(new SettingsFile("managed", managedPath, {}));
     files.push(
       "root" in found
         ? new SettingsFile("local", join(found.root, ".claude", "settings.local.json"), own)

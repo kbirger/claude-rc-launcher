@@ -17,6 +17,13 @@ export interface FileCall {
   use: Use;
 }
 
+type ToolUseBlock = Record<string, unknown> & { input: Record<string, unknown>; name: string };
+
+/** True for a `tool_use` block with a tool name and an input object. */
+function isToolUse(block: unknown): block is ToolUseBlock {
+  return isRecord(block) && block.type === "tool_use" && isRecord(block.input) && typeof block.name === "string";
+}
+
 const FILE_PATH_TOOLS = new Set(["Write", "Edit", "MultiEdit"]);
 
 /** The path of a call, as the tool names it: `notebook_path` for NotebookEdit, `file_path` for the other file tools. */
@@ -45,8 +52,7 @@ export class FileCallReader {
 
   /** The call of a block, or undefined when the block is not a file tool call, has no usable path or is refused. */
   read(block: unknown, timestamp: unknown): FileCall | undefined {
-    if (!isRecord(block) || block.type !== "tool_use" || !isRecord(block.input) || typeof block.name !== "string")
-      return undefined;
+    if (!isToolUse(block)) return undefined;
     const { name } = block;
     const raw = pathOf(name, block.input);
     if (typeof raw !== "string" || raw.length === 0) return undefined;

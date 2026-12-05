@@ -94,16 +94,10 @@ export interface SessionApiDeps {
   log?: (line: string) => void;
 }
 
-/** The catalog options that `deps` sets. An option that `deps` does not set is left out, so the catalog default applies. */
+/** The catalog options that `deps` sets. For an option that `deps` does not set, the catalog default applies. */
 function catalogOptions(deps: SessionApiDeps): SessionCatalogOptions {
-  return {
-    ...(deps.fs ? { fs: deps.fs } : {}),
-    ...(deps.live ? { live: deps.live } : {}),
-    ...(deps.refuseDirs ? { refuseDirs: deps.refuseDirs } : {}),
-    ...(deps.platform ? { platform: deps.platform } : {}),
-    ...(deps.openDownload ? { openDownload: deps.openDownload } : {}),
-    ...(deps.previewIn ? { previewIn: deps.previewIn } : {}),
-  };
+  const { fs, live, refuseDirs, platform, openDownload, previewIn } = deps;
+  return { fs, live, refuseDirs, platform, openDownload, previewIn };
 }
 
 /**

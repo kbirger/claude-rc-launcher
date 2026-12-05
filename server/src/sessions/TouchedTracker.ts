@@ -1,6 +1,5 @@
 import type { FileCall, Use } from "./FileCallReader";
-import { putNewest } from "./toolrecords";
-import { isRecord } from "./transcript";
+import { isToolResult, putNewest } from "./toolrecords";
 
 /** `confirmed`: the tool call has a result without an error, so the file was really written. */
 export interface TouchedFile {
@@ -34,7 +33,7 @@ export class TouchedTracker {
 
   /** A `tool_result` block of a `user` record. Any other block is ignored. */
   answer(block: unknown): void {
-    if (!isRecord(block) || block.type !== "tool_result" || typeof block.tool_use_id !== "string") return;
+    if (!isToolResult(block)) return;
     const id = block.tool_use_id;
     if (!this.pending.has(id)) return;
     const use = this.pending.get(id)?.use;
@@ -45,12 +44,16 @@ export class TouchedTracker {
     this.tried.delete(use.path);
   }
 
+  /** The same call again (same id, tool and resolved path): the first stays and the repeat is ignored. */
+  private isRepeat({ id, name, use }: FileCall): boolean {
+    const prior = typeof id === "string" ? this.pending.get(id) : undefined;
+    return prior?.name === name && prior.use.path === use.path;
+  }
+
   /** A file tool call of an `assistant` record. */
   call(call: FileCall): void {
+    if (this.isRepeat(call)) return;
     const { id, name, use } = call;
-    // The same call again (same id, tool and resolved path): keep the first, ignore the repeat.
-    const prior = typeof id === "string" ? this.pending.get(id) : undefined;
-    if (prior?.name === name && prior.use.path === use.path) return;
     if (!this.confirmed.has(use.path)) putNewest(this.tried, use.path, use, TOUCHED_MAX);
     if (typeof id !== "string" || this.answered.has(id)) return;
     if (this.pending.has(id)) this.pending.set(id, null);

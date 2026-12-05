@@ -1,9 +1,15 @@
+import type { Stats } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { connect } from "node:net";
 import { asUser } from "../shared/asuser";
 import type { Identity } from "../shared/asuser";
 import { HostPlatform } from "../shared/HostPlatform";
 import { findSessionSocket } from "./live";
+
+/** A socket (not a link, a file or a FIFO) that `ownerUid` owns. */
+function isOwnSocket(st: Stats, ownerUid: number): boolean {
+  return !st.isSymbolicLink() && st.isSocket() && st.uid === ownerUid;
+}
 
 /**
  * Checks that `path` is the user's own unix socket before anything connects to it. It must be a socket (not a link, a
@@ -17,7 +23,7 @@ export async function checkSocket(
 ): Promise<"ok" | "refused"> {
   try {
     const st = await (options.lstat ?? lstat)(path);
-    if (st.isSymbolicLink() || !st.isSocket() || st.uid !== ownerUid) return "refused";
+    if (!isOwnSocket(st, ownerUid)) return "refused";
     return (await (options.realpath ?? realpath)(path)) === path ? "ok" : "refused";
   } catch {
     return "refused";
@@ -74,7 +80,9 @@ interface SendChild {
 }
 
 /** Starts `argv0 nudge-send` as the instance user, with a pipe for its input. */
-function startSendChild(identity: Identity, argv0: string[], timeoutMs: number): SendChild {
+function startSendChild(identity: Identity, options: { argv0?: string[]; timeoutMs?: number }): SendChild {
+  const argv0 = options.argv0 ?? [process.execPath];
+  const timeoutMs = options.timeoutMs ?? 3000;
   const user = asUser(identity, argv0[0], [...argv0.slice(1), "nudge-send"]);
   const proc = Bun.spawn([user.cmd, ...user.args], {
     env: user.env,
@@ -114,6 +122,11 @@ async function feed(proc: SendChild["proc"], text: string): Promise<boolean> {
   }
 }
 
+/** The one log line of a failed send. */
+function failureLine(code: number | undefined): string {
+  return code === undefined ? "nudge child failed" : `nudge child failed exit=${code}`;
+}
+
 /**
  * Runs the send child as the instance user. `argv0` is the child command before "nudge-send". The socket path and the line
  * go to the child on stdin (two lines), so the path is not in the command line. Kills it at the timeout. A failure logs one
@@ -130,12 +143,12 @@ export async function sendAsUser(
   let child: SendChild | undefined;
 
   try {
-    child = startSendChild(identity, options.argv0 ?? [process.execPath], options.timeoutMs ?? 3000);
+    child = startSendChild(identity, options);
     const inputLost = await feed(child.proc, socket + "\n" + line + "\n");
     code = await child.proc.exited;
     if (code !== 0 || inputLost) throw new Error("send failed");
   } catch (error) {
-    log(code === undefined ? "nudge child failed" : `nudge child failed exit=${code}`);
+    log(failureLine(code));
     throw error;
   } finally {
     child?.stop();

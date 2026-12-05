@@ -21,12 +21,17 @@ export interface OpenHooks {
 // A control character: the C0 controls and DEL (the C1 range is left out of \p{Cc}).
 const CONTROL = /[^\P{Cc}\u0080-\u009f]/u;
 
+/** A leading separator, an absolute path of this host, or a Windows drive. */
+function looksAbsolute(rel: string): boolean {
+  return rel.startsWith("/") || rel.startsWith("\\") || isAbsolute(rel) || /^[a-zA-Z]:/.test(rel);
+}
+
 /** Splits a relative path into its names. Refuses absolute paths, `..`, and bad characters. */
 export function segments(rel: string): string[] {
   if (typeof rel !== "string") throw new PathError(400, "path required");
   if (CONTROL.test(rel)) throw new PathError(400, "invalid characters in path");
 
-  if (rel.startsWith("/") || rel.startsWith("\\") || isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) {
+  if (looksAbsolute(rel)) {
     throw new PathError(400, "path must be relative");
   }
 

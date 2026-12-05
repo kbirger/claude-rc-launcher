@@ -55,12 +55,31 @@ function fileNameOf(value: unknown): string | undefined {
   return typeof value === "string" && value.length <= MAX_FILE_LEN ? value : undefined;
 }
 
+/** The name of a stored item, tidied and cut, or undefined for a value that is not a string. */
+function storedName(value: unknown): string | undefined {
+  return typeof value === "string" ? tidy(value)?.slice(0, MAX_NAME_LEN) : undefined;
+}
+
+function isSeenTime(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** True when the chosen name is one to remember, for a valid session id. */
+function isWorthRemembering(id: string, chosen: NameInfo | undefined): chosen is NameInfo {
+  return chosen !== undefined && NAME_RANK[chosen.source] > 0 && SESSION_ID.test(id);
+}
+
+/** The file name to remember. An empty file name counts as none, as it did before: the old one stays. */
+function fileToKeep(file: string | undefined, old: Entry | undefined): string | undefined {
+  return (file ? fileNameOf(file) : undefined) ?? old?.file;
+}
+
 /** The entry of one item of the file, or undefined when the id or the item is not valid. */
 function entryOf(id: string, raw: unknown): Entry | undefined {
   if (!SESSION_ID.test(id) || !isObject(raw)) return undefined;
-  const name = typeof raw.name === "string" ? tidy(raw.name)?.slice(0, MAX_NAME_LEN) : undefined;
+  const name = storedName(raw.name);
   const { source, seen } = raw;
-  if (!name || !isRememberedSource(source) || typeof seen !== "number" || !Number.isFinite(seen)) return undefined;
+  if (!name || !isRememberedSource(source) || !isSeenTime(seen)) return undefined;
   const file = fileNameOf(raw.file);
   return { name, source, seen, ...(file ? { file } : {}) };
 }
@@ -185,10 +204,9 @@ export class NameMemory {
 
   /** Remembers the chosen name for the session when it is new or changed. True when the file must be written. */
   private remember(options: ResolveOptions, chosen: NameInfo | undefined, now: number): boolean {
-    if (!chosen || NAME_RANK[chosen.source] <= 0 || !SESSION_ID.test(options.id)) return false;
+    if (!isWorthRemembering(options.id, chosen)) return false;
     const old = this.data.get(options.id);
-    // An empty file name counts as none, as it did before: the old one stays.
-    const file = (options.file ? fileNameOf(options.file) : undefined) ?? old?.file;
+    const file = fileToKeep(options.file, old);
     if (old && isSameEntry(old, chosen, file)) return false;
     // Delete first, so that the entry becomes the newest in the object order.
     this.data.delete(options.id);

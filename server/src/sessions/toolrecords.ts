@@ -1,4 +1,4 @@
-import { dig, parse } from "./transcript";
+import { dig, isRecord, parse } from "./transcript";
 
 /** A transcript record that can hold tool blocks: its type, its time and the blocks of its message content. */
 export interface ToolRecord {
@@ -20,6 +20,11 @@ export function toolRecordOf(line: string): ToolRecord | undefined {
   if (!record || !Array.isArray(content)) return undefined;
   const blocks: unknown[] = content;
   return { type: record.type, timestamp: record.timestamp, blocks };
+}
+
+/** True for a `tool_result` block that names its call. */
+export function isToolResult(block: unknown): block is Record<string, unknown> & { tool_use_id: string } {
+  return isRecord(block) && block.type === "tool_result" && typeof block.tool_use_id === "string";
 }
 
 /** Sets `key` last in `map` (newest), and drops the oldest entries over `max`. */

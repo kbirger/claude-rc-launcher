@@ -13,12 +13,17 @@ export interface Head {
   clearedAt?: number;
 }
 
+/** The text of a message content: the string itself, else the text of its first block, else "". */
+function leadingText(content: unknown): string {
+  if (typeof content === "string") return content;
+  const firstText: unknown = Array.isArray(content) ? dig(content[0], "text") : undefined;
+  return typeof firstText === "string" ? firstText : "";
+}
+
 /** The time (epoch ms) of a record that holds the `/clear` command that started this transcript. */
 function clearTime(record: Record<string, unknown>): number | undefined {
   if (record.type !== "user" || typeof record.timestamp !== "string") return undefined;
-  const content: unknown = dig(record, "message", "content");
-  const firstText: unknown = Array.isArray(content) ? dig(content[0], "text") : undefined;
-  const text = typeof content === "string" ? content : typeof firstText === "string" ? firstText : "";
+  const text = leadingText(dig(record, "message", "content"));
   if (!text.trimStart().startsWith("<command-name>/clear</command-name>")) return undefined;
   const time = Date.parse(record.timestamp);
   return Number.isFinite(time) ? time : undefined;
@@ -55,12 +60,14 @@ export class HeadScan {
   private take(line: string): boolean {
     const record = parse(line);
 
-    if (record) {
-      if (!this.first && typeof record.cwd === "string" && record.cwd.length > 0) this.first = record;
-      this.clearedAt ??= clearTime(record);
-    }
+    if (record) this.collect(record);
 
     return this.first !== undefined && (this.clearedAt !== undefined || ++this.lookedAhead > CLEAR_LOOKAHEAD);
+  }
+
+  private collect(record: Record<string, unknown>): void {
+    if (!this.first && typeof record.cwd === "string" && record.cwd.length > 0) this.first = record;
+    this.clearedAt ??= clearTime(record);
   }
 
   private result(): Head | undefined {

@@ -136,11 +136,8 @@ function parseDoc(text: string): Record<string, unknown> {
   return doc as Record<string, unknown>;
 }
 
-/** The permissions object and the list in it. Creates them when `create` is true. Throws when one has the wrong type. */
-function listOf(doc: Record<string, unknown>, list: RuleList, create: true): unknown[];
-function listOf(doc: Record<string, unknown>, list: RuleList, create: false): unknown[] | undefined;
-
-function listOf(doc: Record<string, unknown>, list: RuleList, create: boolean): unknown[] | undefined {
+/** The `permissions` object of the document. With `create`, a missing one is added. */
+function permissionsOf(doc: Record<string, unknown>, create: boolean): Record<string, unknown> | undefined {
   let perms = doc.permissions;
 
   if (perms === undefined) {
@@ -150,7 +147,16 @@ function listOf(doc: Record<string, unknown>, list: RuleList, create: boolean): 
 
   if (typeof perms !== "object" || perms === null || Array.isArray(perms))
     throw new Error("permissions is not an object");
-  const record = perms as Record<string, unknown>;
+  return perms as Record<string, unknown>;
+}
+
+/** The permissions object and the list in it. Creates them when `create` is true. Throws when one has the wrong type. */
+function listOf(doc: Record<string, unknown>, list: RuleList, create: true): unknown[];
+function listOf(doc: Record<string, unknown>, list: RuleList, create: false): unknown[] | undefined;
+
+function listOf(doc: Record<string, unknown>, list: RuleList, create: boolean): unknown[] | undefined {
+  const record = permissionsOf(doc, create);
+  if (!record) return undefined;
   let arr = record[list];
 
   if (arr === undefined) {

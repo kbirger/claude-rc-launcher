@@ -107,6 +107,16 @@ function canon(row: SessionRow): string {
   );
 }
 
+/** The number limits of the index: what the options set, else the default. */
+function limitsOf(options: SessionIndexOptions) {
+  return {
+    concurrency: options.concurrency ?? 4,
+    thresholdMs: options.thresholdMs ?? ACTIVE_THRESHOLD_MS,
+    combineMs: options.combineMs ?? COMBINE_MS,
+    maxSessionsBytes: options.maxSessionsBytes ?? MAX_SESSIONS_BYTES,
+  };
+}
+
 export class SessionIndex {
   private readonly concurrency: number;
   private readonly thresholdMs: number;
@@ -128,10 +138,11 @@ export class SessionIndex {
   private started = false;
 
   constructor(private readonly o: SessionIndexOptions) {
-    this.concurrency = o.concurrency ?? 4;
-    this.thresholdMs = o.thresholdMs ?? ACTIVE_THRESHOLD_MS;
-    this.combineMs = o.combineMs ?? COMBINE_MS;
-    this.maxSessionsBytes = o.maxSessionsBytes ?? MAX_SESSIONS_BYTES;
+    const limits = limitsOf(o);
+    this.concurrency = limits.concurrency;
+    this.thresholdMs = limits.thresholdMs;
+    this.combineMs = limits.combineMs;
+    this.maxSessionsBytes = limits.maxSessionsBytes;
     this.timers = o.timers ?? realTimers;
     this.source = o.source ?? new PollSource({ timers: this.timers });
     this.now = o.now ?? Date.now;
@@ -295,18 +306,20 @@ export class SessionIndex {
     const wait = this.lastEmitAt + this.combineMs - this.now();
 
     if (wait > 0) {
-      // Inside the window: one timer publishes the newest state at its end.
-      if (this.combineTimer === undefined && this.started) {
-        this.combineTimer = this.timers.setTimeout(() => {
-          this.combineTimer = undefined;
-          void this.publish();
-        }, wait);
-      }
-
+      this.armCombineTimer(wait);
       return;
     }
 
     this.emit({ type: "sessions", scannedAt: new Date(copy.at).toISOString(), available: true, ...capped });
+  }
+
+  /** Inside the combine window: one timer publishes the newest state at its end. */
+  private armCombineTimer(wait: number): void {
+    if (this.combineTimer !== undefined || !this.started) return;
+    this.combineTimer = this.timers.setTimeout(() => {
+      this.combineTimer = undefined;
+      void this.publish();
+    }, wait);
   }
 
   private differs(old: SessionRow[], next: SessionRow[]): boolean {
