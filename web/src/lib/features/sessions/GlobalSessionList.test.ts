@@ -5,7 +5,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { HostInfo } from "../hosts";
 import type { AllSessions, GlobalSession } from "./api";
 import { ApiError } from "../../shared/http";
+import { shortDate } from "./format";
 import Harness from "./GlobalSessionListHarness.svelte";
+
+const watchTree = vi.hoisted(() => vi.fn(() => () => undefined));
+vi.mock("../../realtime/processtree", () => ({ connectProcessTree: watchTree }));
 
 const release = vi.hoisted(() => vi.fn());
 const connect = vi.hoisted(() => vi.fn(() => release));
@@ -44,6 +48,7 @@ afterEach(() => {
   release.mockClear();
   startBackground.mockReset();
   stopSession.mockReset();
+  watchTree.mockClear();
 });
 
 function show(
@@ -128,7 +133,8 @@ test("a row with memory shows it in the detail line, and a row without memory sh
     hosts: [status("local", "ok")],
   });
   const marks = [...view.querySelectorAll("[data-session-memory]")];
-  expect(marks.map((mark) => mark.textContent?.trim())).toEqual(["300 MB"]);
+  // "Memory" is the word a screen reader hears, because the icon is hidden from it.
+  expect(marks.map((mark) => mark.textContent?.replace(/\s+/g, " ").trim())).toEqual(["Memory 300 MB"]);
 });
 
 test("a long branch name stays on one line with an ellipsis, and the full name is the tooltip", () => {
@@ -728,11 +734,17 @@ test("a failed stop of a session without a name names it by its short id", async
   expect(item.querySelector('[role="alert"]')!.textContent?.trim()).toBe("14fc543e: The session did not stop.");
 });
 
-test("a reader sees no buttons", () => {
+/** The names of the buttons in the action strips. The relative time is a button too, but it is not in a strip. */
+const stripButtons = (item: HTMLElement) =>
+  [...item.querySelectorAll('[data-slot="entity-card-actions"] button')].map((entry) =>
+    entry.getAttribute("aria-label"),
+  );
+
+test("a reader sees no button that changes a session", () => {
   const item = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
-  expect(item.querySelector("ul button")).toBeNull();
-  const inactive = show(one());
-  expect(inactive.querySelector("ul button")).toBeNull();
+  expect(stripButtons(item)).toEqual(["Memory"]);
+  document.body.innerHTML = "";
+  expect(stripButtons(show(one()))).toEqual([]);
 });
 
 test("the row still opens the session view", () => {
@@ -753,13 +765,11 @@ test("the buttons sit in the card action strip, and the link covers the card abo
   expect(card.querySelector("a")!.getAttribute("href")).toBe("/sessions?host=local&instance=0123456789ab&session=s1");
 });
 
-test("a row with no button has no strip, and neither has a reader's row", () => {
+test("a row with no button has no strip", () => {
   expect(show(one(), { canWrite: true }).querySelector('[data-slot="entity-card-actions"]')).not.toBeNull();
-  const reader = show(one({ live: { status: "idle", remoteControl: true, background: true } }));
-  expect(reader.querySelector('[data-slot="entity-card-actions"]')).toBeNull();
-  const none = show(one({ live: { status: "idle", remoteControl: true } }), { canWrite: true });
-  expect(none.querySelector("ul button")).toBeNull();
-  expect(none.querySelector('[data-slot="entity-card-actions"]')).toBeNull();
+  // A reader of a stopped session without a claude.ai address has nothing to press.
+  document.body.innerHTML = "";
+  expect(show(one()).querySelector('[data-slot="entity-card-actions"]')).toBeNull();
 });
 
 test("the Remote Control icon lets a tap through to the row link and keeps its label", () => {
@@ -804,13 +814,6 @@ test("a server session shows the stop label that says it starts again", () => {
 const menuButton = (item: HTMLElement) =>
   item.querySelector('button[aria-label="More actions"]') as HTMLButtonElement | null;
 
-const openMenu = (item: HTMLElement) => {
-  menuButton(item)!.dispatchEvent(
-    new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }),
-  );
-  flushSync();
-};
-
 const infoButton = (item: HTMLElement) =>
   item.querySelector('button[aria-label="Why no action"]') as HTMLButtonElement | null;
 
@@ -831,28 +834,59 @@ test("a stopped server session shows the Remote Control icon with a gray dot", (
   expect(icon.querySelector("span")!.className).toContain("bg-muted-foreground/50");
 });
 
-test("Open in Claude is in the overflow menu", () => {
+const OPEN_LABEL = "Open in Claude (opens in a new tab)";
+const inStrip = (item: HTMLElement, label: string) =>
+  item.querySelector<HTMLButtonElement>(`[data-slot="entity-card-actions"] button[aria-label="${label}"]`);
+
+test("Open in Claude is a button with an icon in the action strip, for a reader too", () => {
   const spy = vi.spyOn(window, "open").mockReturnValue(null);
   const item = show(one({ claudeUrl: "https://claude.ai/code/session_abcdefghij" }));
-  openMenu(item);
-  const entry = [...document.querySelectorAll('[role="menuitem"]')].find(
-    (node) => node.textContent?.trim() === "Open in Claude",
-  ) as HTMLElement;
-  expect(entry).toBeDefined();
-  expect(entry.getAttribute("aria-label")).toBe("Open in Claude (opens in a new tab)");
+  const entry = inStrip(item, OPEN_LABEL)!;
+  expect(entry.textContent?.trim()).toBe("Open in Claude");
+  expect(entry.querySelector("svg")).not.toBeNull();
+  expect(menuButton(item)).toBeNull();
   entry.click();
   expect(spy).toHaveBeenCalledWith("https://claude.ai/code/session_abcdefghij", "_blank", "noopener,noreferrer");
   spy.mockRestore();
 });
 
-test("no overflow menu without an address", () => {
-  expect(menuButton(show(one()))).toBeNull();
+test("no Open in Claude button without a claude.ai session address", () => {
+  for (const claudeUrl of [undefined, "javascript:alert(1)", "https://evil.example/code/session_abcdefghij"]) {
+    expect(inStrip(show(one({ claudeUrl })), OPEN_LABEL)).toBeNull();
+    document.body.innerHTML = "";
+  }
 });
 
-test("no overflow menu for an address that is not a claude.ai session", () => {
-  expect(menuButton(show(one({ claudeUrl: "javascript:alert(1)" })))).toBeNull();
+test("a running session has a Memory button that opens its process tree, a stopped one has none", () => {
+  expect(inStrip(show(one()), "Memory")).toBeNull();
   document.body.innerHTML = "";
-  expect(menuButton(show(one({ claudeUrl: "https://evil.example/code/session_abcdefghij" })))).toBeNull();
+  const item = show(one({ live: { status: "idle", remoteControl: false } }));
+  const memory = inStrip(item, "Memory")!;
+  expect(memory.querySelector("svg")).not.toBeNull();
+  expect(watchTree).not.toHaveBeenCalled();
+  memory.click();
+  flushSync();
+  const shown = one().sessions[0]!;
+  expect(watchTree).toHaveBeenCalledWith(
+    { host: shown.host.id, instance: shown.instance.id, session: shown.id },
+    expect.any(Function),
+  );
+});
+
+test("memory sits before the relative time at the end of the id line, and a tap on the time gives the date", async () => {
+  const item = show(one({ memory: 314572800 }));
+  const end = item.querySelector("[data-session-end]")!;
+  expect(end.className).toContain("ml-auto");
+  const [memory, time] = [...end.children];
+  expect(memory!.matches("[data-session-memory]")).toBe(true);
+  expect(memory!.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  const trigger = time!.matches("[data-session-time]") ? (time as HTMLElement) : time!.querySelector("button")!;
+  expect(trigger.textContent).toMatch(/ago|now/);
+  const date = shortDate("2026-11-19T10:00:00.000Z", Date.now());
+  expect(trigger.textContent).not.toContain(date);
+  trigger.click();
+  await settle();
+  expect(document.body.textContent).toContain(date);
 });
 
 const reasonOf = async (item: HTMLElement) => {

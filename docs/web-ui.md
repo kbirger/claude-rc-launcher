@@ -59,7 +59,9 @@ An older node does not send the origin. Its rows have no icon.
 
 A session with Remote Control shows a computer icon with a status dot. Every server session shows it. If the session is not running, the dot is gray.
 
-If Claude knows the claude.ai address of a session, the row has the menu item "Open in Claude" in its overflow menu. The session view has a link with the same words. Both open the session on claude.ai in a new tab. Every role sees it.
+If Claude knows the claude.ai address of a session, the card has an "Open in Claude" button in the strip at its bottom. The session view has a link with the same words. Both open the session on claude.ai in a new tab. Every role sees it.
+
+The first line of a card shows the short session id. At its right end, the line shows the memory of a running session and then the age of the last activity, for example `2h ago`. Tap the age to see the date and time.
 
 A writer sees an info button on a row that has no play and no stop button. A tap shows one sentence that says why:
 
@@ -343,7 +345,7 @@ The card of a running session shows its memory, for example `1.2 GB`. The sessio
 
 A session that Claude starts inside another session counts in both totals. So the totals of two cards can overlap.
 
-The session view of a running session has a "Memory" button. Every role sees it. It opens a dialog with the process tree:
+The card and the session view of a running session have a "Memory" button. Every role sees it. It opens a dialog with the process tree. On a narrow screen the tree scrolls sideways, and the "Own" and "Total" columns stay in view. The dialog shows:
 
 - Each row shows the process name, its target, its own memory ("Own") and the memory with all processes below it ("Total").
 - Only programs that launch something else have a target, for example the script or package of `node`, `npx` or `uv`.
