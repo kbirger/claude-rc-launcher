@@ -1,5 +1,5 @@
 import { HostPlatform } from "../../shared/HostPlatform";
-import { defaultRunAs, runScript } from "../../ssh";
+import { defaultRunAs } from "../../ssh";
 import type { AgentTransport, NodeSsh, NodeSshOptions, ScriptRunner, SshManagedRoutes } from "../../ssh";
 import type { SshClientCheck } from "./sshclient";
 import type { RunIcacls } from "./sshfiles";
@@ -14,16 +14,22 @@ export interface WindowsSshOptions extends NodeSshOptions {
   dir: string;
   /** The link to the instances. The wiring fills it in. */
   bridge: WinSshBridge;
-  /** The SSH client check. Default: the real check. */
-  winClient?: () => Promise<SshClientCheck>;
-  /** The SID of the service user. Default: read from `whoami`. */
-  winSid?: () => string;
-  /** Runs icacls. For tests. */
-  winIcacls?: RunIcacls;
-  /** The transport of the control pipe and of the agent pipe of a grant. For tests. */
-  winTransports?: { control: () => AgentTransport; agent: (grantId: string) => AgentTransport };
   /** Whether the node may offer SSH requests at all. Default: true. */
   winEnabled?: boolean;
+}
+
+/** The parts of the machine that the SSH wiring touches. wiring.ts gives the real ones. */
+export interface WinSshParts {
+  checkClient: () => Promise<SshClientCheck>;
+  /** The SID of the service user. */
+  sid: () => string;
+  icacls: RunIcacls;
+  /** The transport of the control pipe and of the agent pipe of a grant. */
+  transports: (sid: () => string) => { control: () => AgentTransport; agent: (grantId: string) => AgentTransport };
+  deploySkill: NonNullable<NodeSshOptions["deploySkill"]>;
+  runScript: ScriptRunner;
+  /** One line for each failure. */
+  log: (line: string) => void;
 }
 
 export { CLIENT_CACHE_MS };
@@ -44,8 +50,8 @@ function managedRoutes(run: ScriptRunner): SshManagedRoutes {
  * channel is one named pipe with a token for each instance (WinSshNode.ts). Every grant checks the client again.
  * With `winEnabled` false, the node has the managed target routes only, and SSH requests do not work.
  */
-export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
-  const sshManaged = managedRoutes(options.runScript ?? runScript);
+export function createWindowsSsh(options: WindowsSshOptions, parts: WinSshParts): NodeSsh {
+  const sshManaged = managedRoutes(parts.runScript);
 
   if (options.winEnabled === false)
     return {
@@ -58,5 +64,5 @@ export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
       sshdSettled: () => Promise.resolve(),
     };
 
-  return new WinSshNode(options, sshManaged).nodeSsh();
+  return new WinSshNode(options, parts, sshManaged).nodeSsh();
 }

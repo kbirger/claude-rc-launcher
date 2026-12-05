@@ -1,9 +1,6 @@
-import { bunRunner } from "../../shared/runner";
-import { SSH_SKILL, SshBroker, ensureSkill, serialSync, withSync } from "../../ssh";
-import type { AgentTransport, NodeSsh, SkillUser, SshManagedRoutes, SshNodeOptions } from "../../ssh";
-import { newPipeName, pipeTransport, currentUserSid } from "./pipe";
-import type { WindowsSshOptions } from "./ssh";
-import { checkSshClientHere } from "./sshclient";
+import { SshBroker, serialSync, withSync } from "../../ssh";
+import type { AgentTransport, NodeSsh, SshManagedRoutes, SshNodeOptions } from "../../ssh";
+import type { WindowsSshOptions, WinSshParts } from "./ssh";
 import type { SshClientCheck } from "./sshclient";
 import { ensurePrivateFolder, removeStaleGrantFiles } from "./sshfiles";
 import { WindowsGrantPlatform } from "./WindowsGrantPlatform";
@@ -20,8 +17,6 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
  * checks the client again.
  */
 export class WinSshNode {
-  private readonly log: (line: string) => void;
-  private readonly check: () => Promise<SshClientCheck>;
   private readonly broker: SshBroker;
   private readonly transports: { control: () => AgentTransport; agent: (grantId: string) => AgentTransport };
   private readonly control: WinSshControl;
@@ -34,19 +29,11 @@ export class WinSshNode {
 
   constructor(
     private readonly options: WindowsSshOptions,
+    private readonly parts: WinSshParts,
     private readonly sshManaged: SshManagedRoutes,
   ) {
-    this.log =
-      options.log ??
-      ((line: string) => {
-        console.error(line);
-      });
-    this.check = options.winClient ?? (() => checkSshClientHere());
     this.broker = new SshBroker({ events: options.events });
-    this.transports = options.winTransports ?? {
-      control: () => pipeTransport({ name: newPipeName("control"), sid: this.sid() }),
-      agent: (_grantId: string) => pipeTransport({ name: newPipeName("agent"), sid: this.sid() }),
-    };
+    this.transports = parts.transports(() => this.sid());
     this.control = new WinSshControl({
       transport: this.transports.control(),
       targets: () => this.broker.targets(),
@@ -57,7 +44,7 @@ export class WinSshNode {
 
   /** The node as the entry point wants it: the routes, the instances with their sync, and the start and stop. */
   nodeSsh(): NodeSsh {
-    const { sync, settled } = serialSync(() => this.reconcile(), this.log);
+    const { sync, settled } = serialSync(() => this.reconcile(), this.parts.log);
 
     return {
       ssh: this.grantOptions(),
@@ -75,7 +62,7 @@ export class WinSshNode {
   }
 
   private sid(): string {
-    this.sidText ??= (this.options.winSid ?? currentUserSid)();
+    this.sidText ??= this.parts.sid();
     return this.sidText;
   }
 
@@ -85,7 +72,7 @@ export class WinSshNode {
   }
 
   private async freshCheck(): Promise<SshClientCheck> {
-    const result = await this.check();
+    const result = await this.parts.checkClient();
     this.cached = { at: Date.now(), result };
     return result;
   }
@@ -116,7 +103,7 @@ export class WinSshNode {
   }
 
   private grantOptions(): SshNodeOptions {
-    const { dir, events, winIcacls } = this.options;
+    const { dir, events } = this.options;
     const sid = () => this.sid();
 
     return {
@@ -132,29 +119,24 @@ export class WinSshNode {
           return result.ok ? { ok: true, sshPath: result.sshPath } : { ok: false, reason: result.reason };
         },
         agentTransport: (grantId) => this.transports.agent(grantId),
-        ...(winIcacls ? { runIcacls: winIcacls } : {}),
+        runIcacls: this.parts.icacls,
       }),
     };
   }
 
   /**
    * The skill goes into the home of the service user, which is the user of every session. It is written only when the
-   * client works, because the skill sends a session to a feature that needs it. A test must give its own deployer.
+   * client works, because the skill sends a session to a feature that needs it.
    */
   private async deploySkill(): Promise<void> {
-    const { cfg, deploySkill, skillContent } = this.options;
+    const { cfg } = this.options;
     if (cfg.installSkill === false) return;
-    if (deploySkill === undefined && process.env.NODE_ENV === "test") return;
     if (!(await this.cachedCheck()).ok) return;
-    const deploy =
-      deploySkill ??
-      ((user: SkillUser) =>
-        ensureSkill(user, { run: bunRunner, log: this.log, content: (skillContent ?? (() => SSH_SKILL))() }));
 
     try {
-      await deploy({ home: cfg.serviceHome, path: cfg.servicePath, name: cfg.serviceUser });
+      await this.parts.deploySkill({ home: cfg.serviceHome, path: cfg.servicePath, name: cfg.serviceUser });
     } catch (error) {
-      this.log(`ssh skill: cannot install: ${messageOf(error)}`);
+      this.parts.log(`ssh skill: cannot install: ${messageOf(error)}`);
     }
   }
 
@@ -162,7 +144,7 @@ export class WinSshNode {
     try {
       await this.openControl();
     } catch (error) {
-      this.log(`ssh: cannot start on this node: ${messageOf(error)}`);
+      this.parts.log(`ssh: cannot start on this node: ${messageOf(error)}`);
       this.options.bridge.env = undefined;
       return;
     }
@@ -173,10 +155,10 @@ export class WinSshNode {
 
   /** Makes the private folder, removes old grant files and opens the control pipe. Then the instances can get a token. */
   private async openControl(): Promise<void> {
-    const { dir, winIcacls, bridge } = this.options;
-    await ensurePrivateFolder(dir, this.sid(), winIcacls);
+    const { dir, bridge } = this.options;
+    await ensurePrivateFolder(dir, this.sid(), this.parts.icacls);
     const removed = await removeStaleGrantFiles(dir);
-    if (removed > 0) this.log(`ssh: removed ${removed} old grant files`);
+    if (removed > 0) this.parts.log(`ssh: removed ${removed} old grant files`);
     this.pipe = await this.control.start();
     bridge.env = this.issueEnv;
   }

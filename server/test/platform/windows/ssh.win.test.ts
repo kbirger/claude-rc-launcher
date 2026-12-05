@@ -11,8 +11,11 @@ import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instance, Instances } from "../../../src/instances/types";
+import { currentUserSid, sshPipes } from "../../../src/platform/windows/pipe";
 import { createWindowsSsh } from "../../../src/platform/windows/ssh";
+import type { WinSshParts } from "../../../src/platform/windows/ssh";
 import type { SshClientCheck } from "../../../src/platform/windows/sshclient";
+import { runIcacls } from "../../../src/platform/windows/sshfiles";
 import { WinSshBridge } from "../../../src/platform/windows/WinSshBridge";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { ScriptRunner } from "../../../src/ssh/node/commands";
@@ -108,19 +111,43 @@ function grantBody(grantId: string, requestId?: string) {
   };
 }
 
+/** Pipes that cannot open. */
+const busyPipes: WinSshParts["transports"] = () => ({
+  control: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
+  agent: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
+});
+
+/**
+ * The parts for a test: real pipes, SID and icacls, which stay in the temp folder, and fakes for what would reach
+ * further. A part in `overrides` wins.
+ */
+function winParts(overrides: Partial<WinSshParts> = {}): WinSshParts {
+  return {
+    checkClient: good,
+    sid: currentUserSid,
+    icacls: runIcacls,
+    transports: sshPipes,
+    deploySkill: () => Promise.resolve("unchanged"),
+    runScript: () => Promise.reject(new Error("a test runs no provision script")),
+    log: () => {},
+    ...overrides,
+  };
+}
+
 describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real icacls in a temp folder", () => {
   function make(client: () => Promise<SshClientCheck>) {
     const bridge = new WinSshBridge();
     const events = new NodeEvents();
-    const node = createWindowsSsh({
-      cfg,
-      instances: fakeInstances([instance(ID1, true), instance(ID2, false)]),
-      events,
-      dir,
-      bridge,
-      winClient: client,
-      log: () => {},
-    });
+    const node = createWindowsSsh(
+      {
+        cfg,
+        instances: fakeInstances([instance(ID1, true), instance(ID2, false)]),
+        events,
+        dir,
+        bridge,
+      },
+      winParts({ checkClient: client }),
+    );
     return { bridge, events, node };
   }
 
@@ -243,40 +270,62 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
       [off("No SSH client is installed"), 0],
     ] as const) {
       const deployed: string[] = [];
-      const node = createWindowsSsh({
-        cfg: { ...cfg, serviceHome: "C:/Users/svc", servicePath: "" },
-        instances: fakeInstances([]),
-        events: new NodeEvents(),
-        dir,
-        bridge: new WinSshBridge(),
-        winClient: client,
-        deploySkill: (user) => {
-          deployed.push(user.home);
-          return Promise.resolve("written");
+      const node = createWindowsSsh(
+        {
+          cfg: { ...cfg, serviceHome: "C:/Users/svc", servicePath: "" },
+          instances: fakeInstances([]),
+          events: new NodeEvents(),
+          dir,
+          bridge: new WinSshBridge(),
         },
-        log: () => {},
-      });
+        winParts({
+          checkClient: client,
+          deploySkill: (user) => {
+            deployed.push(user.home);
+            return Promise.resolve("written");
+          },
+        }),
+      );
       await node.start();
       await node.stop();
       expect(deployed).toHaveLength(expected);
     }
   });
 
+  test("installSkill = false deploys nothing", async () => {
+    const deployed: string[] = [];
+    const node = createWindowsSsh(
+      {
+        cfg: { ...cfg, installSkill: false },
+        instances: fakeInstances([]),
+        events: new NodeEvents(),
+        dir,
+        bridge: new WinSshBridge(),
+      },
+      winParts({
+        deploySkill: (user) => {
+          deployed.push(user.home);
+          return Promise.resolve("written");
+        },
+      }),
+    );
+    await node.start();
+    await node.stop();
+    expect(deployed).toEqual([]);
+  });
+
   test("a failed start offers no setting and hands out no variables", async () => {
     const bridge = new WinSshBridge();
-    const node = createWindowsSsh({
-      cfg,
-      instances: fakeInstances([instance(ID1, true)]),
-      events: new NodeEvents(),
-      dir,
-      bridge,
-      winClient: good,
-      winTransports: {
-        control: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
-        agent: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
+    const node = createWindowsSsh(
+      {
+        cfg,
+        instances: fakeInstances([instance(ID1, true)]),
+        events: new NodeEvents(),
+        dir,
+        bridge,
       },
-      log: () => {},
-    });
+      winParts({ checkClient: good, transports: busyPipes }),
+    );
     await node.start();
     expect(bridge.env).toBeUndefined();
     expect(await defined(node.sshUsable)()).toBe(false);
@@ -293,15 +342,18 @@ describe("a Windows node with SSH turned off", () => {
   };
 
   function build(list: Instance[] = [], extra: Partial<Parameters<typeof createWindowsSsh>[0]> = {}) {
-    return createWindowsSsh({
-      cfg,
-      instances: fakeInstances(list),
-      events: new NodeEvents(),
-      bridge: new WinSshBridge(),
-      winEnabled: false,
-      dir,
-      ...extra,
-    });
+    return createWindowsSsh(
+      {
+        cfg,
+        instances: fakeInstances(list),
+        events: new NodeEvents(),
+        bridge: new WinSshBridge(),
+        winEnabled: false,
+        dir,
+        ...extra,
+      },
+      winParts(),
+    );
   }
 
   test("has no grant routes and answers 501, but keeps the managed routes", async () => {
@@ -373,30 +425,28 @@ describe("the managed routes of a Windows node", () => {
 
   const forms = {
     "with SSH turned off": () =>
-      createWindowsSsh({
-        cfg,
-        instances: fakeInstances([]),
-        events: new NodeEvents(),
-        bridge: new WinSshBridge(),
-        winEnabled: false,
-        dir,
-        runScript,
-      }),
-    "with SSH requests": () =>
-      createWindowsSsh({
-        cfg,
-        instances: fakeInstances([]),
-        events: new NodeEvents(),
-        bridge: new WinSshBridge(),
-        dir,
-        winSid: () => "S-1-5-18",
-        winTransports: {
-          control: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
-          agent: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
+      createWindowsSsh(
+        {
+          cfg,
+          instances: fakeInstances([]),
+          events: new NodeEvents(),
+          bridge: new WinSshBridge(),
+          winEnabled: false,
+          dir,
         },
-        log: () => {},
-        runScript,
-      }),
+        winParts({ runScript }),
+      ),
+    "with SSH requests": () =>
+      createWindowsSsh(
+        {
+          cfg,
+          instances: fakeInstances([]),
+          events: new NodeEvents(),
+          bridge: new WinSshBridge(),
+          dir,
+        },
+        winParts({ sid: () => "S-1-5-18", transports: busyPipes, runScript }),
+      ),
   };
 
   for (const [name, make] of Object.entries(forms)) {
