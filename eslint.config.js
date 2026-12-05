@@ -72,6 +72,8 @@ const REAL_MACHINE = {
     "**/ssh",
     "**/ssh/node/commands",
     "**/instances/ghlogin",
+    "**/cli/src/index",
+    "**/src/index",
   ],
   importNames: [
     "linuxDriver",
@@ -85,6 +87,7 @@ const REAL_MACHINE = {
     "spawnElevateTool",
     "runScript",
     "bunLoginSpawner",
+    "defaultEnv",
   ],
   message: "This reaches the real machine. Use testDriver and fake parts.",
 };

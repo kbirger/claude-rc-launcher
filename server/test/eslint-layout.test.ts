@@ -603,6 +603,10 @@ describe("tests and the real machine builders", () => {
     for (const code of imports) expect([code, await restricted(TEST_FILE, code)]).toEqual([code, true]);
   });
 
+  test("a client test cannot import the real environment", async () => {
+    expect(await restricted("cli/test/main.test.ts", 'import { defaultEnv } from "../src/index";')).toBe(true);
+  });
+
   test("the test driver can import the Linux driver", async () => {
     expect(await restricted("server/test/testdriver.ts", 'import { linuxDriver } from "../src/platform/linux";')).toBe(
       false,

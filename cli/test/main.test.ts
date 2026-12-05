@@ -87,6 +87,14 @@ function rig(options: { signedIn?: boolean; environ?: Record<string, string | un
   return { run, credsFile };
 }
 
+test("main needs an environment, so that no caller gets the real machine by default", () => {
+  const io = { out: () => {}, err: () => {} };
+  // Never called: the type check is the test.
+  // @ts-expect-error main has no default environment
+  const call = () => main(["node", "sshd", "install"], io);
+  expect(call).toBeDefined();
+});
+
 describe("main: help and version", () => {
   test("--version prints the version and needs no login", async () => {
     const result = await rig({ signedIn: false }).run("--version");
