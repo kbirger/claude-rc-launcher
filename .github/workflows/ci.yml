@@ -70,6 +70,11 @@ jobs:
       - run: qlty check --upstream "origin/$BASE_REF" --no-fix --no-progress
         env:
           BASE_REF: ${{ github.base_ref }}
+      # Duplicated and complex code. This step only reports: qlty smells does not fail on a finding.
+      - run: qlty smells --upstream "origin/$BASE_REF"
+        if: ${{ !cancelled() }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
 
   # The Windows node: its PowerShell scripts (installer, launcher) only run on Windows, and the build must work there.
   windows:

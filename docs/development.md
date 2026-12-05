@@ -111,13 +111,15 @@ If one of the two is missing, the job does not update the badge and does not fai
    bun run quality
    ```
 
-`bun run quality` compares your branch with `origin/main` and shows only the new problems. To see all problems in the
-repository, run `qlty check --all`. To see duplicated and complex code, run `qlty smells --all`.
+`bun run quality` compares your branch with `origin/main`. First it shows the new problems. Then it reports code
+smells, which are signs of code that is hard to maintain. Examples are complex functions, identical code and similar
+code. To see all problems in the repository, run `qlty check --all` and `qlty smells --all`.
 
-The `quality` job in CI runs the same check on each pull request. It fails if the pull request adds a problem.
-The first run downloads the tools, so it takes some minutes.
+The `quality` job in CI does the same on each pull request. It fails if the pull request adds a problem. A code smell
+does not fail the job. The first run downloads the tools, so it takes some minutes.
 
 If you change the Go version in `elevate/go.mod`, change it in `.qlty/qlty.toml` too.
+
 ## Server layout
 
 The server code in `server/src/` is grouped by feature. The code that runs only on Linux is in

@@ -46,6 +46,13 @@ test_patterns = [
 [smells]
 mode = "comment"
 
+# Duplication: the same code (identical) and code with the same structure (similar).
+[smells.identical_code]
+enabled = true
+
+[smells.similar_code]
+enabled = true
+
 [[source]]
 name = "default"
 default = true
