@@ -525,3 +525,27 @@ describe("import-x/no-cycle with the real eslint.config.js", () => {
     expect(await cycles(`${one}/typeA.ts`)).toBe(0);
   });
 });
+
+describe("route handlers", () => {
+  const found = async (code: string) => {
+    const results = await real.lintText(code, { filePath: join(root, "server/src/app.ts") });
+
+    return results.flatMap((result) => result.messages.filter((entry) => entry.ruleId === "routes/no-inline-handler"));
+  };
+
+  test("a handler inside a route registration is a warning", async () => {
+    const messages = await found(
+      'declare const app: { get(path: string, handler: () => 1): void };\napp.get("/x", () => 1);\n',
+    );
+
+    expect(messages.map((entry) => entry.severity)).toEqual([1]);
+  });
+
+  test("a handler passed by name is accepted", async () => {
+    expect(
+      await found(
+        'declare const app: { get(path: string, handler: () => 1): void };\ndeclare const list: () => 1;\napp.get("/x", list);\n',
+      ),
+    ).toEqual([]);
+  });
+});
