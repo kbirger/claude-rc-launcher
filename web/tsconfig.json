@@ -1,6 +1,10 @@
 {
   "extends": "$app/tsconfig",
-  "compilerOptions": { "paths": { "#lib/*": ["./src/lib/*"] } },
+  "compilerOptions": {
+    "paths": { "#lib/*": ["./src/lib/*"] },
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
   "include": ["src", "test", "*.ts"],
   "exclude": ["src/service-worker.ts"]
 }
