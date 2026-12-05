@@ -577,3 +577,43 @@ describe("route handlers", () => {
     ).toEqual([]);
   });
 });
+
+describe("tests and the real machine builders", () => {
+  const RULE = "no-restricted-imports";
+
+  async function restricted(file: string, code: string): Promise<boolean> {
+    const results = await real.lintText(code, { filePath: join(root, file) });
+
+    return results.some((result) => result.messages.some((message) => message.ruleId === RULE));
+  }
+
+  const TEST_FILE = "server/test/testdriver.test.ts";
+
+  test("a test cannot import a builder of real parts or a real runner", async () => {
+    const imports = [
+      'import { linuxDriver } from "../src/platform/linux";',
+      'import { windowsDriver } from "../src/platform/windows";',
+      'import { createLinuxSsh, realLinuxSshParts } from "../src/platform/linux/wiring";',
+      'import { realWindowsSshParts } from "../src/platform/windows/wiring";',
+      'import { spawnSshdTool } from "../src/platform/linux/LinuxSshdMachine";',
+      'import { runScript } from "../src/ssh";',
+      'import { bunLoginSpawner } from "../src/instances/ghlogin";',
+      'import { runCommand } from "../src/ssh";',
+      'import { currentUserSid, sshPipes } from "../src/platform/windows/pipe";',
+      'import { runIcacls } from "../src/platform/windows/sshfiles";',
+      'import { checkSshClientHere } from "../src/platform/windows/sshclient";',
+    ];
+
+    for (const code of imports) expect([code, await restricted(TEST_FILE, code)]).toEqual([code, true]);
+  });
+
+  test("a client test cannot import the real environment", async () => {
+    expect(await restricted("cli/test/main.test.ts", 'import { defaultEnv } from "../src/index";')).toBe(true);
+  });
+
+  test("the test driver can import the Linux driver", async () => {
+    expect(await restricted("server/test/testdriver.ts", 'import { linuxDriver } from "../src/platform/linux";')).toBe(
+      false,
+    );
+  });
+});

@@ -10,6 +10,7 @@ export {
   waitSettled,
 } from "./ChangeLock";
 export type { ProbeResult } from "./ChangeLock";
+export { OperationGuard } from "./OperationGuard";
 export { refreshDaemonUnits } from "./daemonrefresh";
 export type { DirOwner } from "./folders";
 export { repoKind } from "./repokind";

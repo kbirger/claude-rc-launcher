@@ -5,7 +5,8 @@ export { GrantAgent } from "./node/GrantAgent";
 export type { AgentTransport, ConnectionHandler, RawConnection } from "./node/GrantAgent";
 export type { AccessResult, TargetSummary } from "./node/SshBroker";
 export { MANAGED_KEY_FILE } from "./constants";
-export { defaultRunAs, defaultSshdReads, runCommand } from "./node/commands";
+export { defaultRunAs, defaultSshdReads, runCommand, runScript } from "./node/commands";
+export type { ScriptRunner } from "./node/commands";
 export {
   createPrivateFile,
   ensureInstanceFolder,

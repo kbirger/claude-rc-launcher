@@ -5,8 +5,9 @@ import { CloneJobs } from "../instances/CloneJobs";
 import { createCloner } from "../instances/cloner";
 import type { Cloner, ClonerParts } from "../instances/cloner";
 import { missingTool } from "../instances/commandtext";
-import { createLoginManager, realLoginClock } from "../instances/ghlogin";
+import { bunLoginSpawner, realLoginClock } from "../instances/ghlogin";
 import type { LoginClock, LoginSpawner } from "../instances/ghlogin";
+import { GhLogins } from "../instances/GhLogins";
 import { adoptNewDir } from "../instances/ownedir";
 import type { AdoptDir } from "../instances/ownedir";
 import { RepoLister } from "../instances/RepoLister";
@@ -53,14 +54,17 @@ export function clonerFor(deps: ClonerDeps, replace: Partial<ClonerWiring> = {})
 
   return createCloner({
     identityFor: deps.identityFor,
-    logins: replaced(replace, "logins", () =>
-      createLoginManager({
-        run: deps.run,
-        identityFor: deps.identityFor,
-        spawn: deps.spawnLogin,
-        clock: deps.loginClock,
-        missingTool,
-      }),
+    logins: replaced(
+      replace,
+      "logins",
+      () =>
+        new GhLogins({
+          run: deps.run,
+          identityFor: deps.identityFor,
+          spawn: deps.spawnLogin ?? bunLoginSpawner,
+          clock: deps.loginClock ?? realLoginClock,
+          missingTool,
+        }),
     ),
     jobs: replaced(replace, "jobs", () => cloneJobs(deps, cleanup)),
     lister: replaced(replace, "lister", () => new RepoLister(deps.run, deps.now ?? Date.now)),

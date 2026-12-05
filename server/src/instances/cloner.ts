@@ -1,6 +1,6 @@
 import type { IdentityFor } from "../shared/asuser";
 import type { CloneJobs } from "./CloneJobs";
-import type { createLoginManager } from "./ghlogin";
+import type { LoginManager } from "./ghlogin";
 import type { RepoGroup, RepoLister } from "./RepoLister";
 
 export type { RepoGroup } from "./RepoLister";
@@ -17,7 +17,7 @@ export interface Cloner {
 
 /** The parts of a cloner. dependency-injection/cloner.ts makes them. */
 export interface ClonerParts {
-  logins: Pick<ReturnType<typeof createLoginManager>, "start" | "status">;
+  logins: Pick<LoginManager, "start" | "status">;
   jobs: Pick<CloneJobs, "start" | "status" | "activeTargets">;
   lister: Pick<RepoLister, "list">;
   identityFor: IdentityFor;

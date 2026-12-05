@@ -5,7 +5,14 @@ import { ConfigError } from "./config/parse";
 import type { Config } from "./config/parse";
 import { startHub } from "./hubmain";
 import { startNode } from "./nodemain";
-import { elevateMain, LINUX_CONFIG_DEFAULTS, linuxDriver, sshdDropinMain } from "./platform/linux";
+import {
+  elevateMain,
+  LINUX_CONFIG_DEFAULTS,
+  linuxDriver,
+  realElevateInstaller,
+  realSshdDropin,
+  sshdDropinMain,
+} from "./platform/linux";
 import { runNudgeSend } from "./sessions/nudge";
 import { exitWith } from "./shared/exit";
 import { VERSION } from "./shared/version";
@@ -33,11 +40,11 @@ if (process.argv[2] === "authentik-setup") {
 }
 
 if (process.argv[2] === "sshd-dropin") {
-  exitWith(await sshdDropinMain(process.argv[3]));
+  exitWith(await sshdDropinMain(process.argv[3], { dropin: realSshdDropin("claude-rc-launcher sshd-dropin") }));
 }
 
 if (process.argv[2] === "elevate") {
-  exitWith(await elevateMain(process.argv.slice(3)));
+  exitWith(await elevateMain(process.argv.slice(3), { installer: realElevateInstaller() }));
 }
 
 let cfg: Config;

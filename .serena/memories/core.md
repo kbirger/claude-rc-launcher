@@ -19,6 +19,7 @@ Web service that runs `claude remote-control` per folder as a systemd unit (Linu
   - Only `index.ts` imports `platform/linux/`, and only `index.win.ts` imports `platform/windows/`. Each imports the folder through its `index.ts`.
   - The two folders never import each other. A platform folder imports a feature only through its `index.ts`.
   - The Windows node must keep feature parity with the Linux node.
+- Each OS folder has `wiring.ts`, which creates the real parts of the machine. Code that touches the machine requires them: no fallback, no `NODE_ENV` test. Tests use `testDriver` and `server/test/fakessh.ts`; the lint refuses test imports of real builders and runners (`eslint.config.js`, `REAL_MACHINE`).
 - A new piece that differs by OS: an interface in the feature, one file in each OS folder, a field in `PlatformDriver`.
 - `server/test/` tests, `*.test.ts`, plain bun test. They use the same folder layout as `server/src/`.
   - Windows tests end in `.win.test.ts`. The `test:win` script lists them.

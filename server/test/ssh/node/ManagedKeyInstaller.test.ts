@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HttpError } from "../../../src/shared/HttpError";
-import { AccountQueue } from "../../../src/ssh/node/AccountQueue";
+import { KeyedQueue } from "../../../src/shared/KeyedQueue";
 import {
   DEAUTHORIZE_TIMEOUT_MS,
   ManagedKeyError,
@@ -40,62 +40,6 @@ function gate(): { promise: Promise<void>; open: () => void } {
   return { promise, open };
 }
 
-describe("AccountQueue", () => {
-  test("work of one account runs one after the other", async () => {
-    const queue = new AccountQueue();
-    const order: string[] = [];
-    const held = gate();
-
-    const first = queue.run("alice", async () => {
-      order.push("a start");
-      await held.promise;
-      order.push("a end");
-    });
-    const second = queue.run("alice", () => {
-      order.push("b");
-      return Promise.resolve();
-    });
-    await settle();
-    expect(order).toEqual(["a start"]);
-
-    held.open();
-    await Promise.all([first, second]);
-    expect(order).toEqual(["a start", "a end", "b"]);
-  });
-
-  test("a failure goes to its caller and does not stop the next work", async () => {
-    const queue = new AccountQueue();
-    const failed = queue.run("alice", () => Promise.reject(new Error("boom")));
-    const next = queue.run("alice", () => Promise.resolve("ok"));
-
-    expect((await refusal(failed)).message).toContain("boom");
-    expect(await next).toBe("ok");
-  });
-
-  test("accounts do not wait for each other", async () => {
-    const queue = new AccountQueue();
-    const held = gate();
-    const slow = queue.run("alice", () => held.promise);
-
-    expect(await queue.run("bob", () => Promise.resolve("bob done"))).toBe("bob done");
-    held.open();
-    await slow;
-  });
-
-  test("the account is no longer busy when its last work ends", async () => {
-    const queue = new AccountQueue();
-    const held = gate();
-    const run = queue.run("alice", () => held.promise);
-    expect(queue.isBusy("alice")).toBe(true);
-
-    held.open();
-    await run;
-    // The cleanup runs a tick after the work.
-    await settle();
-    expect(queue.isBusy("alice")).toBe(false);
-  });
-});
-
 describe("ManagedKeyInstaller", () => {
   let dir: string;
   let calls: { account: string; script: Script; timeoutMs: number | undefined }[];
@@ -113,7 +57,8 @@ describe("ManagedKeyInstaller", () => {
     return readsAnswer();
   };
 
-  const installer = (hostKeyFile = join(dir, "host.pub")) => new ManagedKeyInstaller({ runAs, hostKeyFile, sshdReads });
+  const installer = (hostKeyFile = join(dir, "host.pub")) =>
+    new ManagedKeyInstaller({ queue: new KeyedQueue(), runAs, hostKeyFile, sshdReads });
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "managedkeys-"));
@@ -187,7 +132,12 @@ describe("ManagedKeyInstaller", () => {
       return { code: 0, stderr: "", stdout: "removed" };
     };
 
-    const queued = new ManagedKeyInstaller({ runAs: slow, hostKeyFile: join(dir, "host.pub"), sshdReads });
+    const queued = new ManagedKeyInstaller({
+      queue: new KeyedQueue(),
+      runAs: slow,
+      hostKeyFile: join(dir, "host.pub"),
+      sshdReads,
+    });
 
     const first = queued.authorize({ account: "alice", systemType: "linux", line: LINE });
     const second = queued.deauthorize({ account: "alice", systemType: "linux", key: KEY, id: "web1" });
@@ -385,7 +335,12 @@ describe("ManagedKeyInstaller", () => {
       return Promise.resolve("passed");
     };
 
-    const queued = new ManagedKeyInstaller({ runAs: slow, hostKeyFile: join(dir, "host.pub"), sshdReads: checking });
+    const queued = new ManagedKeyInstaller({
+      queue: new KeyedQueue(),
+      runAs: slow,
+      hostKeyFile: join(dir, "host.pub"),
+      sshdReads: checking,
+    });
     const first = queued.deauthorize({ account: "alice", systemType: "linux", key: KEY, id: "web1" });
     const second = queued.authorize({
       account: "alice",

@@ -11,13 +11,14 @@ import { withDirOwner } from "./asuser";
 import { LinuxBackground } from "./LinuxBackground";
 import { LinuxInstances } from "./LinuxInstances";
 import { resolveDirOwner } from "./owner";
-import { createLinuxSsh } from "./ssh";
 import { clientsOf, createServiceUpdater } from "./update";
 import { realUpdateEnv } from "./updateenv";
+import { createLinuxSsh } from "./wiring";
 
 export { LINUX_CONFIG_DEFAULTS } from "./config";
 export { elevateMain } from "./elevatecommand";
 export { sshdDropinMain } from "./sshdcommand";
+export { realElevateInstaller, realSshdDropin } from "./wiring";
 
 /**
  * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring. Building it reads no

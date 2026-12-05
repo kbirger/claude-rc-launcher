@@ -167,3 +167,14 @@ export function pipeTransport(options: PipeTransportOptions): AgentTransport {
     },
   };
 }
+
+/** The pipes of a node: one control pipe, and one pipe for the agent of each grant. `sid` is read at each use. */
+export function sshPipes(sid: () => string): {
+  control: () => AgentTransport;
+  agent: (grantId: string) => AgentTransport;
+} {
+  return {
+    control: () => pipeTransport({ name: newPipeName("control"), sid: sid() }),
+    agent: (_grantId: string) => pipeTransport({ name: newPipeName("agent"), sid: sid() }),
+  };
+}

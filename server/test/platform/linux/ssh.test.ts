@@ -8,10 +8,11 @@ import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instance, Instances } from "../../../src/instances/types";
-import { accountIdentity, createLinuxSsh, removeGrantFiles } from "../../../src/platform/linux/ssh";
+import { accountIdentity, removeGrantFiles } from "../../../src/platform/linux/ssh";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
+import { fakeLinuxSsh } from "../../fakessh";
 import { FakeSshd } from "../../ssh/node/fakesshd";
 import { defined, noSkill, rejection } from "../../support";
 import { testNodeApp } from "../../wiring";
@@ -97,10 +98,10 @@ function fakeInstances(initial: Instance[]) {
 
 function build(
   initial: Instance[],
-  extra: Partial<Parameters<typeof createLinuxSsh>[0]> = {},
-): { ssh: ReturnType<typeof createLinuxSsh>; state: ReturnType<typeof fakeInstances>["state"] } {
+  extra: Partial<Parameters<typeof fakeLinuxSsh>[0]> = {},
+): { ssh: ReturnType<typeof fakeLinuxSsh>; state: ReturnType<typeof fakeInstances>["state"] } {
   const fake = fakeInstances(initial);
-  const ssh = createLinuxSsh({
+  const ssh = fakeLinuxSsh({
     cfg,
     instances: fake.instances,
     events: new NodeEvents(),
@@ -350,14 +351,6 @@ describe("the SSH parts of a node on Linux", () => {
     const { ssh } = build([]);
     expect(Reflect.get(ssh.instances, "pause")).toBeUndefined();
     expect(typeof ssh.instances.list).toBe("function");
-  });
-});
-
-describe("the folder guard under test", () => {
-  test("createLinuxSsh without a dir on Linux is refused, so that the live folder is never touched", () => {
-    expect(() => createLinuxSsh({ cfg, instances: fakeInstances([]).instances, events: new NodeEvents() })).toThrow(
-      "needs a dir under test",
-    );
   });
 });
 
@@ -639,7 +632,7 @@ describe("the skill of the node", () => {
   test("install_skill = false deploys nothing", async () => {
     const calls: string[] = [];
     const fake = fakeInstances([instance(ID1, false, "alice")]);
-    const ssh = createLinuxSsh({
+    const ssh = fakeLinuxSsh({
       cfg: { ...cfg, installSkill: false },
       instances: fake.instances,
       events: new NodeEvents(),
@@ -660,7 +653,7 @@ describe("the skill of the node", () => {
   test("a node user scope deploys for the home of the node user", async () => {
     const calls: { name: string; home: string; uid?: number }[] = [];
     const fake = fakeInstances([]);
-    const ssh = createLinuxSsh({
+    const ssh = fakeLinuxSsh({
       cfg: { ...cfg, scope: "user", serviceHome: "/home/me", servicePath: "/bin" },
       instances: fake.instances,
       events: new NodeEvents(),
@@ -690,12 +683,6 @@ describe("the skill of the node", () => {
     await ssh.skillsSettled();
     expect(calls.sort()).toEqual(["ssh-access:alice", "ssh-access:svc", "sudo-access:alice"]);
     await ssh.stop();
-  });
-
-  test("under test the default deployer is refused, so that no test writes into a real home", () => {
-    expect(() =>
-      createLinuxSsh({ cfg, instances: fakeInstances([]).instances, events: new NodeEvents(), dir }),
-    ).toThrow("needs a deploySkill under test");
   });
 });
 
@@ -810,7 +797,7 @@ describe("the sshd check at the start of a node", () => {
     await ssh.stop();
   });
 
-  test("under test without sshd the start checks nothing", async () => {
+  test("without sshd the start checks nothing", async () => {
     const { ssh } = build([]);
     await ssh.start();
     await ssh.sshdSettled();

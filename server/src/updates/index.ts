@@ -4,6 +4,7 @@ export type { LatestRelease } from "./latest";
 export { downloadAsset, installWithBackup, RELEASE_TAG_RE, ReleaseError, restorePrevious, sha256 } from "./release";
 export type { ReleaseIo } from "./release";
 export { parseUpdateRequest } from "./requests";
+export { SingleRunUpdater } from "./SingleRunUpdater";
 export type { UpdateTracker } from "./tracker";
 export { UpdateReporter } from "./UpdateReporter";
 export { CLIENT, createClientVersions, oneUpdater, parseVersion, UpdateRefused } from "./updater";

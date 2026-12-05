@@ -9,11 +9,11 @@ import { localSsh } from "../../../src/dependency-injection/sshnode";
 import type { HostClient } from "../../../src/hosts/client";
 import { sshHostClient, startHub } from "../../../src/hubmain";
 import type { Instance } from "../../../src/instances/types";
-import { createLinuxSsh } from "../../../src/platform/linux/ssh";
 import { DEFAULT_ROLES } from "../../../src/roles";
 import { identitiesAnswer, publicKeyBlob } from "../../../src/ssh/agentproto";
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { TargetStore } from "../../../src/ssh/TargetStore";
+import { fakeLinuxSsh } from "../../fakessh";
 import { defined, noSkill } from "../../support";
 import { testDriver } from "../../testdriver";
 
@@ -328,7 +328,7 @@ describe("SSH for the hub-local host", () => {
       rmSync(root, { recursive: true, force: true });
     });
     const local = localSsh({
-      nodeSsh: createLinuxSsh,
+      nodeSsh: fakeLinuxSsh,
       cfg: { scope: "user" } as Config,
       instances: { list: () => Promise.resolve([]) } as never,
       events: new NodeEvents(),
@@ -429,19 +429,5 @@ describe("SSH for the hub-local host", () => {
       () => "refused",
     );
     expect(outcome).toBe("refused");
-  });
-
-  test("startHub without sshDir is refused under test, so that the live folder is never touched", async () => {
-    const { NodeEvents } = await import("../../../src/hosts/NodeEvents");
-    const { onError } = await import("../../../src/app");
-    expect(() =>
-      localSsh({
-        nodeSsh: createLinuxSsh,
-        cfg: {} as Config,
-        instances: {} as never,
-        events: new NodeEvents(),
-        onError,
-      }),
-    ).toThrow("needs a dir under test");
   });
 });

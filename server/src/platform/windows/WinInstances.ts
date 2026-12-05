@@ -2,7 +2,7 @@ import { closeSync, mkdirSync, openSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
-  ChangeLock,
+  OperationGuard,
   isValidPatch,
   PROBE_INTERVAL_MS,
   REFUSED_EXIT_CODE,
@@ -89,6 +89,8 @@ export interface WinDeps {
   resolvePath: (path: string, roots: string[]) => Promise<string>;
   trust: TrustStore;
   restartDelayMs: number;
+  /** One operation at a time for each instance. */
+  guard: OperationGuard;
   /** Tells if a folder is a git repository. `undefined` means it is not one. */
   repoKind: (dir: string) => Promise<RepoKind | undefined>;
 }
@@ -248,8 +250,6 @@ const sleepUnref = (ms: number) =>
 
 export class WinInstances implements Instances {
   private entries = new Map<string, Entry>();
-  private inflight = new Set<string>();
-  private changes = new ChangeLock();
   /** The last save of the state file. Saves run one after another, so two saves never share the .tmp file. */
   private saving: Promise<void> = Promise.resolve();
   private deps: WinDeps;
@@ -267,6 +267,7 @@ export class WinInstances implements Instances {
       trust: windowsTrust(),
       restartDelayMs: 10_000,
       repoKind,
+      guard: new OperationGuard(),
       ...deps,
     };
     if (o.serviceIsAdmin && !this.deps.spawnRestricted) throw new Error("serviceIsAdmin needs spawnRestricted");
@@ -490,15 +491,15 @@ export class WinInstances implements Instances {
     settings?: SettingsPatch;
   }): Promise<Instance> {
     const base = await this.planStart(input);
-    if (this.inflight.has(base.id) || this.entries.has(base.id)) throw this.conflict(base);
-    this.inflight.add(base.id);
+    if (this.deps.guard.isBusy(base.id) || this.entries.has(base.id)) throw this.conflict(base);
+    const release = this.deps.guard.begin(base.id);
 
     try {
       // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
       await this.ensureTrusted(base, input.addTrust);
       return await this.launch(base);
     } finally {
-      this.inflight.delete(base.id);
+      release();
     }
   }
 
@@ -633,9 +634,9 @@ export class WinInstances implements Instances {
   }
 
   async stop(id: string): Promise<void> {
-    if (this.inflight.has(id)) throw new HttpError(409, "operation in progress");
+    this.deps.guard.requireIdle(id);
     const entry = this.requireEntry(id);
-    this.inflight.add(id);
+    const release = this.deps.guard.begin(id);
 
     try {
       entry.stopping = true;
@@ -659,7 +660,7 @@ export class WinInstances implements Instances {
         throw new HttpError(500, `failed to save the instance list: ${messageOf(err)}`);
       }
     } finally {
-      this.inflight.delete(id);
+      release();
     }
   }
 
@@ -700,16 +701,16 @@ export class WinInstances implements Instances {
   }
 
   async restart(id: string): Promise<void> {
-    if (this.inflight.has(id)) throw new HttpError(409, "operation in progress");
+    this.deps.guard.requireIdle(id);
     const entry = this.requireEntry(id);
-    this.inflight.add(id);
+    const release = this.deps.guard.begin(id);
 
     try {
       await this.respawnNow(entry);
     } catch (err) {
       throw new HttpError(500, `failed to restart ${id}: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      this.inflight.delete(id);
+      release();
     }
   }
 
@@ -751,22 +752,13 @@ export class WinInstances implements Instances {
 
   async update(id: string, patch: SettingsPatch): Promise<UpdateResult> {
     if (typeof id !== "string" || !ID_RE.test(id)) throw new HttpError(404, "instance not found");
-    // The two checks come before the first await, so two calls at the same time cannot both pass.
-    const release = this.changes.tryLock(id);
-    if (!release) throw new HttpError(409, "change in progress");
-
-    if (this.inflight.has(id)) {
-      release();
-      throw new HttpError(409, "operation in progress");
-    }
-
-    // While the change runs, stop, restart and start of this folder get 409.
-    this.inflight.add(id);
+    // The guard answers before the first await, so two calls at the same time cannot both pass. While the change runs,
+    // stop, restart and start of this folder get 409.
+    const release = this.deps.guard.beginChange(id);
 
     try {
       return await this.changeSettings(id, patch);
     } finally {
-      this.inflight.delete(id);
       release();
     }
   }

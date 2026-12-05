@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { KeyedQueue } from "../shared/KeyedQueue";
 import { createLocalSsh } from "../ssh/api/local";
 import type { LocalSsh, LocalSshOptions } from "../ssh/api/local";
 import { sshManagedApi, sshNodeApi, unsupportedSshApi } from "../ssh/api/node";
@@ -29,7 +30,9 @@ export function sshGrantRouter(options: SshNodeOptions) {
 
 /** The managed target routes. They have no defaults: the wiring of the platform gives each part. */
 export function sshManagedRouter({ runAs, hostKeyFile, sshdReads }: SshManagedRoutes) {
-  return sshManagedApi({ installer: new ManagedKeyInstaller({ runAs, hostKeyFile, sshdReads }) });
+  return sshManagedApi({
+    installer: new ManagedKeyInstaller({ runAs, hostKeyFile, sshdReads, queue: new KeyedQueue() }),
+  });
 }
 
 /** The routes under `/ssh` of a node, also of the host `local` of a hub. */

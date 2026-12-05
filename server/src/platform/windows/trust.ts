@@ -3,6 +3,7 @@ import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import type { TrustOwner, TrustStore } from "../../instances";
 import { HttpError } from "../../shared/HttpError";
+import { KeyedQueue } from "../../shared/KeyedQueue";
 import { hasOwn } from "../../shared/requests";
 
 /**
@@ -69,18 +70,8 @@ async function readDoc(file: string): Promise<ReadResult> {
 }
 
 export function windowsTrust(): TrustStore {
-  const queues = new Map<string, Promise<unknown>>();
-
   // One add at a time per home, so two parallel read-modify-write cycles cannot lose an update.
-  function serial<Value>(home: string, job: () => Promise<Value>): Promise<Value> {
-    const run = (queues.get(home) ?? Promise.resolve()).then(job, job);
-    const tail = run.catch(() => {});
-    queues.set(home, tail);
-    void tail.then(() => {
-      if (queues.get(home) === tail) queues.delete(home);
-    });
-    return run;
-  }
+  const queue = new KeyedQueue();
 
   async function addOne(user: TrustOwner, absPath: string): Promise<void> {
     const file = join(user.home, ".claude.json");
@@ -112,6 +103,6 @@ export function windowsTrust(): TrustStore {
       const doc = readResult.kind === "ok" ? readResult.doc : null;
       return (absPath) => isTrustedWin(doc, absPath);
     },
-    add: (user, absPath) => serial(user.home, () => addOne(user, absPath)),
+    add: (user, absPath) => queue.run(user.home, () => addOne(user, absPath)),
   };
 }

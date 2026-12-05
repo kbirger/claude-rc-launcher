@@ -1,7 +1,7 @@
 import type { AuthentikBlueprintSettings } from "../../config";
 import type { RunResult } from "../../shared/runner";
-import { RELEASE_TAG_RE, UpdateReporter, UpdateRefused } from "../../updates";
-import type { ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
+import { SingleRunUpdater, UpdateRefused } from "../../updates";
+import type { ReleaseIo, Updater, UpdateHooks } from "../../updates";
 import type { BlueprintIo } from "./authentikupdate";
 import { clientsOf, findClients } from "./clientsearch";
 import type { FindClientsInput } from "./clientsearch";
@@ -40,8 +40,6 @@ export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered
   blueprintIo?: BlueprintIo;
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 function refuseUnlessInstalled(env: UpdateEnv): void {
   if (env.platform !== "linux")
     throw new UpdateRefused(409, `the update works on Linux with systemd only (this is ${env.platform})`);
@@ -64,44 +62,12 @@ function refuseUnlessInstalled(env: UpdateEnv): void {
  * service binary is started by the watchdog, which restarts the service and rolls it back if it does not stay
  * active. Throws UpdateRefused for a request it does not take. Every other failure is a report with status `failed`.
  */
-export function createServiceUpdater(
-  env: UpdateEnv,
-  hooks: UpdateHooks = {},
-): { run(release?: string): Promise<UpdateReport> } {
-  const reporter = new UpdateReporter(hooks);
-  let busy = false;
-
-  /** Runs one update. A failure that is no refusal is reported to the hooks, and thrown again. */
-  const runUpdate = async (release: string | undefined): Promise<UpdateReport> => {
-    try {
-      return await new ServiceUpdateRun(env, reporter, release).execute();
-    } catch (error) {
-      if (!(error instanceof UpdateRefused)) {
-        reporter.step({ step: "failed", detail: message(error) });
-        reporter.log(message(error));
-      }
-
-      throw error;
-    }
-  };
-
-  return {
-    async run(release) {
-      if (release !== undefined && !RELEASE_TAG_RE.test(release))
-        throw new UpdateRefused(400, "release must be a version tag such as v1.2.3");
-      if (busy) throw new UpdateRefused(409, "another update is running on this machine");
-      busy = true;
-      let keepLock = false;
-
-      try {
-        refuseUnlessInstalled(env);
-        const report = await runUpdate(release);
-        // The service restarts soon. A second run before that would overwrite the .prev backup with the new binary.
-        keepLock = report.status === "restarting";
-        return report;
-      } finally {
-        if (!keepLock) busy = false;
-      }
+export function createServiceUpdater(env: UpdateEnv, hooks: UpdateHooks = {}): Updater {
+  return new SingleRunUpdater({
+    hooks,
+    refuseUnlessInstalled: () => {
+      refuseUnlessInstalled(env);
     },
-  };
+    execute: (reporter, release) => new ServiceUpdateRun(env, reporter, release).execute(),
+  });
 }

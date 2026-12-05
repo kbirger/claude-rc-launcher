@@ -5,6 +5,7 @@ import { lstat, open, realpath, rename, rm } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { HostPlatform } from "./HostPlatform";
+import { KeyedQueue } from "./KeyedQueue";
 
 /** Larger than any real settings file. A bigger file is refused, not read. */
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -189,17 +190,7 @@ export interface WriteOpts {
 }
 
 // One write at a time per real path, so a hash check and the rename that follows it cannot interleave.
-const queues = new Map<string, Promise<unknown>>();
-
-function serial<Value>(key: string, job: () => Promise<Value>): Promise<Value> {
-  const run = (queues.get(key) ?? Promise.resolve()).then(job, job);
-  const tail = run.catch(() => {});
-  queues.set(key, tail);
-  void tail.then(() => {
-    if (queues.get(key) === tail) queues.delete(key);
-  });
-  return run;
-}
+const queue = new KeyedQueue();
 
 const processIsRoot = (): boolean => process.getuid?.() === 0;
 
@@ -304,5 +295,5 @@ export async function writeUserFile(
     throw new FileRefused("the owner of the file is not known");
 
   const key = await queueKey(file, writeOpts.follow);
-  return serial(key, () => replaceFile(file, bytes, key, writeOpts));
+  return queue.run(key, () => replaceFile(file, bytes, key, writeOpts));
 }

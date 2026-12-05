@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline/promises";
+import { LinuxSshdMachine, spawnSshdTool } from "../../server/src/platform/linux/LinuxSshdMachine";
 import { VERSION } from "../../server/src/shared/version";
+import { SshdDropin } from "../../server/src/ssh";
 import { parseCli } from "./args";
 import type { Flags } from "./args";
 import type { CommandContext, Env, Io } from "./context";
@@ -105,6 +107,7 @@ export function defaultEnv(): Env {
   return {
     credsFile: credsPath(),
     open: openBrowser,
+    sshdDropin: new SshdDropin(new LinuxSshdMachine({ run: spawnSshdTool }), { command: "claude-rc node sshd" }),
     async readLine(prompt, signal) {
       const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
 
@@ -152,7 +155,7 @@ function printInfo(command: string[], flags: Flags, io: Io): boolean {
   return false;
 }
 
-export async function main(argv: string[], io: Io, env: Env = defaultEnv()): Promise<number> {
+export async function main(argv: string[], io: Io, env: Env): Promise<number> {
   try {
     // `sudo` takes the command after `--` as it is, so it reads its own arguments. It needs no login and no hub.
     if (argv[0] === "sudo") return await sudoCommand(argv.slice(1), defaultSudoDeps(env.environ ?? process.env, io));
@@ -173,13 +176,17 @@ export async function main(argv: string[], io: Io, env: Env = defaultEnv()): Pro
 if (import.meta.main) {
   // eslint-disable-next-line n/no-process-exit -- the entry point ends the process with an exit code
   process.exit(
-    await main(process.argv.slice(2), {
-      out: (line) => {
-        console.log(line);
+    await main(
+      process.argv.slice(2),
+      {
+        out: (line) => {
+          console.log(line);
+        },
+        err: (line) => {
+          console.error(line);
+        },
       },
-      err: (line) => {
-        console.error(line);
-      },
-    }),
+      defaultEnv(),
+    ),
   );
 }

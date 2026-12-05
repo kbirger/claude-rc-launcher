@@ -16,8 +16,8 @@ const COMMAND_TIMEOUT_MS = 30_000;
 const NEW_FILE = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
 
 export interface LinuxSshdMachineOptions {
-  /** Runs one command. The default spawns it, and refuses to under test. */
-  run?: (cmd: string[]) => Promise<CommandResult>;
+  /** Runs one command. A platform wiring gives `spawnSshdTool`. */
+  run: (cmd: string[]) => Promise<CommandResult>;
   /** The path of the sshd binary. `undefined`: no sshd. */
   findSshd?: () => string | undefined;
   isRoot?: () => boolean;
@@ -25,14 +25,8 @@ export interface LinuxSshdMachineOptions {
 
 const codeOf = (error: unknown): unknown => (error as NodeJS.ErrnoException | undefined)?.code;
 
-/** A test must never run the real sshd or systemctl: a reload changes the sshd of the machine. */
-function defaultRun(cmd: string[]): Promise<CommandResult> {
-  if (process.env.NODE_ENV === "test") {
-    return Promise.reject(
-      new Error(`${cmd[0] ?? "a command"} does not run under test: inject run in LinuxSshdMachine`),
-    );
-  }
-
+/** The real runner. Only a platform wiring gives it: a command changes the machine. */
+export function spawnSshdTool(cmd: string[]): Promise<CommandResult> {
   return runCommand(cmd, COMMAND_TIMEOUT_MS);
 }
 
@@ -46,8 +40,8 @@ export class LinuxSshdMachine implements SshdMachine {
   private readonly findSshd: () => string | undefined;
   private readonly root: () => boolean;
 
-  constructor(options: LinuxSshdMachineOptions = {}) {
-    this.run = options.run ?? defaultRun;
+  constructor(options: LinuxSshdMachineOptions) {
+    this.run = options.run;
     this.findSshd = options.findSshd ?? defaultFindSshd;
     this.root = options.isRoot ?? (() => process.getuid?.() === 0);
   }
