@@ -9,6 +9,7 @@
   import ExternalLink from "~icons/tabler/external-link";
   import GitBranch from "~icons/tabler/git-branch";
   import WorktreeIcon from "~icons/codicon/worktree-compact";
+  import { formatMemory } from "../../shared/memory";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
@@ -262,6 +263,10 @@
           <span class="font-mono text-xs">{summary.id.slice(0, 8)}</span>
           <span aria-hidden="true">·</span>
           <span>{ago(summary.lastActiveAt, now)}</span>
+          {#if summary.memory !== undefined}
+            <span aria-hidden="true">·</span>
+            <span data-session-memory>{formatMemory(summary.memory)}</span>
+          {/if}
         </div>
         {#if summary.branch || wt}
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">

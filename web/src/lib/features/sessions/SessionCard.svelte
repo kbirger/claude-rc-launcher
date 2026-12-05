@@ -7,6 +7,7 @@
   import Play from "~icons/tabler/player-play";
   import Restart from "~icons/tabler/rotate-clockwise";
   import Stop from "~icons/tabler/player-stop";
+  import { formatMemory } from "../../shared/memory";
   import { Button } from "#lib/components/ui/button/index.js";
   import EntityCard, { type OverflowItem } from "#lib/components/EntityCard.svelte";
   import * as Popover from "#lib/components/ui/popover/index.js";
@@ -128,6 +129,9 @@
         {part}
       </span>
     {/each}
+    {#if session.memory !== undefined}
+      <span class="max-w-full min-w-0 truncate" data-session-memory>{formatMemory(session.memory)}</span>
+    {/if}
     <!-- A full-width box: the work tree icon and the branch have their own line. The list shows no work tree name. -->
     {#if wt || branch}
       <span class="flex w-full min-w-0 items-center gap-1" data-session-git>

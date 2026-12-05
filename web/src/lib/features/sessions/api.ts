@@ -11,6 +11,8 @@ export type Session = {
   branch?: string;
   startedAt: string;
   lastActiveAt: string;
+  /** Bytes of memory of the process tree. Only on a running session; missing on an old node. */
+  memory?: number;
   live?: { status?: string; remoteControl: boolean; background?: true };
   origin?: SessionOrigin;
   /** The session can be reached through Remote Control (also while it is not running). */

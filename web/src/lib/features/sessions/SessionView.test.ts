@@ -70,6 +70,16 @@ test("SessionView finds the session in the all-sessions cache by host, instance 
   expect(item.querySelector("h2")!.textContent).toBe("the one");
 });
 
+test("SessionView shows the memory of the session in the header, and none without it", () => {
+  const hosts: AllSessions["hosts"] = [{ id: "h", name: "box", status: "ok" }];
+  const withMemory = show({ sessions: [{ ...row("s1", "h", "i", "the one"), memory: 314572800 }], hosts });
+  expect(withMemory.querySelector("header [data-session-memory]")?.textContent?.trim()).toBe("300 MB");
+  document.body.innerHTML = "";
+  const without = show({ sessions: [row("s1", "h", "i", "the one")], hosts });
+  expect(without.querySelector("header")).not.toBeNull();
+  expect(without.querySelector("[data-session-memory]")).toBeNull();
+});
+
 test("SessionView opens the stream at mount and releases it at unmount", () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   show({ sessions: [], hosts: [] }, client);

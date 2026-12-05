@@ -122,6 +122,15 @@ test("a row shows a branch icon before a real branch name, and none for a detach
   expect(marks[0]!.textContent?.trim()).toBe("feat/x");
 });
 
+test("a row with memory shows it in the detail line, and a row without memory shows none", () => {
+  const view = show({
+    sessions: [row("a", "local", { memory: 314572800 }), row("b", "local")],
+    hosts: [status("local", "ok")],
+  });
+  const marks = [...view.querySelectorAll("[data-session-memory]")];
+  expect(marks.map((mark) => mark.textContent?.trim())).toEqual(["300 MB"]);
+});
+
 test("a long branch name stays on one line with an ellipsis, and the full name is the tooltip", () => {
   const branch = "worktree-bridge-cse_01Tgv7uxDju1TySYBFyK3ZMd-with-a-very-long-name";
   const view = show({ sessions: [row("a", "local", { branch })], hosts: [status("local", "ok")] });
