@@ -49,7 +49,7 @@ The root is the process of the newest live file of the session. The tree is the 
 
 Linux: the root and each descendant must run as the user of the instance. Do not skip processes in an instance unit cgroup, as `processAnon` does today, because server sessions live there. Memory is `RssAnon`.
 
-Windows: the start time of the root must match `procStart` of the live file. A child that is older than its parent is a reused process id, so skip it. Memory is private bytes.
+Windows: each process must belong to the user of the node. The restricted and admin instances of a node are the same user, so this check does not separate them. The start time of the root must match `procStart` of the live file. A child that is older than its parent is a reused process id, so skip it. Memory is private bytes.
 
 Each platform gives one reader that returns a flat list of `{ pid, ppid, name, target?, bytes }` for a root. The session total and the dialog both use it, so they agree. One read of the process table serves all sessions of one sample.
 
@@ -57,9 +57,9 @@ The reader is an interface in `sessions/`, with one file in each OS folder and a
 
 ### The label
 
-`name` is the name of the executable. `target` says what a launcher runs. Only launchers have one: `node`, `bun`, `bunx`, `deno`, `npx`, `python`, `python3`, `uv`, `uvx`, `sh`, `bash`, `pwsh`, `powershell`. All other programs show the name only.
+`name` is the name of the program, as its first argument gives it. `target` says what a launcher runs. Only launchers have one: `node`, `bun`, `bunx`, `deno`, `npm`, `npx`, `python`, `python3`, `uv`, `uvx`, `sh`, `bash`, `pwsh`, `powershell`. All other programs show the name only.
 
-The target is the first argument that is not an option and not a subcommand (`run`, `exec`, `x`, `tool`). There is no target if an inline code option comes first (`-c`, `-e`, `-p`, `-Command`, `-EncodedCommand`). For `-m`, the target is the module. A path in `node_modules` becomes the package name. Another path becomes its last two parts. A URL loses its user, query and fragment. The target is cut to 80 characters.
+The target is the first argument that is not an option and not a subcommand (`run`, `exec`, `x`, `tool`, `uvx`). There is no target if an inline code option comes first for that launcher (for example `-c` of a shell or `-e` of node). For `-m`, the target is the module. A path in a `bin` folder becomes the program name. A path in `node_modules` becomes the package name. Another path becomes its last two parts. A URL loses its user, query and fragment. The target is cut to 80 characters.
 
 This lowers the risk of showing a secret, but it cannot remove it. An unknown option that takes a value can put that value in the target. Therefore, if an option without `=` is not in a short list of known flags (`-y`, `--yes`, `-u`, `-q`), the argument after it is skipped. A missing target is better than a leaked value.
 

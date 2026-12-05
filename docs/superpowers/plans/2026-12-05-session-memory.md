@@ -47,35 +47,50 @@ export interface ProcessReader {
   read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<number, ProcessRow[]>>;
 }
 // target.ts
-export function targetOf(name: string, argv: readonly string[]): string | undefined; // argv[0] is the program
+export function labelOf(comm: string, argv: readonly string[]): { name: string; target?: string };
 ```
 
-Rule, in this order:
-- Only these names have a target (compare in lower case without `.exe`): `node bun bunx deno npx python python3 uv uvx sh bash pwsh powershell`.
-- Walk `argv.slice(1)`. `-c`, `-e`, `-p`, `-Command`, `-EncodedCommand` (any case for the last two): no target. `-m`: the next argument is the target.
-- `-y`, `--yes`, `-u`, `-q` and each option that holds `=`: skip. Any other option: skip it and the next argument.
-- `run`, `exec`, `x`, `tool`: skip.
-- The first argument left is the candidate. If it holds `=` and is not a URL, no target.
-- Shape: a URL loses user, password, query and fragment. A path with `node_modules/` becomes the package name after the last one (two parts for `@scope`). Another path (`/` or `\`) becomes its last two parts. Cut to 80.
+These rules come from real processes on aihub (2026-12-05).
 
-- [ ] **Step 1:** Write the test as a table:
+Name:
+- If `argv[0]` starts with `npm `, npm replaced its title: split `argv[0]` at spaces, drop empty parts, and use that as `argv`.
+- The name is the last path part of `argv[0]` without `.exe`. With no `argv`, it is `comm` (on Linux, `comm` of node is `node-MainThread`).
+- A path that holds `/claude/versions/` gives the name `claude`.
+
+Target:
+- Only these launchers have one: `node bun bunx deno npm npx python python3 uv uvx sh bash pwsh powershell`. Compare in lower case. `python3.12` counts as `python3`.
+- A script that ends in `npm/bin/npx-cli.js` or `npm/bin/npm-cli.js` is part of the launcher: skip it and continue.
+- Inline code options give no target: `-c` (python, python3, sh, bash, pwsh, powershell), `-e` and `-p` (node, bun, deno), `-Command`, `-EncodedCommand`, `-e` (pwsh, powershell, any case).
+- `-m` (python, python3): the next argument is the target.
+- `-y`, `--yes`, `-u`, `-q` and each option that holds `=`: skip. Any other option: skip it and the next argument.
+- `run`, `exec`, `x`, `tool`, `uvx`: skip.
+- The first argument left is the candidate. An assignment (`^[A-Za-z_][A-Za-z0-9_]*=` not followed by `=`) gives no target.
+- Shape: a URL loses user, password, query and fragment. A path with `node_modules/.bin/<x>` or `/bin/<x>` gives `<x>`. Another path with `node_modules/` gives the package name after the last one (two parts for `@scope`). Another path (`/` or `\`) gives its last two parts. Cut to 80.
+
+- [ ] **Step 1:** Write the test as a table. All secrets here are fake.
 
 ```ts
 test.each([
-  ["node", ["node", "/a/node_modules/@playwright/mcp/cli.js", "--api-key", "sk-1"], "@playwright/mcp"],
-  ["node", ["node", "-r", "dotenv", "/srv/app/server.js"], "app/server.js"],
-  ["node", ["node", "--key", "sk-1", "app.js"], "app.js"],
-  ["npx", ["npx", "-y", "some-mcp", "--token", "abc"], "some-mcp"],
-  ["python3", ["python3", "-m", "http.server"], "http.server"],
-  ["uv", ["uv", "tool", "run", "ruff"], "ruff"],
-  ["sh", ["sh", "-c", "curl -H 'Authorization: x'"], undefined],
-  ["sh", ["sh", "KEY=abc"], undefined],
-  ["bun", ["bun", "https://us:pw@host/x.js?t=1#f"], "https://host/x.js"],
-  ["node.exe", ["node.exe", "C:\\tools\\srv\\index.js"], "srv/index.js"],
-  ["git", ["git", "clone", "https://tok@host/r"], undefined],
-  ["node", ["node", "x".repeat(200)], "x".repeat(80)],
-])("%s %j", (name, argv, expected) => expect(targetOf(name, argv)).toBe(expected));
+  ["uv", "/root/.local/bin/uv tool uvx --from authentik-mcp==0.1.2 --with mcp<2.0 authentik-mcp --token FAKE", "uv", "authentik-mcp"],
+  ["uv", "uv tool uvx -p 3.13 --from git+https://github.com/o/serena serena start-mcp-server", "uv", "serena"],
+  ["uv", "uv tool uvx mcp-grafana==2.1.1 --disable-write", "uv", "mcp-grafana==2.1.1"],
+  ["python", "/c/v/bin/python /c/v/bin/authentik-mcp --token FAKE", "python", "authentik-mcp"],
+  ["node-MainThread", "node /root/.npm/_npx/ab/node_modules/.bin/svelte-mcp", "node", "svelte-mcp"],
+  ["node-MainThread", "node /usr/lib/node_modules/npm/bin/npx-cli.js -y some-mcp --token FAKE", "node", "some-mcp"],
+  ["node-MainThread", "node /a/node_modules/@playwright/mcp/cli.js --api-key FAKE", "node", "@playwright/mcp"],
+  ["node-MainThread", "node --key FAKE app.js", "node", "app.js"],
+  ["python3.12", "python3.12 -m http.server", "python3.12", "http.server"],
+  ["sh", "sh -c svelte-mcp", "sh", undefined],
+  ["sh", "sh KEY=FAKE", "sh", undefined],
+  ["git", "git clone https://tok@host/r", "git", undefined],
+  ["2.1.332", "/root/.local/share/claude/versions/2.1.332 --print", "claude", undefined],
+])("%s: %s", (comm, line, name, target) => {
+  const label = labelOf(comm, line.split(" "));
+  expect([label.name, label.target]).toEqual([name, target]);
+});
 ```
+
+Add three more tests: the npm title (`labelOf("npm exec @svelt", ["npm exec @sveltejs/mcp", "", ""])` gives `npm` and `@sveltejs/mcp`); `bun https://us:pw@host/x.js?t=1#f` gives `https://host/x.js`; a target of 200 characters is cut to 80.
 
 - [ ] **Step 2:** `bun test server/test/sessions/target.test.ts`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Keep each function under the complexity limit.
@@ -88,7 +103,7 @@ test.each([
 
 **Interfaces:** consumes Task 1. Produces `class LinuxProcessReader implements ProcessReader { constructor(reads: MemoryReads = procMemoryReads) }`.
 
-`name` is `/proc/<pid>/comm`. `argv` is `/proc/<pid>/cmdline` split at NUL, read only when `targets`. `bytes` is `RssAnon`. A process whose real uid is not `root.uid` is left out with its children. No `root.uid`: no entry. Do NOT call `processAnon`: it skips instance unit cgroups, where server sessions live.
+With `targets`, `name` and `target` come from `labelOf(comm, argv)`, where `argv` is `/proc/<pid>/cmdline` split at NUL. Without `targets`, `name` is `comm` and no `cmdline` is read. `bytes` is `RssAnon`. A process whose real uid is not `root.uid` is left out with its children. No `root.uid`: no entry. Do NOT call `processAnon`: it skips instance unit cgroups, where server sessions live.
 
 - [ ] **Step 1:** Tests with fake reads (copy the `proc()` helper style of `memory.test.ts`): `returns the tree with names, bytes and targets`; `counts a process inside an instance unit cgroup`; `gives no entry for a root of another user`; `leaves out a child of another user and its children`; `skips a process that goes away`; `ends on a parent loop`; `reads no cmdline without targets`.
 - [ ] **Step 2:** Run the file. Expected: FAIL.
@@ -105,9 +120,13 @@ test.each([
 - `commandline.ts`: `splitCommandLine(line: string): string[]` (the `CommandLineToArgvW` quote and backslash rules) and `readCommandLine(pid: number): Promise<string | undefined>` with `NtQueryInformationProcess` from `ntdll.dll`, class 60, handle with `PROCESS_QUERY_LIMITED_INFORMATION`. The buffer starts with a `UNICODE_STRING`: length u16 at 0, buffer pointer at 8; the text follows in the same buffer at offset 16. Call once for the needed length, then again. Load `bun:ffi` inside the function with `once`.
 - `class WinProcessReader implements ProcessReader { constructor(deps?: { snapshot: () => Promise<WinProcess[]>; commandLine: (pid: number) => Promise<string | undefined> }) }`.
 
+`name` is the exe name without `.exe`. `target` is `labelOf(name, argv).target`.
+
+Owner check: each process must belong to the user of the node. Add `ownerSid(pid: number): Promise<string | undefined>` (`OpenProcessToken`, `GetTokenInformation` with `TokenUser`; reuse what `platform/windows/token.ts` has) as a third dependency, and compare it with `ownerSid(process.pid)`. An unknown owner is refused. The restricted and admin instances of a Windows node are the same user, so this check does not separate them.
+
 Rules: the root counts only if `String(created) === root.procStart`. A child with `created` before its parent is skipped.
 
-- [ ] **Step 1:** Tests with a fake snapshot: tree and bytes; wrong or missing `procStart` gives no entry; older child skipped; parent loop ends; failed command line gives a name with no target; `splitCommandLine('"C:\\Program Files\\node.exe" a\\"b "c d"')` equals `["C:\\Program Files\\node.exe", 'a"b', "c d"]`.
+- [ ] **Step 1:** Tests with a fake snapshot: tree and bytes; wrong or missing `procStart` gives no entry; a root of another user gives no entry and a child of another user is left out; older child skipped; parent loop ends; failed command line gives a name with no target; `splitCommandLine('"C:\\Program Files\\node.exe" a\\"b "c d"')` equals `["C:\\Program Files\\node.exe", 'a"b', "c d"]`.
 - [ ] **Step 2:** Run the file. Expected: FAIL.
 - [ ] **Step 3:** Implement. Add the test file to `test:win`.
 - [ ] **Step 4:** Run it, `memory.win.test.ts` and `server/test/testwin.test.ts`. Expected: PASS.
@@ -115,7 +134,7 @@ Rules: the root counts only if `String(created) === root.procStart`. A child wit
 
 ### Task 4: Totals on the session rows
 
-**Files:** Create `server/src/shared/memoryMoved.ts`, `server/src/sessions/SessionMemory.ts`, `server/test/sessions/SessionMemory.test.ts`. Modify `sessions/live.ts`, `sessions/SessionCatalog.ts`, `sessions/SessionIndex.ts`, `instances/InstanceIndex.ts`, `platform/driver.ts`, both platform `index.ts`, `dependency-injection/{sessions,node,hub}.ts`, `server/test/wiring.ts`, and the existing `SessionIndex` tests file.
+**Files:** Create `server/src/shared/memorystep.ts`, `server/src/sessions/SessionMemory.ts`, `server/test/sessions/SessionMemory.test.ts`. Modify `sessions/live.ts`, `sessions/SessionCatalog.ts`, `sessions/SessionIndex.ts`, `instances/InstanceIndex.ts`, `platform/driver.ts`, both platform `index.ts`, `dependency-injection/{sessions,node,hub}.ts`, `server/test/wiring.ts`, and the existing `SessionIndex` tests file.
 
 **Interfaces:**
 - `memoryMoved(old: number | undefined, next: number | undefined, stepBytes = 16 * 1024 * 1024, part = 0.05): boolean`, moved out of `InstanceIndex.ts`.
@@ -130,7 +149,7 @@ Index rules: `setActive` stores the flag. `scanOnce` and `scanInstance` read tot
 - [ ] **Step 1:** Tests. `SessionMemory`: sums a tree; a refused root has no entry; a read over `timeoutMs` gives an empty map; a second call during a hung read starts no new read. `SessionIndex`: `reads no memory while not active`; `puts memory on running rows only`; `emits no event for a move of 15 MB`; `emits for 16 MB and 5 percent`; `drops memory when the live file is gone`.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement and wire.
-- [ ] **Step 4:** `bun run test:server` (or the server part of `bun run test`) and `bun run typecheck`. Expected: PASS.
+- [ ] **Step 4:** `bun test server` and `bun run typecheck`. Expected: PASS.
 - [ ] **Step 5:** Commit.
 
 ### Task 5: Watches on the node
@@ -181,12 +200,12 @@ export class ProcessTreeHub {
 ```
 
 - The first listener of a key beats at once and then every 20 s. The last release stops the timer and drops the stored sample.
-- Remote beat: `client.call("POST", "/api/process-watch", { json: { instance, session }, timeoutMs: 3000 })`. Status 404 gives `unsupported`, 429 `busy`. A thrown call changes nothing. Presence not `online` gives `offline` and no call; `online` again beats at once.
+- Remote beat: `client.call("POST", "/api/process-watch", { json: { instance, session }, timeoutMs: 3000 })`. Status 404 gives `unsupported`, 429 `busy`. A thrown call changes nothing. For a remote host, presence not `online` gives `offline` and no call; `online` again beats at once. `local` has no presence entry and is always online. Its `beat()` result `full` gives `busy`, as 429 does.
 - `set` ignores an unwatched key. A sample equal to the stored one except `scannedAt` is not sent.
 - `asProcesses(value: unknown): ProcessesPayload | undefined` in `eventPayloads.ts`; the router handles `processes`; `onProcesses?(host, payload)` in `NodeWatcherCallbacks`. The hub's own `ProcessWatches` emits into `set("local", ...)`.
 - `GET /api/process-trees/events?host=&instance=&session=`: 400 bad ids, 404 unknown host (`local` is known). Events named `tree` with a `TreeUpdate`; keepalive comment every 15 s; release on abort, once. Use `sseResponse` as `StoreStream` does. Mount in `mountHubStreams` only (not `/cli/api`). Add `"/process-trees/events"` to the `read` rows.
 
-- [ ] **Step 1:** Tests: one beat for two listeners; stops after the last release; status for 404, 429, offline; new listener gets the stored sample; no resend for a new `scannedAt` only; router passes a valid event and drops a bad one; route 400, 404, first event, release on abort; the existing route table test.
+- [ ] **Step 1:** Tests: one beat for two listeners; stops after the last release; status for 404, 429, offline; `local` is not offline and maps `full` to `busy`; new listener gets the stored sample; no resend for a new `scannedAt` only; router passes a valid event and drops a bad one; route 400, 404, first event, release on abort; the existing route table test.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement and wire; the hub lifecycle stops the hub part and the local watches.
 - [ ] **Step 4:** Run server tests, typecheck and lint. Expected: PASS.
