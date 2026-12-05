@@ -25,7 +25,6 @@ import { localSsh } from "../../src/dependency-injection/sshnode";
 import { NodeEvents } from "../../src/hosts/NodeEvents";
 import { startHub } from "../../src/hubmain";
 import type { Instance } from "../../src/instances/types";
-import { createLinuxSsh } from "../../src/platform/linux/ssh";
 import { DEFAULT_ROLES } from "../../src/roles";
 import { GrantStore } from "../../src/ssh/hub/GrantStore";
 import { SshKeyStore } from "../../src/ssh/hub/SshKeyStore";
@@ -33,6 +32,7 @@ import type { SshService } from "../../src/ssh/hub/SshService";
 import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
+import { fakeLinuxSsh } from "../fakessh";
 import { defined, noSkill } from "../support";
 import { testDriver } from "../testdriver";
 
@@ -571,7 +571,7 @@ describe("SSH maintenance with a real sshd", () => {
       } as never;
       const events = new NodeEvents();
       const local = localSsh({
-        nodeSsh: createLinuxSsh,
+        nodeSsh: fakeLinuxSsh,
         cfg,
         instances,
         events,
