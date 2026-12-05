@@ -18,3 +18,5 @@ export { BackgroundSessions } from "./BackgroundSessions";
 export { createBeatLoop } from "./beat";
 export type { HostList } from "./hostlist";
 export { WatchFlag } from "./WatchFlag";
+export type { ProcessReader, ProcessRow, SessionRoot } from "./processes";
+export { labelOf } from "./target";
