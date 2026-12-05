@@ -37,6 +37,7 @@ import hono from "eslint-plugin-hono";
 import prettier from "eslint-plugin-prettier/recommended";
 import globals from "globals";
 import tseslint from "typescript-eslint";
+import routes from "./scripts/eslint/routes.js";
 import serverLayout, { COMPOSITION_ROOT } from "./scripts/eslint/serverlayout.js";
 
 const PLATFORM_MESSAGE = "Read the platform through shared/HostPlatform.ts or shared/PathRules.ts.";
@@ -143,6 +144,12 @@ export default tseslint.config(
   {
     files: ["server/src/platform/**/*.ts"],
     rules: { "no-restricted-properties": "off", "no-restricted-imports": "off", "no-restricted-syntax": "off" },
+  },
+  // Route files only delegate. A warning for now: package.json caps the number of warnings.
+  {
+    files: ["server/src/**/api/**/*.ts", "server/src/app.ts"],
+    plugins: { routes },
+    rules: { "routes/no-inline-handler": "warn" },
   },
   // Explicit exceptions to the layout rules. Each one names the file and the reason.
   //
