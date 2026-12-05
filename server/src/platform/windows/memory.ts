@@ -5,6 +5,8 @@
 export interface WinProcess {
   pid: number;
   ppid: number;
+  /** The program file, such as `node.exe` (`szExeFile`). */
+  name: string;
   /** The creation time as a FILETIME. */
   created: bigint;
   privateBytes: number;
@@ -12,7 +14,9 @@ export interface WinProcess {
 
 const TH32CS_SNAPPROCESS = 2;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
-const ENTRY_BYTES = 568; // PROCESSENTRY32W: the pid at 8, the parent pid at 32
+const ENTRY_BYTES = 568; // PROCESSENTRY32W: the pid at 8, the parent pid at 32, szExeFile at 44
+const NAME_START = 44;
+const NAME_END = NAME_START + 520; // MAX_PATH UTF-16 units
 const COUNTERS_BYTES = 80; // PROCESS_MEMORY_COUNTERS_EX: PrivateUsage at 72
 const INVALID_HANDLE = 0xffffffffffffffffn;
 
@@ -23,7 +27,7 @@ export function once<Value>(load: () => Promise<Value>): () => Promise<Value> {
 }
 
 // One load for the life of the node: a load for each sample would keep growing.
-const kernel32 = once(async () => {
+export const kernel32 = once(async () => {
   const { dlopen, ptr } = await import("bun:ffi");
   const { symbols } = dlopen("kernel32.dll", {
     CreateToolhelp32Snapshot: { args: ["u32", "u32"], returns: "u64" },
@@ -56,6 +60,40 @@ function readProcess({ k32, ptr }: Kernel32, pid: number): { created: bigint; pr
   }
 }
 
+/** `szExeFile` of the entry, cut at the first NUL. */
+function exeName(entry: Buffer): string {
+  const text = entry.toString("utf16le", NAME_START, NAME_END);
+  const end = text.indexOf("\0");
+  return end === -1 ? text : text.slice(0, end);
+}
+
+/**
+ * Opens `pid` for queries and gives the handle to `use`, which must not keep it: the handle is closed when `use`
+ * returns. With `created`, the process must still have that creation time, so a pid that Windows gave out again gives
+ * undefined. Undefined too when the process cannot be opened.
+ */
+export async function withProcess<Value>(
+  pid: number,
+  created: bigint | undefined,
+  use: (handle: bigint) => Value | undefined,
+): Promise<Value | undefined> {
+  const { k32, ptr } = await kernel32();
+  const handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  if (!handle) return undefined;
+
+  try {
+    if (created !== undefined) {
+      const times = Buffer.alloc(32);
+      const timed = k32.GetProcessTimes(handle, ptr(times, 0), ptr(times, 8), ptr(times, 16), ptr(times, 24));
+      if (!timed || times.readBigUInt64LE(0) !== created) return undefined;
+    }
+
+    return use(handle);
+  } finally {
+    k32.CloseHandle(handle);
+  }
+}
+
 /** One snapshot of the processes that this account can open. A process that cannot be opened is left out. */
 export async function processSnapshot(): Promise<WinProcess[]> {
   const library = await kernel32();
@@ -71,7 +109,7 @@ export async function processSnapshot(): Promise<WinProcess[]> {
     for (let more = k32.Process32FirstW(snapshot, ptr(entry)); more; more = k32.Process32NextW(snapshot, ptr(entry))) {
       const pid = entry.readUInt32LE(8);
       const found = readProcess(library, pid);
-      if (found) out.push({ pid, ppid: entry.readUInt32LE(32), ...found });
+      if (found) out.push({ pid, ppid: entry.readUInt32LE(32), name: exeName(entry), ...found });
     }
   } finally {
     k32.CloseHandle(snapshot);

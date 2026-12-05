@@ -5,6 +5,7 @@ import type { WinProcess } from "../../../src/platform/windows/memory";
 const entry = (pid: number, ppid: number, created: bigint, privateBytes: number): WinProcess => ({
   pid,
   ppid,
+  name: "node.exe",
   created,
   privateBytes,
 });
