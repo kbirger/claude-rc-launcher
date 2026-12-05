@@ -34,7 +34,7 @@
           <Collapsible.Root {open} onOpenChange={(next) => onopen(item.pid, next)}>
             <div class="flex min-w-0 items-center gap-2" data-process={item.pid}>
               <div
-                class="flex min-w-0 flex-1 items-center"
+                class="flex min-w-0 flex-1 items-center gap-2"
                 style:padding-left="{Math.min(depth, MAX_INDENT) * 0.75}rem"
               >
                 <Collapsible.Trigger>
@@ -57,8 +57,8 @@
               class="flex min-w-0 flex-1 items-center gap-2"
               style:padding-left="{Math.min(depth, MAX_INDENT) * 0.75}rem"
             >
-              <!-- The room of the button, so that the names of one level line up. -->
-              <span class="w-8 flex-none" aria-hidden="true"></span>
+              <!-- The room of the button (icon-sm is size-7), so that the names of one level line up. -->
+              <span class="w-7 flex-none" aria-hidden="true"></span>
               {@render line(item)}
             </div>
           </div>

@@ -60,6 +60,18 @@ test("the stream opens with the dialog and closes with it, and a new open starts
   expect(text()).toContain("Loading processes...");
 });
 
+test("a branch row and a leaf row have the same layout, so Own, Total and the names line up", () => {
+  show();
+  send(ok());
+  const inner = (pid: number) => document.body.querySelector(`[data-process="${String(pid)}"] > div`)!;
+  expect(inner(1).className).toBe(inner(2).className);
+  expect(inner(1).className).toContain("gap-2");
+  const button = inner(1).querySelector("button")!;
+  const spacer = inner(2).querySelector("span[aria-hidden='true']")!;
+  expect(button.className).toContain("size-7");
+  expect(spacer.className).toContain("w-7");
+});
+
 test("a row shows name, target, own memory and total", () => {
   show();
   send(ok());
