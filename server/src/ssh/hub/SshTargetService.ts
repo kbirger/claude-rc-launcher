@@ -87,6 +87,14 @@ export type ChangeResult =
   | { kind: "maintenance"; grant: Grant }
   | { kind: "changed"; target: Target | undefined; pushed?: boolean; installLine?: string; lineUpdated?: true };
 
+/** What a change of a target did under the lock: a grant to wait for, or the hosts to tell and the new key line. */
+interface AppliedChange {
+  grant?: Grant;
+  pushHosts: string[];
+  installLine?: string;
+  lineUpdated: boolean;
+}
+
 export type RetireResult = { kind: "maintenance"; grant: Grant } | { kind: "retired"; report: RetireReport };
 
 /** The result of an approve: a plain grant (also `install`), or the extra parts of `sources` and `uninstall`. */
@@ -216,16 +224,7 @@ export class SshTargetService {
 
   /** Adds a target. Without an address, a managed target takes the address of its host. */
   async addTarget(input: NewTargetInput): Promise<Target> {
-    let address = input.address;
-
-    if (address === undefined && input.managedHost === LOCAL_HOST) {
-      // The hub cannot tell how the other nodes see its own host, and the public URL names another machine.
-      const known = this.deps.targets.nodeAccess(LOCAL_HOST)?.sourceAddress;
-      if (!known) throw new TargetError(400, "give the address of this host: the hub cannot tell it");
-      address = known;
-    } else if (address === undefined && input.managedHost !== undefined)
-      address = this.deps.hostAddress(input.managedHost);
-
+    const address = this.addressOf(input);
     if (address === undefined) throw new TargetError(400, "address is required");
     const keyFile = defaultKeyFile(input);
 
@@ -243,6 +242,16 @@ export class SshTargetService {
     return target;
   }
 
+  /** The address of a new target: the one given, else the address of its host. `undefined` when there is none. */
+  private addressOf(input: NewTargetInput): string | undefined {
+    if (input.address !== undefined || input.managedHost === undefined) return input.address;
+    if (input.managedHost !== LOCAL_HOST) return this.deps.hostAddress(input.managedHost);
+    // The hub cannot tell how the other nodes see its own host, and the public URL names another machine.
+    const known = this.deps.targets.nodeAccess(LOCAL_HOST)?.sourceAddress;
+    if (!known) throw new TargetError(400, "give the address of this host: the hub cannot tell it");
+    return known;
+  }
+
   /**
    * Changes the state, the nodes or both. A new list of nodes changes the `from=` part of the key line of the target:
    * a managed target gets the new line before the list is stored, and a failed install leaves the list as it was
@@ -253,57 +262,60 @@ export class SshTargetService {
    * grant. When the new list allows none of the addresses of the old list, it needs `confirm` (else 409).
    */
   async changeTarget(id: string, change: TargetChange): Promise<ChangeResult> {
-    const { nodes, state } = change;
-    let newLine: string | undefined;
-    let lineUpdated = false as boolean;
-    let pushHosts: string[] = [];
+    const applied = await this.deps.locks.run("edit", id, () => this.applyChange(id, change));
+    if (applied.grant) return { kind: "maintenance", grant: applied.grant };
 
-    const grant = await this.deps.locks.run<Grant | undefined>("edit", id, async () => {
-      // Read again under the lock: the target can have changed while the body was read.
-      const target = this.need(id);
-      pushHosts = target.nodes;
-
-      if (nodes !== undefined && this.hasKey(target.id) && this.withProvisioner(target))
-        return this.requestSources(target, nodes, change);
-
-      if (nodes !== undefined) {
-        const next = { ...target, nodes };
-        const withKey = this.hasKey(target.id);
-        // A target with a key keeps a valid line only while one node has access and a source address.
-        if (withKey && this.deps.targets.sourcesOf(next).length === 0)
-          throw new TargetError(409, "no node of the new list has access enabled with a source address");
-
-        if (withKey && target.managedHost !== undefined) {
-          await this.changeManagedNodes(target, nodes);
-          lineUpdated = true;
-        } else {
-          await this.deps.targets.setNodes(target.id, nodes);
-          // A Dropbear line has no address limit, so a change of the nodes does not change it: no new line to paste.
-          if (withKey && target.systemType !== "dropbear") newLine = this.installLine(next);
-        }
-
-        const removed = target.nodes.filter((node) => !nodes.includes(node));
-        if (removed.length > 0) this.endGrantsOf(target.id, removed);
-        pushHosts = [...target.nodes, ...nodes];
-      }
-
-      if (state !== undefined) {
-        if (state === "disabled") this.endGrantsOf(target.id);
-        await this.deps.targets.setState(target.id, state);
-      }
-
-      return undefined;
-    });
-    if (grant) return { kind: "maintenance", grant };
-
-    const pushed = await this.push(pushHosts);
+    const pushed = await this.push(applied.pushHosts);
     return {
       kind: "changed",
       target: this.deps.targets.get(id),
-      ...(nodes !== undefined ? { pushed } : {}),
-      ...(newLine !== undefined ? { installLine: newLine } : {}),
-      ...(lineUpdated ? { lineUpdated: true as const } : {}),
+      ...(change.nodes !== undefined ? { pushed } : {}),
+      ...(applied.installLine !== undefined ? { installLine: applied.installLine } : {}),
+      ...(applied.lineUpdated ? { lineUpdated: true as const } : {}),
     };
+  }
+
+  /** The body of `changeTarget`, under the lock. */
+  private async applyChange(id: string, change: TargetChange): Promise<AppliedChange> {
+    const { nodes, state } = change;
+    // Read again under the lock: the target can have changed while the body was read.
+    const target = this.need(id);
+
+    if (nodes !== undefined && this.hasKey(target.id) && this.withProvisioner(target))
+      return { grant: this.requestSources(target, nodes, change), pushHosts: target.nodes, lineUpdated: false };
+
+    const applied: AppliedChange =
+      nodes === undefined ? { pushHosts: target.nodes, lineUpdated: false } : await this.changeNodes(target, nodes);
+    if (state !== undefined) await this.changeState(target, state);
+    return applied;
+  }
+
+  /** Stores a new node list. A target with a key gets its new key line, on the machine or in the result. */
+  private async changeNodes(target: Target, nodes: string[]): Promise<AppliedChange> {
+    const next = { ...target, nodes };
+    const withKey = this.hasKey(target.id);
+    // A target with a key keeps a valid line only while one node has access and a source address.
+    if (withKey && this.deps.targets.sourcesOf(next).length === 0)
+      throw new TargetError(409, "no node of the new list has access enabled with a source address");
+    const applied: AppliedChange = { pushHosts: [...target.nodes, ...nodes], lineUpdated: false };
+
+    if (withKey && target.managedHost !== undefined) {
+      await this.changeManagedNodes(target, nodes);
+      applied.lineUpdated = true;
+    } else {
+      await this.deps.targets.setNodes(target.id, nodes);
+      // A Dropbear line has no address limit, so a change of the nodes does not change it: no new line to paste.
+      if (withKey && target.systemType !== "dropbear") applied.installLine = this.installLine(next);
+    }
+
+    const removed = target.nodes.filter((node) => !nodes.includes(node));
+    if (removed.length > 0) this.endGrantsOf(target.id, removed);
+    return applied;
+  }
+
+  private async changeState(target: Target, state: TargetState): Promise<void> {
+    if (state === "disabled") this.endGrantsOf(target.id);
+    await this.deps.targets.setState(target.id, state);
   }
 
   /**
@@ -357,7 +369,12 @@ export class SshTargetService {
   }
 
   /** Seals a key again after a recovery. */
-  async rewrap(target: Target, code: string, unlock: UnlockSecret, slot: KeySlot, by: string): Promise<void> {
+  async rewrap(
+    target: Target,
+    { code, unlock }: { code: string; unlock: UnlockSecret },
+    slot: KeySlot,
+    by: string,
+  ): Promise<void> {
     if (!this.deps.keys.pendingRewraps(slot).includes(target.id))
       throw new TargetError(409, "this target does not need a re-wrap");
     // A typed passphrase is checked against a key that is open already, so a typo cannot seal this key under it.
@@ -495,7 +512,7 @@ export class SshTargetService {
     const { grants, service } = this.deps;
     const waiting = grants.get(grantId);
     const work = waiting?.state === "pending" ? waiting.maintenance : undefined;
-    if (!waiting || !work) return { kind: "grant", grant: await service.approve(grantId, by, unlock, minutes) };
+    if (!waiting || !work) return { kind: "grant", grant: await service.approve(grantId, by, unlock, { minutes }) };
 
     const lock = work.action === "uninstall" ? "retire" : "edit";
 
@@ -545,7 +562,7 @@ export class SshTargetService {
       if (removed.length > 0) this.endGrantsOf(targetId, removed);
     };
 
-    const grant = await service.approve(grantId, by, unlock, undefined, { commit });
+    const grant = await service.approve(grantId, by, unlock, { commit });
     if (grant.maintenance?.result !== "done")
       throw new NodeError(
         `the key line on the machine was not updated, so the node list is as it was: ${detailOf(grant)}`,
@@ -574,27 +591,12 @@ export class SshTargetService {
     if (!target || grant?.approvedAt === undefined)
       throw failure ? failure.error : new GrantError(404, "no such grant");
 
-    // A revoke or an expiry before any step ran touched nothing on the target: it is a deny. The target stays
-    // `disabled` with both keys, and the owner can send the retire again or retire without cleanup.
-    const endedEarly = grant.endReason === "revoked" || grant.endReason === "expired";
-
-    if (endedEarly && grant.maintenance?.started !== true) {
-      if (failure) throw failure.error;
-      throw new TargetError(
-        409,
-        "the grant ended before the run started, so the target stays disabled: retire it again, or retire it without cleanup",
-      );
-    }
-
-    const removed = !failure && grant.maintenance?.result === "done";
-    const why = failure ? message(failure.error) : detailOf(grant);
-    const removal: Removal = removed
-      ? { line: "removed" }
-      : {
-          line: "failed",
-          detail: `${why}. The key lines stay on the machine: remove the lines that end with claude-rc:${target.id} and claude-rc-provisioner:${target.id}`,
-        };
-    return { kind: "uninstall", grant, retired: await this.finishRetire(target, removal) };
+    requireRunStarted(grant, failure);
+    return {
+      kind: "uninstall",
+      grant,
+      retired: await this.finishRetire(target, uninstallRemoval(target, grant, failure)),
+    };
   }
 
   /** Asks for a `sources` maintenance grant, with the lock-out rule. */
@@ -745,6 +747,31 @@ export class SshTargetService {
 function detailOf(grant: Grant): string {
   const detail = grant.maintenance?.detail ?? "";
   return detail === "" ? "the run failed" : detail;
+}
+
+/**
+ * A revoke or an expiry before any step ran touched nothing on the target: it is a deny. The target stays `disabled`
+ * with both keys, and the owner can send the retire again or retire without cleanup.
+ */
+function requireRunStarted(grant: Grant, failure: { error: unknown } | undefined): void {
+  const endedEarly = grant.endReason === "revoked" || grant.endReason === "expired";
+  if (!endedEarly || grant.maintenance?.started === true) return;
+  if (failure) throw failure.error;
+  throw new TargetError(
+    409,
+    "the grant ended before the run started, so the target stays disabled: retire it again, or retire it without cleanup",
+  );
+}
+
+/** How the key lines of an uninstalled target were handled: removed when the run was good, else the lines to remove by hand. */
+function uninstallRemoval(target: Target, grant: Grant, failure: { error: unknown } | undefined): Removal {
+  if (!failure && grant.maintenance?.result === "done") return { line: "removed" };
+  const why = failure ? message(failure.error) : detailOf(grant);
+
+  return {
+    line: "failed",
+    detail: `${why}. The key lines stay on the machine: remove the lines that end with claude-rc:${target.id} and claude-rc-provisioner:${target.id}`,
+  };
 }
 
 /** A passphrase that is set (not typed to unlock) needs at least MIN_PASSPHRASE characters. The text is never echoed. */

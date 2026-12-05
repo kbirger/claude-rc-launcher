@@ -116,9 +116,30 @@ const BASE = [
   "",
 ].join("\n");
 
+/** The answer of a privileged command: it fails when the test asks for it, and it works otherwise. */
+function answerSudo(
+  args: string[],
+  opts: { failRestart?: boolean; failCopy?: boolean; failWrite?: boolean; journal?: string },
+) {
+  const failed = { code: 1, stdout: "", stderr: "no" };
+  if (args[0] === "systemctl" && opts.failRestart) return failed;
+  if (args[0] === "cp" && opts.failCopy) return failed;
+  if (args[0] === "tee" && opts.failWrite) return failed;
+  if (args[0] === "journalctl") return { code: 0, stdout: `${opts.journal ?? ""}\n`, stderr: "" };
+  return { code: 0, stdout: "", stderr: "" };
+}
+
 function fake(
   files: Record<string, string> = { [CONFIG]: BASE },
-  opts: { platform?: string; noSystemctl?: boolean; failRestart?: boolean; inactive?: boolean } = {},
+  opts: {
+    platform?: string;
+    noSystemctl?: boolean;
+    failRestart?: boolean;
+    inactive?: boolean;
+    failCopy?: boolean;
+    failWrite?: boolean;
+    journal?: string;
+  } = {},
 ) {
   const calls: string[] = [];
   let clock = 0;
@@ -138,8 +159,7 @@ function fake(
       calls.push(args.join(" "));
       if (args[0] === "tee") store[args[1]] = String(input);
       if (args[0] === "cp") store[args[3]] = store[args[2]] ?? "";
-      if (args[0] === "systemctl" && opts.failRestart) return { code: 1, stdout: "", stderr: "boom" };
-      return { code: 0, stdout: "", stderr: "" };
+      return answerSudo(args, opts);
     },
     readFile: (file) => new TextEncoder().encode(store[file] ?? ""),
     writeTemp: () => "",
@@ -276,5 +296,80 @@ describe("node roots command", () => {
     const nosys = fake(undefined, { noSystemctl: true });
     expect((await nosys.run("node", "roots", "add", "/srv/p")).code).toBe(1);
     expect((await nosys.run("node", "roots", "add", "/srv/p", "--no-restart")).code).toBe(0);
+  });
+});
+
+describe("node roots command: texts", () => {
+  const failureOf = async (rig: ReturnType<typeof fake>, ...args: string[]) => {
+    const result = await rig.run("node", "roots", ...args);
+    return [result.code, rig.err.at(-1)];
+  };
+
+  test("the checks name what is wrong", async () => {
+    expect(await failureOf(fake(undefined, { platform: "darwin" }), "list")).toEqual([
+      1,
+      "node roots works on Linux with systemd only (this is darwin)",
+    ]);
+    expect(await failureOf(fake(undefined, { noSystemctl: true }), "add", "/srv/p")).toEqual([
+      1,
+      "systemctl was not found. The node runs as a systemd service",
+    ]);
+    expect(await failureOf(fake(), "list", "--config", "rel.toml")).toEqual([
+      1,
+      "--config must be an absolute path: rel.toml",
+    ]);
+    expect(await failureOf(fake({}), "list")).toEqual([
+      1,
+      `no node configuration at ${CONFIG}. Run this on a node, or pass --config <file>`,
+    ]);
+    expect(await failureOf(fake(), "add", "srv/p")).toEqual([1, 'the folder must be an absolute path: "srv/p"']);
+    expect(await failureOf(fake(), "add", "/a/../b")).toEqual([1, 'the folder must not contain "..": /a/../b']);
+  });
+
+  test("a file that is not TOML is named", async () => {
+    const rig = fake({ [CONFIG]: "this is = = not toml" });
+    const [code, message] = await failureOf(rig, "list");
+    expect(code).toBe(1);
+    expect(message).toStartWith(`cannot read ${CONFIG}: `);
+  });
+
+  test("remove names a folder that is not a root", async () => {
+    expect(await failureOf(fake({ [CONFIG]: TWO }), "remove", "/c")).toEqual([1, "/c is not a root of this node"]);
+    expect(await failureOf(fake({ [CONFIG]: ONE }), "remove", "/a")).toEqual([
+      1,
+      "/a is the last root. The node needs at least one root",
+    ]);
+  });
+
+  test("a failed backup or write names the file", async () => {
+    expect(await failureOf(fake(undefined, { failCopy: true }), "add", "/srv/p")).toEqual([
+      1,
+      `backing up ${CONFIG} failed`,
+    ]);
+    const write = fake(undefined, { failWrite: true });
+    expect(await failureOf(write, "add", "/srv/p")).toEqual([1, `writing ${CONFIG} failed`]);
+  });
+
+  test("a folder that does not exist on this machine is a warning, and the order of the lines is fixed", async () => {
+    const rig = fake({ [CONFIG]: ONE });
+    await rig.run("node", "roots", "add", "/srv/p");
+    expect(rig.out).toEqual([
+      "warning: /srv/p does not exist on this machine",
+      `added /srv/p to the roots of ${CONFIG}`,
+    ]);
+  });
+
+  test("a failing restart and a service that does not stay active give the hand command", async () => {
+    const hand = "sudo systemctl restart claude-rc-launcher";
+    expect(await failureOf(fake({ [CONFIG]: TWO }, { failRestart: true }), "remove", "/a")).toEqual([
+      1,
+      `${CONFIG} was changed, but the service did not restart. Run: ${hand}`,
+    ]);
+    const inactive = fake({ [CONFIG]: TWO }, { inactive: true, journal: "startup failed" });
+    expect(await failureOf(inactive, "remove", "/a")).toEqual([
+      1,
+      `${CONFIG} was changed, but claude-rc-launcher did not become active and stay active within 30 seconds. The old file is at ${CONFIG}.bak. To restore it, run: sudo cp -p ${CONFIG}.bak ${CONFIG} && ${hand}`,
+    ]);
+    expect(inactive.out).toEqual([`removed /a from the roots of ${CONFIG}`, "startup failed"]);
   });
 });

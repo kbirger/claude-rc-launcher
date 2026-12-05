@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { claudeUrlOf } from "./claudeurl";
-import { SESSION_ID } from "./transcript";
+import { isRecord, SESSION_ID } from "./transcript";
 
 // Session chains. `/clear` starts a new transcript with a new session id, but the process keeps its Remote Control
 // connection (`bridgeSessionId`). The transcripts do not name their predecessor, so this store remembers, for each
@@ -16,6 +16,13 @@ const MAX_BRIDGE_LEN = 256;
 
 type Data = Map<string, string[]>;
 
+/** The session ids of one entry of the file: the valid ones, the last 100. None for a bridge key that is too long or a value that is not a list. */
+function validIds(bridge: string, ids: unknown): string[] {
+  if (bridge.length > MAX_BRIDGE_LEN || !Array.isArray(ids)) return [];
+  const values: unknown[] = ids;
+  return values.filter((item): item is string => typeof item === "string" && SESSION_ID.test(item)).slice(-MAX_IDS);
+}
+
 export class SessionChains {
   private data: Data = new Map();
   /** Session id to bridge id, built from `data` when `bridgeOf` needs it. Every change of `data` drops it. */
@@ -27,25 +34,29 @@ export class SessionChains {
   constructor(private readonly file?: string) {}
 
   private load(): Promise<void> {
-    this.loaded ??= (async () => {
-      if (!this.file) return;
-
-      try {
-        const text = await readFile(this.file, "utf8");
-        if (text.length > MAX_BYTES) return;
-        const parsed: unknown = JSON.parse(text);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-
-        for (const [bridge, ids] of Object.entries(parsed as Record<string, unknown>)) {
-          if (bridge.length > MAX_BRIDGE_LEN || !Array.isArray(ids)) continue;
-          const good = ids.filter((id): id is string => typeof id === "string" && SESSION_ID.test(id)).slice(-MAX_IDS);
-          if (good.length) this.data.set(bridge, good);
-        }
-      } catch {
-        // missing or not valid: start empty
-      }
-    })();
+    this.loaded ??= this.loadFile();
     return this.loaded;
+  }
+
+  /** Reads the file once. A file that is missing, too big or not valid is empty. */
+  private async loadFile(): Promise<void> {
+    if (!this.file) return;
+
+    try {
+      const text = await readFile(this.file, "utf8");
+      if (text.length > MAX_BYTES) return;
+      const parsed: unknown = JSON.parse(text);
+      if (isRecord(parsed)) this.take(parsed);
+    } catch {
+      // missing or not valid: start empty
+    }
+  }
+
+  private take(parsed: Record<string, unknown>): void {
+    for (const [bridge, ids] of Object.entries(parsed)) {
+      const good = validIds(bridge, ids);
+      if (good.length) this.data.set(bridge, good);
+    }
   }
 
   /** Remember the pairs (bridge id, session id) of the running sessions. A known pair changes nothing. */
@@ -91,19 +102,28 @@ export class SessionChains {
   async chainOf(id: string): Promise<string[]> {
     await this.load();
     const chain = new Set([id]);
-
-    for (let grew = true; grew;) {
-      grew = false;
-
-      for (const ids of this.data.values()) {
-        if (!ids.some((item) => chain.has(item))) continue;
-        for (const item of ids) if (!chain.has(item)) (chain.add(item), (grew = true));
-      }
-    }
+    while (this.joinTouching(chain));
 
     // In the order of the store, so that a chain from one bridge id keeps its order. `id` alone stays alone.
     const ordered = [...new Set([...this.data.values()].flat())].filter((item) => chain.has(item));
     return ordered.length ? ordered : [id];
+  }
+
+  /** Adds every id of each bridge that holds an id of the chain. True when the chain grew. */
+  private joinTouching(chain: Set<string>): boolean {
+    let grew = false;
+
+    for (const ids of this.data.values()) {
+      if (!ids.some((item) => chain.has(item))) continue;
+
+      for (const item of ids) {
+        if (chain.has(item)) continue;
+        chain.add(item);
+        grew = true;
+      }
+    }
+
+    return grew;
   }
 
   /**

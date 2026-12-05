@@ -1,5 +1,5 @@
 import { compareVersions, isKnownVersion, isStale, isTestBuild, normalizeVersion, releaseOf } from "../shared/versions";
-import { RELEASE_REPO } from "./release";
+import { fetchGithubJson, releaseApiUrl } from "./githubjson";
 
 export interface ReleaseNote {
   version: string;
@@ -81,6 +81,98 @@ function withSteps(release: ReleaseNote): ReleaseNote {
   return { ...release, ...Object.fromEntries(found) };
 }
 
+const textOr = (value: unknown, fallback: string): string => (typeof value === "string" && value ? value : fallback);
+
+/** A record of the list that is a published release: no draft, no prerelease and a tag. */
+const isPublished = (
+  record: Record<string, unknown> | null,
+): record is Record<string, unknown> & { tag_name: string } =>
+  !!record &&
+  typeof record === "object" &&
+  record.draft !== true &&
+  record.prerelease !== true &&
+  typeof record.tag_name === "string";
+
+/** One release of the GitHub list. A record that is not a release of this product, or is a test build, gives none. */
+function releaseNoteOf(record: Record<string, unknown> | null): ReleaseNote | undefined {
+  if (!isPublished(record)) return undefined;
+  const version = normalizeVersion(record.tag_name);
+  if (!isKnownVersion(version) || isTestBuild(version)) return undefined;
+
+  return {
+    version,
+    name: textOr(record.name, version),
+    body: textOr(record.body, ""),
+    url: textOr(record.html_url, ""),
+    publishedAt: textOr(record.published_at, ""),
+  };
+}
+
+/** The release list of GitHub, newest first. */
+async function loadReleases(fetchFn: typeof fetch): Promise<ReleaseNote[]> {
+  const data = await fetchGithubJson(fetchFn, releaseApiUrl("releases?per_page=100"), (message) => new Error(message));
+  if (!Array.isArray(data)) throw new Error("GitHub sent no release list");
+
+  return (data as (Record<string, unknown> | null)[])
+    .map(releaseNoteOf)
+    .filter((note): note is ReleaseNote => note !== undefined)
+    .sort((releaseNote, right) => compareVersions(right.version, releaseNote.version));
+}
+
+function reportError(onError: ((message: string) => void) | undefined, error: unknown): void {
+  try {
+    onError?.(error instanceof Error ? error.message : String(error));
+  } catch {
+    // a broken logger must not change the answer
+  }
+}
+
+/** The range of `between`: the release that the notes start above, the release that they end at, and a check of a version. */
+interface Range {
+  fromRelease: string;
+  toRelease: string;
+  newer: (version: string) => boolean;
+}
+
+/** The range of two versions, or `undefined` when there is nothing between them. */
+function rangeOf(from: string, to: string): Range | undefined {
+  const fromRelease = releaseOf(normalizeVersion(from));
+  const toRelease = releaseOf(normalizeVersion(to));
+  // A test build is older than the release with its number, so the notes of that release are part of the range.
+  const newer = (version: string) => isStale(normalizeVersion(from), version);
+  if (fromRelease === undefined || toRelease === undefined || !newer(toRelease)) return undefined;
+  return { fromRelease, toRelease, newer };
+}
+
+/** The list reaches both ends of the range: it holds the release `from` or an older one, and `to` or a newer one. */
+function coversRange(all: ReleaseNote[], range: Range): boolean {
+  const newest = all.at(0);
+  const oldest = all.at(-1);
+  return (
+    newest !== undefined &&
+    oldest !== undefined &&
+    compareVersions(oldest.version, range.fromRelease) <= 0 &&
+    compareVersions(newest.version, range.fromRelease) >= 0 &&
+    compareVersions(newest.version, range.toRelease) >= 0
+  );
+}
+
+function notesIn(all: ReleaseNote[], range: Range): ReleaseNotes {
+  const releases = all.filter(
+    (releaseNote) => range.newer(releaseNote.version) && compareVersions(releaseNote.version, range.toRelease) <= 0,
+  );
+  const has = (heading: RegExp) => releases.some((releaseNote) => heading.test(releaseNote.body));
+
+  return {
+    releases: releases.map(withSteps),
+    complete: coversRange(all, range),
+    breaking: has(BREAKING_HEADING),
+    manual: has(MANUAL_HEADING),
+    manualHub: has(MANUAL_HUB_HEADING),
+    manualNode: has(MANUAL_NODE_HEADING),
+  };
+}
+
 /**
  * Reads the GitHub release list (newest first, no drafts or prereleases) and answers `between(from, to)`: the releases
  * above `from` up to and including `to`. The list is cached for `ttlMs`, concurrent calls share one GitHub call, and a
@@ -101,51 +193,10 @@ export function createReleaseList(options: {
   let inflight: Promise<ReleaseNote[] | undefined> | undefined;
   let forcedAt: number | undefined;
 
+  const backoffOver = (since: number | undefined) => since === undefined || now() - since >= failBackoffMs;
+
   async function load(): Promise<ReleaseNote[]> {
-    let res: Response;
-
-    try {
-      res = await options.fetch(`https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=100`, {
-        headers: { accept: "application/vnd.github+json" },
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (error) {
-      throw new Error(`could not reach GitHub: ${error instanceof Error ? error.message : String(error)}`);
-    }
-
-    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-    let data: unknown;
-
-    try {
-      data = await res.json();
-    } catch {
-      throw new Error("GitHub sent an unreadable answer");
-    }
-
-    if (!Array.isArray(data)) throw new Error("GitHub sent no release list");
-    const list: ReleaseNote[] = [];
-
-    for (const record of data as (Record<string, unknown> | null)[]) {
-      if (
-        !record ||
-        typeof record !== "object" ||
-        record.draft === true ||
-        record.prerelease === true ||
-        typeof record.tag_name !== "string"
-      )
-        continue;
-      const version = normalizeVersion(record.tag_name);
-      if (!isKnownVersion(version) || isTestBuild(version)) continue;
-      list.push({
-        version,
-        name: typeof record.name === "string" && record.name ? record.name : version,
-        body: typeof record.body === "string" ? record.body : "",
-        url: typeof record.html_url === "string" ? record.html_url : "",
-        publishedAt: typeof record.published_at === "string" ? record.published_at : "",
-      });
-    }
-
-    list.sort((releaseNote, right) => compareVersions(right.version, releaseNote.version));
+    const list = await loadReleases(options.fetch);
     cached = { list, at: now() };
     failedAt = undefined;
     return list;
@@ -156,13 +207,7 @@ export function createReleaseList(options: {
       return await load();
     } catch (error) {
       failedAt = now();
-
-      try {
-        options.onError?.(error instanceof Error ? error.message : String(error));
-      } catch {
-        // a broken logger must not change the answer
-      }
-
+      reportError(options.onError, error);
       return cached?.list;
     } finally {
       inflight = undefined;
@@ -176,52 +221,24 @@ export function createReleaseList(options: {
     return (inflight = refresh());
   }
 
+  // The list, read again once when it is older than `toRelease` (a node updated right after a publish), but not more
+  // often than the failure backoff: a `to` that GitHub never lists must not cost a call for every request.
+  async function listReaching(toRelease: string): Promise<ReleaseNote[] | undefined> {
+    const before = cached?.at;
+    const all = await list();
+    const stale = all?.[0] !== undefined && compareVersions(all[0].version, toRelease) < 0;
+    if (!stale || cached?.at !== before || !backoffOver(forcedAt) || !backoffOver(failedAt)) return all;
+    forcedAt = now();
+    return await (inflight ?? (inflight = refresh()));
+  }
+
   return {
     async between(from: string, to: string): Promise<ReleaseNotes> {
       try {
-        const fromRelease = releaseOf(normalizeVersion(from));
-        const toRelease = releaseOf(normalizeVersion(to));
-        // A test build is older than the release with its number, so the notes of that release are part of the range.
-        const newer = (version: string) => isStale(normalizeVersion(from), version);
-        if (fromRelease === undefined || toRelease === undefined || !newer(toRelease))
-          return { releases: [], complete: true, ...noFlags };
-        const before = cached?.at;
-        let all = await list();
-        // A cached list can be older than the release `to` (a node updated right after a publish). Refresh once, but not
-        // more often than the failure backoff, so a `to` that GitHub never lists cannot make a call to GitHub for every request.
-        const stale = all?.[0] !== undefined && compareVersions(all[0].version, toRelease) < 0;
-
-        if (
-          stale &&
-          cached?.at === before &&
-          (forcedAt === undefined || now() - forcedAt >= failBackoffMs) &&
-          (failedAt === undefined || now() - failedAt >= failBackoffMs)
-        ) {
-          forcedAt = now();
-          all = await (inflight ?? (inflight = refresh()));
-        }
-
-        if (!all) return { releases: [], complete: false, ...noFlags };
-        const releases = all.filter(
-          (releaseNote) => newer(releaseNote.version) && compareVersions(releaseNote.version, toRelease) <= 0,
-        );
-        const newest = all.at(0);
-        const oldest = all.at(-1);
-        const complete =
-          newest !== undefined &&
-          oldest !== undefined &&
-          compareVersions(oldest.version, fromRelease) <= 0 &&
-          compareVersions(newest.version, fromRelease) >= 0 &&
-          compareVersions(newest.version, toRelease) >= 0;
-        const has = (heading: RegExp) => releases.some((releaseNote) => heading.test(releaseNote.body));
-        return {
-          releases: releases.map(withSteps),
-          complete,
-          breaking: has(BREAKING_HEADING),
-          manual: has(MANUAL_HEADING),
-          manualHub: has(MANUAL_HUB_HEADING),
-          manualNode: has(MANUAL_NODE_HEADING),
-        };
+        const range = rangeOf(from, to);
+        if (!range) return { releases: [], complete: true, ...noFlags };
+        const all = await listReaching(range.toRelease);
+        return all ? notesIn(all, range) : { releases: [], complete: false, ...noFlags };
       } catch {
         return { releases: [], complete: false, ...noFlags };
       }

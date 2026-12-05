@@ -240,20 +240,11 @@ export class LinuxSshControl {
     },
     request: async (message) => {
       if (!this.options.allow.ssh) return SSH_OFF;
-      const { targetId, minutes, reason } = message;
-      if (typeof targetId !== "string" || targetId === "") return { ok: false, error: "targetId is required" };
-      if (minutes !== undefined && (typeof minutes !== "number" || !Number.isFinite(minutes)))
-        return { ok: false, error: "minutes must be a number" };
-      if (reason !== undefined && typeof reason !== "string") return { ok: false, error: "reason must be text" };
+      const fields = requestFields(message);
+      if (typeof fields === "string") return { ok: false, error: fields };
 
       // The instance id is the one of this socket. A field of that name in the message is ignored.
-      const result = await this.options.request({
-        instanceId: this.options.instanceId,
-        targetId,
-        ...(minutes === undefined ? {} : { minutes }),
-        ...(reason === undefined ? {} : { reason }),
-      });
-
+      const result = await this.options.request({ instanceId: this.options.instanceId, ...fields });
       return { ok: true, ...result };
     },
     sudo: async (message, reply) => {
@@ -281,6 +272,23 @@ export class LinuxSshControl {
       }
     },
   };
+}
+
+const isOptionalNumber = (value: unknown): value is number | undefined =>
+  value === undefined || (typeof value === "number" && Number.isFinite(value));
+
+const isOptionalText = (value: unknown): value is string | undefined =>
+  value === undefined || typeof value === "string";
+
+/** The fields of an `request` line that the broker takes, or the reason that the line is wrong. */
+function requestFields(
+  message: Record<string, unknown>,
+): { targetId: string; minutes?: number; reason?: string } | string {
+  const { targetId, minutes, reason } = message;
+  if (typeof targetId !== "string" || targetId === "") return "targetId is required";
+  if (!isOptionalNumber(minutes)) return "minutes must be a number";
+  if (!isOptionalText(reason)) return "reason must be text";
+  return { targetId, ...(minutes === undefined ? {} : { minutes }), ...(reason === undefined ? {} : { reason }) };
 }
 
 /** The client may disconnect while a handler waits. A function, so that the check is not narrowed by an earlier one. */

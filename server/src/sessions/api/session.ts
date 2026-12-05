@@ -1,7 +1,8 @@
 /*
  * The HTTP routes for the sessions of one instance. They are a thin layer over the session classes in
- * SessionCatalog.ts (which read transcripts) and PinnedRoot.ts (which checks the real root and opens files through
- * files.ts). This file never holds a checked root as a string. See docs/session-files.md for the whole picture.
+ * SessionCatalog.ts (which read transcripts), PinnedRoot.ts (which checks the real root and opens files through
+ * files.ts) and SessionBackground.ts (which starts and stops a background session). This file never holds a checked
+ * root as a string. See docs/session-files.md for the whole picture.
  *
  * The routes, mounted at /instances/:id/sessions:
  *   GET /                 the sessions of the instance folder, newest first (InstanceSessions.list, plus live status).
@@ -34,10 +35,10 @@
  *   - the path is not in a refused place (absRefused in paths.ts): /proc, /sys, /dev, the node's own state folders,
  *     and on Windows any path that is not a drive-letter path. The /touched route leaves the same places out.
  *
- * Where each check lives: the instance id and session id patterns and targetOf are here. The real-root check, the
- * `abs` gate and the EXACT and EXACT_FILE open modes are in PinnedRoot.ts. The refused places are in shared/paths.ts
- * (absRefused). The touched list and its confirmation rules are in touched.ts (touchedIn). The checks while a file is
- * opened (inside the root, links, hard links, no blocking open) are in files.ts.
+ * Where each check lives: the instance id and session id patterns are here. The query rules of `path` and `abs` are in
+ * filetarget.ts. The real-root check, the `abs` gate and the EXACT and EXACT_FILE open modes are in PinnedRoot.ts. The
+ * refused places are in shared/paths.ts (absRefused). The touched list and its confirmation rules are in touched.ts
+ * (touchedIn). The checks while a file is opened (inside the root, links, hard links, no blocking open) are in files.ts.
  */
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -45,33 +46,27 @@ import type { Instances } from "../../instances";
 import { downloadHeaders } from "../../shared/disposition";
 import { HttpError } from "../../shared/HttpError";
 import { PathRules } from "../../shared/PathRules";
-import { PathError } from "../../shared/paths";
 import { bunRunner } from "../../shared/runner";
 import type { Runner } from "../../shared/runner";
-import type { BackgroundResult, startBackground as startBackgroundDefault } from "../background/start";
+import type { startBackground as startBackgroundDefault } from "../background/start";
 import type { stopSession as stopSessionDefault } from "../background/stop";
 import type { BackgroundPlatform } from "../background/types";
 import type { openDownload as openDownloadDefault, previewIn as previewInDefault } from "../files";
-import { findSessionProcess } from "../live";
+import { parseFileTarget } from "../filetarget";
+import { gitIdentity } from "../gitchanges";
 import type { LiveInfo } from "../live";
 import type { PinnedRoot } from "../PinnedRoot";
+import { parseRestart } from "../requests";
 import type { Session } from "../Session";
+import { SessionBackground } from "../SessionBackground";
+import type { ClaudeHome } from "../SessionBackground";
 import { SessionCatalog } from "../SessionCatalog";
 import type { SessionCatalogOptions } from "../SessionCatalog";
+import { SESSION_ID } from "../transcript";
 import type { TranscriptFs } from "../transcriptfs";
 
 /** An instance id: exactly 12 lowercase hex characters, for example "0123456789ab". */
 const ID_RE = /^[0-9a-f]{12}$/;
-/**
- * A session id: a lowercase UUID in 8-4-4-4-12 hex groups, for example "11111111-2222-3333-4444-555555555555".
- * It is also the transcript file name (`<id>.jsonl`), so it can never hold a "/" or "..".
- */
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const MAX_ABS = 4096;
-/** Any control character (code 0 to 31, or 127). For example "/tmp/a\nb" has a line feed and is refused with 400. */
-
-// A control character: the C0 controls and DEL (the C1 range is left out of \p{Cc}).
-const CONTROL = /[^\P{Cc}\u0080-\u009f]/u;
 
 export interface SessionApiDeps {
   instances: Instances;
@@ -111,15 +106,13 @@ function catalogOptions(deps: SessionApiDeps): SessionCatalogOptions {
   };
 }
 
-/** Which file a file or download request names: `path` (relative to the session folder) or `abs` (a touched file). */
-type Target = { path: string } | { abs: string };
-
 /**
  * The lookups that every route of an instance's sessions starts with: the instance folder (400 for a bad id, 501 for a
- * host without sessions) and the session found again from its transcript (400 for a bad id, 404 when there is none).
+ * host without sessions), the session found again from its transcript (400 for a bad id, 404 when there is none) and the
+ * checked real root of that session.
  */
 export function sessionLookup(instances: Instances, catalog: SessionCatalog) {
-  async function home(context: Context): Promise<Awaited<ReturnType<NonNullable<Instances["claudeHome"]>>>> {
+  async function home(context: Context): Promise<ClaudeHome> {
     const id = context.req.param("id") ?? "";
     if (!ID_RE.test(id)) throw new HttpError(400, "invalid instance id");
     if (!instances.claudeHome) throw new HttpError(501, "sessions are not available on this host");
@@ -136,40 +129,19 @@ export function sessionLookup(instances: Instances, catalog: SessionCatalog) {
     return session;
   }
 
-  return { home, sessionOf };
-}
-
-/** Routes for the sessions of one instance. Mount at `/instances/:id/sessions`. */
-export function sessionApi(deps: SessionApiDeps): Hono {
-  const { instances } = deps;
-  const catalog = deps.sessions ?? new SessionCatalog(catalogOptions(deps));
-  const platform = catalog.platform;
-  const run = deps.run ?? bunRunner;
-  const pathApi = PathRules.for(platform);
-  const hono = new Hono();
-
-  const { home, sessionOf } = sessionLookup(instances, catalog);
-
   /** The checked real root of the session the request names. */
   async function pinnedOf(context: Context): Promise<PinnedRoot> {
     return (await sessionOf(context)).open();
   }
 
-  /** Exactly one of `path` and `abs`. An `abs` must be absolute, at most 4096 characters, with no control character. */
-  function targetOf(context: Context): Target {
-    const path = context.req.query("path");
-    const abs = context.req.query("abs");
-    if (path !== undefined && abs !== undefined) throw new HttpError(400, "give path or abs, not both");
+  return { home, sessionOf, pinnedOf };
+}
 
-    if (abs === undefined) {
-      if (path === undefined) throw new HttpError(400, "path is required");
-      return { path };
-    }
+type Lookup = ReturnType<typeof sessionLookup>;
 
-    if (abs.length > MAX_ABS || CONTROL.test(abs)) throw new HttpError(400, "invalid path");
-    if (!pathApi.isAbsolute(abs)) throw new HttpError(400, "abs must be an absolute path");
-    return { abs };
-  }
+/** The list of the sessions, and the files that a session touched or that git shows as changed. */
+function listingRoutes(hono: Hono, lookup: Lookup, catalog: SessionCatalog, run: Runner): void {
+  const { home, pinnedOf } = lookup;
 
   // Live status is extra: when the running-session files cannot be read, the list is still answered (InstanceSessions.list).
   hono.get("/", async (context) => context.json(await catalog.instance(await home(context)).list()));
@@ -184,116 +156,62 @@ export function sessionApi(deps: SessionApiDeps): Hono {
   hono.get("/:sid/changed", async (context) => {
     const target = await home(context);
     const pinnedRoot = await pinnedOf(context);
-    const identity = target.identity ?? { home: target.home, path: process.env.PATH ?? "/usr/bin:/bin" };
     // A session that /clear joined to earlier ones started with the first of them.
-    const inst = catalog.instance(target);
-    const starts = await Promise.all(
-      (await catalog.chains.chainOf(pinnedRoot.session.id)).map(async (id) => (await inst.find(id))?.startedAt),
-    );
-    const since =
-      starts.filter((start): start is string => typeof start === "string").sort()[0] ?? new Date(0).toISOString();
-    return context.json(await pinnedRoot.changed({ run, identity }, since));
+    const since = await catalog.instance(target).chainStartedAt(pinnedRoot.session.id);
+    return context.json(await pinnedRoot.changed({ run, identity: gitIdentity(target) }, since));
   });
+}
 
-  /**
-   * The pieces that the start and the stop of a background session share. They depend on the platform of the node:
-   * the Claude Code runner, the live process lookup, the checked signal stop and the lock key. 501 when this host
-   * has no Claude Code program or no BackgroundPlatform that can run it. `ensureDaemon` is set on Linux only.
-   */
-  function backgroundPieces(target: Awaited<ReturnType<typeof home>>, sessionId: string) {
-    const unavailable = new HttpError(501, "Background sessions are not available on this host.");
-    const { claudeBin } = target;
-    if (!claudeBin) throw unavailable;
-    const findProcess = () => findSessionProcess({ home: target.home, sessionId });
-    const stillLive = async () => (await findProcess()) !== undefined;
-    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-    const lockKey = `${target.home}\u0000${sessionId}`;
-
-    const pieces = deps.backgroundPlatform?.pieces(
-      {
-        home: target.home,
-        claudeBin,
-        ...(target.user ? { user: target.user } : {}),
-        ...(target.identity ? { identity: target.identity } : {}),
-      },
-      instances,
-      { stillLive, sleep, run },
-    );
-    if (pieces) return { ...pieces, findProcess, lockKey };
-    throw unavailable;
-  }
+/** The start and the stop of a background session. */
+function backgroundRoutes(hono: Hono, lookup: Lookup, background: SessionBackground): void {
+  const { home, pinnedOf } = lookup;
 
   // Resumes the session in the background with Remote Control.
   // One log line for every outcome, also a refusal before the start and a throw. A bad session id is logged as "-".
   hono.post("/:sid/background", async (context) => {
-    const sid = context.req.param("sid");
-
-    const log = (status: number) => {
-      (deps.log ?? console.log)(`background session=${SESSION_ID.test(sid) ? sid : "-"} status=${status}`);
-    };
-
-    try {
-      const result = await startInBackground(context);
-      log(result.ok ? 200 : result.status);
-      return result.ok ? context.json({ short: result.short }) : context.json({ error: result.error }, result.status);
-    } catch (error) {
-      log(error instanceof HttpError || error instanceof PathError ? error.status : 500);
-      throw error;
-    }
+    const result = await background.logged("background", context.req.param("sid"), async () => {
+      const restart = parseRestart(await context.req.text());
+      const target = await home(context);
+      const pinned = await pinnedOf(context);
+      return background.start({ target, pinned, instanceId: context.req.param("id") ?? "", restart });
+    });
+    return result.ok ? context.json({ short: result.short }) : context.json({ error: result.error }, result.status);
   });
-
-  async function startInBackground(context: Context): Promise<BackgroundResult> {
-    const text = (await context.req.text()).trim();
-    let body: unknown = {};
-
-    try {
-      if (text !== "") body = JSON.parse(text);
-    } catch {
-      body = undefined;
-    }
-
-    const object = typeof body === "object" && body !== null && !Array.isArray(body);
-    const restart = object ? (body as { restart?: unknown }).restart : undefined;
-    if (!object || (restart !== undefined && typeof restart !== "boolean"))
-      throw new HttpError(400, "restart must be true or false");
-
-    const target = await home(context);
-    const pinnedRoot = await pinnedOf(context);
-    const trustInstanceFolder = instances.trustInstanceFolder?.bind(instances);
-    if (!target.claudeBin || !trustInstanceFolder)
-      throw new HttpError(501, "Background sessions are not available on this host.");
-    const id = context.req.param("id") ?? "";
-
-    return pinnedRoot.background(
-      {
-        ...backgroundPieces(target, pinnedRoot.session.id),
-        restart: restart === true,
-        trust: (real: string) => trustInstanceFolder(id, real),
-      },
-      deps.background,
-    );
-  }
 
   // Stops the live session. No body. One log line for every outcome, as for the start.
   hono.post("/:sid/stop", async (context) => {
-    const sid = context.req.param("sid");
+    const result = await background.logged("stop", context.req.param("sid"), async () => {
+      const target = await home(context);
+      return background.stop({ target, pinned: await pinnedOf(context) });
+    });
+    return result.ok ? context.json({ stopped: true }) : context.json({ error: result.error }, result.status);
+  });
+}
 
-    const log = (status: number) => {
-      (deps.log ?? console.log)(`stop session=${SESSION_ID.test(sid) ? sid : "-"} status=${status}`);
+/** The response of a download. The file closes when the request is aborted, and when building the response fails. */
+function downloadResponse(download: Awaited<ReturnType<PinnedRoot["download"]>>, signal: AbortSignal): Response {
+  try {
+    const headers = downloadHeaders(download.name, download.size);
+
+    const onAbort = () => {
+      download.close();
+      download.stream.cancel().catch(() => {});
     };
 
-    try {
-      const target = await home(context);
-      const pinnedRoot = await pinnedOf(context);
-      const { run: claudeRun, findProcess, stopPid, lockKey } = backgroundPieces(target, pinnedRoot.session.id);
-      const result = await pinnedRoot.stop({ run: claudeRun, findProcess, stopPid, lockKey }, deps.stop);
-      log(result.ok ? 200 : result.status);
-      return result.ok ? context.json({ stopped: true }) : context.json({ error: result.error }, result.status);
-    } catch (error) {
-      log(error instanceof HttpError || error instanceof PathError ? error.status : 500);
-      throw error;
-    }
-  });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    return new Response(download.stream, { headers });
+  } catch (error) {
+    download.close();
+    throw error;
+  }
+}
+
+/** One folder of the session folder, the preview of a file and the download of a file. */
+function fileRoutes(hono: Hono, lookup: Lookup, pathApi: PathRules): void {
+  const { pinnedOf } = lookup;
+  const targetOf = (context: Context) =>
+    parseFileTarget({ path: context.req.query("path"), abs: context.req.query("abs") }, pathApi);
 
   hono.get("/:sid/files", async (context) => {
     if (context.req.query("abs") !== undefined) throw new HttpError(400, "abs is not accepted here");
@@ -320,24 +238,26 @@ export function sessionApi(deps: SessionApiDeps): Hono {
       "path" in target
         ? await pinnedRoot.download(target.path)
         : await (await pinnedRoot.touchedFile(target.abs)).download();
-
-    try {
-      const headers = downloadHeaders(download.name, download.size);
-
-      const onAbort = () => {
-        download.close();
-        download.stream.cancel().catch(() => {});
-      };
-
-      const signal = context.req.raw.signal;
-      if (signal.aborted) onAbort();
-      else signal.addEventListener("abort", onAbort, { once: true });
-      return new Response(download.stream, { headers });
-    } catch (error) {
-      download.close();
-      throw error;
-    }
+    return downloadResponse(download, context.req.raw.signal);
   });
+}
 
+/** Routes for the sessions of one instance. Mount at `/instances/:id/sessions`. */
+export function sessionApi(deps: SessionApiDeps): Hono {
+  const catalog = deps.sessions ?? new SessionCatalog(catalogOptions(deps));
+  const run = deps.run ?? bunRunner;
+  const lookup = sessionLookup(deps.instances, catalog);
+  const background = new SessionBackground({
+    instances: deps.instances,
+    platform: deps.backgroundPlatform,
+    run,
+    background: deps.background,
+    stop: deps.stop,
+    log: deps.log,
+  });
+  const hono = new Hono();
+  listingRoutes(hono, lookup, catalog, run);
+  backgroundRoutes(hono, lookup, background);
+  fileRoutes(hono, lookup, PathRules.for(catalog.platform));
   return hono;
 }

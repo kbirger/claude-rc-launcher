@@ -167,6 +167,15 @@ describe("runElevateCommand", () => {
     expect(result.out).toContain(`${ELEVATE_SUDOERS_PATH}: mode 440 owner root (a link)`);
   });
 
+  test("status prints the expected mode of a file with another mode", async () => {
+    const fixture = setup();
+    await run(["install", ...INSTALL_ARGS], {}, fixture);
+    fixture.machine.statOf.set(ELEVATE_SUDOERS_PATH, { kind: "file", mode: 0o666, uid: 0 });
+    const result = await run(["status"], {}, fixture);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain(`${ELEVATE_SUDOERS_PATH}: mode 666 (expected 440) owner root`);
+  });
+
   test("remove on a clean machine says there is nothing to remove", async () => {
     const result = await run(["remove"]);
     expect(result.code).toBe(0);
@@ -224,5 +233,69 @@ describe("parseElevateInstall", () => {
   test("--fix-sudoers is read, and it takes no value", () => {
     expect(parseElevateInstall([...INSTALL_ARGS, "--fix-sudoers"]).fixSudoers).toBe(true);
     expect(() => parseElevateInstall([...INSTALL_ARGS, "--fix-sudoers=yes"])).toThrow("unknown argument");
+  });
+
+  const REQUIRED = ["--issuer", "https://a.example", "--client-id", "id", "--user", "alice", "--approver", "boss"];
+
+  test("the required flags alone give the options without any optional field", () => {
+    expect(parseElevateInstall(REQUIRED)).toEqual({
+      issuer: "https://a.example",
+      clientId: "id",
+      users: ["alice"],
+      approvers: ["boss"],
+      interactive: false,
+    });
+  });
+
+  test("each missing required flag has its own message, checked in the order issuer, client id, user, approver", () => {
+    expect(() => parseElevateInstall([])).toThrow("missing --issuer");
+    expect(() => parseElevateInstall(["--issuer", "x"])).toThrow("missing --client-id");
+    expect(() => parseElevateInstall(["--issuer", "x", "--client-id", "y"])).toThrow("missing --user");
+    expect(() => parseElevateInstall(["--issuer", "x", "--client-id", "y", "--user", "u"])).toThrow(
+      "missing --approver",
+    );
+  });
+
+  test("--flag=value works for value flags and list flags, and the value may hold an equals sign", () => {
+    const parsed = parseElevateInstall([
+      "--issuer=https://a.example/?x=1",
+      "--client-id=id",
+      "--user=alice",
+      "--user=bob",
+      "--approver=boss",
+      "--key-fingerprint=abc",
+      "--runas=root",
+    ]);
+    expect(parsed.issuer).toBe("https://a.example/?x=1");
+    expect(parsed.users).toEqual(["alice", "bob"]);
+    expect(parsed.keyFingerprint).toBe("abc");
+    expect(parsed.runAs).toEqual(["root"]);
+  });
+
+  test("a value flag given twice is an error, in both spellings", () => {
+    expect(() => parseElevateInstall([...REQUIRED, "--issuer", "y"])).toThrow("--issuer was given twice");
+    expect(() => parseElevateInstall([...REQUIRED, "--node-name=a", "--node-name", "b"])).toThrow(
+      "--node-name was given twice",
+    );
+  });
+
+  test("a flag at the end without a value says that it needs a value", () => {
+    expect(() => parseElevateInstall([...REQUIRED, "--helper"])).toThrow("--helper needs a value");
+    expect(() => parseElevateInstall([...REQUIRED, "--runas"])).toThrow("--runas needs a value");
+  });
+
+  test("a flag takes the next argument as its value, even when that looks like a flag", () => {
+    expect(parseElevateInstall([...REQUIRED, "--node-name", "--interactive"]).nodeName).toBe("--interactive");
+  });
+
+  test("an unknown argument, a stray word and --interactive with a value are named in the error", () => {
+    expect(() => parseElevateInstall([...REQUIRED, "--frob"])).toThrow("unknown argument --frob");
+    expect(() => parseElevateInstall([...REQUIRED, "stray"])).toThrow("unknown argument stray");
+    expect(() => parseElevateInstall([...REQUIRED, "--interactive=yes"])).toThrow("unknown argument --interactive=yes");
+    expect(() => parseElevateInstall([...REQUIRED, "--frob=1"])).toThrow("unknown argument --frob=1");
+  });
+
+  test("an empty value after = is kept as an empty string", () => {
+    expect(parseElevateInstall([...REQUIRED, "--node-name="]).nodeName).toBe("");
   });
 });

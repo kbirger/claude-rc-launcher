@@ -15,7 +15,7 @@
   type Props = { host: string; instance: string; session: string; path: string; hidden: boolean; now: number };
   let { host, instance, session, path, hidden, now }: Props = $props();
 
-  const query = createQuery(() => filesQuery(host, instance, session, path, hidden));
+  const query = createQuery(() => filesQuery({ host, instance, session }, path, hidden));
   // `hidden` lives in the address, so it survives opening a folder or a file and going back.
   const link = (target: string, file?: string, showHidden = hidden) =>
     sessionsHref({ host, instance, session, view: "folder", path: target, hidden: showHidden, file });

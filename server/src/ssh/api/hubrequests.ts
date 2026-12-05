@@ -1,0 +1,130 @@
+import { HOST_ID_RE } from "../../shared/hostid";
+import { HttpError } from "../../shared/HttpError";
+import type { KeySlot } from "../hub/SshKeyStore";
+import type { NewTargetInput, TargetChange } from "../hub/SshTargetService";
+import { isSystemType, keyFileProblem, MAX_NODES } from "../TargetStore";
+import type { TargetState } from "../TargetStore";
+
+// The parsers of the bodies and the queries of the hub routes. Each one checks a value, throws a `HttpError` 400 with a
+// plain text, and gives a typed value. A route calls them, then calls one method of a service.
+
+export const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+export const MAX_SECRET_CHARS = 4096;
+
+/** The key slot of a request: `main` when absent, else `main` or `provisioner`. */
+export function slotOf(value: unknown): KeySlot {
+  if (value === undefined || value === "main") return "main";
+  if (value === "provisioner") return "provisioner";
+  throw new HttpError(400, "key must be main or provisioner");
+}
+
+export function text(body: Record<string, unknown>, name: string): string {
+  const value = body[name];
+  if (typeof value !== "string" || !value) throw new HttpError(400, `${name} is required`);
+  return value;
+}
+
+/** A recovery code of a body, at most `MAX_SECRET_CHARS` long. */
+export function recoveryCode(body: Record<string, unknown>): string {
+  const code = text(body, "code");
+  if (code.length > MAX_SECRET_CHARS) throw new HttpError(400, "code is too long");
+  return code;
+}
+
+/** The `method` and `credentialId` of a setup or a recovery. */
+export function parseMethod(body: Record<string, unknown>): { method: "prf" | "passphrase"; credentialId?: string } {
+  const { method, credentialId } = body;
+  if (method !== "prf" && method !== "passphrase") throw new HttpError(400, "method must be prf or passphrase");
+
+  if (method === "prf") {
+    if (typeof credentialId !== "string" || !B64URL_RE.test(credentialId) || credentialId.length > MAX_SECRET_CHARS)
+      throw new HttpError(400, "credentialId must be base64url text");
+  } else if (credentialId !== undefined) throw new HttpError(400, "credentialId is for a passkey only");
+
+  return { method, ...(typeof credentialId === "string" ? { credentialId } : {}) };
+}
+
+/** A list of host ids as text, with no check of the ids. */
+function parseTextList(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((node) => typeof node === "string"))
+    throw new HttpError(400, "nodes must be a list of host ids");
+  return value;
+}
+
+/** The list of nodes of a PATCH: the rules of a new target, and each host must exist. */
+export function parseNodes(value: unknown, knownHosts: () => string[]): string[] {
+  const nodes = parseTextList(value);
+  if (nodes.length > MAX_NODES) throw new HttpError(400, `nodes can hold at most ${MAX_NODES} host ids`);
+  if (!nodes.every((node) => HOST_ID_RE.test(node))) throw new HttpError(400, "a node id is not valid");
+  if (new Set(nodes).size !== nodes.length) throw new HttpError(400, "nodes has a duplicate");
+  const known = knownHosts();
+  const unknown = nodes.find((node) => !known.includes(node));
+  if (unknown !== undefined) throw new HttpError(400, `no such host: ${unknown}`);
+  return [...nodes];
+}
+
+function optionalText(body: Record<string, unknown>, name: string, problem: string): string | undefined {
+  const value = body[name];
+  if (value !== undefined && typeof value !== "string") throw new HttpError(400, problem);
+  return value;
+}
+
+function optionalNumber(body: Record<string, unknown>, name: string, problem: string): number | undefined {
+  const value = body[name];
+  if (value !== undefined && typeof value !== "number") throw new HttpError(400, problem);
+  return value;
+}
+
+/** The body of a new target. The checks run in the order of the fields. */
+export function parseNewTarget(body: Record<string, unknown>): NewTargetInput {
+  const id = text(body, "id");
+  const account = text(body, "account");
+  const { systemType } = body;
+  if (!isSystemType(systemType)) throw new HttpError(400, "systemType is not valid");
+  const nodes = parseTextList(body.nodes);
+  const managedHost = optionalText(body, "managedHost", "managedHost must be a host id");
+  const keyFile = optionalText(body, "keyFile", "keyFile must be text");
+  const keyFileBad = keyFileProblem(keyFile, systemType, managedHost !== undefined);
+  if (keyFileBad) throw new HttpError(400, keyFileBad);
+  const address = optionalText(body, "address", "address must be text");
+  const port = optionalNumber(body, "port", "port must be a number");
+
+  return {
+    id,
+    account,
+    systemType,
+    nodes,
+    ...(managedHost !== undefined ? { managedHost } : {}),
+    ...(keyFile !== undefined ? { keyFile } : {}),
+    ...(address !== undefined ? { address } : {}),
+    ...(port !== undefined ? { port } : {}),
+  };
+}
+
+function parseChangeState(value: unknown): TargetState | undefined {
+  if (value === undefined) return undefined;
+  if (value === "disabled" || value === "draft") return value;
+  throw new HttpError(400, "state must be disabled or draft");
+}
+
+/** The body of a PATCH of a target: `state`, `nodes` or both, and `confirm`. */
+export function parseTargetChange(body: Record<string, unknown>, knownHosts: () => string[]): Omit<TargetChange, "by"> {
+  if (body.state === undefined && body.nodes === undefined) throw new HttpError(400, "give state, nodes or both");
+  const state = parseChangeState(body.state);
+  const nodes = body.nodes !== undefined ? parseNodes(body.nodes, knownHosts) : undefined;
+  const { confirm } = body;
+  if (confirm !== undefined && typeof confirm !== "boolean") throw new HttpError(400, "confirm must be true or false");
+
+  return {
+    ...(state !== undefined ? { state } : {}),
+    ...(nodes !== undefined ? { nodes } : {}),
+    ...(confirm !== undefined ? { confirm } : {}),
+  };
+}
+
+/** The minutes of an approve, or undefined when the body gives none. */
+export function parseMinutes(body: Record<string, unknown>): number | undefined {
+  if (body.minutes !== undefined && typeof body.minutes !== "number")
+    throw new HttpError(400, "minutes must be a number");
+  return body.minutes;
+}

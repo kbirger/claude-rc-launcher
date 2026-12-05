@@ -3,6 +3,7 @@ import { argsWith, instanceId, isValidName, settingsFromArgs } from "../../insta
 import type { InstanceSettings } from "../../instances";
 import { USER_NAME_RE } from "../../shared/users";
 import type { SystemUser } from "../../shared/users";
+import { ExecWordSplitter } from "./ExecWordSplitter";
 
 const MARKER = "# managed-by: claude-rc-launcher path=";
 
@@ -66,23 +67,29 @@ export function parseUnitUser(content: string): string | null {
   return match ? match[1] : null;
 }
 
-export function renderUnit(
-  cfg: Config,
-  absPath: string,
-  name: string,
-  runAs: RunAs = defaultRunAs(cfg),
-  settings?: InstanceSettings,
-): string {
-  if (!isValidName(name)) throw new Error("invalid instance name");
+/** What a unit can differ in beyond the folder and the name: the user it runs as, and the settings of the instance. */
+export interface UnitOptions {
+  /** Default: the service user of the config. */
+  runAs?: RunAs;
+  settings?: InstanceSettings;
+}
+
+function checkPath(absPath: string): void {
   safe("path", absPath);
   if (!absPath.startsWith("/")) throw new Error("path must be absolute");
   if (absPath.includes("\\")) throw new Error("path must not contain backslashes");
   if (absPath !== absPath.trim()) throw new Error("path must not have leading or trailing whitespace");
-  const userScope = cfg.scope === "user";
+}
+
+function checkedUser(runAs: RunAs): string {
   const user = safe("User", runAs.user);
   if (/\s/.test(user) || user.includes("\\") || user.includes("=")) throw new Error("invalid service user");
+  return user;
+}
 
-  const lines = [
+/** The marker, the [Unit] section and the start of [Service] up to the environment of the instance. */
+function serviceLines(cfg: Config, absPath: string, runAs: RunAs, user: string): string[] {
+  return [
     `${MARKER}${absPath}`,
     "[Unit]",
     "Description=Claude Code Remote Control Server",
@@ -91,19 +98,25 @@ export function renderUnit(
     "",
     "[Service]",
     "Type=simple",
-    ...(userScope ? [] : [`User=${user}`]),
+    ...(cfg.scope === "user" ? [] : [`User=${user}`]),
     `WorkingDirectory=${absPath.replace(/%/g, "%%")}`,
     envLine("HOME", runAs.home),
     envLine("PATH", runAs.path),
+    ...(cfg.sshAuthSock ? [envLine("SSH_AUTH_SOCK", cfg.sshAuthSock)] : []),
   ];
-  if (cfg.sshAuthSock) lines.push(envLine("SSH_AUTH_SOCK", cfg.sshAuthSock));
+}
 
-  if (settings?.sshRequests || settings?.sudoRequests) {
-    lines.push(envLine(SSH_CONTROL_KEY, `${SSH_RUN_DIR}/${instanceId(absPath)}/control.sock`));
-    const allowed = [settings.sshRequests ? "ssh" : "", settings.sudoRequests ? "sudo" : ""].filter(Boolean);
-    lines.push(envLine(CONTROL_ALLOW_KEY, allowed.join(",")));
-  }
+/** The two lines that open the control socket of an instance, when SSH or sudo requests are on. */
+function controlLines(absPath: string, settings: InstanceSettings | undefined): string[] {
+  if (!settings?.sshRequests && !settings?.sudoRequests) return [];
+  const allowed = [settings.sshRequests ? "ssh" : "", settings.sudoRequests ? "sudo" : ""].filter(Boolean);
+  return [
+    envLine(SSH_CONTROL_KEY, `${SSH_RUN_DIR}/${instanceId(absPath)}/control.sock`),
+    envLine(CONTROL_ALLOW_KEY, allowed.join(",")),
+  ];
+}
 
+function execStartLine(cfg: Config, name: string, runAs: RunAs, settings: InstanceSettings | undefined): string {
   const exec = [
     runAs.claudeBin,
     "remote-control",
@@ -113,18 +126,28 @@ export function renderUnit(
   ]
     .map(execWord)
     .join(" ");
-  lines.push(
-    `ExecStart=${exec}`,
+  return `ExecStart=${exec}`;
+}
+
+export function renderUnit(cfg: Config, absPath: string, name: string, options: UnitOptions = {}): string {
+  const runAs = options.runAs ?? defaultRunAs(cfg);
+  if (!isValidName(name)) throw new Error("invalid instance name");
+  checkPath(absPath);
+  const user = checkedUser(runAs);
+
+  return [
+    ...serviceLines(cfg, absPath, runAs, user),
+    ...controlLines(absPath, options.settings),
+    execStartLine(cfg, name, runAs, options.settings),
     "StandardOutput=null",
     "StandardError=journal",
     "Restart=always",
     "RestartSec=10",
     "",
     "[Install]",
-    userScope ? "WantedBy=default.target" : "WantedBy=multi-user.target",
+    cfg.scope === "user" ? "WantedBy=default.target" : "WantedBy=multi-user.target",
     "",
-  );
-  return lines.join("\n");
+  ].join("\n");
 }
 
 export function parseManaged(fileContent: string): { path: string } | null {
@@ -136,36 +159,7 @@ export function parseManaged(fileContent: string): { path: string } | null {
 
 /** Split an ExecStart value into words. It undoes execWord: quotes, backslash escapes, %% and $$. */
 export function execWords(value: string): string[] {
-  const words: string[] = [];
-  let cur = "";
-  let has = false;
-  let quoted = false;
-
-  for (let index = 0; index < value.length; index++) {
-    const char = value[index];
-
-    if (char === "\\" && index + 1 < value.length) {
-      cur += value[++index];
-      has = true;
-    } else if (char === '"') {
-      quoted = !quoted;
-      has = true;
-    } else if ((char === "%" || char === "$") && value[index + 1] === char) {
-      cur += char;
-      index++;
-      has = true;
-    } else if (!quoted && /\s/.test(char)) {
-      if (has) words.push(cur);
-      cur = "";
-      has = false;
-    } else {
-      cur += char;
-      has = true;
-    }
-  }
-
-  if (has) words.push(cur);
-  return words;
+  return new ExecWordSplitter(value).split();
 }
 
 /** Read the instance settings from the ExecStart line. The flags come after "--name <value>". */

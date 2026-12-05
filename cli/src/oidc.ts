@@ -27,6 +27,7 @@ function requireSecure(what: string, url: string): void {
     throw new ExitError(`${what} must use https: ${url}`, 1);
 }
 
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const rand = () => randomBytes(32).toString("base64url");
 const challengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 const same = (left: string, right: string) =>
@@ -112,7 +113,7 @@ function listen(state: string) {
   return { port, result, fail: reject, close: () => server.stop() };
 }
 
-export async function login(options: {
+export interface LoginOptions {
   hub: string;
   noBrowser: boolean;
   open: (url: string) => Promise<void>;
@@ -120,167 +121,284 @@ export async function login(options: {
   log: (line: string) => void;
   fetch?: typeof fetch;
   timeoutMs?: number;
-}): Promise<Credentials> {
-  const fetchImpl = options.fetch ?? fetch;
-  const hub = options.hub.replace(/\/+$/, "");
-  requireSecure("the hub URL", hub);
+}
 
-  const NOT_ENABLED =
-    `${hub}/cli/config did not return the CLI settings. Make sure that the hub runs a version with CLI support and that ` +
-    `config.toml has a [cli_auth.oidc] table. If the hub is behind an authenticating proxy (proxy-jwt mode), ` +
-    `the proxy must let paths that start with /cli/ through without its own login.`;
-  let cfg: Record<string, unknown> = {};
+/** The explanation that every failure of `/cli/config` starts with. */
+const notEnabledText = (hub: string) =>
+  `${hub}/cli/config did not return the CLI settings. Make sure that the hub runs a version with CLI support and that ` +
+  `config.toml has a [cli_auth.oidc] table. If the hub is behind an authenticating proxy (proxy-jwt mode), ` +
+  `the proxy must let paths that start with /cli/ through without its own login.`;
 
+/** Reads the JSON object of an answer. Anything that is not an object counts as an empty one. */
+async function readObject(response: Response): Promise<Record<string, unknown>> {
+  const parsed = await readJson(response);
+  return isObject(parsed) ? parsed : {};
+}
+
+/** Asks the hub for `/cli/config`. A redirect, an error status and a web page each get their own explanation. */
+async function fetchHubSettings(fetchImpl: typeof fetch, hub: string): Promise<Record<string, unknown>> {
   try {
     const response = await fetchImpl(`${hub}/cli/config`, { redirect: "manual" });
     if (response.status >= 300 && response.status < 400)
       throw new ExitError(
-        `${NOT_ENABLED} The hub answered with a redirect to ${response.headers.get("location") ?? "another page"}.`,
+        `${notEnabledText(hub)} The hub answered with a redirect to ${response.headers.get("location") ?? "another page"}.`,
         1,
       );
-    if (!response.ok) throw new ExitError(`${NOT_ENABLED} The hub answered HTTP ${response.status}.`, 1);
+    if (!response.ok) throw new ExitError(`${notEnabledText(hub)} The hub answered HTTP ${response.status}.`, 1);
 
     try {
-      const parsed = await readJson(response);
-      if (isObject(parsed)) cfg = parsed;
+      return await readObject(response);
     } catch {
-      throw new ExitError(`${NOT_ENABLED} The hub answered with a web page, not JSON.`, 1);
+      throw new ExitError(`${notEnabledText(hub)} The hub answered with a web page, not JSON.`, 1);
     }
   } catch (error) {
     if (error instanceof ExitError) throw error;
-    throw new ExitError(`cannot reach ${hub}: ${(error as Error).message}`, 1);
+    throw new ExitError(`cannot reach ${hub}: ${errorMessage(error)}`, 1);
   }
+}
 
-  const { issuer, client_id: clientId } = cfg;
+/** The identity provider and the client of the hub, and the extra scope that carries the role. */
+async function readCliSettings(
+  fetchImpl: typeof fetch,
+  hub: string,
+): Promise<{ issuer: string; clientId: string; scope: string }> {
+  const settings = await fetchHubSettings(fetchImpl, hub);
+  const { issuer, client_id: clientId } = settings;
   if (typeof issuer !== "string" || typeof clientId !== "string")
     throw new ExitError(`${hub}/cli/config returned an unexpected answer`, 1);
 
   requireSecure("the issuer", issuer);
-  let disco: Record<string, unknown> = {};
+  const roleScope = roleScopeOf(settings.role_scope);
+  return { issuer, clientId, scope: roleScope ? `${SCOPE} ${roleScope}` : SCOPE };
+}
 
+/** The OpenID discovery document of the issuer. */
+async function fetchDiscovery(fetchImpl: typeof fetch, issuer: string): Promise<Record<string, unknown>> {
   try {
     const response = await fetchImpl(`${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const parsed = await readJson(response);
-    if (isObject(parsed)) disco = parsed;
+    return await readObject(response);
   } catch (error) {
-    throw new ExitError(`OIDC discovery failed for ${issuer}: ${(error as Error).message}`, 1);
+    throw new ExitError(`OIDC discovery failed for ${issuer}: ${errorMessage(error)}`, 1);
   }
+}
 
+/** The two endpoints of the login. Codes and tokens travel to them, so they must be https. */
+function readEndpoints(disco: Record<string, unknown>): { authorizationEndpoint: string; tokenEndpoint: string } {
   const { authorization_endpoint: authorizationEndpoint, token_endpoint: tokenEndpoint } = disco;
   if (typeof authorizationEndpoint !== "string" || typeof tokenEndpoint !== "string")
     throw new ExitError("the OIDC discovery document has no authorization or token endpoint", 1);
 
   requireSecure("the authorization endpoint", authorizationEndpoint);
   requireSecure("the token endpoint", tokenEndpoint);
-  const roleScope = roleScopeOf(cfg.role_scope);
-  const scope = roleScope ? `${SCOPE} ${roleScope}` : SCOPE;
-  const state = rand();
-  const nonce = rand();
-  const verifier = rand();
-  // The listener is always started: when the browser runs on this machine it catches the redirect. When it does not
-  // (for example over ssh), the user pastes the URL that the browser ended up on.
-  const listener = listen(state);
-  const redirectUri = `http://127.0.0.1:${listener.port}/callback`;
-  const auth = new URL(authorizationEndpoint);
-  for (const [key, value] of Object.entries({
+  return { authorizationEndpoint, tokenEndpoint };
+}
+
+/** What one try of the login holds: the secrets of this try and where the browser goes back to. */
+interface Challenge {
+  state: string;
+  nonce: string;
+  verifier: string;
+}
+
+function newChallenge(): Challenge {
+  return { state: rand(), nonce: rand(), verifier: rand() };
+}
+
+/** The URL that the user opens to sign in. */
+function authorizationUrl(
+  endpoint: string,
+  client: { clientId: string; scope: string; redirectUri: string },
+  challenge: Challenge,
+): URL {
+  const auth = new URL(endpoint);
+  const parameters = {
     response_type: "code",
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    scope,
-    state,
-    nonce,
-    code_challenge: challengeOf(verifier),
+    client_id: client.clientId,
+    redirect_uri: client.redirectUri,
+    scope: client.scope,
+    state: challenge.state,
+    nonce: challenge.nonce,
+    code_challenge: challengeOf(challenge.verifier),
     code_challenge_method: "S256",
-  }))
-    auth.searchParams.set(key, value);
+  };
+  for (const [key, value] of Object.entries(parameters)) auth.searchParams.set(key, value);
+  return auth;
+}
 
-  const stop = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+/**
+ * The wait for the redirect of the browser. The listener catches it when the browser runs on this machine. When it
+ * does not (for example over ssh), the user pastes the URL that the browser ended up on. The listener, the prompt and
+ * the timer end with `dispose`.
+ */
+class LoginAttempt {
+  private readonly listener: ReturnType<typeof listen>;
+  private readonly stop = new AbortController();
+  private timer: ReturnType<typeof setTimeout> | undefined;
 
-  try {
-    options.log("Open this URL in a browser and sign in:");
-    options.log(auth.href);
-    options.log(
-      "If the browser runs on another machine, it will end on an error page for 127.0.0.1 after you sign in. " +
-        "Copy the URL from its address bar and paste it here.",
-    );
+  constructor(
+    private readonly options: LoginOptions,
+    private readonly state: string,
+  ) {
+    this.listener = listen(state);
+  }
 
-    if (!options.noBrowser) {
+  get redirectUri(): string {
+    return `http://127.0.0.1:${this.listener.port}/callback`;
+  }
+
+  /** Reads lines until one is the URL of this login. A closed input waits for the browser for ever. */
+  private async readPastedUrl(): Promise<URL> {
+    for (;;) {
+      let line = "";
+
       try {
-        await options.open(auth.href);
+        line = (await this.options.readLine("Paste the URL here (or wait for the browser): ", this.stop.signal)).trim();
       } catch {
-        /* the URL is printed above */
+        /* input closed or aborted: treated as nothing typed */
       }
+
+      if (!line) return new Promise<never>(() => {}); // nothing typed or stdin closed: wait for the browser
+      const parsed = this.parsePasted(line);
+      if (parsed) return parsed;
+    }
+  }
+
+  /** The pasted URL when it is from this login. Otherwise tells the user and returns `undefined`. */
+  private parsePasted(line: string): URL | undefined {
+    let parsedUrl: URL;
+
+    try {
+      parsedUrl = new URL(line);
+    } catch {
+      this.options.log("That is not a URL.");
+      return undefined;
     }
 
+    const given = parsedUrl.searchParams.get("state");
+    if (given && same(given, this.state)) return parsedUrl;
+    this.options.log("That URL is not from this login. Paste the URL from the browser that just signed in.");
+    return undefined;
+  }
+
+  /** Waits for the redirect: the listener, a pasted URL or the time limit, whichever comes first. */
+  awaitRedirect(): Promise<URL> {
     const timeout = new Promise<never>(
       (_unused, rej) =>
-        (timer = setTimeout(() => {
+        (this.timer = setTimeout(() => {
           rej(new ExitError("login timed out", 1));
-        }, options.timeoutMs ?? 300_000)),
+        }, this.options.timeoutMs ?? 300_000)),
     );
-    const pasted = (async (): Promise<URL> => {
-      for (;;) {
-        let line = "";
-
-        try {
-          line = (await options.readLine("Paste the URL here (or wait for the browser): ", stop.signal)).trim();
-        } catch {
-          /* input closed or aborted: treated as nothing typed */
-        }
-
-        if (!line) return new Promise<never>(() => {}); // nothing typed or stdin closed: wait for the browser
-        let parsedUrl: URL;
-
-        try {
-          parsedUrl = new URL(line);
-        } catch {
-          options.log("That is not a URL.");
-          continue;
-        }
-
-        const given = parsedUrl.searchParams.get("state");
-        if (given && same(given, state)) return parsedUrl;
-        options.log("That URL is not from this login. Paste the URL from the browser that just signed in.");
-      }
-    })();
+    const pasted = this.readPastedUrl();
     pasted.catch(() => {}); // an aborted read after the login finished
-    const callback = await Promise.race([listener.result, pasted, timeout]);
+    return Promise.race([this.listener.result, pasted, timeout]);
+  }
 
-    const err = callback.searchParams.get("error");
-    if (err) throw new ExitError(`login failed: ${callback.searchParams.get("error_description") ?? err}`, 1);
-    const code = callback.searchParams.get("code");
-    if (!code) throw new ExitError("login failed: the identity provider sent no code", 1);
+  dispose(): void {
+    clearTimeout(this.timer);
+    this.stop.abort();
+    void this.listener.close();
+  }
+}
 
-    const form = await postForm(fetchImpl, tokenEndpoint, {
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri,
-      client_id: clientId,
-      code_verifier: verifier,
-    });
-    const { id_token: idToken } = form.body;
-    if (!form.ok || typeof idToken !== "string") throw new ExitError(`login failed: ${describeError(form.body)}`, 1);
-    const claims = decodeClaims(idToken);
-    if (typeof claims.nonce !== "string" || !same(claims.nonce, nonce))
-      throw new ExitError("login failed: the ID token has the wrong nonce", 1);
+/** Tells the user where to sign in, and opens the browser unless `--no-browser` is given. */
+async function showAuthorizationUrl(options: LoginOptions, href: string): Promise<void> {
+  options.log("Open this URL in a browser and sign in:");
+  options.log(href);
+  options.log(
+    "If the browser runs on another machine, it will end on an error page for 127.0.0.1 after you sign in. " +
+      "Copy the URL from its address bar and paste it here.",
+  );
+  if (options.noBrowser) return;
 
-    return {
-      hub,
-      issuer,
-      clientId,
+  try {
+    await options.open(href);
+  } catch {
+    /* the URL is printed above */
+  }
+}
+
+/** The code of the redirect, or the failure that the identity provider reported. */
+function codeOfRedirect(callback: URL): string {
+  const err = callback.searchParams.get("error");
+  if (err) throw new ExitError(`login failed: ${callback.searchParams.get("error_description") ?? err}`, 1);
+  const code = callback.searchParams.get("code");
+  if (!code) throw new ExitError("login failed: the identity provider sent no code", 1);
+  return code;
+}
+
+/** What the token endpoint gave for the code: the ID token, its claims and the whole answer. */
+interface TokenAnswer {
+  idToken: string;
+  claims: Record<string, unknown>;
+  body: Record<string, unknown>;
+}
+
+/** Trades the code for tokens. The ID token must carry the nonce of this login. */
+async function exchangeCode(
+  fetchImpl: typeof fetch,
+  tokenEndpoint: string,
+  form: Record<string, string>,
+  nonce: string,
+): Promise<TokenAnswer> {
+  const answer = await postForm(fetchImpl, tokenEndpoint, form);
+  const { id_token: idToken } = answer.body;
+  if (!answer.ok || typeof idToken !== "string") throw new ExitError(`login failed: ${describeError(answer.body)}`, 1);
+  const claims = decodeClaims(idToken);
+  if (typeof claims.nonce !== "string" || !same(claims.nonce, nonce))
+    throw new ExitError("login failed: the ID token has the wrong nonce", 1);
+  return { idToken, claims, body: answer.body };
+}
+
+/** The credentials of a good login. The revocation endpoint and the refresh token are kept when there are some. */
+function credentialsOf(
+  login: { hub: string; issuer: string; clientId: string; tokenEndpoint: string; scope: string },
+  disco: Record<string, unknown>,
+  tokens: TokenAnswer,
+): Credentials {
+  return {
+    hub: login.hub,
+    issuer: login.issuer,
+    clientId: login.clientId,
+    tokenEndpoint: login.tokenEndpoint,
+    ...(typeof disco.revocation_endpoint === "string" ? { revocationEndpoint: disco.revocation_endpoint } : {}),
+    idToken: tokens.idToken,
+    scope: login.scope,
+    ...(typeof tokens.body.refresh_token === "string" ? { refreshToken: tokens.body.refresh_token } : {}),
+    expiresAt: expiryOf(tokens.claims, tokens.body),
+  };
+}
+
+export async function login(options: LoginOptions): Promise<Credentials> {
+  const fetchImpl = options.fetch ?? fetch;
+  const hub = options.hub.replace(/\/+$/, "");
+  requireSecure("the hub URL", hub);
+  const { issuer, clientId, scope } = await readCliSettings(fetchImpl, hub);
+  const disco = await fetchDiscovery(fetchImpl, issuer);
+  const { authorizationEndpoint, tokenEndpoint } = readEndpoints(disco);
+  const challenge = newChallenge();
+  const attempt = new LoginAttempt(options, challenge.state);
+
+  try {
+    const { redirectUri } = attempt;
+    const auth = authorizationUrl(authorizationEndpoint, { clientId, scope, redirectUri }, challenge);
+    await showAuthorizationUrl(options, auth.href);
+    const code = codeOfRedirect(await attempt.awaitRedirect());
+    const tokens = await exchangeCode(
+      fetchImpl,
       tokenEndpoint,
-      ...(typeof disco.revocation_endpoint === "string" ? { revocationEndpoint: disco.revocation_endpoint } : {}),
-      idToken,
-      scope,
-      ...(typeof form.body.refresh_token === "string" ? { refreshToken: form.body.refresh_token } : {}),
-      expiresAt: expiryOf(claims, form.body),
-    };
+      {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: clientId,
+        code_verifier: challenge.verifier,
+      },
+      challenge.nonce,
+    );
+    return credentialsOf({ hub, issuer, clientId, tokenEndpoint, scope }, disco, tokens);
   } finally {
-    clearTimeout(timer);
-    stop.abort();
-    void listener.close();
+    attempt.dispose();
   }
 }
 

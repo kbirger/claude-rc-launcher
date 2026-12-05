@@ -19,8 +19,10 @@ const enc = (text: string) => new TextEncoder().encode(text);
 const dec = (data: Uint8Array) => new TextDecoder().decode(data);
 const YAML = enc("blueprint v2");
 const EXPECT: ExpectFile = { version: 1, objects: expectObjects() };
+const BLUEPRINT = { yaml: YAML, expect: EXPECT };
 
 type Row = Record<string, unknown>;
+type ExpectEntry = ExpectFile["objects"][number];
 
 /** A small authentik: the objects of expect.json with their pks, and the blueprint instance. */
 function fakeAuthentik(options: { appliedAfterReads?: number; hash?: string; slug?: string } = {}) {
@@ -54,20 +56,27 @@ function fakeAuthentik(options: { appliedAfterReads?: number; hash?: string; slu
     return row;
   };
 
-  for (const object of EXPECT.objects) {
+  const referenced = (refs: ExpectEntry["refs"]): Row =>
+    Object.fromEntries(
+      Object.entries(refs ?? {}).map(([field, value]) => [
+        field,
+        Array.isArray(value) ? value.map((item) => named(item).pk) : named(value).pk,
+      ]),
+    );
+  const matched = (match: ExpectEntry["match"]): Row =>
+    Object.fromEntries(
+      Object.entries(match ?? {}).map(([field, value]) => [field, typeof value === "object" ? named(value).pk : value]),
+    );
+
+  const rowOf = (object: ExpectEntry): Row => {
     const row: Row = { pk: `pk-${++counter}` };
     for (const [field, value] of Object.entries(object.fields))
       row[field] = typeof value === "string" ? fill(value) : value;
     if (object.key !== undefined && object.value !== undefined) row[object.key] = fill(object.value);
+    return Object.assign(row, referenced(object.refs), matched(object.match));
+  };
 
-    for (const [field, value] of Object.entries(object.refs ?? {}))
-      row[field] = Array.isArray(value) ? value.map((item) => named(item).pk) : named(value).pk;
-
-    for (const [field, value] of Object.entries(object.match ?? {}))
-      row[field] = typeof value === "object" ? named(value).pk : value;
-
-    table(object.path).push(row);
-  }
+  for (const object of EXPECT.objects) table(object.path).push(rowOf(object));
 
   let reads = 0;
   const appliedAfter = options.appliedAfterReads ?? 1;
@@ -173,7 +182,7 @@ describe("blueprintHash", () => {
 describe("applyBlueprint: the write", () => {
   test("the first file: a dot file in the folder, then a rename, mode 0644, no .prev", async () => {
     const machine = fakeIo();
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("updated");
     expect(machine.writes).toHaveLength(1);
     expect(machine.writes[0].path).toMatch(/^\/opt\/authentik\/blueprints\/claude-rc\/\.sudo\.yaml\.\w+$/);
@@ -186,7 +195,7 @@ describe("applyBlueprint: the write", () => {
 
   test("an old file is copied to .prev outside the watched folder before the rename", async () => {
     const machine = fakeIo({ files: { [TARGET]: "blueprint v1" } });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("updated");
     expect(machine.text(BLUEPRINT_PREV)).toBe("blueprint v1");
     expect(BLUEPRINT_PREV.startsWith(`${FOLDER}/`)).toBe(false);
@@ -197,7 +206,7 @@ describe("applyBlueprint: the write", () => {
 
   test("the same sum: no write, and the read-back still runs", async () => {
     const machine = fakeIo({ files: { [TARGET]: "blueprint v2" } });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("up-to-date");
     expect(machine.writes).toEqual([]);
     expect(machine.renames).toEqual([]);
@@ -216,7 +225,7 @@ describe("applyBlueprint: the write", () => {
         return authentik.fetch(input, init);
       }) as typeof fetch,
     });
-    await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(seen.length).toBeGreaterThan(5);
     expect(seen.every((item) => item.method === "GET" && item.auth === "Bearer view-token")).toBe(true);
   });
@@ -225,7 +234,7 @@ describe("applyBlueprint: the write", () => {
 describe("applyBlueprint: the read-back", () => {
   test("the instance turns successful on the third poll: updated", async () => {
     const machine = fakeIo({ authentik: fakeAuthentik({ appliedAfterReads: 3 }) });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("updated");
     expect(machine.state.sleeps).toBe(2);
     expect(machine.state.clock).toBe(6000);
@@ -236,7 +245,7 @@ describe("applyBlueprint: the read-back", () => {
     authentik.row("/api/v3/stages/authenticator/validate/", "name", "claude-rc-sudo passkey").not_configured_action =
       "skip";
     const machine = fakeIo({ authentik });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("not_configured_action");
     expect(result.error).toContain("claude-rc-sudo passkey");
@@ -248,14 +257,14 @@ describe("applyBlueprint: the read-back", () => {
     const stage = authentik.row("/api/v3/stages/prompt/stages/", "name", "claude-rc-sudo prompt");
     stage.fields = (stage.fields as string[]).slice(1);
     const machine = fakeIo({ authentik });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("fields");
   });
 
   test("the fields use the slug of the instance context", async () => {
     const machine = fakeIo({ authentik: fakeAuthentik({ slug: "other-slug" }) });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("updated");
   });
 
@@ -264,7 +273,7 @@ describe("applyBlueprint: the read-back", () => {
     const flow = authentik.row("/api/v3/flows/instances/", "slug", "claude-rc-sudo-authorization");
     authentik.table("/api/v3/flows/bindings/").push({ pk: "extra", target: flow.pk, stage: "evil-stage", order: 5 });
     const machine = fakeIo({ authentik });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("somebody changed the flow");
     expect(result.error).toContain("another stage");
@@ -296,15 +305,60 @@ describe("applyBlueprint: the read-back", () => {
         return authentik.fetch(input, init);
       }) as typeof fetch,
     });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("error");
     expect(result.error).toContain(REPAIR);
   });
 
+  const instanceOnly = (authentik: ReturnType<typeof fakeAuthentik>, instances: unknown[]): typeof fetch =>
+    ((input: string | URL | Request, init?: RequestInit) =>
+      requestUrl(input).includes("/managed/blueprints/")
+        ? Promise.resolve(new Response(JSON.stringify({ results: instances })))
+        : authentik.fetch(input, init)) as typeof fetch;
+
+  test("a blueprint instance that does not exist yet: failed, with the instance name", async () => {
+    const authentik = fakeAuthentik();
+    const machine = fakeIo({ authentik, fetch: instanceOnly(authentik, []) });
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 6000 });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain('the blueprint instance "claude-rc sudo" does not exist in authentik yet');
+  });
+
+  test("a context without slug and admin group falls back to the defaults", async () => {
+    const authentik = fakeAuthentik();
+    const known = { pk: "i", name: "claude-rc sudo", path: "claude-rc/sudo.yaml", status: "successful", context: {} };
+    const machine = fakeIo({
+      authentik,
+      fetch: instanceOnly(authentik, [{ ...known, last_applied_hash: blueprintHash(YAML) }]),
+    });
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
+    expect(result.status).toBe("updated");
+  });
+
+  test("an object that is missing in authentik: failed, names the object and its list", async () => {
+    const authentik = fakeAuthentik();
+    authentik.table("/api/v3/stages/authenticator/validate/").splice(0);
+    const machine = fakeIo({ authentik });
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 6000 });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain('the object "claude-rc-sudo passkey" (/api/v3/stages/authenticator/validate/)');
+    expect(result.error).toContain("is missing in authentik");
+  });
+
+  test("a field value that is long is cut at 80 characters in the message", async () => {
+    const authentik = fakeAuthentik();
+    authentik.row("/api/v3/stages/authenticator/validate/", "name", "claude-rc-sudo passkey").not_configured_action =
+      "x".repeat(200);
+    const machine = fakeIo({ authentik });
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 6000 });
+    expect(result.error).toContain(`"${"x".repeat(76)}...`);
+    expect(result.error).not.toContain("x".repeat(78));
+  });
+
   test("the last applied hash belongs to another file: failed", async () => {
     const machine = fakeIo({ authentik: fakeAuthentik({ hash: blueprintHash(enc("old")) }) });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("hash");
   });
@@ -313,7 +367,7 @@ describe("applyBlueprint: the read-back", () => {
     const machine = fakeIo({
       fetch: (() => Promise.reject(new Error("connect ECONNREFUSED"))) as unknown as typeof fetch,
     });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log, 90_000);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 90_000 });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("ECONNREFUSED");
     expect(result.error).toContain(REPAIR);
@@ -335,7 +389,7 @@ describe("applyBlueprint: the read-back", () => {
         return authentik.fetch(input, init);
       }) as typeof fetch,
     });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log, 9000);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 9000 });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("hash");
     expect(result.error).not.toContain("did not answer");
@@ -353,7 +407,7 @@ describe("applyBlueprint: the read-back", () => {
         );
       }) as unknown as typeof fetch,
     });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log, 50);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 50 });
     expect(result.status).toBe("failed");
     expect(signal).toBeDefined();
   });
@@ -362,7 +416,7 @@ describe("applyBlueprint: the read-back", () => {
 describe("applyBlueprint: nothing to write to", () => {
   test("the folder is missing: failed with the reason, nothing written", async () => {
     const machine = fakeIo({ folder: false });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain(FOLDER);
     expect(machine.writes).toEqual([]);
@@ -371,7 +425,7 @@ describe("applyBlueprint: nothing to write to", () => {
 
   test("an empty token file: failed with the reason, nothing written", async () => {
     const machine = fakeIo({ files: { [TOKEN_FILE]: " \n" } });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain(TOKEN_FILE);
     expect(result.error).toContain("empty");
@@ -382,7 +436,7 @@ describe("applyBlueprint: nothing to write to", () => {
   test("a missing token file: failed naming the file, nothing written, no authentik call", async () => {
     const machine = fakeIo();
     machine.files.delete(TOKEN_FILE);
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain(TOKEN_FILE);
     expect(result.error).toContain("ENOENT");
@@ -399,7 +453,7 @@ describe("applyBlueprint: nothing to write to", () => {
       throw new Error("mode 644: the file must be readable by its owner only");
     };
 
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("mode 644");
     expect(machine.writes).toEqual([]);
@@ -413,7 +467,7 @@ describe("applyBlueprint: nothing to write to", () => {
       throw new Error(`${dir} can be written by a user other than root (others can write)`);
     };
 
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain(FOLDER);
     expect(result.error).toContain("others can write");
@@ -430,7 +484,7 @@ describe("applyBlueprint: nothing to write to", () => {
           new Response(JSON.stringify({ user: { username: "akadmin", is_superuser: true } }), { status: 200 }),
         )) as unknown as typeof fetch,
     });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("superuser");
     expect(result.error).toContain("akadmin");
@@ -450,7 +504,7 @@ describe("applyBlueprint: nothing to write to", () => {
       return inner(input, init);
     }) as unknown as typeof fetch;
     const machine = fakeIo({ authentik, fetch: counting });
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("updated");
     expect(machine.state.sleeps).toBeGreaterThan(0);
     expect(asked).toBe(1);
@@ -462,7 +516,7 @@ describe("applyBlueprint: nothing to write to", () => {
         fetch: (() =>
           Promise.resolve(new Response(JSON.stringify({ detail: "no" }), { status }))) as unknown as typeof fetch,
       });
-      const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log, 90_000);
+      const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log, limitMs: 90_000 });
       expect(result.status).toBe("failed");
       expect(result.error).toContain(`HTTP ${status}`);
       expect(result.error).toContain(TOKEN_FILE);
@@ -477,9 +531,81 @@ describe("applyBlueprint: nothing to write to", () => {
       throw new Error("EXDEV cross-device link");
     };
 
-    const result = await applyBlueprint(machine.io, SETTINGS, YAML, EXPECT, machine.log);
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
     expect(result.status).toBe("failed");
     expect(result.error).toContain("EXDEV");
     expect([...machine.files.keys()].some((file) => file.startsWith(`${FOLDER}/.`))).toBe(false);
+  });
+
+  test("a failed cleanup of the dot file does not hide the write error", async () => {
+    const machine = fakeIo();
+
+    machine.io.rename = () => {
+      throw new Error("EXDEV cross-device link");
+    };
+
+    machine.io.remove = () => {
+      throw new Error("EACCES remove");
+    };
+
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
+    expect(result).toEqual({
+      status: "failed",
+      error: `the authentik blueprint was not written: EXDEV cross-device link. ${REPAIR}`,
+    });
+    expect(machine.authentik.calls).toEqual([]);
+  });
+
+  test("a copy of the old file that fails stops before the new file is written", async () => {
+    const machine = fakeIo({ files: { [TARGET]: "blueprint v1" } });
+    const writeFile = machine.io.writeFile.bind(machine.io);
+
+    machine.io.writeFile = (file, data, mode) => {
+      if (file === BLUEPRINT_PREV) throw new Error("ENOSPC no space");
+      writeFile(file, data, mode);
+    };
+
+    const result = await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe(`the authentik blueprint was not written: ENOSPC no space. ${REPAIR}`);
+    expect(machine.renames).toEqual([]);
+    expect(machine.text(TARGET)).toBe("blueprint v1");
+    expect(machine.authentik.calls).toEqual([]);
+  });
+
+  test("the logs of a replaced file name the copy, the new file and the match, in this order", async () => {
+    const machine = fakeIo({ files: { [TARGET]: "blueprint v1" } });
+    await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
+    expect(machine.logs).toEqual([
+      `copied the old authentik blueprint to ${BLUEPRINT_PREV}`,
+      `wrote the authentik blueprint to ${TARGET}`,
+      "authentik matches the release",
+    ]);
+  });
+
+  test("the token is trimmed, and a token file check that throws is named in the failure", async () => {
+    const seen: (string | null)[] = [];
+    const authentik = fakeAuthentik();
+    const machine = fakeIo({
+      authentik,
+      files: { [TOKEN_FILE]: "  view-token \n" },
+      fetch: ((input: string | URL | Request, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("authorization"));
+        return authentik.fetch(input, init);
+      }) as typeof fetch,
+    });
+    await applyBlueprint(machine.io, SETTINGS, BLUEPRINT, { log: machine.log });
+    expect(seen.every((auth) => auth === "Bearer view-token")).toBe(true);
+
+    const unsafe = fakeIo();
+
+    unsafe.io.assertOwnerOnly = () => {
+      throw new Error("mode 644");
+    };
+
+    expect(await applyBlueprint(unsafe.io, SETTINGS, BLUEPRINT, { log: unsafe.log })).toEqual({
+      status: "failed",
+      error: `the authentik token file ${TOKEN_FILE} cannot be used: mode 644. ${REPAIR}`,
+    });
   });
 });

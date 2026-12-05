@@ -16,7 +16,7 @@ const files: Record<string, Preview> = {
 };
 vi.mock("./api", async (orig) => ({
   ...(await orig<typeof import("./api")>()),
-  getPreview: async (_h: string, _i: string, _s: string, item: string) => files[item],
+  getPreview: async (_ref: unknown, item: string) => files[item],
 }));
 // The markdown step is stubbed with the real renderer and sanitizer.
 // A job that the test finishes by hand, so a result can arrive after the file has changed.

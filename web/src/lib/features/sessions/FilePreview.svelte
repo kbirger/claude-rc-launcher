@@ -36,7 +36,7 @@
   };
   let { host, instance, session, file, abs = false, root, back, backLabel = "Back" }: Props = $props();
 
-  const query = createQuery(() => previewQuery(host, instance, session, file, abs));
+  const query = createQuery(() => previewQuery({ host, instance, session }, file, abs));
   const name = $derived(baseName(file));
   // A file inside the session folder already has a relative path. An absolute path shows relative to the session root when it is below it.
   const shownPath = $derived((abs && root ? relativeTo(root, file) : undefined) ?? file);
@@ -120,7 +120,7 @@
     <Button
       variant="outline"
       class="h-8 border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
-      externalHref={downloadUrl(host, instance, session, file, { abs })}
+      externalHref={downloadUrl({ host, instance, session }, file, { abs })}
       download={name}
     >
       <Download aria-hidden="true" />Download

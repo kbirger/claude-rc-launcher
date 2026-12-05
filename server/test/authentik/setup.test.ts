@@ -175,6 +175,39 @@ describe("authentik-setup", () => {
     expect((await run(base(authentik, { removeOldHub: true }).options)).changes).toBe(0);
   });
 
+  test("the sudo part without a public address is reported at the end, after the rest is done", async () => {
+    const authentik = fakeAuthentik();
+    const message = (await rejection(run(base(authentik, { settings: { ...DEFAULTS, sudo: true } }).options))).message;
+    expect(message).toBe("the sudo part needs --public-url");
+    expect(authentik.groups).toHaveLength(GROUPS.length);
+    expect(authentik.bindings).toHaveLength(APPLICATIONS.length * GROUPS.length);
+  });
+
+  test("a plan without a public address reports a missing application, and a missing provider is named", async () => {
+    const authentik = fakeAuthentik({ providers: [PROVIDERS[0]] });
+    authentik.apps.splice(
+      authentik.apps.findIndex((json) => json.slug === APPLICATIONS[1]),
+      1,
+    );
+    const message = (await rejection(run(base(authentik, { apply: false }).options))).message;
+    expect(message).toBe(`provider not found: ${PROVIDERS[1]}; application not found: ${APPLICATIONS[1]}`);
+    expect(authentik.writes()).toEqual([]);
+  });
+
+  test("a plan for the old hub says what it would delete, and an apply run reports the changes", async () => {
+    const authentik = fakeAuthentik();
+    await run(base(authentik).options);
+    const { options: entry, log } = base(authentik, { removeOldHub: true, apply: false });
+    const outcome = await run(entry);
+    expect(outcome.changes).toBe(2);
+    expect(log).toContain(`would delete the application "${OLD_HUB.application}"`);
+    expect(log).toContain(`would delete the provider "${OLD_HUB.provider}"`);
+    expect(log.at(-1)).toBe("plan only: 2 change(s) needed. Run again with --apply to make them");
+    const applied = base(authentik, { removeOldHub: true });
+    expect((await run(applied.options)).changes).toBe(2);
+    expect(applied.log.at(-1)).toBe("finished: 2 change(s) made");
+  });
+
   test("the token is sent as a bearer and never logged", async () => {
     const authentik = fakeAuthentik();
     const { options: entry, log } = base(authentik);
@@ -229,13 +262,13 @@ describe("authentik-setup from an empty authentik", () => {
     expect(writeSecret(join(file, "oidc-client.secret"), defined(defined(outcome.apps).webClientSecret), false)).toBe(
       "written",
     );
-    writeHubConfig(file, defined(outcome.apps), DEFAULTS, false);
+    writeHubConfig(file, { apps: defined(outcome.apps), settings: DEFAULTS }, false);
     const again = await run(base(harness, withUrl).options);
     expect(again.changes).toBe(0);
     expect(writeSecret(join(file, "oidc-client.secret"), defined(defined(again.apps).webClientSecret), false)).toBe(
       "kept",
     );
-    expect(writeHubConfig(file, defined(again.apps), DEFAULTS, false).changed).toEqual([]);
+    expect(writeHubConfig(file, { apps: defined(again.apps), settings: DEFAULTS }, false).changed).toEqual([]);
     expect(readFileSync(join(file, "config.toml"), "utf8")).toContain(
       `client_id = "${defined(outcome.apps).webClientId}"`,
     );

@@ -653,14 +653,13 @@ describe("clone, repos and gh-login", () => {
         return Promise.reject(new ExitError(LOGIN_MESSAGE, 2));
       },
     } as unknown as HubClient;
-    const entry = await runCommand(
-      "clone",
-      ["o/r", "/srv"],
-      {},
+    const entry = await runCommand("clone", {
+      args: ["o/r", "/srv"],
+      flags: {},
       hub,
-      () => {},
-      async () => {},
-    ).then(
+      out: () => {},
+      sleep: async () => {},
+    }).then(
       () => undefined,
       (value: unknown) => value,
     );
@@ -975,20 +974,24 @@ describe("clone, repos and gh-login", () => {
           },
         }) as unknown as HubClient;
       const flags = { "no-create-session": true, yes: true } as Flags;
-      const lost = await runCommand(
-        "settings",
-        [ID],
+      const lost = await runCommand("settings", {
+        args: [ID],
         flags,
-        mk(new ExitError("cannot reach http://hub: socket closed", 1)),
-        () => {},
-      ).then(
+        hub: mk(new ExitError("cannot reach http://hub: socket closed", 1)),
+        out: () => {},
+      }).then(
         () => undefined,
         (entry: unknown) => entry,
       );
       expect((lost as ExitError).message).toBe(
         "cannot reach http://hub: socket closed. The answer did not come back. The change may still be running. Look at the instance list before you try again.",
       );
-      const login = await runCommand("settings", [ID], flags, mk(new ExitError(LOGIN_MESSAGE, 2)), () => {}).then(
+      const login = await runCommand("settings", {
+        args: [ID],
+        flags,
+        hub: mk(new ExitError(LOGIN_MESSAGE, 2)),
+        out: () => {},
+      }).then(
         () => undefined,
         (entry: unknown) => entry,
       );

@@ -53,9 +53,7 @@ async function spawnShell(
   argv: string[],
   args: string[],
   home: string,
-  stdin?: string,
-  command?: string | null,
-  path?: string,
+  { stdin, command, path }: { stdin?: string; command?: string | null; path?: string } = {},
 ) {
   const env: Record<string, string> = { PATH: path ?? process.env.PATH ?? "", HOME: home };
   if (command !== undefined && command !== null) env.SSH_ORIGINAL_COMMAND = command;
@@ -82,12 +80,9 @@ async function box(
   await writeFile(keys, options.initial ?? `${OWNER}\n# a comment line\n${CRLF_LINE}\r\n`, { mode: 0o600 });
 
   if (options.main !== false) {
-    const main = await spawnShell(
-      shell,
-      ["-s"],
-      home,
-      provisionScript("linux", authorizedKeysLine(MAIN, sources)).script,
-    );
+    const main = await spawnShell(shell, ["-s"], home, {
+      stdin: provisionScript("linux", authorizedKeysLine(MAIN, sources)).script,
+    });
     expect(main.code).toBe(0);
   }
 
@@ -98,7 +93,7 @@ async function box(
     localSource: LOCAL,
     sources,
   });
-  const done = await spawnShell(shell, ["-s"], home, install.script);
+  const done = await spawnShell(shell, ["-s"], home, { stdin: install.script });
   expect(done.err).toBe("");
   const script = join(home, ".claude-rc", "provisioner-nas.sh");
   expect(done.out).toBe(`ok installed ${script}\n`);
@@ -108,7 +103,7 @@ async function box(
     keys,
     state: join(home, ".claude-rc", "provisioner-nas.from"),
     script,
-    run: (command, path) => spawnShell(shell, [script], home, undefined, command, path),
+    run: (command, path) => spawnShell(shell, [script], home, { command, path }),
     read: () => readFile(keys, "utf8"),
   };
 }
@@ -449,7 +444,7 @@ for (const shell of SHELLS) {
         localSource: LOCAL,
         sources: ["10.0.0.1"],
       });
-      expect((await spawnShell(shell.argv, ["-s"], bx.home, again.script)).code).toBe(0);
+      expect((await spawnShell(shell.argv, ["-s"], bx.home, { stdin: again.script })).code).toBe(0);
       expect(provCount(await bx.read())).toBe(1);
       expect(mainCount(await bx.read())).toBe(1);
     });
@@ -466,7 +461,7 @@ for (const shell of SHELLS) {
         localSource: LOCAL,
         sources: ["10.0.0.1"],
       });
-      expect((await spawnShell(shell.argv, ["-s"], bx.home, again.script)).code).toBe(0);
+      expect((await spawnShell(shell.argv, ["-s"], bx.home, { stdin: again.script })).code).toBe(0);
       const text = await bx.read();
       expect(anyProv(text)).toBe(1);
       expect(text).toContain(prov2);
@@ -494,10 +489,10 @@ for (const shell of SHELLS) {
         localSource: LOCAL,
         sources: ["10.0.0.1"],
       });
-      expect((await spawnShell(shell.argv, ["-s"], bx.home, install.script)).code).toBe(1);
+      expect((await spawnShell(shell.argv, ["-s"], bx.home, { stdin: install.script })).code).toBe(1);
       const spaced = await mkdtemp(join(tmpdir(), "prov sh-"));
       made.push(spaced);
-      const result = await spawnShell(shell.argv, ["-s"], spaced, install.script);
+      const result = await spawnShell(shell.argv, ["-s"], spaced, { stdin: install.script });
       expect(result.code).toBe(1);
       expect(await gone(join(spaced, ".claude-rc", "provisioner-nas.sh"))).toBe(true);
     });
@@ -600,7 +595,7 @@ for (const shell of SHELLS) {
 
       for (const command of ["on", "off", "status", "sources 10.0.0.3", "uninstall"]) {
         // no awk in the path: the script cannot count or edit lines
-        const result = await spawnShell(shell.argv, [bx.script], bx.home, undefined, command, tools);
+        const result = await spawnShell(shell.argv, [bx.script], bx.home, { command, path: tools });
         expect(result.code, command).toBe(6);
         expect(result.err).toMatch(/^error write-failed /m);
       }
@@ -645,7 +640,7 @@ for (const shell of SHELLS) {
 
       const falsePath = Bun.which("false");
       if (falsePath) await symlink(falsePath, join(tools, "cp"));
-      const result = await spawnShell(shell.argv, [bx.script], bx.home, undefined, "off", tools);
+      const result = await spawnShell(shell.argv, [bx.script], bx.home, { command: "off", path: tools });
       expect(result.err).not.toContain(bx.home);
       if (shell.name !== "busybox sh") expect(result.code).toBe(6);
     });
@@ -707,10 +702,10 @@ for (const shell of SHELLS) {
       };
 
       const okHome = await padFor(1024);
-      const okRun = await spawnShell(shell.argv, ["-s"], okHome, install.script);
+      const okRun = await spawnShell(shell.argv, ["-s"], okHome, { stdin: install.script });
       expect(okRun.code, okRun.err).toBe(0);
       const badHome = await padFor(1025);
-      const badRun = await spawnShell(shell.argv, ["-s"], badHome, install.script);
+      const badRun = await spawnShell(shell.argv, ["-s"], badHome, { stdin: install.script });
       expect(badRun.code).toBe(1);
       expect(badRun.err).toContain("too long");
     });

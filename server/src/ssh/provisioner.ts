@@ -74,30 +74,49 @@ export function formatCommand(command: ProvisionerCommand): string {
   return text;
 }
 
+/** Reads the words of an answer after `ok`. One reader for each first word of the answer. */
+type AnswerReader = (words: string[]) => ProvisionerAnswer | undefined;
+
+/** `ok off` and `ok uninstall`: no more words. */
+const readBareAnswer: AnswerReader = (words) =>
+  words.length === 2 && (words[1] === "off" || words[1] === "uninstall") ? { kind: words[1] } : undefined;
+
+/** `ok on <list>` and `ok sources <list>`. */
+const readListAnswer: AnswerReader = (words) => {
+  const [, word, list] = words;
+  if (words.length !== 3 || (word !== "on" && word !== "sources")) return undefined;
+  const sources = list.split(",");
+  return validSources(sources) ? { kind: word, list: sources } : undefined;
+};
+
+/** `ok installed <script path>`. */
+const readInstalledAnswer: AnswerReader = (words) =>
+  words.length === 3 && SCRIPT_PATH_RE.test(words[2]) ? { kind: "installed", path: words[2] } : undefined;
+
+/** `ok status present <list>`, `ok status absent` and `ok status absent <list>`. */
+const readStatusAnswer: AnswerReader = (words) => {
+  const [, , state, list] = words;
+  if (state !== "present" && state !== "absent") return undefined;
+  const present = state === "present";
+  if (words.length === 3) return present ? undefined : { kind: "status", present, list: [] };
+  const sources = list.split(",");
+  return words.length === 4 && validSources(sources) ? { kind: "status", present, list: sources } : undefined;
+};
+
+const ANSWER_READERS = new Map<string, AnswerReader>([
+  ["off", readBareAnswer],
+  ["uninstall", readBareAnswer],
+  ["on", readListAnswer],
+  ["sources", readListAnswer],
+  ["installed", readInstalledAnswer],
+  ["status", readStatusAnswer],
+]);
+
 /** Parse the answer of the script or of the install script. Only the first line counts. */
 export function parseAnswer(stdout: string): ProvisionerAnswer | undefined {
   const words = (stdout.split("\n", 1)[0] ?? "").split(" ");
-  const [ok, word, second, third] = words;
-  if (ok !== "ok") return undefined;
-  if (words.length === 2 && (word === "off" || word === "uninstall")) return { kind: word };
-
-  if (words.length === 3 && (word === "on" || word === "sources")) {
-    const list = second.split(",");
-    return validSources(list) ? { kind: word, list } : undefined;
-  }
-
-  if (words.length === 3 && word === "installed") {
-    return SCRIPT_PATH_RE.test(second) ? { kind: "installed", path: second } : undefined;
-  }
-
-  if (word === "status" && (second === "present" || second === "absent")) {
-    const present = second === "present";
-    if (words.length === 3) return present ? undefined : { kind: "status", present, list: [] };
-    const list = third.split(",");
-    return words.length === 4 && validSources(list) ? { kind: "status", present, list } : undefined;
-  }
-
-  return undefined;
+  if (words[0] !== "ok") return undefined;
+  return ANSWER_READERS.get(words[1])?.(words);
 }
 
 /** The provisioner line for `authorized_keys`: from, restrict and command in front of the key. */
@@ -216,19 +235,45 @@ function editLines(guardTest: GuardTest | undefined): string[] {
   ];
 }
 
-function scriptLines(
-  targetId: string,
-  main: KeyParts,
-  mainLine: string,
-  provisionerBlob: string,
-  guardTest: GuardTest | undefined,
-): string[] {
+/** The first lines of a script. */
+const SCRIPT_HEADER_LINES = ["#!/bin/sh", "set -eu", "umask 077", "LC_ALL=C", "export LC_ALL"];
+
+/** The list of the state file. A list that does not pass the rule counts as no list. */
+const CURRENT_LIST_LINES = [
+  "cur=",
+  'if [ -f "$state" ]; then read -r cur < "$state" || :; fi',
+  'if ! valid_list "$cur"; then cur=; fi',
+];
+
+/** What the text of a script depends on. The values are checked before, and each one is quoted as data. */
+interface ScriptSpec {
+  targetId: string;
+  main: KeyParts;
+  mainLine: string;
+  provisionerBlob: string;
+  guardTest: GuardTest | undefined;
+}
+
+function scriptLines(spec: ScriptSpec): string[] {
   return [
-    "#!/bin/sh",
-    "set -eu",
-    "umask 077",
-    "LC_ALL=C",
-    "export LC_ALL",
+    ...SCRIPT_HEADER_LINES,
+    ...linuxVariableLines(spec),
+    "",
+    ...GRAMMAR_LINES,
+    "",
+    ...LINUX_SAFETY_LINES,
+    ...CURRENT_LIST_LINES,
+    "",
+    ...editLines(spec.guardTest),
+    ...LINUX_HELPER_LINES,
+    "",
+    ...LINUX_COMMAND_LINES,
+  ];
+}
+
+/** The values of the key, then the paths, of the Linux script. */
+function linuxVariableLines({ targetId, main, mainLine, provisionerBlob }: ScriptSpec): string[] {
+  return [
     `id=${shQuote(targetId)}`,
     `mainkey=${shQuote(mainLine)}`,
     `mblob=${shQuote(main.blob)}`,
@@ -236,108 +281,115 @@ function scriptLines(
     `pblob=${shQuote(provisionerBlob)}`,
     `pcomment=${shQuote(`claude-rc-provisioner:${targetId}`)}`,
     `prog=${shQuote(AWK_PROGRAM)}`,
-    'dir="$HOME/.ssh"',
-    'file="$dir/authorized_keys"',
-    'cdir="$HOME/.claude-rc"',
-    'self="$cdir/provisioner-$id.sh"',
-    'state="$cdir/provisioner-$id.from"',
-    'tmp="$file.tmp.$$"',
-    'tmp2="$file.tmp2.$$"',
-    'chk1="$file.chk1.$$"',
-    'chk2="$file.chk2.$$"',
-    'chk3="$file.chk3.$$"',
-    'chk4="$file.chk4.$$"',
-    'stmp="$state.tmp.$$"',
-    "",
-    ...GRAMMAR_LINES,
-    "",
-    "safe() {",
-    '  for p in "$dir" "$cdir" "$file" "$state"; do',
-    '    if [ -L "$p" ]; then fail 3 unsafe-file "a key file, a state file or a folder is a symbolic link"; fi',
-    "  done",
-    '  if [ ! -f "$file" ] || [ ! -r "$file" ]; then fail 3 unsafe-file "the key file cannot be read"; fi',
-    '  if [ -e "$state" ] && { [ ! -f "$state" ] || [ ! -r "$state" ]; }; then fail 3 unsafe-file "the state file cannot be read"; fi',
-    "}",
-    "safe",
-    // The temporary files go away on any exit and on a signal.
-    'trap \'rm -f "$tmp" "$tmp2" "$tmp.h" "$tmp2.h" "$stmp" "$chk1" "$chk2" "$chk3" "$chk4"\' EXIT',
-    "trap 'exit 1' HUP INT TERM",
-    ...LOCK_LINES,
-    "safe",
-    "",
-    // The list of the state file. A list that does not pass the rule counts as no list.
-    "cur=",
-    'if [ -f "$state" ]; then read -r cur < "$state" || :; fi',
-    'if ! valid_list "$cur"; then cur=; fi',
-    "",
-    ...editLines(guardTest),
-    "commit() {",
-    '  chmod 600 "$1" || fail 6 write-failed "the key file could not be replaced"',
-    '  mv -f "$1" "$file" || fail 6 write-failed "the key file could not be replaced"',
-    "}",
-    "prepare() {",
-    '  cp -p "$file" "$1" 2>/dev/null || fail 6 write-failed "cannot make a temporary file in the key folder"',
-    "}",
-    "# put_state <list>: write the state file next to itself and rename it",
-    "put_state() {",
-    '  printf \'%s\\n\' "$1" > "$stmp" || fail 6 write-failed "the state file could not be written"',
-    '  mv -f "$stmp" "$state" || fail 6 write-failed "the state file could not be replaced"',
-    "}",
-    "",
-    'm=$(cnt "$mblob" "$mcomment" "$file") || fail 6 write-failed "the key file could not be checked"',
-    'case "$op" in',
-    "  on)",
-    '    [ -n "$cur" ] || fail 5 no-sources "no list of addresses is stored"',
-    '    line="from=\\"$cur\\",restrict $mainkey"',
-    '    if [ "$m" = 1 ] && grep -qxF -- "$line" "$file"; then :; else',
-    '      prepare "$tmp"',
-    '      strip "$mblob" "$mcomment" "$file" "$tmp"',
-    '      append "$tmp" "$line"',
-    '      guard "$file" "$tmp" 1 1',
-    '      commit "$tmp"',
-    "    fi",
-    "    printf 'ok on %s\\n' \"$cur\"",
-    "    ;;",
-    "  off)",
-    '    if [ "$m" != 0 ]; then',
-    '      prepare "$tmp"',
-    '      strip "$mblob" "$mcomment" "$file" "$tmp"',
-    '      guard "$file" "$tmp" 1 0',
-    '      commit "$tmp"',
-    "    fi",
-    "    echo 'ok off'",
-    "    ;;",
-    "  status)",
-    "    here=absent",
-    '    if [ -n "$cur" ] && [ "$m" = 1 ] && grep -qxF -- "from=\\"$cur\\",restrict $mainkey" "$file"; then here=present; fi',
-    '    if [ -n "$cur" ]; then printf \'ok status %s %s\\n\' "$here" "$cur"; else printf \'ok status %s\\n\' "$here"; fi',
-    "    ;;",
-    "  sources)",
-    '    if [ "$m" != 0 ]; then',
-    '      prepare "$tmp"',
-    '      strip "$mblob" "$mcomment" "$file" "$tmp"',
-    '      append "$tmp" "from=\\"$list\\",restrict $mainkey"',
-    '      guard "$file" "$tmp" 1 1',
-    '      commit "$tmp"',
-    "    fi",
-    '    put_state "$list"',
-    "    printf 'ok sources %s\\n' \"$list\"",
-    "    ;;",
-    "  uninstall)",
-    '    prepare "$tmp"',
-    '    strip "$mblob" "$mcomment" "$file" "$tmp"',
-    '    prepare "$tmp2"',
-    '    strip "*" "$pcomment" "$tmp" "$tmp2"',
-    '    guard "$file" "$tmp2" 0 0',
-    '    commit "$tmp2"',
-    '    rm -f "$state" "$self"',
-    '    rmdir "$cdir" 2>/dev/null || :',
-    "    echo 'ok uninstall'",
-    "    ;;",
-    "esac",
-    "",
+    ...LINUX_PATH_LINES,
   ];
 }
+
+/** The paths, the temporary files and the check files of the Linux script. */
+const LINUX_PATH_LINES = [
+  'dir="$HOME/.ssh"',
+  'file="$dir/authorized_keys"',
+  'cdir="$HOME/.claude-rc"',
+  'self="$cdir/provisioner-$id.sh"',
+  'state="$cdir/provisioner-$id.from"',
+  'tmp="$file.tmp.$$"',
+  'tmp2="$file.tmp2.$$"',
+  'chk1="$file.chk1.$$"',
+  'chk2="$file.chk2.$$"',
+  'chk3="$file.chk3.$$"',
+  'chk4="$file.chk4.$$"',
+  'stmp="$state.tmp.$$"',
+];
+
+/** The check for links and the lock. The check runs again under the lock. */
+const LINUX_SAFETY_LINES = [
+  "safe() {",
+  '  for p in "$dir" "$cdir" "$file" "$state"; do',
+  '    if [ -L "$p" ]; then fail 3 unsafe-file "a key file, a state file or a folder is a symbolic link"; fi',
+  "  done",
+  '  if [ ! -f "$file" ] || [ ! -r "$file" ]; then fail 3 unsafe-file "the key file cannot be read"; fi',
+  '  if [ -e "$state" ] && { [ ! -f "$state" ] || [ ! -r "$state" ]; }; then fail 3 unsafe-file "the state file cannot be read"; fi',
+  "}",
+  "safe",
+  // The temporary files go away on any exit and on a signal.
+  'trap \'rm -f "$tmp" "$tmp2" "$tmp.h" "$tmp2.h" "$stmp" "$chk1" "$chk2" "$chk3" "$chk4"\' EXIT',
+  "trap 'exit 1' HUP INT TERM",
+  ...LOCK_LINES,
+  "safe",
+  "",
+];
+
+/** The helpers that make a copy of the key file and move the checked copy into place. */
+const LINUX_HELPER_LINES = [
+  "commit() {",
+  '  chmod 600 "$1" || fail 6 write-failed "the key file could not be replaced"',
+  '  mv -f "$1" "$file" || fail 6 write-failed "the key file could not be replaced"',
+  "}",
+  "prepare() {",
+  '  cp -p "$file" "$1" 2>/dev/null || fail 6 write-failed "cannot make a temporary file in the key folder"',
+  "}",
+  "# put_state <list>: write the state file next to itself and rename it",
+  "put_state() {",
+  '  printf \'%s\\n\' "$1" > "$stmp" || fail 6 write-failed "the state file could not be written"',
+  '  mv -f "$stmp" "$state" || fail 6 write-failed "the state file could not be replaced"',
+  "}",
+];
+
+/** The count of the main key lines, and one branch for each command of the grammar. */
+const LINUX_COMMAND_LINES = [
+  'm=$(cnt "$mblob" "$mcomment" "$file") || fail 6 write-failed "the key file could not be checked"',
+  'case "$op" in',
+  "  on)",
+  '    [ -n "$cur" ] || fail 5 no-sources "no list of addresses is stored"',
+  '    line="from=\\"$cur\\",restrict $mainkey"',
+  '    if [ "$m" = 1 ] && grep -qxF -- "$line" "$file"; then :; else',
+  '      prepare "$tmp"',
+  '      strip "$mblob" "$mcomment" "$file" "$tmp"',
+  '      append "$tmp" "$line"',
+  '      guard "$file" "$tmp" 1 1',
+  '      commit "$tmp"',
+  "    fi",
+  "    printf 'ok on %s\\n' \"$cur\"",
+  "    ;;",
+  "  off)",
+  '    if [ "$m" != 0 ]; then',
+  '      prepare "$tmp"',
+  '      strip "$mblob" "$mcomment" "$file" "$tmp"',
+  '      guard "$file" "$tmp" 1 0',
+  '      commit "$tmp"',
+  "    fi",
+  "    echo 'ok off'",
+  "    ;;",
+  "  status)",
+  "    here=absent",
+  '    if [ -n "$cur" ] && [ "$m" = 1 ] && grep -qxF -- "from=\\"$cur\\",restrict $mainkey" "$file"; then here=present; fi',
+  '    if [ -n "$cur" ]; then printf \'ok status %s %s\\n\' "$here" "$cur"; else printf \'ok status %s\\n\' "$here"; fi',
+  "    ;;",
+  "  sources)",
+  '    if [ "$m" != 0 ]; then',
+  '      prepare "$tmp"',
+  '      strip "$mblob" "$mcomment" "$file" "$tmp"',
+  '      append "$tmp" "from=\\"$list\\",restrict $mainkey"',
+  '      guard "$file" "$tmp" 1 1',
+  '      commit "$tmp"',
+  "    fi",
+  '    put_state "$list"',
+  "    printf 'ok sources %s\\n' \"$list\"",
+  "    ;;",
+  "  uninstall)",
+  '    prepare "$tmp"',
+  '    strip "$mblob" "$mcomment" "$file" "$tmp"',
+  '    prepare "$tmp2"',
+  '    strip "*" "$pcomment" "$tmp" "$tmp2"',
+  '    guard "$file" "$tmp2" 0 0',
+  '    commit "$tmp2"',
+  '    rm -f "$state" "$self"',
+  '    rmdir "$cdir" 2>/dev/null || :',
+  "    echo 'ok uninstall'",
+  "    ;;",
+  "esac",
+  "",
+];
 
 /**
  * The text of the Linux script that sshd runs for the provisioner key. It is a `/bin/sh` script (POSIX, no bashisms).
@@ -355,7 +407,13 @@ export function linuxScript(input: {
   checkTargetId(input.targetId);
   const main = keyParts(input.mainPublicLine, MAIN_LINE_RE, input.targetId, "main key");
   if (!BLOB_RE.test(input.provisionerBlob)) throw new Error("the provisioner key blob is not valid");
-  return scriptLines(input.targetId, main, input.mainPublicLine, input.provisionerBlob, input.guardTest).join("\n");
+  return scriptLines({
+    targetId: input.targetId,
+    main,
+    mainLine: input.mainPublicLine,
+    provisionerBlob: input.provisionerBlob,
+    guardTest: input.guardTest,
+  }).join("\n");
 }
 
 /**
@@ -381,10 +439,26 @@ export function linuxInstallScript(input: {
   if (!ADDRESS_RE.test(input.localSource)) throw new Error("the source address is not valid");
   if (!validSources(input.sources)) throw new Error("the source list is not valid");
   const lines = [
-    "set -eu",
-    "umask 077",
-    "LC_ALL=C",
-    "export LC_ALL",
+    ...INSTALL_HEADER_LINES,
+    ...linuxInstallVariableLines(input, text, provisioner),
+    ...LINUX_INSTALL_CHECK_LINES,
+    ...LOCK_LINES,
+    ...linuxInstallWriteLines(input.localSource),
+    "",
+  ];
+  return { shell: "sh", script: lines.join("\n") };
+}
+
+/** The first lines of an install script. */
+const INSTALL_HEADER_LINES = ["set -eu", "umask 077", "LC_ALL=C", "export LC_ALL"];
+
+/** The values of the Linux install script: the script text, the list, the key line and the paths. */
+function linuxInstallVariableLines(
+  input: { targetId: string; provisionerPublicLine: string; sources: string[] },
+  text: string,
+  provisioner: KeyParts,
+): string[] {
+  return [
     `body=${shQuote(text)}`,
     `list=${shQuote(input.sources.join(","))}`,
     `pub=${shQuote(input.provisionerPublicLine)}`,
@@ -398,22 +472,31 @@ export function linuxInstallScript(input: {
     'cdir="$HOME/.claude-rc"',
     `self="$cdir/provisioner-${input.targetId}.sh"`,
     `state="$cdir/provisioner-${input.targetId}.from"`,
-    // The path goes into `command="..."`, and sshd gives it to a shell.
-    'case "$self" in',
-    `  /*[!${SCRIPT_PATH_CLASS}]* | '') echo "the home folder path cannot go into the key line" >&2; exit 1 ;;`,
-    `  /*) ;;`,
-    '  *) echo "the home folder path is not absolute" >&2; exit 1 ;;',
-    "esac",
-    'if [ "${#self}" -gt 1024 ]; then echo "the home folder path is too long for the key line" >&2; exit 1; fi',
-    'for p in "$dir" "$cdir" "$self" "$state" "$file"; do',
-    '  if [ -L "$p" ]; then echo "a key file, a state file or a folder is a symbolic link" >&2; exit 1; fi',
-    "done",
-    'mkdir -p "$dir" "$cdir"',
-    'chmod 700 "$dir" "$cdir"',
-    'for p in "$dir" "$cdir"; do',
-    '  if [ -L "$p" ]; then echo "a folder is a symbolic link" >&2; exit 1; fi',
-    "done",
-    ...LOCK_LINES,
+  ];
+}
+
+/** The checks of the home folder: the path must fit into `command="..."`, and no part of it is a link. */
+const LINUX_INSTALL_CHECK_LINES = [
+  // The path goes into `command="..."`, and sshd gives it to a shell.
+  'case "$self" in',
+  `  /*[!${SCRIPT_PATH_CLASS}]* | '') echo "the home folder path cannot go into the key line" >&2; exit 1 ;;`,
+  `  /*) ;;`,
+  '  *) echo "the home folder path is not absolute" >&2; exit 1 ;;',
+  "esac",
+  'if [ "${#self}" -gt 1024 ]; then echo "the home folder path is too long for the key line" >&2; exit 1; fi',
+  'for p in "$dir" "$cdir" "$self" "$state" "$file"; do',
+  '  if [ -L "$p" ]; then echo "a key file, a state file or a folder is a symbolic link" >&2; exit 1; fi',
+  "done",
+  'mkdir -p "$dir" "$cdir"',
+  'chmod 700 "$dir" "$cdir"',
+  'for p in "$dir" "$cdir"; do',
+  '  if [ -L "$p" ]; then echo "a folder is a symbolic link" >&2; exit 1; fi',
+  "done",
+];
+
+/** Writes the script and the state file, then adds the provisioner line to the key file. */
+function linuxInstallWriteLines(localSource: string): string[] {
+  return [
     // The script and the state file first, so that the line never points at a missing script.
     'trap \'rm -f "$self.tmp.$$" "$state.tmp.$$" "$file.tmp.$$"\' EXIT',
     "trap 'exit 1' HUP INT TERM",
@@ -425,7 +508,7 @@ export function linuxInstallScript(input: {
     'mv -f "$state.tmp.$$" "$state"',
     'touch "$file"',
     'chmod 600 "$file"',
-    `line="from=\\"${input.localSource}\\",restrict,command=\\"$self\\" $pub"`,
+    `line="from=\\"${localSource}\\",restrict,command=\\"$self\\" $pub"`,
     'count=$(RC_MODE=count awk "$prog" "$file")',
     'if [ "$count" = 1 ] && grep -qxF -- "$line" "$file"; then',
     "  :",
@@ -436,9 +519,7 @@ export function linuxInstallScript(input: {
     '  mv -f "$file.tmp.$$" "$file"',
     "fi",
     'echo "ok installed $self"',
-    "",
   ];
-  return { shell: "sh", script: lines.join("\n") };
 }
 
 // The router version: Dropbear on Asuswrt-Merlin, BusyBox `sh`. Facts from the source of the firmware (the report of
@@ -646,21 +727,44 @@ const ROUTER_NVRAM_LINES = [
 // the list of the hub, for `status` and `on`.
 const ROUTER_MAIN_LINE = `${DROPBEAR_OPTIONS} $mainkey`;
 
-function routerScriptLines(
-  targetId: string,
-  main: KeyParts,
-  mainLine: string,
-  provisionerBlob: string,
-  localSource: string,
-  root: string,
-  guardTest: GuardTest | undefined,
-): string[] {
+/** The router script also needs the source of `local`, and the folder that stands in for `/` in a test. */
+interface RouterScriptSpec extends ScriptSpec {
+  localSource: string;
+  root: string;
+}
+
+function routerScriptLines(spec: RouterScriptSpec): string[] {
   return [
-    "#!/bin/sh",
-    "set -eu",
-    "umask 077",
-    "LC_ALL=C",
-    "export LC_ALL",
+    ...SCRIPT_HEADER_LINES,
+    ...routerVariableLines(spec),
+    ...routerPathLines(spec.root),
+    "",
+    // `fail` comes first. Then the source check runs before the grammar, so that another address gets only
+    // `bad-source` and learns nothing about the commands.
+    GRAMMAR_LINES[0],
+    "",
+    ...ROUTER_SOURCE_LINES,
+    "",
+    ...GRAMMAR_LINES.slice(1),
+    "",
+    ...editLines(spec.guardTest),
+    ...ROUTER_NVRAM_LINES,
+    ROUTER_MAINLINE_LINE,
+    ...ROUTER_STATE_LINES,
+    "",
+    "safe",
+    ...ROUTER_LOCK_LINES,
+    "safe",
+    "",
+    ...ROUTER_START_LINES,
+    "",
+    ...ROUTER_COMMAND_LINES,
+  ];
+}
+
+/** The values of the keys and of the source of `local` in the router script. */
+function routerVariableLines({ targetId, main, mainLine, provisionerBlob, localSource }: RouterScriptSpec): string[] {
+  return [
     `id=${shQuote(targetId)}`,
     `mainkey=${shQuote(mainLine)}`,
     `mblob=${shQuote(main.blob)}`,
@@ -669,94 +773,92 @@ function routerScriptLines(
     `pcomment=${shQuote(`claude-rc-provisioner:${targetId}`)}`,
     `localsrc=${shQuote(localSource)}`,
     `prog=${shQuote(AWK_PROGRAM)}`,
-    ...routerPathLines(root),
-    "",
-    // `fail` comes first. Then the source check runs before the grammar, so that another address gets only
-    // `bad-source` and learns nothing about the commands.
-    GRAMMAR_LINES[0],
-    "",
-    // Dropbear has no `from=`: only the source of `local` may use this key. `SSH_CONNECTION` starts with the client
-    // address. A client on an IPv6 socket can show an IPv4 address as `::ffff:<address>`.
-    "src=${SSH_CONNECTION-}",
-    'if [ -z "$src" ]; then src=${SSH_CLIENT-}; fi',
-    "src=${src%% *}",
-    'case "$src" in',
-    '  "$localsrc" | "::ffff:$localsrc") ;;',
-    '  *) fail 2 bad-source "the source address is not allowed" ;;',
-    "esac",
-    "",
-    ...GRAMMAR_LINES.slice(1),
-    "",
-    ...editLines(guardTest),
-    ...ROUTER_NVRAM_LINES,
-    `mainline() { printf '%s' "${ROUTER_MAIN_LINE}"; }`,
-    "# put_state <list>: the state file, only when the list changes (flash wear)",
-    "put_state() {",
-    '  if [ "$cur" = "$1" ] && [ -f "$state" ]; then return 0; fi',
-    '  printf \'%s\\n\' "$1" > "$stmp" || fail 6 write-failed "the state file could not be written"',
-    '  mv -f "$stmp" "$state" || fail 6 write-failed "the state file could not be replaced"',
-    "}",
-    "",
-    "safe",
-    ...ROUTER_LOCK_LINES,
-    "safe",
-    "",
-    "cur=",
-    'if [ -f "$state" ]; then read -r cur < "$state" || :; fi',
-    'if ! valid_list "$cur"; then cur=; fi',
-    'nv_read "$oldv"',
-    'nv_format "$oldv"',
-    'nv_lines "$oldv" "$oldl"',
-    'm=$(cnt "$mblob" "$mcomment" "$oldl") || fail 6 write-failed "the key file could not be checked"',
-    "",
-    'case "$op" in',
-    "  on)",
-    '    [ -n "$cur" ] || fail 5 no-sources "no list of addresses is stored"',
-    '    line=$(mainline "$cur")',
-    '    if [ "$m" = 1 ] && grep -qxF -- "$line" "$oldl"; then live "$oldl"; else',
-    '      strip "$mblob" "$mcomment" "$oldl" "$newl"',
-    '      append "$newl" "$line"',
-    '      put "$oldl" "$newl" 1 1',
-    "    fi",
-    "    printf 'ok on %s\\n' \"$cur\"",
-    "    ;;",
-    "  off)",
-    '    if [ "$m" != 0 ]; then',
-    '      strip "$mblob" "$mcomment" "$oldl" "$newl"',
-    '      put "$oldl" "$newl" 1 0',
-    '    else live "$oldl"; fi',
-    "    echo 'ok off'",
-    "    ;;",
-    "  status)",
-    "    here=absent",
-    '    if [ -n "$cur" ] && [ "$m" = 1 ]; then',
-    '      line=$(mainline "$cur")',
-    '      if grep -qxF -- "$line" "$oldl" && [ -f "$file" ] && grep -qxF -- "$line" "$file"; then here=present; fi',
-    "    fi",
-    '    if [ -n "$cur" ]; then printf \'ok status %s %s\\n\' "$here" "$cur"; else printf \'ok status %s\\n\' "$here"; fi',
-    "    ;;",
-    "  sources)",
-    // The line has no list: a present exact line stays as it is, and only the state file changes.
-    '    line=$(mainline "$list")',
-    '    if [ "$m" = 1 ] && grep -qxF -- "$line" "$oldl"; then :; elif [ "$m" != 0 ]; then',
-    '      strip "$mblob" "$mcomment" "$oldl" "$newl"',
-    '      append "$newl" "$line"',
-    '      put "$oldl" "$newl" 1 1',
-    "    fi",
-    '    put_state "$list"',
-    "    printf 'ok sources %s\\n' \"$list\"",
-    "    ;;",
-    "  uninstall)",
-    '    strip "$mblob" "$mcomment" "$oldl" "$chk4"',
-    '    strip "*" "$pcomment" "$chk4" "$newl"',
-    '    put "$oldl" "$newl" 0 0',
-    '    rm -f "$state" "$self"',
-    "    echo 'ok uninstall'",
-    "    ;;",
-    "esac",
-    "",
   ];
 }
+
+/** The check of the client address. */
+const ROUTER_SOURCE_LINES = [
+  // Dropbear has no `from=`: only the source of `local` may use this key. `SSH_CONNECTION` starts with the client
+  // address. A client on an IPv6 socket can show an IPv4 address as `::ffff:<address>`.
+  "src=${SSH_CONNECTION-}",
+  'if [ -z "$src" ]; then src=${SSH_CLIENT-}; fi',
+  "src=${src%% *}",
+  'case "$src" in',
+  '  "$localsrc" | "::ffff:$localsrc") ;;',
+  '  *) fail 2 bad-source "the source address is not allowed" ;;',
+  "esac",
+];
+
+const ROUTER_MAINLINE_LINE = `mainline() { printf '%s' "${ROUTER_MAIN_LINE}"; }`;
+
+/** The state file of the router script. */
+const ROUTER_STATE_LINES = [
+  "# put_state <list>: the state file, only when the list changes (flash wear)",
+  "put_state() {",
+  '  if [ "$cur" = "$1" ] && [ -f "$state" ]; then return 0; fi',
+  '  printf \'%s\\n\' "$1" > "$stmp" || fail 6 write-failed "the state file could not be written"',
+  '  mv -f "$stmp" "$state" || fail 6 write-failed "the state file could not be replaced"',
+  "}",
+];
+
+/** The read of the stored list and of the key list in nvram, and the count of the main key lines. */
+const ROUTER_START_LINES = [
+  ...CURRENT_LIST_LINES,
+  'nv_read "$oldv"',
+  'nv_format "$oldv"',
+  'nv_lines "$oldv" "$oldl"',
+  'm=$(cnt "$mblob" "$mcomment" "$oldl") || fail 6 write-failed "the key file could not be checked"',
+];
+
+/** One branch for each command of the grammar. */
+const ROUTER_COMMAND_LINES = [
+  'case "$op" in',
+  "  on)",
+  '    [ -n "$cur" ] || fail 5 no-sources "no list of addresses is stored"',
+  '    line=$(mainline "$cur")',
+  '    if [ "$m" = 1 ] && grep -qxF -- "$line" "$oldl"; then live "$oldl"; else',
+  '      strip "$mblob" "$mcomment" "$oldl" "$newl"',
+  '      append "$newl" "$line"',
+  '      put "$oldl" "$newl" 1 1',
+  "    fi",
+  "    printf 'ok on %s\\n' \"$cur\"",
+  "    ;;",
+  "  off)",
+  '    if [ "$m" != 0 ]; then',
+  '      strip "$mblob" "$mcomment" "$oldl" "$newl"',
+  '      put "$oldl" "$newl" 1 0',
+  '    else live "$oldl"; fi',
+  "    echo 'ok off'",
+  "    ;;",
+  "  status)",
+  "    here=absent",
+  '    if [ -n "$cur" ] && [ "$m" = 1 ]; then',
+  '      line=$(mainline "$cur")',
+  '      if grep -qxF -- "$line" "$oldl" && [ -f "$file" ] && grep -qxF -- "$line" "$file"; then here=present; fi',
+  "    fi",
+  '    if [ -n "$cur" ]; then printf \'ok status %s %s\\n\' "$here" "$cur"; else printf \'ok status %s\\n\' "$here"; fi',
+  "    ;;",
+  "  sources)",
+  // The line has no list: a present exact line stays as it is, and only the state file changes.
+  '    line=$(mainline "$list")',
+  '    if [ "$m" = 1 ] && grep -qxF -- "$line" "$oldl"; then :; elif [ "$m" != 0 ]; then',
+  '      strip "$mblob" "$mcomment" "$oldl" "$newl"',
+  '      append "$newl" "$line"',
+  '      put "$oldl" "$newl" 1 1',
+  "    fi",
+  '    put_state "$list"',
+  "    printf 'ok sources %s\\n' \"$list\"",
+  "    ;;",
+  "  uninstall)",
+  '    strip "$mblob" "$mcomment" "$oldl" "$chk4"',
+  '    strip "*" "$pcomment" "$chk4" "$newl"',
+  '    put "$oldl" "$newl" 0 0',
+  '    rm -f "$state" "$self"',
+  "    echo 'ok uninstall'",
+  "    ;;",
+  "esac",
+  "",
+];
 
 /**
  * The text of the router script that Dropbear runs for the provisioner key (`command=`). It is a BusyBox `sh` script
@@ -775,15 +877,15 @@ export function routerScript(input: {
   const main = keyParts(input.mainPublicLine, MAIN_LINE_RE, input.targetId, "main key");
   if (!BLOB_RE.test(input.provisionerBlob)) throw new Error("the provisioner key blob is not valid");
   checkRouterSource(input.localSource);
-  return routerScriptLines(
-    input.targetId,
+  return routerScriptLines({
+    targetId: input.targetId,
     main,
-    input.mainPublicLine,
-    input.provisionerBlob,
-    input.localSource,
-    rootPrefix(input.root),
-    input.guardTest,
-  ).join("\n");
+    mainLine: input.mainPublicLine,
+    provisionerBlob: input.provisionerBlob,
+    localSource: input.localSource,
+    root: rootPrefix(input.root),
+    guardTest: input.guardTest,
+  }).join("\n");
 }
 
 /**
@@ -816,10 +918,34 @@ export function routerInstallScript(input: {
   // The line with the real path, to check it here. The script builds the same line from `$self`.
   routerProvisionerLine({ publicLine: input.provisionerPublicLine, scriptPath: routerScriptPath(input.targetId) });
   const lines = [
-    "set -eu",
-    "umask 077",
-    "LC_ALL=C",
-    "export LC_ALL",
+    ...INSTALL_HEADER_LINES,
+    ...routerInstallVariableLines(input, text, { main, provisioner }),
+    ...routerPathLines(root),
+    GRAMMAR_LINES[0],
+    ...editLines(undefined),
+    ...ROUTER_NVRAM_LINES,
+    ROUTER_MAINLINE_LINE,
+    ...ROUTER_INSTALL_CHECK_LINES,
+    "safe",
+    ...ROUTER_LOCK_LINES,
+    "safe",
+    ...ROUTER_KEEP_LINES,
+    ...ROUTER_INSTALL_PLAN_LINES,
+    ...ROUTER_INSTALL_WRITE_LINES,
+    "",
+  ];
+  return { shell: "sh", script: lines.join("\n") };
+}
+
+/** The values of the router install script: the script text, the list, the keys and the program text of the awk. */
+function routerInstallVariableLines(
+  input: { targetId: string; mainPublicLine: string; provisionerPublicLine: string; sources: string[] },
+  text: string,
+  keys: { main: KeyParts; provisioner: KeyParts },
+): string[] {
+  const { main, provisioner } = keys;
+
+  return [
     `id=${shQuote(input.targetId)}`,
     `body=${shQuote(text)}`,
     `list=${shQuote(input.sources.join(","))}`,
@@ -830,65 +956,71 @@ export function routerInstallScript(input: {
     `pblob=${shQuote(provisioner.blob)}`,
     `pcomment=${shQuote(provisioner.comment)}`,
     `prog=${shQuote(AWK_PROGRAM)}`,
-    ...routerPathLines(root),
-    'fail() { printf \'error %s %s\\n\' "$2" "$3" >&2; exit "$1"; }',
-    ...editLines(undefined),
-    ...ROUTER_NVRAM_LINES,
-    `mainline() { printf '%s' "${ROUTER_MAIN_LINE}"; }`,
-    // /jffs is the JFFS partition. Without it nothing survives a reboot. "Enable JFFS custom scripts" is not needed:
-    // it gates only the scripts that the firmware runs on its own events.
-    'if [ ! -d "$root/jffs" ] || [ ! -w "$root/jffs" ]; then fail 3 unsafe-file "the router has no writable /jffs. Turn on the JFFS partition"; fi',
-    'for p in "$dir" "$file" "$cdir" "$self" "$state"; do',
-    '  if [ -L "$p" ]; then fail 3 unsafe-file "a key file, a state file or a folder is a symbolic link"; fi',
-    "done",
-    'mkdir -p "$cdir" || fail 6 write-failed "the folder /jffs/scripts could not be made"',
-    'if [ -L "$cdir" ]; then fail 3 unsafe-file "a folder is a symbolic link"; fi',
-    "safe",
-    ...ROUTER_LOCK_LINES,
-    "safe",
-    // The script and the state file first, so that the line never points at a missing script. A file that is the
-    // same already is not written again (flash wear).
-    "# keep <text> <path> <tmp> <mode>",
-    "keep() {",
-    '  printf \'%s\\n\' "$1" > "$work/keep" || fail 6 write-failed "a temporary file could not be written"',
-    '  if [ -f "$2" ] && cmp -s "$work/keep" "$2"; then chmod "$4" "$2"; return 0; fi',
-    '  if cp "$work/keep" "$3" && chmod "$4" "$3" && mv -f "$3" "$2"; then :; else fail 6 write-failed "a file in /jffs/scripts could not be written"; fi',
-    "}",
-    'keep "$body" "$self" "$self.tmp.$$" 700',
-    'keep "$list" "$state" "$stmp" 600',
-    'nv_read "$oldv"',
-    'nv_format "$oldv"',
-    'nv_lines "$oldv" "$oldl"',
-    'had="$(nv_count "$oldl") lines, separator $sep, $(($(wc -c < "$oldv"))) of ' + `${ROUTER_MAX_VALUE} bytes"`,
-    `line="${ROUTER_OPTIONS},command=\\"$self\\" $pub"`,
-    // `*`: a provisioner line of an older key (after a key replacement) counts too, so that the write removes it.
-    'p=$(cnt "*" "$pcomment" "$oldl") || fail 6 write-failed "the key file could not be checked"',
-    'm=$(cnt "$mblob" "$mcomment" "$oldl") || fail 6 write-failed "the key file could not be checked"',
-    // The add of a target writes the main line into the live file only. The write below makes the live file from nvram,
-    // so a main line that is only in the live file goes into nvram too (with the list of the hub), and the test of the
-    // add still finds it.
-    "lm=0",
-    'if [ -f "$file" ]; then lm=$(cnt "$mblob" "$mcomment" "$file") || fail 6 write-failed "the key file could not be checked"; fi',
-    "carry=0",
-    'if [ "$m" = 0 ] && [ "$lm" != 0 ]; then carry=1; fi',
-    'if [ "$p" = 1 ] && grep -qxF -- "$line" "$oldl" && [ "$carry" = 0 ]; then',
-    '  cp "$oldv" "$newv"',
-    '  live "$oldl"',
-    "else",
-    '  strip "*" "$pcomment" "$oldl" "$newl"',
-    '  append "$newl" "$line"',
-    '  if [ "$carry" = 1 ]; then append "$newl" "$(mainline "$list")"; m=1; fi',
-    '  put "$oldl" "$newl" 1 "$m"',
-    "fi",
-    'nv_lines "$newv" "$chk4"',
-    'echo "ok installed $self"',
-    'echo "info nvram sshd_authkeys had $had"',
-    'echo "info nvram sshd_authkeys has $(nv_count "$chk4") lines, separator $sep, $(($(wc -c < "$newv"))) of ' +
-      `${ROUTER_MAX_VALUE} bytes"`,
-    'for d in "$root/usr/sbin/dropbear" "$root/usr/bin/dropbear"; do',
-    '  if [ -x "$d" ]; then echo "info dropbear $("$d" -V 2>&1 | head -n 1)"; break; fi',
-    "done",
-    "",
   ];
-  return { shell: "sh", script: lines.join("\n") };
 }
+
+/** The checks of the folders: the JFFS partition must be there, and no part of the paths is a link. */
+const ROUTER_INSTALL_CHECK_LINES = [
+  // /jffs is the JFFS partition. Without it nothing survives a reboot. "Enable JFFS custom scripts" is not needed:
+  // it gates only the scripts that the firmware runs on its own events.
+  'if [ ! -d "$root/jffs" ] || [ ! -w "$root/jffs" ]; then fail 3 unsafe-file "the router has no writable /jffs. Turn on the JFFS partition"; fi',
+  'for p in "$dir" "$file" "$cdir" "$self" "$state"; do',
+  '  if [ -L "$p" ]; then fail 3 unsafe-file "a key file, a state file or a folder is a symbolic link"; fi',
+  "done",
+  'mkdir -p "$cdir" || fail 6 write-failed "the folder /jffs/scripts could not be made"',
+  'if [ -L "$cdir" ]; then fail 3 unsafe-file "a folder is a symbolic link"; fi',
+];
+
+/** Writes the script file and the state file. */
+const ROUTER_KEEP_LINES = [
+  // The script and the state file first, so that the line never points at a missing script. A file that is the
+  // same already is not written again (flash wear).
+  "# keep <text> <path> <tmp> <mode>",
+  "keep() {",
+  '  printf \'%s\\n\' "$1" > "$work/keep" || fail 6 write-failed "a temporary file could not be written"',
+  '  if [ -f "$2" ] && cmp -s "$work/keep" "$2"; then chmod "$4" "$2"; return 0; fi',
+  '  if cp "$work/keep" "$3" && chmod "$4" "$3" && mv -f "$3" "$2"; then :; else fail 6 write-failed "a file in /jffs/scripts could not be written"; fi',
+  "}",
+  'keep "$body" "$self" "$self.tmp.$$" 700',
+  'keep "$list" "$state" "$stmp" 600',
+];
+
+/** Reads the key list in nvram and counts the lines of each key, to decide what the write must do. */
+const ROUTER_INSTALL_PLAN_LINES = [
+  'nv_read "$oldv"',
+  'nv_format "$oldv"',
+  'nv_lines "$oldv" "$oldl"',
+  'had="$(nv_count "$oldl") lines, separator $sep, $(($(wc -c < "$oldv"))) of ' + `${ROUTER_MAX_VALUE} bytes"`,
+  `line="${ROUTER_OPTIONS},command=\\"$self\\" $pub"`,
+  // `*`: a provisioner line of an older key (after a key replacement) counts too, so that the write removes it.
+  'p=$(cnt "*" "$pcomment" "$oldl") || fail 6 write-failed "the key file could not be checked"',
+  'm=$(cnt "$mblob" "$mcomment" "$oldl") || fail 6 write-failed "the key file could not be checked"',
+  // The add of a target writes the main line into the live file only. The write below makes the live file from nvram,
+  // so a main line that is only in the live file goes into nvram too (with the list of the hub), and the test of the
+  // add still finds it.
+  "lm=0",
+  'if [ -f "$file" ]; then lm=$(cnt "$mblob" "$mcomment" "$file") || fail 6 write-failed "the key file could not be checked"; fi',
+  "carry=0",
+  'if [ "$m" = 0 ] && [ "$lm" != 0 ]; then carry=1; fi',
+];
+
+/** Adds the provisioner line with the guard, then reports what was found and what was written. */
+const ROUTER_INSTALL_WRITE_LINES = [
+  'if [ "$p" = 1 ] && grep -qxF -- "$line" "$oldl" && [ "$carry" = 0 ]; then',
+  '  cp "$oldv" "$newv"',
+  '  live "$oldl"',
+  "else",
+  '  strip "*" "$pcomment" "$oldl" "$newl"',
+  '  append "$newl" "$line"',
+  '  if [ "$carry" = 1 ]; then append "$newl" "$(mainline "$list")"; m=1; fi',
+  '  put "$oldl" "$newl" 1 "$m"',
+  "fi",
+  'nv_lines "$newv" "$chk4"',
+  'echo "ok installed $self"',
+  'echo "info nvram sshd_authkeys had $had"',
+  'echo "info nvram sshd_authkeys has $(nv_count "$chk4") lines, separator $sep, $(($(wc -c < "$newv"))) of ' +
+    `${ROUTER_MAX_VALUE} bytes"`,
+  'for d in "$root/usr/sbin/dropbear" "$root/usr/bin/dropbear"; do',
+  '  if [ -x "$d" ]; then echo "info dropbear $("$d" -V 2>&1 | head -n 1)"; break; fi',
+  "done",
+];

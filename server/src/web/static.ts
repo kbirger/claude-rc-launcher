@@ -56,27 +56,31 @@ function safePath(raw: string): string | null {
   return item;
 }
 
+/**
+ * The file for a path: the file of that name, or `/index.html` for a path that is a page of the app. A path with a file
+ * extension that is not in `files` is a missing file, not a page.
+ */
+function lookup(files: WebFiles, safe: string | null): { key: string; entry: WebFile } | undefined {
+  const key = safe === null || safe === "/" ? "/index.html" : safe;
+  const entry = files.get(key);
+  if (entry) return { key, entry };
+  if (safe !== null && hasExtension(safe)) return undefined;
+  const index = files.get("/index.html");
+  return index ? { key: "/index.html", entry: index } : undefined;
+}
+
+/** Built files have a hash in their name, so they never change. The rest is checked again at each load. */
+const cacheControlFor = (key: string): string =>
+  key.startsWith("/assets/") || key.startsWith("/_app/immutable/") ? "public, max-age=31536000, immutable" : "no-cache";
+
 /** Serves only files present in `files` (never touches disk by user-supplied name); SPA fallback to /index.html. */
 export function staticHandler(files: WebFiles): MiddlewareHandler {
   return async (context, next) => {
     if (context.req.method !== "GET" && context.req.method !== "HEAD") return next();
-    const safe = safePath(new URL(context.req.url).pathname);
-    let key = safe === null || safe === "/" ? "/index.html" : safe;
-    let entry = files.get(key);
-
-    if (!entry) {
-      if (safe !== null && hasExtension(safe)) return context.text("Not Found", 404);
-      key = "/index.html";
-      entry = files.get(key);
-      if (!entry) return context.text("Not Found", 404);
-    }
-
-    const cache =
-      key.startsWith("/assets/") || key.startsWith("/_app/immutable/")
-        ? "public, max-age=31536000, immutable"
-        : "no-cache";
-    return new Response(context.req.method === "HEAD" ? null : Bun.file(entry.path), {
-      headers: { "Content-Type": entry.type, "Cache-Control": cache },
+    const found = lookup(files, safePath(new URL(context.req.url).pathname));
+    if (!found) return context.text("Not Found", 404);
+    return new Response(context.req.method === "HEAD" ? null : Bun.file(found.entry.path), {
+      headers: { "Content-Type": found.entry.type, "Cache-Control": cacheControlFor(found.key) },
     });
   };
 }

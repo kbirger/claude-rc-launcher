@@ -50,32 +50,7 @@ export class NodeEvents {
   }
 
   emit(nodeEvent: NodeEvent): void {
-    if (nodeEvent.type === "sessions") {
-      const { type: _type, ...payload } = nodeEvent;
-      this.sessions = payload;
-    } else if (nodeEvent.type === "instances") {
-      const { type: _type, ...payload } = nodeEvent;
-      this.instances = payload;
-    } else if (
-      nodeEvent.type === "ssh.request" ||
-      nodeEvent.type === "ssh.sign" ||
-      nodeEvent.type === "ssh.instance-off" ||
-      nodeEvent.type === "sudo.request" ||
-      nodeEvent.type === "sudo.instance-off" ||
-      nodeEvent.type === "sudo.cancel"
-    ) {
-      // These are for the hub only. The node keeps no state for them.
-    } else if (nodeEvent.type === "log") {
-      this.buffer.push({ line: nodeEvent.line, at: nodeEvent.at });
-      if (this.buffer.length > this.maxLines) this.buffer.splice(0, this.buffer.length - this.maxLines);
-    } else if (nodeEvent.step === "downloading") {
-      this.buffer = [];
-      this.current = { step: nodeEvent.step, to: nodeEvent.to, startedAt: this.now().toISOString() };
-    } else if (nodeEvent.step === "up-to-date" || nodeEvent.step === "failed") {
-      this.current = null;
-    } else if (this.current) {
-      this.current = { ...this.current, step: nodeEvent.step, to: nodeEvent.to ?? this.current.to };
-    }
+    this.remember(nodeEvent);
 
     for (const fn of [...this.subs]) {
       try {
@@ -83,6 +58,48 @@ export class NodeEvents {
       } catch {
         // one bad subscriber must not stop the others
       }
+    }
+  }
+
+  /** Keeps the state that a new subscriber needs. The ssh and sudo events are for the hub only: the node keeps no state for them. */
+  private remember(nodeEvent: NodeEvent): void {
+    switch (nodeEvent.type) {
+      case "sessions": {
+        const { type: _type, ...payload } = nodeEvent;
+        this.sessions = payload;
+        return;
+      }
+
+      case "instances": {
+        const { type: _type, ...payload } = nodeEvent;
+        this.instances = payload;
+        return;
+      }
+
+      case "log":
+        this.rememberLine({ line: nodeEvent.line, at: nodeEvent.at });
+        return;
+      case "step":
+        this.rememberStep(nodeEvent);
+        return;
+      default:
+        return;
+    }
+  }
+
+  private rememberLine(line: Line): void {
+    this.buffer.push(line);
+    if (this.buffer.length > this.maxLines) this.buffer.splice(0, this.buffer.length - this.maxLines);
+  }
+
+  private rememberStep(stepEvent: Extract<NodeEvent, { type: "step" }>): void {
+    if (stepEvent.step === "downloading") {
+      this.buffer = [];
+      this.current = { step: stepEvent.step, to: stepEvent.to, startedAt: this.now().toISOString() };
+    } else if (stepEvent.step === "up-to-date" || stepEvent.step === "failed") {
+      this.current = null;
+    } else if (this.current) {
+      this.current = { ...this.current, step: stepEvent.step, to: stepEvent.to ?? this.current.to };
     }
   }
 

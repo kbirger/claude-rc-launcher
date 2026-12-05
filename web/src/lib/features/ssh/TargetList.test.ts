@@ -27,6 +27,36 @@ const target = (extra: Partial<Target> = {}): Target => ({
   ...extra,
 });
 
+/** The status of SSH on the hub: the nodes, with the hub host `local` when it has a source address. */
+const sshStatus = () => ({
+  setUp: true,
+  pendingRewrap: [],
+  nodes: [
+    { host: "node1", enabled: true, sourceAddress: "10.0.0.1" },
+    ...(localSource ? [{ host: "local", enabled: true, sourceAddress: localSource }] : []),
+    { host: "node2", enabled: true, sourceAddress: "10.0.0.2" },
+    { host: "node3", enabled: false, sourceAddress: "" },
+  ],
+});
+
+/** The first answer of the fake hub: the grants, a reply that the test set, the status, or a reply to a PATCH of the target. */
+function firstAnswer(method: string, path: string): { status: number; body: unknown } {
+  if (path === "/api/ssh/grants") return { status: 200, body: grants };
+  const reply = replies[`${method} ${path}`];
+  if (reply) return { status: reply.status, body: reply.body };
+  if (path === "/api/ssh/status") return { status: 200, body: sshStatus() };
+  if (method === "PATCH" && path === "/api/ssh/targets/nas" && patchReply !== undefined)
+    return { status: 200, body: patchReply };
+  return { status: 200, body: { ok: true } };
+}
+
+/** The hosts and the list of targets answer the same, whatever the first answer was. */
+function overrideBody(method: string, path: string, body: unknown): unknown {
+  if (path === "/api/hosts") return [{ id: "node1", name: "Garage", status: "ok" }];
+  if (path === "/api/ssh/targets" && method === "GET") return targets;
+  return body;
+}
+
 beforeEach(() => {
   calls = [];
   targets = [];
@@ -39,27 +69,11 @@ beforeEach(() => {
     const path = String(url);
     const method = init?.method ?? "GET";
     calls.push({ method, url: path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    let body: unknown = { ok: true };
-    let status = 200;
-    if (path === "/api/ssh/grants") body = grants;
-    else if (replies[`${method} ${path}`]) {
-      status = replies[`${method} ${path}`]!.status;
-      body = replies[`${method} ${path}`]!.body;
-    } else if (path === "/api/ssh/status")
-      body = {
-        setUp: true,
-        pendingRewrap: [],
-        nodes: [
-          { host: "node1", enabled: true, sourceAddress: "10.0.0.1" },
-          ...(localSource ? [{ host: "local", enabled: true, sourceAddress: localSource }] : []),
-          { host: "node2", enabled: true, sourceAddress: "10.0.0.2" },
-          { host: "node3", enabled: false, sourceAddress: "" },
-        ],
-      };
-    else if (method === "PATCH" && path === "/api/ssh/targets/nas" && patchReply !== undefined) body = patchReply;
-    if (path === "/api/hosts") body = [{ id: "node1", name: "Garage", status: "ok" }];
-    else if (path === "/api/ssh/targets" && method === "GET") body = targets;
-    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const { status, body } = firstAnswer(method, path);
+    return new Response(JSON.stringify(overrideBody(method, path, body)), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
   });
 });
 afterEach(() => {

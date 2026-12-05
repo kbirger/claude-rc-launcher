@@ -27,29 +27,35 @@ export function safeUrl(url: unknown): string {
   }
 }
 
-/** The message of a push, or `undefined` when the text is not a JSON object with the needed fields. */
-export function parsePush(data: string): PushMessage | undefined {
-  let parsed: unknown;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** The JSON object in the text, or `undefined` when the text is not JSON or not an object. */
+function parseObject(data: string): Record<string, unknown> | undefined {
   try {
-    parsed = JSON.parse(data);
+    const parsed: unknown = JSON.parse(data);
+    return isRecord(parsed) ? parsed : undefined;
   } catch {
     return undefined;
   }
+}
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
-  const item = parsed as Record<string, unknown>;
-  if (typeof item.title !== "string" || typeof item.body !== "string") return undefined;
-  if (typeof item.tag !== "string") return undefined;
+/** The fields of a push that it may leave out. */
+function optionalFields(item: Record<string, unknown>): Pick<PushMessage, "grantId" | "sudoRequestId" | "close"> {
   return {
-    title: item.title,
-    body: item.body,
-    url: safeUrl(item.url),
-    tag: item.tag,
     ...(typeof item.grantId === "string" ? { grantId: item.grantId } : {}),
     ...(typeof item.sudoRequestId === "string" ? { sudoRequestId: item.sudoRequestId } : {}),
     ...(item.close === true ? { close: true } : {}),
   };
+}
+
+/** The message of a push, or `undefined` when the text is not a JSON object with the needed fields. */
+export function parsePush(data: string): PushMessage | undefined {
+  const item = parseObject(data);
+  if (!item) return undefined;
+  const { title, body, tag } = item;
+  if (typeof title !== "string" || typeof body !== "string" || typeof tag !== "string") return undefined;
+  return { title, body, url: safeUrl(item.url), tag, ...optionalFields(item) };
 }
 
 export function notificationOptions(message: PushMessage): NotificationOptions {

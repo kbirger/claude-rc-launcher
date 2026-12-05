@@ -134,76 +134,100 @@ function nonceOf(token: string): string | undefined {
   }
 }
 
-/** Asks the owner to approve one command, waits, then runs it as root. Returns the exit code of the process. */
-export async function sudoCommand(args: string[], deps: SudoDeps): Promise<number> {
+/** What `claude-rc sudo` was asked: the command, or a script, and the optional reason and user. */
+interface SudoRequest {
+  /** The words after `--`. Empty with `--script`: the shell and the script text are added later. */
+  command: string[];
+  reason: string | undefined;
+  runas: string | undefined;
+  script: string | undefined;
+}
+
+/** Reads the arguments. Anything but exactly one of `-- <command>` and `--script <file>` gives `undefined`: the usage error. */
+function parseSudoArgs(args: string[]): SudoRequest | undefined {
   const separator = args.indexOf("--");
   const command = separator === -1 ? [] : args.slice(separator + 1);
 
-  let flags: { reason?: string | undefined; runas?: string | undefined; script?: string | undefined } = {};
-  let positionals: string[] = [];
-
   try {
-    const parsed = parseArgs({
+    const { values, positionals } = parseArgs({
       args: separator === -1 ? args : args.slice(0, separator),
       allowPositionals: true,
       strict: true,
       options: { reason: { type: "string" }, runas: { type: "string" }, script: { type: "string" } },
     });
-    flags = parsed.values;
-    positionals = parsed.positionals;
+    const hasSeparator = separator !== -1;
+    const hasScript = values.script !== undefined;
+    if (positionals.length > 0 || hasSeparator === hasScript || (hasSeparator && command.length === 0))
+      return undefined;
+    return { command, reason: values.reason, runas: values.runas, script: values.script };
   } catch {
-    deps.err(SUDO_USAGE);
-    return 2;
+    return undefined;
+  }
+}
+
+/** Asks the helper for the request of the command. The request is one base64url line, and this user must be allowed to run the helper. */
+async function requestNonce(deps: SudoDeps, request: SudoRequest): Promise<string> {
+  const helper = await deps
+    .runHelper([
+      ELEVATE_HELPER,
+      "request",
+      ...(request.runas === undefined ? [] : ["--runas", request.runas]),
+      "--",
+      ...request.command,
+    ])
+    .catch(() => {
+      throw new ExitError(NOT_SET_UP_MESSAGE, 1);
+    });
+
+  if (helper.code !== 0) {
+    const text = helper.stderr.trim();
+    throw new ExitError(text === "" ? `claude-rc-elevate failed with code ${helper.code}` : text, 1);
   }
 
-  // Exactly one of `-- <command>` and `--script <file>`.
-  const hasSeparator = separator !== -1;
-  const hasScript = flags.script !== undefined;
+  // Anything but one base64url line is not sent to the node.
+  const nonce = helper.stdout.replace(/\n$/, "");
+  if (!/^[A-Za-z0-9_-]+$/.test(nonce)) throw new ExitError(BAD_REQUEST_MESSAGE, 1);
+  if (!(await deps.canRunHelper())) throw new ExitError(noSudoersLine(deps.userName()), 1);
+  return nonce;
+}
 
-  if (positionals.length > 0 || hasSeparator === hasScript || (hasSeparator && command.length === 0)) {
+/** Sends the request to the node, prints the link, and returns the ticket after the owner approved. */
+async function askOwner(deps: SudoDeps, control: string, nonce: string, reason: string | undefined): Promise<string> {
+  const answer = await deps.askControl(
+    control,
+    { op: "sudo", nonce, ...(reason === undefined ? {} : { reason }) },
+    (link) => {
+      deps.err(`waiting for approval: ${link}`);
+    },
+  );
+  if (typeof answer.token !== "string" || answer.token === "") throw new ExitError("the node sent a bad answer", 1);
+  if (nonceOf(answer.token) !== nonce) throw new ExitError(NO_MATCH_MESSAGE, 1);
+  return answer.token;
+}
+
+/** The steps after the arguments are right: the checks, the request, the approval and the run. */
+async function runSudoRequest(request: SudoRequest, deps: SudoDeps): Promise<number> {
+  if ((deps.platform ?? process.platform) !== "linux") throw new ExitError(LINUX_ONLY_MESSAGE, 1);
+  if (request.script !== undefined) request.command.push(SCRIPT_SHELL, "-c", await scriptText(request.script, deps));
+  const control = deps.environ.CLAUDE_RC_SSH_CONTROL;
+  if (!control) throw new ExitError(SUDO_OFF_MESSAGE, 1);
+
+  const nonce = await requestNonce(deps, request);
+  const token = await askOwner(deps, control, nonce, request.reason);
+  return deps.runSudo(["-n", ELEVATE_HELPER, "run", token]);
+}
+
+/** Asks the owner to approve one command, waits, then runs it as root. Returns the exit code of the process. */
+export async function sudoCommand(args: string[], deps: SudoDeps): Promise<number> {
+  const request = parseSudoArgs(args);
+
+  if (!request) {
     deps.err(SUDO_USAGE);
     return 2;
   }
 
   try {
-    if ((deps.platform ?? process.platform) !== "linux") throw new ExitError(LINUX_ONLY_MESSAGE, 1);
-    if (flags.script !== undefined) command.push(SCRIPT_SHELL, "-c", await scriptText(flags.script, deps));
-    const control = deps.environ.CLAUDE_RC_SSH_CONTROL;
-    if (!control) throw new ExitError(SUDO_OFF_MESSAGE, 1);
-
-    const helper = await deps
-      .runHelper([
-        ELEVATE_HELPER,
-        "request",
-        ...(flags.runas === undefined ? [] : ["--runas", flags.runas]),
-        "--",
-        ...command,
-      ])
-      .catch(() => {
-        throw new ExitError(NOT_SET_UP_MESSAGE, 1);
-      });
-
-    if (helper.code !== 0) {
-      const text = helper.stderr.trim();
-      throw new ExitError(text === "" ? `claude-rc-elevate failed with code ${helper.code}` : text, 1);
-    }
-
-    // The request is one base64url line. Anything else is not sent to the node.
-    const nonce = helper.stdout.replace(/\n$/, "");
-    if (!/^[A-Za-z0-9_-]+$/.test(nonce)) throw new ExitError(BAD_REQUEST_MESSAGE, 1);
-    if (!(await deps.canRunHelper())) throw new ExitError(noSudoersLine(deps.userName()), 1);
-
-    const answer = await deps.askControl(
-      control,
-      { op: "sudo", nonce, ...(flags.reason === undefined ? {} : { reason: flags.reason }) },
-      (link) => {
-        deps.err(`waiting for approval: ${link}`);
-      },
-    );
-    if (typeof answer.token !== "string" || answer.token === "") throw new ExitError("the node sent a bad answer", 1);
-    if (nonceOf(answer.token) !== nonce) throw new ExitError(NO_MATCH_MESSAGE, 1);
-
-    return await deps.runSudo(["-n", ELEVATE_HELPER, "run", answer.token]);
+    return await runSudoRequest(request, deps);
   } catch (error) {
     if (!(error instanceof ExitError)) throw error;
     deps.err(error.message);

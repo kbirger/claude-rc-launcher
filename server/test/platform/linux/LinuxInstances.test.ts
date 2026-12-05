@@ -35,6 +35,21 @@ let hook:
     ) => Promise<RunResult | undefined> | RunResult | undefined)
   | null = null;
 
+/** A failing enable or disable, when the test asks for one. */
+const failedUnitAnswer = (args: string[]): RunResult | undefined => {
+  if (args.includes("disable") && failDisable) return { code: 1, stdout: "", stderr: "nope" };
+  if (args.includes("enable") && failEnable) return { code: 1, stdout: "", stderr: "boom" };
+  return undefined;
+};
+
+/** The answers for `show` and `journalctl`, and the empty success for every other call. */
+const readAnswer = (cmd: string, args: string[]): RunResult => {
+  if (args.includes("show")) return { code: 0, stdout: showOverride ?? SHOW, stderr: "" };
+  if (cmd === "journalctl" && journalFail) return { code: 1, stdout: "", stderr: "journal boom" };
+  if (cmd === "journalctl") return { code: 0, stdout: "log line\n", stderr: "" };
+  return { code: 0, stdout: "", stderr: "" };
+};
+
 const fake: Runner = async (cmd, args, opts) => {
   calls.push({ cmd, args });
   const runResult = hook ? await hook(cmd, args, opts) : undefined;
@@ -44,12 +59,7 @@ const fake: Runner = async (cmd, args, opts) => {
       ((await readdir(dir).catch(() => [])).length ? " [file]" : " [nofile]"),
   );
   if (args.includes("enable") && gate) await gate;
-  if (args.includes("disable") && failDisable) return { code: 1, stdout: "", stderr: "nope" };
-  if (args.includes("enable") && failEnable) return { code: 1, stdout: "", stderr: "boom" };
-  if (args.includes("show")) return { code: 0, stdout: showOverride ?? SHOW, stderr: "" };
-  if (cmd === "journalctl" && journalFail) return { code: 1, stdout: "", stderr: "journal boom" };
-  if (cmd === "journalctl") return { code: 0, stdout: "log line\n", stderr: "" };
-  return { code: 0, stdout: "", stderr: "" };
+  return failedUnitAnswer(args) ?? readAnswer(cmd, args);
 };
 
 function cfg(over: Partial<Config> = {}): Config {
@@ -854,11 +864,8 @@ describe("update", () => {
     expect(updateResult.applied).toBe(true);
     const content = await readFile(join(dir, unitName(id)), "utf8");
     expect(content).toBe(
-      renderUnit(cfg(), "/srv/a", "alpha", undefined, {
-        createSession: false,
-        spawnMode: "same-dir",
-        sshRequests: false,
-        sudoRequests: false,
+      renderUnit(cfg(), "/srv/a", "alpha", {
+        settings: { createSession: false, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
       }),
     );
     expect(calls.filter((call) => call.args[0] !== "show").slice(0, 2)).toEqual([
@@ -1032,11 +1039,8 @@ describe("update", () => {
     });
     expect(updateResult.applied).toBe(false);
     expect(await readFile(join(dir, unitName(id)), "utf8")).toBe(
-      renderUnit(cfg(), "/srv/a", "alpha", undefined, {
-        createSession: false,
-        spawnMode: "same-dir",
-        sshRequests: false,
-        sudoRequests: false,
+      renderUnit(cfg(), "/srv/a", "alpha", {
+        settings: { createSession: false, spawnMode: "same-dir", sshRequests: false, sudoRequests: false },
       }),
     );
     expect(calls.some((call) => call.args[0] === "daemon-reload")).toBe(true);
@@ -1244,6 +1248,101 @@ describe("update", () => {
     expect(updateResult.instance).toMatchObject({ user: "alice", name: "al" });
     expect(await readFile(join(dir, unitName(inst.id)), "utf8")).toContain("User=alice");
   });
+
+  test("a file that is not a managed unit is 404 and nothing runs", async () => {
+    const id = instanceId("/srv/a");
+    await writeFile(join(dir, unitName(id)), "[Unit]\n");
+    const err = await rejectionOf(svc({}, noSleep).update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(404);
+    expect(err.message).toBe("instance not found");
+    expect(calls).toEqual([]);
+  });
+
+  test("a change while another operation runs is 409, and the lock is free when that operation ends", async () => {
+    const id = await seed("/srv/a");
+    let release!: () => void;
+    const gateStop = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    hook = async (_cmd, args) => {
+      if (args[0] === "disable") await gateStop;
+      return undefined;
+    };
+
+    const instanceService = svc({}, noSleep);
+    const stopping = instanceService.stop(id);
+    const err = await rejectionOf(instanceService.update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(409);
+    expect(err.message).toBe("operation in progress");
+    release();
+    await stopping;
+    // The stop removed the unit. A new unit with the same id shows that the refused call did not keep the change lock.
+    await seed("/srv/a");
+    expect((await instanceService.update(id, { createSession: false })).applied).toBe(true);
+  });
+
+  test("a unit file that cannot be written is 500, names the unit, and frees the instance", async () => {
+    const id = await seed("/srv/a");
+    const before = await readFile(join(dir, unitName(id)), "utf8");
+    await mkdir(join(dir, `${unitName(id)}.tmp`));
+    const instanceService = svc({}, noSleep);
+    const err = await rejectionOf(instanceService.update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(500);
+    expect(err.message.startsWith(`failed to write ${unitName(id)}: `)).toBe(true);
+    expect(await readFile(join(dir, unitName(id)), "utf8")).toBe(before);
+    expect(calls.some((call) => call.args[0] === "restart")).toBe(false);
+    await rm(join(dir, `${unitName(id)}.tmp`), { recursive: true });
+    expect((await instanceService.update(id, { createSession: false })).applied).toBe(true);
+  });
+
+  test("an undo whose write fails is 500 undo_failed and names both failures", async () => {
+    const id = await seed("/srv/a");
+
+    hook = async (_cmd, args) => {
+      if (args[0] !== "restart") return undefined;
+      await mkdir(join(dir, `${unitName(id)}.tmp`));
+      return { code: 1, stdout: "", stderr: "no restart" };
+    };
+
+    const err = await rejectionOf(svc({}, noSleep).update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(500);
+    expect(err.extra).toEqual({ code: "undo_failed" });
+    expect(err.message).toContain(`failed to restart ${unitName(id)}: no restart. The undo also failed: `);
+    expect(err.message).toContain(`failed to write ${unitName(id)}: `);
+  });
+
+  test("an undo whose daemon-reload fails is 500 undo_failed", async () => {
+    const id = await seed("/srv/a");
+    let reloads = 0;
+
+    hook = (_cmd, args) => {
+      if (args[0] === "restart") return { code: 1, stdout: "", stderr: "no restart" };
+      if (args[0] === "daemon-reload" && ++reloads === 2) return { code: 1, stdout: "", stderr: "reload broke" };
+      return undefined;
+    };
+
+    const err = await rejectionOf(svc({}, noSleep).update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(500);
+    expect(err.extra).toEqual({ code: "undo_failed" });
+    expect(err.message).toBe(
+      `failed to restart ${unitName(id)}: no restart. The undo also failed: daemon-reload failed: reload broke`,
+    );
+    expect(restarts()).toBe(1);
+  });
+
+  test("a failed first daemon-reload on a running unit is settings_failed and names daemon-reload", async () => {
+    const id = await seed("/srv/a");
+    let reloads = 0;
+
+    hook = (_cmd, args) =>
+      args[0] === "daemon-reload" && ++reloads === 1 ? { code: 1, stdout: "", stderr: "reload broke" } : undefined;
+    const err = await rejectionOf(svc({}, noSleep).update(id, { createSession: false }), HttpError);
+    expect(err.status).toBe(409);
+    expect(err.message).toBe("daemon-reload failed: reload broke");
+    expect(err.extra).toMatchObject({ code: "settings_failed" });
+    expect(restarts()).toBe(1);
+  });
 });
 
 describe("background daemon", () => {
@@ -1438,7 +1537,10 @@ describe("background daemon", () => {
     addFail = null;
     trusted = new Set();
     const id = instanceId("/srv/proj");
-    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my", runAsFor(cfg(), USERS[1])));
+    await writeFile(
+      join(dir, unitName(id)),
+      renderUnit(cfg(), "/srv/proj", "my", { runAs: runAsFor(cfg(), USERS[1]) }),
+    );
     await tsvc().trustInstanceFolder(id, "/srv/proj/sub");
     expect(trustLog).toEqual(["check /home/alice", "add /home/alice 1000 1001 /srv/proj/sub"]);
   });
@@ -1447,7 +1549,10 @@ describe("background daemon", () => {
     addFail = null;
     trusted = new Set(["/srv/proj/sub"]);
     const id = instanceId("/srv/proj");
-    await writeFile(join(dir, unitName(id)), renderUnit(cfg(), "/srv/proj", "my", runAsFor(cfg(), USERS[1])));
+    await writeFile(
+      join(dir, unitName(id)),
+      renderUnit(cfg(), "/srv/proj", "my", { runAs: runAsFor(cfg(), USERS[1]) }),
+    );
     await tsvc().trustInstanceFolder(id, "/srv/proj/sub");
     expect(trustLog).toEqual(["check /home/alice"]);
   });
@@ -1487,7 +1592,7 @@ describe("refreshDaemonUnits at the start of the node", () => {
   const aliceInstance = () =>
     writeFile(
       join(dir, unitName(instanceId("/srv/a"))),
-      renderUnit(cfg(SERVICE), "/srv/a", "a", runAsFor(cfg(), alice)),
+      renderUnit(cfg(SERVICE), "/srv/a", "a", { runAs: runAsFor(cfg(), alice) }),
     );
 
   beforeEach(() => {
@@ -1534,7 +1639,7 @@ describe("refreshDaemonUnits at the start of the node", () => {
 
   test("a unit of an instance user that is gone from passwd is left alone, with one log line", async () => {
     const bob = { user: "bob", home: "/home/bob", path: "/usr/bin", claudeBin: "/home/bob/.local/bin/claude" };
-    await writeFile(join(dir, unitName(instanceId("/srv/b"))), renderUnit(cfg(SERVICE), "/srv/b", "b", bob));
+    await writeFile(join(dir, unitName(instanceId("/srv/b"))), renderUnit(cfg(SERVICE), "/srv/b", "b", { runAs: bob }));
     await writeFile(join(dir, "claude-rc-daemon-bob.service"), older(currentFor(bob)));
     await refresher().refreshDaemonUnits(log);
     expect(await readFile(join(dir, "claude-rc-daemon-bob.service"), "utf8")).toBe(older(currentFor(bob)));

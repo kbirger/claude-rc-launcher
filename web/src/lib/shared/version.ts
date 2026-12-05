@@ -25,24 +25,29 @@ export function releaseOf(value?: string): string | undefined {
   return KNOWN.test(value) ? value : LOCAL_BUILD.exec(value)?.[1];
 }
 
+const isNumeric = (part: string) => /^\d+$/.test(part);
+
+// One dot-separated part of a pre-release: numbers compare as numbers and come before text, text compares as text.
+function comparePart(left: string, right: string): number {
+  const leftNumeric = isNumeric(left);
+  const rightNumeric = isNumeric(right);
+  if (leftNumeric && rightNumeric) return Number(left) - Number(right);
+  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 function comparePre(left: string, right: string): number {
-  const pa = left.split(".");
-  const pb = right.split(".");
+  const leftParts = left.split(".");
+  const rightParts = right.split(".");
 
-  for (let index = 0; index < Math.max(pa.length, pb.length); index++) {
-    if (pa[index] === undefined) return -1;
-    if (pb[index] === undefined) return 1;
-    const na = /^\d+$/.test(pa[index]!);
-    const nb = /^\d+$/.test(pb[index]!);
-
-    if (na && nb) {
-      const diff = Number(pa[index]) - Number(pb[index]);
-      if (diff !== 0) return diff;
-    } else if (na !== nb) {
-      return na ? -1 : 1;
-    } else if (pa[index] !== pb[index]) {
-      return pa[index]! < pb[index]! ? -1 : 1;
-    }
+  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index++) {
+    const leftPart = leftParts[index];
+    const rightPart = rightParts[index];
+    if (leftPart === undefined) return -1;
+    if (rightPart === undefined) return 1;
+    const diff = comparePart(leftPart, rightPart);
+    if (diff !== 0) return diff;
   }
 
   return 0;

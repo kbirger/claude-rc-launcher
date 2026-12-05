@@ -51,20 +51,21 @@ function comparePre(left: string, right: string): number {
   for (let index = 0; index < Math.max(pa.length, pb.length); index++) {
     if (index >= pa.length) return -1;
     if (index >= pb.length) return 1;
-    const na = /^\d+$/.test(pa[index]);
-    const nb = /^\d+$/.test(pb[index]);
-
-    if (na && nb) {
-      const diff = Number(pa[index]) - Number(pb[index]);
-      if (diff !== 0) return diff;
-    } else if (na !== nb) {
-      return na ? -1 : 1;
-    } else if (pa[index] !== pb[index]) {
-      return pa[index] < pb[index] ? -1 : 1;
-    }
+    const diff = compareIdentifier(pa[index], pb[index]);
+    if (diff !== 0) return diff;
   }
 
   return 0;
+}
+
+/** Compares two identifiers of a pre-release: two numbers as numbers, a number below a text, two texts as text. */
+function compareIdentifier(left: string, right: string): number {
+  const leftIsNumber = /^\d+$/.test(left);
+  const rightIsNumber = /^\d+$/.test(right);
+  if (leftIsNumber && rightIsNumber) return Number(left) - Number(right);
+  if (leftIsNumber !== rightIsNumber) return leftIsNumber ? -1 : 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
 }
 
 /** Compares two known versions numerically; a pre-release is below its release. */

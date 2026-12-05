@@ -157,30 +157,39 @@ function elementWeight(token: Token): number {
 
 /** True when the tokens make too many elements, nest too deep, or would be slow to lay out. One pass over the tokens and the text of each inline block. */
 function tooComplex(tokens: Token[]): boolean {
-  let elements = 0;
-  let total = 0;
-  let heavy = 0;
+  const budget = new LayoutBudget();
+  return tokens.some((token) => budget.spend(token));
+}
 
-  for (const token of tokens) {
+/** What the tokens so far cost to lay out: elements, and the weight of the text of the inline blocks. */
+class LayoutBudget {
+  #elements = 0;
+  #total = 0;
+  #heavy = 0;
+
+  /** Adds a token and its children. True when a limit is passed. */
+  spend(token: Token): boolean {
     if (token.level > MAX_LEVEL) return true;
-    elements += elementWeight(token);
-
-    if (token.type === "inline") {
-      const weights = blockWeights(token.content);
-      total += weights.total;
-      heavy += weights.heavy;
-      if (weights.total > MAX_BLOCK_WEIGHT || total > MAX_TOTAL_WEIGHT || heavy > MAX_HEAVY_WEIGHT) return true;
-    }
-
-    for (const child of token.children ?? []) {
-      if (child.level > MAX_LEVEL) return true;
-      elements += elementWeight(child);
-    }
-
-    if (elements > MAX_ELEMENTS) return true;
+    this.#elements += elementWeight(token);
+    if (token.type === "inline" && this.#spendText(token.content)) return true;
+    return this.#spendChildren(token) || this.#elements > MAX_ELEMENTS;
   }
 
-  return false;
+  #spendText(content: string): boolean {
+    const weights = blockWeights(content);
+    this.#total += weights.total;
+    this.#heavy += weights.heavy;
+    return weights.total > MAX_BLOCK_WEIGHT || this.#total > MAX_TOTAL_WEIGHT || this.#heavy > MAX_HEAVY_WEIGHT;
+  }
+
+  #spendChildren(token: Token): boolean {
+    for (const child of token.children ?? []) {
+      if (child.level > MAX_LEVEL) return true;
+      this.#elements += elementWeight(child);
+    }
+
+    return false;
+  }
 }
 
 /** The number of [ characters, up to one past the limit. */

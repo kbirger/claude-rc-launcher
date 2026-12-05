@@ -138,4 +138,47 @@ describe("installHelper", () => {
     const fake = machine({ installed: "helper 0.38.0" });
     expect(installHelper(fake.env, enc("helper 0.41.2"), undefined, log).status).toBe("updated");
   });
+
+  test("an old helper that does not answer leaves out `from`", () => {
+    const fake = machine({ installed: "broken" });
+    expect(installHelper(fake.env, enc("helper 0.40.0"), "v0.40.0", log)).toEqual({ status: "updated", to: "0.40.0" });
+  });
+
+  test("the error texts of a wrong version and of a helper that does not run", () => {
+    const wrong = machine({ installed: "helper 0.38.0" });
+    expect(installHelper(wrong.env, enc("helper 0.39.0"), "v0.40.0", log)).toEqual({
+      status: "failed",
+      from: "0.38.0",
+      error: "the new helper answers 0.39.0, not the release version 0.40.0. The previous helper was restored",
+    });
+    const silent = machine({ installed: "helper 0.38.0" });
+    expect(installHelper(silent.env, enc("broken"), "v0.40.0", log)).toEqual({
+      status: "failed",
+      from: "0.38.0",
+      error: "the new helper did not answer version. The previous helper was restored",
+    });
+  });
+
+  test("a helper that cannot be restored says so", () => {
+    const fake = machine({ installed: "helper 0.38.0" });
+    const run = fake.env.run.bind(fake.env);
+    let moves = 0;
+
+    fake.env.run = (args, opts) =>
+      args[0] === "mv" && ++moves === 2 ? { code: 1, stdout: "", stderr: "busy" } : run(args, opts);
+    const result = installHelper(fake.env, enc("broken"), "v0.40.0", log);
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe(`the new helper did not answer version, and ${HELPER}.prev could not be restored`);
+  });
+
+  test("a write that is refused is a failed result with the reason, and nothing else changes", () => {
+    const fake = machine({ installed: "helper 0.38.0" });
+    const run = fake.env.run.bind(fake.env);
+    fake.env.run = (args, opts) =>
+      args[0] === "install" ? { code: 1, stdout: "", stderr: "EACCES" } : run(args, opts);
+    const result = installHelper(fake.env, enc("helper 0.40.0"), "v0.40.0", log);
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("EACCES");
+    expect(fake.text(HELPER)).toBe("helper 0.38.0");
+  });
 });

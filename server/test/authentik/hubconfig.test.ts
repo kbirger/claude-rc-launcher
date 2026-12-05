@@ -82,7 +82,7 @@ describe("writeHubConfig", () => {
   test("sets the known keys, keeps comments and other tables, and writes a backup first", () => {
     const tmp = dir();
     writeFileSync(join(tmp, "config.toml"), EXAMPLE);
-    const config = writeHubConfig(tmp, appsResult, DEFAULTS, false);
+    const config = writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, false);
     const fileSync = readFileSync(join(tmp, "config.toml"), "utf8");
     expect(config.backup).toBe(join(tmp, "config.toml.bak"));
     expect(readFileSync(defined(config.backup), "utf8")).toBe(EXAMPLE);
@@ -102,17 +102,17 @@ describe("writeHubConfig", () => {
       join(tmp, "config.toml"),
       '[user_auth.oidc]\nissuer = "https://real.example.net/application/o/x/"\nclient_id = "mine"\n',
     );
-    const config = writeHubConfig(tmp, appsResult, DEFAULTS, false);
+    const config = writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, false);
     expect(readFileSync(join(tmp, "config.toml"), "utf8")).toContain('client_id = "mine"');
     expect(config.kept).toContain("user_auth.oidc.client_id");
-    const result = writeHubConfig(tmp, appsResult, DEFAULTS, true);
+    const result = writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, true);
     expect(readFileSync(join(tmp, "config.toml"), "utf8")).toContain('client_id = "web-id"');
     expect(result.changed).toContain("user_auth.oidc.client_id");
   });
   test("adds the tables when they are missing", () => {
     const tmp = dir();
     writeFileSync(join(tmp, "config.toml"), 'mode = "hub"\nport = 8080\n');
-    writeHubConfig(tmp, appsResult, DEFAULTS, false);
+    writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, false);
     const fileSync = readFileSync(join(tmp, "config.toml"), "utf8");
     expect(fileSync).toContain("[user_auth.oidc]");
     expect(fileSync).toContain("[cli_auth.oidc]");
@@ -121,20 +121,20 @@ describe("writeHubConfig", () => {
   test("a second run changes nothing and makes no backup", () => {
     const tmp = dir();
     writeFileSync(join(tmp, "config.toml"), EXAMPLE);
-    writeHubConfig(tmp, appsResult, DEFAULTS, false);
+    writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, false);
     const before = readFileSync(join(tmp, "config.toml"), "utf8");
-    const again = writeHubConfig(tmp, appsResult, DEFAULTS, false);
+    const again = writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, false);
     expect(again.changed).toEqual([]);
     expect(readFileSync(join(tmp, "config.toml"), "utf8")).toBe(before);
   });
   test("a missing config.toml is a plain error", () => {
-    expect(() => writeHubConfig(dir(), appsResult, DEFAULTS, false)).toThrow(/config\.toml/);
+    expect(() => writeHubConfig(dir(), { apps: appsResult, settings: DEFAULTS }, false)).toThrow(/config\.toml/);
     expect(existsSync(join(dir(), "config.toml.bak"))).toBe(false);
   });
   test("the shipped template, with comments after its headers, stays valid TOML with the right values", () => {
     const tmp = dir();
     writeFileSync(join(tmp, "config.toml"), EXAMPLE);
-    writeHubConfig(tmp, appsResult, DEFAULTS, false);
+    writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, false);
     const entry = Bun.TOML.parse(readFileSync(join(tmp, "config.toml"), "utf8")) as HubToml;
     expect(entry.user_auth.role_claim).toBe("clauderc_role");
     expect(entry.user_auth.mode).toBe("oidc");
@@ -147,7 +147,7 @@ describe("writeHubConfig", () => {
       join(tmp, "config.toml"),
       "[user_auth.oidc]\nissuer = 'https://auth.example.com/x/'   # must be https\nclient_id = 'replace-with-client-id'\n",
     );
-    writeHubConfig(tmp, appsResult, DEFAULTS, false);
+    writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, false);
     const text = readFileSync(join(tmp, "config.toml"), "utf8");
     expect(text).toContain("# must be https");
     const entry = Bun.TOML.parse(text) as unknown as HubToml;
@@ -157,7 +157,7 @@ describe("writeHubConfig", () => {
   test("with the sudo values, the [sudo] table gets the issuer, the client id and the secret file name", () => {
     const tmp = dir();
     writeFileSync(join(tmp, "config.toml"), EXAMPLE);
-    const config = writeHubConfig(tmp, appsResult, DEFAULTS, false, sudoResult);
+    const config = writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS, sudo: sudoResult }, false);
     for (const key of ["sudo.issuer", "sudo.client_id", "sudo.client_secret_file"])
       expect(config.changed).toContain(key);
     const text = readFileSync(join(tmp, "config.toml"), "utf8");
@@ -168,13 +168,13 @@ describe("writeHubConfig", () => {
       client_id: "sudo-id",
       client_secret_file: "sudo-client.secret",
     });
-    expect(writeHubConfig(tmp, appsResult, DEFAULTS, false, sudoResult).changed).toEqual([]);
+    expect(writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS, sudo: sudoResult }, false).changed).toEqual([]);
   });
   test("a form that the editor cannot follow (dotted keys) is refused and nothing is written", () => {
     const tmp = dir();
     const original = '[user_auth]\nmode = "oidc"\noidc.issuer = "https://old.example.net/"\n';
     writeFileSync(join(tmp, "config.toml"), original);
-    expect(() => writeHubConfig(tmp, appsResult, DEFAULTS, false)).toThrow(/nothing was written/i);
+    expect(() => writeHubConfig(tmp, { apps: appsResult, settings: DEFAULTS }, false)).toThrow(/nothing was written/i);
     expect(readFileSync(join(tmp, "config.toml"), "utf8")).toBe(original);
     expect(existsSync(join(tmp, "config.toml.bak"))).toBe(false);
   });

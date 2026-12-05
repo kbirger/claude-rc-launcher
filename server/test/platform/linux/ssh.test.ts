@@ -289,6 +289,45 @@ describe("the SSH parts of a node on Linux", () => {
     await ssh.stop();
   });
 
+  test("a change that keeps the same kinds on keeps the same socket", async () => {
+    const { ssh } = build([instance(ID1, true, "alice")]);
+    await ssh.start();
+    const before = statSync(socketOf(ID1)).ino;
+    await ssh.instances.update?.(ID1, { sshRequests: true });
+    expect(statSync(socketOf(ID1)).ino).toBe(before);
+    await ssh.stop();
+  });
+
+  test("a kind that turns on keeps a socket and emits no event", async () => {
+    const events = new NodeEvents();
+    const seen: NodeEvent[] = [];
+    events.subscribe((event) => seen.push(event));
+    const { ssh } = build([instance(ID1, true, "alice")], { events });
+    await ssh.start();
+    await ssh.instances.update?.(ID1, { sudoRequests: true });
+    expect(existsSync(socketOf(ID1))).toBe(true);
+    expect(seen).toEqual([]);
+    await ssh.stop();
+  });
+
+  test("an instance whose user is not in the passwd file still gets a socket, without a chown", async () => {
+    const { ssh } = build([instance(ID1, true, "ghost")]);
+    await ssh.start();
+    expect(existsSync(socketOf(ID1))).toBe(true);
+    expect(chowns).toEqual([]);
+    expect(logged.filter((line) => line.startsWith("ssh control"))).toEqual([]);
+    await ssh.stop();
+  });
+
+  test("on a user-scope node an instance without a user is owned by the node user", async () => {
+    const uid = defined(process.getuid?.());
+    const gid = defined(process.getgid?.());
+    const { ssh } = build([instance(ID1, true)], { cfg: { ...cfg, scope: "user" } });
+    await ssh.start();
+    expect(chowns).toContainEqual([join(dir, ID1), uid, gid]);
+    await ssh.stop();
+  });
+
   test("a control that cannot start logs one line and the others go on", async () => {
     // The folder of the first instance is a file, so its control cannot start.
     mkdirSync(dir, { recursive: true });

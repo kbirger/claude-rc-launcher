@@ -1,12 +1,12 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { HostConfig } from "../config";
 import { writeAtomic } from "../shared/atomicwrite";
 import { HOST_ID_RE } from "../shared/hostid";
 import { HostPlatform } from "../shared/HostPlatform";
 import { HttpError } from "../shared/HttpError";
-import { isObject } from "../shared/requests";
 import type { HostClient } from "./client";
+import { MANAGED_HOSTS_FILE, ManagedHostsLoader } from "./ManagedHostsLoader";
 
 export interface HostEntry {
   host: HostConfig;
@@ -19,7 +19,6 @@ export interface HostChange {
   id: string;
 }
 
-const FILE = "managed-hosts.json";
 const COMMENT = "Owned by claude-rc-launcher. Do not edit by hand. Put hand-written hosts in config.toml.";
 
 interface Stored {
@@ -59,73 +58,8 @@ export class HostRegistry {
     makeClient: (hostConfig: HostConfig) => HostClient;
   }): Promise<HostRegistry> {
     const entries = staticEntries(options.hosts, options.clients);
-    const file = path.join(options.stateDir, FILE);
-    let text: string | undefined;
-
-    try {
-      text = await readFile(file, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-        throw new Error(`cannot read ${file}: ${(error as Error).message}`);
-    }
-
-    if (text !== undefined) {
-      let parsed: unknown;
-
-      try {
-        parsed = JSON.parse(text);
-      } catch (error) {
-        throw new Error(
-          `${file} is not valid JSON (${(error as Error).message}). The hub owns this file. Restore it or delete it and add the hosts again.`,
-        );
-      }
-
-      if (!isObject(parsed) || !Array.isArray(parsed.hosts)) throw new Error(`${file} has no "hosts" array`);
-      const storedHosts: unknown[] = parsed.hosts;
-
-      for (const stored of storedHosts) {
-        if (
-          !isObject(stored) ||
-          typeof stored.id !== "string" ||
-          !HOST_ID_RE.test(stored.id) ||
-          stored.id === "local" ||
-          typeof stored.url !== "string" ||
-          typeof stored.name !== "string"
-        ) {
-          throw new Error(`${file} has an invalid host entry: ${JSON.stringify(stored)}`);
-        }
-
-        if (entries.some((hostEntry) => hostEntry.host.id === stored.id))
-          throw new Error(`${file}: host id ${stored.id} is also defined in config.toml or twice in this file`);
-        const pinFile = path.join(options.stateDir, "pins", `${stored.id}.pem`);
-        let ca: string;
-
-        try {
-          ca = await readFile(pinFile, "utf8");
-        } catch (error) {
-          throw new Error(`cannot read ${pinFile} for managed host ${stored.id}: ${(error as Error).message}`);
-        }
-
-        const host: HostConfig = {
-          id: stored.id,
-          name: stored.name,
-          url: stored.url,
-          ca,
-          ...(typeof stored.server_name === "string" && stored.server_name ? { serverName: stored.server_name } : {}),
-          auth: { type: "hub_key" },
-        };
-        let client: HostClient;
-
-        try {
-          client = options.makeClient(host); // reads the fingerprint of the pinned certificate
-        } catch (error) {
-          throw new Error(`cannot use ${pinFile} for managed host ${stored.id}: ${(error as Error).message}`);
-        }
-
-        entries.push({ host, client, source: "managed" });
-      }
-    }
-
+    const loader = new ManagedHostsLoader(options.stateDir, options.makeClient);
+    entries.push(...(await loader.load(new Set(entries.map((hostEntry) => hostEntry.host.id)))));
     return new HostRegistry(entries, { dir: options.stateDir, makeClient: options.makeClient });
   }
 
@@ -223,7 +157,11 @@ export class HostRegistry {
     const { store } = this;
     if (!store) throw new HttpError(501, "this registry cannot store hosts");
     await ensureDirs(store.dir);
-    await writeAtomic(path.join(store.dir, FILE), JSON.stringify({ _comment: COMMENT, hosts }, null, 2) + "\n", 0o600);
+    await writeAtomic(
+      path.join(store.dir, MANAGED_HOSTS_FILE),
+      JSON.stringify({ _comment: COMMENT, hosts }, null, 2) + "\n",
+      0o600,
+    );
   }
 
   private locked<Value>(fn: () => Promise<Value>): Promise<Value> {

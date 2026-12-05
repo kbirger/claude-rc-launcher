@@ -1,4 +1,4 @@
-import { getChanged, getPreview, getTouched, listAllSessions, listFiles } from "./api";
+import { getChanged, getPreview, getTouched, listAllSessions, listFiles, type SessionRef } from "./api";
 
 /** The query of the hub session list. The sessions stream writes into it. */
 export const ALL_SESSIONS_KEY = ["all-sessions"] as const;
@@ -31,20 +31,20 @@ export const changedQuery = (host: string, instance: string, session: string) =>
   retry: false as const,
 });
 
-export const filesQuery = (host: string, instance: string, session: string, path: string, hidden: boolean) => ({
-  queryKey: ["session-files", host, instance, session, path, hidden] as const,
-  queryFn: () => listFiles(host, instance, session, path, hidden),
+export const filesQuery = (ref: SessionRef, path: string, hidden: boolean) => ({
+  queryKey: ["session-files", ref.host, ref.instance, ref.session, path, hidden] as const,
+  queryFn: () => listFiles(ref, path, hidden),
   staleTime: SESSIONS_STALE_MS,
   refetchOnWindowFocus: true,
   retry: false as const,
 });
 
 // One read each time a file opens: no cache is kept once it closes.
-export const previewQuery = (host: string, instance: string, session: string, path: string, abs = false) => ({
+export const previewQuery = (ref: SessionRef, path: string, abs = false) => ({
   queryKey: (abs
-    ? ["session-preview", host, instance, session, "abs", path]
-    : ["session-preview", host, instance, session, path]) as readonly string[],
-  queryFn: () => getPreview(host, instance, session, path, { abs }),
+    ? ["session-preview", ref.host, ref.instance, ref.session, "abs", path]
+    : ["session-preview", ref.host, ref.instance, ref.session, path]) as readonly string[],
+  queryFn: () => getPreview(ref, path, { abs }),
   staleTime: 0,
   gcTime: 0,
   retry: false as const,

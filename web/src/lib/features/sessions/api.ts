@@ -70,24 +70,25 @@ export type ChangedFile = TouchedFile & { state: "uncommitted" | "committed" | "
 export const getChanged = (host: string, instance: string, session: string) =>
   request<ChangedFile[]>("GET", `${sessionBase(host, instance, session)}/changed`);
 
-export const listFiles = (host: string, instance: string, session: string, path: string, hidden: boolean) => {
+/** One session of one instance on one host: the three names that every call to a session needs. */
+export type SessionRef = { host: string; instance: string; session: string };
+const sessionUrl = (ref: SessionRef) => sessionBase(ref.host, ref.instance, ref.session);
+
+export const listFiles = (ref: SessionRef, path: string, hidden: boolean) => {
   const params = new URLSearchParams();
   if (path) params.set("path", path);
   if (hidden) params.set("hidden", "1");
   const qs = params.toString();
-  return request<Listing>("GET", `${sessionBase(host, instance, session)}/files${qs ? `?${qs}` : ""}`);
+  return request<Listing>("GET", `${sessionUrl(ref)}/files${qs ? `?${qs}` : ""}`);
 };
 
 /** `abs: true`: `path` is the absolute path of a touched file (it may be outside the session folder). */
 export type FileOpts = { abs?: boolean };
 const fileKey = (options: FileOpts) => (options.abs ? "abs" : "path");
 
-export const getPreview = (host: string, instance: string, session: string, path: string, options: FileOpts = {}) =>
-  request<Preview>(
-    "GET",
-    `${sessionBase(host, instance, session)}/file?${new URLSearchParams({ [fileKey(options)]: path })}`,
-  );
+export const getPreview = (ref: SessionRef, path: string, options: FileOpts = {}) =>
+  request<Preview>("GET", `${sessionUrl(ref)}/file?${new URLSearchParams({ [fileKey(options)]: path })}`);
 
 /** A plain link: the browser sends its login cookie with it. */
-export const downloadUrl = (host: string, instance: string, session: string, path: string, options: FileOpts = {}) =>
-  `${sessionBase(host, instance, session)}/download?${fileKey(options)}=${encodeURIComponent(path)}`;
+export const downloadUrl = (ref: SessionRef, path: string, options: FileOpts = {}) =>
+  `${sessionUrl(ref)}/download?${fileKey(options)}=${encodeURIComponent(path)}`;

@@ -102,6 +102,48 @@ describe("LinuxSshControl", () => {
     expect(calls).toEqual([{ instanceId: "inst-1", targetId: "nas", minutes: 5, reason: "why" }]);
   });
 
+  test("request checks the target, the minutes and the reason, and sends nothing on a bad line", async () => {
+    const { socketPath, calls } = await setup();
+    const answer = await talk(
+      socketPath,
+      [
+        '{"op":"request"}\n',
+        '{"op":"request","targetId":""}\n',
+        '{"op":"request","targetId":7}\n',
+        '{"op":"request","targetId":"nas","minutes":"5"}\n',
+        '{"op":"request","targetId":"nas","minutes":null}\n',
+        '{"op":"request","targetId":"nas","reason":3}\n',
+      ],
+      6,
+    );
+    expect(answer.parsed.map((item) => item.error)).toEqual([
+      "targetId is required",
+      "targetId is required",
+      "targetId is required",
+      "minutes must be a number",
+      "minutes must be a number",
+      "reason must be text",
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  test("request with only a target passes only the instance and the target", async () => {
+    const { socketPath, calls } = await setup();
+    const answer = await talk(socketPath, ['{"op":"request","targetId":"nas"}\n'], 1);
+    expect(answer.parsed).toEqual([{ ok: true, socket: "/s", config: "/c", endsAt: 9 }]);
+    expect(calls).toEqual([{ instanceId: "inst-1", targetId: "nas" }]);
+  });
+
+  test("an unknown op, and a name that exists on every object, is unknown", async () => {
+    const { socketPath } = await setup();
+    const answer = await talk(
+      socketPath,
+      ['{"op":"frob"}\n', '{"op":"toString"}\n', '{"op":"__proto__"}\n', "{}\n"],
+      4,
+    );
+    expect(answer.parsed.map((item) => item.error)).toEqual(["unknown op", "unknown op", "unknown op", "unknown op"]);
+  });
+
   test("targets and request answer an SSH refusal when allow.ssh is false", async () => {
     const { socketPath, calls } = await setup({ allow: { ssh: false, sudo: true } });
     const answer = await talk(socketPath, ['{"op":"targets"}\n', '{"op":"request","targetId":"nas"}\n'], 2);

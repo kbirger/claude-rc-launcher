@@ -25,6 +25,50 @@ function fakeIdp(mode: Mode = "ok") {
     challenge: "",
     nonce: "",
   };
+
+  const authorize = async (urlSearchParams: URLSearchParams) => {
+    log.authorize.push(urlSearchParams);
+    log.challenge = defined(urlSearchParams.get("code_challenge"));
+    log.nonce = defined(urlSearchParams.get("nonce"));
+    const redirect = defined(urlSearchParams.get("redirect_uri"));
+    const visit = (qs: string) => fetch(`${redirect}?${qs}`).catch(() => {}); // the browser being sent back
+    if (mode === "wrong-state-first") await visit("code=evil&state=wrong");
+    if (mode === "denied")
+      await visit(
+        `error=access_denied&error_description=${encodeURIComponent("user said no")}&state=${urlSearchParams.get("state")}`,
+      );
+    else await visit(`code=C1&state=${urlSearchParams.get("state")}`);
+    return new Response("ok");
+  };
+
+  const issueTokens = (searchParams: URLSearchParams, exp: number) => {
+    if (searchParams.get("grant_type") === "authorization_code") {
+      if (searchParams.get("code") !== "C1" || sha(defined(searchParams.get("code_verifier"))) !== log.challenge)
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      return Response.json({
+        id_token: unsigned({ sub: "u1", nonce: mode === "wrong-nonce" ? "other" : log.nonce, exp }),
+        refresh_token: "R1",
+        expires_in: 300,
+      });
+    }
+
+    if (searchParams.get("refresh_token") !== "R1")
+      return Response.json({ error: "invalid_grant", error_description: "revoked" }, { status: 400 });
+    return Response.json({ id_token: unsigned({ sub: "u1", exp: exp + 1 }), expires_in: 300 });
+  };
+
+  const token = async (req: Request) => {
+    const searchParams = new URLSearchParams(await req.text());
+    log.token.push(searchParams);
+    if (searchParams.has("client_secret")) return Response.json({ error: "invalid_client" }, { status: 400 });
+    return issueTokens(searchParams, Math.floor(Date.now() / 1000) + 300);
+  };
+
+  const revoke = async (req: Request) => {
+    log.revoke.push(new URLSearchParams(await req.text()));
+    return new Response(null, { status: 200 });
+  };
+
   const server: ReturnType<typeof Bun.serve> = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -41,48 +85,9 @@ function fakeIdp(mode: Mode = "ok") {
         });
       }
 
-      if (parsedUrl.pathname === "/authorize") {
-        const urlSearchParams = parsedUrl.searchParams;
-        log.authorize.push(urlSearchParams);
-        log.challenge = defined(urlSearchParams.get("code_challenge"));
-        log.nonce = defined(urlSearchParams.get("nonce"));
-        const redirect = defined(urlSearchParams.get("redirect_uri"));
-        const visit = (qs: string) => fetch(`${redirect}?${qs}`).catch(() => {}); // the browser being sent back
-        if (mode === "wrong-state-first") await visit("code=evil&state=wrong");
-        if (mode === "denied")
-          await visit(
-            `error=access_denied&error_description=${encodeURIComponent("user said no")}&state=${urlSearchParams.get("state")}`,
-          );
-        else await visit(`code=C1&state=${urlSearchParams.get("state")}`);
-        return new Response("ok");
-      }
-
-      if (parsedUrl.pathname === "/token") {
-        const searchParams = new URLSearchParams(await req.text());
-        log.token.push(searchParams);
-        if (searchParams.has("client_secret")) return Response.json({ error: "invalid_client" }, { status: 400 });
-        const exp = Math.floor(Date.now() / 1000) + 300;
-
-        if (searchParams.get("grant_type") === "authorization_code") {
-          if (searchParams.get("code") !== "C1" || sha(defined(searchParams.get("code_verifier"))) !== log.challenge)
-            return Response.json({ error: "invalid_grant" }, { status: 400 });
-          return Response.json({
-            id_token: unsigned({ sub: "u1", nonce: mode === "wrong-nonce" ? "other" : log.nonce, exp }),
-            refresh_token: "R1",
-            expires_in: 300,
-          });
-        }
-
-        if (searchParams.get("refresh_token") !== "R1")
-          return Response.json({ error: "invalid_grant", error_description: "revoked" }, { status: 400 });
-        return Response.json({ id_token: unsigned({ sub: "u1", exp: exp + 1 }), expires_in: 300 });
-      }
-
-      if (parsedUrl.pathname === "/revoke") {
-        log.revoke.push(new URLSearchParams(await req.text()));
-        return new Response(null, { status: 200 });
-      }
-
+      if (parsedUrl.pathname === "/authorize") return authorize(parsedUrl.searchParams);
+      if (parsedUrl.pathname === "/token") return token(req);
+      if (parsedUrl.pathname === "/revoke") return revoke(req);
       return new Response("nope", { status: 404 });
     },
   });

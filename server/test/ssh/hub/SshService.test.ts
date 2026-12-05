@@ -274,7 +274,7 @@ describe("SshService approve", () => {
 
   test("approve activates and calls POST /ssh/grants once", async () => {
     const { service, grants, grant, node, keys } = await pending();
-    const active = await service.approve(grant.id, "alice", unlock, 20);
+    const active = await service.approve(grant.id, "alice", unlock, { minutes: 20 });
     expect(active.state).toBe("active");
     expect(active.minutes).toBe(20);
     expect(grants.get(grant.id)?.state).toBe("active");
@@ -1182,9 +1182,9 @@ async function maintenanceSetup(
     hasSsh: () => options.hasSsh ?? true,
     localReady: () => options.localReady ?? true,
     timers,
-    ...(options.commitTimeoutMs !== undefined ? { commitTimeoutMs: options.commitTimeoutMs } : {}),
-    ...(options.notifyMaintenance ? { notifyMaintenance: options.notifyMaintenance } : {}),
-    ...(options.notifyClose ? { notifyClose: options.notifyClose } : {}),
+    commitTimeoutMs: options.commitTimeoutMs,
+    notifyMaintenance: options.notifyMaintenance,
+    notifyClose: options.notifyClose,
   });
   hook.service = service;
   return { service, keys, targets, grants, local, nodes, audit, timers, runner, opened, recovery };
@@ -1275,7 +1275,7 @@ describe("SshService maintenance", () => {
     const { service, keys, local } = await maintenanceSetup();
     const grant = service.requestMaintenance({ targetId: "nas", action: "install", by: "admin" });
     expect(grant).toMatchObject({ nodeId: "local", instanceId: "maintenance", minutes: 1, test: false });
-    await service.approve(grant.id, "admin", unlock, 30);
+    await service.approve(grant.id, "admin", unlock, { minutes: 30 });
     const post = local.calls.find((call) => call.method === "POST" && call.path === "/api/ssh/grants");
     const body = post?.json as Record<string, unknown>;
     expect(body.requestId).toBeUndefined();
@@ -1607,7 +1607,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
     const grant = service.requestMaintenance({ targetId: "nas", action: "sources", toNodes: ["node2"], by: "admin" });
     const states: (string | undefined)[] = [];
     const failure = await rejection(
-      service.approve(grant.id, "admin", unlock, undefined, {
+      service.approve(grant.id, "admin", unlock, {
         commit: (current) => {
           states.push(grants.get(current.id)?.state);
           return Promise.reject(new Error("setNodes failed"));
@@ -1634,7 +1634,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
     const { service, grants, inner } = await signingSetup();
     const grant = service.requestMaintenance({ targetId: "nas", action: "sources", toNodes: ["node2"], by: "admin" });
     let commits = 0;
-    const done = await service.approve(grant.id, "admin", unlock, undefined, {
+    const done = await service.approve(grant.id, "admin", unlock, {
       commit: () => {
         commits++;
         return Promise.resolve();
@@ -1650,7 +1650,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
     const { service } = await signingSetup({ status: { code: 0, stdout: "ok status absent 192.168.1.20\n" } });
     const grant = service.requestMaintenance({ targetId: "nas", action: "sources", toNodes: ["node2"], by: "admin" });
     let commits = 0;
-    const result = await service.approve(grant.id, "admin", unlock, undefined, {
+    const result = await service.approve(grant.id, "admin", unlock, {
       commit: () => {
         commits++;
         return Promise.resolve();
@@ -1670,7 +1670,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
     });
     const grant = service.requestMaintenance({ targetId: "nas", action: "sources", toNodes: ["node2"], by: "admin" });
     const failure = await rejection(
-      service.approve(grant.id, "admin", unlock, undefined, { commit: () => Promise.reject(new Error("disk full")) }),
+      service.approve(grant.id, "admin", unlock, { commit: () => Promise.reject(new Error("disk full")) }),
     );
     expect(failure.message).toBe("disk full");
     const work = grants.get(grant.id)?.maintenance;
@@ -1689,9 +1689,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
   test("a commit that fails on uninstall says that the target changed", async () => {
     const { service, grants } = await signingSetup();
     const grant = service.requestMaintenance({ targetId: "nas", action: "uninstall", by: "admin" });
-    await rejection(
-      service.approve(grant.id, "admin", unlock, undefined, { commit: () => Promise.reject(new Error("no")) }),
-    );
+    await rejection(service.approve(grant.id, "admin", unlock, { commit: () => Promise.reject(new Error("no")) }));
     expect(grants.get(grant.id)?.maintenance).toMatchObject({ result: "failed", changed: true });
   });
 
@@ -1775,7 +1773,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
     })();
     const grant = service.requestMaintenance({ targetId: "nas", action: "sources", toNodes: ["node2"], by: "admin" });
     let signal: AbortSignal | undefined;
-    const pending = service.approve(grant.id, "admin", unlock, undefined, {
+    const pending = service.approve(grant.id, "admin", unlock, {
       commit: (_current, given) => {
         signal = given;
         return new Promise<void>(() => {});
@@ -1809,7 +1807,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
     const { service, timers } = await maintenanceSetup({ runner, commitTimeoutMs: 5_000 });
     const grant = service.requestMaintenance({ targetId: "nas", action: "sources", toNodes: ["node2"], by: "admin" });
     let finish: (() => void) | undefined;
-    const pending = service.approve(grant.id, "admin", unlock, undefined, {
+    const pending = service.approve(grant.id, "admin", unlock, {
       commit: () =>
         new Promise<void>((resolve) => {
           finish = resolve;
@@ -1827,7 +1825,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
   test("a commit that works writes the committed audit line", async () => {
     const { service, audit } = await maintenanceSetup();
     const grant = service.requestMaintenance({ targetId: "nas", action: "install", by: "admin" });
-    await service.approve(grant.id, "admin", unlock, undefined, { commit: () => Promise.resolve() });
+    await service.approve(grant.id, "admin", unlock, { commit: () => Promise.resolve() });
     expect(audit.some((line) => line.endsWith(" event=committed"))).toBe(true);
   });
 
@@ -1843,7 +1841,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
     const { service, grants, keys, audit } = await signingSetup();
     const extra: string[] = [];
     const grant = service.requestMaintenance({ targetId: "nas", action: "uninstall", by: "admin" });
-    await service.approve(grant.id, "admin", unlock, undefined, {
+    await service.approve(grant.id, "admin", unlock, {
       commit: () => {
         // A root process on the hub that reaches the socket asks the agent once more while the grant is active.
         try {

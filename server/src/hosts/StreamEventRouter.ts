@@ -1,0 +1,156 @@
+import type { Presence } from "../shared/presence";
+import { isObject } from "../shared/requests";
+import type { SseEvent } from "../shared/ssereader";
+import type { StepName } from "../updates";
+import { HostError } from "./client";
+import { asInstances, asSessions, isStep, isStr, parse } from "./eventPayloads";
+import type { NodeCallbacks, StepEvent } from "./NodeCallbacks";
+import type { NodeClock } from "./NodeClock";
+import type { NodeLogMirror } from "./NodeLogMirror";
+import type { PresenceDetail } from "./PresenceBoard";
+import type { RestartWindow } from "./RestartWindow";
+
+const MAX_VERSION = 64;
+
+type EventHandler = (data: string, event: string) => void;
+
+export interface StreamEventRouterDeps {
+  host: string;
+  clock: NodeClock;
+  callbacks: NodeCallbacks;
+  mirror: NodeLogMirror;
+  restart: RestartWindow;
+  publish(status: Presence["status"], detail?: PresenceDetail): void;
+}
+
+function stepEventOf(step: StepName, record: Record<string, unknown>): StepEvent {
+  return {
+    step,
+    ...(isStr(record.to) ? { to: record.to } : {}),
+    ...(isStr(record.client) ? { client: record.client } : {}),
+    ...(isStr(record.detail) ? { detail: record.detail } : {}),
+  };
+}
+
+/** Sends each event of a node stream to the part of the hub that wants it. One router serves one connection. */
+export class StreamEventRouter {
+  /** When the last snapshot of this connection came, in milliseconds. `undefined` before the first one. */
+  snapshotAt: number | undefined;
+
+  private readonly byName = new Map<string, EventHandler>([
+    [
+      "snapshot",
+      (data) => {
+        this.onSnapshot(data);
+      },
+    ],
+    [
+      "instances",
+      (data) => {
+        this.onInstances(data);
+      },
+    ],
+    [
+      "log",
+      (data) => {
+        this.onLog(data);
+      },
+    ],
+    [
+      "sessions",
+      (data) => {
+        this.onSessions(data);
+      },
+    ],
+    [
+      "step",
+      (data) => {
+        this.onStep(data);
+      },
+    ],
+  ]);
+
+  private readonly byPrefix: [string, EventHandler][] = [
+    [
+      "ssh.",
+      (data, event) => {
+        this.onSsh(data, event);
+      },
+    ],
+    [
+      "sudo.",
+      (data, event) => {
+        this.onSudo(data, event);
+      },
+    ],
+  ];
+
+  constructor(private readonly deps: StreamEventRouterDeps) {}
+
+  handle(event: SseEvent): void {
+    const handler =
+      this.byName.get(event.event) ?? this.byPrefix.find(([prefix]) => event.event.startsWith(prefix))?.[1];
+    handler?.(event.data, event.event);
+  }
+
+  private onSnapshot(data: string): void {
+    const snapshot = parse(data);
+    if (!snapshot) throw new HostError(this.deps.host, "bad response");
+    const update = isObject(snapshot.update) ? snapshot.update : undefined;
+    this.deps.mirror.onSnapshot(isStr(update?.startedAt) ? update.startedAt : undefined);
+    this.snapshotAt = this.deps.clock.nowMs();
+    this.deps.restart.noteSnapshot(isStep(update?.step) ? update.step : undefined);
+    this.deps.publish("online", isStr(snapshot.version) ? { version: snapshot.version.slice(0, MAX_VERSION) } : {});
+    this.reportSessions(snapshot.sessions);
+    this.reportSnapshotInstances(snapshot);
+  }
+
+  // A node of this version sends the field, with null before its first scan. An older node does not send it.
+  private reportSnapshotInstances(snapshot: Record<string, unknown>): void {
+    if ("instances" in snapshot) this.reportInstances(snapshot.instances);
+    else this.deps.callbacks.instances(this.deps.host, undefined);
+  }
+
+  private onInstances(data: string): void {
+    this.reportInstances(parse(data));
+  }
+
+  private onSessions(data: string): void {
+    this.reportSessions(parse(data));
+  }
+
+  private onLog(data: string): void {
+    const record = parse(data);
+    if (!record || !isStr(record.line)) return;
+    this.deps.mirror.onLine(record.line, record.at);
+  }
+
+  private onStep(data: string): void {
+    const record = parse(data);
+    if (!record || !isStep(record.step)) return;
+    const step = stepEventOf(record.step, record);
+    this.deps.restart.noteStep(step.step);
+    if (step.step === "downloading") this.deps.mirror.onDownloading();
+    this.deps.callbacks.step(this.deps.host, step);
+  }
+
+  private onSsh(data: string, event: string): void {
+    const record = parse(data);
+    if (record) this.deps.callbacks.ssh(this.deps.host, event, record);
+  }
+
+  private onSudo(data: string, event: string): void {
+    const record = parse(data);
+    if (record) this.deps.callbacks.sudo(this.deps.host, event, record);
+  }
+
+  private reportSessions(value: unknown): void {
+    const list = asSessions(value);
+    if (list) this.deps.callbacks.sessions(this.deps.host, list);
+  }
+
+  private reportInstances(value: unknown): void {
+    const list = asInstances(value);
+    if (list) this.deps.callbacks.instances(this.deps.host, list);
+  }
+}

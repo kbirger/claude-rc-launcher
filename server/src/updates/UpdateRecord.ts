@@ -140,23 +140,16 @@ export class UpdateRecord {
   }
 }
 
+const REQUIRED_TEXTS = ["host", "startedAt", "startedBy", "from"] as const;
+const OPTIONAL_TEXTS = ["finishedAt", "to", "error", "step", "stepDetail", "warning"] as const;
+
 function valid(value: unknown): value is UpdateEntry {
-  const str = (field: unknown) => typeof field === "string";
-  const opt = (field: unknown) => field === undefined || str(field);
   return (
     isObject(value) &&
-    str(value.host) &&
-    str(value.startedAt) &&
-    str(value.startedBy) &&
-    str(value.from) &&
+    REQUIRED_TEXTS.every((field) => typeof value[field] === "string") &&
     typeof value.status === "string" &&
     STATUSES.includes(value.status) &&
-    opt(value.finishedAt) &&
-    opt(value.to) &&
-    opt(value.error) &&
-    opt(value.step) &&
-    opt(value.stepDetail) &&
-    opt(value.warning)
+    OPTIONAL_TEXTS.every((field) => value[field] === undefined || typeof value[field] === "string")
   );
 }
 

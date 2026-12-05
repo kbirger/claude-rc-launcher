@@ -42,35 +42,47 @@ export function installHelper(
   log: (line: string) => void,
 ): ComponentResult {
   try {
-    if (sha256(env.readFile(ELEVATE_HELPER_PATH)) === sha256(binary)) {
-      log("the helper is up to date");
-      return { status: "up-to-date" };
-    }
-
-    const from = helperVersion(env, ELEVATE_HELPER_PATH);
-    installWithBackup(env, ELEVATE_HELPER_PATH, binary);
-    log(`copied the old helper to ${ELEVATE_HELPER_PATH}.prev`);
-    const to = helperVersion(env, ELEVATE_HELPER_PATH);
-    const wanted = release?.replace(/^v/, "");
-
-    if (to !== undefined && (wanted === undefined || to === wanted)) {
-      log(`new helper answers ${to}`);
-      return { status: "updated", ...(from !== undefined ? { from } : {}), to };
-    }
-
-    const why =
-      to === undefined
-        ? "the new helper did not answer version"
-        : `the new helper answers ${to}, not the release version ${wanted}`;
-
-    return {
-      status: "failed",
-      ...(from !== undefined ? { from } : {}),
-      error: restorePrevious(env, ELEVATE_HELPER_PATH)
-        ? `${why}. The previous helper was restored`
-        : `${why}, and ${ELEVATE_HELPER_PATH}.prev could not be restored`,
-    };
+    return replaceHelper(env, binary, release?.replace(/^v/, ""), log);
   } catch (error) {
     return { status: "failed", error: message(error) };
   }
+}
+
+/** The `from` field of a result, when the old helper told its version. */
+const fromField = (from: string | undefined): { from?: string } => (from === undefined ? {} : { from });
+
+/** The install of `installHelper`. `wanted` is the release version without the `v`, or undefined for any version. */
+function replaceHelper(
+  env: UpdateEnv,
+  binary: Uint8Array,
+  wanted: string | undefined,
+  log: (line: string) => void,
+): ComponentResult {
+  if (sha256(env.readFile(ELEVATE_HELPER_PATH)) === sha256(binary)) {
+    log("the helper is up to date");
+    return { status: "up-to-date" };
+  }
+
+  const from = helperVersion(env, ELEVATE_HELPER_PATH);
+  installWithBackup(env, ELEVATE_HELPER_PATH, binary);
+  log(`copied the old helper to ${ELEVATE_HELPER_PATH}.prev`);
+  const to = helperVersion(env, ELEVATE_HELPER_PATH);
+
+  if (to !== undefined && (wanted === undefined || to === wanted)) {
+    log(`new helper answers ${to}`);
+    return { status: "updated", ...fromField(from), to };
+  }
+
+  const why =
+    to === undefined
+      ? "the new helper did not answer version"
+      : `the new helper answers ${to}, not the release version ${wanted}`;
+
+  return {
+    status: "failed",
+    ...fromField(from),
+    error: restorePrevious(env, ELEVATE_HELPER_PATH)
+      ? `${why}. The previous helper was restored`
+      : `${why}, and ${ELEVATE_HELPER_PATH}.prev could not be restored`,
+  };
 }

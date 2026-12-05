@@ -7,6 +7,8 @@
  * rule also covers every `Tool(...)` rule of that tool. It is not a copy of the Claude Code matcher (see the design spec).
  */
 
+import { isObject } from "../shared/requests";
+
 export type RuleList = "allow" | "ask" | "deny";
 export interface ParsedRule {
   tool: string;
@@ -35,38 +37,45 @@ export function formatRule(parsedRule: ParsedRule): string {
   return parsedRule.specifier === undefined ? parsedRule.tool : `${parsedRule.tool}(${parsedRule.specifier})`;
 }
 
+/** The rule of one entry of a list, or the warning for an entry that Claude Code would skip too. */
+function entryResult(list: RuleList, entry: unknown): { rule: Rule } | { warning: string } {
+  if (typeof entry !== "string") return { warning: `permissions.${list} has an entry that is not a string` };
+  const parsedRule = parseRule(entry);
+  if (!parsedRule) return { warning: `permissions.${list} has a malformed rule: ${JSON.stringify(entry)}` };
+  const specifier = parsedRule.specifier === undefined ? {} : { specifier: parsedRule.specifier };
+  return { rule: { raw: entry, list, tool: parsedRule.tool, ...specifier } };
+}
+
+/** The rules and the warnings of one list of the permissions object. A list that is missing gives nothing. */
+function listResult(perms: Record<string, unknown>, list: RuleList): { rules: Rule[]; warnings: string[] } {
+  const rules: Rule[] = [];
+  const warnings: string[] = [];
+  const entries = perms[list];
+  if (entries === undefined) return { rules, warnings };
+  if (!Array.isArray(entries)) return { rules, warnings: [`permissions.${list} is not an array`] };
+  const items: unknown[] = entries;
+
+  for (const entry of items) {
+    const result = entryResult(list, entry);
+    if ("rule" in result) rules.push(result.rule);
+    else warnings.push(result.warning);
+  }
+
+  return { rules, warnings };
+}
+
 /** The rules of one settings document, with a warning for each part that Claude Code would skip too. */
 export function rulesOf(doc: Record<string, unknown>): { rules: Rule[]; warnings: string[] } {
   const rules: Rule[] = [];
   const warnings: string[] = [];
   const perms = doc.permissions;
   if (perms === undefined) return { rules, warnings };
-
-  if (typeof perms !== "object" || perms === null || Array.isArray(perms)) {
-    return { rules, warnings: ["permissions is not an object"] };
-  }
+  if (!isObject(perms)) return { rules, warnings: ["permissions is not an object"] };
 
   for (const list of LISTS) {
-    const entries = (perms as Record<string, unknown>)[list];
-    if (entries === undefined) continue;
-
-    if (!Array.isArray(entries)) {
-      warnings.push(`permissions.${list} is not an array`);
-      continue;
-    }
-
-    for (const rule of entries) {
-      const parsedRule = typeof rule === "string" ? parseRule(rule) : undefined;
-      if (typeof rule !== "string") warnings.push(`permissions.${list} has an entry that is not a string`);
-      else if (!parsedRule) warnings.push(`permissions.${list} has a malformed rule: ${JSON.stringify(rule)}`);
-      else
-        rules.push({
-          raw: rule,
-          list,
-          tool: parsedRule.tool,
-          ...(parsedRule.specifier !== undefined ? { specifier: parsedRule.specifier } : {}),
-        });
-    }
+    const part = listResult(perms, list);
+    rules.push(...part.rules);
+    warnings.push(...part.warnings);
   }
 
   return { rules, warnings };
@@ -74,32 +83,42 @@ export function rulesOf(doc: Record<string, unknown>): { rules: Rule[]; warnings
 
 /** Flattens the layers (highest precedence first) and marks each allow rule that a deny or ask rule overrides. A deny wins over an ask. */
 export function markShadowed(layers: { scope: string; rules: Rule[] }[]): MarkedRule[] {
-  const blockers: { scope: string; list: "ask" | "deny"; rule: Rule }[] = [];
-  for (const layer of layers)
-    for (const rule of layer.rules)
-      if (rule.list !== "allow") blockers.push({ scope: layer.scope, list: rule.list, rule });
-  const find = (allow: Rule, list: "ask" | "deny") =>
-    blockers.find(
-      (blocker) =>
-        blocker.list === list &&
-        (blocker.rule.raw === allow.raw || (blocker.rule.specifier === undefined && blocker.rule.tool === allow.tool)),
-    );
-  const out: MarkedRule[] = [];
+  const blockers = blockersOf(layers);
 
-  for (const layer of layers) {
-    for (const rule of layer.rules) {
-      const markedRule: MarkedRule = { ...rule, scope: layer.scope };
+  return layers.flatMap((layer) =>
+    layer.rules.map((rule): MarkedRule => {
+      const shadowedBy = rule.list === "allow" ? shadowOf(blockers, rule) : undefined;
+      return { ...rule, scope: layer.scope, ...(shadowedBy ? { shadowedBy } : {}) };
+    }),
+  );
+}
 
-      if (rule.list === "allow") {
-        const found = find(rule, "deny") ?? find(rule, "ask");
-        if (found) markedRule.shadowedBy = { scope: found.scope, list: found.list, raw: found.rule.raw };
-      }
+interface Blocker {
+  scope: string;
+  list: "ask" | "deny";
+  rule: Rule;
+}
 
-      out.push(markedRule);
-    }
-  }
+/** The ask and deny rules of all layers, highest precedence first. */
+function blockersOf(layers: { scope: string; rules: Rule[] }[]): Blocker[] {
+  return layers.flatMap((layer) =>
+    layer.rules.flatMap((rule) => (rule.list === "allow" ? [] : [{ scope: layer.scope, list: rule.list, rule }])),
+  );
+}
 
-  return out;
+/** The first blocker of a list that has the same text as the allow rule, or is a bare rule of the same tool. */
+function findBlocker(blockers: Blocker[], allow: Rule, list: "ask" | "deny"): Blocker | undefined {
+  return blockers.find(
+    (blocker) =>
+      blocker.list === list &&
+      (blocker.rule.raw === allow.raw || (blocker.rule.specifier === undefined && blocker.rule.tool === allow.tool)),
+  );
+}
+
+/** What overrides an allow rule: a deny rule first, else an ask rule. */
+function shadowOf(blockers: Blocker[], allow: Rule): MarkedRule["shadowedBy"] {
+  const found = findBlocker(blockers, allow, "deny") ?? findBlocker(blockers, allow, "ask");
+  return found && { scope: found.scope, list: found.list, raw: found.rule.raw };
 }
 
 /** The indent of the first indented line: "\t", or the number of spaces. Two spaces when there is none. */

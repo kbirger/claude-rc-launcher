@@ -86,14 +86,27 @@ interface Call {
 function fakeHub(hosts: Host[], nodes: Record<string, Node>) {
   const calls: Call[] = [];
   const polls: Record<string, number> = {};
+  const recordCall = (method: string, item: string, body?: unknown, opts?: { timeoutMs?: number }) =>
+    calls.push({
+      method,
+      path: item,
+      ...(body !== undefined ? { body } : {}),
+      ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    });
+
+  const answerPoll = (id: string, node: Node) => {
+    const list = node.versions ?? [];
+    const value = polls[id] ?? 0;
+    polls[id] = value + 1;
+    const error = list[Math.min(value, list.length - 1)] as (typeof list)[number] | undefined;
+    if (error === undefined) return Promise.reject(new ExitError("cannot reach hub: connection refused", 1));
+    if (error instanceof Error) return Promise.reject(error);
+    return Promise.resolve({ ok: true, name: id, version: error });
+  };
+
   const hub = {
     request(method: string, item: string, body?: unknown, opts?: { timeoutMs?: number }) {
-      calls.push({
-        method,
-        path: item,
-        ...(body !== undefined ? { body } : {}),
-        ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-      });
+      recordCall(method, item, body, opts);
       if (method === "GET" && item === "/cli/api/hosts") return Promise.resolve(hosts);
       const match = /^\/cli\/api\/hosts\/([^/]+)\/(node|update)$/.exec(item);
       if (!match) return Promise.reject(new HubError(`no route ${item}`, 404, undefined));
@@ -105,13 +118,7 @@ function fakeHub(hosts: Host[], nodes: Record<string, Node>) {
         return Promise.resolve(node.update);
       }
 
-      const list = node.versions ?? [];
-      const value = polls[id] ?? 0;
-      polls[id] = value + 1;
-      const error = list[Math.min(value, list.length - 1)] as (typeof list)[number] | undefined;
-      if (error === undefined) return Promise.reject(new ExitError("cannot reach hub: connection refused", 1));
-      if (error instanceof Error) return Promise.reject(error);
-      return Promise.resolve({ ok: true, name: id, version: error });
+      return answerPoll(id, node);
     },
   };
   return { hub: hub as unknown as HubClient, calls };
@@ -438,7 +445,8 @@ describe("index: update --all-nodes", () => {
 });
 
 /** A fake event stream. Each open takes the next script: events to send, or an Error to fail the open. */
-type Script = ({ event: string; data: string } | "end")[] | Error;
+type StreamItem = { event: string; data: string } | "end";
+type Script = StreamItem[] | Error;
 interface Ev {
   host: string;
   line: string;
@@ -466,7 +474,7 @@ async function runLive(opts: {
   const out: string[] = [];
   const err: string[] = [];
   const opens: { aborted: () => boolean }[] = [];
-  const queues: ((ev: { event: string; data: string } | "end") => void)[] = [];
+  const queues: ((ev: StreamItem) => void)[] = [];
   const hubMock = hub.hub as unknown as {
     request: (method: string, path: string, ...rest: unknown[]) => Promise<unknown>;
     stream: (path: string, options?: { signal?: AbortSignal }) => unknown;
@@ -492,21 +500,24 @@ async function runLive(opts: {
   hubMock.stream = (_path: string, options?: { signal?: AbortSignal }) => {
     const script = opts.scripts[Math.min(count++, opts.scripts.length - 1)];
     opens.push({ aborted: () => !!options?.signal?.aborted });
-    const pending: ({ event: string; data: string } | "end")[] = [];
+    const pending: StreamItem[] = [];
     let wake: (() => void) | undefined;
     if (!(script instanceof Error)) queues.push((ev) => (pending.push(ev), wake?.()));
-    return (async function* () {
-      if (script instanceof Error) throw script;
-      if (count === 1 && opts.streamDelayMs) await new Promise((resolve) => setTimeout(resolve, opts.streamDelayMs));
 
-      for (const item of script) {
-        if (item === "end") return;
+    /** The scripted events. Returns true when the script ends the stream. */
+    function* replay(scripted: StreamItem[]) {
+      for (const item of scripted) {
+        if (item === "end") return true;
         events.push("stream event");
         yield item;
       }
 
-      if (script.length === 0) events.push("stream event");
-      // Stay open and deliver what onPost pushes, until the signal aborts.
+      if (scripted.length === 0) events.push("stream event");
+      return false;
+    }
+
+    /** Stays open and delivers what onPost pushes, until the signal aborts. */
+    async function* deliverPosted() {
       const aborted = new Promise<void>((res) =>
         options?.signal?.addEventListener("abort", () => {
           res();
@@ -525,6 +536,12 @@ async function runLive(opts: {
 
         await Promise.race([new Promise<void>((res) => (wake = res)), aborted]);
       }
+    }
+
+    return (async function* () {
+      if (script instanceof Error) throw script;
+      if (count === 1 && opts.streamDelayMs) await new Promise((resolve) => setTimeout(resolve, opts.streamDelayMs));
+      if (!(yield* replay(script))) yield* deliverPosted();
     })();
   };
 
@@ -688,14 +705,14 @@ describe("updateAll live output: safety and scope", () => {
     const hub = { stream: () => asyncItems([{ event: "log", data: "{}" }]) } as unknown as HubClient;
     const sys = { now: () => 0, sleep: () => new Promise<void>(() => {}) } as unknown as Sys; // a sleep that never ends
     const ac = new AbortController();
-    const done = watchLogs(
+    const done = watchLogs({
       hub,
       sys,
-      () => undefined,
-      () => {},
-      ac.signal,
-      () => {},
-    );
+      current: () => undefined,
+      print: () => {},
+      signal: ac.signal,
+      ready: () => {},
+    });
     await new Promise((resolve) => setTimeout(resolve, 20)); // now it is in the wait
     ac.abort();
     expect(

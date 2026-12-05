@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import { mkdir, readdir, realpath, rmdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { HostPlatform } from "../shared/HostPlatform";
@@ -58,77 +59,107 @@ function sameDir(path: string, right: string): boolean {
   return HostPlatform.current().paths.same(path, right);
 }
 
-export async function listDirs(
-  path: string | undefined,
-  roots: string[],
-  showHidden = false,
-  trusted?: (absPath: string) => boolean,
-  classify: (absPath: string) => Promise<RepoKind | undefined> = repoKind,
-): Promise<DirListing> {
-  if (path === undefined) {
-    const dirs = (await realRoots(roots)).map((realRoot) =>
-      trusted ? { name: realRoot, path: realRoot, trusted: trusted(realRoot) } : { name: realRoot, path: realRoot },
-    );
-    return { path: "", parent: null, dirs };
-  }
+/** What `listDirs` may use besides the folder: a trust check, and a way to tell the kind of a folder. */
+export interface ListDirsOptions {
+  trusted?: (absPath: string) => boolean;
+  classify?: (absPath: string) => Promise<RepoKind | undefined>;
+}
 
-  const resolved = await resolveChecked(path, roots);
-  let entries;
+/** A folder of a listing, with the real path that trust and kind are judged on. */
+interface Candidate {
+  entry: DirEntry;
+  real: string;
+}
 
+function rootEntries(realRootPaths: string[], trusted?: (absPath: string) => boolean): DirEntry[] {
+  return realRootPaths.map((realRoot) =>
+    trusted ? { name: realRoot, path: realRoot, trusted: trusted(realRoot) } : { name: realRoot, path: realRoot },
+  );
+}
+
+async function readEntries(resolved: string) {
   try {
-    entries = await readdir(resolved, { withFileTypes: true });
+    return await readdir(resolved, { withFileTypes: true });
   } catch {
     throw new HttpError(400, "cannot read directory");
   }
+}
 
-  const dirs: DirEntry[] = [];
-  const reals = new Map<DirEntry, string>();
+/** The real path of a link that must be a folder inside the roots, or `undefined` for a link to omit. */
+async function linkTarget(full: string, roots: string[]): Promise<string | undefined> {
+  try {
+    return await resolveWithinRoots(full, roots);
+  } catch {
+    return undefined; // links that escape the roots, dangle, or are not directories
+  }
+}
 
-  // Trust is judged on the real path, as `start` does, so a link shares its target's flag.
-  const entry = (name: string, full: string, real: string): DirEntry => {
-    const dirEntry: DirEntry = trusted ? { name, path: full, trusted: trusted(real) } : { name, path: full };
-    reals.set(dirEntry, real);
-    return dirEntry;
-  };
+/** The real path of a folder or of a link to a folder. `undefined` for a file or a link to omit. */
+async function realPathOf(dirent: Dirent, full: string, roots: string[]): Promise<string | undefined> {
+  if (dirent.isDirectory()) return full;
+  if (dirent.isSymbolicLink()) return linkTarget(full, roots);
+  return undefined;
+}
 
-  for (const dirent of entries) {
+// Trust is judged on the real path, as `start` does, so a link shares its target's flag.
+async function listCandidates(
+  resolved: string,
+  roots: string[],
+  showHidden: boolean,
+  trusted?: (absPath: string) => boolean,
+): Promise<Candidate[]> {
+  const candidates: Candidate[] = [];
+
+  for (const dirent of await readEntries(resolved)) {
     if (!showHidden && dirent.name.startsWith(".")) continue;
     const full = join(resolved, dirent.name);
-
-    if (dirent.isDirectory()) {
-      dirs.push(entry(dirent.name, full, full));
-    } else if (dirent.isSymbolicLink()) {
-      try {
-        const real = await resolveWithinRoots(full, roots); // must be a dir inside the roots
-        dirs.push(entry(dirent.name, full, real));
-      } catch {
-        // omit links that escape the roots, dangle, or are not directories
-      }
-    }
+    const real = await realPathOf(dirent, full, roots);
+    if (real === undefined) continue;
+    const entry: DirEntry = trusted
+      ? { name: dirent.name, path: full, trusted: trusted(real) }
+      : { name: dirent.name, path: full };
+    candidates.push({ entry, real });
   }
 
-  // A failure for one entry leaves that entry without a kind. It never fails the listing.
-  await mapLimit(dirs, 16, async (dirEntry) => {
+  return candidates;
+}
+
+// A failure for one entry leaves that entry without a kind. It never fails the listing.
+async function addKinds(
+  candidates: Candidate[],
+  classify: (absPath: string) => Promise<RepoKind | undefined>,
+): Promise<void> {
+  await mapLimit(candidates, 16, async (candidate) => {
     try {
-      const kind = await classify(reals.get(dirEntry) ?? dirEntry.path);
-      if (kind) dirEntry.kind = kind;
+      const kind = await classify(candidate.real);
+      if (kind) candidate.entry.kind = kind;
     } catch {
       // no kind
     }
   });
-  dirs.sort((dirEntry, dir) => {
-    const lowered = dirEntry.name.toLowerCase();
-    const otherName = dir.name.toLowerCase();
-    return lowered < otherName
-      ? -1
-      : lowered > otherName
-        ? 1
-        : dirEntry.name < dir.name
-          ? -1
-          : dirEntry.name > dir.name
-            ? 1
-            : 0;
-  });
+}
+
+const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
+const byName = (left: DirEntry, right: DirEntry): number =>
+  compareText(left.name.toLowerCase(), right.name.toLowerCase()) || compareText(left.name, right.name);
+
+export async function listDirs(
+  path: string | undefined,
+  roots: string[],
+  showHidden = false,
+  options: ListDirsOptions = {},
+): Promise<DirListing> {
+  const { trusted, classify = repoKind } = options;
+
+  if (path === undefined) {
+    return { path: "", parent: null, dirs: rootEntries(await realRoots(roots), trusted) };
+  }
+
+  const resolved = await resolveChecked(path, roots);
+  const candidates = await listCandidates(resolved, roots, showHidden, trusted);
+  await addKinds(candidates, classify);
+  const dirs = candidates.map((candidate) => candidate.entry).sort(byName);
   const isRoot = (await realRoots(roots)).some((realRoot) => sameDir(realRoot, resolved));
   return { path: resolved, parent: isRoot ? null : dirname(resolved), dirs };
 }
@@ -152,22 +183,15 @@ export interface DirOwner {
   gid: number;
 }
 
-export async function makeDir(
-  parent: string,
-  name: string,
-  roots: string[],
-  owner?: DirOwner,
+/** Who gets the new folder, and how. Without an owner the folder stays with the server user. */
+export interface MakeDirOwnership {
+  owner?: DirOwner;
   // Checks the new folder through an open handle and changes the owner through it, so a symlink, file or
   // foreign folder renamed onto the name is refused instead of given to the user.
-  adoptDir: AdoptDir = adoptNewDir,
-): Promise<{ path: string }> {
-  if (!isValidDirName(name)) {
-    throw new HttpError(400, "invalid directory name");
-  }
+  adoptDir?: AdoptDir;
+}
 
-  const resolved = await resolveChecked(parent, roots);
-  const target = join(resolved, name);
-
+async function createDirectory(target: string): Promise<void> {
   try {
     await mkdir(target);
   } catch (error) {
@@ -175,21 +199,36 @@ export async function makeDir(
     if (code === "EEXIST") throw new HttpError(409, "already exists");
     throw new HttpError(400, "cannot create directory");
   }
+}
 
-  const real = await realpath(target);
-  await resolveChecked(real, roots);
+/** Gives the new folder to its owner. When that fails, the folder is removed. */
+async function giveToOwner(target: string, owner: DirOwner, adoptDir: AdoptDir): Promise<void> {
+  try {
+    // The name itself, not its real path: the open must not follow a symlink put in its place.
+    await adoptDir(target, owner);
+  } catch (caught) {
+    console.error("owner change of new directory failed:", caught);
+    // Not recursive, and by the name: a symlink there makes rmdir fail instead of removing its target.
+    await rmdir(target).catch(() => {});
+    throw new HttpError(500, "cannot set directory owner");
+  }
+}
 
-  if (owner) {
-    try {
-      // The name itself, not its real path: the open must not follow a symlink put in its place.
-      await adoptDir(target, owner);
-    } catch (caught) {
-      console.error("owner change of new directory failed:", caught);
-      // Not recursive, and by the name: a symlink there makes rmdir fail instead of removing its target.
-      await rmdir(target).catch(() => {});
-      throw new HttpError(500, "cannot set directory owner");
-    }
+export async function makeDir(
+  parent: string,
+  name: string,
+  roots: string[],
+  ownership: MakeDirOwnership = {},
+): Promise<{ path: string }> {
+  if (!isValidDirName(name)) {
+    throw new HttpError(400, "invalid directory name");
   }
 
+  const resolved = await resolveChecked(parent, roots);
+  const target = join(resolved, name);
+  await createDirectory(target);
+  const real = await realpath(target);
+  await resolveChecked(real, roots);
+  if (ownership.owner) await giveToOwner(target, ownership.owner, ownership.adoptDir ?? adoptNewDir);
   return { path: real };
 }

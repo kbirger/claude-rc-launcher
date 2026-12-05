@@ -81,78 +81,142 @@ const dig = (root: unknown, keys: string[]): unknown =>
 
 const isPlaceholder = (value: string) => /example\.com|replace-with/.test(value);
 
+/** The lines of one table: the line of its header, and the line after its last line. */
+interface TableBounds {
+  header: number;
+  end: number;
+}
+
+function tableBounds(lines: string[], table: string): TableBounds | undefined {
+  const header = lines.findIndex((line) => isTable(line, table));
+  if (header < 0) return undefined;
+  const next = lines.findIndex((line, position) => position > header && isHeader(line));
+  return { header, end: next < 0 ? lines.length : next };
+}
+
+/** A line of a table that gives the key a value, and the parts of the line that the regular expression matched. */
+interface LiveLine {
+  position: number;
+  match: RegExpExecArray;
+}
+
+function findLiveLine(lines: string[], bounds: TableBounds, key: string): LiveLine | undefined {
+  const live = new RegExp(`^\\s*${key}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'([^']*)')(\\s*#.*)?\\s*$`);
+
+  for (let position = bounds.header + 1; position < bounds.end; position++) {
+    const match = live.exec(lines[position]);
+    if (match) return { position, match };
+  }
+
+  return undefined;
+}
+
+/** The line of a table where the key is only a comment. */
+function findCommentedLine(lines: string[], bounds: TableBounds, key: string): number | undefined {
+  const commented = new RegExp(`^\\s*#\\s*${key}\\s*=`);
+
+  for (let position = bounds.header + 1; position < bounds.end; position++)
+    if (commented.test(lines[position])) return position;
+
+  return undefined;
+}
+
+/** Sets the value of a line that holds the key. A real value of the operator stays, unless `force` is set. */
+function setLiveValue(lines: string[], line: LiveLine, entry: Entry, force: boolean): "set" | "same" | "kept" {
+  const { position, match } = line;
+  const double = widen(match[1]);
+  const have = double === undefined ? match[2] : double.replace(/\\(.)/g, "$1");
+  if (have === entry.value) return "same";
+  if (!isPlaceholder(have) && !force) return "kept";
+  lines[position] = `${entry.key} = ${quote(entry.value)}${match[3] ? `  ${match[3].trim()}` : ""}`;
+  return "set";
+}
+
+/** Puts the key at the end of the table, before the empty lines that end it. */
+function insertKey(lines: string[], bounds: TableBounds, text: string): void {
+  let at = bounds.end;
+  while (at > bounds.header + 1 && lines[at - 1].trim() === "") at--;
+  lines.splice(at, 0, text);
+}
+
 /** Sets one key in one table by line, so comments and other tables stay as they are. */
 function setKey(lines: string[], entry: Entry, force: boolean): "set" | "same" | "kept" {
-  const header = lines.findIndex((line) => isTable(line, entry.table));
+  const bounds = tableBounds(lines, entry.table);
+  if (!bounds) return "kept";
+  const live = findLiveLine(lines, bounds, entry.key);
+  if (live) return setLiveValue(lines, live, entry, force);
+
   const text = `${entry.key} = ${quote(entry.value)}`;
-  if (header < 0) return "kept";
-  let end = lines.findIndex((line, position) => position > header && isHeader(line));
-  if (end < 0) end = lines.length;
-  const live = new RegExp(`^\\s*${entry.key}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'([^']*)')(\\s*#.*)?\\s*$`);
-
-  for (let position = header + 1; position < end; position++) {
-    const match = live.exec(lines[position]);
-    if (!match) continue;
-    const double = widen(match[1]);
-    const have = double === undefined ? match[2] : double.replace(/\\(.)/g, "$1");
-    if (have === entry.value) return "same";
-    if (!isPlaceholder(have) && !force) return "kept";
-    lines[position] = `${text}${match[3] ? `  ${match[3].trim()}` : ""}`;
-    return "set";
-  }
-
-  const commented = new RegExp(`^\\s*#\\s*${entry.key}\\s*=`);
-
-  for (let position = header + 1; position < end; position++) {
-    if (commented.test(lines[position])) {
-      lines[position] = text;
-      return "set";
-    }
-  }
-
-  let at = end;
-  while (at > header + 1 && lines[at - 1].trim() === "") at--;
-  lines.splice(at, 0, text);
+  const commented = findCommentedLine(lines, bounds, entry.key);
+  if (commented === undefined) insertKey(lines, bounds, text);
+  else lines[commented] = text;
   return "set";
+}
+
+/** What the edit of the tables that exist did, and the entries that wait for a table that does not exist yet. */
+interface EditOutcome {
+  changed: string[];
+  kept: string[];
+  missing: Map<string, Entry[]>;
+}
+
+function editExistingTables(lines: string[], wanted: Entry[], force: boolean): EditOutcome {
+  const outcome: EditOutcome = { changed: [], kept: [], missing: new Map() };
+
+  for (const entry of wanted) {
+    const name = `${entry.table}.${entry.key}`;
+
+    if (!lines.some((line) => isTable(line, entry.table))) {
+      outcome.missing.set(entry.table, [...(outcome.missing.get(entry.table) ?? []), entry]);
+      continue;
+    }
+
+    const result = setKey(lines, entry, force);
+    if (result === "set") outcome.changed.push(name);
+    if (result === "kept") outcome.kept.push(name);
+  }
+
+  return outcome;
+}
+
+/** Adds each table that the file lacks, with its keys at the end. It returns the names of the keys that it added. */
+function appendMissingTables(lines: string[], missing: Map<string, Entry[]>): string[] {
+  const added: string[] = [];
+
+  for (const [table, tableEntries] of missing) {
+    lines.push("", `[${table}]`, ...tableEntries.map((entry) => `${entry.key} = ${quote(entry.value)}`));
+    added.push(...tableEntries.map((entry) => `${table}.${entry.key}`));
+  }
+
+  return added;
+}
+
+/** What the hub settings are made of. */
+export interface HubValues {
+  apps: AppsResult;
+  settings: Settings;
+  sudo?: SudoResult;
 }
 
 /** Edits `config.toml` in `dir`. It keeps a backup. A key with a real value of the operator stays, unless `force` is set. */
 export function writeHubConfig(
   dir: string,
-  appsResult: AppsResult,
-  settings: Settings,
+  values: HubValues,
   force: boolean,
-  sudo?: SudoResult,
 ): { changed: string[]; kept: string[]; backup?: string } {
   const file = join(dir, "config.toml");
   if (!existsSync(file))
     throw new Error(`no config.toml in ${dir}. Run deploy/install-binary.sh first, or leave out --write-hub-config`);
   const original = readFileSync(file, "utf8");
   const lines = original.replace(/\n$/, "").split("\n");
-  const changed: string[] = [];
-  const kept: string[] = [];
-  const missing = new Map<string, Entry[]>();
-
-  for (const entry of entries(appsResult, settings, sudo)) {
-    if (!lines.some((line) => isTable(line, entry.table))) {
-      missing.set(entry.table, [...(missing.get(entry.table) ?? []), entry]);
-      continue;
-    }
-
-    const st = setKey(lines, entry, force);
-    if (st === "set") changed.push(`${entry.table}.${entry.key}`);
-    if (st === "kept") kept.push(`${entry.table}.${entry.key}`);
-  }
-
-  for (const [table, es] of missing) {
-    lines.push("", `[${table}]`, ...es.map((entry) => `${entry.key} = ${quote(entry.value)}`));
-    changed.push(...es.map((entry) => `${table}.${entry.key}`));
-  }
+  const wanted = entries(values.apps, values.settings, values.sudo);
+  const { changed, kept, missing } = editExistingTables(lines, wanted, force);
+  changed.push(...appendMissingTables(lines, missing));
 
   if (changed.length === 0) return { changed, kept };
   const next = lines.join("\n") + "\n";
   // The editor works by line. Parse the result, so that a form it cannot follow never reaches the file.
-  const wrong = verify(next, entries(appsResult, settings, sudo), force, kept);
+  const wrong = verify(next, wanted, force, kept);
   if (wrong)
     throw new Error(
       `could not edit ${file} safely (${wrong}). Edit it by hand with the printed settings. Nothing was written`,

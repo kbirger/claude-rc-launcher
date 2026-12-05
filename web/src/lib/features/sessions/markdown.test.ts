@@ -58,28 +58,33 @@ function problems(html: string, final: boolean): string[] {
   for (const el of Array.from(doc.body.querySelectorAll("*"))) {
     const tag = el.tagName.toLowerCase();
     if (!TAGS.has(tag)) out.push(`tag ${tag}`);
-
-    for (const attr of Array.from(el.attributes)) {
-      if (attr.name.startsWith("on")) out.push(`handler ${attr.name}`);
-      if (attr.name === "style") out.push("style");
-      if (attr.name === "src") out.push("src");
-      if (!(ATTRS[tag] ?? []).includes(attr.name)) out.push(`attribute ${tag}.${attr.name}`);
-      if (!final && (attr.name === "target" || attr.name === "rel"))
-        out.push(`attribute ${tag}.${attr.name} before layer 2`);
-    }
-
-    if (tag === "a") {
-      const raw = el.getAttribute("href");
-      // Every link, in both layers, must have a good href: layer 2 turns a link without one into its text.
-      if (!/^(https?:|mailto:)/i.test(raw ?? "")) out.push(`href ${raw}`);
-      if (
-        final &&
-        (el.getAttribute("target") !== "_blank" || el.getAttribute("rel") !== "noopener noreferrer nofollow")
-      )
-        out.push("link target or rel");
-    }
+    for (const attr of Array.from(el.attributes)) out.push(...attributeProblems(tag, attr, final));
+    if (tag === "a") out.push(...linkProblems(el, final));
   }
 
+  return out;
+}
+
+/** The problems of one attribute of an element. */
+function attributeProblems(tag: string, attr: Attr, final: boolean): string[] {
+  const out: string[] = [];
+  if (attr.name.startsWith("on")) out.push(`handler ${attr.name}`);
+  if (attr.name === "style") out.push("style");
+  if (attr.name === "src") out.push("src");
+  if (!(ATTRS[tag] ?? []).includes(attr.name)) out.push(`attribute ${tag}.${attr.name}`);
+  if (!final && (attr.name === "target" || attr.name === "rel"))
+    out.push(`attribute ${tag}.${attr.name} before layer 2`);
+  return out;
+}
+
+/** The problems of a link: its href, and in the final output its target and rel. */
+function linkProblems(el: Element, final: boolean): string[] {
+  const out: string[] = [];
+  const raw = el.getAttribute("href");
+  // Every link, in both layers, must have a good href: layer 2 turns a link without one into its text.
+  if (!/^(https?:|mailto:)/i.test(raw ?? "")) out.push(`href ${raw}`);
+  if (final && (el.getAttribute("target") !== "_blank" || el.getAttribute("rel") !== "noopener noreferrer nofollow"))
+    out.push("link target or rel");
   return out;
 }
 
@@ -521,6 +526,27 @@ describe("every link form ends as plain text unless the address is http, https o
 // The layout guard. The guard decision is pure, so jsdom can test it: these tests prove which inputs are refused and which are
 // rendered. They do NOT prove the time. The time of every reproduction below was measured in real Chromium with the processor
 // slowed 4 times, in the real app (task I report): before the guard each of the refused ones took 1.2 to 28 s.
+/** Prose of at least `size` characters: paragraphs of four sentences, each of twelve words. */
+function proseOf(value: { words: string[]; sep: string; end: string }, size: number): string {
+  let item = "";
+  let key = 0;
+
+  while (item.length < size) {
+    let entry = "";
+
+    for (let index = 0; index < 4; index++) {
+      let sentence = "";
+      for (let element = 0; element < 12; element++)
+        sentence += (element && value.sep ? value.sep : "") + value.words[key++ % value.words.length];
+      entry += sentence + value.end;
+    }
+
+    item += entry.trim() + "\n\n";
+  }
+
+  return item;
+}
+
 describe("the layout guard", () => {
   const cp = String.fromCodePoint;
   test("one block of words that are not Latin: refused above MAX_BLOCK_WEIGHT, rendered at it", () => {
@@ -629,23 +655,7 @@ describe("the layout guard", () => {
     };
 
     for (const [lang, value] of Object.entries(prose)) {
-      let item = "";
-      let key = 0;
-
-      while (item.length < 60000) {
-        let entry = "";
-
-        for (let index = 0; index < 4; index++) {
-          let sentence = "";
-          for (let element = 0; element < 12; element++)
-            sentence += (element && value.sep ? value.sep : "") + value.words[key++ % value.words.length];
-          entry += sentence + value.end;
-        }
-
-        item += entry.trim() + "\n\n";
-      }
-
-      expect(markdownToHtmlGuarded(item), lang).toBeDefined();
+      expect(markdownToHtmlGuarded(proseOf(value, 60000)), lang).toBeDefined();
     }
   });
 });

@@ -182,73 +182,116 @@ export function applySetting(settings: Settings, key: string, value: string): Se
 /** A value with its `undefined` case in the type. Reading past the end of an array gives `undefined`. */
 const widen = (value: string | undefined): string | undefined => value;
 
-export function parseSettings(argv: string[], env: Record<string, string | undefined>): Parsed {
-  const flags = new Map<string, string>();
-  const bools = new Set<string>();
+/** The flags of the command line: the ones with a value, by their setting key, and the switches that are on. */
+interface Flags {
+  values: Map<string, string>;
+  switches: Set<string>;
+}
+
+function parseFlags(argv: string[]): Flags {
+  const values = new Map<string, string>();
+  const switches = new Set<string>();
 
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg in VALUE_FLAGS) {
       const value = widen(argv[++index]);
       if (value === undefined) throw new Error(`${arg} needs a value`);
-      flags.set(VALUE_FLAGS[arg], value);
-    } else if (arg in BOOL_FLAGS) bools.add(BOOL_FLAGS[arg]);
+      values.set(VALUE_FLAGS[arg], value);
+    } else if (arg in BOOL_FLAGS) switches.add(BOOL_FLAGS[arg]);
     else throw new Error(`unknown flag: ${arg}`);
   }
 
-  const get = (key: string): string | undefined => {
-    const fromEnv = env[`CLAUDERC_${key}`];
-    return flags.get(key) ?? (fromEnv === "" ? undefined : fromEnv);
-  };
+  return { values, switches };
+}
 
-  const interactive = bools.has("interactive");
-  const url = env.AUTHENTIK_URL;
-  const token = env.AUTHENTIK_TOKEN;
+/** The address and the token of authentik, from the environment only, so that the token is never on the command line. */
+function authentikLogin(env: Record<string, string | undefined>): { url: string; token: string } {
+  const { AUTHENTIK_URL: url, AUTHENTIK_TOKEN: token } = env;
   if (!url) throw new Error("AUTHENTIK_URL is not set");
   if (!token) throw new Error("AUTHENTIK_TOKEN is not set");
   cleanOrigin("AUTHENTIK_URL", url);
-  let settings: Settings = {
-    ...DEFAULTS,
-    removeOldHub: bools.has("removeOldHub"),
-    sudo: bools.has("sudo") || env.CLAUDERC_SUDO === "1",
-  };
+  return { url, token };
+}
 
-  for (const key of [
-    "WEB_SLUG",
-    "CLI_SLUG",
-    "WEB_NAME",
-    "CLI_NAME",
-    "GROUP_PREFIX",
-    "CLAIM",
-    "SCOPE",
-    "ADMIN_USER",
-    "SUDO_SLUG",
-  ]) {
+/** The settings that a flag or a CLAUDERC_ variable can change. Their order is the order in which they apply. */
+const SETTING_KEYS = [
+  "WEB_SLUG",
+  "CLI_SLUG",
+  "WEB_NAME",
+  "CLI_NAME",
+  "GROUP_PREFIX",
+  "CLAIM",
+  "SCOPE",
+  "ADMIN_USER",
+  "SUDO_SLUG",
+];
+
+/** Applies each setting that has a value. The default sudo slug can also clash with a web or CLI slug that a flag set. */
+function applySettingKeys(start: Settings, get: (key: string) => string | undefined): Settings {
+  let settings = start;
+
+  for (const key of SETTING_KEYS) {
     const response = get(key);
     if (response !== undefined) settings = applySetting(settings, key, response);
   }
 
-  // The default sudo slug can also clash with a web or CLI slug that a flag set.
   const clash = settings.sudo ? sudoSlugClash(settings, settings.sudoSlug) : undefined;
   if (clash) throw new Error(`SUDO_SLUG: ${clash}`);
+  return settings;
+}
 
-  const rawPublic = get("PUBLIC_URL");
-  if (!rawPublic && !interactive) throw new Error("--public-url is required (or use --interactive)");
+/** The files that the setup writes. Each one is there only when the operator named it. */
+function outputFiles(
+  get: (key: string) => string | undefined,
+): Pick<Parsed, "secretFile" | "updaterTokenFile" | "writeHubConfig"> {
   const hub = get("WRITE_HUB_CONFIG");
   const updaterTokenFile = get("UPDATER_TOKEN_FILE");
   const secretFile = get("SECRET_FILE");
-  const blueprintFolder = get("BLUEPRINT_FOLDER") ?? DEFAULT_BLUEPRINT_FOLDER;
-  if (!blueprintFolder.startsWith("/")) throw new Error("--blueprint-folder must be an absolute path");
   return {
-    blueprintFolder,
     ...(secretFile ? { secretFile } : {}),
     ...(updaterTokenFile ? { updaterTokenFile } : {}),
+    ...(hub ? { writeHubConfig: hub } : {}),
+  };
+}
+
+function blueprintFolderOf(get: (key: string) => string | undefined): string {
+  const blueprintFolder = get("BLUEPRINT_FOLDER") ?? DEFAULT_BLUEPRINT_FOLDER;
+  if (!blueprintFolder.startsWith("/")) throw new Error("--blueprint-folder must be an absolute path");
+  return blueprintFolder;
+}
+
+export function parseSettings(argv: string[], env: Record<string, string | undefined>): Parsed {
+  const { values, switches } = parseFlags(argv);
+
+  const get = (key: string): string | undefined => {
+    const fromEnv = env[`CLAUDERC_${key}`];
+    return values.get(key) ?? (fromEnv === "" ? undefined : fromEnv);
+  };
+
+  const interactive = switches.has("interactive");
+  const { url, token } = authentikLogin(env);
+  const settings = applySettingKeys(
+    {
+      ...DEFAULTS,
+      removeOldHub: switches.has("removeOldHub"),
+      sudo: switches.has("sudo") || env.CLAUDERC_SUDO === "1",
+    },
+    get,
+  );
+
+  const rawPublic = get("PUBLIC_URL");
+  if (!rawPublic && !interactive) throw new Error("--public-url is required (or use --interactive)");
+  const files = outputFiles(get);
+  const blueprintFolder = blueprintFolderOf(get);
+  return {
+    blueprintFolder,
+    ...files,
     settings,
     publicUrl: rawPublic ? publicOrigin(rawPublic) : "",
-    apply: bools.has("apply"),
+    apply: switches.has("apply"),
     interactive,
-    ...(hub ? { writeHubConfig: hub } : {}),
-    force: bools.has("force"),
+    force: switches.has("force"),
     url,
     token,
   };

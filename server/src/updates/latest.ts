@@ -1,5 +1,5 @@
 import { isTestBuild, normalizeVersion } from "../shared/versions";
-import { RELEASE_REPO } from "./release";
+import { fetchGithubJson, releaseApiUrl } from "./githubjson";
 
 export interface LatestRelease {
   version: string;
@@ -15,6 +15,17 @@ export class LatestError extends Error {
 }
 
 export const DEFAULT_TTL_MS = 300_000;
+
+/** The version of the latest release that GitHub names. A test build, and an answer with no tag, are errors. */
+async function readLatestVersion(fetchFn: typeof fetch): Promise<string> {
+  const data = await fetchGithubJson(fetchFn, releaseApiUrl("releases/latest"), (message) => new LatestError(message));
+  // A body of `null` has no `tag_name` to read: it is an unreadable answer, as a body that is not JSON is.
+  if (data === null) throw new LatestError("GitHub sent an unreadable answer");
+  const tag = (data as { tag_name?: unknown }).tag_name;
+  if (typeof tag !== "string" || !tag) throw new LatestError("GitHub sent no release tag");
+  if (isTestBuild(normalizeVersion(tag))) throw new LatestError("GitHub named a test build as the latest release");
+  return normalizeVersion(tag);
+}
 
 /**
  * Remembers the latest release tag for `ttlMs`. Concurrent calls share one GitHub call. When GitHub fails it
@@ -36,30 +47,9 @@ export function createLatestRelease(options: {
   let inflight: Promise<LatestRelease> | undefined;
 
   async function load(): Promise<LatestRelease> {
-    let res: Response;
-
-    try {
-      res = await options.fetch(`https://api.github.com/repos/${RELEASE_REPO}/releases/latest`, {
-        headers: { accept: "application/vnd.github+json" },
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (error) {
-      throw new LatestError(`could not reach GitHub: ${error instanceof Error ? error.message : String(error)}`);
-    }
-
-    if (!res.ok) throw new LatestError(`GitHub answered ${res.status}`);
-    let tag: unknown;
-
-    try {
-      tag = ((await res.json()) as { tag_name?: unknown }).tag_name;
-    } catch {
-      throw new LatestError("GitHub sent an unreadable answer");
-    }
-
-    if (typeof tag !== "string" || !tag) throw new LatestError("GitHub sent no release tag");
-    if (isTestBuild(normalizeVersion(tag))) throw new LatestError("GitHub named a test build as the latest release");
+    const version = await readLatestVersion(options.fetch);
     const at = now();
-    const value = { version: normalizeVersion(tag), checkedAt: new Date(at).toISOString() };
+    const value = { version, checkedAt: new Date(at).toISOString() };
     cached = { value, at };
     failure = undefined;
     return value;

@@ -39,6 +39,63 @@ function missing(error: unknown): boolean {
   );
 }
 
+/** The sources that are remembered: every one except `default`, which Claude Code makes up. */
+const REMEMBERED_SOURCES = new Set<string>(
+  Object.entries(NAME_RANK)
+    .filter(([, rank]) => rank > 0)
+    .map(([source]) => source),
+);
+
+function isRememberedSource(value: unknown): value is NameSource {
+  return typeof value === "string" && REMEMBERED_SOURCES.has(value);
+}
+
+/** A transcript file name from the file or from a caller, only when it is a string of at most 1024 characters. */
+function fileNameOf(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= MAX_FILE_LEN ? value : undefined;
+}
+
+/** The entry of one item of the file, or undefined when the id or the item is not valid. */
+function entryOf(id: string, raw: unknown): Entry | undefined {
+  if (!SESSION_ID.test(id) || !isObject(raw)) return undefined;
+  const name = typeof raw.name === "string" ? tidy(raw.name)?.slice(0, MAX_NAME_LEN) : undefined;
+  const { source, seen } = raw;
+  if (!name || !isRememberedSource(source) || typeof seen !== "number" || !Number.isFinite(seen)) return undefined;
+  const file = fileNameOf(raw.file);
+  return { name, source, seen, ...(file ? { file } : {}) };
+}
+
+/** What the launcher reads now, with a tidy name cut to the length that is kept. Undefined when there is no name. */
+function candidateOf(candidate: NameInfo | undefined): NameInfo | undefined {
+  const name = candidate ? tidy(candidate.name) : undefined;
+  return candidate && name ? { name: name.slice(0, MAX_NAME_LEN), source: candidate.source } : undefined;
+}
+
+/**
+ * The better of the remembered name and the candidate. A better source wins. At equal trust the candidate wins, except
+ * for a first prompt: the first one is the real one.
+ */
+function choose(best: Entry | undefined, candidate: NameInfo | undefined): NameInfo | undefined {
+  if (!candidate || !best) return candidate ?? best;
+  const better =
+    NAME_RANK[candidate.source] > NAME_RANK[best.source] ||
+    (NAME_RANK[candidate.source] === NAME_RANK[best.source] && candidate.source !== "prompt");
+  return better ? candidate : best;
+}
+
+/** True when the remembered entry already has this name, this source and this transcript file. */
+function isSameEntry(old: Entry, chosen: NameInfo, file: string | undefined): boolean {
+  return old.name === chosen.name && old.source === chosen.source && old.file === file;
+}
+
+/** What `resolve` is asked: the session, its chain and what the launcher reads now. */
+interface ResolveOptions {
+  id: string;
+  chain: readonly string[];
+  candidate?: NameInfo;
+  file?: string;
+}
+
 export class NameMemory {
   private data: Data = new Map();
   private loaded?: Promise<void>;
@@ -53,35 +110,29 @@ export class NameMemory {
   ) {}
 
   private load(): Promise<void> {
-    this.loaded ??= (async () => {
-      if (!this.file) return;
-
-      try {
-        const text = await readFile(this.file, "utf8");
-        if (text.length > MAX_BYTES) return;
-        const parsed: unknown = JSON.parse(text);
-        if (!isObject(parsed)) return;
-
-        for (const [id, entry] of Object.entries(parsed)) {
-          if (!SESSION_ID.test(id) || !isObject(entry)) continue;
-          const name = typeof entry.name === "string" ? tidy(entry.name)?.slice(0, MAX_NAME_LEN) : undefined;
-          const source = entry.source as NameSource;
-          if (
-            !name ||
-            !(source in NAME_RANK) ||
-            NAME_RANK[source] === 0 ||
-            typeof entry.seen !== "number" ||
-            !Number.isFinite(entry.seen)
-          )
-            continue;
-          const file = typeof entry.file === "string" && entry.file.length <= MAX_FILE_LEN ? entry.file : undefined;
-          this.data.set(id, { name, source, seen: entry.seen, ...(file ? { file } : {}) });
-        }
-      } catch {
-        // missing or not valid: start empty
-      }
-    })();
+    this.loaded ??= this.loadFile();
     return this.loaded;
+  }
+
+  /** Reads the file once. A file that is missing, too big or not valid is empty. */
+  private async loadFile(): Promise<void> {
+    if (!this.file) return;
+
+    try {
+      const text = await readFile(this.file, "utf8");
+      if (text.length > MAX_BYTES) return;
+      const parsed: unknown = JSON.parse(text);
+      if (isObject(parsed)) this.take(parsed);
+    } catch {
+      // missing or not valid: start empty
+    }
+  }
+
+  private take(parsed: Record<string, unknown>): void {
+    for (const [id, raw] of Object.entries(parsed)) {
+      const entry = entryOf(id, raw);
+      if (entry) this.data.set(id, entry);
+    }
   }
 
   /**
@@ -89,66 +140,60 @@ export class NameMemory {
    * the launcher reads now. The best of the candidate and the remembered names is returned, and it is remembered for `id`.
    * `file` is the transcript of `id`: when it is gone, the name is deleted by the sweep.
    */
-  async resolve(options: {
-    id: string;
-    chain: readonly string[];
-    candidate?: NameInfo;
-    file?: string;
-  }): Promise<NameInfo | undefined> {
+  async resolve(options: ResolveOptions): Promise<NameInfo | undefined> {
     await this.load();
     await this.sweepIfDue();
     const now = this.now();
-    const ids = new Set([options.id, ...options.chain].filter((id) => SESSION_ID.test(id)));
-    // The best remembered name of the chain. At equal trust the earlier member wins: the chain is named from its start.
+    const chosen = choose(this.bestOf(options.chain), candidateOf(options.candidate));
+    // Both run, whatever the first one says: the seen time of the chain is renewed and the name is remembered.
+    const renewed = this.renewSeen(options, now);
+    const remembered = this.remember(options, chosen, now);
+    if (renewed || remembered) await this.save();
+    return chosen;
+  }
+
+  /** The best remembered name of the chain. At equal trust the earlier member wins: the chain is named from its start. */
+  private bestOf(chain: readonly string[]): Entry | undefined {
     let best: Entry | undefined;
 
-    for (const chainId of options.chain) {
+    for (const chainId of chain) {
       const entry = this.data.get(chainId);
       if (entry && (!best || NAME_RANK[entry.source] > NAME_RANK[best.source])) best = entry;
     }
 
-    const candidateName = options.candidate ? tidy(options.candidate.name) : undefined;
-    const cand =
-      options.candidate && candidateName
-        ? { name: candidateName.slice(0, MAX_NAME_LEN), source: options.candidate.source }
-        : undefined;
-    let chosen: NameInfo | undefined = best;
+    return best;
+  }
 
-    if (cand) {
-      const better =
-        !best ||
-        NAME_RANK[cand.source] > NAME_RANK[best.source] ||
-        (NAME_RANK[cand.source] === NAME_RANK[best.source] && cand.source !== "prompt");
-      if (better) chosen = cand;
-    }
-
-    let dirty = false;
+  /**
+   * The session and its chain are seen again. The time moves in memory at every call, and it is written only when the
+   * entry was idle for an hour. True when the file must be written.
+   */
+  private renewSeen(options: ResolveOptions, now: number): boolean {
+    const ids = new Set([options.id, ...options.chain].filter((id) => SESSION_ID.test(id)));
+    let stale = false;
 
     for (const id of ids) {
       const entry = this.data.get(id);
-
-      if (entry && now - entry.seen >= SEEN_GRANULARITY_MS) {
-        entry.seen = now;
-        dirty = true;
-      } else if (entry) {
-        entry.seen = Math.max(entry.seen, now);
-      }
+      if (!entry) continue;
+      const idle = now - entry.seen >= SEEN_GRANULARITY_MS;
+      entry.seen = idle ? now : Math.max(entry.seen, now);
+      stale ||= idle;
     }
 
-    if (chosen && NAME_RANK[chosen.source] > 0 && SESSION_ID.test(options.id)) {
-      const old = this.data.get(options.id);
-      const file = options.file && options.file.length <= MAX_FILE_LEN ? options.file : old?.file;
+    return stale;
+  }
 
-      if (old?.name !== chosen.name || old.source !== chosen.source || old.file !== file) {
-        // Delete first, so that the entry becomes the newest in the object order.
-        this.data.delete(options.id);
-        this.data.set(options.id, { name: chosen.name, source: chosen.source, seen: now, ...(file ? { file } : {}) });
-        dirty = true;
-      }
-    }
-
-    if (dirty) await this.save();
-    return chosen;
+  /** Remembers the chosen name for the session when it is new or changed. True when the file must be written. */
+  private remember(options: ResolveOptions, chosen: NameInfo | undefined, now: number): boolean {
+    if (!chosen || NAME_RANK[chosen.source] <= 0 || !SESSION_ID.test(options.id)) return false;
+    const old = this.data.get(options.id);
+    // An empty file name counts as none, as it did before: the old one stays.
+    const file = (options.file ? fileNameOf(options.file) : undefined) ?? old?.file;
+    if (old && isSameEntry(old, chosen, file)) return false;
+    // Delete first, so that the entry becomes the newest in the object order.
+    this.data.delete(options.id);
+    this.data.set(options.id, { name: chosen.name, source: chosen.source, seen: now, ...(file ? { file } : {}) });
+    return true;
   }
 
   /** Delete the names whose transcript is gone, at most once a day. The first call after a start does it. */

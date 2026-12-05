@@ -1,6 +1,12 @@
 import { createMutation, createQuery, useMutationState, type QueryClient } from "@tanstack/svelte-query";
 import { ApiError } from "../../shared/http";
-import { DEFAULT_SETTINGS, type Instance, type InstanceSettings, type SettingsPatch } from "./api";
+import {
+  DEFAULT_SETTINGS,
+  type Instance,
+  type InstanceSettings,
+  type SettingsPatch,
+  type updateInstanceSettings,
+} from "./api";
 import {
   pauseInstanceMutation,
   restartInstanceMutation,
@@ -14,82 +20,77 @@ import { mergePending } from "./pending";
 import { instancesQuery, settingsHelpQuery } from "./queries";
 import { createHostStreamError, createPageClock, createStopErrors } from "./listparts.svelte";
 
-// The state and rules of the instance list for one host. InstanceList only draws this.
-// It must run inside a component or an $effect.root, because it makes queries and effects. The host is read once:
-// App remounts the list (#key) when the host changes.
-export function createInstancesModel(opts: { host: string; client: QueryClient; startError?: () => string }) {
-  const { host, client } = opts;
-  const listQ = createQuery(
-    () => instancesQuery(host),
-    () => client,
+type InstancesOptions = { host: string; client: QueryClient; startError?: () => string };
+
+// The ids of the instances with an action of this kind in flight, anywhere (also one that another observer started).
+const pendingIds = (host: string, client: QueryClient, action: string) =>
+  useMutationState(
+    {
+      filters: { mutationKey: ["instances", host, action], status: "pending" },
+      select: (mutation) => mutation.state.variables as string,
+    },
+    client,
   );
-  const stopM = createMutation(
+
+const createListQuery = (opts: InstancesOptions) =>
+  createQuery(
+    () => instancesQuery(opts.host),
+    () => opts.client,
+  );
+
+// Null for an old node (no settings route) and for a failed read: the list then shows no settings controls and no message.
+const createHelpQuery = (opts: InstancesOptions) =>
+  createQuery(
+    () => settingsHelpQuery(opts.host),
+    () => opts.client,
+  );
+
+const createActions = ({ host, client }: InstancesOptions) => ({
+  stop: createMutation(
     () => stopInstanceMutation(host, client),
     () => client,
-  );
-  const stopping = useMutationState(
-    {
-      filters: { mutationKey: ["instances", host, "stop"], status: "pending" },
-      select: (mutation) => mutation.state.variables as string,
-    },
-    client,
-  );
-  const pauseM = createMutation(
+  ),
+  pause: createMutation(
     () => pauseInstanceMutation(host, client),
     () => client,
-  );
-  const resumeM = createMutation(
+  ),
+  resume: createMutation(
     () => resumeInstanceMutation(host, client),
     () => client,
-  );
-  const restartM = createMutation(
+  ),
+  restart: createMutation(
     () => restartInstanceMutation(host, client),
     () => client,
-  );
-  const pausing = useMutationState(
-    {
-      filters: { mutationKey: ["instances", host, "pause"], status: "pending" },
-      select: (mutation) => mutation.state.variables as string,
-    },
-    client,
-  );
-  const resuming = useMutationState(
-    {
-      filters: { mutationKey: ["instances", host, "resume"], status: "pending" },
-      select: (mutation) => mutation.state.variables as string,
-    },
-    client,
-  );
-  const restarting = useMutationState(
-    {
-      filters: { mutationKey: ["instances", host, "restart"], status: "pending" },
-      select: (mutation) => mutation.state.variables as string,
-    },
-    client,
-  );
-  const applying = useMutationState(
+  ),
+});
+
+// The instances that have an action in flight, by kind of action. The list shows each as a pending row.
+const createPendingActions = ({ host, client }: InstancesOptions) => ({
+  stopping: pendingIds(host, client, "stop"),
+  pausing: pendingIds(host, client, "pause"),
+  resuming: pendingIds(host, client, "resume"),
+  restarting: pendingIds(host, client, "restart"),
+  applying: useMutationState(
     {
       filters: { mutationKey: ["instances", host, "settings"], status: "pending" },
       select: (mutation) => (mutation.state.variables as SettingsArgs).id,
     },
     client,
-  );
-  // Null for an old node (no settings route) and for a failed read: the list then shows no settings controls and no message.
-  const helpQ = createQuery(
-    () => settingsHelpQuery(host),
-    () => client,
-  );
-  // The message of the last pause, resume or restart that failed. The next one clears it.
-  let actionError = $state("");
-  const starting = useMutationState(
+  ),
+});
+
+const createStarting = ({ host, client }: InstancesOptions) =>
+  useMutationState(
     {
       filters: { mutationKey: ["instances", host, "start"], status: "pending" },
       select: (mutation) => mutation.state.variables as StartArgs,
     },
     client,
   );
-  // Every failed stop keeps its own message: the mutation cache holds them all, whatever observer started the stop.
-  const stopFailures = useMutationState(
+
+// Every failed stop keeps its own message: the mutation cache holds them all, whatever observer started the stop.
+const createStopFailures = ({ host, client }: InstancesOptions) =>
+  useMutationState(
     {
       filters: { mutationKey: ["instances", host, "stop"], status: "error" },
       select: (mutation) => ({
@@ -100,79 +101,118 @@ export function createInstancesModel(opts: { host: string; client: QueryClient; 
     client,
   );
 
-  const rows = $derived(
-    mergePending(listQ.data ?? [], starting, [
+type Runner = { mutate(id: string, options: { onError: (error: Error) => void }): void };
+
+/**
+ * The state and rules of the instance list for one host. InstanceList only draws this.
+ * It must run inside a component or an $effect.root, because it makes queries and effects. The host is read once:
+ * App remounts the list (#key) when the host changes.
+ */
+export class InstancesModel {
+  readonly #opts: InstancesOptions;
+  readonly #list: ReturnType<typeof createListQuery>;
+  readonly #help: ReturnType<typeof createHelpQuery>;
+  readonly #actions: ReturnType<typeof createActions>;
+  readonly #pending: ReturnType<typeof createPendingActions>;
+  readonly #starting: ReturnType<typeof createStarting>;
+  readonly #stopFailures: ReturnType<typeof createStopFailures>;
+  readonly #clock: ReturnType<typeof createPageClock>;
+  readonly #streamError: ReturnType<typeof createHostStreamError>;
+  readonly #stopErrors: ReturnType<typeof createStopErrors>;
+  // The message of the last pause, resume or restart that failed. The next one clears it.
+  #actionError = $state("");
+  readonly rows = $derived(this.#mergedRows());
+  readonly errors = $derived(this.#errorList());
+
+  constructor(opts: InstancesOptions) {
+    this.#opts = opts;
+    this.#list = createListQuery(opts);
+    this.#actions = createActions(opts);
+    this.#pending = createPendingActions(opts);
+    this.#help = createHelpQuery(opts);
+    this.#starting = createStarting(opts);
+    this.#stopFailures = createStopFailures(opts);
+    const listTime = () => this.#list.dataUpdatedAt;
+    this.#clock = createPageClock(listTime);
+    this.#streamError = createHostStreamError(opts.host, opts.client);
+    this.#stopErrors = createStopErrors(() => this.#stopFailures, listTime);
+  }
+
+  get now() {
+    return this.#clock.now;
+  }
+
+  /** True until the list has its first answer (an answer or an error), so the list can show a placeholder. */
+  get firstLoad() {
+    return this.#list.isPending;
+  }
+
+  /** True once the list loaded, so an empty list can say "no instances" and not "loading". */
+  get loaded() {
+    return this.#list.isSuccess;
+  }
+
+  /** The settings help of the node, or null: then the list shows no settings controls. */
+  get settingsHelp() {
+    return this.#help.data ?? null;
+  }
+
+  /** Stops the service and keeps the instance in the list. */
+  pause(id: string) {
+    this.#run(this.#actions.pause, id, "Failed to pause");
+  }
+
+  resume(id: string) {
+    this.#run(this.#actions.resume, id, "Failed to resume");
+  }
+
+  /** Restarts the server of a running instance. The caller asks the user first. A second call while one runs does nothing. */
+  restart(id: string) {
+    if (this.#pending.restarting.includes(id)) return;
+    this.#run(this.#actions.restart, id, "Failed to restart");
+  }
+
+  /** The caller asks the user first. This hides the old stop messages and starts the stop. */
+  stop(id: string) {
+    this.#stopErrors.hideAll();
+    this.#actions.stop.mutate(id);
+  }
+
+  #run(action: Runner, id: string, fallback: string) {
+    this.#actionError = "";
+    action.mutate(id, {
+      onError: (error) => (this.#actionError = error instanceof ApiError ? error.message : fallback),
+    });
+  }
+
+  #mergedRows() {
+    const { stopping, pausing, resuming, restarting, applying } = this.#pending;
+    return mergePending(this.#list.data ?? [], this.#starting, [
       ...stopping.map((id) => ({ id, kind: "stopping" as const })),
       ...pausing.map((id) => ({ id, kind: "pausing" as const })),
       ...resuming.map((id) => ({ id, kind: "resuming" as const })),
       ...restarting.map((id) => ({ id, kind: "restarting" as const })),
       ...applying.map((id) => ({ id, kind: "applying" as const })),
-    ]),
-  );
-  const listTime = () => listQ.dataUpdatedAt;
-  const clock = createPageClock(listTime);
-  const streamError = createHostStreamError(host, client);
-  const stopErrors = createStopErrors(() => stopFailures, listTime);
-  const errors = $derived(
-    [
-      listQ.isError ? (listQ.error instanceof ApiError ? listQ.error.message : "Failed to load instances") : "",
-      streamError.message,
-      ...stopErrors.messages,
-      actionError,
-      opts.startError?.() ?? "",
-    ].filter(Boolean),
-  );
+    ]);
+  }
 
-  return {
-    get rows() {
-      return rows;
-    },
-    get now() {
-      return clock.now;
-    },
-    get errors() {
-      return errors;
-    },
-    /** True until the list has its first answer (an answer or an error), so the list can show a placeholder. */
-    get firstLoad() {
-      return listQ.isPending;
-    },
-    /** True once the list loaded, so an empty list can say "no instances" and not "loading". */
-    get loaded() {
-      return listQ.isSuccess;
-    },
-    /** The settings help of the node, or null: then the list shows no settings controls. */
-    get settingsHelp() {
-      return helpQ.data ?? null;
-    },
-    /** Stops the service and keeps the instance in the list. */
-    pause(id: string) {
-      actionError = "";
-      pauseM.mutate(id, {
-        onError: (error) => (actionError = error instanceof ApiError ? error.message : "Failed to pause"),
-      });
-    },
-    resume(id: string) {
-      actionError = "";
-      resumeM.mutate(id, {
-        onError: (error) => (actionError = error instanceof ApiError ? error.message : "Failed to resume"),
-      });
-    },
-    /** Restarts the server of a running instance. The caller asks the user first. A second call while one runs does nothing. */
-    restart(id: string) {
-      if (restarting.includes(id)) return;
-      actionError = "";
-      restartM.mutate(id, {
-        onError: (error) => (actionError = error instanceof ApiError ? error.message : "Failed to restart"),
-      });
-    },
-    /** The caller asks the user first. This hides the old stop messages and starts the stop. */
-    stop(id: string) {
-      stopErrors.hideAll();
-      stopM.mutate(id);
-    },
-  };
+  #loadError(): string {
+    if (!this.#list.isError) return "";
+    return this.#list.error instanceof ApiError ? this.#list.error.message : "Failed to load instances";
+  }
+
+  #errorList(): string[] {
+    return [
+      this.#loadError(),
+      this.#streamError.message,
+      ...this.#stopErrors.messages,
+      this.#actionError,
+      this.#opts.startError?.() ?? "",
+    ].filter(Boolean);
+  }
 }
+
+export const createInstancesModel = (opts: InstancesOptions) => new InstancesModel(opts);
 
 const sameSettings = (instanceSettings: InstanceSettings, right: InstanceSettings) =>
   instanceSettings.createSession === right.createSession &&
@@ -206,87 +246,118 @@ const LOST_ANSWER =
 export const SAVED_NOT_APPLIED =
   "Saved. The new settings start when you resume this folder. The node does not check them before then.";
 
-// The state and rules of the settings dialog of one instance. InstanceSettingsDialog only draws this.
-// It must run inside a component or an $effect.root. Mount it fresh for each open: it reads the instance once.
-export function createSettingsDialogModel(opts: {
+const REQUEST_FLAGS = ["sshRequests", "sudoRequests"] as const;
+
+/** The fields of `value` that differ from `current`. A missing request flag counts as off. */
+function settingsPatch(value: InstanceSettings, current: InstanceSettings): SettingsPatch {
+  const patch: SettingsPatch = {};
+  if (value.createSession !== current.createSession) patch.createSession = value.createSession;
+  if (value.spawnMode !== current.spawnMode) patch.spawnMode = value.spawnMode;
+
+  for (const flag of REQUEST_FLAGS) {
+    const next = value[flag] ?? false;
+    if (next !== (current[flag] ?? false)) patch[flag] = next;
+  }
+
+  return patch;
+}
+
+type SettingsDialogOptions = {
   host: string;
   client: QueryClient;
   instance: Instance;
   onclose: () => void;
-}) {
-  const { host, client } = opts;
-  const id = opts.instance.id;
-  // The settings that the node has now. A 409 answer sends them again.
-  let current = $state<InstanceSettings>({ ...(opts.instance.settings ?? DEFAULT_SETTINGS) });
-  // The draft starts as a copy of the saved settings and then changes on its own, so reading `current` once is intended.
-  // svelte-ignore state_referenced_locally
-  let value = $state<InstanceSettings>({ ...current });
-  let error = $state("");
-  // Set when the node only saved the change (a paused instance). The dialog then stays open to show it.
-  let notice = $state("");
-  const mutation = createMutation(
+};
+
+const createSettingsMutation = ({ host, client }: SettingsDialogOptions) =>
+  createMutation(
     () => updateSettingsMutation(host, client),
     () => client,
   );
-  // A change of this instance that runs anywhere (also one that a closed dialog started) makes the dialog busy.
-  const running = useMutationState(
+
+// A change of an instance that runs anywhere (also one that a closed dialog started) makes its dialog busy.
+const createRunningChanges = ({ host, client }: SettingsDialogOptions) =>
+  useMutationState(
     {
       filters: { mutationKey: ["instances", host, "settings"], status: "pending" },
       select: (item) => (item.state.variables as SettingsArgs).id,
     },
     client,
   );
-  const busy = $derived(mutation.isPending || running.includes(id));
-  const changed = $derived(!sameSettings(value, current));
 
-  return {
-    get value() {
-      return value;
-    },
-    get changed() {
-      return changed;
-    },
-    get busy() {
-      return busy;
-    },
-    get error() {
-      return error;
-    },
-    get notice() {
-      return notice;
-    },
-    set(instanceSettings: InstanceSettings) {
-      value = instanceSettings;
-    },
-    /** Sends the changed values. Nothing happens while a change runs or when nothing changed. */
-    apply() {
-      if (busy || !changed) return;
-      const patch: SettingsPatch = {};
-      if (value.createSession !== current.createSession) patch.createSession = value.createSession;
-      if (value.spawnMode !== current.spawnMode) patch.spawnMode = value.spawnMode;
-      if ((value.sshRequests ?? false) !== (current.sshRequests ?? false))
-        patch.sshRequests = value.sshRequests ?? false;
-      if ((value.sudoRequests ?? false) !== (current.sudoRequests ?? false))
-        patch.sudoRequests = value.sudoRequests ?? false;
-      error = "";
-      notice = "";
-      const sent = { ...value };
-      mutation.mutate(
-        { id, patch },
-        {
-          // An older node sends no `applied`: that reads as applied.
-          onSuccess: (data) => {
-            if (data?.applied !== false) return opts.onclose();
-            current = isSettings(data.instance?.settings) ? { ...data.instance.settings } : sent;
-            notice = SAVED_NOT_APPLIED;
-          },
-          onError: (failure) => {
-            error = settingsErrorMessage(failure);
-            if (failure instanceof ApiError && isSettings(failure.body?.settings))
-              current = { ...failure.body.settings };
-          },
-        },
-      );
-    },
-  };
+/**
+ * The state and rules of the settings dialog of one instance. InstanceSettingsDialog only draws this.
+ * It must run inside a component or an $effect.root. Mount it fresh for each open: it reads the instance once.
+ */
+export class SettingsDialogModel {
+  readonly #opts: SettingsDialogOptions;
+  readonly #mutation: ReturnType<typeof createSettingsMutation>;
+  readonly #running: ReturnType<typeof createRunningChanges>;
+  // The settings that the node has now. A 409 answer sends them again.
+  #current = $state<InstanceSettings>(DEFAULT_SETTINGS);
+  // The draft starts as a copy of the saved settings and then changes on its own.
+  #value = $state<InstanceSettings>(DEFAULT_SETTINGS);
+  #error = $state("");
+  // Set when the node only saved the change (a paused instance). The dialog then stays open to show it.
+  #notice = $state("");
+  readonly busy = $derived(this.#isBusy());
+  readonly changed = $derived(!sameSettings(this.#value, this.#current));
+
+  constructor(opts: SettingsDialogOptions) {
+    this.#opts = opts;
+    this.#current = { ...(opts.instance.settings ?? DEFAULT_SETTINGS) };
+    this.#value = { ...this.#current };
+    this.#mutation = createSettingsMutation(opts);
+    this.#running = createRunningChanges(opts);
+  }
+
+  get value() {
+    return this.#value;
+  }
+
+  get error() {
+    return this.#error;
+  }
+
+  get notice() {
+    return this.#notice;
+  }
+
+  set(instanceSettings: InstanceSettings) {
+    this.#value = instanceSettings;
+  }
+
+  /** Sends the changed values. Nothing happens while a change runs or when nothing changed. */
+  apply() {
+    if (this.busy || !this.changed) return;
+    const patch = settingsPatch(this.#value, this.#current);
+    this.#error = "";
+    this.#notice = "";
+    const sent = { ...this.#value };
+    this.#mutation.mutate(
+      { id: this.#opts.instance.id, patch },
+      {
+        onSuccess: (data) => this.#applied(data, sent),
+        onError: (failure) => this.#refused(failure),
+      },
+    );
+  }
+
+  #isBusy(): boolean {
+    return this.#mutation.isPending || this.#running.includes(this.#opts.instance.id);
+  }
+
+  // An older node sends no `applied`: that reads as applied.
+  #applied(data: Awaited<ReturnType<typeof updateInstanceSettings>> | undefined, sent: InstanceSettings) {
+    if (data?.applied !== false) return this.#opts.onclose();
+    this.#current = isSettings(data.instance?.settings) ? { ...data.instance.settings } : sent;
+    this.#notice = SAVED_NOT_APPLIED;
+  }
+
+  #refused(failure: unknown) {
+    this.#error = settingsErrorMessage(failure);
+    if (failure instanceof ApiError && isSettings(failure.body?.settings)) this.#current = { ...failure.body.settings };
+  }
 }
+
+export const createSettingsDialogModel = (opts: SettingsDialogOptions) => new SettingsDialogModel(opts);

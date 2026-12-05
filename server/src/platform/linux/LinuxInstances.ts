@@ -7,14 +7,10 @@ import {
   instanceId,
   isValidName,
   isValidPatch,
-  PROBE_INTERVAL_MS,
   REFUSED_EXIT_CODE,
   repoKind,
   sameSettings,
-  SETTLE_MS,
   settingsFromArgs,
-  settleReason,
-  waitSettled,
 } from "../../instances";
 import type {
   BackgroundProcess,
@@ -41,6 +37,8 @@ import type { MemoryReads } from "./memory";
 import { fileTrust } from "./trust";
 import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
 import type { RunAs } from "./unit";
+import { UnitReplacement } from "./UnitReplacement";
+import type { UnitControl } from "./UnitReplacement";
 import { passwdDirectory } from "./users";
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */
@@ -50,6 +48,50 @@ interface Target {
   gid?: number;
   isDefault: boolean;
 }
+
+/** The parts of the machine that a test can replace. Each missing part is the real one. */
+export interface LinuxInstancesDeps {
+  users?: UserDirectory;
+  trust?: TrustStore;
+  canSwitchUser?: boolean;
+  isRoot?: () => boolean;
+  repoKind?: (dir: string) => Promise<RepoKind | undefined>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  memoryReads?: MemoryReads;
+}
+
+const runsAsRoot = (): boolean => process.getuid?.() === 0;
+
+/** The deps with the real part for each one that is missing. */
+function resolveDeps(cfg: Config, deps: LinuxInstancesDeps) {
+  return {
+    now: deps.now ?? Date.now,
+    memoryReads: deps.memoryReads ?? procMemoryReads,
+    repoKind: deps.repoKind ?? repoKind,
+    sleep: deps.sleep,
+    users: deps.users ?? passwdDirectory(),
+    trust: deps.trust ?? fileTrust(),
+    isRoot: deps.isRoot ?? runsAsRoot,
+    // A user-scope unit has no User= line, so it can never run as another user.
+    canSwitchUser: cfg.scope === "system" && (deps.canSwitchUser ?? runsAsRoot()),
+  };
+}
+
+/** What `start` works out before it takes the in-flight mark: the folder, the id, the name, the user and the settings. */
+interface StartPlan {
+  real: string;
+  id: string;
+  name: string;
+  target: Target;
+  unitUser: string | undefined;
+  settings: InstanceSettings | undefined;
+}
+
+/** The answer of `ensureDaemon`: the daemon answers, or the status that the route gives and a reason. */
+type DaemonResult = { ok: true } | { ok: false; status: 501 | 502; error: string };
+
+const DAEMON_NOT_STARTED: DaemonResult = { ok: false, status: 502, error: "The daemon unit did not start." };
 
 const ID_RE = /^[0-9a-f]{12}$/;
 /** The limit for each systemctl and loginctl call of ensureDaemon. */
@@ -103,6 +145,15 @@ function parseUnixTimestamp(text: string | undefined): string | null {
 
 const MEMORY_SHOW_TIMEOUT_MS = 2000;
 
+/** The unit text for the arguments. A value that the unit cannot hold is 400. */
+function renderUnitOrRefuse(...args: Parameters<typeof renderUnit>): string {
+  try {
+    return renderUnit(...args);
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : "invalid unit");
+  }
+}
+
 export class LinuxInstances implements Instances {
   /** In-flight ids, with the user of an in-flight start when known (for the 409 message). */
   private inflight = new Map<string, string | undefined>();
@@ -122,26 +173,17 @@ export class LinuxInstances implements Instances {
     private cfg: Config,
     private run: Runner,
     private resolvePath: (path: string, roots: string[]) => Promise<string> = resolveWithinRoots,
-    deps: {
-      users?: UserDirectory;
-      trust?: TrustStore;
-      canSwitchUser?: boolean;
-      isRoot?: () => boolean;
-      repoKind?: (dir: string) => Promise<RepoKind | undefined>;
-      sleep?: (ms: number) => Promise<void>;
-      now?: () => number;
-      memoryReads?: MemoryReads;
-    } = {},
+    deps: LinuxInstancesDeps = {},
   ) {
-    this.now = deps.now ?? Date.now;
-    this.memoryReads = deps.memoryReads ?? procMemoryReads;
-    this.repoKind = deps.repoKind ?? repoKind;
-    this.sleep = deps.sleep;
-    this.userDir = deps.users ?? passwdDirectory();
-    this.trust = deps.trust ?? fileTrust();
-    // A user-scope unit has no User= line, so it can never run as another user.
-    this.isRoot = deps.isRoot ?? (() => process.getuid?.() === 0);
-    this.canSwitchUser = cfg.scope === "system" && (deps.canSwitchUser ?? process.getuid?.() === 0);
+    const resolved = resolveDeps(cfg, deps);
+    this.now = resolved.now;
+    this.memoryReads = resolved.memoryReads;
+    this.repoKind = resolved.repoKind;
+    this.sleep = resolved.sleep;
+    this.userDir = resolved.users;
+    this.trust = resolved.trust;
+    this.isRoot = resolved.isRoot;
+    this.canSwitchUser = resolved.canSwitchUser;
   }
 
   /** The one check for a `user` field: the service user, or (when allowed) a valid passwd user. */
@@ -242,43 +284,60 @@ export class LinuxInstances implements Instances {
   async refreshDaemonUnits(log: (line: string) => void): Promise<void> {
     // The same cases as the user switch: a user-scope node, or a node that is not root, cannot write these units.
     if (this.cfg.scope !== "system" || !this.isRoot()) return;
-    let files: string[];
-
-    try {
-      files = await readdir(this.cfg.unitDir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-        log(`daemon units: cannot read ${this.cfg.unitDir}: ${messageOf(error)}`);
-      return;
-    }
-
+    const files = await this.readUnitFolder(log);
+    if (!files) return;
     const daemonFiles = files.filter((file) => DAEMON_UNIT_FILE_RE.test(file)).sort();
     if (daemonFiles.length === 0) return;
-    const users = new Set([this.cfg.serviceUser]);
-    for (const unit of await this.managedUnits(files)) users.add(parseUnitUser(unit.content) ?? this.cfg.serviceUser);
+    const users = await this.usersWithDaemonUnit(files);
     let changed = false;
 
     for (const file of daemonFiles) {
-      const user = DAEMON_UNIT_FILE_RE.exec(file)?.[1] ?? "";
-
-      if (!users.has(user)) {
-        log(
-          `daemon unit ${file}: left as it is, because ${user} is not the service user or the user of an instance. ` +
-            `To keep it, start a background session in an instance of ${user}, and the node rewrites the unit. ` +
-            `If nobody needs it, run systemctl disable --now ${file}, then delete ${join(this.cfg.unitDir, file)}.`,
-        );
-        continue;
-      }
-
-      try {
-        if (await this.refreshDaemonUnit(user)) changed = true;
-      } catch (error) {
-        log(`daemon unit ${file}: cannot refresh: ${messageOf(error)}`);
-      }
+      if (await this.refreshDaemonUnitFile(file, users, log)) changed = true;
     }
 
-    if (!changed) return;
+    if (changed) await this.reloadAfterRefresh(log);
+  }
 
+  /** The names in the unit folder. Undefined when it cannot be read: a missing folder is silent, any other failure is a line. */
+  private async readUnitFolder(log: (line: string) => void): Promise<string[] | undefined> {
+    try {
+      return await readdir(this.cfg.unitDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        log(`daemon units: cannot read ${this.cfg.unitDir}: ${messageOf(error)}`);
+      return undefined;
+    }
+  }
+
+  /** The service user and the user of each instance unit among `files`. Only their daemon units are refreshed. */
+  private async usersWithDaemonUnit(files: string[]): Promise<Set<string>> {
+    const users = new Set([this.cfg.serviceUser]);
+    for (const unit of await this.managedUnits(files)) users.add(parseUnitUser(unit.content) ?? this.cfg.serviceUser);
+    return users;
+  }
+
+  /** Refreshes one daemon unit file, or says why it is left alone. True when it wrote the file. It never throws. */
+  private async refreshDaemonUnitFile(file: string, users: Set<string>, log: (line: string) => void): Promise<boolean> {
+    const user = DAEMON_UNIT_FILE_RE.exec(file)?.[1] ?? "";
+
+    if (!users.has(user)) {
+      log(
+        `daemon unit ${file}: left as it is, because ${user} is not the service user or the user of an instance. ` +
+          `To keep it, start a background session in an instance of ${user}, and the node rewrites the unit. ` +
+          `If nobody needs it, run systemctl disable --now ${file}, then delete ${join(this.cfg.unitDir, file)}.`,
+      );
+      return false;
+    }
+
+    try {
+      return await this.refreshDaemonUnit(user);
+    } catch (error) {
+      log(`daemon unit ${file}: cannot refresh: ${messageOf(error)}`);
+      return false;
+    }
+  }
+
+  private async reloadAfterRefresh(log: (line: string) => void): Promise<void> {
     try {
       const reloaded = await this.sysctl(["daemon-reload"], { timeoutMs: DAEMON_COMMAND_TIMEOUT_MS });
       if (reloaded.code !== 0)
@@ -319,68 +378,98 @@ export class LinuxInstances implements Instances {
     return { content, old };
   }
 
-  private async ensureDaemonOnce(
-    target: Target,
-    file: string,
-  ): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }> {
-    const runAs = target.runAs;
-    const fail = (status: 501 | 502, error: string) => ({ ok: false as const, status, error });
-    const notStarted = () => fail(502, "The daemon unit did not start.");
+  private async ensureDaemonOnce(target: Target, file: string): Promise<DaemonResult> {
+    const { runAs } = target;
     // A hung call must not hold the start lock past the wait of the hub.
     const timeout = { timeoutMs: DAEMON_COMMAND_TIMEOUT_MS };
-
-    if (this.cfg.scope === "user") {
-      const linger = await this.run("loginctl", ["show-user", runAs.user, "-p", "Linger"], timeout);
-
-      if (!/^Linger=yes$/m.test(linger.stdout)) {
-        return fail(501, "Lingering is off for the instance user, so a user unit cannot run without a login.");
-      }
-    }
-
+    const lingerFailure = await this.lingerFailure(runAs.user, timeout);
+    if (lingerFailure) return lingerFailure;
     const unit = daemonUnitName(runAs.user);
-    let content: string;
-    let old: string | undefined;
-
-    try {
-      ({ content, old } = await this.daemonUnitState(runAs, file));
-      if (old === undefined) await mkdir(this.cfg.unitDir, { recursive: true });
-      // A temp file and a rename, so that systemd never reads half a unit.
-      if (old !== content) await this.replaceFile(file, content);
-    } catch {
-      return notStarted();
-    }
-
-    if (old === undefined) {
-      const reloaded = await this.sysctl(["daemon-reload"], timeout);
-      const enabled = reloaded.code === 0 ? await this.sysctl(["enable", "--now", unit], timeout) : reloaded;
-
-      if (enabled.code !== 0) {
-        // Remove the file, so that the next call starts over and enables the unit.
-        await unlink(file).catch(() => {});
-        return notStarted();
-      }
-    } else if (old !== content || (await this.daemonIsStale(unit, file, timeout))) {
-      // A changed claude program, PATH or template, or a daemon that runs an older text of the file. The refresh at the
-      // start of the node writes the file but never restarts, so this is where its text takes effect.
-      // KillMode=process keeps the background sessions over the restart.
-      const reloaded = await this.sysctl(["daemon-reload"], timeout);
-      const restarted = reloaded.code === 0 ? await this.sysctl(["restart", unit], timeout) : reloaded;
-
-      if (restarted.code !== 0) {
-        // Put the old bytes back, so that the next call sees the difference and tries again. For a stale daemon the bytes
-        // are the same, and the next call sees the same older start time and tries again.
-        if (old !== content) await this.replaceFile(file, old).catch(() => {});
-        return notStarted();
-      }
-    }
-
+    const written = await this.writeDaemonUnit(runAs, file);
+    if (!written) return DAEMON_NOT_STARTED;
+    if (!(await this.applyDaemonUnit({ unit, file, ...written }, timeout))) return DAEMON_NOT_STARTED;
     const started = await this.sysctl(["start", unit], timeout);
-    if (started.code !== 0) return notStarted();
+    if (started.code !== 0) return DAEMON_NOT_STARTED;
+    return this.waitForForegroundDaemon(target);
+  }
 
+  /** A user unit cannot run without a login, unless lingering is on for the user. Gives the failure when it is off. */
+  private async lingerFailure(user: string, timeout: { timeoutMs: number }): Promise<DaemonResult | undefined> {
+    if (this.cfg.scope !== "user") return undefined;
+    const linger = await this.run("loginctl", ["show-user", user, "-p", "Linger"], timeout);
+    if (/^Linger=yes$/m.test(linger.stdout)) return undefined;
+    return {
+      ok: false,
+      status: 501,
+      error: "Lingering is off for the instance user, so a user unit cannot run without a login.",
+    };
+  }
+
+  /** Writes the daemon unit file when it is missing or differs. Gives the new text and the old one, or undefined on failure. */
+  private async writeDaemonUnit(
+    runAs: RunAs,
+    file: string,
+  ): Promise<{ content: string; old: string | undefined } | undefined> {
+    try {
+      const state = await this.daemonUnitState(runAs, file);
+      if (state.old === undefined) await mkdir(this.cfg.unitDir, { recursive: true });
+      // A temp file and a rename, so that systemd never reads half a unit.
+      if (state.old !== state.content) await this.replaceFile(file, state.content);
+      return state;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Makes systemd use the unit file: enables a new unit, restarts a changed or stale one. False when that fails. */
+  private async applyDaemonUnit(
+    change: { unit: string; file: string; content: string; old: string | undefined },
+    timeout: { timeoutMs: number },
+  ): Promise<boolean> {
+    const { unit, file, content, old } = change;
+    if (old === undefined) return this.enableNewDaemon(unit, file, timeout);
+
+    if (old !== content || (await this.daemonIsStale(unit, file, timeout))) {
+      return this.restartDaemon({ unit, file, content, old }, timeout);
+    }
+
+    return true;
+  }
+
+  private async enableNewDaemon(unit: string, file: string, timeout: { timeoutMs: number }): Promise<boolean> {
+    const reloaded = await this.sysctl(["daemon-reload"], timeout);
+    const enabled = reloaded.code === 0 ? await this.sysctl(["enable", "--now", unit], timeout) : reloaded;
+    if (enabled.code === 0) return true;
+    // Remove the file, so that the next call starts over and enables the unit.
+    await unlink(file).catch(() => {});
+    return false;
+  }
+
+  /**
+   * A changed claude program, PATH or template, or a daemon that runs an older text of the file. The refresh at the
+   * start of the node writes the file but never restarts, so this is where its text takes effect.
+   * KillMode=process keeps the background sessions over the restart.
+   */
+  private async restartDaemon(
+    change: { unit: string; file: string; content: string; old: string },
+    timeout: { timeoutMs: number },
+  ): Promise<boolean> {
+    const { unit, file, content, old } = change;
+    const reloaded = await this.sysctl(["daemon-reload"], timeout);
+    const restarted = reloaded.code === 0 ? await this.sysctl(["restart", unit], timeout) : reloaded;
+    if (restarted.code === 0) return true;
+    // Put the old bytes back, so that the next call sees the difference and tries again. For a stale daemon the bytes
+    // are the same, and the next call sees the same older start time and tries again.
+    if (old !== content) await this.replaceFile(file, old).catch(() => {});
+    return false;
+  }
+
+  /** Asks the daemon for its status until it answers as the foreground daemon, for at most 10 seconds. */
+  private async waitForForegroundDaemon(target: Target): Promise<DaemonResult> {
+    const { runAs } = target;
     const identity = await this.identityOf(target);
     const wrapped = asUser(identity, runAs.claudeBin, ["daemon", "status"]);
     const sleep = this.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-
     const deadline = this.now() + 10_000;
 
     for (;;) {
@@ -395,7 +484,7 @@ export class LinuxInstances implements Instances {
       await sleep(250);
     }
 
-    return fail(502, "The daemon unit runs, but the daemon did not answer.");
+    return { ok: false, status: 502, error: "The daemon unit runs, but the daemon did not answer." };
   }
 
   /**
@@ -490,16 +579,7 @@ export class LinuxInstances implements Instances {
     scope: "system" | "user";
   }> {
     if (typeof id !== "string" || !ID_RE.test(id)) throw new HttpError(404, "instance not found");
-    let content: string;
-
-    try {
-      content = await readFile(this.file(id), "utf8");
-    } catch {
-      throw new HttpError(404, "instance not found");
-    }
-
-    const managed = parseManaged(content);
-    if (!managed) throw new HttpError(404, "instance not found");
+    const { content, managed } = await this.readManagedUnit(id);
     let target: Target;
 
     try {
@@ -525,6 +605,11 @@ export class LinuxInstances implements Instances {
   /** Validate id and require an existing managed unit file; otherwise 400/404. Runner is never touched. */
   private async requireManaged(id: string): Promise<void> {
     if (typeof id !== "string" || !ID_RE.test(id)) throw new HttpError(404, "instance not found");
+    await this.readManagedUnit(id);
+  }
+
+  /** The text and the folder of the managed unit of the id (already checked). A missing or foreign file is 404. */
+  private async readManagedUnit(id: string): Promise<{ content: string; managed: { path: string } }> {
     let content: string;
 
     try {
@@ -533,7 +618,9 @@ export class LinuxInstances implements Instances {
       throw new HttpError(404, "instance not found");
     }
 
-    if (!parseManaged(content)) throw new HttpError(404, "instance not found");
+    const managed = parseManaged(content);
+    if (!managed) throw new HttpError(404, "instance not found");
+    return { content, managed };
   }
 
   async list(): Promise<Instance[]> {
@@ -609,6 +696,24 @@ export class LinuxInstances implements Instances {
     addTrust?: boolean;
     settings?: SettingsPatch;
   }): Promise<Instance> {
+    const plan = await this.planStart(input);
+    if (this.inflight.has(plan.id)) throw await this.conflict(plan);
+    this.inflight.set(plan.id, plan.unitUser);
+
+    try {
+      return await this.createUnit(plan, input.addTrust);
+    } finally {
+      this.inflight.delete(plan.id);
+    }
+  }
+
+  /** Checks the input of `start` and works out the folder, the id, the name, the user and the settings of the unit. */
+  private async planStart(input: {
+    path: string;
+    name?: string;
+    user?: string;
+    settings?: SettingsPatch;
+  }): Promise<StartPlan> {
     if (input.name !== undefined && !isValidName(input.name)) throw new HttpError(400, "invalid name");
     if (input.settings !== undefined && !isValidPatch(input.settings)) throw new HttpError(400, "invalid settings");
     const real = await this.resolvePath(input.path, this.cfg.roots);
@@ -617,99 +722,107 @@ export class LinuxInstances implements Instances {
       ...settingsFromArgs(this.cfg.claudeRcArgs),
       ...definedFields(input.settings ?? {}),
     };
-    const settings = input.settings === undefined ? undefined : merged;
     // The check uses the value that the unit really gets, so an operator default of worktree is checked too.
     await this.checkWorktree(merged, real);
-    const id = instanceId(real);
-    const name = input.name ?? defaultName(this.cfg, real);
     const target = await this.target(input.user);
-    const unitUser = this.cfg.scope === "user" ? undefined : target.runAs.user;
 
-    const conflict = async (): Promise<HttpError> => {
-      let inst: Instance | null = null;
-
-      try {
-        inst = await this.describe(id, await readFile(this.file(id), "utf8"));
-      } catch {
-        /* file not yet written by the in-flight call */
-      }
-
-      if (!inst) {
-        const user = this.inflight.get(id);
-        inst = { id, path: real, name, ...(user ? { user } : {}), state: "activating", startedAt: null };
-      }
-
-      const msg = inst.user ? `already running in this directory as ${inst.user}` : "instance already exists";
-      return new HttpError(409, msg, { instance: inst });
+    return {
+      real,
+      id: instanceId(real),
+      name: input.name ?? defaultName(this.cfg, real),
+      target,
+      unitUser: this.cfg.scope === "user" ? undefined : target.runAs.user,
+      settings: input.settings === undefined ? undefined : merged,
     };
+  }
 
-    if (this.inflight.has(id)) throw await conflict();
-    this.inflight.set(id, unitUser);
+  /** The 409 for a folder that has an instance or is just getting one. */
+  private async conflict(plan: Pick<StartPlan, "id" | "real" | "name">): Promise<HttpError> {
+    const { id, real, name } = plan;
+    let inst: Instance | null = null;
 
     try {
-      let content: string;
-
-      try {
-        content = renderUnit(this.cfg, real, name, target.runAs, settings);
-      } catch (error) {
-        throw new HttpError(400, error instanceof Error ? error.message : "invalid unit");
-      }
-
-      // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
-      if (
-        await access(this.file(id)).then(
-          () => true,
-          () => false,
-        )
-      )
-        throw await conflict();
-      const isTrusted = await this.trust.checker(target.runAs.home);
-
-      if (!isTrusted(real)) {
-        if (!input.addTrust) {
-          throw new HttpError(428, `folder is not trusted for ${target.runAs.user}`, {
-            code: "untrusted",
-            user: target.runAs.user,
-            path: real,
-          });
-        }
-
-        const { uid, gid } = await this.trustIds(target);
-        // The trust is kept on purpose if a later step fails: the person asked to trust this folder.
-        await this.trust.add({ home: target.runAs.home, uid, gid }, real);
-      }
-
-      await mkdir(this.cfg.unitDir, { recursive: true });
-
-      try {
-        await writeFile(this.file(id), content, { flag: "wx", mode: 0o644 });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw await conflict();
-        throw error;
-      }
-
-      const unit = unitName(id);
-      await this.sysctl(["daemon-reload"]);
-      const runResult = await this.sysctl(["enable", "--now", unit]);
-
-      if (runResult.code !== 0) {
-        await this.sysctl(["disable", unit]); // best effort: undo a partial enable
-        await unlink(this.file(id)).catch(() => {});
-        await this.sysctl(["daemon-reload"]);
-        throw new HttpError(500, `failed to start ${unit}: ${runResult.stderr.trim()}`);
-      }
-
-      return {
-        id,
-        path: real,
-        name,
-        settings: parseUnitSettings(content),
-        ...(unitUser ? { user: unitUser } : {}),
-        ...(await this.show(id)),
-      };
-    } finally {
-      this.inflight.delete(id);
+      inst = await this.describe(id, await readFile(this.file(id), "utf8"));
+    } catch {
+      /* file not yet written by the in-flight call */
     }
+
+    if (!inst) {
+      const user = this.inflight.get(id);
+      inst = { id, path: real, name, ...(user ? { user } : {}), state: "activating", startedAt: null };
+    }
+
+    const msg = inst.user ? `already running in this directory as ${inst.user}` : "instance already exists";
+    return new HttpError(409, msg, { instance: inst });
+  }
+
+  /** Writes the unit file of a new instance and starts the unit. The caller holds the in-flight mark of the id. */
+  private async createUnit(plan: StartPlan, addTrust: boolean | undefined): Promise<Instance> {
+    const { id, real, name, target, unitUser, settings } = plan;
+    const content = renderUnitOrRefuse(this.cfg, real, name, { runAs: target.runAs, settings });
+
+    // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
+    if (await this.fileExists(this.file(id))) throw await this.conflict(plan);
+    await this.ensureTrusted(target, real, addTrust);
+    await this.writeNewUnit(plan, content);
+    await this.enableNewUnit(id);
+
+    return {
+      id,
+      path: real,
+      name,
+      settings: parseUnitSettings(content),
+      ...(unitUser ? { user: unitUser } : {}),
+      ...(await this.show(id)),
+    };
+  }
+
+  private fileExists(file: string): Promise<boolean> {
+    return access(file).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  /** Makes sure that the folder is trusted for the user, or throws 428 when it is not and `addTrust` is not set. */
+  private async ensureTrusted(target: Target, real: string, addTrust: boolean | undefined): Promise<void> {
+    const isTrusted = await this.trust.checker(target.runAs.home);
+    if (isTrusted(real)) return;
+
+    if (!addTrust) {
+      throw new HttpError(428, `folder is not trusted for ${target.runAs.user}`, {
+        code: "untrusted",
+        user: target.runAs.user,
+        path: real,
+      });
+    }
+
+    const { uid, gid } = await this.trustIds(target);
+    // The trust is kept on purpose if a later step fails: the person asked to trust this folder.
+    await this.trust.add({ home: target.runAs.home, uid, gid }, real);
+  }
+
+  private async writeNewUnit(plan: StartPlan, content: string): Promise<void> {
+    await mkdir(this.cfg.unitDir, { recursive: true });
+
+    try {
+      await writeFile(this.file(plan.id), content, { flag: "wx", mode: 0o644 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw await this.conflict(plan);
+      throw error;
+    }
+  }
+
+  /** Reloads systemd and enables the new unit. When that fails, the unit file goes away again. */
+  private async enableNewUnit(id: string): Promise<void> {
+    const unit = unitName(id);
+    await this.sysctl(["daemon-reload"]);
+    const runResult = await this.sysctl(["enable", "--now", unit]);
+    if (runResult.code === 0) return;
+    await this.sysctl(["disable", unit]); // best effort: undo a partial enable
+    await unlink(this.file(id)).catch(() => {});
+    await this.sysctl(["daemon-reload"]);
+    throw new HttpError(500, `failed to start ${unit}: ${runResult.stderr.trim()}`);
   }
 
   async stop(id: string): Promise<void> {
@@ -812,84 +925,39 @@ export class LinuxInstances implements Instances {
     this.inflight.set(id, undefined);
 
     try {
-      if (!isValidPatch(patch)) throw new HttpError(400, "invalid settings");
-      const file = this.file(id);
-      let old: string;
-
-      try {
-        old = await readFile(file, "utf8");
-      } catch {
-        throw new HttpError(404, "instance not found");
-      }
-
-      const managed = parseManaged(old);
-      if (!managed) throw new HttpError(404, "instance not found");
-      const previous = parseUnitSettings(old);
-      const next: InstanceSettings = { ...previous, ...definedFields(patch) };
-      // Nothing changes, so there is nothing to apply later: the answer is applied true.
-      if (sameSettings(previous, next))
-        return { instance: await this.describeManaged(id, old), previous, applied: true };
-      await this.checkWorktree(patch, managed.path);
-      const target = await this.target(parseUnitUser(old) ?? undefined);
-      let content: string;
-
-      try {
-        content = renderUnit(this.cfg, managed.path, nameFromUnit(old), target.runAs, next);
-      } catch (error) {
-        throw new HttpError(400, error instanceof Error ? error.message : "invalid unit");
-      }
-
-      const unit = unitName(id);
-      const paused = await this.isPaused(id);
-
-      try {
-        await this.replaceFile(file, content);
-      } catch (error) {
-        throw new HttpError(500, `failed to write ${unit}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-
-      let failure: { code: "settings_refused" | "settings_failed"; reason: string } | undefined;
-      const reload = await this.sysctl(["daemon-reload"]);
-      // A paused instance is not restarted. The new settings apply when the user resumes it.
-      const runResult = reload.code === 0 && !paused ? await this.sysctl(["restart", unit]) : reload;
-
-      if (runResult.code !== 0) {
-        const what = reload.code !== 0 ? "daemon-reload failed" : `failed to restart ${unit}`;
-        failure = { code: "settings_failed", reason: `${what}: ${runResult.stderr.trim()}` };
-      } else if (!paused) {
-        const settled = await waitSettled(() => this.probe(id), {
-          timeoutMs: SETTLE_MS,
-          intervalMs: PROBE_INTERVAL_MS,
-          sleep: this.sleep,
-        });
-        if (settled !== "ok")
-          failure = {
-            code: settled === "refused" ? "settings_refused" : "settings_failed",
-            reason: settleReason(settled),
-          };
-      }
-
-      if (!failure) return { instance: await this.describeManaged(id, content), previous, applied: !paused };
-
-      // Undo: the old bytes go back, and the unit restarts with them.
-      const undoFailed = (why: string) =>
-        new HttpError(500, `${failure.reason}. The undo also failed: ${why}`, { code: "undo_failed" });
-
-      try {
-        await this.replaceFile(file, old);
-      } catch (error) {
-        throw undoFailed(`failed to write ${unit}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-
-      const reload2 = await this.sysctl(["daemon-reload"]);
-      if (reload2.code !== 0) throw undoFailed(`daemon-reload failed: ${reload2.stderr.trim()}`);
-      const r2 = paused ? reload2 : await this.sysctl(["restart", unit]);
-      if (r2.code !== 0) throw undoFailed(`failed to restart ${unit}: ${r2.stderr.trim()}`);
-      throw new HttpError(409, failure.reason, { code: failure.code, settings: previous });
+      return await this.changeSettings(id, patch);
     } finally {
       this.inflight.delete(id);
       release();
     }
+  }
+
+  /** The change of one instance. The caller holds the change lock and the in-flight mark of the id. */
+  private async changeSettings(id: string, patch: SettingsPatch): Promise<UpdateResult> {
+    if (!isValidPatch(patch)) throw new HttpError(400, "invalid settings");
+    const { content: old, managed } = await this.readManagedUnit(id);
+    const previous = parseUnitSettings(old);
+    const next: InstanceSettings = { ...previous, ...definedFields(patch) };
+    // Nothing changes, so there is nothing to apply later: the answer is applied true.
+    if (sameSettings(previous, next)) return { instance: await this.describeManaged(id, old), previous, applied: true };
+    await this.checkWorktree(patch, managed.path);
+    const target = await this.target(parseUnitUser(old) ?? undefined);
+    const content = renderUnitOrRefuse(this.cfg, managed.path, nameFromUnit(old), {
+      runAs: target.runAs,
+      settings: next,
+    });
+    const paused = await this.isPaused(id);
+    await new UnitReplacement(this.unitControl(), id, this.file(id)).replace({ content, old, paused, previous });
+    return { instance: await this.describeManaged(id, content), previous, applied: !paused };
+  }
+
+  private unitControl(): UnitControl {
+    return {
+      systemctl: (args) => this.sysctl(args),
+      replaceFile: (file, content) => this.replaceFile(file, content),
+      probe: (id) => this.probe(id),
+      sleep: this.sleep,
+    };
   }
 
   private async change(id: string, args: string[], verb: string): Promise<void> {

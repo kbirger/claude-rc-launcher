@@ -4,10 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { parseConfig } from "../../server/src/config/parse";
 import { LINUX_CONFIG_DEFAULTS } from "../../server/src/platform/linux/config";
-import { saveCreds } from "../src/creds";
+import type { Flags } from "../src/args";
+import { ExitError, saveCreds } from "../src/creds";
 import { main } from "../src/index";
 import type { Env } from "../src/index";
-import { realNodeFs, renderNodeConfig } from "../src/nodecmd";
+import { nodeFlags, realNodeFs, renderNodeConfig, urlHost } from "../src/nodecmd";
 import type { NodeFs } from "../src/nodecmd";
 import { defined } from "./support";
 
@@ -379,5 +380,139 @@ describe("claude-rc node config", () => {
     expect(harness.err[0]).toContain("the hub is not ready");
     expect(harness.out).toHaveLength(0);
     expect(writes).toEqual([]);
+  });
+});
+
+describe("nodeFlags", () => {
+  const USAGE = "usage: test";
+
+  const failureOf = (flags: Flags, hubHost?: string): [number, string] => {
+    try {
+      nodeFlags(flags, USAGE, hubHost);
+    } catch (error) {
+      if (error instanceof ExitError) return [error.code, error.message];
+      throw error;
+    }
+
+    return [0, "no error"];
+  };
+
+  test("--listen is required", () => {
+    expect(failureOf({})).toEqual([1, `--listen is required: the private address this node binds. ${USAGE}`]);
+    expect(failureOf({ listen: "" })).toEqual([
+      1,
+      `--listen is required: the private address this node binds. ${USAGE}`,
+    ]);
+  });
+
+  test("a name that is not a DNS name or an IP address is refused", () => {
+    const text = (bad: string) =>
+      `--names has an invalid name: ${JSON.stringify(bad)}. Names are DNS names or IP addresses, separated by commas without spaces`;
+    expect(failureOf({ listen: "10.0.0.9", names: "ok.lan,bad name" })).toEqual([1, text("bad name")]);
+    expect(failureOf({ listen: "10.0.0.9", names: "-lead.lan" })).toEqual([1, text("-lead.lan")]);
+    expect(failureOf({ listen: "10.0.0.9", names: "trail-" })).toEqual([1, text("trail-")]);
+  });
+
+  test("the names are split on commas, trimmed, and empty parts are dropped", () => {
+    expect(nodeFlags({ listen: "pi.lan", names: " a.lan , ,b.lan,, " }, USAGE).names).toEqual(["a.lan", "b.lan"]);
+  });
+
+  test("the listen address is added when it is an IP that is missing, and not when it is a wildcard or a name", () => {
+    expect(nodeFlags({ listen: "10.0.0.9" }, USAGE).names).toEqual(["10.0.0.9"]);
+    expect(nodeFlags({ listen: "10.0.0.9", names: "10.0.0.9,a.lan" }, USAGE).names).toEqual(["10.0.0.9", "a.lan"]);
+    expect(nodeFlags({ listen: "fe80::1" }, USAGE).names).toEqual(["fe80::1"]);
+    expect(nodeFlags({ listen: "0.0.0.0", names: "a.lan" }, USAGE).names).toEqual(["a.lan"]);
+    expect(nodeFlags({ listen: "::", names: "a.lan" }, USAGE).names).toEqual(["a.lan"]);
+    expect(nodeFlags({ listen: "pi.lan", names: "pi.lan" }, USAGE).names).toEqual(["pi.lan"]);
+  });
+
+  test("the host of --url is added when it is valid and not listed, whatever its case", () => {
+    expect(nodeFlags({ listen: "10.0.0.9" }, USAGE, "node.lan").names).toEqual(["10.0.0.9", "node.lan"]);
+    expect(nodeFlags({ listen: "10.0.0.9", names: "Node.LAN" }, USAGE, "node.lan").names).toEqual([
+      "Node.LAN",
+      "10.0.0.9",
+    ]);
+    expect(nodeFlags({ listen: "10.0.0.9" }, USAGE, "10.0.0.9").names).toEqual(["10.0.0.9"]);
+    expect(nodeFlags({ listen: "10.0.0.9" }, USAGE, "bad host").names).toEqual(["10.0.0.9"]);
+    expect(nodeFlags({ listen: "0.0.0.0" }, USAGE, "node.lan").names).toEqual(["node.lan"]);
+  });
+
+  test("a listen address that is not an IP needs a name", () => {
+    expect(failureOf({ listen: "pi.lan" })).toEqual([
+      1,
+      `--names is required when --listen is not an IP address: the DNS names and IP addresses of THIS node that the hub will use in --url. ${USAGE}`,
+    ]);
+  });
+
+  test("the port is 8443 by default, and must be a whole number from 1 to 65535", () => {
+    expect(nodeFlags({ listen: "10.0.0.9" }, USAGE).port).toBe(8443);
+    expect(nodeFlags({ listen: "10.0.0.9", port: "1" }, USAGE).port).toBe(1);
+    expect(nodeFlags({ listen: "10.0.0.9", port: "65535" }, USAGE).port).toBe(65535);
+    const text: [number, string] = [1, "--port must be a number from 1 to 65535"];
+    for (const port of ["0", "65536", "x", "80.5", "", "-1"])
+      expect(failureOf({ listen: "10.0.0.9", port })).toEqual(text);
+  });
+
+  test("the roots are split on commas and must be absolute", () => {
+    expect(nodeFlags({ listen: "10.0.0.9", roots: " /a , /b ,," }, USAGE).roots).toEqual(["/a", "/b"]);
+    expect(nodeFlags({ listen: "10.0.0.9", roots: "C:\\work,D:/x" }, USAGE).roots).toEqual(["C:\\work", "D:/x"]);
+    expect(failureOf({ listen: "10.0.0.9", roots: "/a,rel/b" })).toEqual([
+      1,
+      "--roots entries must be absolute paths: rel/b",
+    ]);
+  });
+
+  test("empty roots, no service user and no name are left out", () => {
+    const result = nodeFlags({ listen: "10.0.0.9", roots: " , " }, USAGE);
+    expect(Object.keys(result).sort()).toEqual(["listen", "names", "port"]);
+    expect(nodeFlags({ listen: "10.0.0.9", name: "" }, USAGE)).not.toHaveProperty("name");
+  });
+
+  test("the service user must be a valid user name", () => {
+    expect(nodeFlags({ listen: "10.0.0.9", "service-user": "dev_1-x" }, USAGE).serviceUser).toBe("dev_1-x");
+    for (const user of ["Dev", "1dev", "a b", "x".repeat(33)])
+      expect(failureOf({ listen: "10.0.0.9", "service-user": user })).toEqual([
+        1,
+        `--service-user is not a valid user name: ${user}`,
+      ]);
+  });
+
+  test("a full set of flags gives every field", () => {
+    const flags: Flags = {
+      listen: "10.0.0.9",
+      port: "9000",
+      names: "a.lan",
+      roots: "/srv",
+      name: "pi",
+      "service-user": "dev",
+    };
+    expect(nodeFlags(flags, USAGE)).toEqual({
+      listen: "10.0.0.9",
+      port: 9000,
+      names: ["a.lan", "10.0.0.9"],
+      roots: ["/srv"],
+      name: "pi",
+      serviceUser: "dev",
+    });
+  });
+
+  test("the checks run in the order of the usage text", () => {
+    const flags: Flags = { listen: "pi.lan", names: "bad name", port: "0", roots: "rel", "service-user": "Dev" };
+    expect(failureOf(flags)[1]).toStartWith("--names has an invalid name");
+    expect(failureOf({ ...flags, names: "a.lan" })[1]).toBe("--port must be a number from 1 to 65535");
+    expect(failureOf({ ...flags, names: "a.lan", port: "1" })[1]).toBe("--roots entries must be absolute paths: rel");
+    expect(failureOf({ ...flags, names: "a.lan", port: "1", roots: "/a" })[1]).toBe(
+      "--service-user is not a valid user name: Dev",
+    );
+  });
+});
+
+describe("urlHost", () => {
+  test("it gives the host without IPv6 brackets, and nothing for a value that is not a URL", () => {
+    expect(urlHost("https://node.lan:8443")).toBe("node.lan");
+    expect(urlHost("https://[fe80::1]:8443")).toBe("fe80::1");
+    expect(urlHost("not a url")).toBeUndefined();
+    expect(urlHost("")).toBeUndefined();
+    expect(urlHost(undefined)).toBeUndefined();
   });
 });

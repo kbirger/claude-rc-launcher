@@ -17,8 +17,11 @@ import { createHostClient, hubAuthorizer, secretAuthorizer } from "./hosts/clien
 import type { Authorizer, HostClient } from "./hosts/client";
 import { HostRegistry } from "./hosts/HostRegistry";
 import { NodeEvents } from "./hosts/NodeEvents";
+import { NodeInstanceLister } from "./hosts/NodeInstanceLister";
 import { createNodeWatchers } from "./hosts/nodewatcher";
+import { PresenceBroadcaster } from "./hosts/PresenceBroadcaster";
 import { HubInstanceFeed } from "./instances";
+import type { DirOwner, Instances } from "./instances";
 import { instanceCloner } from "./instances/cloner";
 import { refreshDaemonUnits } from "./instances/daemonrefresh";
 import type { PlatformDriver } from "./platform/driver";
@@ -37,6 +40,7 @@ import type { Presence } from "./shared/presence";
 import { stopServer } from "./shared/sse";
 import { VERSION } from "./shared/version";
 import { createLocalSsh, localHostClient } from "./ssh/api/local";
+import type { LocalSsh } from "./ssh/api/local";
 import { GrantStore } from "./ssh/hub/GrantStore";
 import { defaultRunner } from "./ssh/hub/maintenance";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "./ssh/hub/notify";
@@ -47,7 +51,7 @@ import { TargetStore } from "./ssh/TargetStore";
 import { sudoLocalRouter } from "./sudo/api/local";
 import { sudoDiscover, sudoExchange } from "./sudo/hub/openid";
 import { SudoService } from "./sudo/hub/SudoService";
-import type { UpdateHooks } from "./updates";
+import type { Updater, UpdateHooks } from "./updates";
 import { updateJournal } from "./updates/journal";
 import { createLatestRelease } from "./updates/latest";
 import { createReleaseList } from "./updates/releaselist";
@@ -177,40 +181,48 @@ export function stepWriter(record: UpdateRecord): (host: string, value: StepEven
   };
 }
 
-export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: number; stop(): void }> {
-  if (cfg.mode !== "hub") throw new Error("startHub needs mode = hub");
-  const hubKey = await loadOrCreateHubKey(cfg.stateDir);
-  console.log(`hub key ${hubKey.kid} public_key=${hubKey.publicKey}`);
-  const files = await loadWebFiles();
-  if (!files.has("/index.html"))
-    console.warn("warning: web UI not built (no embedded files and no web/dist); API only");
+const audit = (line: string): void => {
+  console.log(line);
+};
 
-  if (cfg.userAuth?.mode === "oidc" && cfg.userAuth.oidc.issuer.startsWith("http:")) {
-    console.warn(
-      "warning: user_auth.oidc.issuer uses plain http; ID tokens are not signature-verified, so a network attacker could forge logins. Use https in production.",
-    );
-  }
+const consoleLine = (line: string, level: "log" | "warn" | "error"): void => {
+  console[level](line);
+};
 
-  const { driver } = deps;
-  const dirOwner = await driver.dirOwner();
-  const instances = driver.instances;
-  const userAuth = buildUserAuth(cfg, deps);
-  // Forwarded headers are not consulted: the secure-cookie decision comes from public_url (https: => Secure).
-  const makeClient = (hostConfig: HostConfig): HostClient =>
-    createHostClient(hostConfig, authorizerFor(hostConfig, hubKey));
-  const cli = buildCliDeps(cfg, deps, makeClient, [hubKey.publicKey]);
-  const hosts = await HostRegistry.load({
-    stateDir: cfg.stateDir,
-    hosts: cfg.hosts,
-    clients: buildHostClients(cfg, hubKey),
-    makeClient,
+/** The parts of the hub that keep, run and report updates. */
+interface HubUpdates {
+  updateLog: UpdateLog;
+  update: Updater;
+  latest: ReturnType<typeof createLatestRelease>;
+  releaseList: ReturnType<typeof createReleaseList>;
+  record: UpdateRecord;
+  history: UpdateHistory;
+  writeStep: (host: string, value: StepEvent) => void;
+}
+
+/** Both listeners come before `reconcileHub`, so that the settle of a hub update after its restart is also journaled and kept. */
+function listenToUpdateOutcomes(record: UpdateRecord, history: UpdateHistory, updateLog: UpdateLog): void {
+  record.onChange(
+    updateJournal((line, level) => {
+      console[level](line);
+    }),
+  );
+  record.onChange((updateEntry) => {
+    if (updateEntry.status === "running") return;
+    history.add(updateEntry, updateLog.get(updateEntry.host)).catch((err: unknown) => {
+      console.error(`cannot write the update history: ${err instanceof Error ? err.message : String(err)}`);
+    });
   });
+}
+
+async function composeUpdates(cfg: Config, driver: PlatformDriver): Promise<HubUpdates> {
   const updateLog = new UpdateLog();
 
   // Written once the record is loaded; the hooks of the hub's own updater only run after the server starts.
   let writeStep: (host: string, value: StepEvent) => void = () => {};
 
-  const localHooks: UpdateHooks = {
+  // One updater for the process: it holds the lock that refuses a second update while one runs.
+  const update = driver.updater({
     onStep: (event) => {
       if (event.step === "downloading") updateLog.clear("local");
       writeStep("local", event);
@@ -218,10 +230,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     onLog: (line) => {
       updateLog.add("local", line);
     },
-  };
-  // One updater for the process: it holds the lock that refuses a second update while one runs.
-  const update = driver.updater(localHooks);
-  const cloner = instanceCloner(cfg, instances, driver.identityFor);
+  });
   const latest = createLatestRelease({
     fetch: globalThis.fetch,
     onError: (item) => {
@@ -238,189 +247,260 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
   });
   const record = await UpdateRecord.load({ stateDir: cfg.stateDir });
   const history = await UpdateHistory.load({ stateDir: cfg.stateDir });
-  // Both listeners come before `reconcileHub`, so that the settle of a hub update after its restart is also journaled and kept.
-  record.onChange(
-    updateJournal((line, level) => {
-      console[level](line);
-    }),
-  );
-  record.onChange((updateEntry) => {
-    if (updateEntry.status === "running") return;
-    history.add(updateEntry, updateLog.get(updateEntry.host)).catch((err: unknown) => {
-      console.error(`cannot write the update history: ${err instanceof Error ? err.message : String(err)}`);
-    });
-  });
+  listenToUpdateOutcomes(record, history, updateLog);
   // A hub update that restarted this process is settled before the first request.
   await record.reconcileHub(VERSION);
   await record.markStaleRunning();
   writeStep = stepWriter(record);
-  const presenceSubs = new Set<(presence: Presence) => void>();
-  const logPresence = presenceLogger((line, level) => {
-    console[level](line);
-  });
-  // `list` reads `watchers` only when it is called, after the watchers exist.
-  const presence = {
-    list: () => watchers.presence(),
-    onChange: (fn: (presence: Presence) => void) => (presenceSubs.add(fn), () => void presenceSubs.delete(fn)),
-  };
+  return { updateLog, update, latest, releaseList, record, history, writeStep };
+}
+
+/** The sessions of the hub: one catalog, one started index and one store, and the instance feed. */
+interface HubSessions {
+  catalog: ReturnType<typeof sessionCatalogFor>;
+  store: SessionsStore;
+  index: SessionIndex;
+  feed: HubInstanceFeed;
+}
+
+function composeSessions(
+  cfg: Config,
+  instances: Instances,
+  hosts: HostRegistry,
+  presence: PresenceBroadcaster,
+): HubSessions {
   // One catalog, one started index and one store for the whole hub. The index feeds the store before it starts.
-  const sessionCatalog = sessionCatalogFor(cfg);
+  const catalog = sessionCatalogFor(cfg);
   const store = new SessionsStore({ localName: cfg.name, registry: hosts, presence });
-  const sessionIndex = new SessionIndex({ instances, catalog: sessionCatalog });
-  sessionIndex.subscribe((event) => {
+  const index = new SessionIndex({ instances, catalog });
+  index.subscribe((event) => {
     store.set("local", event);
   });
-  sessionIndex.start();
-  const instanceFeed = new HubInstanceFeed({
+  index.start();
+  const feed = new HubInstanceFeed({
     localName: cfg.name,
     registry: hosts,
     presence,
     instances,
     background: new BackgroundSessions(instances),
   });
-  // SSH delegation. The grant store ends grants through the service, and the service needs the store: the hook is set
-  // right after both exist. No grant can end before that, because a grant starts only from a request of a node.
-  const sshDir = path.join(cfg.stateDir, "ssh");
-  const sshKeys = new SshKeyStore(path.join(sshDir, "keys.json"));
-  const sshTargets = new TargetStore(path.join(sshDir, "targets.json"));
+  return { catalog, store, index, feed };
+}
 
-  const push = new PushService({
-    dir: path.join(cfg.stateDir, "push"),
-    subject: cfg.publicUrl,
-    audit: (line) => {
-      console.log(line);
-    },
-  });
+function createPush(cfg: Config): PushService {
+  return new PushService({ dir: path.join(cfg.stateDir, "push"), subject: cfg.publicUrl, audit });
+}
 
-  const sshAudit = (line: string) => {
-    console.log(line);
-  };
+/** The host `local` has the SSH wiring of a node, in this process: no network and no node authentication in between. */
+interface LocalBroker {
+  events: NodeEvents;
+  ssh: LocalSsh;
+}
 
-  // The host `local` has the SSH wiring of a node, in this process: no network and no node authentication in between.
-  const localEvents = new NodeEvents();
-  const localSsh = createLocalSsh({
-    nodeSsh: driver.ssh,
+function createLocalBroker(cfg: Config, deps: HubDeps, instances: Instances): LocalBroker {
+  const events = new NodeEvents();
+
+  const ssh = createLocalSsh({
+    nodeSsh: deps.driver.ssh,
     cfg,
     instances,
-    events: localEvents,
+    events,
     ...(deps.sshDir ? { dir: deps.sshDir } : {}),
     ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
     onError,
   });
+  return { events, ssh };
+}
 
-  const sshHook: { service?: SshService } = {};
-  const sshGrants = new GrantStore({
-    audit: sshAudit,
-    onEnd: (grant) => sshHook.service?.onGrantEnd(grant),
-    onLeavePending: (grant) => sshHook.service?.onGrantLeavePending(grant),
+/** What the SSH and sudo services need to find an instance by id, and to reach the host `local`. */
+interface ServiceWiring {
+  cfg: Config;
+  hosts: HostRegistry;
+  push: PushService;
+  broker: LocalBroker;
+  lister: NodeInstanceLister;
+}
+
+/** SSH delegation. `stop` ends every grant, because the grant store holds unlocked keys. */
+interface HubSsh {
+  service: SshService;
+  keys: SshKeyStore;
+  targets: TargetStore;
+  grants: GrantStore;
+  stop(): void;
+}
+
+/** The events of the local broker go straight to the service, as the events of a node stream do (`type` is the name). */
+function forwardLocalSshEvents(broker: LocalBroker, service: SshService): () => void {
+  if (!broker.ssh.client) return () => {};
+
+  return broker.events.subscribe((event) => {
+    const { type, ...data } = event;
+    if (type === "ssh.request" || type === "ssh.sign" || type === "ssh.instance-off")
+      service.onNodeEvent(LOCAL_HOST, type, data);
   });
-  const ssh = new SshService({
-    keys: sshKeys,
-    targets: sshTargets,
-    grants: sshGrants,
-    client: (hostId) => sshHostClient(hostId, localSsh.client, (id) => hosts.get(id)?.client),
-    audit: sshAudit,
-    // A maintenance grant runs `ssh` on the hub machine through the grant files of the host `local`.
-    runSsh: defaultRunner,
-    hasSsh: () => Bun.which("ssh") !== null,
-    localReady: () => localSsh.client !== undefined,
-    notifyClose: (grant) => void push.send(closeMessage(grant)),
+}
+
+/** The pushes of the SSH service: a maintenance grant, and a request that waits for approval. */
+function sshNotifiers(push: PushService, grants: GrantStore, lister: NodeInstanceLister) {
+  const isPending = (grantId: string) => grants.get(grantId)?.state === "pending";
+
+  return {
     notifyMaintenance: createMaintenanceNotifier({
       send: (message) => push.send(message),
-      isPending: (grantId) => sshGrants.get(grantId)?.state === "pending",
+      isPending,
       onError: (text) => {
-        sshAudit(`push notify: maintenance send failed: ${logToken(text)}`);
+        audit(`push notify: maintenance send failed: ${logToken(text)}`);
       },
     }),
     notify: createRequestNotifier({
       send: (message) => push.send(message),
-      isPending: (grantId) => sshGrants.get(grantId)?.state === "pending",
-      listInstances: (nodeId) => {
-        if (nodeId === LOCAL_HOST) return localSsh.instances.list();
-        const client = hosts.get(nodeId)?.client;
-        if (!client) return undefined;
-        return client.call("GET", "/api/instances", { timeoutMs: 3000 }).then((reply) => {
-          if (reply.status < 200 || reply.status >= 300 || !Array.isArray(reply.body)) return [];
-          return reply.body as { id: string; name: string }[];
-        });
-      },
+      isPending,
+      listInstances: (nodeId) => lister.list(nodeId),
       onError: (text) => {
-        sshAudit(`push notify: name lookup failed: ${logToken(text)}`);
+        audit(`push notify: name lookup failed: ${logToken(text)}`);
       },
     }),
+  };
+}
+
+function composeSsh(wiring: ServiceWiring): HubSsh {
+  const { cfg, hosts, push, broker, lister } = wiring;
+  const sshDir = path.join(cfg.stateDir, "ssh");
+  const keys = new SshKeyStore(path.join(sshDir, "keys.json"));
+  const targets = new TargetStore(path.join(sshDir, "targets.json"));
+  // The grant store ends grants through the service, and the service needs the store: the hook is set right after both
+  // exist. No grant can end before that, because a grant starts only from a request of a node.
+  const hook: { service?: SshService } = {};
+
+  const grants = new GrantStore({
+    audit,
+    onEnd: (grant) => hook.service?.onGrantEnd(grant),
+    onLeavePending: (grant) => hook.service?.onGrantLeavePending(grant),
   });
-  sshHook.service = ssh;
 
-  // The events of the local broker go straight to the service, as the events of a node stream do (`type` is the name).
-  const offLocalSsh = localSsh.client
-    ? localEvents.subscribe((event) => {
-        const { type, ...data } = event;
-        if (type === "ssh.request" || type === "ssh.sign" || type === "ssh.instance-off")
-          ssh.onNodeEvent(LOCAL_HOST, type, data);
-      })
-    : () => {};
+  const service = new SshService({
+    keys,
+    targets,
+    grants,
+    client: (hostId) => sshHostClient(hostId, broker.ssh.client, (id) => hosts.get(id)?.client),
+    audit,
+    // A maintenance grant runs `ssh` on the hub machine through the grant files of the host `local`.
+    runSsh: defaultRunner,
+    hasSsh: () => Bun.which("ssh") !== null,
+    localReady: () => broker.ssh.client !== undefined,
+    notifyClose: (grant) => void push.send(closeMessage(grant)),
+    ...sshNotifiers(push, grants, lister),
+  });
+  hook.service = service;
+  const offLocalEvents = forwardLocalSshEvents(broker, service);
 
-  // Sudo approval. It needs the `[sudo]` table and `public_url` for the redirect. Without them every request is refused.
-  const sudoLocal = localSsh.sudo ? localHostClient(sudoLocalRouter(localSsh.sudo, onError)) : undefined;
-  const sudoOn = cfg.sudo !== undefined && cfg.publicUrl !== "";
-  const sudo = new SudoService({
-    ...(cfg.sudo && sudoOn
-      ? {
-          oidc: {
-            redirectUri: `${cfg.publicUrl.replace(/\/+$/, "")}/sudo/callback`,
-            discover: sudoDiscover(cfg.sudo),
-            exchange: sudoExchange,
-          },
-        }
-      : {}),
-    client: (hostId) => sshHostClient(hostId, sudoLocal, (id) => hosts.get(id)?.client),
-    names: async (nodeId, instanceId) => {
-      const node = nodeId === LOCAL_HOST ? cfg.name : (hosts.get(nodeId)?.host.name ?? nodeId);
-      let list: { id: string; name: string }[] = [];
-
-      if (nodeId === LOCAL_HOST) {
-        list = await localSsh.instances.list();
-      } else {
-        const reply = await hosts.get(nodeId)?.client.call("GET", "/api/instances", { timeoutMs: 3000 });
-        if (reply && reply.status >= 200 && reply.status < 300 && Array.isArray(reply.body))
-          list = reply.body as { id: string; name: string }[];
-      }
-
-      return { node, instance: list.find((item) => item.id === instanceId)?.name ?? instanceId };
+  return {
+    service,
+    keys,
+    targets,
+    grants,
+    stop: () => {
+      // The grant store holds unlocked keys: end every grant, so that the keys are destroyed.
+      grants.endWhere(() => true, "hub-restart");
+      offLocalEvents();
     },
+  };
+}
+
+/** Sudo approval. It needs the `[sudo]` table and `public_url` for the redirect. Without them every request is refused. */
+function sudoEnabled(cfg: Config): boolean {
+  return cfg.sudo !== undefined && cfg.publicUrl !== "";
+}
+
+function sudoOidcOptions(cfg: Config): Pick<ConstructorParameters<typeof SudoService>[0], "oidc"> {
+  if (!cfg.sudo || !sudoEnabled(cfg)) return {};
+
+  return {
+    oidc: {
+      redirectUri: `${cfg.publicUrl.replace(/\/+$/, "")}/sudo/callback`,
+      discover: sudoDiscover(cfg.sudo),
+      exchange: sudoExchange,
+    },
+  };
+}
+
+/** The node and the instance name that a sudo page shows. An unknown node or instance shows its id. */
+function sudoNames(cfg: Config, hosts: HostRegistry, lister: NodeInstanceLister) {
+  return async (nodeId: string, instanceId: string) => {
+    const node = nodeId === LOCAL_HOST ? cfg.name : (hosts.get(nodeId)?.host.name ?? nodeId);
+    const list = (await lister.list(nodeId)) ?? [];
+    return { node, instance: list.find((item) => item.id === instanceId)?.name ?? instanceId };
+  };
+}
+
+interface HubSudo {
+  service: SudoService;
+  stop(): void;
+}
+
+function composeSudo(wiring: ServiceWiring): HubSudo {
+  const { cfg, hosts, push, broker, lister } = wiring;
+  const local = broker.ssh.sudo ? localHostClient(sudoLocalRouter(broker.ssh.sudo, onError)) : undefined;
+
+  const service = new SudoService({
+    ...sudoOidcOptions(cfg),
+    client: (hostId) => sshHostClient(hostId, local, (id) => hosts.get(id)?.client),
+    names: sudoNames(cfg, hosts, lister),
     push: (message) => push.send(message),
-    audit: sshAudit,
+    audit,
   });
 
   // The events of the local broker go straight to the service, as the events of a node stream do.
-  const offLocalSudo = localSsh.sudo
-    ? localEvents.subscribe((event) => {
+  const offLocalEvents = broker.ssh.sudo
+    ? broker.events.subscribe((event) => {
         const { type, ...data } = event;
         // Every `sudo.` event, as the node watcher forwards them. The service ignores a name that it does not know.
-        if (type.startsWith("sudo.")) sudo.onNodeEvent(LOCAL_HOST, type, data);
+        if (type.startsWith("sudo.")) service.onNodeEvent(LOCAL_HOST, type, data);
       })
     : () => {};
 
-  const watchers = createNodeWatchers({
-    registry: hosts,
-    log: updateLog,
-    onPresence: (item) => {
-      logPresence(item);
-
-      for (const fn of [...presenceSubs]) {
-        try {
-          fn(item);
-        } catch {
-          // a broken subscriber must not stop the others
-        }
-      }
+  return {
+    service,
+    stop: () => {
+      // Every waiting request is rejected, so that no session waits for a hub that is gone.
+      service.stop();
+      offLocalEvents();
     },
-    onStep: writeStep,
+  };
+}
+
+/** Tells the SSH service that a node is online. A failure is audited, never thrown. */
+function announceOnline(ssh: SshService, host: string): void {
+  ssh.onNodeOnline(host).catch((error: unknown) => {
+    audit(`audit ssh event=online node=${logToken(host)} failed=${logToken(String(error))}`);
+  });
+}
+
+/** Sends what each node reports on its event stream to the part of the hub that uses it. */
+function composeWatchers(options: {
+  hosts: HostRegistry;
+  updates: HubUpdates;
+  presence: PresenceBroadcaster;
+  sessions: HubSessions;
+  ssh: SshService;
+  sudo: SudoService;
+  watcher: HubDeps["watcher"];
+}) {
+  const { hosts, updates, presence, sessions, ssh, sudo, watcher } = options;
+
+  return createNodeWatchers({
+    registry: hosts,
+    log: updates.updateLog,
+    onPresence: (item) => {
+      presence.publish(item);
+    },
+    onStep: updates.writeStep,
     onSessions: (host, payload) => {
-      store.set(host, payload);
+      sessions.store.set(host, payload);
     },
     onInstances: (host, payload) => {
-      instanceFeed.set(host, payload);
+      sessions.feed.set(host, payload);
     },
     onSsh: (host, event, data) => {
       ssh.onNodeEvent(host, event, data);
@@ -429,9 +509,7 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
       sudo.onNodeEvent(host, event, data);
     },
     onOnline: (host) => {
-      ssh.onNodeOnline(host).catch((error: unknown) => {
-        sshAudit(`audit ssh event=online node=${logToken(host)} failed=${logToken(String(error))}`);
-      });
+      announceOnline(ssh, host);
     },
     onOffline: (host) => {
       ssh.onNodeOffline(host);
@@ -441,66 +519,243 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
       ssh.onNodeRemoved(host);
       sudo.onNodeOffline(host);
     },
-    ...(deps.watcher?.sleep ? { sleep: deps.watcher.sleep } : {}),
-    ...(deps.watcher?.random ? { random: deps.watcher.random } : {}),
+    ...(watcher?.sleep ? { sleep: watcher.sleep } : {}),
+    ...(watcher?.random ? { random: watcher.random } : {}),
   });
-  // One beat loop for the hub, built here so that stop() can end it: a stream still open at stop keeps it running.
-  const timerOptions = deps.watchTimers ? { timers: deps.watchTimers } : {};
-  const watch = new WatchFlag({ target: sessionIndex, ...timerOptions });
-  const beatLoop = createBeatLoop({ registry: hosts, presence, local: watch, ...timerOptions });
-  // The restarting state of a node ends at once when its update entry settles without a new version.
-  const offRecord = record.onChange((updateEntry) => {
+}
+
+/** The restarting state of a node ends at once when its update entry settles without a new version. */
+function endRestartingOnSettle(record: UpdateRecord, watchers: ReturnType<typeof composeWatchers>): () => void {
+  return record.onChange((updateEntry) => {
     if (updateEntry.host !== "local" && (updateEntry.status === "unknown" || updateEntry.status === "rolled back"))
       watchers.endRestarting(updateEntry.host);
   });
-  const { backgroundPlatform } = driver;
-  // stop() aborts it, so that the update tracker ends its waits for nodes.
-  const stopping = new AbortController();
-  const app = createApp({
-    cfg,
-    instances: localSsh.instances,
-    sshUsable: localSsh.sshUsable,
-    userAuth,
-    staticHandler: staticHandler(files),
-    dirOwner,
+}
+
+/** One beat loop for the hub, built here so that stop() can end it: a stream still open at stop keeps it running. */
+function composeBeat(
+  hosts: HostRegistry,
+  presence: PresenceBroadcaster,
+  sessions: HubSessions,
+  watchTimers: Timers | undefined,
+) {
+  const timerOptions = watchTimers ? { timers: watchTimers } : {};
+  const watch = new WatchFlag({ target: sessions.index, ...timerOptions });
+  const beatLoop = createBeatLoop({ registry: hosts, presence, local: watch, ...timerOptions });
+  return { watch, beatLoop };
+}
+
+/** What the hub knows before the parts that run: its web files, its login, its clients of the nodes and its hosts. */
+interface HubBase {
+  files: Awaited<ReturnType<typeof loadWebFiles>>;
+  dirOwner: DirOwner | undefined;
+  userAuth: UserAuthStrategy;
+  cli: CliDeps | undefined;
+  hosts: HostRegistry;
+  /** Built here, before anything runs, because it throws when the driver can run commands as a user but cannot trust a folder. */
+  cloner: ReturnType<typeof instanceCloner>;
+}
+
+async function loadHubWebFiles() {
+  const files = await loadWebFiles();
+
+  if (!files.has("/index.html"))
+    console.warn("warning: web UI not built (no embedded files and no web/dist); API only");
+  return files;
+}
+
+function warnOnPlainHttpIssuer(cfg: Config): void {
+  if (cfg.userAuth?.mode === "oidc" && cfg.userAuth.oidc.issuer.startsWith("http:")) {
+    console.warn(
+      "warning: user_auth.oidc.issuer uses plain http; ID tokens are not signature-verified, so a network attacker could forge logins. Use https in production.",
+    );
+  }
+}
+
+async function prepareHub(cfg: Config, deps: HubDeps): Promise<HubBase> {
+  const hubKey = await loadOrCreateHubKey(cfg.stateDir);
+  console.log(`hub key ${hubKey.kid} public_key=${hubKey.publicKey}`);
+  const files = await loadHubWebFiles();
+  warnOnPlainHttpIssuer(cfg);
+  const dirOwner = await deps.driver.dirOwner();
+  const userAuth = buildUserAuth(cfg, deps);
+  // Forwarded headers are not consulted: the secure-cookie decision comes from public_url (https: => Secure).
+  const makeClient = (hostConfig: HostConfig): HostClient =>
+    createHostClient(hostConfig, authorizerFor(hostConfig, hubKey));
+  const cli = buildCliDeps(cfg, deps, makeClient, [hubKey.publicKey]);
+
+  const hosts = await HostRegistry.load({
+    stateDir: cfg.stateDir,
+    hosts: cfg.hosts,
+    clients: buildHostClients(cfg, hubKey),
+    makeClient,
+  });
+  const cloner = instanceCloner(cfg, deps.driver.instances, deps.driver.identityFor);
+  return { files, dirOwner, userAuth, cli, hosts, cloner };
+}
+
+/** The parts of the hub that run: updates, sessions, push, SSH, sudo and the watchers of the nodes. */
+interface HubRuntime {
+  updates: HubUpdates;
+  presence: PresenceBroadcaster;
+  sessions: HubSessions;
+  push: PushService;
+  broker: LocalBroker;
+  ssh: HubSsh;
+  sudo: HubSudo;
+  watchers: ReturnType<typeof composeWatchers>;
+  watch: WatchFlag;
+  beatLoop: ReturnType<typeof createBeatLoop>;
+  offRecord: () => void;
+  /** stop() aborts it, so that the update tracker ends its waits for nodes. */
+  stopping: AbortController;
+}
+
+async function composeRuntime(cfg: Config, deps: HubDeps, hosts: HostRegistry): Promise<HubRuntime> {
+  const { driver } = deps;
+  const updates = await composeUpdates(cfg, driver);
+  const presence = new PresenceBroadcaster(presenceLogger(consoleLine));
+  const sessions = composeSessions(cfg, driver.instances, hosts, presence);
+  const push = createPush(cfg);
+  const broker = createLocalBroker(cfg, deps, driver.instances);
+  const lister = new NodeInstanceLister(hosts, () => broker.ssh.instances.list());
+  const ssh = composeSsh({ cfg, hosts, push, broker, lister });
+  const sudo = composeSudo({ cfg, hosts, push, broker, lister });
+  const watchers = composeWatchers({
     hosts,
-    update,
-    latest,
-    releaseList,
-    clientVersions: driver.clientVersions,
-    updates: record,
-    stopSignal: stopping.signal,
-    history,
-    updateLog,
+    updates,
     presence,
-    sessions: sessionCatalog,
-    sessionIndex,
-    sessionsStore: store,
-    beatLoop,
-    instanceFeed,
-    push,
-    sudo,
+    sessions,
+    ssh: ssh.service,
+    sudo: sudo.service,
+    watcher: deps.watcher,
+  });
+  presence.attach(watchers);
+  const { watch, beatLoop } = composeBeat(hosts, presence, sessions, deps.watchTimers);
+  const offRecord = endRestartingOnSettle(updates.record, watchers);
+  const stopping = new AbortController();
+  return { updates, presence, sessions, push, broker, ssh, sudo, watchers, watch, beatLoop, offRecord, stopping };
+}
+
+function createHubApp(cfg: Config, driver: PlatformDriver, base: HubBase, runtime: HubRuntime) {
+  const { updates, sessions, ssh, broker } = runtime;
+  const { cloner } = base;
+  const { backgroundPlatform } = driver;
+
+  return createApp({
+    cfg,
+    instances: broker.ssh.instances,
+    sshUsable: broker.ssh.sshUsable,
+    userAuth: base.userAuth,
+    staticHandler: staticHandler(base.files),
+    dirOwner: base.dirOwner,
+    hosts: base.hosts,
+    update: updates.update,
+    latest: updates.latest,
+    releaseList: updates.releaseList,
+    clientVersions: driver.clientVersions,
+    updates: updates.record,
+    stopSignal: runtime.stopping.signal,
+    history: updates.history,
+    updateLog: updates.updateLog,
+    presence: runtime.presence,
+    sessions: sessions.catalog,
+    sessionIndex: sessions.index,
+    sessionsStore: sessions.store,
+    beatLoop: runtime.beatLoop,
+    instanceFeed: sessions.feed,
+    push: runtime.push,
+    sudo: runtime.sudo.service,
     ssh: {
-      service: ssh,
-      keys: sshKeys,
-      targets: sshTargets,
-      grants: sshGrants,
-      ...(localSsh.client ? { local: true } : {}),
+      service: ssh.service,
+      keys: ssh.keys,
+      targets: ssh.targets,
+      grants: ssh.grants,
+      ...(broker.ssh.client ? { local: true } : {}),
     },
     ...(cloner ? { cloner } : {}),
-    ...(cli ? { cli } : {}),
+    ...(base.cli ? { cli: base.cli } : {}),
     ...(backgroundPlatform ? { backgroundPlatform } : {}),
   });
-  // The folders of the instances that opted in get their sockets now, and the broker gets the targets of `local`.
-  await localSsh.start();
-  // The hub is a host with instances too. A daemon unit with an older text gets the text of today, in the background.
-  const daemonRefresh = refreshDaemonUnits(instances);
+}
 
-  if (localSsh.client) {
-    ssh.onNodeOnline(LOCAL_HOST).catch((error: unknown) => {
-      sshAudit(`audit ssh event=online node=${logToken(LOCAL_HOST)} failed=${logToken(String(error))}`);
-    });
-  }
+function announceSudo(cfg: Config): void {
+  if (sudoEnabled(cfg)) console.log("sudo approval: enabled");
+  else if (cfg.sudo) console.warn("sudo approval: off (public_url is empty, so there is no redirect address)");
+  else console.log("sudo approval: off (no [sudo] table in the configuration)");
+}
+
+function announceListening(cfg: Config, port: number | undefined, base: HubBase): void {
+  console.log(`listening on ${cfg.host}:${port}`);
+  console.log(`public URL: ${cfg.publicUrl}`);
+  const listed = base.hosts.list();
+  if (listed.length)
+    console.log(`hosts: ${listed.map((hostEntry) => `${hostEntry.host.id} (${hostEntry.host.url})`).join(", ")}`);
+  if (base.cli) console.log("cli login: enabled");
+  announceSudo(cfg);
+}
+
+/** The parts of a running hub that stop() ends, besides the runtime. */
+interface RunningHub {
+  daemonRefresh: Promise<unknown>;
+  server: ReturnType<typeof Bun.serve>;
+  app: ReturnType<typeof createApp>;
+}
+
+/** The steps of stop(), in the order that it runs them. */
+function hubStopSteps(runtime: HubRuntime, running: RunningHub): (() => void)[] {
+  const { ssh, sudo, broker, sessions } = runtime;
+
+  return [
+    () => {
+      ssh.stop();
+    },
+    () => {
+      sudo.stop();
+    },
+    // It resets the grant routes of `local` (every agent socket closes), then closes the control sockets. It waits for
+    // the refresh of the daemon units first, which never rejects.
+    () => void running.daemonRefresh.then(() => broker.ssh.stop()).catch(() => {}),
+    runtime.offRecord,
+    () => {
+      runtime.stopping.abort();
+    },
+    () => {
+      runtime.watchers.stop();
+    },
+    () => {
+      runtime.beatLoop.stop();
+    },
+    () => {
+      sessions.feed.stop();
+    },
+    () => {
+      runtime.watch.stop();
+    },
+    () => {
+      sessions.index.stop();
+    },
+    () => {
+      sessions.store.stop();
+    },
+    () => {
+      stopServer(running.server, running.app);
+    },
+  ];
+}
+
+export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: number; stop(): void }> {
+  if (cfg.mode !== "hub") throw new Error("startHub needs mode = hub");
+  const { driver } = deps;
+  const base = await prepareHub(cfg, deps);
+  const runtime = await composeRuntime(cfg, deps, base.hosts);
+  const app = createHubApp(cfg, driver, base, runtime);
+  const { broker, ssh } = runtime;
+  // The folders of the instances that opted in get their sockets now, and the broker gets the targets of `local`.
+  await broker.ssh.start();
+  // The hub is a host with instances too. A daemon unit with an older text gets the text of today, in the background.
+  const daemonRefresh = refreshDaemonUnits(driver.instances);
+  if (broker.ssh.client) announceOnline(ssh.service, LOCAL_HOST);
 
   const server = Bun.serve({
     port: cfg.port,
@@ -508,38 +763,15 @@ export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: numb
     fetch: withLongUpdates(app, deps.limits?.updateIdleTimeout),
     ...(deps.limits?.idleTimeout ? { idleTimeout: deps.limits.idleTimeout } : {}),
   });
-  console.log(`listening on ${cfg.host}:${server.port}`);
-  console.log(`public URL: ${cfg.publicUrl}`);
-  const listed = hosts.list();
-  if (listed.length)
-    console.log(`hosts: ${listed.map((hostEntry) => `${hostEntry.host.id} (${hostEntry.host.url})`).join(", ")}`);
-  if (cli) console.log("cli login: enabled");
-  if (sudoOn) console.log("sudo approval: enabled");
-  else if (cfg.sudo) console.warn("sudo approval: off (public_url is empty, so there is no redirect address)");
-  else console.log("sudo approval: off (no [sudo] table in the configuration)");
+  announceListening(cfg, server.port, base);
   const { port } = server;
   if (port === undefined) throw new Error("the hub server did not get a port");
+  const steps = hubStopSteps(runtime, { daemonRefresh, server, app });
+
   return {
     port,
     stop: () => {
-      // The grant store holds unlocked keys: end every grant, so that the keys are destroyed.
-      sshGrants.endWhere(() => true, "hub-restart");
-      offLocalSsh();
-      // Every waiting request is rejected, so that no session waits for a hub that is gone.
-      sudo.stop();
-      offLocalSudo();
-      // It resets the grant routes of `local` (every agent socket closes), then closes the control sockets. It waits for
-      // the refresh of the daemon units first, which never rejects.
-      void daemonRefresh.then(() => localSsh.stop()).catch(() => {});
-      offRecord();
-      stopping.abort();
-      watchers.stop();
-      beatLoop.stop();
-      instanceFeed.stop();
-      watch.stop();
-      sessionIndex.stop();
-      store.stop();
-      stopServer(server, app);
+      for (const step of steps) step();
     },
   };
 }

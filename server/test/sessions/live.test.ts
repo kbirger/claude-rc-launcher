@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findSessionProcess, findSessionSocket, readLiveSessions, statStartTime } from "../../src/sessions/live";
+import {
+  findSessionProcess,
+  findSessionSocket,
+  listBackgroundProcesses,
+  readLiveSessions,
+  statStartTime,
+} from "../../src/sessions/live";
 import type { LiveFs, ProcReads } from "../../src/sessions/live";
 import { HostPlatform } from "../../src/shared/HostPlatform";
 import { asyncItems, defined } from "../support";
@@ -489,5 +495,211 @@ describe("findSessionProcess", () => {
       "123.json": file(123, { procStart: "134403574778031049", pidDomain: "win32:HOST" }),
     };
     expect((await find(files, NO_PROC))?.procStart).toBe("134403574778031049");
+  });
+});
+
+describe("liveEntries edge cases", () => {
+  const BRIDGE_MAX = 256;
+  const NAME_MAX = 1024;
+  const THIRD = "33333333-3333-3333-3333-333333333333";
+
+  test("a bridge id sets remoteControl, and it is kept only up to 256 characters", async () => {
+    const at = async (bridgeSessionId: unknown) =>
+      defined((await live({ "100.json": file(100, { bridgeSessionId }) }, [100])).get(S1));
+    expect(await at("b".repeat(BRIDGE_MAX))).toMatchObject({ remoteControl: true, bridgeId: "b".repeat(BRIDGE_MAX) });
+    const long = await at("b".repeat(BRIDGE_MAX + 1));
+    expect(long.remoteControl).toBe(true);
+    expect("bridgeId" in long).toBe(false);
+    const empty = await at("");
+    expect(empty.remoteControl).toBe(false);
+    expect("bridgeId" in empty).toBe(false);
+    expect((await at(5)).remoteControl).toBe(false);
+  });
+
+  test("a name is kept only when it has 1 to 1024 characters", async () => {
+    const at = async (name: unknown) => defined((await live({ "100.json": file(100, { name }) }, [100])).get(S1));
+    expect((await at("n".repeat(NAME_MAX))).name).toBe("n".repeat(NAME_MAX));
+
+    for (const bad of ["", "n".repeat(NAME_MAX + 1)]) {
+      const liveInfo = await at(bad);
+      expect("name" in liveInfo).toBe(false);
+      expect("nameIsDefault" in liveInfo).toBe(false);
+    }
+  });
+
+  test("a file of exactly 64 KB is read, and one byte more is skipped", async () => {
+    const limit = 64 * 1024;
+
+    const sized = (size: number) => {
+      const base = file(100, { pad: "" });
+      return file(100, { pad: "x".repeat(size - base.length) });
+    };
+
+    expect(sized(limit).length).toBe(limit);
+    expect((await live({ "100.json": sized(limit) }, [100])).size).toBe(1);
+    expect((await live({ "100.json": sized(limit + 1) }, [100])).size).toBe(0);
+  });
+
+  test("a pid that is not a whole number is ignored", async () => {
+    expect((await live({ "1.5.json": file(1.5) }, [1.5])).size).toBe(0);
+  });
+
+  test("a file that cannot be read is skipped and the others are kept", async () => {
+    const base = fakeFs({ "100.json": file(100), "200.json": file(200, { sessionId: S2 }) });
+    const failing: LiveFs = {
+      ...base,
+      readHead: (path, max) =>
+        path.endsWith("100.json") ? Promise.reject(new Error("EIO")) : base.readHead(path, max),
+    };
+    const result = await readLiveSessions({ home: HOME, fs: failing, alive: alive([100, 200]), proc: NO_PROC });
+    expect([...result.keys()]).toEqual([S2]);
+  });
+
+  test("a listing that fails half way gives no sessions", async () => {
+    const base = fakeFs({ "100.json": file(100) });
+    const broken: LiveFs = {
+      ...base,
+      entries: () => ({
+        [Symbol.asyncIterator]: () => {
+          let step = 0;
+          return {
+            next: () =>
+              step++ === 0 ? Promise.resolve({ value: "100.json", done: false }) : Promise.reject(new Error("EIO")),
+          };
+        },
+      }),
+    };
+    const result = await readLiveSessions({ home: HOME, fs: broken, alive: alive([100]), proc: NO_PROC });
+    expect(result.size).toBe(0);
+  });
+
+  test("a home that cannot be resolved gives no sessions", async () => {
+    const base = fakeFs({ "100.json": file(100) });
+    const failing: LiveFs = { ...base, realpath: () => Promise.reject(new Error("ENOENT")) };
+    const result = await readLiveSessions({ home: HOME, fs: failing, alive: alive([100]), proc: NO_PROC });
+    expect(result.size).toBe(0);
+  });
+
+  test("a sessions folder that resolves outside home gives no sessions", async () => {
+    const base = fakeFs({ "100.json": file(100) });
+    const linked: LiveFs = { ...base, realpath: (path) => Promise.resolve(path === HOME ? HOME : "/elsewhere") };
+    const result = await readLiveSessions({ home: HOME, fs: linked, alive: alive([100]), proc: NO_PROC });
+    expect(result.size).toBe(0);
+  });
+
+  test("the sessions come in folder order", async () => {
+    const files = {
+      "300.json": file(300, { sessionId: THIRD }),
+      "100.json": file(100),
+      "200.json": file(200, { sessionId: S2 }),
+    };
+    const result = await live(files, [100, 200, 300]);
+    expect([...result.keys()]).toEqual([THIRD, S1, S2]);
+  });
+
+  test("of two files for one session, a strictly newer updatedAt wins and a tie keeps the first", async () => {
+    const pair = (second: number) => ({
+      "100.json": file(100, { updatedAt: 5, messagingSocketPath: "/first.sock" }),
+      "200.json": file(200, { updatedAt: second, messagingSocketPath: "/second.sock" }),
+    });
+    const find = (files: Record<string, string>) =>
+      findSessionSocket({ home: HOME, sessionId: S1, fs: fakeFs(files), alive: alive([100, 200]), proc: NO_PROC });
+    expect(await find(pair(5))).toBe("/first.sock");
+    expect(await find(pair(6))).toBe("/second.sock");
+    expect(await find(pair(4))).toBe("/first.sock");
+  });
+
+  test("an updatedAt that is not a number counts as 0", async () => {
+    const files = {
+      "100.json": file(100, { updatedAt: "9", messagingSocketPath: "/first.sock" }),
+      "200.json": file(200, { updatedAt: 1, messagingSocketPath: "/second.sock" }),
+    };
+    const socket = await findSessionSocket({
+      home: HOME,
+      sessionId: S1,
+      fs: fakeFs(files),
+      alive: alive([100, 200]),
+      proc: NO_PROC,
+    });
+    expect(socket).toBe("/second.sock");
+  });
+
+  test("a pidDomain that does not have the Linux form is ignored", async () => {
+    const here: ProcReads = {
+      ...NO_PROC,
+      startTime: () => Promise.resolve("1"),
+      machineId: () => Promise.resolve(MACHINE),
+      pidNamespace: () => Promise.resolve("4026532689"),
+    };
+
+    for (const pidDomain of ["win32:HOST", "linux:zz:pid:[1]", 7]) {
+      const files = { "100.json": file(100, { procStart: "1", pidDomain }) };
+      expect((await live(files, [], { proc: here })).size).toBe(1);
+    }
+  });
+
+  test("a procStart that is not a string is not compared and is left out of the process", async () => {
+    const files = { "123.json": file(123, { procStart: 42 }) };
+    const proc: ProcReads = { ...NO_PROC, startTime: () => Promise.resolve("7") };
+    const found = await findSessionProcess({ home: HOME, sessionId: S1, fs: fakeFs(files), alive: alive([]), proc });
+    expect(found).toEqual({
+      pid: 123,
+      kind: "interactive",
+      entrypoint: "sdk-cli",
+      status: "busy",
+      remoteControl: false,
+    });
+  });
+
+  test("a process found with no status or entrypoint leaves them out", async () => {
+    const files = { "123.json": file(123, { status: "weird", entrypoint: undefined }) };
+    const found = await findSessionProcess({
+      home: HOME,
+      sessionId: S1,
+      fs: fakeFs(files),
+      alive: alive([123]),
+      proc: NO_PROC,
+    });
+    expect(found).toEqual({ pid: 123, kind: "interactive", remoteControl: false });
+  });
+
+  test("machine id and namespace are asked only when there are files", async () => {
+    const calls: string[] = [];
+    const proc: ProcReads = {
+      ...NO_PROC,
+      machineId: () => (calls.push("machine"), Promise.resolve(undefined)),
+      pidNamespace: () => (calls.push("ns"), Promise.resolve(undefined)),
+    };
+    await readLiveSessions({ home: HOME, fs: fakeFs({ "notes.txt": "x" }), alive: alive([]), proc });
+    expect(calls).toEqual([]);
+    await readLiveSessions({ home: HOME, fs: fakeFs({ "100.json": file(100) }), alive: alive([100]), proc });
+    expect(calls.sort()).toEqual(["machine", "ns"]);
+  });
+
+  test("firstSession is asked once per live file and not for a dead one", async () => {
+    const asked: number[] = [];
+    const proc: ProcReads = { ...NO_PROC, firstSession: (pid) => (asked.push(pid), Promise.resolve(S2)) };
+    const files = { "100.json": file(100), "200.json": file(200, { sessionId: S2 }) };
+    await readLiveSessions({ home: HOME, fs: fakeFs(files), alive: alive([100]), proc });
+    expect(asked).toEqual([100]);
+  });
+});
+
+describe("listBackgroundProcesses", () => {
+  test("it lists the background sessions with pid and procStart, and never asks for the session chain", async () => {
+    const third = "33333333-3333-3333-3333-333333333333";
+    let chainAsked = 0;
+    const proc: ProcReads = { ...NO_PROC, firstSession: () => (chainAsked++, Promise.resolve(S2)) };
+    const files = {
+      "100.json": file(100, { kind: "bg", procStart: "9" }),
+      "200.json": file(200, { kind: "interactive", sessionId: S2 }),
+      "300.json": file(300, { kind: "bg", sessionId: third }),
+    };
+    const list = await listBackgroundProcesses({ home: HOME, fs: fakeFs(files), alive: alive([100, 200, 300]), proc });
+    expect(list).toEqual([
+      { sessionId: S1, pid: 100, procStart: "9" },
+      { sessionId: third, pid: 300 },
+    ]);
+    expect(chainAsked).toBe(0);
   });
 });

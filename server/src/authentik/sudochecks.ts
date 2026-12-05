@@ -49,6 +49,107 @@ export interface StructureOptions {
   plan?: boolean;
 }
 
+/** A stage that the sudo flow must hold, and the order of its binding. */
+interface FlowStage {
+  name: string;
+  stage: Json | undefined;
+  order: number;
+}
+
+/** How to check the flow: its name in the messages, and whether the setup only shows a plan. */
+interface FlowCheck {
+  where: string;
+  plan: boolean | undefined;
+}
+
+const cachedPolicyProblem = (place: string, json: Json): string =>
+  `${place} has a policy binding for ${describeBinding(json, "a known object")}. Authentik caches such results, so the sudo flow must have none. Remove it in authentik`;
+
+/** The policies on an object that has its own policy target. Authentik caches their results, so the sudo flow must have none. */
+async function cachedPolicyProblems(ctx: Ctx, place: string, target: Json): Promise<string[]> {
+  const policyTargetPk = policyTarget(target);
+  if (policyTargetPk === undefined) return [];
+  return (await targeting(ctx, POLICY_BINDINGS, policyTargetPk)).map((json) => cachedPolicyProblem(place, json));
+}
+
+/** The problems of one stage binding of the flow: a stage that does not belong there, or a policy on the binding. */
+async function stageBindingProblems(ctx: Ctx, binding: Json, ours: Set<Pk>, where: string): Promise<string[]> {
+  const problems: string[] = [];
+  if (!ours.has(binding.stage as Pk))
+    problems.push(
+      `${where} has another stage. It must hold only the sudo prompt and the passkey, so remove the other stage in authentik`,
+    );
+  problems.push(...(await cachedPolicyProblems(ctx, `a stage binding of ${where}`, binding)));
+  return problems;
+}
+
+/** The problem of one stage of the flow: bound more than once, not bound, or at another order. A plan checks only the first. */
+function stageOrderProblem(item: FlowStage, bound: Json[], check: FlowCheck): string | undefined {
+  const bindings = bound.filter((json) => item.stage?.pk !== undefined && json.stage === item.stage.pk);
+  if (bindings.length > 1)
+    return `the stage "${item.name}" is bound ${bindings.length} times to ${check.where}. Remove the extra bindings in authentik`;
+  if (check.plan) return undefined;
+  if (bindings.length === 0) return `the stage "${item.name}" is not bound to ${check.where}`;
+  if (bindings[0].order !== item.order)
+    return `the stage "${item.name}" is at order ${String(bindings[0].order)} in ${check.where}, not ${item.order}`;
+  return undefined;
+}
+
+/** The problems of the flow: a policy on it, an other stage, a stage bound twice, a stage not bound, or a wrong order. */
+async function flowProblems(
+  ctx: Ctx,
+  flow: Json & { pk: Pk },
+  stages: FlowStage[],
+  check: FlowCheck,
+): Promise<string[]> {
+  const bound = await targeting(ctx, FLOW_BINDINGS, flow.pk);
+  const ours = new Set(stages.map((item) => item.stage?.pk).filter(isPk));
+  const problems = await cachedPolicyProblems(ctx, check.where, flow);
+  for (const binding of bound) problems.push(...(await stageBindingProblems(ctx, binding, ours, check.where)));
+
+  for (const item of stages) {
+    const problem = stageOrderProblem(item, bound, check);
+    if (problem) problems.push(problem);
+  }
+
+  return problems;
+}
+
+/** Whether the admin role group, or with no name, any group, may hold the binding of the application. */
+function isAllowedBinding(json: Json, adminGroup: string | undefined, group: Json | undefined): boolean {
+  if (!adminGroup) return typeof json.group === "string";
+  return group?.pk !== undefined && json.group === group.pk;
+}
+
+/** The bindings of the application for anything but the admin role group. Only that group may approve sudo. */
+async function applicationBindingProblems(
+  ctx: Ctx,
+  app: Json & { pk: Pk },
+  slug: string,
+  adminGroup: string | undefined,
+): Promise<string[]> {
+  const group = adminGroup ? await ctx.find("/api/v3/core/groups/?page_size=200", "name", adminGroup) : undefined;
+  const expected = `the group ${adminGroup ?? "of the admins"}`;
+  return (await targeting(ctx, POLICY_BINDINGS, app.pk))
+    .filter((json) => !isAllowedBinding(json, adminGroup, group))
+    .map(
+      (json) =>
+        `"${slug}" has a binding for ${describeBinding(json, expected)}. Only the admin role group may approve sudo, so remove it in authentik`,
+    );
+}
+
+/** The flow and the application must exist. A plan does not make them yet, so it does not need them. */
+function missingObjectProblems(
+  flow: Json | undefined,
+  app: Json | undefined,
+  names: ReturnType<typeof sudoNames>,
+): string[] {
+  return [
+    ...(flow ? [] : [`flow not found: ${names.flow}`]),
+    ...(app ? [] : [`application not found: ${names.application}`]),
+  ];
+}
+
 /**
  * Problems of the sudo objects that no blueprint can state. It returns an empty list when the flow holds exactly the
  * prompt stage at order 10 and the passkey stage at order 20, and the flow, its stage bindings and the application have
@@ -63,67 +164,25 @@ export async function sudoStructureProblems(
   const flow = await ctx.find("/api/v3/flows/instances/", "slug", names.flow);
   const passkey = await ctx.find("/api/v3/stages/authenticator/validate/", "name", names.passkey);
   const prompt = await ctx.find("/api/v3/stages/prompt/stages/", "name", names.prompt);
-  const stages = [
+  const stages: FlowStage[] = [
     { name: names.prompt, stage: prompt, order: 10 },
     { name: names.passkey, stage: passkey, order: 20 },
   ];
-  const where = `the flow "${names.flow}"`;
-  const cached = (place: string, json: Json) =>
+  if (flow?.pk !== undefined)
     problems.push(
-      `${place} has a policy binding for ${describeBinding(json, "a known object")}. Authentik caches such results, so the sudo flow must have none. Remove it in authentik`,
+      ...(await flowProblems(ctx, { ...flow, pk: flow.pk }, stages, {
+        where: `the flow "${names.flow}"`,
+        plan: options.plan,
+      })),
     );
-
-  if (flow?.pk !== undefined) {
-    const bound = await targeting(ctx, FLOW_BINDINGS, flow.pk);
-    const ours = new Set(stages.map((item) => item.stage?.pk).filter(isPk));
-    const flowTarget = policyTarget(flow);
-    if (flowTarget !== undefined)
-      for (const json of await targeting(ctx, POLICY_BINDINGS, flowTarget)) cached(where, json);
-
-    for (const json of bound) {
-      if (!ours.has(json.stage as Pk))
-        problems.push(
-          `${where} has another stage. It must hold only the sudo prompt and the passkey, so remove the other stage in authentik`,
-        );
-      const bindingTarget = policyTarget(json);
-      if (bindingTarget !== undefined)
-        for (const policy of await targeting(ctx, POLICY_BINDINGS, bindingTarget))
-          cached(`a stage binding of ${where}`, policy);
-    }
-
-    for (const { name, stage, order } of stages) {
-      const bindings = bound.filter((json) => stage?.pk !== undefined && json.stage === stage.pk);
-      if (bindings.length > 1)
-        problems.push(
-          `the stage "${name}" is bound ${bindings.length} times to ${where}. Remove the extra bindings in authentik`,
-        );
-      else if (!options.plan && bindings.length === 0) problems.push(`the stage "${name}" is not bound to ${where}`);
-      else if (!options.plan && bindings.length === 1 && bindings[0].order !== order)
-        problems.push(`the stage "${name}" is at order ${String(bindings[0].order)} in ${where}, not ${order}`);
-    }
-  }
 
   // By slug, not from the list: authentik lists an application only for a caller that may open it, and a view token
   // that is not a superuser may not. The object right is enough to read it.
   const app = await readApplication(ctx, names.application);
-  if (!options.plan && !flow) problems.push(`flow not found: ${names.flow}`);
-  if (!options.plan && !app) problems.push(`application not found: ${names.application}`);
-
-  if (app?.pk !== undefined) {
-    const group = options.adminGroup
-      ? await ctx.find("/api/v3/core/groups/?page_size=200", "name", options.adminGroup)
-      : undefined;
-
-    for (const json of await targeting(ctx, POLICY_BINDINGS, app.pk)) {
-      const allowed = options.adminGroup
-        ? group?.pk !== undefined && json.group === group.pk
-        : typeof json.group === "string";
-      if (!allowed)
-        problems.push(
-          `"${names.application}" has a binding for ${describeBinding(json, `the group ${options.adminGroup ?? "of the admins"}`)}. Only the admin role group may approve sudo, so remove it in authentik`,
-        );
-    }
-  }
-
+  if (!options.plan) problems.push(...missingObjectProblems(flow, app, names));
+  if (app?.pk !== undefined)
+    problems.push(
+      ...(await applicationBindingProblems(ctx, { ...app, pk: app.pk }, names.application, options.adminGroup)),
+    );
   return problems;
 }

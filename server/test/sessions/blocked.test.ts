@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { blockedIn, classifyDenial } from "../../src/sessions/blocked";
 import type { BlockReason } from "../../src/sessions/blocked";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
-import { asyncItems } from "../support";
+import { asyncItems, asyncItemsThenFail } from "../support";
 
 const fixture = (name: string): string[] =>
   readFileSync(join(import.meta.dir, "fixtures", "blocked", `${name}.jsonl`), "utf8")
@@ -143,5 +143,150 @@ describe("blockedIn", () => {
       result("t1", "x needs approval."),
     ]);
     expect(out[0]).toMatchObject({ tool: "Bash", input: {} });
+  });
+});
+
+describe("blockedIn transcript reads", () => {
+  const DENIED = "x needs approval.";
+
+  test("a line that is not JSON is skipped and the pair around it still gives an entry", async () => {
+    const out = await run([
+      use("t1", "Bash", { command: "a" }),
+      '{"type":"user","message":{"content":[{"type":"tool_result" this is not json',
+      result("t1", DENIED),
+    ]);
+    expect(out.map((blockedCall) => blockedCall.id)).toEqual(["t1"]);
+  });
+
+  test("a half-written last result leaves the use without an entry", async () => {
+    const half = result("t1", DENIED).slice(0, -15);
+    expect(await run([use("t1", "Bash", {}), half])).toEqual([]);
+  });
+
+  test("a read that fails half way keeps the entries found before the failure", async () => {
+    const lines = () =>
+      asyncItemsThenFail(
+        [use("t1", "Bash", {}), result("t1", DENIED), use("t2", "Bash", {}), result("t2", DENIED)],
+        new Error("EIO"),
+      );
+    const failing: TranscriptFs = { ...fsOf([]), lines };
+    const out = await blockedIn({ fs: failing, file: "x.jsonl" });
+    expect(out.map((blockedCall) => blockedCall.id)).toEqual(["t2", "t1"]);
+  });
+
+  test("a read that fails before the first line gives an empty list", async () => {
+    const failing: TranscriptFs = { ...fsOf([]), lines: () => asyncItemsThenFail([], new Error("ENOENT")) };
+    expect(await blockedIn({ fs: failing, file: "x.jsonl" })).toEqual([]);
+  });
+
+  test("the entries come newest first in the order the results were read, not the order of the calls", async () => {
+    const out = await run([
+      use("a", "Bash", {}),
+      use("b", "Bash", {}),
+      use("c", "Bash", {}),
+      result("c", DENIED),
+      result("a", DENIED),
+      result("b", DENIED),
+    ]);
+    expect(out.map((blockedCall) => blockedCall.id)).toEqual(["b", "a", "c"]);
+  });
+
+  test("the cap drops the oldest entry, and the default is 200", async () => {
+    const lines: string[] = [];
+
+    for (let index = 0; index < 205; index++) lines.push(use(`t${index}`, "Bash", {}), result(`t${index}`, DENIED));
+
+    const out = await run(lines);
+    expect(out).toHaveLength(200);
+    expect(out[0].id).toBe("t204");
+    expect(out[199].id).toBe("t5");
+  });
+
+  test("the pending list keeps 1000 uses: the oldest is dropped and never gives an entry", async () => {
+    const lines: string[] = [];
+    for (let index = 0; index < 1001; index++) lines.push(use(`p${index}`, "Bash", {}));
+    lines.push(result("p0", DENIED), result("p1000", DENIED));
+    expect((await run(lines)).map((blockedCall) => blockedCall.id)).toEqual(["p1000"]);
+  });
+
+  test("a use after its result is ignored, and a second result for the id adds nothing", async () => {
+    const out = await run([use("t1", "Bash", {}), result("t1", DENIED), use("t1", "Bash", {}), result("t1", DENIED)]);
+    expect(out).toHaveLength(1);
+  });
+
+  test("a result for an id with no use, or with a non-string id, is ignored", async () => {
+    const odd = JSON.stringify({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: 7, content: DENIED, is_error: true }] },
+    });
+    expect(await run([result("nope", DENIED), odd])).toEqual([]);
+  });
+
+  test("a third use of an id that two tool names poisoned does not revive it", async () => {
+    const out = await run([use("t1", "Bash", {}), use("t1", "Edit", {}), use("t1", "Bash", {}), result("t1", DENIED)]);
+    expect(out).toEqual([]);
+  });
+
+  test("a use without a string id or a string name, or that is not a tool_use block, is ignored", async () => {
+    const odd = JSON.stringify({
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: 5, name: "Bash", input: {} },
+          { type: "tool_use", id: "t2", name: 7, input: {} },
+          { type: "tool_use", name: "Bash", input: {} },
+          { type: "text", id: "t3", name: "Bash", text: "tool_use" },
+          null,
+        ],
+      },
+    });
+    const answers = ["5", "t2", "t3"].map((id) => result(id, DENIED));
+    expect(await run([odd, ...answers])).toEqual([]);
+  });
+
+  test("a use with no timestamp has an empty time", async () => {
+    const noTime = JSON.stringify({
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] },
+    });
+    expect((await run([noTime, result("t1", DENIED)]))[0].at).toBe("");
+  });
+
+  test("a result only counts in a user record and a use only in an assistant record", async () => {
+    const asUser = JSON.stringify({
+      type: "user",
+      message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] },
+    });
+    const resultInAssistant = result("t2", DENIED).replace('"type":"user"', '"type":"assistant"');
+    expect(await run([asUser, result("t1", DENIED), use("t2", "Bash", {}), resultInAssistant])).toEqual([]);
+  });
+
+  test("a record whose content is not an array is ignored", async () => {
+    const text = JSON.stringify({ type: "assistant", message: { content: 'a "tool_use" in plain text' } });
+    expect(await run([text, "[]", '"tool_result"'])).toEqual([]);
+  });
+
+  test("is_error must be the boolean true", async () => {
+    for (const flag of ["true", 1, null]) {
+      const line = JSON.stringify({
+        type: "user",
+        message: { content: [{ type: "tool_result", tool_use_id: "t1", content: DENIED, is_error: flag }] },
+      });
+      expect(await run([use("t1", "Bash", {}), line])).toEqual([]);
+    }
+  });
+
+  test("a result content that is neither text nor a list of blocks has no text and gives nothing", async () => {
+    for (const content of [5, null, { text: DENIED }]) {
+      expect(await run([use("t1", "Bash", {}), result("t1", content)])).toEqual([]);
+    }
+  });
+
+  test("the text of a block list is the text blocks joined with nothing between them", async () => {
+    const out = await run([
+      use("t1", "Bash", {}),
+      result("t1", [{ type: "text", text: "touch needs " }, { type: "image" }, { type: "text", text: "approval." }]),
+    ]);
+    expect(out[0].text).toBe("touch needs approval.");
   });
 });

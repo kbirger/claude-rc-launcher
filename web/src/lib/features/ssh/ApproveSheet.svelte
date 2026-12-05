@@ -186,7 +186,7 @@
     </div>
     <Sheet.Footer class="px-4">
       {#if !model.finished}
-        <Button type="button" size="touch" disabled={model.busy} onclick={model.submit}>
+        <Button type="button" size="touch" disabled={model.busy} onclick={() => model.submit()}>
           {model.busy ? "Approving..." : "Approve"}
         </Button>
       {/if}

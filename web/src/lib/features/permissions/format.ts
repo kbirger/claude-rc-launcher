@@ -42,23 +42,29 @@ export function flatRules(layers: Layer[], only?: string): RuleGroup[] {
   const groups: RuleGroup[] = [];
 
   for (const [list, title] of GROUPS) {
-    const byRaw = new Map<string, FlatRule>();
-
-    for (const layer of layers) {
-      for (const rule of layer.rules) {
-        if (rule.list !== list) continue;
-        const row = byRaw.get(rule.raw) ?? { raw: rule.raw, scopes: [] };
-        if (!row.scopes.includes(layer.scope)) row.scopes.push(layer.scope);
-        if (rule.shadowedBy && !row.shadowedBy) row.shadowedBy = rule.shadowedBy;
-        byRaw.set(rule.raw, row);
-      }
-    }
-
-    const rules = [...byRaw.values()].filter((flatRule) => only === undefined || flatRule.scopes.includes(only));
+    const rules = mergeRules(layers, list).filter((flatRule) => only === undefined || flatRule.scopes.includes(only));
     if (rules.length > 0) groups.push({ list, title, rules });
   }
 
   return groups;
+}
+
+/** The rules of one list from all layers. A rule text that is in several layers is one row with all its scopes. */
+function mergeRules(layers: Layer[], list: Rule["list"]): FlatRule[] {
+  const byRaw = new Map<string, FlatRule>();
+
+  for (const layer of layers) {
+    for (const rule of layer.rules.filter((item) => item.list === list)) addToRow(byRaw, rule, layer.scope);
+  }
+
+  return [...byRaw.values()];
+}
+
+function addToRow(byRaw: Map<string, FlatRule>, rule: Rule, scope: string) {
+  const row = byRaw.get(rule.raw) ?? { raw: rule.raw, scopes: [] };
+  if (!row.scopes.includes(scope)) row.scopes.push(scope);
+  if (rule.shadowedBy && !row.shadowedBy) row.shadowedBy = rule.shadowedBy;
+  byRaw.set(rule.raw, row);
 }
 
 const REASON_LABELS: Record<BlockReason, string> = {

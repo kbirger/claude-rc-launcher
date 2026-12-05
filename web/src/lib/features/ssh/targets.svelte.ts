@@ -57,157 +57,191 @@ export const stuckText = (grant: Grant) =>
 export const waitingNotice = (target: Target, action: MaintenanceAction) =>
   `The request to ${MAINTENANCE_ACTIONS[action]} for ${target.id} waits for your approval. Nothing has changed yet. Tap Approve on the card of ${target.id}, or find the request in the list of access requests.`;
 
-// The state and the actions of the list of targets. TargetList only draws this. It must run inside a component or an
-// $effect.root, because it makes queries. A key is never rotated here: to rotate, the owner retires the target and adds
-// it again. A target with a provisioner changes through a request that the owner approves: the retire and the reinstall
-// only ask. A retire that was denied, that expired or that ended before it ran leaves the target disabled with both
-// keys: the list then offers a new retire and a retire without cleanup.
-export function createTargetListModel(opts: { client: QueryClient }) {
-  const { client } = opts;
-  const targets = createQuery(
+const createQueries = (client: QueryClient) => ({
+  targets: createQuery(
     () => targetsQuery(),
     () => client,
-  );
-  const hosts = createQuery(
+  ),
+  hosts: createQuery(
     () => hostsQuery(),
     () => client,
-  );
-  const status = createQuery(
+  ),
+  status: createQuery(
     () => statusQuery(),
     () => client,
-  );
-  const grants = createQuery(
+  ),
+  grants: createQuery(
     () => grantsQuery(),
     () => client,
-  );
-  const patch = createMutation(
+  ),
+});
+
+const createMutations = (client: QueryClient) => ({
+  patch: createMutation(
     () => patchTargetMutation(client),
     () => client,
-  );
-  const retire = createMutation(
+  ),
+  retire: createMutation(
     () => deleteTargetMutation(client),
     () => client,
-  );
-  const reinstall = createMutation(
+  ),
+  reinstall: createMutation(
     () => reinstallTargetMutation(client),
     () => client,
-  );
+  ),
+});
 
-  let ask = $state<Ask | null>(null);
-  let problem = $state("");
-  let notice = $state("");
+const RETIRE_BODY_WITH_PROVISIONER =
+  "You approve the retire with your passkey or passphrase. Then the hub removes the key lines from the machine, ends the grants and deletes the target and its keys. Until you approve, the target is disabled and nothing is removed. To use the target again, add it as a new target.";
+const RETIRE_BODY_PLAIN =
+  "The hub ends the grants of this target and deletes the target and its key. For a managed target, the hub also tries to remove the key line from the machine. To use the target again, add it as a new target.";
+
+/**
+ * The state and the actions of the list of targets. TargetList only draws this. It must run inside a component or an
+ * $effect.root, because it makes queries. A key is never rotated here: to rotate, the owner retires the target and adds
+ * it again. A target with a provisioner changes through a request that the owner approves: the retire and the reinstall
+ * only ask. A retire that was denied, that expired or that ended before it ran leaves the target disabled with both
+ * keys: the list then offers a new retire and a retire without cleanup.
+ */
+export class TargetListModel {
+  readonly #queries: ReturnType<typeof createQueries>;
+  readonly #mutations: ReturnType<typeof createMutations>;
+  ask = $state<Ask | null>(null);
+  #problem = $state("");
+  #notice = $state("");
   // The id of the target whose nodes the owner edits now.
-  let editing = $state<string | null>(null);
+  #editing = $state<string | null>(null);
   // The text of the hub when it refused the retire request, by target id. The owner can still retire without cleanup.
-  const refused = $state<Record<string, string>>({});
+  readonly #refused = $state<Record<string, string>>({});
+  readonly #local = $derived(this.#findLocal());
 
-  const local = $derived(status.data?.nodes.find((node) => node.host === "local"));
-
-  async function run(action: () => Promise<unknown>) {
-    problem = "";
-    notice = "";
-
-    try {
-      await action();
-    } catch (error) {
-      problem = error instanceof Error ? error.message : "The change failed.";
-    }
+  constructor(opts: { client: QueryClient }) {
+    this.#queries = createQueries(opts.client);
+    this.#mutations = createMutations(opts.client);
   }
 
-  const handleRetire = (target: Target, answer: RetireResult | MaintenanceAnswer) => {
-    delete refused[target.id];
-    notice = isMaintenanceAnswer(answer) ? waitingNotice(target, "uninstall") : retireNotice(answer);
+  /** The query of the targets. The list reads its data, error and pending state. */
+  get targets() {
+    return this.#queries.targets;
+  }
+
+  get hosts() {
+    return this.#queries.hosts.data;
+  }
+
+  /** The nodes of the status, for the node editor. */
+  get nodes() {
+    return this.#queries.status.data?.nodes;
+  }
+
+  get problem() {
+    return this.#problem;
+  }
+
+  get notice() {
+    return this.#notice;
+  }
+
+  get editing() {
+    return this.#editing;
+  }
+
+  /** True while a reinstall request is on its way. */
+  get reinstalling() {
+    return this.#mutations.reinstall.isPending;
+  }
+
+  /** True when access is off for the node local. */
+  get localOff() {
+    return this.#local?.enabled === false;
+  }
+
+  pendingOf = (target: Target) => pendingMaintenance(this.#queries.grants.data ?? [], target);
+
+  stuckRetireOf = (target: Target) => stuckRetire(this.#queries.grants.data ?? [], target);
+
+  refusedOf = (target: Target): string | undefined => this.#refused[target.id];
+
+  /** The provisioner line allows the source address of the node local as it was at the install. */
+  staleSource = (target: Target) => {
+    const local = this.#local;
+    return (
+      hasProvisioner(target) &&
+      local !== undefined &&
+      (!local.enabled || local.sourceAddress !== target.provisionerSource)
+    );
   };
 
-  const askRetire = (target: Target) =>
-    (ask = {
+  dismissNotice = () => {
+    this.#notice = "";
+  };
+
+  edit = (id: string | null) => {
+    this.#editing = id;
+  };
+
+  setState = (target: Target, state: "disabled" | "draft") =>
+    this.#run(() => this.#mutations.patch.mutateAsync({ id: target.id, state }));
+
+  askRetire = (target: Target) => {
+    this.ask = {
       title: `Retire ${target.id}?`,
-      body: hasProvisioner(target)
-        ? "You approve the retire with your passkey or passphrase. Then the hub removes the key lines from the machine, ends the grants and deletes the target and its keys. Until you approve, the target is disabled and nothing is removed. To use the target again, add it as a new target."
-        : "The hub ends the grants of this target and deletes the target and its key. For a managed target, the hub also tries to remove the key line from the machine. To use the target again, add it as a new target.",
+      body: hasProvisioner(target) ? RETIRE_BODY_WITH_PROVISIONER : RETIRE_BODY_PLAIN,
       label: "Retire",
       destructive: true,
-      run: () =>
-        void run(async () => {
-          try {
-            handleRetire(target, await retire.mutateAsync({ id: target.id }));
-          } catch (error) {
-            // The hub refused to make the request because the maintenance path does not work: the owner needs a way
-            // out. Every other error (a request that waits, a 403, a failure) is shown as it is.
-            if (!hasProvisioner(target) || !isMaintenanceRefusal(error)) throw error;
-            refused[target.id] = error instanceof Error ? error.message : "The hub refused the retire.";
-          }
-        }),
-    });
+      run: () => void this.#run(() => this.#retire(target)),
+    };
+  };
 
-  const askRetireWithoutCleanup = (target: Target) =>
-    (ask = {
+  askRetireWithoutCleanup = (target: Target) => {
+    this.ask = {
       title: `Retire ${target.id} without cleanup?`,
       body: `The hub deletes the target and both keys now. It does not remove anything from the machine. You must remove the lines that end with claude-rc:${target.id} and claude-rc-provisioner:${target.id} yourself.`,
       label: "Retire without cleanup",
       destructive: true,
       run: () =>
-        void run(async () => handleRetire(target, await retire.mutateAsync({ id: target.id, cleanup: "none" }))),
+        void this.#run(async () =>
+          this.#handleRetire(target, await this.#mutations.retire.mutateAsync({ id: target.id, cleanup: "none" })),
+        ),
+    };
+  };
+
+  reinstall = (target: Target) =>
+    this.#run(async () => {
+      await this.#mutations.reinstall.mutateAsync(target.id);
+      this.#notice = waitingNotice(target, "install");
     });
 
-  return {
-    /** The query of the targets. The list reads its data, error and pending state. */
-    get targets() {
-      return targets;
-    },
-    get hosts() {
-      return hosts.data;
-    },
-    /** The nodes of the status, for the node editor. */
-    get nodes() {
-      return status.data?.nodes;
-    },
-    get ask() {
-      return ask;
-    },
-    set ask(value: Ask | null) {
-      ask = value;
-    },
-    get problem() {
-      return problem;
-    },
-    get notice() {
-      return notice;
-    },
-    get editing() {
-      return editing;
-    },
-    /** True while a reinstall request is on its way. */
-    get reinstalling() {
-      return reinstall.isPending;
-    },
-    /** True when access is off for the node local. */
-    get localOff() {
-      return local?.enabled === false;
-    },
+  #findLocal() {
+    return this.#queries.status.data?.nodes.find((node) => node.host === "local");
+  }
 
-    pendingOf: (target: Target) => pendingMaintenance(grants.data ?? [], target),
-    stuckRetireOf: (target: Target) => stuckRetire(grants.data ?? [], target),
-    refusedOf: (target: Target): string | undefined => refused[target.id],
-    /** The provisioner line allows the source address of the node local as it was at the install. */
-    staleSource: (target: Target) =>
-      hasProvisioner(target) &&
-      local !== undefined &&
-      (!local.enabled || local.sourceAddress !== target.provisionerSource),
+  async #run(action: () => Promise<unknown>) {
+    this.#problem = "";
+    this.#notice = "";
 
-    dismissNotice() {
-      notice = "";
-    },
-    edit(id: string | null) {
-      editing = id;
-    },
-    setState: (target: Target, state: "disabled" | "draft") => run(() => patch.mutateAsync({ id: target.id, state })),
-    askRetire,
-    askRetireWithoutCleanup,
-    reinstall: (target: Target) =>
-      run(async () => {
-        await reinstall.mutateAsync(target.id);
-        notice = waitingNotice(target, "install");
-      }),
-  };
+    try {
+      await action();
+    } catch (error) {
+      this.#problem = error instanceof Error ? error.message : "The change failed.";
+    }
+  }
+
+  #handleRetire(target: Target, answer: RetireResult | MaintenanceAnswer) {
+    delete this.#refused[target.id];
+    this.#notice = isMaintenanceAnswer(answer) ? waitingNotice(target, "uninstall") : retireNotice(answer);
+  }
+
+  async #retire(target: Target) {
+    try {
+      this.#handleRetire(target, await this.#mutations.retire.mutateAsync({ id: target.id }));
+    } catch (error) {
+      // The hub refused to make the request because the maintenance path does not work: the owner needs a way
+      // out. Every other error (a request that waits, a 403, a failure) is shown as it is.
+      if (!hasProvisioner(target) || !isMaintenanceRefusal(error)) throw error;
+      this.#refused[target.id] = error instanceof Error ? error.message : "The hub refused the retire.";
+    }
+  }
 }
+
+export const createTargetListModel = (opts: { client: QueryClient }) => new TargetListModel(opts);

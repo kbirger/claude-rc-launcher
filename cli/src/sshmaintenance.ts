@@ -53,6 +53,45 @@ export function asGrant(value: unknown): MaintenanceGrant | undefined {
   return isObject(value) && typeof value.id === "string" ? (value as unknown as MaintenanceGrant) : undefined;
 }
 
+/** Approves with a passphrase: the hub runs the command and answers when it is done. A wrong passphrase leaves the grant pending. */
+async function approveWithPassphrase(grantId: string, deps: MaintenanceDeps): Promise<MaintenanceGrant | undefined> {
+  deps.out("This change needs one approval with the provisioner key.");
+  const typed = await deps.readSecret("Passphrase for the SSH keys: ");
+  if (!typed) throw new StillWaitsError("no passphrase");
+  const unlock = { method: "passphrase", secret: Buffer.from(typed, "utf8").toString("base64url") };
+
+  try {
+    return asGrant(await deps.hub.request("POST", `${SSH_BASE}/grants/${grantId}/approve`, { unlock }));
+  } catch (error) {
+    // A wrong passphrase leaves the grant pending. A failed run ends it.
+    if (error instanceof HubError && error.status === 403) throw new StillWaitsError(error.message);
+    throw error;
+  }
+}
+
+/** Approves with a passkey: the owner approves on the web page, and this polls the grants until the grant ends. */
+function approveWithPasskey(
+  grant: { id: string; targetId?: string },
+  deps: MaintenanceDeps,
+  sleep: (ms: number) => Promise<void>,
+): Promise<MaintenanceGrant> {
+  // The approval opens on the page of the target. Without a target id, the request is listed on Access requests.
+  const page = grant.targetId === undefined ? "/access" : `/settings/ssh?target=${encodeURIComponent(grant.targetId)}`;
+  const link = `${deps.hubUrl.replace(/\/+$/, "")}${page}`;
+  deps.out(`open ${link} and approve the change with your passkey (one approval)`);
+  return waitForEnd(grant.id, link, deps, sleep);
+}
+
+/** What a failure before the hub gave a result turns into: the error of the hub, or a text that says whether the request still waits. */
+function approvalFailure(error: unknown): Error {
+  // A refusal of the hub other than 403 means that the request ended: a failed run, or a grant that is out of date.
+  if (error instanceof HubError && error.status !== 403) return error;
+  if (error instanceof EndedError) return error;
+  if (error instanceof StillWaitsError) return new Error(`${messageOf(error)}. ${STILL_WAITS}`);
+  // A lost connection: the approve can have reached the hub, so the request does not surely wait.
+  return new Error(`${messageOf(error)}. ${UNKNOWN_END}`);
+}
+
 /**
  * Approves a maintenance grant and waits for its end. With a passphrase it asks for the secret and posts the approve:
  * the hub runs the command and answers when it is done. With a passkey it prints the link and polls the list of grants
@@ -65,39 +104,16 @@ export async function approveMaintenance(
   deps: MaintenanceDeps,
 ): Promise<MaintenanceGrant> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const id = encodeURIComponent(grant.id);
   let final: MaintenanceGrant | undefined;
 
   // A failure before the hub gave a result leaves the request on the hub: say so.
   try {
-    if (deps.method === "passphrase") {
-      deps.out("This change needs one approval with the provisioner key.");
-      const typed = await deps.readSecret("Passphrase for the SSH keys: ");
-      if (!typed) throw new StillWaitsError("no passphrase");
-      const unlock = { method: "passphrase", secret: Buffer.from(typed, "utf8").toString("base64url") };
-
-      try {
-        final = asGrant(await deps.hub.request("POST", `${SSH_BASE}/grants/${id}/approve`, { unlock }));
-      } catch (error) {
-        // A wrong passphrase leaves the grant pending. A failed run ends it.
-        if (error instanceof HubError && error.status === 403) throw new StillWaitsError(error.message);
-        throw error;
-      }
-    } else {
-      // The approval opens on the page of the target. Without a target id, the request is listed on Access requests.
-      const page =
-        grant.targetId === undefined ? "/access" : `/settings/ssh?target=${encodeURIComponent(grant.targetId)}`;
-      const link = `${deps.hubUrl.replace(/\/+$/, "")}${page}`;
-      deps.out(`open ${link} and approve the change with your passkey (one approval)`);
-      final = await waitForEnd(grant.id, link, deps, sleep);
-    }
+    final =
+      deps.method === "passphrase"
+        ? await approveWithPassphrase(encodeURIComponent(grant.id), deps)
+        : await approveWithPasskey(grant, deps, sleep);
   } catch (error) {
-    // A refusal of the hub other than 403 means that the request ended: a failed run, or a grant that is out of date.
-    if (error instanceof HubError && error.status !== 403) throw error;
-    if (error instanceof EndedError) throw error;
-    if (error instanceof StillWaitsError) throw new Error(`${messageOf(error)}. ${STILL_WAITS}`);
-    // A lost connection: the approve can have reached the hub, so the request does not surely wait.
-    throw new Error(`${messageOf(error)}. ${UNKNOWN_END}`);
+    throw approvalFailure(error);
   }
 
   return judge(final);
@@ -125,14 +141,25 @@ async function waitForEnd(
   );
 }
 
+/** True after a good run. An uninstall counts as good when the answer holds `retired`. */
+function isGoodRun(final: MaintenanceGrant): boolean {
+  const work = final.maintenance;
+  if (work?.action === "uninstall" && final.retired) return true;
+  return work?.result === "done";
+}
+
+/** The reason that a grant gave no good run. */
+function failureText(final: MaintenanceGrant): string {
+  const work = final.maintenance;
+  if (work?.result === "failed") return work.detail && work.detail !== "" ? work.detail : "the run failed";
+  if (final.state === "ended")
+    return `the grant ended with no change (${final.endReason ?? "no reason given"}). Nothing was changed`;
+  return `the hub gave no result for the grant: ${final.state ?? "unknown"}`;
+}
+
 /** Turns the final grant into a result: the grant after a good run, or an error with the reason. */
 function judge(final: MaintenanceGrant | undefined): MaintenanceGrant {
   if (!final) throw new Error("the hub gave no grant");
-  const work = final.maintenance;
-  if (work?.action === "uninstall" && final.retired) return final;
-  if (work?.result === "done") return final;
-  if (work?.result === "failed") throw new Error(work.detail && work.detail !== "" ? work.detail : "the run failed");
-  if (final.state === "ended")
-    throw new Error(`the grant ended with no change (${final.endReason ?? "no reason given"}). Nothing was changed`);
-  throw new Error(`the hub gave no result for the grant: ${final.state ?? "unknown"}`);
+  if (isGoodRun(final)) return final;
+  throw new Error(failureText(final));
 }

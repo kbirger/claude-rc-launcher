@@ -34,8 +34,15 @@ async function setup() {
   return { key, verify };
 }
 
-const sign = (key: HubKey, request = req, aud = AUD, now = NOW, jti = counter()) =>
-  signProof(key, request, aud, { now: () => now, jti });
+const sign = (
+  key: HubKey,
+  {
+    request = req,
+    aud = AUD,
+    now = NOW,
+    jti = counter(),
+  }: { request?: typeof req; aud?: string; now?: number; jti?: () => string } = {},
+) => signProof(key, request, aud, { now: () => now, jti });
 
 describe("hub proof", () => {
   test("round trip: a signed proof verifies", async () => {
@@ -45,12 +52,12 @@ describe("hub proof", () => {
 
   test("rejects a wrong aud", async () => {
     const { key, verify } = await setup();
-    await rejectionOf(verify(await sign(key, req, "sha256:" + "cd".repeat(32)), req), ProofError);
+    await rejectionOf(verify(await sign(key, { aud: "sha256:" + "cd".repeat(32) }), req), ProofError);
   });
 
   test("rejects an expired proof", async () => {
     const { key, verify } = await setup();
-    await rejectionOf(verify(await sign(key, req, AUD, NOW - 40_000), req), ProofError);
+    await rejectionOf(verify(await sign(key, { now: NOW - 40_000 }), req), ProofError);
   });
 
   test("rejects a missing exp", async () => {

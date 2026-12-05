@@ -2,8 +2,8 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { asUser } from "../shared/asuser";
 import type { Identity } from "../shared/asuser";
-import { within } from "../shared/paths";
 import type { Runner } from "../shared/runner";
+import { ChangedFileList } from "./ChangedFileList";
 
 /**
  * The files of a session folder that changed since the session started, read from git. It lists what git shows, and git
@@ -43,6 +43,11 @@ const SAFE = [
 export interface GitDeps {
   run: Runner;
   identity: Identity;
+}
+
+/** The user that git runs as: the identity of the instance, or this process with its PATH when the instance has none. */
+export function gitIdentity(target: { identity?: Identity; home: string }): Identity {
+  return target.identity ?? { home: target.home, path: process.env.PATH ?? "/usr/bin:/bin" };
 }
 
 /** The result of one git call as lines of NUL-separated text, or undefined when git failed or did not finish. */
@@ -107,24 +112,38 @@ export async function changedIn(
   if (!Number.isFinite(start)) return [];
   const prefix = await git(options, options.real, ["rev-parse", "--show-prefix"]);
   if (prefix === undefined) return [];
-  const pre = prefix.trim();
-  const rel = (file: string) => (pre && file.startsWith(pre) ? file.slice(pre.length) : pre ? undefined : file);
-  const out = new Map<string, ChangedFile>();
+  const list = new ChangedFileList(options.label, MAX_FILES);
+  await addUncommitted(list, options, { prefix: prefix.trim(), start });
+  await addCommitted(list, options, prefix.trim());
+  return list.newestFirst();
+}
 
-  const add = (path: string, at: string, state: ChangedFile["state"]) => {
-    const full = join(options.label, path);
-    // A path from git never leaves the folder. The check is cheap and keeps it so.
-    if (!within(full, options.label) || out.has(full)) return;
-    out.set(full, {
-      path: full,
-      inside: true,
-      tool: state === "uncommitted" ? "edit" : "write",
-      at,
-      confirmed: true,
-      state,
-    });
-  };
+/** The path below the folder of the repository that the session folder is, or undefined for a path elsewhere. */
+function relativeTo(prefix: string, file: string): string | undefined {
+  if (!prefix) return file;
+  return file.startsWith(prefix) ? file.slice(prefix.length) : undefined;
+}
 
+/**
+ * The time of the last write of a regular file, as an ISO time, only when it was written since the session started
+ * (within the slack). A file that was already changed before the start is not from the session. Undefined for a file that
+ * is gone, is not a regular file or is older.
+ */
+async function writtenSince(real: string, path: string, start: number): Promise<string | undefined> {
+  try {
+    const st = await lstat(join(real, path));
+    return st.isFile() && st.mtimeMs >= start - SLACK_MS ? new Date(st.mtimeMs).toISOString() : undefined;
+  } catch {
+    return undefined; // gone between the two calls
+  }
+}
+
+/** Adds the files that `git status` shows as changed in the work tree (also new files). A deleted file is not listed. */
+async function addUncommitted(
+  list: ChangedFileList,
+  options: GitDeps & { real: string },
+  since: { prefix: string; start: number },
+): Promise<void> {
   const status = await git(options, options.real, [
     "status",
     "--porcelain=v1",
@@ -135,21 +154,20 @@ export async function changedIn(
   ]);
 
   for (const change of status === undefined ? [] : parseStatus(status)) {
-    const relPath = rel(change.path);
+    const relPath = relativeTo(since.prefix, change.path);
     if (relPath === undefined || change.deleted) continue;
-
-    try {
-      // The time of the last write decides: a file that was already changed before the session started is not listed.
-      const st = await lstat(join(options.real, relPath));
-      if (st.isFile() && st.mtimeMs >= start - SLACK_MS)
-        add(relPath, new Date(st.mtimeMs).toISOString(), "uncommitted");
-    } catch {
-      // gone between the two calls
-    }
-
-    if (out.size >= MAX_FILES) break;
+    const at = await writtenSince(options.real, relPath, since.start);
+    if (at !== undefined) list.add(relPath, at, "uncommitted");
+    if (list.full) break;
   }
+}
 
+/** Adds the files that a commit since the start changed or removed. A file that is already listed stays as it is. */
+async function addCommitted(
+  list: ChangedFileList,
+  options: GitDeps & { real: string; since: string },
+  prefix: string,
+): Promise<void> {
   const log = await git(options, options.real, [
     "log",
     `--since=${options.since}`,
@@ -162,12 +180,8 @@ export async function changedIn(
   ]);
 
   for (const commit of log === undefined ? [] : parseLog(log)) {
-    const relPath = rel(commit.path);
-    if (relPath !== undefined) add(relPath, commit.at, commit.deleted ? "deleted" : "committed");
-    if (out.size >= MAX_FILES) break;
+    const relPath = relativeTo(prefix, commit.path);
+    if (relPath !== undefined) list.add(relPath, commit.at, commit.deleted ? "deleted" : "committed");
+    if (list.full) break;
   }
-
-  return [...out.values()].sort((changedFile, right) =>
-    changedFile.at < right.at ? 1 : changedFile.at > right.at ? -1 : 0,
-  );
 }

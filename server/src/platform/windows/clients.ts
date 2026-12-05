@@ -27,15 +27,8 @@ export function parseRegQuery(
   stderr: string,
   value: string,
 ): RegQueryResult {
-  // reg.exe also exits 1 with empty stdout for access denied and other failures: only its "unable to find" message
-  // (or no message at all) means missing.
-  if (code === 1 && stdout.trim() === "" && (stderr.trim() === "" || /unable to find/i.test(stderr)))
-    return { status: "missing" };
-  if (code !== 0)
-    return {
-      status: "error",
-      message: `reg.exe ${code === null || code === undefined ? "did not finish (timeout or signal)" : `exit ${code}`}${stderr.trim() ? `: ${stderr.trim()}` : ""}`,
-    };
+  if (isMissing(code, stdout, stderr)) return { status: "missing" };
+  if (code !== 0) return { status: "error", message: regFailure(code, stderr) };
 
   for (const line of stdout.split(/\r?\n/)) {
     const match = /^\s+(\S+)\s+REG_SZ\s+(.*)$/.exec(line);
@@ -43,6 +36,21 @@ export function parseRegQuery(
   }
 
   return { status: "error", message: `no ${value} string value in the reg.exe output` };
+}
+
+/**
+ * reg.exe also exits 1 with empty stdout for access denied and other failures: only its "unable to find" message
+ * (or no message at all) means missing.
+ */
+function isMissing(code: number | null | undefined, stdout: string, stderr: string): boolean {
+  const noMessage = stderr.trim() === "" || /unable to find/i.test(stderr);
+  return code === 1 && stdout.trim() === "" && noMessage;
+}
+
+/** The text for a reg.exe that failed: how it ended, and its error text when it has one. */
+function regFailure(code: number | null | undefined, stderr: string): string {
+  const how = code === null || code === undefined ? "did not finish (timeout or signal)" : `exit ${code}`;
+  return `reg.exe ${how}${stderr.trim() ? `: ${stderr.trim()}` : ""}`;
 }
 
 /** A `regQuery` that runs `%SystemRoot%\System32\reg.exe` (no shell) and reads the 64-bit registry view. */

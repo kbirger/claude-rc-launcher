@@ -155,69 +155,89 @@ function takeTitle(titles: Titles, record: Record<string, unknown>): void {
     titles.agent = record.agentName;
 }
 
-/** Read the head (to the first real prompt, at most 256 KB) and the tail (last 256 KB). Tail titles beat head titles of the same kind. */
-async function readName(
-  fs: TranscriptFs,
-  file: string,
-): Promise<{ info: NameInfo | undefined; bridgeId: string | undefined; branch: string | undefined }> {
-  const head: Titles = {};
-  const tail: Titles = {};
-  let first: string | undefined;
-  let headBridge: string | undefined;
-  let tailBridge: string | undefined;
-  let tailBranch: string | undefined;
+/** What a window of the transcript says: its titles, the last bridge id, and the first real prompt (head) or the last branch (tail). */
+interface WindowRead {
+  titles: Titles;
+  bridgeId?: string;
+  first?: string;
+  branch?: string;
+}
+
+/** Takes one head record into the read. Gives the byte limit that the record asks for: more room after a compact summary, else 0. */
+function takeHeadRecord(read: WindowRead, record: Record<string, unknown>, bytes: number): number {
+  takeTitle(read.titles, record);
+  read.bridgeId = bridgeIdOf(record) ?? read.bridgeId;
+  read.first = promptText(record);
+  return isCompactSummary(record) ? bytes + COMPACT_WINDOW : 0;
+}
+
+/** Reads the head, to the first real prompt, at most 256 KB (2 MB past a compact summary). A failed read keeps what was found. */
+async function readHead(fs: TranscriptFs, file: string): Promise<WindowRead> {
+  const read: WindowRead = { titles: {} };
+  let bytes = 0;
+  let limit = NAME_WINDOW;
 
   try {
-    let bytes = 0;
-    let limit = NAME_WINDOW;
-
     for await (const line of fs.lines(file)) {
       bytes += line.length + 1;
       const record = parse(line);
 
-      if (record) {
-        takeTitle(head, record);
-        headBridge = bridgeIdOf(record) ?? headBridge;
-        if (isCompactSummary(record)) limit = Math.max(limit, bytes + COMPACT_WINDOW);
-        first = promptText(record);
-      }
-
-      if (first !== undefined || bytes > limit) break;
+      if (record) limit = Math.max(limit, takeHeadRecord(read, record, bytes));
+      if (read.first !== undefined || bytes > limit) break;
     }
   } catch {
     // keep what was found
   }
 
+  return read;
+}
+
+/** Reads the tail (last 256 KB): the title records, the bridge id and the branch. A failed read keeps what was found. */
+async function readTail(fs: TranscriptFs, file: string): Promise<WindowRead> {
+  const read: WindowRead = { titles: {} };
+
   try {
     for (const line of (await fs.tail?.(file, NAME_WINDOW)) ?? []) {
-      tailBranch = branchOfLine(line) ?? tailBranch;
+      read.branch = branchOfLine(line) ?? read.branch;
       // Most tail lines are tool calls and results: skip them before the costly parse.
       if (!TITLE_KINDS.some((item) => line.includes(item)) && !line.includes(BRIDGE_KIND)) continue;
       const record = parse(line);
 
       if (record) {
-        takeTitle(tail, record);
-        tailBridge = bridgeIdOf(record) ?? tailBridge;
+        takeTitle(read.titles, record);
+        read.bridgeId = bridgeIdOf(record) ?? read.bridgeId;
       }
     }
   } catch {
     // keep what was found
   }
 
-  const pick = (raw: string | undefined, source: NameSource): NameInfo | undefined => {
-    const name = tidy(raw);
-    return name ? { name, source } : undefined;
-  };
+  return read;
+}
 
-  return {
-    info:
-      pick(tail.custom ?? head.custom, "custom") ??
-      pick(tail.ai ?? head.ai, "ai") ??
-      pick(tail.agent ?? head.agent, "agent") ??
-      pick(first, "prompt"),
-    bridgeId: tailBridge ?? headBridge,
-    branch: tailBranch,
-  };
+function pickName(raw: string | undefined, source: NameSource): NameInfo | undefined {
+  const name = tidy(raw);
+  return name ? { name, source } : undefined;
+}
+
+/** The name from the titles, best kind first. Tail titles beat head titles of the same kind. */
+function infoOf(head: WindowRead, tail: WindowRead): NameInfo | undefined {
+  return (
+    pickName(tail.titles.custom ?? head.titles.custom, "custom") ??
+    pickName(tail.titles.ai ?? head.titles.ai, "ai") ??
+    pickName(tail.titles.agent ?? head.titles.agent, "agent") ??
+    pickName(head.first, "prompt")
+  );
+}
+
+/** Read the head (to the first real prompt, at most 256 KB) and the tail (last 256 KB). Tail titles beat head titles of the same kind. */
+async function readName(
+  fs: TranscriptFs,
+  file: string,
+): Promise<{ info: NameInfo | undefined; bridgeId: string | undefined; branch: string | undefined }> {
+  const head = await readHead(fs, file);
+  const tail = await readTail(fs, file);
+  return { info: infoOf(head, tail), bridgeId: tail.bridgeId ?? head.bridgeId, branch: tail.branch };
 }
 
 /** The cache entry of a transcript: read once per file size and modification time. */

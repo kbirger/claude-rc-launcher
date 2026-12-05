@@ -97,6 +97,10 @@ export class Tbl {
 
     return new Tbl(raw, this.path(key), this.problems, this.io);
   }
+  /** Like `table`, but a missing or invalid table reads as an empty one. For a section whose keys are all optional. */
+  tableOrEmpty(key: string): Tbl {
+    return this.table(key) ?? new Tbl({}, this.path(key), this.problems, this.io);
+  }
   tables(key: string): Tbl[] | undefined {
     const raw = this.take(key);
     if (raw === undefined) return undefined;

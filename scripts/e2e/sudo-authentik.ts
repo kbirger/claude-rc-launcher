@@ -269,8 +269,14 @@ interface SudoValues {
   fingerprint: string;
 }
 
+/** What a run of the real setup command left: its output and the number of changes from its last line. */
+interface SetupRun {
+  output: string;
+  changes: number;
+}
+
 /** Runs the real setup command. It returns its output and the number of changes from its last line. */
-async function runSetup(hubDir: string): Promise<{ output: string; changes: number }> {
+async function runSetup(hubDir: string): Promise<SetupRun> {
   const result = await exec(
     [
       process.execPath,
@@ -446,20 +452,36 @@ function headings(page: Page): Promise<string[]> {
   });
 }
 
+/** What the owner's browser is made of. */
+interface OwnerParts {
+  browser: Browser;
+  context: BrowserContext;
+  page: Page;
+  cdp: CDPSession;
+  authenticatorId: string;
+  clientId: string;
+}
+
 /** The owner's browser: a password session in authentik, a virtual passkey, and a catcher for the sudo redirect. */
 class Owner {
   private captured: string | undefined;
   private assertions = 0;
   private catcher: ReturnType<typeof Bun.serve> | undefined;
+  readonly browser: Browser;
+  readonly context: BrowserContext;
+  readonly page: Page;
+  private readonly cdp: CDPSession;
+  private readonly authenticatorId: string;
+  private readonly clientId: string;
 
-  private constructor(
-    readonly browser: Browser,
-    readonly context: BrowserContext,
-    readonly page: Page,
-    private readonly cdp: CDPSession,
-    private readonly authenticatorId: string,
-    private readonly clientId: string,
-  ) {}
+  private constructor(parts: OwnerParts) {
+    this.browser = parts.browser;
+    this.context = parts.context;
+    this.page = parts.page;
+    this.cdp = parts.cdp;
+    this.authenticatorId = parts.authenticatorId;
+    this.clientId = parts.clientId;
+  }
 
   static async start(executablePath: string, clientId: string): Promise<Owner> {
     // localhost is the IPv4 loopback, where Docker publishes the port.
@@ -478,7 +500,7 @@ class Owner {
         automaticPresenceSimulation: true,
       },
     });
-    const owner = new Owner(browser, context, page, cdp, authenticatorId, clientId);
+    const owner = new Owner({ browser, context, page, cdp, authenticatorId, clientId });
     cdp.on("WebAuthn.credentialAsserted", () => {
       owner.assertions++;
     });
@@ -918,19 +940,15 @@ class BlueprintRig {
   }
 
   apply(release: Release, limitMs?: number) {
-    return applyBlueprint(this.io, this.settings, release.yaml, release.expect, (line) => this.log.push(line), limitMs);
+    return applyBlueprint(this.io, this.settings, release, { log: (line) => this.log.push(line), limitMs });
   }
 
   /** The same run as `apply`, for another blueprint folder. */
   applyIn(folder: string, release: Release, limitMs?: number) {
-    return applyBlueprint(
-      this.io,
-      { ...this.settings, folder },
-      release.yaml,
-      release.expect,
-      (line) => this.log.push(line),
+    return applyBlueprint(this.io, { ...this.settings, folder }, release, {
+      log: (line) => this.log.push(line),
       limitMs,
-    );
+    });
   }
 
   get file(): string {
@@ -973,223 +991,281 @@ async function releaseInstances(): Promise<JsonObject[]> {
   );
 }
 
-/** The blueprint cases. They run first, so that the approval cases run against the objects that the blueprint applied. */
-async function blueprintCases(
-  check: (name: string, body: () => Promise<void>, gated?: boolean) => Promise<void>,
-  rig: BlueprintRig,
-): Promise<void> {
-  await check(
-    "the setup made the blueprint instance, the updater token file and printed the agent settings",
-    async () => {
-      const instances = await releaseInstances();
-      expect(instances.length === 1, `authentik holds ${instances.length} blueprint instances of the release, not 1`);
-      const [instance] = instances;
-      expect(instance.name === BLUEPRINT_INSTANCE_NAME, `the instance is named ${String(instance.name)}`);
-      expect(instance.path === "claude-rc/sudo.yaml", `the instance path is ${String(instance.path)}`);
-      expect(instance.enabled === true, "the instance is not enabled");
-      // The setup applies the instance itself, so it is applied now, with no wait for the hourly scan of authentik.
-      expect(instance.status === "successful", `the instance status is ${String(instance.status)}, not successful`);
-      const context = instance.context as JsonObject;
-      expect(
-        context.public_url === PUBLIC_URL &&
-          context.slug === DEFAULTS.sudoSlug &&
-          context.admin_group === "ak-clauderc-admins",
-        `the instance context is ${JSON.stringify(context)}`,
-      );
-      const mode = statSync(UPDATER_TOKEN_FILE).mode & 0o777;
-      expect(mode === 0o600, `the token file has mode ${mode.toString(8)}, not 600`);
-      expect(rig.token.length > 20, "the token file holds no token");
-      const text = rig.setupOutput;
-      expect(text.includes("[authentik_blueprint]"), "the setup printed no [authentik_blueprint] settings");
-      expect(!text.includes(rig.token), "the setup printed the updater token although it wrote the file");
-    },
-    false,
-  );
-
-  await check(
-    "the updater token can view the sudo objects, but it cannot write, and it cannot see the provider",
-    async () => {
-      const [instance] = await releaseInstances();
-      const read = await rig.asUpdater("GET", `/managed/blueprints/${String(instance.pk)}/`);
-      expect(read.status === 200, `the token read of the instance gave HTTP ${read.status}`);
-      const write = await rig.asUpdater("PATCH", `/managed/blueprints/${String(instance.pk)}/`, { enabled: false });
-      expect(write.status === 403, `the token write of the instance gave HTTP ${write.status}, not 403`);
-      const bindings = await rig.asUpdater("GET", "/flows/bindings/?page_size=200");
-      expect(
-        bindings.status === 200 && Array.isArray(bindings.json.results) && bindings.json.results.length >= 2,
-        `the token sees ${bindings.status} / ${JSON.stringify(bindings.json).slice(0, 120)} of the stage bindings`,
-      );
-      const providers = await rig.asUpdater("GET", "/providers/oauth2/?page_size=200");
-      const visible = Array.isArray(providers.json.results) ? providers.json.results.length : 0;
-      expect(providers.status !== 200 || visible === 0, `the token lists ${visible} OAuth2 provider(s)`);
-      const sudoProvider = (await api("GET", "/providers/oauth2/?page_size=200")).results as JsonObject[];
-      const mine = sudoProvider.find((item) => item.name === sudoNames(DEFAULTS.sudoSlug).provider);
-      expect(mine !== undefined, "the sudo provider was not found with the bootstrap token");
-      const one = await rig.asUpdater("GET", `/providers/oauth2/${String(mine?.pk)}/`);
-      expect(one.status === 403 || one.status === 404, `the token read of the provider gave HTTP ${one.status}`);
-    },
-    false,
-  );
-
-  await check(
-    "the release file in the folder is applied and read back (the hash, the fields and the sudo checks)",
-    async () => {
-      const result = await rig.apply(rig.release, 120 * SECONDS);
-      expect(result.status === "up-to-date", `applyBlueprint gave ${JSON.stringify(result)}`);
-    },
-    false,
-  );
-
-  await check(
-    "a blueprint folder under /tmp is refused by applyBlueprint, which names it and writes nothing",
-    async () => {
-      const folder = mkdtempSync(join(tmpdir(), "crl-e2e-unsafe-"));
-
-      try {
-        const result = await rig.applyIn(folder, Release.withShowComment("unsafe folder"), 30 * SECONDS);
-        expect(result.status === "failed", `applyBlueprint gave ${JSON.stringify(result)}`);
-        expect((result.error ?? "").includes(folder), `the error does not name the folder: ${result.error}`);
-        expect(readdirSync(folder).length === 0, `the folder holds ${JSON.stringify(readdirSync(folder))}`);
-      } finally {
-        rmSync(folder, { recursive: true, force: true });
-      }
-    },
-    false,
-  );
-
-  await check(
-    "a changed show expression is written, applied by authentik and read back, and the old file is kept",
-    async () => {
-      const marker = `e2e ${randomBytes(3).toString("hex")}`;
-      const changed = Release.withShowComment(marker);
-      const result = await rig.apply(changed, 120 * SECONDS);
-      expect(result.status === "updated", `applyBlueprint gave ${JSON.stringify(result)}`);
-      expect(readFileSync(rig.file, "utf8") === changed.yamlText, "the file in the folder is not the new release");
-      expect(rig.prevText === rig.release.yamlText, "the .prev file does not hold the old release");
-      expect((statSync(rig.file).mode & 0o777) === 0o644, "the blueprint file is not mode 644");
-      const prompt = await api("GET", `/stages/prompt/prompts/?field_key=sudo_display`);
-      const found = (prompt.results as JsonObject[]).find((item) => item.field_key === "sudo_display");
-      expect(String(found?.initial_value).endsWith(`# ${marker}`), "authentik does not hold the new show expression");
-      const again = await rig.apply(changed, 120 * SECONDS);
-      expect(again.status === "up-to-date", `the second apply gave ${JSON.stringify(again)}`);
-    },
-    false,
-  );
-
-  await check(
-    "the release is applied again, so that the approval cases run with the release expressions",
-    async () => {
-      const result = await rig.apply(rig.release, 120 * SECONDS);
-      expect(result.status === "updated", `applyBlueprint gave ${JSON.stringify(result)}`);
-    },
-    false,
-  );
+/** One case of the run. A gated case needs the valid request to have passed first, or it proves nothing. */
+interface Case {
+  name: string;
+  body: () => Promise<void>;
+  gated: boolean;
 }
+
+/** The setup made the blueprint instance and the token file, and it printed the agent settings. */
+async function instanceCase(rig: BlueprintRig): Promise<void> {
+  const instances = await releaseInstances();
+  expect(instances.length === 1, `authentik holds ${instances.length} blueprint instances of the release, not 1`);
+  const [instance] = instances;
+  expect(instance.name === BLUEPRINT_INSTANCE_NAME, `the instance is named ${String(instance.name)}`);
+  expect(instance.path === "claude-rc/sudo.yaml", `the instance path is ${String(instance.path)}`);
+  expect(instance.enabled === true, "the instance is not enabled");
+  // The setup applies the instance itself, so it is applied now, with no wait for the hourly scan of authentik.
+  expect(instance.status === "successful", `the instance status is ${String(instance.status)}, not successful`);
+  const context = instance.context as JsonObject;
+  expect(
+    context.public_url === PUBLIC_URL &&
+      context.slug === DEFAULTS.sudoSlug &&
+      context.admin_group === "ak-clauderc-admins",
+    `the instance context is ${JSON.stringify(context)}`,
+  );
+  const mode = statSync(UPDATER_TOKEN_FILE).mode & 0o777;
+  expect(mode === 0o600, `the token file has mode ${mode.toString(8)}, not 600`);
+  expect(rig.token.length > 20, "the token file holds no token");
+  const text = rig.setupOutput;
+  expect(text.includes("[authentik_blueprint]"), "the setup printed no [authentik_blueprint] settings");
+  expect(!text.includes(rig.token), "the setup printed the updater token although it wrote the file");
+}
+
+/** The view token reads the sudo objects. It cannot write, and it cannot see the provider. */
+async function viewTokenCase(rig: BlueprintRig): Promise<void> {
+  const [instance] = await releaseInstances();
+  const read = await rig.asUpdater("GET", `/managed/blueprints/${String(instance.pk)}/`);
+  expect(read.status === 200, `the token read of the instance gave HTTP ${read.status}`);
+  const write = await rig.asUpdater("PATCH", `/managed/blueprints/${String(instance.pk)}/`, { enabled: false });
+  expect(write.status === 403, `the token write of the instance gave HTTP ${write.status}, not 403`);
+  const bindings = await rig.asUpdater("GET", "/flows/bindings/?page_size=200");
+  expect(
+    bindings.status === 200 && Array.isArray(bindings.json.results) && bindings.json.results.length >= 2,
+    `the token sees ${bindings.status} / ${JSON.stringify(bindings.json).slice(0, 120)} of the stage bindings`,
+  );
+  const providers = await rig.asUpdater("GET", "/providers/oauth2/?page_size=200");
+  const visible = Array.isArray(providers.json.results) ? providers.json.results.length : 0;
+  expect(providers.status !== 200 || visible === 0, `the token lists ${visible} OAuth2 provider(s)`);
+  const sudoProvider = (await api("GET", "/providers/oauth2/?page_size=200")).results as JsonObject[];
+  const mine = sudoProvider.find((item) => item.name === sudoNames(DEFAULTS.sudoSlug).provider);
+  expect(mine !== undefined, "the sudo provider was not found with the bootstrap token");
+  const one = await rig.asUpdater("GET", `/providers/oauth2/${String(mine?.pk)}/`);
+  expect(one.status === 403 || one.status === 404, `the token read of the provider gave HTTP ${one.status}`);
+}
+
+/** The release file in the folder is applied and read back. */
+async function releaseFileCase(rig: BlueprintRig): Promise<void> {
+  const result = await rig.apply(rig.release, 120 * SECONDS);
+  expect(result.status === "up-to-date", `applyBlueprint gave ${JSON.stringify(result)}`);
+}
+
+/** A blueprint folder that a user other than root can write is refused, and nothing is written. */
+async function unsafeFolderCase(rig: BlueprintRig): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), "crl-e2e-unsafe-"));
+
+  try {
+    const result = await rig.applyIn(folder, Release.withShowComment("unsafe folder"), 30 * SECONDS);
+    expect(result.status === "failed", `applyBlueprint gave ${JSON.stringify(result)}`);
+    expect((result.error ?? "").includes(folder), `the error does not name the folder: ${result.error}`);
+    expect(readdirSync(folder).length === 0, `the folder holds ${JSON.stringify(readdirSync(folder))}`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** A changed show expression is written, applied by authentik and read back, and the old file is kept. */
+async function changedExpressionCase(rig: BlueprintRig): Promise<void> {
+  const marker = `e2e ${randomBytes(3).toString("hex")}`;
+  const changed = Release.withShowComment(marker);
+  const result = await rig.apply(changed, 120 * SECONDS);
+  expect(result.status === "updated", `applyBlueprint gave ${JSON.stringify(result)}`);
+  expect(readFileSync(rig.file, "utf8") === changed.yamlText, "the file in the folder is not the new release");
+  expect(rig.prevText === rig.release.yamlText, "the .prev file does not hold the old release");
+  expect((statSync(rig.file).mode & 0o777) === 0o644, "the blueprint file is not mode 644");
+  const prompt = await api("GET", `/stages/prompt/prompts/?field_key=sudo_display`);
+  const found = (prompt.results as JsonObject[]).find((item) => item.field_key === "sudo_display");
+  expect(String(found?.initial_value).endsWith(`# ${marker}`), "authentik does not hold the new show expression");
+  const again = await rig.apply(changed, 120 * SECONDS);
+  expect(again.status === "up-to-date", `the second apply gave ${JSON.stringify(again)}`);
+}
+
+/** The release is applied again, so that the approval cases run with the release expressions. */
+async function reapplyReleaseCase(rig: BlueprintRig): Promise<void> {
+  const result = await rig.apply(rig.release, 120 * SECONDS);
+  expect(result.status === "updated", `applyBlueprint gave ${JSON.stringify(result)}`);
+}
+
+/** The blueprint cases. They run first, so that the approval cases run against the objects that the blueprint applied. */
+const blueprintCases = (rig: BlueprintRig): Case[] => [
+  {
+    name: "the setup made the blueprint instance, the updater token file and printed the agent settings",
+    body: () => instanceCase(rig),
+    gated: false,
+  },
+  {
+    name: "the updater token can view the sudo objects, but it cannot write, and it cannot see the provider",
+    body: () => viewTokenCase(rig),
+    gated: false,
+  },
+  {
+    name: "the release file in the folder is applied and read back (the hash, the fields and the sudo checks)",
+    body: () => releaseFileCase(rig),
+    gated: false,
+  },
+  {
+    name: "a blueprint folder under /tmp is refused by applyBlueprint, which names it and writes nothing",
+    body: () => unsafeFolderCase(rig),
+    gated: false,
+  },
+  {
+    name: "a changed show expression is written, applied by authentik and read back, and the old file is kept",
+    body: () => changedExpressionCase(rig),
+    gated: false,
+  },
+  {
+    name: "the release is applied again, so that the approval cases run with the release expressions",
+    body: () => reapplyReleaseCase(rig),
+    gated: false,
+  },
+];
 
 /** A stage order that somebody changed by hand in authentik is reported, and authentik stays changed until it is repaired. */
-async function handEditCase(
-  check: (name: string, body: () => Promise<void>, gated?: boolean) => Promise<void>,
-  rig: BlueprintRig,
-): Promise<void> {
-  await check(
-    "a stage order changed by hand in authentik is reported by applyBlueprint",
-    async () => {
-      const flows = (await api("GET", `/flows/instances/?slug=${sudoNames(DEFAULTS.sudoSlug).flow}`))
-        .results as JsonObject[];
-      const bindings = (await api("GET", `/flows/bindings/?target=${String(flows[0]?.pk)}&order=20`))
-        .results as JsonObject[];
-      expect(bindings.length === 1, `found ${bindings.length} bindings at order 20`);
-      const binding = String(bindings[0].pk);
-      await api("PATCH", `/flows/bindings/${binding}/`, { order: 25 });
+async function handEditBody(rig: BlueprintRig): Promise<void> {
+  const flows = (await api("GET", `/flows/instances/?slug=${sudoNames(DEFAULTS.sudoSlug).flow}`))
+    .results as JsonObject[];
+  const bindings = (await api("GET", `/flows/bindings/?target=${String(flows[0]?.pk)}&order=20`))
+    .results as JsonObject[];
+  expect(bindings.length === 1, `found ${bindings.length} bindings at order 20`);
+  const binding = String(bindings[0].pk);
+  await api("PATCH", `/flows/bindings/${binding}/`, { order: 25 });
 
-      try {
-        // One poll of the read-back makes many calls, so the limit is long enough for a few polls.
-        const result = await rig.apply(rig.release, 45 * SECONDS);
-        expect(result.status === "failed", `applyBlueprint gave ${JSON.stringify(result)}`);
-        const error = result.error ?? "";
-        expect(error.includes("order"), `the error does not name the order: ${error}`);
-        expect(
-          error.includes("run authentik-setup --sudo --apply to repair it"),
-          `the error has no repair hint: ${error}`,
-        );
-      } finally {
-        await api("PATCH", `/flows/bindings/${binding}/`, { order: 20 });
-      }
+  try {
+    // One poll of the read-back makes many calls, so the limit is long enough for a few polls.
+    const result = await rig.apply(rig.release, 45 * SECONDS);
+    expect(result.status === "failed", `applyBlueprint gave ${JSON.stringify(result)}`);
+    const error = result.error ?? "";
+    expect(error.includes("order"), `the error does not name the order: ${error}`);
+    expect(error.includes("run authentik-setup --sudo --apply to repair it"), `the error has no repair hint: ${error}`);
+  } finally {
+    await api("PATCH", `/flows/bindings/${binding}/`, { order: 20 });
+  }
 
-      const repaired = await rig.apply(rig.release, 60 * SECONDS);
-      expect(repaired.status === "up-to-date", `after the repair applyBlueprint gave ${JSON.stringify(repaired)}`);
-    },
-    false,
-  );
+  const repaired = await rig.apply(rig.release, 60 * SECONDS);
+  expect(repaired.status === "up-to-date", `after the repair applyBlueprint gave ${JSON.stringify(repaired)}`);
 }
+
+const handEditCase = (rig: BlueprintRig): Case => ({
+  name: "a stage order changed by hand in authentik is reported by applyBlueprint",
+  body: () => handEditBody(rig),
+  gated: false,
+});
 
 type Outcome = "ok" | "fail";
 
-/** The cases, in order. They share one browser session, as the owner's phone would. */
-async function runCases(
-  owner: Owner,
-  node: TestNode,
-  sudo: SudoValues,
-  setupChanges: number,
-  blueprint: BlueprintRig,
-): Promise<Outcome[]> {
-  const outcomes: Outcome[] = [];
-  let validPassed = false;
-  let secondPassed = false;
+/** What the cases work with: the owner's browser, the node, the values of the setup and the blueprint rig. */
+interface CaseWorld {
+  owner: Owner;
+  node: TestNode;
+  sudo: SudoValues;
+  setupChanges: number;
+  blueprint: BlueprintRig;
+}
 
-  const check = async (name: string, body: () => Promise<void>, gated = true) => {
+const gatedCase = (name: string, body: () => Promise<void>): Case => ({ name, body, gated: true });
+const openCase = (name: string, body: () => Promise<void>): Case => ({ name, body, gated: false });
+
+/** Runs the cases one by one. It keeps the outcome of each, and whether the valid request has passed. */
+class CaseRun {
+  readonly outcomes: Outcome[] = [];
+  validPassed = false;
+
+  async run({ name, body, gated }: Case): Promise<void> {
     try {
-      if (gated && !validPassed)
+      if (gated && !this.validPassed)
         throw new Error("not run, because the valid request failed, so this case proves nothing");
       const retriesBefore = retries.length;
       await body();
       console.log(retries.length > retriesBefore ? `ok ${name} (after a retry)` : `ok ${name}`);
-      outcomes.push("ok");
+      this.outcomes.push("ok");
     } catch (error) {
       console.log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`);
-      outcomes.push("fail");
+      this.outcomes.push("fail");
     }
-  };
+  }
+}
 
-  await check(
-    "the setup run again makes no changes",
-    () => {
-      expect(setupChanges === 0, `the second run made ${setupChanges} change(s)`);
-      return Promise.resolve();
-    },
-    false,
-  );
-
-  await blueprintCases(check, blueprint);
-
-  let firstTicket = "";
-  await check(
-    "a valid request runs as root",
-    async () => {
-      const nonce = await node.request(["id", "-un"]);
-      firstTicket = await approvedTicket(owner, sudo, "valid", nonce);
-      await runsAsRoot(node, firstTicket, nonce);
-      validPassed = true;
-    },
-    false,
-  );
-
-  await check("the same ticket again is refused", async () => {
-    const result = await node.run(firstTicket);
-    expect(result.code !== 0, `the helper ran the command again: ${result.stdout.trim()}`);
-    expect(result.stderr.includes("ticket: already used"), `the helper said: ${result.stderr.trim()}`);
+/** The cases, in order. They share one browser session, as the owner's phone would. */
+async function runCases(world: CaseWorld): Promise<Outcome[]> {
+  const run = new CaseRun();
+  const approvals = new ApprovalCases(world, run);
+  const setupAgain = openCase("the setup run again makes no changes", () => {
+    expect(world.setupChanges === 0, `the second run made ${world.setupChanges} change(s)`);
+    return Promise.resolve();
   });
 
-  await check("a second request in the same session needs a new passkey assertion", async () => {
+  for (const item of [
+    setupAgain,
+    ...blueprintCases(world.blueprint),
+    ...approvals.cases(),
+    handEditCase(world.blueprint),
+  ])
+    await run.run(item);
+
+  return run.outcomes;
+}
+
+/** The cases of the approval: the valid requests, the hub, and the requests that must give no code. */
+class ApprovalCases {
+  private firstTicket = "";
+  private secondPassed = false;
+
+  constructor(
+    private readonly world: CaseWorld,
+    private readonly run: CaseRun,
+  ) {}
+
+  cases(): Case[] {
+    return [
+      openCase("a valid request runs as root", () => this.validRequest()),
+      gatedCase("the same ticket again is refused", () => this.sameTicketRefused()),
+      gatedCase("a second request in the same session needs a new passkey assertion", () => this.secondRequest()),
+      // The hub cases run before the adversarial cases. The swap case leaves the browser session in a flow that loops on
+      // the passkey stage, and the next approval then needs a retry.
+      gatedCase("the hub signs in with PKCE, and claude-rc sudo runs the ticket as root", () => this.hubSignIn()),
+      gatedCase("a request near the 5632-byte limit shows on the page, is approved and runs", () => this.nearLimit()),
+      gatedCase("--script shows the script as numbered lines, and the approved script runs as root", () =>
+        this.scriptRequest(),
+      ),
+      // Right after a valid approval in the same session: the regression case of the policy cache.
+      gatedCase("a garbage nonce after a valid request gives no code", () => this.garbageNonce()),
+      gatedCase("an expired request gives no code", () => this.expiredRequest()),
+      gatedCase("prompt=none gives no code", () => this.promptNone()),
+      gatedCase("a command with HTML shows as text", () => this.htmlCommand()),
+      gatedCase("two tabs and two clicks on Continue give no code", () => this.twoTabs()),
+      gatedCase("a swap while the passkey answer is held gives no code", () => this.heldSwap()),
+      openCase(
+        "the sudoers check of claude-rc sudo passes for the session user and fails for a user without the line",
+        () => this.sudoersCheck(),
+      ),
+    ];
+  }
+
+  private async validRequest(): Promise<void> {
+    const { owner, node, sudo } = this.world;
+    const nonce = await node.request(["id", "-un"]);
+    this.firstTicket = await approvedTicket(owner, sudo, "valid", nonce);
+    await runsAsRoot(node, this.firstTicket, nonce);
+    this.run.validPassed = true;
+  }
+
+  private async sameTicketRefused(): Promise<void> {
+    const result = await this.world.node.run(this.firstTicket);
+    expect(result.code !== 0, `the helper ran the command again: ${result.stdout.trim()}`);
+    expect(result.stderr.includes("ticket: already used"), `the helper said: ${result.stderr.trim()}`);
+  }
+
+  private async secondRequest(): Promise<void> {
+    const { owner, node, sudo } = this.world;
     const nonce = await node.request(["id", "-un"]);
     const ticket = await approvedTicket(owner, sudo, "second", nonce);
     await runsAsRoot(node, ticket, nonce);
-    secondPassed = true;
-  });
+    this.secondPassed = true;
+  }
 
-  // The hub cases run before the adversarial cases. The swap case leaves the browser session in a flow that loops on
-  // the passkey stage, and the next approval then needs a retry.
-  await check("the hub signs in with PKCE, and claude-rc sudo runs the ticket as root", async () => {
+  private async hubSignIn(): Promise<void> {
+    const { owner, node, sudo } = this.world;
     const rig = new HubRig(sudo);
     const { run, link, approval, callback } = await hubRun(owner, rig, "hub", ["--", "id", "-un"]);
     expect(link.href.startsWith(`${AUTHENTIK}/application/o/authorize/`), `the link is ${link.href}`);
@@ -1214,9 +1290,10 @@ async function runCases(
       rig.pushes.some((message) => message.close === true),
       "the hub did not close the push",
     );
-  });
+  }
 
-  await check("a request near the 5632-byte limit shows on the page, is approved and runs", async () => {
+  private async nearLimit(): Promise<void> {
+    const { owner, node, sudo } = this.world;
     const program = "/usr/bin/true";
     const probe = Buffer.from(await node.request([program, "x".repeat(5000)]), "base64url").length;
     const long = "x".repeat(5000 + 5600 - probe);
@@ -1233,9 +1310,10 @@ async function runCases(
     expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
     expect(run.code === 0, `claude-rc sudo gave ${run.code}: ${run.stderr.join(" | ")}`);
     await audited(node, link.searchParams.get("nonce") ?? "");
-  });
+  }
 
-  await check("--script shows the script as numbered lines, and the approved script runs as root", async () => {
+  private async scriptRequest(): Promise<void> {
+    const { owner, node, sudo } = this.world;
     const folder = mkdtempSync(join(tmpdir(), "e2e-script-"));
     const file = join(folder, "fix.sh");
     const script = 'set -euo pipefail\nwho="$(id -un)"\necho "ran as $who in <$(pwd)>"\n';
@@ -1265,18 +1343,19 @@ async function runCases(
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
-  });
+  }
 
-  // Right after a valid approval in the same session: the regression case of the policy cache.
-  await check("a garbage nonce after a valid request gives no code", async () => {
-    expect(secondPassed, "not run, because the second request failed, so no valid approval comes right before it");
+  private async garbageNonce(): Promise<void> {
+    const { owner } = this.world;
+    expect(this.secondPassed, "not run, because the second request failed, so no valid approval comes right before it");
     const approval = await owner.approve("garbage", b64u("not json"));
     expect(approval.shown.includes("INVALID REQUEST"), `the page did not mark the request: ${short(approval.shown)}`);
     expect(approval.code === undefined && !approval.redirect, `a redirect came: ${approval.redirect ?? ""}`);
     expect(/not valid/i.test(approval.after), `the page did not refuse: ${short(approval.after)}`);
-  });
+  }
 
-  await check("an expired request gives no code", async () => {
+  private async expiredRequest(): Promise<void> {
+    const { owner, node } = this.world;
     const nonce = await node.request(["id", "-un"], 1);
     await sleep(3 * SECONDS);
     const approval = await owner.approve("expired", nonce);
@@ -1286,9 +1365,10 @@ async function runCases(
     );
     expect(approval.code === undefined && !approval.redirect, `a redirect came: ${approval.redirect ?? ""}`);
     expect(/not valid.*expired/i.test(approval.after), `the page did not refuse: ${short(approval.after)}`);
-  });
+  }
 
-  await check("prompt=none gives no code", async () => {
+  private async promptNone(): Promise<void> {
+    const { owner, node } = this.world;
     const nonce = await node.request(["id", "-un"]);
     const before = owner.mark();
     await owner.page.goto(owner.authorizeUrl("none", nonce, "&prompt=none"));
@@ -1299,9 +1379,10 @@ async function runCases(
     const shownPage = (await owner.page.locator("input[name=sudo_check]").count()) > 0;
     const errorBack = owner.redirect !== undefined && new URL(owner.redirect).searchParams.has("error");
     expect(shownPage || errorBack, `neither an error nor the page: ${short(await flowText(owner.page))}`);
-  });
+  }
 
-  await check("a command with HTML shows as text", async () => {
+  private async htmlCommand(): Promise<void> {
+    const { owner, node } = this.world;
     const html = "</code><h1>apt update</h1><code>";
     const nonce = await node.request(["echo", html]);
     const approval = await owner.approve("html", nonce, { click: false });
@@ -1309,9 +1390,10 @@ async function runCases(
     expect(approval.shown.includes(html), `the page text has no literal HTML: ${short(approval.shown)}`);
     const injected = (await headings(owner.page)).filter((text) => text.includes("apt update"));
     expect(injected.length === 0, "the page has an h1 element from the command");
-  });
+  }
 
-  await check("two tabs and two clicks on Continue give no code", async () => {
+  private async twoTabs(): Promise<void> {
+    const { owner, node } = this.world;
     const first = await node.request(["apt-get", "update"]);
     const second = await node.request(["bash", "-c", "echo swapped"]);
     const before = owner.mark();
@@ -1335,9 +1417,10 @@ async function runCases(
     } finally {
       await tab.close();
     }
-  });
+  }
 
-  await check("a swap while the passkey answer is held gives no code", async () => {
+  private async heldSwap(): Promise<void> {
+    const { owner, node } = this.world;
     const first = await node.request(["apt-get", "update"]);
     const second = await node.request(["bash", "-c", "echo swapped"]);
     const route = `**/api/v3/flows/executor/${SUDO.flow}/**`;
@@ -1346,16 +1429,7 @@ async function runCases(
     const hold = { seen: false };
     const before = owner.mark();
 
-    await owner.page.route(route, async (intercepted) => {
-      const body = intercepted.request().postData() ?? "";
-
-      if (intercepted.request().method() === "POST" && body.includes("webauthn")) {
-        hold.seen = true;
-        await held;
-      }
-
-      await intercepted.continue();
-    });
+    await holdPasskeyAnswers(owner.page, route, { hold, held });
     const tab = await owner.context.newPage();
 
     try {
@@ -1394,30 +1468,41 @@ async function runCases(
       await owner.page.unroute(route);
       await tab.close();
     }
+  }
+
+  private async sudoersCheck(): Promise<void> {
+    const { sudo } = this.world;
+    const version = (await onNode("root", ["sudo", "-V"])).stdout.split("\n")[0] ?? "";
+    const allowed = await onNode(SESSION_USER, ["sudo", ...SUDO_CHECK_ARGV], SESSION_HOME);
+    expect(allowed.code === 0, `${version}: the check failed for ${SESSION_USER}: ${allowed.stderr.trim()}`);
+    const refused = await onNode(OTHER_USER, ["sudo", ...SUDO_CHECK_ARGV], `/home/${OTHER_USER}`);
+    expect(refused.code !== 0, `${version}: the check passed for ${OTHER_USER}, who has no sudoers line`);
+    // The real command stops before the hub hears of the request.
+    const rig = new HubRig(sudo);
+    const stderr: string[] = [];
+    const code = await sudoCommand(["--", "id", "-un"], cliDeps(rig, OTHER_USER, stderr, { text: "" }));
+    const message = `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${OTHER_USER}`;
+    expect(code === 1 && stderr.join("\n") === message, `the command gave ${code}: ${stderr.join(" | ")}`);
+    expect(rig.calls.length === 0 && rig.service.list().length === 0, "the hub heard of the request");
+  }
+}
+
+/** Holds each passkey answer that goes to the sudo flow until `held` is settled, and notes that one came. */
+async function holdPasskeyAnswers(
+  page: Page,
+  route: string,
+  gate: { hold: { seen: boolean }; held: Promise<boolean> },
+): Promise<void> {
+  await page.route(route, async (intercepted) => {
+    const body = intercepted.request().postData() ?? "";
+
+    if (intercepted.request().method() === "POST" && body.includes("webauthn")) {
+      gate.hold.seen = true;
+      await gate.held;
+    }
+
+    await intercepted.continue();
   });
-
-  await check(
-    "the sudoers check of claude-rc sudo passes for the session user and fails for a user without the line",
-    async () => {
-      const version = (await onNode("root", ["sudo", "-V"])).stdout.split("\n")[0] ?? "";
-      const allowed = await onNode(SESSION_USER, ["sudo", ...SUDO_CHECK_ARGV], SESSION_HOME);
-      expect(allowed.code === 0, `${version}: the check failed for ${SESSION_USER}: ${allowed.stderr.trim()}`);
-      const refused = await onNode(OTHER_USER, ["sudo", ...SUDO_CHECK_ARGV], `/home/${OTHER_USER}`);
-      expect(refused.code !== 0, `${version}: the check passed for ${OTHER_USER}, who has no sudoers line`);
-      // The real command stops before the hub hears of the request.
-      const rig = new HubRig(sudo);
-      const stderr: string[] = [];
-      const code = await sudoCommand(["--", "id", "-un"], cliDeps(rig, OTHER_USER, stderr, { text: "" }));
-      const message = `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user ${OTHER_USER}`;
-      expect(code === 1 && stderr.join("\n") === message, `the command gave ${code}: ${stderr.join(" | ")}`);
-      expect(rig.calls.length === 0 && rig.service.list().length === 0, "the hub heard of the request");
-    },
-    false,
-  );
-
-  await handEditCase(check, blueprint);
-
-  return outcomes;
 }
 
 let cleaning: Promise<void> | undefined;
@@ -1459,12 +1544,15 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
     void cleanup().then(() => process.exit(130));
   });
 
-async function main(): Promise<number> {
+/**
+ * The program must find Docker, Go and Chromium, and the two ports must be free. A stale run of this project would hold a
+ * port. It returns the path of Chromium.
+ */
+async function checkPrerequisites(): Promise<string> {
   for (const tool of ["docker", "go"])
     if (!Bun.which(tool)) throw new Error(`${tool} is not on the PATH. The test needs Docker and Go`);
   const executablePath = chromiumPath();
 
-  // A stale run of this project would hold the port.
   await compose(["down", "-v", "--remove-orphans", "--timeout", "5"]);
 
   for (const [name, port] of [
@@ -1473,6 +1561,11 @@ async function main(): Promise<number> {
   ] as const)
     if (!portFree(port)) throw new Error(`port 127.0.0.1:${port} is busy. Set ${name} to a free port`);
 
+  return executablePath;
+}
+
+/** Makes the folders of the run, and puts the release file in the blueprint folder. */
+function prepareFolders(): { workDir: string; hubDir: string; release: Release } {
   workDir = WORK_DIR;
   mkdirSync(workDir, { mode: 0o700 });
   const hubDir = join(workDir, "hub");
@@ -1491,17 +1584,11 @@ async function main(): Promise<number> {
   chmodSync(join(BLUEPRINT_DIR, BLUEPRINT_FILE), 0o644);
   // `--write-hub-config` changes the config.toml of an installed hub, so it needs one.
   writeFileSync(join(hubDir, "config.toml"), "");
-  const helper = join(workDir, "claude-rc-elevate");
-  console.log(`-- starting authentik on ${AUTHENTIK} and the node (project ${PROJECT})`);
-  stackStarted = true;
-  await compose(["up", "-d"]);
-  const node = new TestNode();
-  await Promise.all([
-    waitForAuthentik(),
-    must(["go", "-C", "elevate", "build", "-trimpath", "-o", helper, "."], { CGO_ENABLED: "0" }),
-    node.prepare(),
-  ]);
+  return { workDir, hubDir, release };
+}
 
+/** Runs the setup twice. The second run must find nothing to change. It returns the values of the first run. */
+async function runSetupTwice(hubDir: string): Promise<{ first: SetupRun; second: SetupRun; sudo: SudoValues }> {
   console.log("-- running the sudo setup twice");
   await createOwner();
   const first = await runSetup(hubDir);
@@ -1518,7 +1605,25 @@ async function main(): Promise<number> {
         .filter((line) => line.startsWith("done:"))
         .join("\n"),
     );
-  await node.installElevate(helper, workDir, sudo);
+  return { first, second, sudo };
+}
+
+async function main(): Promise<number> {
+  const executablePath = await checkPrerequisites();
+  const { workDir: runDir, hubDir, release } = prepareFolders();
+  const helper = join(runDir, "claude-rc-elevate");
+  console.log(`-- starting authentik on ${AUTHENTIK} and the node (project ${PROJECT})`);
+  stackStarted = true;
+  await compose(["up", "-d"]);
+  const node = new TestNode();
+  await Promise.all([
+    waitForAuthentik(),
+    must(["go", "-C", "elevate", "build", "-trimpath", "-o", helper, "."], { CGO_ENABLED: "0" }),
+    node.prepare(),
+  ]);
+
+  const { first, second, sudo } = await runSetupTwice(hubDir);
+  await node.installElevate(helper, runDir, sudo);
 
   console.log("-- enrolling a virtual passkey");
   const owner = await Owner.start(executablePath, sudo.clientId);
@@ -1526,7 +1631,7 @@ async function main(): Promise<number> {
   await owner.enroll();
 
   const blueprint = new BlueprintRig(release, first.output);
-  const outcomes = await runCases(owner, node, sudo, second.changes, blueprint);
+  const outcomes = await runCases({ owner, node, sudo, setupChanges: second.changes, blueprint });
   const failures = outcomes.filter((outcome) => outcome === "fail").length;
   console.log(failures ? `${failures} of ${outcomes.length} cases failed` : `all ${outcomes.length} cases passed`);
   if (retries.length) console.log(`${retries.length} approval(s) needed a retry: ${retries.join("; ")}`);

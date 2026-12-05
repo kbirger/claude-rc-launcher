@@ -150,6 +150,59 @@ function fakeMachine(
   const scripts: string[] = [];
   const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
   const fail = (stderr: string): RunResult => ({ code: 1, stdout: "", stderr });
+  const segfault: RunResult = { code: 139, stdout: "", stderr: "segfault" };
+
+  const copyFile = (rest: string[]) => {
+    if (!files.has(rest[1])) return fail("no such file");
+    files.set(rest[2], defined(files.get(rest[1])));
+    return ok();
+  };
+
+  // The file commands of the fake: `install`, `cp`, `mv` and `rm`, by name.
+  const fileCommands = new Map<string, (rest: string[]) => RunResult>([
+    [
+      "install",
+      (rest) => {
+        files.set(rest[3], defined(files.get(rest[2])));
+        return ok();
+      },
+    ],
+    ["cp", copyFile],
+    [
+      "mv",
+      (rest) => {
+        const copied = copyFile(rest);
+        if (copied.code === 0) files.delete(rest[1]);
+        return copied;
+      },
+    ],
+    [
+      "rm",
+      (rest) => {
+        files.delete(rest[1]);
+        return ok();
+      },
+    ],
+  ]);
+
+  /** A fake binary is a file with the text `<kind> <version>`. `<binary> version` answers for a helper. */
+  const helperVersion = (cmd: string) => {
+    const response = files.get(cmd);
+    if (!response) return fail("not found");
+    const [kind, value] = dec(response).split(" ");
+    return kind === "helper" ? ok(`${value}\n`) : segfault;
+  };
+
+  /** `<binary> --version` answers for a client and for a service. */
+  const binaryVersion = (cmd: string) => {
+    const response = files.get(cmd);
+    if (!response) return fail("not found");
+    const [kind, value] = dec(response).split(" ");
+    if (kind === "client") return ok(`claude-rc ${value}\n`);
+    if (kind === "service") return ok(`claude-rc-launcher ${value}\n`);
+    return segfault;
+  };
+
   const env: UpdateEnv = {
     platform: "linux",
     arch: "x64",
@@ -176,46 +229,10 @@ function fakeMachine(
     run(args) {
       calls.push(args);
       const [cmd, ...rest] = args;
-
-      if (cmd === "install") {
-        files.set(rest[3], defined(files.get(rest[2])));
-        return ok();
-      }
-
-      if (cmd === "cp") {
-        if (!files.has(rest[1])) return fail("no such file");
-        files.set(rest[2], defined(files.get(rest[1])));
-        return ok();
-      }
-
-      if (cmd === "mv") {
-        if (!files.has(rest[1])) return fail("no such file");
-        files.set(rest[2], defined(files.get(rest[1])));
-        files.delete(rest[1]);
-        return ok();
-      }
-
-      if (cmd === "rm") {
-        files.delete(rest[1]);
-        return ok();
-      }
-
-      if (rest[0] === "version") {
-        const response = files.get(cmd);
-        if (!response) return fail("not found");
-        const [kind, value] = dec(response).split(" ");
-        return kind === "helper" ? ok(`${value}\n`) : { code: 139, stdout: "", stderr: "segfault" };
-      }
-
-      if (rest[0] === "--version") {
-        const response = files.get(cmd);
-        if (!response) return fail("not found");
-        const [kind, value] = dec(response).split(" ");
-        if (kind === "client") return ok(`claude-rc ${value}\n`);
-        if (kind === "service") return ok(`claude-rc-launcher ${value}\n`);
-        return { code: 139, stdout: "", stderr: "segfault" };
-      }
-
+      const fileCommand = fileCommands.get(cmd);
+      if (fileCommand) return fileCommand(rest);
+      if (rest[0] === "version") return helperVersion(cmd);
+      if (rest[0] === "--version") return binaryVersion(cmd);
       return fail(`unexpected ${args.join(" ")}`);
     },
     writeTemp(name, data) {
@@ -1070,5 +1087,80 @@ describe("createServiceUpdater hook safety and edge steps", () => {
     const last = defined(recorder.lines.at(-1));
     expect(last.length).toBe(500);
     expect(last.endsWith("...")).toBe(true);
+  });
+});
+
+describe("createServiceUpdater pinned edge behavior", () => {
+  const CLIENT_PATH = "/usr/local/bin/claude-rc";
+
+  const withMissingAsset = (machine: ReturnType<typeof fakeMachine>, asset: string) => {
+    const realFetch = machine.env.fetch;
+    machine.env.fetch = (async (url: string | URL | Request) =>
+      requestUrl(url).endsWith(asset) ? new Response("missing", { status: 404 }) : realFetch(url)) as typeof fetch;
+  };
+
+  test("an unsupported CPU is refused with 409 before any download, and the lock is released", async () => {
+    const machine = fakeMachine({ overrides: { arch: "ia32" } });
+    const updater = createServiceUpdater(machine.env);
+    const updateRefused = await refused(updater.run());
+    expect(updateRefused.status).toBe(409);
+    expect(updateRefused.message).toBe("unsupported CPU architecture: ia32");
+    expect(machine.requested).toEqual([]);
+    expect((await refused(updater.run())).message).toBe("unsupported CPU architecture: ia32");
+  });
+
+  test("a client asset that cannot be downloaded fails every client with the download error, and the service is updated", async () => {
+    const machine = fakeMachine({ clients: { [CLIENT_PATH]: "client 1.0.0" } });
+    withMissingAsset(machine, "claude-rc-linux-x64");
+    const lines: string[] = [];
+    const updateReport = await createServiceUpdater(machine.env, { onLog: (line) => lines.push(line) }).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.clients).toHaveLength(1);
+    expect(updateReport.clients[0].path).toBe(CLIENT_PATH);
+    expect(updateReport.clients[0].status).toBe("failed");
+    expect(updateReport.clients[0].error).toContain("HTTP 404");
+    expect(machine.text(CLIENT_PATH)).toBe("client 1.0.0");
+    expect(machine.text(BIN)).toBe("service 2.0.0");
+    expect(lines.filter((line) => line.includes("HTTP 404"))).toHaveLength(1);
+  });
+
+  test("the authentik settings without a blueprint io give a failed authentik entry and a log line", async () => {
+    const machine = fakeMachine({
+      release: { service: "service 2.0.0", client: "client 2.0.0", blueprint: true },
+      overrides: {
+        authentik: { folder: "/opt/authentik/blueprints/claude-rc", url: "https://auth.example.com", tokenFile: "/t" },
+      },
+    });
+    const lines: string[] = [];
+    const updateReport = await createServiceUpdater(machine.env, { onLog: (line) => lines.push(line) }).run("v2.0.0");
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.authentik).toEqual({
+      status: "failed",
+      error: "the authentik blueprint step has no disk and network",
+    });
+    expect(lines).toContain("authentik: the authentik blueprint step has no disk and network");
+  });
+
+  test("a failed service download is a failed report without clients", async () => {
+    const machine = fakeMachine();
+    withMissingAsset(machine, "claude-rc-launcher-linux-x64");
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.from).toBe("1.0.0");
+    expect(updateReport.clients).toEqual([]);
+    expect(updateReport.error).toContain("HTTP 404");
+  });
+
+  test("a service that does not answer --version fails the report and still carries the helper", async () => {
+    const machine = fakeMachine({
+      helper: "helper 1.0.0",
+      release: { service: "broken", client: "client 2.0.0", helper: "helper 2.0.0" },
+    });
+    const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+    expect(updateReport.status).toBe("failed");
+    expect(updateReport.helper?.status).toBe("updated");
+    expect(updateReport.error).toBe(
+      "the new service binary did not answer --version. The previous service binary was restored",
+    );
   });
 });

@@ -2,3 +2,4 @@
 export { certFingerprint, signProof } from "./hubproof";
 export type { HubKey, ProofRequest } from "./hubproof";
 export type { User } from "./user";
+export { userNameOf, userOf } from "./user";

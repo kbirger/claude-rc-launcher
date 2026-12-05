@@ -1,4 +1,4 @@
-import type { Hono, MiddlewareHandler } from "hono";
+import type { Context, Hono, MiddlewareHandler } from "hono";
 import { resolveRole } from "../roles";
 import type { RoleSettings, RoleValue } from "../roles";
 
@@ -9,6 +9,15 @@ export interface User {
   username?: string;
   role?: RoleValue;
 }
+
+/** The user that the login middleware stored for this request. */
+export const userOf = (context: Context): User | undefined => context.get("user" as never) as User | undefined;
+
+/** The name of the caller in an audit line or a record: the username, else the subject, else `unknown`. */
+export const userNameOf = (context: Context): string => {
+  const user = userOf(context);
+  return user?.username ?? user?.sub ?? "unknown";
+};
 
 /** How the hub authenticates browsers. `middleware` sets `user` or responds 401/403. */
 export interface UserAuthStrategy {
