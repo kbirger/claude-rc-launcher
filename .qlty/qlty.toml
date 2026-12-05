@@ -1,0 +1,147 @@
+# Code quality scanning, used by the Qlty CLI and by Qlty Cloud. Reference: https://qlty.sh/d/qlty-toml
+# ESLint and Prettier are not enabled here: `bun run lint` runs them with this repository's own rules.
+config_version = "0"
+
+exclude_patterns = [
+  "*_min.*",
+  "*-min.*",
+  "*.min.*",
+  "**/.yarn/**",
+  "**/*.d.ts",
+  "**/assets/**",
+  "**/bower_components/**",
+  "**/build/**",
+  "**/cache/**",
+  "**/db/**",
+  "**/deps/**",
+  "**/dist/**",
+  # Design notes and throwaway spike code.
+  "docs/superpowers/**",
+  "**/extern/**",
+  "**/external/**",
+  "**/generated/**",
+  "**/Godeps/**",
+  "**/gradlew/**",
+  "**/mvnw/**",
+  "**/node_modules/**",
+  "**/protos/**",
+  "**/seed/**",
+  "**/target/**",
+  "**/templates/**",
+  "**/testdata/**",
+  "**/vendor/**",
+  # Generated shadcn-svelte components.
+  "web/src/lib/components/ui/**",
+]
+
+test_patterns = [
+  "**/test/**",
+  "**/spec/**",
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/*_test.*",
+  "**/*_spec.*",
+  "**/test_*.*",
+  "**/spec_*.*",
+]
+
+[smells]
+mode = "comment"
+
+# Duplication: the same code (identical) and code with the same structure (similar).
+[smells.identical_code]
+enabled = true
+
+[smells.similar_code]
+enabled = true
+
+# The complexity smells are off for now. They are handled later: remove these lines to turn them on.
+[smells.boolean_logic]
+enabled = false
+
+[smells.file_complexity]
+enabled = false
+
+[smells.function_complexity]
+enabled = false
+
+[smells.function_parameters]
+enabled = false
+
+[smells.nested_control_flow]
+enabled = false
+
+[smells.return_statements]
+enabled = false
+
+# No duplicate findings for Python. The Python files are authentik snippets, and each one runs on its own,
+# so they cannot share code. Lint and security scans still read them. A triage rule has no effect on smells.
+[language.python.smells.identical_code]
+enabled = false
+
+[language.python.smells.similar_code]
+enabled = false
+
+[[source]]
+name = "default"
+default = true
+
+
+[[plugin]]
+name = "actionlint"
+
+[[plugin]]
+name = "bandit"
+
+[[plugin]]
+name = "gofmt"
+
+[[plugin]]
+name = "golangci-lint"
+# The default release cannot read the Go version of elevate/go.mod.
+version = "2.15.0"
+drivers = [
+  "lint",
+]
+mode = "comment"
+
+[[plugin]]
+name = "osv-scanner"
+
+[[plugin]]
+name = "radarlint-go"
+mode = "monitor"
+
+[[plugin]]
+name = "radarlint-python"
+mode = "comment"
+
+[[plugin]]
+name = "ripgrep"
+mode = "comment"
+
+[[plugin]]
+name = "ruff"
+drivers = [
+  "lint",
+]
+
+[[plugin]]
+name = "shellcheck"
+
+[[plugin]]
+name = "trufflehog"
+
+[[plugin]]
+name = "zizmor"
+
+# Keep equal to the version in elevate/go.mod. The Go linters need it.
+[runtimes.enabled]
+go = "1.27.4"
+
+# authentik runs these files as the body of a function and supplies the variables, so a top-level
+# return and an unknown name are correct here.
+[[triage]]
+match.rules = ["ruff:F706", "ruff:F821", "radarlint-python:python:S2711"]
+match.file_patterns = ["server/src/authentik/expressions/*.py"]
+set.ignored = true
