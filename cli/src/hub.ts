@@ -40,7 +40,6 @@ async function readBody(res: Response): Promise<unknown> {
 const discardBody = (res: Response) => res.body?.cancel().catch(() => {});
 
 /** Calls the hub's `/cli/api` with the ID token, renewing it before it expires and once after a 401. */
-
 class HubConnection {
   private creds: Credentials;
   private readonly doFetch: typeof fetch;
