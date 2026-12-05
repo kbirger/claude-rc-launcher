@@ -68,23 +68,32 @@ function compareIdentifier(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
+/** Compares the major, minor and patch numbers of two matches of `KNOWN`. */
+function compareReleaseNumbers(left: RegExpExecArray, right: RegExpExecArray): number {
+  for (let index = 1; index <= 3; index++) {
+    const diff = Number(left[index]) - Number(right[index]);
+    if (diff !== 0) return diff;
+  }
+
+  return 0;
+}
+
+/** Compares the pre-release parts of the same release. A version with no pre-release is the higher one. */
+function compareOptionalPre(left: string | undefined, right: string | undefined): number {
+  if (left === undefined && right === undefined) return 0;
+  if (left === undefined) return 1;
+  if (right === undefined) return -1;
+  return comparePre(left, right);
+}
+
 /** Compares two known versions numerically; a pre-release is below its release. */
 export function compareVersions(left: string, right: string): number {
   const ma = KNOWN.exec(left);
   const mb = KNOWN.exec(right);
   if (!ma || !mb) throw new Error(`unknown version: ${ma ? right : left}`);
 
-  for (let index = 1; index <= 3; index++) {
-    const diff = Number(ma[index]) - Number(mb[index]);
-    if (diff !== 0) return diff;
-  }
-
-  const preA = ma.at(4);
-  const preB = mb.at(4);
-  if (preA === undefined && preB === undefined) return 0;
-  if (preA === undefined) return 1;
-  if (preB === undefined) return -1;
-  return comparePre(preA, preB);
+  const diff = compareReleaseNumbers(ma, mb);
+  return diff !== 0 ? diff : compareOptionalPre(ma.at(4), mb.at(4));
 }
 
 /**

@@ -42,6 +42,13 @@ function factsOf(name: NodeJS.Platform): HostFacts {
   return { name, fileModes: true, procfs: false, sshHostKeyFile };
 }
 
+/** Why a user other than root can write a folder with these facts, or "" when only root can. */
+function otherWriter(stats: { uid: number; mode: number }): string {
+  if (stats.uid !== 0) return `owner uid ${stats.uid}`;
+  if ((stats.mode & 0o002) !== 0) return "others can write";
+  return (stats.mode & 0o020) !== 0 ? "group can write" : "";
+}
+
 /** The facts and the file system calls that differ by operating system. Use `of(name)` or `current()`. */
 export class HostPlatform implements HostFacts {
   private static readonly cache = new Map<string, HostPlatform>();
@@ -125,15 +132,7 @@ export class HostPlatform implements HostFacts {
     if (!this.fileModes) return;
 
     for (let current = realpath(dir); ; current = path.dirname(current)) {
-      const stats = lstat(current);
-      const why =
-        stats.uid !== 0
-          ? `owner uid ${stats.uid}`
-          : (stats.mode & 0o002) !== 0
-            ? "others can write"
-            : (stats.mode & 0o020) !== 0
-              ? "group can write"
-              : "";
+      const why = otherWriter(lstat(current));
       if (why !== "") throw new Error(`${current} can be written by a user other than root (${why})`);
       if (current === path.dirname(current)) return;
     }

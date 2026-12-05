@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { RoleSettings } from "../roles";
 import type { JwtVerifier } from "./jwt";
-import { isAllowed, userFromClaims } from "./user";
+import { admitClaims } from "./user";
 
 const unauthenticated = (context: Parameters<MiddlewareHandler>[0]) => context.json({ error: "unauthenticated" }, 401);
 
@@ -26,10 +26,8 @@ export function cliBearerAuth(options: {
     }
 
     if (typeof claims.exp !== "number") return unauthenticated(context); // a token that never expires is never accepted
-    const user = userFromClaims(claims, options.roles);
-    if (!user) return unauthenticated(context);
-    if (!isAllowed(user, options.allowedUsers)) return context.json({ error: "user is not allowed" }, 403);
-    if (user.role === "none") return context.json({ error: "access refused" }, 403);
+    const user = admitClaims(context, claims, options);
+    if (user instanceof Response) return user;
     context.set("user", user);
     await next();
     return undefined;

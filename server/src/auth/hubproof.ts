@@ -52,36 +52,31 @@ function describeKey(privateKey: CryptoKey, publicKey: string): Promise<HubKey> 
   return Promise.resolve({ privateKey, publicKey: publicKey, kid: sha256Hex(raw).slice(0, 16) });
 }
 
-/**
- * Loads the hub's Ed25519 signing key from `<dir>/hub-key.pem`, creating it (mode 0600) on first use.
- * A file that exists but cannot be read or parsed is an error: it is never replaced, because a new key
- * would silently lock the hub out of every node.
- */
-export async function loadOrCreateHubKey(dir: string): Promise<HubKey> {
-  const file = path.join(dir, KEY_FILE);
+/** The key of a file that exists. The file is only read: a damaged file is an error and stays as it is. */
+async function loadHubKey(file: string): Promise<HubKey> {
+  let pem: string;
 
-  if (existsSync(file)) {
-    let pem: string;
-
-    try {
-      pem = readFileSync(file, "utf8");
-    } catch (error) {
-      throw new Error(`cannot read hub key ${file}: ${(error as Error).message}`, { cause: error });
-    }
-
-    try {
-      const privateKey = await importPKCS8(pem, "EdDSA", { extractable: true });
-      const jwk = await exportJWK(privateKey);
-      if (jwk.crv !== "Ed25519" || !jwk.x) throw new Error("not an Ed25519 key");
-      return await describeKey(privateKey, jwk.x);
-    } catch (error) {
-      throw new Error(
-        `cannot parse ${file}. If the file is empty or damaged, delete it and restart the hub, then update the hub key on every node (see "Rotating the hub key" in docs/multi-host.md).`,
-        { cause: error },
-      );
-    }
+  try {
+    pem = readFileSync(file, "utf8");
+  } catch (error) {
+    throw new Error(`cannot read hub key ${file}: ${(error as Error).message}`, { cause: error });
   }
 
+  try {
+    const privateKey = await importPKCS8(pem, "EdDSA", { extractable: true });
+    const jwk = await exportJWK(privateKey);
+    if (jwk.crv !== "Ed25519" || !jwk.x) throw new Error("not an Ed25519 key");
+    return await describeKey(privateKey, jwk.x);
+  } catch (error) {
+    throw new Error(
+      `cannot parse ${file}. If the file is empty or damaged, delete it and restart the hub, then update the hub key on every node (see "Rotating the hub key" in docs/multi-host.md).`,
+      { cause: error },
+    );
+  }
+}
+
+/** Makes a new key and writes it to a file that must not exist yet, with mode 0600. */
+async function createHubKey(dir: string, file: string): Promise<HubKey> {
   const { privateKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
   const pem = await exportPKCS8(privateKey);
   mkdirSync(dir, { recursive: true });
@@ -99,6 +94,16 @@ export async function loadOrCreateHubKey(dir: string): Promise<HubKey> {
   if (!jwk.x) throw new Error("the exported hub key has no public part");
 
   return describeKey(privateKey, jwk.x);
+}
+
+/**
+ * Loads the hub's Ed25519 signing key from `<dir>/hub-key.pem`, creating it (mode 0600) on first use.
+ * A file that exists but cannot be read or parsed is an error: it is never replaced, because a new key
+ * would silently lock the hub out of every node.
+ */
+export async function loadOrCreateHubKey(dir: string): Promise<HubKey> {
+  const file = path.join(dir, KEY_FILE);
+  return existsSync(file) ? loadHubKey(file) : createHubKey(dir, file);
 }
 
 /** `sha256:<hex>` of the DER form of a PEM certificate. */

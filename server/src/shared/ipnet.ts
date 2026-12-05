@@ -43,18 +43,24 @@ function parseIpv6(raw: string): Ip | null {
 
 type Net = Ip & { bits: number };
 
+const maxBits = (ip: Ip): number => (ip.version === 4 ? 32 : 128);
+
+/** The bits of a written prefix length, or null when the prefix is refused for this address. */
+function prefixBits(addr: string, ip: Ip, len: string): number | null {
+  if (!/^\d{1,3}$/.test(len)) return null;
+  const bits = Number(len);
+  // A prefix on a mapped IPv4-in-IPv6 address is ambiguous; reject rather than guess.
+  if (bits > maxBits(ip) || (isIPv6(addr) && ip.version === 4)) return null;
+  return bits;
+}
+
 function parseNet(entry: string): Net | null {
   const [addr, len, ...extra] = entry.split("/") as [string, string | undefined, ...string[]];
   if (extra.length) return null;
   const ip = parseIp(addr);
   if (!ip) return null;
-  const max = ip.version === 4 ? 32 : 128;
-  if (len === undefined) return { ...ip, bits: max };
-  if (!/^\d{1,3}$/.test(len)) return null;
-  const bits = Number(len);
-  // A prefix on a mapped IPv4-in-IPv6 address is ambiguous; reject rather than guess.
-  if (bits > max || (isIPv6(addr) && ip.version === 4)) return null;
-  return { ...ip, bits };
+  const bits = len === undefined ? maxBits(ip) : prefixBits(addr, ip, len);
+  return bits === null ? null : { ...ip, bits };
 }
 
 /** True if `entry` is an IPv4/IPv6 address or CIDR we can match against. */
