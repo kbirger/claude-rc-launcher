@@ -23,6 +23,8 @@ function rig() {
     roots: [] as SessionRoot[],
     read: undefined as (() => Promise<void>) | undefined,
     homeError: undefined as Error | undefined,
+    /** False: the reader gives no entry for a root, as for a pid of another user. */
+    entries: true,
   };
   const reader: ProcessReader = {
     read: async (roots, options) => {
@@ -30,6 +32,7 @@ function rig() {
       state.targets = options.targets;
       state.roots = roots;
       await state.read?.();
+      if (!state.entries) return new Map<SessionRoot, ProcessRow[]>();
       return new Map<SessionRoot, ProcessRow[]>(roots.map((root) => [root, state.rows]));
     },
   };
@@ -139,6 +142,13 @@ describe("ProcessWatches", () => {
     state.live = false;
     await advance(5000);
     expect(events[1]).toMatchObject({ state: "ended", processes: [] });
+  });
+
+  test("a live file whose root the reader gives no rows for is an error, not ended", async () => {
+    const { state, events, beat } = rig();
+    state.entries = false;
+    await beat();
+    expect(events[0]).toMatchObject({ state: "error", processes: [] });
   });
 
   test("a missing instance is ended, another failure is an error", async () => {

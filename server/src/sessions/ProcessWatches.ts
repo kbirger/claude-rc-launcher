@@ -164,6 +164,10 @@ export class ProcessWatches {
     return tree;
   }
 
+  /**
+   * No live file is ended. A live file whose root the reader gives no rows for is an error: the pid failed the user or
+   * start time check, or it is gone while its live file stays.
+   */
   private async read({ instance, session }: Watch): Promise<Tree> {
     const target = await this.targetOf(instance);
     if (!target) return ENDED;
@@ -171,7 +175,7 @@ export class ProcessWatches {
     if (!root) return ENDED;
     const rows: ProcessRow[] | undefined = (await this.options.reader.read([root], { targets: true })).get(root);
 
-    return rows ? { state: "ok", ...treeNodes(rows) } : ENDED;
+    return rows ? { state: "ok", ...treeNodes(rows) } : FAILED;
   }
 
   /** Undefined when there is no such instance. */
