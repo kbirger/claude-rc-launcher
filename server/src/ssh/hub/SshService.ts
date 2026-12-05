@@ -237,7 +237,6 @@ function stepsOf(work: Maintenance): Step[] {
   ];
 }
 
-/** A failed outcome. The fixed sentences come first, because the detail is cut to 200 characters. */
 /** The error that the approve gives for an error of the open of a key. */
 function openFailure(error: unknown): unknown {
   if (!(error instanceof KeyError)) return error;
@@ -283,6 +282,7 @@ function removalResult(reply: unknown): { line: "removed" | "not-found" | "faile
   return failed("the node gave no result");
 }
 
+/** A failed outcome. The fixed sentences come first, because the detail is cut to 200 characters. */
 function failedOutcome(why: string, changed: boolean, restored?: Restore): Outcome {
   const parts = [
     ...(changed ? [CHANGED_TEXT] : []),
