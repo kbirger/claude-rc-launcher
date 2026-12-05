@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "e2e:sudo": "bun scripts/e2e/sudo-authentik.ts",
     "lint": "eslint . --max-warnings=0 && bun run --cwd web lint",
+    "quality": "qlty check --upstream origin/main --no-fix",
     "start": "bun server/src/index.ts",
     "dev:local": "bun --watch server/src/index.ts --config .local-data/config.toml --local",
     "start:local": "bun server/src/index.ts --config .local-data/config.toml --local",

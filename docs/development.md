@@ -92,6 +92,32 @@ repository:
 
 If one of the two is missing, the job does not update the badge and does not fail.
 
+## Code quality (qlty)
+
+[Qlty](https://docs.qlty.sh/cli/quickstart) scans the code for lint, security and secret problems. Its configuration is in
+`.qlty/qlty.toml`. ESLint and Prettier are not part of it, because `bun run lint` runs them.
+
+1. Install the CLI. The command downloads a script from qlty.sh and runs it. The script installs into `~/.qlty` and
+   adds that folder to the `PATH` in your shell profile.
+
+   ```sh
+   curl https://qlty.sh | sh
+   ```
+
+2. Open a new shell.
+3. Scan your changes:
+
+   ```sh
+   bun run quality
+   ```
+
+`bun run quality` compares your branch with `origin/main` and shows only the new problems. To see all problems in the
+repository, run `qlty check --all`. To see duplicated and complex code, run `qlty smells --all`.
+
+The `quality` job in CI runs the same check on each pull request. It fails if the pull request adds a problem.
+The first run downloads the tools, so it takes some minutes.
+
+If you change the Go version in `elevate/go.mod`, change it in `.qlty/qlty.toml` too.
 ## Server layout
 
 The server code in `server/src/` is grouped by feature. The code that runs only on Linux is in

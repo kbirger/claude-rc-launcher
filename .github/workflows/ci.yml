@@ -57,6 +57,20 @@ jobs:
           GIST_ID: ${{ vars.COVERAGE_GIST_ID }}
         run: bash scripts/ci/publish-coverage.sh
 
+  # Qlty reports only the problems that the pull request adds. The configuration is in .qlty/qlty.toml.
+  quality:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: qltysh/qlty-action/install@56bee2d751c94b7bd8de22f64c9b5f398048e13f # v2
+      - run: qlty check --upstream "origin/$BASE_REF" --no-fix --no-progress
+        env:
+          BASE_REF: ${{ github.base_ref }}
+
   # The Windows node: its PowerShell scripts (installer, launcher) only run on Windows, and the build must work there.
   windows:
     runs-on: windows-latest
