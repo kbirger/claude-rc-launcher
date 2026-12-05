@@ -26,7 +26,7 @@ test("is an image with the label as name and title", () => {
   expect(shown.className).toContain("rounded-full");
 });
 
-test.each([
+test.each<[ComponentProps<typeof StatusDot>["tone"], string]>([
   ["ok", "bg-success"],
   ["warn", "bg-warning"],
   ["bad", "bg-destructive"],

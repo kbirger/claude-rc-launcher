@@ -9,7 +9,7 @@ test("trust start uses the prompt's path and user, not the current ones", () => 
 
 test("plain start uses the current folder and chosen user", () => {
   expect(trustStartArgs(null, { path: "/new" }, "bob", false)).toEqual({ path: "/new", user: "bob", addTrust: false });
-  expect(trustStartArgs({ path: "/old", user: "alice" }, { path: "/new" }, undefined, false).path).toBe("/new");
+  expect(trustStartArgs({ path: "/old", user: "alice" }, { path: "/new" }, undefined, false)!.path).toBe("/new");
 });
 
 test("trust start keeps the (admin) entry the prompt named", () => {

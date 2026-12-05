@@ -386,9 +386,9 @@ describe("console lines and re-sync", () => {
     const es = FakeES.all[0]!;
     es.emit("update", { data: JSON.stringify(entry("a")) });
     es.emit("update", { data: JSON.stringify({ ...entry("a"), step: "installing" }) });
-    expect(invalidated.filter((item) => item[0] === "history").length).toBe(0);
+    expect(invalidated.filter((item) => item?.[0] === "history").length).toBe(0);
     es.emit("update", { data: JSON.stringify(entry("a", "updated")) });
-    expect(invalidated.filter((item) => item[0] === "history").length).toBe(1);
+    expect(invalidated.filter((item) => item?.[0] === "history").length).toBe(1);
   });
 });
 

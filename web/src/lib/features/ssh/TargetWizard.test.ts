@@ -21,6 +21,7 @@ const open: Array<() => void> = [];
 
 const PRF: SshStatus = {
   setUp: true,
+  pendingRewrap: [],
   method: "prf",
   credentialId: "cred1",
   nodes: [
@@ -308,7 +309,7 @@ test("a managed target pins the host key from the node without a question", asyn
 
 test("the type list holds linux, windows, synology and dropbear and nothing else", async () => {
   show(PRF);
-  const trigger = document.querySelector<HTMLElement>('[id$="-type"]')!;
+  const trigger = document.querySelector<HTMLButtonElement>('[id$="-type"]')!;
   expect(trigger.labels[0]?.textContent).toBe("System type");
   expect(trigger.textContent?.trim()).toBe("linux");
   await openSelect(trigger);
@@ -532,7 +533,7 @@ test("Choose a host takes the host back and the fill of the address of local wit
   await pickLocal({ ...PRF, nodes: [...PRF.nodes, { host: "local", enabled: true, sourceAddress: "192.168.1.5" }] });
   const address = () => document.querySelector<HTMLInputElement>('input[id$="-address"]')!.value;
   expect(address()).toBe("192.168.1.5");
-  const trigger = document.querySelector<HTMLElement>('[id$="-host"]')!;
+  const trigger = document.querySelector<HTMLButtonElement>('[id$="-host"]')!;
   expect(trigger.labels[0]?.textContent).toBe("Managed host");
   await pick('[id$="-host"]', "");
   expect(trigger.textContent?.trim()).toBe("Choose a host");
@@ -668,7 +669,7 @@ test("Cancel calls onclose", () => {
 test("the node select shows the node that the scan uses when the admin does not touch it", async () => {
   answers["POST /api/ssh/targets/nas/scan"] = () => ({ body: { keys: [{ line: ED, fingerprint: "SHA256:ed" }] } });
   await resumeAt({ keyFingerprint: "SHA256:key", nodes: ["node1", "node2"] }, BOTH);
-  const select = document.querySelector<HTMLElement>('[id$="-scan-node"]')!;
+  const select = document.querySelector<HTMLButtonElement>('[id$="-scan-node"]')!;
   expect(select.labels[0]?.textContent).toBe("Read the host key from this node");
   expect(select.textContent?.trim()).toBe("node1");
   press("Scan host key");
@@ -679,7 +680,7 @@ test("the node select shows the node that the scan uses when the admin does not 
 test("the node select of the test step shows the node that the test uses", async () => {
   answers["POST /api/ssh/targets/nas/test"] = () => ({ body: { ok: true } });
   await toTest({ nodes: ["node1", "node2"] }, BOTH);
-  const select = document.querySelector<HTMLElement>('[id$="-test-node"]')!;
+  const select = document.querySelector<HTMLButtonElement>('[id$="-test-node"]')!;
   expect(select.labels[0]?.textContent).toBe("Run the test from this node");
   expect(select.textContent?.trim()).toBe("node1");
   press("Test connection");

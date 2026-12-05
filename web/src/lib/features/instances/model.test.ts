@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { flushSync } from "svelte";
 import { QueryClient } from "@tanstack/svelte-query";
 import { inRoot } from "../../../../test/effect-root.svelte";
-import type { Instance, SettingsHelp } from "./api";
+import type { Instance, InstanceSettings, SettingsHelp } from "./api";
 import { createInstancesModel, createSettingsDialogModel } from "./model.svelte";
 
 const SETTINGS = { createSession: true, spawnMode: "same-dir" as const };
@@ -392,7 +392,7 @@ describe("instances model", () => {
 });
 
 describe("settings dialog model", () => {
-  function dialog(settings = SETTINGS) {
+  function dialog(settings: InstanceSettings = SETTINGS) {
     const client = new QueryClient();
     let closed = 0;
     const { value: model, dispose } = inRoot(() =>

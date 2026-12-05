@@ -6,7 +6,16 @@ import type { ReleaseNotes, UpdateEntry } from "./api";
 import ReleaseNotesHarness from "./ReleaseNotesHarness.svelte";
 import UpdateBannerHarness from "./UpdateBannerHarness.svelte";
 
-let answer: () => Promise<ReleaseNotes> = async () => ({ releases: [], complete: true });
+const notes = (releases: ReleaseNotes["releases"], complete = true): ReleaseNotes => ({
+  releases,
+  complete,
+  breaking: false,
+  manual: false,
+  manualHub: false,
+  manualNode: false,
+});
+
+let answer: () => Promise<ReleaseNotes> = async () => notes([]);
 vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), getReleaseNotes: () => answer() }));
 
 const open: Array<() => void> = [];
@@ -50,10 +59,8 @@ const settle = async (htmlElement: HTMLElement, text: string) => {
 };
 
 test("shows one block for each release with its version and date", async () => {
-  answer = async () => ({
-    complete: true,
-    releases: [rel("0.24.0", "# Big\n\nnew **thing**"), rel("0.23.0", "fixed it", "2026-11-10T10:00:00Z")],
-  });
+  answer = async () =>
+    notes([rel("0.24.0", "# Big\n\nnew **thing**"), rel("0.23.0", "fixed it", "2026-11-10T10:00:00Z")]);
   const shown = show(entry());
   await settle(shown, "What changed");
   await vi.waitFor(() => {
@@ -71,16 +78,13 @@ test("shows one block for each release with its version and date", async () => {
 });
 
 test('an empty body shows "No notes."', async () => {
-  answer = async () => ({ complete: true, releases: [rel("0.24.0", "  \n ")] });
+  answer = async () => notes([rel("0.24.0", "  \n ")]);
   const shown = show(entry());
   await settle(shown, "No notes.");
 });
 
 test("a body with <script> or an <img> tag shows no script or img element", async () => {
-  answer = async () => ({
-    complete: true,
-    releases: [rel("0.24.0", "hello\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>")],
-  });
+  answer = async () => notes([rel("0.24.0", "hello\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>")]);
   const shown = show(entry());
   await vi.waitFor(() => {
     flushSync();
@@ -91,7 +95,7 @@ test("a body with <script> or an <img> tag shows no script or img element", asyn
 });
 
 test('complete false shows "The notes are not available. Open the release page." with a link to releasePageUrl(to)', async () => {
-  answer = async () => ({ complete: false, releases: [rel("0.24.0", "x")] });
+  answer = async () => notes([rel("0.24.0", "x")], false);
   const shown = show(entry());
   await settle(shown, "The notes are not available.");
   expect(shown.textContent).toContain("The notes are not available. Open the release page.");
@@ -102,7 +106,7 @@ test('complete false shows "The notes are not available. Open the release page."
 });
 
 test("an empty complete answer shows the not-available line with the link, not a bare heading", async () => {
-  answer = async () => ({ complete: true, releases: [] });
+  answer = async () => notes([]);
   const shown = show(entry());
   await settle(shown, "The notes are not available. Open the release page.");
   expect(shown.querySelector("a")?.getAttribute("href")).toBe(

@@ -13,7 +13,9 @@ test("a release refreshes only from the threshold on", () => {
   expect(shouldRefresh(THRESHOLD)).toBe(true);
 });
 
-const node = (parentElement: ReturnType<typeof node> | null = null, scrollTop = 0, role: string | null = null) => ({
+type FakeNode = { scrollTop: number; parentElement: FakeNode | null; getAttribute: (name: string) => string | null };
+
+const node = (parentElement: FakeNode | null = null, scrollTop = 0, role: string | null = null): FakeNode => ({
   scrollTop,
   parentElement,
   getAttribute: (count: string) => (count === "role" ? role : null),
