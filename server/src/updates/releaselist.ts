@@ -36,6 +36,31 @@ const MANUAL_HUB_HEADING = /^### Manual update \(hub\)[ \t]*\r?$/m;
 const MANUAL_NODE_HEADING = /^### Manual update \(node\)[ \t]*\r?$/m;
 const noFlags = { breaking: false, manual: false, manualHub: false, manualNode: false };
 
+/** A code block that is open. `indent` is set when cliff.toml put the list indentation before the whole block. */
+interface Fence {
+  mark: string;
+  indent: boolean;
+}
+/** One line of a section as it goes into the text, and the code block that is open after it. */
+interface SectionLine {
+  text: string;
+  fence: Fence | undefined;
+}
+
+const dedent = (line: string): string => line.replace(/^ {2}/, "");
+
+/** A line inside a code block. The same mark closes the block. */
+const fencedLine = (line: string, mark: string | undefined, fence: Fence): SectionLine => ({
+  text: fence.indent ? dedent(line) : line,
+  fence: mark === fence.mark ? undefined : fence,
+});
+
+/** A line outside a code block, with the list level removed. A mark opens a block. */
+const openLine = (line: string, mark: string | undefined): SectionLine => ({
+  text: line.startsWith("- ") ? `\n${line.slice(2)}` : dedent(line),
+  fence: mark ? { mark, indent: line.startsWith("  ") } : undefined,
+});
+
 /**
  * The text of one section, up to the next heading. The list level that cliff.toml adds is removed, so that numbered
  * steps are not indented twice. Undefined when the body has no such section.
@@ -45,22 +70,16 @@ function section(body: string, heading: RegExp): string | undefined {
   const start = lines.findIndex((line) => heading.test(line));
   if (start < 0) return undefined;
   const out: string[] = [];
-  // Inside a code block, a `#` line is not a heading and a `- ` line is not a list entry. `indent` is the list
-  // indentation that cliff.toml put before the whole block, if it did.
-  let fence: { mark: string; indent: boolean } | undefined;
+  // Inside a code block, a `#` line is not a heading and a `- ` line is not a list entry.
+  let fence: Fence | undefined;
 
   for (const line of lines.slice(start + 1)) {
     const mark = /^\s*(```|~~~)/.exec(line)?.[1];
 
-    if (fence) {
-      out.push(fence.indent ? line.replace(/^ {2}/, "") : line);
-      if (mark === fence.mark) fence = undefined;
-    } else if (/^#{1,3} /.test(line)) {
-      break;
-    } else {
-      out.push(line.startsWith("- ") ? `\n${line.slice(2)}` : line.replace(/^ {2}/, ""));
-      if (mark) fence = { mark, indent: line.startsWith("  ") };
-    }
+    if (!fence && /^#{1,3} /.test(line)) break;
+    const read = fence ? fencedLine(line, mark, fence) : openLine(line, mark);
+    out.push(read.text);
+    fence = read.fence;
   }
 
   return out.join("\n").trim();
@@ -80,6 +99,10 @@ function withSteps(release: ReleaseNote): ReleaseNote {
   });
   return { ...release, ...Object.fromEntries(found) };
 }
+
+/** The newest release of the list is older than `toRelease`. An empty or missing list is not behind. */
+const isBehind = (all: ReleaseNote[] | undefined, toRelease: string): boolean =>
+  all?.[0] !== undefined && compareVersions(all[0].version, toRelease) < 0;
 
 const textOr = (value: unknown, fallback: string): string => (typeof value === "string" && value ? value : fallback);
 
@@ -221,13 +244,14 @@ export function createReleaseList(options: {
     return (inflight = refresh());
   }
 
+  const forcedReadAllowed = () => backoffOver(forcedAt) && backoffOver(failedAt);
+
   // The list, read again once when it is older than `toRelease` (a node updated right after a publish), but not more
   // often than the failure backoff: a `to` that GitHub never lists must not cost a call for every request.
   async function listReaching(toRelease: string): Promise<ReleaseNote[] | undefined> {
     const before = cached?.at;
     const all = await list();
-    const stale = all?.[0] !== undefined && compareVersions(all[0].version, toRelease) < 0;
-    if (!stale || cached?.at !== before || !backoffOver(forcedAt) || !backoffOver(failedAt)) return all;
+    if (!isBehind(all, toRelease) || cached?.at !== before || !forcedReadAllowed()) return all;
     forcedAt = now();
     return await (inflight ?? (inflight = refresh()));
   }

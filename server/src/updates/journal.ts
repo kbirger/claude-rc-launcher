@@ -29,6 +29,10 @@ export function updateJournal(log: (line: string, level: Level) => void): (updat
 
 type Log = (line: string, level: Level) => void;
 
+/** The step with its detail, as the journal shows it. */
+const stepText = (step: string, detail: string | undefined): string =>
+  `${step}${detail ? `: ${journalText(detail)}` : ""}`;
+
 /** Logs the start of a run, and each new step of it. Returns the key of the state that it logged. */
 function journalRunning(log: Log, updateEntry: UpdateEntry, prev: string | undefined): string {
   const run = `${updateEntry.startedAt}\u0000`;
@@ -39,10 +43,7 @@ function journalRunning(log: Log, updateEntry: UpdateEntry, prev: string | undef
     );
   const key = `${run}${updateEntry.step ?? ""}\u0000${updateEntry.stepDetail ?? ""}`;
   if (updateEntry.step !== undefined && prev !== key)
-    log(
-      `[update] ${updateEntry.host} step ${updateEntry.step}${updateEntry.stepDetail ? `: ${journalText(updateEntry.stepDetail)}` : ""}`,
-      "log",
-    );
+    log(`[update] ${updateEntry.host} step ${stepText(updateEntry.step, updateEntry.stepDetail)}`, "log");
   return key;
 }
 

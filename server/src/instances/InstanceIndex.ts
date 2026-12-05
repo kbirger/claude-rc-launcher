@@ -162,6 +162,10 @@ export class InstanceIndex {
       return;
     }
 
+    this.emit(event);
+  }
+
+  private emit(event: InstancesEvent): void {
     this.last = event;
     this.lastEmitAt = this.now();
 

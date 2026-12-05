@@ -39,7 +39,6 @@ export class UpdateRecord {
   ) {}
 
   static async load(options: { stateDir: string; now?: () => Date }): Promise<UpdateRecord> {
-    let entries: UpdateEntry[] = [];
     const file = path.join(options.stateDir, FILE);
     let text: string | undefined;
 
@@ -50,19 +49,7 @@ export class UpdateRecord {
         throw new Error(`cannot read ${file}: ${(error as Error).message}`);
     }
 
-    if (text !== undefined) {
-      try {
-        const parsed: unknown = JSON.parse(text);
-
-        if (isObject(parsed) && Array.isArray(parsed.updates)) {
-          const candidates: unknown[] = parsed.updates;
-          entries = candidates.filter(valid).map(clean);
-        }
-      } catch {
-        // corrupt: start empty, the next set replaces the file
-      }
-    }
-
+    const entries = text === undefined ? [] : entriesOf(text);
     return new UpdateRecord(entries, options.stateDir, options.now ?? (() => new Date()));
   }
 
@@ -153,10 +140,30 @@ function valid(value: unknown): value is UpdateEntry {
   );
 }
 
+/** The valid entries of the file text. A corrupt file gives none, and the next set replaces it. */
+function entriesOf(text: string): UpdateEntry[] {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!isObject(parsed) || !Array.isArray(parsed.updates)) return [];
+    const candidates: unknown[] = parsed.updates;
+    return candidates.filter(valid).map(clean);
+  } catch {
+    return [];
+  }
+}
+
+/** The step fields of an entry. Only a running entry keeps them. */
+function stepFields({ status, step, stepDetail }: UpdateEntry): Pick<UpdateEntry, "step" | "stepDetail"> {
+  if (status !== "running") return {};
+  return {
+    ...(step !== undefined ? { step } : {}),
+    ...(stepDetail !== undefined ? { stepDetail } : {}),
+  };
+}
+
 /** Keep only the known fields. A final status drops `step` and `stepDetail`. */
 function clean(updateEntry: UpdateEntry): UpdateEntry {
-  const { host, startedAt, finishedAt, startedBy, from, to, status, error, step, stepDetail, warning } = updateEntry;
-  const running = status === "running";
+  const { host, startedAt, finishedAt, startedBy, from, to, status, error, warning } = updateEntry;
   return {
     host,
     startedAt,
@@ -167,7 +174,6 @@ function clean(updateEntry: UpdateEntry): UpdateEntry {
     status,
     ...(error !== undefined ? { error } : {}),
     ...(warning !== undefined ? { warning } : {}),
-    ...(running && step !== undefined ? { step } : {}),
-    ...(running && stepDetail !== undefined ? { stepDetail } : {}),
+    ...stepFields(updateEntry),
   };
 }
