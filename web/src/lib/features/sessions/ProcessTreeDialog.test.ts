@@ -60,6 +60,16 @@ test("the stream opens with the dialog and closes with it, and a new open starts
   expect(text()).toContain("Loading processes...");
 });
 
+test("a skeleton shows while the processes load, and goes when they arrive", () => {
+  show();
+  const skeleton = () => document.body.querySelectorAll('[data-slot="rows-skeleton-row"]');
+  expect(skeleton().length).toBeGreaterThan(0);
+  send(ok());
+  expect(skeleton()).toHaveLength(0);
+  send({ status: "offline" });
+  expect(skeleton()).toHaveLength(0);
+});
+
 test("a branch row and a leaf row have the same layout, so Own, Total and the names line up", () => {
   show();
   send(ok());

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { SvelteSet } from "svelte/reactivity";
@@ -45,7 +46,9 @@
   <Dialog.Content class="flex max-h-[85dvh] flex-col gap-3 sm:max-w-2xl">
     <Dialog.Title class="font-heading text-lg">Memory</Dialog.Title>
     <Dialog.Description class="sr-only">The processes of this session and the memory they use.</Dialog.Description>
-    {#if update.status !== "ok"}
+    {#if update.status === "loading"}
+      <RowsSkeleton label={treeStatusText.loading} count={5} />
+    {:else if update.status !== "ok"}
       <p role="status" class="text-muted-foreground">{treeStatusText[update.status]}</p>
     {:else}
       {#if update.truncated}
