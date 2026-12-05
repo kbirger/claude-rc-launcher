@@ -12,15 +12,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-bun
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-bun
         with:
           web: "true"
       - run: bun run typecheck
       - run: bun run lint
       - run: bun run --cwd web check
       # Go comes before the tests: a server test runs the Go helper's config check.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: elevate/go.mod
           cache: false
@@ -37,7 +39,7 @@ jobs:
           genhtml coverage/lcov.info --branch-coverage --output-directory coverage/html
           --ignore-errors inconsistent,inconsistent,category,category
       # GitHub gives the artifact as a zip file.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-report
           path: coverage/html
@@ -80,8 +82,10 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-bun
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-bun
       - run: bun run test:win
       - run: bun run build:win
       - name: The Windows binary holds the Windows code and no Linux code

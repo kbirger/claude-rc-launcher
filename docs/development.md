@@ -61,6 +61,10 @@ The workflows hold no scripts of their own. The steps call the files in `scripts
 and the dependencies with the local action `.github/actions/setup-bun`. You can run each script on your own
 machine. The release and prune scripts read GitHub through `gh`, so they need a GitHub token or a `gh` login.
 
+The workflows name each outside action by its full commit hash, with the version in a comment. To update an action,
+change the hash and the comment together. Each checkout sets `persist-credentials: false`, so no later step can read
+the token from the git configuration.
+
 Linux with systemd, or a Windows node, at runtime.
 
 ### Code coverage
