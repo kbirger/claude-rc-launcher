@@ -72,15 +72,16 @@ bun run test:coverage
 bun scripts/ci/coverage-badge.ts
 ```
 
-The script writes `coverage/badge.json` and `coverage/lcov.info`, which lists the covered lines of each file. To make
-an HTML report from it, install the `lcov` package and run
+The script writes `coverage/badge.json`, `coverage/lcov.info` with all coverage data, and `coverage/lines.info` with
+the line data only. Bun records no branch data, so the server and the CLI show no branches. To make an HTML report, install the `lcov` package and run
 `genhtml coverage/lcov.info --output-directory coverage/html`.
 
 The number counts the lines of the server, the CLI and the web UI together.
 Bun reports only the server and CLI files that a test loads. A file that no test loads does not lower the number.
 
-The `test` job in CI does the same for every push and pull request. The summary page of each run shows the number. Each run also has the artifact `coverage-report`, a zip
-file with the HTML report. On a push to `main`, the job also writes the number and `lcov.info` to a public gist, and
+The `test` job in CI does the same for every push and pull request. The summary page of each run shows the server and CLI test
+counts, and a table of line, function and branch coverage. Each run also has the artifact `coverage-report`, a zip
+file with the HTML report. On a push to `main`, the job also writes the number and the line data to a public gist, and
 the README badge reads that gist. The job needs these two settings of the GitHub
 repository:
 

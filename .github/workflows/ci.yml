@@ -26,7 +26,9 @@ jobs:
           cache: false
       # The same tests as `bun run test`, which also record the line coverage.
       - run: bun run test:coverage
+      # Also after a failed test run, so that the summary shows how many tests failed.
       - run: bun scripts/ci/coverage-badge.ts
+        if: ${{ !cancelled() }}
       # genhtml, which makes the HTML report, is part of the lcov package.
       - run: sudo apt-get update && sudo apt-get install -y lcov
       - run: genhtml coverage/lcov.info --output-directory coverage/html
