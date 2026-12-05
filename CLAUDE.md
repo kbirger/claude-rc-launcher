@@ -31,6 +31,7 @@ Area-specific guidance is in `server/CLAUDE.md`, `web/CLAUDE.md` and `.claude/ru
 - A Stop hook (`.claude/hooks/svelte-autofix.sh`) runs the autofixer on the Svelte files that the branch changed. If it finds an issue, it blocks the end of the turn once and shows the issue.
 - If you give Svelte work to a subagent, use the `svelte:svelte-file-editor` agent type.
 - Build the UI from the shadcn-svelte components in `web/src/lib/components/ui/`. Before you build a new UI pattern, find the component that fits with the `shadcn-svelte` MCP. Use `shadcn-svelte-search`, then `shadcn-svelte-get` with `type: "component"`, and `bits-ui-get` for props and events. If the MCP is not available, read `https://shadcn-svelte.com/docs/components/<name>.md`. Add a missing component with `bun run shadcn-svelte add <name>` in `web/`, not by hand.
+- Give every variable, parameter and function a name of two characters or more that says what it holds. Do not use one-letter names such as `i`, `e`, `x` or `_`. Write `index`, `error` or `entry` instead. Lint (`id-length`) refuses one-letter names in both configs.
 - Lint (`svelte/no-restricted-html-elements` in `web/eslint.config.js`) refuses a plain `button`, `input`, `select`, `textarea` or `dialog` outside `components/ui/`. If a plain element is correct, for example in the `child` snippet of a bits-ui component, add a disable comment with the reason.
 
 ## Install and deploy scripts
@@ -52,7 +53,7 @@ The `Release` workflow runs by hand, from `main` only, with `dry_run` on by defa
 Footers in commit messages control the update buttons of the web UI. See `docs/development.md#commit-footers`.
 
 - A breaking commit has a `BREAKING CHANGE:` footer that says what broke and lists the steps. A breaking pull request also has `!` in its title.
-- A commit has a `MANUAL-UPDATE:` footer, with the steps, when the web UI must not run the update.
+- If the web UI must not run the update, the commit has a `MANUAL-UPDATE:` footer with the steps.
 - `MANUAL-UPDATE` steps are complete from start to finish. Include every command, also the final update command. Use `MANUAL-UPDATE-HUB:` for the hub only, `MANUAL-UPDATE-NODE:` for the nodes only, and `MANUAL-UPDATE:` for both.
 - The footer text ends at a blank line followed by `* `. Use numbered or `-` lists in the steps.
 - Inside a footer, do not start a line with `Word: ` or `Word #`. Such a line starts a new footer.
