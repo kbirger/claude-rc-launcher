@@ -128,8 +128,17 @@
         {part}
       </span>
     {/each}
-    {#if branch}<SessionLine mark="branch" icon={GitBranch} label="Branch" text={branch} />{/if}
-    {#if wt}<SessionLine mark="worktree" icon={WorktreeIcon} label="Work tree" text={wt} />{/if}
+    <!-- A full-width box: the work tree icon and the branch have their own line. The list shows no work tree name. -->
+    {#if wt || branch}
+      <span class="flex w-full min-w-0 items-center gap-1" data-session-git>
+        {#if wt}
+          <span class="inline-flex flex-none" data-session-worktree role="img" aria-label="Work tree">
+            <WorktreeIcon width={14} height={14} aria-hidden="true" />
+          </span>
+        {/if}
+        {#if branch}<SessionLine mark="branch" icon={GitBranch} label="Branch" text={branch} />{/if}
+      </span>
+    {/if}
   </div>
 {/snippet}
 {#snippet buttons()}

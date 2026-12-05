@@ -73,16 +73,14 @@ async function show(which: "touched" | "folder" | "list", path = "") {
 }
 
 const bad = (event: Element) => /\b(truncate|whitespace-nowrap|line-clamp-\d)\b/.test(event.className.toString());
-// A badge holds one short fixed word (live, offline), never text from the user, so it may stay on one line. The session name in the list is cut with an ellipsis on purpose: it is the card heading (h3) of EntityCard. The branch name, the work tree name and the id and time of a session are cut the same way, so that each stays on one line: the tooltip holds the whole text.
+// A badge holds one short fixed word (live, offline), never text from the user, so it may stay on one line. The session name in the list is cut with an ellipsis on purpose: it is the card heading (h3) of EntityCard. The branch name and the id and time of a session are cut the same way, so that each stays on one line: the tooltip holds the whole text.
 const noClip = (item: HTMLElement) =>
   expect(
     [...item.querySelectorAll("*")].filter(
       (event) =>
         bad(event) &&
         event.getAttribute("data-slot") !== "badge" &&
-        !event.matches(
-          '[data-slot="entity-card"] h3, [data-session-branch] > span, [data-session-worktree] > span, [data-session-detail]',
-        ),
+        !event.matches('[data-slot="entity-card"] h3, [data-session-branch] > span, [data-session-detail]'),
     ),
   ).toEqual([]);
 
@@ -126,7 +124,7 @@ test("Folder entries and the breadcrumb wrap", async () => {
   expect(item.querySelector('nav[aria-label="Folder"] [aria-current="page"]')!.textContent).toBe("q");
 });
 
-test("Session rows cut the title, the details and the work tree to one line each", async () => {
+test("Session rows cut the title, the details and the branch to one line each", async () => {
   const item = await show("list");
   noClip(item);
   expect(item.textContent).toContain(long);
@@ -136,9 +134,6 @@ test("Session rows cut the title, the details and the work tree to one line each
   const branch = item.querySelector("[data-session-branch] > span")!;
   expect(branch.className).toContain("truncate");
   expect(branch.getAttribute("title")).toBe(long);
-  const worktree = item.querySelector("[data-session-worktree] > span")!;
-  expect(worktree.className).toContain("truncate");
-  expect(worktree.getAttribute("title")).toBe(long);
 
   for (const detail of item.querySelectorAll("[data-session-detail]")) {
     expect(detail.className).toContain("truncate");

@@ -130,6 +130,33 @@ test("a long branch name stays on one line with an ellipsis, and the full name i
   expect(text?.getAttribute("title")).toBe(branch);
 });
 
+test("a row in a work tree shows only the icon, left of the branch icon", () => {
+  const view = show({
+    sessions: [row("a", "local", { root: "/p/.claude/worktrees/feat-x", branch: "feat/x" })],
+    hosts: [status("local", "ok")],
+  });
+  const mark = view.querySelector('[data-session-worktree][role="img"]')!;
+  expect(mark.getAttribute("aria-label")).toBe("Work tree");
+  expect(mark.textContent?.trim()).toBe("");
+  expect(mark.nextElementSibling?.matches("[data-session-branch]")).toBe(true);
+  expect(view.textContent).not.toContain("feat-x");
+});
+
+test("a row in a work tree with no branch still shows the icon, and other rows do not", () => {
+  const view = show({
+    sessions: [row("a", "local", { root: "/p/.claude/worktrees/feat-x" }), row("b", "local")],
+    hosts: [status("local", "ok")],
+  });
+  expect(view.querySelectorAll("[data-session-worktree]")).toHaveLength(1);
+});
+
+test("the branch has its own line, below the time", () => {
+  const view = show({ sessions: [row("a", "local", { branch: "main" })], hosts: [status("local", "ok")] });
+  const line = view.querySelector("[data-session-git]")!;
+  expect(line.classList.contains("w-full")).toBe(true);
+  expect(line.querySelector("[data-session-branch]")).not.toBeNull();
+});
+
 test("the node selection keeps only the rows of the selected nodes", () => {
   const item = show(
     { sessions: [row("a", "local"), row("b", "nas")], hosts: [status("local", "ok"), status("nas", "ok")] },
