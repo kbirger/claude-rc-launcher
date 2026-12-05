@@ -30,6 +30,8 @@ exclude_patterns = [
   "**/templates/**",
   "**/testdata/**",
   "**/vendor/**",
+  # Generated shadcn-svelte components.
+  "web/src/lib/components/ui/**",
 ]
 
 test_patterns = [
@@ -52,6 +54,33 @@ enabled = true
 
 [smells.similar_code]
 enabled = true
+
+# The complexity smells are off for now. They are handled later: remove these lines to turn them on.
+[smells.boolean_logic]
+enabled = false
+
+[smells.file_complexity]
+enabled = false
+
+[smells.function_complexity]
+enabled = false
+
+[smells.function_parameters]
+enabled = false
+
+[smells.nested_control_flow]
+enabled = false
+
+[smells.return_statements]
+enabled = false
+
+# No duplicate findings for Python. The Python files are authentik snippets, and each one runs on its own,
+# so they cannot share code. Lint and security scans still read them. A triage rule has no effect on smells.
+[language.python.smells.identical_code]
+enabled = false
+
+[language.python.smells.similar_code]
+enabled = false
 
 [[source]]
 name = "default"

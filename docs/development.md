@@ -112,8 +112,8 @@ If one of the two is missing, the job does not update the badge and does not fai
    ```
 
 `bun run quality` compares your branch with `origin/main`. First it shows the new problems. Then it reports code
-smells, which are signs of code that is hard to maintain. Examples are complex functions, identical code and similar
-code. To see all problems in the repository, run `qlty check --all` and `qlty smells --all`.
+smells, which are signs of code that is hard to maintain. It reports identical code and similar code. The complexity
+smells are off for now. To see all problems in the repository, run `qlty check --all` and `qlty smells --all`.
 
 The `quality` job in CI does the same on each pull request. It fails if the pull request adds a problem. A code smell
 does not fail the job. The first run downloads the tools, so it takes some minutes.
