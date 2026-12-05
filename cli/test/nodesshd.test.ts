@@ -22,6 +22,21 @@ function harness(fake = new FakeSshd()) {
 }
 
 describe("nodeSshd", () => {
+  test("without a drop-in a known word is refused and a wrong word gets the usage", async () => {
+    const err: string[] = [];
+    const call = (word: string) =>
+      nodeSshd({ args: [word], out: () => {}, err: (line) => err.push(line), dropin: undefined, platform: "linux" });
+
+    for (const word of ["install", "check", "remove"]) {
+      const refused = await rejectionOf(call(word), ExitError);
+      expect([refused.code, refused.message]).toEqual([1, "node sshd has no sshd to work on"]);
+    }
+
+    expect(err).toEqual([]);
+    expect((await rejectionOf(call("bogus"), ExitError)).code).toBe(2);
+    expect(err).toEqual(["usage: claude-rc node sshd install|check|remove"]);
+  });
+
   test("node sshd install prints the result", async () => {
     const fake = new FakeSshd();
     fake.baseList = [".ssh/authorized_keys"];
