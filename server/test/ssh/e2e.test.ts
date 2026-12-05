@@ -79,7 +79,7 @@ const sshPath = Bun.which("ssh");
 
 /** Narrows a tool path that `skipIf` already checked. */
 function need(value: string | null | undefined): string {
-  if (value == null) throw new Error("tool missing");
+  if (value === null || value === undefined) throw new Error("tool missing");
 
   return value;
 }

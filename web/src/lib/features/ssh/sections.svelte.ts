@@ -24,7 +24,7 @@ const inOrder = (sections: Iterable<Section>) => {
 export function loadOpen(storage: Storage | undefined): Section[] {
   try {
     const saved = storage?.getItem(SECTIONS_KEY);
-    if (saved == null) return [...DEFAULT_OPEN];
+    if (saved === null || saved === undefined) return [...DEFAULT_OPEN];
     const parsed: unknown = JSON.parse(saved);
     if (!Array.isArray(parsed)) return [...DEFAULT_OPEN];
     return inOrder(parsed.filter(isSection));

@@ -16,5 +16,5 @@ const RESULTS: Record<string, SudoResult> = {
 
 /** The result for a code from the link, or `undefined` for no code or an unknown one. */
 export function sudoResult(code: string | null | undefined): SudoResult | undefined {
-  return code != null && Object.hasOwn(RESULTS, code) ? RESULTS[code] : undefined;
+  return typeof code === "string" && Object.hasOwn(RESULTS, code) ? RESULTS[code] : undefined;
 }
