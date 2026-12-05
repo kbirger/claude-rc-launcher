@@ -20,6 +20,10 @@ export interface ProviderSpec {
 
 const PROVIDERS = "/api/v3/providers/oauth2/";
 
+/** Whether authentik refused the redirects of a new provider because they are a list. */
+const refusesRedirectList = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === 400 && error.message.includes("redirect_uris");
+
 /** Makes one OAuth2 provider, or brings an existing one in line with its spec. */
 export class ProviderSync {
   constructor(
@@ -53,15 +57,16 @@ export class ProviderSync {
     const missing = this.spec.mappings.filter((mapping) => !have.includes(mapping));
     const drift = this.driftedRefs(json);
 
-    if (
-      sameRedirects(json.redirect_uris, this.spec.redirects) &&
-      missing.length === 0 &&
-      Object.keys(drift).length === 0
-    )
-      this.ctx.log(`ok: the provider "${name}" is up to date`);
+    if (this.isUpToDate(json, missing, drift)) this.ctx.log(`ok: the provider "${name}" is up to date`);
     else await this.update(json, [...have, ...missing], drift);
 
     return json;
+  }
+
+  private isUpToDate(json: Json, missing: string[], drift: Json): boolean {
+    return (
+      sameRedirects(json.redirect_uris, this.spec.redirects) && missing.length === 0 && Object.keys(drift).length === 0
+    );
   }
 
   /** The key and the flows that differ from what the setup found. */
@@ -91,7 +96,7 @@ export class ProviderSync {
     try {
       return await this.ctx.write(what, "POST", PROVIDERS, this.newBody(this.spec.redirects));
     } catch (error) {
-      if (!(error instanceof ApiError && error.status === 400 && error.message.includes("redirect_uris"))) throw error;
+      if (!refusesRedirectList(error)) throw error;
       // An older authentik takes the redirects as one string.
       return await this.ctx.write(what, "POST", PROVIDERS, this.newBody(redirectsAsText(this.spec.redirects)));
     }

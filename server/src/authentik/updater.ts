@@ -171,6 +171,10 @@ function settleApply(ctx: Ctx, what: string, status: unknown): boolean {
   return true;
 }
 
+/** Whether the instance was applied since `before` was read. Only then is its status the result of this apply. */
+const appliedSince = (read: Json | undefined, before: Json | undefined): boolean =>
+  read?.last_applied !== before?.last_applied;
+
 /** Reads the instance until the apply has a result, or until the wait is over. Then it records a problem. */
 async function waitForApply(ctx: Ctx, what: string, instance: { path: string; before?: Json }): Promise<void> {
   let status: unknown;
@@ -178,8 +182,7 @@ async function waitForApply(ctx: Ctx, what: string, instance: { path: string; be
   for (let waited = 0; ; waited += ctx.wait.stepMs) {
     const read = await guarded(`read ${what}`, () => ctx.call("GET", instance.path));
     status = read?.status;
-    const fresh = read?.last_applied !== instance.before?.last_applied;
-    if (fresh && settleApply(ctx, what, status)) return;
+    if (appliedSince(read, instance.before) && settleApply(ctx, what, status)) return;
     if (waited >= ctx.wait.waitMs) break;
 
     await ctx.wait.sleep(ctx.wait.stepMs);
@@ -313,13 +316,22 @@ async function ensureRole(
   const what = roleText(name);
   const role = found ?? (await guarded(`make ${what}`, () => ctx.write(`make ${what}`, "POST", ROLES, { name })));
   if (found) ctx.log(`ok: ${what} exists`);
-  if (account === undefined) return role;
+  if (account !== undefined) await ensureMembership(ctx, what, account, { found, role });
+  return role;
+}
 
+/** Adds the account to the role. `found` is the role from before the run, and `role` is the one that exists now. */
+async function ensureMembership(
+  ctx: Ctx,
+  what: string,
+  account: Pk,
+  roles: { found: Json | undefined; role: Json | undefined },
+): Promise<void> {
+  const { found, role } = roles;
   const text = `add the account to ${what}`;
   if (await isMember(ctx, account, found)) ctx.log(`ok: the account is in ${what}`);
   else if (role?.pk !== undefined || !ctx.apply)
     await guarded(text, () => ctx.write(text, "POST", `${ROLES}${String(role?.pk)}/add_user/`, { pk: account }));
-  return role;
 }
 
 /**
@@ -427,13 +439,17 @@ interface ViewTarget {
   what: string;
 }
 
+/** The rights that an entry lists for the target: those on the whole model, or those on the one object. */
+const listedRights = (entry: Json | undefined, pk: string | undefined): unknown =>
+  pk === undefined ? entry?.model_permissions : entry?.object_permissions;
+
 /** Whether the role already has the view right on the target. An object right is listed apart from a right on the whole model. */
 async function holdsView(ctx: Ctx, role: { name: string; pk: Pk }, target: ViewTarget): Promise<boolean> {
   const { model, pk } = target;
   const query = `${ASSIGNED}?model=${model}${pk === undefined ? "" : `&object_pk=${encodeURIComponent(pk)}`}`;
   const assigned = await guarded(`read the rights of the role "${role.name}"`, () => ctx.call("GET", query));
   const entry = assigned?.results?.find((json) => json.role_pk === role.pk);
-  const listed: unknown = pk === undefined ? entry?.model_permissions : entry?.object_permissions;
+  const listed = listedRights(entry, pk);
   if (!Array.isArray(listed)) return false;
   return (listed as { codename?: string }[]).some((item) => item.codename === viewPermission(model).split(".")[1]);
 }
@@ -489,6 +505,9 @@ async function checkUpdater(ctx: Ctx, name: string): Promise<Found> {
   return { account, role, token };
 }
 
+/** The part of the result that names the blueprint instance. */
+const instancePart = (pk: Pk | undefined): UpdaterResult => (pk !== undefined ? { instance: String(pk) } : {});
+
 /**
  * Makes the blueprint instance, the service account `<slug>-updater`, its role with view rights and its API token.
  * It returns the key only when it made the token. A second run changes nothing.
@@ -501,23 +520,23 @@ export async function ensureUpdaterAccess(ctx: Ctx, settings: Settings, publicUr
   const checked = await checkUpdater(ctx, name);
   if (ctx.problems.length > before) return {};
 
-  const instance = await ensureInstance(ctx, settings, publicUrl);
+  const instancePk = (await ensureInstance(ctx, settings, publicUrl))?.pk;
   // A failed apply stops the setup before it makes an account or a token. A token made now would be lost with the
   // error, because only its creation shows the key. The next run applies the instance again.
-  if (ctx.problems.length > before) return instance?.pk !== undefined ? { instance: String(instance.pk) } : {};
+  if (ctx.problems.length > before) return instancePart(instancePk);
   const accountPk = await ensureAccount(ctx, name, checked.account);
   const role = await ensureRole(ctx, name, accountPk, checked.role);
   const targets = await viewTargets(ctx, settings, publicUrl);
-  if (instance?.pk !== undefined)
+  if (instancePk !== undefined)
     targets.push({
       model: INSTANCE_MODEL,
-      pk: String(instance.pk),
+      pk: String(instancePk),
       what: `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}"`,
     });
   await ensureViewRights(ctx, name, role, targets);
   const token = await ensureToken(ctx, name, accountPk, checked.token);
   return {
     ...(token ? { token } : {}),
-    ...(instance?.pk !== undefined ? { instance: String(instance.pk) } : {}),
+    ...instancePart(instancePk),
   };
 }

@@ -85,6 +85,15 @@ export interface Ctx {
   wait: Required<ApplyWait>;
 }
 
+/** The wait of the options, with the default for each value that is not set. */
+function waitWithDefaults(wait: ApplyWait = {}): Required<ApplyWait> {
+  return {
+    stepMs: wait.stepMs ?? 3_000,
+    waitMs: wait.waitMs ?? 60_000,
+    sleep: wait.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
+  };
+}
+
 export function makeCtx(ctxOptions: CtxOptions): Ctx {
   const log =
     ctxOptions.log ??
@@ -128,11 +137,7 @@ export function makeCtx(ctxOptions: CtxOptions): Ctx {
     return reply?.results?.find((json) => json[key] === value);
   };
 
-  const wait: Required<ApplyWait> = {
-    stepMs: ctxOptions.wait?.stepMs ?? 3_000,
-    waitMs: ctxOptions.wait?.waitMs ?? 60_000,
-    sleep: ctxOptions.wait?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
-  };
+  const wait = waitWithDefaults(ctxOptions.wait);
 
   return { call, write, find, log, apply: ctxOptions.apply, changes: () => changes, problems: [], url: base, wait };
 }

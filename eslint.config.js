@@ -63,6 +63,7 @@ const OTHER_PATH_FAMILIES = {
 
 // The folders that have the new complexity limit of issue #145. This list goes away when all folders are done.
 const COMPLEXITY_DONE = [
+  "server/src/authentik/**/*.ts",
   "server/src/platform/**/*.ts",
   "server/src/sessions/**/*.ts",
   "server/src/ssh/**/*.ts",

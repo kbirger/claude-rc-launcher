@@ -89,15 +89,22 @@ async function providerMappings(ctx: Ctx, extraScopes: string[], roleMappingPk?:
   return [...pks.filter((pk): pk is string => !!pk), ...(roleMappingPk ? [roleMappingPk] : [])];
 }
 
-/** What the hub needs of the two applications. The client secret is returned in an apply run only, and never logged. */
+/** The client of the web provider. The client secret is returned in an apply run only, and never logged. */
+function webValues(ctx: Ctx, web: Json | undefined): Pick<AppsResult, "webClientId" | "webClientSecret"> {
+  return {
+    ...(web?.client_id ? { webClientId: web.client_id } : {}),
+    ...(ctx.apply && web?.client_secret ? { webClientSecret: web.client_secret } : {}),
+  };
+}
+
+/** What the hub needs of the two applications. */
 function hubValues(
   ctx: Ctx,
   web: Json | undefined,
   cli: Json | undefined,
 ): Omit<AppsResult, "issuer" | "cliIssuer" | "cliJwksUrl"> {
   return {
-    ...(web?.client_id ? { webClientId: web.client_id } : {}),
-    ...(ctx.apply && web?.client_secret ? { webClientSecret: web.client_secret } : {}),
+    ...webValues(ctx, web),
     ...(cli?.client_id ? { cliClientId: cli.client_id } : {}),
   };
 }

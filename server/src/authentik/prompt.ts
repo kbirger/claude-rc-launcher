@@ -76,6 +76,9 @@ const SUDO_SLUG_QUESTION = settingQuestion(
   (parsed) => parsed.settings.sudoSlug,
 );
 
+/** Whether an empty answer is fine: there is a value to keep, or the question is optional. */
+const keepsEmpty = (question: Question, current: string): boolean => current !== "" || question.optional === true;
+
 /**
  * Asks one question. An empty answer keeps the value in brackets. An answer that is not valid asks again.
  * It returns the settings after the answer.
@@ -86,7 +89,7 @@ async function askQuestion(io: Io, parsed: Parsed, question: Question): Promise<
 
   for (;;) {
     const answer = (await io.ask(`${note}${question.label}${current ? ` [${current}]` : ""}: `)).trim();
-    if (answer === "" && (current || question.optional)) return parsed;
+    if (answer === "" && keepsEmpty(question, current)) return parsed;
 
     if (answer === "") {
       note = "A value is required.\n";
@@ -112,6 +115,14 @@ export async function askSettings(base: Parsed, io: Io): Promise<Parsed> {
   return sudo ? askQuestion(io, parsed, SUDO_SLUG_QUESTION) : parsed;
 }
 
+/** The answers to a yes or no question. A `Map`, so that a word such as "constructor" is no answer. */
+const YES_NO_ANSWERS = new Map([
+  ["y", true],
+  ["yes", true],
+  ["n", false],
+  ["no", false],
+]);
+
 /** A yes or no question. An empty answer keeps the default, which is the capital letter. Another answer asks again. */
 async function yesNo(io: Io, question: string, fallback: boolean): Promise<boolean> {
   let note = "";
@@ -119,8 +130,8 @@ async function yesNo(io: Io, question: string, fallback: boolean): Promise<boole
   for (;;) {
     const answer = (await io.ask(`${note}${question} ${fallback ? "[Y/n]" : "[y/N]"} `)).trim().toLowerCase();
     if (answer === "") return fallback;
-    if (answer === "y" || answer === "yes") return true;
-    if (answer === "n" || answer === "no") return false;
+    const choice = YES_NO_ANSWERS.get(answer);
+    if (choice !== undefined) return choice;
     note = "Answer y or n.\n";
   }
 }
