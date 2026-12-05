@@ -171,6 +171,8 @@ export default tseslint.config(
       "max-lines-per-function": ["error", { max: 60, skipBlankLines: true, skipComments: true }],
     },
   },
+  // Rules of issue #145.
+  { rules: { eqeqeq: ["error", "always"] } },
   // A describe block is long by design.
   { files: ["**/test/**", "**/*.test.ts", "**/*Harness.svelte"], rules: { "max-lines-per-function": "off" } },
   // The config files are plain JavaScript, outside any tsconfig, so they get no type-aware rules.

@@ -31,6 +31,9 @@ async function mapLimit<Value, Result>(
   return out;
 }
 
+const isOptionalText = (value: unknown): value is string | null | undefined =>
+  value === null || value === undefined || typeof value === "string";
+
 function parseRepo(raw: unknown): RepoGroup["repos"][number] {
   const repo = raw as { nameWithOwner?: unknown; isPrivate?: unknown; pushedAt?: unknown } | null;
 
@@ -38,7 +41,7 @@ function parseRepo(raw: unknown): RepoGroup["repos"][number] {
     !repo ||
     typeof repo.nameWithOwner !== "string" ||
     typeof repo.isPrivate !== "boolean" ||
-    (repo.pushedAt != null && typeof repo.pushedAt !== "string")
+    !isOptionalText(repo.pushedAt)
   ) {
     throw new HttpError(502, UNEXPECTED_OUTPUT);
   }
