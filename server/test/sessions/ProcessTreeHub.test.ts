@@ -1,0 +1,238 @@
+import { describe, expect, test } from "bun:test";
+import { ProcessTreeHub } from "../../src/sessions/ProcessTreeHub";
+import type { TreeKey, TreeUpdate } from "../../src/sessions/ProcessTreeHub";
+import type { ProcessesPayload } from "../../src/sessions/ProcessWatches";
+import type { Presence } from "../../src/shared/presence";
+import { fakeTimers } from "../faketimers";
+
+const INSTANCE = "0123456789ab";
+const SESSION = "11111111-2222-3333-4444-555555555555";
+const REMOTE: TreeKey = { host: "nas", instance: INSTANCE, session: SESSION };
+const LOCAL: TreeKey = { ...REMOTE, host: "local" };
+
+const flush = () => Bun.sleep(1);
+
+const payload = (scannedAt = "t1", bytes = 5): ProcessesPayload => ({
+  instance: INSTANCE,
+  session: SESSION,
+  scannedAt,
+  state: "ok",
+  processes: [{ pid: 1, ppid: 0, name: "claude", bytes, total: bytes }],
+});
+
+function rig() {
+  const state = {
+    status: 204,
+    fail: false,
+    online: "online" as Presence["status"],
+    local: "ok" as "ok" | "full",
+    hold: undefined as Promise<void> | undefined,
+  };
+  const calls: unknown[][] = [];
+  const localBeats: string[][] = [];
+  const subscribers = new Set<(presence: Presence) => void>();
+  const presenceOf = (): Presence => ({ host: "nas", status: state.online, at: "" });
+  const timers = fakeTimers();
+  const hub = new ProcessTreeHub({
+    registry: {
+      get: (id) =>
+        id === "nas"
+          ? {
+              client: {
+                call: async (...args) => {
+                  calls.push(args);
+                  await state.hold;
+                  if (state.fail) throw new Error("unreachable");
+                  return { status: state.status };
+                },
+              },
+            }
+          : undefined,
+    },
+    presence: {
+      list: () => [presenceOf()],
+      onChange: (fn) => (subscribers.add(fn), () => void subscribers.delete(fn)),
+    },
+    local: { beat: (instance, session) => (localBeats.push([instance, session]), state.local) },
+    timers,
+  });
+
+  const watch = async (key: TreeKey = REMOTE) => {
+    const updates: TreeUpdate[] = [];
+    const release = hub.watch(key, (update) => void updates.push(update));
+    await flush();
+    return { updates, release, statuses: () => updates.map((update) => update.status) };
+  };
+
+  const advance = async (ms: number) => {
+    await timers.advance(ms);
+    await flush();
+  };
+
+  const turn = async (status: Presence["status"]) => {
+    state.online = status;
+    for (const subscriber of subscribers) subscriber(presenceOf());
+    await flush();
+  };
+
+  return { state, calls, localBeats, subscribers, timers, hub, watch, advance, turn };
+}
+
+describe("ProcessTreeHub", () => {
+  test("two listeners share one beat, every 20 s, and the last release stops it", async () => {
+    const { calls, timers, watch, advance } = rig();
+    const first = await watch();
+    const second = await watch();
+    expect(calls).toEqual([
+      ["POST", "/api/process-watch", { json: { instance: INSTANCE, session: SESSION }, timeoutMs: 3000 }],
+    ]);
+    expect(first.statuses()).toEqual(["loading"]);
+    expect(second.statuses()).toEqual(["loading"]);
+    await advance(20_000);
+    expect(calls.length).toBe(2);
+    first.release();
+    first.release();
+    await advance(20_000);
+    expect(calls.length).toBe(3);
+    second.release();
+    expect(timers.pending()).toBe(0);
+    await advance(60_000);
+    expect(calls.length).toBe(3);
+  });
+
+  test("the last release drops the stored sample", async () => {
+    const { hub, watch } = rig();
+    const first = await watch();
+    hub.set("nas", payload());
+    first.release();
+    expect((await watch()).statuses()).toEqual(["loading"]);
+  });
+
+  for (const [code, status] of [
+    [404, "unsupported"],
+    [429, "busy"],
+  ] as const) {
+    test(`a ${String(code)} answer is ${status}, until a beat succeeds`, async () => {
+      const { state, watch, advance } = rig();
+      state.status = code;
+      const listener = await watch();
+      expect(listener.statuses()).toEqual(["loading", status]);
+      await advance(20_000);
+      expect(listener.statuses()).toEqual(["loading", status]);
+      state.status = 204;
+      await advance(20_000);
+      expect(listener.statuses()).toEqual(["loading", status, "loading"]);
+    });
+  }
+
+  test("a thrown call changes nothing", async () => {
+    const { state, calls, watch, advance } = rig();
+    state.fail = true;
+    const listener = await watch();
+    await advance(20_000);
+    expect(listener.statuses()).toEqual(["loading"]);
+    expect(calls.length).toBe(2);
+  });
+
+  test("a host that is not online is offline with no call, and online again beats at once", async () => {
+    const { state, calls, watch, advance, turn } = rig();
+    state.online = "offline";
+    const listener = await watch();
+    expect(listener.statuses()).toEqual(["loading", "offline"]);
+    await advance(20_000);
+    expect(calls.length).toBe(0);
+    await turn("online");
+    expect(calls.length).toBe(1);
+    expect(listener.statuses()).toEqual(["loading", "offline", "loading"]);
+    await turn("online");
+    expect(calls.length).toBe(1);
+    await turn("restarting");
+    expect(listener.updates.at(-1)).toEqual({ status: "offline" });
+    await advance(20_000);
+    expect(calls.length).toBe(1);
+  });
+
+  test("a presence source that cannot answer counts as not online", () => {
+    const hub = new ProcessTreeHub({
+      registry: { get: () => undefined },
+      presence: {
+        list: () => {
+          throw new Error("not attached");
+        },
+        onChange: () => () => {},
+      },
+      local: { beat: () => "ok" },
+      timers: fakeTimers(),
+    });
+    const updates: TreeUpdate[] = [];
+    hub.watch(REMOTE, (update) => void updates.push(update));
+    expect(updates.at(-1)).toEqual({ status: "offline" });
+  });
+
+  test("local needs no presence, and full is busy until a beat is ok", async () => {
+    const { state, localBeats, calls, watch, advance } = rig();
+    state.online = "offline";
+    state.local = "full";
+    const listener = await watch(LOCAL);
+    expect(listener.statuses()).toEqual(["loading", "busy"]);
+    expect(localBeats).toEqual([[INSTANCE, SESSION]]);
+    state.local = "ok";
+    await advance(20_000);
+    expect(listener.statuses()).toEqual(["loading", "busy", "loading"]);
+    expect(calls.length).toBe(0);
+  });
+
+  test("a sample reaches the listeners of its host only, and a new listener gets the stored one", async () => {
+    const { hub, watch } = rig();
+    const remote = await watch();
+    const local = await watch(LOCAL);
+    hub.set("nas", payload());
+    const { processes } = payload();
+    expect(remote.updates.at(-1)).toEqual({ status: "ok", scannedAt: "t1", processes });
+    expect(local.statuses()).toEqual(["loading"]);
+    expect((await watch()).updates).toEqual([{ status: "ok", scannedAt: "t1", processes }]);
+  });
+
+  test("a new scannedAt alone is not sent, but a new listener gets it", async () => {
+    const { hub, watch } = rig();
+    const listener = await watch();
+    hub.set("nas", payload("t1"));
+    hub.set("nas", payload("t2"));
+    expect(listener.updates.length).toBe(2);
+    expect((await watch()).updates[0].scannedAt).toBe("t2");
+    hub.set("nas", payload("t3", 6));
+    hub.set("nas", { ...payload("t4", 6), truncated: true });
+    expect(listener.updates.length).toBe(4);
+    expect(listener.updates.at(-1)?.truncated).toBe(true);
+  });
+
+  test("set ignores an unwatched key", async () => {
+    const { hub, watch } = rig();
+    hub.set("nas", payload());
+    expect((await watch()).statuses()).toEqual(["loading"]);
+  });
+
+  test("an answer that lands after the last release does nothing", async () => {
+    const { state, timers, watch } = rig();
+
+    let release = () => {};
+
+    state.hold = new Promise<void>((resolve) => (release = resolve));
+    state.status = 404;
+    const listener = await watch();
+    listener.release();
+    release();
+    await flush();
+    expect(listener.statuses()).toEqual(["loading"]);
+    expect(timers.pending()).toBe(0);
+  });
+
+  test("stop clears every timer and leaves the presence source", async () => {
+    const { timers, subscribers, hub, watch } = rig();
+    await watch();
+    await watch(LOCAL);
+    hub.stop();
+    expect(timers.pending()).toBe(0);
+    expect(subscribers.size).toBe(0);
+  });
+});

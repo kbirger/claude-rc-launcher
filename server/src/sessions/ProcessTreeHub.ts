@@ -1,0 +1,187 @@
+// The process trees that the hub streams: while somebody listens to a session, its host gets a beat, and the samples of
+// the host go to the listeners.
+import { LOCAL_HOST } from "../shared/hostid";
+import { realTimers } from "../shared/PollSource";
+import type { Timers } from "../shared/PollSource";
+import type { Presence } from "../shared/presence";
+import type { ProcessesPayload, ProcessWatches, TreeState } from "./ProcessWatches";
+import type { ProcessNode } from "./treecap";
+
+export interface TreeKey {
+  host: string;
+  instance: string;
+  session: string;
+}
+
+export interface TreeUpdate {
+  status: "loading" | TreeState | "offline" | "unsupported" | "busy";
+  scannedAt?: string;
+  processes?: ProcessNode[];
+  truncated?: true;
+}
+
+/** The parts of the host registry and of the presence that the trees use, so that sessions/ does not import hosts. */
+export interface ProcessTreeHubOptions {
+  registry: {
+    get(id: string):
+      | {
+          client: {
+            call(
+              method: "POST",
+              path: string,
+              options?: { json?: unknown; timeoutMs?: number },
+            ): Promise<{ status: number }>;
+          };
+        }
+      | undefined;
+  };
+  presence: { list(): Presence[]; onChange(fn: (presence: Presence) => void): () => void };
+  local: Pick<ProcessWatches, "beat">;
+  timers?: Timers;
+}
+
+type Listener = (update: TreeUpdate) => void;
+
+interface Watched {
+  key: TreeKey;
+  listeners: Set<Listener>;
+  /** What the listeners got last, with the newest `scannedAt`. A new listener gets it. */
+  latest: TreeUpdate;
+  next?: unknown;
+}
+
+const BEAT_MS = 20_000;
+const CALL_MS = 3000;
+const LOADING: TreeUpdate = { status: "loading" };
+
+const idOf = (host: string, instance: string, session: string) => `${host}\u0000${instance}\u0000${session}`;
+
+const sameButTime = (before: TreeUpdate, now: TreeUpdate) =>
+  JSON.stringify({ ...before, scannedAt: undefined }) === JSON.stringify({ ...now, scannedAt: undefined });
+
+/** Keeps the update, and sends it when more than its time changed. */
+function publish(entry: Watched, update: TreeUpdate): void {
+  const same = sameButTime(entry.latest, update);
+  entry.latest = update;
+  if (same) return;
+  for (const listener of entry.listeners) listener(update);
+}
+
+/** A beat that works ends a state that said it would not. The sample then follows. */
+function recover(entry: Watched): void {
+  const { status } = entry.latest;
+  if (status === "offline" || status === "unsupported" || status === "busy") publish(entry, LOADING);
+}
+
+/** What the answer of a node to a beat says about the watch. */
+function onAnswer(entry: Watched, status: number): void {
+  if (status === 404) publish(entry, { status: "unsupported" });
+  else if (status === 429) publish(entry, { status: "busy" });
+  else if (status < 300) recover(entry);
+}
+
+export class ProcessTreeHub {
+  private readonly options: ProcessTreeHubOptions;
+  private readonly timers: Timers;
+  private readonly watched = new Map<string, Watched>();
+  private readonly offPresence: () => void;
+
+  constructor(options: ProcessTreeHubOptions) {
+    this.options = options;
+    this.timers = options.timers ?? realTimers;
+    this.offPresence = options.presence.onChange((presence) => {
+      this.onPresence(presence);
+    });
+  }
+
+  /** Calls the listener at once, and then for each change. The returned function releases the listener. */
+  watch(key: TreeKey, listener: Listener): () => void {
+    const id = idOf(key.host, key.instance, key.session);
+    const known = this.watched.get(id);
+    const entry = known ?? { key, listeners: new Set<Listener>(), latest: LOADING };
+    this.watched.set(id, entry);
+    entry.listeners.add(listener);
+    listener(entry.latest);
+    // After the listener is in, because a local beat can send its sample during the call.
+    if (!known) this.beat(entry);
+
+    return () => {
+      if (!entry.listeners.delete(listener) || entry.listeners.size > 0) return;
+      this.timers.clearTimeout(entry.next);
+      this.watched.delete(id);
+    };
+  }
+
+  /** A sample from a host. A session that nobody watches is ignored. */
+  set(host: string, payload: ProcessesPayload): void {
+    const entry = this.watched.get(idOf(host, payload.instance, payload.session));
+    if (!entry) return;
+    const { state, scannedAt, processes, truncated } = payload;
+    publish(entry, { status: state, scannedAt, processes, ...(truncated ? { truncated } : {}) });
+  }
+
+  stop(): void {
+    this.offPresence();
+    for (const entry of this.watched.values()) this.timers.clearTimeout(entry.next);
+    this.watched.clear();
+  }
+
+  /** One beat now, and the next one in 20 s. */
+  private beat(entry: Watched): void {
+    this.timers.clearTimeout(entry.next);
+    entry.next = this.timers.setTimeout(() => {
+      this.beat(entry);
+    }, BEAT_MS);
+    if (entry.key.host === LOCAL_HOST) this.beatLocal(entry);
+    else void this.beatRemote(entry);
+  }
+
+  private beatLocal(entry: Watched): void {
+    const { instance, session } = entry.key;
+    if (this.options.local.beat(instance, session) === "full") publish(entry, { status: "busy" });
+    else recover(entry);
+  }
+
+  private async beatRemote(entry: Watched): Promise<void> {
+    const { host, instance, session } = entry.key;
+
+    if (!this.online(host)) {
+      publish(entry, { status: "offline" });
+      return;
+    }
+
+    try {
+      const answer = await this.options.registry
+        .get(host)
+        ?.client.call("POST", "/api/process-watch", { json: { instance, session }, timeoutMs: CALL_MS });
+      // The answer can land after the last release, or after the host went offline.
+      if (answer && this.isWatched(entry) && this.online(host)) onAnswer(entry, answer.status);
+    } catch {
+      // The presence tells whether the host is gone, and the next beat tries again.
+    }
+  }
+
+  private isWatched(entry: Watched): boolean {
+    const { host, instance, session } = entry.key;
+    return this.watched.get(idOf(host, instance, session)) === entry;
+  }
+
+  /** A presence source that cannot answer yet (no node watchers) counts as not online. */
+  private online(host: string): boolean {
+    try {
+      return this.options.presence.list().some((entry) => entry.host === host && entry.status === "online");
+    } catch {
+      return false;
+    }
+  }
+
+  private onPresence({ host, status }: Presence): void {
+    if (host === LOCAL_HOST) return;
+
+    for (const entry of this.watched.values()) {
+      if (entry.key.host !== host) continue;
+      if (status !== "online") publish(entry, { status: "offline" });
+      else if (entry.latest.status === "offline") this.beat(entry);
+    }
+  }
+}

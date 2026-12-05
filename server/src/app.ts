@@ -94,6 +94,8 @@ export interface HubAppParts {
   /** The browser streams of the session lists and of the instance lists. */
   sessionsEvents: (context: Context) => Response;
   instancesEvents: (context: Context) => Response;
+  /** The browser stream of the process tree of one session. */
+  processTreeEvents: (context: Context) => Response;
   /** Push notifications. The routes are mounted at `/push` of the browser API and of the CLI API when this is set. */
   push?: PushService;
   /** SSH delegation. The routes are mounted at `/ssh` of the browser API and of the CLI API when this is set. */
@@ -200,6 +202,7 @@ function mountHubStreams(api: Hono, parts: HubAppParts, allSessions: HubRoutes["
   api.route("/sessions", allSessions);
   // Its own heartbeat: watching instances must not speed up the session scans.
   api.get("/instances/events", parts.instancesEvents);
+  api.get("/process-trees/events", parts.processTreeEvents);
 }
 
 /** The sudo pages. The callback needs no login (the state of the request is the proof). The open page is the target of

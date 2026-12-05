@@ -20,6 +20,7 @@ function rig() {
     live: true,
     reads: 0,
     targets: undefined as boolean | undefined,
+    roots: [] as SessionRoot[],
     read: undefined as (() => Promise<void>) | undefined,
     homeError: undefined as Error | undefined,
   };
@@ -27,6 +28,7 @@ function rig() {
     read: async (roots, options) => {
       state.reads++;
       state.targets = options.targets;
+      state.roots = roots;
       await state.read?.();
       return new Map<SessionRoot, ProcessRow[]>(roots.map((root) => [root, state.rows]));
     },
@@ -35,7 +37,8 @@ function rig() {
     processes: () => Promise.resolve(state.live ? ["s1", "s2"].map((sessionId) => ({ sessionId, pid: 10 })) : []),
   } as unknown as SessionCatalog;
   const instances = {
-    claudeHome: () => (state.homeError ? Promise.reject(state.homeError) : Promise.resolve({ home: "/h" })),
+    claudeHome: () =>
+      state.homeError ? Promise.reject(state.homeError) : Promise.resolve({ home: "/h", identity: { uid: 4321 } }),
   } as unknown as Instances;
   const timers = fakeTimers();
   const events: ProcessesEvent[] = [];
@@ -103,6 +106,31 @@ describe("ProcessWatches", () => {
     expect(events.length).toBe(3);
     await advance(5000);
     expect(events.length).toBe(3);
+  });
+
+  test("emits for a total that moves 1 MB while no process does", async () => {
+    const { state, events, beat, advance } = rig();
+    const child = (pid: number, bytes: number) => ({ pid, ppid: 10, name: "bun", bytes });
+    state.rows = [state.rows[0], child(11, 10 * MB), child(12, 10 * MB)];
+    await beat();
+    state.rows = [state.rows[0], child(11, 10.6 * MB), child(12, 10.6 * MB)];
+    await advance(5000);
+    expect(events.length).toBe(2);
+  });
+
+  test("reads the root with the user of the instance", async () => {
+    const { state, beat } = rig();
+    await beat();
+    expect(state.roots).toEqual([{ pid: 10, uid: 4321 }]);
+  });
+
+  test("a beat after stop does nothing", async () => {
+    const { state, timers, events, watches, beat } = rig();
+    watches.stop();
+    await beat();
+    expect(state.reads).toBe(0);
+    expect(events).toEqual([]);
+    expect(timers.pending()).toBe(0);
   });
 
   test("ended with an empty list when the live file goes", async () => {

@@ -156,6 +156,12 @@ describe("withLongUpdates: event stream", () => {
     expect(await timeouts("POST", "/api/events")).toEqual([]);
   });
 
+  test("GET /api/process-trees/events turns the idle timeout off", async () => {
+    const route = "/api/process-trees/events";
+    expect(await timeouts("GET", route)).toEqual([[route, 0]]);
+    expect(await timeouts("GET", "/cli/api/process-trees/events")).toEqual([]);
+  });
+
   test("GET /api/sessions/events turns the idle timeout off; other methods and paths keep it", async () => {
     expect(await timeouts("GET", "/api/sessions/events")).toEqual([["/api/sessions/events", 0]]);
     for (const route of [

@@ -50,9 +50,9 @@ const BACKGROUND_PATH_RE =
 /**
  * An event stream sends nothing between events (only a keepalive every 15 s), so it must not hit the idle limit.
  * `/api/events` and `/cli/api/events` carry the update stream. `/api/sessions/events` carries the browser session list.
- * The CLI has no sessions stream.
+ * `/api/process-trees/events` carries one process tree. The CLI has no sessions stream and no process tree stream.
  */
-const EVENTS_PATH_RE = /^\/(?:(?:cli\/)?api\/events|api\/sessions\/events)$/;
+const EVENTS_PATH_RE = /^\/(?:(?:cli\/)?api\/events|api\/(?:sessions|process-trees)\/events)$/;
 
 type Fetch = (req: Request, server: Server<undefined>) => Response | Promise<Response>;
 

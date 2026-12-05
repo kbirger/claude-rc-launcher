@@ -22,6 +22,8 @@ export type { ProcessReader, ProcessRow, SessionRoot } from "./processes";
 export { labelOf } from "./target";
 export { SessionMemory, sessionHomeOf } from "./SessionMemory";
 export type { SessionHome } from "./SessionMemory";
+export { ProcessTreeHub } from "./ProcessTreeHub";
+export type { TreeKey, TreeUpdate } from "./ProcessTreeHub";
 export { ProcessWatches } from "./ProcessWatches";
 export type { ProcessesEvent, ProcessesPayload, TreeState } from "./ProcessWatches";
 export { treeNodes } from "./treecap";

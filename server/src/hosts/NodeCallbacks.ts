@@ -1,5 +1,5 @@
 import type { InstancesPayload } from "../instances";
-import type { SessionsPayload } from "../sessions";
+import type { ProcessesPayload, SessionsPayload } from "../sessions";
 import type { Presence } from "../shared/presence";
 import type { StepName } from "../updates";
 
@@ -15,6 +15,8 @@ export interface NodeWatcherCallbacks {
   onPresence(presence: Presence): void;
   onStep(host: string, stepEvent: StepEvent): void;
   onSessions?(host: string, payload: SessionsPayload): void;
+  /** A sample of a process tree that the hub watches on a node. */
+  onProcesses?(host: string, payload: ProcessesPayload): void;
   /** The instance list of a node. `undefined` means that the node is too old to send one. */
   onInstances?(host: string, payload: InstancesPayload | undefined): void;
   /** Every event of the node whose name starts with `ssh.`, with its parsed data. */
@@ -73,6 +75,10 @@ export class NodeCallbacks {
 
   sessions(host: string, payload: SessionsPayload): void {
     safely(() => this.target.onSessions?.(host, payload));
+  }
+
+  processes(host: string, payload: ProcessesPayload): void {
+    safely(() => this.target.onProcesses?.(host, payload));
   }
 
   instances(host: string, payload: InstancesPayload | undefined): void {

@@ -20,9 +20,11 @@ import type { PlatformDriver } from "../platform/driver";
 import type { ServeLimits } from "../serve";
 import { BackgroundSessions } from "../sessions";
 import type { BackgroundPlatform, ProcessReader } from "../sessions";
+import { processTreeRoute } from "../sessions/api/handlers/processtree";
 import { sessionsStream } from "../sessions/api/handlers/stream";
 import { createBeatLoop } from "../sessions/beat";
 import type { BeatLoop } from "../sessions/beat";
+import { ProcessTreeHub } from "../sessions/ProcessTreeHub";
 import { SessionsStore } from "../sessions/SessionsStore";
 import { LOCAL_HOST } from "../shared/hostid";
 import { Lifecycle } from "../shared/Lifecycle";
@@ -112,6 +114,8 @@ export interface HubParts extends AuthParts, PushParts, UpdatesParts, SessionsPa
   background: BackgroundSessions;
   instanceFeed: HubInstanceFeed;
   beatLoop: BeatLoop;
+  /** The process trees that browsers watch. */
+  processTrees: ProcessTreeHub;
   hubSsh: HubSsh | undefined;
   hubSudo: HubSudo | undefined;
   watchers: NodeWatcherFleet | undefined;
@@ -179,14 +183,29 @@ function driverParts({ cfg, deps }: LoadedHub, replace: Partial<HubParts>): Driv
 }
 
 type ListParts = SessionsParts &
-  Pick<HubParts, "presence" | "sessionsStore" | "background" | "instanceFeed" | "beatLoop">;
+  Pick<HubParts, "presence" | "sessionsStore" | "background" | "instanceFeed" | "beatLoop" | "processTrees">;
+
+/**
+ * The process trees of the browsers. They beat the local watches, and the local watches send to them, so the caller
+ * binds that second direction by closure.
+ */
+function treeHub(
+  { deps, hosts }: LoadedHub,
+  made: { presence: PresenceSource; local: SessionsParts["processWatches"] },
+  replace: Partial<HubParts>,
+): ProcessTreeHub {
+  const timers = deps.watchTimers ? { timers: deps.watchTimers } : {};
+
+  return replaced(replace, "processTrees", () => new ProcessTreeHub({ registry: hosts, ...made, ...timers }));
+}
 
 /** One catalog, one index and one store for the whole hub, the instance feed and the beat loop. Nothing is started. */
 function listParts(
-  { cfg, deps, hosts }: LoadedHub,
+  loaded: LoadedHub,
   made: { instances: Instances; processReader: ProcessReader; presence: PresenceSource | undefined },
   replace: Partial<HubParts>,
 ): ListParts {
+  const { cfg, deps, hosts } = loaded;
   const { instances, presence } = made;
   const seen = presence ?? NO_PRESENCE;
   const sessionsStore = replaced(
@@ -194,6 +213,8 @@ function listParts(
     "sessionsStore",
     () => new SessionsStore({ localName: cfg.name, registry: hosts, presence: seen }),
   );
+  // Set below, before any beat can make the local watches send.
+  const local: { trees?: ProcessTreeHub } = {};
   const sessions = sessionsParts(
     {
       cfg,
@@ -202,6 +223,7 @@ function listParts(
       onEvent: (event) => {
         sessionsStore.set(LOCAL_HOST, event);
       },
+      onProcesses: (event) => local.trees?.set(LOCAL_HOST, event),
       ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
     },
     replace,
@@ -223,7 +245,10 @@ function listParts(
     createBeatLoop({ registry: hosts, presence: seen, local: sessions.sessionWatch, ...timers }),
   );
 
-  return { ...sessions, presence, sessionsStore, background, instanceFeed, beatLoop };
+  const processTrees = treeHub(loaded, { presence: seen, local: sessions.processWatches }, replace);
+  local.trees = processTrees;
+
+  return { ...sessions, presence, sessionsStore, background, instanceFeed, beatLoop, processTrees };
 }
 
 type ServiceParts = LocalSshParts & PushParts & Pick<HubParts, "hubSsh" | "hubSudo">;
@@ -251,7 +276,7 @@ function watcherParts(
   parts: ListParts & ServiceParts & UpdatesParts & { publish: (presence: Presence) => void },
   replace: Partial<HubParts>,
 ): WatcherParts {
-  const { hubSsh, hubSudo, sessionsStore, instanceFeed, writeStep, publish } = parts;
+  const { hubSsh, hubSudo, sessionsStore, instanceFeed, processTrees, writeStep, publish } = parts;
   const watchers = replaced(replace, "watchers", () => {
     if (!hubSsh || !hubSudo || !updateLog) return undefined;
 
@@ -262,6 +287,7 @@ function watcherParts(
       publish,
       store: sessionsStore,
       feed: instanceFeed,
+      trees: processTrees,
       ssh: hubSsh.service,
       sudo: hubSudo.service,
       watcher: deps.watcher,
@@ -289,6 +315,8 @@ export interface HubLifecycleParts {
   offRecord: () => void;
   stopping: { abort(): void };
   beatLoop: { stop(): void };
+  processTrees: { stop(): void };
+  processWatches: { stop(): void };
   sessionWatch: { stop(): void };
   sessionsStore: { stop(): void };
 }
@@ -311,6 +339,8 @@ const STOP_ORDER = [
   "stopping",
   "watchers",
   "beatLoop",
+  "processTrees",
+  "processWatches",
   "instanceFeed",
   "sessionWatch",
   "sessionIndex",
@@ -356,6 +386,8 @@ export function hubLifecycle(parts: HubLifecycleParts) {
         },
       },
       beatLoop: stopOf(parts.beatLoop),
+      processTrees: stopOf(parts.processTrees),
+      processWatches: stopOf(parts.processWatches),
       sessionWatch: stopOf(parts.sessionWatch),
       sessionsStore: stopOf(parts.sessionsStore),
     },
@@ -437,6 +469,7 @@ function hubApp(loaded: LoadedHub, parts: Assembled): Hono {
     instancesEvents: instancesEvents({ store: instanceFeed.store, viewers: instanceFeed.viewers, ...keepalive }),
     ssh: hubSsh && sshHubRouter({ ssh: hubSsh, registry: hosts, user: userNameOf }),
     sudo: parts.hubSudo?.service,
+    processTreeEvents: processTreeRoute({ trees: parts.processTrees, hosts, ...keepalive }),
     userName: userNameOf,
   });
 }

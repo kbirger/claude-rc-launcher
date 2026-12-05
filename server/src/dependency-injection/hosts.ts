@@ -12,6 +12,7 @@ import { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
 import type { WatcherFactory } from "../hosts/NodeWatcherFleet";
 import { PresenceBoard } from "../hosts/PresenceBoard";
 import type { HubInstanceFeed } from "../instances";
+import type { ProcessTreeHub } from "../sessions/ProcessTreeHub";
 import type { SessionsStore } from "../sessions/SessionsStore";
 import { LOCAL_HOST } from "../shared/hostid";
 import type { Presence } from "../shared/presence";
@@ -70,6 +71,7 @@ export interface WatcherDeps {
   publish: (presence: Presence) => void;
   store: SessionsStore;
   feed: HubInstanceFeed;
+  trees: ProcessTreeHub;
   ssh: SshService;
   sudo: SudoService;
   watcher: HubDeps["watcher"];
@@ -105,7 +107,7 @@ export function nodeWatcherFleet(deps: FleetDeps, replace: Partial<FleetParts> =
 
 /** Sends what each node reports on its event stream to the part of the hub that uses it. The fleet is not started. */
 export function createWatchers(deps: WatcherDeps): NodeWatcherFleet {
-  const { hosts, updateLog, writeStep, publish, store, feed, ssh, sudo, watcher } = deps;
+  const { hosts, updateLog, writeStep, publish, store, feed, trees, ssh, sudo, watcher } = deps;
 
   return nodeWatcherFleet({
     registry: hosts,
@@ -114,6 +116,9 @@ export function createWatchers(deps: WatcherDeps): NodeWatcherFleet {
     onStep: writeStep,
     onSessions: (host, payload) => {
       store.set(host, payload);
+    },
+    onProcesses: (host, payload) => {
+      trees.set(host, payload);
     },
     onInstances: (host, payload) => {
       feed.set(host, payload);

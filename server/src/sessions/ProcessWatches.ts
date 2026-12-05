@@ -52,7 +52,7 @@ function moved(before: ProcessNode | undefined, now: ProcessNode): boolean {
   if (!before) return true;
   if (before.name !== now.name || before.target !== now.target) return true;
 
-  return Math.abs(before.bytes - now.bytes) >= STEP_BYTES;
+  return Math.abs(before.bytes - now.bytes) >= STEP_BYTES || Math.abs(before.total - now.total) >= STEP_BYTES;
 }
 
 function changed(before: ProcessesPayload | undefined, now: ProcessesPayload): boolean {
@@ -80,6 +80,7 @@ export class ProcessWatches {
   private readonly watches = new Map<string, Watch>();
   /** The read that runs for a session. It stays when its watch ends, so that a new watch waits for it. */
   private readonly pending = new Map<string, Promise<unknown>>();
+  private stopped = false;
 
   constructor(options: ProcessWatchesOptions) {
     this.options = options;
@@ -89,6 +90,8 @@ export class ProcessWatches {
 
   /** Starts or extends the watch of a session. A new watch above the limit is "full". */
   beat(instance: string, session: string): "ok" | "full" {
+    // A beat can still arrive while the process shuts down. It must not start a read or a timer.
+    if (this.stopped) return "ok";
     const key = `${instance}\u0000${session}`;
     const known = this.watches.get(key);
 
@@ -109,6 +112,7 @@ export class ProcessWatches {
   }
 
   stop(): void {
+    this.stopped = true;
     for (const [key, watch] of this.watches) this.end(key, watch);
   }
 
