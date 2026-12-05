@@ -21,6 +21,17 @@ export type Session = {
   claudeUrl?: string;
   earlier?: string[];
 };
+/** The session whose process tree a stream carries. */
+export type TreeKey = { host: string; instance: string; session: string };
+/** One process. `bytes`: its own memory. `total`: with all its children. */
+export type ProcessNode = { pid: number; ppid: number; name: string; target?: string; bytes: number; total: number };
+/** The `tree` event of the process tree stream: the whole state each time. */
+export type TreeUpdate = {
+  status: "loading" | "ok" | "ended" | "error" | "offline" | "unsupported" | "busy";
+  scannedAt?: string;
+  processes?: ProcessNode[];
+  truncated?: true;
+};
 /** `confirmed`: the write succeeded. A denied, failed or unanswered call is false. A node older than this field sends none. */
 export type TouchedFile = { path: string; inside: boolean; tool: "write" | "edit"; at: string; confirmed?: boolean };
 export type Entry = { name: string; kind: "dir" | "file" | "other"; size?: number; mtime: string };
