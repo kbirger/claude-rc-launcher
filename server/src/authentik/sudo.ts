@@ -135,6 +135,34 @@ async function ensureKey(ctx: Ctx, name: string): Promise<{ key?: Json; usable: 
   return made ? { key: made, usable: true } : { usable: false };
 }
 
+const FLOW_BINDINGS = "/api/v3/flows/bindings/";
+
+/** One stage that the flow must have, and its place in the flow. */
+interface FlowStage {
+  name: string;
+  stage: Json | undefined;
+  order: number;
+}
+
+/** Binds one stage to the flow, or sets the order of its binding. `bound` holds the bindings that the flow has. */
+async function ensureStageBinding(
+  ctx: Ctx,
+  target: { flow: Json | undefined; flowSlug: string },
+  wanted: FlowStage,
+  bound: Json[],
+): Promise<void> {
+  const { flow, flowSlug } = target;
+  const { name, stage, order } = wanted;
+  const bindings = bound.filter((json) => stage?.pk !== undefined && json.stage === stage.pk);
+  const binding = bindings.at(0);
+  const what = `bind the stage "${name}" to the flow "${flowSlug}" (order ${order})`;
+  if (bindings.length > 1) return;
+  else if (binding?.order === order) ctx.log(`ok: the stage "${name}" is in the flow "${flowSlug}"`);
+  else if (binding)
+    await guarded(what, () => ctx.write(what, "PATCH", `${FLOW_BINDINGS}${String(binding.pk)}/`, { order }));
+  else await guarded(what, () => ctx.write(what, "POST", FLOW_BINDINGS, { target: flow?.pk, stage: stage?.pk, order }));
+}
+
 /**
  * The prompt stage first, then the passkey. A stage bound twice is left as it is. The checks in `sudochecks.ts` report it,
  * and they report another stage and a policy on the flow or on a stage binding. Authentik caches such policy results, and
@@ -144,24 +172,15 @@ async function ensureFlowBindings(
   ctx: Ctx,
   flow: Json | undefined,
   flowSlug: string,
-  stages: { name: string; stage: Json | undefined; order: number }[],
+  stages: FlowStage[],
 ): Promise<void> {
-  const path = "/api/v3/flows/bindings/";
   const flowPk = flow?.pk;
   const bound: Json[] =
     flowPk === undefined
       ? []
-      : await guarded(`read the stages of the flow "${flowSlug}"`, () => targeting(ctx, path, flowPk));
+      : await guarded(`read the stages of the flow "${flowSlug}"`, () => targeting(ctx, FLOW_BINDINGS, flowPk));
 
-  for (const { name, stage, order } of stages) {
-    const bindings = bound.filter((json) => stage?.pk !== undefined && json.stage === stage.pk);
-    const binding = bindings.at(0);
-    const what = `bind the stage "${name}" to the flow "${flowSlug}" (order ${order})`;
-    if (bindings.length > 1) continue;
-    else if (binding?.order === order) ctx.log(`ok: the stage "${name}" is in the flow "${flowSlug}"`);
-    else if (binding) await guarded(what, () => ctx.write(what, "PATCH", `${path}${String(binding.pk)}/`, { order }));
-    else await guarded(what, () => ctx.write(what, "POST", path, { target: flow?.pk, stage: stage?.pk, order }));
-  }
+  for (const wanted of stages) await ensureStageBinding(ctx, { flow, flowSlug }, wanted, bound);
 }
 
 /** Sets back each binding of the admin role group that is not enabled, or that is negated. */
@@ -176,6 +195,17 @@ async function repairAdminBindings(ctx: Ctx, settings: Settings, slug: string, a
   }
 }
 
+/** The problem text for the first object that the admin binding lacks: the application, then the group. */
+function missingForBinding(
+  settings: Settings,
+  slug: string,
+  objects: { app?: Json; group?: Json },
+): string | undefined {
+  if (objects.app?.pk === undefined) return `application not found: ${slug}`;
+  if (objects.group?.pk === undefined) return `group not found: ${settings.adminGroup}`;
+  return undefined;
+}
+
 /** Makes the binding that lets the admin role group open the application. In an apply run it needs both objects. */
 async function bindAdminGroup(
   ctx: Ctx,
@@ -186,10 +216,10 @@ async function bindAdminGroup(
   const { app, group } = objects;
   const what = `let "${settings.adminGroup}" open "${slug}"`;
 
-  if (ctx.apply && (app?.pk === undefined || group?.pk === undefined)) {
-    ctx.problems.push(
-      app?.pk === undefined ? `application not found: ${slug}` : `group not found: ${settings.adminGroup}`,
-    );
+  const missing = ctx.apply ? missingForBinding(settings, slug, objects) : undefined;
+
+  if (missing !== undefined) {
+    ctx.problems.push(missing);
     return;
   }
 
@@ -421,11 +451,17 @@ async function reportTakenApplication(ctx: Ctx, names: SudoNames, provider: Json
   return true;
 }
 
+/** The client id of the provider. A provider without one is recorded as a problem. */
+function providerClientId(ctx: Ctx, names: SudoNames, provider: Json | undefined): string | undefined {
+  const clientId = typeof provider?.client_id === "string" ? provider.client_id : undefined;
+  if (!clientId) ctx.problems.push(`the provider "${names.provider}" has no client id`);
+  return clientId;
+}
+
 /** The values for the hub and the nodes: the public key from authentik, and the client of the provider. */
 async function sudoResult(ctx: Ctx, names: SudoNames, provider: Json | undefined): Promise<SudoResult | undefined> {
   const jwk = await publishedKey(ctx, names.application);
-  const clientId = typeof provider?.client_id === "string" ? provider.client_id : undefined;
-  if (!clientId) ctx.problems.push(`the provider "${names.provider}" has no client id`);
+  const clientId = providerClientId(ctx, names, provider);
   if (!jwk || !clientId) return undefined;
   return {
     issuer: `${ctx.url}/application/o/${names.application}/`,

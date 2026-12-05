@@ -82,6 +82,10 @@ async function ensureGroup(ctx: Ctx, settings: Settings, group: Settings["groups
   return found;
 }
 
+/** Whether the group lists the user as a member. */
+const listsUser = (group: Json | undefined, user: Json): boolean =>
+  user.pk !== undefined && Boolean(group?.users?.includes(user.pk));
+
 /** Puts the admin user in the admin group. A plan may say so for a group that it would make. */
 async function ensureAdminMember(ctx: Ctx, settings: Settings, groups: Map<string, Json | undefined>): Promise<void> {
   const { adminUser, adminGroup } = settings;
@@ -94,7 +98,7 @@ async function ensureAdminMember(ctx: Ctx, settings: Settings, groups: Map<strin
   }
 
   const group = groups.get(adminGroup);
-  if (user.pk !== undefined && group?.users?.includes(user.pk)) ctx.log(`ok: ${adminUser} is in "${adminGroup}"`);
+  if (listsUser(group, user)) ctx.log(`ok: ${adminUser} is in "${adminGroup}"`);
   else if (group)
     await ctx.write(`add ${adminUser} to "${adminGroup}"`, "POST", `/api/v3/core/groups/${group.pk}/add_user/`, {
       pk: user.pk,
