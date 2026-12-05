@@ -63,6 +63,28 @@ machine. The release and prune scripts read GitHub through `gh`, so they need a 
 
 Linux with systemd, or a Windows node, at runtime.
 
+### Code coverage
+
+Code coverage is the share of code lines that the tests run. To measure it on your own machine, run these commands:
+
+```sh
+bun run test:coverage
+bun scripts/ci/coverage-badge.ts
+```
+
+The script writes `coverage/badge.json`. The number counts the lines of the server, the CLI and the web UI together.
+Bun reports only the server and CLI files that a test loads. A file that no test loads does not lower the number.
+
+The `coverage` job in CI does the same for every push and pull request. On a push to `main`, the job also writes the
+number to a public gist, and the README badge reads that gist. The job needs these two settings of the GitHub
+repository:
+
+- The variable `COVERAGE_GIST_ID` holds the ID of the gist.
+- The secret `COVERAGE_GIST_TOKEN` holds a personal access token that can write gists. Use a classic token with only
+  the `gist` scope.
+
+If one of the two is missing, the job does not update the badge and does not fail.
+
 ## Server layout
 
 The server code in `server/src/` is grouped by feature. The code that runs only on Linux is in

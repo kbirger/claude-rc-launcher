@@ -33,6 +33,28 @@ jobs:
       - name: The Linux binary holds the Linux code and no Windows code
         run: bun scripts/ci/binary-markers.ts linux dist/claude-rc-launcher
 
+  # Runs the tests again with coverage. It is a separate job, so that the test job stays the same.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-bun
+        with:
+          web: "true"
+      # A server test runs the Go helper's config check.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: elevate/go.mod
+          cache: false
+      - run: bun run test:coverage
+      - run: bun scripts/ci/coverage-badge.ts
+      - name: Update the coverage badge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.COVERAGE_GIST_TOKEN }}
+          GIST_ID: ${{ vars.COVERAGE_GIST_ID }}
+        run: bash scripts/ci/publish-coverage.sh
+
   # The Windows node: its PowerShell scripts (installer, launcher) only run on Windows, and the build must work there.
   windows:
     runs-on: windows-latest
