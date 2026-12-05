@@ -27,7 +27,7 @@
     summaryOf,
   } from "./format";
   import { addRuleMutation, removeRuleMutation } from "./mutations";
-  import { saveErrorText, saveRule } from "./rulesave";
+  import { canOffer, inReach, saveErrorText, saveRule } from "./rulesave";
   import { suggestRules } from "./suggest";
 
   // Confirms one change to one file. Mount it fresh for each change: it reads `initial` and `call` once, when it is created.
@@ -63,22 +63,11 @@
 
   const wrap = "min-w-0 [overflow-wrap:anywhere]";
   const LISTS = ["allow", "ask", "deny"] as const;
-  const offered = $derived(
-    layers.filter(
-      (scopeLayer) =>
-        (session !== undefined || scopeLayer.scope === "user") &&
-        scopeLayer.writable &&
-        scopeLayer.path !== null &&
-        (scopeLayer.state === "ok" || scopeLayer.state === "missing") &&
-        (scopeLayer.scope === "user" || scopeLayer.scope === "project" || scopeLayer.scope === "local"),
-    ),
-  );
+  const offered = $derived(layers.filter((scopeLayer) => canOffer(scopeLayer, session)));
   const blocked = $derived(
     layers.filter(
       (scopeLayer) =>
-        !offered.includes(scopeLayer) &&
-        (session !== undefined || scopeLayer.scope === "user") &&
-        scopeLayer.state === "unknown-path",
+        !offered.includes(scopeLayer) && inReach(scopeLayer, session) && scopeLayer.state === "unknown-path",
     ),
   );
   const suggestions = $derived(call ? suggestRules(call) : []);
@@ -92,6 +81,8 @@
   let result = $state<NudgeResult | null>(null);
   // A nudge only makes sense for a rule on the allow list. The box keeps its state while it is hidden.
   const canNudge = $derived(mode === "add" && call !== undefined && session !== undefined && list === "allow");
+
+  const asksNudge = $derived(canNudge && nudge && live === true);
 
   // The chosen file, or the first one offered. A file that left the list (the data changed) cannot stay chosen.
   const layer = $derived(offered.find((scopeLayer) => scopeLayer.scope === picked) ?? offered[0]);
@@ -115,7 +106,7 @@
         expectedHash: layer.hash ?? null,
       };
       const calls = { add: add.mutateAsync, remove: remove.mutateAsync };
-      const nudged = await saveRule(mode, edit, canNudge && nudge && live === true, calls);
+      const nudged = await saveRule(mode, edit, asksNudge, calls);
 
       if (nudged) result = nudged;
       else open = false;

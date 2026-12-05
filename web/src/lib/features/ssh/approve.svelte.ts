@@ -56,6 +56,10 @@ type ApproveOptions = {
   onclose: () => void;
 };
 
+/** Why a run failed. An empty detail says nothing: the text of the error does. */
+const failureReason = (detail: string | undefined, error: unknown): string =>
+  detail || (error instanceof Error ? error.message : "") || "The run gave no detail.";
+
 /**
  * The state of the sheet where the owner reads one request and approves it. ApproveSheet only draws this. It must run
  * inside a component or an $effect.root. It reads `grant` once, so a refetch of the list that changes or drops the
@@ -193,9 +197,7 @@ export class ApproveModel {
     try {
       const found = (await listGrants()).find((item) => item.id === this.#opts.grant.id)?.maintenance;
       if (found?.result !== "failed") return;
-      // An empty detail says nothing: the text of the error does.
-      const why = found.detail || (error instanceof Error ? error.message : "") || "The run gave no detail.";
-      this.#problem = `The change failed. ${why}`;
+      this.#problem = `The change failed. ${failureReason(found.detail, error)}`;
       this.#finished = true;
     } catch {
       /* keep the error text */

@@ -188,11 +188,14 @@ export function bashParts(command: string): string[] {
 
 const exactRule = (command: string): Suggestion => withStar(`Bash(${command})`, `Exactly: ${command}`);
 
+/** A first word after which a prefix rule would allow too much. */
+const refusesPrefix = (first: string) => noPrefix(first) || ENV_ASSIGNMENT.test(first);
+
 /** The rule for the first words of one command (`git status *`), or nothing when a prefix rule would allow too much. */
 function prefixRule(part: string): Suggestion | undefined {
   const words = part.split(/\s+/);
   const first = words[0]!;
-  if (noPrefix(first) || ENV_ASSIGNMENT.test(first)) return undefined;
+  if (refusesPrefix(first)) return undefined;
   const wordCount = TWO_WORD.has(first) && words.length > 1 ? 2 : 1;
   if (wordCount === 2 && words[1]!.startsWith("-")) return undefined;
   if (words.length <= wordCount) return undefined;
@@ -227,15 +230,21 @@ function bashSuggestions(command: string): Suggestion[] {
 
 const bare = (tool: string): Suggestion[] => [{ raw: tool, label: `Every use of ${tool}`, broad: true }];
 
-function fileSuggestions(call: BlockedCall): Suggestion[] {
-  const { tool, input } = call;
-  // A bare Edit, Write or Read allows every path, so without a usable path there is no suggestion.
+/** The path of a file call, when it can be part of a rule. */
+function usablePath({ tool, input }: BlockedCall): string | undefined {
   const path = tool === "NotebookEdit" ? (input.notebook_path ?? input.file_path) : input.file_path;
   // No control character at all, newline included: a rule is one line of text.
-  if (typeof path !== "string" || !path || /[^\P{Cc}\u0080-\u009f]/u.test(path)) return [];
+  if (typeof path !== "string" || !path || /[^\P{Cc}\u0080-\u009f]/u.test(path)) return undefined;
+  return path;
+}
+
+function fileSuggestions(call: BlockedCall): Suggestion[] {
+  // A bare Edit, Write or Read allows every path, so without a usable path there is no suggestion.
+  const path = usablePath(call);
+  if (path === undefined) return [];
   // Claude Code reads `/path` as relative to the settings file's folder. An absolute path needs two slashes.
   const rulePath = path.startsWith("/") && !path.startsWith("//") ? `/${path}` : path;
-  return [withStar(`${tool}(${rulePath})`, `Only ${path}`)];
+  return [withStar(`${call.tool}(${rulePath})`, `Only ${path}`)];
 }
 
 function webFetchSuggestions(call: BlockedCall): Suggestion[] {

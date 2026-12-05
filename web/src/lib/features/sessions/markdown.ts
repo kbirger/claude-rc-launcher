@@ -84,6 +84,11 @@ const attr = (token: Token, name: string): string | undefined => {
   return typeof value === "string" ? value : undefined;
 };
 
+// The close token of a hidden link is hidden too.
+function hideClose(close: Token, open: Token | undefined): void {
+  if (open?.hidden) close.hidden = true;
+}
+
 // A link whose address is not safe is not a link: hide its open and close tokens, so only its content shows. The children of an
 // image token are visited too. The image rule prints the alt text from t.content and never renders them, but a later change
 // must not be able to print them by accident.
@@ -95,7 +100,7 @@ function hideUnsafeLinks(children: Token[]): void {
       open = token;
       if (!safeHref(attr(token, "href"))) token.hidden = true;
     } else if (token.type === "link_close") {
-      if (open?.hidden) token.hidden = true;
+      hideClose(token, open);
       open = undefined;
     } else if (token.type === "image" && token.children) hideUnsafeLinks(token.children);
   }

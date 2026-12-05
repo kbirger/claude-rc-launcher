@@ -33,6 +33,13 @@ function prfOf(credential: PublicKeyCredential): PrfResults | undefined {
   return (credential.getClientExtensionResults() as { prf?: PrfResults }).prf;
 }
 
+/** What a new passkey says about PRF. */
+function prfSupport(credential: PublicKeyCredential): { prf: boolean; proved: boolean } {
+  const extension = prfOf(credential);
+  const proved = (extension?.results?.first?.byteLength ?? 0) > 0;
+  return { prf: proved || extension?.enabled === true, proved };
+}
+
 function credentials(): CredentialsContainer {
   if (!globalThis.isSecureContext || !globalThis.navigator?.credentials) {
     throw new UnlockError("This browser cannot use passkeys here");
@@ -87,9 +94,7 @@ export async function registerPasskey(options: {
   if (!created) throw new UnlockError("The passkey prompt was cancelled");
 
   const credential = created as PublicKeyCredential;
-  const extension = prfOf(credential);
-  const proved = (extension?.results?.first?.byteLength ?? 0) > 0;
-  return { credentialId: toBase64Url(credential.rawId), prf: proved || extension?.enabled === true, proved };
+  return { credentialId: toBase64Url(credential.rawId), ...prfSupport(credential) };
 }
 
 /** Asks the passkey for the PRF secret of `salt`. The same salt always gives the same 32 bytes. */

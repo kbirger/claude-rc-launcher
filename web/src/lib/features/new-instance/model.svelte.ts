@@ -55,16 +55,17 @@ export class NewDialogModel {
   constructor(opts: NewDialogOptions) {
     // The dialog opens again after a 428 with the folder, user and name of that start, and its trust question.
     const init = untrack(() => opts.initial());
+    const { name = "", trust = null, user, path, settings } = init ?? {};
     this.#opts = opts;
-    this.name = init?.name ?? "";
-    this.#trustPrompt = init?.trust ?? null;
-    this.#users = new UserChoice(opts.host, opts.client, init?.user, opts.canChooseUser ?? (() => true));
+    this.name = name;
+    this.#trustPrompt = trust;
+    this.#users = new UserChoice(opts.host, opts.client, user, opts.canChooseUser ?? (() => true));
     this.#nodeQuery = createNodeQuery(opts.host, opts.client);
-    this.#settings = new SettingsForm(opts.host, opts.client, init?.settings);
+    this.#settings = new SettingsForm(opts.host, opts.client, settings);
     this.#browser = new FolderBrowser({
       host: opts.host,
       client: opts.client,
-      path: init?.path,
+      path,
       user: () => this.#users.chosen,
       waiting: () => this.#users.pending,
     });

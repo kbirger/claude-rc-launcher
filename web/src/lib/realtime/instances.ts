@@ -24,8 +24,14 @@ function pollFrom(client: QueryClient, id: string) {
   void client.invalidateQueries({ queryKey: ["instances", id] });
 }
 
+const isComplete = (part: HostPart) => !!part?.host && Array.isArray(part.instances);
+
+// A list that the node took before the last read can still hold an instance that was stopped since.
+const isOutdated = (readAt: string | null | undefined, scannedAt: string | null | undefined) =>
+  !!readAt && !!scannedAt && scannedAt < readAt;
+
 function apply(client: QueryClient, part: HostPart) {
-  if (!part?.host || !Array.isArray(part.instances)) return;
+  if (!isComplete(part)) return;
   const { id, status, scannedAt } = part.host;
   client.setQueryData([...INSTANCE_STATUS_KEY, id], part.host);
 
@@ -36,8 +42,7 @@ function apply(client: QueryClient, part: HostPart) {
 
   unsupportedHosts.delete(id);
   const readAt = lastReadAt.get(id);
-  // A list that the node took before the last read can still hold an instance that was stopped since.
-  if (status !== "ok" || (readAt && scannedAt && scannedAt < readAt)) return;
+  if (status !== "ok" || isOutdated(readAt, scannedAt)) return;
   if (scannedAt) pushedLists.set(id, { scannedAt, instances: part.instances });
   client.setQueryData<Instance[]>(["instances", id], part.instances);
 }

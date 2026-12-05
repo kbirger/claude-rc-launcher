@@ -25,6 +25,18 @@ function nonAscii(line: string): number {
 
 export type Collapsed = { from: number; to: number };
 
+/** Whether a long line costs too much to lay out as a whole. */
+const isHeavy = (line: string): boolean =>
+  blockWeights(line).total > MAX_LINE_WEIGHT ||
+  runCost(line, MAX_LINE_RUN_COST) > MAX_LINE_RUN_COST ||
+  nonAscii(line) > MAX_LINE_NON_ASCII;
+
+/** The cut position, moved by one when it would split a surrogate pair. */
+function afterPair(text: string, cut: number): number {
+  const code = text.charCodeAt(cut - 1);
+  return code >= 0xd800 && code <= 0xdbff ? cut + 1 : cut;
+}
+
 /** The ranges of the text that the viewer hides: the end of each line that is long and has a high layout weight. */
 export function collapsedRanges(text: string): Collapsed[] {
   const out: Collapsed[] = [];
@@ -34,19 +46,8 @@ export function collapsedRanges(text: string): Collapsed[] {
     let end = text.indexOf("\n", start);
     if (end < 0) end = text.length;
     const long = end - start > LONG_LINE_KEEP;
-    const line = long ? text.slice(start, end) : "";
 
-    if (
-      long &&
-      (blockWeights(line).total > MAX_LINE_WEIGHT ||
-        runCost(line, MAX_LINE_RUN_COST) > MAX_LINE_RUN_COST ||
-        nonAscii(line) > MAX_LINE_NON_ASCII)
-    ) {
-      let from = start + LONG_LINE_KEEP;
-      const code = text.charCodeAt(from - 1);
-      if (code >= 0xd800 && code <= 0xdbff) from++; // keep a surrogate pair whole
-      out.push({ from, to: end });
-    }
+    if (long && isHeavy(text.slice(start, end))) out.push({ from: afterPair(text, start + LONG_LINE_KEEP), to: end });
 
     start = end + 1;
   }
