@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import type { ProxyJwtUserAuth } from "../config";
 import { cidrContains } from "../shared/ipnet";
 import type { JwtVerifier } from "./jwt";
-import { isAllowed, userFromClaims } from "./user";
+import { admitClaims } from "./user";
 import type { UserAuthStrategy } from "./user";
 
 export type PeerResolver = (context: Context) => string | undefined;
@@ -16,6 +16,13 @@ const defaultPeer: PeerResolver = (context) => {
   }
 };
 
+/** An empty list trusts every peer, and the peer is then not read. Otherwise an unknown address is not trusted. */
+function peerTrusted(context: Context, trustedPeers: string[], peer: PeerResolver): boolean {
+  if (trustedPeers.length === 0) return true;
+  const peerAddress = peer(context);
+  return peerAddress !== undefined && cidrContains(trustedPeers, peerAddress);
+}
+
 export function proxyJwtUserAuth(options: {
   settings: ProxyJwtUserAuth;
   verify: JwtVerifier;
@@ -26,11 +33,7 @@ export function proxyJwtUserAuth(options: {
   return {
     ...(settings.logoutUrl ? { logoutUrl: settings.logoutUrl } : {}),
     middleware: async (context, next) => {
-      if (settings.trustedPeers.length > 0) {
-        const peerAddress = peer(context);
-        if (peerAddress === undefined || !cidrContains(settings.trustedPeers, peerAddress))
-          return context.json({ error: "forbidden" }, 403);
-      }
+      if (!peerTrusted(context, settings.trustedPeers, peer)) return context.json({ error: "forbidden" }, 403);
 
       const token = context.req.header(settings.header);
       if (!token) return context.json({ error: "unauthenticated" }, 401);
@@ -42,10 +45,8 @@ export function proxyJwtUserAuth(options: {
         return context.json({ error: "unauthenticated" }, 401);
       }
 
-      const user = userFromClaims(claims, settings.roles);
-      if (!user) return context.json({ error: "unauthenticated" }, 401);
-      if (!isAllowed(user, settings.allowedUsers)) return context.json({ error: "user is not allowed" }, 403);
-      if (user.role === "none") return context.json({ error: "access refused" }, 403);
+      const user = admitClaims(context, claims, settings);
+      if (user instanceof Response) return user;
       context.set("user" as never, user as never);
       await next();
       return undefined;

@@ -32,6 +32,10 @@ const str = (value: unknown) => (typeof value === "string" && value ? value : un
 const emailUnverified = (claims: Record<string, unknown>) =>
   claims.email_verified === false || claims.email_verified === "false";
 
+/** The name to show: the `name` claim, else the username, else the email, else the subject. */
+const displayName = (name: string | undefined, username: string | undefined, email: string | undefined, sub: string) =>
+  name ?? username ?? email ?? sub;
+
 /**
  * An email that the IdP marks as unverified is dropped here, so that no caller can match on it. The user then
  * matches `allowed_users` only by username. Every login mode (oidc, proxy-jwt, CLI bearer) reads claims through here.
@@ -41,7 +45,7 @@ export function userFromClaims(claims: Record<string, unknown>, roles?: RoleSett
   if (!sub) return null;
   const email = emailUnverified(claims) ? undefined : str(claims.email);
   const username = str(claims.preferred_username);
-  const user: User = { sub, name: str(claims.name) ?? username ?? email ?? sub };
+  const user: User = { sub, name: displayName(str(claims.name), username, email, sub) };
   if (email) user.email = email;
   if (username) user.username = username;
   if (roles) user.role = resolveRole(claims, roles);
@@ -52,4 +56,20 @@ export function userFromClaims(claims: Record<string, unknown>, roles?: RoleSett
 export function isAllowed(user: User, allowed: string[] | undefined): boolean {
   if (allowed === undefined) return true;
   return allowed.some((item) => item === user.username || item === user.email);
+}
+
+/**
+ * The checks on verified claims that each token login makes, in this order: they name a user (401), the user is in
+ * `allowed_users` (403), and the role is not `none` (403). Returns the user, or the response that refuses the request.
+ */
+export function admitClaims(
+  context: Context,
+  claims: Record<string, unknown>,
+  access: { roles?: RoleSettings; allowedUsers?: string[] },
+): User | Response {
+  const user = userFromClaims(claims, access.roles);
+  if (!user) return context.json({ error: "unauthenticated" }, 401);
+  if (!isAllowed(user, access.allowedUsers)) return context.json({ error: "user is not allowed" }, 403);
+  if (user.role === "none") return context.json({ error: "access refused" }, 403);
+  return user;
 }

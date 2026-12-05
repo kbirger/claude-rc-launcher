@@ -3,6 +3,18 @@ import { HOST_ID_RE } from "../shared/hostid";
 import type { HostAuth, HostConfig } from "./parse";
 import type { Tbl } from "./Tbl";
 
+/** True when `url` is not https, or has more than an origin. `text` is the URL as it was written. */
+const isMoreThanHttpsOrigin = (url: URL, text: string): boolean =>
+  Boolean(
+    url.protocol !== "https:" ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash ||
+    url.username ||
+    url.password ||
+    text.replace(/\/$/, "").split("/").length > 3,
+  );
+
 /** `undefined` when `url` is an https origin without a path, query, fragment or credentials. */
 export function hostUrlProblem(url: string): string | undefined {
   let parsedUrl: URL;
@@ -13,15 +25,7 @@ export function hostUrlProblem(url: string): string | undefined {
     return `is not a valid URL: ${url}`;
   }
 
-  if (
-    parsedUrl.protocol !== "https:" ||
-    parsedUrl.pathname !== "/" ||
-    parsedUrl.search ||
-    parsedUrl.hash ||
-    parsedUrl.username ||
-    parsedUrl.password ||
-    url.replace(/\/$/, "").split("/").length > 3
-  ) {
+  if (isMoreThanHttpsOrigin(parsedUrl, url)) {
     return "must be an https:// origin without a path (e.g. https://10.0.0.5:8443)";
   }
 
@@ -102,10 +106,15 @@ function readHostAuth(hostTable: Tbl): HostAuth | undefined {
   return auth;
 }
 
+/** The name of a host: `name`, else its id, else empty. */
+function readHostName(hostTable: Tbl, id: string | undefined): string {
+  return hostTable.str("name") ?? id ?? "";
+}
+
 /** One `[[hosts]]` row. A row with a problem gives no host. */
 function parseHost(hostTable: Tbl, seen: Set<string>): HostConfig | undefined {
   const id = readHostId(hostTable, seen);
-  const name = hostTable.str("name") ?? id ?? "";
+  const name = readHostName(hostTable, id);
   const url = readHostUrl(hostTable);
   const ca = readHostCertificate(hostTable);
   const serverName = hostTable.str("server_name");

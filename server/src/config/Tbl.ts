@@ -6,6 +6,9 @@ export const isObject = (value: unknown): value is Record<string, unknown> =>
 export const isAbs = (file: string) =>
   PathRules.for("linux").isAbsolute(file) || PathRules.for("win32").isAbsolute(file);
 
+const isNonEmptyStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string" && item !== "");
+
 /** A TOML table being validated: tracks consumed keys so unknown ones are reported by dotted path. */
 export class Tbl {
   private seen = new Set<string>();
@@ -66,7 +69,7 @@ export class Tbl {
     const raw = this.take(key);
     if (raw === undefined) return undefined;
 
-    if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string" || item === "")) {
+    if (!isNonEmptyStrings(raw)) {
       this.problems.push(`${this.path(key)} must be an array of non-empty strings`);
       return undefined;
     }
@@ -76,10 +79,12 @@ export class Tbl {
       return undefined;
     }
 
-    if (options.abs)
-      for (const value of raw as string[])
-        if (!isAbs(value)) this.problems.push(`${this.path(key)} entry must be an absolute path: ${value}`);
-    return raw as string[];
+    if (options.abs) this.requireAbsoluteEntries(key, raw);
+    return raw;
+  }
+  private requireAbsoluteEntries(key: string, values: string[]) {
+    for (const value of values)
+      if (!isAbs(value)) this.problems.push(`${this.path(key)} entry must be an absolute path: ${value}`);
   }
   absStr(key: string): string | undefined {
     const text = this.str(key);

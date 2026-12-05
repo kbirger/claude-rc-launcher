@@ -80,6 +80,22 @@ function under(child: string, dir: string, rules: PathRules): boolean {
 }
 
 /**
+ * The resolved form of `target`, or null when the path family never serves it. On Windows only a drive-letter path
+ * with no stream name is served. Elsewhere the pseudo file systems are not.
+ */
+function servablePath(target: string, rules: PathRules): string | null {
+  if (rules.family === "win32") {
+    // Two separators of any kind at the start: UNC, or a device path. Checked on the text before it is resolved.
+    if (/^[\\/]{2}/.test(target)) return null;
+    const full = rules.resolve(target);
+    return !/^[A-Za-z]:\\/.test(full) || full.slice(2).includes(":") ? null : full;
+  }
+
+  const full = rules.resolve(target);
+  return PSEUDO.some((pseudo) => under(full, pseudo, rules)) ? null : full;
+}
+
+/**
  * True for an absolute path that a session never gets to read through `abs`, even when it wrote the file there.
  * On Windows only a drive-letter path is served (`C:\...`): a UNC path (`\\server\share`, `//server/share`) would
  * make the service account sign in to that server and can leak its NTLM credentials, and a device path (`\\?\`,
@@ -92,17 +108,8 @@ export function absRefused(
 ): boolean {
   const platform = options.platform ?? HostPlatform.current().name;
   const rules = PathRules.for(platform);
-  let full: string;
-
-  if (rules.family === "win32") {
-    // Two separators of any kind at the start: UNC, or a device path. Checked on the text before it is resolved.
-    if (/^[\\/]{2}/.test(target)) return true;
-    full = rules.resolve(target);
-    if (!/^[A-Za-z]:\\/.test(full) || full.slice(2).includes(":")) return true;
-  } else {
-    full = rules.resolve(target);
-    if (PSEUDO.some((pseudo) => under(full, pseudo, rules))) return true;
-  }
+  const full = servablePath(target, rules);
+  if (full === null) return true;
 
   return (options.dirs ?? []).some((dir) => under(full, dir, rules));
 }

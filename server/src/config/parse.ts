@@ -113,15 +113,8 @@ export interface ConfigIo {
   readFile(path: string, kind: "secret" | "public"): string;
 }
 
-/** The `[cli_auth.oidc]` table: the public client of the command-line client. A missing table is a problem. */
-function readCliOidc(cliAuth: Tbl): CliAuthSettings | undefined {
-  const table = cliAuth.table("oidc");
-
-  if (!table) {
-    cliAuth.problems.push("cli_auth.oidc is required");
-    return undefined;
-  }
-
+/** The keys of the `[cli_auth.oidc]` table. */
+function readCliClient(table: Tbl): CliAuthSettings | undefined {
   const allowInsecure = table.bool("allow_insecure") ?? false;
   const issuer = table.str("issuer", { req: true });
   const clientId = table.str("client_id", { req: true });
@@ -131,6 +124,18 @@ function readCliOidc(cliAuth: Tbl): CliAuthSettings | undefined {
   if (jwksUrl) checkUrl(table, "jwks_url", jwksUrl);
   table.finish();
   return issuer && clientId && jwksUrl ? { issuer, clientId, jwksUrl } : undefined;
+}
+
+/** The `[cli_auth.oidc]` table: the public client of the command-line client. A missing table is a problem. */
+function readCliOidc(cliAuth: Tbl): CliAuthSettings | undefined {
+  const table = cliAuth.table("oidc");
+
+  if (!table) {
+    cliAuth.problems.push("cli_auth.oidc is required");
+    return undefined;
+  }
+
+  return readCliClient(table);
 }
 
 function parseCliAuth(tbl: Tbl): CliAuthSettings | undefined {

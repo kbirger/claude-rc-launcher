@@ -38,11 +38,41 @@ function collect(stream: ReadableStream<Uint8Array>) {
   return box;
 }
 
+const spawnFailure = (error: unknown): RunResult => ({
+  code: 127,
+  stdout: "",
+  stderr: error instanceof Error ? error.message : String(error),
+});
+
+/** Kills the process group of `proc` after `timeoutMs`. Without a limit there is no timer. */
+function killAfter(proc: Pick<Bun.Subprocess, "pid" | "kill">, timeoutMs: number | undefined) {
+  let fired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  if (timeoutMs !== undefined) {
+    timer = setTimeout(() => {
+      fired = true;
+
+      try {
+        process.kill(-proc.pid, "SIGKILL");
+      } catch {
+        proc.kill("SIGKILL");
+      }
+    }, timeoutMs);
+  }
+
+  const disarm = () => {
+    clearTimeout(timer);
+  };
+
+  return { fired: () => fired, disarm };
+}
+
 /** Runs a command via Bun.spawn with an argv array (no shell). Spawn failures yield code 127.
  * On timeout the whole process group is killed, and we stop waiting for pipes that
  * descendants may still hold open. */
 export const bunRunner: Runner = async (cmd, args, opts = {}) => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let deadline: ReturnType<typeof killAfter> | undefined;
 
   try {
     const proc = Bun.spawn([cmd, ...args], {
@@ -54,27 +84,13 @@ export const bunRunner: Runner = async (cmd, args, opts = {}) => {
       // Only a call with a timeout needs its own process group, so that the timeout can kill the whole group.
       detached: opts.timeoutMs !== undefined,
     });
-    let timedOut = false;
-    // A function, so that TypeScript does not narrow `timedOut` to false: the timer sets it while `proc` runs.
-    const wasTimedOut = () => timedOut;
-
-    if (opts.timeoutMs !== undefined) {
-      timer = setTimeout(() => {
-        timedOut = true;
-
-        try {
-          process.kill(-proc.pid, "SIGKILL");
-        } catch {
-          proc.kill("SIGKILL");
-        }
-      }, opts.timeoutMs);
-    }
+    deadline = killAfter(proc, opts.timeoutMs);
 
     const out = collect(proc.stdout);
     const err = collect(proc.stderr);
     const code = await proc.exited;
 
-    if (wasTimedOut()) {
+    if (deadline.fired()) {
       // Give the pipes a short moment to drain, then stop waiting.
       let grace: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
@@ -92,9 +108,9 @@ export const bunRunner: Runner = async (cmd, args, opts = {}) => {
     await Promise.all([out.done, err.done]);
     return { code, stdout: out.text, stderr: err.text };
   } catch (error) {
-    return { code: 127, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
+    return spawnFailure(error);
   } finally {
-    if (timer) clearTimeout(timer);
+    deadline?.disarm();
   }
 };
 
@@ -122,7 +138,7 @@ export function run(args: string[], opts?: { timeoutMs?: number }): RunResult {
       stderr: syncSubprocess.stderr.toString(),
     };
   } catch (error) {
-    return { code: 127, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
+    return spawnFailure(error);
   }
 }
 
@@ -159,7 +175,7 @@ export async function runAsync(args: string[], opts?: { timeoutMs?: number }): P
     });
     return await Promise.race([done, deadline]);
   } catch (error) {
-    return { code: 127, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
+    return spawnFailure(error);
   } finally {
     timers.forEach(clearTimeout);
   }

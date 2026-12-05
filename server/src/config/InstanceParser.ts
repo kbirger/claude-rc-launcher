@@ -31,13 +31,13 @@ export class InstanceParser {
     this.refuseUnsupportedKeys();
     const scope = this.scope();
     const serviceUser = this.table.str("service_user") ?? this.defaults.serviceUser();
-    const serviceHome = this.table.absStr("service_home") ?? this.defaults.serviceHome(serviceUser);
+    const serviceHome = this.serviceHome(serviceUser);
     const unitDir = this.unitDir(scope, serviceHome);
     const roots = this.table.strs("roots", { abs: true, nonEmpty: true }) ?? [serviceHome];
-    const claudeBin = this.table.absStr("claude_bin") ?? this.defaults.claudeBin(serviceHome);
+    const claudeBin = this.claudeBin(serviceHome);
     const claudeRcArgs = this.table.strs("claude_rc_args") ?? ["--spawn", "same-dir"];
     const servicePath = this.servicePath(serviceHome);
-    const sshAuthSock = this.defaults.systemd ? this.table.str("ssh_auth_sock") : undefined;
+    const sshAuthSock = this.sshAuthSock();
     const namePrefix = this.table.str("name_prefix") ?? "";
     const installSkill = this.table.bool("install_skill") ?? true;
     this.table.finish();
@@ -69,6 +69,18 @@ export class InstanceParser {
     const raw = (this.defaults.systemd ? this.table.str("scope") : undefined) ?? "system";
     if (raw !== "system" && raw !== "user") this.table.problems.push(`instance.scope must be "system" or "user"`);
     return raw === "user" ? "user" : "system";
+  }
+
+  private serviceHome(serviceUser: string): string {
+    return this.table.absStr("service_home") ?? this.defaults.serviceHome(serviceUser);
+  }
+
+  private claudeBin(serviceHome: string): string {
+    return this.table.absStr("claude_bin") ?? this.defaults.claudeBin(serviceHome);
+  }
+
+  private sshAuthSock(): string | undefined {
+    return this.defaults.systemd ? this.table.str("ssh_auth_sock") : undefined;
   }
 
   private unitDir(scope: "system" | "user", serviceHome: string): string {
