@@ -128,9 +128,9 @@
         {part}
       </span>
     {/each}
-    <!-- One box, so that a wrap cannot part the work tree icon from the branch. The list shows no work tree name. -->
+    <!-- A full-width box: the work tree icon and the branch have their own line. The list shows no work tree name. -->
     {#if wt || branch}
-      <span class="inline-flex max-w-full min-w-0 items-center gap-1">
+      <span class="flex w-full min-w-0 items-center gap-1" data-session-git>
         {#if wt}
           <span class="inline-flex flex-none" data-session-worktree role="img" aria-label="Work tree">
             <WorktreeIcon width={14} height={14} aria-hidden="true" />

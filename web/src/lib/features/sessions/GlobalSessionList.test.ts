@@ -150,6 +150,13 @@ test("a row in a work tree with no branch still shows the icon, and other rows d
   expect(view.querySelectorAll("[data-session-worktree]")).toHaveLength(1);
 });
 
+test("the branch has its own line, below the time", () => {
+  const view = show({ sessions: [row("a", "local", { branch: "main" })], hosts: [status("local", "ok")] });
+  const line = view.querySelector("[data-session-git]")!;
+  expect(line.classList.contains("w-full")).toBe(true);
+  expect(line.querySelector("[data-session-branch]")).not.toBeNull();
+});
+
 test("the node selection keeps only the rows of the selected nodes", () => {
   const item = show(
     { sessions: [row("a", "local"), row("b", "nas")], hosts: [status("local", "ok"), status("nas", "ok")] },
