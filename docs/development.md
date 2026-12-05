@@ -118,6 +118,12 @@ smells are off for now. To see all problems in the repository, run `qlty check -
 The `quality` job in CI does the same on each pull request. It fails if the pull request adds a problem. A code smell
 does not fail the job. The first run downloads the tools, so it takes some minutes.
 
+On each pull request and each push to `main`, the job also reports on the whole repository. The report is on the
+summary page of the run, and the artifact `quality-report` holds the same text as files. Existing problems do not fail
+the job. To make the same report on your machine, run `bash scripts/ci/quality-report.sh quality-report`.
+
+Qlty Cloud makes its own analysis through the Qlty GitHub App, without CI. It analyzes `main` and pull requests.
+
 If you change the Go version in `elevate/go.mod`, change it in `.qlty/qlty.toml` too.
 
 ## Server layout
