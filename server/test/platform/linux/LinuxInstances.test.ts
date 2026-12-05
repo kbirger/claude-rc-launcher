@@ -265,7 +265,7 @@ describe("list", () => {
     ]);
   });
   test("garbage or empty timestamp -> null", async () => {
-    const _id = await seed("/srv/a", "alpha");
+    await seed("/srv/a", "alpha");
 
     for (const value of ["Thu 2026-11-06 10:00:00 UTC", "", "@abc", "@"]) {
       showOverride = `ActiveState=inactive\nActiveEnterTimestamp=${value}\n`;

@@ -200,7 +200,6 @@ describe.skipIf(!windows)("install.ps1 started without the release files (irm | 
   test("a client that does not match SHA256SUMS is refused and the PATH is left alone", async () => {
     files.set("/SHA256SUMS", new TextEncoder().encode(`${"0".repeat(64)}  claude-rc-windows-x64.exe\n`));
     const installDir = join(work, "claude rc");
-    const _clientDir = join(installDir, "bin");
     const scriptBlock = await asScriptBlock(
       `-ClientOnly -InstallDir '${helper(installDir)}' -ClientRegistryKey '${helper(regKey)}-client' -PathRegistryKey '${helper(regKey)}'`,
     );
