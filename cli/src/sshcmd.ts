@@ -59,6 +59,10 @@ export async function askControl(control: string, message: object, token?: strin
   }
 }
 
+/** The reason that a refused answer gives. */
+const refusalText = (answer: unknown): string =>
+  isObject(answer) && typeof answer.error === "string" ? answer.error : "the node refused the request";
+
 /** One answer line of the node. A line that is not JSON, or that the node refused, is an `ExitError`. */
 function parseControlLine(line: string): Record<string, unknown> {
   let parsed: unknown;
@@ -71,8 +75,7 @@ function parseControlLine(line: string): Record<string, unknown> {
 
   if (typeof parsed !== "object" || parsed === null) throw new ExitError("the node sent a bad answer", 1);
   if (isObject(parsed) && parsed.ok === true) return parsed;
-  const text = isObject(parsed) && typeof parsed.error === "string" ? parsed.error : "the node refused the request";
-  throw new ExitError(text, 1);
+  throw new ExitError(refusalText(parsed), 1);
 }
 
 /** Takes the place of a promise callback until the promise gives the real one. */
@@ -197,12 +200,7 @@ function askPipe(pipe: string, token: string | undefined, message: object): Prom
       if (end === -1) return;
 
       try {
-        const parsed: unknown = JSON.parse(buffer.slice(0, end));
-        if (typeof parsed !== "object" || parsed === null) throw new Error("bad answer");
-        const result = parsed as Record<string, unknown>;
-        if (result.ok !== true)
-          throw new ExitError(typeof result.error === "string" ? result.error : "the node refused the request", 1);
-        finish(undefined, result);
+        finish(undefined, parseControlLine(buffer.slice(0, end)));
       } catch (error) {
         finish(error instanceof ExitError ? error : new ExitError("the node sent a bad answer", 1));
       }

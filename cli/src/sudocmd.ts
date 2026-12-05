@@ -117,21 +117,27 @@ async function scriptText(path: string, deps: SudoDeps): Promise<string> {
   return text;
 }
 
-/**
- * The `nonce` claim of a token, read without a check of the signature. The helper checks the token in full. This
- * check only stops the command from running a ticket that the node gave for another request.
- */
-function nonceOf(token: string): string | undefined {
+/** The payload of a token of three parts, or `undefined` when it cannot be read. */
+function claimsOf(token: string): unknown {
   const parts = token.split(".");
   if (parts.length !== 3 || !/^[A-Za-z0-9_-]+$/.test(parts[1])) return undefined;
 
   try {
     const claims: unknown = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
-    if (typeof claims !== "object" || claims === null || !("nonce" in claims)) return undefined;
-    return typeof claims.nonce === "string" ? claims.nonce : undefined;
+    return claims;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The `nonce` claim of a token, read without a check of the signature. The helper checks the token in full. This
+ * check only stops the command from running a ticket that the node gave for another request.
+ */
+function nonceOf(token: string): string | undefined {
+  const claims = claimsOf(token);
+  if (typeof claims !== "object" || claims === null || !("nonce" in claims)) return undefined;
+  return typeof claims.nonce === "string" ? claims.nonce : undefined;
 }
 
 /** What `claude-rc sudo` was asked: the command, or a script, and the optional reason and user. */
@@ -143,19 +149,24 @@ interface SudoRequest {
   script: string | undefined;
 }
 
+/** The arguments of `claude-rc sudo` itself, and the command after `--`. */
+function splitAtSeparator(args: string[]): { own: string[]; command: string[]; hasSeparator: boolean } {
+  const separator = args.indexOf("--");
+  if (separator === -1) return { own: args, command: [], hasSeparator: false };
+  return { own: args.slice(0, separator), command: args.slice(separator + 1), hasSeparator: true };
+}
+
 /** Reads the arguments. Anything but exactly one of `-- <command>` and `--script <file>` gives `undefined`: the usage error. */
 function parseSudoArgs(args: string[]): SudoRequest | undefined {
-  const separator = args.indexOf("--");
-  const command = separator === -1 ? [] : args.slice(separator + 1);
+  const { own, command, hasSeparator } = splitAtSeparator(args);
 
   try {
     const { values, positionals } = parseArgs({
-      args: separator === -1 ? args : args.slice(0, separator),
+      args: own,
       allowPositionals: true,
       strict: true,
       options: { reason: { type: "string" }, runas: { type: "string" }, script: { type: "string" } },
     });
-    const hasSeparator = separator !== -1;
     const hasScript = values.script !== undefined;
     if (positionals.length > 0 || hasSeparator === hasScript || (hasSeparator && command.length === 0))
       return undefined;

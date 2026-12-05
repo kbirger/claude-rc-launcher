@@ -148,10 +148,13 @@ function isGoodRun(final: MaintenanceGrant): boolean {
   return work?.result === "done";
 }
 
+/** The detail of a failed run, or a fixed text when the hub gave none. */
+const failedRunText = (detail: string | undefined): string => (detail && detail !== "" ? detail : "the run failed");
+
 /** The reason that a grant gave no good run. */
 function failureText(final: MaintenanceGrant): string {
   const work = final.maintenance;
-  if (work?.result === "failed") return work.detail && work.detail !== "" ? work.detail : "the run failed";
+  if (work?.result === "failed") return failedRunText(work.detail);
   if (final.state === "ended")
     return `the grant ended with no change (${final.endReason ?? "no reason given"}). Nothing was changed`;
   return `the hub gave no result for the grant: ${final.state ?? "unknown"}`;

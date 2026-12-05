@@ -573,14 +573,27 @@ function checkProvisionerFlags(id: string, flags: Flags): string {
   return path.resolve(flags.identity);
 }
 
+/** A managed target and a windows target have no provisioner key. */
+function checkProvisionerKind(view: ProvisionerView): void {
+  if (view.managedHost !== undefined) throw new ExitError("a managed target has no provisioner key", 1);
+  if (view.systemType === "windows")
+    throw new ExitError("a windows target has no provisioner key: the script needs sh", 1);
+}
+
+/** Where to log in. The hub's values must have the form of an address and of an account name. */
+function readLogin(view: ProvisionerView): { address: string; account: string } {
+  const { address, account } = view;
+  if (address === undefined || !ADDRESS_RE.test(address) || account === undefined || !ACCOUNT_RE.test(account))
+    throw new ExitError("the hub gave no valid address and account for the target", 1);
+  return { address, account };
+}
+
 /** The target must be an external one that has a key and a pinned host key, and the hub must know where it is. */
 function checkProvisionerTarget(
   id: string,
   view: ProvisionerView,
 ): { address: string; account: string; port: number; hostKey: string } {
-  if (view.managedHost !== undefined) throw new ExitError("a managed target has no provisioner key", 1);
-  if (view.systemType === "windows")
-    throw new ExitError("a windows target has no provisioner key: the script needs sh", 1);
+  checkProvisionerKind(view);
   if (!view.keyFingerprint)
     throw new ExitError(`the target ${id} has no key yet: finish its add first (make and install the key)`, 1);
   if (!view.hostKey)
@@ -588,10 +601,7 @@ function checkProvisionerTarget(
       `the target ${id} has no pinned host key: pin its host key first (add the target again, or use the web page)`,
       1,
     );
-  const { address, account } = view;
-  if (address === undefined || !ADDRESS_RE.test(address) || account === undefined || !ACCOUNT_RE.test(account))
-    throw new ExitError("the hub gave no valid address and account for the target", 1);
-  return { address, account, port: view.port ?? DEFAULT_PORT, hostKey: view.hostKey };
+  return { ...readLogin(view), port: view.port ?? DEFAULT_PORT, hostKey: view.hostKey };
 }
 
 /** With `--fingerprint`, the pinned host key must be the one that the owner expects. */
@@ -720,6 +730,19 @@ async function approvedSystemType(hub: HubClient, id: string, done: MaintenanceG
     .catch(() => undefined);
 }
 
+/** Prints the result of an approved change. */
+async function reportApprovedChange(
+  options: SshTargetUpdateOptions,
+  done: MaintenanceGrant,
+  nodes: string[],
+): Promise<void> {
+  const { id, hub, out } = options;
+  out(`target ${id} nodes: ${(done.target?.nodes ?? done.maintenance?.toNodes ?? nodes).join(", ")}`);
+  const systemType = await approvedSystemType(hub, id, done);
+  out(systemType === "dropbear" ? ROUTER_SAME_LINE : "the key line on the machine was updated");
+  if (done.pushed === false) out(NODES_LATE_TEXT);
+}
+
 /** The target has a provisioner: the owner approves the grant, and the hub then changes the key line and the list. */
 async function finishApprovedChange(
   options: SshTargetUpdateOptions,
@@ -740,10 +763,7 @@ async function finishApprovedChange(
       out,
       ...(options.sleep ? { sleep: options.sleep } : {}),
     });
-    out(`target ${id} nodes: ${(done.target?.nodes ?? done.maintenance?.toNodes ?? nodes).join(", ")}`);
-    const systemType = await approvedSystemType(hub, id, done);
-    out(systemType === "dropbear" ? ROUTER_SAME_LINE : "the key line on the machine was updated");
-    if (done.pushed === false) out(NODES_LATE_TEXT);
+    await reportApprovedChange(options, done, nodes);
   } catch (error) {
     throw new ExitError(`updating the target failed: ${messageOf(error)}`, 1);
   }

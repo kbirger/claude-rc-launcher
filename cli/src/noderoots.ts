@@ -155,6 +155,9 @@ interface RootChange {
   report: "added" | "removed";
 }
 
+/** The word between the folder and "the roots of" in the report. */
+const PREPOSITION: Record<RootChange["report"], string> = { added: "to", removed: "from" };
+
 /** Keeps the old file as `.bak` and writes the new text. The new text is checked before anything is written. */
 function writeNodeConfig(sys: Sys, file: string, before: NodeConfig, after: NodeConfig): void {
   const text = renderChecked(before, after);
@@ -202,7 +205,7 @@ export async function nodeRoots(options: {
   const change = command.kind === "add" ? planAdd(sys, cfg, command.dir, out) : planRemove(cfg, command.dir);
   if (!change) return;
   writeNodeConfig(sys, file, cfg, change.next);
-  out(`${change.report} ${change.root} ${command.kind === "add" ? "to" : "from"} the roots of ${file}`);
+  out(`${change.report} ${change.root} ${PREPOSITION[change.report]} the roots of ${file}`);
 
   if (!restart) {
     out(`the service was not restarted. Run: sudo systemctl restart ${SERVICE}`);

@@ -61,9 +61,9 @@ const OTHER_PATH_FAMILIES = {
   message: PATH_MESSAGE,
 };
 
-// The files that have the lower complexity limit of issue #145: all of the server source. cli/ and scripts/ do not
+// The files that have the lower complexity limit of issue #145: all of the server and CLI source. scripts/ does not
 // have it yet.
-const COMPLEXITY_DONE = ["server/src/**/*.ts"];
+const COMPLEXITY_DONE = ["server/src/**/*.ts", "cli/src/**/*.ts"];
 // The route files of the server, which have a still lower limit.
 const COMPLEXITY_DONE_API = ["server/src/**/api/**/*.ts"];
 
@@ -196,7 +196,7 @@ export default tseslint.config(
     },
   },
   { files: ["**/*.ts"], rules: { "@typescript-eslint/consistent-return": "error" } },
-  // The lower complexity limit of the server source. The block for the route files must come second. Tests keep 10.
+  // The lower complexity limit of the server and CLI source. The block for the route files must come second. Tests keep 10.
   { files: COMPLEXITY_DONE, rules: { complexity: ["error", { max: 7, variant: "modified" }] } },
   { files: COMPLEXITY_DONE_API, rules: { complexity: ["error", { max: 5, variant: "modified" }] } },
   // A describe block is long by design.

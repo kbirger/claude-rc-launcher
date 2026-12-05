@@ -36,7 +36,11 @@ async function readBody(res: Response): Promise<unknown> {
   }
 }
 
+/** Drops the body of an answer that is not read. */
+const discardBody = (res: Response) => res.body?.cancel().catch(() => {});
+
 /** Calls the hub's `/cli/api` with the ID token, renewing it before it expires and once after a 401. */
+
 class HubConnection {
   private creds: Credentials;
   private readonly doFetch: typeof fetch;
@@ -117,7 +121,7 @@ class HubConnection {
   private async openStream(path: string, signal: AbortSignal | undefined): Promise<Response> {
     let res = await this.sendStream(path, signal);
     if (res.status !== 401) return res;
-    await res.body?.cancel().catch(() => {});
+    await discardBody(res);
     await this.refresh();
     res = await this.sendStream(path, signal);
     if (res.status === 401) throw new ExitError(LOGIN_MESSAGE, 2);
@@ -130,17 +134,18 @@ class HubConnection {
    */
   async *stream(path: string, opts?: { signal?: AbortSignal }): AsyncGenerator<SseEvent> {
     await this.renewIfNearExpiry();
-    const res = await this.openStream(path, opts?.signal);
+    const signal = opts?.signal;
+    const res = await this.openStream(path, signal);
 
     if (!res.ok || !res.body) {
-      await res.body?.cancel().catch(() => {});
+      await discardBody(res);
       throw new HubError(`HTTP ${res.status}`, res.status, undefined);
     }
 
     try {
       yield* readSse(res.body);
     } catch (error) {
-      if (opts?.signal?.aborted) return;
+      if (signal?.aborted) return;
       throw error;
     }
   }

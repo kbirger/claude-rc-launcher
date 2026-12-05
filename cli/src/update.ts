@@ -9,12 +9,18 @@ import type { Sys } from "./nodesetup";
 const NAME = "claude-rc";
 const VERSION_TIMEOUT_MS = 10_000;
 
-/** The checks of `update`: this must be the installed binary, on an operating system and a CPU that have a release build. */
-function checkSelfUpdate(sys: Sys): { exe: string; cpu: "x64" | "arm64" } {
+/** The path of the running binary. A source run, which has another file name, is refused. */
+function installedBinary(sys: Sys): string {
   const exe = sys.execPath ?? process.execPath;
   const base = exe.split(/[\\/]/).pop();
   if (base !== NAME && base !== `${NAME}.exe`)
     throw new ExitError("claude-rc update works on the installed binary only. This looks like a source run", 1);
+  return exe;
+}
+
+/** The checks of `update`: this must be the installed binary, on an operating system and a CPU that have a release build. */
+function checkSelfUpdate(sys: Sys): { exe: string; cpu: "x64" | "arm64" } {
+  const exe = installedBinary(sys);
   if (sys.platform === "win32")
     throw new ExitError(
       "updating on Windows is not supported yet. Download the new claude-rc-windows-x64.exe from the release page",

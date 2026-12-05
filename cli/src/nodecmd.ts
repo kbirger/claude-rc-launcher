@@ -35,6 +35,15 @@ const csv = (text: string) =>
     .map((part) => part.trim())
     .filter(Boolean);
 
+/** The `[instance]` table, or no lines when neither key has a value. */
+function instanceTable(serviceUser: string | undefined, roots: string[] | undefined): string[] {
+  const keys = [
+    ...(serviceUser ? [`service_user = ${quote(serviceUser)}`] : []),
+    ...(roots?.length ? [`roots = ${list(roots)}`] : []),
+  ];
+  return keys.length > 0 ? ["", "[instance]", ...keys] : [];
+}
+
 /** A complete node `config.toml`. Values that come from the hub are filled in. Optional keys are left out. */
 export function renderNodeConfig(options: {
   hub: string;
@@ -54,14 +63,7 @@ export function renderNodeConfig(options: {
     ...(options.name ? [`name = ${quote(options.name)}`] : []),
     `port = ${options.port}`,
     `host = ${quote(options.listen)}`,
-    ...(options.roots?.length || options.serviceUser
-      ? [
-          "",
-          "[instance]",
-          ...(options.serviceUser ? [`service_user = ${quote(options.serviceUser)}`] : []),
-          ...(options.roots?.length ? [`roots = ${list(options.roots)}`] : []),
-        ]
-      : []),
+    ...instanceTable(options.serviceUser, options.roots),
     "",
     "[tls]",
     `state_dir = ${quote(options.stateDir ?? "/var/lib/claude-rc-launcher")}`,
@@ -139,6 +141,8 @@ export function urlHost(url: string | undefined): string | undefined {
 const DNS_NAME_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/;
 const isDnsOrIp = (name: string) => isIP(name) !== 0 || DNS_NAME_RE.test(name);
 const isWildcard = (address: string) => address === "0.0.0.0" || address === "::";
+/** An IP address that names one interface, so that a certificate can cover it. */
+const isOneAddress = (address: string) => isIP(address) !== 0 && !isWildcard(address);
 
 /** The names of `--names`. Every one must be a DNS name or an IP address. */
 function parseNames(text: string | undefined): string[] {
@@ -158,7 +162,7 @@ function parseNames(text: string | undefined): string[] {
  */
 function withCertificateNames(names: string[], listen: string, hubHost: string | undefined, usage: string): string[] {
   const result = [...names];
-  if (isIP(listen) !== 0 && !isWildcard(listen) && !result.includes(listen)) result.push(listen);
+  if (isOneAddress(listen) && !result.includes(listen)) result.push(listen);
   if (hubHost && isDnsOrIp(hubHost) && !result.some((name) => name.toLowerCase() === hubHost.toLowerCase()))
     result.push(hubHost);
   if (result.length === 0)
@@ -223,6 +227,12 @@ function outputFileOf(flags: Flags): string {
 const errnoCode = (error: unknown): string | undefined =>
   isObject(error) && typeof error.code === "string" ? error.code : undefined;
 
+/** True unless the write failed for lack of rights, for a user who is not root, on a system that has sudo. */
+function sudoCannotHelp(error: unknown, fs: NodeFs): boolean {
+  const code = errnoCode(error);
+  return (code !== "EACCES" && code !== "EPERM") || fs.isRoot() || process.platform === "win32";
+}
+
 /** Writes the file. When this user may not write there, it asks sudo, unless it is root or this is Windows. */
 function writeConfigFile(
   fs: NodeFs,
@@ -236,9 +246,7 @@ function writeConfigFile(
     fs.write(file, text);
     out(`wrote ${file}`);
   } catch (error) {
-    const code = errnoCode(error);
-
-    if ((code !== "EACCES" && code !== "EPERM") || fs.isRoot() || process.platform === "win32") {
+    if (sudoCannotHelp(error, fs)) {
       throw new ExitError(`cannot write ${file}: ${error instanceof Error ? error.message : String(error)}`, 1);
     }
 
