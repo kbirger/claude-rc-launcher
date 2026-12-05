@@ -19,7 +19,6 @@ The user wants to find tools that leak memory or use very much of it. The instan
 - No history, growth column, graph, warning or limit. Only the latest numbers.
 - No memory for a session that does not run.
 - No action on a process (for example stop).
-- No CLI change. `claude-rc` has no session command.
 
 ## Anti-goals
 
@@ -54,6 +53,8 @@ Windows: the start time of the root must match `procStart` of the live file. A c
 
 Each platform gives one reader that returns a flat list of `{ pid, ppid, name, target?, bytes }` for a root. The session total and the dialog both use it, so they agree. One read of the process table serves all sessions of one sample.
 
+The reader is an interface in `sessions/`, with one file in each OS folder and a field in `PlatformDriver`. `sessions/` does not import `platform/`.
+
 ### The label
 
 `name` is the name of the executable. `target` says what a launcher runs. Only launchers have one: `node`, `bun`, `bunx`, `deno`, `npx`, `python`, `python3`, `uv`, `uvx`, `sh`, `bash`, `pwsh`, `powershell`. All other programs show the name only.
@@ -72,15 +73,16 @@ Linux reads `/proc/<pid>/cmdline`. Windows reads the command line with `NtQueryI
 - `SessionIndex` reads memory only while active, on the `all` cadence. A `live` trigger keeps the last numbers.
 - The compare ignores a memory move below 16 MB or below 5 percent, as `InstanceIndex` does. Share that rule.
 - A read that takes more than 3 seconds does not delay the list.
+- When the live overlay finds that a session no longer runs, it also removes `memory`.
 
 ### The tree stream
 
-- Browser stream: `GET /api/hosts/:host/instances/:id/sessions/:sid/processes/events`, role `read`, not under `/cli/api`.
+- Browser stream: `GET /api/process-trees/events?host=&instance=&session=`. The hub owns this route, so it is not under `/hosts`, where only forwarded routes live. It has its own `read` row in `server/src/roles.ts` and is not under `/cli/api`.
 - The hub counts viewers for each (host, instance, session). While the count is above zero, it sends `POST /api/process-watch` with `{ instance, session }` to the node at once and then every 20 seconds. For `local` it calls the node part directly.
-- The node route answers 204. It is not under `/instances/` and it writes no audit line. A watch ends 60 seconds after its last beat. A node holds at most 8 watches, and answers 429 above that.
+- The node route answers 204. It is not under `/instances/`. It goes into `WATCH_PATHS` in `hosts/api/handlers/nodeguards.ts`, so it writes no audit line. A watch ends 60 seconds after its last beat. A node holds at most 8 watches, and answers 429 above that.
 - While watched, the node samples every 5 seconds. It emits a `processes` event on its existing event stream if the set of processes changed or a process moved by 1 MB. Each beat also sends the latest sample again, so a hub that reconnects gets it.
 - The event is `{ instance, session, scannedAt, state, processes, truncated? }`. `state` is `ok`, `ended` or `error`. At most 200 processes go out, the largest first, with their ancestors. Totals include the processes that were cut.
-- The hub keeps the latest event of each watched session and drops it with the last viewer. A new viewer gets it at once.
+- The hub keeps the latest event of each watched session and drops it with the last viewer. A new viewer gets it at once. A sample that differs only in `scannedAt` is not sent to viewers again.
 - The hub stream sends one `tree` event for each change, with `status` set to `loading`, `ok`, `ended`, `error`, `offline`, `unsupported` or `busy`. A 404 from the watch route means `unsupported`, and 429 means `busy`.
 
 ### The web app
@@ -119,3 +121,4 @@ The owner did not decide these.
 - The intervals (5 and 20 seconds), the limits (8 watches, 200 processes, 80 characters) and the 1 MB step.
 - The total also shows in the session view header.
 - Overlapping totals for a session inside a session.
+- No CLI change, although the project rule asks for CLI support in each node feature. `claude-rc` has no session command today.
