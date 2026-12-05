@@ -51,11 +51,7 @@ export function readRegisteredClients(io: RegistryIo, log: (line: string) => voi
   try {
     const st = io.stat(file);
     if (!st) return [];
-    const dir = POSIX.dirname(file);
-    const dst = io.stat(dir);
-    const bad =
-      untrusted(file, st, S_IFREG, "a regular file") ??
-      (dst ? untrusted(dir, dst, S_IFDIR, "a directory") : `${dir} is missing`);
+    const bad = registryProblem(io, file, st);
 
     if (bad) {
       say(`client registry ${file} ignored: ${bad}`);
@@ -63,14 +59,10 @@ export function readRegisteredClients(io: RegistryIo, log: (line: string) => voi
     }
 
     const text = io.readFile(file);
+    const unusable = textProblem(text);
 
-    if (typeof text !== "string") {
-      say(`client registry ${file} ignored: it could not be read as text`);
-      return [];
-    }
-
-    if (text.length > MAX_BYTES) {
-      say(`client registry ${file} ignored: it is longer than ${MAX_BYTES} bytes`);
+    if (unusable) {
+      say(`client registry ${file} ignored: ${unusable}`);
       return [];
     }
 
@@ -79,6 +71,23 @@ export function readRegisteredClients(io: RegistryIo, log: (line: string) => voi
     say(`client registry ${file} ignored: cannot read it (${(error as Error).message})`);
     return [];
   }
+}
+
+/** Why the registry file, with the stat `st`, or its directory is not trusted, or `undefined`. */
+function registryProblem(io: RegistryIo, file: string, st: { uid: number; mode: number }): string | undefined {
+  const dir = POSIX.dirname(file);
+  const dst = io.stat(dir);
+  return (
+    untrusted(file, st, S_IFREG, "a regular file") ??
+    (dst ? untrusted(dir, dst, S_IFDIR, "a directory") : `${dir} is missing`)
+  );
+}
+
+/** Why the content of the registry file cannot be used, or `undefined`. */
+function textProblem(text: string): string | undefined {
+  if (typeof text !== "string") return "it could not be read as text";
+  if (text.length > MAX_BYTES) return `it is longer than ${MAX_BYTES} bytes`;
+  return undefined;
 }
 
 function untrusted(item: string, st: { uid: number; mode: number }, type: number, what: string): string | undefined {

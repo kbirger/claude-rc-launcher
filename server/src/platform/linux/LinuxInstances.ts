@@ -63,6 +63,14 @@ export interface LinuxInstancesDeps {
 
 const runsAsRoot = (): boolean => process.getuid?.() === 0;
 
+/** The root check, and whether an instance can run as another user. A user-scope unit has no User= line, so it never can. */
+function userSwitchDeps(cfg: Config, deps: LinuxInstancesDeps) {
+  return {
+    isRoot: deps.isRoot ?? runsAsRoot,
+    canSwitchUser: cfg.scope === "system" && (deps.canSwitchUser ?? runsAsRoot()),
+  };
+}
+
 /** The deps with the real part for each one that is missing. */
 function resolveDeps(cfg: Config, deps: LinuxInstancesDeps) {
   return {
@@ -72,10 +80,14 @@ function resolveDeps(cfg: Config, deps: LinuxInstancesDeps) {
     sleep: deps.sleep,
     users: deps.users ?? passwdDirectory(),
     trust: deps.trust ?? fileTrust(),
-    isRoot: deps.isRoot ?? runsAsRoot,
-    // A user-scope unit has no User= line, so it can never run as another user.
-    canSwitchUser: cfg.scope === "system" && (deps.canSwitchUser ?? runsAsRoot()),
+    ...userSwitchDeps(cfg, deps),
   };
+}
+
+/** The 400 checks of the input of `start`. */
+function checkStartInput(input: { name?: string; settings?: SettingsPatch }): void {
+  if (input.name !== undefined && !isValidName(input.name)) throw new HttpError(400, "invalid name");
+  if (input.settings !== undefined && !isValidPatch(input.settings)) throw new HttpError(400, "invalid settings");
 }
 
 /** What `start` works out before it takes the in-flight mark: the folder, the id, the name, the user and the settings. */
@@ -285,7 +297,6 @@ export class LinuxInstances implements Instances {
     // The same cases as the user switch: a user-scope node, or a node that is not root, cannot write these units.
     if (this.cfg.scope !== "system" || !this.isRoot()) return;
     const files = await this.readUnitFolder(log);
-    if (!files) return;
     const daemonFiles = files.filter((file) => DAEMON_UNIT_FILE_RE.test(file)).sort();
     if (daemonFiles.length === 0) return;
     const users = await this.usersWithDaemonUnit(files);
@@ -298,14 +309,14 @@ export class LinuxInstances implements Instances {
     if (changed) await this.reloadAfterRefresh(log);
   }
 
-  /** The names in the unit folder. Undefined when it cannot be read: a missing folder is silent, any other failure is a line. */
-  private async readUnitFolder(log: (line: string) => void): Promise<string[] | undefined> {
+  /** The names in the unit folder. Empty when it cannot be read: a missing folder is silent, any other failure is a line. */
+  private async readUnitFolder(log: (line: string) => void): Promise<string[]> {
     try {
       return await readdir(this.cfg.unitDir);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
         log(`daemon units: cannot read ${this.cfg.unitDir}: ${messageOf(error)}`);
-      return undefined;
+      return [];
     }
   }
 
@@ -714,8 +725,7 @@ export class LinuxInstances implements Instances {
     user?: string;
     settings?: SettingsPatch;
   }): Promise<StartPlan> {
-    if (input.name !== undefined && !isValidName(input.name)) throw new HttpError(400, "invalid name");
-    if (input.settings !== undefined && !isValidPatch(input.settings)) throw new HttpError(400, "invalid settings");
+    checkStartInput(input);
     const real = await this.resolvePath(input.path, this.cfg.roots);
     // The operator list gives the defaults. Without settings the unit stays as it was before settings existed.
     const merged: InstanceSettings = {

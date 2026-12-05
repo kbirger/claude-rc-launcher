@@ -9,17 +9,20 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether the entry of this folder itself says that the trust dialog was accepted. */
+function acceptsTrust(projects: Record<string, unknown>, folder: string): boolean {
+  if (!hasOwn(projects, folder)) return false;
+  const project = projects[folder];
+  return isObject(project) && project.hasTrustDialogAccepted === true;
+}
+
 export function isTrustedIn(doc: unknown, absPath: string): boolean {
   if (!isObject(doc) || !isObject(doc.projects)) return false;
   const projects = doc.projects;
   let current = absPath;
 
   for (;;) {
-    if (hasOwn(projects, current)) {
-      const project = projects[current];
-      if (isObject(project) && project.hasTrustDialogAccepted === true) return true;
-    }
-
+    if (acceptsTrust(projects, current)) return true;
     const parent = dirname(current);
     if (parent === current) return false;
     current = parent;
@@ -44,6 +47,14 @@ async function readDoc(file: string): Promise<ReadResult> {
   } catch {
     return { kind: "invalid", reason: "it is not valid JSON" };
   }
+}
+
+/** What a failed write of the trust file throws: a 500 for the known refusals, else the error itself. */
+function writeFailure(error: unknown): unknown {
+  if (error instanceof FileRefused) return new HttpError(500, `cannot write the user's .claude.json: ${error.reason}`);
+  if (error instanceof FileConflict)
+    return new HttpError(500, "cannot write the user's .claude.json: it changed while it was written");
+  return error;
 }
 
 export function fileTrust(
@@ -101,11 +112,7 @@ export function fileTrust(
         isRoot,
       });
     } catch (error) {
-      if (error instanceof FileRefused)
-        throw new HttpError(500, `cannot write the user's .claude.json: ${error.reason}`);
-      if (error instanceof FileConflict)
-        throw new HttpError(500, "cannot write the user's .claude.json: it changed while it was written");
-      throw error;
+      throw writeFailure(error);
     }
   }
 }

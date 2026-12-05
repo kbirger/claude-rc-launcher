@@ -45,6 +45,14 @@ export function registryStat(lstat: Lstat): (value: string) => { uid: number; mo
   };
 }
 
+/** Why an entry is not of the wanted type, owned by root and writable by root only, or `undefined`. */
+function rootOnlyProblem(stats: ReturnType<Lstat>, typeBits: number, typeName: string): string | undefined {
+  if ((stats.mode & 0o170000) !== typeBits) return `not ${typeName}`;
+  if (stats.uid !== 0) return "not owned by root";
+  if ((stats.mode & 0o022) !== 0) return "writable by group or others";
+  return undefined;
+}
+
 /**
  * Whether the updater may run and rewrite a registered client as root: on POSIX the real file is a regular file owned
  * by root that no one else can write, in a directory that is owned by root and that no one else can write. Any
@@ -64,15 +72,11 @@ export function trustedClientCheck(lstat: Lstat, warn: (line: string) => void): 
 
   return (realPath) => {
     try {
-      const stats = lstat(realPath);
-      if ((stats.mode & 0o170000) !== 0o100000) return reject(realPath, "not a regular file");
-      if (stats.uid !== 0) return reject(realPath, "not owned by root");
-      if ((stats.mode & 0o022) !== 0) return reject(realPath, "writable by group or others");
+      const fileProblem = rootOnlyProblem(lstat(realPath), 0o100000, "a regular file");
+      if (fileProblem !== undefined) return reject(realPath, fileProblem);
       const dir = path.dirname(realPath);
-      const harness = lstat(dir);
-      if ((harness.mode & 0o170000) !== 0o040000) return reject(realPath, `${dir} is not a directory`);
-      if (harness.uid !== 0) return reject(realPath, `${dir} is not owned by root`);
-      if ((harness.mode & 0o022) !== 0) return reject(realPath, `${dir} is writable by group or others`);
+      const folderProblem = rootOnlyProblem(lstat(dir), 0o040000, "a directory");
+      if (folderProblem !== undefined) return reject(realPath, `${dir} is ${folderProblem}`);
       return true;
     } catch (error) {
       return reject(realPath, error instanceof Error ? error.message : String(error));

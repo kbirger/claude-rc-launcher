@@ -54,15 +54,20 @@ export async function runElevateCommand(
     if (word === "remove") return await remove(deps);
     return await status(deps);
   } catch (error) {
-    if (error instanceof UsageError) {
-      err(error.message);
-      err(word === "install" ? INSTALL_USAGE : USAGE);
-      return 2;
-    }
-
-    err(error instanceof Error ? error.message : String(error));
-    return 1;
+    return reportFailure(error, word, err);
   }
+}
+
+/** Prints why a word failed and gives its exit code. */
+function reportFailure(error: unknown, word: Word, err: ElevateCommandDeps["err"]): number {
+  if (error instanceof UsageError) {
+    err(error.message);
+    err(word === "install" ? INSTALL_USAGE : USAGE);
+    return 2;
+  }
+
+  err(error instanceof Error ? error.message : String(error));
+  return 1;
 }
 
 /**

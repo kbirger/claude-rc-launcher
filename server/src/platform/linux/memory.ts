@@ -83,6 +83,20 @@ async function treeAnon(
 }
 
 /**
+ * RssAnon of the background process trees of one instance. Only processes of the user of its main process count, so
+ * without background processes, or without that user, it is 0.
+ */
+async function backgroundAnon(
+  reads: MemoryReads,
+  unit: { roots: number[]; mainPid: number; children: Map<number, number[]> | undefined },
+  seen: Set<number>,
+): Promise<number> {
+  const { roots, mainPid, children } = unit;
+  const uid = roots.length ? await uidOf(reads, mainPid) : undefined;
+  return uid === undefined ? 0 : treeAnon(reads, { roots, uid, children }, seen);
+}
+
+/**
  * Bytes by instance id. An instance whose memory.stat cannot be read has no entry. Each process counts once. The
  * background part is approximate, because processes can share pages.
  */
@@ -99,8 +113,7 @@ export async function instanceMemory(
     const anon = /^anon (\d+)$/m.exec((await read(reads, `/sys/fs/cgroup${cgroup}/memory.stat`)) ?? "");
     if (!anon) continue;
     const roots = (background.get(id) ?? []).map((item) => item.pid);
-    const uid = roots.length ? await uidOf(reads, mainPid) : undefined;
-    const extra = uid === undefined ? 0 : await treeAnon(reads, { roots, uid, children }, seen);
+    const extra = await backgroundAnon(reads, { roots, mainPid, children }, seen);
     out.set(id, Number(anon[1]) + extra);
   }
 

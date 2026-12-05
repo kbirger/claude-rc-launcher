@@ -101,13 +101,20 @@ function processScript(pid: number): string {
 
 /** The process info in the answer of `processScript`, or undefined when the answer is bad. */
 function parseProcessInfo(stdout: string): WinProcessInfo | undefined {
+  const info = jsonObject(stdout.trim());
+  if (!info) return undefined;
+  const { start, path, owner } = info;
+  if (typeof start !== "string" || !/^\d+$/.test(start)) return undefined;
+  if (typeof path !== "string" || typeof owner !== "string") return undefined;
+  return { start, path, owner };
+}
+
+/** The JSON object in `text`, or undefined for anything else. */
+function jsonObject(text: string): Record<string, unknown> | undefined {
   try {
-    const info: unknown = JSON.parse(stdout.trim());
-    if (typeof info !== "object" || info === null || Array.isArray(info)) return undefined;
-    const { start, path, owner } = info as Record<string, unknown>;
-    if (typeof start !== "string" || !/^\d+$/.test(start)) return undefined;
-    if (typeof path !== "string" || typeof owner !== "string") return undefined;
-    return { start, path, owner };
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+    return value as Record<string, unknown>;
   } catch {
     return undefined;
   }
@@ -120,6 +127,13 @@ function sameAccount(owner: string, user: string): boolean {
   if (left === "" || right === "") return false;
   if (left.includes("\\") && right.includes("\\")) return left === right;
   return left.slice(left.lastIndexOf("\\") + 1) === right.slice(right.lastIndexOf("\\") + 1);
+}
+
+/** Whether the process has the start time that the caller saw (if any), runs `claude.exe` and belongs to `owner`. */
+function isClaimedProcess(info: WinProcessInfo, procStart: string | undefined, owner: string): boolean {
+  if (procStart !== undefined && info.start !== procStart) return false;
+  if (win32.basename(info.path).toLowerCase() !== "claude.exe") return false;
+  return sameAccount(info.owner, owner);
 }
 
 /**
@@ -141,9 +155,7 @@ export async function winStopPid(
   const query = deps.query ?? powershellProcess();
   const info = await query(proc.pid);
   if (!info || deps.owner === undefined) return "changed";
-  if (proc.procStart !== undefined && info.start !== proc.procStart) return "changed";
-  if (win32.basename(info.path).toLowerCase() !== "claude.exe") return "changed";
-  if (!sameAccount(info.owner, deps.owner)) return "changed";
+  if (!isClaimedProcess(info, proc.procStart, deps.owner)) return "changed";
   deps.kill(proc.pid);
 
   for (let waited = 0; waited < WAIT_MS; waited += POLL_MS) {

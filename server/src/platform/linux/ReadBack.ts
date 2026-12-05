@@ -186,15 +186,8 @@ export class ReadBack {
   ): Promise<string | undefined> {
     for (const [field, reference] of Object.entries(object.refs ?? {})) {
       const wanted = Array.isArray(reference) ? reference : [reference];
-      const pks: string[] = [];
-
-      for (const item of wanted) {
-        const target = await this.lookup(item, values);
-
-        if (target?.pk === undefined)
-          return `${what} needs ${show(fill(item.value, values))}, which is missing in authentik`;
-        pks.push(String(target.pk));
-      }
+      const { pks, missing } = await this.pksOf(wanted, values);
+      if (missing) return `${what} needs ${show(fill(missing.value, values))}, which is missing in authentik`;
 
       if (!samePks(found[field], pks))
         return `${what} has other objects in ${field} than the release names (${wanted.map((item) => show(fill(item.value, values))).join(", ")})`;
@@ -203,8 +196,30 @@ export class ReadBack {
     return undefined;
   }
 
-  /** An object with no name of its own: the item of the list whose fields equal `match`, each reference resolved to its pk. */
-  private async byMatch(object: ExpectObject, values: Record<string, string>): Promise<Json | undefined> {
+  /** The pks of the objects that `wanted` names, in order. `missing` is the first one that authentik does not hold. */
+  private async pksOf(
+    wanted: ExpectRef[],
+    values: Record<string, string>,
+  ): Promise<{ pks: string[]; missing?: ExpectRef }> {
+    const pks: string[] = [];
+
+    for (const item of wanted) {
+      const target = await this.lookup(item, values);
+      if (target?.pk === undefined) return { pks, missing: item };
+      pks.push(String(target.pk));
+    }
+
+    return { pks };
+  }
+
+  /**
+   * The fields of `match` with each reference resolved to its pk, and the first reference field as the list filter.
+   * Undefined when a reference names a missing object.
+   */
+  private async resolveMatch(
+    object: ExpectObject,
+    values: Record<string, string>,
+  ): Promise<{ wanted: Record<string, unknown>; filter: [string, unknown] | undefined } | undefined> {
     const wanted: Record<string, unknown> = {};
     let filter: [string, unknown] | undefined;
 
@@ -220,7 +235,14 @@ export class ReadBack {
       filter ??= [field, target.pk];
     }
 
-    if (!filter) return undefined;
+    return { wanted, filter };
+  }
+
+  /** An object with no name of its own: the item of the list whose fields equal `match`, each reference resolved to its pk. */
+  private async byMatch(object: ExpectObject, values: Record<string, string>): Promise<Json | undefined> {
+    const match = await this.resolveMatch(object, values);
+    if (!match?.filter) return undefined;
+    const { wanted, filter } = match;
     const listed = await this.ctx.call("GET", `${object.path}?${filter[0]}=${String(filter[1])}&page_size=200`);
     return listed?.results?.find((json) =>
       Object.entries(wanted).every(([field, value]) => String(json[field]) === String(value)),
