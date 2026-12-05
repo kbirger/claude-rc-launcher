@@ -1,9 +1,10 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { LiveInfo } from "../../src/sessions/live";
 import { newNameCache } from "../../src/sessions/names";
-import { SessionCatalog } from "../../src/sessions/SessionCatalog";
+import type { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 import { asyncItems, defined } from "../support";
+import { testCatalog } from "../wiring";
 
 const HOME = "/h";
 const PATH = "/work/proj";
@@ -58,7 +59,7 @@ function fakeFs(transcripts: Record<string, Transcript>): TranscriptFs {
 const catalogOf = (
   transcripts: Record<string, Transcript>,
   live: () => Promise<ReadonlyMap<string, LiveInfo>> = () => Promise.resolve(new Map()),
-) => new SessionCatalog({ fs: fakeFs(transcripts), names: newNameCache(), live });
+) => testCatalog({ fs: fakeFs(transcripts), names: newNameCache(), live });
 
 const list = (catalog: SessionCatalog) => catalog.instance({ path: PATH, home: HOME }).list();
 

@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from "hono";
-import { userOf } from "../../auth";
-import type { HostRegistry } from "../HostRegistry";
+import { userOf } from "../../../auth";
+import type { HostRegistry } from "../../HostRegistry";
 import { renameHandler } from "./admin";
 
 /** The rename of the browser API. It runs the rename of the host registry, then writes the audit line of the caller. */

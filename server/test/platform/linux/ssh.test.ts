@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createNodeApp, onError } from "../../../src/app";
+import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
@@ -14,6 +14,7 @@ import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import { FakeSshd } from "../../ssh/node/fakesshd";
 import { defined, noSkill, rejection } from "../../support";
+import { testNodeApp } from "../../wiring";
 import { expectSwitch, hostHasSetpriv } from "./switchcheck";
 
 const cfg = { mode: "node", name: "pi", roots: ["/srv"], scope: "system", serviceUser: "svc" } as unknown as Config;
@@ -369,7 +370,7 @@ describe("the grant routes of a Linux node", () => {
 
   const appFor = () => {
     const { ssh } = build([]);
-    const app = createNodeApp({
+    const app = testNodeApp({
       cfg,
       instances: ssh.instances,
       sshUsable: ssh.sshUsable,
@@ -381,7 +382,7 @@ describe("the grant routes of a Linux node", () => {
     return { app, ssh };
   };
 
-  const get = (app: ReturnType<typeof createNodeApp>) =>
+  const get = (app: ReturnType<typeof testNodeApp>) =>
     app.request("/api/ssh/status", { headers: { authorization: "Bearer ok" } });
 
   test("a node on Linux answers on the grant routes", async () => {

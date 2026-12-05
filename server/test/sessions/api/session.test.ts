@@ -8,13 +8,13 @@ import { onError } from "../../../src/app";
 import type { Instances } from "../../../src/instances/types";
 import { setprivWrap } from "../../../src/platform/linux/asuser";
 import { LinuxBackground } from "../../../src/platform/linux/LinuxBackground";
-import { sessionApi } from "../../../src/sessions/api/session";
 import type { BackgroundPlatform } from "../../../src/sessions/background/types";
 import { statStartTime } from "../../../src/sessions/live";
 import type { TranscriptFs } from "../../../src/sessions/transcriptfs";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { Runner } from "../../../src/shared/runner";
 import { asyncItems, defined } from "../../support";
+import { testSessionApi } from "../../wiring";
 
 const ID = "0123456789ab";
 const SID = "11111111-2222-3333-4444-555555555555";
@@ -45,12 +45,12 @@ interface BuildOptions {
   home?: boolean;
   roots?: Record<string, string>;
   path?: string;
-  live?: Parameters<typeof sessionApi>[0]["live"];
-  run?: Parameters<typeof sessionApi>[0]["run"];
+  live?: Parameters<typeof testSessionApi>[0]["live"];
+  run?: Parameters<typeof testSessionApi>[0]["run"];
   identity?: object;
   claudeBin?: string | false;
-  background?: Parameters<typeof sessionApi>[0]["background"];
-  stop?: Parameters<typeof sessionApi>[0]["stop"];
+  background?: Parameters<typeof testSessionApi>[0]["background"];
+  stop?: Parameters<typeof testSessionApi>[0]["stop"];
   platform?: NodeJS.Platform;
   backgroundPlatform?: BackgroundPlatform;
   instance?: object;
@@ -81,7 +81,7 @@ function build(opts: BuildOptions = {}) {
   const app = new Hono();
   app.route(
     "/instances/:id/sessions",
-    sessionApi({
+    testSessionApi({
       instances: inst,
       fs: transcripts(opts.roots ?? { [SID]: root }),
       ...(opts.live ? { live: opts.live } : {}),
@@ -336,7 +336,7 @@ describe("a session root reached through a symlink", () => {
     await symlink(join(root, "sub"), wt);
     const app = new Hono();
     const inst = { claudeHome: () => Promise.resolve({ path: root, home: "/home/x" }) } as unknown as Instances;
-    app.route("/instances/:id/sessions", sessionApi({ instances: inst, fs: mk(wt) }));
+    app.route("/instances/:id/sessions", testSessionApi({ instances: inst, fs: mk(wt) }));
     app.onError(onError);
     expect([403, 404]).toContain((await get(app, `/${SID}/download?path=s.txt`)).status);
     await rm(wt);
@@ -357,7 +357,7 @@ describe("a session root reached through a symlink", () => {
     const mod = await import("../../../src/sessions/files");
     app.route(
       "/instances/:id/sessions",
-      sessionApi({
+      testSessionApi({
         instances: inst,
         fs: transcripts({ [SID]: sub }),
         openDownload: async (item, rel, hooks) => {
@@ -413,13 +413,12 @@ describe("file and download", () => {
     expect(await response.text()).toBe("hello");
   });
   test("GET download stops reading when the request aborts", async () => {
-    const mod = await import("../../../src/sessions/api/session");
     let closed = 0;
     let cancelled = 0;
     const app = new Hono();
     app.route(
       "/instances/:id/sessions",
-      mod.sessionApi({
+      testSessionApi({
         instances: { claudeHome: () => Promise.resolve({ path: root, home: "/h" }) } as unknown as Instances,
         fs: transcripts({ [SID]: root }),
         openDownload: () =>
@@ -496,10 +495,10 @@ describe("touched files outside the session folder (abs)", () => {
     };
   }
 
-  function app(paths: string[], deps: Partial<Parameters<typeof sessionApi>[0]> = {}, extra: string[] = []) {
+  function app(paths: string[], deps: Partial<Parameters<typeof testSessionApi>[0]> = {}, extra: string[] = []) {
     const inst = { claudeHome: () => Promise.resolve({ path: root, home: "/home/x" }) } as unknown as Instances;
     const hono = new Hono();
-    hono.route("/instances/:id/sessions", sessionApi({ instances: inst, fs: withTouched(paths, extra), ...deps }));
+    hono.route("/instances/:id/sessions", testSessionApi({ instances: inst, fs: withTouched(paths, extra), ...deps }));
     hono.onError(onError);
     return hono;
   }

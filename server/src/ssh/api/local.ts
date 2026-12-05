@@ -4,13 +4,14 @@ import { HostError } from "../../hosts";
 import type { HostClient } from "../../hosts";
 import { LOCAL_HOST } from "../../shared/hostid";
 import type { NodeSsh, NodeSshFactory, NodeSshOptions } from "../node/types";
-import { sshManagedApi, sshNodeApi, unsupportedSshApi } from "./node";
 
 // The SSH routes of the host `local`, in the hub process: the same routers as a node has, and an in-process client.
 
 export interface LocalSshOptions extends NodeSshOptions {
   /** The error handler of the router: the one of the app, so that a local call answers as a call to a node does. */
   onError: ErrorHandler;
+  /** Mounts the SSH routes of the node on `api`, under `/ssh`. */
+  mountRoutes: (api: Hono, node: NodeSsh) => void;
 }
 
 export interface LocalSsh extends NodeSsh {
@@ -66,13 +67,10 @@ export function localHostClient(router: Hono, host = LOCAL_HOST): HostClient {
  */
 export function createLocalSsh(options: LocalSshOptions & { nodeSsh: NodeSshFactory }): LocalSsh {
   // The folder guard for tests is in the factory: `createLinuxSsh` on Linux.
-  const { nodeSsh, ...nodeOptions } = options;
+  const { nodeSsh, mountRoutes, ...nodeOptions } = options;
   const node = nodeSsh(nodeOptions);
   const api = new Hono();
-  // The same order as a node: the managed routes first, and a path they do not know falls through to the grant router.
-  api.route("/ssh", sshManagedApi(node.sshManaged));
-  // The Linux factory always gives the grant routes. Without them the routes answer 501, as on a node.
-  api.route("/ssh", node.ssh ? sshNodeApi(node.ssh) : unsupportedSshApi());
+  mountRoutes(api, node);
   const router = new Hono();
   router.route("/api", api);
   router.onError(options.onError);

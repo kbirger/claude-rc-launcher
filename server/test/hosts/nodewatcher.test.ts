@@ -3,12 +3,12 @@ import type { HostConfig } from "../../src/config/parse";
 import { HostError } from "../../src/hosts/client";
 import type { HostClient } from "../../src/hosts/client";
 import type { HostEntry } from "../../src/hosts/HostRegistry";
-import { createNodeWatchers } from "../../src/hosts/nodewatcher";
 import type { SessionsPayload } from "../../src/sessions";
 import type { Presence } from "../../src/shared/presence";
 import type { SseEvent } from "../../src/shared/ssereader";
 import { UpdateLog } from "../../src/updates/UpdateLog";
 import { asyncItems, defined } from "../support";
+import { createNodeWatchers } from "./nodewatchers";
 
 type StepEvent = Parameters<Parameters<typeof createNodeWatchers>[0]["onStep"]>[1];
 

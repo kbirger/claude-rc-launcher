@@ -13,6 +13,7 @@ import {
   WINDOWS_CONFIG_DEFAULTS,
   windowsDriver,
 } from "./platform/windows";
+import type { WinInstances } from "./platform/windows";
 import { exitWith } from "./shared/exit";
 import { VERSION } from "./shared/version";
 
@@ -58,16 +59,15 @@ const driver = windowsDriver(cfg, {
   // Wait a moment so that the answer to the update request is sent first.
   exitForUpdate: () => void setTimeout(() => void shutdown(UPDATE_EXIT_CODE), 2000),
 });
-const { instances } = driver;
-
-let running: { stop(): void } | undefined;
+let running: Awaited<ReturnType<typeof startNode<WinInstances>>> | undefined;
 let closing = false;
 
 const shutdown = async (code = 0) => {
   if (closing) return;
   closing = true;
   running?.stop();
-  await instances.close();
+  // A signal can arrive before startNode returns. Then no instance backend exists yet.
+  await running?.instances.close();
   exitWith(code);
 };
 
@@ -75,7 +75,7 @@ const dataDir = nodeConfig.tls.stateDir;
 
 try {
   running = await startNode(cfg, { driver });
-  const restored = await instances.restore();
+  const restored = await running.instances.restore();
   if (restored > 0) console.log(`started ${restored} instance${restored === 1 ? "" : "s"} from the saved list`);
   confirmPendingUpdate({
     dataDir,

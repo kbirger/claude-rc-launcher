@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { describe, expect, test } from "bun:test";
-import { instanceApi, onError } from "../src/app";
+import { onError } from "../src/app";
 import type { Config } from "../src/config/parse";
 import type { Instances } from "../src/instances/types";
 import type { SessionIndex } from "../src/sessions/SessionIndex";
+import { testInstanceApi } from "./wiring";
 
 const ID = "0123456789ab";
 const cfg = {
@@ -31,7 +32,7 @@ function build() {
   } as unknown as SessionIndex;
   const app = new Hono();
   app.onError(onError);
-  app.route("/", instanceApi({ sshUsable: () => Promise.resolve(true), cfg, instances, sessionIndex }));
+  app.route("/", testInstanceApi({ sshUsable: () => Promise.resolve(true), cfg, instances, sessionIndex }));
   return { app, calls };
 }
 

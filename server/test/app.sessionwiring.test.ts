@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createNodeApp } from "../src/app";
 import type { Config } from "../src/config/parse";
 import type { Instances } from "../src/instances/types";
 import { encodeProjectDir } from "../src/sessions/transcript";
+import { testNodeApp } from "./wiring";
 
 // The refusal rules have unit tests. This checks that the node app hands its real state folders to the abs gate.
 
@@ -87,7 +87,7 @@ function app() {
         identity: { home: join(dir, "home"), path: "/usr/bin", uid: process.getuid?.(), gid: process.getgid?.() },
       }),
   } as unknown as Instances;
-  return createNodeApp({ sshUsable: () => Promise.resolve(true), cfg, instances, auth });
+  return testNodeApp({ sshUsable: () => Promise.resolve(true), cfg, instances, auth });
 }
 
 const both = async (abs: string) => {

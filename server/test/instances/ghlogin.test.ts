@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { Config } from "../../src/config/parse";
-import { createCloner } from "../../src/instances/cloner";
+import { clonerFor } from "../../src/dependency-injection/cloner";
 import { bunLoginSpawner } from "../../src/instances/ghlogin";
 import type { LoginProc, LoginSpawner } from "../../src/instances/ghlogin";
 import { setprivWrap } from "../../src/platform/linux/asuser";
@@ -96,7 +96,7 @@ function setup(
   const harness = fakeSpawner();
   const clock = fakeClock();
   const calls: { cmd: string; args: string[]; opts?: RunOptions }[] = [];
-  const cloner = createCloner({
+  const cloner = clonerFor({
     cfg: { roots: [] } as unknown as Config,
     run: async (cmd, args, opts) => {
       calls.push({ cmd, args, opts });
@@ -281,7 +281,7 @@ describe("login", () => {
     const httpError = await promise;
     expect(httpError.status).toBe(500);
     expect(httpError.message).toBe("gh is not installed");
-    const cloner = createCloner({
+    const cloner = clonerFor({
       cfg: { roots: [] } as unknown as Config,
       run: () => Promise.resolve({ code: 0, stdout: "", stderr: "" }),
       identityFor: () => Promise.resolve(id),

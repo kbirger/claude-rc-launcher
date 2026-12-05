@@ -1,0 +1,75 @@
+import type { CliDeps } from "../app";
+import { oidcUserAuth } from "../auth/api/oidc";
+import { cliBearerAuth } from "../auth/cli";
+import { createJwtVerifier, remoteKeys } from "../auth/jwt";
+import { createOidcClient } from "../auth/oidc";
+import type { OidcClient } from "../auth/oidc";
+import { OidcLoginFlow } from "../auth/OidcLoginFlow";
+import { proxyJwtUserAuth } from "../auth/proxy";
+import type { UserAuthStrategy } from "../auth/user";
+import type { Config, HostConfig } from "../config/parse";
+import type { HostClient } from "../hosts/client";
+import { rolesFrom } from "../roles";
+import type { HubDeps } from "./hub";
+import { replaced } from "./replace";
+
+/** The OIDC login of the web page: its flow and its routes. `now` is for tests. */
+export function oidcLogin(cfg: Config, oidc: OidcClient, now: () => number = Date.now): UserAuthStrategy {
+  return oidcUserAuth({ cfg, flow: new OidcLoginFlow(cfg, oidc, now), now });
+}
+
+export function buildUserAuth(cfg: Config, deps: HubDeps): UserAuthStrategy {
+  const ua = cfg.userAuth;
+  if (!ua) throw new Error("hub configuration has no user_auth");
+  if (ua.mode === "oidc") return oidcLogin(cfg, deps.oidc ?? createOidcClient(cfg));
+  const verify =
+    deps.verify ?? createJwtVerifier({ keys: remoteKeys(ua.jwksUrl), issuer: ua.issuer, audience: ua.audience });
+
+  return proxyJwtUserAuth({ settings: ua, verify, ...(deps.peer ? { peer: deps.peer } : {}) });
+}
+
+/** What the command-line client login needs, besides the configuration. */
+export interface AuthDeps {
+  cfg: Config;
+  deps: HubDeps;
+  /** The public part of the hub key. A hub without a key has no CLI API. */
+  hubKey: { publicKey: string } | undefined;
+  makeClient: (hostConfig: HostConfig) => HostClient;
+}
+
+function buildCliDeps({ cfg, deps, hubKey, makeClient }: AuthDeps): CliDeps | undefined {
+  const cliAuthSettings = cfg.cliAuth;
+  if (!cliAuthSettings || !hubKey) return undefined;
+  const verify =
+    deps.cliVerify ??
+    createJwtVerifier({
+      keys: remoteKeys(cliAuthSettings.jwksUrl),
+      issuer: cliAuthSettings.issuer,
+      audience: cliAuthSettings.clientId,
+    });
+
+  return {
+    issuer: cliAuthSettings.issuer,
+    clientId: cliAuthSettings.clientId,
+    ...(rolesFrom(cfg.userAuth).scope ? { roleScope: rolesFrom(cfg.userAuth).scope } : {}),
+    auth: cliBearerAuth({
+      verify,
+      roles: rolesFrom(cfg.userAuth),
+      ...(cfg.userAuth?.allowedUsers ? { allowedUsers: cfg.userAuth.allowedUsers } : {}),
+    }),
+    makeClient,
+    enrollment: { hubKeys: [hubKey.publicKey] },
+  };
+}
+
+export interface AuthParts {
+  userAuth: UserAuthStrategy;
+  cli: CliDeps | undefined;
+}
+
+export function authParts(deps: AuthDeps, replace: Partial<AuthParts> = {}): AuthParts {
+  return {
+    userAuth: replaced(replace, "userAuth", () => buildUserAuth(deps.cfg, deps.deps)),
+    cli: replaced(replace, "cli", () => buildCliDeps(deps)),
+  };
+}

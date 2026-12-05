@@ -4,7 +4,9 @@ Web service that runs `claude remote-control` per folder as a systemd unit (Linu
 
 ## Source map
 - `server/src/` Hono server, grouped by feature. The rules for folders, file names and imports are in `server/CLAUDE.md`. The lint checks them.
-  - The composition root is at the top: `index.ts` (Linux entry), `index.win.ts` (Windows entry), `nodemain.ts`, `hubmain.ts` and `app.ts` (mounts routers). `roles.ts` and `serve.ts` are also at the top.
+  - The composition root is `index.ts` (Linux entry), `index.win.ts` (Windows entry), `nodemain.ts`, `hubmain.ts`, `app.ts` (mounts routers) and `dependency-injection/` (creates and connects the long-lived objects). `roles.ts`, `serve.ts` and `fallbacks.ts` are also at the top.
+  - Wiring functions create and start nothing. `shared/Lifecycle.ts` starts and stops the parts. Each takes `replace: Partial<result>` for tests. `server/test/wiring.ts` builds a test node or hub with them.
+  - Router files only set context variables and connect paths. Handlers and route middleware are in `api/handlers/`.
   - Each feature folder has an `index.ts` for other features and an `api/` folder for routes.
   - `auth/`: OIDC, proxy JWT, node auth. `config/`: TOML parse and load. `hosts/`: hub forwarding, host registry, node events.
   - `instances/`: instance requests, settings, cloner, naming. `sessions/`: transcripts, names, chains, files, permissions, background sessions.

@@ -8,14 +8,17 @@ import type { ClientVersionsLookup, DefinitionStatus, Updater, UpdateHooks } fro
 // (linuxDriver in platform/linux/, windowsDriver in platform/windows/) and gives it to startNode or startHub.
 // The composition root imports this file only as types.
 
-export interface PlatformDriver {
+// `instances`, `clientVersions` and `backgroundPlatform` are factories. Each works one time, because a second backend
+// would hold a second set of processes. The caller keeps the result.
+
+export interface PlatformDriver<Backend extends Instances = Instances> {
   /** The instance backend: systemd units on Linux, managed processes on Windows. */
-  instances: Instances;
+  instances: () => Backend;
   /** Builds the one updater of the process. startNode and startHub call it exactly once. */
   updater(hooks: UpdateHooks): Updater;
-  clientVersions: ClientVersionsLookup;
+  clientVersions: () => ClientVersionsLookup;
   /** Missing: background sessions answer 501, for example on macOS. */
-  backgroundPlatform?: BackgroundPlatform;
+  backgroundPlatform?: () => BackgroundPlatform;
   ssh: NodeSshFactory;
   /** The owner of folders made through the UI. Missing or undefined: the service's own user. */
   dirOwner(): Promise<DirOwner | undefined>;

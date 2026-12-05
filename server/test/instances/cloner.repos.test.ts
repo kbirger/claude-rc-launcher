@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../../src/config/parse";
-import { createCloner } from "../../src/instances/cloner";
+import { clonerFor } from "../../src/dependency-injection/cloner";
 import { setprivWrap } from "../../src/platform/linux/asuser";
 import type { Identity } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
@@ -21,7 +21,7 @@ function setup(
   identity: typeof id & Pick<Identity, "uid" | "gid" | "wrap"> = id,
 ) {
   const calls: Call[] = [];
-  const cloner = createCloner({
+  const cloner = clonerFor({
     cfg: { roots: [] } as unknown as Config,
     run: async (cmd, args, opts) => {
       calls.push({ cmd, args, opts });
@@ -292,7 +292,7 @@ describe("repos", () => {
   test("the whole list has a 100 s deadline: each gh call gets min(60 s, time left), then 504", async () => {
     let count = 0;
     const calls: Call[] = [];
-    const cloner = createCloner({
+    const cloner = clonerFor({
       cfg: { roots: [] } as unknown as Config,
       now: () => count,
       run: (cmd, args, opts) => {
@@ -311,7 +311,7 @@ describe("repos", () => {
 
   test("a deadline hit inside the org lists fails the call instead of giving a partial list", async () => {
     let count = 0;
-    const cloner = createCloner({
+    const cloner = clonerFor({
       cfg: { roots: [] } as unknown as Config,
       now: () => count,
       run: (_cmd, args) => {
@@ -331,7 +331,7 @@ describe("repos", () => {
 
   test("an org call that times out on the time left also fails the call", async () => {
     let count = 0;
-    const cloner = createCloner({
+    const cloner = clonerFor({
       cfg: { roots: [] } as unknown as Config,
       now: () => count,
       run: (_cmd, args, opts) => {

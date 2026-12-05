@@ -17,109 +17,40 @@
  * written with JSON.stringify. The line never holds file content or text of a blocked call.
  */
 import { Hono } from "hono";
-import type { Context } from "hono";
-import type { Instances } from "../../instances";
-import { readJson } from "../../shared/requests";
-import { ClaudeSettings } from "../ClaudeSettings";
-import type { nudge as realNudge } from "../nudge";
-import { NODE_SCOPES } from "../requests";
-import { RuleEditor } from "../RuleEditor";
-import type { RuleEditRequest } from "../RuleEditor";
-import type { SessionCatalog } from "../SessionCatalog";
-import type { LayerScope } from "../SettingsFile";
-import { sessionLookup } from "./session";
+import {
+  blockedCalls,
+  editSessionRule,
+  editUserRule,
+  sessionPermissions,
+  userPermissions,
+} from "./handlers/permissions";
+import type { PermissionsVariables } from "./handlers/permissions";
 
 export interface PermissionsApiDeps {
-  instances: Instances;
-  sessions: SessionCatalog;
-  /** Where the audit lines go (tests replace it). Defaults to console.log. */
-  log?: (line: string) => void;
+  instances: PermissionsVariables["permissionBackend"];
+  sessions: PermissionsVariables["permissionCatalog"];
+  editor: PermissionsVariables["permissionEditor"];
   /** Tests: replace the root check of the writer. */
   isRoot?: () => boolean;
-  /** Tests: replace the nudge (the send to the live session). */
-  nudge?: typeof realNudge;
 }
 
-/** What differs between the four edit routes: the action, the scopes, and where the file of a scope is. */
-interface EditRoute {
-  action: "add" | "remove";
-  scopes: readonly LayerScope[];
-  allowNudge: boolean;
-  settingsFile: RuleEditRequest["settingsFile"];
-}
+export function permissionsApi(deps: PermissionsApiDeps): Hono<{ Variables: PermissionsVariables }> {
+  const hono = new Hono<{ Variables: PermissionsVariables }>();
 
-const printLine = (line: string): void => {
-  console.log(line);
-};
-
-export function permissionsApi(deps: PermissionsApiDeps): Hono {
-  const { home, sessionOf } = sessionLookup(deps.instances, deps.sessions);
-  const editor = new RuleEditor({ log: deps.log ?? printLine, nudge: deps.nudge });
-  const rootOpt = deps.isRoot ? { isRoot: deps.isRoot } : {};
-  const hono = new Hono();
-
-  /** Reads the body, hands the edit to the editor and gives its status and answer. */
-  async function edit(context: Context, route: EditRoute) {
-    const body = await readJson(context);
-
-    const result = await editor.run({
-      ...route,
-      body,
-      caller: String(context.get("caller" as never) ?? "unknown"),
-      instance: context.req.param("id") ?? "",
-      nudgeTarget: async () => {
-        const target = await home(context);
-        const session = await sessionOf(context);
-        return { home: target.home, identity: target.identity, sessionId: session.id };
-      },
-    });
-    return context.json(result.body, result.status as 400);
-  }
-
-  const userFile = async (context: Context) => {
-    const target = await home(context);
-    return ClaudeSettings.forHome({ home: target.home, ownerUid: target.identity?.uid, ...rootOpt }).file("user");
-  };
-
-  const sessionFile = async (context: Context, scope: LayerScope) => {
-    const target = await home(context);
-    const session = await sessionOf(context);
-    return (await session.settings({ ownerUid: target.identity?.uid, ...rootOpt })).file(scope);
-  };
-
-  const userRoute = (context: Context, action: "add" | "remove"): EditRoute => ({
-    action,
-    scopes: ["user"],
-    allowNudge: false,
-    settingsFile: () => userFile(context),
+  hono.use("*", async (context, next) => {
+    context.set("permissionBackend", deps.instances);
+    context.set("permissionCatalog", deps.sessions);
+    context.set("permissionEditor", deps.editor);
+    context.set("permissionIsRoot", deps.isRoot);
+    await next();
   });
-
-  const sessionRoute = (context: Context, action: "add" | "remove"): EditRoute => ({
-    action,
-    scopes: NODE_SCOPES,
-    allowNudge: true,
-    settingsFile: (scope) => sessionFile(context, scope),
-  });
-
-  hono.post("/permissions/rules", (context) => edit(context, userRoute(context, "add")));
-  hono.delete("/permissions/rules", (context) => edit(context, userRoute(context, "remove")));
-  hono.post("/sessions/:sid/permissions/rules", (context) => edit(context, sessionRoute(context, "add")));
-  hono.delete("/sessions/:sid/permissions/rules", (context) => edit(context, sessionRoute(context, "remove")));
-
-  hono.get("/permissions", async (context) => {
-    const target = await home(context);
-    return context.json(
-      await ClaudeSettings.forHome({ home: target.home, ownerUid: target.identity?.uid, ...rootOpt }).layers(),
-    );
-  });
-
-  hono.get("/sessions/:sid/permissions", async (context) => {
-    const target = await home(context);
-    const session = await sessionOf(context);
-    return context.json(await session.permissions({ ownerUid: target.identity?.uid, ...rootOpt }));
-  });
-
-  hono.get("/sessions/:sid/blocked", async (context) => context.json(await (await sessionOf(context)).blocked()));
+  hono.post("/permissions/rules", editUserRule("add"));
+  hono.delete("/permissions/rules", editUserRule("remove"));
+  hono.post("/sessions/:sid/permissions/rules", editSessionRule("add"));
+  hono.delete("/sessions/:sid/permissions/rules", editSessionRule("remove"));
+  hono.get("/permissions", userPermissions);
+  hono.get("/sessions/:sid/permissions", sessionPermissions);
+  hono.get("/sessions/:sid/blocked", blockedCalls);
 
   return hono;
 }

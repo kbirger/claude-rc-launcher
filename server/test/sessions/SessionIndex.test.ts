@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { Instances } from "../../src/instances/types";
 import type { SessionCatalog, SessionSummary } from "../../src/sessions/SessionCatalog";
-import { capSessions, MAX_SESSIONS_BYTES, SessionIndex } from "../../src/sessions/SessionIndex";
-import type { SessionRow, SessionsEvent } from "../../src/sessions/SessionIndex";
+import { capSessions, MAX_SESSIONS_BYTES } from "../../src/sessions/SessionIndex";
+import type { SessionRow, SessionsEvent, SessionIndex } from "../../src/sessions/SessionIndex";
 import type { ChangeSource, Trigger } from "../../src/shared/PollSource";
 import { fakeTimers } from "../faketimers";
 import { defined, rejection } from "../support";
+import { testSessionIndex } from "../wiring";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -104,7 +105,7 @@ function rig(initial: Partial<Parts> = {}, options: { noHome?: boolean; maxSessi
   } as unknown as SessionCatalog;
 
   const source = fakeSource();
-  const index = new SessionIndex({
+  const index = testSessionIndex({
     instances,
     catalog,
     source,

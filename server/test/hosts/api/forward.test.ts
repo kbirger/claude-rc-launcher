@@ -4,10 +4,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createApp, createNodeApp } from "../../../src/app";
 import { generateSecret, nodeAuth } from "../../../src/auth/node";
 import type { Config, HostConfig } from "../../../src/config/parse";
-import { hostsApi } from "../../../src/hosts/api/forward";
+import { forwardingRouter } from "../../../src/dependency-injection/forwarding";
 import { HostError, MAX_BODY_BYTES, createHostClient, secretAuthorizer } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
@@ -19,6 +18,7 @@ import { VERSION } from "../../../src/shared/version";
 import type { UpdateReport } from "../../../src/updates/updater";
 import { UpdateRecord } from "../../../src/updates/UpdateRecord";
 import { defined } from "../../support";
+import { testNodeApp, testHubApp } from "../../wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -102,7 +102,7 @@ async function startNode(
     logs: (_id: string, lines: number) => Promise.resolve(`${id} log ${lines}`),
   } as unknown as Instances;
   const up = fakeUpdater();
-  const app = createNodeApp({
+  const app = testNodeApp({
     sshUsable,
     cfg: { name: id, roots: [root] } as unknown as Config,
     instances: svc,
@@ -158,15 +158,15 @@ function hub(
     clientVersions?: () => Promise<{ path: string; version?: string }[]>;
     update?: { run(release?: string): Promise<UpdateReport> };
     updates?: UpdateRecord;
-    presence?: Parameters<typeof createApp>[0]["presence"];
+    presence?: Parameters<typeof testHubApp>[0]["presence"];
     stopSignal?: AbortSignal;
   } = {},
 ) {
   const cfg = { name: "box", hosts, roots: ["/srv"], publicUrl: "https://rc.example.com" } as unknown as Config;
-  return createApp({ sshUsable, cfg, instances: localSvc, userAuth, hostClients: clients, ...options });
+  return testHubApp({ sshUsable, cfg, instances: localSvc, userAuth, hostClients: clients, ...options });
 }
 
-type App = ReturnType<typeof createApp>;
+type App = ReturnType<typeof testHubApp>;
 
 const get = async (app: App, route: string, headers: Record<string, string> = {}) =>
   await app.request(route, { headers });
@@ -438,7 +438,7 @@ describe("live host registry", () => {
       roots: ["/srv"],
       publicUrl: "https://rc.example.com",
     } as unknown as Config;
-    const app = createApp({ sshUsable, cfg, instances: localSvc, userAuth, hosts: registry });
+    const app = testHubApp({ sshUsable, cfg, instances: localSvc, userAuth, hosts: registry });
     expect((await hostList(app)).map((host) => [host.id, host.source])).toEqual([
       ["local", undefined],
       ["nas", "config"],
@@ -791,7 +791,7 @@ describe("audit", () => {
           identity: { home, path: "/usr/bin", uid: process.getuid?.(), gid: process.getgid?.() },
         }),
     };
-    const app = createApp({ sshUsable, cfg, instances, userAuth, hostClients: new Map() });
+    const app = testHubApp({ sshUsable, cfg, instances, userAuth, hostClients: new Map() });
     const response = await app.request(`/api/hosts/local/instances/${ID}/permissions/rules`, {
       method: "POST",
       headers: JSON_H,
@@ -1156,7 +1156,7 @@ describe("clone, repo list and login forwarding", () => {
         makeClient: () => node.client,
         enrollment: { hubKeys: [] },
       };
-      const app = createApp({
+      const app = testHubApp({
         sshUsable,
         cfg: {
           name: "box",
@@ -1254,7 +1254,7 @@ describe("clone, repo list and login forwarding", () => {
 
   test("local rejects a bad clone body the same way", async () => {
     const stub = fakeCloner();
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg: { name: "box", hosts: [], roots: ["/srv"] } as unknown as Config,
       instances: localSvc,
@@ -1365,7 +1365,7 @@ describe("host list stale flags", () => {
     const local = new Hono();
     local.get("/node", (context) => context.json({ clients: options.localClients ?? [] }));
     const registry = HostRegistry.memory(Object.keys(nodes).map(cfgHost), new Map(Object.entries(nodes)));
-    const api = hostsApi({
+    const api = forwardingRouter({
       cfg: { name: "box" } as unknown as Config,
       local,
       registry,
@@ -1938,7 +1938,7 @@ describe("host list sessions field", () => {
         ["pi", down],
       ]),
     );
-    const api = hostsApi({
+    const api = forwardingRouter({
       cfg: { name: "box" } as unknown as Config,
       local,
       registry,

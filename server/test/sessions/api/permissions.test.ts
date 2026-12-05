@@ -5,12 +5,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { onError } from "../../../src/app";
 import type { Instances } from "../../../src/instances/types";
-import { permissionsApi } from "../../../src/sessions/api/permissions";
 import type { nudge as nudgeFn } from "../../../src/sessions/nudge";
-import { SessionCatalog } from "../../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../../src/sessions/transcriptfs";
 import { HttpError } from "../../../src/shared/HttpError";
 import { asyncItems, defined } from "../../support";
+import { testPermissionsApi, testCatalog } from "../../wiring";
 
 const ID = "0123456789ab";
 const SID = "11111111-2222-3333-4444-555555555555";
@@ -68,14 +67,14 @@ function build(
     },
   } as unknown as Instances;
   if (options.home === false) delete (inst as { claudeHome?: unknown }).claudeHome;
-  const sessions = new SessionCatalog({
+  const sessions = testCatalog({
     fs: transcripts(options.sessions ?? { [SID]: { cwd: root } }),
     platform: "darwin",
   });
   const app = new Hono();
   app.route(
     "/instances/:id",
-    permissionsApi({
+    testPermissionsApi({
       instances: inst,
       sessions,
       ...(options.log ? { log: options.log } : {}),

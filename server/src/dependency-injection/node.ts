@@ -1,0 +1,245 @@
+import type { Hono, MiddlewareHandler } from "hono";
+import { createNodeApp } from "../app";
+import { nodeAuth } from "../auth/node";
+import type { Config, NodeConfig } from "../config/parse";
+import { NodeEvents } from "../hosts/NodeEvents";
+import { ensureNodeCert } from "../hosts/tls";
+import type { DirOwner, Instances } from "../instances";
+import { refreshDaemonUnits } from "../instances/daemonrefresh";
+import type { PlatformDriver } from "../platform/driver";
+import type { ServeLimits } from "../serve";
+import type { BackgroundPlatform } from "../sessions";
+import type { SessionsEvent } from "../sessions/SessionIndex";
+import { Lifecycle } from "../shared/Lifecycle";
+import type { ChangeSource, Timers } from "../shared/PollSource";
+import type { NodeSsh, NodeSshOptions } from "../ssh/node/types";
+import type { ClientVersionsLookup, DefinitionStatus, Updater } from "../updates";
+import { NodeService } from "../updates/NodeService";
+import { nodeInstancesParts } from "./instances";
+import type { NodeInstancesParts } from "./instances";
+import { replaced } from "./replace";
+import { hostRouteObjects } from "./routes";
+import { sessionsParts } from "./sessions";
+import type { SessionsParts } from "./sessions";
+import { mountSshRoutes } from "./sshnode";
+
+export interface NodeDeps<Backend extends Instances = Instances> {
+  /** The parts that differ by operating system. The entry point of the platform builds it. */
+  driver: PlatformDriver<Backend>;
+  limits?: ServeLimits;
+  events?: NodeEvents;
+  /**
+   * The top folder for the SSH sockets and grant files. Default: `/run/claude-rc-ssh` on Linux, and the `ssh` folder in
+   * the data folder on Windows. Tests give a temporary folder.
+   */
+  sshDir?: string;
+  /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
+  deploySkill?: NodeSshOptions["deploySkill"];
+  /** For tests: the change sources, the timers of the watch flags and the keepalive of the event stream. */
+  sessionSource?: ChangeSource;
+  instanceSource?: ChangeSource;
+  watchTimers?: Timers;
+  keepaliveMs?: number;
+}
+
+/** What a node reads before its objects are made. */
+export interface LoadedNode {
+  cfg: Config;
+  deps: NodeDeps;
+  cert: { certPem: string; keyPem: string; fingerprintSha256: string };
+  auth: MiddlewareHandler;
+  dirOwner: DirOwner | undefined;
+}
+
+/** The SSH part of a node. A node without managed targets has no `sshManaged`. */
+export type NodeSshPart = Pick<NodeSsh, "instances" | "sshUsable" | "ssh" | "sudo" | "start" | "stop"> & {
+  sshManaged?: NodeSsh["sshManaged"];
+};
+
+type NodeLifecycle = Lifecycle<"sessionIndex" | "instanceFeed" | "ssh" | "daemonRefresh">;
+
+export interface NodeParts extends SessionsParts, NodeInstancesParts {
+  app: Hono;
+  lifecycle: NodeLifecycle;
+  /** The instance backend of the driver. */
+  instances: Instances;
+  events: NodeEvents | undefined;
+  sshNode: NodeSshPart;
+  /** One updater for the process: it holds the lock that refuses a second update while one runs. */
+  update: Updater | undefined;
+  clientVersions: ClientVersionsLookup | undefined;
+  definition: (() => DefinitionStatus | undefined) | undefined;
+  backgroundPlatform: BackgroundPlatform | undefined;
+}
+
+/** The `[tls]` and `[node_auth]` of the config. A node file without them, or without a name for the certificate, is refused. */
+function requireNodeConfig(cfg: Config): NodeConfig {
+  const node = cfg.node;
+  if (cfg.mode !== "node" || !node) throw new Error("startNode needs mode = node with [tls] and [node_auth]");
+  if (node.tls.names.length === 0) throw new Error("tls.names must list at least one DNS name or IP address");
+
+  return node;
+}
+
+async function prepareCertificate(node: NodeConfig) {
+  const cert = await ensureNodeCert({ dir: node.tls.stateDir, names: node.tls.names });
+  console.log(`node certificate fingerprint sha256:${cert.fingerprintSha256}`);
+  if (cert.created)
+    console.log(`generated a new node certificate in ${node.tls.stateDir}; copy node-cert.pem to the hub's ca_file`);
+
+  return cert;
+}
+
+export async function loadNode(cfg: Config, deps: NodeDeps): Promise<LoadedNode> {
+  const node = requireNodeConfig(cfg);
+  const cert = await prepareCertificate(node);
+  const auth = nodeAuth({
+    hubKeys: node.auth.hubKeys,
+    selfFingerprint: "sha256:" + cert.fingerprintSha256,
+    secretHashes: node.auth.secretHashes,
+  });
+  const dirOwner = await deps.driver.dirOwner();
+
+  return { cfg, deps, cert, auth, dirOwner };
+}
+
+/** The SSH routes, the managed target routes and the SSH link of each instance that opted in. */
+function createNodeSsh({ cfg, deps }: LoadedNode, instances: Instances, events: NodeEvents | undefined): NodeSsh {
+  return deps.driver.ssh({
+    cfg,
+    instances,
+    events: events ?? new NodeEvents(),
+    ...(deps.sshDir ? { dir: deps.sshDir } : {}),
+    ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
+  });
+}
+
+/** The parts that come from the driver. */
+type DriverParts = Pick<
+  NodeParts,
+  "instances" | "events" | "sshNode" | "update" | "clientVersions" | "definition" | "backgroundPlatform"
+>;
+
+function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverParts {
+  const { driver } = loaded.deps;
+  const instances = replaced(replace, "instances", () => driver.instances());
+  const events = replaced(replace, "events", () => loaded.deps.events ?? new NodeEvents());
+
+  return {
+    instances,
+    events,
+    sshNode: replaced(replace, "sshNode", () => createNodeSsh(loaded, instances, events)),
+    update: replaced(replace, "update", () => driver.updater(events?.hooks() ?? {})),
+    clientVersions: replaced(replace, "clientVersions", () => driver.clientVersions()),
+    definition: replaced(replace, "definition", () => driver.definition?.bind(driver)),
+    backgroundPlatform: replaced(replace, "backgroundPlatform", () => driver.backgroundPlatform?.()),
+  };
+}
+
+type Started = Pick<NodeParts, "instances" | "sessionIndex" | "instanceFeed" | "sshNode">;
+
+/** The node keeps its index and its feed running, so only the SSH part has a stop. */
+function nodeLifecycle({ instances, sessionIndex, instanceFeed, sshNode }: Started): NodeLifecycle {
+  let daemonRefresh: Promise<unknown> = Promise.resolve();
+
+  return new Lifecycle({
+    parts: {
+      sessionIndex: {
+        start: () => {
+          sessionIndex.start();
+        },
+      },
+      instanceFeed: { start: () => instanceFeed?.start() },
+      ssh: {
+        start: () => sshNode.start(),
+        // The SSH parts stop after the refresh of the daemon units, which never rejects.
+        stop: () => void daemonRefresh.then(() => sshNode.stop()),
+      },
+      // A daemon unit with an older text gets the text of today, in the background, so that it never delays the listener.
+      daemonRefresh: {
+        start: () => {
+          daemonRefresh = refreshDaemonUnits(instances);
+        },
+      },
+    },
+    startOrder: ["sessionIndex", "instanceFeed", "ssh", "daemonRefresh"],
+    stopOrder: ["ssh"],
+  });
+}
+
+/** Mounts the routes of a node on the parts that were made for it. */
+function nodeApp({ cfg, deps, auth, dirOwner }: LoadedNode, parts: Omit<NodeParts, "app" | "lifecycle">): Hono {
+  const { sshNode, update, clientVersions, definition, cloner, instanceFeed, background } = parts;
+  const routes = hostRouteObjects({
+    cfg,
+    instances: sshNode.instances,
+    background,
+    cloner,
+    backgroundPlatform: parts.backgroundPlatform,
+  });
+  const node = new NodeService({ name: cfg.name, clone: cloner !== undefined, update, clientVersions, definition });
+
+  return createNodeApp({
+    auth,
+    events: parts.events,
+    keepaliveMs: deps.keepaliveMs,
+    sshNode,
+    mountSsh: (api) => {
+      mountSshRoutes(api, sshNode);
+    },
+    sessionWatch: parts.sessionWatch,
+    instanceFeed,
+    local: {
+      cfg,
+      instances: sshNode.instances,
+      node,
+      dirOwner,
+      sessions: parts.catalog,
+      sessionIndex: parts.sessionIndex,
+      instanceFeed,
+      cloner,
+      sshUsable: sshNode.sshUsable,
+      routes,
+    },
+  });
+}
+
+/** Creates the objects of a node and connects them. It starts nothing. */
+export function assembleNode(loaded: LoadedNode, replace: Partial<NodeParts> = {}): NodeParts {
+  const { cfg, deps } = loaded;
+  const driven = driverParts(loaded, replace);
+  const { events, sshNode } = driven;
+  const { instances } = sshNode;
+  const sessions = sessionsParts(
+    {
+      cfg,
+      instances,
+      ...(events
+        ? {
+            onEvent: (event: SessionsEvent) => {
+              events.emit(event);
+            },
+          }
+        : {}),
+      ...(deps.sessionSource ? { source: deps.sessionSource } : {}),
+      ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
+    },
+    replace,
+  );
+  const made = nodeInstancesParts(
+    {
+      cfg,
+      base: driven.instances,
+      instances,
+      identityFor: deps.driver.identityFor,
+      events,
+      ...(deps.instanceSource ? { source: deps.instanceSource } : {}),
+      ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
+    },
+    replace,
+  );
+  const app = nodeApp(loaded, { ...driven, ...sessions, ...made });
+  const lifecycle = nodeLifecycle({ ...driven, ...sessions, ...made });
+
+  return { ...driven, ...sessions, ...made, app, lifecycle };
+}

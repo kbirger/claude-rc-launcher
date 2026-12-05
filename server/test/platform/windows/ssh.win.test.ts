@@ -1,12 +1,13 @@
-import type { Hono, MiddlewareHandler } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sshRequest, sshTargets } from "../../../../cli/src/sshcmd";
-import { createNodeApp, onError } from "../../../src/app";
+import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
+import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instance, Instances } from "../../../src/instances/types";
@@ -14,11 +15,11 @@ import { createWindowsSsh } from "../../../src/platform/windows/ssh";
 import type { SshClientCheck } from "../../../src/platform/windows/sshclient";
 import { WinSshBridge } from "../../../src/platform/windows/WinSshBridge";
 import { HttpError } from "../../../src/shared/HttpError";
-import { sshNodeApi } from "../../../src/ssh/api/node";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { FakeSshd } from "../../ssh/node/fakesshd";
 import { defined, rejectionOf, rejectsWith } from "../../support";
+import { testNodeApp } from "../../wiring";
 
 const cfg = { mode: "node", name: "win", roots: ["C:\\srv"], scope: "system", serviceUser: "svc" } as unknown as Config;
 const ID1 = "0123456789ab";
@@ -75,8 +76,8 @@ async function listKeys(pipe: string): Promise<string> {
   return out + err;
 }
 
-function apiOf(options: SshNodeOptions | undefined): Hono {
-  const app = sshNodeApi(defined(options));
+function apiOf(options: SshNodeOptions | undefined): ReturnType<typeof sshGrantRouter> {
+  const app = sshGrantRouter(defined(options));
   app.onError(onError);
   return app;
 }
@@ -304,7 +305,7 @@ describe("a Windows node with SSH turned off", () => {
 
   test("has no grant routes and answers 501, but keeps the managed routes", async () => {
     const ssh = build([], { dir });
-    const app = createNodeApp({
+    const app = testNodeApp({
       cfg,
       instances: ssh.instances,
       sshUsable: ssh.sshUsable,

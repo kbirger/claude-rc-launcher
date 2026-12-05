@@ -1,8 +1,8 @@
 // `GET /events` of a node: the stream that each hub holds open.
 import type { Context } from "hono";
-import { sseResponse } from "../../shared/sse";
-import { VERSION } from "../../shared/version";
-import type { NodeEvents } from "../NodeEvents";
+import { sseResponse } from "../../../shared/sse";
+import { VERSION } from "../../../shared/version";
+import type { NodeEvents } from "../../NodeEvents";
 
 /** A node accepts at most this many open event connections. */
 const MAX_EVENT_CONNECTIONS = 8;

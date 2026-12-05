@@ -5,6 +5,7 @@ import path from "node:path";
 import { mintSessionCookie } from "../../../src/auth/oidc";
 import type { OidcClient } from "../../../src/auth/oidc";
 import type { Config } from "../../../src/config/parse";
+import { localSsh } from "../../../src/dependency-injection/sshnode";
 import type { HostClient } from "../../../src/hosts/client";
 import { sshHostClient, startHub } from "../../../src/hubmain";
 import type { Instance } from "../../../src/instances/types";
@@ -76,7 +77,7 @@ async function until(check: () => boolean | Promise<boolean>, what: string): Pro
 }
 
 /** A hub with one instance that opted in. Every folder is below a temporary folder. */
-async function boot(options: { sshRequests?: boolean; readyTarget?: boolean } = {}) {
+async function boot(options: { sshRequests?: boolean; readyTarget?: boolean; notStarted?: boolean } = {}) {
   const root = tmp();
   cleanups.push(() => {
     rmSync(root, { recursive: true, force: true });
@@ -98,9 +99,13 @@ async function boot(options: { sshRequests?: boolean; readyTarget?: boolean } = 
       sudoRequests: false,
     },
   };
-  let list = [instance];
+  let list = options.notStarted ? [] : [instance];
   const fake = {
     list: () => Promise.resolve(list),
+    start: () => {
+      list = [instance];
+      return Promise.resolve(instance);
+    },
     stop: (id: string) => {
       list = list.filter((item) => item.id !== id);
       return Promise.resolve();
@@ -132,7 +137,7 @@ async function boot(options: { sshRequests?: boolean; readyTarget?: boolean } = 
     hosts: [],
   } as unknown as Config;
   const hub = await startHub(cfg, {
-    driver: testDriver(cfg, { instances: fake, identityFor: undefined }),
+    driver: testDriver(cfg, { instances: () => fake, identityFor: undefined }),
     oidc: stubOidc,
     sshDir,
     deploySkill: noSkill,
@@ -240,6 +245,14 @@ async function askAgent(socketPath: string): Promise<Uint8Array> {
 }
 
 describe("SSH for the hub-local host", () => {
+  test("an instance that is started through the API has its control socket before the 201", async () => {
+    const hub = await boot({ notStarted: true });
+    expect(existsSync(hub.controlSocket)).toBe(false);
+    const started = await hub.request("POST", "/instances", { path: "/p", sshRequests: true }, "/api/hosts/local");
+    expect(started.status).toBe(201);
+    expect(existsSync(hub.controlSocket)).toBe(true);
+  });
+
   test("the hub builds the SSH wiring for the local host on Linux", async () => {
     const hub = await boot();
     // The control socket of the opted-in instance exists, below the folder that the test gave.
@@ -308,14 +321,13 @@ describe("SSH for the hub-local host", () => {
   });
 
   test("the stop of the local SSH resets the grant routes, so an agent that the hub forgot goes too", async () => {
-    const { createLocalSsh } = await import("../../../src/ssh/api/local");
     const { NodeEvents } = await import("../../../src/hosts/NodeEvents");
     const { onError } = await import("../../../src/app");
     const root = tmp();
     cleanups.push(() => {
       rmSync(root, { recursive: true, force: true });
     });
-    const local = createLocalSsh({
+    const local = localSsh({
       nodeSsh: createLinuxSsh,
       cfg: { scope: "user" } as Config,
       instances: { list: () => Promise.resolve([]) } as never,
@@ -420,11 +432,10 @@ describe("SSH for the hub-local host", () => {
   });
 
   test("startHub without sshDir is refused under test, so that the live folder is never touched", async () => {
-    const { createLocalSsh } = await import("../../../src/ssh/api/local");
     const { NodeEvents } = await import("../../../src/hosts/NodeEvents");
     const { onError } = await import("../../../src/app");
     expect(() =>
-      createLocalSsh({
+      localSsh({
         nodeSsh: createLinuxSsh,
         cfg: {} as Config,
         instances: {} as never,

@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { userOf } from "../user";
+import { userOf } from "../../user";
 
 /** `GET /me` of the browser API: the user, and the logout address of the login strategy when it has one. */
 export function browserMeRoute(logoutUrl: string | undefined) {

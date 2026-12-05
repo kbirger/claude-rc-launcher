@@ -1,6 +1,6 @@
 import type { Context } from "hono";
-import { sseResponse } from "../../shared/sse";
-import type { HubEventsService } from "../HubEventsService";
+import { sseResponse } from "../../../shared/sse";
+import type { HubEventsService } from "../../HubEventsService";
 
 /**
  * `GET /events` of the hub: the stream of `HubEventsService`. Without a service (no update record) the answer is 501.

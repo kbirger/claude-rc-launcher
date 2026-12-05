@@ -3,9 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NameMemory } from "../../src/sessions/NameMemory";
-import { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 import { asyncItems } from "../support";
+import { testCatalog } from "../wiring";
 
 const item = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const entry = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
@@ -211,7 +211,7 @@ describe("the catalog uses the name memory", () => {
 
   test.skipIf(process.platform === "win32")("a name read before /compact survives it", async () => {
     let lines = [user("Fix the login bug")];
-    const cat = new SessionCatalog({ fs: fsOf(() => lines) });
+    const cat = testCatalog({ fs: fsOf(() => lines) });
     const inst = cat.instance({ path: "/work/proj", home: "/h" });
     expect((await inst.list())[0].name).toBe("Fix the login bug");
     lines = [
@@ -225,7 +225,7 @@ describe("the catalog uses the name memory", () => {
     "a title found later replaces the remembered prompt, and a default live name does not",
     async () => {
       let lines = [user("Fix the login bug")];
-      const cat = new SessionCatalog({
+      const cat = testCatalog({
         fs: fsOf(() => lines),
         live: () => Promise.resolve(new Map([[item, { remoteControl: true, name: "proj-91", nameIsDefault: true }]])),
       });

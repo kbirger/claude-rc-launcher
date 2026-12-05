@@ -4,16 +4,16 @@
  * stream is one viewer of the beat loop, so the nodes scan fast only while somebody looks.
  */
 import type { Context } from "hono";
-import type { Timers } from "../../shared/PollSource";
-import { StoreStream } from "../../shared/StoreStream";
-import type { Viewers } from "../../shared/StoreStream";
-import type { HostPart, SessionsStore } from "../SessionsStore";
+import type { Timers } from "../../../shared/PollSource";
+import { StoreStream } from "../../../shared/StoreStream";
+import type { Viewers } from "../../../shared/StoreStream";
+import type { HostPart, SessionsStore } from "../../SessionsStore";
 
 export function sessionsStream(options: {
   store: Pick<SessionsStore, "answer" | "subscribe">;
   viewers: Viewers;
   keepaliveMs?: number;
   timers?: Timers;
-}): (c: Context) => Response {
+}): (context: Context) => Response {
   return new StoreStream<HostPart>({ name: "sessions", ...options }).handle;
 }

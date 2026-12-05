@@ -3,16 +3,17 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createNodeApp, onError } from "../../../src/app";
+import { onError } from "../../../src/app";
 import { loadOrCreateHubKey } from "../../../src/auth/hubproof";
 import { nodeAuth } from "../../../src/auth/node";
 import type { Config, HostConfig } from "../../../src/config/parse";
-import { hostAdminApi } from "../../../src/hosts/api/admin";
+import { hostAdminRouter } from "../../../src/dependency-injection/forwarding";
 import { createHostClient, hubAuthorizer } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { ensureNodeCert } from "../../../src/hosts/tls";
 import type { Instances } from "../../../src/instances/types";
 import { defined } from "../../support";
+import { testNodeApp } from "../../wiring";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "rc-f1-"));
 const stops: (() => void)[] = [];
@@ -57,7 +58,7 @@ describe("finding 1: a credential sent to a new host cannot be replayed against 
       context.set("user" as never, { sub: "u1", name: "Ann", username: "kir", role: "admin" } as never);
       await next();
     });
-    admin.route("/hosts", hostAdminApi({ registry, makeClient }));
+    admin.route("/hosts", hostAdminRouter({ registry, makeClient }));
     admin.onError(onError);
     const log = console.log;
 
@@ -93,7 +94,7 @@ describe("finding 1: a credential sent to a new host cannot be replayed against 
       stop: () => Promise.resolve(),
       logs: () => Promise.resolve(""),
     } as unknown as Instances;
-    const nodeApp = createNodeApp({
+    const nodeApp = testNodeApp({
       sshUsable: () => Promise.resolve(true),
       cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,
       instances: svc,

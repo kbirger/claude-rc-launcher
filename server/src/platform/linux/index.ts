@@ -3,6 +3,7 @@
 import type { Config } from "../../config";
 import type { DirOwner } from "../../instances";
 import { HostPlatform } from "../../shared/HostPlatform";
+import { once } from "../../shared/once";
 import { bunRunner } from "../../shared/runner";
 import { createClientVersions, oneUpdater } from "../../updates";
 import type { PlatformDriver } from "../driver";
@@ -23,22 +24,26 @@ export { sshdDropinMain } from "./sshdcommand";
  * file and starts no process. `host` decides the background sessions: a host without procfs, such as macOS, has none.
  */
 export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.current()): PlatformDriver {
-  const instances = new LinuxInstances(cfg, bunRunner);
+  const instances = once("instances", () => new LinuxInstances(cfg, bunRunner));
   // One environment for the updater and the client versions, as the node and the hub had before the driver.
   const updateEnv = realUpdateEnv(cfg);
-  const backgroundPlatform = LinuxBackground.forHost(host);
+  const clientVersions = once("clientVersions", () =>
+    createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) }),
+  );
+  const background = LinuxBackground.forHost(host);
+  const backgroundPlatform = background && once("backgroundPlatform", () => background);
   // The dir owner is resolved once, at the first call, so that building the driver starts no process.
   let owner: Promise<DirOwner | undefined> | undefined;
   const dirOwner = () => (owner ??= resolveDirOwner(cfg));
 
   return {
-    instances,
+    instances: instances.create,
     updater: oneUpdater((hooks) => createServiceUpdater(updateEnv, hooks)),
-    clientVersions: createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) }),
-    ...(backgroundPlatform ? { backgroundPlatform } : {}),
+    clientVersions: clientVersions.create,
+    ...(backgroundPlatform ? { backgroundPlatform: backgroundPlatform.create } : {}),
     ssh: createLinuxSsh,
     dirOwner,
     // When the launcher runs as root for a non-root service user, the default identity is that user, not root.
-    identityFor: withDirOwner((user) => instances.identityFor(user), dirOwner),
+    identityFor: withDirOwner((user) => instances.current().identityFor(user), dirOwner),
   };
 }

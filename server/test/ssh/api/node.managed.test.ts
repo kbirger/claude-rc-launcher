@@ -3,18 +3,19 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createNodeApp, onError } from "../../../src/app";
+import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
+import { sshManagedRouter } from "../../../src/dependency-injection/sshnode";
 import type { Instances } from "../../../src/instances/types";
 import type { IdentityFor } from "../../../src/shared/asuser";
 import { HttpError } from "../../../src/shared/HttpError";
 import { keyFingerprint } from "../../../src/ssh/agentproto";
-import { sshManagedApi } from "../../../src/ssh/api/node";
 import { defaultRunAs, defaultSshdReads } from "../../../src/ssh/node/commands";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshManagedOptions } from "../../../src/ssh/node/types";
 import type { Script } from "../../../src/ssh/provision";
 import { isAccount } from "../../../src/ssh/TargetStore";
+import { testNodeApp } from "../../wiring";
 import { FakeSshd } from "../node/fakesshd";
 
 const cfg = { mode: "node", name: "pi", roots: ["/srv"] } as unknown as Config;
@@ -43,10 +44,10 @@ let calls: { account: string; script: Script }[];
 let result: { code: number; stderr: string; stdout?: string };
 let checks: [string, string][];
 let sshdAnswer: "passed" | "skipped" | "missing";
-let app: ReturnType<typeof createNodeApp>;
+let app: ReturnType<typeof testNodeApp>;
 
 function build(options: Partial<SshManagedOptions> = {}): void {
-  app = createNodeApp({
+  app = testNodeApp({
     sshUsable: () => Promise.resolve(true),
     cfg,
     instances,
@@ -73,9 +74,9 @@ function build(options: Partial<SshManagedOptions> = {}): void {
  */
 function standaloneApi(
   options: Partial<SshManagedOptions> & { hostKeyFile: string; identityFor?: IdentityFor },
-): ReturnType<typeof sshManagedApi> {
+): ReturnType<typeof sshManagedRouter> {
   const { identityFor, ...managed } = options;
-  return sshManagedApi({
+  return sshManagedRouter({
     runAs: defaultRunAs(identityFor),
     sshdReads: defaultSshdReads(identityFor, () => process.getuid?.() === 0),
     ...managed,

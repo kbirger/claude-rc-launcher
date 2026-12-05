@@ -1,19 +1,17 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { describe, expect, test } from "bun:test";
-import { createApp } from "../../../src/app";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config } from "../../../src/config/parse";
 import type { Instances } from "../../../src/instances/types";
-import { sessionsStream } from "../../../src/sessions/api/stream";
-import { SessionCatalog } from "../../../src/sessions/SessionCatalog";
-import { SessionIndex } from "../../../src/sessions/SessionIndex";
+import { sessionsStream } from "../../../src/sessions/api/handlers/stream";
 import type { HostPart, StoreChange } from "../../../src/sessions/SessionsStore";
 import type { ChangeSource } from "../../../src/shared/PollSource";
 import type { Presence } from "../../../src/shared/presence";
 import { trackStreams } from "../../../src/shared/sse";
 import { fakeTimers } from "../../faketimers";
 import { defined } from "../../support";
+import { testHubApp, testCatalog, testSessionIndex } from "../../wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -185,14 +183,14 @@ describe("the sessions stream in createApp", () => {
       setActive: (flag) => void active.push(flag),
     };
 
-    const sessionIndex = new SessionIndex({ instances, catalog: new SessionCatalog({}), source });
+    const sessionIndex = testSessionIndex({ instances, catalog: testCatalog({}), source });
     const presenceSubs = new Set<(presence: Presence) => void>();
     const presence = {
       list: (): Presence[] => [],
       onChange: (fn: (presence: Presence) => void) => (presenceSubs.add(fn), () => void presenceSubs.delete(fn)),
     };
     const updates = { list: () => [], onChange: () => () => {} };
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances,
@@ -219,7 +217,7 @@ describe("the sessions stream in createApp", () => {
       onChange: (fn: (presence: Presence) => void) => (presenceSubs.add(fn), () => void presenceSubs.delete(fn)),
     };
     const nas = { id: "nas", name: "NAS", url: "https://nas:1", auth: { type: "secret", secret: "x" } };
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg: { ...cfg, hosts: [nas] } as Config,
       instances,

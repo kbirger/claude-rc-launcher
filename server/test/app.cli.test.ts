@@ -3,7 +3,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createApp, createNodeApp } from "../src/app";
 import { cliBearerAuth } from "../src/auth/cli";
 import { createJwtVerifier } from "../src/auth/jwt";
 import { generateSecret, nodeAuth } from "../src/auth/node";
@@ -15,6 +14,7 @@ import { ensureNodeCert } from "../src/hosts/tls";
 import type { Instances } from "../src/instances/types";
 import { DEFAULT_ROLES } from "../src/roles";
 import { SessionCatalog } from "../src/sessions/SessionCatalog";
+import { testNodeApp, testHubApp } from "./wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -67,7 +67,7 @@ async function startNode() {
     trustFilter: () => Promise.resolve(() => false),
     logs: () => Promise.resolve("node log"),
   } as unknown as Instances;
-  const app = createNodeApp({
+  const app = testNodeApp({
     sshUsable,
     cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,
     instances: svc,
@@ -113,7 +113,7 @@ async function setup(
     makeClient,
     enrollment,
   };
-  const app = createApp({
+  const app = testHubApp({
     sshUsable,
     cfg,
     instances: local,

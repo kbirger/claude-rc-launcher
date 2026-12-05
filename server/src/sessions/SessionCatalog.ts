@@ -12,10 +12,10 @@ import { readJobs } from "./jobs";
 import type { JobInfo } from "./jobs";
 import { readLiveSessions } from "./live";
 import type { LiveInfo } from "./live";
-import { NameMemory } from "./NameMemory";
+import type { NameMemory } from "./NameMemory";
 import { newNameCache } from "./names";
 import type { NameCache } from "./names";
-import { SessionChains } from "./SessionChains";
+import type { SessionChains } from "./SessionChains";
 import { defaultTranscriptFs } from "./transcriptfs";
 import type { TranscriptFs } from "./transcriptfs";
 
@@ -48,10 +48,10 @@ export interface SessionCatalogOptions {
   live?: LiveReader;
   /** Reads the background jobs of a home folder. The default reads `<home>/.claude/jobs` (see jobs.ts). */
   jobs?: JobsReader;
-  /** Where the session chains are kept (a JSON file). Without it they live in memory only. */
-  chainFile?: string;
-  /** Where the remembered session names are kept (a JSON file). Without it they live in memory only. */
-  nameFile?: string;
+  /** The chains of sessions that `/clear` joined. */
+  chains: Pick<SessionChains, "link" | "observe" | "chainOf" | "bridgeOf">;
+  /** The remembered session names. Its owner tells it which file system the catalog reads (`useFs`). */
+  nameMemory: Pick<NameMemory, "resolve">;
   /** The node's own state folders: an `abs` there is never served. */
   refuseDirs?: readonly string[];
   platform?: NodeJS.Platform;
@@ -70,8 +70,8 @@ function homeReaders(options: SessionCatalogOptions): { live: LiveReader; jobs: 
 export class SessionCatalog {
   readonly fs: TranscriptFs;
   readonly names: NameCache;
-  readonly chains: SessionChains;
-  readonly nameMemory: NameMemory;
+  readonly chains: SessionCatalogOptions["chains"];
+  readonly nameMemory: SessionCatalogOptions["nameMemory"];
   readonly platform: NodeJS.Platform;
   readonly openDownload: typeof openDownload;
   readonly previewIn: typeof previewIn;
@@ -79,12 +79,11 @@ export class SessionCatalog {
   private readonly jobs: JobsReader;
   private readonly refuseDirs?: readonly string[];
 
-  constructor(sessionCatalogOptions: SessionCatalogOptions = {}) {
+  constructor(sessionCatalogOptions: SessionCatalogOptions) {
     this.fs = sessionCatalogOptions.fs ?? defaultTranscriptFs;
     this.names = sessionCatalogOptions.names ?? newNameCache();
-    this.chains = new SessionChains(sessionCatalogOptions.chainFile);
-    this.nameMemory = new NameMemory(sessionCatalogOptions.nameFile);
-    this.nameMemory.useFs(this.fs);
+    this.chains = sessionCatalogOptions.chains;
+    this.nameMemory = sessionCatalogOptions.nameMemory;
     this.platform = sessionCatalogOptions.platform ?? HostPlatform.current().name;
     this.openDownload = sessionCatalogOptions.openDownload ?? openDownload;
     this.previewIn = sessionCatalogOptions.previewIn ?? previewIn;

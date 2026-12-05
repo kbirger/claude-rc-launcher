@@ -1,29 +1,30 @@
-import { WatchFlag } from "../sessions";
-import type { ChangeSource, Timers, Trigger } from "../shared/PollSource";
-import { InstanceIndex } from "./InstanceIndex";
-import type { InstancesEvent } from "./InstanceIndex";
-import type { BackgroundLookup } from "./memorylist";
-import type { Instances } from "./types";
+import type { WatchFlag } from "../sessions";
+import type { Trigger } from "../shared/PollSource";
+import type { InstanceIndex, InstancesEvent } from "./InstanceIndex";
+
+/** The index of the local instances, as a feed uses it. */
+export type FeedIndex = Pick<InstanceIndex, "subscribe" | "start" | "stop" | "trigger" | "setActive">;
 
 /** The instance list that a node pushes to its hubs: the index, the heartbeat window and the node events. */
 export class NodeInstanceFeed {
-  private readonly index: InstanceIndex;
-  private readonly watch: WatchFlag;
+  private readonly index: FeedIndex;
+  private readonly watch: Pick<WatchFlag, "beat" | "stop">;
 
   constructor(options: {
-    instances: Instances;
-    background: BackgroundLookup;
+    index: FeedIndex;
+    watch: Pick<WatchFlag, "beat" | "stop">;
     events: { emit(event: InstancesEvent): void };
-    source?: ChangeSource;
-    timers?: Timers;
   }) {
-    const { instances, background, source, timers } = options;
-    this.index = new InstanceIndex({ instances, background, ...(source ? { source } : {}) });
+    this.index = options.index;
+    this.watch = options.watch;
     this.index.subscribe((event) => {
       options.events.emit(event);
     });
+  }
+
+  /** Starts to read the local instances. The subscription of the constructor comes before it. */
+  start(): void {
     this.index.start();
-    this.watch = new WatchFlag({ target: this.index, ...(timers ? { timers } : {}) });
   }
 
   /** A hub watches: read often for a while. */

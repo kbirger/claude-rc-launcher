@@ -86,7 +86,7 @@ function fakeInstances(tag: string) {
 
 /** A Linux driver with fake instances and no cloner, as a node or hub with a fake backend had before the driver. */
 const fakeDriver = (cfg: Config, instances: unknown, over: Partial<PlatformDriver> = {}) =>
-  testDriver(cfg, { instances: instances as Instances, identityFor: undefined, ...over });
+  testDriver(cfg, { instances: () => instances as Instances, identityFor: undefined, ...over });
 
 const stubOidc: OidcClient = {
   authorizationUrl: () => Promise.resolve("https://idp/authorize"),

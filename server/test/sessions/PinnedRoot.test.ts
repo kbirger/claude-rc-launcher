@@ -5,11 +5,11 @@ import { basename, dirname, join } from "node:path";
 import * as pinnedroot from "../../src/sessions/PinnedRoot";
 import { PinnedRoot } from "../../src/sessions/PinnedRoot";
 import { Session } from "../../src/sessions/Session";
-import { SessionCatalog } from "../../src/sessions/SessionCatalog";
-import type { SessionCatalogOptions } from "../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 import { HttpError } from "../../src/shared/HttpError";
 import { asyncItems } from "../support";
+import { testCatalog } from "../wiring";
+import type { TestCatalogOptions } from "../wiring";
 
 // The real-root cases use symlinks and POSIX folders, so they skip on Windows. The two type tests never run their bodies.
 const win = process.platform === "win32";
@@ -28,8 +28,8 @@ afterEach(async () => {
 });
 
 /** A Session of the instance folder `root` whose transcript names `cwd` as its first cwd. */
-function sessionAt(cwd: string, sessionCatalogOptions: SessionCatalogOptions = {}): Session {
-  const inst = new SessionCatalog(sessionCatalogOptions).instance({ path: root, home: join(dir, "home") });
+function sessionAt(cwd: string, sessionCatalogOptions: TestCatalogOptions = {}): Session {
+  const inst = testCatalog(sessionCatalogOptions).instance({ path: root, home: join(dir, "home") });
   return new Session(inst, { id: SID, file: join(dir, "t.jsonl"), mtimeMs: 1, root: cwd, worktree: false });
 }
 
@@ -116,7 +116,7 @@ describe("the opener result", () => {
   };
 
   /** A PinnedFile for a touched file outside the session folder. */
-  async function pinnedFile(sessionCatalogOptions: SessionCatalogOptions) {
+  async function pinnedFile(sessionCatalogOptions: TestCatalogOptions) {
     const abs = join(dir, "out", "note.txt");
     const pinned = await sessionAt(root, { fs: writeFs(abs), ...sessionCatalogOptions }).open();
     return { file: await pinned.touchedFile(abs), abs };

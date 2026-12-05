@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import { describe, expect, test } from "bun:test";
-import { createNodeApp, onError } from "../../../src/app";
+import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
@@ -8,6 +8,7 @@ import type { Instances } from "../../../src/instances/types";
 import { sudoLocalRouter } from "../../../src/sudo/api/local";
 import { SudoBroker } from "../../../src/sudo/node/SudoBroker";
 import { rejectsWith } from "../../support";
+import { testNodeApp } from "../../wiring";
 
 const cfg = { mode: "node", name: "pi", roots: ["/srv"] } as unknown as Config;
 const instances = { list: () => Promise.resolve([]) } as unknown as Instances;
@@ -25,7 +26,7 @@ function setup() {
   const seen: NodeEvent[] = [];
   events.subscribe((event) => seen.push(event));
   const broker = new SudoBroker({ events });
-  const app = createNodeApp({
+  const app = testNodeApp({
     cfg,
     instances,
     auth,
@@ -118,7 +119,7 @@ describe("sudo node routes", () => {
   });
 
   test("a node without sudo has no sudo routes", async () => {
-    const app = createNodeApp({ cfg, instances, auth, sshUsable: () => Promise.resolve(true) });
+    const app = testNodeApp({ cfg, instances, auth, sshUsable: () => Promise.resolve(true) });
     const response = await app.request("/api/sudo/requests/x/ticket", {
       method: "POST",
       headers,

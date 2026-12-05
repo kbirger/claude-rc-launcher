@@ -3,7 +3,7 @@ import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/parse";
-import { instanceCloner, serviceCloner } from "../../src/instances/cloner";
+import { instanceCloner, serviceCloner } from "../../src/dependency-injection/cloner";
 import type { Instances, TrustStore } from "../../src/instances/types";
 import { withDirOwner } from "../../src/platform/linux/asuser";
 import { LinuxInstances } from "../../src/platform/linux/LinuxInstances";

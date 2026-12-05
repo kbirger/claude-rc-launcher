@@ -48,7 +48,7 @@ function newestOf(members: readonly Found[]): Found {
  * again, the two split.
  */
 export class SessionFolding {
-  constructor(private readonly chains: SessionChains) {}
+  constructor(private readonly chains: Pick<SessionChains, "link" | "observe" | "chainOf" | "bridgeOf">) {}
 
   async fold(
     found: readonly Found[],

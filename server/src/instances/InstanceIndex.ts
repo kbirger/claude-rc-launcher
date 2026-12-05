@@ -2,7 +2,7 @@
  * The instance list of one node, with memory, read again while somebody watches. It tells its listeners only about a
  * change: any field, or a memory move that is large enough. The pattern is the one of SessionIndex.
  */
-import { PollSource, realTimers } from "../shared/PollSource";
+import { realTimers } from "../shared/PollSource";
 import type { ChangeSource, Timers, Trigger } from "../shared/PollSource";
 import { listWithMemory } from "./memorylist";
 import type { BackgroundLookup } from "./memorylist";
@@ -57,7 +57,7 @@ export class InstanceIndex {
     private readonly o: {
       instances: Instances;
       background: BackgroundLookup;
-      source?: ChangeSource;
+      source: ChangeSource;
       timers?: Timers;
       now?: () => number;
       combineMs?: number;
@@ -65,14 +65,7 @@ export class InstanceIndex {
     },
   ) {
     this.timers = o.timers ?? realTimers;
-    this.source =
-      o.source ??
-      new PollSource({
-        activeAllMs: INSTANCE_ACTIVE_MS,
-        activeLiveMs: INSTANCE_ACTIVE_MS,
-        passiveAllMs: INSTANCE_PASSIVE_MS,
-        timers: this.timers,
-      });
+    this.source = o.source;
     this.now = o.now ?? Date.now;
     this.combineMs = o.combineMs ?? COMBINE_MS;
     this.log =

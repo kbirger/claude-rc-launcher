@@ -1,10 +1,11 @@
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createNodeApp, instanceApi, onError } from "../src/app";
+import { onError } from "../src/app";
 import type { Config } from "../src/config/parse";
 import { NodeEvents } from "../src/hosts/NodeEvents";
 import type { Instances } from "../src/instances/types";
+import { testNodeApp, testInstanceApi } from "./wiring";
 
 const ID = "0123456789ab";
 const cfg = { mode: "node", name: "n", roots: ["/srv"] } as unknown as Config;
@@ -31,7 +32,7 @@ afterEach(() => {
 function node() {
   const active: boolean[] = [];
   const events = new NodeEvents();
-  const app = createNodeApp({
+  const app = testNodeApp({
     cfg,
     instances,
     auth,
@@ -70,7 +71,7 @@ test("a pause triggers an instance scan", async () => {
   const instanceFeed = { trigger: (value: unknown) => void triggers.push(value) };
   const app = new Hono();
   app.onError(onError);
-  app.route("/", instanceApi({ cfg, instances, sshUsable, instanceFeed }));
+  app.route("/", testInstanceApi({ cfg, instances, sshUsable, instanceFeed }));
   expect((await app.request(`/instances/${ID}/pause`, post)).status).toBe(204);
   expect(triggers).toEqual([{ scope: "all" }]);
 });

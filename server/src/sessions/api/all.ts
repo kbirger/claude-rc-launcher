@@ -3,10 +3,18 @@
  * index and the node streams keep up to date. It calls no node and has no time limit. The hub does not sort.
  */
 import { Hono } from "hono";
-import type { SessionsStore } from "../SessionsStore";
+import { allSessions } from "./handlers/all";
+import type { AllSessionsVariables } from "./handlers/all";
 
-export function allSessionsApi(options: { store: Pick<SessionsStore, "answer"> }): Hono {
-  const app = new Hono();
-  app.get("/", (context) => context.json(options.store.answer()));
+export function allSessionsApi(options: {
+  store: AllSessionsVariables["allSessionsStore"];
+}): Hono<{ Variables: AllSessionsVariables }> {
+  const app = new Hono<{ Variables: AllSessionsVariables }>();
+  app.use("*", async (context, next) => {
+    context.set("allSessionsStore", options.store);
+    await next();
+  });
+  app.get("/", allSessions);
+
   return app;
 }

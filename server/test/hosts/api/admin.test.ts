@@ -3,10 +3,10 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createNodeApp, onError } from "../../../src/app";
+import { onError } from "../../../src/app";
 import { generateSecret, nodeAuth } from "../../../src/auth/node";
 import type { Config, HostConfig } from "../../../src/config/parse";
-import { hostAdminApi } from "../../../src/hosts/api/admin";
+import { hostAdminRouter } from "../../../src/dependency-injection/forwarding";
 import { PeekError, peekCertificate } from "../../../src/hosts/certpeek";
 import { createHostClient, secretAuthorizer } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
@@ -14,6 +14,7 @@ import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { ensureNodeCert } from "../../../src/hosts/tls";
 import type { Instances } from "../../../src/instances/types";
 import { defined } from "../../support";
+import { testNodeApp } from "../../wiring";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "rc-admin-"));
 const stops: (() => void)[] = [];
@@ -32,7 +33,7 @@ async function startNode() {
     stop: () => Promise.resolve(),
     logs: () => Promise.resolve(""),
   } as unknown as Instances;
-  const app = createNodeApp({
+  const app = testNodeApp({
     sshUsable: () => Promise.resolve(true),
     cfg: { name: "n", roots: [realpathSync(tmp())] } as unknown as Config,
     instances: svc,
@@ -83,7 +84,10 @@ async function setup(options: { secret?: string; peek?: typeof peekCertificate }
     context.set("user" as never, { sub: "u1", name: "Ann", username: "kir", role: "admin" } as never);
     await next();
   });
-  app.route("/cli/api/hosts", hostAdminApi({ registry, makeClient, ...(options.peek ? { peek: options.peek } : {}) }));
+  app.route(
+    "/cli/api/hosts",
+    hostAdminRouter({ registry, makeClient, ...(options.peek ? { peek: options.peek } : {}) }),
+  );
   app.onError(onError);
   const post = (entry: string, body: unknown) =>
     app.request(`/cli/api/hosts${entry === "/" ? "" : entry}`, {
@@ -271,7 +275,7 @@ const app_request = (options: { registry: HostRegistry }, entry: string, body: u
   const app = new Hono();
   app.route(
     "/cli/api/hosts",
-    hostAdminApi({
+    hostAdminRouter({
       registry: options.registry,
       makeClient: () => {
         throw new Error("unused");
