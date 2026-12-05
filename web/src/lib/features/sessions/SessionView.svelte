@@ -13,6 +13,7 @@
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
   import Play from "~icons/tabler/player-play";
+  import Restart from "~icons/tabler/rotate-clockwise";
   import Stop from "~icons/tabler/player-stop";
   import FileBrowser from "./FileBrowser.svelte";
   import FilePreview from "./FilePreview.svelte";
@@ -270,7 +271,11 @@
           {#if reason}<p data-session-reason class="text-sm text-muted-foreground">{reason}</p>{/if}
           {#if offer}
             <Button variant="outline" class="w-fit" disabled={busy} onclick={startClick}>
-              <Play aria-hidden="true" />Start in background with Remote Control
+              {#if offer === "restart"}
+                <Restart aria-hidden="true" />Restart with Remote Control
+              {:else}
+                <Play aria-hidden="true" />Start in background with Remote Control
+              {/if}
             </Button>
           {/if}
           {#if claudeUrl}

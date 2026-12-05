@@ -4,7 +4,7 @@
  * records. Its result is cached by file size and modification time.
  */
 import type { Found } from "./scan";
-import { dig, isRecord, parse } from "./transcript";
+import { dig, isRecord, parse, SESSION_ID } from "./transcript";
 import type { TranscriptFs } from "./transcriptfs";
 
 /**
@@ -27,6 +27,8 @@ interface CacheValue {
   bridgeId?: string;
   /** The last `gitBranch` in the tail window: the branch the session is on now. */
   branch?: string;
+  /** The session that took over this one (see `movedTo`). */
+  continuedIn?: string;
 }
 export interface NameCache {
   get(file: string): CacheValue | undefined;
@@ -145,6 +147,23 @@ function bridgeIdOf(record: Record<string, unknown>): string | undefined {
     : undefined;
 }
 
+const MOVED_KIND = '"continued-in"';
+
+/**
+ * The session that this one moved to, after the line. Claude Code writes `continued-in` when it hands a session to a
+ * background copy with a new id. A message after the record means that someone used the old session again: the two
+ * are then separate. Claude Code internals: it can change with a version, and then both rows show.
+ */
+function movedTo(before: string | undefined, line: string): string | undefined {
+  // Parse only the lines that can change the answer.
+  if (before === undefined && !line.includes(MOVED_KIND)) return undefined;
+  const record = parse(line);
+  if (record?.type === "user" || record?.type === "assistant") return undefined;
+  if (record?.type !== "continued-in") return before;
+  const id = String(record.continuedInSessionId);
+  return SESSION_ID.test(id) ? id : before;
+}
+
 /** A title that is empty once whitespace is collapsed is ignored on purpose, so the next kind of name is used. */
 function takeTitle(titles: Titles, record: Record<string, unknown>): void {
   if (record.type === "custom-title" && typeof record.customTitle === "string" && tidy(record.customTitle))
@@ -161,6 +180,7 @@ interface WindowRead {
   bridgeId?: string;
   first?: string;
   branch?: string;
+  continuedIn?: string;
 }
 
 /** Takes one head record into the read. Gives the byte limit that the record asks for: more room after a compact summary, else 0. */
@@ -199,6 +219,7 @@ async function readTail(fs: TranscriptFs, file: string): Promise<WindowRead> {
   try {
     for (const line of (await fs.tail?.(file, NAME_WINDOW)) ?? []) {
       read.branch = branchOfLine(line) ?? read.branch;
+      read.continuedIn = movedTo(read.continuedIn, line);
       // Most tail lines are tool calls and results: skip them before the costly parse.
       if (!TITLE_KINDS.some((item) => line.includes(item)) && !line.includes(BRIDGE_KIND)) continue;
       const record = parse(line);
@@ -234,24 +255,24 @@ function infoOf(head: WindowRead, tail: WindowRead): NameInfo | undefined {
 async function readName(
   fs: TranscriptFs,
   file: string,
-): Promise<{ info: NameInfo | undefined; bridgeId: string | undefined; branch: string | undefined }> {
+): Promise<Pick<CacheValue, "bridgeId" | "branch" | "continuedIn"> & { info: NameInfo | undefined }> {
   const head = await readHead(fs, file);
   const tail = await readTail(fs, file);
-  return { info: infoOf(head, tail), bridgeId: tail.bridgeId ?? head.bridgeId, branch: tail.branch };
+  const { branch, continuedIn } = tail;
+  return { info: infoOf(head, tail), bridgeId: tail.bridgeId ?? head.bridgeId, branch, continuedIn };
 }
 
 /** The cache entry of a transcript: read once per file size and modification time. */
 async function entryOf(fs: TranscriptFs, found: Found, cache: NameCache): Promise<CacheValue> {
   const hit = cache.get(found.file);
   if (hit && hit.size === found.size && hit.mtimeMs === found.mtimeMs) return hit;
-  const { info, bridgeId, branch } = await readName(fs, found.file);
+  const { info, ...rest } = await readName(fs, found.file);
   const value: CacheValue = {
     size: found.size,
     mtimeMs: found.mtimeMs,
     name: info?.name,
     source: info?.source,
-    bridgeId,
-    branch,
+    ...rest,
   };
   cache.set(found.file, value);
   return value;
@@ -275,6 +296,15 @@ export async function transcriptBridgeId(
 /** The branch the session is on now: the last `gitBranch` in the tail of the transcript. Same cache entry as `nameInfoOf`. */
 export async function transcriptBranch(fs: TranscriptFs, found: Found, cache: NameCache): Promise<string | undefined> {
   return (await entryOf(fs, found, cache)).branch;
+}
+
+/** The session that this transcript moved to (see `movedTo`). Same cache entry as `nameInfoOf`. */
+export async function transcriptContinuedIn(
+  fs: TranscriptFs,
+  found: Found,
+  cache: NameCache,
+): Promise<string | undefined> {
+  return (await entryOf(fs, found, cache)).continuedIn;
 }
 
 /** The names that one session can have, from the places that know them. Each one is already tidy. */

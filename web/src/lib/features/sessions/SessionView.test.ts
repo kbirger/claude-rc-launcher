@@ -130,6 +130,7 @@ test("SessionView keeps the session when a refresh fails", async () => {
 });
 
 const START = "Start in background with Remote Control";
+const RESTART = "Restart with Remote Control";
 const hosts = [{ id: "h", name: "box", status: "ok" as const }];
 const withSession = (extra: Partial<GlobalSession>) => ({
   sessions: [{ ...row("s1", "h", "i", "the one"), ...extra }],
@@ -160,7 +161,7 @@ test("an inactive session starts without a dialog", async () => {
 test("a live session asks first", async () => {
   startBackground.mockResolvedValue({ short: "s1" });
   show(withSession({ live: { status: "idle", remoteControl: false } }), client(), true);
-  byText(START)!.click();
+  byText(RESTART)!.click();
   await settle();
   expect(startBackground).not.toHaveBeenCalled();
   const dialog = document.querySelector('[role="alertdialog"]')!;
@@ -170,7 +171,7 @@ test("a live session asks first", async () => {
   byText("Cancel")!.click();
   await settle();
   expect(startBackground).not.toHaveBeenCalled();
-  byText(START)!.click();
+  byText(RESTART)!.click();
   await settle();
   byText("Stop and restart")!.click();
   await settle();
@@ -180,7 +181,7 @@ test("a live session asks first", async () => {
 
 test("a busy session says so", async () => {
   show(withSession({ live: { status: "busy", remoteControl: false } }), client(), true);
-  byText(START)!.click();
+  byText(RESTART)!.click();
   await settle();
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     "The conversation itself is kept. The session is busy now.",

@@ -5,6 +5,7 @@
   import WorktreeIcon from "~icons/codicon/worktree-compact";
   import InfoCircle from "~icons/tabler/info-circle";
   import Play from "~icons/tabler/player-play";
+  import Restart from "~icons/tabler/rotate-clockwise";
   import Stop from "~icons/tabler/player-stop";
   import { Button } from "#lib/components/ui/button/index.js";
   import EntityCard, { type OverflowItem } from "#lib/components/EntityCard.svelte";
@@ -74,7 +75,9 @@
         ]
       : [],
   );
-  const PLAY = "Start in background with Remote Control";
+  const playLabel = $derived(
+    play === "restart" ? "Restart with Remote Control" : "Start in background with Remote Control",
+  );
   const title = $derived(sessionTitle(session));
   const st = $derived(sessionState(session));
 </script>
@@ -148,10 +151,10 @@
       size="icon"
       disabled={busy}
       onclick={() => onstart?.(session)}
-      aria-label={PLAY}
-      title={PLAY}
+      aria-label={playLabel}
+      title={playLabel}
     >
-      <Play aria-hidden="true" />
+      {#if play === "restart"}<Restart aria-hidden="true" />{:else}<Play aria-hidden="true" />{/if}
     </Button>
   {/if}
   {#if stop}

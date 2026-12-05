@@ -576,6 +576,7 @@ test("the selected session has a ring", () => {
 });
 
 const PLAY = "Start in background with Remote Control";
+const RESTART = "Restart with Remote Control";
 const STOP = "Stop this session";
 const button = (item: ParentNode, label: string) =>
   item.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -604,7 +605,8 @@ test("a writer sees play on an inactive session", async () => {
 test("play on a live session asks first", async () => {
   startBackground.mockResolvedValue({ short: "s1" });
   const item = show(one({ live: { status: "idle", remoteControl: false } }), { canWrite: true });
-  button(item, PLAY)!.click();
+  expect(button(item, PLAY)).toBeNull();
+  button(item, RESTART)!.click();
   await settle();
   expect(startBackground).not.toHaveBeenCalled();
   const dialog = document.querySelector('[role="alertdialog"]')!;
@@ -613,7 +615,7 @@ test("play on a live session asks first", async () => {
   [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "Cancel")!.click();
   await settle();
   expect(startBackground).not.toHaveBeenCalled();
-  button(item, PLAY)!.click();
+  button(item, RESTART)!.click();
   await settle();
   [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "Stop and restart")!.click();
   await settle();
