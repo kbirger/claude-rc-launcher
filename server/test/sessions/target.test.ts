@@ -116,6 +116,20 @@ describe("labelOf leaks nothing", () => {
     ["bun", "https://hooks.slack.com/services/T0/B0/SECRET"],
     ["/opt/u@SECRET"],
     ["/opt/KEY=SECRET", "x"],
+    ["powershell", "Get-Content /run/keys/SECRET"],
+    ["pwsh", "Get-Content /run/keys/SECRET"],
+    ["powershell", "SECRET"],
+    ["powershell", "-NoProfile", "SECRET"],
+    ["bun", "cat /bin/SECRET"],
+    ["bun", "x /node_modules/SECRET"],
+    ["uv", "-p", "--token", "SECRET"],
+    ["npx", "-p", "--call", "SECRET"],
+    ["bun", "run", "x", "SECRET"],
+    ["npm", "run", "x", "SECRET"],
+    ["uv", "run", "tool", "SECRET"],
+    ["uvx", "run", "SECRET"],
+    ["sh", "/a/npm/bin/npm-cli.js", "SECRET"],
+    ["bun", "https://h/SECRET"],
   ];
 
   test.each(INPUTS.map((argv) => [JSON.stringify(argv), argv] as const))("%s", (_line, argv) => {
@@ -131,6 +145,11 @@ describe("labelOf shapes", () => {
     [["python3", "-Im", "http.server"], "http.server"],
     [["bun", "https://hooks.slack.com/services/T0/B0/token"], "https://hooks.slack.com"],
     [["bun", "https://host/a/b/x.js"], "https://host/x.js"],
+    [["bun", "https://h/SECRET"], "https://h"],
+    [["uv", "tool", "uvx", "pkg"], "pkg"],
+    [["uvx", "run"], "run"],
+    [["pwsh", "a.ps1"], "a.ps1"],
+    [["powershell", "-f", "a.ps1"], "a.ps1"],
   ])("%j", (argv, target) => {
     expect(labelOf("app", argv).target).toBe(target);
   });
