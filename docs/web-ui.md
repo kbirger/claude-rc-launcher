@@ -332,7 +332,7 @@ From 1280 px wide, the session list stays on the left when you open a session, a
 
 - The filter box finds a session by name, id, branch or folder. On a desktop screen, the / key puts the cursor in the filter. It does nothing while you type in a field or while a dialog is open.
 - A session that runs now has a green dot on its icon. The desktop icon marks a Remote Control session.
-- A session in a git worktree shows "work tree" and the name of the worktree.
+- A session in a git worktree has a worktree icon. In the list, the icon is left of the branch, without the name. The details of a session also show the name of the worktree.
 - The line under the name shows the short id, the last activity, the start time and the branch.
 
 The name is the name that the Claude app shows. The node remembers the best name of each session, so a name survives a compact (a summary of the conversation that replaces it).
