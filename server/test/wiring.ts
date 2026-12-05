@@ -86,6 +86,7 @@ export interface NodeAppDeps {
   sshManaged?: SshManagedRoutes;
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
+  processWatches?: NodeParts["processWatches"];
 }
 
 /** A test reads no processes of the host. */
@@ -135,6 +136,7 @@ export function testNodeInput(options: NodeAppDeps): { loaded: LoadedNode; repla
     backgroundPlatform: options.backgroundPlatform,
     processReader: noProcesses,
     ...(sessions ? { catalog: sessions } : {}),
+    ...(options.processWatches ? { processWatches: options.processWatches } : {}),
   };
 
   return { loaded, replace };

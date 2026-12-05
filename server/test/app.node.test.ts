@@ -535,6 +535,48 @@ describe("node sessions stream and heartbeat", () => {
   });
 });
 
+describe("process watch", () => {
+  const SESSION = "01234567-89ab-cdef-0123-456789abcdef";
+
+  const watched = (answer: "ok" | "full") => {
+    const beats: string[][] = [];
+    const processWatches = {
+      beat: (instance: string, session: string) => (beats.push([instance, session]), answer),
+      stop: () => {},
+    };
+    const node = testNodeApp({ sshUsable, cfg, instances, auth, processWatches });
+    const post = (body: string) => node.request("/api/process-watch", { method: "POST", headers: json, body });
+
+    return { beats, post };
+  };
+
+  test("POST /api/process-watch answers 204, beats the watch and writes no audit line", async () => {
+    const { beats, post } = watched("ok");
+    expect((await post(JSON.stringify({ instance: ID, session: SESSION }))).status).toBe(204);
+    expect(beats).toEqual([[ID, SESSION]]);
+    expect(logged.filter((line) => line.startsWith("audit"))).toEqual([]);
+  });
+
+  test("a bad id or body answers 400 and beats nothing", async () => {
+    const { beats, post } = watched("ok");
+    const bodies = [
+      "{",
+      "null",
+      JSON.stringify({ instance: "x", session: SESSION }),
+      JSON.stringify({ instance: ID, session: "x" }),
+      JSON.stringify({ instance: ID }),
+      JSON.stringify({ instance: [ID], session: SESSION }),
+    ];
+    for (const body of bodies) expect((await post(body)).status).toBe(400);
+    expect(beats).toEqual([]);
+  });
+
+  test("a full node answers 429", async () => {
+    const { post } = watched("full");
+    expect((await post(JSON.stringify({ instance: ID, session: SESSION }))).status).toBe(429);
+  });
+});
+
 describe("node audit with the acting user", () => {
   const withAct = (act: unknown) =>
     testNodeApp({

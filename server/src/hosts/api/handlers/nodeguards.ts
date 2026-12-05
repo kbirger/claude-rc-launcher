@@ -6,7 +6,7 @@ import { logToken } from "../../../roles";
 const isWrite = (method: string) => method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 
 /** The heartbeats of a hub. They change nothing, so they write no audit line. */
-const WATCH_PATHS = new Set(["/api/sessions/watch", "/api/instance-watch"]);
+const WATCH_PATHS = new Set(["/api/sessions/watch", "/api/instance-watch", "/api/process-watch"]);
 
 /** The caller that an earlier middleware stored for the audit line. */
 const callerOf = (context: { get: (key: never) => unknown }): string => {

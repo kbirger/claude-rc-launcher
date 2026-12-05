@@ -31,9 +31,11 @@ import type { PushService } from "./push/PushService";
 import { enforceRoles } from "./roles";
 import { allSessionsApi } from "./sessions/api/all";
 import { localSessionsRoute } from "./sessions/api/handlers/local";
+import { watchProcessesRoute } from "./sessions/api/handlers/processwatch";
 import { watchSessionsRoute } from "./sessions/api/handlers/watch";
 import { permissionsApi } from "./sessions/api/permissions";
 import { sessionApi } from "./sessions/api/session";
+import type { ProcessWatches } from "./sessions/ProcessWatches";
 import type { SessionCatalog } from "./sessions/SessionCatalog";
 import type { SessionIndex } from "./sessions/SessionIndex";
 import type { SessionsStore } from "./sessions/SessionsStore";
@@ -160,6 +162,7 @@ export interface NodeAppParts {
   /** Mounts the routes under `/ssh`. */
   mountSsh: (api: Hono) => void;
   sessionWatch: WatchFlag;
+  processWatches: Pick<ProcessWatches, "beat">;
   instanceFeed?: NodeInstanceFeed;
   local: InstanceApiDeps;
 }
@@ -178,6 +181,7 @@ export function createNodeApp(parts: NodeAppParts): Hono {
   mountNodeEvents(api, { events: parts.events, keepaliveMs: parts.keepaliveMs, sudo: sshNode.sudo });
   // A hub that watches this node sends a heartbeat. Node only: the hub forwards /api/hosts/local/* to instanceApi.
   api.post("/sessions/watch", watchSessionsRoute(sessionWatch));
+  api.post("/process-watch", watchProcessesRoute(parts.processWatches));
   // Not under `/instances/`: each write there starts a session scan.
   if (instanceFeed) api.post("/instance-watch", watchInstancesRoute(instanceFeed));
   parts.mountSsh(api);
