@@ -54,7 +54,7 @@ const fakeFetch = async (url: string, init: RequestInit) => {
   if (path === "/users") return api.users();
   if (path === "/node") return res({ clone: true });
   if (path === "/instance-settings") return api.help();
-  if (path === "/fs/mkdir" && method === "POST") return api.mkdir(body);
+  if (path === "/fs/mkdir" && method === "POST") return api.mkdir(body as { parent: string; name: string });
   if (path === "/fs") return api.fs(query.get("path") ?? "", query.get("user") ?? "");
   return res({ error: `no route ${method} ${path}` }, 500);
 };

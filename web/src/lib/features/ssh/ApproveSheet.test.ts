@@ -23,8 +23,8 @@ const GRANT: Grant = {
   state: "pending",
   requestedAt: 1000,
 };
-const PRF: SshStatus = { setUp: true, method: "prf", credentialId: "cred1", nodes: [] };
-const PASSPHRASE: SshStatus = { setUp: true, method: "passphrase", nodes: [] };
+const PRF: SshStatus = { setUp: true, pendingRewrap: [], method: "prf", credentialId: "cred1", nodes: [] };
+const PASSPHRASE: SshStatus = { setUp: true, pendingRewrap: [], method: "passphrase", nodes: [] };
 const TARGET = {
   id: "nas",
   address: "10.0.0.5",

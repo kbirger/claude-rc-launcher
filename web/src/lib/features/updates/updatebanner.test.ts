@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { HostInfo } from "../hosts";
 import type { UpdateEntry } from "./api";
-import { bannerKey, bannerModel, isRunning, mergeCallErrors, pruneCallErrors } from "./updatebanner";
+import { bannerKey, bannerModel, isRunning, mergeCallErrors, pruneCallErrors, type BannerItem } from "./updatebanner";
 
 const now = new Date("2026-11-09T12:00:00Z");
 const hub = (item: Partial<HostInfo> = {}): HostInfo => ({
@@ -166,8 +166,8 @@ test("latestError gives latest-unknown", () => {
 });
 
 test("bannerKey is stable and changes with the content", () => {
-  const item = { kind: "node-update", hosts: [{ id: "n1", name: "a", target: "1.2.0" }] } as const;
-  const value = { kind: "node-update", hosts: [{ id: "n1", name: "a", target: "1.3.0" }] } as const;
+  const item: BannerItem = { kind: "node-update", hosts: [{ id: "n1", name: "a", target: "1.2.0" }] };
+  const value: BannerItem = { kind: "node-update", hosts: [{ id: "n1", name: "a", target: "1.3.0" }] };
   expect(bannerKey(item)).toBe(bannerKey({ ...item, hosts: [...item.hosts] }));
   expect(bannerKey(item)).not.toBe(bannerKey(value));
   expect(bannerKey({ kind: "failed", host: "h", error: "e" })).not.toBe(

@@ -123,7 +123,7 @@ export function startFakeApi(opts: { port?: number } = {}) {
     const inst: Instance = {
       id: `i${++seq}`,
       path,
-      name: body.name || path.split("/").pop() || path,
+      name: String(body.name || path.split("/").pop() || path),
       state: "running",
       startedAt: new Date().toISOString(),
       user: String(body.user ?? USER),

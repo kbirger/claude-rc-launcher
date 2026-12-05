@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { isActive, navItems } from "./nav";
+import { isActive, navItems, type NavLink } from "./nav";
 
 const shape = (admin: boolean) =>
   navItems(admin).map((entry) =>
@@ -23,7 +23,7 @@ test("an admin has the three settings views", () => {
 
 test("Updates is active on /updates and /history, and not on /nodes", () => {
   const updates = navItems(false)
-    .filter((item) => !("children" in item))
+    .filter((item): item is NavLink => !("children" in item))
     .find((item) => item.label === "Updates")!;
   expect(isActive(updates, "/updates")).toBe(true);
   expect(isActive(updates, "/history")).toBe(true);

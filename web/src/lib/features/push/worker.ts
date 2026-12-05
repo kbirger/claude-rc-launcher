@@ -58,7 +58,10 @@ export function parsePush(data: string): PushMessage | undefined {
   return { title, body, url: safeUrl(item.url), tag, ...optionalFields(item) };
 }
 
-export function notificationOptions(message: PushMessage): NotificationOptions {
+/** The DOM types leave out actions, which only a service worker notification has. */
+type WorkerNotificationOptions = NotificationOptions & { actions?: { action: string; title: string }[] };
+
+export function notificationOptions(message: PushMessage): WorkerNotificationOptions {
   return {
     tag: message.tag,
     body: message.body,

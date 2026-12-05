@@ -1,4 +1,4 @@
-import type { Environment } from "vitest/environments";
+import type { Environment } from "vitest/runtime";
 import { environmentManager } from "@tanstack/svelte-query";
 
 // A plain Node environment whose modules go through Vite's client pipeline. The Svelte plugin then compiles

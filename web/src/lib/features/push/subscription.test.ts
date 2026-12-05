@@ -1,16 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi, type Mock } from "vitest";
 import { inRoot } from "../../../../test/effect-root.svelte";
 import { ApiError } from "../../shared/http";
-import { createPushSubscriptionModel, keyBytes, pushSupported } from "./subscription.svelte";
+import { createPushSubscriptionModel, keyBytes, pushSupported, type PushApi } from "./subscription.svelte";
 
 let permission: NotificationPermission;
 let existing: { endpoint: string; toJSON: () => unknown; unsubscribe: ReturnType<typeof vi.fn> } | null;
 let pushManager: { getSubscription: ReturnType<typeof vi.fn>; subscribe: ReturnType<typeof vi.fn> };
-let api: {
-  getKey: ReturnType<typeof vi.fn>;
-  subscribe: ReturnType<typeof vi.fn>;
-  unsubscribe: ReturnType<typeof vi.fn>;
-};
+let api: { [Name in keyof PushApi]: Mock<PushApi[Name]> };
 
 const fakeSub = (endpoint: string) => ({
   endpoint,

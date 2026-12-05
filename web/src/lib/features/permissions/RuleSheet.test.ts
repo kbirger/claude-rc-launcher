@@ -5,7 +5,7 @@ import { createQueryClient } from "#lib/shared/query";
 import type { BlockedCall, Layer } from "./api";
 import RuleSheetHarness from "./RuleSheetHarness.svelte";
 
-let sent: { url: string; method?: string; body: unknown }[] = [];
+let sent: { url: string; method?: string; body: Record<string, unknown> }[] = [];
 let status = 200;
 let answer: Record<string, unknown> = { scope: "user" };
 const open: Array<() => void> = [];
