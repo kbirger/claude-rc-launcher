@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { HttpError } from "../../shared/HttpError";
+import type { KeyedQueue } from "../../shared/KeyedQueue";
 import { MANAGED_KEY_FILE } from "../constants";
 import { needsSshdCheck } from "../keyfile";
 import { deprovisionScript, provisionScript } from "../provision";
 import type { Script } from "../provision";
 import type { SystemType } from "../TargetStore";
-import { AccountQueue } from "./AccountQueue";
 import { SshdDropinError } from "./SshdDropin";
 
 // The hub asks a managed node to add or remove the key line of a target in the `authorized_keys` list of an account.
@@ -50,8 +50,8 @@ export interface ManagedKeyDeps {
   hostKeyFile: string;
   /** Asks sshd whether it reads a key file. Only an install of a Linux target into another file than `authorized_keys` asks. */
   sshdReads: SshdReads;
-  /** Default: a new queue. */
-  queue?: AccountQueue;
+  /** One run for an account at a time. */
+  queue: KeyedQueue;
 }
 
 export interface AuthorizeInput {
@@ -117,11 +117,7 @@ function requireSshdReads(
 }
 
 export class ManagedKeyInstaller {
-  private readonly queue: AccountQueue;
-
-  constructor(private readonly deps: ManagedKeyDeps) {
-    this.queue = deps.queue ?? new AccountQueue();
-  }
+  constructor(private readonly deps: ManagedKeyDeps) {}
 
   /** The first line of the host key file as `<type> <base64>`, without the comment. 404 when it is not Ed25519. */
   async hostKey(): Promise<string> {
@@ -187,7 +183,7 @@ export class ManagedKeyInstaller {
     timeoutMs: number | undefined,
     before?: () => Promise<void>,
   ): Promise<{ code: number; stderr: string; stdout?: string }> {
-    const outcome = await this.queue.run(account, async () => {
+    const outcome = await this.deps.queue.run(account, async () => {
       await before?.();
       return this.deps.runAs(account, script, timeoutMs);
     });

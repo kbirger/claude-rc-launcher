@@ -27,6 +27,7 @@ import type {
 import { asUser } from "../../shared/asuser";
 import type { Identity } from "../../shared/asuser";
 import { HttpError } from "../../shared/HttpError";
+import { KeyedQueue } from "../../shared/KeyedQueue";
 import { resolveWithinRoots } from "../../shared/paths";
 import type { Runner } from "../../shared/runner";
 import type { UserDirectory } from "../../shared/users";
@@ -175,7 +176,7 @@ export class LinuxInstances implements Instances {
   private isRoot: () => boolean;
   private changes = new ChangeLock();
   /** The last ensureDaemon run per daemon unit file. A new run waits for it. */
-  private daemonRuns = new Map<string, Promise<unknown>>();
+  private daemonQueue = new KeyedQueue();
   private repoKind: (dir: string) => Promise<RepoKind | undefined>;
   private sleep?: (ms: number) => Promise<void>;
   private now: () => number;
@@ -283,7 +284,7 @@ export class LinuxInstances implements Instances {
   async ensureDaemon(user?: string): Promise<{ ok: true } | { ok: false; status: 501 | 502; error: string }> {
     const target = await this.target(user);
     const file = join(this.cfg.unitDir, daemonUnitName(target.runAs.user));
-    return this.serialDaemon(file, () => this.ensureDaemonOnce(target, file));
+    return this.daemonQueue.run(file, () => this.ensureDaemonOnce(target, file));
   }
 
   /**
@@ -363,23 +364,12 @@ export class LinuxInstances implements Instances {
     const target = await this.target(user);
     const file = join(this.cfg.unitDir, daemonUnitName(target.runAs.user));
 
-    return this.serialDaemon(file, async () => {
+    return this.daemonQueue.run(file, async () => {
       const { content, old } = await this.daemonUnitState(target.runAs, file);
       if (old === undefined || old === content) return false;
       await this.replaceFile(file, content);
       return true;
     });
-  }
-
-  /** Runs `step` after the last run for the daemon unit file. One run at a time per file. */
-  private serialDaemon<T>(file: string, step: () => Promise<T>): Promise<T> {
-    const run = (this.daemonRuns.get(file) ?? Promise.resolve()).then(step);
-    const tail = run.catch(() => {});
-    this.daemonRuns.set(file, tail);
-    void tail.then(() => {
-      if (this.daemonRuns.get(file) === tail) this.daemonRuns.delete(file);
-    });
-    return run;
   }
 
   /** The daemon unit text for the user today, and the text of the file now. `old` is undefined when there is no file. */

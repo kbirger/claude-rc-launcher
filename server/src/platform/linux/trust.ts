@@ -2,6 +2,7 @@ import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { TrustOwner, TrustStore } from "../../instances";
 import { HttpError } from "../../shared/HttpError";
+import { KeyedQueue } from "../../shared/KeyedQueue";
 import { hasOwn } from "../../shared/requests";
 import { FileConflict, FileRefused, readUserFile, writeUserFile } from "../../shared/safefile";
 
@@ -65,18 +66,8 @@ export function fileTrust(
 ): TrustStore {
   const chown = options.chown ?? ((fh, uid, gid) => fh.chown(uid, gid));
   const isRoot = options.isRoot ?? (() => process.getuid?.() === 0);
-  const queues = new Map<string, Promise<unknown>>();
-
   // One add at a time per home, so two parallel read-modify-write cycles cannot lose an update.
-  function serial<Value>(home: string, job: () => Promise<Value>): Promise<Value> {
-    const run = (queues.get(home) ?? Promise.resolve()).then(job, job);
-    const tail = run.catch(() => {});
-    queues.set(home, tail);
-    void tail.then(() => {
-      if (queues.get(home) === tail) queues.delete(home);
-    });
-    return run;
-  }
+  const queue = new KeyedQueue();
 
   return {
     async checker(home) {
@@ -86,7 +77,7 @@ export function fileTrust(
     },
 
     add(user, absPath) {
-      return serial(user.home, () => addOne(user, absPath));
+      return queue.run(user.home, () => addOne(user, absPath));
     },
   };
 
