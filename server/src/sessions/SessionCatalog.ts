@@ -10,8 +10,8 @@ import { openDownload, previewIn } from "./files";
 import { InstanceSessions } from "./InstanceSessions";
 import { readJobs } from "./jobs";
 import type { JobInfo } from "./jobs";
-import { readLiveSessions } from "./live";
-import type { LiveInfo } from "./live";
+import { listSessionProcesses, readLiveSessions } from "./live";
+import type { ListedProcess, LiveInfo } from "./live";
 import type { NameMemory } from "./NameMemory";
 import { newNameCache } from "./names";
 import type { NameCache } from "./names";
@@ -42,10 +42,14 @@ export type LiveReader = (home: string) => Promise<ReadonlyMap<string, LiveInfo>
 
 export type JobsReader = (home: string) => Promise<ReadonlyMap<string, JobInfo>>;
 
+export type ProcessLister = (home: string) => Promise<ListedProcess[]>;
+
 export interface SessionCatalogOptions {
   fs?: TranscriptFs;
   names?: NameCache;
   live?: LiveReader;
+  /** Lists the processes of the running sessions of a home folder. */
+  processes?: ProcessLister;
   /** Reads the background jobs of a home folder. The default reads `<home>/.claude/jobs` (see jobs.ts). */
   jobs?: JobsReader;
   /** The chains of sessions that `/clear` joined. */
@@ -60,10 +64,11 @@ export interface SessionCatalogOptions {
 }
 
 /** The readers of a home folder: what the options set, else the real ones. */
-function homeReaders(options: SessionCatalogOptions): { live: LiveReader; jobs: JobsReader } {
+function homeReaders(options: SessionCatalogOptions): { live: LiveReader; jobs: JobsReader; processes: ProcessLister } {
   return {
     live: options.live ?? ((home) => readLiveSessions({ home })),
     jobs: options.jobs ?? ((home) => readJobs(home)),
+    processes: options.processes ?? ((home) => listSessionProcesses({ home })),
   };
 }
 
@@ -77,6 +82,7 @@ export class SessionCatalog {
   readonly previewIn: typeof previewIn;
   private readonly live: LiveReader;
   private readonly jobs: JobsReader;
+  private readonly lister: ProcessLister;
   private readonly refuseDirs?: readonly string[];
 
   constructor(sessionCatalogOptions: SessionCatalogOptions) {
@@ -90,6 +96,7 @@ export class SessionCatalog {
     const readers = homeReaders(sessionCatalogOptions);
     this.live = readers.live;
     this.jobs = readers.jobs;
+    this.lister = readers.processes;
     this.refuseDirs = sessionCatalogOptions.refuseDirs;
   }
 
@@ -106,6 +113,11 @@ export class SessionCatalog {
   /** The background jobs by session id. It rejects as the reader rejects. */
   readJobs(home: string): Promise<ReadonlyMap<string, JobInfo>> {
     return this.jobs(home);
+  }
+
+  /** The process of each running session. It rejects as the lister rejects. */
+  processes(home: string): Promise<ListedProcess[]> {
+    return this.lister(home);
   }
 
   /** The state folders, as given and as real paths (a state folder reached through a link). */

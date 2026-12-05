@@ -32,7 +32,7 @@ export class WinProcessReader implements ProcessReader {
     const trees = new Map<number, ProcessRow[]>();
     if (roots.length === 0) return trees;
     // An unknown owner of the node would match an unknown owner of a process: then nothing counts.
-    const own = await this.deps.ownerSid(process.pid);
+    const own = await this.owner(process.pid);
     if (own === undefined) return trees;
 
     const processes = await this.deps.snapshot();
@@ -65,7 +65,7 @@ export class WinProcessReader implements ProcessReader {
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       if (seen.has(next.pid)) continue;
       seen.add(next.pid);
-      if ((await this.deps.ownerSid(next.pid, next.created)) !== walk.own) continue;
+      if ((await this.owner(next.pid, next.created)) !== walk.own) continue;
       rows.push(await this.row(next, walk.targets));
       const parent = next;
       // A child that is older than its parent has a reused parent pid.
@@ -75,11 +75,16 @@ export class WinProcessReader implements ProcessReader {
     return rows;
   }
 
+  /** A failed read is an unknown owner, which refuses the process. */
+  private owner(pid: number, created?: bigint): Promise<string | undefined> {
+    return this.deps.ownerSid(pid, created).catch(() => undefined);
+  }
+
   /** The command line is read only for targets. */
   private async row(item: WinProcess, targets: boolean): Promise<ProcessRow> {
     const { pid, ppid, created, privateBytes: bytes } = item;
     const name = item.name.replace(/\.exe$/i, "");
-    const line = targets ? await this.deps.commandLine(pid, created) : undefined;
+    const line = targets ? await this.deps.commandLine(pid, created).catch(() => undefined) : undefined;
     const target = line === undefined ? undefined : labelOf(name, splitCommandLine(line)).target;
     return target === undefined ? { pid, ppid, name, bytes } : { pid, ppid, name, target, bytes };
   }

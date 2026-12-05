@@ -8,7 +8,7 @@ import type { DirOwner, Instances } from "../instances";
 import { refreshDaemonUnits } from "../instances/daemonrefresh";
 import type { PlatformDriver } from "../platform/driver";
 import type { ServeLimits } from "../serve";
-import type { BackgroundPlatform } from "../sessions";
+import type { BackgroundPlatform, ProcessReader } from "../sessions";
 import type { SessionsEvent } from "../sessions/SessionIndex";
 import { Lifecycle } from "../shared/Lifecycle";
 import type { ChangeSource, Timers } from "../shared/PollSource";
@@ -70,6 +70,7 @@ export interface NodeParts extends SessionsParts, NodeInstancesParts {
   clientVersions: ClientVersionsLookup | undefined;
   definition: (() => DefinitionStatus | undefined) | undefined;
   backgroundPlatform: BackgroundPlatform | undefined;
+  processReader: ProcessReader;
 }
 
 /** The `[tls]` and `[node_auth]` of the config. A node file without them, or without a name for the certificate, is refused. */
@@ -117,7 +118,14 @@ function createNodeSsh({ cfg, deps }: LoadedNode, instances: Instances, events: 
 /** The parts that come from the driver. */
 type DriverParts = Pick<
   NodeParts,
-  "instances" | "events" | "sshNode" | "update" | "clientVersions" | "definition" | "backgroundPlatform"
+  | "instances"
+  | "events"
+  | "sshNode"
+  | "update"
+  | "clientVersions"
+  | "definition"
+  | "backgroundPlatform"
+  | "processReader"
 >;
 
 function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverParts {
@@ -133,6 +141,7 @@ function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverPar
     clientVersions: replaced(replace, "clientVersions", () => driver.clientVersions()),
     definition: replaced(replace, "definition", () => driver.definition?.bind(driver)),
     backgroundPlatform: replaced(replace, "backgroundPlatform", () => driver.backgroundPlatform?.()),
+    processReader: replaced(replace, "processReader", () => driver.processReader()),
   };
 }
 
@@ -214,6 +223,7 @@ export function assembleNode(loaded: LoadedNode, replace: Partial<NodeParts> = {
     {
       cfg,
       instances,
+      processReader: driven.processReader,
       ...(events
         ? {
             onEvent: (event: SessionsEvent) => {

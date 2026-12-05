@@ -19,7 +19,7 @@ import type { AdoptDir } from "../instances/ownedir";
 import type { PlatformDriver } from "../platform/driver";
 import type { ServeLimits } from "../serve";
 import { BackgroundSessions } from "../sessions";
-import type { BackgroundPlatform } from "../sessions";
+import type { BackgroundPlatform, ProcessReader } from "../sessions";
 import { sessionsStream } from "../sessions/api/handlers/stream";
 import { createBeatLoop } from "../sessions/beat";
 import type { BeatLoop } from "../sessions/beat";
@@ -104,6 +104,7 @@ export interface HubParts extends AuthParts, PushParts, UpdatesParts, SessionsPa
   staticHandler: MiddlewareHandler | undefined;
   cloner: Cloner | undefined;
   backgroundPlatform: BackgroundPlatform | undefined;
+  processReader: ProcessReader;
   /** Missing: no node reports, so the hosts have no presence. */
   presence: PresenceSource | undefined;
   sessionsStore: SessionsStore;
@@ -162,7 +163,7 @@ export async function loadHub(cfg: Config, deps: HubDeps): Promise<LoadedHub> {
   return { cfg, deps, files, dirOwner, hubKey, hosts, early, ...(await loadUpdateState(cfg)) };
 }
 
-type DriverParts = Pick<HubParts, "instances" | "cloner" | "backgroundPlatform">;
+type DriverParts = Pick<HubParts, "instances" | "cloner" | "backgroundPlatform" | "processReader">;
 
 function driverParts({ cfg, deps }: LoadedHub, replace: Partial<HubParts>): DriverParts {
   const { driver } = deps;
@@ -173,6 +174,7 @@ function driverParts({ cfg, deps }: LoadedHub, replace: Partial<HubParts>): Driv
     // It throws when the driver can run commands as a user but cannot trust a folder: that stops the start.
     cloner: replaced(replace, "cloner", () => instanceCloner(cfg, instances, driver.identityFor)),
     backgroundPlatform: replaced(replace, "backgroundPlatform", () => driver.backgroundPlatform?.()),
+    processReader: replaced(replace, "processReader", () => driver.processReader()),
   };
 }
 
@@ -182,7 +184,7 @@ type ListParts = SessionsParts &
 /** One catalog, one index and one store for the whole hub, the instance feed and the beat loop. Nothing is started. */
 function listParts(
   { cfg, deps, hosts }: LoadedHub,
-  made: { instances: Instances; presence: PresenceSource | undefined },
+  made: { instances: Instances; processReader: ProcessReader; presence: PresenceSource | undefined },
   replace: Partial<HubParts>,
 ): ListParts {
   const { instances, presence } = made;
@@ -196,6 +198,7 @@ function listParts(
     {
       cfg,
       instances,
+      processReader: made.processReader,
       onEvent: (event) => {
         sessionsStore.set(LOCAL_HOST, event);
       },
@@ -461,7 +464,11 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
     }),
   );
   const presence = replaced(replace, "presence", () => broadcaster);
-  const lists = listParts(loaded, { instances: driven.instances, presence }, replace);
+  const lists = listParts(
+    loaded,
+    { instances: driven.instances, processReader: driven.processReader, presence },
+    replace,
+  );
   const services = serviceParts(loaded, driven.instances, replace);
   const updates = updatesParts(
     {

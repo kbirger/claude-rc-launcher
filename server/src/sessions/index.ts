@@ -20,3 +20,5 @@ export type { HostList } from "./hostlist";
 export { WatchFlag } from "./WatchFlag";
 export type { ProcessReader, ProcessRow, SessionRoot } from "./processes";
 export { labelOf } from "./target";
+export { SessionMemory, sessionHomeOf } from "./SessionMemory";
+export type { SessionHome } from "./SessionMemory";

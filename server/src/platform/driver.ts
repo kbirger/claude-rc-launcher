@@ -1,5 +1,5 @@
 import type { DirOwner, Instances } from "../instances";
-import type { BackgroundPlatform } from "../sessions";
+import type { BackgroundPlatform, ProcessReader } from "../sessions";
 import type { IdentityFor } from "../shared/asuser";
 import type { NodeSshFactory } from "../ssh";
 import type { ClientVersionsLookup, DefinitionStatus, Updater, UpdateHooks } from "../updates";
@@ -20,6 +20,8 @@ export interface PlatformDriver<Backend extends Instances = Instances> {
   /** Missing: background sessions answer 501, for example on macOS. */
   backgroundPlatform?: () => BackgroundPlatform;
   ssh: NodeSshFactory;
+  /** Reads the process trees of the running sessions. */
+  processReader: () => ProcessReader;
   /** The owner of folders made through the UI. Missing or undefined: the service's own user. */
   dirOwner(): Promise<DirOwner | undefined>;
   /** Missing: the node cannot run commands as an instance user, so it has no cloner. */

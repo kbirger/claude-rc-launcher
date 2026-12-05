@@ -1,0 +1,127 @@
+import { describe, expect, test } from "bun:test";
+import type { ProcessReader, ProcessRow, SessionRoot } from "../../src/sessions/processes";
+import type { SessionCatalog } from "../../src/sessions/SessionCatalog";
+import { SessionMemory, sessionHomeOf } from "../../src/sessions/SessionMemory";
+
+interface Listed {
+  sessionId: string;
+  pid: number;
+  procStart?: string;
+}
+
+const row = (pid: number, bytes: number): ProcessRow => ({ pid, ppid: 1, name: "node", bytes });
+
+const catalogOf = (homes: Record<string, Listed[]>) =>
+  ({
+    processes: (home: string) =>
+      home in homes ? Promise.resolve(homes[home]) : Promise.reject(new Error("no such home")),
+  }) as unknown as SessionCatalog;
+
+/** A reader over fixed trees. A root whose uid is not the owner of the tree is refused. */
+function readerOf(trees: Partial<Record<number, { uid: number; rows: ProcessRow[] }>>) {
+  const calls: SessionRoot[][] = [];
+  const reader: ProcessReader = {
+    read: (roots) => {
+      calls.push(roots);
+      const out = new Map<number, ProcessRow[]>();
+
+      for (const root of roots) {
+        const tree = trees[root.pid];
+        if (tree !== undefined && tree.uid === root.uid) out.set(root.pid, tree.rows);
+      }
+
+      return Promise.resolve(out);
+    },
+  };
+
+  return { reader, calls };
+}
+
+const key = (instance: string, session: string) => `${instance}\u0000${session}`;
+
+describe("sessionHomeOf", () => {
+  test("takes the uid of the identity, else the uid of the service", () => {
+    expect(sessionHomeOf({ home: "/h", identity: { uid: 7 } }, () => 3)).toEqual({ home: "/h", uid: 7 });
+    expect(sessionHomeOf({ home: "/h" }, () => 3)).toEqual({ home: "/h", uid: 3 });
+    expect(sessionHomeOf({ home: "/h" }, () => undefined)).toEqual({ home: "/h" });
+  });
+});
+
+describe("SessionMemory", () => {
+  test("roots are by session id, with the uid of the home", async () => {
+    const memory = new SessionMemory({
+      catalog: catalogOf({ "/a": [{ sessionId: "s1", pid: 10, procStart: "5" }] }),
+      reader: readerOf({}).reader,
+    });
+    expect(await memory.roots({ home: "/a", uid: 3 })).toEqual(new Map([["s1", { pid: 10, procStart: "5", uid: 3 }]]));
+  });
+
+  test("sums a tree, with one read for all homes", async () => {
+    const { reader, calls } = readerOf({
+      10: { uid: 1, rows: [row(10, 100), row(11, 50)] },
+      20: { uid: 2, rows: [row(20, 7)] },
+    });
+    const catalog = catalogOf({ "/a": [{ sessionId: "s1", pid: 10 }], "/b": [{ sessionId: "s2", pid: 20 }] });
+    const totals = await new SessionMemory({ catalog, reader }).totals(
+      new Map([
+        ["a", { home: "/a", uid: 1 }],
+        ["b", { home: "/b", uid: 2 }],
+        ["c", { home: "/unreadable", uid: 1 }],
+      ]),
+    );
+    expect(totals).toEqual(
+      new Map([
+        [key("a", "s1"), 150],
+        [key("b", "s2"), 7],
+      ]),
+    );
+    expect(calls.length).toBe(1);
+  });
+
+  test("a refused root has no entry", async () => {
+    const { reader } = readerOf({ 10: { uid: 1, rows: [row(10, 100)] } });
+    const catalog = catalogOf({ "/a": [{ sessionId: "s1", pid: 10 }] });
+    const totals = await new SessionMemory({ catalog, reader }).totals(new Map([["a", { home: "/a", uid: 2 }]]));
+    expect(totals.size).toBe(0);
+  });
+
+  test("a claim of the pid of another user gets no numbers", async () => {
+    const { reader } = readerOf({ 10: { uid: 1, rows: [row(10, 100)] } });
+    const catalog = catalogOf({ "/a": [{ sessionId: "s1", pid: 10 }], "/b": [{ sessionId: "forged", pid: 10 }] });
+    const totals = await new SessionMemory({ catalog, reader }).totals(
+      new Map([
+        ["a", { home: "/a", uid: 1 }],
+        ["b", { home: "/b", uid: 2 }],
+      ]),
+    );
+    expect(totals).toEqual(new Map([[key("a", "s1"), 100]]));
+  });
+
+  test("a read over timeoutMs gives an empty map, and a hung read starts no new read", async () => {
+    let reads = 0;
+    let finish!: (trees: Map<number, ProcessRow[]>) => void;
+    const reader: ProcessReader = {
+      read: () => {
+        reads++;
+        return new Promise((resolve) => (finish = resolve));
+      },
+    };
+    const catalog = catalogOf({ "/a": [{ sessionId: "s1", pid: 10 }] });
+    const memory = new SessionMemory({ catalog, reader, timeoutMs: 5 });
+    const homes = new Map([["a", { home: "/a", uid: 1 }]]);
+    expect((await memory.totals(homes)).size).toBe(0);
+    expect((await memory.totals(homes)).size).toBe(0);
+    expect(reads).toBe(1);
+    finish(new Map());
+    await new Promise((resolve) => setImmediate(resolve));
+    await memory.totals(homes);
+    expect(reads).toBe(2);
+  });
+
+  test("a failed read gives an empty map", async () => {
+    const reader: ProcessReader = { read: () => Promise.reject(new Error("no /proc")) };
+    const catalog = catalogOf({ "/a": [{ sessionId: "s1", pid: 10 }] });
+    const totals = await new SessionMemory({ catalog, reader }).totals(new Map([["a", { home: "/a", uid: 1 }]]));
+    expect(totals.size).toBe(0);
+  });
+});

@@ -88,6 +88,9 @@ export interface NodeAppDeps {
   backgroundPlatform?: BackgroundPlatform;
 }
 
+/** A test reads no processes of the host. */
+const noProcesses = { read: () => Promise.resolve(new Map()) };
+
 const replacedOnly = (): never => {
   throw new Error("a test node replaces every part of the driver");
 };
@@ -98,6 +101,7 @@ const noDriver: PlatformDriver = {
   updater: replacedOnly,
   clientVersions: replacedOnly,
   ssh: replacedOnly,
+  processReader: replacedOnly,
   dirOwner: replacedOnly,
 };
 
@@ -129,6 +133,7 @@ export function testNodeInput(options: NodeAppDeps): { loaded: LoadedNode; repla
     clientVersions: options.clientVersions,
     definition: options.definition,
     backgroundPlatform: options.backgroundPlatform,
+    processReader: noProcesses,
     ...(sessions ? { catalog: sessions } : {}),
   };
 
@@ -266,6 +271,7 @@ function testReplacements(options: HubAppDeps): Partial<HubParts> {
     staticHandler: options.staticHandler,
     cloner: options.cloner,
     backgroundPlatform: options.backgroundPlatform,
+    processReader: noProcesses,
     presence: options.presence,
     update: options.update,
     clientVersions: options.clientVersions,

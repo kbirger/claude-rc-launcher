@@ -27,6 +27,8 @@ interface Parts {
   live: Map<string, Map<string, { status: string; remoteControl: boolean }>>;
   rows: Map<string, SessionSummary[]>;
   gate?: Promise<void>;
+  /** The memory totals, by `instance\u0000session`. */
+  totals: Map<string, number>;
 }
 type FakeSource = ChangeSource & {
   active: boolean[];
@@ -37,6 +39,7 @@ type FakeSource = ChangeSource & {
 interface Rig {
   index: SessionIndex;
   scans: () => number;
+  totalReads: () => number;
   reads: () => string[];
   set: (change: Partial<Parts>) => void;
   timers: ReturnType<typeof fakeTimers>;
@@ -72,9 +75,11 @@ function rig(initial: Partial<Parts> = {}, options: { noHome?: boolean; maxSessi
     failHome: new Set(),
     live: new Map(),
     rows: new Map(),
+    totals: new Map(),
     ...initial,
   };
   let scans = 0;
+  let totalReads = 0;
   const reads: string[] = [];
   const timers = fakeTimers(T0);
   const instances = {
@@ -112,6 +117,7 @@ function rig(initial: Partial<Parts> = {}, options: { noHome?: boolean; maxSessi
     timers,
     now: () => timers.now(),
     log: () => {},
+    memory: { totals: () => (totalReads++, Promise.resolve(parts.totals)) },
     ...(options.maxSessionsBytes ? { maxSessionsBytes: options.maxSessionsBytes } : {}),
   });
   const events: SessionsEvent[] = [];
@@ -120,6 +126,7 @@ function rig(initial: Partial<Parts> = {}, options: { noHome?: boolean; maxSessi
   return {
     index,
     scans: () => scans,
+    totalReads: () => totalReads,
     reads: () => reads,
     set: (change) => Object.assign(parts, change),
     timers,
@@ -458,6 +465,97 @@ describe("SessionIndex", () => {
     await settle();
     expect(got).toEqual([]);
     expect(harness.events.length).toBe(1);
+  });
+});
+
+describe("SessionIndex with memory", () => {
+  const MiB = 1024 * 1024;
+  const running = new Map([["/home/a", new Map([["s-a", { status: "busy", remoteControl: false }]])]]);
+  const live = { status: "busy", remoteControl: false } as const;
+  const totalsOf = (bytes: number) => new Map([["a\u0000s-a", bytes]]);
+
+  /** A started index with one running session, watched, with one scan that read memory. */
+  async function watched(bytes: number, rows = rowsA(sess("s-a", { live }))): Promise<Rig> {
+    const harness = rig({ rows, live: running, totals: totalsOf(bytes) });
+    harness.index.start();
+    await settle();
+    harness.index.setActive(true);
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "all" });
+    expect(defined(harness.events.at(-1)).sessions[0].memory).toBe(bytes);
+    return harness;
+  }
+
+  const rescan = async (harness: Rig, bytes: number) => {
+    harness.set({ totals: totalsOf(bytes) });
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "all" });
+  };
+
+  test("reads no memory while not active", async () => {
+    const harness = rig({ live: running, totals: totalsOf(MiB) });
+    harness.index.start();
+    await settle();
+    await fire(harness, { scope: "all" });
+    await fire(harness, { scope: "instance", id: "a" });
+    expect(harness.totalReads()).toBe(0);
+    expect((await harness.index.get()).sessions[0].memory).toBeUndefined();
+  });
+
+  test("rows have no memory after the watcher left", async () => {
+    const harness = await watched(100 * MiB);
+    harness.index.setActive(false);
+    expect((await harness.index.get()).sessions[0].memory).toBeUndefined();
+  });
+
+  test("puts memory on running rows only", async () => {
+    const harness = await watched(100 * MiB, rowsA(sess("s-a", { live }), sess("s-b")));
+    harness.set({
+      totals: new Map([
+        ["a\u0000s-a", 100 * MiB],
+        ["a\u0000s-b", MiB],
+      ]),
+    });
+    await fire(harness, { scope: "instance", id: "a" });
+    const { sessions } = await harness.index.get();
+    expect(sessions.map((session) => [session.id, session.memory])).toEqual([
+      ["s-a", 100 * MiB],
+      ["s-b", undefined],
+    ]);
+    expect("memory" in sessions[1]).toBe(false);
+  });
+
+  test("a live trigger keeps the numbers", async () => {
+    const harness = await watched(100 * MiB);
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "live" });
+    expect(harness.totalReads()).toBe(1);
+    expect((await harness.index.get()).sessions[0].memory).toBe(100 * MiB);
+  });
+
+  test("emits no event for a move of 15 MB", async () => {
+    const harness = await watched(100 * MiB);
+    const before = harness.events.length;
+    await rescan(harness, 115 * MiB);
+    expect(harness.events.length).toBe(before);
+  });
+
+  test("emits for 16 MB and 5 percent", async () => {
+    const harness = await watched(100 * MiB);
+    const before = harness.events.length;
+    await rescan(harness, 116 * MiB);
+    expect(harness.events.length).toBe(before + 1);
+    expect(defined(harness.events.at(-1)).sessions[0].memory).toBe(116 * MiB);
+  });
+
+  test("drops memory when the live file is gone", async () => {
+    const harness = await watched(100 * MiB);
+    harness.set({ live: new Map() });
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "live" });
+    const last = defined(harness.events.at(-1)).sessions[0];
+    expect(last.live).toBeUndefined();
+    expect("memory" in last).toBe(false);
   });
 });
 

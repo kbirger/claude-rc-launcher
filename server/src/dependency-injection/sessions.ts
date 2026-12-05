@@ -2,11 +2,13 @@ import { join } from "node:path";
 import type { Config } from "../config/parse";
 import type { Instances } from "../instances";
 import { NameMemory } from "../sessions/NameMemory";
+import type { ProcessReader } from "../sessions/processes";
 import { SessionCatalog } from "../sessions/SessionCatalog";
 import type { SessionCatalogOptions } from "../sessions/SessionCatalog";
 import { SessionChains } from "../sessions/SessionChains";
 import { SessionIndex } from "../sessions/SessionIndex";
 import type { SessionsEvent } from "../sessions/SessionIndex";
+import { SessionMemory } from "../sessions/SessionMemory";
 import { defaultTranscriptFs } from "../sessions/transcriptfs";
 import { WatchFlag } from "../sessions/WatchFlag";
 import { PollSource } from "../shared/PollSource";
@@ -47,6 +49,7 @@ export function sessionCatalogFor(cfg: Config, replace: Partial<CatalogHelpers> 
 export interface SessionsDeps {
   cfg: Config;
   instances: Instances;
+  processReader: ProcessReader;
   /** The subscriber of the index. It subscribes here, so that it never misses the first event. */
   onEvent?: (event: SessionsEvent) => void;
   source?: ChangeSource;
@@ -65,12 +68,13 @@ export function sessionsParts(
   deps: SessionsDeps,
   replace: Partial<SessionsParts & CatalogHelpers> = {},
 ): SessionsParts {
-  const { cfg, instances, onEvent, source, watchTimers } = deps;
+  const { cfg, instances, processReader, onEvent, source, watchTimers } = deps;
   const catalog = replaced(replace, "catalog", () => sessionCatalogFor(cfg, replace));
   const sessionIndex = replaced(replace, "sessionIndex", () => {
     const index = new SessionIndex({
       instances,
       catalog,
+      memory: new SessionMemory({ catalog, reader: processReader }),
       source: replaced(replace, "sessionSource", () => source ?? new PollSource({})),
     });
     if (onEvent) index.subscribe(onEvent);

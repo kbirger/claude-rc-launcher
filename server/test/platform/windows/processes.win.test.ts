@@ -123,6 +123,17 @@ test("a failed command line gives a name with no target", async () => {
   expect(trees.get(10)).toEqual([{ pid: 10, ppid: 1, name: "node", bytes: 10 }]);
 });
 
+test("a rejecting command line or owner does not fail the read", async () => {
+  const processes = [entry(10, 1, 5n), entry(11, 10, 6n), entry(12, 10, 7n)];
+  const failing = new WinProcessReader({
+    snapshot: () => Promise.resolve(processes),
+    commandLine: () => Promise.reject(new Error("denied")),
+    ownerSid: (pid) => (pid === 11 ? Promise.reject(new Error("denied")) : Promise.resolve(OWN)),
+  });
+  const trees = await failing.read([root(10, "5")], { targets: true });
+  expect(trees.get(10)?.map((row) => row.pid)).toEqual([10, 12]);
+});
+
 test("each tree is read from one snapshot, and no roots read nothing", async () => {
   let snapshots = 0;
   const list = [entry(10, 1, 5n), entry(20, 1, 6n)];

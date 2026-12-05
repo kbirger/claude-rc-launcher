@@ -2,6 +2,7 @@
  * The instance list of one node, with memory, read again while somebody watches. It tells its listeners only about a
  * change: any field, or a memory move that is large enough. The pattern is the one of SessionIndex.
  */
+import { memoryMoved } from "../shared/memorystep";
 import { realTimers } from "../shared/PollSource";
 import type { ChangeSource, Timers, Trigger } from "../shared/PollSource";
 import { listWithMemory } from "./memorylist";
@@ -17,16 +18,7 @@ export type InstancesEvent = InstancesPayload & { type: "instances" };
 
 export const INSTANCE_ACTIVE_MS = 5000;
 export const INSTANCE_PASSIVE_MS = 300_000;
-const MEMORY_STEP_BYTES = 16 * 1024 * 1024;
-const MEMORY_STEP_PART = 0.05;
 const COMBINE_MS = 500;
-
-/** True when the memory moved by at least 16 MiB and 5 percent, or appeared or went away. */
-function memoryMoved(old: number | undefined, next: number | undefined): boolean {
-  if (old === undefined || next === undefined) return old !== next;
-  const move = Math.abs(next - old);
-  return move >= MEMORY_STEP_BYTES && move >= old * MEMORY_STEP_PART;
-}
 
 function differs(old: Instance[], next: Instance[]): boolean {
   if (old.length !== next.length) return true;
