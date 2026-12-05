@@ -21,7 +21,7 @@ async function read(reads: MemoryReads, path: string): Promise<string | undefine
 }
 
 /** The children of each process, from field 4 of /proc/<pid>/stat. The name can hold ")", so count after the last one. */
-async function childMap(reads: MemoryReads): Promise<Map<number, number[]>> {
+export async function childMap(reads: MemoryReads): Promise<Map<number, number[]>> {
   const children = new Map<number, number[]>();
   const pids = await reads.pids().catch(() => []);
   await Promise.all(
