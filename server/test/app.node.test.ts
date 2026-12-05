@@ -1,13 +1,14 @@
 import type { MiddlewareHandler } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Config } from "../src/config/parse";
+import { assembleNode } from "../src/dependency-injection/node";
 import { NodeEvents } from "../src/hosts/NodeEvents";
 import type { Instances } from "../src/instances/types";
 import { HttpError } from "../src/shared/HttpError";
 import { VERSION } from "../src/shared/version";
 import type { UpdateReport } from "../src/updates/updater";
 import { defined } from "./support";
-import { testNodeApp } from "./wiring";
+import { testNodeApp, testNodeInput } from "./wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -569,6 +570,19 @@ describe("process watch", () => {
     ];
     for (const body of bodies) expect((await post(body)).status).toBe(400);
     expect(beats).toEqual([]);
+  });
+
+  test("the node lifecycle stops the watches", () => {
+    let stops = 0;
+    const processWatches = {
+      beat: () => "ok" as const,
+      stop: () => {
+        stops++;
+      },
+    };
+    const { loaded, replace } = testNodeInput({ sshUsable, cfg, instances, auth, processWatches });
+    assembleNode(loaded, replace).lifecycle.stop();
+    expect(stops).toBe(1);
   });
 
   test("a full node answers 429", async () => {

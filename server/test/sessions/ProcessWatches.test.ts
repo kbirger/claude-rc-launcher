@@ -182,6 +182,27 @@ describe("ProcessWatches", () => {
     expect(events[1].processes[0].bytes).toBe(100.5 * MB);
   });
 
+  test("a watch made again during a hung read starts no second read until that one ends", async () => {
+    const { state, events, beat, advance } = rig();
+
+    let release = () => {};
+
+    state.read = () => new Promise<void>((resolve) => (release = resolve));
+    await beat();
+    await advance(60_000);
+    await beat();
+    await advance(3000);
+    expect(state.reads).toBe(1);
+    expect(events.map((event) => event.state)).toEqual(["error", "error"]);
+    state.read = undefined;
+    release();
+    await flush();
+    expect(state.reads).toBe(2);
+    // The result of this read came after the limit of its sample, so the next sample is the first to count.
+    await advance(5000);
+    expect(events.at(-1)?.state).toBe("ok");
+  });
+
   test("stop ends all watches, and a read that lands later emits nothing", async () => {
     const { state, timers, events, watches, beat } = rig();
 

@@ -34,6 +34,7 @@ const ENDED: Tree = { state: "ended", processes: [] };
 const FAILED: Tree = { state: "error", processes: [] };
 
 interface Watch {
+  key: string;
   instance: string;
   session: string;
   /** False after the end of the watch: a read that lands later does nothing. */
@@ -77,6 +78,8 @@ export class ProcessWatches {
   private readonly timers: Timers;
   private readonly now: () => number;
   private readonly watches = new Map<string, Watch>();
+  /** The read that runs for a session. It stays when its watch ends, so that a new watch waits for it. */
+  private readonly pending = new Map<string, Promise<unknown>>();
 
   constructor(options: ProcessWatchesOptions) {
     this.options = options;
@@ -97,7 +100,7 @@ export class ProcessWatches {
     }
 
     if (this.watches.size >= MAX_WATCHES) return "full";
-    const watch: Watch = { instance, session, alive: true };
+    const watch: Watch = { key, instance, session, alive: true };
     this.watches.set(key, watch);
     this.extend(key, watch);
     this.sample(watch);
@@ -133,16 +136,28 @@ export class ProcessWatches {
       this.record(watch, FAILED);
     }, LIMIT_MS);
 
-    void this.read(watch)
-      .catch(() => FAILED)
-      .then((tree) => {
-        if (!watch.alive) return;
-        this.timers.clearTimeout(watch.limit);
-        if (!late) this.record(watch, tree);
-        watch.next = this.timers.setTimeout(() => {
-          this.sample(watch);
-        }, SAMPLE_MS);
-      });
+    void this.queued(watch).then((tree) => {
+      if (!watch.alive) return;
+      this.timers.clearTimeout(watch.limit);
+      if (!late) this.record(watch, tree);
+      watch.next = this.timers.setTimeout(() => {
+        this.sample(watch);
+      }, SAMPLE_MS);
+    });
+  }
+
+  /** The read of the watch, after the read that still runs for its session, if any. It never rejects. */
+  private queued(watch: Watch): Promise<Tree> {
+    const { key } = watch;
+    const start = () => (watch.alive ? this.read(watch) : Promise.resolve(ENDED));
+    const earlier = this.pending.get(key);
+    const tree = (earlier ? earlier.then(start) : start()).catch(() => FAILED);
+    this.pending.set(key, tree);
+    void tree.then(() => {
+      if (this.pending.get(key) === tree) this.pending.delete(key);
+    });
+
+    return tree;
   }
 
   private async read({ instance, session }: Watch): Promise<Tree> {
