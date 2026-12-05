@@ -80,6 +80,35 @@ async function isEmpty(
 }
 
 /**
+ * Checks that the open handle is still the folder that this process created: a directory, owned by `self`, and empty.
+ * Returns its stat. Throws `DirChanged` for anything else.
+ */
+async function verifyNewDir(ops: OwnedirOps, target: string, fh: DirHandle, self: number) {
+  let st;
+
+  try {
+    st = await fh.stat();
+  } catch (error) {
+    throw new DirChanged(`cannot stat the new folder: ${(error as Error).message}`);
+  }
+
+  if (!st.isDirectory()) throw new DirChanged("not a directory");
+  if (st.uid !== self) throw new DirChanged(`owned by uid ${st.uid}, not by this process`);
+  let empty: boolean;
+
+  try {
+    empty = await isEmpty(ops, target, fh.fd, st);
+  } catch (error) {
+    throw error instanceof DirChanged
+      ? error
+      : new DirChanged(`cannot list the new folder: ${(error as Error).message}`);
+  }
+
+  if (!empty) throw new DirChanged("not empty");
+  return st;
+}
+
+/**
  * Changes the owner of the folder at `target`, which this process has just created, to `owner`.
  * Throws `DirChanged` when the path is not that empty folder any more; the owner is then unchanged.
  */
@@ -95,27 +124,7 @@ export async function adoptNewDir(target: string, owner: DirOwnerIds, ops: Owned
   }
 
   try {
-    let st;
-
-    try {
-      st = await fh.stat();
-    } catch (error) {
-      throw new DirChanged(`cannot stat the new folder: ${(error as Error).message}`);
-    }
-
-    if (!st.isDirectory()) throw new DirChanged("not a directory");
-    if (st.uid !== self) throw new DirChanged(`owned by uid ${st.uid}, not by this process`);
-    let empty: boolean;
-
-    try {
-      empty = await isEmpty(ops, target, fh.fd, st);
-    } catch (error) {
-      throw error instanceof DirChanged
-        ? error
-        : new DirChanged(`cannot list the new folder: ${(error as Error).message}`);
-    }
-
-    if (!empty) throw new DirChanged("not empty");
+    const st = await verifyNewDir(ops, target, fh, self);
     await fh.chown(owner.uid, owner.gid);
     return { dev: st.dev, ino: st.ino };
   } finally {

@@ -27,16 +27,21 @@ export interface SettingsHelp {
   defaults?: InstanceSettings;
 }
 
+/** The value that the argument at `index` gives to `--spawn`, in either form, or `undefined` for another argument. */
+function spawnValueAt(args: string[], index: number): string | undefined {
+  const arg = args[index];
+  if (arg === "--spawn") return args[index + 1];
+  return arg.startsWith("--spawn=") ? arg.slice("--spawn=".length) : undefined;
+}
+
 export function settingsFromArgs(args: string[]): InstanceSettings {
   let spawnMode: SpawnMode = DEFAULT_SETTINGS.spawnMode;
   let createSession = DEFAULT_SETTINGS.createSession;
 
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    let value: string | undefined;
-    if (arg === "--spawn") value = args[index + 1];
-    else if (arg.startsWith("--spawn=")) value = arg.slice("--spawn=".length);
-    else if (arg === "--no-create-session-in-dir") createSession = false;
+    const value = spawnValueAt(args, index);
+    if (arg === "--no-create-session-in-dir") createSession = false;
     else if (arg === "--create-session-in-dir") createSession = true;
     if (value === "same-dir" || value === "worktree") spawnMode = value;
   }

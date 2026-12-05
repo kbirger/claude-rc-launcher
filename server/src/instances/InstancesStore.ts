@@ -37,6 +37,16 @@ const LOCAL = "local";
 const isInstance = (value: unknown): value is Instance =>
   typeof value === "object" && value !== null && typeof (value as { id?: unknown }).id === "string";
 
+/** The part of a node that is not online, or `undefined`. The hub itself is never down. */
+function downPart(host: { id: string; name: string }, presence: Presence[]): InstanceHostPart | undefined {
+  const item = host.id === LOCAL ? undefined : presence.find((entry) => entry.host === host.id);
+  if (!item || item.status === "online") return undefined;
+  return {
+    host: { ...host, status: item.status === "error" ? "error" : "offline", error: item.reason ?? item.status },
+    instances: [],
+  };
+}
+
 export class InstancesStore {
   private readonly lists = new Map<string, InstancesPayload | "unsupported">();
   private readonly subs = new Set<(change: InstanceStoreChange) => void>();
@@ -104,12 +114,8 @@ export class InstancesStore {
   }
 
   private partOf(host: { id: string; name: string }, presence: Presence[]): InstanceHostPart {
-    const item = host.id === LOCAL ? undefined : presence.find((entry) => entry.host === host.id);
-    if (item && item.status !== "online")
-      return {
-        host: { ...host, status: item.status === "error" ? "error" : "offline", error: item.reason ?? item.status },
-        instances: [],
-      };
+    const down = downPart(host, presence);
+    if (down) return down;
     const list = this.lists.get(host.id);
     if (!list) return { host: { ...host, status: "loading" }, instances: [] };
     if (list === "unsupported") return { host: { ...host, status: "unsupported" }, instances: [] };

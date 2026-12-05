@@ -61,28 +61,11 @@ const OTHER_PATH_FAMILIES = {
   message: PATH_MESSAGE,
 };
 
-// The folders that have the new complexity limit of issue #145. This list goes away when all folders are done.
-const COMPLEXITY_DONE = [
-  "server/src/auth/**/*.ts",
-  "server/src/authentik/**/*.ts",
-  "server/src/config/**/*.ts",
-  "server/src/hosts/**/*.ts",
-  "server/src/platform/**/*.ts",
-  "server/src/push/**/*.ts",
-  "server/src/sessions/**/*.ts",
-  "server/src/shared/**/*.ts",
-  "server/src/ssh/**/*.ts",
-  "server/src/sudo/**/*.ts",
-];
-// The route files in those folders, which have a lower limit.
-const COMPLEXITY_DONE_API = [
-  "server/src/auth/api/**/*.ts",
-  "server/src/hosts/api/**/*.ts",
-  "server/src/push/api/**/*.ts",
-  "server/src/sessions/api/**/*.ts",
-  "server/src/ssh/api/**/*.ts",
-  "server/src/sudo/api/**/*.ts",
-];
+// The files that have the lower complexity limit of issue #145: all of the server source. cli/ and scripts/ do not
+// have it yet.
+const COMPLEXITY_DONE = ["server/src/**/*.ts"];
+// The route files of the server, which have a still lower limit.
+const COMPLEXITY_DONE_API = ["server/src/**/api/**/*.ts"];
 
 const importX = honoConfig.find((block) => block.plugins?.["import-x"])?.plugins["import-x"];
 
@@ -213,7 +196,7 @@ export default tseslint.config(
     },
   },
   { files: ["**/*.ts"], rules: { "@typescript-eslint/consistent-return": "error" } },
-  // The lower complexity limit, folder by folder. The block for the route files must come second. Tests keep 10.
+  // The lower complexity limit of the server source. The block for the route files must come second. Tests keep 10.
   { files: COMPLEXITY_DONE, rules: { complexity: ["error", { max: 7, variant: "modified" }] } },
   { files: COMPLEXITY_DONE_API, rules: { complexity: ["error", { max: 5, variant: "modified" }] } },
   // A describe block is long by design.

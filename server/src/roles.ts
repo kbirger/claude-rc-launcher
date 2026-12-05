@@ -55,8 +55,7 @@ export function resolveRole(claims: Record<string, unknown>, roleSettings: RoleS
   let none = false;
 
   for (const value of values) {
-    if (typeof value !== "string") continue;
-    const mapped = hasOwn(roleSettings.map, value) ? roleSettings.map[value] : value;
+    const mapped = mappedValue(value, roleSettings.map);
     if (mapped === "none") none = true;
     else if (isRole(mapped)) best = higherRole(best, mapped);
   }
@@ -68,6 +67,12 @@ export function resolveRole(claims: Record<string, unknown>, roleSettings: RoleS
 /** The values of a claim that say something. A claim can be one value or a list. A missing value and an empty text say nothing. */
 const claimValues = (raw: unknown): unknown[] =>
   (Array.isArray(raw) ? raw : [raw]).filter((value) => value !== undefined && value !== null && value !== "");
+
+/** What the map makes of one claim value: the mapped role, or the value itself. A value that is not a text means nothing. */
+function mappedValue(value: unknown, map: RoleSettings["map"]): unknown {
+  if (typeof value !== "string") return undefined;
+  return hasOwn(map, value) ? map[value] : value;
+}
 
 const higherRole = (best: Role | undefined, candidate: Role): Role =>
   best === undefined || RANK[candidate] > RANK[best] ? candidate : best;
@@ -215,9 +220,7 @@ async function requestNamesUser(context: Context): Promise<boolean> {
  */
 export function enforceRoles(prefix: string): MiddlewareHandler {
   return async (context, next) => {
-    const user = context.get("user" as never) as User | undefined;
-    const role: RoleValue = user?.role ?? "read";
-    const who = user?.username ?? user?.sub ?? "unknown";
+    const { role, who } = actorOf(context.get("user" as never) as User | undefined);
     const path = new URL(context.req.url).pathname;
     const error = await refusalOf(context, path.slice(prefix.length) || "/", role);
 
@@ -229,6 +232,11 @@ export function enforceRoles(prefix: string): MiddlewareHandler {
     await actStore.run({ sub: who, role }, () => next());
     return undefined;
   };
+}
+
+/** Who acts, and with what role. A request with no user, or a user with no role, acts as `read`. */
+function actorOf(user: User | undefined): { role: RoleValue; who: string } {
+  return { role: user?.role ?? "read", who: user?.username ?? user?.sub ?? "unknown" };
 }
 
 /** Why a request is refused, or `undefined` when its user may make it. `sub` is the path below the mount. */

@@ -12,10 +12,17 @@ import { createReleaseList } from "../updates/releaselist";
 import { createUpdateTracker } from "../updates/tracker";
 import { UpdateHistory } from "../updates/UpdateHistory";
 import { UpdateLog } from "../updates/UpdateLog";
+import type { UpdateEntry } from "../updates/UpdateRecord";
 import { UpdateRecord } from "../updates/UpdateRecord";
 import { replaced } from "./replace";
 
 export type StepEvent = Parameters<NonNullable<UpdateHooks["onStep"]>>[0];
+
+/** The entry at a new step. The detail of the step before never stays. */
+function withStep(base: UpdateEntry, step: string, detail: string | undefined): UpdateEntry {
+  const { stepDetail: _drop, ...rest } = base;
+  return { ...rest, step, ...(detail !== undefined ? { stepDetail: detail } : {}) };
+}
 
 /** Writes a step into the entry of a host while that entry runs; a settled or missing entry is left alone. `stepDetail` is `client` or `detail`, cut to 200 characters. */
 export function stepWriter(record: UpdateRecord): (host: string, value: StepEvent) => void {
@@ -24,12 +31,8 @@ export function stepWriter(record: UpdateRecord): (host: string, value: StepEven
     const base = record.list().find((updateEntry) => updateEntry.host === host);
     if (base?.status !== "running") return;
     if (base.step === event.step && base.stepDetail === detail) return; // nothing changed: no write, no broadcast
-    const { stepDetail: _drop, ...rest } = base;
     void record
-      .setIf(
-        { ...rest, step: event.step, ...(detail !== undefined ? { stepDetail: detail } : {}) },
-        (cur) => cur?.status === "running" && cur.startedAt === base.startedAt,
-      )
+      .setIf(withStep(base, event.step, detail), (cur) => cur?.status === "running" && cur.startedAt === base.startedAt)
       .catch((err: unknown) => {
         console.error(`cannot record the update step of ${host}: ${err instanceof Error ? err.message : String(err)}`);
       });

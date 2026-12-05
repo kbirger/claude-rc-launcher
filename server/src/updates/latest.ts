@@ -78,18 +78,21 @@ export function createLatestRelease(options: {
     }
   }
 
+  /** The answer during the failure backoff: the last good value, or the failure. */
+  function staleAnswer(): Promise<LatestRelease> {
+    try {
+      return Promise.resolve(stale());
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
   return {
     get(): Promise<LatestRelease> {
       if (cached && now() - cached.at < ttlMs) return Promise.resolve(cached.value);
       if (inflight) return inflight;
 
-      if (failure && now() - failure.at < failBackoffMs) {
-        try {
-          return Promise.resolve(stale());
-        } catch (error) {
-          return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-        }
-      }
+      if (failure && now() - failure.at < failBackoffMs) return staleAnswer();
 
       return (inflight = refresh());
     },

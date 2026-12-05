@@ -129,6 +129,11 @@ async function classifyFolder(dir: string, handles: FileHandle[]): Promise<RepoK
   handles.push(git);
   if (!(await git.stat()).isDirectory()) return "git"; // a worktree or submodule pointer file, not read
   const gitDir = base === dir ? join(dir, ".git") : `/proc/self/fd/${git.fd}`;
+  return await classifyRepo(gitDir, handles);
+}
+
+/** Classifies a repository by the config file in its `.git` folder. A config that cannot be read gives "git". */
+async function classifyRepo(gitDir: string, handles: FileHandle[]): Promise<RepoKind> {
   const config = await openFileNoFollow(join(gitDir, "config"));
   if (!config) return "git";
   handles.push(config);
