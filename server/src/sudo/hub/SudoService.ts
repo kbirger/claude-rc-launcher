@@ -78,15 +78,30 @@ interface SudoRequestFields {
   reason?: string;
 }
 
+/** The expiry of the request. `undefined` when it is over, too far away or not there. */
+function liveExpiry(nonce: string, nowSeconds: number): number | undefined {
+  const exp = expOf(nonce);
+  if (exp === undefined || exp <= nowSeconds || exp > nowSeconds + MAX_LIFE_SECONDS) return undefined;
+  return exp;
+}
+
+function reasonOf(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? plain(value, MAX_REASON_CHARS) : undefined;
+}
+
 /** Reads the fields of a `sudo.request`. `undefined` when a field is missing or the life of the request is wrong. */
 function readRequestFields(data: Record<string, unknown>, nowSeconds: number): SudoRequestFields | undefined {
   const { instanceId, nonce } = data;
   if (typeof instanceId !== "string" || typeof nonce !== "string") return undefined;
-  const exp = expOf(nonce);
-  if (exp === undefined || exp <= nowSeconds || exp > nowSeconds + MAX_LIFE_SECONDS) return undefined;
-  const reason =
-    typeof data.reason === "string" && data.reason !== "" ? plain(data.reason, MAX_REASON_CHARS) : undefined;
+  const exp = liveExpiry(nonce, nowSeconds);
+  if (exp === undefined) return undefined;
+  const reason = reasonOf(data.reason);
   return { instanceId, nonce, exp, ...(reason ? { reason } : {}) };
+}
+
+/** The name of an error, for an audit line. The message stays out of the line. */
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : "error";
 }
 
 export class SudoService {
@@ -108,20 +123,32 @@ export class SudoService {
         this.onRequest(hostId, data).catch((error: unknown) => {
           this.note(`request node=${logToken(hostId)} failed=${logToken(String(error))}`);
         });
-      } else if (type === "sudo.instance-off" && isObject(data) && typeof data.instanceId === "string") {
-        const { instanceId } = data;
-        this.endWhere(
-          (entry) => entry.pending.nodeId === hostId && entry.pending.instanceId === instanceId,
-          "the instance stopped sudo requests",
-        );
-      } else if (type === "sudo.cancel" && isObject(data) && typeof data.requestId === "string") {
-        // The node already rejected the request, so the hub sends no reject.
-        const entry = this.pending.find(hostId, data.requestId);
-        if (entry) void this.end(entry, GONE, { reject: false });
+      } else if (type === "sudo.instance-off") {
+        this.onInstanceOff(hostId, data);
+      } else if (type === "sudo.cancel") {
+        this.onCancel(hostId, data);
       }
     } catch (error) {
       this.note(`event=${logToken(type)} node=${logToken(hostId)} failed=${logToken(String(error))}`);
     }
+  }
+
+  /** An instance stopped sudo requests: its requests end. */
+  private onInstanceOff(hostId: string, data: unknown): void {
+    if (!isObject(data) || typeof data.instanceId !== "string") return;
+    const { instanceId } = data;
+    this.endWhere(
+      (entry) => entry.pending.nodeId === hostId && entry.pending.instanceId === instanceId,
+      "the instance stopped sudo requests",
+    );
+  }
+
+  /** The node took a request back. */
+  private onCancel(hostId: string, data: unknown): void {
+    if (!isObject(data) || typeof data.requestId !== "string") return;
+    // The node already rejected the request, so the hub sends no reject.
+    const entry = this.pending.find(hostId, data.requestId);
+    if (entry) void this.end(entry, GONE, { reject: false });
   }
 
   /**
@@ -158,10 +185,9 @@ export class SudoService {
    */
   async callback(url: URL): Promise<{ ok: true } | { ok: false; error: string }> {
     const state = url.searchParams.get("state");
-    const entry = state ? this.pending.get(state) : undefined;
-    const { oidc } = this.deps;
-    if (!state || !entry || !oidc || entry.claimed || entry.pending.link === "") return { ok: false, error: UNKNOWN };
-    entry.claimed = true;
+    const claim = this.claim(state);
+    if (!claim) return { ok: false, error: UNKNOWN };
+    const { entry, oidc } = claim;
     const token = await this.exchangeIdToken(entry, oidc, url);
 
     if (!token) {
@@ -169,8 +195,22 @@ export class SudoService {
       return { ok: false, error: SIGN_IN_FAILED };
     }
 
-    if (!this.pending.get(state)) return { ok: false, error: UNKNOWN };
+    if (!this.pending.get(claim.state)) return { ok: false, error: UNKNOWN };
     return this.giveTicket(entry, token);
+  }
+
+  /**
+   * Claims the request that the state of a callback names, so that only one callback works on it. `undefined` when no
+   * callback may use it. The check and the claim have no await between them.
+   */
+  private claim(
+    state: string | null,
+  ): { state: string; entry: SudoEntry; oidc: NonNullable<SudoServiceDeps["oidc"]> } | undefined {
+    const entry = state ? this.pending.get(state) : undefined;
+    const { oidc } = this.deps;
+    if (!state || !entry || !oidc || entry.claimed || entry.pending.link === "") return undefined;
+    entry.claimed = true;
+    return { state, entry, oidc };
   }
 
   /** Exchanges the code of the callback for the ID token. `undefined` when the exchange fails. */
@@ -191,9 +231,7 @@ export class SudoService {
       });
       return tokens.id_token;
     } catch (error) {
-      this.note(
-        `exchange id=${logToken(entry.pending.id)} failed=${logToken(error instanceof Error ? error.name : "error")}`,
-      );
+      this.note(`exchange id=${logToken(entry.pending.id)} failed=${logToken(errorName(error))}`);
       return undefined;
     }
   }
@@ -294,7 +332,7 @@ export class SudoService {
         code_challenge_method: "S256",
       }).href;
     } catch (error) {
-      this.note(`link id=${logToken(pending.id)} failed=${logToken(error instanceof Error ? error.name : "error")}`);
+      this.note(`link id=${logToken(pending.id)} failed=${logToken(errorName(error))}`);
       await this.end(entry, "the sign-in link could not be made");
       return;
     }

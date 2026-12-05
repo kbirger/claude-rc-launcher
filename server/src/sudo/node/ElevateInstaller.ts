@@ -2,7 +2,7 @@ import { jwkFingerprint } from "../../authentik";
 import type { Jwk } from "../../authentik";
 import { VERSION } from "../../shared/version";
 import { downloadAsset, RELEASE_TAG_RE, sha256 } from "../../updates";
-import { approveSudoers, ElevatePreflight, readsSudoersDir, SUDOERS_PATH } from "./ElevatePreflight";
+import { approveSudoers, ElevatePreflight, readsSudoersDir, SUDOERS_PATH, visudoDetail } from "./ElevatePreflight";
 import { ElevateError } from "./errors";
 
 // The node files of sudo approval: the helper binary, /etc/claude-rc/elevate.json, the state folder of the helper and
@@ -158,18 +158,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const unique = (items: string[]): string[] => [...new Set(items)];
 
+/** The parsed address, or `undefined` when the text is not one. */
+function parseUrl(text: string): URL | undefined {
+  try {
+    return new URL(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** True for an https address with no user name and no password. */
+function isHttpsWithoutLogin(url: URL): boolean {
+  return url.protocol === "https:" && !url.username && !url.password;
+}
+
 /** The jwks address of the discovery document. It must be an https address on the host of the issuer, with no login. */
 function requireIssuerJwksUrl(uri: unknown, issuer: string, discoveryUrl: string): URL {
   const issuerHost = new URL(issuer).host;
-  let jwksUrl: URL | undefined;
+  const jwksUrl = typeof uri === "string" ? parseUrl(uri) : undefined;
 
-  try {
-    jwksUrl = typeof uri === "string" ? new URL(uri) : undefined;
-  } catch {
-    jwksUrl = undefined;
-  }
-
-  if (jwksUrl?.protocol !== "https:" || jwksUrl.host !== issuerHost || jwksUrl.username || jwksUrl.password) {
+  if (!jwksUrl || !isHttpsWithoutLogin(jwksUrl) || jwksUrl.host !== issuerHost) {
     throw new ElevateError(`the jwks_uri of ${discoveryUrl} is not an https address on ${issuerHost}`);
   }
 
@@ -507,8 +515,7 @@ export class ElevateInstaller {
       const check = await this.machine.visudo(sudoersTemp);
 
       if (check.code !== 0) {
-        const detail = check.stderr.trim() || check.stdout.trim() || `exit code ${check.code}`;
-        throw new ElevateError(`visudo refused the sudoers file, so nothing was installed: ${detail}`);
+        throw new ElevateError(`visudo refused the sudoers file, so nothing was installed: ${visudoDetail(check)}`);
       }
 
       const helperTemp = await stage(ELEVATE_HELPER_PATH, helper, HELPER_MODE);
@@ -576,22 +583,9 @@ function requireAccount(name: string, what: string): void {
 
 /** The issuer must be an https address without a user part and without a character that a file could not hold safely. */
 function requireIssuer(issuer: string): string {
-  let url: URL | undefined;
+  const url = parseUrl(issuer);
 
-  try {
-    url = new URL(issuer);
-  } catch {
-    url = undefined;
-  }
-
-  if (
-    url?.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    /[\s"',\\\p{Cc}]/u.test(issuer)
-  ) {
+  if (!url || !isHttpsWithoutLogin(url) || url.search || url.hash || /[\s"',\\\p{Cc}]/u.test(issuer)) {
     throw new ElevateError(
       `the issuer ${JSON.stringify(issuer)} must be an https address without quotes, commas or spaces`,
     );

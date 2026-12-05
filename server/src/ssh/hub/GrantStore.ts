@@ -168,11 +168,7 @@ export class GrantStore {
       nodeId: input.nodeId,
       instanceId: input.instanceId,
       targetId: input.targetId,
-      minutes: test
-        ? TEST_MINUTES
-        : maintenance
-          ? MAINTENANCE_MINUTES
-          : this.clamp(input.minutes ?? this.defaultMinutes),
+      minutes: this.requestedMinutes(test, maintenance, input.minutes),
       test,
       state: "pending",
       requestedAt: this.now(),
@@ -273,26 +269,13 @@ export class GrantStore {
   /** Signs with the key of an active grant. The key blob must be the public key of that grant. */
   sign(id: string, keyBlob: Uint8Array, data: Uint8Array): Uint8Array {
     const grant = this.need(id);
-
-    if (grant.state === "active" && grant.endsAt !== undefined && this.now() >= grant.endsAt) {
-      this.end(grant, "expired", "system");
-    }
+    this.expireIfDue(grant);
 
     const key = this.keys.get(id);
     if (grant.state !== "active" || !key) throw new GrantError(403, `grant is ${grant.state}`);
     if (!Buffer.from(key.publicBlob).equals(Buffer.from(keyBlob)))
       throw new GrantError(403, "key is not the key of the grant");
-
-    if (grant.maintenance) {
-      const used = this.signs.get(id) ?? 0;
-
-      if (used >= MAINTENANCE_SIGNS[grant.maintenance.action]) {
-        this.line(grant, "sign-refused", grant.nodeId, "reason=run-cap");
-        throw new GrantError(403, "the grant has no run left");
-      }
-
-      this.signs.set(id, used + 1);
-    }
+    if (grant.maintenance) this.countSign(grant, grant.maintenance.action);
 
     const signature = key.sign(data);
     this.line(grant, "signed", grant.nodeId, `key=${logToken(key.fingerprint)}`);
@@ -312,6 +295,32 @@ export class GrantStore {
     const grant = this.grants.get(id);
     if (!grant) throw new GrantError(404, "no such grant");
     return grant;
+  }
+
+  /** Ends an active grant whose time is over, also when its timer did not fire yet. */
+  private expireIfDue(grant: Grant): void {
+    if (grant.state === "active" && grant.endsAt !== undefined && this.now() >= grant.endsAt) {
+      this.end(grant, "expired", "system");
+    }
+  }
+
+  /** Counts one signature of a maintenance grant. It refuses a signature over the cap of the action. */
+  private countSign(grant: Grant, action: MaintenanceAction): void {
+    const used = this.signs.get(grant.id) ?? 0;
+
+    if (used >= MAINTENANCE_SIGNS[action]) {
+      this.line(grant, "sign-refused", grant.nodeId, "reason=run-cap");
+      throw new GrantError(403, "the grant has no run left");
+    }
+
+    this.signs.set(grant.id, used + 1);
+  }
+
+  /** The minutes of a new grant. A test grant and a maintenance grant have a fixed time. */
+  private requestedMinutes(test: boolean, maintenance: Maintenance | undefined, minutes: number | undefined): number {
+    if (test) return TEST_MINUTES;
+    if (maintenance) return MAINTENANCE_MINUTES;
+    return this.clamp(minutes ?? this.defaultMinutes);
   }
 
   private clamp(minutes: number): number {

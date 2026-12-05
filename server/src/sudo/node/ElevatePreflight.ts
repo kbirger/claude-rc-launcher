@@ -97,6 +97,16 @@ function groupIds(text: string): Set<string> {
 
 const decode = (data: Uint8Array | undefined): string => (data ? new TextDecoder().decode(data) : "");
 
+/** What a `visudo` that refused a file said. */
+export function visudoDetail(check: { code: number; stdout: string; stderr: string }): string {
+  return check.stderr.trim() || check.stdout.trim() || `exit code ${check.code}`;
+}
+
+/** The sudoers text with the include line at the end. */
+function withIncludeLine(text: string, line: string): string {
+  return `${text}${text.endsWith("\n") || text === "" ? "" : "\n"}\n# Added by claude-rc-launcher elevate install\n${line}\n`;
+}
+
 /**
  * Decides whether the include line may be added: `--fix-sudoers`, or a yes to the question of `--interactive`.
  * Without either it stops, and nothing is changed.
@@ -133,17 +143,13 @@ export class ElevatePreflight {
    * changed. Gives the version of sudo.
    */
   async checkSystem(accounts: PreflightAccounts): Promise<SudoVersion> {
-    const problems: string[] = [];
     const cpuProblem = this.cpuProblem();
-    if (cpuProblem) problems.push(cpuProblem);
-
     const version = parseSudoVersion((await this.machine.sudoVersion()) ?? "");
     const sudoProblem = sudoVersionProblem(version);
-    if (sudoProblem) problems.push(sudoProblem);
-
-    if (!this.machine.hasVisudo()) problems.push("visudo is not installed, so the sudoers file cannot be checked");
+    const visudoProblem = this.visudoProblem();
     const socketProblem = await this.logSocketProblem();
-    if (socketProblem) problems.push(socketProblem);
+
+    const problems = [cpuProblem, sudoProblem, visudoProblem, socketProblem].filter((problem) => problem !== undefined);
     problems.push(...(await this.accountProblems(accounts)));
     problems.push(...(await this.unwritableFolderProblems()));
 
@@ -175,17 +181,15 @@ export class ElevatePreflight {
     if (!plan.needed) return undefined;
     const old = await this.machine.readFile(SUDOERS_PATH);
     if (old === undefined) throw new ElevateError(`cannot read ${SUDOERS_PATH}. Nothing was changed`);
-    const text = decode(old);
-    const added = `${text}${text.endsWith("\n") || text === "" ? "" : "\n"}\n# Added by claude-rc-launcher elevate install\n${plan.line}\n`;
+    const added = withIncludeLine(decode(old), plan.line);
     const temp = await this.machine.writeTemp(SUDOERS_PATH, added, SUDOERS_MODE);
 
     try {
       const check = await this.machine.visudo(temp);
 
       if (check.code !== 0) {
-        const detail = check.stderr.trim() || check.stdout.trim() || `exit code ${check.code}`;
         throw new ElevateError(
-          `visudo refused ${SUDOERS_PATH} with the include line, so it was not changed: ${detail}`,
+          `visudo refused ${SUDOERS_PATH} with the include line, so it was not changed: ${visudoDetail(check)}`,
         );
       }
 
@@ -199,6 +203,10 @@ export class ElevatePreflight {
       await this.machine.removeFile(temp).catch(() => undefined);
       throw error;
     }
+  }
+
+  private visudoProblem(): string | undefined {
+    return this.machine.hasVisudo() ? undefined : "visudo is not installed, so the sudoers file cannot be checked";
   }
 
   private cpuProblem(): string | undefined {

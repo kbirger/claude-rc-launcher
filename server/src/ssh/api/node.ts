@@ -60,14 +60,27 @@ function publicBlobOf(value: unknown): Uint8Array {
   return new Uint8Array(blob);
 }
 
-function parseGrant(body: Record<string, unknown>): GrantRequest {
-  const targetId = body.targetId;
-  if (typeof targetId !== "string" || !HOST_ID_RE.test(targetId)) throw new HttpError(400, "targetId is not valid");
-  const { endsAt, hostKey } = body;
-  if (typeof endsAt !== "number" || !Number.isFinite(endsAt) || endsAt <= 0)
+function targetIdOf(value: unknown): string {
+  if (typeof value !== "string" || !HOST_ID_RE.test(value)) throw new HttpError(400, "targetId is not valid");
+  return value;
+}
+
+function endsAtOf(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
     throw new HttpError(400, "endsAt must be a time in milliseconds");
-  if (typeof hostKey !== "string" || !HOST_KEY_RE.test(hostKey))
+  return value;
+}
+
+function hostKeyOf(value: unknown): string {
+  if (typeof value !== "string" || !HOST_KEY_RE.test(value))
     throw new HttpError(400, "hostKey must be a key type and a base64 key on one line");
+  return value;
+}
+
+function parseGrant(body: Record<string, unknown>): GrantRequest {
+  const targetId = targetIdOf(body.targetId);
+  const endsAt = endsAtOf(body.endsAt);
+  const hostKey = hostKeyOf(body.hostKey);
 
   return {
     grantId: token(body.grantId, "grantId"),
@@ -201,19 +214,23 @@ export function sshNodeApi(options: SshNodeOptions): Hono {
 
 const MAX_LINE = 2000;
 
+/** True for text of one line that is not too long. */
+function isShortLine(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_LINE && !/[\r\n\0]/.test(value);
+}
+
+/** True when the line starts in a form that a target of this system type takes. */
+function hasLineStart(line: string, systemType: SystemType): boolean {
+  const dropbear = systemType === "dropbear" && line.startsWith(`${DROPBEAR_OPTIONS} ssh-ed25519 `);
+  return line.startsWith('from="') || line.startsWith("ssh-ed25519 ") || dropbear;
+}
+
 /**
  * The line of `/authorize`. An OpenSSH line starts with `from="` or `ssh-ed25519 `. The line of a `dropbear` target
  * starts with the Dropbear flags and then `ssh-ed25519 `. Only a `dropbear` target takes that form.
  */
 function authorizeLine(value: unknown, systemType: SystemType): string {
-  const dropbear =
-    systemType === "dropbear" && typeof value === "string" && value.startsWith(`${DROPBEAR_OPTIONS} ssh-ed25519 `);
-  if (
-    typeof value !== "string" ||
-    value.length > MAX_LINE ||
-    /[\r\n\0]/.test(value) ||
-    !(value.startsWith('from="') || value.startsWith("ssh-ed25519 ") || dropbear)
-  )
+  if (!isShortLine(value) || !hasLineStart(value, systemType))
     throw new HttpError(
       400,
       'line must be one line of at most 2000 characters that starts with from=", ssh-ed25519 or the Dropbear options',
@@ -225,15 +242,22 @@ const MAX_BLOB = 200;
 const BLOB_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const ED25519_PREFIX = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from("ssh-ed25519")]);
 
+/** True for short base64 text. */
+function isShortBase64(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_BLOB && BLOB_RE.test(value);
+}
+
+/** True when the decoded blob starts as an ssh-ed25519 key blob and holds more than that start. */
+function hasEd25519Start(base64: string): boolean {
+  const raw = Buffer.from(base64, "base64");
+  return raw.length > ED25519_PREFIX.length && raw.subarray(0, ED25519_PREFIX.length).equals(ED25519_PREFIX);
+}
+
 /** The key blob of the line to remove: base64 of an ssh-ed25519 public key blob, at most 200 characters. */
 function deauthorizeKey(value: unknown): string {
-  if (typeof value === "string" && value.length <= MAX_BLOB && BLOB_RE.test(value)) {
-    const raw = Buffer.from(value, "base64");
-    if (raw.length > ED25519_PREFIX.length && raw.subarray(0, ED25519_PREFIX.length).equals(ED25519_PREFIX))
-      return value;
-  }
-
-  throw new HttpError(400, "key must be the base64 blob of an ssh-ed25519 public key of at most 200 characters");
+  if (!isShortBase64(value) || !hasEd25519Start(value))
+    throw new HttpError(400, "key must be the base64 blob of an ssh-ed25519 public key of at most 200 characters");
+  return value;
 }
 
 /** The optional key file of a managed request: the rule of the target store, so a path or another ssh file is a 400. */

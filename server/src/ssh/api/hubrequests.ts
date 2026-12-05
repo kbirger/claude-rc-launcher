@@ -31,17 +31,21 @@ export function recoveryCode(body: Record<string, unknown>): string {
   return code;
 }
 
+/** The credential id of a passkey. */
+function passkeyId(value: unknown): string {
+  if (typeof value !== "string" || !B64URL_RE.test(value) || value.length > MAX_SECRET_CHARS)
+    throw new HttpError(400, "credentialId must be base64url text");
+  return value;
+}
+
 /** The `method` and `credentialId` of a setup or a recovery. */
 export function parseMethod(body: Record<string, unknown>): { method: "prf" | "passphrase"; credentialId?: string } {
   const { method, credentialId } = body;
   if (method !== "prf" && method !== "passphrase") throw new HttpError(400, "method must be prf or passphrase");
 
-  if (method === "prf") {
-    if (typeof credentialId !== "string" || !B64URL_RE.test(credentialId) || credentialId.length > MAX_SECRET_CHARS)
-      throw new HttpError(400, "credentialId must be base64url text");
-  } else if (credentialId !== undefined) throw new HttpError(400, "credentialId is for a passkey only");
-
-  return { method, ...(typeof credentialId === "string" ? { credentialId } : {}) };
+  if (method === "prf") return { method, credentialId: passkeyId(credentialId) };
+  if (credentialId !== undefined) throw new HttpError(400, "credentialId is for a passkey only");
+  return { method };
 }
 
 /** A list of host ids as text, with no check of the ids. */
@@ -75,6 +79,30 @@ function optionalNumber(body: Record<string, unknown>, name: string, problem: st
   return value;
 }
 
+/** The managed host and the key file of a new target. The key file must fit the system type and the host. */
+function parseKeyPlace(body: Record<string, unknown>, systemType: NewTargetInput["systemType"]) {
+  const managedHost = optionalText(body, "managedHost", "managedHost must be a host id");
+  const keyFile = optionalText(body, "keyFile", "keyFile must be text");
+  const keyFileBad = keyFileProblem(keyFile, systemType, managedHost !== undefined);
+  if (keyFileBad) throw new HttpError(400, keyFileBad);
+
+  return {
+    ...(managedHost !== undefined ? { managedHost } : {}),
+    ...(keyFile !== undefined ? { keyFile } : {}),
+  };
+}
+
+/** The address and the port of a new target. */
+function parseReach(body: Record<string, unknown>) {
+  const address = optionalText(body, "address", "address must be text");
+  const port = optionalNumber(body, "port", "port must be a number");
+
+  return {
+    ...(address !== undefined ? { address } : {}),
+    ...(port !== undefined ? { port } : {}),
+  };
+}
+
 /** The body of a new target. The checks run in the order of the fields. */
 export function parseNewTarget(body: Record<string, unknown>): NewTargetInput {
   const id = text(body, "id");
@@ -82,23 +110,8 @@ export function parseNewTarget(body: Record<string, unknown>): NewTargetInput {
   const { systemType } = body;
   if (!isSystemType(systemType)) throw new HttpError(400, "systemType is not valid");
   const nodes = parseTextList(body.nodes);
-  const managedHost = optionalText(body, "managedHost", "managedHost must be a host id");
-  const keyFile = optionalText(body, "keyFile", "keyFile must be text");
-  const keyFileBad = keyFileProblem(keyFile, systemType, managedHost !== undefined);
-  if (keyFileBad) throw new HttpError(400, keyFileBad);
-  const address = optionalText(body, "address", "address must be text");
-  const port = optionalNumber(body, "port", "port must be a number");
 
-  return {
-    id,
-    account,
-    systemType,
-    nodes,
-    ...(managedHost !== undefined ? { managedHost } : {}),
-    ...(keyFile !== undefined ? { keyFile } : {}),
-    ...(address !== undefined ? { address } : {}),
-    ...(port !== undefined ? { port } : {}),
-  };
+  return { id, account, systemType, nodes, ...parseKeyPlace(body, systemType), ...parseReach(body) };
 }
 
 function parseChangeState(value: unknown): TargetState | undefined {
@@ -107,13 +120,21 @@ function parseChangeState(value: unknown): TargetState | undefined {
   throw new HttpError(400, "state must be disabled or draft");
 }
 
+function requireSomeChange(body: Record<string, unknown>): void {
+  if (body.state === undefined && body.nodes === undefined) throw new HttpError(400, "give state, nodes or both");
+}
+
+function parseConfirm(value: unknown): boolean | undefined {
+  if (value !== undefined && typeof value !== "boolean") throw new HttpError(400, "confirm must be true or false");
+  return value;
+}
+
 /** The body of a PATCH of a target: `state`, `nodes` or both, and `confirm`. */
 export function parseTargetChange(body: Record<string, unknown>, knownHosts: () => string[]): Omit<TargetChange, "by"> {
-  if (body.state === undefined && body.nodes === undefined) throw new HttpError(400, "give state, nodes or both");
+  requireSomeChange(body);
   const state = parseChangeState(body.state);
   const nodes = body.nodes !== undefined ? parseNodes(body.nodes, knownHosts) : undefined;
-  const { confirm } = body;
-  if (confirm !== undefined && typeof confirm !== "boolean") throw new HttpError(400, "confirm must be true or false");
+  const confirm = parseConfirm(body.confirm);
 
   return {
     ...(state !== undefined ? { state } : {}),

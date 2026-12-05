@@ -78,6 +78,13 @@ function maintenanceProjection(work: Maintenance) {
     ...(work.toNodes ? { toNodes: [...work.toNodes] } : {}),
     fromSources: [...work.fromSources],
     ...(work.toSources ? { toSources: [...work.toSources] } : {}),
+    ...maintenanceProgress(work),
+  };
+}
+
+/** How the run of a maintenance grant went, as far as it is known. */
+function maintenanceProgress(work: Maintenance) {
+  return {
     ...(work.result !== undefined ? { result: work.result } : {}),
     ...(work.detail !== undefined ? { detail: work.detail } : {}),
     ...(work.changed !== undefined ? { changed: work.changed } : {}),
@@ -97,11 +104,18 @@ function projection(grant: Grant) {
     test: grant.test,
     state: grant.state,
     requestedAt: grant.requestedAt,
+    ...lifeProjection(grant),
+    ...(grant.maintenance ? { maintenance: maintenanceProjection(grant.maintenance) } : {}),
+  };
+}
+
+/** The approval and the end of a grant, as far as they happened. */
+function lifeProjection(grant: Grant) {
+  return {
     ...(grant.approvedAt !== undefined ? { approvedAt: grant.approvedAt } : {}),
     ...(grant.endsAt !== undefined ? { endsAt: grant.endsAt } : {}),
     ...(grant.approvedBy !== undefined ? { approvedBy: grant.approvedBy } : {}),
     ...(grant.endReason !== undefined ? { endReason: grant.endReason } : {}),
-    ...(grant.maintenance ? { maintenance: maintenanceProjection(grant.maintenance) } : {}),
   };
 }
 
@@ -119,26 +133,33 @@ function keyErrorStatus(error: KeyError): 400 | 403 | 409 {
   return error.code === "bad-recovery-key" ? 400 : 409;
 }
 
+/** True for an error that carries its own status. */
+function hasStatus(error: Error): error is HttpError | GrantError | TargetError {
+  return error instanceof HttpError || error instanceof GrantError || error instanceof TargetError;
+}
+
+function keyErrorAnswer(error: KeyError): { status: number; body: string } {
+  const body = error.code === "wrong-recovery-code" ? "wrong recovery code" : error.message;
+  return { status: keyErrorStatus(error), body };
+}
+
 /** The status and the text of the answer to an error of a route. An error that is not one of ours is logged and hidden. */
 function errorAnswer(error: Error): { status: number; body: string } {
-  if (error instanceof HttpError || error instanceof GrantError || error instanceof TargetError)
-    return { status: error.status, body: error.message };
-
-  if (error instanceof KeyError) {
-    const body = error.code === "wrong-recovery-code" ? "wrong recovery code" : error.message;
-    return { status: keyErrorStatus(error), body };
-  }
-
+  if (hasStatus(error)) return { status: error.status, body: error.message };
+  if (error instanceof KeyError) return keyErrorAnswer(error);
   if (error instanceof NodeError) return { status: 502, body: error.message };
   console.error(error);
   return { status: 500, body: "internal error" };
 }
 
+/** The methods that change nothing, so they write no audit line. */
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 /** Writes one audit line for each write: the user, the role, the method, the path and the status. */
 function auditWrites(options: SshApiOptions, audit: (line: string) => void): MiddlewareHandler {
   return async (context, next) => {
     await next();
-    if (context.req.method === "GET" || context.req.method === "HEAD" || context.req.method === "OPTIONS") return;
+    if (READ_METHODS.has(context.req.method)) return;
     const user = context.get("user" as never) as User | undefined;
     audit(
       `audit user=${logToken(options.user(context))} role=${user?.role ?? "read"} ssh ${context.req.method} ${new URL(context.req.url).pathname} ${context.res.status}`,

@@ -131,30 +131,10 @@ export class SshdDropin {
     const list = await this.effectiveList();
     if (listHolds(list, MANAGED_KEY_FILE)) return { kind: "unchanged", list };
 
-    if (list.length === 1 && list[0] === "none") {
-      throw new SshdDropinError(
-        "keys-off",
-        "sshd has AuthorizedKeysFile none, so it reads no key file. Nothing was changed.",
-      );
-    }
-
-    const main = await this.machine.readFile(this.mainConfigPath);
-
-    if (!main || !INCLUDE_LINE.test(main)) {
-      throw new SshdDropinError(
-        "no-include",
-        `${this.mainConfigPath} has no Include line for sshd_config.d, so sshd would not read ${this.dropinPath}. Nothing was changed.`,
-      );
-    }
-
+    requireKeyFilesOn(list);
+    this.requireInclude(await this.machine.readFile(this.mainConfigPath));
     const old = await this.machine.readFile(this.dropinPath);
-
-    if (old !== undefined && dropinState(old) !== "managed") {
-      throw new SshdDropinError(
-        "unmanaged-file",
-        `${this.dropinPath} exists and claude-rc does not manage it. Add ${MANAGED_ENTRY} to its AuthorizedKeysFile line. Nothing was changed.`,
-      );
-    }
+    this.requireOwnDropin(old);
 
     await this.machine.writeFile(this.dropinPath, dropinText([...list, MANAGED_ENTRY]));
     let newList: string[];
@@ -232,6 +212,26 @@ export class SshdDropin {
     return listHolds(await this.effectiveList(), keyFile, home);
   }
 
+  /** Without the Include line in the main config, sshd would not read the drop-in. */
+  private requireInclude(main: string | undefined): void {
+    if (!main || !INCLUDE_LINE.test(main)) {
+      throw new SshdDropinError(
+        "no-include",
+        `${this.mainConfigPath} has no Include line for sshd_config.d, so sshd would not read ${this.dropinPath}. Nothing was changed.`,
+      );
+    }
+  }
+
+  /** The install writes over no file that claude-rc does not manage. */
+  private requireOwnDropin(old: string | undefined): void {
+    if (old !== undefined && dropinState(old) !== "managed") {
+      throw new SshdDropinError(
+        "unmanaged-file",
+        `${this.dropinPath} exists and claude-rc does not manage it. Add ${MANAGED_ENTRY} to its AuthorizedKeysFile line. Nothing was changed.`,
+      );
+    }
+  }
+
   private requireRoot(word: "install" | "check" | "remove"): void {
     if (!this.machine.isRoot()) {
       throw new SshdDropinError("not-root", `the sshd drop-in needs root. Run: sudo ${this.command} ${word}`);
@@ -299,6 +299,16 @@ export class SshdDropin {
   private async undo(old: string | undefined): Promise<void> {
     if (old === undefined) await this.machine.removeFile(this.dropinPath);
     else await this.machine.writeFile(this.dropinPath, old);
+  }
+}
+
+/** With `AuthorizedKeysFile none`, an added file would turn key logins on. */
+function requireKeyFilesOn(list: string[]): void {
+  if (list.length === 1 && list[0] === "none") {
+    throw new SshdDropinError(
+      "keys-off",
+      "sshd has AuthorizedKeysFile none, so it reads no key file. Nothing was changed.",
+    );
   }
 }
 

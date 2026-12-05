@@ -67,6 +67,12 @@ export interface RequestNotifierOptions {
   onError?: (text: string) => void;
 }
 
+/** The name of the instance in the answer of the node, or its id when the answer holds no name. */
+function instanceNameIn(list: { id: string; name: string }[] | undefined, instanceId: string): string {
+  const found = Array.isArray(list) ? list.find((item) => item.id === instanceId) : undefined;
+  return typeof found?.name === "string" && found.name ? found.name : instanceId;
+}
+
 /**
  * Makes the notifier of the SSH service: it looks up the name of the instance and sends the push. The lookup runs
  * after the request is stored and never fails it. When the lookup fails, is slow or finds nothing, the message names
@@ -86,9 +92,7 @@ export function createRequestNotifier(options: RequestNotifierOptions): (grant: 
           resolve(undefined);
         }, timeoutMs);
       });
-      const list = await Promise.race([pending, timeout]);
-      const found = Array.isArray(list) ? list.find((item) => item.id === grant.instanceId) : undefined;
-      return typeof found?.name === "string" && found.name ? found.name : grant.instanceId;
+      return instanceNameIn(await Promise.race([pending, timeout]), grant.instanceId);
     } catch (error) {
       options.onError?.(error instanceof Error ? error.message : String(error));
       return grant.instanceId;

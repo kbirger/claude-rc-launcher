@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
+import type { Stats } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { asUser } from "../../shared/asuser";
@@ -207,6 +208,30 @@ async function ensureFolder(path: string): Promise<void> {
   if (!info.isDirectory()) throw new Error(`refused: ${path} is not a folder`);
 }
 
+/** What to do with the skill file that exists. A link or another kind of file is refused, and no link is followed. */
+async function existingVerdict(file: string, info: Stats, content: string) {
+  if (info.isSymbolicLink()) throw new Error(`refused: ${file} is a symbolic link`);
+  if (!info.isFile()) throw new Error(`refused: ${file} is not a file`);
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const old = await handle.readFile("utf8").finally(() => handle.close());
+  return classify(old, content);
+}
+
+/** Writes a new file next to `file` and moves it into place. The new file goes when a step fails. */
+async function replaceFile(dir: string, file: string, content: string): Promise<void> {
+  const temporary = join(dir, `.SKILL.md.${randomBytes(6).toString("hex")}`);
+
+  try {
+    const handle = await open(temporary, "wx", 0o644);
+    await handle.writeFile(content).finally(() => handle.close());
+    await chmod(temporary, 0o644);
+    await rename(temporary, file);
+  } catch (caught) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw caught;
+  }
+}
+
 /** The node runs as the user itself: plain Node calls, with a check for a link at each part of the path. */
 async function direct(home: string, content: string, skillDir: string): Promise<SkillResult | Verdict> {
   const root = join(home, ".claude");
@@ -226,28 +251,17 @@ async function direct(home: string, content: string, skillDir: string): Promise<
   }
 
   if (info) {
-    if (info.isSymbolicLink()) throw new Error(`refused: ${file} is a symbolic link`);
-    if (!info.isFile()) throw new Error(`refused: ${file} is not a file`);
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-    const old = await handle.readFile("utf8").finally(() => handle.close());
-    const verdict = classify(old, content);
+    const verdict = await existingVerdict(file, info, content);
     if (verdict !== "update") return verdict;
   }
 
   for (const folder of [root, skills, dir]) await ensureFolder(folder);
-  const temporary = join(dir, `.SKILL.md.${randomBytes(6).toString("hex")}`);
-
-  try {
-    const handle = await open(temporary, "wx", 0o644);
-    await handle.writeFile(content).finally(() => handle.close());
-    await chmod(temporary, 0o644);
-    await rename(temporary, file);
-  } catch (caught) {
-    await rm(temporary, { force: true }).catch(() => {});
-    throw caught;
-  }
-
+  await replaceFile(dir, file, content);
   return "written";
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -272,9 +286,7 @@ export async function ensureSkill(user: SkillUser, deps: SkillDeps): Promise<Ski
     reportKeptFile(result, { user, dir, label, log });
     return skillResultOf(result);
   } catch (error) {
-    log(
-      `${label} skill for ${user.name}: cannot install: ${error instanceof Error ? error.message : String(error)}; will retry at the next instance change`,
-    );
+    log(`${label} skill for ${user.name}: cannot install: ${errorText(error)}; will retry at the next instance change`);
 
     return "failed";
   }
