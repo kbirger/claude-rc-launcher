@@ -89,6 +89,7 @@ const BLUEPRINT_ROOT = join("/run", `crl-e2e-sudo-${RUN_ID}`);
 /** `claude-rc/` inside the blueprint folder that authentik watches. The release file is `sudo.yaml` in it. */
 const BLUEPRINT_DIR = join(BLUEPRINT_ROOT, "blueprints");
 const UPDATER_TOKEN_FILE = join(WORK_DIR, "updater.token");
+const BLUEPRINT_PATH = join(BLUEPRINT_DIR, BLUEPRINT_FILE);
 
 /** Fresh values for each run. They go to Docker in the environment only, never into a file. */
 const secrets = {
@@ -333,7 +334,7 @@ async function checkPublishedKey(sudo: SudoValues): Promise<void> {
 }
 
 /** The ubuntu container: the helper, its configuration, the sudoers line and a syslog. */
-class TestNode {
+const testNode = {
   /** Installs sudo and rsyslog, adds the session user and starts the syslog. The helper fails closed without it. */
   async prepare(): Promise<void> {
     await onNodeMust("root", [
@@ -349,13 +350,13 @@ class TestNode {
         "mkdir -p /etc/claude-rc /usr/local/libexec",
       ].join("\n"),
     ]);
-  }
+  },
 
   /** Copies a file of this machine to the node, owned by root with this mode. */
   async install(source: string, target: string, mode: string): Promise<void> {
     await compose(["cp", source, `node:${target}`]);
     await onNodeMust("root", ["bash", "-c", `chown root:root '${target}' && chmod ${mode} '${target}'`]);
-  }
+  },
 
   /**
    * The files of `claude-rc-launcher elevate install`. The installer accepts only an https issuer, so the script copies
@@ -380,7 +381,7 @@ class TestNode {
     await this.install(config, ELEVATE_CONFIG_PATH, "644");
     await this.install(sudoers, ELEVATE_SUDOERS_PATH, "440");
     await onNodeMust("root", ["visudo", "-cf", ELEVATE_SUDOERS_PATH]);
-  }
+  },
 
   /** The helper's `request` mode, as the session user in the home folder. It prints the nonce. */
   async request(argv: string[], expires?: number): Promise<string> {
@@ -388,17 +389,19 @@ class TestNode {
     const result = await onNode(SESSION_USER, [ELEVATE_HELPER_PATH, "request", ...flags, "--", ...argv], SESSION_HOME);
     if (result.code !== 0) throw new Error(`the helper request failed: ${result.stderr.trim()}`);
     return result.stdout.trim();
-  }
+  },
 
   /** The helper's `run` mode through sudo, as the session user. */
   run(ticket: string): Promise<Result> {
     return onNode(SESSION_USER, ["sudo", "-n", ELEVATE_HELPER_PATH, "run", ticket], SESSION_HOME);
-  }
+  },
 
   authLog(): Promise<string> {
     return onNodeMust("root", ["cat", "/var/log/auth.log"]);
-  }
-}
+  },
+};
+
+type TestNode = typeof testNode;
 
 interface Approval {
   /** The prompt stage with the request code field was on the page. */
@@ -908,6 +911,27 @@ class Release {
   }
 }
 
+const updaterToken = (): string => readFileSync(UPDATER_TOKEN_FILE, "utf8").trim();
+
+/** One call of the authentik API with the view token. It returns the status and the parsed body. */
+async function asUpdater(method: string, path: string, body?: unknown): Promise<{ status: number; json: JsonObject }> {
+  const response = await fetch(`${AUTHENTIK}/api/v3${path}`, {
+    method,
+    headers: { authorization: `Bearer ${updaterToken()}`, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  let json: JsonObject = {};
+
+  try {
+    json = text ? (JSON.parse(text) as JsonObject) : {};
+  } catch {
+    // not JSON: the status is what counts
+  }
+
+  return { status: response.status, json };
+}
+
 /**
  * The agent side of the blueprint update, as the agent would run it: `applyBlueprint` in this process, with the real
  * disk, against the folder that the authentik containers mount, and with the view token that the setup wrote.
@@ -951,35 +975,8 @@ class BlueprintRig {
     });
   }
 
-  get file(): string {
-    return join(BLUEPRINT_DIR, BLUEPRINT_FILE);
-  }
-
   get prevText(): string {
     return readFileSync(this.prev, "utf8");
-  }
-
-  get token(): string {
-    return readFileSync(UPDATER_TOKEN_FILE, "utf8").trim();
-  }
-
-  /** One call of the authentik API with the view token. It returns the status and the parsed body. */
-  async asUpdater(method: string, path: string, body?: unknown): Promise<{ status: number; json: JsonObject }> {
-    const response = await fetch(`${AUTHENTIK}/api/v3${path}`, {
-      method,
-      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    let json: JsonObject = {};
-
-    try {
-      json = text ? (JSON.parse(text) as JsonObject) : {};
-    } catch {
-      // not JSON: the status is what counts
-    }
-
-    return { status: response.status, json };
   }
 }
 
@@ -1017,31 +1014,31 @@ async function instanceCase(rig: BlueprintRig): Promise<void> {
   );
   const mode = statSync(UPDATER_TOKEN_FILE).mode & 0o777;
   expect(mode === 0o600, `the token file has mode ${mode.toString(8)}, not 600`);
-  expect(rig.token.length > 20, "the token file holds no token");
+  expect(updaterToken().length > 20, "the token file holds no token");
   const text = rig.setupOutput;
   expect(text.includes("[authentik_blueprint]"), "the setup printed no [authentik_blueprint] settings");
-  expect(!text.includes(rig.token), "the setup printed the updater token although it wrote the file");
+  expect(!text.includes(updaterToken()), "the setup printed the updater token although it wrote the file");
 }
 
 /** The view token reads the sudo objects. It cannot write, and it cannot see the provider. */
-async function viewTokenCase(rig: BlueprintRig): Promise<void> {
+async function viewTokenCase(): Promise<void> {
   const [instance] = await releaseInstances();
-  const read = await rig.asUpdater("GET", `/managed/blueprints/${String(instance.pk)}/`);
+  const read = await asUpdater("GET", `/managed/blueprints/${String(instance.pk)}/`);
   expect(read.status === 200, `the token read of the instance gave HTTP ${read.status}`);
-  const write = await rig.asUpdater("PATCH", `/managed/blueprints/${String(instance.pk)}/`, { enabled: false });
+  const write = await asUpdater("PATCH", `/managed/blueprints/${String(instance.pk)}/`, { enabled: false });
   expect(write.status === 403, `the token write of the instance gave HTTP ${write.status}, not 403`);
-  const bindings = await rig.asUpdater("GET", "/flows/bindings/?page_size=200");
+  const bindings = await asUpdater("GET", "/flows/bindings/?page_size=200");
   expect(
     bindings.status === 200 && Array.isArray(bindings.json.results) && bindings.json.results.length >= 2,
     `the token sees ${bindings.status} / ${JSON.stringify(bindings.json).slice(0, 120)} of the stage bindings`,
   );
-  const providers = await rig.asUpdater("GET", "/providers/oauth2/?page_size=200");
+  const providers = await asUpdater("GET", "/providers/oauth2/?page_size=200");
   const visible = Array.isArray(providers.json.results) ? providers.json.results.length : 0;
   expect(providers.status !== 200 || visible === 0, `the token lists ${visible} OAuth2 provider(s)`);
   const sudoProvider = (await api("GET", "/providers/oauth2/?page_size=200")).results as JsonObject[];
   const mine = sudoProvider.find((item) => item.name === sudoNames(DEFAULTS.sudoSlug).provider);
   expect(mine !== undefined, "the sudo provider was not found with the bootstrap token");
-  const one = await rig.asUpdater("GET", `/providers/oauth2/${String(mine?.pk)}/`);
+  const one = await asUpdater("GET", `/providers/oauth2/${String(mine?.pk)}/`);
   expect(one.status === 403 || one.status === 404, `the token read of the provider gave HTTP ${one.status}`);
 }
 
@@ -1071,9 +1068,9 @@ async function changedExpressionCase(rig: BlueprintRig): Promise<void> {
   const changed = Release.withShowComment(marker);
   const result = await rig.apply(changed, 120 * SECONDS);
   expect(result.status === "updated", `applyBlueprint gave ${JSON.stringify(result)}`);
-  expect(readFileSync(rig.file, "utf8") === changed.yamlText, "the file in the folder is not the new release");
+  expect(readFileSync(BLUEPRINT_PATH, "utf8") === changed.yamlText, "the file in the folder is not the new release");
   expect(rig.prevText === rig.release.yamlText, "the .prev file does not hold the old release");
-  expect((statSync(rig.file).mode & 0o777) === 0o644, "the blueprint file is not mode 644");
+  expect((statSync(BLUEPRINT_PATH).mode & 0o777) === 0o644, "the blueprint file is not mode 644");
   const prompt = await api("GET", `/stages/prompt/prompts/?field_key=sudo_display`);
   const found = (prompt.results as JsonObject[]).find((item) => item.field_key === "sudo_display");
   expect(String(found?.initial_value).endsWith(`# ${marker}`), "authentik does not hold the new show expression");
@@ -1096,7 +1093,7 @@ const blueprintCases = (rig: BlueprintRig): Case[] => [
   },
   {
     name: "the updater token can view the sudo objects, but it cannot write, and it cannot see the provider",
-    body: () => viewTokenCase(rig),
+    body: viewTokenCase,
     gated: false,
   },
   {
@@ -1615,7 +1612,7 @@ async function main(): Promise<number> {
   console.log(`-- starting authentik on ${AUTHENTIK} and the node (project ${PROJECT})`);
   stackStarted = true;
   await compose(["up", "-d"]);
-  const node = new TestNode();
+  const node = testNode;
   await Promise.all([
     waitForAuthentik(),
     must(["go", "-C", "elevate", "build", "-trimpath", "-o", helper, "."], { CGO_ENABLED: "0" }),

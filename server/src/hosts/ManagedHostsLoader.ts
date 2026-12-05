@@ -28,6 +28,14 @@ function isStoredHost(value: unknown): value is StoredHost {
 
 const messageOf = (error: unknown) => (error as Error).message;
 
+async function readPin(pinFile: string, id: string): Promise<string> {
+  try {
+    return await readFile(pinFile, "utf8");
+  } catch (error) {
+    throw new Error(`cannot read ${pinFile} for managed host ${id}: ${messageOf(error)}`);
+  }
+}
+
 /**
  * Reads the managed hosts of the hub from `<stateDir>/managed-hosts.json` and their pinned certificates from
  * `<stateDir>/pins/<id>.pem`. A file that is not valid stops the start of the hub with a message that says what to do.
@@ -93,19 +101,11 @@ export class ManagedHostsLoader {
       id: stored.id,
       name: stored.name,
       url: stored.url,
-      ca: await this.readPin(pinFile, stored.id),
+      ca: await readPin(pinFile, stored.id),
       ...(typeof stored.server_name === "string" && stored.server_name ? { serverName: stored.server_name } : {}),
       auth: { type: "hub_key" },
     };
     return { host, client: this.clientFor(host, pinFile), source: "managed" };
-  }
-
-  private async readPin(pinFile: string, id: string): Promise<string> {
-    try {
-      return await readFile(pinFile, "utf8");
-    } catch (error) {
-      throw new Error(`cannot read ${pinFile} for managed host ${id}: ${messageOf(error)}`);
-    }
   }
 
   private clientFor(host: HostConfig, pinFile: string): HostClient {

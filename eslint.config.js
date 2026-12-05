@@ -180,6 +180,15 @@ export default tseslint.config(
   },
   // Rules of issue #145.
   { rules: { eqeqeq: ["error", "always"] } },
+  {
+    files: ["**/*.ts"],
+    rules: {
+      "@typescript-eslint/class-methods-use-this": [
+        "error",
+        { ignoreOverrideMethods: true, ignoreClassesThatImplementAnInterface: true },
+      ],
+    },
+  },
   // A describe block is long by design.
   { files: ["**/test/**", "**/*.test.ts", "**/*Harness.svelte"], rules: { "max-lines-per-function": "off" } },
   // The config files are plain JavaScript, outside any tsconfig, so they get no type-aware rules.

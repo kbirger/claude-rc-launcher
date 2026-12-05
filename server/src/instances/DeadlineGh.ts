@@ -8,6 +8,19 @@ const GH_TIMEOUT_MS = 60 * 1000;
 /** The whole repo list must answer before the hub gives up on the request (120 s). */
 const REPO_LIST_DEADLINE_MS = 100 * 1000;
 
+/** The output of a `gh` run, or the error that says why it failed. */
+function ghOutput(cmd: string, runResult: { code: number; stdout: string; stderr: string }): string {
+  if (runResult.code === 127) throw new HttpError(500, `${missingTool(cmd, runResult.stderr, "gh")} is not installed`);
+
+  if (runResult.code === 4 || runResult.stderr.includes("gh auth login")) {
+    throw new HttpError(409, "GitHub login required", { code: "github-login-required" });
+  }
+
+  if (runResult.code !== 0)
+    throw new HttpError(502, `gh failed: ${firstLine(runResult.stderr) || `exit ${runResult.code}`}`);
+  return runResult.stdout;
+}
+
 /** Runs `gh` as one identity and refuses to start a call after the deadline of the whole list. */
 export class DeadlineGh {
   private readonly deadline: number;
@@ -46,19 +59,6 @@ export class DeadlineGh {
       throw new HttpError(504, "gh timed out");
     }
 
-    return this.output(harness.cmd, runResult);
-  }
-
-  private output(cmd: string, runResult: { code: number; stdout: string; stderr: string }): string {
-    if (runResult.code === 127)
-      throw new HttpError(500, `${missingTool(cmd, runResult.stderr, "gh")} is not installed`);
-
-    if (runResult.code === 4 || runResult.stderr.includes("gh auth login")) {
-      throw new HttpError(409, "GitHub login required", { code: "github-login-required" });
-    }
-
-    if (runResult.code !== 0)
-      throw new HttpError(502, `gh failed: ${firstLine(runResult.stderr) || `exit ${runResult.code}`}`);
-    return runResult.stdout;
+    return ghOutput(harness.cmd, runResult);
   }
 }

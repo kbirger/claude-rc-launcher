@@ -75,13 +75,18 @@ function parseControlLine(line: string): Record<string, unknown> {
   throw new ExitError(text, 1);
 }
 
+/** Takes the place of a promise callback until the promise gives the real one. */
+function notWaiting(): void {
+  // nothing to settle yet
+}
+
 /** The answer of the `sudo` op: two lines. The first goes to `onFirst`, and the second is the result. */
 class TwoLineAnswer {
   readonly done: Promise<Record<string, unknown>>;
   private buffer = "";
   private seen = 0;
-  private settle: (value: Record<string, unknown>) => void = () => {};
-  private reject: (error: Error) => void = () => {};
+  private settle: (value: Record<string, unknown>) => void = notWaiting;
+  private reject: (error: Error) => void = notWaiting;
 
   constructor(private readonly onFirst: (first: Record<string, unknown>) => void) {
     this.done = new Promise<Record<string, unknown>>((resolve, reject) => {

@@ -31,6 +31,21 @@ function safeEqual(left: string, right: string): boolean {
   return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 
+/** Reads the state cookie. A missing or damaged cookie gives undefined. */
+export function parseSavedState(raw: string | false | undefined): SavedLoginState | undefined {
+  let saved: { state?: unknown; codeVerifier?: unknown } = {};
+
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : undefined;
+    if (isObject(parsed)) saved = parsed;
+  } catch {
+    /* treated as missing */
+  }
+
+  if (typeof saved.state !== "string" || typeof saved.codeVerifier !== "string") return undefined;
+  return { state: saved.state, codeVerifier: saved.codeVerifier };
+}
+
 /** The login steps with the identity provider: start a login, finish it from the callback, and end the session. */
 export class OidcLoginFlow {
   private readonly redirectUri: string;
@@ -60,21 +75,6 @@ export class OidcLoginFlow {
       console.error("OIDC discovery/authorization setup failed:", caught);
       return undefined;
     }
-  }
-
-  /** Reads the state cookie. A missing or damaged cookie gives undefined. */
-  parseSavedState(raw: string | false | undefined): SavedLoginState | undefined {
-    let saved: { state?: unknown; codeVerifier?: unknown } = {};
-
-    try {
-      const parsed: unknown = raw ? JSON.parse(raw) : undefined;
-      if (isObject(parsed)) saved = parsed;
-    } catch {
-      /* treated as missing */
-    }
-
-    if (typeof saved.state !== "string" || typeof saved.codeVerifier !== "string") return undefined;
-    return { state: saved.state, codeVerifier: saved.codeVerifier };
   }
 
   /** Finishes a login. `callbackSearch` is the query string of the callback request. */

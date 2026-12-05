@@ -51,6 +51,58 @@ interface CloneTask {
 
 const isSameInode = (info: Stats, adopted: AdoptedDir) => info.dev === adopted.dev && info.ino === adopted.ino;
 
+async function createFolder(target: string): Promise<void> {
+  try {
+    await mkdir(target);
+  } catch (caught) {
+    if ((caught as NodeJS.ErrnoException).code === "EEXIST") throw new HttpError(409, "already exists");
+    console.error("cannot create clone folder:", caught);
+    throw new HttpError(400, "cannot create directory");
+  }
+}
+
+async function isStillTheFolder(target: string, adopted: AdoptedDir | undefined): Promise<boolean> {
+  try {
+    const info = await lstat(target);
+    if (!info.isDirectory() || info.isSymbolicLink()) return false;
+    if (adopted) return isSameInode(info, adopted);
+    const uid = process.getuid?.();
+    return uid === undefined || info.uid === uid;
+  } catch {
+    return false;
+  }
+}
+
+function cloneFailure(runResult: RunResult): HttpError {
+  // A private repo with no usable login: git wanted to ask for a user name.
+  if (/could not read Username|terminal prompts disabled/i.test(runResult.stderr))
+    return new HttpError(400, LOGIN_REQUIRED);
+
+  const lines = runResult.stderr
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const first = lines.find((line) => /^(fatal|error):/i.test(line)) ?? lines.at(-1) ?? `exit ${runResult.code}`;
+  return new HttpError(400, `clone failed: ${first}`);
+}
+
+function checkResult(cmd: string, runResult: RunResult): void {
+  if (runResult.timedOut) throw new HttpError(504, "clone timed out");
+
+  if (runResult.code === 127) {
+    throw new HttpError(400, `${missingTool(cmd, runResult.stderr, "git")} is not installed`);
+  }
+
+  if (runResult.code !== 0) throw cloneFailure(runResult);
+}
+
+// Trust only the folder this job created: the user can swap it for a symlink while git runs.
+async function isUnchanged(task: CloneTask, real: string): Promise<boolean> {
+  if (real !== task.target) return false;
+  const info = await lstat(task.target);
+  return info.isDirectory() && !info.isSymbolicLink() && (!task.adopted || isSameInode(info, task.adopted));
+}
+
 /** The clone jobs of a node: it makes the folder, hands it to the user, runs `git clone` and keeps the result for a while. */
 export class CloneJobs {
   private readonly jobs = new Map<string, CloneJob>();
@@ -81,7 +133,7 @@ export class CloneJobs {
     const identity = await this.deps.identityFor(input.user);
     const resolved = await resolveChecked(input.parent, this.deps.cfg.roots);
     const target = join(resolved, ref.dirName);
-    await this.createFolder(target);
+    await createFolder(target);
     this.active.add(target);
     const adopted = await this.claimFolder(identity, target);
     const jobId = crypto.randomUUID().replaceAll("-", "");
@@ -89,16 +141,6 @@ export class CloneJobs {
     this.jobs.set(jobId, job);
     this.track(jobId, job, { identity, user: input.user, ref, target, adopted });
     return { id: jobId, path: target };
-  }
-
-  private async createFolder(target: string): Promise<void> {
-    try {
-      await mkdir(target);
-    } catch (caught) {
-      if ((caught as NodeJS.ErrnoException).code === "EEXIST") throw new HttpError(409, "already exists");
-      console.error("cannot create clone folder:", caught);
-      throw new HttpError(400, "cannot create directory");
-    }
   }
 
   // Only an empty folder is removed here: git has not run yet.
@@ -113,7 +155,7 @@ export class CloneJobs {
   private async claimFolder(identity: Identity, target: string): Promise<AdoptedDir | undefined> {
     const adopted = await this.adoptOwner(identity, target);
     // A second check by path before git runs: the path must still name that folder.
-    if (!(await this.isStillTheFolder(target, adopted))) await this.refuse(target, "clone folder changed");
+    if (!(await isStillTheFolder(target, adopted))) await this.refuse(target, "clone folder changed");
     return adopted;
   }
 
@@ -128,18 +170,6 @@ export class CloneJobs {
     } catch (error) {
       if (error instanceof DirChanged) return this.refuse(target, "clone folder changed", error);
       return this.refuse(target, "cannot set directory owner", error);
-    }
-  }
-
-  private async isStillTheFolder(target: string, adopted: AdoptedDir | undefined): Promise<boolean> {
-    try {
-      const info = await lstat(target);
-      if (!info.isDirectory() || info.isSymbolicLink()) return false;
-      if (adopted) return isSameInode(info, adopted);
-      const uid = process.getuid?.();
-      return uid === undefined || info.uid === uid;
-    } catch {
-      return false;
     }
   }
 
@@ -185,34 +215,11 @@ export class CloneJobs {
       env: harness.env,
       timeoutMs: CLONE_TIMEOUT_MS,
     });
-    this.checkResult(harness.cmd, runResult);
+    checkResult(harness.cmd, runResult);
     const real = await realpath(task.target);
     await resolveChecked(real, this.deps.cfg.roots);
     await this.trust(task, real);
     return real;
-  }
-
-  private checkResult(cmd: string, runResult: RunResult): void {
-    if (runResult.timedOut) throw new HttpError(504, "clone timed out");
-
-    if (runResult.code === 127) {
-      throw new HttpError(400, `${missingTool(cmd, runResult.stderr, "git")} is not installed`);
-    }
-
-    if (runResult.code !== 0) throw this.failure(runResult);
-  }
-
-  private failure(runResult: RunResult): HttpError {
-    // A private repo with no usable login: git wanted to ask for a user name.
-    if (/could not read Username|terminal prompts disabled/i.test(runResult.stderr))
-      return new HttpError(400, LOGIN_REQUIRED);
-
-    const lines = runResult.stderr
-      .split("\n")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    const first = lines.find((line) => /^(fatal|error):/i.test(line)) ?? lines.at(-1) ?? `exit ${runResult.code}`;
-    return new HttpError(400, `clone failed: ${first}`);
   }
 
   // Before the job is done, so the client never starts an instance ahead of the trust. A failure leaves the normal trust question.
@@ -232,7 +239,7 @@ export class CloneJobs {
     let timer: unknown;
 
     try {
-      if (!(await this.isUnchanged(task, real).catch(() => false))) throw new Error("folder changed");
+      if (!(await isUnchanged(task, real).catch(() => false))) throw new Error("folder changed");
       const limit = new Promise<never>((_unused, reject) => {
         timer = clock.setTimeout(() => {
           reject(new Error("timed out"));
@@ -242,12 +249,5 @@ export class CloneJobs {
     } finally {
       if (timer !== undefined) clock.clearTimeout(timer);
     }
-  }
-
-  // Trust only the folder this job created: the user can swap it for a symlink while git runs.
-  private async isUnchanged(task: CloneTask, real: string): Promise<boolean> {
-    if (real !== task.target) return false;
-    const info = await lstat(task.target);
-    return info.isDirectory() && !info.isSymbolicLink() && (!task.adopted || isSameInode(info, task.adopted));
   }
 }

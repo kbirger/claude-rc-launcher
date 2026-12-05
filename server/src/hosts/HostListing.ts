@@ -64,6 +64,40 @@ function staleness(
   return { stale: isStale(version, target) || isStale(clientVersion, target), target };
 }
 
+/** The entry of a node that answered with its `/node` body. */
+function okInfo(entry: HostEntry, body: unknown, hubTarget: string | undefined): HostInfo {
+  const version = isObject(body) && typeof body.version === "string" ? body.version : undefined;
+  const clientVersion = clientVersionOf(body);
+  const platform = platformOf(body);
+  const definition = definitionOf(body);
+  return {
+    id: entry.host.id,
+    name: entry.host.name,
+    status: "ok",
+    source: entry.source,
+    ...(version !== undefined ? { version } : {}),
+    ...(clientVersion !== undefined ? { clientVersion } : {}),
+    ...(noClientOf(body) ? { noClient: true as const } : {}),
+    ...(platform ? { platform } : {}),
+    ...(definition ? { definition } : {}),
+    ...staleness(hubTarget, version, clientVersion),
+  };
+}
+
+/** The entry of a node whose call failed. */
+function failedInfo(entry: HostEntry, error: unknown): HostInfo {
+  const base = { id: entry.host.id, name: entry.host.name };
+  if (!(error instanceof HostError))
+    return { ...base, status: "error", error: "bad response", source: entry.source, stale: false };
+  return {
+    ...base,
+    status: OFFLINE.includes(error.reason) ? "offline" : "error",
+    error: error.reason,
+    source: entry.source,
+    stale: false,
+  };
+}
+
 export interface HostListingDeps {
   cfg: Config;
   local: Hono;
@@ -109,43 +143,11 @@ export class HostListing {
 
     try {
       const reply = await client.call("GET", "/api/node", { timeoutMs: this.deps.probeTimeoutMs });
-      if (reply.status === 200) return this.okInfo(entry, reply.body, hubTarget);
+      if (reply.status === 200) return okInfo(entry, reply.body, hubTarget);
       return { id: hostConfig.id, name: hostConfig.name, status: "error", error: "bad response", source, stale: false };
     } catch (error) {
-      return this.failedInfo(entry, error);
+      return failedInfo(entry, error);
     }
-  }
-
-  private okInfo(entry: HostEntry, body: unknown, hubTarget: string | undefined): HostInfo {
-    const version = isObject(body) && typeof body.version === "string" ? body.version : undefined;
-    const clientVersion = clientVersionOf(body);
-    const platform = platformOf(body);
-    const definition = definitionOf(body);
-    return {
-      id: entry.host.id,
-      name: entry.host.name,
-      status: "ok",
-      source: entry.source,
-      ...(version !== undefined ? { version } : {}),
-      ...(clientVersion !== undefined ? { clientVersion } : {}),
-      ...(noClientOf(body) ? { noClient: true as const } : {}),
-      ...(platform ? { platform } : {}),
-      ...(definition ? { definition } : {}),
-      ...staleness(hubTarget, version, clientVersion),
-    };
-  }
-
-  private failedInfo(entry: HostEntry, error: unknown): HostInfo {
-    const base = { id: entry.host.id, name: entry.host.name };
-    if (!(error instanceof HostError))
-      return { ...base, status: "error", error: "bad response", source: entry.source, stale: false };
-    return {
-      ...base,
-      status: OFFLINE.includes(error.reason) ? "offline" : "error",
-      error: error.reason,
-      source: entry.source,
-      stale: false,
-    };
   }
 
   private async localInfo(cachedLatest: LatestRelease | undefined): Promise<HostInfo> {

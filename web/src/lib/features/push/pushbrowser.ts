@@ -30,6 +30,18 @@ export class NotificationsNotAllowed extends Error {
 
 const registration = () => navigator.serviceWorker.ready;
 
+/** The subscription of the browser, or null. */
+export async function currentSubscription(): Promise<PushSubscription | null> {
+  const item = await registration();
+  return item.pushManager.getSubscription();
+}
+
+async function askPermission() {
+  if (Notification.permission === "granted") return;
+  const answer = await Notification.requestPermission();
+  if (answer !== "granted") throw new NotificationsNotAllowed(answer === "denied");
+}
+
 /** The calls to the browser and to the hub that turn the push subscription of this browser on and off. */
 export class PushSubscriber {
   readonly #api: PushApi;
@@ -38,19 +50,13 @@ export class PushSubscriber {
     this.#api = api;
   }
 
-  /** The subscription of the browser, or null. */
-  async current(): Promise<PushSubscription | null> {
-    const item = await registration();
-    return item.pushManager.getSubscription();
-  }
-
   /** The hub can have lost this device (device cap, a move to another user, a deleted file, a new key). Register it again. */
   register(subscription: PushSubscription): Promise<unknown> {
     return this.#api.subscribe(subscription.toJSON());
   }
 
   async turnOn() {
-    await this.#askPermission();
+    await askPermission();
     const { key } = await this.#api.getKey();
     const item = await registration();
     const subscription = await item.pushManager.subscribe({
@@ -68,7 +74,7 @@ export class PushSubscriber {
   }
 
   async turnOff() {
-    const subscription = await this.current();
+    const subscription = await currentSubscription();
     if (!subscription) return;
     const { endpoint } = subscription;
     // The hub first: when it fails, the browser keeps its subscription and the switch stays on.
@@ -77,11 +83,5 @@ export class PushSubscriber {
       if (!(error instanceof Error && "status" in error && error.status === 404)) throw error;
     });
     await subscription.unsubscribe();
-  }
-
-  async #askPermission() {
-    if (Notification.permission === "granted") return;
-    const answer = await Notification.requestPermission();
-    if (answer !== "granted") throw new NotificationsNotAllowed(answer === "denied");
   }
 }

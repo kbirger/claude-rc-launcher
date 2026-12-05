@@ -18,6 +18,17 @@ export interface NodeServiceOptions {
   definition?: (() => DefinitionStatus | undefined) | undefined;
 }
 
+async function runUpdate(update: Updater, release: UpdateRelease): Promise<UpdateReport> {
+  try {
+    return await update.run(release);
+  } catch (caught) {
+    if (caught instanceof UpdateRefused) throw new HttpError(caught.status, caught.message);
+    console.error(caught);
+    // On purpose the message goes back to the caller: an authenticated admin needs the reason in the update report.
+    throw new HttpError(500, caught instanceof Error ? caught.message : String(caught));
+  }
+}
+
 /** What a node says about itself, and the update of the node. The hub asks both of each node. */
 export class NodeService {
   constructor(private readonly options: NodeServiceOptions) {}
@@ -43,7 +54,7 @@ export class NodeService {
   async update(release: UpdateRelease): Promise<UpdateReport> {
     const { update, clientVersions } = this.options;
     if (!update) throw new HttpError(501, "update is not available on this host");
-    const report = await this.run(update, release);
+    const report = await runUpdate(update, release);
     if (changedClientFiles(report)) clientVersions?.reset?.();
     return report;
   }
@@ -54,17 +65,6 @@ export class NodeService {
     } catch (caught) {
       console.error(`client versions failed: ${caught instanceof Error ? caught.message : String(caught)}`);
       return undefined;
-    }
-  }
-
-  private async run(update: Updater, release: UpdateRelease): Promise<UpdateReport> {
-    try {
-      return await update.run(release);
-    } catch (caught) {
-      if (caught instanceof UpdateRefused) throw new HttpError(caught.status, caught.message);
-      console.error(caught);
-      // On purpose the message goes back to the caller: an authenticated admin needs the reason in the update report.
-      throw new HttpError(500, caught instanceof Error ? caught.message : String(caught));
     }
   }
 }
