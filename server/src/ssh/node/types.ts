@@ -56,15 +56,15 @@ export interface NodeSshOptions {
   /** One line for each failure. Default: `console.error`. */
   log?: (line: string) => void;
   /**
-   * Puts the `ssh-access` skill into the home of a user. Default: `ensureSkill` with the real runner. Under test it has
-   * no default, because the default writes into a real home. `skillContent` names its version, for tests.
+   * Puts the `ssh-access` skill into the home of a user. Default: `ensureSkill` with the real runner. `skillContent`
+   * names its version, for tests.
    */
   deploySkill?: (user: SkillUser, dir?: string) => Promise<SkillResult>;
   /** The text of the skill. A change makes the node deploy it again. Default: the skill of the launcher. */
   skillContent?: () => string;
   /**
    * Linux only: the sshd drop-in, for the check at start and before a managed install. Default: the sshd of the
-   * machine. Under test it has no default: the start does not check, and the managed routes refuse the check.
+   * machine.
    */
   sshd?: SshdDropin;
   /** Linux only: runs a provisioning script. Default: the real runner. */

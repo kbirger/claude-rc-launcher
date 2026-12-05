@@ -1,7 +1,10 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { Config } from "../../../src/config/parse";
+import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import { linuxDriver } from "../../../src/platform/linux";
+import { realLinuxSshParts } from "../../../src/platform/linux/wiring";
 import { HostPlatform } from "../../../src/shared/HostPlatform";
+import type { NodeSshOptions } from "../../../src/ssh";
 
 const cfg = {
   mode: "node",
@@ -16,6 +19,22 @@ const cfg = {
   roots: ["/srv"],
   unitDir: "/tmp/none",
 } as unknown as Config;
+
+describe("realLinuxSshParts", () => {
+  const options = (extra: Partial<NodeSshOptions>) =>
+    ({ cfg: { scope: "user" } as Config, events: new NodeEvents(), ...extra }) as NodeSshOptions;
+
+  test("without values it gives the live folder of the machine", () => {
+    expect(realLinuxSshParts(options({})).dir).toBe("/run/claude-rc-ssh");
+  });
+
+  test("a given folder and deployer win", () => {
+    const deploySkill = () => Promise.resolve("unchanged" as const);
+    const parts = realLinuxSshParts(options({ dir: "/tmp/other", deploySkill }));
+    expect(parts.dir).toBe("/tmp/other");
+    expect(parts.deploySkill).toBe(deploySkill);
+  });
+});
 
 describe("linuxDriver", () => {
   test("a host without procfs, such as macOS, has no background platform", () => {

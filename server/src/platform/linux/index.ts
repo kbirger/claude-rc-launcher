@@ -11,9 +11,9 @@ import { withDirOwner } from "./asuser";
 import { LinuxBackground } from "./LinuxBackground";
 import { LinuxInstances } from "./LinuxInstances";
 import { resolveDirOwner } from "./owner";
-import { createLinuxSsh } from "./ssh";
 import { clientsOf, createServiceUpdater } from "./update";
 import { realUpdateEnv } from "./updateenv";
+import { createLinuxSsh } from "./wiring";
 
 export { LINUX_CONFIG_DEFAULTS } from "./config";
 export { elevateMain } from "./elevatecommand";
