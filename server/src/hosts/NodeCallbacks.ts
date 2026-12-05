@@ -29,65 +29,65 @@ export interface NodeWatcherCallbacks {
   onRemoved?(host: string): void;
 }
 
+function safely(call: () => void): void {
+  try {
+    call();
+  } catch {
+    // a failing callback must not end a watcher
+  }
+}
+
 /** Calls the callbacks of the hub. A callback that throws must not end a watcher, so each call swallows its error. */
 export class NodeCallbacks {
   constructor(private readonly target: NodeWatcherCallbacks) {}
 
   presence(entry: Presence): void {
-    this.safely(() => {
+    safely(() => {
       this.target.onPresence(entry);
     });
   }
 
   online(host: string): void {
-    this.safely(() => {
+    safely(() => {
       this.target.onOnline?.(host);
     });
   }
 
   offline(host: string): void {
-    this.safely(() => {
+    safely(() => {
       this.target.onOffline?.(host);
     });
   }
 
   removed(host: string): void {
-    this.safely(() => {
+    safely(() => {
       this.target.onRemoved?.(host);
     });
   }
 
   step(host: string, stepEvent: StepEvent): void {
-    this.safely(() => {
+    safely(() => {
       this.target.onStep(host, stepEvent);
     });
   }
 
   sessions(host: string, payload: SessionsPayload): void {
-    this.safely(() => this.target.onSessions?.(host, payload));
+    safely(() => this.target.onSessions?.(host, payload));
   }
 
   instances(host: string, payload: InstancesPayload | undefined): void {
-    this.safely(() => this.target.onInstances?.(host, payload));
+    safely(() => this.target.onInstances?.(host, payload));
   }
 
   ssh(host: string, event: string, data: Record<string, unknown>): void {
-    this.safely(() => {
+    safely(() => {
       this.target.onSsh?.(host, event, data);
     });
   }
 
   sudo(host: string, event: string, data: Record<string, unknown>): void {
-    this.safely(() => {
+    safely(() => {
       this.target.onSudo?.(host, event, data);
     });
-  }
-
-  private safely(call: () => void): void {
-    try {
-      call();
-    } catch {
-      // a failing callback must not end a watcher
-    }
   }
 }

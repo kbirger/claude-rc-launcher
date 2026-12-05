@@ -3,7 +3,7 @@ import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import type { Config } from "../../config";
 import { isSecure, oidcOf, requireUser, SESSION_COOKIE } from "../oidc";
 import type { OidcClient } from "../oidc";
-import { OidcLoginFlow } from "../OidcLoginFlow";
+import { OidcLoginFlow, parseSavedState } from "../OidcLoginFlow";
 import type { UserAuthStrategy } from "../user";
 
 const STATE_COOKIE = "oidc_state";
@@ -36,7 +36,7 @@ function authRoutes(cfg: Config, oidc: OidcClient, now: () => number = Date.now)
   app.get("/callback", async (context) => {
     const raw = await getSignedCookie(context, oidcOf(cfg).sessionSecret, STATE_COOKIE);
     const outcome = await flow.finish(
-      flow.parseSavedState(raw),
+      parseSavedState(raw),
       context.req.query("state"),
       new URL(context.req.url).search,
     );

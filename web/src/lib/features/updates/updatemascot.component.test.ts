@@ -106,14 +106,17 @@ beforeEach(() => {
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
+
+  const ignore = () => {};
+
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(callback: () => void) {
         resized = callback;
       }
-      observe() {}
-      disconnect() {}
+      observe = ignore;
+      disconnect = ignore;
     },
   );
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => recorder as never);

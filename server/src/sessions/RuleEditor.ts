@@ -52,6 +52,14 @@ async function fileFor(request: RuleEditRequest, scope: LayerScope): Promise<Set
   throw new HttpError(404, "settings file not found");
 }
 
+async function writeRule(request: RuleEditRequest, edit: RuleEdit): Promise<Layer> {
+  const file = await fileFor(request, edit.scope);
+
+  if (request.action === "add")
+    return file.addRule({ list: edit.list, raw: edit.rule, expectedHash: edit.expectedHash });
+  return file.removeRule({ list: edit.list, raw: edit.rule, expectedHash: edit.expectedHash ?? "" });
+}
+
 /**
  * Runs the edits of permission rules: checks the body, writes the file, and tells the live session when asked. It writes
  * one audit line for each edit. A SettingsError or HttpError becomes its status with `{ error }`. Any other error is
@@ -72,7 +80,7 @@ export class RuleEditor {
         allowNudge: request.allowNudge,
         remove: request.action === "remove",
       });
-      const layer = await this.write(request, edit);
+      const layer = await writeRule(request, edit);
       status = 200;
       if (request.action !== "add" || !edit.nudge) return { status, body: layer };
       const result = await this.sendNudge(request, edit, layer.path);
@@ -97,14 +105,6 @@ export class RuleEditor {
         }),
       );
     }
-  }
-
-  private async write(request: RuleEditRequest, edit: RuleEdit): Promise<Layer> {
-    const file = await fileFor(request, edit.scope);
-
-    if (request.action === "add")
-      return file.addRule({ list: edit.list, raw: edit.rule, expectedHash: edit.expectedHash });
-    return file.removeRule({ list: edit.list, raw: edit.rule, expectedHash: edit.expectedHash ?? "" });
   }
 
   /** Sends the nudge after a successful add. Any failure, a throw included, is send_failed and never changes the add. */

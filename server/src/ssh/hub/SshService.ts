@@ -204,6 +204,50 @@ function differsFromRequest(now: Maintenance, work: Maintenance): boolean {
   return work.action === "sources" && !sameList(now.fromNodes, work.fromNodes);
 }
 
+/** The commands of an action. `status` runs after the action as a check. `uninstall` removes the script, so none. */
+function stepsOf(work: Maintenance): Step[] {
+  const sources = (list: string[]): Step => ({
+    command: { kind: "sources", list },
+    check: (answer) => answer.kind === "sources" && sameList(answer.list, list),
+    wrong: "the script did not store the new list",
+  });
+  const status = (list: string[]): Step => ({
+    command: { kind: "status" },
+    check: (answer) => answer.kind === "status" && answer.present && sameList(answer.list, list),
+    wrong: "the key line on the target does not hold the list after the run",
+  });
+
+  if (work.action === "uninstall")
+    return [
+      {
+        command: { kind: "uninstall" },
+        check: (answer) => answer.kind === "uninstall",
+        wrong: "the script did not remove the key lines",
+      },
+    ];
+  if (work.action === "sources") return [sources(work.toSources ?? []), status(work.toSources ?? [])];
+  return [
+    sources(work.fromSources),
+    {
+      command: { kind: "on" },
+      check: (answer) => answer.kind === "on" && sameList(answer.list, work.fromSources),
+      wrong: "the script did not put the key line back",
+    },
+    status(work.fromSources),
+  ];
+}
+
+/** A failed outcome. The fixed sentences come first, because the detail is cut to 200 characters. */
+function failedOutcome(why: string, changed: boolean, restored?: Restore): Outcome {
+  const parts = [
+    ...(changed ? [CHANGED_TEXT] : []),
+    ...(restored?.attempted && !restored.ok ? [RESTORE_FAILED_TEXT] : []),
+    why,
+    ...(restored?.error ? [`the restore: ${restored.error}`] : []),
+  ];
+  return { result: "failed", detail: parts.join(". "), changed };
+}
+
 export class SshService {
   private readonly planner: MaintenancePlanner;
 
@@ -509,39 +553,6 @@ export class SshService {
     }
   }
 
-  /** The commands of an action. `status` runs after the action as a check. `uninstall` removes the script, so none. */
-  private stepsOf(work: Maintenance): Step[] {
-    const sources = (list: string[]): Step => ({
-      command: { kind: "sources", list },
-      check: (answer) => answer.kind === "sources" && sameList(answer.list, list),
-      wrong: "the script did not store the new list",
-    });
-    const status = (list: string[]): Step => ({
-      command: { kind: "status" },
-      check: (answer) => answer.kind === "status" && answer.present && sameList(answer.list, list),
-      wrong: "the key line on the target does not hold the list after the run",
-    });
-
-    if (work.action === "uninstall")
-      return [
-        {
-          command: { kind: "uninstall" },
-          check: (answer) => answer.kind === "uninstall",
-          wrong: "the script did not remove the key lines",
-        },
-      ];
-    if (work.action === "sources") return [sources(work.toSources ?? []), status(work.toSources ?? [])];
-    return [
-      sources(work.fromSources),
-      {
-        command: { kind: "on" },
-        check: (answer) => answer.kind === "on" && sameList(answer.list, work.fromSources),
-        wrong: "the script did not put the key line back",
-      },
-      status(work.fromSources),
-    ];
-  }
-
   /**
    * Runs the steps of an active maintenance grant, one `ssh` child process each, then `commit`, and ends the grant.
    * Before each step the grant must still be active: a grant that ended (an expiry, a revoke) records `failed`, skips
@@ -569,7 +580,7 @@ export class SshService {
           commitError = { error };
           this.maintenanceNote(grant, `event=commit-failed error=${errorKind(error)}`);
           const restored = await this.restore(grant, config);
-          outcome = this.failure(`the change was not stored: ${message(error)}`, !restored.ok, restored);
+          outcome = failedOutcome(`the change was not stored: ${message(error)}`, !restored.ok, restored);
         }
       }
     } finally {
@@ -617,9 +628,9 @@ export class SshService {
     // A step that changes the target finished: a failure after it leaves the target changed, unless the restore works.
     let changed = false;
 
-    for (const step of this.stepsOf(work)) {
+    for (const step of stepsOf(work)) {
       if (this.deps.grants.get(grant.id)?.state !== "active")
-        return this.failure("the grant ended before the run was over", changed);
+        return failedOutcome("the grant ended before the run was over", changed);
 
       // From here the target can change: a revoke or an expiry is no longer the same as a deny.
       this.markStarted(grant.id);
@@ -646,7 +657,7 @@ export class SshService {
     const refused = run.answer === undefined && run.code !== undefined && NOTHING_WRITTEN_CODES.has(run.code);
     const maybe = changed || (step.command.kind !== "status" && !refused);
     const restored = await this.restore(grant, config);
-    return this.failure(why, restored.attempted ? !restored.ok && maybe : maybe, restored);
+    return failedOutcome(why, restored.attempted ? !restored.ok && maybe : maybe, restored);
   }
 
   private markStarted(grantId: string): void {
@@ -655,17 +666,6 @@ export class SshService {
     } catch (error) {
       this.note(`maintenance grant=${logToken(grantId)} start not recorded failed=${errorKind(error)}`);
     }
-  }
-
-  /** A failed outcome. The fixed sentences come first, because the detail is cut to 200 characters. */
-  private failure(why: string, changed: boolean, restored?: Restore): Outcome {
-    const parts = [
-      ...(changed ? [CHANGED_TEXT] : []),
-      ...(restored?.attempted && !restored.ok ? [RESTORE_FAILED_TEXT] : []),
-      why,
-      ...(restored?.error ? [`the restore: ${restored.error}`] : []),
-    ];
-    return { result: "failed", detail: parts.join(". "), changed };
   }
 
   /** Records the result and ends the grant if it is still active. It never throws. */

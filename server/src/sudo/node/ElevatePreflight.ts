@@ -97,6 +97,33 @@ function groupIds(text: string): Set<string> {
 
 const decode = (data: Uint8Array | undefined): string => (data ? new TextDecoder().decode(data) : "");
 
+/**
+ * Decides whether the include line may be added: `--fix-sudoers`, or a yes to the question of `--interactive`.
+ * Without either it stops, and nothing is changed.
+ */
+export async function approveSudoers(plan: SudoersPlan, options: PreflightOptions, ui: ElevateUi): Promise<void> {
+  if (!plan.needed) return;
+  const activated =
+    plan.activated.length > 0
+      ? ` sudo then also reads these files, which it ignores today: ${plan.activated.join(", ")}.`
+      : "";
+  ui.out(
+    `${SUDOERS_PATH} does not read ${SUDOERS_DIR}, so the sudoers line of the install would have no effect.${activated}`,
+  );
+  if (options.fixSudoers) return;
+
+  if (options.interactive && ui.ask) {
+    const answer = await ui.ask(`Add "${plan.line}" to ${SUDOERS_PATH}? A backup is kept. [y/N] `);
+    if (answer.trim().toLowerCase() === "y") return;
+    throw new ElevateError(`${SUDOERS_PATH} was not changed, so nothing was installed`);
+  }
+
+  throw new ElevateError(
+    `${SUDOERS_PATH} does not read ${SUDOERS_DIR}. Nothing was changed. Pass --fix-sudoers to add "${plan.line}", ` +
+      `pass --interactive to be asked, or add the line yourself with visudo`,
+  );
+}
+
 /** Checks the machine before an install, and adds the include line of /etc/sudoers.d when it is allowed. */
 export class ElevatePreflight {
   constructor(private readonly machine: ElevateMachine) {}
@@ -138,33 +165,6 @@ export class ElevatePreflight {
     const names = (await this.machine.listDir(SUDOERS_DIR)) ?? [];
     const activated = names.filter((name) => !SKIPPED_NAME_RE.test(name)).map((name) => `${SUDOERS_DIR}/${name}`);
     return { needed: true, line, activated };
-  }
-
-  /**
-   * Decides whether the include line may be added: `--fix-sudoers`, or a yes to the question of `--interactive`.
-   * Without either it stops, and nothing is changed.
-   */
-  async approveSudoers(plan: SudoersPlan, options: PreflightOptions, ui: ElevateUi): Promise<void> {
-    if (!plan.needed) return;
-    const activated =
-      plan.activated.length > 0
-        ? ` sudo then also reads these files, which it ignores today: ${plan.activated.join(", ")}.`
-        : "";
-    ui.out(
-      `${SUDOERS_PATH} does not read ${SUDOERS_DIR}, so the sudoers line of the install would have no effect.${activated}`,
-    );
-    if (options.fixSudoers) return;
-
-    if (options.interactive && ui.ask) {
-      const answer = await ui.ask(`Add "${plan.line}" to ${SUDOERS_PATH}? A backup is kept. [y/N] `);
-      if (answer.trim().toLowerCase() === "y") return;
-      throw new ElevateError(`${SUDOERS_PATH} was not changed, so nothing was installed`);
-    }
-
-    throw new ElevateError(
-      `${SUDOERS_PATH} does not read ${SUDOERS_DIR}. Nothing was changed. Pass --fix-sudoers to add "${plan.line}", ` +
-        `pass --interactive to be asked, or add the line yourself with visudo`,
-    );
   }
 
   /**

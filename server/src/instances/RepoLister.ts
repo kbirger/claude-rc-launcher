@@ -75,6 +75,32 @@ function parseRepoList(stdout: string): RepoGroup["repos"] {
   return data.map(parseRepo).sort(byPushTime);
 }
 
+async function orgNames(gh: DeadlineGh): Promise<string[]> {
+  const output = await gh.call(["api", "user/orgs", "--paginate", "--jq", ".[].login"]);
+  return output
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .sort((left, right) => left.toLowerCase().localeCompare(right.toLowerCase()));
+}
+
+function reposOf(gh: DeadlineGh, owner?: string): Promise<RepoGroup["repos"]> {
+  const args = ["repo", "list", "--limit", "200", "--json", "nameWithOwner,isPrivate,pushedAt"];
+  return gh.call(owner ? [...args, "--", owner] : args).then(parseRepoList);
+}
+
+async function orgGroup(gh: DeadlineGh, org: string): Promise<RepoGroup | null> {
+  try {
+    const repos = await reposOf(gh, org);
+    return repos.length ? { owner: org, repos } : null;
+  } catch (caught) {
+    console.error(
+      `repo list for ${org} failed: ${caught instanceof HttpError ? caught.message : firstLine(String(caught))}`,
+    );
+    return null;
+  }
+}
+
 /** The repos that a user can clone: their own and the ones of their organizations, listed with `gh`. */
 export class RepoLister {
   constructor(
@@ -86,39 +112,13 @@ export class RepoLister {
     const gh = new DeadlineGh(this.run, this.now, identity);
     const login = (await gh.call(["api", "user", "--jq", ".login"])).trim();
     if (!login) throw new HttpError(502, UNEXPECTED_OUTPUT);
-    const orgs = await this.orgNames(gh);
-    const own = await this.reposOf(gh);
-    const orgGroups = await mapLimit(orgs, REPO_LIST_PARALLEL, (org) => this.orgGroup(gh, org));
+    const orgs = await orgNames(gh);
+    const own = await reposOf(gh);
+    const orgGroups = await mapLimit(orgs, REPO_LIST_PARALLEL, (org) => orgGroup(gh, org));
     // A skipped org is fine, but a list cut short by the deadline is not: fail instead of a partial answer.
     if (gh.expired) throw new HttpError(504, "gh timed out");
     const groups: RepoGroup[] = [{ owner: login, repos: own }];
     for (const orgGroup of orgGroups) if (orgGroup) groups.push(orgGroup);
     return { groups };
-  }
-
-  private async orgNames(gh: DeadlineGh): Promise<string[]> {
-    const output = await gh.call(["api", "user/orgs", "--paginate", "--jq", ".[].login"]);
-    return output
-      .split("\n")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .sort((left, right) => left.toLowerCase().localeCompare(right.toLowerCase()));
-  }
-
-  private reposOf(gh: DeadlineGh, owner?: string): Promise<RepoGroup["repos"]> {
-    const args = ["repo", "list", "--limit", "200", "--json", "nameWithOwner,isPrivate,pushedAt"];
-    return gh.call(owner ? [...args, "--", owner] : args).then(parseRepoList);
-  }
-
-  private async orgGroup(gh: DeadlineGh, org: string): Promise<RepoGroup | null> {
-    try {
-      const repos = await this.reposOf(gh, org);
-      return repos.length ? { owner: org, repos } : null;
-    } catch (caught) {
-      console.error(
-        `repo list for ${org} failed: ${caught instanceof HttpError ? caught.message : firstLine(String(caught))}`,
-      );
-      return null;
-    }
   }
 }

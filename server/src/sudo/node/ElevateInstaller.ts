@@ -2,7 +2,7 @@ import { jwkFingerprint } from "../../authentik";
 import type { Jwk } from "../../authentik";
 import { VERSION } from "../../shared/version";
 import { downloadAsset, RELEASE_TAG_RE, sha256 } from "../../updates";
-import { ElevatePreflight, readsSudoersDir, SUDOERS_PATH } from "./ElevatePreflight";
+import { approveSudoers, ElevatePreflight, readsSudoersDir, SUDOERS_PATH } from "./ElevatePreflight";
 import { ElevateError } from "./errors";
 
 // The node files of sudo approval: the helper binary, /etc/claude-rc/elevate.json, the state folder of the helper and
@@ -218,6 +218,26 @@ function requireWord(value: string, label: string, max: number): void {
   }
 }
 
+/** The key of the issuer counts only with the fingerprint of the option or a yes of the person. */
+async function confirmKey(fingerprint: string, options: ElevateInstallOptions, ui: ElevateUi): Promise<void> {
+  if (options.keyFingerprint !== undefined) {
+    const given = options.keyFingerprint.trim().toLowerCase();
+
+    if (given !== fingerprint) {
+      throw new ElevateError(`the key fingerprint ${fingerprint} does not match ${given}. Nothing was changed.`);
+    }
+
+    return;
+  }
+
+  if (!options.interactive || !ui.ask) {
+    throw new ElevateError("confirm the key: pass --key-fingerprint or --interactive");
+  }
+
+  const answer = (await ui.ask("Is this the fingerprint that the authentik setup printed? [y/N] ")).trim();
+  if (answer.toLowerCase() !== "y") throw new ElevateError("the key was not confirmed. Nothing was changed.");
+}
+
 /** Writes, removes and checks the node files. */
 export class ElevateInstaller {
   private readonly version: string;
@@ -242,13 +262,13 @@ export class ElevateInstaller {
     const preflight = new ElevatePreflight(this.machine);
     const version = await preflight.checkSystem(checked);
     const plan = await preflight.planSudoers(version);
-    await preflight.approveSudoers(plan, options, ui);
+    await approveSudoers(plan, options, ui);
     const helper = await this.getHelper(options.helperFile);
     ui.out(`helper sha256: ${sha256(helper)}`);
     const key = await this.getKey(checked.issuer, options.keyFile);
     const fingerprint = jwkFingerprint(key);
     ui.out(`sudo key fingerprint: ${fingerprint}`);
-    await this.confirmKey(fingerprint, options, ui);
+    await confirmKey(fingerprint, options, ui);
 
     const backup = await preflight.addInclude(plan);
     if (backup) ui.out(`added "${plan.line}" to /etc/sudoers (the old file is kept as ${backup})`);
@@ -465,25 +485,6 @@ export class ElevateInstaller {
     } catch (error) {
       throw new ElevateError(`cannot read ${url}: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }
-
-  private async confirmKey(fingerprint: string, options: ElevateInstallOptions, ui: ElevateUi): Promise<void> {
-    if (options.keyFingerprint !== undefined) {
-      const given = options.keyFingerprint.trim().toLowerCase();
-
-      if (given !== fingerprint) {
-        throw new ElevateError(`the key fingerprint ${fingerprint} does not match ${given}. Nothing was changed.`);
-      }
-
-      return;
-    }
-
-    if (!options.interactive || !ui.ask) {
-      throw new ElevateError("confirm the key: pass --key-fingerprint or --interactive");
-    }
-
-    const answer = (await ui.ask("Is this the fingerprint that the authentik setup printed? [y/N] ")).trim();
-    if (answer.toLowerCase() !== "y") throw new ElevateError("the key was not confirmed. Nothing was changed.");
   }
 
   /** The sudoers file is staged and checked before the other files are staged. It moves last. */

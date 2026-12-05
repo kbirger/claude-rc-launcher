@@ -200,6 +200,26 @@ function privateKeyOf(seed: Uint8Array) {
   }
 }
 
+/** The key in memory. `destroy` zeroes the seed. */
+function unlockedKey(seed: Uint8Array, raw: Uint8Array): UnlockedKey {
+  const blob = publicKeyBlob(raw);
+  let destroyed = false;
+
+  return {
+    fingerprint: keyFingerprint(blob),
+    publicBlob: blob,
+    sign(data) {
+      if (destroyed) throw new Error("the key was destroyed");
+      // The key object is made for this call only, so that zeroing the seed really ends the use of the key.
+      return new Uint8Array(edSign(null, data, privateKeyOf(seed)));
+    },
+    destroy() {
+      destroyed = true;
+      seed.fill(0);
+    },
+  };
+}
+
 function checkTarget(targetId: string): void {
   if (!HOST_ID_RE.test(targetId)) throw new Error("target id is not valid");
 }
@@ -369,7 +389,7 @@ export class SshKeyStore {
 
     try {
       const seed = unseal(wrapKey, record.wrapped, id);
-      return this.unlocked(seed, unb64(record.publicKey));
+      return unlockedKey(seed, unb64(record.publicKey));
     } catch (error) {
       if (error instanceof WrapError) throw new KeyError("wrong-unlock", "the unlock secret does not open this key");
       throw error;
@@ -448,25 +468,6 @@ export class SshKeyStore {
         draft.pending.delete(id);
       }
     });
-  }
-
-  private unlocked(seed: Uint8Array, raw: Uint8Array): UnlockedKey {
-    const blob = publicKeyBlob(raw);
-    let destroyed = false;
-
-    return {
-      fingerprint: keyFingerprint(blob),
-      publicBlob: blob,
-      sign(data) {
-        if (destroyed) throw new Error("the key was destroyed");
-        // The key object is made for this call only, so that zeroing the seed really ends the use of the key.
-        return new Uint8Array(edSign(null, data, privateKeyOf(seed)));
-      },
-      destroy() {
-        destroyed = true;
-        seed.fill(0);
-      },
-    };
   }
 
   /** True when the code belongs to this hub: its public key equals the stored one. A code that does not parse is not one. */

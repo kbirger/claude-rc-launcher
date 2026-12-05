@@ -33,9 +33,7 @@ class SidebarState {
 
   // Local change: the app never uses the mobile sheet of the sidebar.
   // Below 1024px a wrapper in AppSidebar.svelte hides the sidebar, and the bottom bar takes over.
-  get isMobile() {
-    return false;
-  }
+  readonly isMobile: boolean = false;
 
   // Event handler to apply to the `<svelte:window>`
   handleShortcutKeydown = (event: KeyboardEvent) => {

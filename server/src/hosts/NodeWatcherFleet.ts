@@ -12,6 +12,11 @@ const CRASH_WAIT_MS = 30_000;
 
 type Registry = Pick<HostRegistry, "list" | "get" | "onChange">;
 
+/** The stop call of a fleet that did not start. */
+function notListening(): void {
+  // nothing to stop
+}
+
 export interface NodeWatcherFleetOptions extends NodeWatcherCallbacks, NodeClockOptions {
   registry: Registry;
   log: UpdateLog;
@@ -27,7 +32,7 @@ export class NodeWatcherFleet {
   private readonly board: PresenceBoard;
   private readonly running = new Map<string, AbortController>();
   private readonly windowEnders = new Map<string, () => void>();
-  private stopListening: () => void = () => {};
+  private stopListening: () => void = notListening;
 
   constructor(private readonly options: NodeWatcherFleetOptions) {
     this.clock = new NodeClock(options);

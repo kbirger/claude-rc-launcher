@@ -13,6 +13,25 @@ export interface UpdateRecorderDeps {
 
 const describe = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught));
 
+async function reportOf(res: Response): Promise<UpdateReport | { status: "failed"; error: string }> {
+  let body: unknown;
+
+  try {
+    body = await res.json();
+  } catch {
+    body = undefined;
+  }
+
+  if (res.status >= 400) {
+    const errorText = isObject(body) && typeof body.error === "string" ? body.error : undefined;
+    return { status: "failed", error: errorText ?? (res.statusText || `update answered ${res.status}`) };
+  }
+
+  if (isObject(body) && typeof body.status === "string" && REPORT_STATUSES.includes(body.status))
+    return body as unknown as UpdateReport;
+  return { status: "failed", error: "unexpected answer from the host" };
+}
+
 /** Records each update of a machine: who started it, from which version, and how it ended. A failure here never fails the update. */
 export class UpdateRecorder {
   constructor(private readonly deps: UpdateRecorderDeps) {}
@@ -32,28 +51,9 @@ export class UpdateRecorder {
   /** Writes the end of an update from the answer to the browser. The answer is read from a clone and is never changed. */
   async finish(host: string, answer: Response): Promise<void> {
     try {
-      await this.deps.tracker.finish(host, await this.reportOf(answer.clone()));
+      await this.deps.tracker.finish(host, await reportOf(answer.clone()));
     } catch (caught) {
       console.error(`update record failed: ${describe(caught)}`);
     }
-  }
-
-  private async reportOf(res: Response): Promise<UpdateReport | { status: "failed"; error: string }> {
-    let body: unknown;
-
-    try {
-      body = await res.json();
-    } catch {
-      body = undefined;
-    }
-
-    if (res.status >= 400) {
-      const errorText = isObject(body) && typeof body.error === "string" ? body.error : undefined;
-      return { status: "failed", error: errorText ?? (res.statusText || `update answered ${res.status}`) };
-    }
-
-    if (isObject(body) && typeof body.status === "string" && REPORT_STATUSES.includes(body.status))
-      return body as unknown as UpdateReport;
-    return { status: "failed", error: "unexpected answer from the host" };
   }
 }

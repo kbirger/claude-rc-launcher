@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { ElevateError } from "../../../src/sudo";
-import { ElevatePreflight, parseSudoVersion, readsSudoersDir } from "../../../src/sudo/node/ElevatePreflight";
+import {
+  approveSudoers,
+  ElevatePreflight,
+  parseSudoVersion,
+  readsSudoersDir,
+} from "../../../src/sudo/node/ElevatePreflight";
 import { FakeElevate, text } from "./fakeelevate";
 
 const accounts = { users: ["alice"], runAs: ["root"] };
@@ -154,7 +159,7 @@ describe("the include line of /etc/sudoers.d", () => {
     const preflight = new ElevatePreflight(machine);
     const plan = await preflight.planSudoers(SUDO);
     const io = ui();
-    const message = await failure(preflight.approveSudoers(plan, {}, io.ui));
+    const message = await failure(approveSudoers(plan, {}, io.ui));
     expect(message).toContain("--fix-sudoers");
     expect(message).toContain("--interactive");
     expect(message).toContain("Nothing was changed");
@@ -169,11 +174,11 @@ describe("the include line of /etc/sudoers.d", () => {
     const plan = await preflight.planSudoers(SUDO);
 
     const yes = ui("y");
-    await preflight.approveSudoers(plan, { interactive: true }, yes.ui);
+    await approveSudoers(plan, { interactive: true }, yes.ui);
     expect(yes.asked).toEqual(['Add "@includedir /etc/sudoers.d" to /etc/sudoers? A backup is kept. [y/N] ']);
 
     const no = ui("n");
-    expect(await failure(preflight.approveSudoers(plan, { interactive: true }, no.ui))).toContain("was not changed");
+    expect(await failure(approveSudoers(plan, { interactive: true }, no.ui))).toContain("was not changed");
   });
 
   test("--fix-sudoers allows the change without a question", async () => {
@@ -181,7 +186,7 @@ describe("the include line of /etc/sudoers.d", () => {
     noInclude(machine);
     const preflight = new ElevatePreflight(machine);
     const io = ui();
-    await preflight.approveSudoers(await preflight.planSudoers(SUDO), { fixSudoers: true }, io.ui);
+    await approveSudoers(await preflight.planSudoers(SUDO), { fixSudoers: true }, io.ui);
     expect(io.asked).toEqual([]);
   });
 

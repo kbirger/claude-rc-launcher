@@ -6,6 +6,21 @@ import { firstLine } from "./commandtext";
 
 const CLEANUP_TIMEOUT_MS = 5 * 60 * 1000;
 
+// The user cannot remove the folder itself from a parent that root owns. This removes it only if it is empty.
+async function removeEmptyFolder(target: string, rmError: string): Promise<void> {
+  await rmdir(target).catch((caught: unknown) => {
+    const errnoException = caught as NodeJS.ErrnoException;
+    if (errnoException.code === "ENOENT") return;
+
+    if (errnoException.code === "ENOTEMPTY" || errnoException.code === "EEXIST") {
+      console.error(`cleanup of failed clone ${target} left files: ${rmError || "folder not empty"}`);
+      return;
+    }
+
+    console.error(`cleanup of failed clone ${target}: ${errnoException.code ?? errnoException.message}`);
+  });
+}
+
 /**
  * Removes the folder of a failed clone, and never as root: the instance user controls it, so a recursive walk as root is
  * not safe. Only an identity without uid and gid is the node's own user. For any other identity `asUser` runs `rm`, or
@@ -21,7 +36,7 @@ export class CloneCleanup {
     }
 
     const rmError = await this.removeAsUser(identity, target);
-    await this.removeEmptyFolder(target, rmError);
+    await removeEmptyFolder(target, rmError);
   }
 
   /** The text of the failure of `rm`, or an empty string when it worked. */
@@ -35,20 +50,5 @@ export class CloneCleanup {
     } catch (error) {
       return firstLine(String(error));
     }
-  }
-
-  // The user cannot remove the folder itself from a parent that root owns. This removes it only if it is empty.
-  private async removeEmptyFolder(target: string, rmError: string): Promise<void> {
-    await rmdir(target).catch((caught: unknown) => {
-      const errnoException = caught as NodeJS.ErrnoException;
-      if (errnoException.code === "ENOENT") return;
-
-      if (errnoException.code === "ENOTEMPTY" || errnoException.code === "EEXIST") {
-        console.error(`cleanup of failed clone ${target} left files: ${rmError || "folder not empty"}`);
-        return;
-      }
-
-      console.error(`cleanup of failed clone ${target}: ${errnoException.code ?? errnoException.message}`);
-    });
   }
 }

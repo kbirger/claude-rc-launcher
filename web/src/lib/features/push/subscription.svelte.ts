@@ -1,5 +1,11 @@
 import { getKey, subscribe, unsubscribe } from "./api";
-import { NotificationsNotAllowed, PushSubscriber, pushSupported, type PushApi } from "./pushbrowser";
+import {
+  currentSubscription,
+  NotificationsNotAllowed,
+  PushSubscriber,
+  pushSupported,
+  type PushApi,
+} from "./pushbrowser";
 
 export { keyBytes, pushSupported, type PushApi } from "./pushbrowser";
 
@@ -38,8 +44,7 @@ export class PushSubscriptionModel {
   /** Reads the subscription of the browser. The hub can have lost this device, so it is registered again. */
   sync(): Promise<void> {
     if (!this.supported) return Promise.resolve();
-    return this.#subscriber
-      .current()
+    return currentSubscription()
       .then((item) => {
         this.#on = item !== null && !this.#denied;
         // Register it again in the background. The endpoint is the key, so this is safe to repeat.

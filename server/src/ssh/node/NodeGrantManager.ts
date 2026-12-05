@@ -76,6 +76,10 @@ interface Grant {
   targetId: string;
 }
 
+function grantFilePath(folder: string, grantId: string, suffix: string): string {
+  return join(folder, `${grantId}${suffix}`);
+}
+
 /**
  * The SSH grants of a node. For each grant it runs an agent, writes an `ssh` config file, a known_hosts file and the
  * public key file in the folder of the instance, and ends the waiting sign requests when the grant ends. The routes in
@@ -137,7 +141,7 @@ export class NodeGrantManager {
 
   /** The rules that a grant must pass before the node makes any folder or agent for it. */
   private requireOpenable(request: GrantRequest, folder: string): void {
-    const socketPath = this.pathOf(folder, request.grantId, ".sock");
+    const socketPath = grantFilePath(folder, request.grantId, ".sock");
     if (!this.deps.platform.socketFits(socketPath))
       throw new NodeGrantError(400, `the socket path is longer than ${MAX_SOCKET_PATH} bytes`);
     if (this.grants.has(request.grantId)) throw new NodeGrantError(409, "a grant with that id exists");
@@ -171,9 +175,9 @@ export class NodeGrantManager {
     const { agent, folder, setup } = started;
     const { platform } = this.deps;
     const socket = await agent.start();
-    const config = this.pathOf(folder, request.grantId, ".config");
-    const knownHosts = this.pathOf(folder, request.grantId, ".known_hosts");
-    const identity = this.pathOf(folder, request.grantId, ".pub");
+    const config = grantFilePath(folder, request.grantId, ".config");
+    const knownHosts = grantFilePath(folder, request.grantId, ".known_hosts");
+    const identity = grantFilePath(folder, request.grantId, ".pub");
     await platform.writePrivate(
       knownHosts,
       knownHostsLine(request.address, request.port, request.hostKey),
@@ -200,7 +204,7 @@ export class NodeGrantManager {
     this.deps.signs.fail(grantId, "the grant ended");
     await grant.agent.stop();
     // The folder of the instance stays.
-    await Promise.all(GRANT_SUFFIXES.map((suffix) => removeQuietly(this.pathOf(grant.folder, grantId, suffix))));
+    await Promise.all(GRANT_SUFFIXES.map((suffix) => removeQuietly(grantFilePath(grant.folder, grantId, suffix))));
   }
 
   /** Ends every grant. Every waiting sign request fails first. */
@@ -213,7 +217,7 @@ export class NodeGrantManager {
   async probe(grantId: string): Promise<{ code: number; stderr: string }> {
     const grant = this.grants.get(grantId);
     if (!grant) throw new NodeGrantError(404, "no such grant");
-    return await this.deps.probe(this.pathOf(grant.folder, grantId, ".config"), grant.targetId);
+    return await this.deps.probe(grantFilePath(grant.folder, grantId, ".config"), grant.targetId);
   }
 
   /** Settles a sign request: 404 for an unknown id, then 400 for a signature that is not 64 bytes. */
@@ -229,9 +233,5 @@ export class NodeGrantManager {
     if (outcome.signature.length !== SIGNATURE_LEN)
       throw new NodeGrantError(400, "signature must be 64 bytes in base64");
     signs.resolve(signId, new Uint8Array(outcome.signature));
-  }
-
-  private pathOf(folder: string, grantId: string, suffix: string): string {
-    return join(folder, `${grantId}${suffix}`);
   }
 }

@@ -114,6 +114,12 @@ export interface KeyMade {
   fingerprint: string;
 }
 
+/** Only an external target of a POSIX type has a provisioner key. */
+function needProvisionerTarget(target: Target): void {
+  if (target.managedHost !== undefined) throw new TargetError(400, "a managed target has no provisioner key");
+  if (target.systemType === "windows") throw new TargetError(400, "a windows target has no provisioner key");
+}
+
 /**
  * The rules of SSH targets on the hub: the change of node lists, the retire, the keys and the provisioner, and the
  * approve of maintenance grants. The routes in `ssh/api/hub.ts` parse a request, call one method and map the result.
@@ -165,12 +171,6 @@ export class SshTargetService {
 
     if (other) (await this.deps.keys.open(other.id, unlock, other.slot)).destroy();
     else needLongPassphrase(unlock);
-  }
-
-  /** Only an external target of a POSIX type has a provisioner key. */
-  needProvisionerTarget(target: Target): void {
-    if (target.managedHost !== undefined) throw new TargetError(400, "a managed target has no provisioner key");
-    if (target.systemType === "windows") throw new TargetError(400, "a windows target has no provisioner key");
   }
 
   /** The state of SSH access for `GET /status`. */
@@ -355,7 +355,7 @@ export class SshTargetService {
 
   /** The salt of a key, with the unlock method. */
   async salt(target: Target, slot: KeySlot) {
-    if (slot === "provisioner") this.needProvisionerTarget(target);
+    if (slot === "provisioner") needProvisionerTarget(target);
     // A salt that is made while a retire runs could stay behind after the retire.
     if (this.deps.locks.isRetiring(target.id)) throw new TargetError(409, "this target is being retired");
     const { keys } = this.deps;
@@ -411,11 +411,11 @@ export class SshTargetService {
 
   /** Makes the provisioner key. `target` is the target as it was before the body was read. */
   async createProvisionerKey(target: Target, unlock: UnlockSecret): Promise<KeyMade> {
-    this.needProvisionerTarget(target);
+    needProvisionerTarget(target);
 
     return this.deps.locks.run("edit", target.id, async () => {
       // A retire can run while the body arrives: read the target again under the lock.
-      this.needProvisionerTarget(this.need(target.id));
+      needProvisionerTarget(this.need(target.id));
       // The unlock is checked first: a 409 must never hide a wrong passphrase, because the CLI replaces a key that
       // exists, and a replace with a typo would remove the working key.
       await this.checkUnlock(unlock);
@@ -464,7 +464,7 @@ export class SshTargetService {
    * of `local` now, never from the request. `target` is the target as it was before the body was read.
    */
   async recordProvisionerInstall(target: Target, script: unknown, by: string): Promise<Target | undefined> {
-    this.needProvisionerTarget(target);
+    needProvisionerTarget(target);
     // The router script has one fixed path. The Linux script is in the home folder of the account.
     const pathOk =
       typeof script === "string" &&
@@ -690,7 +690,7 @@ export class SshTargetService {
 
   /** The checks of an install of a provisioner, for the script and for the record of its result. */
   private needInstallable(target: Target): void {
-    this.needProvisionerTarget(target);
+    needProvisionerTarget(target);
     if (!this.hasKey(target.id)) throw new TargetError(409, "the target has no key: make the main key first");
     if (!this.hasKey(target.id, "provisioner")) throw new TargetError(409, NO_PROVISIONER_KEY_TEXT);
   }

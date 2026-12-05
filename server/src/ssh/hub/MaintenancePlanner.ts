@@ -18,6 +18,25 @@ export interface MaintenancePlannerDeps {
   hasSsh: () => boolean;
 }
 
+function needSources(list: string[], empty: string): void {
+  if (list.length === 0) throw new TargetError(409, empty);
+  // A ruling of the owner: the script takes exact addresses and host names only, no pattern.
+  if (!validSources(list))
+    throw new TargetError(409, "a source address of the list is not an exact address or host name");
+}
+
+function planOtherAction(
+  action: MaintenanceAction,
+  fromNodes: string[],
+  fromSources: string[],
+  toNodes: string[] | undefined,
+): Maintenance {
+  if (toNodes !== undefined) throw new TargetError(400, "only the action sources takes a new node list");
+  // `install` sends the stored list first, so the list must be one that the script takes.
+  if (action === "install") needSources(fromSources, "no node of this target has access enabled with a source address");
+  return { action, fromNodes, fromSources };
+}
+
 /**
  * The preconditions of a maintenance grant, and its lists. Each check throws a refusal with a plain text, and the
  * checks run in a fixed order, so the first failing one is the one that the owner reads.
@@ -33,7 +52,7 @@ export class MaintenancePlanner {
     const fromNodes = [...target.nodes];
     const fromSources = this.deps.targets.sourcesOf(target);
     if (action === "sources") return this.planSources(fromNodes, fromSources, toNodes);
-    return this.planOtherAction(action, fromNodes, fromSources, toNodes);
+    return planOtherAction(action, fromNodes, fromSources, toNodes);
   }
 
   private requireProvisioner(target: Target): void {
@@ -66,31 +85,11 @@ export class MaintenancePlanner {
     if (!target.hostKey) throw new TargetError(409, "the host key of the target is not pinned");
   }
 
-  private planOtherAction(
-    action: MaintenanceAction,
-    fromNodes: string[],
-    fromSources: string[],
-    toNodes: string[] | undefined,
-  ): Maintenance {
-    if (toNodes !== undefined) throw new TargetError(400, "only the action sources takes a new node list");
-    // `install` sends the stored list first, so the list must be one that the script takes.
-    if (action === "install")
-      this.needSources(fromSources, "no node of this target has access enabled with a source address");
-    return { action, fromNodes, fromSources };
-  }
-
   private planSources(fromNodes: string[], fromSources: string[], toNodes: string[] | undefined): Maintenance {
     if (!isDistinctHostIds(toNodes)) throw new TargetError(400, "the new node list must be distinct host ids");
     const toSources = this.deps.targets.sourcesOf({ nodes: toNodes });
-    this.needSources(toSources, "no node of the new list has access enabled with a source address");
+    needSources(toSources, "no node of the new list has access enabled with a source address");
     return { action: "sources", fromNodes, toNodes: [...toNodes], fromSources, toSources };
-  }
-
-  private needSources(list: string[], empty: string): void {
-    if (list.length === 0) throw new TargetError(409, empty);
-    // A ruling of the owner: the script takes exact addresses and host names only, no pattern.
-    if (!validSources(list))
-      throw new TargetError(409, "a source address of the list is not an exact address or host name");
   }
 
   private hasKey(targetId: string, slot: KeySlot): boolean {

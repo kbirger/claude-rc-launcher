@@ -14,6 +14,11 @@ export const slotKey = (row: RelockRow) => `${row.key}:${row.id}`;
 
 const randomSalt = () => toBase64Url(crypto.getRandomValues(new Uint8Array(SALT_BYTES)));
 
+function relockProblem(error: unknown): string {
+  if (error instanceof ApiError && error.status === 403 && error.message === "wrong recovery code") return WRONG_CODE;
+  return error instanceof Error ? error.message : "The re-lock failed.";
+}
+
 type RecoveryOptions = { client: QueryClient; onclose: () => void };
 
 const createBeginMutation = (client: QueryClient) =>
@@ -210,7 +215,7 @@ export class RecoveryModel {
       await this.#rewrap.mutateAsync({ id, code: this.code.trim(), unlock, ...(key === "provisioner" ? { key } : {}) });
       this.#done = [...this.#done, slotKey(row)];
     } catch (error) {
-      this.#problem = this.#relockProblem(error);
+      this.#problem = relockProblem(error);
     } finally {
       this.#rewrap.reset();
       this.#busy = false;
@@ -256,11 +261,6 @@ export class RecoveryModel {
       this.#problem = error.message;
       this.#offerPassphrase = this.choice === "prf";
     } else this.#problem = error instanceof Error ? error.message : "The recovery failed.";
-  }
-
-  #relockProblem(error: unknown): string {
-    if (error instanceof ApiError && error.status === 403 && error.message === "wrong recovery code") return WRONG_CODE;
-    return error instanceof Error ? error.message : "The re-lock failed.";
   }
 
   async #relockUnlock(row: RelockRow): Promise<Unlock> {
