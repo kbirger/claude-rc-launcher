@@ -1,0 +1,121 @@
+# Session memory and process tree
+
+Date: 2026-12-05. Status: draft, awaiting approval. Issue #142.
+
+## Intent
+
+The user wants to find tools that leak memory or use very much of it. The instance card shows one total (see `2026-12-04-live-instances-design.md`). It does not say which session or which tool holds the memory.
+
+## Goals
+
+- Each running session in a session list shows the memory of its process and all descendants. The number updates while the list is open.
+- The session view shows the same total. Next to "Open in Claude" and the start and stop buttons, it has a button that opens a process tree dialog.
+- Each tree node shows the process name, its target (see "The label"), its own memory and the total with its descendants. The dialog updates while it is open.
+- Linux and Windows nodes both support this.
+- A node reads memory only while somebody watches.
+
+## Non-goals
+
+- No history, growth column, graph, warning or limit. Only the latest numbers.
+- No memory for a session that does not run.
+- No action on a process (for example stop).
+- No CLI change. `claude-rc` has no session command.
+
+## Anti-goals
+
+- A node never opens a connection to the hub.
+- The page and the node stream never carry a full command line.
+- A forged live session file must not show the processes of another user.
+
+## Approaches
+
+1. The dialog reads the tree on request, every 5 seconds. It is the smallest change. Each viewer causes reads.
+2. A live stream for each open dialog. Viewers of one session share the work, and the dialog updates like the lists. It needs a new stream, a watch signal to the node and storage in the hub.
+3. Send every tree with the session list. It needs no new route, but all viewers get all trees, and the list has a size limit of 900 KB.
+
+The author recommended 1. The owner picked 2.
+
+## What exists today
+
+- Each running session writes `<home>/.claude/sessions/<pid>.json`. `server/src/sessions/live.ts` reads it.
+- `server/src/platform/linux/memory.ts` and `platform/windows/memory.ts` give one total for each instance.
+- `SessionIndex` scans while watched. Its `live` trigger runs every 3 seconds and its `all` trigger every 10 seconds.
+- The hub opens one event stream to each node and beats a watch route every 20 seconds while a viewer is open (`HeartbeatLoop`, `WatchFlag`).
+
+## Design
+
+### Which processes belong to a session
+
+The root is the process of the newest live file of the session. The tree is the root and all its descendants. A `claude` process that a session starts is part of that tree, and it also has its own total if it has its own session. Totals of two cards can therefore overlap.
+
+Linux: the root and each descendant must run as the user of the instance. Do not skip processes in an instance unit cgroup, as `processAnon` does today, because server sessions live there. Memory is `RssAnon`.
+
+Windows: the start time of the root must match `procStart` of the live file. A child that is older than its parent is a reused process id, so skip it. Memory is private bytes.
+
+Each platform gives one reader that returns a flat list of `{ pid, ppid, name, target?, bytes }` for a root. The session total and the dialog both use it, so they agree. One read of the process table serves all sessions of one sample.
+
+### The label
+
+`name` is the name of the executable. `target` says what a launcher runs. Only launchers have one: `node`, `bun`, `bunx`, `deno`, `npx`, `python`, `python3`, `uv`, `uvx`, `sh`, `bash`, `pwsh`, `powershell`. All other programs show the name only.
+
+The target is the first argument that is not an option and not a subcommand (`run`, `exec`, `x`, `tool`). There is no target if an inline code option comes first (`-c`, `-e`, `-p`, `-Command`, `-EncodedCommand`). For `-m`, the target is the module. A path in `node_modules` becomes the package name. Another path becomes its last two parts. A URL loses its user, query and fragment. The target is cut to 80 characters.
+
+This lowers the risk of showing a secret, but it cannot remove it. An unknown option that takes a value can put that value in the target. Therefore, if an option without `=` is not in a short list of known flags (`-y`, `--yes`, `-u`, `-q`), the argument after it is skipped. A missing target is better than a leaked value.
+
+The node makes the label. The full command line never leaves the node.
+
+Linux reads `/proc/<pid>/cmdline`. Windows reads the command line with `NtQueryInformationProcess` (class 60). If this read fails, the process shows its name only.
+
+### Session totals in the list
+
+- `SessionRow` gets an optional `memory`, in bytes. It is absent if the session does not run or the read fails.
+- `SessionIndex` reads memory only while active, on the `all` cadence. A `live` trigger keeps the last numbers.
+- The compare ignores a memory move below 16 MB or below 5 percent, as `InstanceIndex` does. Share that rule.
+- A read that takes more than 3 seconds does not delay the list.
+
+### The tree stream
+
+- Browser stream: `GET /api/hosts/:host/instances/:id/sessions/:sid/processes/events`, role `read`, not under `/cli/api`.
+- The hub counts viewers for each (host, instance, session). While the count is above zero, it sends `POST /api/process-watch` with `{ instance, session }` to the node at once and then every 20 seconds. For `local` it calls the node part directly.
+- The node route answers 204. It is not under `/instances/` and it writes no audit line. A watch ends 60 seconds after its last beat. A node holds at most 8 watches, and answers 429 above that.
+- While watched, the node samples every 5 seconds. It emits a `processes` event on its existing event stream if the set of processes changed or a process moved by 1 MB. Each beat also sends the latest sample again, so a hub that reconnects gets it.
+- The event is `{ instance, session, scannedAt, state, processes, truncated? }`. `state` is `ok`, `ended` or `error`. At most 200 processes go out, the largest first, with their ancestors. Totals include the processes that were cut.
+- The hub keeps the latest event of each watched session and drops it with the last viewer. A new viewer gets it at once.
+- The hub stream sends one `tree` event for each change, with `status` set to `loading`, `ok`, `ended`, `error`, `offline`, `unsupported` or `busy`. A 404 from the watch route means `unsupported`, and 429 means `busy`.
+
+### The web app
+
+- The session card adds the total to its detail line, with `formatMemory`.
+- The session view shows the total in its header, and a "Memory" button in the action row. The button shows for a running session, for all roles.
+- The dialog uses the shadcn dialog. The tree is open by default, and each branch can close. Children sort by total, largest first. A branch that the user closed stays closed after an update.
+- The stream is open only while the dialog is open and the tab is visible, with the helper that the session stream uses.
+- The dialog says why it has no tree: loading, session ended, node offline, node needs an update, too many open trees, or read failed.
+
+## Tests and docs
+
+- Label rule: a table of command lines, including `--api-key VALUE`, `sh -c`, URLs with credentials and `npx -y package`.
+- Linux reader with fake `/proc`: tree, other user, cgroup of an instance unit, process that goes away.
+- Windows tree with a fake snapshot, in a `.win.test.ts` file listed in `test:win`.
+- Node: totals only while active, threshold, watch expiry, limit of 8, resend on a beat.
+- Hub: viewer count, beat start and stop, store, statuses, role row.
+- Web: card text, dialog states, stream open and close, tree order.
+- Update `docs/api.md`, `docs/web-ui.md`, `docs/multi-host.md` and `docs/session-files.md`.
+
+## Checks by hand
+
+- Compare the tree of a real session with `ps` on aihub.
+- Run on the Windows node. The writer cannot test the Windows calls.
+
+## Left to the builder
+
+File and class names, and the layout inside a tree row.
+
+## Calls by the writer
+
+The owner did not decide these.
+
+- Users with the `read` role see names and targets.
+- Only launchers show a target, and the skip rules above apply.
+- The intervals (5 and 20 seconds), the limits (8 watches, 200 processes, 80 characters) and the 1 MB step.
+- The total also shows in the session view header.
+- Overlapping totals for a session inside a session.
