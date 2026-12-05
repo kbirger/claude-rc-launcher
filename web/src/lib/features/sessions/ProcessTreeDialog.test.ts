@@ -70,6 +70,24 @@ test("a skeleton shows while the processes load, and goes when they arrive", () 
   expect(skeleton()).toHaveLength(0);
 });
 
+test("a wide tree scrolls sideways, with its header, and cuts no name or target", () => {
+  show();
+  send(ok());
+  const row = document.body.querySelector('[data-process="2"]')!;
+  const scroller = row.closest(".overflow-auto")!;
+  expect(scroller.textContent).toContain("Own");
+  expect(scroller.firstElementChild!.className).toContain("w-max");
+  expect(scroller.firstElementChild!.className).toContain("min-w-full");
+  expect(row.innerHTML).not.toContain("truncate");
+  // The numbers stay at the right edge while the names scroll, in the header too.
+  const pinned = [...scroller.querySelectorAll(".sticky.right-0")].map((cell) =>
+    cell.textContent?.replace(/\s+/g, " "),
+  );
+  expect(pinned).toHaveLength(3);
+  expect(pinned[0]).toContain("Total");
+  expect(pinned[2]).toContain("50 MB");
+});
+
 test("a branch row and a leaf row have the same layout, so Own, Total and the names line up", () => {
   show();
   send(ok());

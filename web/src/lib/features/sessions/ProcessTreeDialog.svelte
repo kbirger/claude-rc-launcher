@@ -54,13 +54,18 @@
       {#if update.truncated}
         <Alert.Root><Alert.Description>Only the largest processes are shown.</Alert.Description></Alert.Root>
       {/if}
-      <div class="flex gap-2 text-xs text-muted-foreground">
-        <span class="min-w-0 flex-1">Process</span>
-        <span class="w-16 flex-none text-right">Own</span>
-        <span class="w-16 flex-none text-right">Total</span>
-      </div>
-      <div class="min-h-0 overflow-x-hidden overflow-y-auto">
-        <ProcessTree {items} {closed} onopen={setOpen} />
+      <!-- One scroller for the header and the tree, so that the columns stay together when a deep tree scrolls sideways. -->
+      <div class="min-h-0 min-w-0 overflow-auto">
+        <div class="w-max min-w-full">
+          <div class="sticky top-0 z-10 flex gap-2 bg-popover pb-1 text-xs text-muted-foreground">
+            <span class="flex-1">Process</span>
+            <div class="sticky right-0 flex flex-none gap-2 bg-popover pl-2">
+              <span class="w-16 text-right">Own</span>
+              <span class="w-16 text-right">Total</span>
+            </div>
+          </div>
+          <ProcessTree {items} {closed} onopen={setOpen} />
+        </div>
       </div>
     {/if}
   </Dialog.Content>
