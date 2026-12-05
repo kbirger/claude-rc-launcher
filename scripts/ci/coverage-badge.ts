@@ -4,7 +4,7 @@
 // coverage/lcov.info.
 // The number is the share of covered lines of the server, the CLI and the web UI together. Bun reports only the
 // server and CLI files that a test loads, so a file that no test loads does not lower the number.
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 export interface Lines {
   found: number;
@@ -75,7 +75,12 @@ export function badge(parts: Lines[]) {
 
 if (import.meta.main) {
   const reports = REPORTS.map((report) => ({ ...report, lcov: readFileSync(report.file, "utf8") }));
-  const json = JSON.stringify(badge(reports.map(({ lcov, folders }) => countLines(lcov, folders))));
+  const result = badge(reports.map(({ lcov, folders }) => countLines(lcov, folders)));
+  const json = JSON.stringify(result);
+  // GitHub Actions shows this file on the summary page of the run.
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+
+  if (summary) appendFileSync(summary, `### Line coverage: ${result.message}\n`);
 
   writeFileSync("coverage/badge.json", `${json}\n`);
   const lines = reports.map(({ lcov, folders, root }) => lineRecords(lcov, folders, root)).join("");

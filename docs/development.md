@@ -79,7 +79,7 @@ an HTML report from it, install the `lcov` package and run
 The number counts the lines of the server, the CLI and the web UI together.
 Bun reports only the server and CLI files that a test loads. A file that no test loads does not lower the number.
 
-The `coverage` job in CI does the same for every push and pull request. Each run has the artifact `coverage-report`, a zip
+The `coverage` job in CI does the same for every push and pull request. The summary page of each run shows the number. Each run also has the artifact `coverage-report`, a zip
 file with the HTML report. On a push to `main`, the job also writes the number and `lcov.info` to a public gist, and
 the README badge reads that gist. The job needs these two settings of the GitHub
 repository:
