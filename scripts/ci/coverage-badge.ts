@@ -1,5 +1,7 @@
-// Turns the two coverage reports into the JSON of the README badge (the shields.io endpoint format).
-// Usage: bun scripts/ci/coverage-badge.ts, after `bun run test:coverage`. It writes coverage/badge.json.
+// Turns the two coverage reports into the JSON of the README badge (the shields.io endpoint format) and into one
+// line report with paths from the repository root.
+// Usage: bun scripts/ci/coverage-badge.ts, after `bun run test:coverage`. It writes coverage/badge.json and
+// coverage/lcov.info.
 // The number is the share of covered lines of the server, the CLI and the web UI together. Bun reports only the
 // server and CLI files that a test loads, so a file that no test loads does not lower the number.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -11,9 +13,9 @@ export interface Lines {
 
 const REPORTS = [
   // The server report also lists tests and scripts, which are not part of the number.
-  { file: "coverage/server/lcov.info", folders: ["server/src/", "cli/src/"] },
+  { file: "coverage/server/lcov.info", folders: ["server/src/", "cli/src/"], root: "" },
   // Paths in the web report are relative to web/.
-  { file: "web/coverage/lcov.info", folders: ["src/"] },
+  { file: "web/coverage/lcov.info", folders: ["src/"], root: "web/" },
 ];
 
 const COLORS: [number, string][] = [
@@ -39,6 +41,28 @@ export function countLines(lcov: string, folders: string[]): Lines {
   return total;
 }
 
+/**
+ * The line data of the same files, with `root` before each path. It leaves out the function and branch data, which
+ * keeps the report small enough for a gist.
+ */
+export function lineRecords(lcov: string, folders: string[], root: string): string {
+  let kept = "";
+  let counted = false;
+
+  for (const line of lcov.split("\n")) {
+    const [key, value = ""] = line.split(":", 2);
+
+    if (key === "SF") {
+      counted = folders.some((folder) => value.startsWith(folder));
+      if (counted) kept += `SF:${root}${value}\n`;
+    } else if (counted && ["DA", "LF", "LH", "end_of_record"].includes(key)) {
+      kept += `${line}\n`;
+    }
+  }
+
+  return kept;
+}
+
 export function badge(parts: Lines[]) {
   if (parts.some((part) => part.found === 0)) throw new Error("a coverage report has no lines to count");
 
@@ -50,9 +74,12 @@ export function badge(parts: Lines[]) {
 }
 
 if (import.meta.main) {
-  const parts = REPORTS.map(({ file, folders }) => countLines(readFileSync(file, "utf8"), folders));
-  const json = JSON.stringify(badge(parts));
+  const reports = REPORTS.map((report) => ({ ...report, lcov: readFileSync(report.file, "utf8") }));
+  const json = JSON.stringify(badge(reports.map(({ lcov, folders }) => countLines(lcov, folders))));
 
   writeFileSync("coverage/badge.json", `${json}\n`);
+  const lines = reports.map(({ lcov, folders, root }) => lineRecords(lcov, folders, root)).join("");
+
+  writeFileSync("coverage/lcov.info", lines);
   console.log(json);
 }

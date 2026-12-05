@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { badge, countLines } from "../../scripts/ci/coverage-badge";
+import { badge, countLines, lineRecords } from "../../scripts/ci/coverage-badge";
 
 const record = (file: string, found: number, hit: number) =>
   `TN:\nSF:${file}\nDA:1,1\nLF:${found}\nLH:${hit}\nend_of_record\n`;
@@ -14,6 +14,17 @@ describe("countLines", () => {
     ].join("");
 
     expect(countLines(lcov, ["server/src/", "cli/src/"])).toEqual({ found: 15, hit: 13 });
+  });
+});
+
+describe("lineRecords", () => {
+  test("keeps only the line data of the chosen files, with paths from the repository root", () => {
+    const lcov = [
+      "TN:\nSF:src/a.ts\nFN:1,load\nFNDA:2,load\nDA:1,2\nDA:2,0\nBRDA:1,0,0,1\nLF:2\nLH:1\nend_of_record\n",
+      record("test/b.ts", 1, 1),
+    ].join("");
+
+    expect(lineRecords(lcov, ["src/"], "web/")).toBe("SF:web/src/a.ts\nDA:1,2\nDA:2,0\nLF:2\nLH:1\nend_of_record\n");
   });
 });
 
