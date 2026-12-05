@@ -295,8 +295,7 @@ export class SshTargetService {
     const next = { ...target, nodes };
     const withKey = this.hasKey(target.id);
     // A target with a key keeps a valid line only while one node has access and a source address.
-    if (withKey && this.deps.targets.sourcesOf(next).length === 0)
-      throw new TargetError(409, "no node of the new list has access enabled with a source address");
+    if (withKey) this.requireSourceLeft(next);
     const applied: AppliedChange = { pushHosts: [...target.nodes, ...nodes], lineUpdated: false };
 
     if (withKey && target.managedHost !== undefined) {
@@ -313,6 +312,12 @@ export class SshTargetService {
     return applied;
   }
 
+  /** Refuses a new node list that gives the key line no source address. */
+  private requireSourceLeft(next: Pick<Target, "nodes">): void {
+    if (this.deps.targets.sourcesOf(next).length === 0)
+      throw new TargetError(409, "no node of the new list has access enabled with a source address");
+  }
+
   private async changeState(target: Target, state: TargetState): Promise<void> {
     if (state === "disabled") this.endGrantsOf(target.id);
     await this.deps.targets.setState(target.id, state);
@@ -324,25 +329,11 @@ export class SshTargetService {
    * deleted here, unless `manual`: the result is an `uninstall` maintenance grant, and its approve retires.
    */
   async retire(id: string, options: { manual: boolean; by: string }): Promise<RetireResult> {
-    const { targets, grants, service } = this.deps;
+    const { targets, service } = this.deps;
     const target = this.need(id);
 
     return this.deps.locks.run("retire", target.id, async (): Promise<RetireResult> => {
-      if (!options.manual && this.withProvisioner(target)) {
-        // The checks of the grant come first, so a refusal changes nothing.
-        const grant = service.requestMaintenance({ targetId: target.id, action: "uninstall", by: options.by });
-
-        try {
-          await targets.setState(target.id, "disabled");
-        } catch (error) {
-          if (grants.get(grant.id)?.state === "pending") grants.deny(grant.id, "system");
-          throw error;
-        }
-
-        this.endGrantsOf(target.id);
-        await this.push(target.nodes);
-        return { kind: "maintenance", grant: grants.get(grant.id) ?? grant };
-      }
+      if (!options.manual && this.withProvisioner(target)) return this.retireByRun(target, options.by);
 
       await targets.setState(target.id, "disabled");
       this.endGrantsOf(target.id);
@@ -351,6 +342,24 @@ export class SshTargetService {
         target.managedHost === undefined ? { line: "manual" } : await service.deauthorizeManaged(target.id);
       return { kind: "retired", report: await this.finishRetire(target, removal) };
     });
+  }
+
+  /** The retire of a target with a provisioner, under the lock: it asks for the `uninstall` grant and disables. */
+  private async retireByRun(target: Target, by: string): Promise<RetireResult> {
+    const { targets, grants, service } = this.deps;
+    // The checks of the grant come first, so a refusal changes nothing.
+    const grant = service.requestMaintenance({ targetId: target.id, action: "uninstall", by });
+
+    try {
+      await targets.setState(target.id, "disabled");
+    } catch (error) {
+      if (grants.get(grant.id)?.state === "pending") grants.deny(grant.id, "system");
+      throw error;
+    }
+
+    this.endGrantsOf(target.id);
+    await this.push(target.nodes);
+    return { kind: "maintenance", grant: grants.get(grant.id) ?? grant };
   }
 
   /** The salt of a key, with the unlock method. */
@@ -577,8 +586,8 @@ export class SshTargetService {
    * approve (a wrong unlock, a change that is out of date) stops the retire, and the target stays `disabled`.
    */
   private async approveUninstall(grantId: string, unlock: UnlockSecret, by: string): Promise<ApproveResult> {
-    const { grants, targets, service } = this.deps;
-    const target = targets.get(grants.get(grantId)?.targetId ?? "");
+    const { grants, service } = this.deps;
+    const target = this.targetOfGrant(grantId);
     let failure: { error: unknown } | undefined;
 
     try {
@@ -597,6 +606,10 @@ export class SshTargetService {
       grant,
       retired: await this.finishRetire(target, uninstallRemoval(target, grant, failure)),
     };
+  }
+
+  private targetOfGrant(grantId: string): Target | undefined {
+    return this.deps.targets.get(this.deps.grants.get(grantId)?.targetId ?? "");
   }
 
   /** Asks for a `sources` maintenance grant, with the lock-out rule. */

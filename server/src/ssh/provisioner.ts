@@ -57,10 +57,15 @@ export function validSources(list: string[]): boolean {
   return list.length >= 1 && list.length <= MAX_SOURCES && list.every(validElement);
 }
 
+/** True for a command word that takes no list. */
+function isBareCommand(text: string): text is "on" | "off" | "status" | "uninstall" {
+  return text === "on" || text === "off" || text === "status" || text === "uninstall";
+}
+
 /** Parse the value of `SSH_ORIGINAL_COMMAND`. It is undefined for anything that is not exactly one grammar form. */
 export function parseCommand(text: string): ProvisionerCommand | undefined {
   if (Buffer.byteLength(text) > MAX_COMMAND_BYTES) return undefined;
-  if (text === "on" || text === "off" || text === "status" || text === "uninstall") return { kind: text };
+  if (isBareCommand(text)) return { kind: text };
   if (!text.startsWith("sources ")) return undefined;
   const list = text.slice("sources ".length).split(",");
   return validSources(list) ? { kind: "sources", list } : undefined;

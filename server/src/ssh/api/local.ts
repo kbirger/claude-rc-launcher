@@ -18,6 +18,30 @@ export interface LocalSsh extends NodeSsh {
   client?: HostClient;
 }
 
+/** The request of one call: a JSON body when there is one, and the content type also for a write without a body. */
+function requestInit(method: string, json: unknown): RequestInit {
+  const hasBody = json !== undefined;
+
+  return {
+    method,
+    ...(hasBody || method !== "GET" ? { headers: { "content-type": "application/json" } } : {}),
+    ...(hasBody ? { body: JSON.stringify(json) } : {}),
+  };
+}
+
+/** The answer of a call, in the shape of a remote call. */
+async function readReply(response: Response, host: string): Promise<{ status: number; body: unknown }> {
+  const text = await response.text();
+  if (response.status === 204) return { status: 204, body: null };
+  if (text === "") throw new HostError(host, "bad response");
+
+  try {
+    return { status: response.status, body: JSON.parse(text) as unknown };
+  } catch {
+    throw new HostError(host, "bad response");
+  }
+}
+
 /**
  * A `HostClient` with no network: `call` runs the request in `router` and gives `{ status, body }` as a remote call
  * does (a 204 has a null body, any other body is JSON). `timeoutMs` has no effect, and `stream` is not supported:
@@ -28,21 +52,8 @@ export function localHostClient(router: Hono, host = LOCAL_HOST): HostClient {
     async call(method, path, options = {}) {
       const url = new URL(path, "http://local");
       for (const [key, value] of Object.entries(options.query ?? {})) url.searchParams.set(key, value);
-      const hasBody = options.json !== undefined;
-      const response = await router.request(url.pathname + url.search, {
-        method,
-        ...(hasBody || method !== "GET" ? { headers: { "content-type": "application/json" } } : {}),
-        ...(hasBody ? { body: JSON.stringify(options.json) } : {}),
-      });
-      const text = await response.text();
-      if (response.status === 204) return { status: 204, body: null };
-      if (text === "") throw new HostError(host, "bad response");
-
-      try {
-        return { status: response.status, body: JSON.parse(text) as unknown };
-      } catch {
-        throw new HostError(host, "bad response");
-      }
+      const response = await router.request(url.pathname + url.search, requestInit(method, options.json));
+      return readReply(response, host);
     },
     stream: () => Promise.reject(new HostError(host, "bad response")),
   };

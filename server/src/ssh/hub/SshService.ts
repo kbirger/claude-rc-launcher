@@ -237,6 +237,51 @@ function stepsOf(work: Maintenance): Step[] {
   ];
 }
 
+/** The error that the approve gives for an error of the open of a key. */
+function openFailure(error: unknown): unknown {
+  if (!(error instanceof KeyError)) return error;
+  if (error.code === "wrong-unlock") return new GrantError(403, "the unlock does not open the key");
+  if (error.code === "needs-rewrap") return new TargetError(409, "this target needs its key to be recovered");
+  return error;
+}
+
+/** The socket and the config file that a node names in its answer to `POST /grants`. */
+function grantFiles(reply: unknown): { socket: string; config: string } {
+  const body = isObject(reply) ? reply : {};
+
+  return {
+    socket: typeof body.socket === "string" ? body.socket : "",
+    config: typeof body.config === "string" ? body.config : "",
+  };
+}
+
+/** Why a step failed. */
+function failureText(step: Step, run: StepRun): string {
+  return run.answer === undefined ? (run.error ?? "the run failed") : step.wrong;
+}
+
+/**
+ * True when the target can hold a change after a step failed. A changing step that failed can still have written: a
+ * timeout, a lost connection or a wrong answer can come after the write. Only a refusal of the script itself says that
+ * it wrote nothing.
+ */
+function mayHaveWritten({ step, run, changed }: { step: Step; run: StepRun; changed: boolean }): boolean {
+  const refused = run.answer === undefined && run.code !== undefined && NOTHING_WRITTEN_CODES.has(run.code);
+  return changed || (step.command.kind !== "status" && !refused);
+}
+
+/** True when the answer of the script says that the target now holds the list. */
+function holdsList(answer: ProvisionerAnswer | undefined, list: string[]): boolean {
+  return answer?.kind === "sources" && sameList(answer.list, list);
+}
+
+/** The result of a removal of a key line, from the answer of the node. */
+function removalResult(reply: unknown): { line: "removed" | "not-found" | "failed"; detail?: string } {
+  const result = isObject(reply) ? reply.result : undefined;
+  if (result === "removed" || result === "not-found") return { line: result };
+  return failed("the node gave no result");
+}
+
 /** A failed outcome. The fixed sentences come first, because the detail is cut to 200 characters. */
 function failedOutcome(why: string, changed: boolean, restored?: Restore): Outcome {
   const parts = [
@@ -352,11 +397,7 @@ export class SshService {
     try {
       key = await keys.open(grant.targetId, unlock, slot);
     } catch (error) {
-      if (error instanceof KeyError && error.code === "wrong-unlock")
-        throw new GrantError(403, "the unlock does not open the key");
-      if (error instanceof KeyError && error.code === "needs-rewrap")
-        throw new TargetError(409, "this target needs its key to be recovered");
-      throw error;
+      throw openFailure(error);
     }
 
     try {
@@ -461,11 +502,7 @@ export class SshService {
       },
     });
     if (!isOk(reply.status)) throw new Error(errorText(reply.body, reply.status));
-    const body = isObject(reply.body) ? reply.body : {};
-    const files = {
-      socket: typeof body.socket === "string" ? body.socket : "",
-      config: typeof body.config === "string" ? body.config : "",
-    };
+    const files = grantFiles(reply.body);
     // The hub runs ssh with the config file of a maintenance grant: without it there is nothing to run.
     if (grant.maintenance && !files.config) throw new Error("the node gave no config file for the grant");
     return files;
@@ -574,7 +611,7 @@ export class SshService {
 
       if (outcome.result === "done" && commit) {
         try {
-          await this.boundedCommit(commit, this.deps.grants.get(grant.id) ?? grant, grant.id);
+          await this.boundedCommit(commit, this.latest(grant), grant.id);
           this.maintenanceNote(grant, "event=committed");
         } catch (error) {
           commitError = { error };
@@ -588,6 +625,11 @@ export class SshService {
     }
 
     if (commitError) throw commitError.error;
+    return this.latest(grant);
+  }
+
+  /** The grant as the store has it now, or the given one when the store dropped it. */
+  private latest(grant: Grant): Grant {
     return this.deps.grants.get(grant.id) ?? grant;
   }
 
@@ -651,11 +693,8 @@ export class SshService {
     failure: { step: Step; run: StepRun; changed: boolean },
   ): Promise<Outcome> {
     const { step, run, changed } = failure;
-    const why = run.answer === undefined ? (run.error ?? "the run failed") : step.wrong;
-    // A changing step that failed can still have written: a timeout, a lost connection or a wrong answer can come
-    // after the write. Only a refusal of the script itself says that it wrote nothing.
-    const refused = run.answer === undefined && run.code !== undefined && NOTHING_WRITTEN_CODES.has(run.code);
-    const maybe = changed || (step.command.kind !== "status" && !refused);
+    const why = failureText(step, run);
+    const maybe = mayHaveWritten({ step, run, changed });
     const restored = await this.restore(grant, config);
     return failedOutcome(why, restored.attempted ? !restored.ok && maybe : maybe, restored);
   }
@@ -699,7 +738,7 @@ export class SshService {
     const list = this.restorableList(grant);
     if (!list) return { attempted: false, ok: false };
     const run = await this.runStep(grant, config, { kind: "sources", list });
-    const ok = run.answer?.kind === "sources" && sameList(run.answer.list, list);
+    const ok = holdsList(run.answer, list);
     // The audit line holds a fixed word and the exit code only: the text of ssh can hold an address.
     this.maintenanceNote(grant, ok ? "event=restored" : `event=restore-failed code=${run.code ?? "none"}`);
     if (ok) return { attempted: true, ok };
@@ -860,9 +899,7 @@ export class SshService {
         },
         timeoutMs: DEAUTHORIZE_TIMEOUT_MS,
       });
-      const result = isObject(reply.body) ? reply.body.result : undefined;
-      if (result === "removed" || result === "not-found") return { line: result };
-      return failed("the node gave no result");
+      return removalResult(reply.body);
     } catch (error) {
       return failed(message(error));
     }
@@ -961,18 +998,7 @@ export class SshService {
    */
   onGrantEnd(grant: Grant): void {
     try {
-      let call: Promise<NodeReply> | undefined;
-
-      if (grant.state === "ended" && grant.approvedAt === undefined) {
-        if (grant.requestId === undefined) return;
-        call = this.nodeCall(grant.nodeId, "POST", `/requests/${grant.requestId}/reject`, {
-          json: { reason: `the grant ended: ${grant.endReason ?? "ended"}` },
-        });
-      } else if (grant.approvedAt !== undefined) {
-        call = this.nodeCall(grant.nodeId, "DELETE", `/grants/${grant.id}`);
-      }
-
-      void call?.then(
+      void this.tellNodeOfEnd(grant)?.then(
         (reply) => {
           if (!isOk(reply.status) && reply.status !== 404 && reply.status !== 501)
             this.failed(grant, errorText(reply.body, reply.status));
@@ -984,6 +1010,22 @@ export class SshService {
     } catch (error) {
       this.failed(grant, message(error));
     }
+  }
+
+  /**
+   * The node call for an ended grant: a reject of the request of a grant that was never approved, or the delete of an
+   * approved grant. `undefined` when the node has nothing to learn.
+   */
+  private tellNodeOfEnd(grant: Grant): Promise<NodeReply> | undefined {
+    if (grant.state === "ended" && grant.approvedAt === undefined) {
+      if (grant.requestId === undefined) return undefined;
+      return this.nodeCall(grant.nodeId, "POST", `/requests/${grant.requestId}/reject`, {
+        json: { reason: `the grant ended: ${grant.endReason ?? "ended"}` },
+      });
+    }
+
+    if (grant.approvedAt !== undefined) return this.nodeCall(grant.nodeId, "DELETE", `/grants/${grant.id}`);
+    return undefined;
   }
 
   /** Pushes the targets to each node. A node that cannot be reached is audited: the change itself stands. */
