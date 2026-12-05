@@ -8,5 +8,10 @@ import { kitConfig } from "./kit.config.ts";
 export default defineConfig({
   plugins: [Icons({ compiler: "svelte" }), sveltekit(kitConfig)],
   resolve: { conditions: ["browser"] },
-  test: { include: ["src/**/*.test.ts", "test/**/*.test.ts"], environment: "./test/client-env.ts" },
+  test: {
+    include: ["src/**/*.test.ts", "test/**/*.test.ts"],
+    environment: "./test/client-env.ts",
+    // Used by `bun run test:coverage` only. The v8 provider does not work on Bun.
+    coverage: { provider: "istanbul", reporter: ["lcovonly", "text-summary"], include: ["src/**/*.{ts,svelte}"] },
+  },
 });

@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # The script lives in the repository, so the job needs a checkout.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Delete the old test builds
         env:
           GH_TOKEN: ${{ github.token }}

@@ -63,6 +63,35 @@ machine. The release and prune scripts read GitHub through `gh`, so they need a 
 
 Linux with systemd, or a Windows node, at runtime.
 
+### Code coverage
+
+Code coverage is the share of code lines that the tests run. To measure it on your own machine, run these commands:
+
+```sh
+bun run test:coverage
+bun scripts/ci/coverage-badge.ts
+```
+
+The script writes `coverage/badge.json`, `coverage/lcov.info` with all coverage data, and `coverage/lines.info` with
+the line data only. Bun records no branch data, so the server and the CLI show no branches. To make an HTML report, install the `lcov` package and run
+`genhtml coverage/lcov.info --branch-coverage --output-directory coverage/html --ignore-errors
+inconsistent,inconsistent,category,category`. The last option lets `genhtml` accept the web data of Svelte files.
+
+The number counts the lines of the server, the CLI and the web UI together.
+Bun reports only the server and CLI files that a test loads. A file that no test loads does not lower the number.
+
+The `test` job in CI does the same for every push and pull request. The summary page of each run shows the server and CLI test
+counts, and a table of line, function and branch coverage. Each run also has the artifact `coverage-report`, a zip
+file with the HTML report. On a push to `main`, the job also writes the number and the line data to a public gist, and
+the README badge reads that gist. The job needs these two settings of the GitHub
+repository:
+
+- The variable `COVERAGE_GIST_ID` holds the ID of the gist.
+- The secret `COVERAGE_GIST_TOKEN` holds a personal access token that can write gists. Use a classic token with only
+  the `gist` scope.
+
+If one of the two is missing, the job does not update the badge and does not fail.
+
 ## Server layout
 
 The server code in `server/src/` is grouped by feature. The code that runs only on Linux is in

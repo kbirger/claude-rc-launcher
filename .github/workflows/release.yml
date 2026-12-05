@@ -38,7 +38,7 @@ jobs:
         run: |
           echo "::error::Run this workflow from the main branch. This run uses $REF."
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-bun
@@ -55,7 +55,7 @@ jobs:
         run: bun install --frozen-lockfile
         working-directory: web
       # Go comes before the tests: a server test runs the Go helper's config check, and the build compiles the helper.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: steps.rel.outputs.publish == 'true'
         with:
           go-version-file: elevate/go.mod
