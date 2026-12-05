@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/parse";
-import { createCloner } from "../../src/instances/cloner";
+import { clonerFor } from "../../src/dependency-injection/cloner";
 import { adoptNewDir, DirChanged } from "../../src/instances/ownedir";
 import type { AdoptDir } from "../../src/instances/ownedir";
 import { setprivWrap } from "../../src/platform/linux/asuser";
@@ -55,7 +55,7 @@ function setup(
 ) {
   const calls: Call[] = [];
   const chowns: [string, number, number][] = [];
-  const cloner = createCloner({
+  const cloner = clonerFor({
     cfg: { roots: [root] } as unknown as Config,
     run: async (cmd, args, opts) => {
       calls.push({ cmd, args, opts });
@@ -215,7 +215,7 @@ describe("clone", () => {
   test("a finished job is forgotten 10 minutes after it ends", async () => {
     const timers: [() => void, number][] = [];
     const calls: Call[] = [];
-    const cloner = createCloner({
+    const cloner = clonerFor({
       cfg: { roots: [root] } as unknown as Config,
       run: (cmd, args, opts) => Promise.resolve((calls.push({ cmd, args, opts }), ok)),
       identityFor: () => Promise.resolve(id),
@@ -364,10 +364,15 @@ describe("clone", () => {
 
   test("the owner is set through an open handle (adoptNewDir), never by path", async () => {
     // The real default must be the fd-based adoptNewDir: a path-based chown can be redirected by a rename.
-    const src = await Bun.file(join(import.meta.dir, "../../src/instances/cloner.ts")).text();
-    expect(src).toMatch(/import \{[^}]*\badoptNewDir\b[^}]*\} from "\.\/ownedir"/);
-    expect(src).not.toMatch(/\bl?chown\b/);
-    expect(src).not.toMatch(/\blstatFn\b/);
+    const read = (file: string) => Bun.file(join(import.meta.dir, "../../src", file)).text();
+    const wiring = await read("dependency-injection/cloner.ts");
+    expect(wiring).toMatch(/import \{[^}]*\badoptNewDir\b[^}]*\} from "\.\.\/instances\/ownedir"/);
+    expect(wiring).toMatch(/adoptDir: deps\.adoptDir \?\? adoptNewDir,/);
+
+    for (const src of [wiring, await read("instances/cloner.ts")]) {
+      expect(src).not.toMatch(/\bl?chown\b/);
+      expect(src).not.toMatch(/\blstatFn\b/);
+    }
   });
 
   test("a folder swapped for a symlink before the owner is set gives 500, runs no git and deletes nothing", async () => {
@@ -491,7 +496,7 @@ describe("clone", () => {
 
   test("with a uid, root never deletes recursively: a folder the user rm leaves behind stays", async () => {
     const calls: Call[] = [];
-    const cloner = createCloner({
+    const cloner = clonerFor({
       cfg: { roots: [root] } as unknown as Config,
       run: async (cmd, args, opts) => {
         calls.push({ cmd, args, opts });

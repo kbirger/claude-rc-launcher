@@ -1,19 +1,20 @@
 import type { MiddlewareHandler } from "hono";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { createApp } from "../../../src/app";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config, HostConfig } from "../../../src/config/parse";
+import { sshService } from "../../../src/dependency-injection/ssh";
 import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { requiredRole } from "../../../src/roles";
 import { MANAGED_KEY_FILE } from "../../../src/ssh/constants";
 import { GrantStore } from "../../../src/ssh/hub/GrantStore";
 import { SshKeyStore } from "../../../src/ssh/hub/SshKeyStore";
-import { SshService } from "../../../src/ssh/hub/SshService";
+import type { SshService } from "../../../src/ssh/hub/SshService";
 import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { installNotes, TargetStore } from "../../../src/ssh/TargetStore";
 import { fakeTimers } from "../../faketimers";
 import { defined } from "../../support";
+import { testHubApp } from "../../wiring";
 import { fakeRunner } from "../hub/fakerunner";
 
 const cfg = {
@@ -188,7 +189,7 @@ async function setup(options: SetupOptions = {}) {
     audit: () => {},
     onEnd: (grant) => hook.service?.onGrantEnd(grant),
   });
-  const service = new SshService({
+  const service = sshService({
     keys,
     targets,
     grants,
@@ -205,7 +206,7 @@ async function setup(options: SetupOptions = {}) {
       ["node2", node2.client],
     ]),
   );
-  const app = createApp({
+  const app = testHubApp({
     sshUsable: () => Promise.resolve(true),
     cfg,
     instances,

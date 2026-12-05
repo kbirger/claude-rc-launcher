@@ -4,12 +4,11 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApp } from "../src/app";
-import { oidcUserAuth } from "../src/auth/api/oidc";
 import { mintSessionCookie } from "../src/auth/oidc";
 import type { OidcClient, User } from "../src/auth/oidc";
 import type { UserAuthStrategy } from "../src/auth/user";
 import type { Config } from "../src/config/parse";
+import { oidcLogin } from "../src/dependency-injection/auth";
 import { SETTINGS_HELP } from "../src/instances/settings";
 import type { Instance, Instances } from "../src/instances/types";
 import { HttpError } from "../src/shared/HttpError";
@@ -25,11 +24,12 @@ import type { UpdateReport } from "../src/updates/updater";
 import type { UpdateEntry, UpdateRecord } from "../src/updates/UpdateRecord";
 import { staticHandler } from "../src/web/static";
 import { defined } from "./support";
+import { testHubApp } from "./wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
 
-type App = ReturnType<typeof createApp>;
+type App = ReturnType<typeof testHubApp>;
 
 const user: User = { sub: "u1", name: "Ann", email: "a@x.io", role: "admin" };
 const ID = "0123456789ab";
@@ -104,11 +104,11 @@ function fake(over: Record<string, unknown> = {}) {
 const mk = (over: Record<string, unknown> = {}, handler?: MiddlewareHandler) => {
   const faked = fake(over);
   return {
-    app: createApp({
+    app: testHubApp({
       sshUsable,
       cfg,
       instances: faked.svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       ...(handler ? { staticHandler: handler } : {}),
     }),
     calls: faked.calls,
@@ -402,10 +402,10 @@ describe("instances", () => {
     });
   });
   test("GET instance-settings of local follows the SSH wiring of the hub", async () => {
-    const app = createApp({
+    const app = testHubApp({
       cfg,
       instances: fake().svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       sshUsable: () => Promise.resolve(false),
     });
     const response = await app.request("/api/hosts/local/instance-settings", { headers: authHeaders() });
@@ -417,7 +417,7 @@ describe("instances", () => {
   test("GET instance-settings returns the node defaults from the operator list", async () => {
     const get = async (claudeRcArgs: string[]) => {
       const local = { ...cfg, claudeRcArgs };
-      const app = createApp({ sshUsable, cfg: local, instances: fake().svc, userAuth: oidcUserAuth(local, oidc) });
+      const app = testHubApp({ sshUsable, cfg: local, instances: fake().svc, userAuth: oidcLogin(local, oidc) });
       return (await bodyOf(await app.request("/api/hosts/local/instance-settings", { headers: authHeaders() })))
         .defaults;
     };
@@ -646,11 +646,11 @@ describe("mkdir owner", () => {
       return Promise.resolve({ dev: 0, ino: 0 });
     };
 
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances: faked.svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       dirOwner: { uid: 0x7ffffff0, gid: 0x7ffffff0 },
       adoptDir,
     });
@@ -664,11 +664,11 @@ describe("mkdir owner", () => {
   });
   test("a failed owner change gives 500", async () => {
     const faked = fake();
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances: faked.svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       dirOwner: { uid: 1, gid: 1 },
       adoptDir: fails(new Error("EPERM")),
     });
@@ -715,11 +715,11 @@ describe("mkdir user", () => {
     // dirOwner is an owner nobody can chown to here. The process's own ids always work.
     const own = { uid: defined(process.getuid)(), gid: defined(process.getgid)() };
     const faked = fake({ dirOwnerFor: () => Promise.resolve(own) });
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances: faked.svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       dirOwner: { uid: 0x7ffffff0, gid: 0x7ffffff0 },
     });
     const response = await mkdirReq(app, { parent: root, name: "aliceowned", user: "alice" });
@@ -756,9 +756,9 @@ describe("/api/me logoutUrl", () => {
   });
   test("included only when the strategy sets it", async () => {
     const faked = fake();
-    const withUrl = createApp({ sshUsable, cfg, instances: faked.svc, userAuth: strategy("https://x/logout") });
+    const withUrl = testHubApp({ sshUsable, cfg, instances: faked.svc, userAuth: strategy("https://x/logout") });
     expect(await (await withUrl.request("/api/me")).json()).toEqual({ ...user, logoutUrl: "https://x/logout" });
-    const without = createApp({ sshUsable, cfg, instances: faked.svc, userAuth: strategy() });
+    const without = testHubApp({ sshUsable, cfg, instances: faked.svc, userAuth: strategy() });
     expect(await (await without.request("/api/me")).json()).toEqual(user);
   });
 });
@@ -771,7 +771,7 @@ describe("host-scoped API", () => {
   test("/api/hosts lists the local host", async () => {
     const local = { ...cfg, name: "box" };
     const faked = fake();
-    const app = createApp({ sshUsable, cfg: local, instances: faked.svc, userAuth: oidcUserAuth(local, oidc) });
+    const app = testHubApp({ sshUsable, cfg: local, instances: faked.svc, userAuth: oidcLogin(local, oidc) });
     const response = await app.request("/api/hosts", { headers: authHeaders() });
     expect(response.status).toBe(200);
     // No claude home on this fake: the local index reports no session files.
@@ -800,11 +800,11 @@ describe("host-scoped API", () => {
 
 describe("POST /update on the local host", () => {
   const withUpdate = (update?: { run(release?: string): Promise<UpdateReport> }) =>
-    createApp({
+    testHubApp({
       sshUsable,
       cfg,
       instances: fake().svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       ...(update ? { update } : {}),
     });
   const update = async (app: App, body: unknown = {}) =>
@@ -901,11 +901,11 @@ describe("clone routes", () => {
     activeClones: () => [],
   };
   const withCloner = () =>
-    createApp({
+    testHubApp({
       sshUsable,
       cfg,
       instances: fake().svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       cloner: cloner as never,
     });
   const base = "/api/hosts/local";
@@ -982,11 +982,11 @@ describe("clone routes", () => {
     await mkdir(join(cloning, "deep"), { recursive: true });
     await mkdir(join(root, "cloning-sibling"), { recursive: true });
     const faked = fake();
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances: faked.svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       cloner: { ...cloner, activeClones: () => [cloning] } as never,
     });
 
@@ -1008,11 +1008,11 @@ describe("clone routes", () => {
 
   test("with no running clone, start is called as before", async () => {
     const faked = fake();
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances: faked.svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       cloner: cloner as never,
     });
     expect((await post(app, { path: join(root, "cloning") })).status).toBe(201);
@@ -1035,11 +1035,11 @@ describe("clone routes", () => {
 
 describe("GET /api/latest", () => {
   const withLatest = (latest?: ReturnType<typeof createLatestRelease>) =>
-    createApp({
+    testHubApp({
       sshUsable,
       cfg,
       instances: fake().svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       ...(latest ? { latest } : {}),
     });
   const get = async (app: App) => await app.request("/api/latest", { headers: authHeaders() });
@@ -1119,11 +1119,11 @@ describe("GET /api/updates and /api/events", () => {
   };
 
   const mkApp = (rec?: ReturnType<typeof fakeRecord>, keepaliveMs?: number, extra: Record<string, unknown> = {}) =>
-    createApp({
+    testHubApp({
       sshUsable,
       cfg,
       instances: fake().svc,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       ...(rec ? { updates: rec as unknown as UpdateRecord } : {}),
       ...(keepaliveMs ? { keepaliveMs } : {}),
       ...extra,

@@ -7,10 +7,12 @@ Group server code by feature, not by kind of file. A feature is one thing the pr
 
 Inside a feature folder:
 
-- `api/` holds the route files. A route file parses a request, calls one method of a service and maps the result to a status. It holds no business logic.
+- `api/` holds the router files and the handlers. A router file connects paths to handlers. `api/handlers/` holds the handlers. A handler parses a request, calls one method of a service and maps the result to a status. It holds no business logic.
 - The service classes, the stores and the domain types sit in the feature folder. When a feature has more than one part of the system, use a subfolder named after the part, such as `hub/` and `node/`.
 - Code that runs only on one operating system does not sit in the feature folder. The feature holds an interface for it, and a platform folder holds the code. Read "Platform drivers" below.
 - `index.ts` lists what other features can import.
+
+`dependency-injection/` is not a feature. It holds the wiring functions that create the long-lived objects and connect them, with one lowercase file for each feature, and one for the hub and the node. Its files are part of the composition root. Only the composition root imports them. A wiring function creates objects and starts nothing. `shared/Lifecycle.ts` starts and stops the parts in stated orders.
 
 These files stay at the top of `server/src/`:
 

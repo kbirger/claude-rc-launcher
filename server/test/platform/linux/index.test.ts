@@ -32,6 +32,7 @@ describe("linuxDriver", () => {
 
   test("dirOwner and identityFor share one resolution of the dir owner", async () => {
     const driver = linuxDriver(cfg);
+    driver.instances();
     // The resolution reads the uid of the process once. Nothing else in these calls reads it.
     const getuid = spyOn(process, "getuid");
 
@@ -47,13 +48,15 @@ describe("linuxDriver", () => {
   });
 
   test("with the service user root, the default identity runs as the node itself", async () => {
-    const identityFor = linuxDriver(cfg).identityFor;
+    const driver = linuxDriver(cfg);
+    driver.instances();
+    const { identityFor } = driver;
 
     expect(await identityFor?.()).toEqual({ home: "/root", path: "/usr/bin" });
   });
 
   test("its instances can trust a folder, so its cloner has a trust step", () => {
-    const { instances } = linuxDriver(cfg);
+    const instances = linuxDriver(cfg).instances();
 
     expect(typeof instances.trustFolder).toBe("function");
   });
@@ -63,6 +66,15 @@ describe("linuxDriver", () => {
     driver.updater({});
 
     expect(() => driver.updater({})).toThrow("the updater of this process exists already");
+  });
+
+  test("each factory works one time", () => {
+    const driver = linuxDriver(cfg, HostPlatform.of("linux"));
+
+    for (const name of ["instances", "clientVersions", "backgroundPlatform"] as const) {
+      driver[name]?.();
+      expect(() => driver[name]?.()).toThrow(`${name} was already created`);
+    }
   });
 
   test("it has no Windows service definition", () => {

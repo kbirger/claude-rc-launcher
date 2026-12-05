@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { createApp } from "../../../src/app";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config } from "../../../src/config/parse";
 import type { Instances } from "../../../src/instances/types";
 import type { SudoService } from "../../../src/sudo/hub/SudoService";
+import { testHubApp } from "../../wiring";
 
 const cfg = {
   mode: "hub",
@@ -66,7 +66,7 @@ function setup(options: { result?: { ok: true } | { ok: false; error: string }; 
   } as unknown as SudoService;
 
   const build = (withService: boolean) =>
-    createApp({
+    testHubApp({
       sshUsable: () => Promise.resolve(true),
       cfg,
       instances,

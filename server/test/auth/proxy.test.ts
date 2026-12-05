@@ -1,7 +1,6 @@
 import type { Hono, MiddlewareHandler } from "hono";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { describe, expect, test } from "bun:test";
-import { createApp } from "../../src/app";
 import { createJwtVerifier } from "../../src/auth/jwt";
 import { proxyJwtUserAuth } from "../../src/auth/proxy";
 import { parseConfig } from "../../src/config/parse";
@@ -9,6 +8,7 @@ import type { Config, ProxyJwtUserAuth } from "../../src/config/parse";
 import type { Instances } from "../../src/instances/types";
 import { LINUX_CONFIG_DEFAULTS } from "../../src/platform/linux/config";
 import { DEFAULT_ROLES } from "../../src/roles";
+import { testHubApp } from "../wiring";
 
 const ISS = "https://auth.example.com/o/proxy/";
 const AUD = "rc-proxy";
@@ -47,7 +47,7 @@ async function mk(over: Partial<ProxyJwtUserAuth> = {}, peer?: () => string | un
     : undefined;
   return {
     ...key,
-    app: createApp({ sshUsable: () => Promise.resolve(true), cfg, instances, userAuth, staticHandler }),
+    app: testHubApp({ sshUsable: () => Promise.resolve(true), cfg, instances, userAuth, staticHandler }),
   };
 }
 

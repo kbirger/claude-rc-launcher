@@ -20,15 +20,16 @@ import { onError } from "../../src/app";
 import { mintSessionCookie } from "../../src/auth/oidc";
 import type { OidcClient } from "../../src/auth/oidc";
 import type { Config } from "../../src/config/parse";
+import { sshService } from "../../src/dependency-injection/ssh";
+import { localSsh } from "../../src/dependency-injection/sshnode";
 import { NodeEvents } from "../../src/hosts/NodeEvents";
 import { startHub } from "../../src/hubmain";
 import type { Instance } from "../../src/instances/types";
 import { createLinuxSsh } from "../../src/platform/linux/ssh";
 import { DEFAULT_ROLES } from "../../src/roles";
-import { createLocalSsh } from "../../src/ssh/api/local";
 import { GrantStore } from "../../src/ssh/hub/GrantStore";
 import { SshKeyStore } from "../../src/ssh/hub/SshKeyStore";
-import { SshService } from "../../src/ssh/hub/SshService";
+import type { SshService } from "../../src/ssh/hub/SshService";
 import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
@@ -292,7 +293,7 @@ describe("SSH delegation with a real sshd", () => {
         hosts: [],
       } as unknown as Config;
       const hub = await startHub(cfg, {
-        driver: testDriver(cfg, { instances: fake, identityFor: undefined }),
+        driver: testDriver(cfg, { instances: () => fake, identityFor: undefined }),
         oidc: stubOidc,
         sshDir,
         deploySkill: noSkill,
@@ -569,7 +570,7 @@ describe("SSH maintenance with a real sshd", () => {
         trustFilter: () => Promise.resolve(() => false),
       } as never;
       const events = new NodeEvents();
-      const local = createLocalSsh({
+      const local = localSsh({
         nodeSsh: createLinuxSsh,
         cfg,
         instances,
@@ -584,7 +585,7 @@ describe("SSH maintenance with a real sshd", () => {
         audit: (line) => audit.push(line),
         onEnd: (grant) => hook.service?.onGrantEnd(grant),
       });
-      const service = new SshService({
+      const service = sshService({
         keys,
         targets,
         grants,

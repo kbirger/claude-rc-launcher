@@ -1,12 +1,12 @@
 import type { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createApp } from "../src/app";
-import { oidcUserAuth } from "../src/auth/api/oidc";
 import { mintSessionCookie } from "../src/auth/oidc";
 import type { OidcClient, User } from "../src/auth/oidc";
 import type { Config } from "../src/config/parse";
+import { oidcLogin } from "../src/dependency-injection/auth";
 import type { Instances } from "../src/instances/types";
 import type { createReleaseList, ReleaseNotes } from "../src/updates/releaselist";
+import { testHubApp } from "./wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -50,11 +50,11 @@ describe("GET /api/release-notes", () => {
     manualNode: false,
   };
   const withList = (releaseList?: ReturnType<typeof createReleaseList>) =>
-    createApp({
+    testHubApp({
       sshUsable,
       cfg,
       instances: {} as unknown as Instances,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       ...(releaseList ? { releaseList } : {}),
     });
   const get = async (app: Hono, qs: string) => await app.request(`/api/release-notes${qs}`, { headers: { cookie } });
@@ -88,11 +88,11 @@ describe("GET /api/release-notes", () => {
   });
 
   test("needs the same login as /api/latest", async () => {
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances: {} as unknown as Instances,
-      userAuth: oidcUserAuth(cfg, oidc),
+      userAuth: oidcLogin(cfg, oidc),
       latest: { get: () => Promise.resolve({ version: "1", checkedAt: "x" }), peek: () => undefined },
       releaseList: { between: () => Promise.resolve(notes) },
     });

@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { describe, expect, test } from "bun:test";
-import { oidcUserAuth } from "../../src/auth/api/oidc";
 import { createOidcClient, mintSessionCookie, scopeFor } from "../../src/auth/oidc";
 import type { OidcClient, User } from "../../src/auth/oidc";
 import type { Config, OidcUserAuth } from "../../src/config/parse";
+import { oidcLogin } from "../../src/dependency-injection/auth";
 import { DEFAULT_ROLES } from "../../src/roles";
 import { rejection, defined } from "../support";
 
@@ -43,7 +43,7 @@ function stub(fail = false) {
 }
 
 function build(cfg = mkCfg(), oidc = stub().oidc, now = () => 1_000_000) {
-  const ua = oidcUserAuth(cfg, oidc, now);
+  const ua = oidcLogin(cfg, oidc, now);
   const app = new Hono();
   app.route("/auth", defined(ua.routes));
   app.use("*", ua.middleware);

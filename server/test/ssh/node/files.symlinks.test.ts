@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
 import { LinuxSshControl } from "../../../src/platform/linux/LinuxSshControl";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
-import { sshNodeApi } from "../../../src/ssh/api/node";
 import { createPrivateFile, writeNewFile } from "../../../src/ssh/node/files";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import { rejection } from "../../support";
@@ -68,7 +68,7 @@ afterEach(async () => {
 describe("POST /grants never follows a link in the instance folder", () => {
   function router() {
     const events = new NodeEvents();
-    return sshNodeApi({
+    return sshGrantRouter({
       dir,
       events,
       broker: new SshBroker({ events }),

@@ -1,12 +1,12 @@
 import type { MiddlewareHandler } from "hono";
 import { describe, expect, test } from "bun:test";
-import { createApp } from "../../../src/app";
 import type { Config, HostConfig } from "../../../src/config/parse";
 import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import type { Instances } from "../../../src/instances/types";
 import type { SessionIndex } from "../../../src/sessions/SessionIndex";
 import { SessionsStore } from "../../../src/sessions/SessionsStore";
+import { testHubApp } from "../../wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -64,7 +64,7 @@ describe("hub all-sessions route", () => {
     const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
     store.set("local", list("l1"));
     store.set("nas", list("r1", "r2"));
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances,
@@ -89,7 +89,7 @@ describe("hub all-sessions route", () => {
     const { calls, registry } = registryThatMustNotBeCalled(["nas"]);
     const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
     store.set("nas", list("r1"));
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances,
@@ -111,7 +111,7 @@ describe("hub all-sessions route", () => {
     const registry = HostRegistry.memory([], new Map());
     const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
     // No claudeHome: the index emits one unavailable list as soon as it starts, with no timer and no scan.
-    createApp({
+    testHubApp({
       sshUsable,
       cfg,
       instances,
@@ -124,7 +124,7 @@ describe("hub all-sessions route", () => {
   });
 
   test("createApp with no store and no presence answers the local list from its own store", async () => {
-    const app = createApp({ sshUsable, cfg, instances, userAuth });
+    const app = testHubApp({ sshUsable, cfg, instances, userAuth });
     const body: unknown = await (await app.request("/api/sessions")).json();
     expect(body).toEqual({ sessions: [], hosts: [{ id: "local", name: "the-hub", status: "unavailable" }] });
   });

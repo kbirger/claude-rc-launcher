@@ -1,79 +1,57 @@
 import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
-import { join } from "node:path";
 import { cliConfigRoute } from "./auth/api/cli";
-import { browserMeRoute, cliMeRoute } from "./auth/api/me";
-import { userNameOf } from "./auth/user";
+import { csrf } from "./auth/api/handlers/csrf";
+import { browserMeRoute, cliMeRoute } from "./auth/api/handlers/me";
 import type { UserAuthStrategy } from "./auth/user";
 import type { Config, HostConfig } from "./config/parse";
-import { hostAddressOf } from "./hosts/address";
-import { hostAdminApi } from "./hosts/api/admin";
+import type { NodeSshPart } from "./dependency-injection/node";
+import type { HostRouteObjects } from "./dependency-injection/routes";
+import { healthz, notFound, onError } from "./fallbacks";
+import type { hostAdminApi } from "./hosts/api/admin";
 import { enrollmentApi } from "./hosts/api/enrollment";
-import { hostsApi } from "./hosts/api/forward";
-import { nodeEventsRoute } from "./hosts/api/nodeevents";
-import { auditNodeWrites, requireJsonWrites } from "./hosts/api/nodeguards";
-import { auditedRename } from "./hosts/api/rename";
+import type { hostsApi } from "./hosts/api/forward";
+import { nodeEventsRoute } from "./hosts/api/handlers/nodeevents";
+import { auditNodeWrites, requireJsonWrites } from "./hosts/api/handlers/nodeguards";
+import { auditedRename } from "./hosts/api/handlers/rename";
 import type { HostClient } from "./hosts/client";
-import { HostRegistry } from "./hosts/HostRegistry";
+import type { HostRegistry } from "./hosts/HostRegistry";
 import type { NodeEvents } from "./hosts/NodeEvents";
-import { nodeProbe } from "./hosts/nodeprobe";
-import { HubInstanceFeed, NodeInstanceFeed } from "./instances";
-import type { Instances } from "./instances";
+import type { Instances, NodeInstanceFeed } from "./instances";
 import { cloneApi } from "./instances/api/clone";
-import { instancesEvents } from "./instances/api/events";
 import { foldersApi } from "./instances/api/folders";
+import { rescanAfterWrite } from "./instances/api/handlers/rescan";
+import { watchInstancesRoute } from "./instances/api/handlers/watch";
 import { instancesApi } from "./instances/api/instances";
-import { rescanAfterWrite } from "./instances/api/rescan";
-import { watchInstancesRoute } from "./instances/api/watch";
 import type { Cloner } from "./instances/cloner";
 import type { DirOwner } from "./instances/folders";
 import type { AdoptDir } from "./instances/ownedir";
 import { pushApi } from "./push/api/subscriptions";
 import type { PushService } from "./push/PushService";
 import { enforceRoles } from "./roles";
-import { BackgroundSessions } from "./sessions";
-import type { BackgroundPlatform } from "./sessions";
 import { allSessionsApi } from "./sessions/api/all";
-import { localSessionsRoute } from "./sessions/api/local";
+import { localSessionsRoute } from "./sessions/api/handlers/local";
+import { watchSessionsRoute } from "./sessions/api/handlers/watch";
 import { permissionsApi } from "./sessions/api/permissions";
 import { sessionApi } from "./sessions/api/session";
-import { sessionsStream } from "./sessions/api/stream";
-import { createBeatLoop } from "./sessions/beat";
-import type { BeatLoop } from "./sessions/beat";
-import { SessionCatalog } from "./sessions/SessionCatalog";
-import { SessionIndex } from "./sessions/SessionIndex";
-import type { SessionIndexOptions, SessionsEvent } from "./sessions/SessionIndex";
-import { SessionsStore } from "./sessions/SessionsStore";
-import { WatchFlag } from "./sessions/WatchFlag";
-import { LOCAL_HOST } from "./shared/hostid";
-import { HttpError } from "./shared/HttpError";
-import { PathError } from "./shared/paths";
-import type { ChangeSource, Timers } from "./shared/PollSource";
-import type { Presence } from "./shared/presence";
-import { isObject } from "./shared/requests";
+import type { SessionCatalog } from "./sessions/SessionCatalog";
+import type { SessionIndex } from "./sessions/SessionIndex";
+import type { SessionsStore } from "./sessions/SessionsStore";
+import type { WatchFlag } from "./sessions/WatchFlag";
 import { trackStreams } from "./shared/sse";
-import { VERSION } from "./shared/version";
-import { sshApi } from "./ssh/api/hub";
-import { sshManagedApi, sshNodeApi, unsupportedSshApi } from "./ssh/api/node";
-import type { GrantStore } from "./ssh/hub/GrantStore";
-import type { SshKeyStore } from "./ssh/hub/SshKeyStore";
-import type { SshService } from "./ssh/hub/SshService";
-import type { SshManagedRoutes, SshNodeOptions } from "./ssh/node/types";
-import type { TargetStore } from "./ssh/TargetStore";
-import { adminOnlyPage } from "./sudo/api/admin";
+import type { sshApi } from "./ssh/api/hub";
+import { adminOnlyPage } from "./sudo/api/handlers/admin";
 import { sudoApi, sudoPages } from "./sudo/api/hub";
 import { sudoNodeApi } from "./sudo/api/node";
 import type { SudoService } from "./sudo/hub/SudoService";
 import type { SudoNodeOptions } from "./sudo/node/types";
-import type { ClientVersionsLookup, DefinitionStatus, Updater, UpdateTracker } from "./updates";
-import { hubEventsRoute } from "./updates/api/events";
+import { hubEventsRoute } from "./updates/api/handlers/events";
 import { updatesApi } from "./updates/api/hub";
 import { nodeApi } from "./updates/api/node";
-import { HubEventsService } from "./updates/HubEventsService";
+import type { HubEventsService } from "./updates/HubEventsService";
 import type { createLatestRelease } from "./updates/latest";
-import { NodeService } from "./updates/NodeService";
+import type { NodeService } from "./updates/NodeService";
 import type { createReleaseList } from "./updates/releaselist";
-import { createUpdateTracker } from "./updates/tracker";
 import type { UpdateHistory } from "./updates/UpdateHistory";
 import type { UpdateLog } from "./updates/UpdateLog";
 import type { UpdateRecord } from "./updates/UpdateRecord";
@@ -89,79 +67,40 @@ export interface CliDeps {
   enrollment: { hubKeys: string[] };
 }
 
-export interface Deps {
+/** What the routes of the hub work on. dependency-injection/hub.ts makes each part. */
+export interface HubAppParts {
   cfg: Config;
-  instances: Instances;
   userAuth: UserAuthStrategy;
+  /** The user of a request, for the routes that act for one. */
+  userName: (context: Context) => string;
   staticHandler?: MiddlewareHandler;
-  dirOwner?: DirOwner;
-  hostClients?: Map<string, HostClient>;
-  hosts?: HostRegistry;
+  registry: HostRegistry;
+  /** The host routes. The browser API and the CLI API mount the same router. */
+  forwarding: ReturnType<typeof hostsApi>;
   cli?: CliDeps;
-  probeTimeoutMs?: number;
-  requestTimeoutMs?: number;
-  update?: Updater;
-  cloner?: Cloner;
-  adoptDir?: AdoptDir;
-  clientVersions?: ClientVersionsLookup;
+  /** The host management routes of the CLI. Set when `cli` is set. */
+  hostAdmin?: ReturnType<typeof hostAdminApi>;
+  keepaliveMs?: number;
   latest?: ReturnType<typeof createLatestRelease>;
   releaseList?: ReturnType<typeof createReleaseList>;
-  updates?: UpdateRecord;
-  /** Aborts when the hub stops. The update tracker then ends its waits for nodes, so that no probe outlives the hub. */
-  stopSignal?: AbortSignal;
+  record?: UpdateRecord;
   history?: UpdateHistory;
   updateLog?: UpdateLog;
-  presence?: { list(): Presence[]; onChange(fn: (presence: Presence) => void): () => void };
-  keepaliveMs?: number;
-  /** The hub passes the catalog, the started index and the store it built, so that one name cache and one copy serve every route. The caller feeds this index into this store. */
-  sessions?: SessionCatalog;
-  sessionIndex?: SessionIndex;
-  sessionsStore?: SessionsStore;
-  instanceFeed?: HubInstanceFeed;
-  /** The platform pieces of background sessions of this machine. Without it, the background routes answer 501. */
-  backgroundPlatform?: BackgroundPlatform;
-  /** Whether SSH requests work on this machine, the host `local`. The settings help offers the SSH setting only then. */
-  sshUsable: () => Promise<boolean>;
-  /** The timers of the local watch flag and of the beat loop. Default: real timers. */
-  watchTimers?: Timers;
-  /** The hub passes the beat loop it built, so that its stop() can end it. */
-  beatLoop?: BeatLoop;
+  /** The hub stream. Missing without an update record. */
+  events?: HubEventsService;
+  sessionsStore: SessionsStore;
+  /** The browser streams of the session lists and of the instance lists. */
+  sessionsEvents: (context: Context) => Response;
+  instancesEvents: (context: Context) => Response;
   /** Push notifications. The routes are mounted at `/push` of the browser API and of the CLI API when this is set. */
   push?: PushService;
   /** SSH delegation. The routes are mounted at `/ssh` of the browser API and of the CLI API when this is set. */
-  ssh?: {
-    service: SshService;
-    keys: SshKeyStore;
-    targets: TargetStore;
-    grants: GrantStore;
-    /** True when the hub host `local` has SSH wiring. Without it `local` is not a host of the SSH routes. */
-    local?: boolean;
-  };
+  ssh?: ReturnType<typeof sshApi>;
   /** Sudo approval. The routes are always mounted at `/sudo`; without the service they say sudo is not set up. */
   sudo?: SudoService;
 }
 
-const NO_PRESENCE = { list: (): Presence[] => [], onChange: () => () => {} };
-
-function csrf(cfg: Config): MiddlewareHandler {
-  let allowed: string;
-
-  try {
-    allowed = new URL(cfg.publicUrl).origin;
-  } catch {
-    allowed = cfg.publicUrl;
-  }
-
-  return async (context, next) => {
-    if (context.req.method === "GET" || context.req.method === "HEAD" || context.req.method === "OPTIONS")
-      return next();
-    const media = (context.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
-    if (media !== "application/json") return context.json({ error: "content-type must be application/json" }, 415);
-    const origin = context.req.header("origin");
-    if (origin !== undefined && origin !== allowed) return context.json({ error: "forbidden origin" }, 403);
-    return next();
-  };
-}
+export { onError };
 
 /** `adoptDir` replaces the owner change of a new folder (tests). */
 export interface InstanceApiDeps {
@@ -169,95 +108,39 @@ export interface InstanceApiDeps {
   instances: Instances;
   /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
   sshUsable: () => Promise<boolean>;
-  clientVersions?: ClientVersionsLookup;
   dirOwner?: DirOwner;
-  update?: Updater;
   cloner?: Cloner;
   adoptDir?: AdoptDir;
-  definition?: () => DefinitionStatus | undefined;
-  sessions?: SessionCatalog;
-  sessionIndex?: SessionIndex;
+  /** The facts and the update of this machine. */
+  node: NodeService;
+  sessions: SessionCatalog;
+  sessionIndex: SessionIndex;
   /** The pushed instance list, which a change under `/instances` makes read again. */
   instanceFeed?: { trigger(request: { scope: "all" }): void };
-  /** The platform pieces of background sessions. Without it, the background routes answer 501. */
-  backgroundPlatform?: BackgroundPlatform;
-}
-
-/** The session catalog of one app. Each app factory builds one, so that all its session routes share one name cache. */
-export function sessionCatalogFor(cfg: Config): SessionCatalog {
-  // The node's state folders (certificate, keys, managed hosts) are never served as a touched file.
-  const refuseDirs = [cfg.stateDir, cfg.node?.tls.stateDir].filter(
-    (value): value is string => typeof value === "string" && value.length > 0,
-  );
-  const dir = cfg.node?.tls.stateDir ?? cfg.stateDir;
-  return new SessionCatalog({
-    refuseDirs,
-    ...(dir ? { chainFile: join(dir, "session-chains.json"), nameFile: join(dir, "session-names.json") } : {}),
-  });
-}
-
-/** The cached list of the sessions of all instances of one app. One per app factory, like the catalog, and it runs its change source. */
-function sessionIndexFor(
-  instances: Instances,
-  catalog: SessionCatalog,
-  onEvent?: (e: SessionsEvent) => void,
-  extra: Partial<SessionIndexOptions> = {},
-): SessionIndex {
-  const index = new SessionIndex({ instances, catalog, ...extra });
-  // Subscribe before start(): the first event must not come before the subscription.
-  if (onEvent) index.subscribe(onEvent);
-  index.start();
-  return index;
+  /** What the instance, session and permission routes work on. */
+  routes: HostRouteObjects;
 }
 
 /** The instance, filesystem, node and update routes of one host (served for `local` by the hub and by a node). */
 export function instanceApi(deps: InstanceApiDeps): Hono {
   const { cfg, instances, cloner } = deps;
   const hono = new Hono();
-  const sessionCatalog = deps.sessions ?? sessionCatalogFor(cfg);
-  const index = deps.sessionIndex ?? new SessionIndex({ instances, catalog: sessionCatalog });
+  const { sessions: sessionCatalog, sessionIndex: index } = deps;
 
   hono.use("/instances/*", rescanAfterWrite(index, deps.instanceFeed));
   hono.get("/sessions", localSessionsRoute(index));
-  hono.route(
-    "/",
-    nodeApi(
-      new NodeService({
-        name: cfg.name,
-        clone: cloner !== undefined,
-        update: deps.update,
-        clientVersions: deps.clientVersions,
-        definition: deps.definition,
-      }),
-    ),
-  );
-  hono.route("/", instancesApi({ cfg, instances, cloner, sshUsable: deps.sshUsable }));
+  hono.route("/", nodeApi(deps.node));
+  const { starter, list, sessionBackground: background, run, editor } = deps.routes;
+  hono.route("/", instancesApi({ cfg, instances, sshUsable: deps.sshUsable, starter, list }));
   hono.route("/", foldersApi({ cfg, instances, dirOwner: deps.dirOwner, adoptDir: deps.adoptDir }));
   if (cloner) hono.route("/", cloneApi(cloner));
-  hono.route(
-    "/instances/:id/sessions",
-    sessionApi({
-      instances,
-      sessions: sessionCatalog,
-      ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
-    }),
-  );
-  hono.route("/instances/:id", permissionsApi({ instances, sessions: sessionCatalog }));
+  hono.route("/instances/:id/sessions", sessionApi({ instances, catalog: sessionCatalog, background, run }));
+  hono.route("/instances/:id", permissionsApi({ instances, sessions: sessionCatalog, editor }));
 
   hono.all("*", notFound);
   // A caller that serves these routes by `request()` (the hub list of all sessions) gets the JSON error, not Hono's plain 500.
   hono.onError(onError);
   return hono;
-}
-
-export function onError(err: Error, context: Context) {
-  if (err instanceof HttpError || err instanceof PathError) {
-    const extra = err instanceof HttpError ? err.extra : undefined;
-    return context.json({ ...(isObject(extra) ? extra : {}), error: err.message }, err.status as 400);
-  }
-
-  console.error(err);
-  return context.json({ error: "internal error" }, 500);
 }
 
 /** The event stream of a node, when it has events. */
@@ -268,344 +151,97 @@ function mountNodeEvents(api: Hono, deps: { events?: NodeEvents; keepaliveMs?: n
   api.get("/events", nodeEventsRoute({ events, keepaliveMs, ...hubStream }));
 }
 
-/** The pushed instance list of a node and its heartbeat. Only a node with an event stream has somewhere to send it. */
-function mountInstanceFeed(
-  api: Hono,
-  deps: { instances: Instances; events?: NodeEvents; instanceSource?: ChangeSource; watchTimers?: Timers },
-): NodeInstanceFeed | undefined {
-  const { instances, events, instanceSource, watchTimers } = deps;
-  if (!events) return undefined;
-  const feed = new NodeInstanceFeed({
-    instances,
-    background: new BackgroundSessions(instances),
-    events,
-    ...(instanceSource ? { source: instanceSource } : {}),
-    ...(watchTimers ? { timers: watchTimers } : {}),
-  });
-  // Not under `/instances/`: each write there starts a session scan.
-  api.post("/instance-watch", watchInstancesRoute(feed));
-  return feed;
-}
-
-/** What a node is built from. */
-export interface NodeAppDeps {
-  cfg: Config;
-  instances: Instances;
+/** What the API of a node works on. dependency-injection/node.ts makes each part. */
+export interface NodeAppParts {
   auth: MiddlewareHandler;
-  dirOwner?: DirOwner;
-  update?: Updater;
-  cloner?: Cloner;
-  clientVersions?: ClientVersionsLookup;
   events?: NodeEvents;
   keepaliveMs?: number;
-  definition?: () => DefinitionStatus | undefined;
-  sessionSource?: ChangeSource;
-  instanceSource?: ChangeSource;
-  watchTimers?: Timers;
-  sessions?: SessionCatalog;
-  /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
-  ssh?: SshNodeOptions;
-  /** The sudo routes (`/sudo`). Without it they do not exist. */
-  sudo?: SudoNodeOptions;
-  /** Whether SSH requests work on the node. The settings help offers the SSH setting only then. */
-  sshUsable: () => Promise<boolean>;
-  /** The managed target routes (`/ssh/hostkey`, `/ssh/authorize`). They work on a Windows node too. */
-  sshManaged?: SshManagedRoutes;
-  /** The platform pieces of background sessions. Without it, the background routes answer 501. */
-  backgroundPlatform?: BackgroundPlatform;
-}
-
-/** The session catalog and the started session index of a node. The index tells the event stream of every change. */
-function nodeSessions(deps: NodeAppDeps): { sessions: SessionCatalog; sessionIndex: SessionIndex } {
-  const { cfg, instances, events } = deps;
-  const sessions = deps.sessions ?? sessionCatalogFor(cfg);
-
-  const sessionIndex = sessionIndexFor(
-    instances,
-    sessions,
-    events
-      ? (event) => {
-          events.emit(event);
-        }
-      : undefined,
-    deps.sessionSource ? { source: deps.sessionSource } : {},
-  );
-  return { sessions, sessionIndex };
-}
-
-/** A hub that watches this node sends a heartbeat. Node only: the hub forwards /api/hosts/local/* to instanceApi as a whole. */
-function mountSessionWatch(api: Hono, sessionIndex: SessionIndex, watchTimers: Timers | undefined): void {
-  const watch = new WatchFlag({ target: sessionIndex, ...(watchTimers ? { timers: watchTimers } : {}) });
-  api.post("/sessions/watch", (context) => {
-    watch.beat();
-    return context.body(null, 204);
-  });
-}
-
-/** The SSH and sudo routes of a node. */
-function mountNodeSsh(api: Hono, deps: Pick<NodeAppDeps, "sshManaged" | "ssh" | "sudo">): void {
-  // The managed routes come first. A path they do not know falls through to the grant router.
-  if (deps.sshManaged) api.route("/ssh", sshManagedApi(deps.sshManaged));
-  api.route("/ssh", deps.ssh ? sshNodeApi(deps.ssh) : unsupportedSshApi());
-  if (deps.sudo) api.route("/sudo", sudoNodeApi(deps.sudo));
+  sshNode: NodeSshPart;
+  /** Mounts the routes under `/ssh`. */
+  mountSsh: (api: Hono) => void;
+  sessionWatch: WatchFlag;
+  instanceFeed?: NodeInstanceFeed;
+  local: InstanceApiDeps;
 }
 
 /** The API of a node: no browser surface, bearer auth, JSON-only writes, audit log. */
-export function createNodeApp(deps: NodeAppDeps): Hono {
-  const { cfg, instances, dirOwner, update, cloner, clientVersions } = deps;
+export function createNodeApp(parts: NodeAppParts): Hono {
+  const { sshNode, sessionWatch, instanceFeed } = parts;
   const app = new Hono();
   trackStreams(app);
-  app.get("/healthz", (context) => context.json({ ok: true }));
+  app.get("/healthz", healthz);
 
   const api = new Hono();
-  api.use("*", deps.auth);
+  api.use("*", parts.auth);
   api.use("*", requireJsonWrites);
   api.use("*", auditNodeWrites);
-  mountNodeEvents(api, deps);
-  const { sessions, sessionIndex } = nodeSessions(deps);
-  mountSessionWatch(api, sessionIndex, deps.watchTimers);
-  const instanceFeed = mountInstanceFeed(api, deps);
-  mountNodeSsh(api, deps);
-  api.route(
-    "/",
-    instanceApi({
-      cfg,
-      instances,
-      dirOwner,
-      sessions,
-      sessionIndex,
-      ...(instanceFeed ? { instanceFeed } : {}),
-      ...(deps.definition ? { definition: deps.definition } : {}),
-      ...(update ? { update } : {}),
-      ...(cloner ? { cloner } : {}),
-      ...(clientVersions ? { clientVersions } : {}),
-      sshUsable: deps.sshUsable,
-      ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
-    }),
-  );
+  mountNodeEvents(api, { events: parts.events, keepaliveMs: parts.keepaliveMs, sudo: sshNode.sudo });
+  // A hub that watches this node sends a heartbeat. Node only: the hub forwards /api/hosts/local/* to instanceApi.
+  api.post("/sessions/watch", watchSessionsRoute(sessionWatch));
+  // Not under `/instances/`: each write there starts a session scan.
+  if (instanceFeed) api.post("/instance-watch", watchInstancesRoute(instanceFeed));
+  parts.mountSsh(api);
+  if (sshNode.sudo) api.route("/sudo", sudoNodeApi(sshNode.sudo));
+  api.route("/", instanceApi(parts.local));
   app.route("/api", api);
   app.onError(onError);
+
   return app;
 }
 
-/**
- * The feed of a hub that was given none. The hub (hubmain.ts) passes its own feed and stops it. A feed that is built
- * here is never stopped, and neither is the session index of createApp: their poll timers run until the process ends.
- * Only tests come this way, and the timers do not keep a process alive. This is left on purpose.
- */
-function fallbackInstanceFeed(deps: Deps, registry: HostRegistry): HubInstanceFeed {
-  return new HubInstanceFeed({
-    localName: deps.cfg.name,
-    registry,
-    presence: deps.presence ?? NO_PRESENCE,
-    instances: deps.instances,
-    background: new BackgroundSessions(deps.instances),
-    ...(deps.watchTimers ? { timers: deps.watchTimers } : {}),
-  });
-}
-
 /** The browser streams of the hub, and the list of all sessions. */
-function mountHubStreams(
-  api: Hono,
-  options: {
-    deps: Deps;
-    registry: HostRegistry;
-    store: SessionsStore;
-    sessionIndex: SessionIndex;
-    instanceFeed: HubInstanceFeed;
-    allSessions: Hono;
-  },
-): void {
-  const { deps, registry, store, sessionIndex, instanceFeed, allSessions } = options;
-  const keepalive = deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {};
-  // While a sessions stream is open, the beat loop tells every node, and the local index, that somebody watches.
-  const timerOpt = deps.watchTimers ? { timers: deps.watchTimers } : {};
-  const beat =
-    deps.beatLoop ??
-    createBeatLoop({
-      registry,
-      presence: deps.presence ?? NO_PRESENCE,
-      local: new WatchFlag({ target: sessionIndex, ...timerOpt }),
-      ...timerOpt,
-    });
+function mountHubStreams(api: Hono, parts: HubAppParts, allSessions: HubRoutes["allSessions"]): void {
   // Browsers only: a CLI client must never count as a viewer. Before the /sessions mount, so that it wins.
-  api.get("/sessions/events", sessionsStream({ store, viewers: beat, ...keepalive }));
+  api.get("/sessions/events", parts.sessionsEvents);
   api.route("/sessions", allSessions);
   // Its own heartbeat: watching instances must not speed up the session scans.
-  api.get(
-    "/instances/events",
-    instancesEvents({ store: instanceFeed.store, viewers: instanceFeed.viewers, ...keepalive }),
-  );
+  api.get("/instances/events", parts.instancesEvents);
 }
 
 /** The sudo pages. The callback needs no login (the state of the request is the proof). The open page is the target of
  * the push: the hub login, then the admin role. The login does not keep a deep link, so after it the user lands on `/`. */
-function mountSudoPages(app: Hono, deps: Deps): void {
-  app.route("/sudo", sudoPages({ service: deps.sudo, guards: [deps.userAuth.middleware, adminOnlyPage] }));
-}
-
-/** What the routes of the hub work on. Each part is the one the caller passed, or a fallback that is built here. */
-interface HubParts {
-  registry: HostRegistry;
-  updates:
-    { record: UpdateRecord; tracker: UpdateTracker; probe: (host: string) => Promise<string | undefined> } | undefined;
-  sessions: SessionCatalog;
-  store: SessionsStore;
-  sessionIndex: SessionIndex;
-  instanceFeed: HubInstanceFeed;
-}
-
-function updateTrackingFor(deps: Deps, registry: HostRegistry): HubParts["updates"] {
-  if (!deps.updates) return undefined;
-  const probe = nodeProbe(registry, deps.probeTimeoutMs);
-
-  return {
-    record: deps.updates,
-    tracker: createUpdateTracker({
-      record: deps.updates,
-      hubVersion: VERSION,
-      probe,
-      ...(deps.presence ? { presence: deps.presence } : {}),
-      ...(deps.stopSignal ? { signal: deps.stopSignal } : {}),
-    }),
-    probe,
-  };
-}
-
-function resolveSessionIndex(deps: Deps, sessions: SessionCatalog, store: SessionsStore): SessionIndex {
-  const feedLocal = (event: SessionsEvent) => {
-    store.set("local", event);
-  };
-
-  if (!deps.sessionIndex) return sessionIndexFor(deps.instances, sessions, feedLocal);
-  const index = deps.sessionIndex;
-
-  // A given index with a store built here: the caller could not feed it, so feed it now, with what it already sent.
-  if (!deps.sessionsStore) {
-    index.subscribe(feedLocal);
-    const last = index.latest();
-    if (last) feedLocal(last);
-  }
-
-  return index;
-}
-
-function resolveHubParts(deps: Deps): HubParts {
-  const { cfg } = deps;
-  const registry = deps.hosts ?? HostRegistry.memory(cfg.hosts, deps.hostClients ?? new Map<string, HostClient>());
-  const updates = updateTrackingFor(deps, registry);
-  // One catalog for both calls of forwarding(), so that the hub keeps one name cache.
-  const sessions = deps.sessions ?? sessionCatalogFor(cfg);
-  const store =
-    deps.sessionsStore ?? new SessionsStore({ localName: cfg.name, registry, presence: deps.presence ?? NO_PRESENCE });
-  const sessionIndex = resolveSessionIndex(deps, sessions, store);
-  const instanceFeed = deps.instanceFeed ?? fallbackInstanceFeed(deps, registry);
-  return { registry, updates, sessions, store, sessionIndex, instanceFeed };
+function mountSudoPages(app: Hono, { sudo, userAuth }: HubAppParts): void {
+  app.route("/sudo", sudoPages({ service: sudo, guards: [userAuth.middleware, adminOnlyPage] }));
 }
 
 /** The routers that the browser API and the CLI API both mount, and the registry that the CLI host routes manage. */
 interface HubRoutes {
   registry: HostRegistry;
-  forwarding: () => Hono;
-  allSessions: Hono;
-  ssh: Hono | undefined;
-  push: Hono | undefined;
-  sudo: Hono;
+  forwarding: HubAppParts["forwarding"];
+  allSessions: ReturnType<typeof allSessionsApi>;
+  ssh: HubAppParts["ssh"];
+  push: ReturnType<typeof pushApi> | undefined;
+  sudo: ReturnType<typeof sudoApi>;
   events: (context: Context) => Response;
 }
 
-/** The SSH routes. The hub passes the host `local` as a host of SSH only when it has the SSH wiring of a node. */
-function sshRoutesFor(deps: Deps, registry: HostRegistry): Hono | undefined {
-  if (!deps.ssh) return undefined;
-  const { local, ...rest } = deps.ssh;
-
-  return sshApi({
-    ...rest,
-    hostAddress: (hostId) => hostAddressOf(registry, hostId),
-    hostIds: () => [...(local ? [LOCAL_HOST] : []), ...registry.list().map((entry) => entry.host.id)],
-    user: userNameOf,
-  });
-}
-
-/** The node API of this machine, the host `local` of the forwarding routes. */
-function localInstanceApi(deps: Deps, parts: HubParts): Hono {
-  const { cfg, instances, dirOwner, update, cloner, adoptDir, clientVersions } = deps;
-
-  return instanceApi({
-    cfg,
-    instances,
-    dirOwner,
-    sessions: parts.sessions,
-    sessionIndex: parts.sessionIndex,
-    instanceFeed: parts.instanceFeed,
-    sshUsable: deps.sshUsable,
-    ...(update ? { update } : {}),
-    ...(cloner ? { cloner } : {}),
-    ...(adoptDir ? { adoptDir } : {}),
-    ...(clientVersions ? { clientVersions } : {}),
-    ...(deps.backgroundPlatform ? { backgroundPlatform: deps.backgroundPlatform } : {}),
-  });
-}
-
-function hubRoutes(deps: Deps, parts: HubParts): HubRoutes {
-  const local = localInstanceApi(deps, parts);
-  const { registry, updates, store } = parts;
-
-  const forwarding = () =>
-    hostsApi({
-      cfg: deps.cfg,
-      local,
-      registry,
-      probeTimeoutMs: deps.probeTimeoutMs,
-      requestTimeoutMs: deps.requestTimeoutMs,
-      ...(deps.latest ? { latest: deps.latest } : {}),
-      ...(updates ? { updates } : {}),
-      sessionsAvailable: (host) => store.available(host),
-    });
-  const events = deps.updates
-    ? new HubEventsService({
-        record: deps.updates,
-        updateLog: deps.updateLog,
-        presence: deps.presence,
-        keepaliveMs: deps.keepaliveMs,
-      })
-    : undefined;
+function hubRoutes(parts: HubAppParts): HubRoutes {
+  const { registry, forwarding, sessionsStore: store, push, userName, sudo } = parts;
 
   return {
     registry,
     forwarding,
     allSessions: allSessionsApi({ store }),
-    ssh: sshRoutesFor(deps, registry),
-    push: deps.push ? pushApi({ push: deps.push, user: userNameOf }) : undefined,
-    sudo: sudoApi({ service: deps.sudo, user: userNameOf }),
-    events: hubEventsRoute(events),
+    ssh: parts.ssh,
+    push: push ? pushApi({ push, user: userName }) : undefined,
+    sudo: sudoApi({ service: sudo, user: userName }),
+    events: hubEventsRoute(parts.events),
   };
 }
 
-const notFound = (context: Context) => context.json({ error: "not found" }, 404);
-
 /** The API of the browser: the login, the roles and the CSRF check first, then the routes of each area. */
-function browserApi(deps: Deps, parts: HubParts, routes: HubRoutes): Hono {
+function browserApi(parts: HubAppParts, routes: HubRoutes): Hono {
   const api = new Hono();
-  api.use("*", deps.userAuth.middleware);
+  api.use("*", parts.userAuth.middleware);
   api.use("*", enforceRoles("/api"));
-  api.use("*", csrf(deps.cfg));
-  api.get("/me", browserMeRoute(deps.userAuth.logoutUrl));
-  api.route(
-    "/",
-    updatesApi({ latest: deps.latest, releaseList: deps.releaseList, history: deps.history, record: deps.updates }),
-  );
+  api.use("*", csrf(parts.cfg));
+  api.get("/me", browserMeRoute(parts.userAuth.logoutUrl));
+  const { latest, releaseList, history, record } = parts;
+  api.route("/", updatesApi({ latest, releaseList, history, record }));
   // The web page renames a host. It cannot add or remove one: that stays with the CLI.
   api.patch("/hosts/:id", auditedRename(parts.registry));
-  mountHubStreams(api, {
-    deps,
-    registry: parts.registry,
-    store: parts.store,
-    sessionIndex: parts.sessionIndex,
-    instanceFeed: parts.instanceFeed,
-    allSessions: routes.allSessions,
-  });
-  api.route("/hosts", routes.forwarding());
+  mountHubStreams(api, parts, routes.allSessions);
+  api.route("/hosts", routes.forwarding);
   if (routes.ssh) api.route("/ssh", routes.ssh);
   if (routes.push) api.route("/push", routes.push);
   api.route("/sudo", routes.sudo);
@@ -615,7 +251,7 @@ function browserApi(deps: Deps, parts: HubParts, routes: HubRoutes): Hono {
 }
 
 /** The API of the command-line client: bearer login instead of the browser login, and host management. */
-function mountCli(app: Hono, cli: CliDeps, cfg: Config, routes: HubRoutes): void {
+function mountCli(app: Hono, cli: CliDeps, { cfg, hostAdmin }: HubAppParts, routes: HubRoutes): void {
   app.route("/cli/config", cliConfigRoute(cli));
   const cliApi = new Hono();
   cliApi.use("*", cli.auth);
@@ -626,8 +262,8 @@ function mountCli(app: Hono, cli: CliDeps, cfg: Config, routes: HubRoutes): void
   cliApi.route("/node-enrollment", enrollmentApi(cli.enrollment));
   cliApi.route("/sessions", routes.allSessions);
   // Host management first, so that `probe` is never read as a host id by the forwarding routes.
-  cliApi.route("/hosts", hostAdminApi({ registry: routes.registry, makeClient: cli.makeClient }));
-  cliApi.route("/hosts", routes.forwarding());
+  if (hostAdmin) cliApi.route("/hosts", hostAdmin);
+  cliApi.route("/hosts", routes.forwarding);
   // The same router as the browser API, so that both mounts share one setup guard.
   if (routes.ssh) cliApi.route("/ssh", routes.ssh);
   if (routes.push) cliApi.route("/push", routes.push);
@@ -637,17 +273,17 @@ function mountCli(app: Hono, cli: CliDeps, cfg: Config, routes: HubRoutes): void
   app.all("/cli/*", notFound);
 }
 
-export function createApp(deps: Deps): Hono {
-  const { cfg, userAuth, staticHandler } = deps;
+/** The API of the hub. It mounts the routes on the parts, and creates no service. */
+export function createApp(parts: HubAppParts): Hono {
+  const { userAuth, staticHandler, cli } = parts;
   const app = new Hono();
   trackStreams(app);
-  app.get("/healthz", (context) => context.json({ ok: true }));
+  app.get("/healthz", healthz);
   if (userAuth.routes) app.route("/auth", userAuth.routes);
-  mountSudoPages(app, deps);
-  const parts = resolveHubParts(deps);
-  const routes = hubRoutes(deps, parts);
-  app.route("/api", browserApi(deps, parts, routes));
-  if (deps.cli) mountCli(app, deps.cli, cfg, routes);
+  mountSudoPages(app, parts);
+  const routes = hubRoutes(parts);
+  app.route("/api", browserApi(parts, routes));
+  if (cli) mountCli(app, cli, parts, routes);
 
   if (staticHandler)
     app.get(

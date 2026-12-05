@@ -17,7 +17,7 @@ interface NodeReply {
   body: unknown;
   headers?: Headers;
 }
-type NodeCall = (context: Context, client: HostClient) => Promise<NodeReply>;
+export type NodeCall = (context: Context, client: HostClient) => Promise<NodeReply>;
 type Handler = (context: Context) => Promise<Response>;
 
 /** The route helpers that every group of forwarding routes shares: who the node is, and how a node answer becomes an answer of the hub. */

@@ -1,8 +1,7 @@
 import { Hono } from "hono";
-import type { Context, MiddlewareHandler } from "hono";
-import { HttpError } from "../../shared/HttpError";
-import { GONE, NO_TICKET, NOT_SET_UP, SIGN_IN_FAILED, UNKNOWN } from "../hub/SudoService";
-import type { SudoService } from "../hub/SudoService";
+import type { MiddlewareHandler } from "hono";
+import { denyRequest, listRequests, openRequest, signInCallback } from "./handlers/hub";
+import type { SudoPageVariables, SudoVariables } from "./handlers/hub";
 
 // The routes of sudo approval on the hub. They only parse a request, call the service and map the result.
 // - `sudoApi` is mounted at `/sudo` of the browser API and of the CLI API: `GET /requests` lists the pending requests
@@ -14,76 +13,39 @@ import type { SudoService } from "../hub/SudoService";
 // Without a service (a hub with no sudo wiring) the list is empty and the other routes answer 404.
 
 export interface SudoApiOptions {
-  service?: SudoService | undefined;
-  /** The name of the user of the request. */
-  user: (context: Context) => string;
+  service?: SudoVariables["sudoService"];
+  user: SudoVariables["sudoUser"];
 }
 
 export interface SudoPagesOptions {
-  service?: SudoService | undefined;
+  service?: SudoPageVariables["sudoPageService"];
   /** The hub login, then the admin check, in this order. They guard `/open/:id` only. */
   guards: [MiddlewareHandler, MiddlewareHandler];
 }
 
-/** The result code that the callback puts in the link to the app, for each error of the service. Others are `failed`. */
-const RESULT_CODES: Record<string, string> = {
-  [NOT_SET_UP]: "off",
-  [UNKNOWN]: "ended",
-  [SIGN_IN_FAILED]: "sign-in",
-  [GONE]: "gone",
-  [NO_TICKET]: "no-ticket",
-};
+export function sudoApi(options: SudoApiOptions): Hono<{ Variables: SudoVariables }> {
+  const app = new Hono<{ Variables: SudoVariables }>();
 
-const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-
-/** Escapes a value for HTML text and attributes. */
-const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (char) => ESCAPES[char]);
-
-const page = (message: string): string =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
-  `<title>Sudo approval</title></head><body><p>${escapeHtml(message)}</p></body></html>`;
-
-export function sudoApi(options: SudoApiOptions): Hono {
-  const { service } = options;
-  const app = new Hono();
-
-  app.get("/requests", (context) => context.json(service ? service.list() : []));
-
-  app.post("/requests/:id/deny", async (context) => {
-    if (!service) throw new HttpError(404, NOT_SET_UP);
-    if (!(await service.deny(context.req.param("id"), options.user(context))))
-      throw new HttpError(404, "unknown or finished request");
-    return context.body(null, 204);
+  app.use("*", async (context, next) => {
+    context.set("sudoService", options.service);
+    context.set("sudoUser", options.user);
+    await next();
   });
+  app.get("/requests", listRequests);
+  app.post("/requests/:id/deny", denyRequest);
 
   return app;
 }
 
-export function sudoPages(options: SudoPagesOptions): Hono {
-  const { service } = options;
-  const app = new Hono();
+export function sudoPages(options: SudoPagesOptions): Hono<{ Variables: SudoPageVariables }> {
+  const app = new Hono<{ Variables: SudoPageVariables }>();
 
-  app.get("/callback", async (context) => {
-    // The URL holds the code: no cache, and no referrer to any other page.
-    context.header("Cache-Control", "no-store");
-    context.header("Referrer-Policy", "no-referrer");
-    const result = service
-      ? await service.callback(new URL(context.req.url))
-      : { ok: false as const, error: NOT_SET_UP };
-    // Back to the access requests in the app, so that the owner does not have to go back through the authentik pages.
-    // The link holds a fixed code only: the app chooses the text, so a made-up link cannot show any other text.
-    const code = result.ok ? "approved" : (RESULT_CODES[result.error] ?? "failed");
-    return context.redirect(`/access?sudo=${code}`, 303);
+  app.use("*", async (context, next) => {
+    context.set("sudoPageService", options.service);
+    await next();
   });
-
-  app.get("/open/:id", ...options.guards, (context) => {
-    if (!service) return context.html(page(NOT_SET_UP), 404);
-    const link = service.link(context.req.param("id"));
-    if (!link) return context.html(page("This sudo request has ended or is not ready yet."), 404);
-    context.header("Cache-Control", "no-store");
-    context.header("Referrer-Policy", "no-referrer");
-    return context.redirect(link, 302);
-  });
+  app.get("/callback", signInCallback);
+  app.get("/open/:id", ...options.guards, openRequest);
 
   return app;
 }

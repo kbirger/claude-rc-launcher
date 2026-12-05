@@ -46,6 +46,11 @@ const passes = async (file: string, code: string) => {
   expect(await problems(file, code)).toEqual([]);
 };
 
+// One real file for each entry of COMPOSITION_ROOT: the type-aware parser needs a file of the project.
+const ROOT_FILES = COMPOSITION_ROOT.map((entry) =>
+  entry.endsWith("/*.ts") ? entry.replace("*.ts", "node.ts") : entry,
+);
+
 const FEATURE = "through its index.ts";
 const API = "import an api/ file";
 const SHARED = "shared/ never imports";
@@ -153,6 +158,11 @@ describe("rule (d): hub and node code stay apart in ssh/", () => {
     await fails("server/src/ssh/api/node.ts", 'import { A } from "../hub/GrantStore";', imports, NODE);
   });
 
+  test("a handler module keeps the side of its file name", async () => {
+    await fails("server/src/ssh/api/handlers/hub.ts", 'import { A } from "../../node/SshBroker";', imports, HUB);
+    await fails("server/src/ssh/api/handlers/node.ts", 'import { A } from "../../hub/GrantStore";', imports, NODE);
+  });
+
   test("files at depth 3 are checked", async () => {
     await fails("server/src/ssh/hub/stores/X.ts", 'import { A } from "../../node/wiring";', imports, HUB);
     await fails("server/src/ssh/node/deep/x.ts", 'import { A } from "../../hub/GrantStore";', imports, NODE);
@@ -160,6 +170,24 @@ describe("rule (d): hub and node code stay apart in ssh/", () => {
 
   test("the ssh root and the own part pass", async () => {
     await passes("server/src/ssh/hub/x.ts", 'import { A } from "../TargetStore";\nimport { B } from "./GrantStore";');
+  });
+});
+
+describe("the dependency-injection folder is composition root", () => {
+  const FILE = "server/src/dependency-injection/hub.ts";
+
+  test("it imports an api/ file and the driver types, but no platform folder", async () => {
+    await passes(FILE, 'import { A } from "../ssh/api/hub";');
+    await passes(FILE, 'import type { A } from "../platform/driver";');
+    await fails(FILE, 'import { A } from "../platform/linux";', imports, "Only index.ts imports platform/linux");
+  });
+
+  test("only the composition root imports it", async () => {
+    const ROOT_ONLY = "Only the composition root imports dependency-injection/";
+
+    await fails("server/src/sessions/x.ts", 'import { A } from "../dependency-injection/hub";', imports, ROOT_ONLY);
+    await passes("server/src/hubmain.ts", 'import { A } from "./dependency-injection/hub";');
+    await passes(FILE, 'import { A } from "./auth";');
   });
 });
 
@@ -343,7 +371,7 @@ describe("platform rules (g) and (h) with the real eslint.config.js", () => {
   });
 
   test("the composition root and HostPlatform.ts may read process.platform, but not the path families", async () => {
-    for (const file of [...COMPOSITION_ROOT, "server/src/shared/HostPlatform.ts"]) {
+    for (const file of [...ROOT_FILES, "server/src/shared/HostPlatform.ts"]) {
       expect(await platformProblems(file)).toEqual(ALL_PATH);
     }
   });
@@ -440,7 +468,7 @@ describe("platform rules (g) and (h): other import names and other object names"
   });
 
   test("the composition root and HostPlatform.ts may read the platform, but not use the path families", async () => {
-    for (const file of [...COMPOSITION_ROOT, "server/src/shared/HostPlatform.ts"]) {
+    for (const file of [...ROOT_FILES, "server/src/shared/HostPlatform.ts"]) {
       expect(await platformProblems(file)).toEqual(PATH_FORMS);
     }
   });

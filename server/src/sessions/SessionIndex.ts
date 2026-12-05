@@ -7,7 +7,7 @@
  */
 import type { Instance, Instances } from "../instances";
 import { HttpError } from "../shared/HttpError";
-import { PollSource, realTimers } from "../shared/PollSource";
+import { realTimers } from "../shared/PollSource";
 import type { ChangeSource, Timers, Trigger } from "../shared/PollSource";
 import { liveOf, mapLimit } from "./InstanceSessions";
 import type { LiveInfo } from "./live";
@@ -77,7 +77,7 @@ export interface SessionIndexOptions {
   instances: Instances;
   catalog: SessionCatalog;
   /** Tells the index when to look again. Default: a PollSource. */
-  source?: ChangeSource;
+  source: ChangeSource;
   /** At most this many instances are read at once. */
   concurrency?: number;
   thresholdMs?: number;
@@ -144,7 +144,7 @@ export class SessionIndex {
     this.combineMs = limits.combineMs;
     this.maxSessionsBytes = limits.maxSessionsBytes;
     this.timers = o.timers ?? realTimers;
-    this.source = o.source ?? new PollSource({ timers: this.timers });
+    this.source = o.source;
     this.now = o.now ?? Date.now;
     this.log =
       o.log ??

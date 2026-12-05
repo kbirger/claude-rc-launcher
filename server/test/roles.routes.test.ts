@@ -1,10 +1,10 @@
 import type { MiddlewareHandler } from "hono";
 import { describe, expect, test } from "bun:test";
-import { createApp } from "../src/app";
 import type { UserAuthStrategy } from "../src/auth/user";
 import type { Config } from "../src/config/parse";
 import type { Instances } from "../src/instances/types";
 import { requiredRole } from "../src/roles";
+import { testHubApp } from "./wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -41,7 +41,7 @@ const byHeader: UserAuthStrategy = {
 };
 
 const mk = () =>
-  createApp({
+  testHubApp({
     sshUsable,
     cfg,
     instances,
@@ -214,7 +214,7 @@ describe("enforcement", () => {
     expect(await status("POST", "/cli/api/hosts/local/instances", "write", { path: "/tmp" })).toBe(201);
   });
   test("the page itself loads for any role", async () => {
-    const app = createApp({
+    const app = testHubApp({
       sshUsable,
       cfg,
       instances,

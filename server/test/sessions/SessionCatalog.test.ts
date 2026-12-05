@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { Session } from "../../src/sessions/Session";
-import { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 import { asyncItems, rejection, defined } from "../support";
+import { testCatalog } from "../wiring";
 
 // The fake file system and the expected paths are POSIX strings, so the tests that read them skip on Windows.
 const win = process.platform === "win32";
@@ -68,26 +68,28 @@ const none = (): Calls => ({ readdir: 0, stat: 0, lines: 0, tail: 0 });
 describe("SessionCatalog", () => {
   test("instance() and the Session constructor read no file", () => {
     const calls = none();
-    const inst = new SessionCatalog({ fs: fakeFs(calls) }).instance({ path: PATH, home: HOME });
+    const inst = testCatalog({ fs: fakeFs(calls) }).instance({ path: PATH, home: HOME });
     new Session(inst, { id: ID1, file: FILE, mtimeMs: 1, root: PATH, worktree: false });
     expect(calls).toEqual(none());
   });
 
   test("two instance() calls of one catalog share the name cache", () => {
-    const sessionCatalog = new SessionCatalog({ fs: fakeFs(none()) });
+    const sessionCatalog = testCatalog({ fs: fakeFs(none()) });
     expect(sessionCatalog.instance({ path: PATH, home: HOME }).catalog.names).toBe(
       sessionCatalog.instance({ path: PATH, home: HOME }).catalog.names,
     );
   });
 
   test("two catalogs do not share a name cache", () => {
-    expect(new SessionCatalog().names).not.toBe(new SessionCatalog().names);
+    expect(testCatalog().names).not.toBe(testCatalog().names);
   });
 
   test.skipIf(win)("list() returns plain records with only the known keys", async () => {
     const live = () =>
       Promise.resolve(new Map([[ID1, { status: "busy" as const, remoteControl: true, name: "Live name" }]]));
-    const list = await new SessionCatalog({ fs: fakeFs(none()), live }).instance({ path: PATH, home: HOME }).list();
+    const list = await testCatalog({ fs: fakeFs(none()), live })
+      .instance({ path: PATH, home: HOME })
+      .list();
     expect(list.length).toBe(1);
     expect(list[0] instanceof Session).toBe(false);
     expect(Object.getPrototypeOf(list[0])).toBe(Object.prototype);
@@ -111,7 +113,9 @@ describe("SessionCatalog", () => {
     const nameOfList = async (lines: string[], info: { nameIsDefault?: boolean }) => {
       const live = () => Promise.resolve(new Map([[ID1, { remoteControl: true, name: "proj-91", ...info }]]));
       return (
-        await new SessionCatalog({ fs: fakeFs(none(), lines), live }).instance({ path: PATH, home: HOME }).list()
+        await testCatalog({ fs: fakeFs(none(), lines), live })
+          .instance({ path: PATH, home: HOME })
+          .list()
       )[0].name;
     };
 
@@ -203,7 +207,7 @@ describe("SessionCatalog", () => {
       );
 
     test("sessions that shared a bridge id show as one, with the first name and start", async () => {
-      const cat = new SessionCatalog({ fs: twoFs(), live: liveOf("cse_1") });
+      const cat = testCatalog({ fs: twoFs(), live: liveOf("cse_1") });
       await cat.chains.observe([["cse_1", ID1]]);
       const list = await cat.instance({ path: PATH, home: HOME }).list();
       expect(list.length).toBe(1);
@@ -215,7 +219,7 @@ describe("SessionCatalog", () => {
     });
 
     test("a /clear transcript joins the transcript whose last write was at the /clear, with no running file", async () => {
-      const cat = new SessionCatalog({
+      const cat = testCatalog({
         fs: twoFs({ cleared: true, oldMtime: Date.parse(CLEAR_AT) + 190 }),
         live: () => Promise.resolve(new Map()),
       });
@@ -226,7 +230,7 @@ describe("SessionCatalog", () => {
     });
 
     test("a /clear transcript with no matching last write stays separate", async () => {
-      const cat = new SessionCatalog({
+      const cat = testCatalog({
         fs: twoFs({ cleared: true, oldMtime: Date.parse(CLEAR_AT) - 25_000 }),
         live: () => Promise.resolve(new Map()),
       });
@@ -238,13 +242,13 @@ describe("SessionCatalog", () => {
         Promise.resolve(
           new Map([[ID2, { remoteControl: false, name: "proj-91", nameIsDefault: true, firstSessionId: ID1 }]]),
         );
-      const list = await new SessionCatalog({ fs: twoFs(), live }).instance({ path: PATH, home: HOME }).list();
+      const list = await testCatalog({ fs: twoFs(), live }).instance({ path: PATH, home: HOME }).list();
       expect(list.map((sessionSummary) => sessionSummary.id)).toEqual([ID2]);
       expect(list[0].earlier).toEqual([ID1]);
     });
 
     test("without a shared bridge id both sessions stay", async () => {
-      const cat = new SessionCatalog({ fs: twoFs(), live: liveOf("cse_1") });
+      const cat = testCatalog({ fs: twoFs(), live: liveOf("cse_1") });
       const list = await cat.instance({ path: PATH, home: HOME }).list();
       expect(list.map((sessionSummary) => sessionSummary.id).sort()).toEqual([ID1, ID2]);
       expect(list.every((sessionSummary) => sessionSummary.earlier === undefined)).toBe(true);
@@ -253,7 +257,9 @@ describe("SessionCatalog", () => {
 
   test.skipIf(win)("find() returns a Session whose touched() reads its own file and does not scan", async () => {
     const calls = none();
-    const session = await new SessionCatalog({ fs: fakeFs(calls) }).instance({ path: PATH, home: HOME }).find(ID1);
+    const session = await testCatalog({ fs: fakeFs(calls) })
+      .instance({ path: PATH, home: HOME })
+      .find(ID1);
     expect(session).toBeInstanceOf(Session);
     expect(session?.root).toBe("/work/proj");
     expect(session?.file).toBe(FILE);
@@ -283,7 +289,7 @@ describe("SessionCatalog", () => {
       },
     });
     const calls = none();
-    const session = await new SessionCatalog({ fs: fakeFs(calls, [FIRST, WRITE, DONE, use, res]) })
+    const session = await testCatalog({ fs: fakeFs(calls, [FIRST, WRITE, DONE, use, res]) })
       .instance({ path: PATH, home: HOME })
       .find(ID1);
     const readdirs = calls.readdir;
@@ -295,7 +301,9 @@ describe("SessionCatalog", () => {
   });
 
   test.skipIf(win)("permissions() is a 404 when the real-root check fails (the folder is not on disk)", async () => {
-    const session = await new SessionCatalog({ fs: fakeFs(none()) }).instance({ path: PATH, home: HOME }).find(ID1);
+    const session = await testCatalog({ fs: fakeFs(none()) })
+      .instance({ path: PATH, home: HOME })
+      .find(ID1);
     expect(await rejection(defined(session).permissions({}))).toMatchObject({ status: 404 });
   });
 });

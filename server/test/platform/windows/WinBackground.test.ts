@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { onError } from "../../../src/app";
 import type { Instances } from "../../../src/instances/types";
 import { WinBackground } from "../../../src/platform/windows/WinBackground";
-import { sessionApi } from "../../../src/sessions/api/session";
 import { statStartTime } from "../../../src/sessions/live";
 import type { TranscriptFs } from "../../../src/sessions/transcriptfs";
 import type { Runner } from "../../../src/shared/runner";
+import { testSessionApi } from "../../wiring";
 
 const ID = "0123456789ab";
 const SID = "11111111-2222-3333-4444-555555555555";
@@ -31,7 +31,7 @@ function transcripts(): TranscriptFs {
 
 /** A session API of a Windows node. `runner` and `owner` are what WinInstances gives the WinBackground. */
 function build(opts: {
-  background?: Parameters<typeof sessionApi>[0]["background"];
+  background?: Parameters<typeof testSessionApi>[0]["background"];
   runner?: () => (...args: never[]) => Promise<unknown>;
   owner?: string;
   homeDir?: string;
@@ -50,7 +50,7 @@ function build(opts: {
   const app = new Hono();
   app.route(
     "/instances/:id/sessions",
-    sessionApi({
+    testSessionApi({
       instances,
       fs: transcripts(),
       ...(opts.background ? { background: opts.background } : {}),

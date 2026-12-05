@@ -1,50 +1,32 @@
 import { Hono } from "hono";
-import { HttpError } from "../../shared/HttpError";
-import { LatestError } from "../latest";
-import type { createLatestRelease } from "../latest";
-import type { createReleaseList } from "../releaselist";
-import type { UpdateHistory } from "../UpdateHistory";
-import type { UpdateRecord } from "../UpdateRecord";
+import { latestRelease, releaseNotes, updateEntries, updateHistory } from "./handlers/hub";
+import type { UpdatesVariables } from "./handlers/hub";
 
 export interface UpdatesApiOptions {
-  latest?: ReturnType<typeof createLatestRelease> | undefined;
-  releaseList?: ReturnType<typeof createReleaseList> | undefined;
-  history?: UpdateHistory | undefined;
-  record?: UpdateRecord | undefined;
+  latest?: UpdatesVariables["updatesLatest"];
+  releaseList?: UpdatesVariables["updatesReleases"];
+  history?: UpdatesVariables["updatesHistory"];
+  record?: UpdatesVariables["updatesRecord"];
 }
 
 /**
  * The read routes of the updates of a hub: the latest release, the release notes between two versions, the history
  * and the current entries. A route answers 501 when the hub has no part to answer it.
  */
-export function updatesApi(options: UpdatesApiOptions): Hono {
-  const { latest, releaseList, history, record } = options;
-  const hono = new Hono();
+export function updatesApi(options: UpdatesApiOptions): Hono<{ Variables: UpdatesVariables }> {
+  const hono = new Hono<{ Variables: UpdatesVariables }>();
 
-  hono.get("/latest", async (context) => {
-    if (!latest) throw new HttpError(501, "latest release is not available on this host");
-
-    try {
-      return context.json(await latest.get());
-    } catch (error) {
-      if (error instanceof LatestError) throw new HttpError(503, error.message);
-      throw error;
-    }
+  hono.use("*", async (context, next) => {
+    context.set("updatesLatest", options.latest);
+    context.set("updatesReleases", options.releaseList);
+    context.set("updatesHistory", options.history);
+    context.set("updatesRecord", options.record);
+    await next();
   });
+  hono.get("/latest", latestRelease);
+  hono.get("/release-notes", releaseNotes);
+  hono.get("/updates/history", updateHistory);
+  hono.get("/updates", updateEntries);
 
-  hono.get("/release-notes", async (context) => {
-    if (!releaseList) throw new HttpError(501, "release notes are not available on this host");
-    const from = context.req.query("from");
-    const to = context.req.query("to");
-    if (!from || !to) throw new HttpError(400, "from and to are required");
-    return context.json(await releaseList.between(from, to));
-  });
-
-  hono.get("/updates/history", (context) =>
-    history ? context.json(history.list()) : context.json({ error: "update history not available" }, 501),
-  );
-  hono.get("/updates", (context) =>
-    record ? context.json(record.list()) : context.json({ error: "update record not available" }, 501),
-  );
   return hono;
 }

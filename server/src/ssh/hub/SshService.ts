@@ -14,7 +14,7 @@ import { GrantError } from "./GrantStore";
 import type { Grant, GrantStore, Maintenance, MaintenanceAction } from "./GrantStore";
 import { defaultRunner, runProvisioner } from "./maintenance";
 import type { SshRunner } from "./maintenance";
-import { MaintenancePlanner } from "./MaintenancePlanner";
+import type { MaintenancePlanner } from "./MaintenancePlanner";
 import { NodeError } from "./NodeError";
 import { KeyError } from "./SshKeyStore";
 import type { KeySlot, SshKeyStore, UnlockedKey, UnlockSecret } from "./SshKeyStore";
@@ -55,7 +55,7 @@ export interface HostKeyLine {
   fingerprint: string;
 }
 
-interface Deps {
+export interface SshServiceDeps {
   keys: SshKeyStore;
   targets: TargetStore;
   grants: GrantStore;
@@ -69,10 +69,8 @@ interface Deps {
   notifyMaintenance?: (grant: Grant, target: Target) => void;
   /** Runs one `ssh` child process for a maintenance grant. Default: `defaultRunner` of `sshmaintenance.ts`. */
   runSsh?: SshRunner;
-  /** Whether the hub machine has an `ssh` program. Default: `Bun.which("ssh")`. */
-  hasSsh?: () => boolean;
-  /** Whether the host `local` has the grant routes (not on Windows). Default: a client for `local` exists. */
-  localReady?: () => boolean;
+  /** The checks of a maintenance action before its grant. */
+  planner: Pick<MaintenancePlanner, "plan">;
   /** The timers of the commit time limit. Default: real timers. */
   timers?: Timers;
   /** The time limit of the `commit` of a maintenance run, in ms. Default: 10 seconds. */
@@ -294,16 +292,7 @@ function failedOutcome(why: string, changed: boolean, restored?: Restore): Outco
 }
 
 export class SshService {
-  private readonly planner: MaintenancePlanner;
-
-  constructor(private readonly deps: Deps) {
-    this.planner = new MaintenancePlanner({
-      keys: deps.keys,
-      targets: deps.targets,
-      localReady: deps.localReady ?? (() => deps.client(LOCAL_HOST) !== undefined),
-      hasSsh: deps.hasSsh ?? (() => Bun.which("ssh") !== null),
-    });
-  }
+  constructor(private readonly deps: SshServiceDeps) {}
 
   /** A node event whose name starts with `ssh.`. It never throws, and it does not wait for the work. */
   onNodeEvent(hostId: string, event: string, data: unknown): void {
@@ -529,7 +518,7 @@ export class SshService {
    */
   requestMaintenance(input: { targetId: string; action: MaintenanceAction; toNodes?: string[]; by: string }): Grant {
     const target = this.needTarget(input.targetId);
-    const maintenance = this.planner.plan(target, input.action, input.toNodes);
+    const maintenance = this.deps.planner.plan(target, input.action, input.toNodes);
     if (this.maintenanceFor(target.id)) throw new TargetError(409, MAINTENANCE_BUSY);
     const grant = this.deps.grants.request({
       nodeId: LOCAL_HOST,
@@ -578,7 +567,7 @@ export class SshService {
     if (!work) return;
 
     try {
-      const now = this.planner.plan(this.needTarget(grant.targetId), work.action, work.toNodes);
+      const now = this.deps.planner.plan(this.needTarget(grant.targetId), work.action, work.toNodes);
       if (differsFromRequest(now, work)) throw new TargetError(409, OUT_OF_DATE);
     } catch (error) {
       if (this.deps.grants.get(grant.id)?.state === "pending") {

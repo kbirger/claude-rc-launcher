@@ -1,6 +1,5 @@
 import type { MiddlewareHandler } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createNodeApp } from "../src/app";
 import type { Config } from "../src/config/parse";
 import { NodeEvents } from "../src/hosts/NodeEvents";
 import type { Instances } from "../src/instances/types";
@@ -8,6 +7,7 @@ import { HttpError } from "../src/shared/HttpError";
 import { VERSION } from "../src/shared/version";
 import type { UpdateReport } from "../src/updates/updater";
 import { defined } from "./support";
+import { testNodeApp } from "./wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -30,7 +30,7 @@ const auth: MiddlewareHandler = async (context, next) => {
   return undefined;
 };
 
-const app = () => createNodeApp({ sshUsable, cfg, instances, auth });
+const app = () => testNodeApp({ sshUsable, cfg, instances, auth });
 const ok = { authorization: "Bearer ok" };
 const json = { ...ok, "content-type": "application/json" };
 
@@ -56,7 +56,7 @@ describe("node app", () => {
   });
   test("/api/instance-settings offers the SSH setting only when SSH requests work on the node", async () => {
     const keys = async (usable: boolean) => {
-      const node = createNodeApp({
+      const node = testNodeApp({
         cfg: { ...cfg, claudeRcArgs: [] },
         instances,
         auth,
@@ -72,7 +72,7 @@ describe("node app", () => {
   });
   test("/api/node carries the client versions of the machine", async () => {
     const clients = [{ path: "/usr/local/bin/claude-rc", version: "0.8.2" }, { path: "/root/.local/bin/claude-rc" }];
-    const node = createNodeApp({ sshUsable, cfg, instances, auth, clientVersions: () => Promise.resolve(clients) });
+    const node = testNodeApp({ sshUsable, cfg, instances, auth, clientVersions: () => Promise.resolve(clients) });
     expect((await bodyOf(await node.request("/api/node", { headers: ok }))).clients).toEqual(clients);
   });
   test("/api/update resets the client versions after a client update and not after up-to-date", async () => {
@@ -87,7 +87,7 @@ describe("node app", () => {
         },
       });
 
-      const node = createNodeApp({ sshUsable, cfg, instances, auth, clientVersions, update: { run: run(report) } });
+      const node = testNodeApp({ sshUsable, cfg, instances, auth, clientVersions, update: { run: run(report) } });
       await node.request("/api/update", { method: "POST", headers: json, body: "{}" });
       return resets;
     };
@@ -101,7 +101,7 @@ describe("node app", () => {
     let starts = 0;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    const node = createNodeApp({
+    const node = testNodeApp({
       sshUsable,
       cfg,
       instances,
@@ -117,7 +117,7 @@ describe("node app", () => {
     expect(starts).toBe(2); // sharing one lookup is createClientVersions' job (see updates/updater.test.ts)
   });
   test("a throwing client lookup gives 200 and no clients field", async () => {
-    const node = createNodeApp({
+    const node = testNodeApp({
       sshUsable,
       cfg,
       instances,
@@ -156,7 +156,7 @@ describe("node app", () => {
     expect(await (await node.request(`/api/instances/${ID}/logs`, { headers: ok })).json()).toEqual({ log: "log" });
   });
   test("/api/node reports the service definition when the node has one, and nothing when it has none", async () => {
-    const withDef = createNodeApp({
+    const withDef = testNodeApp({
       sshUsable,
       cfg,
       instances,
@@ -167,7 +167,7 @@ describe("node app", () => {
       installed: 1,
       required: 2,
     });
-    const none = createNodeApp({ sshUsable, cfg, instances, auth, definition: () => undefined });
+    const none = testNodeApp({ sshUsable, cfg, instances, auth, definition: () => undefined });
     expect("definition" in (await bodyOf(await none.request("/api/node", { headers: ok })))).toBe(false);
   });
   test("/api/users needs auth and returns the info", async () => {
@@ -216,7 +216,7 @@ describe("node app", () => {
       loginStart: () => Promise.resolve({ id: "a".repeat(32), code, url: "https://github.com/login/device" }),
       loginStatus: () => Promise.resolve({ state: "pending" }),
     } as never;
-    const capp = () => createNodeApp({ sshUsable, cfg, instances, auth, cloner });
+    const capp = () => testNodeApp({ sshUsable, cfg, instances, auth, cloner });
     test("need the bearer proof", async () => {
       const node = capp();
       expect(
@@ -288,7 +288,7 @@ describe("node app", () => {
 
 describe("node events route", () => {
   const mk = (events?: NodeEvents, keepaliveMs?: number) =>
-    createNodeApp({
+    testNodeApp({
       sshUsable,
       cfg,
       instances,
@@ -460,7 +460,7 @@ describe("node sessions stream and heartbeat", () => {
   test("the snapshot holds sessions null before the first scan, then the latest list", async () => {
     const { gatedInstances, release } = gated();
     const events = new NodeEvents();
-    const node = createNodeApp({
+    const node = testNodeApp({
       sshUsable,
       cfg,
       instances: gatedInstances,
@@ -491,7 +491,7 @@ describe("node sessions stream and heartbeat", () => {
 
   test("a later sessions event is written as event: sessions", async () => {
     const events = new NodeEvents();
-    const node = createNodeApp({ sshUsable, cfg, instances, auth, events, sessionSource: fakeSource().source });
+    const node = testNodeApp({ sshUsable, cfg, instances, auth, events, sessionSource: fakeSource().source });
     const response = await node.request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     await readUntil(reader, /\n\n/);
@@ -503,7 +503,7 @@ describe("node sessions stream and heartbeat", () => {
 
   test("POST /api/sessions/watch answers 204 and sets the index active", async () => {
     const { source, calls } = fakeSource();
-    const node = createNodeApp({
+    const node = testNodeApp({
       sshUsable,
       cfg,
       instances: { ...instances, claudeHome: "/nonexistent-claude-home" } as unknown as Instances,
@@ -516,7 +516,7 @@ describe("node sessions stream and heartbeat", () => {
   });
 
   test("POST /api/sessions/watch writes no audit line, and another write still does", async () => {
-    const node = createNodeApp({ sshUsable, cfg, instances, auth, sessionSource: fakeSource().source });
+    const node = testNodeApp({ sshUsable, cfg, instances, auth, sessionSource: fakeSource().source });
     logged.length = 0;
     expect((await node.request("/api/sessions/watch", { method: "POST", headers: json, body: "{}" })).status).toBe(204);
     expect(logged.filter((line) => line.startsWith("audit"))).toEqual([]);
@@ -528,7 +528,7 @@ describe("node sessions stream and heartbeat", () => {
 
   test("POST /api/sessions/watch without JSON content type answers 415", async () => {
     const { source, calls } = fakeSource();
-    const node = createNodeApp({ sshUsable, cfg, instances, auth, sessionSource: source });
+    const node = testNodeApp({ sshUsable, cfg, instances, auth, sessionSource: source });
     const response = await node.request("/api/sessions/watch", { method: "POST", headers: ok, body: "{}" });
     expect(response.status).toBe(415);
     expect(calls).not.toContain("active:true");
@@ -537,7 +537,7 @@ describe("node sessions stream and heartbeat", () => {
 
 describe("node audit with the acting user", () => {
   const withAct = (act: unknown) =>
-    createNodeApp({
+    testNodeApp({
       sshUsable,
       cfg,
       instances,

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { InstanceIndex } from "../../src/instances/InstanceIndex";
 import type { InstancesEvent } from "../../src/instances/InstanceIndex";
 import { listWithMemory } from "../../src/instances/memorylist";
 import type { Instance, Instances } from "../../src/instances/types";
+import { testInstanceIndex } from "../wiring";
 
 const MIB = 1024 * 1024;
 const base: Instance = { id: "a", path: "/p", name: "n", state: "active", startedAt: null };
@@ -23,7 +23,7 @@ function fake() {
 function setup(clock = { now: 1000 }) {
   const made = fake();
   const events: InstancesEvent[] = [];
-  const index = new InstanceIndex({
+  const index = testInstanceIndex({
     instances: made.instances,
     background: none,
     combineMs: 0,
@@ -108,7 +108,7 @@ test("memory that appears or disappears emits", async () => {
 test("scannedAt is the start of the scan", async () => {
   const clock = { now: 1000 };
   const made = fake();
-  const index = new InstanceIndex({
+  const index = testInstanceIndex({
     instances: { ...made.instances, list: () => ((clock.now = 9000), Promise.resolve([base])) },
     background: none,
     combineMs: 0,

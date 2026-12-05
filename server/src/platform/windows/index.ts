@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../config";
+import { once } from "../../shared/once";
 import { bunRunner, run, runAsync } from "../../shared/runner";
 import { createClientVersions, oneUpdater } from "../../updates";
 import type { PlatformDriver } from "../driver";
@@ -17,27 +18,19 @@ import { taskkillTree, WinInstances } from "./WinInstances";
 import { WinSshBridge } from "./WinSshBridge";
 
 export { checkServiceAccount } from "./account";
+export type { WinInstances } from "./WinInstances";
 export { windowsDataDir, WINDOWS_CONFIG_DEFAULTS } from "./config";
 export { confirmPendingUpdate, UPDATE_EXIT_CODE } from "./update";
 
-/**
- * The driver of a Windows node: managed processes, the WinSW updater and the Windows SSH wiring. It has no
- * `identityFor`, so the node has no cloner. `exitForUpdate` ends the process after an update, so that WinSW starts the
- * new binary. The entry point keeps `instances`, because it restores them and closes them at shutdown.
- */
-export function windowsDriver(
-  cfg: Config,
-  options: { exitForUpdate(): void },
-): PlatformDriver & { instances: WinInstances } {
-  const { node: nodeConfig } = cfg;
-  if (!nodeConfig) throw new Error("the configuration has no node section");
+/** What the instance backend gets from the driver, besides the configuration. */
+interface InstanceWiring {
+  plan: ReturnType<typeof planSessions>;
+  sshBridge: WinSshBridge;
+  instanceDir: string;
+}
 
-  const plan = planSessions(serviceAdminState());
-  console.log(plan.log);
-
-  const sshBridge = new WinSshBridge();
-
-  const instances = new WinInstances(
+function windowsInstances(cfg: Config, { plan, sshBridge, instanceDir }: InstanceWiring): WinInstances {
+  return new WinInstances(
     {
       roots: cfg.roots,
       serviceUser: cfg.serviceUser,
@@ -45,7 +38,7 @@ export function windowsDriver(
       claudeBin: cfg.claudeBin,
       claudeRcArgs: cfg.claudeRcArgs,
       namePrefix: cfg.namePrefix,
-      instanceDir: join(nodeConfig.tls.stateDir, "instances"),
+      instanceDir,
       serviceIsAdmin: plan.serviceIsAdmin,
       sshEnv: (id) => {
         if (sshBridge.env) return sshBridge.env(id);
@@ -58,11 +51,40 @@ export function windowsDriver(
     },
     { killTree: taskkillTree(bunRunner), ...(plan.spawnRestricted ? { spawnRestricted: plan.spawnRestricted } : {}) },
   );
+}
 
+/**
+ * The driver of a Windows node: managed processes, the WinSW updater and the Windows SSH wiring. It has no
+ * `identityFor`, so the node has no cloner. `exitForUpdate` ends the process after an update, so that WinSW starts the
+ * new binary. The entry point restores the instances and closes them at shutdown. `startNode` gives them back to it.
+ */
+export function windowsDriver(cfg: Config, options: { exitForUpdate(): void }): PlatformDriver<WinInstances> {
+  const { node: nodeConfig } = cfg;
+  if (!nodeConfig) throw new Error("the configuration has no node section");
+
+  const plan = planSessions(serviceAdminState());
+  console.log(plan.log);
+
+  const sshBridge = new WinSshBridge();
+
+  const instanceDir = join(nodeConfig.tls.stateDir, "instances");
+  const instances = once("instances", () => windowsInstances(cfg, { plan, sshBridge, instanceDir }));
+
+  const clientVersions = once("clientVersions", () =>
+    createClientVersions({ run, runAsync }, { clients: windowsClientLookup() }),
+  );
+  const backgroundPlatform = once(
+    "backgroundPlatform",
+    () =>
+      new WinBackground({
+        runner: () => instances.current().backgroundRunner(),
+        owner: () => instances.current().backgroundOwner(),
+      }),
+  );
   const dataDir = nodeConfig.tls.stateDir;
 
   return {
-    instances,
+    instances: instances.create,
     updater: oneUpdater((hooks) =>
       createWindowsUpdater(
         realWinUpdateEnv({
@@ -74,13 +96,10 @@ export function windowsDriver(
         hooks,
       ),
     ),
-    clientVersions: createClientVersions({ run, runAsync }, { clients: windowsClientLookup() }),
+    clientVersions: clientVersions.create,
     ssh: (sshOptions) =>
       createWindowsSsh({ ...sshOptions, bridge: sshBridge, dir: sshOptions.dir ?? join(dataDir, "ssh") }),
-    backgroundPlatform: new WinBackground({
-      runner: () => instances.backgroundRunner(),
-      owner: () => instances.backgroundOwner(),
-    }),
+    backgroundPlatform: backgroundPlatform.create,
     // Windows has no uid and gid to give a new folder, so the folder keeps the owner that Windows gives it.
     dirOwner: () => Promise.resolve(undefined),
     definition: () => definitionStatus({ exePath: process.execPath, readFile: (path) => readFileSync(path, "utf8") }),

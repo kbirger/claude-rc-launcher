@@ -9,12 +9,19 @@ import { posix } from "node:path";
 
 const SRC = "server/src";
 
+// The folder of the wiring functions. All files below it are part of the composition root.
+const WIRING = "dependency-injection";
+
 // The files of the composition root. Rules (a) to (d) do not apply to them. The platform rules (i) and (j) do.
-export const COMPOSITION_ROOT = ["index", "index.win", "hubmain", "nodemain", "app"].map((name) => `${SRC}/${name}.ts`);
+export const COMPOSITION_ROOT = [
+  ...["index", "index.win", "hubmain", "nodemain", "app"].map((name) => `${SRC}/${name}.ts`),
+  `${SRC}/${WIRING}/*.ts`,
+];
 
 // True for a file of the composition root, given as segments below server/src.
 const isRootFile = (fileSegments) =>
-  fileSegments.length === 1 && COMPOSITION_ROOT.some((file) => file.endsWith(`/${fileSegments[0]}`));
+  fileSegments[0] === WIRING ||
+  (fileSegments.length === 1 && COMPOSITION_ROOT.some((file) => file.endsWith(`/${fileSegments[0]}`)));
 
 // Folders that have no index.ts. A feature imports their files directly.
 const OPEN_FOLDERS = new Set(["shared"]);
@@ -44,11 +51,12 @@ function targetSegments(fileSegments, specifier) {
   return parts;
 }
 
-// The part of ssh/ a path belongs to: hub/ and api/hub.ts are the hub, node/ and api/node.ts are the node.
+// The part of ssh/ a path belongs to: hub/ and any api/**/hub.ts are the hub, node/ and any api/**/node.ts the node.
 function sshPart(segments) {
   if (segments[0] !== "ssh") return null;
   if (segments[1] === "hub" || segments[1] === "node") return segments[1];
-  const route = segments[1] === "api" ? segments[2]?.replace(/\.ts$/, "") : undefined;
+  // The file name decides below api/, also in a subfolder such as api/handlers/.
+  const route = segments[1] === "api" ? segments.at(-1)?.replace(/\.ts$/, "") : undefined;
 
   if (route === "hub" || route === "node") return route;
 
@@ -129,6 +137,7 @@ export function importProblems(fileSegments, specifier) {
   if (!target) return [];
   if (target[0] === "platform") return platformProblems(fileSegments, target);
   if (isRootFile(fileSegments)) return [];
+  if (target[0] === WIRING) return ["wiring"];
   const own = featureOf(fileSegments);
 
   return [
@@ -156,6 +165,7 @@ const imports = {
     },
     schema: [],
     messages: {
+      wiring: "Only the composition root imports dependency-injection/ (server/CLAUDE.md, Imports).",
       feature: "Import another feature only through its index.ts (server/CLAUDE.md, Imports).",
       shared: "shared/ never imports a feature or another file outside shared/ (server/CLAUDE.md, Imports).",
       api: "Only the api/ folder of the same feature and the composition root import an api/ file (server/CLAUDE.md, Imports).",

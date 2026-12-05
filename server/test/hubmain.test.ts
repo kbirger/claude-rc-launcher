@@ -80,7 +80,7 @@ async function start(cfg: Config) {
 
   try {
     const hub = await startHub(cfg, {
-      driver: testDriver(cfg, { instances, identityFor: undefined }),
+      driver: testDriver(cfg, { instances: () => instances, identityFor: undefined }),
       oidc: stubOidc,
       cliVerify,
       sshDir: path.join(tmp(), "ssh"),
@@ -114,7 +114,7 @@ describe("startHub: what it refuses", () => {
     try {
       await rejectsWith(
         startHub(cfg, {
-          driver: testDriver(cfg, { instances, identityFor: undefined }),
+          driver: testDriver(cfg, { instances: () => instances, identityFor: undefined }),
           sshDir: path.join(tmp(), "ssh"),
         }),
         "hub configuration has no user_auth",

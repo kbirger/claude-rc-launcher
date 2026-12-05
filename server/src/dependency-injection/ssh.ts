@@ -1,0 +1,222 @@
+import type { Context } from "hono";
+import path from "node:path";
+import type { Config } from "../config/parse";
+import { onError } from "../fallbacks";
+import { hostAddressOf } from "../hosts/address";
+import type { HostClient } from "../hosts/client";
+import type { HostRegistry } from "../hosts/HostRegistry";
+import { NodeEvents } from "../hosts/NodeEvents";
+import type { NodeInstanceLister } from "../hosts/NodeInstanceLister";
+import type { Instances } from "../instances";
+import type { PushService } from "../push/PushService";
+import { logToken } from "../roles";
+import { LOCAL_HOST } from "../shared/hostid";
+import { sshApi } from "../ssh/api/hub";
+import type { LocalSsh } from "../ssh/api/local";
+import { UnlockParser } from "../ssh/api/UnlockParser";
+import { GrantStore } from "../ssh/hub/GrantStore";
+import { defaultRunner } from "../ssh/hub/maintenance";
+import { MaintenancePlanner } from "../ssh/hub/MaintenancePlanner";
+import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "../ssh/hub/notify";
+import { SshKeyStore } from "../ssh/hub/SshKeyStore";
+import { SshService } from "../ssh/hub/SshService";
+import type { SshServiceDeps } from "../ssh/hub/SshService";
+import { SshTargetService } from "../ssh/hub/SshTargetService";
+import { TargetLocks } from "../ssh/hub/TargetLocks";
+import { TargetStore } from "../ssh/TargetStore";
+import { audit } from "./audit";
+import type { HubDeps } from "./hub";
+import { replaced } from "./replace";
+import { localSsh } from "./sshnode";
+
+/** The client that the SSH service uses for a host: the in-process one for `local`, the client of the registry for any other id. */
+export function sshHostClient(
+  hostId: string,
+  local: HostClient | undefined,
+  remote: (hostId: string) => HostClient | undefined,
+): HostClient | undefined {
+  return hostId === LOCAL_HOST ? local : remote(hostId);
+}
+
+/** The host `local` has the SSH wiring of a node, in this process: no network and no node authentication in between. */
+export interface LocalSshParts {
+  /** The events of the SSH wiring of `local`. */
+  localEvents: NodeEvents;
+  localSsh: Pick<LocalSsh, "instances" | "sshUsable" | "client" | "sudo" | "start" | "stop">;
+}
+
+export function localSshParts(
+  { cfg, deps, instances }: { cfg: Config; deps: HubDeps; instances: Instances },
+  replace: Partial<LocalSshParts> = {},
+): LocalSshParts {
+  const localEvents = replaced(replace, "localEvents", () => new NodeEvents());
+  const ssh = replaced(replace, "localSsh", () =>
+    localSsh({
+      nodeSsh: deps.driver.ssh,
+      cfg,
+      instances,
+      events: localEvents,
+      ...(deps.sshDir ? { dir: deps.sshDir } : {}),
+      ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
+      onError,
+    }),
+  );
+
+  return { localEvents, localSsh: ssh };
+}
+
+/** What the SSH and sudo services need to find an instance by id, and to reach the host `local`. */
+export interface ServiceWiring extends LocalSshParts {
+  cfg: Config;
+  hosts: HostRegistry;
+  push: PushService;
+  lister: NodeInstanceLister;
+}
+
+/** SSH delegation. `stop` ends every grant, because the grant store holds unlocked keys. */
+export interface HubSsh {
+  service: SshService;
+  keys: SshKeyStore;
+  targets: TargetStore;
+  grants: GrantStore;
+  /** True when the hub host `local` has SSH wiring. Without it `local` is not a host of the SSH routes. */
+  local?: boolean;
+  stop: () => void;
+}
+
+/** The events of the local broker go straight to the service, as the events of a node stream do (`type` is the name). */
+function forwardLocalSshEvents({ localSsh, localEvents }: LocalSshParts, service: SshService): () => void {
+  if (!localSsh.client) return () => {};
+
+  return localEvents.subscribe((event) => {
+    const { type, ...data } = event;
+    if (type === "ssh.request" || type === "ssh.sign" || type === "ssh.instance-off")
+      service.onNodeEvent(LOCAL_HOST, type, data);
+  });
+}
+
+/** The pushes of the SSH service: a maintenance grant, and a request that waits for approval. */
+function sshNotifiers(push: PushService, grants: GrantStore, lister: NodeInstanceLister) {
+  const isPending = (grantId: string) => grants.get(grantId)?.state === "pending";
+
+  return {
+    notifyMaintenance: createMaintenanceNotifier({
+      send: (message) => push.send(message),
+      isPending,
+      onError: (text) => {
+        audit(`push notify: maintenance send failed: ${logToken(text)}`);
+      },
+    }),
+    notify: createRequestNotifier({
+      send: (message) => push.send(message),
+      isPending,
+      listInstances: (nodeId) => lister.list(nodeId),
+      onError: (text) => {
+        audit(`push notify: name lookup failed: ${logToken(text)}`);
+      },
+    }),
+  };
+}
+
+/** What the SSH service is made from. `localReady` and `hasSsh` are the checks of the maintenance planner. */
+export type SshServiceWiring = Omit<SshServiceDeps, "planner"> & {
+  /** Whether the host `local` has the grant routes (not on Windows). */
+  localReady?: () => boolean;
+  /** Whether the hub machine has an `ssh` program. */
+  hasSsh?: () => boolean;
+};
+
+export function sshService(deps: SshServiceWiring, replace: Partial<Pick<SshServiceDeps, "planner">> = {}): SshService {
+  const { localReady, hasSsh, ...rest } = deps;
+  const planner = replaced(
+    replace,
+    "planner",
+    () =>
+      new MaintenancePlanner({
+        keys: deps.keys,
+        targets: deps.targets,
+        localReady: localReady ?? (() => deps.client(LOCAL_HOST) !== undefined),
+        hasSsh: hasSsh ?? (() => Bun.which("ssh") !== null),
+      }),
+  );
+
+  return new SshService({ ...rest, planner });
+}
+
+export function createHubSsh(wiring: ServiceWiring): HubSsh {
+  const { cfg, hosts, push, localSsh, lister } = wiring;
+  const sshDir = path.join(cfg.stateDir, "ssh");
+  const keys = new SshKeyStore(path.join(sshDir, "keys.json"));
+  const targets = new TargetStore(path.join(sshDir, "targets.json"));
+  // The grant store ends grants through the service, and the service needs the store: the hook is set right after both
+  // exist. No grant can end before that, because a grant starts only from a request of a node.
+  const hook: { service?: SshService } = {};
+
+  const grants = new GrantStore({
+    audit,
+    onEnd: (grant) => hook.service?.onGrantEnd(grant),
+    onLeavePending: (grant) => hook.service?.onGrantLeavePending(grant),
+  });
+
+  const service = sshService({
+    keys,
+    targets,
+    grants,
+    client: (hostId) => sshHostClient(hostId, localSsh.client, (id) => hosts.get(id)?.client),
+    audit,
+    // A maintenance grant runs `ssh` on the hub machine through the grant files of the host `local`.
+    runSsh: defaultRunner,
+    hasSsh: () => Bun.which("ssh") !== null,
+    localReady: () => localSsh.client !== undefined,
+    notifyClose: (grant) => void push.send(closeMessage(grant)),
+    ...sshNotifiers(push, grants, lister),
+  });
+  hook.service = service;
+  const offLocalEvents = forwardLocalSshEvents(wiring, service);
+
+  return {
+    service,
+    keys,
+    targets,
+    grants,
+    ...(localSsh.client ? { local: true } : {}),
+    stop: () => {
+      // The grant store holds unlocked keys: end every grant, so that the keys are destroyed.
+      grants.endWhere(() => true, "hub-restart");
+      offLocalEvents();
+    },
+  };
+}
+
+/** Tells the SSH service that a node is online. A failure is audited, never thrown. */
+export function announceOnline(ssh: SshService, host: string): void {
+  ssh.onNodeOnline(host).catch((error: unknown) => {
+    audit(`audit ssh event=online node=${logToken(host)} failed=${logToken(String(error))}`);
+  });
+}
+
+export interface SshRouterDeps {
+  ssh: Pick<HubSsh, "service" | "keys" | "targets" | "grants" | "local">;
+  registry: HostRegistry;
+  /** The name of the user of the request. */
+  user: (context: Context) => string;
+}
+
+/** The routes of SSH delegation. The browser API and the CLI API mount the same router, so both share one setup guard. */
+export function sshHubRouter({ ssh, registry, user }: SshRouterDeps) {
+  const { service, keys, targets, grants, local } = ssh;
+  // The host `local` is a host of SSH only when it has the SSH wiring of a node.
+  const hostIds = () => [...(local ? [LOCAL_HOST] : []), ...registry.list().map((entry) => entry.host.id)];
+  const domain = new SshTargetService({
+    service,
+    keys,
+    targets,
+    grants,
+    locks: new TargetLocks(service),
+    hostAddress: (hostId) => hostAddressOf(registry, hostId),
+    hostIds,
+    audit,
+  });
+
+  return sshApi({ service, keys, targets, grants, domain, unlock: new UnlockParser(keys), hostIds, user, audit });
+}

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { newNameCache } from "../../src/sessions/names";
-import { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 import { asyncItems, defined } from "../support";
+import { testCatalog } from "../wiring";
 
 const OLD = "cd45ba46-6b97-4789-bb6f-f5c1da4826d7";
 const NEW = "a28bee23-e8ec-48b2-8311-ad08d1cacb1d";
@@ -24,7 +24,7 @@ function folder(old: string[], successor = true) {
     lines: (path) => asyncItems(defined(files[path]).lines),
     tail: (path) => Promise.resolve(defined(files[path]).lines),
   };
-  const catalog = new SessionCatalog({
+  const catalog = testCatalog({
     fs,
     names: newNameCache(),
     live: () => Promise.resolve(new Map()),

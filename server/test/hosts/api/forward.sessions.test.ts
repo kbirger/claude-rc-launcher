@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, test } from "bun:test";
 import { onError } from "../../../src/app";
 import type { HostConfig } from "../../../src/config/parse";
-import { hostsApi } from "../../../src/hosts/api/forward";
+import { forwardingRouter } from "../../../src/dependency-injection/forwarding";
 import { HostError } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
@@ -36,7 +36,7 @@ function build(client: Partial<HostClient>, local: Hono = new Hono()) {
   );
   const app = new Hono();
   app.onError(onError);
-  app.route("/api/hosts", hostsApi({ cfg: { name: "hub" } as never, local, registry }));
+  app.route("/api/hosts", forwardingRouter({ cfg: { name: "hub" } as never, local, registry }));
   return app;
 }
 

@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createNodeApp, onError } from "../../../src/app";
+import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
+import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instances } from "../../../src/instances/types";
@@ -17,12 +18,13 @@ import {
   publicKeyBlob,
   signAnswer,
 } from "../../../src/ssh/agentproto";
-import { sshNodeApi, unsupportedSshApi } from "../../../src/ssh/api/node";
+import { unsupportedSshApi } from "../../../src/ssh/api/node";
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { grantConfig, knownHostsLine } from "../../../src/ssh/node/grantconfig";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
+import { testNodeApp } from "../../wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -126,7 +128,7 @@ let dir: string;
 let events: NodeEvents;
 let seen: NodeEvent[];
 let broker: SshBroker;
-let app: ReturnType<typeof createNodeApp>;
+let app: ReturnType<typeof testNodeApp>;
 let probes: { config: string; targetId: string }[];
 /** Options of the grant routes, and the owner lookup that goes to the Linux grant platform. */
 type Extra = Partial<SshNodeOptions> & Pick<LinuxGrantPlatformOptions, "resolveUser">;
@@ -142,7 +144,7 @@ function linuxPlatform(options: Extra, folder = dir): LinuxGrantPlatform {
 }
 
 function build(): void {
-  app = createNodeApp({
+  app = testNodeApp({
     sshUsable,
     cfg,
     instances,
@@ -437,8 +439,8 @@ describe("ssh node routes", () => {
   });
 
   test("a Windows node answers 501", async () => {
-    // The Windows node passes no `ssh` option to createNodeApp, so every route under /ssh is the unsupported router.
-    const windows = createNodeApp({ sshUsable, cfg, instances, auth });
+    // The Windows node passes no `ssh` option to testNodeApp, so every route under /ssh is the unsupported router.
+    const windows = testNodeApp({ sshUsable, cfg, instances, auth });
     const response = await windows.request("/api/ssh/status", { headers });
     expect(response.status).toBe(501);
     const post = await windows.request("/api/ssh/grants", { method: "POST", headers, body: "{}" });
@@ -492,7 +494,7 @@ describe("ssh node routes: one folder for each instance", () => {
 describe("ssh node routes: validation", () => {
   test("a socket path longer than 100 bytes gives 400", async () => {
     const longDir = join(dir, "d".repeat(75));
-    app = createNodeApp({
+    app = testNodeApp({
       sshUsable,
       cfg,
       instances,
@@ -563,8 +565,8 @@ describe("ssh node routes: validation", () => {
 });
 
 describe("sshNodeApi alone", () => {
-  test("the router is usable without createNodeApp", async () => {
-    const router = sshNodeApi({ dir, events, broker, grantPlatform: linuxPlatform({}) });
+  test("the router is usable without testNodeApp", async () => {
+    const router = sshGrantRouter({ dir, events, broker, grantPlatform: linuxPlatform({}) });
     const response = await router.request("/status");
     expect(response.status).toBe(200);
   });

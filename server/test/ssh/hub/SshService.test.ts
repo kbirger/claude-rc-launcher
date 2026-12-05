@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { createPublicKey, verify } from "node:crypto";
+import { sshService } from "../../../src/dependency-injection/ssh";
 import { HostError } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
 import { GrantError, GrantStore } from "../../../src/ssh/hub/GrantStore";
@@ -8,7 +9,7 @@ import type { SshRunner } from "../../../src/ssh/hub/maintenance";
 import { NodeError } from "../../../src/ssh/hub/NodeError";
 import { SshKeyStore } from "../../../src/ssh/hub/SshKeyStore";
 import type { UnlockSecret } from "../../../src/ssh/hub/SshKeyStore";
-import { SshService } from "../../../src/ssh/hub/SshService";
+import type { SshService } from "../../../src/ssh/hub/SshService";
 import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { TargetError, TargetStore } from "../../../src/ssh/TargetStore";
 import type { Target } from "../../../src/ssh/TargetStore";
@@ -93,7 +94,7 @@ async function setup(
     onEnd: (grant) => hook.service?.onGrantEnd(grant),
     onLeavePending: (grant) => hook.service?.onGrantLeavePending(grant),
   });
-  const service = new SshService({
+  const service = sshService({
     keys,
     targets,
     grants,
@@ -357,7 +358,7 @@ describe("SshService approve", () => {
       systemType: "linux",
       nodes: ["node1"],
     });
-    const service = new SshService({
+    const service = sshService({
       keys: ctx.keys,
       targets: bare,
       grants: ctx.grants,
@@ -1172,7 +1173,7 @@ async function maintenanceSetup(
     return realOpen(targetId, secret, slot);
   };
 
-  const service = new SshService({
+  const service = sshService({
     keys,
     targets,
     grants,

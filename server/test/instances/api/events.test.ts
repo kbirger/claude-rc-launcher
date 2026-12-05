@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { expect, test } from "bun:test";
-import { instancesEvents } from "../../../src/instances/api/events";
+import { instancesEvents } from "../../../src/instances/api/handlers/events";
 import type { InstanceStoreChange } from "../../../src/instances/InstancesStore";
 
 test("the stream sends a snapshot, then a host event, and releases the viewer at close", async () => {

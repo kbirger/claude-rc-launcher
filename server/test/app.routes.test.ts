@@ -2,16 +2,16 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createApp } from "../src/app";
-import { oidcUserAuth } from "../src/auth/api/oidc";
 import { mintSessionCookie } from "../src/auth/oidc";
 import type { OidcClient, User } from "../src/auth/oidc";
 import type { Config } from "../src/config/parse";
+import { oidcLogin } from "../src/dependency-injection/auth";
 import type { HostClient } from "../src/hosts/client";
 import { HostRegistry } from "../src/hosts/HostRegistry";
 import type { Instances } from "../src/instances/types";
 import type { UpdateRecord } from "../src/updates/UpdateRecord";
 import { defined } from "./support";
+import { testHubApp } from "./wiring";
 
 // These tests pin routes of `createApp` that the other app tests do not reach, so that the wiring can be split.
 
@@ -41,7 +41,7 @@ const instances = {
 const cookieOf = (user: User) => mintSessionCookie(cfg, user, Date.now() + 3600_000);
 
 const mkApp = (extra: Record<string, unknown> = {}) =>
-  createApp({ sshUsable: () => Promise.resolve(true), cfg, instances, userAuth: oidcUserAuth(cfg, oidc), ...extra });
+  testHubApp({ sshUsable: () => Promise.resolve(true), cfg, instances, userAuth: oidcLogin(cfg, oidc), ...extra });
 
 const spies: { mockRestore(): void }[] = [];
 afterEach(() => {
@@ -88,8 +88,8 @@ describe("GET /api/me", () => {
     const plainBody = (await plain.json()) as Record<string, unknown>;
     expect(plainBody).toMatchObject({ sub: "u1", username: "ann", role: "admin" });
     expect(plainBody).not.toHaveProperty("logoutUrl");
-    const strategy = { ...oidcUserAuth(cfg, oidc), logoutUrl: "https://idp/logout" };
-    const withLogout = await createApp({
+    const strategy = { ...oidcLogin(cfg, oidc), logoutUrl: "https://idp/logout" };
+    const withLogout = await testHubApp({
       sshUsable: () => Promise.resolve(true),
       cfg,
       instances,

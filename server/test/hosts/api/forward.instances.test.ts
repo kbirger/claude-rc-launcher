@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { expect, test } from "bun:test";
 import type { Config } from "../../../src/config/parse";
-import { hostsApi } from "../../../src/hosts/api/forward";
+import { forwardingRouter } from "../../../src/dependency-injection/forwarding";
 import { createHostClient } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
 import { HostRegistry } from "../../../src/hosts/HostRegistry";
@@ -24,7 +24,7 @@ test("forwarding passes the read header of the instance list", async () => {
   const app = new Hono();
   app.route(
     "/",
-    hostsApi({
+    forwardingRouter({
       cfg: { name: "hub" } as Config,
       local: new Hono(),
       registry: HostRegistry.memory([host], new Map([["pi", client]])),

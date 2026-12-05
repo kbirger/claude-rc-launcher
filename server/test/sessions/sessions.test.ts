@@ -7,12 +7,12 @@ import type { LiveInfo } from "../../src/sessions/live";
 import { newNameCache } from "../../src/sessions/names";
 import type { NameCache } from "../../src/sessions/names";
 import { scan } from "../../src/sessions/scan";
-import { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import { touchedIn } from "../../src/sessions/touched";
 import { encodeProjectDir, SESSION_ID } from "../../src/sessions/transcript";
 import { defaultTranscriptFs } from "../../src/sessions/transcriptfs";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 import { asyncItems, asyncItemsThenFail, defined } from "../support";
+import { testCatalog } from "../wiring";
 
 interface Query {
   home: string;
@@ -29,17 +29,17 @@ const listSessions = (options: {
   names?: NameCache;
   live?: ReadonlyMap<string, LiveInfo>;
 }) =>
-  new SessionCatalog({ fs: options.fs, names: options.names, live: () => Promise.resolve(options.live ?? new Map()) })
+  testCatalog({ fs: options.fs, names: options.names, live: () => Promise.resolve(options.live ?? new Map()) })
     .instance(options)
     .list();
 
 const findSession = async (query: Query) => {
-  const session = await new SessionCatalog({ fs: query.fs }).instance(query).find(query.sessionId);
+  const session = await testCatalog({ fs: query.fs }).instance(query).find(query.sessionId);
   return session && { root: session.root, worktree: session.worktree, file: session.file };
 };
 
 const sessionRootOf = async (query: Query) =>
-  (await new SessionCatalog({ fs: query.fs }).instance(query).find(query.sessionId))?.root;
+  (await testCatalog({ fs: query.fs }).instance(query).find(query.sessionId))?.root;
 
 // The old touchedFiles wrapper, unchanged, on top of scan and touchedIn. It does not go through the Session class:
 // some tests pass a root that differs from the transcript cwd, or a transcript file to skip the scan.
@@ -569,7 +569,7 @@ describe("origin, Remote Control and claude.ai address", () => {
     entrypoint?: string,
   ) => {
     const file = `${proj("-work-proj")}/${id}.jsonl`;
-    const catalog = new SessionCatalog({
+    const catalog = testCatalog({
       fs: fakeFs({ [file]: { lines: [user(PATH, entrypoint ? { entrypoint } : {}), ...(options.lines ?? [])] } }),
       names: newNameCache(),
       live: () => Promise.resolve(options.live ? new Map([[id, options.live]]) : new Map()),
@@ -675,7 +675,7 @@ describe("origin, Remote Control and claude.ai address", () => {
 
   test("a jobs reader that rejects leaves the list working", async () => {
     const file = `${proj("-work-proj")}/${V4}.jsonl`;
-    const catalog = new SessionCatalog({
+    const catalog = testCatalog({
       fs: fakeFs({ [file]: { lines: [user(PATH, { entrypoint: "cli" })] } }),
       names: newNameCache(),
       live: () => Promise.resolve(new Map()),
@@ -693,7 +693,7 @@ describe("origin, Remote Control and claude.ai address", () => {
       ]),
     );
     let reads = 0;
-    const catalog = new SessionCatalog({
+    const catalog = testCatalog({
       fs: fakeFs(files),
       names: newNameCache(),
       live: () => Promise.resolve(new Map()),
@@ -1034,7 +1034,7 @@ describe("touchedFiles inputs", () => {
       },
     });
     const fs = { ...base, readdir: async (path: string) => (readdirs++, base.readdir(path)) };
-    const session = await new SessionCatalog({ fs }).instance({ home: HOME, path: PATH }).find(ID1);
+    const session = await testCatalog({ fs }).instance({ home: HOME, path: PATH }).find(ID1);
     readdirs = 0;
     const out = await defined(session).touched({ dirs: [] });
     expect(out.map((touchedFile) => touchedFile.path)).toEqual(["/work/proj/a"]);

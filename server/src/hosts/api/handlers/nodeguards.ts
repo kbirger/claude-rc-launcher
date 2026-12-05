@@ -1,5 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
-import { logToken } from "../../roles";
+import { logToken } from "../../../roles";
 
 // The two middlewares that every write to a node goes through, after the login of the caller.
 

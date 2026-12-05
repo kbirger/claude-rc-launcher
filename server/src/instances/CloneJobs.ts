@@ -6,7 +6,7 @@ import { asUser } from "../shared/asuser";
 import type { Identity, IdentityFor } from "../shared/asuser";
 import { HttpError } from "../shared/HttpError";
 import type { Runner, RunResult } from "../shared/runner";
-import { CloneCleanup } from "./CloneCleanup";
+import type { CloneCleanup } from "./CloneCleanup";
 import { missingTool } from "./commandtext";
 import { resolveChecked } from "./folders";
 import type { LoginClock } from "./ghlogin";
@@ -31,6 +31,8 @@ export interface CloneJobsDeps {
   clock: LoginClock;
   /** Adds the new folder to the trust list of the clone's user. A failure does not fail the clone. */
   trustFolder?: TrustFolder;
+  /** Removes the folder of a clone that failed. */
+  cleanup: Pick<CloneCleanup, "remove">;
 }
 
 export interface CloneJob {
@@ -107,11 +109,7 @@ async function isUnchanged(task: CloneTask, real: string): Promise<boolean> {
 export class CloneJobs {
   private readonly jobs = new Map<string, CloneJob>();
   private readonly active = new Set<string>();
-  private readonly cleanup: CloneCleanup;
-
-  constructor(private readonly deps: CloneJobsDeps) {
-    this.cleanup = new CloneCleanup(deps.run);
-  }
+  constructor(private readonly deps: CloneJobsDeps) {}
 
   /** The real paths of the folders that a clone is still writing to. */
   activeTargets(): string[] {
@@ -181,7 +179,7 @@ export class CloneJobs {
           job.state = "done";
         },
         async (entry: unknown) => {
-          await this.cleanup.remove(task.identity, task.target);
+          await this.deps.cleanup.remove(task.identity, task.target);
           job.error = entry instanceof HttpError ? entry.message : "clone failed";
           if (!(entry instanceof HttpError)) console.error("clone failed:", entry);
           job.state = "failed";

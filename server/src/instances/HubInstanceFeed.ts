@@ -1,46 +1,34 @@
-import { createBeatLoop, WatchFlag } from "../sessions";
-import type { BeatLoop, HostList } from "../sessions";
-import type { Timers, Trigger } from "../shared/PollSource";
-import type { Presence } from "../shared/presence";
-import { InstanceIndex } from "./InstanceIndex";
+import type { BeatLoop } from "../sessions";
+import type { Trigger } from "../shared/PollSource";
 import type { InstancesPayload } from "./InstanceIndex";
-import { InstancesStore } from "./InstancesStore";
-import type { BackgroundLookup } from "./memorylist";
-import type { Instances } from "./types";
+import type { InstancesStore } from "./InstancesStore";
+import type { FeedIndex } from "./NodeInstanceFeed";
+
+/** The store of the instance lists, as the hub feed and its browser stream use it. */
+export type FeedStore = Pick<InstancesStore, "set" | "stop" | "answer" | "subscribe">;
 
 /**
  * The instance lists that the hub shows: the store of all hosts, the index of the hub's own instances, and the heartbeat
  * that runs while somebody watches.
  */
 export class HubInstanceFeed {
-  readonly store: InstancesStore;
+  readonly store: FeedStore;
   /** Each open browser stream is one viewer. */
   readonly viewers: BeatLoop;
-  private readonly index: InstanceIndex;
+  private readonly index: FeedIndex;
 
-  constructor(options: {
-    localName: string;
-    registry: HostList;
-    presence: { list(): Presence[]; onChange(fn: (item: Presence) => void): () => void };
-    instances: Instances;
-    background: BackgroundLookup;
-    timers?: Timers;
-  }) {
-    const { localName, registry, presence, instances, background } = options;
-    const timers = options.timers ? { timers: options.timers } : {};
-    this.store = new InstancesStore({ localName, registry, presence });
-    this.index = new InstanceIndex({ instances, background });
+  constructor(options: { store: FeedStore; index: FeedIndex; viewers: BeatLoop }) {
+    this.store = options.store;
+    this.index = options.index;
+    this.viewers = options.viewers;
     this.index.subscribe((event) => {
       this.store.set("local", event);
     });
+  }
+
+  /** Starts to read the local instances. The subscription of the constructor comes before it. */
+  start(): void {
     this.index.start();
-    this.viewers = createBeatLoop({
-      registry,
-      presence,
-      local: new WatchFlag({ target: this.index, ...timers }),
-      path: "/api/instance-watch",
-      ...timers,
-    });
   }
 
   /** The list that a node sent. No payload means that the node is too old to send one. */
