@@ -131,12 +131,17 @@ interface SettingsFailure {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** Sudo requests exist on Linux nodes only. */
+function refuseSudoRequests(patch: SettingsPatch | undefined): void {
+  if (patch?.sudoRequests === true) throw new HttpError(400, "sudo requests need a Linux node");
+}
+
 /** A node with no SSH wiring (`sshEnv` is not set) refuses the setting, and so does a node with no usable SSH client. */
 async function refuseSshRequests(
   patch: SettingsPatch | undefined,
   options: Pick<WinInstanceOptions, "sshEnv" | "sshRefusal">,
 ): Promise<void> {
-  if (patch?.sudoRequests === true) throw new HttpError(400, "sudo requests need a Linux node");
+  refuseSudoRequests(patch);
   if (patch?.sshRequests !== true) return;
   if (!options.sshEnv) throw new HttpError(400, "SSH requests are not turned on for this node");
   const reason = await options.sshRefusal?.();
@@ -159,6 +164,10 @@ function recordsOf(doc: unknown): unknown[] {
   return Array.isArray(list) ? list : [];
 }
 
+const isInstanceId = (value: unknown): value is string => typeof value === "string" && ID_RE.test(value);
+
+const isInstanceName = (value: unknown): value is string => typeof value === "string" && isValidName(value);
+
 /** The record, or undefined when it has no valid id, path or name. */
 function parseStateRecord(item: unknown): StateRecord | undefined {
   if (typeof item !== "object" || item === null) return undefined;
@@ -166,8 +175,8 @@ function parseStateRecord(item: unknown): StateRecord | undefined {
   const path: unknown = Reflect.get(item, "path");
   const name: unknown = Reflect.get(item, "name");
 
-  if (typeof id !== "string" || !ID_RE.test(id)) return undefined;
-  if (typeof path !== "string" || typeof name !== "string" || !isValidName(name)) return undefined;
+  if (!isInstanceId(id)) return undefined;
+  if (typeof path !== "string" || !isInstanceName(name)) return undefined;
 
   return {
     id,
@@ -637,7 +646,7 @@ export class WinInstances implements Instances {
           await this.deps.killTree(entry.proc.pid);
         } catch (err) {
           entry.stopping = false; // still running: the supervisor goes on
-          throw new HttpError(500, `failed to stop ${id}: ${err instanceof Error ? err.message : String(err)}`);
+          throw new HttpError(500, `failed to stop ${id}: ${messageOf(err)}`);
         }
       }
 
@@ -647,10 +656,7 @@ export class WinInstances implements Instances {
       try {
         await this.persist();
       } catch (err) {
-        throw new HttpError(
-          500,
-          `failed to save the instance list: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        throw new HttpError(500, `failed to save the instance list: ${messageOf(err)}`);
       }
     } finally {
       this.inflight.delete(id);

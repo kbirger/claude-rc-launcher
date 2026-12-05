@@ -48,6 +48,23 @@ const same = (left: string, right: string): boolean => {
   return first.length === second.length && timingSafeEqual(first, second);
 };
 
+const isOptionalNumber = (value: unknown): value is number | undefined =>
+  value === undefined || (typeof value === "number" && Number.isFinite(value));
+
+const isOptionalText = (value: unknown): value is string | undefined =>
+  value === undefined || typeof value === "string";
+
+/** The fields of a `request` line that the broker takes, or the reason that the line is wrong. */
+function requestFields(
+  message: Record<string, unknown>,
+): { targetId: string; minutes?: number; reason?: string } | string {
+  const { targetId, minutes, reason } = message;
+  if (typeof targetId !== "string" || targetId === "") return "targetId is required";
+  if (!isOptionalNumber(minutes)) return "minutes must be a number";
+  if (!isOptionalText(reason)) return "reason must be text";
+  return { targetId, ...(minutes === undefined ? {} : { minutes }), ...(reason === undefined ? {} : { reason }) };
+}
+
 export class WinSshControl {
   private readonly options: WinSshControlOptions;
   private readonly tokens = new Map<string, string>();
@@ -194,19 +211,9 @@ export class WinSshControl {
   private readonly handlers: Record<string, Handler> = {
     targets: () => Promise.resolve({ ok: true, targets: this.options.targets() }),
     request: async (instanceId, message) => {
-      const { targetId, minutes, reason } = message;
-      if (typeof targetId !== "string" || targetId === "") return { ok: false, error: "targetId is required" };
-      if (minutes !== undefined && (typeof minutes !== "number" || !Number.isFinite(minutes)))
-        return { ok: false, error: "minutes must be a number" };
-      if (reason !== undefined && typeof reason !== "string") return { ok: false, error: "reason must be text" };
-
-      const result = await this.options.request({
-        instanceId,
-        targetId,
-        ...(minutes === undefined ? {} : { minutes }),
-        ...(reason === undefined ? {} : { reason }),
-      });
-
+      const fields = requestFields(message);
+      if (typeof fields === "string") return { ok: false, error: fields };
+      const result = await this.options.request({ instanceId, ...fields });
       return { ok: true, ...result };
     },
   };

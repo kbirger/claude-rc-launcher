@@ -33,6 +33,13 @@ const SUDO_INSTANCE_OFF = "the instance stopped sudo requests";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** The uid and gid of this process. Undefined where the platform has none. */
+function processOwner(): Owner | undefined {
+  const uid = process.getuid?.();
+  const gid = process.getgid?.();
+  return uid === undefined || gid === undefined ? undefined : { uid, gid };
+}
+
 /**
  * The control sockets of a Linux node: one for each instance that opted in to SSH or sudo requests. `reconcile` brings
  * the sockets in line with the list of instances. The node does not remember sockets across a restart.
@@ -79,12 +86,7 @@ export class LinuxSshControls {
     const { cfg, users } = this.options;
     const account = instance.user ?? (cfg.scope === "user" ? undefined : cfg.serviceUser);
 
-    if (account === undefined) {
-      const uid = process.getuid?.();
-      const gid = process.getgid?.();
-      return uid === undefined || gid === undefined ? undefined : { uid, gid };
-    }
-
+    if (account === undefined) return processOwner();
     const systemUser = await users.lookup(account);
     return systemUser ? { uid: systemUser.uid, gid: systemUser.gid } : undefined;
   }

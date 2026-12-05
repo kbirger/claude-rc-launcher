@@ -183,6 +183,11 @@ export function findWindowsClients(input: {
     }
   }
 
+  return uniqueRealPaths(candidates, (item) => input.realpath(item));
+}
+
+/** The real path of each candidate, once, without regard to case. A candidate with no real path is left out. */
+function uniqueRealPaths(candidates: string[], realpath: (path: string) => string): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
 
@@ -190,7 +195,7 @@ export function findWindowsClients(input: {
     let real: string;
 
     try {
-      real = input.realpath(candidate);
+      real = realpath(candidate);
     } catch {
       continue;
     }

@@ -12,6 +12,17 @@ async function dirExists(path: string): Promise<boolean> {
   }
 }
 
+/** The entry of one passwd line, or undefined for a comment, a malformed line or an invalid name. */
+function parsePasswdLine(line: string): (SystemUser & { shell: string }) | undefined {
+  if (!line || line.startsWith("#")) return undefined;
+  const parts = line.split(":");
+  if (parts.length < 7) return undefined;
+  const [name, , uidS, gidS, , home, shell] = parts;
+  if (!USER_NAME_RE.test(name)) return undefined;
+  if (!/^\d+$/.test(uidS) || !/^\d+$/.test(gidS)) return undefined;
+  return { name, uid: Number(uidS), gid: Number(gidS), home, shell };
+}
+
 export function passwdDirectory(
   options: {
     readPasswd?: () => Promise<string>;
@@ -26,29 +37,27 @@ export function passwdDirectory(
     const out: (SystemUser & { shell: string })[] = [];
 
     for (const line of (await readPasswd()).split("\n")) {
-      if (!line || line.startsWith("#")) continue;
-      const parts = line.split(":");
-      if (parts.length < 7) continue;
-      const [name, , uidS, gidS, , home, shell] = parts;
-      if (!USER_NAME_RE.test(name)) continue;
-      if (!/^\d+$/.test(uidS) || !/^\d+$/.test(gidS)) continue;
-      out.push({ name, uid: Number(uidS), gid: Number(gidS), home, shell });
+      const entry = parsePasswdLine(line);
+      if (entry) out.push(entry);
     }
 
     return out;
   }
 
+  /** root is always in the list. The rules below apply to every other account. */
+  async function isListed({ name, uid, home, shell }: SystemUser & { shell: string }): Promise<boolean> {
+    if (name === "root") return true;
+    if (uid !== 0 && uid < 1000) return false;
+    if (NO_LOGIN.test(shell)) return false;
+    return Boolean(home) && (await homeExists(home));
+  }
+
   async function list(): Promise<SystemUser[]> {
     const out: SystemUser[] = [];
 
-    for (const { name, uid, gid, home, shell } of await entries()) {
-      // root is always in the list. The rules below apply to every other account.
-      if (name !== "root") {
-        if (uid !== 0 && uid < 1000) continue;
-        if (NO_LOGIN.test(shell)) continue;
-        if (!home || !(await homeExists(home))) continue;
-      }
-
+    for (const entry of await entries()) {
+      if (!(await isListed(entry))) continue;
+      const { name, uid, gid, home } = entry;
       out.push({ name, uid, gid, home });
     }
 

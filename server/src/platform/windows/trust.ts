@@ -21,17 +21,20 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether the entry of this folder itself says that the trust dialog was accepted. */
+function acceptsTrust(projects: Record<string, unknown>, folder: string): boolean {
+  if (!hasOwn(projects, folder)) return false;
+  const project = projects[folder];
+  return isObject(project) && project.hasTrustDialogAccepted === true;
+}
+
 export function isTrustedWin(doc: unknown, absPath: string): boolean {
   if (!isObject(doc) || !isObject(doc.projects)) return false;
   const projects = doc.projects;
   let key = trustKey(absPath);
 
   for (;;) {
-    if (hasOwn(projects, key)) {
-      const project = projects[key];
-      if (isObject(project) && project.hasTrustDialogAccepted === true) return true;
-    }
-
+    if (acceptsTrust(projects, key)) return true;
     const parent = win32.dirname(key);
     if (parent === key) return false;
     key = parent;

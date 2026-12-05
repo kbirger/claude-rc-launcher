@@ -124,6 +124,28 @@ export async function pipeSelfTest(sshAddPath: string, run: SshClientDeps["run"]
   }
 }
 
+/** The client of one folder when it passes every step, else the reason that it does not. */
+async function tryClient(
+  paths: { sshPath: string; sshAddPath: string },
+  run: SshClientDeps["run"],
+  selfTest: NonNullable<SshClientDeps["selfTest"]>,
+): Promise<SshClient | string> {
+  const { sshPath, sshAddPath } = paths;
+  const result = await run(sshPath, ["-V"]);
+  const version = parseVersion(result.output);
+  if (result.code !== 0 || !version) return `The program ${sshPath} did not give an OpenSSH version.`;
+
+  if (!atLeastMin(version)) {
+    return `The Windows OpenSSH client at ${sshPath} is version ${version.major}.${version.minor}. The node needs version ${MIN_VERSION.major}.${MIN_VERSION.minor} or later.`;
+  }
+
+  if (!(await selfTest(sshAddPath, run))) {
+    return `The Windows OpenSSH client at ${sshPath} could not read a key from the node agent.`;
+  }
+
+  return { ok: true, sshPath, sshAddPath, version: version.text };
+}
+
 /** Looks for a working client. The first folder that has both programs and passes every step wins. */
 export async function checkSshClient(deps: SshClientDeps): Promise<SshClientCheck> {
   const selfTest = deps.selfTest ?? pipeSelfTest;
@@ -133,25 +155,9 @@ export async function checkSshClient(deps: SshClientDeps): Promise<SshClientChec
     const sshPath = join(dir, "ssh.exe");
     const sshAddPath = join(dir, "ssh-add.exe");
     if (!deps.exists(sshPath) || !deps.exists(sshAddPath)) continue;
-    const result = await deps.run(sshPath, ["-V"]);
-    const version = parseVersion(result.output);
-
-    if (result.code !== 0 || !version) {
-      reason = `The program ${sshPath} did not give an OpenSSH version.`;
-      continue;
-    }
-
-    if (!atLeastMin(version)) {
-      reason = `The Windows OpenSSH client at ${sshPath} is version ${version.major}.${version.minor}. The node needs version ${MIN_VERSION.major}.${MIN_VERSION.minor} or later.`;
-      continue;
-    }
-
-    if (!(await selfTest(sshAddPath, deps.run))) {
-      reason = `The Windows OpenSSH client at ${sshPath} could not read a key from the node agent.`;
-      continue;
-    }
-
-    return { ok: true, sshPath, sshAddPath, version: version.text };
+    const tried = await tryClient({ sshPath, sshAddPath }, deps.run, selfTest);
+    if (typeof tried !== "string") return tried;
+    reason = tried;
   }
 
   return { ok: false, reason };

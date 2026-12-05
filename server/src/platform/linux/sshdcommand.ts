@@ -62,6 +62,10 @@ export function sshdDropinMain(sub: string | undefined, deps: Partial<SshdComman
   });
 }
 
+/** The line that says whether sshd was reloaded after an install or a removal. */
+const reloadState = (result: { reloaded: boolean; note?: string }): string =>
+  result.reloaded ? RELOADED : (result.note ?? "sshd was not reloaded.");
+
 async function runWord(word: Word, dropin: SshdDropin, out: (line: string) => void): Promise<number> {
   switch (word) {
     case "install": {
@@ -73,7 +77,7 @@ async function runWord(word: Word, dropin: SshdDropin, out: (line: string) => vo
       }
 
       out(`installed ${dropin.dropinPath}: AuthorizedKeysFile ${result.list.join(" ")}`);
-      out(result.reloaded ? RELOADED : (result.note ?? "sshd was not reloaded."));
+      out(reloadState(result));
       return 0;
     }
 
@@ -98,7 +102,7 @@ async function runWord(word: Word, dropin: SshdDropin, out: (line: string) => vo
       }
 
       out(`removed ${dropin.dropinPath}`);
-      out(result.reloaded ? RELOADED : (result.note ?? "sshd was not reloaded."));
+      out(reloadState(result));
       return 0;
     }
 

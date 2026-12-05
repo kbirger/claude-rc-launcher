@@ -57,6 +57,11 @@ export class ElevateInstallFlags {
       return index + 1;
     }
 
+    return this.readNextValue(args, index, flag);
+  }
+
+  /** Reads the value of `flag` from the argument after it. Gives the next index. */
+  private readNextValue(args: string[], index: number, flag: string): number {
     if (index + 1 >= args.length) throw new UsageError(`${flag} needs a value`);
     this.store(flag, args[index + 1] ?? "");
     return index + 2;

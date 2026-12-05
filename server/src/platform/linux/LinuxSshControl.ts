@@ -45,6 +45,16 @@ export interface SshControlOptions {
   chown?: (path: string, uid: number, gid: number) => Promise<void>;
 }
 
+/** The folder of the instance and the path of its socket. Refuses an unsafe id and a path that is too long. */
+function socketPlace(dir: string, instanceId: string): { folder: string; path: string } {
+  if (!TOKEN_RE.test(instanceId)) throw new Error(`unsafe instance id: ${JSON.stringify(instanceId)}`);
+  const folder = join(dir, instanceId);
+  const path = join(folder, "control.sock");
+  if (Buffer.byteLength(path) > MAX_SOCKET_PATH || !stageFits(dir))
+    throw new Error(`the socket path is too long (${Buffer.byteLength(path)} bytes, at most ${MAX_SOCKET_PATH})`);
+  return { folder, path };
+}
+
 interface Connection {
   /** Aborts when the client disconnects. A waiting sudo request ends then. */
   abort: AbortController;
@@ -91,11 +101,7 @@ export class LinuxSshControl {
    */
   async start(): Promise<string> {
     const { dir, instanceId, uid, gid } = this.options;
-    if (!TOKEN_RE.test(instanceId)) throw new Error(`unsafe instance id: ${JSON.stringify(instanceId)}`);
-    const folder = join(dir, instanceId);
-    const path = join(folder, "control.sock");
-    if (Buffer.byteLength(path) > MAX_SOCKET_PATH || !stageFits(dir))
-      throw new Error(`the socket path is too long (${Buffer.byteLength(path)} bytes, at most ${MAX_SOCKET_PATH})`);
+    const { folder, path } = socketPlace(dir, instanceId);
     if (this.listener) throw new Error("the control socket is already open");
 
     const owner = uid !== undefined && gid !== undefined ? { uid, gid } : undefined;
@@ -208,20 +214,8 @@ export class LinuxSshControl {
   }
 
   private async answer(line: string, reply: Reply): Promise<Record<string, unknown>> {
-    if (line.trim() === "") return { ok: false, error: "empty line" };
-    let message: Record<string, unknown> | null;
-
-    try {
-      const parsed: unknown = JSON.parse(line);
-      message =
-        typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-          ? (parsed as Record<string, unknown>)
-          : null;
-    } catch {
-      return { ok: false, error: "not valid JSON" };
-    }
-
-    if (!message) return { ok: false, error: "a line must be a JSON object" };
+    const message = parseLine(line);
+    if (typeof message === "string") return { ok: false, error: message };
 
     try {
       const op = String(message.op);
@@ -249,10 +243,8 @@ export class LinuxSshControl {
     },
     sudo: async (message, reply) => {
       if (!this.options.allow.sudo) return SUDO_OFF;
-      const { nonce, reason } = message;
-      if (typeof nonce !== "string" || nonce === "") return { ok: false, error: "nonce is required" };
-      if (nonce.length > MAX_NONCE) return { ok: false, error: "request is too long" };
-      if (reason !== undefined && typeof reason !== "string") return { ok: false, error: "reason must be text" };
+      const fields = sudoFields(message);
+      if (typeof fields === "string") return { ok: false, error: fields };
 
       // Two lines: the link when the hub sends it, then the token or the error. Then the connection ends.
       reply.endAfterAnswer();
@@ -260,7 +252,7 @@ export class LinuxSshControl {
       try {
         // The instance id is the one of this socket. A field of that name in the message is ignored.
         const { token } = await this.options.sudo(
-          { instanceId: this.options.instanceId, nonce, ...(reason === undefined ? {} : { reason }) },
+          { instanceId: this.options.instanceId, ...fields },
           (link) => {
             reply.write({ ok: true, link });
           },
@@ -289,6 +281,31 @@ function requestFields(
   if (!isOptionalNumber(minutes)) return "minutes must be a number";
   if (!isOptionalText(reason)) return "reason must be text";
   return { targetId, ...(minutes === undefined ? {} : { minutes }), ...(reason === undefined ? {} : { reason }) };
+}
+
+/** The fields of a `sudo` line that the broker takes, or the reason that the line is wrong. */
+function sudoFields(message: Record<string, unknown>): { nonce: string; reason?: string } | string {
+  const { nonce, reason } = message;
+  if (typeof nonce !== "string" || nonce === "") return "nonce is required";
+  if (nonce.length > MAX_NONCE) return "request is too long";
+  if (!isOptionalText(reason)) return "reason must be text";
+  return { nonce, ...(reason === undefined ? {} : { reason }) };
+}
+
+/** The JSON object of a line, or the reason that the line is wrong. */
+function parseLine(line: string): Record<string, unknown> | string {
+  if (line.trim() === "") return "empty line";
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return "not valid JSON";
+  }
+
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : "a line must be a JSON object";
 }
 
 /** The client may disconnect while a handler waits. A function, so that the check is not narrowed by an earlier one. */

@@ -51,6 +51,16 @@ export function countEntries(output: string): number {
 
 const codeOf = (error: unknown): unknown => (error as NodeJS.ErrnoException | undefined)?.code;
 
+/** Sets the access list of `folder` with `args`, and reads it back to check that it holds exactly those entries. */
+async function applyAccessList(folder: string, args: string[], run: RunIcacls): Promise<void> {
+  if (!(await lstat(folder)).isDirectory()) throw new Error(`${folder} is not a folder`);
+  const set = await run(args);
+  if (set.code !== 0) throw new Error(`could not set the access list of ${folder}: ${set.output.trim()}`);
+  const listing = await run([folder]);
+  if (listing.code !== 0 || countEntries(listing.output) !== args.length - 3)
+    throw new Error(`the access list of ${folder} does not hold exactly the expected entries`);
+}
+
 /**
  * Makes the folder and sets its access list. The path must be absolute and the entry must be a folder. The list is read
  * back: a folder that already had another explicit entry (the owner of an old folder can add one) is refused, and so is a
@@ -66,12 +76,7 @@ export async function ensurePrivateFolder(folder: string, sid: string, run: RunI
   await mkdir(folder, { recursive: true });
 
   try {
-    if (!(await lstat(folder)).isDirectory()) throw new Error(`${folder} is not a folder`);
-    const set = await run(args);
-    if (set.code !== 0) throw new Error(`could not set the access list of ${folder}: ${set.output.trim()}`);
-    const listing = await run([folder]);
-    if (listing.code !== 0 || countEntries(listing.output) !== args.length - 3)
-      throw new Error(`the access list of ${folder} does not hold exactly the expected entries`);
+    await applyAccessList(folder, args, run);
   } catch (error) {
     if (!existed) await rmdir(folder).catch(() => {});
     throw error;
@@ -124,6 +129,18 @@ export async function writeGrantFile(path: string, text: string): Promise<void> 
   }
 }
 
+/** The names in an instance folder. Empty when it is not a real folder or cannot be read. */
+async function instanceEntries(folder: string): Promise<string[]> {
+  try {
+    // A link or a junction in place of an instance folder is not followed.
+    const info = await lstat(folder);
+    if (!info.isDirectory() || info.isSymbolicLink()) return [];
+    return await readdir(folder);
+  } catch {
+    return [];
+  }
+}
+
 /** Removes the files that an earlier run of the node left in every instance folder. Returns how many it removed. */
 export async function removeStaleGrantFiles(topDir: string): Promise<number> {
   let removed = 0;
@@ -138,18 +155,8 @@ export async function removeStaleGrantFiles(topDir: string): Promise<number> {
 
   for (const name of folders) {
     const folder = join(topDir, name);
-    let entries: string[];
 
-    try {
-      // A link or a junction in place of an instance folder is not followed.
-      const info = await lstat(folder);
-      if (!info.isDirectory() || info.isSymbolicLink()) continue;
-      entries = await readdir(folder);
-    } catch {
-      continue;
-    }
-
-    for (const entry of entries) {
+    for (const entry of await instanceEntries(folder)) {
       if (!GRANT_FILE.test(entry)) continue;
       if (await removeEntry(join(folder, entry)).catch(() => false)) removed += 1;
     }
