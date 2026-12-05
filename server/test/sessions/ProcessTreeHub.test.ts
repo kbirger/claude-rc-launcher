@@ -108,10 +108,67 @@ describe("ProcessTreeHub", () => {
     expect((await watch()).statuses()).toEqual(["loading"]);
   });
 
-  for (const [code, status] of [
-    [404, "unsupported"],
-    [429, "busy"],
-  ] as const) {
+  test("a 404 answer is unsupported and stops the beat until the presence of the host changes", async () => {
+    const { state, calls, timers, watch, advance, turn } = rig();
+    state.status = 404;
+    const listener = await watch();
+    expect(listener.statuses()).toEqual(["loading", "unsupported"]);
+    expect(timers.pending()).toBe(0);
+    await advance(60_000);
+    expect(calls.length).toBe(1);
+    state.status = 204;
+    await turn("restarting");
+    expect(calls.length).toBe(1);
+    expect(listener.statuses()).toEqual(["loading", "unsupported", "offline"]);
+    await turn("online");
+    expect(calls.length).toBe(2);
+    expect(listener.statuses()).toEqual(["loading", "unsupported", "offline", "loading"]);
+    await advance(20_000);
+    expect(calls.length).toBe(3);
+  });
+
+  test("an online presence change of an unsupported host beats again", async () => {
+    const { state, calls, watch, turn } = rig();
+    state.status = 404;
+    await watch();
+    await turn("online");
+    expect(calls.length).toBe(2);
+  });
+
+  for (const code of [400, 500, 503]) {
+    test(`a ${String(code)} answer is an error, and a later good beat is loading again`, async () => {
+      const { state, calls, watch, advance } = rig();
+      state.status = code;
+      const listener = await watch();
+      expect(listener.statuses()).toEqual(["loading", "error"]);
+      await advance(20_000);
+      expect(calls.length).toBe(2);
+      expect(listener.statuses()).toEqual(["loading", "error"]);
+      state.status = 204;
+      await advance(20_000);
+      expect(listener.statuses()).toEqual(["loading", "error", "loading"]);
+    });
+  }
+
+  test("a sample after a refused beat is kept by the next good beat", async () => {
+    const { state, hub, watch, advance } = rig();
+    state.status = 500;
+    const listener = await watch();
+    hub.set("nas", payload());
+    state.status = 204;
+    await advance(20_000);
+    expect(listener.statuses()).toEqual(["loading", "error", "ok"]);
+  });
+
+  test("a good beat leaves an error sample of the node as it is", async () => {
+    const { hub, watch, advance } = rig();
+    const listener = await watch();
+    hub.set("nas", { ...payload(), state: "error", processes: [] });
+    await advance(20_000);
+    expect(listener.statuses()).toEqual(["loading", "error"]);
+  });
+
+  for (const [code, status] of [[429, "busy"]] as const) {
     test(`a ${String(code)} answer is ${status}, until a beat succeeds`, async () => {
       const { state, watch, advance } = rig();
       state.status = code;

@@ -48,6 +48,8 @@ interface Watched {
   /** What the listeners got last, with the newest `scannedAt`. A new listener gets it. */
   latest: TreeUpdate;
   next?: unknown;
+  /** True after the node refused a beat with a status other than 404 or 429. A beat that works ends the error. */
+  refused?: boolean;
 }
 
 const BEAT_MS = 20_000;
@@ -67,17 +69,15 @@ function publish(entry: Watched, update: TreeUpdate): void {
   for (const listener of entry.listeners) listener(update);
 }
 
-/** A beat that works ends a state that said it would not. The sample then follows. */
+/**
+ * A beat that works ends a state that said it would not. The sample then follows. An error sample of the node stays: only
+ * an error of a refused beat ends here.
+ */
 function recover(entry: Watched): void {
   const { status } = entry.latest;
-  if (status === "offline" || status === "unsupported" || status === "busy") publish(entry, LOADING);
-}
-
-/** What the answer of a node to a beat says about the watch. */
-function onAnswer(entry: Watched, status: number): void {
-  if (status === 404) publish(entry, { status: "unsupported" });
-  else if (status === 429) publish(entry, { status: "busy" });
-  else if (status < 300) recover(entry);
+  const refused = entry.refused === true;
+  entry.refused = false;
+  if (status === "offline" || status === "unsupported" || status === "busy" || refused) publish(entry, LOADING);
 }
 
 export class ProcessTreeHub {
@@ -117,6 +117,7 @@ export class ProcessTreeHub {
     const entry = this.watched.get(idOf(host, payload.instance, payload.session));
     if (!entry) return;
     const { state, scannedAt, processes, truncated } = payload;
+    entry.refused = false;
     publish(entry, { status: state, scannedAt, processes, ...(truncated ? { truncated } : {}) });
   }
 
@@ -155,9 +156,28 @@ export class ProcessTreeHub {
         .get(host)
         ?.client.call("POST", "/api/process-watch", { json: { instance, session }, timeoutMs: CALL_MS });
       // The answer can land after the last release, or after the host went offline.
-      if (answer && this.isWatched(entry) && this.online(host)) onAnswer(entry, answer.status);
+      if (answer && this.isWatched(entry) && this.online(host)) this.onAnswer(entry, answer.status);
     } catch {
       // The presence tells whether the host is gone, and the next beat tries again.
+    }
+  }
+
+  /**
+   * What the answer of a node to a beat says about the watch. A 404 is an old node: the beat stops until the presence of
+   * the host changes, because each beat would write an audit line there. A 429 is busy. Any other refusal is an error.
+   */
+  private onAnswer(entry: Watched, status: number): void {
+    if (status === 404) {
+      this.timers.clearTimeout(entry.next);
+      entry.next = undefined;
+      publish(entry, { status: "unsupported" });
+    } else if (status === 429) {
+      publish(entry, { status: "busy" });
+    } else if (status >= 300) {
+      entry.refused = true;
+      publish(entry, { status: "error" });
+    } else {
+      recover(entry);
     }
   }
 
@@ -181,7 +201,8 @@ export class ProcessTreeHub {
     for (const entry of this.watched.values()) {
       if (entry.key.host !== host) continue;
       if (status !== "online") publish(entry, { status: "offline" });
-      else if (entry.latest.status === "offline") this.beat(entry);
+      // An unsupported host has no beat: any change of its presence, such as an update, tries again.
+      else if (entry.latest.status === "offline" || entry.latest.status === "unsupported") this.beat(entry);
     }
   }
 }

@@ -171,13 +171,13 @@ Each event has the name `tree`, and its data is the whole state:
 |---|---|
 | `loading` | The hub has no sample yet. |
 | `ok` | `processes` is the tree. |
-| `ended` | The session does not run, or the node does not know the instance. |
-| `error` | The node could not read the processes, or one read took more than 3 seconds. |
+| `ended` | The session has no running-session file, or the node does not know the instance. |
+| `error` | The node could not read the processes, one read took more than 3 seconds, or the reader found no process for the root of the running-session file. It is also the status when the node answers the watch with a status other than 2xx, 404 or 429. |
 | `offline` | The node is not online. |
-| `unsupported` | The node answers 404 to the watch. It is older than the hub. |
+| `unsupported` | The node answers 404 to the watch. It is older than the hub. The hub then stops the watch calls to that node until its presence changes, for example when it restarts after an update. |
 | `busy` | The node already holds its limit of process watches. |
 
-The first event comes at once. The hub then sends an event for each change. A sample that differs only in `scannedAt` is not sent again. The hub also sends keepalive comments. While at least one stream is open for a session, the hub calls the watch route of the node at once and then every 20 seconds. All viewers of one session share this watch.
+The first event comes at once. The hub then sends an event for each change. A sample that differs only in `scannedAt` is not sent again. The hub also sends keepalive comments. While at least one stream is open for a session, the hub calls the watch route of the node at once and then every 20 seconds, except after a 404. All viewers of one session share this watch.
 
 ### The node routes
 
