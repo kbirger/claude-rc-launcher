@@ -18,6 +18,8 @@ export interface PushVariables {
 type Route = Handler<{ Variables: PushVariables }>;
 
 const MAX_TEXT = 4096;
+/** The methods that change nothing. They get no audit line. */
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const field = (value: unknown, name: string): string => {
   if (typeof value !== "string" || !value || value.length > MAX_TEXT) throw new HttpError(400, `${name} is required`);
@@ -27,7 +29,7 @@ const field = (value: unknown, name: string): string => {
 
 export const auditPushWrites: MiddlewareHandler<{ Variables: PushVariables }> = async (context, next) => {
   await next();
-  if (context.req.method === "GET" || context.req.method === "HEAD" || context.req.method === "OPTIONS") return;
+  if (READ_METHODS.has(context.req.method)) return;
   const user = context.get("user" as never) as User | undefined;
   context.var.pushAudit(
     `audit user=${logToken(context.var.pushUser(context))} role=${user?.role ?? "read"} push ${context.req.method} ${new URL(context.req.url).pathname} ${context.res.status}`,

@@ -32,6 +32,15 @@ function stepEventOf(step: StepName, record: Record<string, unknown>): StepEvent
   };
 }
 
+/** The start time and the step of the `update` object of a snapshot, as far as the node sends them. */
+function updateOf(value: unknown): { startedAt?: string; step?: StepName } {
+  const update = isObject(value) ? value : undefined;
+  return {
+    startedAt: isStr(update?.startedAt) ? update.startedAt : undefined,
+    step: isStep(update?.step) ? update.step : undefined,
+  };
+}
+
 /** Sends each event of a node stream to the part of the hub that wants it. One router serves one connection. */
 export class StreamEventRouter {
   /** When the last snapshot of this connection came, in milliseconds. `undefined` before the first one. */
@@ -96,10 +105,10 @@ export class StreamEventRouter {
   private onSnapshot(data: string): void {
     const snapshot = parse(data);
     if (!snapshot) throw new HostError(this.deps.host, "bad response");
-    const update = isObject(snapshot.update) ? snapshot.update : undefined;
-    this.deps.mirror.onSnapshot(isStr(update?.startedAt) ? update.startedAt : undefined);
+    const update = updateOf(snapshot.update);
+    this.deps.mirror.onSnapshot(update.startedAt);
     this.snapshotAt = this.deps.clock.nowMs();
-    this.deps.restart.noteSnapshot(isStep(update?.step) ? update.step : undefined);
+    this.deps.restart.noteSnapshot(update.step);
     this.deps.publish("online", isStr(snapshot.version) ? { version: snapshot.version.slice(0, MAX_VERSION) } : {});
     this.reportSessions(snapshot.sessions);
     this.reportSnapshotInstances(snapshot);

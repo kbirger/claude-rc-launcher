@@ -13,6 +13,12 @@ export interface UpdateRecorderDeps {
 
 const describe = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught));
 
+/** The report of an answer with an error status: the error of the body, else the status text, else the status code. */
+function failureOf(res: Response, body: unknown): { status: "failed"; error: string } {
+  const errorText = isObject(body) && typeof body.error === "string" ? body.error : undefined;
+  return { status: "failed", error: errorText ?? (res.statusText || `update answered ${res.status}`) };
+}
+
 async function reportOf(res: Response): Promise<UpdateReport | { status: "failed"; error: string }> {
   let body: unknown;
 
@@ -22,10 +28,7 @@ async function reportOf(res: Response): Promise<UpdateReport | { status: "failed
     body = undefined;
   }
 
-  if (res.status >= 400) {
-    const errorText = isObject(body) && typeof body.error === "string" ? body.error : undefined;
-    return { status: "failed", error: errorText ?? (res.statusText || `update answered ${res.status}`) };
-  }
+  if (res.status >= 400) return failureOf(res, body);
 
   if (isObject(body) && typeof body.status === "string" && REPORT_STATUSES.includes(body.status))
     return body as unknown as UpdateReport;

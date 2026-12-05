@@ -35,6 +35,10 @@ function clientVersionOf(body: unknown): string | undefined {
   );
 }
 
+/** The version that the node reports for itself. */
+const versionOf = (body: unknown): string | undefined =>
+  isObject(body) && typeof body.version === "string" ? body.version : undefined;
+
 /** The platform that the node reports (`win32`, `linux`), at most 20 characters. */
 const platformOf = (body: unknown): string | undefined =>
   isObject(body) && typeof body.platform === "string" ? body.platform.slice(0, 20) : undefined;
@@ -66,7 +70,7 @@ function staleness(
 
 /** The entry of a node that answered with its `/node` body. */
 function okInfo(entry: HostEntry, body: unknown, hubTarget: string | undefined): HostInfo {
-  const version = isObject(body) && typeof body.version === "string" ? body.version : undefined;
+  const version = versionOf(body);
   const clientVersion = clientVersionOf(body);
   const platform = platformOf(body);
   const definition = definitionOf(body);

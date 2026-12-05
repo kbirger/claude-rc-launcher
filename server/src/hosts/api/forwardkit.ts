@@ -81,6 +81,14 @@ function fileQuery(context: Context): { path: string } | { abs: string } {
   return { abs: checkedPath(abs) };
 }
 
+/** The answer of the hub for the answer of a node. */
+function answerOf(context: Context, reply: NodeReply): Response {
+  // The one header of a node that the web needs.
+  const readAt = reply.headers?.get(INSTANCES_READ_HEADER);
+  if (readAt) context.header(INSTANCES_READ_HEADER, readAt);
+  return reply.status === 204 ? context.body(null, 204) : context.json(reply.body, reply.status as 200);
+}
+
 export function createForwardKit(options: { registry: HostRegistry; requestTimeoutMs: number }): ForwardKit {
   const clientOf = (context: Context): { id: string; client: HostClient } => {
     const id = context.req.param("host") ?? "";
@@ -94,11 +102,7 @@ export function createForwardKit(options: { registry: HostRegistry; requestTimeo
       const { id, client } = clientOf(context);
 
       try {
-        const harness = await call(context, client);
-        // The one header of a node that the web needs.
-        const readAt = harness.headers?.get(INSTANCES_READ_HEADER);
-        if (readAt) context.header(INSTANCES_READ_HEADER, readAt);
-        return harness.status === 204 ? context.body(null, 204) : context.json(harness.body, harness.status as 200);
+        return answerOf(context, await call(context, client));
       } catch (error) {
         if (error instanceof HostError) return context.json({ error: error.message, host: id }, 502);
         throw error;

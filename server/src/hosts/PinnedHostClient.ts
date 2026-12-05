@@ -27,8 +27,9 @@ const TLS_TEXT = /certificate|self[- ]signed|unable to verify|altname|hostname/i
 type ThrownError = { name?: string; code?: string; message?: string } | null | undefined;
 
 function isCertificateProblem(err: ThrownError): boolean {
-  if (err?.code && TLS_CODES.has(err.code)) return true;
-  return TLS_TEXT.test(`${err?.code ?? ""} ${err?.message ?? ""}`);
+  const code = err?.code;
+  if (code && TLS_CODES.has(code)) return true;
+  return TLS_TEXT.test(`${code ?? ""} ${err?.message ?? ""}`);
 }
 
 function classify(error: unknown): "timeout" | "certificate mismatch" | "unreachable" {
@@ -67,6 +68,21 @@ const quiet = async function* (): AsyncGenerator<SseEvent> {
 };
 
 const isRedirect = (status: number) => status >= 300 && status < 400;
+
+/** The refusal that a status of the node stands for: a 401 or a redirect. `undefined` for any other status. */
+function refusalOf(status: number): { reason: HostFailure; detail?: string } | undefined {
+  if (status === 401) return { reason: "rejected our credentials" };
+  if (isRedirect(status)) return { reason: "bad response", detail: `redirect ${status}` };
+  return undefined;
+}
+
+/** The body text and the headers of a JSON call. The proof of the caller is made over this same body text. */
+function jsonRequest(method: string, json: unknown): { body: string | undefined; headers: Record<string, string> } {
+  const body = json === undefined ? undefined : JSON.stringify(json);
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (json !== undefined || method !== "GET") headers["content-type"] = "application/json";
+  return { body, headers };
+}
 
 const pathAndQueryOf = (url: URL) => url.pathname + url.search;
 
@@ -111,9 +127,7 @@ export class PinnedHostClient implements HostClient {
     opts: NonNullable<Parameters<HostClient["call"]>[2]> = {},
   ): ReturnType<HostClient["call"]> {
     const url = urlWithQuery(this.host.url, path, opts.query);
-    const body = opts.json === undefined ? undefined : JSON.stringify(opts.json);
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (opts.json !== undefined || method !== "GET") headers["content-type"] = "application/json";
+    const { body, headers } = jsonRequest(method, opts.json);
     headers.authorization = await this.authorizeOrFail({ method, pathAndQuery: pathAndQueryOf(url), body: body ?? "" });
     const res = await this.fetchOrFail(url, {
       method,
@@ -121,8 +135,8 @@ export class PinnedHostClient implements HostClient {
       ...(body !== undefined ? { body } : {}),
       signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     });
-    if (res.status === 401) return this.fail("rejected our credentials");
-    if (isRedirect(res.status)) return this.fail("bad response", `redirect ${res.status}`);
+    const refusal = refusalOf(res.status);
+    if (refusal) return this.fail(refusal.reason, refusal.detail);
     return this.parseBody(res, await this.readBody(res));
   }
 
@@ -150,13 +164,12 @@ export class PinnedHostClient implements HostClient {
       clearTimeout(timer);
     }
 
-    if (res.status === 401 || isRedirect(res.status)) {
+    const refusal = refusalOf(res.status);
+
+    if (refusal) {
       unlink();
       void res.body?.cancel().catch(() => {});
-      return this.fail(
-        res.status === 401 ? "rejected our credentials" : "bad response",
-        res.status === 401 ? undefined : `redirect ${res.status}`,
-      );
+      return this.fail(refusal.reason, refusal.detail);
     }
 
     return { status: res.status, headers: res.headers, body: res.body };
