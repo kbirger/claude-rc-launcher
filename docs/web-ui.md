@@ -349,7 +349,9 @@ The card and the session view of a running session have a "Memory" button. Every
 
 - Each row shows the process name, its target, its own memory ("Own") and the memory with all processes below it ("Total").
 - Only programs that launch something else have a target, for example the script or package of `node`, `npx` or `uv`.
-- The tree is open at first. You can close each branch. A closed branch stays closed after an update.
+- The session process (`claude`) is not a row of the tree. It is the total line above it, for example "Total (claude)".
+- The tree shows the processes that `claude` started. Their branches are closed at first. A branch that you open stays open after an update.
+- When you open or close a branch, the rows that you see stay in place.
 - Processes on one level are sorted by total, largest first.
 - For a very large tree, the dialog says "Only the largest processes are shown."
 

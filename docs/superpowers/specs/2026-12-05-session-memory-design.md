@@ -100,7 +100,7 @@ Linux reads `/proc/<pid>/cmdline`. Windows reads the command line with `NtQueryI
 
 - The session card adds the total to its detail line, with `formatMemory`.
 - The session view shows the total in its header, and a "Memory" button in the action row. The button shows for a running session, for all roles.
-- The dialog uses the shadcn dialog. The tree is open by default, and each branch can close. Children sort by total, largest first. A branch that the user closed stays closed after an update.
+- The dialog uses the shadcn dialog. The session process is a total line above the tree. The tree starts with its children, with each branch closed. Children sort by total, largest first. A branch that the user opened stays open after an update. An open or close does not move the rows in view. (Changed after the first build, at the owner's request.)
 - The stream is open only while the dialog is open and the tab is visible, with the helper that the session stream uses.
 - The dialog says why it has no tree: loading, session ended, node offline, node needs an update, too many open trees, or read failed.
 

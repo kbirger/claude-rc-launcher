@@ -47,6 +47,7 @@ const ok = (extra: Partial<TreeUpdate> = {}): TreeUpdate => ({
 });
 const rows = () => [...document.body.querySelectorAll("[data-process]")].map((row) => row.getAttribute("data-process"));
 const totalLine = () => document.body.querySelector("[data-total-line]");
+
 const toggle = (pid: number) => {
   document.body.querySelector<HTMLButtonElement>(`[data-process="${String(pid)}"] button`)!.click();
   flushSync();
