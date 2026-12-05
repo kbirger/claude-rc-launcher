@@ -60,7 +60,8 @@ Event route of a node. The hub opens it for each node, with the same authenticat
 - `GET /api/events` is a server-sent event stream. The first event is `snapshot` with `{ version, update, sessions, instances }`.
   `sessions` is the last sessions payload of the node, or `null` before the first scan. The kept
   lines of the current update follow as `log` events, each `{ line, at }`. Then each step of an update sends a `step`
-  event, and each line sends a `log` event. The node sends keepalive comments. A node accepts 8 open connections.
+  event, and each line sends a `log` event. A watched process tree sends `processes` events (see
+  [The node routes](#the-node-routes)). The node sends keepalive comments. A node accepts 8 open connections.
   The ninth gets 429.
 
 ### The instance list and memory
@@ -137,6 +138,8 @@ A host that has no rows still gives status 200 for the call. The `unsupported` s
 
 `GET /api/hosts` gives each host a field `sessions` (`HostInfo.sessions`). It is `false` when the node has no session files, and `true` otherwise. The web app uses it to hide the Sessions button of an instance.
 
+A running session in this list and in the sessions stream can have `memory`, in bytes. It is the memory of the session process and all its descendants. On Linux it is the anonymous memory (`RssAnon`), and on Windows the private bytes. A node reads it only while a hub watches. The field is absent for a session that does not run and for an older node. If a read fails or takes more than 3 seconds, the list does not wait for it, and a running session keeps its last number. A session has no field if there is no earlier number, or if a good read finds no processes for it. A move of the number alone updates the list only if it is at least 16 MiB and 5 percent. `GET /instances/:id/sessions` has no `memory`. Read [Session memory and process trees](session-files.md#session-memory-and-process-trees).
+
 ### The sessions stream
 
 `GET /api/sessions/events` is a server-sent event stream for browsers. It is a GET, so the CSRF rule does not apply. It sends two events:
@@ -146,11 +149,45 @@ A host that has no rows still gives status 200 for the call. The `unsupported` s
 
 The hub sends keepalive comments. Each open stream counts as one viewer of the beat loop. Read [The list of all sessions](session-files.md#the-list-of-all-sessions).
 
+### The process tree stream
+
+`GET /api/process-trees/events?host=<host>&instance=<instance>&session=<session id>` is a server-sent event stream for browsers. It carries the process tree of one session. The role `read` is enough. The route is not under `/cli/api`.
+
+A bad id gives 400 with `{ "error": "invalid host id" }`, `invalid instance id` or `invalid session id`. An unknown host gives 404 `unknown host`. The host `local` is the hub itself.
+
+Each event has the name `tree`, and its data is the whole state:
+
+```json
+{
+  "status": "ok",
+  "scannedAt": "2026-01-01T00:00:00.000Z",
+  "processes": [{ "pid": 100, "ppid": 1, "name": "claude", "bytes": 300000000, "total": 350000000 }]
+}
+```
+
+`bytes` is the memory of the process itself. `total` adds all its descendants. A process can also have `target`. Read [The process labels](session-files.md#the-process-labels). If the tree has more than 200 processes, the event has `truncated: true`. The node then keeps the processes with the largest `bytes`, each with all its parents. Each `total` still counts the processes that were cut.
+
+| `status` | Meaning |
+|---|---|
+| `loading` | The hub has no sample yet. |
+| `ok` | `processes` is the tree. |
+| `ended` | The session does not run, or the node does not know the instance. |
+| `error` | The node could not read the processes, or one read took more than 3 seconds. |
+| `offline` | The node is not online. |
+| `unsupported` | The node answers 404 to the watch. It is older than the hub. |
+| `busy` | The node already holds its limit of process watches. |
+
+The first event comes at once. The hub then sends an event for each change. A sample that differs only in `scannedAt` is not sent again. The hub also sends keepalive comments. While at least one stream is open for a session, the hub calls the watch route of the node at once and then every 20 seconds. All viewers of one session share this watch.
+
 ### The node routes
 
 A node serves `GET /api/sessions` with the answer `{ scannedAt, sessions }`, with `instance` on each session. It answers from a copy in memory. The hub does not use this route now. It stays for debugging with `curl`.
 
 A node also serves `POST /api/sessions/watch`. The hub calls it with the body `{}` as a heartbeat. The answer is 204. Each call keeps the node in the active mode for 60 000 ms. The node sends its sessions to the hub in `GET /api/events`: the `snapshot` event has a field `sessions`, and the `sessions` event has `{ scannedAt, available, sessions }`. If the list is over 900 000 bytes of JSON, the node sends only the newest rows that fit and adds `truncated: true`. The node writes no audit line for this heartbeat.
+
+`POST /api/process-watch` with `{ "instance": "<instance id>", "session": "<session id>" }` is the heartbeat for the process tree of one session. The answer is 204. A bad id gives 400. A node holds at most 8 watches. A new watch above this limit gets 429. A watch ends 60 000 ms after its last call. The node writes no audit line for this call.
+
+While a watch runs, the node reads the tree, and reads it again 5 seconds after each read ends. It sends a `processes` event on `GET /api/events` with `{ instance, session, scannedAt, state, processes, truncated? }`. `state` is `ok`, `ended` or `error`. The node sends a new event if the state or the set of processes changed, if a label changed, or if the `bytes` or the `total` of a process moved by at least 1 MiB. Each further call for the watch also sends the latest sample again, so a hub that reconnects gets it. The `snapshot` event holds no process trees. The hub checks each event and drops it whole if a part is not valid, for example with more than 200 processes.
 
 ## SSH routes
 
