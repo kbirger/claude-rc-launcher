@@ -409,14 +409,29 @@ export class SessionIndex {
     await this.publish();
   }
 
-  /** The rows with the memory of the sessions of `homes`, while somebody watches. */
+  /**
+   * The rows with the memory of the sessions of `homes`, while somebody watches. With no sample, a running row keeps
+   * the number of the copy.
+   */
   private async withMemory(rows: SessionRow[], homes: Map<string, SessionHome>): Promise<SessionRow[]> {
     if (!this.active || !this.o.memory) return rows;
-    const totals = await this.o.memory.totals(homes);
+    const totals = (await this.o.memory.totals(homes)) ?? this.copiedMemory(rows);
     return rows.map((row) => {
       const memory = totals.get(keyOf(row));
       return memory === undefined ? row : { ...row, memory };
     });
+  }
+
+  /** The numbers of the copy for the rows that run, by the key of the row. */
+  private copiedMemory(rows: SessionRow[]): Map<string, number> {
+    const running = new Set(rows.filter((row) => row.live).map(keyOf));
+    const kept = new Map<string, number>();
+
+    for (const row of this.copy?.sessions ?? []) {
+      if (row.memory !== undefined && running.has(keyOf(row))) kept.set(keyOf(row), row.memory);
+    }
+
+    return kept;
   }
 
   /** Rescans one instance and replaces its rows. If the instance is gone, scans all. */

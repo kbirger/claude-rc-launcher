@@ -28,8 +28,8 @@ const windowsDeps: WinProcessDeps = { snapshot: processSnapshot, commandLine: re
 export class WinProcessReader implements ProcessReader {
   constructor(private readonly deps: WinProcessDeps = windowsDeps) {}
 
-  async read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<number, ProcessRow[]>> {
-    const trees = new Map<number, ProcessRow[]>();
+  async read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<SessionRoot, ProcessRow[]>> {
+    const trees = new Map<SessionRoot, ProcessRow[]>();
     if (roots.length === 0) return trees;
     // An unknown owner of the node would match an unknown owner of a process: then nothing counts.
     const own = await this.owner(process.pid);
@@ -45,12 +45,13 @@ export class WinProcessReader implements ProcessReader {
       else children.set(item.ppid, [item]);
     }
 
-    for (const { pid, procStart } of roots) {
+    for (const root of roots) {
+      const { pid, procStart } = root;
       // Windows gives the pid of a dead process out again: the root counts only with the start time of its live file.
       const start = byPid.get(pid);
       if (!start || procStart === undefined || String(start.created) !== procStart) continue;
       const rows = await this.tree(start, { own, children, targets: options.targets });
-      if (rows.length > 0) trees.set(pid, rows);
+      if (rows.length > 0) trees.set(root, rows);
     }
 
     return trees;

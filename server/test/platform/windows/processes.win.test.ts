@@ -23,16 +23,26 @@ interface Fakes {
   asked?: number[];
 }
 
+/** The reader with its answer by pid, which is shorter to assert on. */
+function keyedByPid(real: WinProcessReader) {
+  return {
+    read: async (roots: SessionRoot[], options: { targets: boolean }) =>
+      new Map([...(await real.read(roots, options))].map(([claim, rows]) => [claim.pid, rows])),
+  };
+}
+
 /** A reader over a fixed snapshot. A pid without an owner entry belongs to the user of the node. */
 function reader(processes: WinProcess[], { lines = {}, owners = {}, asked = [] }: Fakes = {}) {
-  return new WinProcessReader({
-    snapshot: () => Promise.resolve(processes),
-    commandLine: (pid) => {
-      asked.push(pid);
-      return Promise.resolve(lines[pid]);
-    },
-    ownerSid: (pid) => Promise.resolve(pid in owners ? owners[pid] : OWN),
-  });
+  return keyedByPid(
+    new WinProcessReader({
+      snapshot: () => Promise.resolve(processes),
+      commandLine: (pid) => {
+        asked.push(pid);
+        return Promise.resolve(lines[pid]);
+      },
+      ownerSid: (pid) => Promise.resolve(pid in owners ? owners[pid] : OWN),
+    }),
+  );
 }
 
 const root = (pid: number, procStart?: string): SessionRoot => ({ pid, procStart });
@@ -76,6 +86,23 @@ test("a wrong or missing procStart gives no entry", async () => {
 test("a root that is not in the snapshot gives no entry, also with procStart undefined", async () => {
   const trees = await reader([entry(10, 1, 5n)]).read([root(30, "undefined"), root(31, "5")], { targets: false });
   expect(trees.size).toBe(0);
+});
+
+test("answers by the root object, so a wrong claim of a pid gets nothing", async () => {
+  const real = new WinProcessReader({
+    snapshot: () => Promise.resolve([entry(10, 1, 5n)]),
+    commandLine: () => Promise.resolve(undefined),
+    ownerSid: () => Promise.resolve(OWN),
+  });
+  const forged = root(10, "4");
+  const truth = root(10, "5");
+
+  for (const roots of [
+    [forged, truth],
+    [truth, forged],
+  ]) {
+    expect([...(await real.read(roots, { targets: false })).keys()]).toEqual([truth]);
+  }
 });
 
 test("a root of another user gives no entry", async () => {
@@ -125,11 +152,13 @@ test("a failed command line gives a name with no target", async () => {
 
 test("a rejecting command line or owner does not fail the read", async () => {
   const processes = [entry(10, 1, 5n), entry(11, 10, 6n), entry(12, 10, 7n)];
-  const failing = new WinProcessReader({
-    snapshot: () => Promise.resolve(processes),
-    commandLine: () => Promise.reject(new Error("denied")),
-    ownerSid: (pid) => (pid === 11 ? Promise.reject(new Error("denied")) : Promise.resolve(OWN)),
-  });
+  const failing = keyedByPid(
+    new WinProcessReader({
+      snapshot: () => Promise.resolve(processes),
+      commandLine: () => Promise.reject(new Error("denied")),
+      ownerSid: (pid) => (pid === 11 ? Promise.reject(new Error("denied")) : Promise.resolve(OWN)),
+    }),
+  );
   const trees = await failing.read([root(10, "5")], { targets: true });
   expect(trees.get(10)?.map((row) => row.pid)).toEqual([10, 12]);
 });
@@ -137,14 +166,16 @@ test("a rejecting command line or owner does not fail the read", async () => {
 test("each tree is read from one snapshot, and no roots read nothing", async () => {
   let snapshots = 0;
   const list = [entry(10, 1, 5n), entry(20, 1, 6n)];
-  const counted = new WinProcessReader({
-    snapshot: () => {
-      snapshots++;
-      return Promise.resolve(list);
-    },
-    commandLine: () => Promise.resolve(undefined),
-    ownerSid: () => Promise.resolve(OWN),
-  });
+  const counted = keyedByPid(
+    new WinProcessReader({
+      snapshot: () => {
+        snapshots++;
+        return Promise.resolve(list);
+      },
+      commandLine: () => Promise.resolve(undefined),
+      ownerSid: () => Promise.resolve(OWN),
+    }),
+  );
 
   expect((await counted.read([], { targets: true })).size).toBe(0);
   expect(snapshots).toBe(0);

@@ -15,15 +15,16 @@ interface Walk {
 export class LinuxProcessReader implements ProcessReader {
   constructor(private readonly reads: MemoryReads = procMemoryReads) {}
 
-  async read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<number, ProcessRow[]>> {
-    const trees = new Map<number, ProcessRow[]>();
+  async read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<SessionRoot, ProcessRow[]>> {
+    const trees = new Map<SessionRoot, ProcessRow[]>();
     if (roots.length === 0) return trees;
     const children = await childMap(this.reads);
 
-    for (const { pid, uid } of roots) {
+    for (const root of roots) {
+      const { pid, uid } = root;
       if (uid === undefined) continue;
       const rows = await this.tree(pid, { uid, children, targets: options.targets });
-      if (rows.length > 0) trees.set(pid, rows);
+      if (rows.length > 0) trees.set(root, rows);
     }
 
     return trees;

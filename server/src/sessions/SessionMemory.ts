@@ -18,38 +18,11 @@ export function sessionHomeOf(
   return uid === undefined ? { home: target.home } : { home: target.home, uid };
 }
 
-const TIMEOUT_MS = 5000;
-/** The most reads of one sample. More than one is needed only when two live files claim one pid differently. */
-const MAX_READS = 4;
+const TIMEOUT_MS = 3000;
 
 interface Claim {
   key: string;
   root: SessionRoot;
-}
-
-/**
- * Puts the claims into groups in which each pid has one claim only. The reader answers by pid, so a claim that it
- * refuses must not get the rows of another claim of the same pid.
- */
-function groupsOf(claims: Claim[]): Claim[][] {
-  const groups: { claims: Claim[]; byPid: Map<number, string> }[] = [];
-
-  for (const claim of claims) {
-    const { pid, uid, procStart } = claim.root;
-    const text = `${uid ?? ""}/${procStart ?? ""}`;
-    let group = groups.find((item) => (item.byPid.get(pid) ?? text) === text);
-
-    if (!group) {
-      if (groups.length === MAX_READS) continue;
-      group = { claims: [], byPid: new Map() };
-      groups.push(group);
-    }
-
-    group.byPid.set(pid, text);
-    group.claims.push(claim);
-  }
-
-  return groups.map((group) => group.claims);
 }
 
 const sumOf = (rows: ProcessRow[]) => rows.reduce((sum, row) => sum + row.bytes, 0);
@@ -79,20 +52,21 @@ export class SessionMemory {
 
   /**
    * The bytes of the tree of each running session, by `instanceId\u0000sessionId`. `homes` is by instance id. It never
-   * rejects. A read that fails or takes too long gives an empty map, and no new read starts while one still runs.
+   * rejects. Undefined means no sample: the read failed or took too long, or an earlier read still runs (then no new
+   * read starts).
    */
-  async totals(homes: Map<string, SessionHome>): Promise<Map<string, number>> {
-    if (this.reading) return new Map();
+  async totals(homes: Map<string, SessionHome>): Promise<Map<string, number> | undefined> {
+    if (this.reading) return undefined;
     this.reading = true;
     const sample = this.sample(homes)
-      .catch(() => new Map<string, number>())
+      .catch(() => undefined)
       .finally(() => {
         this.reading = false;
       });
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<Map<string, number>>((resolve) => {
+    const late = new Promise<undefined>((resolve) => {
       timer = setTimeout(() => {
-        resolve(new Map());
+        resolve(undefined);
       }, this.timeoutMs);
     });
 
@@ -104,18 +78,16 @@ export class SessionMemory {
   }
 
   private async sample(homes: Map<string, SessionHome>): Promise<Map<string, number>> {
+    const claims = await this.claims(homes);
+    const trees = await this.reader.read(
+      claims.map((claim) => claim.root),
+      { targets: false },
+    );
     const totals = new Map<string, number>();
 
-    for (const claims of groupsOf(await this.claims(homes))) {
-      const trees = await this.reader.read(
-        claims.map((claim) => claim.root),
-        { targets: false },
-      );
-
-      for (const { key, root } of claims) {
-        const rows = trees.get(root.pid);
-        if (rows) totals.set(key, sumOf(rows));
-      }
+    for (const { key, root } of claims) {
+      const rows = trees.get(root);
+      if (rows) totals.set(key, sumOf(rows));
     }
 
     return totals;

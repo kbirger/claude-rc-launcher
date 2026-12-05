@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { Instances } from "../../src/instances/types";
 import type { SessionCatalog, SessionSummary } from "../../src/sessions/SessionCatalog";
 import { capSessions, MAX_SESSIONS_BYTES } from "../../src/sessions/SessionIndex";
-import type { SessionRow, SessionsEvent, SessionIndex } from "../../src/sessions/SessionIndex";
+import type { SessionRow, SessionsEvent, SessionIndex, SessionIndexOptions } from "../../src/sessions/SessionIndex";
+import { SessionMemory } from "../../src/sessions/SessionMemory";
 import type { ChangeSource, Trigger } from "../../src/shared/PollSource";
 import { fakeTimers } from "../faketimers";
 import { defined, rejection } from "../support";
@@ -28,7 +29,7 @@ interface Parts {
   rows: Map<string, SessionSummary[]>;
   gate?: Promise<void>;
   /** The memory totals, by `instance\u0000session`. */
-  totals: Map<string, number>;
+  totals: Map<string, number> | undefined;
 }
 type FakeSource = ChangeSource & {
   active: boolean[];
@@ -68,7 +69,10 @@ function fakeSource(): FakeSource {
   return source;
 }
 
-function rig(initial: Partial<Parts> = {}, options: { noHome?: boolean; maxSessionsBytes?: number } = {}): Rig {
+function rig(
+  initial: Partial<Parts> = {},
+  options: { noHome?: boolean; maxSessionsBytes?: number; memory?: SessionIndexOptions["memory"] } = {},
+): Rig {
   const parts: Parts = {
     instances: [inst("a")],
     failList: false,
@@ -117,7 +121,7 @@ function rig(initial: Partial<Parts> = {}, options: { noHome?: boolean; maxSessi
     timers,
     now: () => timers.now(),
     log: () => {},
-    memory: { totals: () => (totalReads++, Promise.resolve(parts.totals)) },
+    memory: options.memory ?? { totals: () => (totalReads++, Promise.resolve(parts.totals)) },
     ...(options.maxSessionsBytes ? { maxSessionsBytes: options.maxSessionsBytes } : {}),
   });
   const events: SessionsEvent[] = [];
@@ -546,6 +550,33 @@ describe("SessionIndex with memory", () => {
     await rescan(harness, 116 * MiB);
     expect(harness.events.length).toBe(before + 1);
     expect(defined(harness.events.at(-1)).sessions[0].memory).toBe(116 * MiB);
+  });
+
+  test("keeps the numbers of the copy when there is no sample", async () => {
+    const harness = await watched(100 * MiB);
+    const before = harness.events.length;
+    harness.set({ totals: undefined });
+    await harness.timers.advance(1_000);
+    await fire(harness, { scope: "all" });
+    await fire(harness, { scope: "instance", id: "a" });
+    expect(harness.events.length).toBe(before);
+    expect((await harness.index.get()).sessions[0].memory).toBe(100 * MiB);
+    harness.index.setActive(false);
+    await fire(harness, { scope: "all" });
+    expect((await harness.index.get()).sessions[0].memory).toBeUndefined();
+  });
+
+  test("when totals hangs, the scan still publishes after the timeout", async () => {
+    const memory = new SessionMemory({
+      catalog: { processes: () => Promise.resolve([{ sessionId: "s-a", pid: 10 }]) },
+      reader: { read: () => new Promise(() => {}) },
+      timeoutMs: 5,
+    });
+    const harness = rig({ rows: rowsA(sess("s-a", { live })), live: running }, { memory });
+    harness.index.setActive(true);
+    await harness.index.scan();
+    expect(harness.events.length).toBe(1);
+    expect(harness.events[0].sessions[0].memory).toBeUndefined();
   });
 
   test("drops memory when the live file is gone", async () => {

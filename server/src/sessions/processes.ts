@@ -14,6 +14,9 @@ export interface SessionRoot {
 }
 
 export interface ProcessReader {
-  /** The rows of the tree under each root, by root pid. A root that is gone or refused has no entry. One call reads the process table once. */
-  read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<number, ProcessRow[]>>;
+  /**
+   * The rows of the tree under each root, by the root object that was passed in, so that two claims of one pid stay
+   * apart. A root that is gone or refused has no entry. One call reads the process table once.
+   */
+  read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<SessionRoot, ProcessRow[]>>;
 }
