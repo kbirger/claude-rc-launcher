@@ -18,6 +18,7 @@ import { realUpdateEnv } from "./updateenv";
 export { LINUX_CONFIG_DEFAULTS } from "./config";
 export { elevateMain } from "./elevatecommand";
 export { sshdDropinMain } from "./sshdcommand";
+export { realElevateInstaller, realSshdDropin } from "./wiring";
 
 /**
  * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring. Building it reads no

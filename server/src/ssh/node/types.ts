@@ -3,6 +3,7 @@ import type { NodeEvents } from "../../hosts";
 import type { Instances } from "../../instances";
 import type { UserDirectory } from "../../shared/users";
 import type { SudoNodeOptions } from "../../sudo";
+import type { ScriptRunner } from "./commands";
 import type { GrantPlatform } from "./GrantPlatform";
 import type { RunAs, SshdReads } from "./ManagedKeyInstaller";
 import type { SkillResult, SkillUser } from "./skill";
@@ -66,6 +67,8 @@ export interface NodeSshOptions {
    * machine. Under test it has no default: the start does not check, and the managed routes refuse the check.
    */
   sshd?: SshdDropin;
+  /** Linux only: runs a provisioning script. Default: the real runner. */
+  runScript?: ScriptRunner;
 }
 
 export interface NodeSsh {

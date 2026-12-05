@@ -13,6 +13,7 @@ import {
   defaultRunAs,
   defaultSshdReads,
   ensureSkill,
+  runScript,
   serialSync,
   withSync,
 } from "../../ssh";
@@ -22,7 +23,7 @@ import type { SudoNodeOptions } from "../../sudo";
 import { switchedIdentity } from "./asuser";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
 import { LinuxSshControls } from "./LinuxSshControls";
-import { LinuxSshdMachine } from "./LinuxSshdMachine";
+import { LinuxSshdMachine, spawnSshdTool } from "./LinuxSshdMachine";
 import { SkillScheduler } from "./SkillScheduler";
 import { SshdReadCheck } from "./SshdReadCheck";
 import { runAsFor, SSH_RUN_DIR } from "./unit";
@@ -111,7 +112,9 @@ function withDefaults(options: NodeSshOptions) {
       ((line: string) => {
         console.error(line);
       }),
-    sshd: options.sshd ?? (process.env.NODE_ENV === "test" ? undefined : new SshdDropin(new LinuxSshdMachine())),
+    sshd:
+      options.sshd ??
+      (process.env.NODE_ENV === "test" ? undefined : new SshdDropin(new LinuxSshdMachine({ run: spawnSshdTool }))),
   };
 }
 
@@ -161,7 +164,7 @@ export function createLinuxSsh(options: NodeSshOptions): LinuxNodeSsh {
     // The managed routes have no defaults, so the wiring gives what a Linux node used: the user switch of the
     // instances, the sshd check of the drop-in and the host key of sshd.
     sshManaged: {
-      runAs: defaultRunAs(identityOf),
+      runAs: defaultRunAs(identityOf, options.runScript ?? runScript),
       sshdReads: defaultSshdReads(identityOf, isRoot, sshd),
       hostKeyFile: HostPlatform.current().sshHostKeyFile,
     },

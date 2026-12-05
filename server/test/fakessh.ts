@@ -23,4 +23,5 @@ export const fakeLinuxSsh: NodeSshFactory = (options) =>
     isRoot: options.isRoot ?? (() => false),
     deploySkill: options.deploySkill ?? (() => Promise.resolve("unchanged" as const)),
     log: options.log ?? (() => {}),
+    runScript: options.runScript ?? (() => Promise.reject(new Error("a test runs no provision script"))),
   });

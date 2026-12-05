@@ -116,12 +116,9 @@ describe("LinuxElevateMachine", () => {
     expect(first.slice(1)).toEqual(["-cf", "/tmp/x"]);
     expect(second.slice(1)).toEqual(["-c"]);
   });
-
-  test("the default run refuses to start a command under test", async () => {
-    const real = new LinuxElevateMachine({ findVisudo: () => "/usr/sbin/visudo" });
-    await rejectsWith(real.visudo(), "does not run under test");
-  });
 });
+
+const neverRuns = () => Promise.reject(new Error("this test runs no command"));
 
 describe("the machine checks", () => {
   test("sudoVersion runs `sudo -V`, and gives nothing without sudo or when it fails", async () => {
@@ -138,12 +135,12 @@ describe("the machine checks", () => {
     expect(seen).toEqual([["/usr/bin/sudo", "-V"]]);
     answer.code = 1;
     expect(await withSudo.sudoVersion()).toBeUndefined();
-    expect(await new LinuxElevateMachine({ findSudo: () => undefined }).sudoVersion()).toBeUndefined();
+    expect(await new LinuxElevateMachine({ findSudo: () => undefined, run: neverRuns }).sudoVersion()).toBeUndefined();
   });
 
   test("hasVisudo follows findVisudo", () => {
     expect(machine().hasVisudo()).toBe(true);
-    expect(new LinuxElevateMachine({ findVisudo: () => undefined }).hasVisudo()).toBe(false);
+    expect(new LinuxElevateMachine({ findVisudo: () => undefined, run: neverRuns }).hasVisudo()).toBe(false);
   });
 
   test("isSocket is true for a socket and for a link to one, false for a file or nothing", async () => {

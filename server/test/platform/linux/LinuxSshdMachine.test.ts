@@ -192,10 +192,4 @@ describe("LinuxSshdMachine", () => {
     expect(result.detail).toContain("Unit ssh.service not found.");
     expect(result.detail).toContain("Unit sshd.service not found.");
   });
-
-  test("the default runner refuses to run under test", async () => {
-    const box = new LinuxSshdMachine({ findSshd: () => SSHD, isRoot: () => false });
-    await rejectsWith(box.sshdTest(), /run/);
-    await rejectsWith(box.reloadSshd(), /run/);
-  });
 });

@@ -15,6 +15,7 @@ import { createWindowsSsh } from "../../../src/platform/windows/ssh";
 import type { SshClientCheck } from "../../../src/platform/windows/sshclient";
 import { WinSshBridge } from "../../../src/platform/windows/WinSshBridge";
 import { HttpError } from "../../../src/shared/HttpError";
+import type { ScriptRunner } from "../../../src/ssh/node/commands";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { FakeSshd } from "../../ssh/node/fakesshd";
@@ -362,6 +363,14 @@ describe("a Windows node with SSH turned off", () => {
 // A Windows node is not root, so the managed routes skip the sshd check and refuse an `sh` script: the node has no
 // user switch. Both forms of the wiring give these options.
 describe("the managed routes of a Windows node", () => {
+  /** The commands that the script runner of the forms got. */
+  const ran: string[] = [];
+
+  const runScript: ScriptRunner = (command) => {
+    ran.push(command.cmd);
+    return Promise.resolve({ code: 0, stderr: "", stdout: "" });
+  };
+
   const forms = {
     "with SSH turned off": () =>
       createWindowsSsh({
@@ -371,6 +380,7 @@ describe("the managed routes of a Windows node", () => {
         bridge: new WinSshBridge(),
         winEnabled: false,
         dir,
+        runScript,
       }),
     "with SSH requests": () =>
       createWindowsSsh({
@@ -385,6 +395,7 @@ describe("the managed routes of a Windows node", () => {
           agent: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
         },
         log: () => {},
+        runScript,
       }),
   };
 
@@ -402,15 +413,9 @@ describe("the managed routes of a Windows node", () => {
       expect(error.message).toBe("the node has no user switch");
     });
 
-    // Under test the PowerShell branch of defaultRunAs stops at refuseUnderTest, so this proves that the branch is reached
-    // and that the 501 refusal of the sh branch is not.
     test(`${name}: a powershell script reaches the PowerShell branch`, async () => {
-      const error = await rejectionOf(
-        make().sshManaged.runAs("alice", { shell: "powershell", script: "x" }, 1000),
-        HttpError,
-      );
-      expect(error.status).toBe(500);
-      expect(error.message).toBe("the provision script does not run under test: inject runAs in sshManaged");
+      await make().sshManaged.runAs("alice", { shell: "powershell", script: "x" }, 1000);
+      expect(ran.at(-1)).toBe("powershell");
     });
   }
 });

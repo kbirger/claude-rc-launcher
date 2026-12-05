@@ -118,7 +118,7 @@ async function nodeSshdWithoutHub(context: CommandContext): Promise<number> {
     args: args.slice(1),
     out: io.out,
     err: io.err,
-    ...(env.sshdDropin ? { dropin: env.sshdDropin } : {}),
+    dropin: env.sshdDropin,
   });
   return 0;
 }

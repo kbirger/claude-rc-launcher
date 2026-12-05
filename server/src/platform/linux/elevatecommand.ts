@@ -1,8 +1,6 @@
 import { createInterface } from "node:readline/promises";
-import { ElevateInstaller } from "../../sudo";
-import type { ElevateInstallOptions, ElevateStatus } from "../../sudo";
+import type { ElevateInstaller, ElevateInstallOptions, ElevateStatus } from "../../sudo";
 import { ElevateInstallFlags, UsageError } from "./ElevateInstallFlags";
-import { LinuxElevateMachine } from "./LinuxElevateMachine";
 
 // The `install`, `remove` and `status` words of the sudo node files, as a command: `claude-rc-launcher elevate` on a
 // node. Exit codes: 0 done, 1 an error (or a status that is not ok), 2 a wrong word or a wrong flag.
@@ -71,12 +69,15 @@ function reportFailure(error: unknown, word: Word, err: ElevateCommandDeps["err"
 }
 
 /**
- * The entry of `claude-rc-launcher elevate`: runs the word in `argv` and gives the exit code. Each missing part of
- * `deps` is the real one. A test gives a fake machine, so it never touches /etc, /usr/local or the real visudo.
+ * The entry of `claude-rc-launcher elevate`: runs the word in `argv` and gives the exit code. The caller gives the
+ * installer. Each other missing part of `deps` is the real one.
  */
-export function elevateMain(argv: string[], deps: Partial<ElevateCommandDeps> = {}): Promise<number> {
+export function elevateMain(
+  argv: string[],
+  deps: Partial<ElevateCommandDeps> & Pick<ElevateCommandDeps, "installer">,
+): Promise<number> {
   return runElevateCommand(argv[0], argv.slice(1), {
-    installer: deps.installer ?? new ElevateInstaller(new LinuxElevateMachine()),
+    installer: deps.installer,
     out:
       deps.out ??
       ((line) => {

@@ -17,8 +17,8 @@ const COMMAND_TIMEOUT_MS = 30_000;
 const NEW_FILE = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
 
 export interface LinuxElevateMachineOptions {
-  /** Runs one command. The default spawns it, and refuses to under test. */
-  run?: (cmd: string[]) => Promise<CommandResult>;
+  /** Runs one command. A platform wiring gives `spawnElevateTool`. */
+  run: (cmd: string[]) => Promise<CommandResult>;
   isRoot?: () => boolean;
   /** The path of the visudo binary. `undefined`: no visudo. */
   findVisudo?: () => string | undefined;
@@ -36,14 +36,8 @@ function defaultFindSudo(): string | undefined {
 
 const codeOf = (error: unknown): unknown => (error as NodeJS.ErrnoException | undefined)?.code;
 
-/** A test must never run the real visudo. */
-function defaultRun(cmd: string[]): Promise<CommandResult> {
-  if (process.env.NODE_ENV === "test") {
-    return Promise.reject(
-      new Error(`${cmd[0] ?? "a command"} does not run under test: inject run in LinuxElevateMachine`),
-    );
-  }
-
+/** The real runner. Only a platform wiring gives it: a command changes the machine. */
+export function spawnElevateTool(cmd: string[]): Promise<CommandResult> {
   return runCommand(cmd, COMMAND_TIMEOUT_MS);
 }
 
@@ -54,10 +48,10 @@ export class LinuxElevateMachine implements ElevateMachine {
   private readonly findVisudo: () => string | undefined;
   private readonly findSudo: () => string | undefined;
 
-  constructor(options: LinuxElevateMachineOptions = {}) {
+  constructor(options: LinuxElevateMachineOptions) {
     this.findVisudo = options.findVisudo ?? defaultFindVisudo;
     this.findSudo = options.findSudo ?? defaultFindSudo;
-    this.run = options.run ?? defaultRun;
+    this.run = options.run;
     this.root = options.isRoot ?? (() => process.getuid?.() === 0);
   }
 

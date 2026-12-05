@@ -1,6 +1,6 @@
 import { HostPlatform } from "../../shared/HostPlatform";
-import { defaultRunAs } from "../../ssh";
-import type { AgentTransport, NodeSsh, NodeSshOptions, SshManagedRoutes } from "../../ssh";
+import { defaultRunAs, runScript } from "../../ssh";
+import type { AgentTransport, NodeSsh, NodeSshOptions, ScriptRunner, SshManagedRoutes } from "../../ssh";
 import type { SshClientCheck } from "./sshclient";
 import type { RunIcacls } from "./sshfiles";
 import type { WinSshBridge } from "./WinSshBridge";
@@ -29,11 +29,11 @@ export interface WindowsSshOptions extends NodeSshOptions {
 export { CLIENT_CACHE_MS };
 
 /** The managed target routes of a Windows node. */
-function managedRoutes(): SshManagedRoutes {
+function managedRoutes(run: ScriptRunner): SshManagedRoutes {
   // The node is not root on Windows. So the sshd check answers `skipped`, and `defaultRunAs` without a user switch runs
   // a PowerShell script but refuses an `sh` script with 501.
   return {
-    runAs: defaultRunAs(undefined),
+    runAs: defaultRunAs(undefined, run),
     sshdReads: () => Promise.resolve("skipped"),
     hostKeyFile: HostPlatform.current().sshHostKeyFile,
   };
@@ -45,7 +45,7 @@ function managedRoutes(): SshManagedRoutes {
  * With `winEnabled` false, the node has the managed target routes only, and SSH requests do not work.
  */
 export function createWindowsSsh(options: WindowsSshOptions): NodeSsh {
-  const sshManaged = managedRoutes();
+  const sshManaged = managedRoutes(options.runScript ?? runScript);
 
   if (options.winEnabled === false)
     return {
