@@ -7,6 +7,11 @@ export interface PresenceDetail {
   reason?: string;
 }
 
+/** True when the stored entry already says this. A host with no entry has no presence yet. */
+function isSamePresence(old: Presence | undefined, status: Presence["status"], detail: PresenceDetail): boolean {
+  return old?.status === status && old.version === detail.version && old.reason === detail.reason;
+}
+
 /** The last presence of each host. Publishing a change tells the callbacks, and `online` and `offline` get their own call. */
 export class PresenceBoard {
   private readonly entries = new Map<string, Presence>();
@@ -36,7 +41,7 @@ export class PresenceBoard {
   publish(host: string, signal: AbortSignal, status: Presence["status"], detail: PresenceDetail = {}): void {
     if (signal.aborted) return;
     const old = this.entries.get(host);
-    if (old?.status === status && old.version === detail.version && old.reason === detail.reason) return;
+    if (isSamePresence(old, status, detail)) return;
     const entry: Presence = {
       host,
       status,

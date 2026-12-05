@@ -64,13 +64,17 @@ const OTHER_PATH_FAMILIES = {
 // The folders that have the new complexity limit of issue #145. This list goes away when all folders are done.
 const COMPLEXITY_DONE = [
   "server/src/authentik/**/*.ts",
+  "server/src/hosts/**/*.ts",
   "server/src/platform/**/*.ts",
+  "server/src/push/**/*.ts",
   "server/src/sessions/**/*.ts",
   "server/src/ssh/**/*.ts",
   "server/src/sudo/**/*.ts",
 ];
 // The route files in those folders, which have a lower limit.
 const COMPLEXITY_DONE_API = [
+  "server/src/hosts/api/**/*.ts",
+  "server/src/push/api/**/*.ts",
   "server/src/sessions/api/**/*.ts",
   "server/src/ssh/api/**/*.ts",
   "server/src/sudo/api/**/*.ts",

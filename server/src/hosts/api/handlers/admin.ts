@@ -32,14 +32,21 @@ export function renameHandler(registry: Pick<HostRegistry, "rename">): Middlewar
   return (context) => rename(context, registry);
 }
 
+const callerName = (user: User | undefined): string => user?.username ?? user?.sub ?? "unknown";
+
+const callerRole = (user: User | undefined): string => user?.role ?? "read";
+
+/** The audit line of a change to a managed host. */
+export function hostChangeLine(context: Context, host: string | undefined, method: string): string {
+  const user = context.get("user" as never) as User | undefined;
+  return `audit user=${callerName(user)} role=${callerRole(user)} host=${host} ${method} ${new URL(context.req.url).pathname} ${context.res.status}`;
+}
+
 // Audit every add and remove. Attached per route, because this router is mounted next to the forwarding routes.
 export const auditHostChange: MiddlewareHandler = async (context, next) => {
   await next();
-  const response = context.get("user" as never) as User | undefined;
   const host = (context.get("auditHost" as never) as string | undefined) ?? "unknown";
-  console.log(
-    `audit user=${response?.username ?? response?.sub ?? "unknown"} role=${response?.role ?? "read"} host=${host} ${context.req.method} ${new URL(context.req.url).pathname} ${context.res.status}`,
-  );
+  console.log(hostChangeLine(context, host, context.req.method));
 };
 
 export const probeHost: Route = async (context) =>

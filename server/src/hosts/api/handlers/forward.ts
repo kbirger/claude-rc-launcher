@@ -30,11 +30,15 @@ export const auditRequests: HostsMiddleware = async (context, next) => {
   context.var.hostAudit.logRequest(userOf(context), context.req.method, new URL(context.req.url), context.res.status);
 };
 
+/** True for the hub itself and for a node of the registry. */
+const isKnownMachine = (registry: HostsVariables["hostRegistry"], host: string): boolean =>
+  host === "local" || (HOST_ID_RE.test(host) && Boolean(registry.get(host)));
+
 /** Records each update of a machine. The answer to the browser is read from a clone and is never changed. */
 export const recordUpdates: HostsMiddleware = async (context, next) => {
   const { updateRecorder, hostRegistry, hostAudit } = context.var;
   const host = context.req.param("host") ?? "";
-  if (!updateRecorder || (host !== "local" && !(HOST_ID_RE.test(host) && hostRegistry.get(host)))) return next();
+  if (!updateRecorder || !isKnownMachine(hostRegistry, host)) return next();
   const wrote = await updateRecorder.begin(host, hostAudit.userName(userOf(context)));
   await next();
   // Another update owns the entry (or nothing was written): this request records nothing.

@@ -20,10 +20,12 @@ export const isStr = (value: unknown): value is string => typeof value === "stri
 export const isStep = (value: unknown): value is StepName =>
   isStr(value) && Object.prototype.hasOwnProperty.call(STEPS, value);
 
+const isOptionalBoolean = (value: unknown): boolean => value === undefined || typeof value === "boolean";
+
 export function asSessions(value: unknown): SessionsPayload | undefined {
   if (!value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
-  const flag = record.truncated === undefined || typeof record.truncated === "boolean";
+  const flag = isOptionalBoolean(record.truncated);
   return isStr(record.scannedAt) && typeof record.available === "boolean" && Array.isArray(record.sessions) && flag
     ? (record as unknown as SessionsPayload)
     : undefined;
