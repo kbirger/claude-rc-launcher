@@ -74,7 +74,8 @@ bun scripts/ci/coverage-badge.ts
 
 The script writes `coverage/badge.json`, `coverage/lcov.info` with all coverage data, and `coverage/lines.info` with
 the line data only. Bun records no branch data, so the server and the CLI show no branches. To make an HTML report, install the `lcov` package and run
-`genhtml coverage/lcov.info --output-directory coverage/html`.
+`genhtml coverage/lcov.info --branch-coverage --output-directory coverage/html --ignore-errors
+inconsistent,inconsistent,category,category`. The last option lets `genhtml` accept the web data of Svelte files.
 
 The number counts the lines of the server, the CLI and the web UI together.
 Bun reports only the server and CLI files that a test loads. A file that no test loads does not lower the number.

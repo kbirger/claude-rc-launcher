@@ -31,7 +31,11 @@ jobs:
         if: ${{ !cancelled() }}
       # genhtml, which makes the HTML report, is part of the lcov package.
       - run: sudo apt-get update && sudo apt-get install -y lcov
-      - run: genhtml coverage/lcov.info --output-directory coverage/html
+      # Istanbul puts some functions and branches of Svelte files on lines with no line count. genhtml refuses them
+      # without --ignore-errors.
+      - run: >-
+          genhtml coverage/lcov.info --branch-coverage --output-directory coverage/html
+          --ignore-errors inconsistent,inconsistent,category,category
       # GitHub gives the artifact as a zip file.
       - uses: actions/upload-artifact@v7
         with:
