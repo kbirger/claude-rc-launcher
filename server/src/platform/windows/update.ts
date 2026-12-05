@@ -3,8 +3,8 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { win32 } from "node:path";
 import { isObject } from "../../shared/requests";
 import { VERSION } from "../../shared/version";
-import { RELEASE_TAG_RE, UpdateReporter, UpdateRefused } from "../../updates";
-import type { ReleaseIo, UpdateHooks, UpdateReport } from "../../updates";
+import { SingleRunUpdater, UpdateRefused } from "../../updates";
+import type { ReleaseIo, Updater, UpdateHooks } from "../../updates";
 import { windowsClientLookup } from "./clients";
 import {
   PENDING_FILE,
@@ -85,46 +85,14 @@ function refuseUnlessInstalled(env: WinUpdateEnv): void {
     throw new UpdateRefused(409, `this process is not the installed service: ${wrapper} is missing`);
 }
 
-export function createWindowsUpdater(
-  env: WinUpdateEnv,
-  hooks: UpdateHooks = {},
-): { run(release?: string): Promise<UpdateReport> } {
-  const reporter = new UpdateReporter(hooks);
-  let busy = false;
-
-  /** Runs one update. A failure that is no refusal is reported to the hooks, and thrown again. */
-  const runUpdate = async (release: string | undefined): Promise<UpdateReport> => {
-    try {
-      return await new WinUpdateRun(env, reporter, release).execute();
-    } catch (error) {
-      if (!(error instanceof UpdateRefused)) {
-        reporter.step({ step: "failed", detail: message(error) });
-        reporter.log(message(error));
-      }
-
-      throw error;
-    }
-  };
-
-  return {
-    async run(release) {
-      if (release !== undefined && !RELEASE_TAG_RE.test(release))
-        throw new UpdateRefused(400, "release must be a version tag such as v1.2.3");
-      if (busy) throw new UpdateRefused(409, "another update is running on this machine");
-      busy = true;
-      let keepLock = false;
-
-      try {
-        refuseUnlessInstalled(env);
-        const report = await runUpdate(release);
-        // The agent exits soon. A second run before that would overwrite the .prev backup with the new binary.
-        keepLock = report.status === "restarting";
-        return report;
-      } finally {
-        if (!keepLock) busy = false;
-      }
+export function createWindowsUpdater(env: WinUpdateEnv, hooks: UpdateHooks = {}): Updater {
+  return new SingleRunUpdater({
+    hooks,
+    refuseUnlessInstalled: () => {
+      refuseUnlessInstalled(env);
     },
-  };
+    execute: (reporter, release) => new WinUpdateRun(env, reporter, release).execute(),
+  });
 }
 
 /**
