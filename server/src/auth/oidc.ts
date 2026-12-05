@@ -109,6 +109,7 @@ export function requireUser(cfg: Config, now: () => number = Date.now): Middlewa
 
     context.set("user", user);
     await next();
+    return undefined;
   };
 }
 

@@ -521,5 +521,7 @@ export function installNotes(systemType: SystemType): string[] {
         "The approval of the hub is the control: every grant needs your approval.",
         "Check that the key survives a reboot.",
       ];
+    default:
+      return systemType satisfies never;
   }
 }

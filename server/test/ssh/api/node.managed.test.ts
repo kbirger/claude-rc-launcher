@@ -23,6 +23,7 @@ const instances = { list: () => Promise.resolve([]) } as unknown as Instances;
 const auth: MiddlewareHandler = async (context, next) => {
   if (context.req.header("authorization") !== "Bearer ok") return context.json({ error: "unauthorized" }, 401);
   await next();
+  return undefined;
 };
 
 const headers = { authorization: "Bearer ok", "content-type": "application/json" };

@@ -53,7 +53,7 @@
   $effect(() => {
     const view = editor;
     const id = language;
-    if (!view) return;
+    if (!view) return undefined;
     let stale = false;
     colorsFailed = false;
     (id ? loadLanguage(id) : Promise.resolve(undefined)).then(

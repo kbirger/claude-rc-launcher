@@ -384,7 +384,11 @@ export class SessionIndex {
       return;
     }
 
-    if (!found || !this.copy) return this.scanOnce();
+    if (!found || !this.copy) {
+      await this.scanOnce();
+      return;
+    }
+
     const got = await this.readInstance(found);
     const old = this.copy;
     const homes = new Map(old.homes);

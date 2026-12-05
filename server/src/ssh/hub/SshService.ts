@@ -1049,6 +1049,8 @@ export class SshService {
     } catch (error) {
       this.note(`notify failed grant=${logToken(grant.id)} failed=${logToken(message(error))}`);
     }
+
+    return undefined;
   }
 
   private async onSign(hostId: string, data: unknown): Promise<void> {

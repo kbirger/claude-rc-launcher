@@ -265,7 +265,7 @@ export class PinnedHostClient implements HostClient {
     } catch (error) {
       if (opts.signal?.aborted) return;
       // A read error (reset, network) is a drop of the connection; only a broken format is a bad response.
-      return this.fail(error instanceof SseProtocolError ? "bad response" : classify(error));
+      this.fail(error instanceof SseProtocolError ? "bad response" : classify(error));
     }
   }
 

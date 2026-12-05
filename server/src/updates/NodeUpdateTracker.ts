@@ -110,6 +110,7 @@ export class NodeUpdateTracker implements UpdateTracker {
     void this.waitForNode({ host, report, token: this.tokens.get(host) ?? 0, warning }).catch(
       logWriteFailure(`update wait for ${host} failed`),
     );
+    return undefined;
   }
 
   private current(host: string): UpdateEntry | undefined {

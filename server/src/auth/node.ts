@@ -114,5 +114,6 @@ export function nodeAuth(nodeAuthSettings: NodeAuthSettings): MiddlewareHandler 
     const refusal = match[1] === "Hub-Proof" ? await checkHubProof(context, match[2]) : checkSecret(context, match[2]);
     if (refusal) return refusal;
     await next();
+    return undefined;
   };
 }

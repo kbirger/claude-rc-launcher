@@ -189,6 +189,7 @@ export default tseslint.config(
       ],
     },
   },
+  { files: ["**/*.ts"], rules: { "@typescript-eslint/consistent-return": "error" } },
   // A describe block is long by design.
   { files: ["**/test/**", "**/*.test.ts", "**/*Harness.svelte"], rules: { "max-lines-per-function": "off" } },
   // The config files are plain JavaScript, outside any tsconfig, so they get no type-aware rules.

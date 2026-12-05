@@ -20,6 +20,7 @@ export const requireJsonWrites: MiddlewareHandler = async (context, next) => {
   const media = (context.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (media !== "application/json") return context.json({ error: "content-type must be application/json" }, 415);
   await next();
+  return undefined;
 };
 
 /** The hub heartbeat comes every 20 seconds from each hub and changes nothing that an audit needs. */

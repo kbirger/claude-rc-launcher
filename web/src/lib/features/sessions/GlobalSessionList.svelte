@@ -111,7 +111,11 @@
   const runBackground = (entry: GlobalSession, restart: boolean) =>
     run(entry, "start", () => startBackground(entry.host.id, entry.instance.id, entry.id, restart));
   function startClick(entry: GlobalSession) {
-    if (backgroundOffer(entry) === "start") return void runBackground(entry, false);
+    if (backgroundOffer(entry) === "start") {
+      void runBackground(entry, false);
+      return;
+    }
+
     ask = {
       ...restartAsk(entry.live?.status === "busy"),
       destructive: true,

@@ -49,7 +49,12 @@
   }
   async function save(host: HostInfo) {
     const name = draft.trim();
-    if (!name || name === host.name) return void (editing = null);
+
+    if (!name || name === host.name) {
+      editing = null;
+      return;
+    }
+
     saving = true;
 
     try {

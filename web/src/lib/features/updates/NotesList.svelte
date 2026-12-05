@@ -10,7 +10,7 @@
   let rendered = $state<Record<string, SafeHtml | undefined | null>>({});
   $effect(() => {
     const todo = releases.filter((release) => release.body.trim() && !(release.version in rendered));
-    if (todo.length === 0) return;
+    if (todo.length === 0) return undefined;
     let live = true;
     import("../sessions/markdown").then(
       ({ renderMarkdown }) => {

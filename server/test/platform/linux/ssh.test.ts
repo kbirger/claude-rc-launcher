@@ -364,6 +364,7 @@ describe("the grant routes of a Linux node", () => {
   const auth: MiddlewareHandler = async (context, next) => {
     if (context.req.header("authorization") !== "Bearer ok") return context.json({ error: "unauthorized" }, 401);
     await next();
+    return undefined;
   };
 
   const appFor = () => {

@@ -21,6 +21,8 @@
       const timer = setTimeout(() => (visible = false), SHOW_AT_LEAST_MS - SHOW_AFTER_MS);
       return () => clearTimeout(timer);
     }
+
+    return undefined;
   });
 </script>
 

@@ -29,7 +29,7 @@
 
   onMount(() => {
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) return undefined;
     const target = { canvas, ctx };
     const draw = (dt: number, still: boolean) => stage.frame(target, dt, still, { active, failed });
     // Someone who asked for less motion gets the crab standing still.

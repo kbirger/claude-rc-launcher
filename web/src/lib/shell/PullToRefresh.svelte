@@ -35,7 +35,13 @@
 
     const move = (touchEvent: TouchEvent) => {
       if (startY === null) return;
-      if (window.scrollY > 0) return void ((startY = null), (pull = 0));
+
+      if (window.scrollY > 0) {
+        startY = null;
+        pull = 0;
+        return;
+      }
+
       pull = pullDistance(touchEvent.touches[0].clientY - startY);
     };
 
