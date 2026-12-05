@@ -2,7 +2,7 @@ import { access, mkdir, readFile, readdir, rename, stat, unlink, writeFile } fro
 import { join } from "node:path";
 import type { Config } from "../../config";
 import {
-  ChangeLock,
+  OperationGuard,
   defaultName,
   instanceId,
   isValidName,
@@ -60,6 +60,8 @@ export interface LinuxInstancesDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   memoryReads?: MemoryReads;
+  /** One operation at a time for each instance. It remembers the user of a start. */
+  guard?: OperationGuard<string>;
 }
 
 const runsAsRoot = (): boolean => process.getuid?.() === 0;
@@ -77,6 +79,7 @@ function resolveDeps(cfg: Config, deps: LinuxInstancesDeps) {
   return {
     now: deps.now ?? Date.now,
     memoryReads: deps.memoryReads ?? procMemoryReads,
+    guard: deps.guard ?? new OperationGuard<string>(),
     repoKind: deps.repoKind ?? repoKind,
     sleep: deps.sleep,
     users: deps.users ?? passwdDirectory(),
@@ -169,12 +172,11 @@ function renderUnitOrRefuse(...args: Parameters<typeof renderUnit>): string {
 
 export class LinuxInstances implements Instances {
   /** In-flight ids, with the user of an in-flight start when known (for the 409 message). */
-  private inflight = new Map<string, string | undefined>();
+  private guard: OperationGuard<string>;
   private userDir: UserDirectory;
   private trust: TrustStore;
   private canSwitchUser: boolean;
   private isRoot: () => boolean;
-  private changes = new ChangeLock();
   /** The last ensureDaemon run per daemon unit file. A new run waits for it. */
   private daemonQueue = new KeyedQueue();
   private repoKind: (dir: string) => Promise<RepoKind | undefined>;
@@ -191,6 +193,7 @@ export class LinuxInstances implements Instances {
     const resolved = resolveDeps(cfg, deps);
     this.now = resolved.now;
     this.memoryReads = resolved.memoryReads;
+    this.guard = resolved.guard;
     this.repoKind = resolved.repoKind;
     this.sleep = resolved.sleep;
     this.userDir = resolved.users;
@@ -698,13 +701,13 @@ export class LinuxInstances implements Instances {
     settings?: SettingsPatch;
   }): Promise<Instance> {
     const plan = await this.planStart(input);
-    if (this.inflight.has(plan.id)) throw await this.conflict(plan);
-    this.inflight.set(plan.id, plan.unitUser);
+    if (this.guard.isBusy(plan.id)) throw await this.conflict(plan);
+    const release = this.guard.begin(plan.id, plan.unitUser);
 
     try {
       return await this.createUnit(plan, input.addTrust);
     } finally {
-      this.inflight.delete(plan.id);
+      release();
     }
   }
 
@@ -748,7 +751,7 @@ export class LinuxInstances implements Instances {
     }
 
     if (!inst) {
-      const user = this.inflight.get(id);
+      const user = this.guard.info(id);
       inst = { id, path: real, name, ...(user ? { user } : {}), state: "activating", startedAt: null };
     }
 
@@ -826,8 +829,8 @@ export class LinuxInstances implements Instances {
   }
 
   async stop(id: string): Promise<void> {
-    if (this.inflight.has(id)) throw new HttpError(409, "operation in progress");
-    this.inflight.set(id, undefined);
+    this.guard.requireIdle(id);
+    const release = this.guard.begin(id);
 
     try {
       await this.requireManaged(id);
@@ -846,7 +849,7 @@ export class LinuxInstances implements Instances {
 
       await this.sysctl(["daemon-reload"]);
     } finally {
-      this.inflight.delete(id);
+      release();
     }
   }
 
@@ -860,8 +863,8 @@ export class LinuxInstances implements Instances {
   }
 
   async restart(id: string): Promise<void> {
-    if (this.inflight.has(id)) throw new HttpError(409, "operation in progress");
-    this.inflight.set(id, undefined);
+    this.guard.requireIdle(id);
+    const release = this.guard.begin(id);
 
     try {
       await this.requireManaged(id);
@@ -871,7 +874,7 @@ export class LinuxInstances implements Instances {
       const runResult = await this.sysctl(["restart", unit]);
       if (runResult.code !== 0) throw new HttpError(500, `failed to restart ${unit}: ${runResult.stderr.trim()}`);
     } finally {
-      this.inflight.delete(id);
+      release();
     }
   }
 
@@ -912,22 +915,13 @@ export class LinuxInstances implements Instances {
 
   async update(id: string, patch: SettingsPatch): Promise<UpdateResult> {
     if (typeof id !== "string" || !ID_RE.test(id)) throw new HttpError(404, "instance not found");
-    // The two checks come before the first await, so two calls at the same time cannot both pass.
-    const release = this.changes.tryLock(id);
-    if (!release) throw new HttpError(409, "change in progress");
-
-    if (this.inflight.has(id)) {
-      release();
-      throw new HttpError(409, "operation in progress");
-    }
-
-    // While the change runs, stop, pause, resume, restart and start of this folder get 409.
-    this.inflight.set(id, undefined);
+    // The guard answers before the first await, so two calls at the same time cannot both pass. While the change runs,
+    // stop, pause, resume, restart and start of this folder get 409.
+    const release = this.guard.beginChange(id);
 
     try {
       return await this.changeSettings(id, patch);
     } finally {
-      this.inflight.delete(id);
       release();
     }
   }
@@ -961,8 +955,8 @@ export class LinuxInstances implements Instances {
   }
 
   private async change(id: string, args: string[], verb: string): Promise<void> {
-    if (this.inflight.has(id)) throw new HttpError(409, "operation in progress");
-    this.inflight.set(id, undefined);
+    this.guard.requireIdle(id);
+    const release = this.guard.begin(id);
 
     try {
       await this.requireManaged(id);
@@ -970,7 +964,7 @@ export class LinuxInstances implements Instances {
       const runResult = await this.sysctl([...args, unit]);
       if (runResult.code !== 0) throw new HttpError(500, `failed to ${verb} ${unit}: ${runResult.stderr.trim()}`);
     } finally {
-      this.inflight.delete(id);
+      release();
     }
   }
 

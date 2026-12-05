@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROBE_INTERVAL_MS, SETTLE_MS } from "../../../src/instances/ChangeLock";
 import { instanceId } from "../../../src/instances/naming";
+import { OperationGuard } from "../../../src/instances/OperationGuard";
 import type { TrustStore } from "../../../src/instances/types";
 import { RestrictedTokenError } from "../../../src/platform/windows/token";
 import { WinInstances, taskkillTree } from "../../../src/platform/windows/WinInstances";
@@ -142,6 +143,16 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
+});
+
+describe("busy ids", () => {
+  test("an unknown id that is busy answers 409, not 404", async () => {
+    const guard = new OperationGuard();
+    guard.begin("0123456789ab");
+    const instances = make({}, { guard });
+    expect(await rejection(instances.restart("0123456789ab"))).toMatchObject({ status: 409 });
+    expect(await rejection(instances.stop("0123456789ab"))).toMatchObject({ status: 409 });
+  });
 });
 
 describe("start", () => {
