@@ -1,6 +1,6 @@
 # Server dependency injection, level 3 (issue #162)
 
-Status: the owner agreed to the approach. This document waits for the owner's approval.
+Status: approved by the owner. The other reuse candidates are in #177.
 
 ## Intent
 
@@ -94,15 +94,20 @@ A class in `instances/` holds the "in progress" set and the `ChangeLock`, and gi
 
 One class in `shared/` replaces the queue code in `AccountQueue`, `shared/safefile.ts`, both `trust.ts` files and, if its behavior is the same, the daemon unit queue in `LinuxInstances`. Each owner keeps its own queue. `ManagedKeyInstaller` requires its queue.
 
+### 8. GitHub login manager
+
+`createLoginManager` in `instances/ghlogin.ts` becomes a class. It requires `spawn` and the clock, so a test that forgets them cannot start a real `gh` process. The wiring supplies the real ones. The lint rule of section 4 also covers the real spawner.
+
 ## Order of work
 
 1. The queue class.
 2. The updater frame.
 3. The instance guard.
-4. The safe test driver, while the guards still exist.
-5. Required parts for the runners, Linux SSH and Windows SSH. Remove each guard in the step that removes its fallback.
-6. The lint rule.
-7. Update `server/CLAUDE.md` and the Serena memory `core`.
+4. The login manager.
+5. The safe test driver, while the guards still exist.
+6. Required parts for the runners, Linux SSH and Windows SSH. Remove each guard in the step that removes its fallback.
+7. The lint rule.
+8. Update `server/CLAUDE.md` and the Serena memory `core`.
 
 ## Left to the builder
 
