@@ -1,46 +1,61 @@
 // What a process is called in the process tree. A command line can hold secrets, and this file decides
-// what of it leaves the node. When in doubt there is no target.
+// what of it leaves the node. It fails closed: what it does not know gives no target.
 
-const TARGET_LENGTH = 80;
+const LENGTH = 80;
 
-const SHELL_CODE = /^-[a-z]*c[a-z]*$/;
-const SCRIPT_CODE = /^(-[a-z]*[ep][a-z]*|--eval|--print)(=|$)/;
-const PYTHON_CODE = /^-[a-zA-Z]*c/;
+interface Launcher {
+  /** Options without a value. */
+  flags?: string[];
+  /** Options whose next argument is their value. */
+  values?: string[];
+  /** Subcommands that stand before the target. */
+  words?: string[];
+  /** An option after which the next argument is the target. */
+  targetOption?: RegExp;
+  anyCase?: boolean;
+}
 
-/** PowerShell takes any start of a parameter name, in any case. */
-const POWERSHELL_CODE = {
-  test(option: string): boolean {
-    const given = option.toLowerCase();
-    return (
-      given.length > 1 && (given === "-ec" || ["-command", "-encodedcommand"].some((full) => full.startsWith(given)))
-    );
-  },
+const PYTHON: Launcher = { flags: ["-u", "-q"], targetOption: /^-[bBdEhiIOPqsSuv]*m$/ };
+const POWERSHELL: Launcher = {
+  flags: ["-noprofile", "-nop", "-nologo", "-noninteractive"],
+  values: ["-executionpolicy", "-ep"],
+  targetOption: /^-(f|file)$/i,
+  anyCase: true,
 };
+const UV: Launcher = {
+  flags: ["-q"],
+  values: ["-p", "--python", "--from", "--with"],
+  words: ["run", "tool", "uvx"],
+};
+const NPM: Launcher = { flags: ["-y", "--yes", "-q"], words: ["exec", "x", "run"] };
+const NPX: Launcher = { flags: ["-y", "--yes", "-q"], values: ["-p", "--package"] };
 
-/** The launchers that have a target, each with its options that take code. */
-const INLINE_CODE = new Map<string, Pick<RegExp, "test"> | undefined>([
-  ["node", SCRIPT_CODE],
-  ["bun", SCRIPT_CODE],
-  ["deno", SCRIPT_CODE],
-  ["npm", undefined],
-  ["npx", undefined],
-  ["python", PYTHON_CODE],
-  ["python3", PYTHON_CODE],
-  ["uv", undefined],
-  ["uvx", undefined],
-  ["sh", SHELL_CODE],
-  ["bash", SHELL_CODE],
-  ["pwsh", POWERSHELL_CODE],
-  ["powershell", POWERSHELL_CODE],
+/** The programs that have a target. */
+const LAUNCHERS = new Map<string, Launcher>([
+  ["node", {}],
+  ["bun", { words: ["run", "x"] }],
+  ["bunx", {}],
+  ["deno", { words: ["run"] }],
+  ["npm", NPM],
+  ["npx", NPX],
+  ["python", PYTHON],
+  ["python3", PYTHON],
+  ["uv", UV],
+  ["uvx", UV],
+  ["sh", {}],
+  ["bash", {}],
+  ["pwsh", POWERSHELL],
+  ["powershell", POWERSHELL],
 ]);
 
-const FLAGS = new Set(["-y", "--yes", "-u", "-q"]);
-const SKIPPED_WORDS = new Set(["run", "exec", "x", "tool", "uvx"]);
-const NPM_SCRIPT = /npm\/bin\/np[mx]-cli\.js$/;
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=(?!=)/;
+/** node runs npm and npx as a script. The rules of that script apply to what follows it. */
+const NPM_SCRIPT = /npm\/bin\/(np[mx])-cli\.js$/;
 const URL_START = /^[a-z][a-z0-9+.-]*:\/\//i;
-/** Where a process that wrote a title over its arguments starts to list options and values. */
-const TITLE_VALUES = /\s+(?=-|\S*[=:@])/;
+const DRIVE = /^[a-z]:\//i;
+const FILE_NAME = /^[\w.+~-]*\.[a-z][a-z0-9]{0,4}$/i;
+/** A package with an optional scope and version, a pinned name, or at most the end of a path. */
+const SAFE_TARGET =
+  /^(@[\w.+~-]+\/[\w.+~-]+(@[\w.+~^-]+)?|[\w.+~-]+(@[\w.+~^-]+|==\d[\w.+~-]*)?|\/?[\w.+~-]*\/[\w.+~-]+)$/;
 
 /** The arguments without the empty ones, with "/" as the only path separator and an npm title split. */
 function normalize(argv: readonly string[]): string[] {
@@ -49,61 +64,67 @@ function normalize(argv: readonly string[]): string[] {
   return title?.startsWith("npm ") ? title.split(" ").filter((part) => part !== "") : parts;
 }
 
-function nameOf(comm: string, program: string | undefined): string {
-  if (program?.includes("/claude/versions/")) return "claude";
-  const path = program?.split(TITLE_VALUES)[0] ?? "";
-  const last = (path.split("/").pop() ?? "").replace(/\.exe$/i, "");
-  // A rewritten title can go on after the program with a value that is not marked as one.
-  return last.split(/\s/)[0] || comm;
+function nameOf(comm: string, parts: readonly string[]): string {
+  const first = parts.at(0) ?? "";
+  // A single argument can be a title that the process wrote, with anything after the program.
+  const program = parts.length === 1 ? first.split(/\s/)[0] : first;
+  if (program.includes("/claude/versions/")) return "claude";
+  const file = program.split("/").pop() ?? "";
+  const name = file.replace(/\.exe$/i, "").split(/\s/)[0];
+  return (/^$|[@=]/.test(name) ? comm : name).slice(0, LENGTH);
 }
 
-function launcherOf(name: string): string {
-  return name.toLowerCase().replace(/^python3\.\d+$/, "python3");
+function valueStep(values: readonly string[], option: string): number | undefined {
+  if (values.includes(option)) return 2;
+  // "--name=value" holds its own value.
+  const [key] = option.split("=");
+  return key !== option && values.includes(key) ? 1 : undefined;
 }
 
-/** True for an option after which the arguments cannot be read as a script or a package. */
-function takesCode(launcher: string, option: string): boolean {
-  return INLINE_CODE.get(launcher)?.test(option) ?? false;
+/** An option that is not in the lists can take any value, so it ends the search. */
+function optionStep(launcher: Launcher, word: string): number | undefined {
+  const option = launcher.anyCase ? word.toLowerCase() : word;
+  return launcher.flags?.includes(option) ? 1 : valueStep(launcher.values ?? [], option);
 }
 
-/** How many arguments, from this option on, say nothing about the target. */
-function optionWidth(option: string, next: string | undefined): number {
-  if (FLAGS.has(option) || option.includes("=")) return 1;
-  // An option is never the value of the option before it. It can be one that takes code.
-  return next?.startsWith("-") ? 1 : 2;
+/** How many arguments to pass over. 0: this word is the target. Undefined: there is no target. */
+function stepOf(launcher: Launcher, word: string): number | undefined {
+  if (word.startsWith("-")) return optionStep(launcher, word);
+  return launcher.words?.includes(word) || NPM_SCRIPT.test(word) ? 1 : 0;
 }
 
-/** How many arguments to pass over from this one on. 0 means that this one is the candidate. */
-function stepOf(word: string, next: string | undefined): number {
-  if (word.startsWith("-")) return optionWidth(word, next);
-  return SKIPPED_WORDS.has(word) || NPM_SCRIPT.test(word) ? 1 : 0;
+/** The rules for what follows this word. */
+function launcherAfter(name: string, launcher: Launcher, word: string): Launcher | undefined {
+  const script = name === "node" ? NPM_SCRIPT.exec(word) : null;
+  return script ? LAUNCHERS.get(script[1]) : launcher;
 }
 
 /** The first argument that can be the target. */
-function candidateOf(launcher: string, args: readonly string[]): string | undefined {
-  const isPython = launcher.startsWith("python");
+function candidateOf(name: string, args: readonly string[]): string | undefined {
+  let launcher = LAUNCHERS.get(name);
   let index = 0;
 
-  while (index < args.length) {
+  while (launcher && index < args.length) {
     const word = args[index];
-    if (takesCode(launcher, word)) return undefined;
-    if (isPython && word === "-m") return args.at(index + 1);
-    const step = stepOf(word, args.at(index + 1));
+    if (launcher.targetOption?.test(word)) return args.at(index + 1);
+    const step = stepOf(launcher, word);
     if (step === 0) return word;
+    if (step === undefined) return undefined;
+    launcher = launcherAfter(name, launcher, word);
     index += step;
   }
 
   return undefined;
 }
 
+/** Scheme, host and file name. The rest of a path can be a token, as in a webhook address. */
 function cleanUrl(text: string): string | undefined {
   try {
     const url = new URL(text);
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    url.hash = "";
-    return url.toString();
+    const parts = url.pathname.split("/").filter((part) => part !== "");
+    const last = parts.at(-1) ?? "";
+    const keep = parts.length === 1 ? /^[\w.+~-]+$/.test(last) : FILE_NAME.test(last);
+    return `${url.protocol}//${url.host}${keep ? `/${last}` : ""}`;
   } catch {
     // The raw text can hold a password, so it is not a fallback.
     return undefined;
@@ -125,17 +146,19 @@ function shortPath(path: string): string {
 }
 
 function shapeOf(candidate: string): string | undefined {
-  if (ASSIGNMENT.test(candidate)) return undefined;
-  const shaped = URL_START.test(candidate) ? cleanUrl(candidate) : shortPath(candidate);
-  return shaped?.slice(0, TARGET_LENGTH);
+  if (URL_START.test(candidate)) return cleanUrl(candidate)?.slice(0, LENGTH);
+  // Shortening a path must not hide that the text was an address or a key with a value.
+  if (/[:#?]/.test(candidate.replace(DRIVE, ""))) return undefined;
+  const shaped = shortPath(candidate);
+  return SAFE_TARGET.test(shaped) ? shaped.slice(0, LENGTH) : undefined;
 }
 
 /** The name of a process and, for a launcher such as node or uv, what it launched. */
 export function labelOf(comm: string, argv: readonly string[]): { name: string; target?: string } {
-  const [program, ...args] = normalize(argv);
-  const name = nameOf(comm, program);
-  const launcher = launcherOf(name);
-  const candidate = INLINE_CODE.has(launcher) ? candidateOf(launcher, args) : undefined;
+  const parts = normalize(argv);
+  const name = nameOf(comm, parts);
+  const launcher = name.toLowerCase().replace(/^python3\.\d+$/, "python3");
+  const candidate = candidateOf(launcher, parts.slice(1));
   const target = candidate === undefined ? undefined : shapeOf(candidate);
   return target ? { name, target } : { name };
 }

@@ -57,11 +57,21 @@ The reader is an interface in `sessions/`, with one file in each OS folder and a
 
 ### The label
 
-`name` is the name of the program, as its first argument gives it. `target` says what a launcher runs. Only launchers have one: `node`, `bun`, `bunx`, `deno`, `npm`, `npx`, `python`, `python3`, `uv`, `uvx`, `sh`, `bash`, `pwsh`, `powershell`. All other programs show the name only.
+`name` is the file name of the program, from its first argument. If the process has only one argument, it can be a title that the process wrote. Then the node cuts it at the first space. If the name holds `@` or `=`, the node uses the short name from the kernel. The name has at most 80 characters.
 
-The target is the first argument that is not an option and not a subcommand (`run`, `exec`, `x`, `tool`, `uvx`). There is no target if an inline code option comes first for that launcher (for example `-c` of a shell or `-e` of node). For `-m`, the target is the module. A path in a `bin` folder becomes the program name. A path in `node_modules` becomes the package name. Another path becomes its last two parts. A URL loses its user, query and fragment. The target is cut to 80 characters.
+`target` says what a launcher runs. Only launchers have one: `node`, `bun`, `bunx`, `deno`, `npm`, `npx`, `python`, `python3`, `uv`, `uvx`, `sh`, `bash`, `pwsh`, `powershell`. All other programs show the name only.
 
-This lowers the risk of showing a secret, but it cannot remove it. An unknown option that takes a value can put that value in the target. Therefore, if an option without `=` is not in a short list of known flags (`-y`, `--yes`, `-u`, `-q`), the argument after it is skipped. A missing target is better than a leaked value.
+The rule fails closed. A missing target is better than a leaked value.
+
+- Each launcher has a short list of flags without a value and of options that take a value. The node skips a known flag. It skips a known value option and its value.
+- Any other option before the target gives no target. This includes an unknown option with `=` and every inline code option.
+- `-m` of Python and `-File` or `-f` of PowerShell name the target.
+- Only `bun`, `deno`, `npm`, `uv` and `uvx` have subcommands to skip, such as `run`. Shells have none.
+- `node` can run the npm or npx script. The rules of npm or npx then apply.
+
+The target must have one of these forms: a file name or the end of a path, a package with an optional scope and version, `name==version`, or a URL. All other text gives no target. A path in a `bin` folder becomes the program name. A path in `node_modules` becomes the package name. Another path becomes its last two parts. A URL keeps its scheme, host and last path part. If the path has more than one part, the last part stays only if it has a file extension. The target has at most 80 characters.
+
+This lowers the risk of showing a secret, but it cannot remove it. For example, a secret that is the first plain argument of a launcher and looks like a file name still shows.
 
 The node makes the label. The full command line never leaves the node.
 
