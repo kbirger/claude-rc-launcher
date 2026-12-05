@@ -38,6 +38,7 @@ const recordUpdates =
     await next();
     // Another update owns the entry (or nothing was written): this request records nothing.
     if (wrote) await recorder.finish(host, context.res);
+    return undefined;
   };
 
 /** The local instance API is the node API. It names its caller in the audit line of a rule edit: here that is the hub user. */

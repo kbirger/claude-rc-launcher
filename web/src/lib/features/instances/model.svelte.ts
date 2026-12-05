@@ -349,7 +349,11 @@ export class SettingsDialogModel {
 
   // An older node sends no `applied`: that reads as applied.
   #applied(data: Awaited<ReturnType<typeof updateInstanceSettings>> | undefined, sent: InstanceSettings) {
-    if (data?.applied !== false) return this.#opts.onclose();
+    if (data?.applied !== false) {
+      this.#opts.onclose();
+      return;
+    }
+
     this.#current = isSettings(data.instance?.settings) ? { ...data.instance.settings } : sent;
     this.#notice = SAVED_NOT_APPLIED;
   }

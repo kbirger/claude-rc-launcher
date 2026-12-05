@@ -15,7 +15,7 @@
   let overflowing = $state(false);
 
   $effect(() => {
-    if (!box || !label) return;
+    if (!box || !label) return undefined;
     const outer = box;
     const inner = label;
     void text;

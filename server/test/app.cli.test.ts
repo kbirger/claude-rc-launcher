@@ -52,6 +52,7 @@ const browserAuth: UserAuthStrategy = {
     if (context.req.header("x-browser") !== "1") return context.json({ error: "unauthenticated" }, 401);
     context.set("user" as never, { sub: "b1", name: "Browser", username: "bob", role: "admin" } as never);
     await next();
+    return undefined;
   },
 };
 

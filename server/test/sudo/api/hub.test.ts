@@ -29,6 +29,7 @@ const byHeader: UserAuthStrategy = {
 
     context.set("user" as never, { sub: "u1", name: "Ann", username: "ann", role } as never);
     await next();
+    return undefined;
   },
 };
 

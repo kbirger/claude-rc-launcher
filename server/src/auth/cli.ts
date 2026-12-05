@@ -32,5 +32,6 @@ export function cliBearerAuth(options: {
     if (user.role === "none") return context.json({ error: "access refused" }, 403);
     context.set("user", user);
     await next();
+    return undefined;
   };
 }

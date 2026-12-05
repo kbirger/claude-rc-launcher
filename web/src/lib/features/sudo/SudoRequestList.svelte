@@ -25,7 +25,7 @@
   // The time left shows in whole minutes and moves with a clock of its own.
   let now = $state(Date.now());
   $effect(() => {
-    if (list.length === 0) return;
+    if (list.length === 0) return undefined;
     const timer = setInterval(() => (now = Date.now()), 10_000);
     return () => clearInterval(timer);
   });

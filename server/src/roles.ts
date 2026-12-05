@@ -227,6 +227,7 @@ export function enforceRoles(prefix: string): MiddlewareHandler {
     }
 
     await actStore.run({ sub: who, role }, () => next());
+    return undefined;
   };
 }
 

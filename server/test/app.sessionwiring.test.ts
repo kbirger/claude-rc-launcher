@@ -18,6 +18,7 @@ const auth: MiddlewareHandler = async (context, next) => {
   if (context.req.header("authorization") !== "Bearer ok") return context.json({ error: "unauthorized" }, 401);
   context.set("caller" as never, "secret" as never);
   await next();
+  return undefined;
 };
 
 let dir: string;

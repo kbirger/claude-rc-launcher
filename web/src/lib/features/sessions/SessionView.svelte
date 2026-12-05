@@ -146,7 +146,11 @@
       "The session runs in the background with Remote Control. Open it on claude.ai or in the Claude app.",
     );
   function startClick() {
-    if (offer === "start") return void runBackground(false);
+    if (offer === "start") {
+      void runBackground(false);
+      return;
+    }
+
     ask = {
       ...restartAsk(summary?.live?.status === "busy"),
       destructive: true,

@@ -9,7 +9,7 @@
   $effect(() => {
     failed = false;
     src = undefined;
-    if (!email) return;
+    if (!email) return undefined;
     let live = true;
     gravatarUrl(email, size * 2).then(
       (url) => {

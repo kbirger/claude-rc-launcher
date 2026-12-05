@@ -513,7 +513,12 @@ function watchProcess(pi: Buffer): Spawned {
 
     const tick = () => {
       const result = k32.WaitForSingleObject(hp, 0);
-      if (result === WAIT_TIMEOUT) return void setTimeout(tick, POLL_MS);
+
+      if (result === WAIT_TIMEOUT) {
+        setTimeout(tick, POLL_MS);
+        return;
+      }
+
       // Signaled: read the exit code. Any other result (WAIT_FAILED) ends the polling with -1.
       const got = result === WAIT_OBJECT_0 && k32.GetExitCodeProcess(hp, ptr(code));
       k32.CloseHandle(hp);

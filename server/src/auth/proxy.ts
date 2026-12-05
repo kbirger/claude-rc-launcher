@@ -48,6 +48,7 @@ export function proxyJwtUserAuth(options: {
       if (user.role === "none") return context.json({ error: "access refused" }, 403);
       context.set("user" as never, user as never);
       await next();
+      return undefined;
     },
   };
 }

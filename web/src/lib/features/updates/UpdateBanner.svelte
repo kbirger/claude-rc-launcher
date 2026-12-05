@@ -164,6 +164,8 @@
       if (id === "local" && !(error instanceof ApiError)) delete callErrors[name];
       else callErrors[name] = { error: error instanceof Error ? error.message : String(error), at: Date.now() };
     }
+
+    return undefined;
   }
 
   async function updateHub() {

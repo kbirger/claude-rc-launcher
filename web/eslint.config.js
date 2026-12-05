@@ -42,6 +42,15 @@ export default tseslint.config(
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },
   {
+    files: ["**/*.ts"],
+    // web/tsconfig.json leaves the service worker out, so it has no type information.
+    ignores: ["src/service-worker.ts"],
+    languageOptions: {
+      // consistent-return needs type information. Without extraFileExtensions the lint run takes many minutes.
+      parserOptions: { projectService: true, extraFileExtensions: [".svelte"], tsconfigRootDir: import.meta.dirname },
+    },
+  },
+  {
     files: ["**/*.svelte"],
     languageOptions: {
       // Type information lets svelte/no-navigation-without-resolve accept values that the type system knows came from resolve().
@@ -88,6 +97,11 @@ export default tseslint.config(
         { ignoreOverrideMethods: true, ignoreClassesThatImplementAnInterface: true },
       ],
     },
+  },
+  {
+    files: ["**/*.ts", "**/*.svelte"],
+    ignores: ["src/service-worker.ts"],
+    rules: { "@typescript-eslint/consistent-return": "error" },
   },
   // A describe block is long by design.
   { files: ["**/test/**", "**/*.test.ts", "**/*Harness.svelte"], rules: { "max-lines-per-function": "off" } },

@@ -101,5 +101,8 @@ async function runWord(word: Word, dropin: SshdDropin, out: (line: string) => vo
       out(result.reloaded ? RELOADED : (result.note ?? "sshd was not reloaded."));
       return 0;
     }
+
+    default:
+      return word satisfies never;
   }
 }

@@ -287,6 +287,7 @@ describe("a Windows node with SSH turned off", () => {
   const auth: MiddlewareHandler = async (context, next) => {
     if (context.req.header("authorization") !== "Bearer ok") return context.json({ error: "unauthorized" }, 401);
     await next();
+    return undefined;
   };
 
   function build(list: Instance[] = [], extra: Partial<Parameters<typeof createWindowsSsh>[0]> = {}) {

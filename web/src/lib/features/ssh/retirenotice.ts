@@ -33,6 +33,8 @@ function lineNotice(result: RetireResult): string {
       return `Retired ${result.id}. The hub could not remove the key line from ${where(result)}: ${detailOf(result)}. You can remove the line that ends with claude-rc:${result.id} yourself. It no longer works.`;
     case "manual":
       return `Retired ${result.id}. You can remove the line that ends with claude-rc:${result.id} from the authorized_keys file of ${where(result)}. It no longer works.`;
+    default:
+      return result.line satisfies never;
   }
 }
 
