@@ -68,6 +68,19 @@ function clientText(clientResult: ClientResult): string {
   return `${clientResult.path}: up-to-date`;
 }
 
+/** The version that the node reports now, or `undefined` when it gives none or the call fails. */
+async function runningVersion(hub: HubClient, id: string): Promise<string | undefined> {
+  try {
+    const node = await hub.request<{ version?: string } | undefined>("GET", `${hostPath(id)}/node`, undefined, {
+      timeoutMs: POLL_TIMEOUT_MS,
+    });
+    return typeof node?.version === "string" ? node.version : undefined;
+  } catch (error) {
+    if (!(error instanceof ExitError)) throw error;
+    return undefined;
+  }
+}
+
 /** Polls GET .../node until the version differs from `from`, or 90 seconds pass. Errors are expected while it restarts. */
 async function waitForNewVersion(
   hub: HubClient,
@@ -81,16 +94,8 @@ async function waitForNewVersion(
   while (sys.now() < deadline) {
     await sys.sleep(POLL_EVERY_MS);
 
-    try {
-      const node = await hub.request<{ version?: string } | undefined>("GET", `${hostPath(id)}/node`, undefined, {
-        timeoutMs: POLL_TIMEOUT_MS,
-      });
-      last = typeof node?.version === "string" ? node.version : undefined;
-      if (last !== undefined && last !== from) return { status: "updated", version: last };
-    } catch (error) {
-      if (!(error instanceof ExitError)) throw error;
-      last = undefined;
-    }
+    last = await runningVersion(hub, id);
+    if (last !== undefined && last !== from) return { status: "updated", version: last };
   }
 
   // The node runs again, with the old version: the watchdog put the previous binary back.

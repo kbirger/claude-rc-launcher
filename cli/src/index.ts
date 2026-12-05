@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import readline from "node:readline/promises";
 import { VERSION } from "../../server/src/shared/version";
 import { parseCli } from "./args";
+import type { Flags } from "./args";
 import type { CommandContext, Env, Io } from "./context";
 import { ExitError, credsPath } from "./creds";
 import { isHubCommand, runHubCommand } from "./hubcmds";
@@ -136,6 +137,21 @@ function reportExit(error: unknown, io: Io): number {
   return error.code;
 }
 
+/** Prints the version or the usage when the command line asks for it. True when it printed one. */
+function printInfo(command: string[], flags: Flags, io: Io): boolean {
+  if (flags.version) {
+    io.out(`claude-rc ${VERSION}`);
+    return true;
+  }
+
+  if (flags.help || command.length === 0) {
+    io.out(USAGE);
+    return true;
+  }
+
+  return false;
+}
+
 export async function main(argv: string[], io: Io, env: Env = defaultEnv()): Promise<number> {
   try {
     // `sudo` takes the command after `--` as it is, so it reads its own arguments. It needs no login and no hub.
@@ -143,15 +159,7 @@ export async function main(argv: string[], io: Io, env: Env = defaultEnv()): Pro
 
     const { command, flags } = parseCli(argv);
 
-    if (flags.version) {
-      io.out(`claude-rc ${VERSION}`);
-      return 0;
-    }
-
-    if (flags.help || command.length === 0) {
-      io.out(USAGE);
-      return 0;
-    }
+    if (printInfo(command, flags, io)) return 0;
 
     const [name, ...args] = command;
 

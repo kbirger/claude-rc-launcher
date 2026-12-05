@@ -135,16 +135,21 @@ async function readObject(response: Response): Promise<Record<string, unknown>> 
   return isObject(parsed) ? parsed : {};
 }
 
+/** A redirect and an error status of `/cli/config` are failures. */
+function refuseBadStatus(response: Response, hub: string): void {
+  if (response.status >= 300 && response.status < 400)
+    throw new ExitError(
+      `${notEnabledText(hub)} The hub answered with a redirect to ${response.headers.get("location") ?? "another page"}.`,
+      1,
+    );
+  if (!response.ok) throw new ExitError(`${notEnabledText(hub)} The hub answered HTTP ${response.status}.`, 1);
+}
+
 /** Asks the hub for `/cli/config`. A redirect, an error status and a web page each get their own explanation. */
 async function fetchHubSettings(fetchImpl: typeof fetch, hub: string): Promise<Record<string, unknown>> {
   try {
     const response = await fetchImpl(`${hub}/cli/config`, { redirect: "manual" });
-    if (response.status >= 300 && response.status < 400)
-      throw new ExitError(
-        `${notEnabledText(hub)} The hub answered with a redirect to ${response.headers.get("location") ?? "another page"}.`,
-        1,
-      );
-    if (!response.ok) throw new ExitError(`${notEnabledText(hub)} The hub answered HTTP ${response.status}.`, 1);
+    refuseBadStatus(response, hub);
 
     try {
       return await readObject(response);

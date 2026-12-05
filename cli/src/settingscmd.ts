@@ -46,6 +46,15 @@ async function fetchSettingsHelp(run: CommandRun): Promise<SettingsHelp | undefi
   }
 }
 
+/** Prints the explanation of one setting after an empty line. */
+function printSettingHelp(run: CommandRun, setting: SettingsHelp["settings"][number]): void {
+  run.out("");
+  run.out(`${sanitizeLine(setting.label)} (${sanitizeLine(setting.key)})`);
+  for (const value of setting.values ?? [])
+    run.out(`  ${sanitizeLine(value.label)}: ${sanitizeLine(value.explanation)}`);
+  if (setting.limits) run.out(`  ${sanitizeLine(setting.limits)}`);
+}
+
 /** Prints the settings of the instance and, when the node explains them, the explanations. */
 async function showSettings(run: CommandRun, old: Settings): Promise<void> {
   if (run.flags.json) {
@@ -62,13 +71,7 @@ async function showSettings(run: CommandRun, old: Settings): Promise<void> {
     return;
   }
 
-  for (const setting of help.settings) {
-    run.out("");
-    run.out(`${sanitizeLine(setting.label)} (${sanitizeLine(setting.key)})`);
-    for (const value of setting.values ?? [])
-      run.out(`  ${sanitizeLine(value.label)}: ${sanitizeLine(value.explanation)}`);
-    if (setting.limits) run.out(`  ${sanitizeLine(setting.limits)}`);
-  }
+  for (const setting of help.settings) printSettingHelp(run, setting);
 }
 
 /** One line for each setting that the change changes. */

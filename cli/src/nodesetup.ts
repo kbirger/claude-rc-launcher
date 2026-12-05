@@ -81,6 +81,9 @@ export interface Sys {
   now: () => number;
 }
 
+/** The command line that runs `args` as root: through sudo, unless this user is root. */
+const asRoot = (args: string[]): string[] => (process.getuid?.() === 0 ? args : ["sudo", ...args]);
+
 export const realSys: Sys = {
   platform: process.platform,
   arch: process.arch,
@@ -114,7 +117,7 @@ export const realSys: Sys = {
     };
   },
   sudo(args, input) {
-    const argv = process.getuid?.() === 0 ? args : ["sudo", ...args];
+    const argv = asRoot(args);
     const spawnSyncReturns = spawnSync(argv[0], argv.slice(1), {
       ...(input !== undefined ? { input } : {}),
       encoding: "utf8",
@@ -453,6 +456,11 @@ export async function nodeSetup(options: {
   out(`To remove it: claude-rc host remove ${plan.id}   and on this machine: sudo systemctl disable --now ${NAME}`);
 }
 
+/** Prints the lines of a command output that are not blank. */
+function printLines(text: string, out: (line: string) => void): void {
+  for (const line of text.split("\n")) if (line.trim()) out(line);
+}
+
 /**
  * The sshd drop-in for the dedicated key file of managed targets. The installed launcher binary does the work as root,
  * never this CLI. A failure is a warning: the node works without it, and the owner can run the command later.
@@ -474,7 +482,7 @@ function installSshdDropin(sys: Sys, flags: Flags, out: (line: string) => void):
   // `timeout` runs as root next to the launcher, so it can kill it. A time limit on the sudo process could not.
   const result = sys.sudo(["timeout", "-k", "5", String(SSHD_DROPIN_TIMEOUT_S), BIN, "sshd-dropin", "install"]);
   // The launcher prints the result and the reload state.
-  for (const line of result.stdout.split("\n")) if (line.trim()) out(line);
+  printLines(result.stdout, out);
   if (result.code === 0) return;
 
   if (result.code === 124 || result.code === 137) {
@@ -670,7 +678,7 @@ function installElevate(sys: Sys, elevateArgs: string[], out: (line: string) => 
 
   // An older launcher has no `elevate` command and starts the server instead, so the call has a time limit.
   const result = sys.sudo(["timeout", "-k", "5", String(ELEVATE_TIMEOUT_S), BIN, ...elevateArgs]);
-  for (const line of result.stdout.split("\n")) if (line.trim()) out(line);
+  printLines(result.stdout, out);
   if (result.code === 0) return;
 
   if (result.code === 124 || result.code === 137) {
@@ -684,12 +692,17 @@ function installElevate(sys: Sys, elevateArgs: string[], out: (line: string) => 
   out(`warning: sudo approval was not set up: ${detail}. ${later}`);
 }
 
-/** The checks of `node update`: Linux with systemd, a build for this CPU, and a machine that is a node already. */
-function checkNodeUpdate(sys: Sys, flags: Flags): "x64" | "arm64" | undefined {
+/** `node update` needs Linux with systemd. */
+function checkSystemdHost(sys: Sys): void {
   if (sys.platform !== "linux")
     throw new ExitError(`node update works on Linux with systemd only (this is ${sys.platform})`, 1);
   if (!sys.hasCommand("systemctl"))
     throw new ExitError("systemctl was not found. The node runs as a systemd service", 1);
+}
+
+/** The checks of `node update`: Linux with systemd, a build for this CPU, and a machine that is a node already. */
+function checkNodeUpdate(sys: Sys, flags: Flags): "x64" | "arm64" | undefined {
+  checkSystemdHost(sys);
   if (flags.binary && flags.release)
     throw new ExitError(
       "--binary and --release cannot be used together: --binary installs a file, --release downloads one",
