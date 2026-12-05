@@ -40,6 +40,13 @@ const LINE_KEYS = ["SF", "DA", "LF", "LH", "end_of_record"];
 const isKept = (key: string, linesOnly: boolean) =>
   key !== "" && key !== "TN" && (!linesOnly || LINE_KEYS.includes(key));
 
+// The key and the value of one lcov line, such as `SF:src/a.ts`.
+function splitRecord(line: string) {
+  const [key = "", value = ""] = line.split(":", 2);
+
+  return { key, value };
+}
+
 /**
  * The records of an lcov report whose path starts with one of `folders`, with `root` before each path. With
  * `linesOnly`, it leaves out the function and branch data, which keeps the report small enough for a gist.
@@ -49,7 +56,7 @@ export function selectRecords(lcov: string, folders: string[], root: string, lin
   let selected = false;
 
   for (const line of lcov.split("\n")) {
-    const [key = "", value = ""] = line.split(":", 2);
+    const { key, value } = splitRecord(line);
 
     if (key === "SF") selected = folders.some((folder) => value.startsWith(folder));
     if (!selected || !isKept(key, linesOnly)) continue;
