@@ -41,6 +41,19 @@ const isRow = (value: unknown): value is SessionRow => {
   return typeof id === "string" && typeof instance === "object" && instance !== null;
 };
 
+/**
+ * The part of a host that is not online, or undefined. `local` has no presence. A host without an entry counts as
+ * online: the first second after a hub start, or a host just added.
+ */
+function downPart(host: { id: string; name: string }, presence: Presence[]): HostPart | undefined {
+  const item = host.id === LOCAL ? undefined : presence.find((entry) => entry.host === host.id);
+  if (!item || item.status === "online") return undefined;
+  return {
+    host: { ...host, status: item.status === "error" ? "error" : "offline", error: item.reason ?? item.status },
+    rows: [],
+  };
+}
+
 export class SessionsStore {
   private readonly lists = new Map<string, SessionsPayload>();
   private readonly subs = new Set<(c: StoreChange) => void>();
@@ -124,13 +137,8 @@ export class SessionsStore {
   }
 
   private partOf(host: { id: string; name: string }, presence: Presence[]): HostPart {
-    // `local` has no presence. A host without an entry counts as online: the first second after a hub start, or a host just added.
-    const item = host.id === LOCAL ? undefined : presence.find((entry) => entry.host === host.id);
-    if (item && item.status !== "online")
-      return {
-        host: { ...host, status: item.status === "error" ? "error" : "offline", error: item.reason ?? item.status },
-        rows: [],
-      };
+    const down = downPart(host, presence);
+    if (down) return down;
     const list = this.lists.get(host.id);
     if (!list) return { host: { ...host, status: "loading" }, rows: [] };
     if (!list.available) return { host: { ...host, status: "unavailable" }, rows: [] };

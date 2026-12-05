@@ -110,17 +110,19 @@ function rootOf(head: Head, folder: Folder): string | undefined {
   return within(root, resolve(folder.allowed)) ? root : undefined;
 }
 
+function isShortEntrypoint(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_ENTRYPOINT;
+}
+
 /** The fields of a Found that come from the first record of the transcript. */
 function factsOf(head: Head): Pick<Found, "branch" | "startedAt" | "clearedAt" | "entrypoint"> {
   const { first, clearedAt } = head;
   const { entrypoint } = first;
-  const shortEntrypoint =
-    typeof entrypoint === "string" && entrypoint.length > 0 && entrypoint.length <= MAX_ENTRYPOINT;
   return {
     branch: typeof first.gitBranch === "string" && first.gitBranch ? first.gitBranch : undefined,
     startedAt: typeof first.timestamp === "string" ? first.timestamp : undefined,
     ...(clearedAt === undefined ? {} : { clearedAt }),
-    ...(shortEntrypoint ? { entrypoint } : {}),
+    ...(isShortEntrypoint(entrypoint) ? { entrypoint } : {}),
   };
 }
 

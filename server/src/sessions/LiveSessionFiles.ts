@@ -124,6 +124,10 @@ function liveInfoOf(record: Record<string, unknown>, sessionId: string, first: s
   };
 }
 
+function updatedAtOf(value: unknown): number {
+  return typeof value === "number" ? value : 0;
+}
+
 function kindOf(value: unknown): Entry["kind"] {
   return value === "interactive" || value === "bg" ? value : "other";
 }
@@ -213,7 +217,7 @@ export class LiveSessionFiles {
     return {
       sessionId: identity.sessionId,
       info: liveInfoOf(record, identity.sessionId, first),
-      updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : 0,
+      updatedAt: updatedAtOf(record.updatedAt),
       socketPath: socketOf(record.messagingSocketPath),
       pid: identity.pid,
       procStart: typeof record.procStart === "string" ? record.procStart : undefined,

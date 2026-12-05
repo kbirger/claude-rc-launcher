@@ -59,6 +59,27 @@ export class SessionChains {
     }
   }
 
+  /** Adds the id to the chain of the bridge. True when the data changed. */
+  private add(bridge: string, id: string): boolean {
+    const ids = this.data.get(bridge);
+
+    if (!ids) {
+      this.data.set(bridge, [id]);
+      return true;
+    }
+
+    if (ids.includes(id)) return false;
+    ids.push(id);
+    if (ids.length > MAX_IDS) ids.shift();
+    return true;
+  }
+
+  private dropOldestBridges(): void {
+    const keys = [...this.data.keys()];
+    // Object keys keep insertion order, so the first keys are the oldest bridges.
+    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_BRIDGES))) this.data.delete(key);
+  }
+
   /** Remember the pairs (bridge id, session id) of the running sessions. A known pair changes nothing. */
   async observe(pairs: Iterable<readonly [string, string]>): Promise<void> {
     await this.load();
@@ -66,23 +87,12 @@ export class SessionChains {
 
     for (const [bridge, id] of pairs) {
       if (bridge.length === 0 || bridge.length > MAX_BRIDGE_LEN || !SESSION_ID.test(id)) continue;
-      const ids = this.data.get(bridge);
-
-      if (!ids) {
-        this.data.set(bridge, [id]);
-        changed = true;
-      } else if (!ids.includes(id)) {
-        ids.push(id);
-        if (ids.length > MAX_IDS) ids.shift();
-        changed = true;
-      }
+      if (this.add(bridge, id)) changed = true;
     }
 
     if (!changed) return;
     this.bridges = undefined;
-    const keys = [...this.data.keys()];
-    // Object keys keep insertion order, so the first keys are the oldest bridges.
-    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_BRIDGES))) this.data.delete(key);
+    this.dropOldestBridges();
     await this.save();
   }
 

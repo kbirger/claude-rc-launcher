@@ -56,7 +56,7 @@ export class SessionFolding {
     moves: readonly [string, string][] = [],
   ): Promise<FoldedSessions> {
     if (live) await this.rememberLiveLinks(live);
-    for (const [pred, succ] of matchByTime(found)) await this.chains.link(pred, succ);
+    await this.linkByTime(found);
     const byId = new Map(found.map((item) => [item.id, item]));
     const hidden = new Set<string>();
     const earlier = new Map<string, Found[]>();
@@ -66,11 +66,9 @@ export class SessionFolding {
       const members = await this.membersOf(item.id, byId, moves);
       if (members.length < 2) continue;
       const head = newestOf(members);
-      for (const member of members) if (member !== head) hidden.add(member.id);
-      earlier.set(
-        head.id,
-        members.filter((member) => member !== head),
-      );
+      const others = members.filter((member) => member !== head);
+      for (const member of others) hidden.add(member.id);
+      earlier.set(head.id, others);
     }
 
     return { visible: found.filter((item) => !hidden.has(item.id)), earlier };
@@ -84,6 +82,10 @@ export class SessionFolding {
     for (const [id, liveInfo] of live) {
       if (liveInfo.firstSessionId) await this.chains.link(liveInfo.firstSessionId, id);
     }
+  }
+
+  private async linkByTime(found: readonly Found[]): Promise<void> {
+    for (const [pred, succ] of matchByTime(found)) await this.chains.link(pred, succ);
   }
 
   /** The transcripts of this folder that are joined to `id`: by its stored chain and by moves, directly or through others. */

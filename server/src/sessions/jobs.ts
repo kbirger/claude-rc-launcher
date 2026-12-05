@@ -85,6 +85,11 @@ async function jobFolders(fs: JobsFs, dir: string): Promise<string[] | undefined
   return names;
 }
 
+/** A bridge id is a string of 1 to MAX_BRIDGE characters. */
+function bridgeIdFrom(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_BRIDGE ? value : undefined;
+}
+
 /** The session id and the bridge id of a state file, or undefined when the file is missing, bad or too big. */
 async function jobOf(fs: JobsFs, path: string): Promise<[string, JobInfo] | undefined> {
   try {
@@ -94,10 +99,7 @@ async function jobOf(fs: JobsFs, path: string): Promise<[string, JobInfo] | unde
     if (!isRecord(parsed)) return undefined;
     const { sessionId, bridgeSessionId } = parsed;
     if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return undefined;
-    const bridgeId =
-      typeof bridgeSessionId === "string" && bridgeSessionId.length > 0 && bridgeSessionId.length <= MAX_BRIDGE
-        ? bridgeSessionId
-        : undefined;
+    const bridgeId = bridgeIdFrom(bridgeSessionId);
     return [sessionId, bridgeId === undefined ? {} : { bridgeId }];
   } catch {
     return undefined; // a missing, bad or oversized state file: skip this job

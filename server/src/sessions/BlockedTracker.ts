@@ -1,6 +1,6 @@
 import { classifyDenial, textOf } from "./denials";
 import type { BlockedCall } from "./denials";
-import { putNewest } from "./toolrecords";
+import { isToolResult, putNewest } from "./toolrecords";
 import { isRecord } from "./transcript";
 
 const PENDING_MAX = 1000;
@@ -40,7 +40,7 @@ export class BlockedTracker {
 
   /** A `tool_result` block of a `user` record. Any other block is ignored. */
   answer(block: unknown): void {
-    if (!isRecord(block) || block.type !== "tool_result" || typeof block.tool_use_id !== "string") return;
+    if (!isToolResult(block)) return;
     const id = block.tool_use_id;
     if (!this.pending.has(id)) return;
     const use = this.pending.get(id);

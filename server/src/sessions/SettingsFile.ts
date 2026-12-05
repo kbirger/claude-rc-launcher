@@ -95,6 +95,11 @@ interface ReadForEdit {
   text: string | null;
 }
 
+/** The real path of the file, only when it is not the path that was asked for. */
+function resolvedPathPart(path: string, realPath: string | undefined): Pick<Layer, "resolvedPath"> {
+  return realPath !== undefined && realPath !== path ? { resolvedPath: realPath } : {};
+}
+
 export class SettingsFile {
   constructor(
     readonly scope: LayerScope,
@@ -124,7 +129,7 @@ export class SettingsFile {
     const { rules, warnings } = rulesOf(parsed.doc);
     return this.layer("ok", {
       hash: fileRead.hash,
-      ...(fileRead.realPath !== undefined && fileRead.realPath !== path ? { resolvedPath: fileRead.realPath } : {}),
+      ...resolvedPathPart(path, fileRead.realPath),
       warnings,
       rules: rules.map((rule) => ({ ...rule, scope: this.scope })),
     });

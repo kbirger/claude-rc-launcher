@@ -76,10 +76,11 @@ function hashOf(value: unknown): string | null {
 function nudgeOf(value: unknown, list: string, options: { allowNudge?: boolean; remove?: boolean }): boolean {
   const nudge = value === undefined ? false : value;
   if (typeof nudge !== "boolean") throw new HttpError(400, "nudge must be true or false");
-  if (nudge && !options.allowNudge) throw new HttpError(400, "nudge needs a session");
-  if (nudge && options.remove) throw new HttpError(400, "nudge is not for a remove");
-  if (nudge && list !== "allow") throw new HttpError(400, "nudge needs the allow list");
-  return nudge;
+  if (!nudge) return false;
+  if (!options.allowNudge) throw new HttpError(400, "nudge needs a session");
+  if (options.remove) throw new HttpError(400, "nudge is not for a remove");
+  if (list !== "allow") throw new HttpError(400, "nudge needs the allow list");
+  return true;
 }
 
 /** The same checks as SettingsFile makes. A refusal is a 400. */

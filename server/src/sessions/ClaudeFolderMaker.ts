@@ -90,6 +90,11 @@ export class ClaudeFolderMaker {
     }
   }
 
+  /** The path that the handle is at. */
+  private whereIs(fh: FileHandle, fdPath: (fd: number) => Promise<string>): Promise<string> {
+    return (this.opts.verifyPath ?? ((fileHandle: FileHandle) => fdPath(fileHandle.fd)))(fh);
+  }
+
   /** The handle must be a folder of this process, and where the host can tell, at the expected place. */
   private async checkHandle(fh: FileHandle, dir: string): Promise<void> {
     const st = await fh.stat();
@@ -97,8 +102,7 @@ export class ClaudeFolderMaker {
     const fdPath = (this.opts.host ?? HostPlatform.current()).fdPath;
     if (!fdPath) return;
     const expected = join(await realpath(dirname(dir)), basename(dir));
-    const opened = await (this.opts.verifyPath ?? ((fileHandle: FileHandle) => fdPath(fileHandle.fd)))(fh);
-    if (opened !== expected) throw new Error("not at the expected place");
+    if ((await this.whereIs(fh, fdPath)) !== expected) throw new Error("not at the expected place");
   }
 
   /** As root, the folder goes to the instance user, through the handle. */

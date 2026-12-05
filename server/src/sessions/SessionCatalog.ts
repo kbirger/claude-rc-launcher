@@ -59,6 +59,14 @@ export interface SessionCatalogOptions {
   previewIn?: typeof previewIn;
 }
 
+/** The readers of a home folder: what the options set, else the real ones. */
+function homeReaders(options: SessionCatalogOptions): { live: LiveReader; jobs: JobsReader } {
+  return {
+    live: options.live ?? ((home) => readLiveSessions({ home })),
+    jobs: options.jobs ?? ((home) => readJobs(home)),
+  };
+}
+
 export class SessionCatalog {
   readonly fs: TranscriptFs;
   readonly names: NameCache;
@@ -80,8 +88,9 @@ export class SessionCatalog {
     this.platform = sessionCatalogOptions.platform ?? HostPlatform.current().name;
     this.openDownload = sessionCatalogOptions.openDownload ?? openDownload;
     this.previewIn = sessionCatalogOptions.previewIn ?? previewIn;
-    this.live = sessionCatalogOptions.live ?? ((home) => readLiveSessions({ home }));
-    this.jobs = sessionCatalogOptions.jobs ?? ((home) => readJobs(home));
+    const readers = homeReaders(sessionCatalogOptions);
+    this.live = readers.live;
+    this.jobs = readers.jobs;
     this.refuseDirs = sessionCatalogOptions.refuseDirs;
   }
 

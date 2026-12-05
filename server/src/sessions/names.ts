@@ -125,6 +125,10 @@ const MAX_BRANCH = 256;
 const BRANCH_KEY = '"gitBranch":"';
 const BRANCH_FIELD = /"gitBranch":("(?:[^"\\]|\\.)*")/;
 
+function isBranch(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_BRANCH;
+}
+
 /** The `gitBranch` of a record line, taken without parsing the whole record. Only a string of 1 to 256 characters counts. */
 function branchOfLine(line: string): string | undefined {
   if (!line.includes(BRANCH_KEY)) return undefined;
@@ -133,7 +137,7 @@ function branchOfLine(line: string): string | undefined {
 
   try {
     const branch: unknown = JSON.parse(quoted);
-    return typeof branch === "string" && branch.length > 0 && branch.length <= MAX_BRANCH ? branch : undefined;
+    return isBranch(branch) ? branch : undefined;
   } catch {
     return undefined;
   }
@@ -157,21 +161,31 @@ const MOVED_KIND = '"continued-in"';
 function movedTo(before: string | undefined, line: string): string | undefined {
   // Parse only the lines that can change the answer.
   if (before === undefined && !line.includes(MOVED_KIND)) return undefined;
-  const record = parse(line);
-  if (record?.type === "user" || record?.type === "assistant") return undefined;
-  if (record?.type !== "continued-in") return before;
+  return movedBy(before, parse(line));
+}
+
+/** What one record of the tail says about the move. */
+function movedBy(before: string | undefined, record: Record<string, unknown> | undefined): string | undefined {
+  if (!record) return before;
+  if (record.type === "user" || record.type === "assistant") return undefined;
+  if (record.type !== "continued-in") return before;
   const id = String(record.continuedInSessionId);
   return SESSION_ID.test(id) ? id : before;
 }
 
+/** For each title record type: the title that it sets, and the field of the record that holds it. */
+const TITLE_RECORDS = new Map<unknown, { title: keyof Titles; field: string }>([
+  ["custom-title", { title: "custom", field: "customTitle" }],
+  ["ai-title", { title: "ai", field: "aiTitle" }],
+  ["agent-name", { title: "agent", field: "agentName" }],
+]);
+
 /** A title that is empty once whitespace is collapsed is ignored on purpose, so the next kind of name is used. */
 function takeTitle(titles: Titles, record: Record<string, unknown>): void {
-  if (record.type === "custom-title" && typeof record.customTitle === "string" && tidy(record.customTitle))
-    titles.custom = record.customTitle;
-  else if (record.type === "ai-title" && typeof record.aiTitle === "string" && tidy(record.aiTitle))
-    titles.ai = record.aiTitle;
-  else if (record.type === "agent-name" && typeof record.agentName === "string" && tidy(record.agentName))
-    titles.agent = record.agentName;
+  const kind = TITLE_RECORDS.get(record.type);
+  if (!kind) return;
+  const value = record[kind.field];
+  if (typeof value === "string" && tidy(value)) titles[kind.title] = value;
 }
 
 /** What a window of the transcript says: its titles, the last bridge id, and the first real prompt (head) or the last branch (tail). */
@@ -212,22 +226,25 @@ async function readHead(fs: TranscriptFs, file: string): Promise<WindowRead> {
   return read;
 }
 
+/** Takes one line of the tail into the read. */
+function takeTailLine(read: WindowRead, line: string): void {
+  read.branch = branchOfLine(line) ?? read.branch;
+  read.continuedIn = movedTo(read.continuedIn, line);
+  // Most tail lines are tool calls and results: skip them before the costly parse.
+  if (!TITLE_KINDS.some((item) => line.includes(item)) && !line.includes(BRIDGE_KIND)) return;
+  const record = parse(line);
+  if (!record) return;
+  takeTitle(read.titles, record);
+  read.bridgeId = bridgeIdOf(record) ?? read.bridgeId;
+}
+
 /** Reads the tail (last 256 KB): the title records, the bridge id and the branch. A failed read keeps what was found. */
 async function readTail(fs: TranscriptFs, file: string): Promise<WindowRead> {
   const read: WindowRead = { titles: {} };
 
   try {
     for (const line of (await fs.tail?.(file, NAME_WINDOW)) ?? []) {
-      read.branch = branchOfLine(line) ?? read.branch;
-      read.continuedIn = movedTo(read.continuedIn, line);
-      // Most tail lines are tool calls and results: skip them before the costly parse.
-      if (!TITLE_KINDS.some((item) => line.includes(item)) && !line.includes(BRIDGE_KIND)) continue;
-      const record = parse(line);
-
-      if (record) {
-        takeTitle(read.titles, record);
-        read.bridgeId = bridgeIdOf(record) ?? read.bridgeId;
-      }
+      takeTailLine(read, line);
     }
   } catch {
     // keep what was found

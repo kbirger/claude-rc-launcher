@@ -104,29 +104,28 @@ function pathLister(dir: string, top: string, names: string[]): Lister {
   };
 }
 
-/** With procfs: open the folder without following a link, prove where the handle is, and read through the handle. */
-async function fdLister(dir: string, top: string, fdPath: (fd: number) => Promise<string>): Promise<Lister> {
-  let fileHandle: FileHandle;
+const isLink = (path: string): Promise<boolean> =>
+  lstat(path).then(
+    (st) => st.isSymbolicLink(),
+    () => false,
+  );
 
+/** Opens a folder without following a link. A folder that became a symlink after the check is 403. */
+async function openNoFollow(dir: string): Promise<FileHandle> {
   try {
-    fileHandle = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    return await open(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     // The folder became a symlink after the check: Linux gives ELOOP, or ENOTDIR when O_DIRECTORY sees the link.
     if (code === "ELOOP") throw new PathError(403, "path outside the session folder");
-
-    if (
-      code === "ENOTDIR" &&
-      (await lstat(dir).then(
-        (st) => st.isSymbolicLink(),
-        () => false,
-      ))
-    ) {
-      throw new PathError(403, "path outside the session folder");
-    }
-
+    if (code === "ENOTDIR" && (await isLink(dir))) throw new PathError(403, "path outside the session folder");
     throw notFoundOr(error, new PathError(400, "cannot read directory"));
   }
+}
+
+/** With procfs: open the folder without following a link, prove where the handle is, and read through the handle. */
+async function fdLister(dir: string, top: string, fdPath: (fd: number) => Promise<string>): Promise<Lister> {
+  const fileHandle = await openNoFollow(dir);
 
   try {
     const fdDir = `/proc/self/fd/${fileHandle.fd}`;
@@ -165,14 +164,18 @@ async function fdLister(dir: string, top: string, fdPath: (fd: number) => Promis
   }
 }
 
+/** The lister that the host allows: fdLister reads the folder through /proc/self/fd, so it needs a host with procfs. */
+async function listerFor(dir: string, top: string, host: HostPlatform | undefined): Promise<Lister> {
+  const fdPath = (host ?? HostPlatform.current()).fdPath;
+  return fdPath ? fdLister(dir, top, fdPath) : pathLister(dir, top, await readdir(dir));
+}
+
 /** The lister of a folder that was checked to be one. The caller closes it. */
 async function openLister(dir: string, top: string, hooks?: OpenHooks): Promise<Lister> {
   try {
     if (!(await stat(dir)).isDirectory()) throw new PathError(400, "not a directory");
     await hooks?.beforeOpen?.(dir);
-    // fdLister reads the folder through /proc/self/fd, so it needs a host with procfs.
-    const fdPath = (hooks?.host ?? HostPlatform.current()).fdPath;
-    return fdPath ? await fdLister(dir, top, fdPath) : pathLister(dir, top, await readdir(dir));
+    return await listerFor(dir, top, hooks?.host);
   } catch (error) {
     if (error instanceof PathError) throw error;
     throw notFoundOr(error, new PathError(400, "cannot read directory"));
@@ -234,13 +237,19 @@ export async function listIn(root: string, rel: string, showHidden: boolean, hoo
   return { path: parts.join("/"), parent: parts.length === 0 ? null : parts.slice(0, -1).join("/"), entries };
 }
 
+/** The number of bytes of the UTF-8 sequence that starts with this byte. */
+function sequenceLength(lead: number): number {
+  if (lead >= 0xf0) return 4;
+  if (lead >= 0xe0) return 3;
+  return lead >= 0xc0 ? 2 : 1;
+}
+
 /** Drops an incomplete UTF-8 sequence at the end, left there when a read stopped inside a character. */
 function trimPartialUtf8(uint8Array: Uint8Array): Uint8Array {
   let index = uint8Array.length - 1;
   while (index >= 0 && index > uint8Array.length - 4 && (uint8Array[index] & 0xc0) === 0x80) index--;
   if (index < 0) return uint8Array;
-  const lead = uint8Array[index];
-  const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  const need = sequenceLength(uint8Array[index]);
   return uint8Array.length - index < need ? uint8Array.subarray(0, index) : uint8Array;
 }
 
@@ -258,6 +267,12 @@ function looksBinary(win: Uint8Array): boolean {
 
 const jsonBytes = (preview: Preview): number => Buffer.byteLength(JSON.stringify(preview));
 
+/** The length to cut at, so that the text never ends on the first half of a surrogate pair. */
+function wholePairs(text: string, count: number): number {
+  const last = count > 0 ? text.charCodeAt(count - 1) : 0;
+  return count < text.length && last >= 0xd800 && last <= 0xdbff ? count - 1 : count;
+}
+
 /** Cuts the text so that the encoded preview stays under PREVIEW_JSON_LIMIT. Escapes (`"`, controls) can double or sextuple a byte. */
 function fitJson(options: Preview & { text: string }): Preview {
   if (jsonBytes(options) < PREVIEW_JSON_LIMIT) return options;
@@ -271,10 +286,7 @@ function fitJson(options: Preview & { text: string }): Preview {
     else hi = mid - 1;
   }
 
-  let count = lo;
-  // Never end on the first half of a surrogate pair.
-  const last = count > 0 ? text.charCodeAt(count - 1) : 0;
-  if (count < text.length && last >= 0xd800 && last <= 0xdbff) count--;
+  const count = wholePairs(text, lo);
   return { ...options, text: text.slice(0, count), truncated: true };
 }
 

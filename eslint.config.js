@@ -61,6 +61,11 @@ const OTHER_PATH_FAMILIES = {
   message: PATH_MESSAGE,
 };
 
+// The folders that have the new complexity limit of issue #145. This list goes away when all folders are done.
+const COMPLEXITY_DONE = ["server/src/sessions/**/*.ts"];
+// The route files in those folders, which have a lower limit.
+const COMPLEXITY_DONE_API = ["server/src/sessions/api/**/*.ts"];
+
 const importX = honoConfig.find((block) => block.plugins?.["import-x"])?.plugins["import-x"];
 
 export default tseslint.config(
@@ -190,6 +195,9 @@ export default tseslint.config(
     },
   },
   { files: ["**/*.ts"], rules: { "@typescript-eslint/consistent-return": "error" } },
+  // The lower complexity limit, folder by folder. The block for the route files must come second. Tests keep 10.
+  { files: COMPLEXITY_DONE, rules: { complexity: ["error", { max: 7, variant: "modified" }] } },
+  { files: COMPLEXITY_DONE_API, rules: { complexity: ["error", { max: 5, variant: "modified" }] } },
   // A describe block is long by design.
   { files: ["**/test/**", "**/*.test.ts", "**/*Harness.svelte"], rules: { "max-lines-per-function": "off" } },
   // The config files are plain JavaScript, outside any tsconfig, so they get no type-aware rules.

@@ -69,13 +69,24 @@ export function parseStatus(out: string): { path: string; deleted: boolean }[] {
   for (let index = 0; index < parts.length; index++) {
     const part = parts[index];
     if (part.length < 4 || part[2] !== " ") continue;
-    const status = part[0];
-    const file = part[1];
-    if (status === "R" || status === "C" || file === "R" || file === "C") index++;
-    res.push({ path: part.slice(3), deleted: status === "D" || file === "D" });
+    // X is the state in the index, Y the state in the work tree.
+    const states = [part[0], part[1]];
+    if (states.includes("R") || states.includes("C")) index++;
+    res.push({ path: part.slice(3), deleted: states.includes("D") });
   }
 
   return res;
+}
+
+interface Change {
+  path: string;
+  at: string;
+  deleted: boolean;
+}
+
+/** Adds a change with a path and a time, unless a newer one of the same file is there. */
+function keepNewest(seen: Map<string, Change>, change: Change): void {
+  if (change.path && change.at && !seen.has(change.path)) seen.set(change.path, change);
 }
 
 /** `git log --name-status -z --format=%x01%cI` entries, newest commit first. A file keeps its newest commit only. */
@@ -93,8 +104,7 @@ export function parseLog(out: string): { path: string; at: string; deleted: bool
     }
 
     if (!/^[A-Z]$/.test(replaced) || index + 1 >= parts.length) continue;
-    const path = parts[++index];
-    if (path && at && !seen.has(path)) seen.set(path, { path, at, deleted: replaced === "D" });
+    keepNewest(seen, { path: parts[++index], at, deleted: replaced === "D" });
   }
 
   return [...seen.values()];

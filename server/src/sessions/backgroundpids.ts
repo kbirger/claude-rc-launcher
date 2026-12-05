@@ -21,6 +21,24 @@ export interface BackgroundTargetFolder {
   home: string;
 }
 
+function addTo<Value>(lists: Map<string, Value[]>, key: string, value: Value): void {
+  lists.set(key, [...(lists.get(key) ?? []), value]);
+}
+
+/** Answers whether the transcript of a session is in the folder of an instance. */
+function transcriptLookup(fs: TranscriptFs = defaultTranscriptFs) {
+  // The names in the projects folder of each home, read once for all instances and sessions of that home.
+  const listings = new Map<string, Promise<string[]>>();
+
+  return async (target: BackgroundTargetFolder, sessionId: string): Promise<boolean> => {
+    const projects = await cached(listings, target.home, () =>
+      fs.readdir(join(target.home, ".claude", "projects")).catch(() => []),
+    );
+    const found = await scan({ home: target.home, path: target.path, fs, only: sessionId, projects }).catch(() => []);
+    return found.length > 0;
+  };
+}
+
 /**
  * The process ids of the live background sessions, by instance id. A session belongs to the instance whose folder holds
  * its transcript (the lookup of the session list, for one id). Each session id and each pid counts once, for the first
@@ -30,10 +48,8 @@ export async function backgroundPids(
   targets: BackgroundTargetFolder[],
   deps: { fs?: TranscriptFs; proc?: ProcReads; alive?: (pid: number) => boolean } = {},
 ): Promise<Map<string, { pid: number; procStart?: string }[]>> {
-  const fs = deps.fs ?? defaultTranscriptFs;
+  const holdsTranscript = transcriptLookup(deps.fs);
   const homes = new Map<string, Promise<{ sessionId: string; pid: number; procStart?: string }[]>>();
-  // The names in the projects folder of each home, read once for all instances and sessions of that home.
-  const listings = new Map<string, Promise<string[]>>();
   const sessions = new Set<string>();
   const pids = new Set<number>();
   const out = new Map<string, { pid: number; procStart?: string }[]>();
@@ -46,15 +62,10 @@ export async function backgroundPids(
     for (const { sessionId, ...proc } of await running) {
       const { pid } = proc;
       if (sessions.has(sessionId) || pids.has(pid)) continue;
-      const listing = cached(listings, target.home, () =>
-        fs.readdir(join(target.home, ".claude", "projects")).catch(() => []),
-      );
-      const projects = await listing;
-      const found = await scan({ home: target.home, path: target.path, fs, only: sessionId, projects }).catch(() => []);
-      if (found.length === 0) continue;
+      if (!(await holdsTranscript(target, sessionId))) continue;
       sessions.add(sessionId);
       pids.add(pid);
-      out.set(target.id, [...(out.get(target.id) ?? []), proc]);
+      addTo(out, target.id, proc);
     }
   }
 
