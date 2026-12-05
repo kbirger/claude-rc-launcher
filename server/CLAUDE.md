@@ -34,6 +34,12 @@ To add a piece of code that differs by operating system:
 3. Add a field for the piece to `PlatformDriver`. Set the field in `linuxDriver()` and `windowsDriver()`. If one platform has no such piece, make the field optional. Then leave it out on that platform.
 4. The feature gets the piece from the driver, through `startNode` or `startHub`. It never imports a platform folder.
 
+Real parts of the machine:
+
+- Each platform folder has a `wiring.ts` that creates the real parts, such as the SSH folder, the sshd drop-in, the skill deployer and the command runners. The driver and the entry points use it.
+- A class or function that touches the machine requires those parts. It has no fallback and no test of `NODE_ENV`.
+- Tests use `testDriver` and fake parts (`server/test/fakessh.ts`). The lint refuses a test that imports a builder of real parts or a real runner. It does not see an `import()` call.
+
 These rules hold for the folders:
 
 - (i) Only `index.ts` imports `platform/linux/`, and only `index.win.ts` imports `platform/windows/`. Each imports the folder only through its `index.ts`. Type imports count too. Tests are exempt. The Linux binaries then do not contain the Windows code. Any other folder under `platform/` is refused until it has a rule.

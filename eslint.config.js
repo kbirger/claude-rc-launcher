@@ -61,6 +61,34 @@ const OTHER_PATH_FAMILIES = {
   message: PATH_MESSAGE,
 };
 
+// The builders of real parts and the real runners. A test that imports one can reach the machine, so tests use
+// testDriver and fake parts. The rule sees a static import only, not an import() call.
+const REAL_MACHINE = {
+  group: [
+    "**/platform/linux",
+    "**/platform/linux/*",
+    "**/platform/windows",
+    "**/platform/windows/*",
+    "**/ssh",
+    "**/ssh/node/commands",
+    "**/instances/ghlogin",
+  ],
+  importNames: [
+    "linuxDriver",
+    "windowsDriver",
+    "createLinuxSsh",
+    "realLinuxSshParts",
+    "realWindowsSshParts",
+    "realSshdDropin",
+    "realElevateInstaller",
+    "spawnSshdTool",
+    "spawnElevateTool",
+    "runScript",
+    "bunLoginSpawner",
+  ],
+  message: "This reaches the real machine. Use testDriver and fake parts.",
+};
+
 const importX = honoConfig.find((block) => block.plugins?.["import-x"])?.plugins["import-x"];
 
 export default tseslint.config(
@@ -197,6 +225,16 @@ export default tseslint.config(
   {
     files: ["**/test/**", "**/*.test.ts", "**/*Harness.svelte"],
     rules: { complexity: ["error", { max: 10, variant: "modified" }], "max-lines-per-function": "off" },
+  },
+  {
+    files: ["server/test/**/*.ts", "cli/test/**/*.ts"],
+    // These test the real builders and the real runner themselves.
+    ignores: [
+      "server/test/testdriver.ts",
+      "server/test/platform/linux/index.test.ts",
+      "server/test/instances/ghlogin.test.ts",
+    ],
+    rules: { "no-restricted-imports": ["error", { patterns: [REAL_MACHINE] }] },
   },
   // The config files are plain JavaScript, outside any tsconfig, so they get no type-aware rules.
   { files: ["**/*.js"], extends: [tseslint.configs.disableTypeChecked] },
