@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LinuxNodeSsh } from "../src/platform/linux/LinuxNodeSsh";
@@ -16,7 +16,8 @@ const noUsers: UserDirectory = {
 /** The fake parts of the machine. A part that the test gives in `options` wins. */
 function fakeParts(options: NodeSshOptions): LinuxSshParts {
   return {
-    dir: options.dir ?? mkdtempSync(join(tmpdir(), "fakessh-")),
+    // Only a name: the wiring makes the folder when it needs one, so a test that never uses it leaves nothing behind.
+    dir: options.dir ?? join(tmpdir(), `fakessh-${randomUUID()}`),
     users: options.users ?? noUsers,
     isRoot: options.isRoot ?? (() => false),
     log: options.log ?? (() => {}),
@@ -29,7 +30,7 @@ function fakeParts(options: NodeSshOptions): LinuxSshParts {
 
 /**
  * The SSH wiring of Linux on fake parts of the machine, for tests. Each part that the test does not give is a fake:
- * a temporary folder, no accounts, not root, no sshd and a deployer that writes nothing.
+ * a folder name under the temp folder, no accounts, not root, no sshd and a deployer that writes nothing.
  */
 export function fakeLinuxSsh(options: NodeSshOptions): LinuxSshWiring {
   return new LinuxNodeSsh(options, fakeParts(options)).nodeSsh();

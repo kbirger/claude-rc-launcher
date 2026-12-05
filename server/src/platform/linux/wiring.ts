@@ -1,5 +1,5 @@
-// The real parts of a Linux machine. Only this file and the driver create them, so a test cannot get them through a
-// forgotten argument.
+// The real parts of a Linux machine for the server, so that a test cannot get them through a forgotten argument. The
+// claude-rc client creates its own sshd drop-in, in defaultEnv() of cli/src/index.ts.
 import { bunRunner } from "../../shared/runner";
 import { SSH_SKILL, SshdDropin, ensureSkill, runScript } from "../../ssh";
 import type { NodeSshFactory, NodeSshOptions, SkillUser } from "../../ssh";

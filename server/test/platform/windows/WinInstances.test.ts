@@ -150,8 +150,9 @@ describe("busy ids", () => {
     const guard = new OperationGuard();
     guard.begin("0123456789ab");
     const instances = make({}, { guard });
-    expect(await rejection(instances.restart("0123456789ab"))).toMatchObject({ status: 409 });
-    expect(await rejection(instances.stop("0123456789ab"))).toMatchObject({ status: 409 });
+    const busy = { status: 409, message: "operation in progress" };
+    expect(await rejection(instances.restart("0123456789ab"))).toMatchObject(busy);
+    expect(await rejection(instances.stop("0123456789ab"))).toMatchObject(busy);
   });
 });
 

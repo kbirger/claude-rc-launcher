@@ -598,6 +598,10 @@ describe("tests and the real machine builders", () => {
       'import { spawnSshdTool } from "../src/platform/linux/LinuxSshdMachine";',
       'import { runScript } from "../src/ssh";',
       'import { bunLoginSpawner } from "../src/instances/ghlogin";',
+      'import { runCommand } from "../src/ssh";',
+      'import { currentUserSid, sshPipes } from "../src/platform/windows/pipe";',
+      'import { runIcacls } from "../src/platform/windows/sshfiles";',
+      'import { checkSshClientHere } from "../src/platform/windows/sshclient";',
     ];
 
     for (const code of imports) expect([code, await restricted(TEST_FILE, code)]).toEqual([code, true]);

@@ -117,22 +117,23 @@ const busyPipes: WinSshParts["transports"] = () => ({
   agent: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
 });
 
-/**
- * The parts for a test: real pipes, SID and icacls, which stay in the temp folder, and fakes for what would reach
- * further. A part in `overrides` wins.
- */
+/** The parts for a test: all fakes. A part in `overrides` wins. */
 function winParts(overrides: Partial<WinSshParts> = {}): WinSshParts {
   return {
     checkClient: good,
-    sid: currentUserSid,
-    icacls: runIcacls,
-    transports: sshPipes,
+    sid: () => "S-1-5-18",
+    icacls: () => Promise.resolve({ code: 0, output: "" }),
+    transports: busyPipes,
     deploySkill: () => Promise.resolve("unchanged"),
     runScript: () => Promise.reject(new Error("a test runs no provision script")),
     log: () => {},
     ...overrides,
   };
 }
+
+/** Real pipes, SID and icacls, for the tests that run on Windows only. They stay in the temp folder. */
+const realParts = (overrides: Partial<WinSshParts> = {}): WinSshParts =>
+  winParts({ sid: currentUserSid, icacls: runIcacls, transports: sshPipes, ...overrides });
 
 describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real icacls in a temp folder", () => {
   function make(client: () => Promise<SshClientCheck>) {
@@ -146,7 +147,7 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
         dir,
         bridge,
       },
-      winParts({ checkClient: client }),
+      realParts({ checkClient: client }),
     );
     return { bridge, events, node };
   }
@@ -278,7 +279,7 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
           dir,
           bridge: new WinSshBridge(),
         },
-        winParts({
+        realParts({
           checkClient: client,
           deploySkill: (user) => {
             deployed.push(user.home);
@@ -302,7 +303,7 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
         dir,
         bridge: new WinSshBridge(),
       },
-      winParts({
+      realParts({
         deploySkill: (user) => {
           deployed.push(user.home);
           return Promise.resolve("written");
@@ -324,7 +325,7 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
         dir,
         bridge,
       },
-      winParts({ checkClient: good, transports: busyPipes }),
+      realParts({ checkClient: good, transports: busyPipes }),
     );
     await node.start();
     expect(bridge.env).toBeUndefined();

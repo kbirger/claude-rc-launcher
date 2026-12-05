@@ -88,6 +88,11 @@ const REAL_MACHINE = {
     "runScript",
     "bunLoginSpawner",
     "defaultEnv",
+    "runCommand",
+    "currentUserSid",
+    "runIcacls",
+    "sshPipes",
+    "checkSshClientHere",
   ],
   message: "This reaches the real machine. Use testDriver and fake parts.",
 };
@@ -231,11 +236,15 @@ export default tseslint.config(
   },
   {
     files: ["server/test/**/*.ts", "cli/test/**/*.ts"],
-    // These test the real builders and the real runner themselves.
+    // These test the real builders, runners and Windows parts themselves.
     ignores: [
       "server/test/testdriver.ts",
       "server/test/platform/linux/index.test.ts",
       "server/test/instances/ghlogin.test.ts",
+      "server/test/platform/windows/pipe.test.ts",
+      "server/test/platform/windows/ssh.win.test.ts",
+      "server/test/platform/windows/sshclient.test.ts",
+      "server/test/platform/windows/sshfiles.test.ts",
     ],
     rules: { "no-restricted-imports": ["error", { patterns: [REAL_MACHINE] }] },
   },
