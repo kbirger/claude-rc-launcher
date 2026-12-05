@@ -51,16 +51,16 @@ function targetSegments(fileSegments, specifier) {
   return parts;
 }
 
+const isSshSide = (name) => name === "hub" || name === "node";
+
 // The part of ssh/ a path belongs to: hub/ and any api/**/hub.ts are the hub, node/ and any api/**/node.ts the node.
 function sshPart(segments) {
   if (segments[0] !== "ssh") return null;
-  if (segments[1] === "hub" || segments[1] === "node") return segments[1];
+  if (isSshSide(segments[1])) return segments[1];
   // The file name decides below api/, also in a subfolder such as api/handlers/.
   const route = segments[1] === "api" ? segments.at(-1)?.replace(/\.ts$/, "") : undefined;
 
-  if (route === "hub" || route === "node") return route;
-
-  return null;
+  return isSshSide(route) ? route : null;
 }
 
 // The driver folders and the one entry point that may import each of them, through the folder's index.ts.
@@ -148,12 +148,18 @@ export function importProblems(fileSegments, specifier) {
   ];
 }
 
+// The string of a template without expressions, else null.
+function plainTemplate(node) {
+  if (node?.type !== "TemplateLiteral" || node.expressions.length > 0) return null;
+
+  return node.quasis[0]?.value.cooked ?? null;
+}
+
 // The string of a literal or of a template without expressions, else null.
 function staticString(node) {
   if (node?.type === "Literal" && typeof node.value === "string") return node.value;
-  if (node?.type === "TemplateLiteral" && node.expressions.length === 0) return node.quasis[0]?.value.cooked ?? null;
 
-  return null;
+  return plainTemplate(node);
 }
 
 const imports = {
@@ -220,6 +226,29 @@ const topClasses = (program) =>
       : [];
   });
 
+// A class that is neither an error class nor the class that a PascalCase file is named after.
+const needsOwnFile = (node, name, pascal) => !isErrorClass(node) && !(pascal && node.id.name === name);
+
+// Rule (e): a PascalCase file exports its class, and every class but the main class and the error classes has a file
+// of its own.
+function checkClasses(context, program, file) {
+  const name = file.split(".")[0] ?? "";
+  const classes = topClasses(program);
+  const pascal = /^[A-Z]/.test(name);
+
+  if (pascal && !classes.some((cls) => cls.exported && cls.node.id.name === name)) {
+    context.report({ node: program, messageId: "noClass", data: { file, name } });
+  }
+
+  // Error classes may sit next to the main class or next to functions. Every other class has a file of its own.
+  for (const { node } of classes) {
+    if (!needsOwnFile(node, name, pascal)) continue;
+    const messageId = pascal ? "secondClass" : "notPascal";
+
+    context.report({ node: node.id, messageId, data: { file, name: node.id.name } });
+  }
+}
+
 const fileNames = {
   meta: {
     type: "problem",
@@ -238,7 +267,6 @@ const fileNames = {
 
     if (!file.endsWith(".ts") || file.endsWith(".d.ts")) return {};
 
-    const name = file.split(".")[0] ?? "";
     const segments = srcSegments(context.filename) ?? [file];
 
     return {
@@ -251,20 +279,7 @@ const fileNames = {
           return;
         }
 
-        const classes = topClasses(program);
-        const pascal = /^[A-Z]/.test(name);
-
-        if (pascal && !classes.some((cls) => cls.exported && cls.node.id.name === name)) {
-          context.report({ node: program, messageId: "noClass", data: { file, name } });
-        }
-
-        // Error classes may sit next to the main class or next to functions. Every other class has a file of its own.
-        for (const { node } of classes) {
-          if (isErrorClass(node) || (pascal && node.id.name === name)) continue;
-          const messageId = pascal ? "secondClass" : "notPascal";
-
-          context.report({ node: node.id, messageId, data: { file, name: node.id.name } });
-        }
+        checkClasses(context, program, file);
       },
     };
   },

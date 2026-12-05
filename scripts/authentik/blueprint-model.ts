@@ -432,6 +432,13 @@ function referenceTarget(byId: ModelIndex, item: Ref): ExpectRef {
 const matchReference = (byId: ModelIndex, item: Ref | Found): ExpectRef =>
   isFound(item) ? { path: item.find.path, key: item.find.key, value: item.find.value } : referenceTarget(byId, item);
 
+/** The references of a value that holds other objects, or null for a plain value. */
+function heldObjects(value: Attr, byId: ModelIndex): ExpectRef | ExpectRef[] | null {
+  if (isRef(value)) return referenceTarget(byId, value);
+  if (Array.isArray(value) && value.some(isRef)) return (value as Ref[]).map((item) => referenceTarget(byId, item));
+  return null;
+}
+
 /** The plain values of an object, and the fields that hold other objects. */
 function expectedAttrs(
   object: ModelObject,
@@ -443,9 +450,8 @@ function expectedAttrs(
   for (const [key, value] of Object.entries(object.attrs)) {
     // The token cannot read the provider, so the application field that points to it is left out.
     if (isRef(value) && !byId.get(value.ref)?.expected) continue;
-    if (isRef(value)) refs[key] = referenceTarget(byId, value);
-    else if (Array.isArray(value) && value.some(isRef))
-      refs[key] = (value as Ref[]).map((item) => referenceTarget(byId, item));
+    const held = heldObjects(value, byId);
+    if (held) refs[key] = held;
     else fields[key] = value as Scalar | Scalar[];
   }
 

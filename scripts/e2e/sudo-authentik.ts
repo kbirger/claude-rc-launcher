@@ -838,6 +838,28 @@ function cliDeps(rig: HubRig, user: string, stderr: string[], output: { text: st
 }
 
 /**
+ * Waits until the hub sent the link of the running command and the command printed it, and returns that link. `start`
+ * is the number of calls to the hub before the command.
+ */
+async function linkOfRun(rig: HubRig, start: number, stderr: string[], command: { ended: boolean }): Promise<string> {
+  const linkCall = () => rig.calls.slice(start).find((call) => call.path.endsWith("/link"));
+  const until = Date.now() + 30 * SECONDS;
+  const printed = () => stderr.some((line) => line.startsWith("waiting for approval: "));
+  while (!(linkCall() && printed()) && !command.ended && Date.now() < until) await sleep(200);
+  const sent = linkCall();
+  if (!sent)
+    throw new Error(
+      `the hub sent no link. The command said: ${stderr.join(" | ")}. The hub: ${rig.audit.join(" | ").slice(-600)}`,
+    );
+  const linkText = (sent.json as { url: string }).url;
+  expect(
+    stderr.includes(`waiting for approval: ${linkText}`),
+    `the command did not print the link of the hub: ${stderr.join(" | ")}`,
+  );
+  return linkText;
+}
+
+/**
  * Runs `claude-rc sudo -- <argv>` as the session user through the hub. The owner opens the link that the hub gave to
  * the node, and the captured redirect goes to `service.callback` with another origin, as a proxy in front of the hub
  * would send it. Returns the command result, the link and the approval.
@@ -852,8 +874,7 @@ async function hubRun(
   const stderr: string[] = [];
   const output = { text: "" };
   const start = rig.calls.length;
-  const linkCall = () => rig.calls.slice(start).find((call) => call.path.endsWith("/link"));
-  // An object, because the callback sets the flag after this function has read it.
+  // An object, because the callback sets the flag while linkOfRun reads it.
   const command = { ended: false };
   const running = sudoCommand(
     ["--reason", `e2e ${label}`, ...args],
@@ -861,20 +882,7 @@ async function hubRun(
   ).finally(() => {
     command.ended = true;
   });
-  const until = Date.now() + 30 * SECONDS;
-  const printed = () => stderr.some((line) => line.startsWith("waiting for approval: "));
-  while (!(linkCall() && printed()) && !command.ended && Date.now() < until) await sleep(200);
-  const sent = linkCall();
-  if (!sent)
-    throw new Error(
-      `the hub sent no link. The command said: ${stderr.join(" | ")}. The hub: ${rig.audit.join(" | ").slice(-600)}`,
-    );
-  const linkText = (sent.json as { url: string }).url;
-  expect(
-    stderr.includes(`waiting for approval: ${linkText}`),
-    `the command did not print the link of the hub: ${stderr.join(" | ")}`,
-  );
-  const link = new URL(linkText);
+  const link = new URL(await linkOfRun(rig, start, stderr, command));
   const state = link.searchParams.get("state") ?? "";
   const approval = await withRetry(
     owner,
@@ -889,6 +897,23 @@ async function hubRun(
   const callback = await rig.service.callback(behindProxy);
   const code = await running;
   return { run: { code, stderr, stdout: output.text }, link, approval, callback };
+}
+
+/** The link of the hub goes to authentik, with an S256 PKCE challenge and the redirect of the hub. */
+function expectAuthorizeLink(link: URL): void {
+  expect(link.href.startsWith(`${AUTHENTIK}/application/o/authorize/`), `the link is ${link.href}`);
+  expect(link.searchParams.get("code_challenge_method") === "S256", `the link has no S256 challenge: ${link.href}`);
+  expect((link.searchParams.get("code_challenge") ?? "").length === 43, "the link has no PKCE challenge");
+  const redirect = link.searchParams.get("redirect_uri") ?? "";
+  expect(redirect === REDIRECT, `the redirect is ${redirect}`);
+}
+
+/** The ticket that the hub sent is from this issuer, for the owner and for the request with this nonce. */
+function expectHubTicket(rig: HubRig, issuer: string, nonce: string): void {
+  const token = (rig.last("ticket")?.json as { token?: string } | undefined)?.token ?? "";
+  const claims = claimsOf(token);
+  expect(claims.iss === issuer && claims.sub === OWNER, `the ticket has iss ${String(claims.iss)}`);
+  expect(claims.nonce === nonce, "the ticket nonce is not the request");
 }
 
 /** The two release files of the sudo blueprint, as the update downloads them. */
@@ -1265,18 +1290,11 @@ class ApprovalCases {
     const { owner, node, sudo } = this.world;
     const rig = new HubRig(sudo);
     const { run, link, approval, callback } = await hubRun(owner, rig, "hub", ["--", "id", "-un"]);
-    expect(link.href.startsWith(`${AUTHENTIK}/application/o/authorize/`), `the link is ${link.href}`);
-    expect(link.searchParams.get("code_challenge_method") === "S256", `the link has no S256 challenge: ${link.href}`);
-    expect((link.searchParams.get("code_challenge") ?? "").length === 43, "the link has no PKCE challenge");
-    const redirect = link.searchParams.get("redirect_uri") ?? "";
-    expect(redirect === REDIRECT, `the redirect is ${redirect}`);
+    expectAuthorizeLink(link);
     expect(approval.taps === 1, `the approval made ${approval.taps} passkey assertions, not 1`);
     expect(callback.ok, `the hub callback refused: ${callback.error ?? ""}. The hub: ${rig.audit.join(" | ")}`);
-    const token = (rig.last("ticket")?.json as { token?: string } | undefined)?.token ?? "";
     const nonce = link.searchParams.get("nonce") ?? "";
-    const claims = claimsOf(token);
-    expect(claims.iss === sudo.issuer && claims.sub === OWNER, `the ticket has iss ${String(claims.iss)}`);
-    expect(claims.nonce === nonce, "the ticket nonce is not the request");
+    expectHubTicket(rig, sudo.issuer, nonce);
     expect(
       run.code === 0 && run.stdout.trim() === "root",
       `claude-rc sudo gave ${run.code}, output ${JSON.stringify(run.stdout.trim())}, stderr ${run.stderr.join(" | ")}`,
