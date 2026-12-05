@@ -6,9 +6,9 @@
   import { formatMemory } from "../../shared/memory";
   import type { TreeItem } from "./processorder";
 
-  // `closed`: the pids of the closed branches. A branch is open without one. `onopen` changes it.
-  type Props = { items: TreeItem[]; closed: ReadonlySet<number>; onopen: (pid: number, open: boolean) => void };
-  let { items, closed, onopen }: Props = $props();
+  // `opened`: the pids of the open branches. A branch is closed without one. `onopen` changes it.
+  type Props = { items: TreeItem[]; opened: ReadonlySet<number>; onopen: (pid: number, open: boolean) => void };
+  let { items, opened, onopen }: Props = $props();
 </script>
 
 <!-- Names and targets are not cut: a tree that is wider than the dialog scrolls sideways. -->
@@ -31,7 +31,7 @@
     {#each list as item (item.pid)}
       <li class="min-w-0">
         {#if item.children.length}
-          {@const open = !closed.has(item.pid)}
+          {@const open = opened.has(item.pid)}
           <Collapsible.Root {open} onOpenChange={(next) => onopen(item.pid, next)}>
             <div class="flex items-center gap-2" data-process={item.pid}>
               <div class="flex flex-1 items-center gap-2" style:padding-left="{depth * 0.75}rem">
