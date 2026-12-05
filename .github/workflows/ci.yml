@@ -12,15 +12,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-bun
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-bun
         with:
           web: "true"
       - run: bun run typecheck
       - run: bun run lint
       - run: bun run --cwd web check
       # Go comes before the tests: a server test runs the Go helper's config check.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: elevate/go.mod
           cache: false
@@ -37,7 +39,7 @@ jobs:
           genhtml coverage/lcov.info --branch-coverage --output-directory coverage/html
           --ignore-errors inconsistent,inconsistent,category,category
       # GitHub gives the artifact as a zip file.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-report
           path: coverage/html
@@ -57,9 +59,9 @@ jobs:
           GIST_ID: ${{ vars.COVERAGE_GIST_ID }}
         run: bash scripts/ci/publish-coverage.sh
 
-  # Qlty reports only the problems that the pull request adds. The configuration is in .qlty/qlty.toml.
+  # On a pull request, qlty fails on the problems that the pull request adds. On every run, it also reports on the
+  # whole repository. The configuration is in .qlty/qlty.toml.
   quality:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -67,21 +69,35 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: qltysh/qlty-action/install@56bee2d751c94b7bd8de22f64c9b5f398048e13f # v2
-      - run: qlty check --upstream "origin/$BASE_REF" --no-fix --no-progress
+      - name: Check the changes of the pull request
+        if: github.event_name == 'pull_request'
+        run: qlty check --upstream "origin/$BASE_REF" --no-fix --no-progress
         env:
           BASE_REF: ${{ github.base_ref }}
-      # Duplicated and complex code. This step only reports: qlty smells does not fail on a finding.
-      - run: qlty smells --upstream "origin/$BASE_REF"
+      # Duplicated code. This step only reports: qlty smells does not fail on a finding.
+      - name: Duplicated code in the changes of the pull request
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: qlty smells --upstream "origin/$BASE_REF"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+      - name: Report on the whole repository
         if: ${{ !cancelled() }}
-        env:
-          BASE_REF: ${{ github.base_ref }}
+        run: bash scripts/ci/quality-report.sh quality-report
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: quality-report
+          path: quality-report
+          if-no-files-found: error
 
   # The Windows node: its PowerShell scripts (installer, launcher) only run on Windows, and the build must work there.
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-bun
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-bun
       - run: bun run test:win
       - run: bun run build:win
       - name: The Windows binary holds the Windows code and no Linux code
