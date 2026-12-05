@@ -52,6 +52,7 @@
   // Only a managed linux or synology target can use another key file.
   const takesKeyFile = $derived(!external && (systemType === "linux" || systemType === "synology"));
   // The hub picks the key file when the field is empty: a linux target gets its own file, synology the main one.
+  const sendsKeyFile = $derived(takesKeyFile && keyFile.trim() !== "");
   const keyFilePlaceholder = $derived(systemType === "linux" ? "authorized_keys.claude-rc" : "authorized_keys");
   const valid = $derived(
     idOk &&
@@ -76,7 +77,7 @@
       systemType,
       nodes: [...picked],
       ...(external ? {} : { managedHost }),
-      ...(takesKeyFile && keyFile.trim() ? { keyFile: keyFile.trim() } : {}),
+      ...(sendsKeyFile ? { keyFile: keyFile.trim() } : {}),
       ...(address.trim() ? { address: address.trim() } : {}),
       ...(port.trim() ? { port: Number(port) } : {}),
     });

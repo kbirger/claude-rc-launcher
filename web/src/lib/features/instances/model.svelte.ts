@@ -214,26 +214,35 @@ export class InstancesModel {
 
 export const createInstancesModel = (opts: InstancesOptions) => new InstancesModel(opts);
 
+/** An old node leaves a flag out, which means off. */
+const flagOf = (value: boolean | undefined) => value ?? false;
+
 const sameSettings = (instanceSettings: InstanceSettings, right: InstanceSettings) =>
   instanceSettings.createSession === right.createSession &&
   instanceSettings.spawnMode === right.spawnMode &&
-  (instanceSettings.sshRequests ?? false) === (right.sshRequests ?? false) &&
-  (instanceSettings.sudoRequests ?? false) === (right.sudoRequests ?? false);
+  flagOf(instanceSettings.sshRequests) === flagOf(right.sshRequests) &&
+  flagOf(instanceSettings.sudoRequests) === flagOf(right.sudoRequests);
 const isSettings = (value: unknown): value is InstanceSettings =>
   !!value &&
   typeof (value as InstanceSettings).createSession === "boolean" &&
   ((value as InstanceSettings).spawnMode === "same-dir" || (value as InstanceSettings).spawnMode === "worktree");
 
+/** What the node did with a change that it did not apply, by the code of its 409. */
+const SETTINGS_OUTCOMES = new Map<unknown, string>([
+  ["settings_refused", "The node refused the change."],
+  ["settings_failed", "The node undid the change."],
+]);
+
+function conflictMessage(conflict: ApiError): string {
+  const outcome = SETTINGS_OUTCOMES.get(conflict.body?.code);
+  if (outcome) return `${outcome} The old settings stay. Reason: ${conflict.message}`;
+  // Another change runs on this instance (a CLI, another tab, a pause or a resume). Nothing was applied or undone.
+  return `Another change is running for this folder. Try again in a minute. Reason: ${conflict.message}`;
+}
+
 /** The message for a settings change that failed. A 409 with a settings code means the node refused or undid it. Another 409 means another change runs. */
 export function settingsErrorMessage(response: unknown): string {
-  if (response instanceof ApiError && response.status === 409) {
-    if (response.body?.code === "settings_refused")
-      return `The node refused the change. The old settings stay. Reason: ${response.message}`;
-    if (response.body?.code === "settings_failed")
-      return `The node undid the change. The old settings stay. Reason: ${response.message}`;
-    // Another change runs on this instance (a CLI, another tab, a pause or a resume). Nothing was applied or undone.
-    return `Another change is running for this folder. Try again in a minute. Reason: ${response.message}`;
-  }
+  if (response instanceof ApiError && response.status === 409) return conflictMessage(response);
 
   // The answer is lost (no connection, or the hub could not reach the node). The node may still run the change.
   if (!(response instanceof ApiError) || response.status === 502) return LOST_ANSWER;

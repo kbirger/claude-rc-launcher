@@ -60,6 +60,14 @@
   );
   const valid = $derived(nodes !== undefined && changed && (picked.length > 0 || !hasKey));
 
+  // A change that the hub applies only after a confirmation answers 409: show its question. Show any other error as it is.
+  function showFailure(error: unknown) {
+    if (error instanceof ApiError && error.status === 409 && error.message.endsWith(CONFIRM_NODES_SUFFIX)) {
+      const text = error.message.slice(0, -CONFIRM_NODES_SUFFIX.length);
+      question = `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+    } else problem = error instanceof Error ? error.message : "The change failed.";
+  }
+
   async function send(confirm: boolean) {
     if (!valid || save.isPending) return;
     problem = "";
@@ -70,10 +78,7 @@
       if (isMaintenanceAnswer(answer)) waiting = answer.maintenance;
       else result = answer;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409 && error.message.endsWith(CONFIRM_NODES_SUFFIX)) {
-        const text = error.message.slice(0, -CONFIRM_NODES_SUFFIX.length);
-        question = `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
-      } else problem = error instanceof Error ? error.message : "The change failed.";
+      showFailure(error);
     }
   }
 

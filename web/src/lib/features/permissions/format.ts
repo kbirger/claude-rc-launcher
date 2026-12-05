@@ -137,14 +137,18 @@ export const confirmWords = (mode: "add" | "remove", list: Rule["list"]): [strin
 // Claude Code for compound commands, so "probably fixed" is a hint and not a promise.
 const BASH_RULE = /^Bash\(([\s\S]*)\)$/;
 
+/** The prefix form: `body` ends in ` *`, and the part is the text before it or starts with that text and a space. */
+function prefixCovers(body: string, part: string): boolean {
+  if (!body.endsWith(" *")) return false;
+  const prefix = body.slice(0, -2);
+  return prefix !== "" && !prefix.includes("*") && (part === prefix || part.startsWith(`${prefix} `));
+}
+
 function bashRuleCovers(raw: string, part: string): boolean {
   if (part.includes("*")) return false;
   const body = BASH_RULE.exec(raw)?.[1];
   if (body === undefined) return false;
-  if (body === part) return true;
-  if (!body.endsWith(" *")) return false;
-  const prefix = body.slice(0, -2);
-  return prefix !== "" && !prefix.includes("*") && (part === prefix || part.startsWith(`${prefix} `));
+  return body === part || prefixCovers(body, part);
 }
 
 /** The pieces of a call that a rule must cover: each command of a Bash line, or each exact suggestion. */

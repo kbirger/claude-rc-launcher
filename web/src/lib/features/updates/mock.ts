@@ -15,8 +15,44 @@ export const MOCK_NAMES: { name: MockName; label: string }[] = [
 const OLD = "0.11.0";
 const NEW = "0.12.0";
 
+/** The states in which the hosts still run the old version. */
+const BEHIND = new Set<MockName>(["available", "started", "failed"]);
+
+const ago = (now: Date, ms: number) => new Date(now.getTime() - ms).toISOString();
+
+/** The history entry of the states that have one. */
+const MOCK_UPDATES: Partial<Record<MockName, (now: Date) => UpdateEntry>> = {
+  started: (now) => ({
+    host: "local",
+    startedAt: now.toISOString(),
+    startedBy: "mock",
+    from: OLD,
+    status: "running",
+    step: "downloading",
+  }),
+  complete: (now) => ({
+    host: "local",
+    startedAt: ago(now, 20_000),
+    finishedAt: now.toISOString(),
+    startedBy: "mock",
+    from: OLD,
+    to: NEW,
+    status: "updated",
+  }),
+  failed: (now) => ({
+    host: "local",
+    startedAt: ago(now, 8_000),
+    finishedAt: now.toISOString(),
+    startedBy: "mock",
+    from: OLD,
+    status: "failed",
+    error: "the download failed: connection reset",
+    step: "failed",
+  }),
+};
+
 export function mockState(name: MockName, now = new Date()): { hosts: HostInfo[]; updates: UpdateEntry[] } {
-  const behind = name === "available" || name === "started" || name === "failed";
+  const behind = BEHIND.has(name);
   const version = behind ? OLD : NEW;
   const hosts: HostInfo[] = [
     { id: "local", name: "hub", status: "ok", version, clientVersion: version, target: NEW, stale: behind },
@@ -31,37 +67,6 @@ export function mockState(name: MockName, now = new Date()): { hosts: HostInfo[]
       platform: "linux",
     },
   ];
-  const started = now.toISOString();
-  const updates: UpdateEntry[] = [];
-  if (name === "started")
-    updates.push({
-      host: "local",
-      startedAt: started,
-      startedBy: "mock",
-      from: OLD,
-      status: "running",
-      step: "downloading",
-    });
-  if (name === "complete")
-    updates.push({
-      host: "local",
-      startedAt: new Date(now.getTime() - 20_000).toISOString(),
-      finishedAt: started,
-      startedBy: "mock",
-      from: OLD,
-      to: NEW,
-      status: "updated",
-    });
-  if (name === "failed")
-    updates.push({
-      host: "local",
-      startedAt: new Date(now.getTime() - 8_000).toISOString(),
-      finishedAt: started,
-      startedBy: "mock",
-      from: OLD,
-      status: "failed",
-      error: "the download failed: connection reset",
-      step: "failed",
-    });
-  return { hosts, updates };
+  const update = MOCK_UPDATES[name]?.(now);
+  return { hosts, updates: update ? [update] : [] };
 }

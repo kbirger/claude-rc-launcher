@@ -58,15 +58,18 @@ export async function listInstances(host: string): Promise<Instance[]> {
   return readAt && pushed && pushed.scannedAt > readAt ? pushed.instances : list;
 }
 
-export const startInstance = (host: string, path: string, name?: string, opts?: StartOpts) =>
-  request<Instance>("POST", `${hostUrl(host)}/instances`, {
+export const startInstance = (host: string, path: string, name?: string, opts?: StartOpts) => {
+  const { user, addTrust, createSession, spawnMode } = opts ?? {};
+  return request<Instance>("POST", `${hostUrl(host)}/instances`, {
     path,
     ...(name ? { name } : {}),
-    ...(opts?.user ? { user: opts.user } : {}),
-    ...(opts?.addTrust ? { addTrust: true } : {}),
-    ...(opts?.createSession !== undefined ? { createSession: opts.createSession } : {}),
-    ...(opts?.spawnMode !== undefined ? { spawnMode: opts.spawnMode } : {}),
+    ...(user ? { user } : {}),
+    ...(addTrust ? { addTrust: true } : {}),
+    ...(createSession !== undefined ? { createSession } : {}),
+    ...(spawnMode !== undefined ? { spawnMode } : {}),
   });
+};
+
 export const stopInstance = (host: string, id: string) =>
   request<void>("DELETE", `${hostUrl(host)}/instances/${encodeURIComponent(id)}`);
 export const pauseInstance = (host: string, id: string) =>

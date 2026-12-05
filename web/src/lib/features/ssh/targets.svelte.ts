@@ -38,12 +38,15 @@ export const pendingMaintenance = (grants: Grant[], target: Target) =>
       (grant.state === "pending" || grant.state === "active"),
   );
 
+/** Only a disabled target with a provisioner can be left over from a retire. */
+const canBeStuck = (target: Target) => hasProvisioner(target) && target.state === "disabled";
+
 /**
  * A retire that ended without a retire: the target stays disabled with both keys. Only the newest grant of the target
  * counts, of any kind: a later grant of any kind means that the owner has moved on.
  */
 export function stuckRetire(grants: Grant[], target: Target): Grant | undefined {
-  if (!hasProvisioner(target) || target.state !== "disabled" || pendingMaintenance(grants, target)) return undefined;
+  if (!canBeStuck(target) || pendingMaintenance(grants, target)) return undefined;
   const newest = grants
     .filter((grant) => grant.targetId === target.id)
     .sort((left, right) => right.requestedAt - left.requestedAt)[0];

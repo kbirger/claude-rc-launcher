@@ -33,12 +33,12 @@ const isSeparator = (code: number): boolean => {
 const isBidiControl = (code: number): boolean =>
   code === 0x200e || code === 0x200f || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
 
+/** The ranges of isIdeograph in the basic plane. */
+const isBmpIdeograph = (code: number): boolean =>
+  (code >= 0x2e80 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xff00 && code <= 0xffef);
+
 /** Han, kana and the CJK symbols. The page may break a line after any of these, so a run of them is not one unbroken run. */
-const isIdeograph = (code: number): boolean =>
-  (code >= 0x2e80 && code <= 0x9fff) ||
-  (code >= 0xf900 && code <= 0xfaff) ||
-  (code >= 0xff00 && code <= 0xffef) ||
-  (code >= 0x20000 && code <= 0x3ffff);
+const isIdeograph = (code: number): boolean => isBmpIdeograph(code) || (code >= 0x20000 && code <= 0x3ffff);
 
 /**
  * The sum of the squares of the lengths of the unbroken runs: runs of characters that have no space, tab, line feed, carriage

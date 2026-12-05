@@ -98,6 +98,16 @@
   $effect(() => {
     if (hubVersion) void updated.check();
   });
+  function reloadPage(outdated: boolean, current: string | undefined) {
+    console.info(
+      outdated
+        ? "[claude-rc] this page runs an old build of the web app: reloading"
+        : `[claude-rc] the hub runs ${current}, this page was loaded from ${loadedVersion}: reloading`,
+    );
+    sessionStorage.setItem("claude-rc:reload", String(Date.now()));
+    location.reload();
+  }
+
   $effect(() => {
     const current = hubVersion;
     const outdated = updated.current;
@@ -115,16 +125,7 @@
       now: Date.now(),
     });
     if (decision === "bar") reloadBar = true;
-
-    if (decision === "reload") {
-      console.info(
-        outdated
-          ? "[claude-rc] this page runs an old build of the web app: reloading"
-          : `[claude-rc] the hub runs ${current}, this page was loaded from ${loadedVersion}: reloading`,
-      );
-      sessionStorage.setItem("claude-rc:reload", String(Date.now()));
-      location.reload();
-    }
+    if (decision === "reload") reloadPage(outdated, current);
   });
   const selectedBusy = $derived(
     busyReason(

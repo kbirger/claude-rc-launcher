@@ -15,11 +15,15 @@ export function pendingRange(host: HostInfo, target: string): Range | undefined 
   return from ? { from, to: target } : undefined;
 }
 
+/** Whether the notes ask for a manual update of this host. */
+const needsManual = (notes: ReleaseNotes, id: string) =>
+  notes.manual || (id === "local" ? notes.manualHub : notes.manualNode);
+
 export function gateOf(range: Range | undefined, id: string, query: { data?: ReleaseNotes; isError: boolean }): Gate {
   if (!range) return "unknown";
   const notes = query.data;
   if (!notes) return query.isError ? "unknown" : "loading";
-  if (notes.manual || (id === "local" ? notes.manualHub : notes.manualNode)) return "locked";
+  if (needsManual(notes, id)) return "locked";
   if (notes.breaking) return "review";
   return notes.complete ? "open" : "unknown";
 }

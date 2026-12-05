@@ -38,6 +38,12 @@ type StreamOptions = {
 // 0 is CONNECTING: the browser retries itself.
 const CLOSED = 2;
 
+/** The timer calls of the options, or those of the platform. */
+const timersOf = (options: StreamOptions) => ({
+  set: options.setTimeout ?? ((run: () => void, ms: number) => setTimeout(run, ms)),
+  clear: options.clearTimeout ?? ((timer: Timer) => clearTimeout(timer)),
+});
+
 /** The state of one open event stream, and the rules for closing it and opening it again. */
 class StreamKeeper {
   readonly #options: StreamOptions;
@@ -63,8 +69,9 @@ class StreamKeeper {
     this.#log = options.log ?? console;
     this.#open = options.open ?? ((url: string) => new EventSource(url));
     this.#delays = options.delays ?? [5000, 15000, 45000];
-    this.#setTimer = options.setTimeout ?? ((file, ms) => setTimeout(file, ms));
-    this.#clearTimer = options.clearTimeout ?? ((item) => clearTimeout(item));
+    const timers = timersOf(options);
+    this.#setTimer = timers.set;
+    this.#clearTimer = timers.clear;
     this.#visibility = options.visibility ?? documentVisibility;
     this.#hiddenMs = options.hiddenMs ?? HIDDEN_CLOSE_MS;
   }
@@ -149,6 +156,11 @@ class StreamKeeper {
     }
   }
 
+  // A close that needs no action: the stream is stopped or closed on purpose, a reconnect is planned, or the source is old.
+  #ignoresClose(source: EventSource) {
+    return this.#stopped || this.#waiting || this.#parked || this.#timer !== undefined || this.#source !== source;
+  }
+
   #onError(source: EventSource) {
     const { name } = this.#options;
 
@@ -157,7 +169,7 @@ class StreamKeeper {
       return;
     }
 
-    if (this.#stopped || this.#waiting || this.#parked || this.#timer !== undefined || this.#source !== source) return;
+    if (this.#ignoresClose(source)) return;
     this.#log.warn(`[claude-rc] ${name} closed`);
 
     if (this.#visibility.hidden()) {
