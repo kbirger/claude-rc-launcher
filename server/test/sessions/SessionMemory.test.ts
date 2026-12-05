@@ -45,6 +45,16 @@ describe("sessionHomeOf", () => {
     expect(sessionHomeOf({ home: "/h" }, () => 3)).toEqual({ home: "/h", uid: 3 });
     expect(sessionHomeOf({ home: "/h" }, () => undefined)).toEqual({ home: "/h" });
   });
+
+  test("a root service with no identity uid gives no uid, so a forged live file passes no check", () => {
+    expect(sessionHomeOf({ home: "/h" }, () => 0)).toEqual({ home: "/h" });
+    expect(sessionHomeOf({ home: "/h", identity: {} }, () => 0)).toEqual({ home: "/h" });
+  });
+
+  test("an instance that really runs as root keeps uid 0 from its identity", () => {
+    expect(sessionHomeOf({ home: "/root", identity: { uid: 0 } }, () => 0)).toEqual({ home: "/root", uid: 0 });
+    expect(sessionHomeOf({ home: "/root", identity: { uid: 0 } }, () => 1000)).toEqual({ home: "/root", uid: 0 });
+  });
 });
 
 describe("SessionMemory", () => {

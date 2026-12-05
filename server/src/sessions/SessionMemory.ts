@@ -9,12 +9,19 @@ export interface SessionHome {
   uid?: number;
 }
 
-/** The one rule for the SessionHome of an instance, from what `claudeHome(id)` gave. */
+/**
+ * The one rule for the SessionHome of an instance, from what `claudeHome(id)` gave. With no uid in the identity, the
+ * instance runs as the service itself, so the uid of the service is used. A root service is the exception: an identity
+ * without a uid there means the user lookup failed, and uid 0 would let a forged live file claim any root process. The
+ * home then has no uid, and the Linux reader gives no entry. An instance that really runs as root has uid 0 in its
+ * identity. Windows has no uid at all.
+ */
 export function sessionHomeOf(
   target: { home: string; identity?: { uid?: number } },
   ownUid: () => number | undefined = () => process.getuid?.(),
 ): SessionHome {
-  const uid = target.identity?.uid ?? ownUid();
+  const own = ownUid();
+  const uid = target.identity?.uid ?? (own === 0 ? undefined : own);
   return uid === undefined ? { home: target.home } : { home: target.home, uid };
 }
 

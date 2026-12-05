@@ -287,7 +287,7 @@ A running session has two views of its memory: one total in the session list, an
 
 A user can forge a running-session file, so the reader checks each process:
 
-- **Linux.** The root and each descendant must have the user of the instance as its real user. Memory is `RssAnon` from `/proc`. Processes in the cgroup of an instance unit count, because server sessions run there.
+- **Linux.** The root and each descendant must have the user of the instance as its real user. Memory is `RssAnon` from `/proc`. Processes in the cgroup of an instance unit count, because server sessions run there. If the user of the instance has no known uid, a node that runs as a normal user uses its own uid. A node that runs as root does not: uid 0 would let a forged file claim any root process. No process of that instance then counts. An instance that runs as root has the known uid 0, so it still counts.
 - **Windows.** The start time of the root must be equal to `procStart` in the file. Each process must belong to the user of the node. The restricted and the admin instances of a node are the same user, so this check does not separate them. A child that is older than its parent has a reused parent id and does not count. Memory is private bytes. If the node cannot read its own user, no process counts.
 
 A refused process also hides its descendants.
