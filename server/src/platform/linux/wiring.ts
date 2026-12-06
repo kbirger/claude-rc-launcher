@@ -7,9 +7,16 @@ import { ElevateInstaller, SUDO_SKILL, SUDO_SKILL_DIR } from "../../sudo";
 import { LinuxElevateMachine, spawnElevateTool } from "./LinuxElevateMachine";
 import { LinuxNodeSsh } from "./LinuxNodeSsh";
 import type { LinuxSshParts } from "./LinuxNodeSsh";
+import { LinuxProcessReader } from "./LinuxProcessReader";
 import { LinuxSshdMachine, spawnSshdTool } from "./LinuxSshdMachine";
+import { procMemoryReads } from "./memory";
 import { SSH_RUN_DIR } from "./unit";
 import { passwdDirectory } from "./users";
+
+/** The reader of the processes of this machine. */
+export function realLinuxProcessReader(): LinuxProcessReader {
+  return new LinuxProcessReader(procMemoryReads);
+}
 
 /** The drop-in of the sshd of this machine. `command` is what its messages tell the owner to run. */
 export function realSshdDropin(command?: string): SshdDropin {

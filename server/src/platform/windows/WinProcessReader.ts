@@ -3,10 +3,8 @@
 // and the admin instances of a node run as the same user, so this check does not tell them apart.
 import { labelOf } from "../../sessions";
 import type { ProcessReader, ProcessRow, SessionRoot } from "../../sessions";
-import { readCommandLine, splitCommandLine } from "./commandline";
-import { processSnapshot } from "./memory";
+import { splitCommandLine } from "./commandline";
 import type { WinProcess } from "./memory";
-import { ownerSid } from "./owner";
 
 export interface WinProcessDeps {
   snapshot: () => Promise<WinProcess[]>;
@@ -23,10 +21,28 @@ interface Walk {
   targets: boolean;
 }
 
-const windowsDeps: WinProcessDeps = { snapshot: processSnapshot, commandLine: readCommandLine, ownerSid };
+function childrenOf(processes: WinProcess[]): Map<number, WinProcess[]> {
+  const children = new Map<number, WinProcess[]>();
+
+  for (const item of processes) {
+    const list = children.get(item.ppid);
+    if (list) list.push(item);
+    else children.set(item.ppid, [item]);
+  }
+
+  return children;
+}
+
+/** Windows gives the pid of a dead process out again: the root counts only with the start time of its live file. */
+function startOf({ pid, procStart }: SessionRoot, byPid: Map<number, WinProcess>): WinProcess | undefined {
+  const start = byPid.get(pid);
+  if (!start || procStart === undefined) return undefined;
+
+  return String(start.created) === procStart ? start : undefined;
+}
 
 export class WinProcessReader implements ProcessReader {
-  constructor(private readonly deps: WinProcessDeps = windowsDeps) {}
+  constructor(private readonly deps: WinProcessDeps) {}
 
   async read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<SessionRoot, ProcessRow[]>> {
     const trees = new Map<SessionRoot, ProcessRow[]>();
@@ -37,19 +53,11 @@ export class WinProcessReader implements ProcessReader {
 
     const processes = await this.deps.snapshot();
     const byPid = new Map(processes.map((item) => [item.pid, item]));
-    const children = new Map<number, WinProcess[]>();
-
-    for (const item of processes) {
-      const list = children.get(item.ppid);
-      if (list) list.push(item);
-      else children.set(item.ppid, [item]);
-    }
+    const children = childrenOf(processes);
 
     for (const root of roots) {
-      const { pid, procStart } = root;
-      // Windows gives the pid of a dead process out again: the root counts only with the start time of its live file.
-      const start = byPid.get(pid);
-      if (!start || procStart === undefined || String(start.created) !== procStart) continue;
+      const start = startOf(root, byPid);
+      if (!start) continue;
       const rows = await this.tree(start, { own, children, targets: options.targets });
       if (rows.length > 0) trees.set(root, rows);
     }

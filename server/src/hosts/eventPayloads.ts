@@ -49,14 +49,29 @@ const isCount = (value: unknown): value is number => typeof value === "number" &
 const isTreeState = (value: unknown): value is TreeState =>
   isStr(value) && Object.prototype.hasOwnProperty.call(TREE_STATES, value);
 
+type Label = Pick<ProcessNode, "name" | "target">;
+type Sizes = Pick<ProcessNode, "pid" | "ppid" | "bytes" | "total">;
+
+function asLabel({ name, target }: Record<string, unknown>): Label | undefined {
+  if (!isText(name, MAX_LABEL)) return undefined;
+  if (target === undefined) return { name };
+
+  return isText(target, MAX_LABEL) ? { name, target } : undefined;
+}
+
+function asSizes({ pid, ppid, bytes, total }: Record<string, unknown>): Sizes | undefined {
+  if (!isCount(pid) || !isCount(ppid)) return undefined;
+
+  return isCount(bytes) && isCount(total) ? { pid, ppid, bytes, total } : undefined;
+}
+
 /** One row of a process tree, with the known fields only. */
 function asProcessNode(value: unknown): ProcessNode | undefined {
   if (!isObject(value)) return undefined;
-  const { pid, ppid, name, target, bytes, total } = value;
-  if (!isCount(pid) || !isCount(ppid) || !isCount(bytes) || !isCount(total)) return undefined;
-  if (!isText(name, MAX_LABEL) || (target !== undefined && !isText(target, MAX_LABEL))) return undefined;
+  const label = asLabel(value);
+  const sizes = asSizes(value);
 
-  return { pid, ppid, name, ...(target === undefined ? {} : { target }), bytes, total };
+  return label && sizes ? { ...sizes, ...label } : undefined;
 }
 
 function asProcessNodes(value: unknown): ProcessNode[] | undefined {
@@ -66,16 +81,24 @@ function asProcessNodes(value: unknown): ProcessNode[] | undefined {
   return nodes.length === value.length ? nodes : undefined;
 }
 
+type TreeHead = Pick<ProcessesPayload, "instance" | "session" | "scannedAt" | "state">;
+
+/** The fields that say which tree a payload holds, and its state. */
+function asTreeHead({ instance, session, scannedAt, state }: Record<string, unknown>): TreeHead | undefined {
+  if (!isText(instance, MAX_ID) || !isText(session, MAX_ID)) return undefined;
+
+  return isText(scannedAt, MAX_ID) && isTreeState(state) ? { instance, session, scannedAt, state } : undefined;
+}
+
 /** A process tree as a node sent it, checked and copied: the data of a node is not trusted. */
 export function asProcesses(value: unknown): ProcessesPayload | undefined {
   if (!isObject(value)) return undefined;
-  const { instance, session, scannedAt, state, truncated } = value;
+  const { truncated } = value;
+  const head = asTreeHead(value);
   const processes = asProcessNodes(value.processes);
-  if (!processes || !isText(instance, MAX_ID) || !isText(session, MAX_ID)) return undefined;
-  if (!isText(scannedAt, MAX_ID) || !isTreeState(state) || (truncated !== undefined && truncated !== true))
-    return undefined;
+  if (!head || !processes || (truncated !== undefined && truncated !== true)) return undefined;
 
-  return { instance, session, scannedAt, state, processes, ...(truncated ? { truncated } : {}) };
+  return { ...head, processes, ...(truncated ? { truncated } : {}) };
 }
 
 /** The JSON object in the data of an event, or `undefined` when the data is not JSON or not an object. */

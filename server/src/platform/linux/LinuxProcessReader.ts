@@ -2,7 +2,7 @@
 // runs as the user of the session.
 import { labelOf } from "../../sessions";
 import type { ProcessReader, ProcessRow, SessionRoot } from "../../sessions";
-import { childMap, procMemoryReads } from "./memory";
+import { childMap } from "./memory";
 import type { MemoryReads } from "./memory";
 
 /** What one walk of a tree needs. */
@@ -12,8 +12,13 @@ interface Walk {
   targets: boolean;
 }
 
+/** The real uid in the text of `/proc/<pid>/status`. */
+const uidOf = (status: string) => /^Uid:\s+(\d+)/m.exec(status)?.[1];
+
+const anonBytesOf = (status: string) => Number(/^RssAnon:\s+(\d+) kB$/m.exec(status)?.[1] ?? 0) * 1024;
+
 export class LinuxProcessReader implements ProcessReader {
-  constructor(private readonly reads: MemoryReads = procMemoryReads) {}
+  constructor(private readonly reads: MemoryReads) {}
 
   async read(roots: SessionRoot[], options: { targets: boolean }): Promise<Map<SessionRoot, ProcessRow[]>> {
     const trees = new Map<SessionRoot, ProcessRow[]>();
@@ -52,11 +57,10 @@ export class LinuxProcessReader implements ProcessReader {
   /** Undefined: the process is gone or its real uid is not that of the session. */
   private async row(pid: number, ppid: number, { uid, targets }: Walk): Promise<ProcessRow | undefined> {
     const status = await this.text(pid, "status");
-    if (status === undefined || /^Uid:\s+(\d+)/m.exec(status)?.[1] !== String(uid)) return undefined;
+    if (status === undefined || uidOf(status) !== String(uid)) return undefined;
     const comm = (await this.text(pid, "comm"))?.trimEnd();
     if (comm === undefined) return undefined;
-    const bytes = Number(/^RssAnon:\s+(\d+) kB$/m.exec(status)?.[1] ?? 0) * 1024;
-    return { pid, ppid, ...(await this.label(pid, comm, targets)), bytes };
+    return { pid, ppid, ...(await this.label(pid, comm, targets)), bytes: anonBytesOf(status) };
   }
 
   /** The command line is read only for targets. */

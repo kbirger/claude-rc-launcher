@@ -1,6 +1,7 @@
 // The process watches of a node: while a hub beats for a session, its process tree is read and sent as events.
 import type { Instances } from "../instances";
 import { HttpError } from "../shared/HttpError";
+import { KeyedQueue } from "../shared/KeyedQueue";
 import { realTimers } from "../shared/PollSource";
 import type { Timers } from "../shared/PollSource";
 import type { ProcessReader, ProcessRow } from "./processes";
@@ -65,8 +66,8 @@ function changed(before: ProcessesPayload | undefined, now: ProcessesPayload): b
 }
 
 export interface ProcessWatchesOptions {
-  instances: Instances;
-  memory: SessionMemory;
+  instances: Pick<Instances, "claudeHome">;
+  memory: Pick<SessionMemory, "roots">;
   reader: ProcessReader;
   emit(event: ProcessesEvent): void;
   timers?: Timers;
@@ -78,8 +79,8 @@ export class ProcessWatches {
   private readonly timers: Timers;
   private readonly now: () => number;
   private readonly watches = new Map<string, Watch>();
-  /** The read that runs for a session. It stays when its watch ends, so that a new watch waits for it. */
-  private readonly pending = new Map<string, Promise<unknown>>();
+  /** The reads of a session. A read outlives the end of its watch, so that a new watch waits for it. */
+  private readonly reads = new KeyedQueue();
   private stopped = false;
 
   constructor(options: ProcessWatchesOptions) {
@@ -152,16 +153,9 @@ export class ProcessWatches {
 
   /** The read of the watch, after the read that still runs for its session, if any. It never rejects. */
   private queued(watch: Watch): Promise<Tree> {
-    const { key } = watch;
-    const start = () => (watch.alive ? this.read(watch) : Promise.resolve(ENDED));
-    const earlier = this.pending.get(key);
-    const tree = (earlier ? earlier.then(start) : start()).catch(() => FAILED);
-    this.pending.set(key, tree);
-    void tree.then(() => {
-      if (this.pending.get(key) === tree) this.pending.delete(key);
-    });
-
-    return tree;
+    return this.reads
+      .run(watch.key, () => (watch.alive ? this.read(watch) : Promise.resolve(ENDED)))
+      .catch(() => FAILED);
   }
 
   /**

@@ -59,6 +59,7 @@ import type { createReleaseList } from "../src/updates/releaselist";
 import type { UpdateHistory } from "../src/updates/UpdateHistory";
 import type { UpdateLog } from "../src/updates/UpdateLog";
 import type { UpdateRecord } from "../src/updates/UpdateRecord";
+import { noProcesses } from "./testdriver";
 
 /** What a test builds a node from. */
 export interface NodeAppDeps {
@@ -88,9 +89,6 @@ export interface NodeAppDeps {
   backgroundPlatform?: BackgroundPlatform;
   processWatches?: NodeParts["processWatches"];
 }
-
-/** A test reads no processes of the host. */
-const noProcesses = { read: () => Promise.resolve(new Map()) };
 
 const replacedOnly = (): never => {
   throw new Error("a test node replaces every part of the driver");
