@@ -28,6 +28,12 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `sessions/SessionsStore.ts` | The hub store. It keeps the last list of each host in memory. |
 | `sessions/api/stream.ts` | The hub stream `GET /api/sessions/events` for browsers. |
 | `sessions/api/all.ts` | The hub route `GET /api/sessions`. It answers from the hub store and calls no node. |
+| `sessions/processes.ts` | The `ProcessReader` interface. `platform/linux/LinuxProcessReader.ts` and `platform/windows/WinProcessReader.ts` implement it. Read [Session memory and process trees](#session-memory-and-process-trees). |
+| `sessions/target.ts` | Makes the name and the target of a process from its command line. |
+| `sessions/SessionMemory.ts` | Finds the root process of each running session and sums the memory of its tree. |
+| `sessions/ProcessWatches.ts`, `sessions/treecap.ts` | The node part of the process tree. It samples a watched session and cuts a large tree. |
+| `sessions/ProcessTreeHub.ts` | The hub part. It counts viewers, calls the watch route and keeps the latest tree. |
+| `sessions/api/handlers/processwatch.ts`, `sessions/api/handlers/processtree.ts` | The node route `POST /api/process-watch` and the hub stream `GET /api/process-trees/events`. |
 | `sessions/api/session.ts` | The HTTP routes on the node. It is a thin layer over the session classes. It checks the instance id, the session id and the query, and it never holds a checked root as a string. |
 | `app.ts` | Mounts the routes. It builds one `SessionCatalog` for each app, with the state folders of the node. |
 | `hosts/api/forward.ts` | The hub routes. They pass session requests to the node of the host. |
@@ -41,6 +47,8 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `FormattedText.svelte` (web) | The only place that inserts HTML into the page. It takes only text that went through the sanitizer. |
 | `CodeView.svelte`, `editor.ts`, `codetheme.ts`, `languages.ts` (web) | The read-only code viewer. `CodeView.svelte` loads the editor and one language by `import()`. `editor.ts` builds the CodeMirror view. `codetheme.ts` maps the colors to the theme variables. `languages.ts` holds one lazy loader for each language. |
 | `GlobalSessionList.svelte`, `SessionCard.svelte`, `SessionView.svelte`, `TouchedList.svelte`, `FileBrowser.svelte`, `FilePreview.svelte` (web) | The screens. |
+| `ProcessTreeDialog.svelte`, `ProcessTree.svelte`, `processorder.ts` (web) | The process tree dialog. `processorder.ts` builds the sorted tree and holds the status texts. |
+| `web/src/lib/realtime/processtree.ts` | The browser end of the process tree stream. |
 
 ## The request flow for a download
 
@@ -253,7 +261,7 @@ The Sessions view shows the sessions of all instances on all nodes. A node does 
 The index works in three steps: trigger, compare and emit.
 
 1. **Trigger.** A change source tells the index when to look again. A trigger has a scope. Scope `all` scans every instance. Scope `instance` scans one instance. Scope `live` only reads the running-session files again. The source is easy to swap. `PollSource` is the first one. It fires triggers from timers. A file watcher can replace it later, and nothing after the trigger changes.
-2. **Compare.** After a trigger, the index lays the live state (running, busy, idle, Remote Control) over the last scan. It compares the result with the last event it emitted. The `scannedAt` time alone is not a change. A new or removed session, a rename, and a change of state are changes.
+2. **Compare.** After a trigger, the index lays the live state (running, busy, idle, Remote Control) over the last scan. It compares the result with the last event it emitted. The `scannedAt` time alone is not a change. A new or removed session, a rename, and a change of state are changes. A move of the memory of a session is a change if it is at least 16 MiB and 5 percent.
 3. **Emit.** If the list changed, the index emits one full `sessions` event. Events are combined: the index sends at most one event in each 500 ms. A node with no session files sends one event with `available: false`.
 
 The 30 second rule: a move of `lastActiveAt` counts as a change only if it is 30 seconds or more from the value in the last emitted event. A busy session writes to its transcript all the time. Without this rule, each write would send the whole list.
@@ -270,6 +278,40 @@ A rename of a host makes the hub send a new `snapshot` on each open sessions str
 
 - **A large list is cut.** The hub reads at most 1 MiB in one event of the node stream. A node with some thousand sessions can go over that. So the index keeps the payload of each `sessions` event below 900 000 bytes of JSON (`MAX_SESSIONS_BYTES` in `sessions/SessionIndex.ts`). The snapshot of the node stream holds the same payload, so it also stays below the cap. If the list is larger, the index keeps only the newest rows (by `lastActiveAt`) that fit, and it adds `truncated: true`. The older sessions do not show in the Sessions view. The hub keeps the flag on the status of the host, but the web app does not show it. The list of `local` on the hub comes from the same index, so the same cap applies to it.
 - A node whose first scan always fails stays `loading`, because the index emits no event until a scan succeeds.
+
+## Session memory and process trees
+
+A running session has two views of its memory: one total in the session list, and a process tree. Both use the same reader, so they agree. The root of a tree is the process of the newest running-session file of the session. The tree is the root and all its descendants.
+
+`SessionIndex` reads the totals only while the node is active, on the `all` and `instance` scans. A `live` scan keeps the last numbers of running sessions. `ProcessWatches` reads a tree only while a hub watches that session.
+
+A user can forge a running-session file, so the reader checks each process:
+
+- **Linux.** The root and each descendant must have the user of the instance as its real user. Memory is `RssAnon` from `/proc`. Processes in the cgroup of an instance unit count, because server sessions run there. If the user of the instance has no known uid, a node that runs as a normal user uses its own uid. A node that runs as root does not: uid 0 would let a forged file claim any root process. No process of that instance then counts. An instance that runs as root has the known uid 0, so it still counts.
+- **Windows.** The start time of the root must be equal to `procStart` in the file. Each process must belong to the user of the node. The restricted and the admin instances of a node are the same user, so this check does not separate them. A child that is older than its parent has a reused parent id and does not count. Memory is private bytes. If the node cannot read its own user, no process counts.
+
+A refused process also hides its descendants.
+
+### The process labels
+
+`sessions/target.ts` makes the label on the node. The full command line never leaves the node. The totals of the list do not read command lines.
+
+On Linux, the name is the file name of the program from its first argument, from `/proc/<pid>/cmdline`. A program under `claude/versions` has the name `claude`. A process with one argument can have written its own title, so the name ends at the first space. If the name is empty or holds `@` or `=`, the node uses the short name from the kernel. On Windows, the name is the image name without `.exe`. A name has at most 80 characters.
+
+A target says what a launcher runs. Only these programs have one: `node`, `bun`, `bunx`, `deno`, `npm`, `npx`, `python`, `python3` (also `python3.<n>`), `uv`, `uvx`, `sh`, `bash`, `pwsh` and `powershell`.
+
+The rule fails closed. A missing target is better than a leaked value.
+
+- Each launcher has a short list of flags without a value and of options that take a value (`LAUNCHERS` in `target.ts`). The node skips only these.
+- Any other option before the target gives no target. This includes an unknown option with `=` and every inline code option, such as `sh -c`.
+- A value that starts with `-` gives no target.
+- `-m` of Python and `-File` or `-f` of PowerShell name the target. `powershell` takes a plain argument as a command, so only `-File` names a target there.
+- Only `bun`, `deno`, `npm` and `uv` skip subcommands such as `run`.
+- If `node` runs the npm or npx script, the rules of npm or npx apply.
+
+The target must be a file name or the end of a path, a package with an optional scope and version, `name==version`, or a URL. Text with a space gives no target. A path in a `bin` folder becomes the program name. A path in `node_modules` becomes the package name. Another path becomes its last two parts. A URL keeps its scheme and host, and the last part of its path only if that part has a file extension. A target has at most 80 characters.
+
+These rules lower the risk of showing a secret, but they cannot remove it. For example, a secret that is the first plain argument of a launcher and looks like a file name still shows. The host name of a URL also shows. Every role, including `read`, sees the labels.
 
 ## Cost and threading
 

@@ -80,7 +80,9 @@ const noClip = (item: HTMLElement) =>
       (event) =>
         bad(event) &&
         event.getAttribute("data-slot") !== "badge" &&
-        !event.matches('[data-slot="entity-card"] h3, [data-session-branch] > span, [data-session-detail]'),
+        !event.matches(
+          '[data-slot="entity-card"] h3, [data-session-branch] > span, [data-session-time] > span, [data-session-detail]',
+        ),
     ),
   ).toEqual([]);
 

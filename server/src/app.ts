@@ -31,9 +31,11 @@ import type { PushService } from "./push/PushService";
 import { enforceRoles } from "./roles";
 import { allSessionsApi } from "./sessions/api/all";
 import { localSessionsRoute } from "./sessions/api/handlers/local";
+import { watchProcessesRoute } from "./sessions/api/handlers/processwatch";
 import { watchSessionsRoute } from "./sessions/api/handlers/watch";
 import { permissionsApi } from "./sessions/api/permissions";
 import { sessionApi } from "./sessions/api/session";
+import type { ProcessWatches } from "./sessions/ProcessWatches";
 import type { SessionCatalog } from "./sessions/SessionCatalog";
 import type { SessionIndex } from "./sessions/SessionIndex";
 import type { SessionsStore } from "./sessions/SessionsStore";
@@ -92,6 +94,8 @@ export interface HubAppParts {
   /** The browser streams of the session lists and of the instance lists. */
   sessionsEvents: (context: Context) => Response;
   instancesEvents: (context: Context) => Response;
+  /** The browser stream of the process tree of one session. */
+  processTreeEvents: (context: Context) => Response;
   /** Push notifications. The routes are mounted at `/push` of the browser API and of the CLI API when this is set. */
   push?: PushService;
   /** SSH delegation. The routes are mounted at `/ssh` of the browser API and of the CLI API when this is set. */
@@ -160,6 +164,7 @@ export interface NodeAppParts {
   /** Mounts the routes under `/ssh`. */
   mountSsh: (api: Hono) => void;
   sessionWatch: WatchFlag;
+  processWatches: Pick<ProcessWatches, "beat">;
   instanceFeed?: NodeInstanceFeed;
   local: InstanceApiDeps;
 }
@@ -178,6 +183,7 @@ export function createNodeApp(parts: NodeAppParts): Hono {
   mountNodeEvents(api, { events: parts.events, keepaliveMs: parts.keepaliveMs, sudo: sshNode.sudo });
   // A hub that watches this node sends a heartbeat. Node only: the hub forwards /api/hosts/local/* to instanceApi.
   api.post("/sessions/watch", watchSessionsRoute(sessionWatch));
+  api.post("/process-watch", watchProcessesRoute(parts.processWatches));
   // Not under `/instances/`: each write there starts a session scan.
   if (instanceFeed) api.post("/instance-watch", watchInstancesRoute(instanceFeed));
   parts.mountSsh(api);
@@ -196,6 +202,7 @@ function mountHubStreams(api: Hono, parts: HubAppParts, allSessions: HubRoutes["
   api.route("/sessions", allSessions);
   // Its own heartbeat: watching instances must not speed up the session scans.
   api.get("/instances/events", parts.instancesEvents);
+  api.get("/process-trees/events", parts.processTreeEvents);
 }
 
 /** The sudo pages. The callback needs no login (the state of the request is the proof). The open page is the target of

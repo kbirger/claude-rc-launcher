@@ -10,6 +10,9 @@ vi.mock("$app/navigation", () => ({ goto: vi.fn(async () => {}), replaceState: v
 const release = vi.hoisted(() => vi.fn());
 const connect = vi.hoisted(() => vi.fn(() => release));
 vi.mock("../../realtime/sessions", () => ({ connectSessions: connect }));
+const stopTree = vi.hoisted(() => vi.fn());
+const connectTree = vi.hoisted(() => vi.fn(() => stopTree));
+vi.mock("../../realtime/processtree", () => ({ connectProcessTree: connectTree }));
 const startBackground = vi.hoisted(() => vi.fn());
 const stopSession = vi.hoisted(() => vi.fn());
 vi.mock("./api", async (orig) => ({
@@ -27,6 +30,8 @@ afterEach(() => {
   document.body.innerHTML = "";
   connect.mockClear();
   release.mockClear();
+  connectTree.mockClear();
+  stopTree.mockClear();
   startBackground.mockReset();
   stopSession.mockReset();
 });
@@ -68,6 +73,16 @@ test("SessionView finds the session in the all-sessions cache by host, instance 
     hosts: [{ id: "h", name: "box", status: "ok" }],
   });
   expect(item.querySelector("h2")!.textContent).toBe("the one");
+});
+
+test("SessionView shows the memory of the session in the header, and none without it", () => {
+  const hosts: AllSessions["hosts"] = [{ id: "h", name: "box", status: "ok" }];
+  const withMemory = show({ sessions: [{ ...row("s1", "h", "i", "the one"), memory: 314572800 }], hosts });
+  expect(withMemory.querySelector("header [data-session-memory]")?.textContent?.trim()).toBe("300 MB");
+  document.body.innerHTML = "";
+  const without = show({ sessions: [row("s1", "h", "i", "the one")], hosts });
+  expect(without.querySelector("header")).not.toBeNull();
+  expect(without.querySelector("[data-session-memory]")).toBeNull();
 });
 
 test("SessionView opens the stream at mount and releases it at unmount", () => {
@@ -379,4 +394,22 @@ test("without split an open file hides the file tabs", () => {
   const item = showWith({ file: "src/a.ts" });
   expect(item.querySelector(FILES)).toBeNull();
   expect(links(item)).toContain("Back to touched files");
+});
+
+test("SessionView offers Memory only for a running session, also to a reader, and opens the stream with the dialog", () => {
+  const hosts: AllSessions["hosts"] = [{ id: "h", name: "box", status: "ok" }];
+  const button = () => [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Memory");
+  show({ sessions: [row("s1", "h", "i", "stopped")], hosts });
+  expect(button()).toBeUndefined();
+  for (const close of open.splice(0)) close();
+  document.body.innerHTML = "";
+  show({ sessions: [{ ...row("s1", "h", "i", "running"), live: { remoteControl: true } }], hosts });
+  expect(connectTree).not.toHaveBeenCalled();
+  button()!.click();
+  flushSync();
+  expect(connectTree).toHaveBeenCalledWith({ host: "h", instance: "i", session: "s1" }, expect.any(Function));
+  expect(stopTree).not.toHaveBeenCalled();
+  document.querySelector<HTMLButtonElement>('[data-slot="dialog-close"], [data-dialog-close]')!.click();
+  flushSync();
+  expect(stopTree).toHaveBeenCalledTimes(1);
 });

@@ -1,5 +1,5 @@
 import type { InstancesEvent, InstancesPayload } from "../instances";
-import type { SessionsEvent, SessionsPayload } from "../sessions";
+import type { ProcessesEvent, SessionsEvent, SessionsPayload } from "../sessions";
 import type { StepName, UpdateHooks } from "../updates";
 
 export type NodeEvent =
@@ -16,6 +16,7 @@ export type NodeEvent =
   /** The session that asked went away before the answer. The hub ends the entry and closes its push. */
   | { type: "sudo.cancel"; requestId: string }
   | SessionsEvent
+  | ProcessesEvent
   | InstancesEvent;
 
 interface Line {

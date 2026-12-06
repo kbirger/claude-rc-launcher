@@ -32,7 +32,10 @@ test("the catalog takes the given chains and name memory", () => {
 
 test("the session index and the instance feeds start the given poll source", () => {
   const started: string[] = [];
-  sessionsParts({ cfg, instances }, { sessionSource: fakeSource(started, "sessions") }).sessionIndex.start();
+  sessionsParts(
+    { cfg, instances, processReader: { read: () => Promise.resolve(new Map()) } },
+    { sessionSource: fakeSource(started, "sessions") },
+  ).sessionIndex.start();
   nodeInstanceFeed(
     { instances, background, events: { emit: () => {} } },
     { instanceSource: fakeSource(started, "node") },

@@ -16,7 +16,7 @@ import { createWindowsUpdater, realWinUpdateEnv } from "./update";
 import { WinBackground } from "./WinBackground";
 import { taskkillTree, WinInstances } from "./WinInstances";
 import { WinSshBridge } from "./WinSshBridge";
-import { realWindowsSshParts } from "./wiring";
+import { realWindowsSshParts, realWinProcessReader } from "./wiring";
 
 export { checkServiceAccount } from "./account";
 export type { WinInstances } from "./WinInstances";
@@ -104,6 +104,7 @@ export function windowsDriver(cfg: Config, options: { exitForUpdate(): void }): 
         realWindowsSshParts(sshOptions),
       ),
     backgroundPlatform: backgroundPlatform.create,
+    processReader: realWinProcessReader,
     // Windows has no uid and gid to give a new folder, so the folder keeps the owner that Windows gives it.
     dirOwner: () => Promise.resolve(undefined),
     definition: () => definitionStatus({ exePath: process.execPath, readFile: (path) => readFileSync(path, "utf8") }),

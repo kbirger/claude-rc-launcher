@@ -2,11 +2,15 @@ import { join } from "node:path";
 import type { Config } from "../config/parse";
 import type { Instances } from "../instances";
 import { NameMemory } from "../sessions/NameMemory";
+import type { ProcessReader } from "../sessions/processes";
+import { ProcessWatches } from "../sessions/ProcessWatches";
+import type { ProcessesEvent } from "../sessions/ProcessWatches";
 import { SessionCatalog } from "../sessions/SessionCatalog";
 import type { SessionCatalogOptions } from "../sessions/SessionCatalog";
 import { SessionChains } from "../sessions/SessionChains";
 import { SessionIndex } from "../sessions/SessionIndex";
 import type { SessionsEvent } from "../sessions/SessionIndex";
+import { SessionMemory } from "../sessions/SessionMemory";
 import { defaultTranscriptFs } from "../sessions/transcriptfs";
 import { WatchFlag } from "../sessions/WatchFlag";
 import { PollSource } from "../shared/PollSource";
@@ -47,8 +51,11 @@ export function sessionCatalogFor(cfg: Config, replace: Partial<CatalogHelpers> 
 export interface SessionsDeps {
   cfg: Config;
   instances: Instances;
+  processReader: ProcessReader;
   /** The subscriber of the index. It subscribes here, so that it never misses the first event. */
   onEvent?: (event: SessionsEvent) => void;
+  /** Where the process watches send their samples. Without it, they go nowhere. */
+  onProcesses?: (event: ProcessesEvent) => void;
   source?: ChangeSource;
   watchTimers?: Timers;
 }
@@ -59,18 +66,24 @@ export interface SessionsParts {
   sessionIndex: SessionIndex;
   /** The heartbeat window of a watcher of the sessions. */
   sessionWatch: WatchFlag;
+  /** The memory of the process trees, for the index and the watches. */
+  sessionMemory: SessionMemory;
+  /** The watches of single process trees. They do nothing until a beat. */
+  processWatches: Pick<ProcessWatches, "beat" | "stop">;
 }
 
 export function sessionsParts(
   deps: SessionsDeps,
   replace: Partial<SessionsParts & CatalogHelpers> = {},
 ): SessionsParts {
-  const { cfg, instances, onEvent, source, watchTimers } = deps;
+  const { cfg, instances, processReader, onEvent, source, watchTimers } = deps;
   const catalog = replaced(replace, "catalog", () => sessionCatalogFor(cfg, replace));
+  const sessionMemory = replaced(replace, "sessionMemory", () => new SessionMemory({ catalog, reader: processReader }));
   const sessionIndex = replaced(replace, "sessionIndex", () => {
     const index = new SessionIndex({
       instances,
       catalog,
+      memory: sessionMemory,
       source: replaced(replace, "sessionSource", () => source ?? new PollSource({})),
     });
     if (onEvent) index.subscribe(onEvent);
@@ -80,5 +93,18 @@ export function sessionsParts(
   const timers = watchTimers ? { timers: watchTimers } : {};
   const sessionWatch = replaced(replace, "sessionWatch", () => new WatchFlag({ target: sessionIndex, ...timers }));
 
-  return { catalog, sessionIndex, sessionWatch };
+  const processWatches = replaced(
+    replace,
+    "processWatches",
+    () =>
+      new ProcessWatches({
+        instances,
+        memory: sessionMemory,
+        reader: processReader,
+        emit: (event) => deps.onProcesses?.(event),
+        ...timers,
+      }),
+  );
+
+  return { catalog, sessionIndex, sessionWatch, sessionMemory, processWatches };
 }

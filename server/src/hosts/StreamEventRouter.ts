@@ -3,7 +3,7 @@ import { isObject } from "../shared/requests";
 import type { SseEvent } from "../shared/ssereader";
 import type { StepName } from "../updates";
 import { HostError } from "./client";
-import { asInstances, asSessions, isStep, isStr, parse } from "./eventPayloads";
+import { asInstances, asProcesses, asSessions, isStep, isStr, parse } from "./eventPayloads";
 import type { NodeCallbacks, StepEvent } from "./NodeCallbacks";
 import type { NodeClock } from "./NodeClock";
 import type { NodeLogMirror } from "./NodeLogMirror";
@@ -72,6 +72,12 @@ export class StreamEventRouter {
       },
     ],
     [
+      "processes",
+      (data) => {
+        this.onProcesses(data);
+      },
+    ],
+    [
       "step",
       (data) => {
         this.onStep(data);
@@ -126,6 +132,11 @@ export class StreamEventRouter {
 
   private onSessions(data: string): void {
     this.reportSessions(parse(data));
+  }
+
+  private onProcesses(data: string): void {
+    const tree = asProcesses(parse(data));
+    if (tree) this.deps.callbacks.processes(this.deps.host, tree);
   }
 
   private onLog(data: string): void {

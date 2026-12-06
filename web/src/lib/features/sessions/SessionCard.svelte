@@ -7,8 +7,11 @@
   import Play from "~icons/tabler/player-play";
   import Restart from "~icons/tabler/rotate-clockwise";
   import Stop from "~icons/tabler/player-stop";
+  import MemoryIcon from "~icons/lucide/memory-stick";
+  import { formatMemory } from "../../shared/memory";
+  import { ago } from "../../shared/time";
   import { Button } from "#lib/components/ui/button/index.js";
-  import EntityCard, { type OverflowItem } from "#lib/components/EntityCard.svelte";
+  import EntityCard, { stripLabel } from "#lib/components/EntityCard.svelte";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import OriginIcon from "./OriginIcon.svelte";
   import SessionLine from "./SessionLine.svelte";
@@ -18,10 +21,10 @@
     noActionReason,
     safeClaudeUrl,
     sessionBranch,
-    sessionDetail,
     sessionState,
     sessionsHref,
     sessionTitle,
+    shortDate,
     stopOffer,
     worktreeName,
   } from "./format";
@@ -39,6 +42,7 @@
     selected = false,
     onstart,
     onstop,
+    onmemory,
   }: {
     session: GlobalSession;
     now: number;
@@ -48,6 +52,7 @@
     selected?: boolean;
     onstart?: (session: GlobalSession) => void;
     onstop?: (session: GlobalSession) => void;
+    onmemory?: (session: GlobalSession) => void;
   } = $props();
   const wt = $derived(worktreeName(session.root));
   const branch = $derived(sessionBranch(session));
@@ -61,20 +66,11 @@
   const reason = $derived(
     canWrite && !play && !stop && session.remoteControl !== undefined ? noActionReason(session) : undefined,
   );
-  // Only a checked claude.ai address gets the menu item: the hub passes the node's value on unchanged.
+  // Only a checked claude.ai address gets the button: the hub passes the node's value on unchanged.
   const claudeUrl = $derived(safeClaudeUrl(session.claudeUrl));
-  const overflow = $derived<OverflowItem[]>(
-    claudeUrl
-      ? [
-          {
-            label: "Open in Claude",
-            ariaLabel: "Open in Claude (opens in a new tab)",
-            icon: ExternalLink,
-            onselect: () => window.open(claudeUrl, "_blank", "noopener,noreferrer"),
-          },
-        ]
-      : [],
-  );
+  // Memory is for every role. A stopped session has no processes.
+  const showMemory = $derived(!!session.live && !!onmemory);
+  const shortId = $derived(session.id.slice(0, 8));
   const playLabel = $derived(
     play === "restart" ? "Restart with Remote Control" : "Start in background with Remote Control",
   );
@@ -119,15 +115,24 @@
 {/snippet}
 {#snippet detailSnippet()}
   <div class="flex max-w-full min-w-0 flex-wrap gap-x-2 text-muted-foreground">
-    {#each sessionDetail(session, now) as part, i (i)}
-      <span
-        class={i === 0 ? "max-w-full truncate font-mono" : "max-w-full min-w-0 truncate"}
-        title={part}
-        data-session-detail
-      >
-        {part}
+    <span class="flex w-full min-w-0 items-center gap-2">
+      <span class="min-w-0 truncate font-mono" title={shortId} data-session-detail>{shortId}</span>
+      <span class="ml-auto flex flex-none items-center gap-3" data-session-end>
+        {#if session.memory !== undefined}
+          <span class="inline-flex items-center gap-1" data-session-memory>
+            <MemoryIcon width={14} height={14} aria-hidden="true" />
+            <span class="sr-only">Memory</span>
+            {formatMemory(session.memory)}
+          </span>
+        {/if}
+        <SessionLine
+          mark="time"
+          label="Last active"
+          text={ago(session.lastActiveAt, now)}
+          full={shortDate(session.lastActiveAt, now)}
+        />
       </span>
-    {/each}
+    </span>
     <!-- A full-width box: the work tree icon and the branch have their own line. The list shows no work tree name. -->
     {#if wt || branch}
       <span class="flex w-full min-w-0 items-center gap-1" data-session-git>
@@ -140,6 +145,24 @@
       </span>
     {/if}
   </div>
+{/snippet}
+{#snippet links()}
+  {#if showMemory}
+    <Button variant="ghost" size="sm" aria-label="Memory" title="Memory" onclick={() => onmemory?.(session)}>
+      <MemoryIcon aria-hidden="true" /><span class={stripLabel}>Memory</span>
+    </Button>
+  {/if}
+  {#if claudeUrl}
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label="Open in Claude (opens in a new tab)"
+      title="Open in Claude"
+      onclick={() => window.open(claudeUrl, "_blank", "noopener,noreferrer")}
+    >
+      <ExternalLink aria-hidden="true" /><span class={stripLabel}>Open in Claude</span>
+    </Button>
+  {/if}
 {/snippet}
 {#snippet buttons()}
   {#if reason}
@@ -187,8 +210,8 @@
   titleText={title}
   status={statusSnippet}
   subtitle={where ? subtitleSnippet : undefined}
+  actions={showMemory || claudeUrl ? links : undefined}
   actionsEnd={play || stop || reason ? buttons : undefined}
-  {overflow}
   {selected}
   class="min-w-0"
 >

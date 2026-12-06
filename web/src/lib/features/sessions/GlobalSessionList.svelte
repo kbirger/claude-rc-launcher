@@ -28,6 +28,7 @@
     toggleKey,
     writeKeys,
   } from "./instancefilter";
+  import ProcessTreeDialog from "./ProcessTreeDialog.svelte";
   import SessionCard from "./SessionCard.svelte";
   import { groupKey, groupSessions } from "./sessiongroups";
   import { sessionKey, sortSessions } from "./sessionorder";
@@ -125,6 +126,14 @@
   const stopClick = (entry: GlobalSession) =>
     void run(entry, "stop", () => stopSession(entry.host.id, entry.instance.id, entry.id));
 
+  // The list owns the process tree dialog, so that it stays open when its card moves to another group or filter.
+  let memoryOf = $state.raw<{ host: string; instance: string; session: string }>();
+  let memoryOpen = $state(false);
+  function showMemory(entry: GlobalSession) {
+    memoryOf = { host: entry.host.id, instance: entry.instance.id, session: entry.id };
+    memoryOpen = true;
+  }
+
   // The groups: by node in the order of the Nodes menu, then by instance name. The Instances menu offers the instances
   // that have sessions within the node filter. A saved choice that is not an option is ignored, so it cannot empty the
   // list. Both choices are saved per tab, like the node filter.
@@ -179,6 +188,7 @@
           busy={running.includes(sessionKey(s))}
           onstart={startClick}
           onstop={stopClick}
+          onmemory={showMemory}
         />
       </li>
     {/each}
@@ -318,3 +328,4 @@
 {/if}
 
 <ConfirmDialog bind:ask />
+{#if memoryOf}<ProcessTreeDialog {...memoryOf} bind:open={memoryOpen} />{/if}

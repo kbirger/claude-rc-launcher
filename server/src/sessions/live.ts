@@ -265,20 +265,37 @@ export async function findSessionProcess(options: {
   return out;
 }
 
-/** The process of each live background session under `home`, one per session id. Same checks as readLiveSessions. */
-export async function listBackgroundProcesses(options: {
+interface ProcessListOptions {
   home: string;
   fs?: LiveFs;
   alive?: (pid: number) => boolean;
   proc?: ProcReads;
   host?: HostPlatform;
-}): Promise<{ sessionId: string; pid: number; procStart?: string }[]> {
-  // The caller needs no session chain.
-  return [...newest(await liveEntries({ ...options, chain: false })).values()]
-    .filter((entry) => entry.kind === "bg")
-    .map((entry) => ({
-      sessionId: entry.sessionId,
-      pid: entry.pid,
-      ...(entry.procStart === undefined ? {} : { procStart: entry.procStart }),
-    }));
+}
+
+/** The process of a live session, as the list functions give it. */
+export interface ListedProcess {
+  sessionId: string;
+  pid: number;
+  procStart?: string;
+}
+
+/** The newest live file of each session that `keep` takes. */
+async function listProcesses(options: ProcessListOptions, keep: (entry: Entry) => boolean): Promise<ListedProcess[]> {
+  // The callers need no session chain.
+  return [...newest(await liveEntries({ ...options, chain: false })).values()].filter(keep).map((entry) => ({
+    sessionId: entry.sessionId,
+    pid: entry.pid,
+    ...(entry.procStart === undefined ? {} : { procStart: entry.procStart }),
+  }));
+}
+
+/** The process of each live background session under `home`, one per session id. Same checks as readLiveSessions. */
+export function listBackgroundProcesses(options: ProcessListOptions): Promise<ListedProcess[]> {
+  return listProcesses(options, (entry) => entry.kind === "bg");
+}
+
+/** The process of each live session under `home`, of every kind, one per session id. Same checks as readLiveSessions. */
+export function listSessionProcesses(options: ProcessListOptions): Promise<ListedProcess[]> {
+  return listProcesses(options, () => true);
 }

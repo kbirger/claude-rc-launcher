@@ -4,6 +4,7 @@ import type { UserAuthStrategy } from "../src/auth/user";
 import type { Config } from "../src/config/parse";
 import type { Instances } from "../src/instances/types";
 import { requiredRole } from "../src/roles";
+import { defined } from "./support";
 import { testHubApp } from "./wiring";
 
 /** SSH requests work on the node of these tests. */
@@ -87,6 +88,33 @@ describe("route table", () => {
   test("the sessions stream is a read route of the browser API", () => {
     expect(mk().routes.some((route) => route.method === "GET" && route.path === "/api/sessions/events")).toBe(true);
     expect(requiredRole("GET", "/sessions/events")).toBe("read");
+  });
+
+  test("the process tree stream is a read route of the browser API only", () => {
+    const paths = mk().routes.map((route) => route.path);
+    expect(paths).toContain("/api/process-trees/events");
+    expect(paths).not.toContain("/cli/api/process-trees/events");
+    expect(requiredRole("GET", "/process-trees/events")).toBe("read");
+  });
+
+  test("a sample of the local watches reaches the tree stream", async () => {
+    const instance = "0123456789ab";
+    const session = "11111111-2222-3333-4444-555555555555";
+    const query = `host=local&instance=${instance}&session=${session}`;
+    const response = await mk().request(`/api/process-trees/events?${query}`, { headers: { "x-role": "read" } });
+    const reader = defined(response.body).getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+
+    // These instances have no `claudeHome`, so the real watch reads "ended".
+    while (!text.includes('"status":"ended"')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value);
+    }
+
+    await reader.cancel();
+    expect(text).toContain('"status":"ended"');
   });
 });
 

@@ -59,6 +59,7 @@ import type { createReleaseList } from "../src/updates/releaselist";
 import type { UpdateHistory } from "../src/updates/UpdateHistory";
 import type { UpdateLog } from "../src/updates/UpdateLog";
 import type { UpdateRecord } from "../src/updates/UpdateRecord";
+import { noProcesses } from "./testdriver";
 
 /** What a test builds a node from. */
 export interface NodeAppDeps {
@@ -86,6 +87,7 @@ export interface NodeAppDeps {
   sshManaged?: SshManagedRoutes;
   /** The platform pieces of background sessions. Without it, the background routes answer 501. */
   backgroundPlatform?: BackgroundPlatform;
+  processWatches?: NodeParts["processWatches"];
 }
 
 const replacedOnly = (): never => {
@@ -98,6 +100,7 @@ const noDriver: PlatformDriver = {
   updater: replacedOnly,
   clientVersions: replacedOnly,
   ssh: replacedOnly,
+  processReader: replacedOnly,
   dirOwner: replacedOnly,
 };
 
@@ -129,7 +132,9 @@ export function testNodeInput(options: NodeAppDeps): { loaded: LoadedNode; repla
     clientVersions: options.clientVersions,
     definition: options.definition,
     backgroundPlatform: options.backgroundPlatform,
+    processReader: noProcesses,
     ...(sessions ? { catalog: sessions } : {}),
+    ...(options.processWatches ? { processWatches: options.processWatches } : {}),
   };
 
   return { loaded, replace };
@@ -266,6 +271,7 @@ function testReplacements(options: HubAppDeps): Partial<HubParts> {
     staticHandler: options.staticHandler,
     cloner: options.cloner,
     backgroundPlatform: options.backgroundPlatform,
+    processReader: noProcesses,
     presence: options.presence,
     update: options.update,
     clientVersions: options.clientVersions,

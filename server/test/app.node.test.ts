@@ -1,13 +1,14 @@
 import type { MiddlewareHandler } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Config } from "../src/config/parse";
+import { assembleNode } from "../src/dependency-injection/node";
 import { NodeEvents } from "../src/hosts/NodeEvents";
 import type { Instances } from "../src/instances/types";
 import { HttpError } from "../src/shared/HttpError";
 import { VERSION } from "../src/shared/version";
 import type { UpdateReport } from "../src/updates/updater";
 import { defined } from "./support";
-import { testNodeApp } from "./wiring";
+import { testNodeApp, testNodeInput } from "./wiring";
 
 /** SSH requests work on the node of these tests. */
 const sshUsable = () => Promise.resolve(true);
@@ -532,6 +533,61 @@ describe("node sessions stream and heartbeat", () => {
     const response = await node.request("/api/sessions/watch", { method: "POST", headers: ok, body: "{}" });
     expect(response.status).toBe(415);
     expect(calls).not.toContain("active:true");
+  });
+});
+
+describe("process watch", () => {
+  const SESSION = "01234567-89ab-cdef-0123-456789abcdef";
+
+  const watched = (answer: "ok" | "full") => {
+    const beats: string[][] = [];
+    const processWatches = {
+      beat: (instance: string, session: string) => (beats.push([instance, session]), answer),
+      stop: () => {},
+    };
+    const node = testNodeApp({ sshUsable, cfg, instances, auth, processWatches });
+    const post = (body: string) => node.request("/api/process-watch", { method: "POST", headers: json, body });
+
+    return { beats, post };
+  };
+
+  test("POST /api/process-watch answers 204, beats the watch and writes no audit line", async () => {
+    const { beats, post } = watched("ok");
+    expect((await post(JSON.stringify({ instance: ID, session: SESSION }))).status).toBe(204);
+    expect(beats).toEqual([[ID, SESSION]]);
+    expect(logged.filter((line) => line.startsWith("audit"))).toEqual([]);
+  });
+
+  test("a bad id or body answers 400 and beats nothing", async () => {
+    const { beats, post } = watched("ok");
+    const bodies = [
+      "{",
+      "null",
+      JSON.stringify({ instance: "x", session: SESSION }),
+      JSON.stringify({ instance: ID, session: "x" }),
+      JSON.stringify({ instance: ID }),
+      JSON.stringify({ instance: [ID], session: SESSION }),
+    ];
+    for (const body of bodies) expect((await post(body)).status).toBe(400);
+    expect(beats).toEqual([]);
+  });
+
+  test("the node lifecycle stops the watches", () => {
+    let stops = 0;
+    const processWatches = {
+      beat: () => "ok" as const,
+      stop: () => {
+        stops++;
+      },
+    };
+    const { loaded, replace } = testNodeInput({ sshUsable, cfg, instances, auth, processWatches });
+    assembleNode(loaded, replace).lifecycle.stop();
+    expect(stops).toBe(1);
+  });
+
+  test("a full node answers 429", async () => {
+    const { post } = watched("full");
+    expect((await post(JSON.stringify({ instance: ID, session: SESSION }))).status).toBe(429);
   });
 });
 

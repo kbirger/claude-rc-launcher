@@ -8,7 +8,7 @@ import type { DirOwner, Instances } from "../instances";
 import { refreshDaemonUnits } from "../instances/daemonrefresh";
 import type { PlatformDriver } from "../platform/driver";
 import type { ServeLimits } from "../serve";
-import type { BackgroundPlatform } from "../sessions";
+import type { BackgroundPlatform, ProcessesEvent, ProcessReader } from "../sessions";
 import type { SessionsEvent } from "../sessions/SessionIndex";
 import { Lifecycle } from "../shared/Lifecycle";
 import type { ChangeSource, Timers } from "../shared/PollSource";
@@ -56,7 +56,7 @@ export type NodeSshPart = Pick<NodeSsh, "instances" | "sshUsable" | "ssh" | "sud
   sshManaged?: NodeSsh["sshManaged"];
 };
 
-type NodeLifecycle = Lifecycle<"sessionIndex" | "instanceFeed" | "ssh" | "daemonRefresh">;
+type NodeLifecycle = Lifecycle<"sessionIndex" | "instanceFeed" | "processWatches" | "ssh" | "daemonRefresh">;
 
 export interface NodeParts extends SessionsParts, NodeInstancesParts {
   app: Hono;
@@ -70,6 +70,7 @@ export interface NodeParts extends SessionsParts, NodeInstancesParts {
   clientVersions: ClientVersionsLookup | undefined;
   definition: (() => DefinitionStatus | undefined) | undefined;
   backgroundPlatform: BackgroundPlatform | undefined;
+  processReader: ProcessReader;
 }
 
 /** The `[tls]` and `[node_auth]` of the config. A node file without them, or without a name for the certificate, is refused. */
@@ -117,7 +118,14 @@ function createNodeSsh({ cfg, deps }: LoadedNode, instances: Instances, events: 
 /** The parts that come from the driver. */
 type DriverParts = Pick<
   NodeParts,
-  "instances" | "events" | "sshNode" | "update" | "clientVersions" | "definition" | "backgroundPlatform"
+  | "instances"
+  | "events"
+  | "sshNode"
+  | "update"
+  | "clientVersions"
+  | "definition"
+  | "backgroundPlatform"
+  | "processReader"
 >;
 
 function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverParts {
@@ -133,13 +141,14 @@ function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverPar
     clientVersions: replaced(replace, "clientVersions", () => driver.clientVersions()),
     definition: replaced(replace, "definition", () => driver.definition?.bind(driver)),
     backgroundPlatform: replaced(replace, "backgroundPlatform", () => driver.backgroundPlatform?.()),
+    processReader: replaced(replace, "processReader", () => driver.processReader()),
   };
 }
 
-type Started = Pick<NodeParts, "instances" | "sessionIndex" | "instanceFeed" | "sshNode">;
+type Started = Pick<NodeParts, "instances" | "sessionIndex" | "instanceFeed" | "processWatches" | "sshNode">;
 
-/** The node keeps its index and its feed running, so only the SSH part has a stop. */
-function nodeLifecycle({ instances, sessionIndex, instanceFeed, sshNode }: Started): NodeLifecycle {
+/** The node keeps its index and its feed running. The process watches and the SSH part have a stop. */
+function nodeLifecycle({ instances, sessionIndex, instanceFeed, processWatches, sshNode }: Started): NodeLifecycle {
   let daemonRefresh: Promise<unknown> = Promise.resolve();
 
   return new Lifecycle({
@@ -150,6 +159,11 @@ function nodeLifecycle({ instances, sessionIndex, instanceFeed, sshNode }: Start
         },
       },
       instanceFeed: { start: () => instanceFeed?.start() },
+      processWatches: {
+        stop: () => {
+          processWatches.stop();
+        },
+      },
       ssh: {
         start: () => sshNode.start(),
         // The SSH parts stop after the refresh of the daemon units, which never rejects.
@@ -163,7 +177,7 @@ function nodeLifecycle({ instances, sessionIndex, instanceFeed, sshNode }: Start
       },
     },
     startOrder: ["sessionIndex", "instanceFeed", "ssh", "daemonRefresh"],
-    stopOrder: ["ssh"],
+    stopOrder: ["processWatches", "ssh"],
   });
 }
 
@@ -188,6 +202,7 @@ function nodeApp({ cfg, deps, auth, dirOwner }: LoadedNode, parts: Omit<NodePart
       mountSshRoutes(api, sshNode);
     },
     sessionWatch: parts.sessionWatch,
+    processWatches: parts.processWatches,
     instanceFeed,
     local: {
       cfg,
@@ -214,9 +229,13 @@ export function assembleNode(loaded: LoadedNode, replace: Partial<NodeParts> = {
     {
       cfg,
       instances,
+      processReader: driven.processReader,
       ...(events
         ? {
             onEvent: (event: SessionsEvent) => {
+              events.emit(event);
+            },
+            onProcesses: (event: ProcessesEvent) => {
               events.emit(event);
             },
           }

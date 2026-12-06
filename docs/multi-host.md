@@ -23,6 +23,8 @@ A node scans fast only while a hub watches. While a browser has the sessions str
 
 The Sessions view needs the node to run the same release as the hub. A node on an older release does not send `sessions`, so the view shows it as `loading`.
 
+A running session can show its memory, and the session view can show its process tree. The numbers of the list travel in the `sessions` events. For a tree, the hub calls `POST /api/process-watch` on the node while a browser has the tree open. The node answers with `processes` events on the same stream. An older node sends no memory, and the dialog says "Update this node to see processes." Linux and Windows nodes both support this. The Windows part is not yet verified on a real Windows node. Read [The process tree stream](api.md#the-process-tree-stream).
+
 ## Pairing a node
 
 The easy way is `claude-rc host add` (see [Command-line client](cli.md)). It reads the node's
@@ -79,7 +81,7 @@ Instance and filesystem routes are under a host prefix: `GET /api/hosts` and
 failure on the hub side is `502 {error, host}` with `error` one of `host <id>: unreachable | timeout |
 certificate mismatch | rejected our credentials | bad response`. State-changing requests are audit-logged
 (`audit user=... host=... METHOD path status` on the hub, `audit caller=... METHOD path status` on a node).
-The heartbeat `POST /api/sessions/watch` is the one exception. A node writes no audit line for it.
+The heartbeats `POST /api/sessions/watch`, `POST /api/instance-watch` and `POST /api/process-watch` are the exceptions. A node writes no audit line for them.
 
 The clone routes in [API](api.md) exist under `/api/hosts/<host>/...` on the hub and
 under `/api/...` on a node. A node that is too old, and a Windows node, answers 404.

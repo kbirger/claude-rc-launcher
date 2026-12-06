@@ -13,7 +13,7 @@ import { LinuxInstances } from "./LinuxInstances";
 import { resolveDirOwner } from "./owner";
 import { clientsOf, createServiceUpdater } from "./update";
 import { realUpdateEnv } from "./updateenv";
-import { createLinuxSsh } from "./wiring";
+import { createLinuxSsh, realLinuxProcessReader } from "./wiring";
 
 export { LINUX_CONFIG_DEFAULTS } from "./config";
 export { elevateMain } from "./elevatecommand";
@@ -43,6 +43,7 @@ export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.curre
     clientVersions: clientVersions.create,
     ...(backgroundPlatform ? { backgroundPlatform: backgroundPlatform.create } : {}),
     ssh: createLinuxSsh,
+    processReader: realLinuxProcessReader,
     dirOwner,
     // When the launcher runs as root for a non-root service user, the default identity is that user, not root.
     identityFor: withDirOwner((user) => instances.current().identityFor(user), dirOwner),

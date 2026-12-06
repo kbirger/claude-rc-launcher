@@ -7,13 +7,20 @@
  */
 import type { Instance, Instances } from "../instances";
 import { HttpError } from "../shared/HttpError";
+import { memoryMoved } from "../shared/memorystep";
 import { realTimers } from "../shared/PollSource";
 import type { ChangeSource, Timers, Trigger } from "../shared/PollSource";
 import { liveOf, mapLimit } from "./InstanceSessions";
 import type { LiveInfo } from "./live";
 import type { SessionCatalog, SessionSummary } from "./SessionCatalog";
+import { sessionHomeOf } from "./SessionMemory";
+import type { SessionHome, SessionMemory } from "./SessionMemory";
 
-export type SessionRow = SessionSummary & { instance: { id: string; name: string; path: string; state: string } };
+/** `memory`: the bytes of the process tree of a running session. Set only while somebody watches. */
+export type SessionRow = SessionSummary & {
+  instance: { id: string; name: string; path: string; state: string };
+  memory?: number;
+};
 export interface SessionsAnswer {
   scannedAt: string;
   sessions: SessionRow[];
@@ -78,6 +85,8 @@ export interface SessionIndexOptions {
   catalog: SessionCatalog;
   /** Tells the index when to look again. Default: a PollSource. */
   source: ChangeSource;
+  /** Missing: the rows have no memory. */
+  memory?: Pick<SessionMemory, "totals">;
   /** At most this many instances are read at once. */
   concurrency?: number;
   thresholdMs?: number;
@@ -92,14 +101,18 @@ export interface SessionIndexOptions {
 interface Copy {
   at: number;
   sessions: SessionRow[];
-  homes: Map<string, string>;
+  homes: Map<string, SessionHome>;
 }
 
 const keyOf = (row: SessionRow) => `${row.instance.id}\u0000${row.id}`;
 
-/** A row as text with the keys sorted at every level, without `lastActiveAt`. */
+function withoutMemory({ memory: _memory, ...rest }: SessionRow): SessionRow {
+  return rest;
+}
+
+/** A row as text with the keys sorted at every level, without `lastActiveAt` and `memory`. */
 function canon(row: SessionRow): string {
-  const { lastActiveAt: _ignored, ...rest } = row;
+  const { lastActiveAt: _ignored, memory: _memory, ...rest } = row;
   return JSON.stringify(rest, (_k, value: unknown) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))
@@ -136,6 +149,8 @@ export class SessionIndex {
   private lastEmitAt = Number.NEGATIVE_INFINITY;
   private combineTimer: unknown;
   private started = false;
+  /** True while somebody watches: only then the memory is read. */
+  private active = false;
 
   constructor(private readonly o: SessionIndexOptions) {
     const limits = limitsOf(o);
@@ -194,6 +209,7 @@ export class SessionIndex {
   }
 
   setActive(active: boolean): void {
+    this.active = active;
     this.source.setActive(active);
   }
 
@@ -263,16 +279,18 @@ export class SessionIndex {
   private async withLive(copy: Copy): Promise<SessionRow[]> {
     const live = new Map<string, ReadonlyMap<string, LiveInfo> | undefined>();
     await Promise.all(
-      [...copy.homes].map(async ([id, home]) =>
+      [...copy.homes].map(async ([id, { home }]) =>
         live.set(id, await this.o.catalog.readLive(home).catch(() => undefined)),
       ),
     );
-    return copy.sessions.map((row): SessionRow => {
+    return copy.sessions.map((stored): SessionRow => {
+      // The copy can still hold the numbers of the time when somebody watched.
+      const row = this.active ? stored : withoutMemory(stored);
       const map = live.get(row.instance.id);
       if (!map) return row;
       const { live: _old, ...rest } = row;
       const info = map.get(row.id);
-      return info ? { ...rest, live: liveOf(info) } : rest;
+      return info ? { ...rest, live: liveOf(info) } : withoutMemory(rest);
     });
   }
 
@@ -330,11 +348,15 @@ export class SessionIndex {
     for (const row of next) {
       const was = byKey.get(keyOf(row));
       if (!was) return true;
-      if (canon(was) !== canon(row)) return true;
-      if (Math.abs(Date.parse(row.lastActiveAt) - Date.parse(was.lastActiveAt)) >= this.thresholdMs) return true;
+      if (this.rowChanged(was, row)) return true;
     }
 
     return false;
+  }
+
+  private rowChanged(was: SessionRow, row: SessionRow): boolean {
+    if (canon(was) !== canon(row) || memoryMoved(was.memory, row.memory)) return true;
+    return Math.abs(Date.parse(row.lastActiveAt) - Date.parse(was.lastActiveAt)) >= this.thresholdMs;
   }
 
   private emit(event: SessionsEvent): void {
@@ -356,13 +378,13 @@ export class SessionIndex {
   }
 
   /** The rows of one instance; an instance that cannot be read gives no rows and no home. */
-  private async readInstance(target: Instance): Promise<{ rows: SessionRow[]; home?: string }> {
+  private async readInstance(target: Instance): Promise<{ rows: SessionRow[]; home?: SessionHome }> {
     try {
       const claudeHome = await this.o.instances.claudeHome?.(target.id);
       if (!claudeHome) return { rows: [] };
       const rows = await this.o.catalog.instance(claudeHome).list();
       const instance = { id: target.id, name: target.name, path: target.path, state: target.state };
-      return { rows: rows.map((summary) => ({ ...summary, instance })), home: claudeHome.home };
+      return { rows: rows.map((summary) => ({ ...summary, instance })), home: sessionHomeOf(claudeHome) };
     } catch {
       return { rows: [] };
     }
@@ -371,19 +393,45 @@ export class SessionIndex {
   private async scanOnce(): Promise<void> {
     try {
       const instances = await this.o.instances.list();
-      const homes = new Map<string, string>();
+      const homes = new Map<string, SessionHome>();
       const groups = await mapLimit(instances, this.concurrency, async (target): Promise<SessionRow[]> => {
         const got = await this.readInstance(target);
         if (got.home !== undefined) homes.set(target.id, got.home);
         return got.rows;
       });
-      this.copy = { at: this.now(), sessions: groups.flat(), homes };
+      const sessions = await this.withMemory(groups.flat(), homes);
+      this.copy = { at: this.now(), sessions, homes };
     } catch (caught) {
       this.log(`session scan failed: ${caught instanceof Error ? caught.message : String(caught)}`);
       return;
     }
 
     await this.publish();
+  }
+
+  /**
+   * The rows with the memory of the sessions of `homes`, while somebody watches. With no sample, a running row keeps
+   * the number of the copy.
+   */
+  private async withMemory(rows: SessionRow[], homes: Map<string, SessionHome>): Promise<SessionRow[]> {
+    if (!this.active || !this.o.memory) return rows;
+    const totals = (await this.o.memory.totals(homes)) ?? this.copiedMemory(rows);
+    return rows.map((row) => {
+      const memory = totals.get(keyOf(row));
+      return memory === undefined ? row : { ...row, memory };
+    });
+  }
+
+  /** The numbers of the copy for the rows that run, by the key of the row. */
+  private copiedMemory(rows: SessionRow[]): Map<string, number> {
+    const running = new Set(rows.filter((row) => row.live).map(keyOf));
+    const kept = new Map<string, number>();
+
+    for (const row of this.copy?.sessions ?? []) {
+      if (row.memory !== undefined && running.has(keyOf(row))) kept.set(keyOf(row), row.memory);
+    }
+
+    return kept;
   }
 
   /** Rescans one instance and replaces its rows. If the instance is gone, scans all. */
@@ -403,13 +451,14 @@ export class SessionIndex {
     }
 
     const got = await this.readInstance(found);
+    const rows = await this.withMemory(got.rows, new Map(got.home === undefined ? [] : [[id, got.home]]));
     const old = this.copy;
     const homes = new Map(old.homes);
     if (got.home !== undefined) homes.set(id, got.home);
     else homes.delete(id);
     this.copy = {
       at: this.now(),
-      sessions: [...old.sessions.filter((row) => row.instance.id !== id), ...got.rows],
+      sessions: [...old.sessions.filter((row) => row.instance.id !== id), ...rows],
       homes,
     };
     await this.publish();

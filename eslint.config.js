@@ -81,6 +81,8 @@ const REAL_MACHINE = {
     "createLinuxSsh",
     "realLinuxSshParts",
     "realWindowsSshParts",
+    "realLinuxProcessReader",
+    "realWinProcessReader",
     "realSshdDropin",
     "realElevateInstaller",
     "spawnSshdTool",

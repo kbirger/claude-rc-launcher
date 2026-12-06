@@ -59,7 +59,9 @@ An older node does not send the origin. Its rows have no icon.
 
 A session with Remote Control shows a computer icon with a status dot. Every server session shows it. If the session is not running, the dot is gray.
 
-If Claude knows the claude.ai address of a session, the row has the menu item "Open in Claude" in its overflow menu. The session view has a link with the same words. Both open the session on claude.ai in a new tab. Every role sees it.
+If Claude knows the claude.ai address of a session, the card has an "Open in Claude" button in the strip at its bottom. The session view has a link with the same words. Both open the session on claude.ai in a new tab. Every role sees it.
+
+The first line of a card shows the short session id. At its right end, the line shows the memory of a running session and then the age of the last activity, for example `2h ago`. Tap the age to see the date and time.
 
 A writer sees an info button on a row that has no play and no stop button. A tap shows one sentence that says why:
 
@@ -336,6 +338,39 @@ From 1280 px wide, the session list stays on the left when you open a session, a
 - The line under the name shows the short id, the last activity, the start time and the branch.
 
 The name is the name that the Claude app shows. The node remembers the best name of each session, so a name survives a compact (a summary of the conversation that replaces it).
+
+### Session memory and the process tree
+
+The card of a running session shows its memory, for example `1.2 GB`. The session view shows the same number in its header. It is the memory of the session process and all processes that it started. The number updates while the list is open. It can take some seconds to show.
+
+A session that Claude starts inside another session counts in both totals. So the totals of two cards can overlap.
+
+The card and the session view of a running session have a "Memory" button. Every role sees it. It opens a dialog with the process tree. On a narrow screen the tree scrolls sideways, and the "Own" and "Total" columns stay in view. The dialog shows:
+
+- Each row shows the process name, its target, its own memory ("Own") and the memory with all processes below it ("Total").
+- Only programs that launch something else have a target, for example the script or package of `node`, `npx` or `uv`.
+- The session process (`claude`) is not a row of the tree. It is the total line above it, for example "Total (claude)".
+- The tree shows the processes that `claude` started. Their branches are closed at first. A branch that you open stays open after an update.
+- When you open or close a branch, the rows that you see stay in place.
+- Processes on one level are sorted by total, largest first.
+- For a very large tree, the dialog says "Only the largest processes are shown."
+
+The tree updates while the dialog is open. The app closes its stream when you close the dialog, or when the tab stays hidden, as for the [other streams](#sessions-and-the-node-filter).
+
+If the dialog has no tree, it says why:
+
+| Text | Meaning |
+|---|---|
+| Loading processes... | No sample has arrived yet. |
+| This session no longer runs. | The session ended. The dialog stays open. |
+| The node is offline. | The hub cannot reach the node. |
+| Update this node to see processes. | The node is older than the hub. Its cards also show no memory. |
+| This node has too many open process trees. | A node serves 8 trees at a time. A place frees about a minute after another tree is closed. The open dialog tries again by itself. |
+| The node could not read the processes. | The read failed or took too long. |
+
+Users with the role `read` also see the process names and targets. The node never sends a full command line. It shows a target only if it fits strict rules, so many processes have none. The rules lower the risk of showing a secret, but they cannot remove it. Read [The process labels](session-files.md#the-process-labels).
+
+### The session view and its files
 
 Open a session to see two tabs: Files and Permissions. The Files tab has three views.
 

@@ -3,10 +3,19 @@
 import { bunRunner } from "../../shared/runner";
 import { SSH_SKILL, ensureSkill, runScript } from "../../ssh";
 import type { NodeSshOptions, SkillUser } from "../../ssh";
+import { readCommandLine } from "./commandline";
+import { processSnapshot } from "./memory";
+import { ownerSid } from "./owner";
 import { currentUserSid, sshPipes } from "./pipe";
 import type { WinSshParts } from "./ssh";
 import { checkSshClientHere } from "./sshclient";
 import { runIcacls } from "./sshfiles";
+import { WinProcessReader } from "./WinProcessReader";
+
+/** The reader of the processes of this machine. */
+export function realWinProcessReader(): WinProcessReader {
+  return new WinProcessReader({ snapshot: processSnapshot, commandLine: readCommandLine, ownerSid });
+}
 
 const errorLog = (line: string): void => {
   console.error(line);

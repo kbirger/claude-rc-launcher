@@ -9,6 +9,7 @@
   import ExternalLink from "~icons/tabler/external-link";
   import GitBranch from "~icons/tabler/git-branch";
   import WorktreeIcon from "~icons/codicon/worktree-compact";
+  import { formatMemory } from "../../shared/memory";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
@@ -17,6 +18,7 @@
   import Stop from "~icons/tabler/player-stop";
   import FileBrowser from "./FileBrowser.svelte";
   import FilePreview from "./FilePreview.svelte";
+  import ProcessTreeDialog from "./ProcessTreeDialog.svelte";
   import OriginIcon from "./OriginIcon.svelte";
   import SessionLine from "./SessionLine.svelte";
   import TouchedList from "./TouchedList.svelte";
@@ -123,6 +125,8 @@
   // Only a checked claude.ai address gets the link: the hub passes the node's value on unchanged.
   const claudeUrl = $derived(safeClaudeUrl(summary?.claudeUrl));
   let ask = $state<Ask | null>(null);
+  // The process tree dialog. It stays open when the session ends, and then says so.
+  let memoryOpen = $state(false);
   // One call runs at a time: both buttons are disabled meanwhile.
   let busy = $state(false);
   let outcome = $state<{ ok: boolean; text: string } | null>(null);
@@ -262,6 +266,10 @@
           <span class="font-mono text-xs">{summary.id.slice(0, 8)}</span>
           <span aria-hidden="true">·</span>
           <span>{ago(summary.lastActiveAt, now)}</span>
+          {#if summary.memory !== undefined}
+            <span aria-hidden="true">·</span>
+            <span data-session-memory>{formatMemory(summary.memory)}</span>
+          {/if}
         </div>
         {#if summary.branch || wt}
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
@@ -270,7 +278,7 @@
           </div>
         {/if}
       </header>
-      {#if offer || stopping || claudeUrl || reason}
+      {#if offer || stopping || claudeUrl || reason || summary.live}
         <div class="flex flex-wrap items-center gap-2">
           {#if reason}<p data-session-reason class="text-sm text-muted-foreground">{reason}</p>{/if}
           {#if offer}
@@ -294,6 +302,9 @@
               <ExternalLink aria-hidden="true" />Open in Claude
             </a>
             <!-- eslint-enable svelte/no-navigation-without-resolve -->
+          {/if}
+          {#if summary.live}
+            <Button variant="outline" class="w-fit" onclick={() => (memoryOpen = true)}>Memory</Button>
           {/if}
           {#if stopping}
             <Button
@@ -372,3 +383,4 @@
 </div>
 
 <ConfirmDialog bind:ask />
+<ProcessTreeDialog {host} {instance} {session} bind:open={memoryOpen} />
