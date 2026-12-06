@@ -3,6 +3,7 @@ import { assembleNode, loadNode } from "./dependency-injection/node";
 import type { NodeDeps } from "./dependency-injection/node";
 import type { Instances } from "./instances";
 import { withLongUpdates } from "./serve";
+import { installRxErrorLog } from "./shared/rxErrors";
 import { stopServer } from "./shared/sse";
 
 export type { NodeDeps } from "./dependency-injection/node";
@@ -11,6 +12,9 @@ export async function startNode<Backend extends Instances>(
   cfg: Config,
   deps: NodeDeps<Backend>,
 ): Promise<{ port: number; fingerprint: string; instances: Backend; stop(): void }> {
+  installRxErrorLog((line) => {
+    console.error(line);
+  });
   const loaded = await loadNode(cfg, deps);
   const instances = deps.driver.instances();
   const { app, lifecycle } = assembleNode(loaded, { instances });
