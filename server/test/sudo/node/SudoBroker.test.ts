@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
 import { SudoBroker } from "../../../src/sudo/node/SudoBroker";
 import { newNodeBus, onNodeEvent } from "../../nodebus";
 import { rejectsWith } from "../../support";

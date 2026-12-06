@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { NodeEvents } from "../../src/hosts/NodeEvents";
-import type { NodeEvent } from "../../src/hosts/NodeEvents";
+import { NodeStreamState } from "../../src/hosts/NodeStreamState";
+import type { NodeEvent } from "../../src/hosts/NodeStreamState";
 import type { SessionsPayload } from "../../src/sessions";
 import { newNodeBus, onNodeEvent, publishNodeEvent } from "../nodebus";
 
@@ -8,10 +8,10 @@ const fixed = () => new Date("2026-11-10T10:00:00.000Z");
 
 function made(options: { maxLines?: number } = {}) {
   const bus = newNodeBus();
-  return { bus, ev: new NodeEvents(bus, { now: fixed, ...options }) };
+  return { bus, ev: new NodeStreamState(bus, { now: fixed, ...options }) };
 }
 
-describe("NodeEvents", () => {
+describe("NodeStreamState", () => {
   test("the hooks publish on the bus, and every subscriber gets them in order", () => {
     const { bus, ev } = made();
     const nodeEvents: NodeEvent[] = [];

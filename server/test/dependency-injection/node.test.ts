@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import type { Config } from "../../src/config/parse";
 import { assembleNode } from "../../src/dependency-injection/node";
-import { NodeEvents } from "../../src/hosts/NodeEvents";
+import { NodeStreamState } from "../../src/hosts/NodeStreamState";
 import type { Instances } from "../../src/instances/types";
 import { newNodeBus } from "../nodebus";
 import { testNodeInput } from "../wiring";
@@ -22,7 +22,7 @@ test("assembleNode starts nothing", async () => {
       instances,
       auth: async (_context, next) => next(),
       sshUsable: () => Promise.resolve(false),
-      events: new NodeEvents(newNodeBus()),
+      events: new NodeStreamState(newNodeBus()),
     });
     const parts = assembleNode(loaded, replace);
 

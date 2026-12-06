@@ -1,8 +1,8 @@
 /*
- * The hub copy of the session lists. Each node sends its list on the node stream, and the hub bus carries it as
- * `node.sessions` (see `listen`); the hub's
- * own index gives the list of `local`. The store keeps the latest list of each host and combines it with presence: it is
- * the one place that says what status a host has in `GET /api/sessions`. The hub sorts nothing.
+ * The hub copy of the session lists. Each node sends its list on the node stream, and the hub's own index gives the
+ * list of `local`. The hub bus carries both as `node.sessions` (see `listen`). The store keeps the latest list of each
+ * host and combines it with presence: it is the one place that says what status a host has in `GET /api/sessions`. The
+ * hub sorts nothing.
  */
 import type { HubBus } from "../hosts";
 import type { Presence } from "../shared/presence";

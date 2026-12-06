@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
-import { NodeEvents } from "../../../src/hosts/NodeEvents";
-import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import { NodeStreamState } from "../../../src/hosts/NodeStreamState";
+import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
 import type { NodeBus } from "../../../src/hosts/nodeTopics";
 import type { Instances } from "../../../src/instances/types";
 import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
@@ -151,7 +151,7 @@ function build(): void {
     cfg,
     instances,
     auth,
-    events: new NodeEvents(events),
+    events: new NodeStreamState(events),
     ssh: { dir, events, broker, signTimeoutMs: 300, grantPlatform: linuxPlatform(extra), ...extra },
   });
 }

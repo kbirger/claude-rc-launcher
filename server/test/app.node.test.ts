@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Config } from "../src/config/parse";
 import { assembleNode } from "../src/dependency-injection/node";
-import { NodeEvents } from "../src/hosts/NodeEvents";
+import { NodeStreamState } from "../src/hosts/NodeStreamState";
 import type { Instances } from "../src/instances/types";
 import { HttpError } from "../src/shared/HttpError";
 import { VERSION } from "../src/shared/version";
@@ -289,7 +289,7 @@ describe("node app", () => {
 });
 
 describe("node events route", () => {
-  const mk = (events?: NodeEvents, keepaliveMs?: number) =>
+  const mk = (events?: NodeStreamState, keepaliveMs?: number) =>
     testNodeApp({
       sshUsable,
       cfg,
@@ -315,7 +315,7 @@ describe("node events route", () => {
   };
 
   test("needs authorization", async () => {
-    expect((await mk(new NodeEvents(newNodeBus())).request("/api/events")).status).toBe(401);
+    expect((await mk(new NodeStreamState(newNodeBus())).request("/api/events")).status).toBe(401);
   });
 
   test("is absent without events", async () => {
@@ -323,7 +323,7 @@ describe("node events route", () => {
   });
 
   test("the first event is a snapshot with the version and no update", async () => {
-    const response = await mk(new NodeEvents(newNodeBus())).request("/api/events", { headers: ok });
+    const response = await mk(new NodeStreamState(newNodeBus())).request("/api/events", { headers: ok });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/event-stream");
     expect(response.headers.get("transfer-encoding")).toBeNull();
@@ -336,7 +336,7 @@ describe("node events route", () => {
   });
 
   test("a connection in the middle of an update gets the step, then the kept lines", async () => {
-    const events = new NodeEvents(newNodeBus());
+    const events = new NodeStreamState(newNodeBus());
     publishNodeEvent(events.bus, { type: "step", step: "downloading", to: "9.9.9" });
     publishNodeEvent(events.bus, { type: "log", line: "one", at: "t1" });
     publishNodeEvent(events.bus, { type: "log", line: "two", at: "t2" });
@@ -361,7 +361,7 @@ describe("node events route", () => {
   });
 
   test("a step and a log reach the connection", async () => {
-    const events = new NodeEvents(newNodeBus());
+    const events = new NodeStreamState(newNodeBus());
     const response = await mk(events).request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     await readUntil(reader, /\n\n/);
@@ -376,7 +376,7 @@ describe("node events route", () => {
 
   test("GET /api/events writes a bus message with the topic as the event name and the value as the data", async () => {
     const bus = newNodeBus();
-    const response = await mk(new NodeEvents(bus)).request("/api/events", { headers: ok });
+    const response = await mk(new NodeStreamState(bus)).request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     await readUntil(reader, /\n\n/);
     bus.publish("ssh.instance-off", { instanceId: "i1" });
@@ -385,14 +385,14 @@ describe("node events route", () => {
   });
 
   test("a keepalive comment arrives on the interval", async () => {
-    const response = await mk(new NodeEvents(newNodeBus()), 20).request("/api/events", { headers: ok });
+    const response = await mk(new NodeStreamState(newNodeBus()), 20).request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     expect(await readUntil(reader, /: keepalive\n\n/)).toContain(": keepalive\n\n");
     await reader.cancel();
   });
 
   test("the ninth connection gets 429, the first eight keep working, and a closed one frees its slot", async () => {
-    const events = new NodeEvents(newNodeBus());
+    const events = new NodeStreamState(newNodeBus());
     const node = mk(events);
     const open: ReadableStreamDefaultReader<Uint8Array>[] = [];
 
@@ -471,7 +471,7 @@ describe("node sessions stream and heartbeat", () => {
 
   test("the snapshot holds sessions null before the first scan, then the latest list", async () => {
     const { gatedInstances, release } = gated();
-    const events = new NodeEvents(newNodeBus());
+    const events = new NodeStreamState(newNodeBus());
     const node = testNodeApp({
       sshUsable,
       cfg,
@@ -502,7 +502,7 @@ describe("node sessions stream and heartbeat", () => {
   });
 
   test("a later sessions event is written as event: sessions", async () => {
-    const events = new NodeEvents(newNodeBus());
+    const events = new NodeStreamState(newNodeBus());
     const node = testNodeApp({ sshUsable, cfg, instances, auth, events, sessionSource: fakeSource().source });
     const response = await node.request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
@@ -594,6 +594,14 @@ describe("process watch", () => {
     const { loaded, replace } = testNodeInput({ sshUsable, cfg, instances, auth, processWatches });
     assembleNode(loaded, replace).lifecycle.stop();
     expect(stops).toBe(1);
+  });
+
+  test("the node lifecycle stops the stream state: it no longer follows the bus", () => {
+    const events = new NodeStreamState(newNodeBus());
+    const { loaded, replace } = testNodeInput({ sshUsable, cfg, instances, auth, events });
+    assembleNode(loaded, replace).lifecycle.stop();
+    events.bus.publish("sessions", { scannedAt: "t", available: true, sessions: [] });
+    expect(events.latestSessions()).toBeNull();
   });
 
   test("a full node answers 429", async () => {

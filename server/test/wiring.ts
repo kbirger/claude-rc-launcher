@@ -16,7 +16,7 @@ import type { HostClient } from "../src/hosts/client";
 import { HostRegistry } from "../src/hosts/HostRegistry";
 import { hostScoped } from "../src/hosts/hubTopics";
 import type { HubBus, HubTopics } from "../src/hosts/hubTopics";
-import type { NodeEvents } from "../src/hosts/NodeEvents";
+import type { NodeStreamState } from "../src/hosts/NodeStreamState";
 import type { NodeInstanceFeed, HubInstanceFeed, Instances } from "../src/instances";
 import type { Cloner } from "../src/instances/cloner";
 import type { DirOwner } from "../src/instances/folders";
@@ -73,7 +73,7 @@ export interface NodeAppDeps {
   update?: Updater;
   cloner?: Cloner;
   clientVersions?: ClientVersionsLookup;
-  events?: NodeEvents;
+  events?: NodeStreamState;
   keepaliveMs?: number;
   definition?: () => DefinitionStatus | undefined;
   sessionSource?: ChangeSource;

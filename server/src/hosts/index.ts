@@ -3,5 +3,5 @@ export { HostError } from "./client";
 export type { HostClient } from "./client";
 export { hostScoped } from "./hubTopics";
 export type { HostValue, HubBus, HubTopics } from "./hubTopics";
-export type { NodeEvents } from "./NodeEvents";
+export type { NodeStreamState } from "./NodeStreamState";
 export type { NodeBus, NodeEventSink, NodeTopicName, NodeTopics } from "./nodeTopics";

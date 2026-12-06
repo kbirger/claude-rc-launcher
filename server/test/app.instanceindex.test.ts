@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { onError } from "../src/app";
 import type { Config } from "../src/config/parse";
-import { NodeEvents } from "../src/hosts/NodeEvents";
+import { NodeStreamState } from "../src/hosts/NodeStreamState";
 import type { Instances } from "../src/instances/types";
 import { newNodeBus } from "./nodebus";
 import { testNodeApp, testInstanceApi } from "./wiring";
@@ -32,7 +32,7 @@ afterEach(() => {
 
 function node() {
   const active: boolean[] = [];
-  const events = new NodeEvents(newNodeBus());
+  const events = new NodeStreamState(newNodeBus());
   const app = testNodeApp({
     cfg,
     instances,

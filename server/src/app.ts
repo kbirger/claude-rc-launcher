@@ -16,7 +16,7 @@ import { auditNodeWrites, requireJsonWrites } from "./hosts/api/handlers/nodegua
 import { auditedRename } from "./hosts/api/handlers/rename";
 import type { HostClient } from "./hosts/client";
 import type { HostRegistry } from "./hosts/HostRegistry";
-import type { NodeEvents } from "./hosts/NodeEvents";
+import type { NodeStreamState } from "./hosts/NodeStreamState";
 import type { Instances, NodeInstanceFeed } from "./instances";
 import { cloneApi } from "./instances/api/clone";
 import { foldersApi } from "./instances/api/folders";
@@ -148,7 +148,10 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
 }
 
 /** The event stream of a node, when it has events. */
-function mountNodeEvents(api: Hono, deps: { events?: NodeEvents; keepaliveMs?: number; sudo?: SudoNodeOptions }): void {
+function mountNodeEvents(
+  api: Hono,
+  deps: { events?: NodeStreamState; keepaliveMs?: number; sudo?: SudoNodeOptions },
+): void {
   const { events, keepaliveMs, sudo } = deps;
   if (!events) return;
   const hubStream = sudo ? { hubStream: () => sudo.broker.hubStream() } : {};
@@ -158,7 +161,7 @@ function mountNodeEvents(api: Hono, deps: { events?: NodeEvents; keepaliveMs?: n
 /** What the API of a node works on. dependency-injection/node.ts makes each part. */
 export interface NodeAppParts {
   auth: MiddlewareHandler;
-  events?: NodeEvents;
+  events?: NodeStreamState;
   keepaliveMs?: number;
   sshNode: NodeSshPart;
   /** Mounts the routes under `/ssh`. */

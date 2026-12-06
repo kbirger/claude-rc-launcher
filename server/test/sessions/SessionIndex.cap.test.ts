@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { Config, HostConfig } from "../../src/config/parse";
 import { createHostClient } from "../../src/hosts/client";
 import type { HostEntry } from "../../src/hosts/HostRegistry";
-import { NodeEvents } from "../../src/hosts/NodeEvents";
+import { NodeStreamState } from "../../src/hosts/NodeStreamState";
 import type { Instances } from "../../src/instances/types";
 import type { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { SessionsPayload } from "../../src/sessions/SessionIndex";
@@ -47,7 +47,7 @@ describe("a node with a session list over the SSE cap", () => {
       instance: () => ({ list: () => Promise.resolve(summaries) }),
       readLive: () => Promise.resolve(new Map()),
     } as unknown as SessionCatalog;
-    const events = new NodeEvents(newNodeBus());
+    const events = new NodeStreamState(newNodeBus());
     const source = { start: () => {}, stop: () => {}, setActive: () => {} };
     const app = testNodeApp({
       sshUsable: () => Promise.resolve(true),

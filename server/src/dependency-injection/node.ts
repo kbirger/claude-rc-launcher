@@ -2,7 +2,7 @@ import type { Hono, MiddlewareHandler } from "hono";
 import { createNodeApp } from "../app";
 import { nodeAuth } from "../auth/node";
 import type { Config, NodeConfig } from "../config/parse";
-import { NodeEvents } from "../hosts/NodeEvents";
+import { NodeStreamState } from "../hosts/NodeStreamState";
 import type { NodeTopics } from "../hosts/nodeTopics";
 import { ensureNodeCert } from "../hosts/tls";
 import type { DirOwner, Instances } from "../instances";
@@ -28,7 +28,7 @@ export interface NodeDeps<Backend extends Instances = Instances> {
   /** The parts that differ by operating system. The entry point of the platform builds it. */
   driver: PlatformDriver<Backend>;
   limits?: ServeLimits;
-  events?: NodeEvents;
+  events?: NodeStreamState;
   /**
    * The top folder for the SSH sockets and grant files. Default: `/run/claude-rc-ssh` on Linux, and the `ssh` folder in
    * the data folder on Windows. Tests give a temporary folder.
@@ -57,14 +57,16 @@ export type NodeSshPart = Pick<NodeSsh, "instances" | "sshUsable" | "ssh" | "sud
   sshManaged?: NodeSsh["sshManaged"];
 };
 
-type NodeLifecycle = Lifecycle<"sessionIndex" | "instanceFeed" | "processWatches" | "ssh" | "daemonRefresh">;
+type NodeLifecycle = Lifecycle<
+  "sessionIndex" | "instanceFeed" | "processWatches" | "ssh" | "daemonRefresh" | "streamState"
+>;
 
 export interface NodeParts extends SessionsParts, NodeInstancesParts {
   app: Hono;
   lifecycle: NodeLifecycle;
   /** The instance backend of the driver. */
   instances: Instances;
-  events: NodeEvents | undefined;
+  events: NodeStreamState | undefined;
   sshNode: NodeSshPart;
   /** One updater for the process: it holds the lock that refuses a second update while one runs. */
   update: Updater | undefined;
@@ -106,7 +108,7 @@ export async function loadNode(cfg: Config, deps: NodeDeps): Promise<LoadedNode>
 }
 
 /** The SSH routes, the managed target routes and the SSH link of each instance that opted in. */
-function createNodeSsh({ cfg, deps }: LoadedNode, instances: Instances, events: NodeEvents | undefined): NodeSsh {
+function createNodeSsh({ cfg, deps }: LoadedNode, instances: Instances, events: NodeStreamState | undefined): NodeSsh {
   return deps.driver.ssh({
     cfg,
     instances,
@@ -133,7 +135,11 @@ type DriverParts = Pick<
 function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverParts {
   const { driver } = loaded.deps;
   const instances = replaced(replace, "instances", () => driver.instances());
-  const events = replaced(replace, "events", () => loaded.deps.events ?? new NodeEvents(new MessageBus<NodeTopics>()));
+  const events = replaced(
+    replace,
+    "events",
+    () => loaded.deps.events ?? new NodeStreamState(new MessageBus<NodeTopics>()),
+  );
 
   return {
     instances,
@@ -147,10 +153,14 @@ function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverPar
   };
 }
 
-type Started = Pick<NodeParts, "instances" | "sessionIndex" | "instanceFeed" | "processWatches" | "sshNode">;
+type Started = Pick<NodeParts, "instances" | "sessionIndex" | "instanceFeed" | "processWatches" | "sshNode" | "events">;
 
-/** The node keeps its index and its feed running. The process watches and the SSH part have a stop. */
-function nodeLifecycle({ instances, sessionIndex, instanceFeed, processWatches, sshNode }: Started): NodeLifecycle {
+/**
+ * The node keeps its index and its feed running. The process watches and the SSH part have a stop. The state of the
+ * node stream stops following the bus last.
+ */
+function nodeLifecycle(parts: Started): NodeLifecycle {
+  const { instances, sessionIndex, instanceFeed, processWatches, sshNode, events } = parts;
   let daemonRefresh: Promise<unknown> = Promise.resolve();
 
   return new Lifecycle({
@@ -177,9 +187,14 @@ function nodeLifecycle({ instances, sessionIndex, instanceFeed, processWatches, 
           daemonRefresh = refreshDaemonUnits(instances);
         },
       },
+      streamState: {
+        stop: () => {
+          events?.stop();
+        },
+      },
     },
     startOrder: ["sessionIndex", "instanceFeed", "ssh", "daemonRefresh"],
-    stopOrder: ["processWatches", "ssh"],
+    stopOrder: ["processWatches", "ssh", "streamState"],
   });
 }
 

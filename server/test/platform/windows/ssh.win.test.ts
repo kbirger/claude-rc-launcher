@@ -8,7 +8,7 @@ import { sshRequest, sshTargets } from "../../../../cli/src/sshcmd";
 import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
-import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
 import type { Instance, Instances } from "../../../src/instances/types";
 import { currentUserSid, sshPipes } from "../../../src/platform/windows/pipe";
 import { createWindowsSsh } from "../../../src/platform/windows/ssh";
