@@ -53,6 +53,7 @@ function setup(options: { result?: { ok: true } | { ok: false; error: string }; 
     },
   ];
   const service = {
+    listen: () => () => {},
     list: () => pending,
     link: (id: string) => options.links?.[id],
     deny: (id: string, by: string) => {

@@ -5,13 +5,13 @@ import { onError } from "../fallbacks";
 import { hostAddressOf } from "../hosts/address";
 import type { HostClient } from "../hosts/client";
 import type { HostRegistry } from "../hosts/HostRegistry";
+import { hostScoped } from "../hosts/hubTopics";
+import type { HubBus } from "../hosts/hubTopics";
 import type { NodeInstanceLister } from "../hosts/NodeInstanceLister";
-import type { NodeBus, NodeTopics } from "../hosts/nodeTopics";
 import type { Instances } from "../instances";
 import type { PushService } from "../push/PushService";
 import { logToken } from "../roles";
 import { LOCAL_HOST } from "../shared/hostid";
-import { MessageBus } from "../shared/MessageBus";
 import { sshApi } from "../ssh/api/hub";
 import type { LocalSsh } from "../ssh/api/local";
 import { UnlockParser } from "../ssh/api/UnlockParser";
@@ -41,29 +41,27 @@ export function sshHostClient(
 
 /** The host `local` has the SSH wiring of a node, in this process: no network and no node authentication in between. */
 export interface LocalSshParts {
-  /** The bus of the SSH wiring of `local`. */
-  localEvents: NodeBus;
   localSsh: Pick<LocalSsh, "instances" | "sshUsable" | "client" | "sudo" | "start" | "stop">;
 }
 
 export function localSshParts(
-  { cfg, deps, instances }: { cfg: Config; deps: HubDeps; instances: Instances },
+  { cfg, deps, instances, bus }: { cfg: Config; deps: HubDeps; instances: Instances; bus: HubBus },
   replace: Partial<LocalSshParts> = {},
 ): LocalSshParts {
-  const localEvents = replaced(replace, "localEvents", () => new MessageBus<NodeTopics>());
   const ssh = replaced(replace, "localSsh", () =>
     localSsh({
       nodeSsh: deps.driver.ssh,
       cfg,
       instances,
-      events: localEvents,
+      // The brokers of `local` publish on the hub bus as a node stream does, with the host `local`.
+      events: hostScoped(bus, LOCAL_HOST),
       ...(deps.sshDir ? { dir: deps.sshDir } : {}),
       ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
       onError,
     }),
   );
 
-  return { localEvents, localSsh: ssh };
+  return { localSsh: ssh };
 }
 
 /** What the SSH and sudo services need to find an instance by id, and to reach the host `local`. */
@@ -83,20 +81,6 @@ export interface HubSsh {
   /** True when the hub host `local` has SSH wiring. Without it `local` is not a host of the SSH routes. */
   local?: boolean;
   stop: () => void;
-}
-
-/** The events of the local broker go straight to the service, as the events of a node stream do (`type` is the name). */
-function forwardLocalSshEvents({ localSsh, localEvents }: LocalSshParts, service: SshService): () => void {
-  if (!localSsh.client) return () => {};
-
-  const subscription = localEvents.all().subscribe(({ name, value }) => {
-    if (name === "ssh.request" || name === "ssh.sign" || name === "ssh.instance-off")
-      service.onNodeEvent(LOCAL_HOST, name, value);
-  });
-
-  return () => {
-    subscription.unsubscribe();
-  };
 }
 
 /** The pushes of the SSH service: a maintenance grant, and a request that waits for approval. */
@@ -176,7 +160,6 @@ export function createHubSsh(wiring: ServiceWiring): HubSsh {
     ...sshNotifiers(push, grants, lister),
   });
   hook.service = service;
-  const offLocalEvents = forwardLocalSshEvents(wiring, service);
 
   return {
     service,
@@ -187,7 +170,6 @@ export function createHubSsh(wiring: ServiceWiring): HubSsh {
     stop: () => {
       // The grant store holds unlocked keys: end every grant, so that the keys are destroyed.
       grants.endWhere(() => true, "hub-restart");
-      offLocalEvents();
     },
   };
 }

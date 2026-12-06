@@ -47,6 +47,7 @@ test("the session index and the instance feeds start the given poll source", () 
       presence: { list: () => [], onChange: () => () => {} },
       instances,
       background,
+      sink: { publish: () => {} },
     },
     { instanceSource: fakeSource(started, "hub") },
   ).start();

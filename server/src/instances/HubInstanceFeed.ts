@@ -22,12 +22,9 @@ export class HubInstanceFeed {
     this.store = options.store;
     this.index = options.index;
     this.viewers = options.viewers;
-    this.index.subscribe((event) => {
-      this.store.set("local", event);
-    });
   }
 
-  /** Starts to read the local instances. The subscription of the constructor comes before it. */
+  /** Starts to read the local instances. The list comes back on the hub bus as `node.instances` of `local`. */
   start(): void {
     this.index.start();
   }

@@ -8,9 +8,9 @@ import type { PeerResolver } from "../auth/proxy";
 import { userNameOf } from "../auth/user";
 import type { Config, HostConfig } from "../config/parse";
 import { HostRegistry } from "../hosts/HostRegistry";
+import { hostScoped } from "../hosts/hubTopics";
 import type { HubBus, HubTopics } from "../hosts/hubTopics";
 import { NodeInstanceLister } from "../hosts/NodeInstanceLister";
-import type { NodeBus, NodeTopics } from "../hosts/nodeTopics";
 import type { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
 import { PresenceBroadcaster } from "../hosts/PresenceBroadcaster";
 import type { HubInstanceFeed, DirOwner, Instances } from "../instances";
@@ -199,10 +199,7 @@ function driverParts({ cfg, deps }: LoadedHub, replace: Partial<HubParts>): Driv
 type ListParts = SessionsParts &
   Pick<HubParts, "presence" | "sessionsStore" | "background" | "instanceFeed" | "beatLoop" | "processTrees">;
 
-/**
- * The process trees of the browsers. They beat the local watches, and the local watches send to them, so the caller
- * binds that second direction by closure.
- */
+/** The process trees of the browsers. They beat the local watches. The samples come back on the hub bus. */
 function treeHub(
   { deps, hosts }: LoadedHub,
   made: { presence: PresenceSource; local: SessionsParts["processWatches"] },
@@ -213,23 +210,10 @@ function treeHub(
   return replaced(replace, "processTrees", () => new ProcessTreeHub({ registry: hosts, ...made, ...timers }));
 }
 
-/** The lists of the hub's own index and process watches go straight to the store and the process trees. */
-function localListBus(store: SessionsStore, local: { trees?: ProcessTreeHub }): NodeBus {
-  const bus = new MessageBus<NodeTopics>();
-  bus.subscribe("sessions", (payload) => {
-    store.set(LOCAL_HOST, payload);
-  });
-  bus.subscribe("processes", (payload) => {
-    local.trees?.set(LOCAL_HOST, payload);
-  });
-
-  return bus;
-}
-
 /** One catalog, one index and one store for the whole hub, the instance feed and the beat loop. Nothing is started. */
 function listParts(
   loaded: LoadedHub,
-  made: { instances: Instances; processReader: ProcessReader; presence: PresenceSource | undefined },
+  made: { instances: Instances; processReader: ProcessReader; presence: PresenceSource | undefined; bus: HubBus },
   replace: Partial<HubParts>,
 ): ListParts {
   const { cfg, deps, hosts } = loaded;
@@ -240,14 +224,14 @@ function listParts(
     "sessionsStore",
     () => new SessionsStore({ localName: cfg.name, registry: hosts, presence: seen }),
   );
-  // Set below, before any beat can make the local watches send.
-  const local: { trees?: ProcessTreeHub } = {};
+  // The hub's own index, process watches and instance index publish on the hub bus with the host `local`.
+  const localSink = hostScoped(made.bus, LOCAL_HOST);
   const sessions = sessionsParts(
     {
       cfg,
       instances,
       processReader: made.processReader,
-      sink: localListBus(sessionsStore, local),
+      sink: localSink,
       ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
     },
     replace,
@@ -260,6 +244,7 @@ function listParts(
       presence: seen,
       instances,
       background,
+      sink: localSink,
       ...(deps.feedTimers ? { timers: deps.feedTimers } : {}),
     }),
   );
@@ -270,7 +255,6 @@ function listParts(
   );
 
   const processTrees = treeHub(loaded, { presence: seen, local: sessions.processWatches }, replace);
-  local.trees = processTrees;
 
   return { ...sessions, presence, sessionsStore, background, instanceFeed, beatLoop, processTrees };
 }
@@ -278,10 +262,14 @@ function listParts(
 type ServiceParts = LocalSshParts & PushParts & Pick<HubParts, "hubSsh" | "hubSudo">;
 
 /** Push, the SSH of the host `local`, SSH delegation and sudo approval. */
-function serviceParts(loaded: LoadedHub, instances: Instances, replace: Partial<HubParts>): ServiceParts {
+function serviceParts(
+  loaded: LoadedHub,
+  made: { instances: Instances; bus: HubBus },
+  replace: Partial<HubParts>,
+): ServiceParts {
   const { cfg, deps, hosts } = loaded;
   const { push } = pushParts(cfg, replace);
-  const local = localSshParts({ cfg, deps, instances }, replace);
+  const local = localSshParts({ cfg, deps, ...made }, replace);
   const lister = new NodeInstanceLister(hosts, () => local.localSsh.instances.list());
   const wiring = push && { cfg, hosts, push, lister, ...local };
 
@@ -297,22 +285,18 @@ type WatcherParts = Pick<HubParts, "watchers" | "offRecord" | "offBus">;
 
 type WatcherInput = ListParts & ServiceParts & UpdatesParts & { bus: HubBus; publish: (presence: Presence) => void };
 
-/** The consumers of what the nodes report listen on the bus, when the hub has node watchers. */
-function busConsumers(parts: WatcherInput, watching: boolean): () => void {
+/** The consumers of what the nodes and the hub's own parts report listen on the bus. */
+function busConsumers(parts: WatcherInput): () => void {
   const { bus, hubSsh, hubSudo, sessionsStore, instanceFeed, processTrees, writeStep, publish } = parts;
-
-  const off =
-    watching && hubSsh && hubSudo
-      ? listenHubConsumers(bus, {
-          writeStep,
-          publish,
-          store: sessionsStore,
-          feed: instanceFeed,
-          trees: processTrees,
-          ssh: hubSsh.service,
-          sudo: hubSudo.service,
-        })
-      : () => {};
+  const off = listenHubConsumers(bus, {
+    writeStep,
+    publish,
+    store: sessionsStore,
+    feed: instanceFeed,
+    trees: processTrees,
+    ssh: hubSsh?.service,
+    sudo: hubSudo?.service,
+  });
 
   return () => {
     off();
@@ -334,7 +318,7 @@ function watcherParts(
   const offRecord = replaced(replace, "offRecord", () =>
     record && watchers ? endRestartingOnSettle(record, watchers) : () => {},
   );
-  const offBus = replaced(replace, "offBus", () => busConsumers(parts, watchers !== undefined));
+  const offBus = replaced(replace, "offBus", () => busConsumers(parts));
 
   return { watchers, offRecord, offBus };
 }
@@ -542,10 +526,10 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
   const presence = replaced(replace, "presence", () => broadcaster);
   const lists = listParts(
     loaded,
-    { instances: driven.instances, processReader: driven.processReader, presence },
+    { instances: driven.instances, processReader: driven.processReader, presence, bus },
     replace,
   );
-  const services = serviceParts(loaded, driven.instances, replace);
+  const services = serviceParts(loaded, { instances: driven.instances, bus }, replace);
   const updates = updatesParts(
     {
       driver: deps.driver,
@@ -556,6 +540,7 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
       history,
       probeTimeoutMs: deps.probeTimeoutMs,
       keepaliveMs: deps.keepaliveMs,
+      localSink: hostScoped(bus, LOCAL_HOST),
     },
     replace,
   );
