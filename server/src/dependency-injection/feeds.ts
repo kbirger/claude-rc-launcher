@@ -34,11 +34,15 @@ export interface IndexDeps {
   background: BackgroundLookup;
 }
 
-function indexFor({ instances, background }: IndexDeps, replace: Partial<FeedParts>): FeedParts["instanceIndex"] {
+/** The index of the local instances. It publishes each list on `sink`. */
+function indexFor(
+  { instances, background, sink }: IndexDeps & { sink: NodeEventSink },
+  replace: Partial<FeedParts>,
+): FeedParts["instanceIndex"] {
   return replaced(replace, "instanceIndex", () => {
     const source = replaced(replace, "instanceSource", () => instanceChangeSource());
 
-    return new InstanceIndex({ instances, background, source });
+    return new InstanceIndex({ instances, background, source, sink });
   });
 }
 
@@ -46,8 +50,8 @@ export interface HubFeedDeps extends IndexDeps {
   localName: string;
   registry: HostList;
   presence: { list(): Presence[] };
-  /** Gives the changes of the registry and of the presence. */
-  bus: Pick<HubBus, "subscribe">;
+  /** Gives the changes of the registry and of the presence, and gets the changes of the store. */
+  bus: Pick<HubBus, "subscribe" | "publish">;
   /** Where the list of the hub's own instances goes: the hub bus, as the host `local`. */
   sink: NodeEventSink;
   timers?: Timers;
@@ -75,11 +79,6 @@ export function hubInstanceFeed(deps: HubFeedDeps, replace: Partial<HubFeedParts
     }),
   );
 
-  // The hub's own list goes on the hub bus with the host `local`, as a node list does.
-  index.subscribe(({ type: _type, ...payload }) => {
-    deps.sink.publish("instances", payload);
-  });
-
   return new HubInstanceFeed({ store, index, viewers });
 }
 
@@ -90,8 +89,9 @@ export interface NodeFeedDeps extends IndexDeps {
 
 /** The instance feed of a node. It is not started. */
 export function nodeInstanceFeed(deps: NodeFeedDeps, replace: Partial<FeedParts> = {}): NodeInstanceFeed {
-  const index = indexFor(deps, replace);
+  // The node pushes its list to its hubs: the index publishes on the node bus.
+  const index = indexFor({ ...deps, sink: deps.events }, replace);
   const watch = new WatchFlag({ target: index, ...(deps.timers ? { timers: deps.timers } : {}) });
 
-  return new NodeInstanceFeed({ index, watch, events: deps.events });
+  return new NodeInstanceFeed({ index, watch });
 }

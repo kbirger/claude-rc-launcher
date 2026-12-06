@@ -45,7 +45,7 @@ function fakeStore() {
   return {
     answer: () => answer,
     setAnswer: (next: typeof answer) => void (answer = next),
-    subscribe: (fn: (change: StoreChange) => void) => (subs.add(fn), () => void subs.delete(fn)),
+    changes: (fn: (change: StoreChange) => void) => (subs.add(fn), () => void subs.delete(fn)),
     emit: (change: StoreChange) => {
       subs.forEach((subscriber) => {
         subscriber(change);

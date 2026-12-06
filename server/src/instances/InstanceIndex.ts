@@ -2,6 +2,7 @@
  * The instance list of one node, with memory, read again while somebody watches. It tells its listeners only about a
  * change: any field, or a memory move that is large enough. The pattern is the one of SessionIndex.
  */
+import type { NodeEventSink } from "../hosts";
 import { memoryMoved } from "../shared/memorystep";
 import { realTimers } from "../shared/PollSource";
 import type { ChangeSource, Timers, Trigger } from "../shared/PollSource";
@@ -38,7 +39,6 @@ export class InstanceIndex {
   private readonly now: () => number;
   private readonly combineMs: number;
   private readonly log: (message: string) => void;
-  private readonly listeners = new Set<(event: InstancesEvent) => void>();
   private running: Promise<void> | undefined;
   private dirty = false;
   private last: InstancesEvent | undefined;
@@ -54,6 +54,8 @@ export class InstanceIndex {
       now?: () => number;
       combineMs?: number;
       log?: (message: string) => void;
+      /** Where the index publishes each list: the node bus, or the hub bus as the host `local`. Without it, nowhere. */
+      sink?: NodeEventSink;
     },
   ) {
     this.timers = o.timers ?? realTimers;
@@ -110,11 +112,6 @@ export class InstanceIndex {
     this.source.setActive(active);
   }
 
-  subscribe(fn: (event: InstancesEvent) => void): () => void {
-    this.listeners.add(fn);
-    return () => void this.listeners.delete(fn);
-  }
-
   /** The last emitted event. */
   latest(): InstancesEvent | undefined {
     return this.last;
@@ -160,13 +157,7 @@ export class InstanceIndex {
   private emit(event: InstancesEvent): void {
     this.last = event;
     this.lastEmitAt = this.now();
-
-    for (const fn of this.listeners) {
-      try {
-        fn(event);
-      } catch (caught) {
-        this.log(`instances listener failed: ${caught instanceof Error ? caught.message : String(caught)}`);
-      }
-    }
+    const { type: _type, ...payload } = event;
+    this.o.sink?.publish("instances", payload);
   }
 }

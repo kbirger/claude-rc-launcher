@@ -6,11 +6,11 @@
 import type { Context } from "hono";
 import type { Timers } from "../../../shared/PollSource";
 import { StoreStream } from "../../../shared/StoreStream";
-import type { Viewers } from "../../../shared/StoreStream";
-import type { HostPart, SessionsStore } from "../../SessionsStore";
+import type { StreamedStore, Viewers } from "../../../shared/StoreStream";
+import type { HostPart } from "../../SessionsStore";
 
 export function sessionsStream(options: {
-  store: Pick<SessionsStore, "answer" | "subscribe">;
+  store: StreamedStore<HostPart>;
   viewers: Viewers;
   keepaliveMs?: number;
   timers?: Timers;

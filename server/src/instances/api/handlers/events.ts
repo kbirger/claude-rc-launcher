@@ -2,11 +2,11 @@
 import type { Context } from "hono";
 import type { Timers } from "../../../shared/PollSource";
 import { StoreStream } from "../../../shared/StoreStream";
-import type { Viewers } from "../../../shared/StoreStream";
-import type { InstanceHostPart, InstancesStore } from "../../InstancesStore";
+import type { StreamedStore, Viewers } from "../../../shared/StoreStream";
+import type { InstanceHostPart } from "../../InstancesStore";
 
 export function instancesEvents(options: {
-  store: Pick<InstancesStore, "answer" | "subscribe">;
+  store: StreamedStore<InstanceHostPart>;
   viewers: Viewers;
   keepaliveMs?: number;
   timers?: Timers;

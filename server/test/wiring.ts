@@ -291,16 +291,6 @@ function testReplacements(options: HubAppDeps): Partial<HubParts> {
   };
 }
 
-/** A given index with a store built by the wiring: the test cannot feed it, so feed it here, with what it already sent. */
-function feedGivenIndex({ sessionIndex, sessionsStore }: HubAppDeps, store: SessionsStore): void {
-  if (!sessionIndex || sessionsStore) return;
-  sessionIndex.subscribe((event) => {
-    store.set("local", event);
-  });
-  const last = sessionIndex.latest();
-  if (last) store.set("local", last);
-}
-
 /** The API of a test hub. It starts the session index and the instance feed that it built. */
 export function testHubApp(options: HubAppDeps): Hono {
   const { cfg, dirOwner, updates, history, updateLog, watchTimers } = options;
@@ -326,7 +316,6 @@ export function testHubApp(options: HubAppDeps): Hono {
     },
   };
   const parts = assembleHub(loaded, testReplacements(options));
-  feedGivenIndex(options, parts.sessionsStore);
   if (!options.sessionIndex) parts.sessionIndex.start();
   if (!options.instanceFeed) parts.instanceFeed.start();
 

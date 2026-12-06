@@ -6,7 +6,7 @@ import type { InstancesStore } from "./InstancesStore";
 import type { FeedIndex } from "./NodeInstanceFeed";
 
 /** The store of the instance lists, as the hub feed and its browser stream use it. */
-export type FeedStore = Pick<InstancesStore, "set" | "stop" | "answer" | "subscribe">;
+export type FeedStore = Pick<InstancesStore, "set" | "stop" | "answer">;
 
 /**
  * The instance lists that the hub shows: the store of all hosts, the index of the hub's own instances, and the heartbeat

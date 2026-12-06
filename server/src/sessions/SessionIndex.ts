@@ -5,6 +5,7 @@
  * emits a full `sessions` event if the list changed. Events are combined: at most one in each combine window.
  * `get()` answers the node route with the last result and does not change the scan rate. See docs/session-files.md.
  */
+import type { NodeEventSink } from "../hosts";
 import type { Instance, Instances } from "../instances";
 import { HttpError } from "../shared/HttpError";
 import { memoryMoved } from "../shared/memorystep";
@@ -96,6 +97,8 @@ export interface SessionIndexOptions {
   timers?: Timers;
   now?: () => number;
   log?: (message: string) => void;
+  /** Where the index publishes each list: the node bus, or the hub bus as the host `local`. Without it, nowhere. */
+  sink?: NodeEventSink;
 }
 
 interface Copy {
@@ -139,7 +142,6 @@ export class SessionIndex {
   private readonly source: ChangeSource;
   private readonly now: () => number;
   private readonly log: (message: string) => void;
-  private readonly listeners = new Set<(e: SessionsEvent) => void>();
   private copy: Copy | undefined;
   private running: Promise<void> | undefined;
   private dirty = false;
@@ -211,11 +213,6 @@ export class SessionIndex {
   setActive(active: boolean): void {
     this.active = active;
     this.source.setActive(active);
-  }
-
-  subscribe(fn: (e: SessionsEvent) => void): () => void {
-    this.listeners.add(fn);
-    return () => void this.listeners.delete(fn);
   }
 
   /** The last emitted event. */
@@ -362,14 +359,8 @@ export class SessionIndex {
   private emit(event: SessionsEvent): void {
     this.last = event;
     this.lastEmitAt = this.now();
-
-    for (const fn of this.listeners) {
-      try {
-        fn(event);
-      } catch (err) {
-        this.log(`sessions listener failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
+    const { type: _type, ...payload } = event;
+    this.o.sink?.publish("sessions", payload);
   }
 
   private clearCombine(): void {

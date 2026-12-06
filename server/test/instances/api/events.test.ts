@@ -11,7 +11,7 @@ test("the stream sends a snapshot, then a host event, and releases the viewer at
   app.get(
     "/",
     instancesEvents({
-      store: { answer: () => ({ hosts: [] }), subscribe: (fn) => ((emit = fn), () => {}) },
+      store: { answer: () => ({ hosts: [] }), changes: (fn) => ((emit = fn), () => {}) },
       viewers: {
         opened: () => {
           viewers.open++;

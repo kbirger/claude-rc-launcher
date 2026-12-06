@@ -14,7 +14,7 @@ import { NodeInstanceLister } from "../hosts/NodeInstanceLister";
 import type { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
 import { PresenceList } from "../hosts/PresenceList";
 import { PresenceLog } from "../hosts/PresenceLog";
-import type { HubInstanceFeed, DirOwner, Instances } from "../instances";
+import type { HubInstanceFeed, DirOwner, InstanceStoreChange, Instances } from "../instances";
 import { instancesEvents } from "../instances/api/handlers/events";
 import type { Cloner } from "../instances/cloner";
 import { refreshDaemonUnits } from "../instances/daemonrefresh";
@@ -29,6 +29,7 @@ import { createBeatLoop } from "../sessions/beat";
 import type { BeatLoop } from "../sessions/beat";
 import { ProcessTreeHub } from "../sessions/ProcessTreeHub";
 import { SessionsStore } from "../sessions/SessionsStore";
+import type { StoreChange } from "../sessions/SessionsStore";
 import { LOCAL_HOST } from "../shared/hostid";
 import { Lifecycle } from "../shared/Lifecycle";
 import { MessageBus } from "../shared/MessageBus";
@@ -483,8 +484,17 @@ function hubForwarding(loaded: LoadedHub, parts: Assembled) {
 /** Mounts the routes of a hub on the parts that were made for it. */
 function hubApp(loaded: LoadedHub, parts: Assembled): Hono {
   const { cfg, deps, hosts, record, history, updateLog } = loaded;
-  const { cli, sessionsStore: store, beatLoop, instanceFeed, hubSsh } = parts;
+  const { cli, sessionsStore, beatLoop, instanceFeed, hubSsh, bus } = parts;
   const keepalive = deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {};
+  // Each stream reads the answer of its store and takes the changes of the store from the hub bus.
+  const sessions = {
+    answer: () => sessionsStore.answer(),
+    changes: (listener: (change: StoreChange) => void) => bus.subscribe("sessions.change", listener),
+  };
+  const instances = {
+    answer: () => instanceFeed.store.answer(),
+    changes: (listener: (change: InstanceStoreChange) => void) => bus.subscribe("instances.change", listener),
+  };
 
   return createApp({
     ...parts,
@@ -496,8 +506,8 @@ function hubApp(loaded: LoadedHub, parts: Assembled): Hono {
     forwarding: hubForwarding(loaded, parts),
     hostAdmin: cli && hostAdminRouter({ registry: hosts, makeClient: cli.makeClient }),
     // While a sessions stream is open, the beat loop tells every node, and the local index, that somebody watches.
-    sessionsEvents: sessionsStream({ store, viewers: beatLoop, ...keepalive }),
-    instancesEvents: instancesEvents({ store: instanceFeed.store, viewers: instanceFeed.viewers, ...keepalive }),
+    sessionsEvents: sessionsStream({ store: sessions, viewers: beatLoop, ...keepalive }),
+    instancesEvents: instancesEvents({ store: instances, viewers: instanceFeed.viewers, ...keepalive }),
     ssh: hubSsh && sshHubRouter({ ssh: hubSsh, registry: hosts, user: userNameOf }),
     sudo: parts.hubSudo?.service,
     processTreeEvents: processTreeRoute({ trees: parts.processTrees, hosts, ...keepalive }),

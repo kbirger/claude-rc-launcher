@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { InstancesEvent } from "../../src/instances/InstanceIndex";
 import { listWithMemory } from "../../src/instances/memorylist";
 import type { Instance, Instances } from "../../src/instances/types";
+import { newNodeBus, onNodeEvent } from "../nodebus";
 import { testInstanceIndex } from "../wiring";
 
 const MIB = 1024 * 1024;
@@ -23,7 +24,10 @@ function fake() {
 function setup(clock = { now: 1000 }) {
   const made = fake();
   const events: InstancesEvent[] = [];
+  const bus = newNodeBus();
+  onNodeEvent(bus, (event) => events.push(event as InstancesEvent));
   const index = testInstanceIndex({
+    sink: bus,
     instances: made.instances,
     background: none,
     combineMs: 0,
@@ -31,7 +35,6 @@ function setup(clock = { now: 1000 }) {
     log: () => {},
     source: { start: () => {}, stop: () => {}, setActive: () => {} },
   });
-  index.subscribe((event) => events.push(event));
   index.start();
 
   const scan = async () => {

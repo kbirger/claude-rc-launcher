@@ -85,11 +85,8 @@ export function sessionsParts(
       catalog,
       memory: sessionMemory,
       source: replaced(replace, "sessionSource", () => source ?? new PollSource({})),
+      ...(sink ? { sink } : {}),
     });
-    if (sink)
-      index.subscribe(({ type: _type, ...payload }) => {
-        sink.publish("sessions", payload);
-      });
 
     return index;
   });

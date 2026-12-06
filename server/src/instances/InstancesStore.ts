@@ -48,7 +48,7 @@ function downPart(host: { id: string; name: string }, presence: Presence[]): Ins
 
 export class InstancesStore {
   private readonly lists = new Map<string, InstancesPayload | "unsupported">();
-  private readonly subs = new Set<(change: InstanceStoreChange) => void>();
+  private stopped = false;
   private readonly offs: (() => void)[] = [];
 
   /** `bus` gives the changes of the registry and of the presence. */
@@ -57,7 +57,7 @@ export class InstancesStore {
       localName: string;
       registry: Registry;
       presence: PresenceSource;
-      bus: Pick<HubBus, "subscribe">;
+      bus: Pick<HubBus, "subscribe" | "publish">;
     },
   ) {
     this.offs.push(
@@ -94,31 +94,19 @@ export class InstancesStore {
     };
   }
 
-  subscribe(fn: (change: InstanceStoreChange) => void): () => void {
-    this.subs.add(fn);
-    return () => void this.subs.delete(fn);
-  }
-
   stop(): void {
     for (const off of this.offs.splice(0)) off();
-    this.subs.clear();
+    this.stopped = true;
   }
 
   private emitHost(id: string, item?: Presence): void {
-    if (this.subs.size === 0) return;
     const name = id === LOCAL ? this.o.localName : this.o.registry.get(id)?.host.name;
     if (name === undefined) return;
     this.emit({ type: "host", part: this.partOf({ id, name }, item ? [item] : this.o.presence.list()) });
   }
 
   private emit(change: InstanceStoreChange): void {
-    for (const fn of [...this.subs]) {
-      try {
-        fn(change);
-      } catch {
-        // one bad listener must not stop the others
-      }
-    }
+    if (!this.stopped) this.o.bus.publish("instances.change", change);
   }
 
   private partOf(host: { id: string; name: string }, presence: Presence[]): InstanceHostPart {

@@ -23,7 +23,7 @@ function setup() {
     bus,
   });
   const changes: InstanceStoreChange[] = [];
-  store.subscribe((change) => changes.push(change));
+  bus.subscribe("instances.change", (change) => changes.push(change));
   const part = () => store.answer().hosts.find((item) => item.host.id === "pi");
 
   const setPresence = (status: Presence["status"]) => {
