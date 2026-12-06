@@ -1,0 +1,17 @@
+import type { MessageBus, TopicName } from "../shared/MessageBus";
+import type { NodeEvent } from "./NodeEvents";
+
+/**
+ * The topics of the bus of a node. Each `type` of a `NodeEvent` is a topic name, and the rest of the event is the value.
+ * The node stream (`GET /api/events`) writes each message with the topic as the SSE event name and the value as the data.
+ */
+export type NodeTopics = { [Event in NodeEvent as Event["type"]]: Omit<Event, "type"> };
+
+export type NodeTopicName = TopicName<NodeTopics>;
+
+export type NodeBus = MessageBus<NodeTopics>;
+
+/** Where a producer of node events publishes: the bus of a node, or the hub bus for one host (`hostScoped`). */
+export interface NodeEventSink {
+  publish<Name extends NodeTopicName>(name: Name, value: NodeTopics[Name]): void;
+}
