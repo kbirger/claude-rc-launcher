@@ -28,6 +28,7 @@
     "jose": "^6.2.19",
     "openid-client": "^6.9.1",
     "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
     "web-push": "^4.0.0"
   },
   "devDependencies": {

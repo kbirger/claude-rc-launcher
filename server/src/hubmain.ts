@@ -3,6 +3,7 @@ import { assembleHub, loadHub } from "./dependency-injection/hub";
 import type { HubDeps, HubParts, LoadedHub } from "./dependency-injection/hub";
 import { sudoEnabled } from "./dependency-injection/sudo";
 import { withLongUpdates } from "./serve";
+import { installRxErrorLog } from "./shared/rxErrors";
 import { stopServer } from "./shared/sse";
 
 export { buildHostClients, presenceLogger } from "./dependency-injection/hosts";
@@ -27,6 +28,9 @@ function announceListening(port: number | undefined, { cfg, hosts }: LoadedHub, 
 }
 
 export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: number; stop(): void }> {
+  installRxErrorLog((line) => {
+    console.error(line);
+  });
   if (cfg.mode !== "hub") throw new Error("startHub needs mode = hub");
   const loaded = await loadHub(cfg, deps);
   const parts = assembleHub(loaded);
