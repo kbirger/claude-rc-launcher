@@ -22,4 +22,4 @@ export type {
 } from "./updater";
 export { cutLine, MAX_AT } from "./UpdateLog";
 export type { UpdateLog } from "./UpdateLog";
-export type { UpdateRecord } from "./UpdateRecord";
+export type { UpdateEntry, UpdateRecord } from "./UpdateRecord";
