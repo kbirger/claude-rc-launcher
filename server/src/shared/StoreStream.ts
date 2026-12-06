@@ -10,7 +10,8 @@ import { sseResponse } from "./sse";
 
 export interface StreamedStore<Part> {
   answer(): unknown;
-  subscribe(fn: (change: { type: "host"; part: Part } | { type: "reset" }) => void): () => void;
+  /** Calls `listener` with each change of the store, from the hub bus. The result ends the subscription. */
+  changes(listener: (change: { type: "host"; part: Part } | { type: "reset" }) => void): () => void;
 }
 export interface Viewers {
   opened(): void;
@@ -73,7 +74,7 @@ export class StoreStream<Part> {
         console.log(`[${this.o.name}] stream opened (${this.open} open)`);
         this.o.viewers.opened();
         // Listen before reading the answer, so that a change in between is not lost (a duplicate is fine: the client replaces by host).
-        off = this.o.store.subscribe((change) => {
+        off = this.o.store.changes((change) => {
           change.type === "host" ? send("host", change.part) : send("snapshot", this.o.store.answer());
         });
 

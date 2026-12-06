@@ -87,6 +87,18 @@ Two owners do not share a lock or a queue unless they must guard the same thing.
 - Replace a dependency through a constructor or `replace`. Do not spy on a prototype or cast a partial object with `as never` when you can type the dependency narrowly.
 - The lint refuses a test that imports a builder of real parts or a real runner (`REAL_MACHINE` in `eslint.config.js`). It does not see an `import()` call, and its list is not complete. When you add a builder or a real runner, add it to the list.
 
+## Events
+
+Each process has one message bus (`shared/MessageBus.ts`, on RxJS). A node has a bus of `NodeTopics` (`hosts/nodeTopics.ts`). The hub has a bus of `HubTopics` (`hosts/hubTopics.ts`). The design is in `docs/superpowers/specs/2026-12-06-rx-message-bus-design.md`.
+
+- A class publishes and subscribes only through the bus of its process. Do not add a listener set or an `onChange` method to a class.
+- A new event type is a new key in `NodeTopics` (through the `NodeEvent` union) or in `HubOwnTopics`. The type of the value is part of the key.
+- A node topic is also an SSE event of the node stream (`GET /api/events`): its name is the event name and its value is the data. A new node topic therefore changes the wire format. The hub router (`hosts/StreamEventRouter.ts`) checks the data of a node before it publishes.
+- A producer of node events takes a `NodeEventSink`. On a node it gets the node bus. On the hub it gets `hostScoped(bus, LOCAL_HOST)`, so that the hub's own events take the same path as the events of a node.
+- A subscriber ends its subscription in `stop()` or through the function that its `listen(bus)` method returns.
+- A subscriber that throws does not stop the others. `installRxErrorLog` in `startHub`, `startNode` and `server/test/preload.ts` sends the error to the log.
+- In tests, `server/test/nodebus.ts` reads and writes a node bus as `NodeEvent` objects, and `server/test/hubbus.ts` gives a hub bus that counts the open subscriptions.
+
 ## File names
 
 - A file holds one main class. Name the file after the class, in PascalCase: `SshTargetService.ts` holds `SshTargetService`. A small type, an error type or an options type for that class can stay in the same file.

@@ -6,6 +6,7 @@ import type { SessionRow, SessionsEvent, SessionIndex, SessionIndexOptions } fro
 import { SessionMemory } from "../../src/sessions/SessionMemory";
 import type { ChangeSource, Trigger } from "../../src/shared/PollSource";
 import { fakeTimers } from "../faketimers";
+import { newNodeBus, onNodeEvent } from "../nodebus";
 import { defined, rejection } from "../support";
 import { testSessionIndex } from "../wiring";
 
@@ -114,7 +115,9 @@ function rig(
   } as unknown as SessionCatalog;
 
   const source = fakeSource();
+  const bus = newNodeBus();
   const index = testSessionIndex({
+    sink: bus,
     instances,
     catalog,
     source,
@@ -125,7 +128,7 @@ function rig(
     ...(options.maxSessionsBytes ? { maxSessionsBytes: options.maxSessionsBytes } : {}),
   });
   const events: SessionsEvent[] = [];
-  index.subscribe((event) => events.push(event));
+  onNodeEvent(bus, (event) => events.push(event as SessionsEvent));
 
   return {
     index,
@@ -460,14 +463,11 @@ describe("SessionIndex", () => {
     expect(harness.timers.pending()).toBe(0);
   });
 
-  test("subscribe returns an unsubscribe function", async () => {
+  test("a scan publishes sessions on the sink with the scan result", async () => {
     const harness = rig();
-    const got: SessionsEvent[] = [];
-    const off = harness.index.subscribe((event) => got.push(event));
-    off();
     harness.index.start();
     await settle();
-    expect(got).toEqual([]);
+    expect(harness.events.at(-1)).toEqual(defined(harness.index.latest()));
     expect(harness.events.length).toBe(1);
   });
 });

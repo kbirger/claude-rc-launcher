@@ -57,7 +57,7 @@ function downPart(host: { id: string; name: string }, presence: Presence[]): Hos
 
 export class SessionsStore {
   private readonly lists = new Map<string, SessionsPayload>();
-  private readonly subs = new Set<(c: StoreChange) => void>();
+  private stopped = false;
   private readonly offs: (() => void)[] = [];
 
   /** Reads no presence here: the hub builds the store before the watcher that fills presence exists. */
@@ -67,7 +67,7 @@ export class SessionsStore {
       registry: Pick<HostList, "list" | "get">;
       presence: PresenceSource;
       /** Gives the changes of the registry and of the presence. */
-      bus: Pick<HubBus, "subscribe">;
+      bus: Pick<HubBus, "subscribe" | "publish">;
     },
   ) {
     this.offs.push(
@@ -118,32 +118,20 @@ export class SessionsStore {
     return this.lists.get(host)?.available !== false;
   }
 
-  subscribe(fn: (c: StoreChange) => void): () => void {
-    this.subs.add(fn);
-    return () => void this.subs.delete(fn);
-  }
-
   stop(): void {
     for (const off of this.offs.splice(0)) off();
-    this.subs.clear();
+    this.stopped = true;
   }
 
   /** `p` is the presence that caused the change, so the part does not depend on when the watcher updates its list. */
   private emitHost(id: string, item?: Presence): void {
-    if (this.subs.size === 0) return;
     const name = id === LOCAL ? this.o.localName : this.o.registry.get(id)?.host.name;
     if (name === undefined) return;
     this.emit({ type: "host", part: this.partOf({ id, name }, item ? [item] : this.o.presence.list()) });
   }
 
   private emit(change: StoreChange): void {
-    for (const fn of [...this.subs]) {
-      try {
-        fn(change);
-      } catch {
-        // one bad listener must not stop the others
-      }
-    }
+    if (!this.stopped) this.o.bus.publish("sessions.change", change);
   }
 
   private partOf(host: { id: string; name: string }, presence: Presence[]): HostPart {

@@ -81,7 +81,7 @@ function build(ids: string[] = ["nas"]) {
   const presence = fakePresence(bus);
   const store = new SessionsStore({ localName: "the-hub", registry, presence, bus });
   const changes: StoreChange[] = [];
-  store.subscribe((change) => changes.push(change));
+  bus.subscribe("sessions.change", (change) => changes.push(change));
   return { bus, registry, presence, store, changes };
 }
 
@@ -269,13 +269,19 @@ describe("SessionsStore", () => {
     expect(rowsOf(store, "nas")[0].host).toEqual({ id: "nas", name: "Big NAS" });
   });
 
-  test("one throwing subscriber does not stop the others", () => {
+  test("SessionsStore.set publishes sessions.change with type host for that host", () => {
     const { store, changes } = build();
-    store.subscribe(() => {
+    store.set("nas", list(["a"]));
+    expect(changes.map((change) => (change.type === "host" ? change.part.host.id : change.type))).toEqual(["nas"]);
+  });
+
+  test("one throwing subscriber does not stop the others", () => {
+    const { store, bus, changes } = build();
+    bus.subscribe("sessions.change", () => {
       throw new Error("boom");
     });
     const late: StoreChange[] = [];
-    store.subscribe((change) => late.push(change));
+    bus.subscribe("sessions.change", (change) => late.push(change));
     expect(() => {
       store.set("nas", list(["a"]));
     }).not.toThrow();
@@ -284,9 +290,9 @@ describe("SessionsStore", () => {
   });
 
   test("an unsubscribed listener gets no more changes", () => {
-    const { store } = build();
+    const { store, bus } = build();
     const got: StoreChange[] = [];
-    const off = store.subscribe((change) => got.push(change));
+    const off = bus.subscribe("sessions.change", (change) => got.push(change));
     off();
     store.set("nas", list(["a"]));
     expect(got).toEqual([]);
