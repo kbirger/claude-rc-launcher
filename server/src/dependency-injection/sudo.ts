@@ -44,7 +44,7 @@ export interface HubSudo {
 }
 
 export function createHubSudo(wiring: ServiceWiring): HubSudo {
-  const { cfg, hosts, push, localSsh, localEvents, lister } = wiring;
+  const { cfg, hosts, push, localSsh, lister } = wiring;
   const local = localSsh.sudo ? localHostClient(sudoLocalRouter(localSsh.sudo, onError)) : undefined;
 
   const service = new SudoService({
@@ -55,20 +55,11 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
     audit,
   });
 
-  // The events of the local broker go straight to the service, as the events of a node stream do.
-  const localSubscription = localSsh.sudo
-    ? localEvents.all().subscribe(({ name, value }) => {
-        // Every `sudo.` event, as the node watcher forwards them. The service ignores a name that it does not know.
-        if (name.startsWith("sudo.")) service.onNodeEvent(LOCAL_HOST, name, value);
-      })
-    : undefined;
-
   return {
     service,
     stop: () => {
       // Every waiting request is rejected, so that no session waits for a hub that is gone.
       service.stop();
-      localSubscription?.unsubscribe();
     },
   };
 }

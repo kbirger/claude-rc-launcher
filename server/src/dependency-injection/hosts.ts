@@ -77,8 +77,9 @@ export interface HubConsumers {
   store: Pick<SessionsStore, "listen">;
   feed: Pick<HubInstanceFeed, "listen">;
   trees: Pick<ProcessTreeHub, "listen">;
-  ssh: SshService;
-  sudo: Pick<SudoService, "listen">;
+  /** Missing when the hub has no SSH delegation or no sudo approval. */
+  ssh: SshService | undefined;
+  sudo: Pick<SudoService, "listen"> | undefined;
 }
 
 /** What a fleet is made from: the registry, the update log, the hub bus, and the time and chance of the watchers. */
@@ -123,20 +124,24 @@ export function createWatchers(deps: WatcherDeps): NodeWatcherFleet {
 
 /** Connects the parts of the hub that use what the nodes report to the hub bus. The result ends every subscription. */
 export function listenHubConsumers(bus: HubBus, consumers: HubConsumers): () => void {
-  const { writeStep, publish, ssh } = consumers;
+  const { writeStep, publish, ssh, sudo } = consumers;
   const offs = [
     consumers.store.listen(bus),
     consumers.feed.listen(bus),
     consumers.trees.listen(bus),
-    ssh.listen(bus),
-    consumers.sudo.listen(bus),
     bus.subscribe("host.presence", publish),
-    bus.subscribe("host.online", ({ host }) => {
-      announceOnline(ssh, host);
-    }),
     bus.subscribe("node.step", ({ host, value }) => {
       writeStep(host, value);
     }),
+    ...(ssh
+      ? [
+          ssh.listen(bus),
+          bus.subscribe("host.online", ({ host }) => {
+            announceOnline(ssh, host);
+          }),
+        ]
+      : []),
+    ...(sudo ? [sudo.listen(bus)] : []),
   ];
 
   return () => {

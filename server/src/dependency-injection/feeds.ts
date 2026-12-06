@@ -45,6 +45,8 @@ export interface HubFeedDeps extends IndexDeps {
   localName: string;
   registry: HostList;
   presence: { list(): Presence[]; onChange(fn: (item: Presence) => void): () => void };
+  /** Where the list of the hub's own instances goes: the hub bus, as the host `local`. */
+  sink: NodeEventSink;
   timers?: Timers;
 }
 
@@ -68,6 +70,11 @@ export function hubInstanceFeed(deps: HubFeedDeps, replace: Partial<HubFeedParts
       ...timers,
     }),
   );
+
+  // The hub's own list goes on the hub bus with the host `local`, as a node list does.
+  index.subscribe(({ type: _type, ...payload }) => {
+    deps.sink.publish("instances", payload);
+  });
 
   return new HubInstanceFeed({ store, index, viewers });
 }

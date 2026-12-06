@@ -14,6 +14,8 @@ import { hostRouteObjects } from "../src/dependency-injection/routes";
 import { sessionCatalogFor } from "../src/dependency-injection/sessions";
 import type { HostClient } from "../src/hosts/client";
 import { HostRegistry } from "../src/hosts/HostRegistry";
+import { hostScoped } from "../src/hosts/hubTopics";
+import type { HubTopics } from "../src/hosts/hubTopics";
 import type { NodeEvents } from "../src/hosts/NodeEvents";
 import type { NodeInstanceFeed, HubInstanceFeed, Instances } from "../src/instances";
 import type { Cloner } from "../src/instances/cloner";
@@ -40,6 +42,7 @@ import { SessionIndex } from "../src/sessions/SessionIndex";
 import type { SessionIndexOptions } from "../src/sessions/SessionIndex";
 import type { SessionsStore } from "../src/sessions/SessionsStore";
 import { defaultTranscriptFs } from "../src/sessions/transcriptfs";
+import { MessageBus } from "../src/shared/MessageBus";
 import { PollSource } from "../src/shared/PollSource";
 import type { ChangeSource, Timers } from "../src/shared/PollSource";
 import type { Presence } from "../src/shared/presence";
@@ -59,7 +62,6 @@ import type { createReleaseList } from "../src/updates/releaselist";
 import type { UpdateHistory } from "../src/updates/UpdateHistory";
 import type { UpdateLog } from "../src/updates/UpdateLog";
 import type { UpdateRecord } from "../src/updates/UpdateRecord";
-import { newNodeBus } from "./nodebus";
 import { noProcesses } from "./testdriver";
 
 /** What a test builds a node from. */
@@ -253,7 +255,6 @@ function testServices(options: HubAppDeps): Partial<HubParts> {
 
   return {
     push,
-    localEvents: newNodeBus(),
     localSsh: { instances, sshUsable, start: () => Promise.resolve(), stop: () => Promise.resolve() },
     hubSsh: ssh && { ...ssh, stop: nothing },
     hubSudo: sudo && { service: sudo, stop: nothing },
@@ -359,8 +360,13 @@ export function testInstanceIndex(
   return new InstanceIndex({ ...options, source: options.source ?? instanceChangeSource(options.timers) });
 }
 
-export function testHubFeed(deps: HubFeedDeps): HubInstanceFeed {
-  return hubInstanceFeed(deps);
+/** A hub feed on its own hub bus: the list of the hub's own instances comes back to its store as on a real hub. */
+export function testHubFeed(deps: Omit<HubFeedDeps, "sink">): HubInstanceFeed {
+  const bus = new MessageBus<HubTopics>();
+  const feed = hubInstanceFeed({ ...deps, sink: hostScoped(bus, "local") });
+  feed.listen(bus);
+
+  return feed;
 }
 
 export function testNodeFeed(deps: NodeFeedDeps & { source?: ChangeSource }): NodeInstanceFeed {

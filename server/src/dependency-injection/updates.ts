@@ -1,6 +1,7 @@
 import type { Config } from "../config/parse";
 import type { HostRegistry } from "../hosts/HostRegistry";
 import { nodeProbe } from "../hosts/nodeprobe";
+import type { NodeEventSink } from "../hosts/nodeTopics";
 import type { PlatformDriver } from "../platform/driver";
 import type { Presence } from "../shared/presence";
 import { VERSION } from "../shared/version";
@@ -79,6 +80,8 @@ export interface UpdatesDeps extends UpdateState {
   presence: { list(): Presence[]; onChange(fn: (presence: Presence) => void): () => void } | undefined;
   probeTimeoutMs?: number;
   keepaliveMs?: number;
+  /** Where the hub updater publishes its steps: the hub bus, as the host `local`. */
+  localSink: NodeEventSink;
 }
 
 export interface UpdatesParts {
@@ -96,11 +99,12 @@ export interface UpdatesParts {
 }
 
 /** One updater for the process: it holds the lock that refuses a second update while one runs. */
-function hubUpdater({ driver, updateLog }: UpdatesDeps, writeStep: UpdatesParts["writeStep"]): Updater {
+function hubUpdater({ driver, updateLog, localSink }: UpdatesDeps): Updater {
   return driver.updater({
     onStep: (event) => {
       if (event.step === "downloading") updateLog?.clear("local");
-      writeStep("local", event);
+      // The step goes on the hub bus as a step of the host `local`, as the step of a node does.
+      localSink.publish("step", event);
     },
     onLog: (line) => {
       updateLog?.add("local", line);
@@ -155,7 +159,7 @@ export function updatesParts(deps: UpdatesDeps, replace: Partial<UpdatesParts> =
   return {
     writeStep,
     stopping,
-    update: replaced(replace, "update", () => hubUpdater(deps, writeStep)),
+    update: replaced(replace, "update", () => hubUpdater(deps)),
     clientVersions: replaced(replace, "clientVersions", () => driver.clientVersions()),
     latest: replaced(replace, "latest", () => createLatestRelease(releaseIo("latest"))),
     releaseList: replaced(replace, "releaseList", () => createReleaseList(releaseIo("releases"))),

@@ -8,8 +8,11 @@ import { assembleHub, hubLifecycle, loadHub } from "../../src/dependency-injecti
 import { NodeWatcherFleet } from "../../src/hosts/NodeWatcherFleet";
 import type { Instances } from "../../src/instances";
 import { DEFAULT_ROLES } from "../../src/roles";
+import type { NodeSshOptions } from "../../src/ssh/node/types";
+import type { UpdateHooks } from "../../src/updates";
 import { UpdateRecord } from "../../src/updates/UpdateRecord";
-import { noSkill, rejectsWith } from "../support";
+import { fakeLinuxSsh } from "../fakessh";
+import { defined, noSkill, rejectsWith } from "../support";
 import { testDriver } from "../testdriver";
 
 const tmp = () => realpathSync(mkdtempSync(path.join(os.tmpdir(), "rc-hubwiring-")));
@@ -190,4 +193,76 @@ test("the hub stops its parts in the stated order", async () => {
     "offBus",
     "localSsh",
   ]);
+});
+
+/** A hub whose driver hands out the sink of its local SSH wiring and the hooks of its updater. */
+async function localHub() {
+  const cfg = config();
+  const seen: { events?: NodeSshOptions["events"]; hooks?: UpdateHooks } = {};
+  const instances = {
+    list: () => Promise.resolve([]),
+    claudeHome: () => Promise.resolve({ path: "/nonexistent", home: "/nonexistent" }),
+    trustFilter: () => Promise.resolve(() => false),
+  } as Partial<Instances> as Instances;
+  const driver = testDriver(cfg, {
+    instances: () => instances,
+    identityFor: undefined,
+    ssh: (options) => {
+      seen.events = options.events;
+      return fakeLinuxSsh(options);
+    },
+    updater: (hooks) => {
+      seen.hooks = hooks;
+      return { run: () => Promise.reject(new Error("no update in this test")) };
+    },
+  });
+  const loaded = await loadHub(cfg, { driver, oidc, sshDir: path.join(tmp(), "ssh"), deploySkill: noSkill });
+  const steps: [string, unknown][] = [];
+  const parts = assembleHub(loaded, { writeStep: (host, value) => void steps.push([host, value]) });
+
+  return { parts, seen, steps };
+}
+
+test("a local ssh.request reaches the SSH service with the host local", async () => {
+  const { parts, seen } = await localHub();
+  const received: [string, string][] = [];
+  const service = defined(parts.hubSsh).service;
+  const onNodeEvent = spyOn(service, "onNodeEvent").mockImplementation(
+    (host, name) => void received.push([host, name]),
+  );
+
+  defined(seen.events).publish("ssh.request", { requestId: "r1", instanceId: "i1", targetId: "t1" });
+
+  expect(received).toEqual([["local", "ssh.request"]]);
+  onNodeEvent.mockRestore();
+});
+
+test("a scan of the local session index sets the local list in the sessions store", async () => {
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(() => new Promise<Response>(() => {}), { preconnect: () => {} }),
+  );
+
+  try {
+    const { parts } = await localHub();
+    const hosts: string[] = [];
+    const set = spyOn(parts.sessionsStore, "set").mockImplementation((host) => void hosts.push(host));
+    await parts.lifecycle.start();
+    for (let step = 0; step < 100 && hosts.length === 0; step++) await Bun.sleep(5);
+    parts.lifecycle.stop();
+    set.mockRestore();
+
+    expect(hosts[0]).toBe("local");
+  } finally {
+    for (const spy of [log, warn, fetchSpy]) spy.mockRestore();
+  }
+});
+
+test("a local update step reaches the step writer with the host local", async () => {
+  const { seen, steps } = await localHub();
+
+  defined(seen.hooks).onStep?.({ step: "downloading", to: "9.9.9" });
+
+  expect(steps).toEqual([["local", { step: "downloading", to: "9.9.9" }]]);
 });
