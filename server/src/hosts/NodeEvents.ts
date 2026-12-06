@@ -1,6 +1,9 @@
+import type { Subscription } from "rxjs";
 import type { InstancesEvent, InstancesPayload } from "../instances";
 import type { ProcessesEvent, SessionsEvent, SessionsPayload } from "../sessions";
+import type { TopicMessage } from "../shared/MessageBus";
 import type { StepName, UpdateHooks } from "../updates";
+import type { NodeBus, NodeTopics } from "./nodeTopics";
 
 export type NodeEvent =
   | { type: "step"; step: StepName; to?: string; client?: string; detail?: string }
@@ -24,64 +27,61 @@ interface Line {
   at: string;
 }
 
-// Holds the live state of a node update: the current step and the last lines of output.
+/**
+ * The state of the node stream that a new hub connection needs: the current update step, the last lines of output and the
+ * latest session and instance lists. It follows the bus of the node. Its update hooks publish on that bus.
+ */
 export class NodeEvents {
+  /** The bus of the node. The composition root reads it here, so that a test that gives `NodeEvents` gives the bus too. */
+  readonly bus: NodeBus;
   private readonly now: () => Date;
   private readonly maxLines: number;
-  private readonly subs = new Set<(value: NodeEvent) => void>();
+  private readonly subscription: Subscription;
   private buffer: Line[] = [];
   private sessions: SessionsPayload | null = null;
   private instances: InstancesPayload | null = null;
   private current: { step: StepName; to?: string; startedAt: string } | null = null;
 
-  constructor(options: { now?: () => Date; maxLines?: number } = {}) {
+  /** Subscribes to the bus at once: it must come before every other subscriber, so that its state is current first. */
+  constructor(bus: NodeBus, options: { now?: () => Date; maxLines?: number } = {}) {
+    this.bus = bus;
     this.now = options.now ?? (() => new Date());
     this.maxLines = options.maxLines ?? 200;
+    this.subscription = bus.all().subscribe((message) => {
+      this.remember(message);
+    });
   }
 
   hooks(): Required<UpdateHooks> {
     return {
       onStep: (event) => {
-        this.emit({ type: "step", ...event });
+        this.bus.publish("step", event);
       },
       onLog: (line) => {
-        this.emit({ type: "log", line, at: this.now().toISOString() });
+        this.bus.publish("log", { line, at: this.now().toISOString() });
       },
     };
   }
 
-  emit(nodeEvent: NodeEvent): void {
-    this.remember(nodeEvent);
-
-    for (const fn of [...this.subs]) {
-      try {
-        fn(nodeEvent);
-      } catch {
-        // one bad subscriber must not stop the others
-      }
-    }
+  /** Stops following the bus. */
+  stop(): void {
+    this.subscription.unsubscribe();
   }
 
-  /** Keeps the state that a new subscriber needs. The ssh and sudo events are for the hub only: the node keeps no state for them. */
-  private remember(nodeEvent: NodeEvent): void {
-    switch (nodeEvent.type) {
-      case "sessions": {
-        const { type: _type, ...payload } = nodeEvent;
-        this.sessions = payload;
+  /** Keeps the state that a new hub connection needs. The ssh and sudo messages are for the hub only: no state. */
+  private remember(message: TopicMessage<NodeTopics>): void {
+    switch (message.name) {
+      case "sessions":
+        this.sessions = message.value;
         return;
-      }
-
-      case "instances": {
-        const { type: _type, ...payload } = nodeEvent;
-        this.instances = payload;
+      case "instances":
+        this.instances = message.value;
         return;
-      }
-
       case "log":
-        this.rememberLine({ line: nodeEvent.line, at: nodeEvent.at });
+        this.rememberLine(message.value);
         return;
       case "step":
-        this.rememberStep(nodeEvent);
+        this.rememberStep(message.value);
         return;
       default:
         return;
@@ -93,7 +93,7 @@ export class NodeEvents {
     if (this.buffer.length > this.maxLines) this.buffer.splice(0, this.buffer.length - this.maxLines);
   }
 
-  private rememberStep(stepEvent: Extract<NodeEvent, { type: "step" }>): void {
+  private rememberStep(stepEvent: NodeTopics["step"]): void {
     if (stepEvent.step === "downloading") {
       this.buffer = [];
       this.current = { step: stepEvent.step, to: stepEvent.to, startedAt: this.now().toISOString() };
@@ -102,11 +102,6 @@ export class NodeEvents {
     } else if (this.current) {
       this.current = { ...this.current, step: stepEvent.step, to: stepEvent.to ?? this.current.to };
     }
-  }
-
-  subscribe(fn: (value: NodeEvent) => void): () => void {
-    this.subs.add(fn);
-    return () => void this.subs.delete(fn);
   }
 
   snapshotUpdate(): { step: StepName; to?: string; startedAt: string } | null {

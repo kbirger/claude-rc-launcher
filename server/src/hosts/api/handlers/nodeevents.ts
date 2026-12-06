@@ -45,10 +45,15 @@ export function nodeEventsRoute(options: {
           }),
         ];
         for (const line of events.lines()) first.push(stream.writeSSE({ event: "log", data: JSON.stringify(line) }));
-        unsubscribe = events.subscribe((nodeEvent) => {
-          const { type, ...data } = nodeEvent;
-          void stream.writeSSE({ event: type, data: JSON.stringify(data) }).catch(() => {});
+        // Each message of the node bus is one SSE event: the topic is the event name, the value is the data.
+        const subscription = events.bus.all().subscribe((message) => {
+          void stream.writeSSE({ event: message.name, data: JSON.stringify(message.value) }).catch(() => {});
         });
+
+        unsubscribe = () => {
+          subscription.unsubscribe();
+        };
+
         if (options.hubStream) endHubStream = options.hubStream();
         await Promise.all(first);
         await done;

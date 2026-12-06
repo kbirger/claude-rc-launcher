@@ -1,5 +1,5 @@
 import type { Config } from "../config/parse";
-import type { NodeEvents } from "../hosts/NodeEvents";
+import type { NodeEventSink } from "../hosts/nodeTopics";
 import type { NodeInstanceFeed, Instances } from "../instances";
 import type { Cloner } from "../instances/cloner";
 import { BackgroundSessions } from "../sessions";
@@ -16,7 +16,8 @@ export interface NodeInstancesDeps {
   /** The backend that the feed reads: the one with the SSH link. */
   instances: Instances;
   identityFor?: IdentityFor;
-  events?: NodeEvents;
+  /** Where the feed publishes the instance list. Without it, the node has no feed. */
+  sink?: NodeEventSink;
   source?: ChangeSource;
   watchTimers?: Timers;
 }
@@ -32,16 +33,16 @@ export function nodeInstancesParts(
   deps: NodeInstancesDeps,
   replace: Partial<NodeInstancesParts> = {},
 ): NodeInstancesParts {
-  const { cfg, base, instances, identityFor, events, source, watchTimers } = deps;
+  const { cfg, base, instances, identityFor, sink, source, watchTimers } = deps;
   const background = replaced(replace, "background", () => new BackgroundSessions(base));
   const cloner = replaced(replace, "cloner", () => instanceCloner(cfg, base, identityFor));
   const instanceFeed = replaced(
     replace,
     "instanceFeed",
     () =>
-      events &&
+      sink &&
       nodeInstanceFeed(
-        { instances, background, events, ...(watchTimers ? { timers: watchTimers } : {}) },
+        { instances, background, events: sink, ...(watchTimers ? { timers: watchTimers } : {}) },
         source ? { instanceSource: source } : {},
       ),
   );

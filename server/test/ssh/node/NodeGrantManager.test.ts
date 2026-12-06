@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import type { NodeBus } from "../../../src/hosts/nodeTopics";
 import { NO_WAITING_REQUEST } from "../../../src/ssh/constants";
 import { MAX_SOCKET_PATH } from "../../../src/ssh/node/files";
 import type { GrantAgentOptions } from "../../../src/ssh/node/GrantAgent";
@@ -12,6 +12,7 @@ import { NodeGrantError, NodeGrantManager } from "../../../src/ssh/node/NodeGran
 import type { GrantBroker, GrantRequest } from "../../../src/ssh/node/NodeGrantManager";
 import { PendingSigns } from "../../../src/ssh/node/PendingSigns";
 import type { AccessResult } from "../../../src/ssh/node/SshBroker";
+import { newNodeBus, onNodeEvent } from "../../nodebus";
 
 const BLOB = new Uint8Array(51).fill(1);
 const HOST_KEY = "ssh-ed25519 AAAA";
@@ -104,7 +105,7 @@ class FakeBroker implements GrantBroker {
 let dir: string;
 let platform: FakePlatform;
 let broker: FakeBroker;
-let events: NodeEvents;
+let events: NodeBus;
 let seen: NodeEvent[];
 let agents: FakeAgent[];
 let failStart: boolean;
@@ -160,9 +161,9 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "nodegrants-"));
   platform = new FakePlatform();
   broker = new FakeBroker();
-  events = new NodeEvents();
+  events = newNodeBus();
   seen = [];
-  events.subscribe((event) => seen.push(event));
+  onNodeEvent(events, (event) => seen.push(event));
   agents = [];
   failStart = false;
   probed = [];

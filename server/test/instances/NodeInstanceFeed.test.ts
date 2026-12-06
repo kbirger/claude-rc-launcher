@@ -14,7 +14,7 @@ test("the feed sends the list to the events of the node, and a beat makes it wat
   const feed = testNodeFeed({
     instances,
     background,
-    events: { emit: (event) => void events.push(event) },
+    events: { publish: (name) => void events.push({ type: name }) },
     source: { start: () => {}, stop: () => {}, setActive: (value) => void active.push(value) },
   });
   feed.start();
@@ -28,7 +28,7 @@ test("the feed sends the list to the events of the node, and a beat makes it wat
 test("the feed reads no instance before start()", async () => {
   let reads = 0;
   const counted = { ...instances, list: () => (reads++, Promise.resolve([])) } as Instances;
-  const feed = testNodeFeed({ instances: counted, background, events: { emit: () => {} } });
+  const feed = testNodeFeed({ instances: counted, background, events: { publish: () => {} } });
 
   await Bun.sleep(10);
   expect(reads).toBe(0);

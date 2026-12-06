@@ -17,6 +17,7 @@ import { readSse } from "../src/shared/ssereader";
 import { VERSION } from "../src/shared/version";
 import type { UpdateReport, UpdateHooks } from "../src/updates/updater";
 import { fakeTimers } from "./faketimers";
+import { newNodeBus, onNodeEvent } from "./nodebus";
 import { defined, noSkill, rejectsWith } from "./support";
 import { testDriver } from "./testdriver";
 
@@ -799,9 +800,9 @@ describe("one updater per process", () => {
       hosts: [],
       node: { tls: { stateDir, names: ["localhost"] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } },
     } as unknown as Config;
-    const events = new NodeEvents();
+    const events = new NodeEvents(newNodeBus());
     const seen: unknown[] = [];
-    events.subscribe((event) => void seen.push(event));
+    onNodeEvent(events.bus, (event) => void seen.push(event));
     const up = spy();
     const node = await quiet(() =>
       startNode(cfg, {
@@ -1078,7 +1079,7 @@ describe("node events end to end", () => {
   type Sub = Awaited<ReturnType<typeof subscribe>>;
 
   async function world() {
-    const events = new NodeEvents();
+    const events = new NodeEvents(newNodeBus());
     const hooks = events.hooks();
     const gates = {
       mid: Promise.withResolvers<undefined>(),

@@ -321,7 +321,7 @@ describe("SSH for the hub-local host", () => {
   });
 
   test("the stop of the local SSH resets the grant routes, so an agent that the hub forgot goes too", async () => {
-    const { NodeEvents } = await import("../../../src/hosts/NodeEvents");
+    const { newNodeBus } = await import("../../nodebus");
     const { onError } = await import("../../../src/app");
     const root = tmp();
     cleanups.push(() => {
@@ -331,7 +331,7 @@ describe("SSH for the hub-local host", () => {
       nodeSsh: fakeLinuxSsh,
       cfg: { scope: "user" } as Config,
       instances: { list: () => Promise.resolve([]) } as never,
-      events: new NodeEvents(),
+      events: newNodeBus(),
       dir: path.join(root, "ssh"),
       deploySkill: noSkill,
       onError,

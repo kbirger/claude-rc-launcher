@@ -5,12 +5,13 @@ import { onError } from "../fallbacks";
 import { hostAddressOf } from "../hosts/address";
 import type { HostClient } from "../hosts/client";
 import type { HostRegistry } from "../hosts/HostRegistry";
-import { NodeEvents } from "../hosts/NodeEvents";
 import type { NodeInstanceLister } from "../hosts/NodeInstanceLister";
+import type { NodeBus, NodeTopics } from "../hosts/nodeTopics";
 import type { Instances } from "../instances";
 import type { PushService } from "../push/PushService";
 import { logToken } from "../roles";
 import { LOCAL_HOST } from "../shared/hostid";
+import { MessageBus } from "../shared/MessageBus";
 import { sshApi } from "../ssh/api/hub";
 import type { LocalSsh } from "../ssh/api/local";
 import { UnlockParser } from "../ssh/api/UnlockParser";
@@ -40,8 +41,8 @@ export function sshHostClient(
 
 /** The host `local` has the SSH wiring of a node, in this process: no network and no node authentication in between. */
 export interface LocalSshParts {
-  /** The events of the SSH wiring of `local`. */
-  localEvents: NodeEvents;
+  /** The bus of the SSH wiring of `local`. */
+  localEvents: NodeBus;
   localSsh: Pick<LocalSsh, "instances" | "sshUsable" | "client" | "sudo" | "start" | "stop">;
 }
 
@@ -49,7 +50,7 @@ export function localSshParts(
   { cfg, deps, instances }: { cfg: Config; deps: HubDeps; instances: Instances },
   replace: Partial<LocalSshParts> = {},
 ): LocalSshParts {
-  const localEvents = replaced(replace, "localEvents", () => new NodeEvents());
+  const localEvents = replaced(replace, "localEvents", () => new MessageBus<NodeTopics>());
   const ssh = replaced(replace, "localSsh", () =>
     localSsh({
       nodeSsh: deps.driver.ssh,
@@ -88,11 +89,14 @@ export interface HubSsh {
 function forwardLocalSshEvents({ localSsh, localEvents }: LocalSshParts, service: SshService): () => void {
   if (!localSsh.client) return () => {};
 
-  return localEvents.subscribe((event) => {
-    const { type, ...data } = event;
-    if (type === "ssh.request" || type === "ssh.sign" || type === "ssh.instance-off")
-      service.onNodeEvent(LOCAL_HOST, type, data);
+  const subscription = localEvents.all().subscribe(({ name, value }) => {
+    if (name === "ssh.request" || name === "ssh.sign" || name === "ssh.instance-off")
+      service.onNodeEvent(LOCAL_HOST, name, value);
   });
+
+  return () => {
+    subscription.unsubscribe();
+  };
 }
 
 /** The pushes of the SSH service: a maintenance grant, and a request that waits for approval. */

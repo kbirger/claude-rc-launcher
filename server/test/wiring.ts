@@ -14,7 +14,7 @@ import { hostRouteObjects } from "../src/dependency-injection/routes";
 import { sessionCatalogFor } from "../src/dependency-injection/sessions";
 import type { HostClient } from "../src/hosts/client";
 import { HostRegistry } from "../src/hosts/HostRegistry";
-import { NodeEvents } from "../src/hosts/NodeEvents";
+import type { NodeEvents } from "../src/hosts/NodeEvents";
 import type { NodeInstanceFeed, HubInstanceFeed, Instances } from "../src/instances";
 import type { Cloner } from "../src/instances/cloner";
 import type { DirOwner } from "../src/instances/folders";
@@ -59,6 +59,7 @@ import type { createReleaseList } from "../src/updates/releaselist";
 import type { UpdateHistory } from "../src/updates/UpdateHistory";
 import type { UpdateLog } from "../src/updates/UpdateLog";
 import type { UpdateRecord } from "../src/updates/UpdateRecord";
+import { newNodeBus } from "./nodebus";
 import { noProcesses } from "./testdriver";
 
 /** What a test builds a node from. */
@@ -252,7 +253,7 @@ function testServices(options: HubAppDeps): Partial<HubParts> {
 
   return {
     push,
-    localEvents: new NodeEvents(),
+    localEvents: newNodeBus(),
     localSsh: { instances, sshUsable, start: () => Promise.resolve(), stop: () => Promise.resolve() },
     hubSsh: ssh && { ...ssh, stop: nothing },
     hubSudo: sudo && { service: sudo, stop: nothing },

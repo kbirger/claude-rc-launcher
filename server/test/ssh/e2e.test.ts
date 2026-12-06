@@ -22,7 +22,6 @@ import type { OidcClient } from "../../src/auth/oidc";
 import type { Config } from "../../src/config/parse";
 import { sshService } from "../../src/dependency-injection/ssh";
 import { localSsh } from "../../src/dependency-injection/sshnode";
-import { NodeEvents } from "../../src/hosts/NodeEvents";
 import { startHub } from "../../src/hubmain";
 import type { Instance } from "../../src/instances/types";
 import { DEFAULT_ROLES } from "../../src/roles";
@@ -33,6 +32,7 @@ import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
 import { fakeLinuxSsh } from "../fakessh";
+import { newNodeBus, onNodeEvent } from "../nodebus";
 import { defined, noSkill } from "../support";
 import { testDriver } from "../testdriver";
 
@@ -569,7 +569,7 @@ describe("SSH maintenance with a real sshd", () => {
         stop: () => Promise.resolve(),
         trustFilter: () => Promise.resolve(() => false),
       } as never;
-      const events = new NodeEvents();
+      const events = newNodeBus();
       const local = localSsh({
         nodeSsh: fakeLinuxSsh,
         cfg,
@@ -593,7 +593,7 @@ describe("SSH maintenance with a real sshd", () => {
         audit: (line) => audit.push(line),
       });
       hook.service = service;
-      const off = events.subscribe((event) => {
+      const off = onNodeEvent(events, (event) => {
         const { type, ...data } = event;
         if (type === "ssh.sign") service.onNodeEvent("local", type, data);
       });

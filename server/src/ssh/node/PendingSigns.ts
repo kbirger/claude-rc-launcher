@@ -1,4 +1,4 @@
-import type { NodeEvents } from "../../hosts";
+import type { NodeEventSink } from "../../hosts";
 
 interface PendingSign {
   grantId: string;
@@ -15,7 +15,7 @@ export class PendingSigns {
   private readonly pending = new Map<string, PendingSign>();
 
   constructor(
-    private readonly events: NodeEvents,
+    private readonly events: NodeEventSink,
     private readonly timeoutMs: number,
   ) {}
 
@@ -29,8 +29,7 @@ export class PendingSigns {
           reject(new Error("no signature from the hub"));
         }, this.timeoutMs);
         this.pending.set(signId, { grantId, resolve, reject, timer });
-        this.events.emit({
-          type: "ssh.sign",
+        this.events.publish("ssh.sign", {
           signId,
           grantId,
           keyBlob: Buffer.from(keyBlob).toString("base64"),

@@ -8,7 +8,6 @@ import { sshRequest, sshTargets } from "../../../../cli/src/sshcmd";
 import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
 import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
-import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instance, Instances } from "../../../src/instances/types";
 import { currentUserSid, sshPipes } from "../../../src/platform/windows/pipe";
@@ -21,6 +20,7 @@ import { HttpError } from "../../../src/shared/HttpError";
 import type { ScriptRunner } from "../../../src/ssh/node/commands";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
+import { newNodeBus, onNodeEvent } from "../../nodebus";
 import { FakeSshd } from "../../ssh/node/fakesshd";
 import { defined, rejectionOf, rejectsWith } from "../../support";
 import { testNodeApp } from "../../wiring";
@@ -138,7 +138,7 @@ const realParts = (overrides: Partial<WinSshParts> = {}): WinSshParts =>
 describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real icacls in a temp folder", () => {
   function make(client: () => Promise<SshClientCheck>) {
     const bridge = new WinSshBridge();
-    const events = new NodeEvents();
+    const events = newNodeBus();
     const node = createWindowsSsh(
       {
         cfg,
@@ -169,7 +169,7 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
       expect(lines).toEqual(["nas  root@10.0.0.2"]);
 
       const requested = new Promise<NodeEvent>((resolve) => {
-        const stop = events.subscribe((event) => {
+        const stop = onNodeEvent(events, (event) => {
           if (event.type === "ssh.request") {
             stop();
             resolve(event);
@@ -275,7 +275,7 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
         {
           cfg: { ...cfg, serviceHome: "C:/Users/svc", servicePath: "" },
           instances: fakeInstances([]),
-          events: new NodeEvents(),
+          events: newNodeBus(),
           dir,
           bridge: new WinSshBridge(),
         },
@@ -299,7 +299,7 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
       {
         cfg: { ...cfg, installSkill: false },
         instances: fakeInstances([]),
-        events: new NodeEvents(),
+        events: newNodeBus(),
         dir,
         bridge: new WinSshBridge(),
       },
@@ -321,7 +321,7 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
       {
         cfg,
         instances: fakeInstances([instance(ID1, true)]),
-        events: new NodeEvents(),
+        events: newNodeBus(),
         dir,
         bridge,
       },
@@ -347,7 +347,7 @@ describe("a Windows node with SSH turned off", () => {
       {
         cfg,
         instances: fakeInstances(list),
-        events: new NodeEvents(),
+        events: newNodeBus(),
         bridge: new WinSshBridge(),
         winEnabled: false,
         dir,
@@ -430,7 +430,7 @@ describe("the managed routes of a Windows node", () => {
         {
           cfg,
           instances: fakeInstances([]),
-          events: new NodeEvents(),
+          events: newNodeBus(),
           bridge: new WinSshBridge(),
           winEnabled: false,
           dir,
@@ -442,7 +442,7 @@ describe("the managed routes of a Windows node", () => {
         {
           cfg,
           instances: fakeInstances([]),
-          events: new NodeEvents(),
+          events: newNodeBus(),
           bridge: new WinSshBridge(),
           dir,
         },

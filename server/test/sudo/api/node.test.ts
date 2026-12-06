@@ -7,6 +7,7 @@ import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import type { Instances } from "../../../src/instances/types";
 import { sudoLocalRouter } from "../../../src/sudo/api/local";
 import { SudoBroker } from "../../../src/sudo/node/SudoBroker";
+import { newNodeBus, onNodeEvent } from "../../nodebus";
 import { rejectsWith } from "../../support";
 import { testNodeApp } from "../../wiring";
 
@@ -22,15 +23,15 @@ const auth: MiddlewareHandler = async (context, next) => {
 const headers = { authorization: "Bearer ok", "content-type": "application/json" };
 
 function setup() {
-  const events = new NodeEvents();
+  const events = newNodeBus();
   const seen: NodeEvent[] = [];
-  events.subscribe((event) => seen.push(event));
+  onNodeEvent(events, (event) => seen.push(event));
   const broker = new SudoBroker({ events });
   const app = testNodeApp({
     cfg,
     instances,
     auth,
-    events,
+    events: new NodeEvents(events),
     sudo: { events, broker },
     sshUsable: () => Promise.resolve(true),
   });
@@ -131,11 +132,11 @@ describe("sudo node routes", () => {
 
 describe("sudoLocalRouter", () => {
   test("serves the same routes under /api/sudo without authentication", async () => {
-    const events = new NodeEvents();
+    const events = newNodeBus();
     const broker = new SudoBroker({ events });
     const router = sudoLocalRouter({ events, broker }, onError);
     const seen: NodeEvent[] = [];
-    events.subscribe((event) => seen.push(event));
+    onNodeEvent(events, (event) => seen.push(event));
     const result = broker.request({ instanceId: "i1", nonce: "n" }, () => {});
     const event = seen[0];
     if (event.type !== "sudo.request") throw new Error("event");
