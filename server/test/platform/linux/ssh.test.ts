@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
-import { NodeEvents } from "../../../src/hosts/NodeEvents";
-import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import { NodeStreamState } from "../../../src/hosts/NodeStreamState";
+import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
 import type { Instance, Instances } from "../../../src/instances/types";
 import { accountIdentity, removeGrantFiles } from "../../../src/platform/linux/ssh";
 import { HttpError } from "../../../src/shared/HttpError";
@@ -173,7 +173,7 @@ describe("the SSH parts of a node on Linux", () => {
 
   test("a control that the reconcile stops emits ssh.instance-off, and a node stop emits nothing", async () => {
     const events = newNodeBus();
-    const state = new NodeEvents(events);
+    const state = new NodeStreamState(events);
     const seen: NodeEvent[] = [];
     onNodeEvent(events, (event) => seen.push(event));
     const { ssh } = build([instance(ID1, true, "alice"), instance(ID2, true, "alice")], { events });

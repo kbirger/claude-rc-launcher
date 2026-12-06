@@ -2,13 +2,13 @@
 import type { Context } from "hono";
 import { sseResponse } from "../../../shared/sse";
 import { VERSION } from "../../../shared/version";
-import type { NodeEvents } from "../../NodeEvents";
+import type { NodeStreamState } from "../../NodeStreamState";
 
 /** A node accepts at most this many open event connections. */
 const MAX_EVENT_CONNECTIONS = 8;
 
 export function nodeEventsRoute(options: {
-  events: NodeEvents;
+  events: NodeStreamState;
   keepaliveMs?: number;
   /** Called at each open. The returned function runs when the stream closes. */
   hubStream?: () => () => void;

@@ -7,7 +7,7 @@ import { generateSecret, hashSecret } from "../src/auth/node";
 import { mintSessionCookie } from "../src/auth/oidc";
 import type { OidcClient } from "../src/auth/oidc";
 import type { Config } from "../src/config/parse";
-import { NodeEvents } from "../src/hosts/NodeEvents";
+import { NodeStreamState } from "../src/hosts/NodeStreamState";
 import { startHub } from "../src/hubmain";
 import type { Instances } from "../src/instances";
 import { startNode } from "../src/nodemain";
@@ -800,7 +800,7 @@ describe("one updater per process", () => {
       hosts: [],
       node: { tls: { stateDir, names: ["localhost"] }, auth: { hubKeys: [], secretHashes: ["a".repeat(64)] } },
     } as unknown as Config;
-    const events = new NodeEvents(newNodeBus());
+    const events = new NodeStreamState(newNodeBus());
     const seen: unknown[] = [];
     onNodeEvent(events.bus, (event) => void seen.push(event));
     const up = spy();
@@ -1079,7 +1079,7 @@ describe("node events end to end", () => {
   type Sub = Awaited<ReturnType<typeof subscribe>>;
 
   async function world() {
-    const events = new NodeEvents(newNodeBus());
+    const events = new NodeStreamState(newNodeBus());
     const hooks = events.hooks();
     const gates = {
       mid: Promise.withResolvers<undefined>(),

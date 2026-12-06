@@ -2,8 +2,8 @@ import type { MiddlewareHandler } from "hono";
 import { describe, expect, test } from "bun:test";
 import { onError } from "../../../src/app";
 import type { Config } from "../../../src/config/parse";
-import { NodeEvents } from "../../../src/hosts/NodeEvents";
-import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import { NodeStreamState } from "../../../src/hosts/NodeStreamState";
+import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
 import type { Instances } from "../../../src/instances/types";
 import { sudoLocalRouter } from "../../../src/sudo/api/local";
 import { SudoBroker } from "../../../src/sudo/node/SudoBroker";
@@ -31,7 +31,7 @@ function setup() {
     cfg,
     instances,
     auth,
-    events: new NodeEvents(events),
+    events: new NodeStreamState(events),
     sudo: { events, broker },
     sshUsable: () => Promise.resolve(true),
   });

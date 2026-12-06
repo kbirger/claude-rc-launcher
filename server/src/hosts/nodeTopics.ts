@@ -1,5 +1,5 @@
 import type { MessageBus, TopicMessage, TopicName } from "../shared/MessageBus";
-import type { NodeEvent } from "./NodeEvents";
+import type { NodeEvent } from "./NodeStreamState";
 
 /**
  * The topics of the bus of a node. Each `type` of a `NodeEvent` is a topic name, and the rest of the event is the value.

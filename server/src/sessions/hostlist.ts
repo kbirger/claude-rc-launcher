@@ -1,6 +1,7 @@
 /**
  * The part of the host registry that the hub copy of the session lists and the beat read. `HostRegistry` (hosts) has
- * this shape. The sessions feature names only what it uses, so it does not import hosts.
+ * this shape. The sessions feature names only the part of the registry that it uses. It takes the changes of the
+ * registry from the hub bus (`hosts.changed`).
  */
 export interface HostList {
   list(): { host: { id: string; name: string } }[];

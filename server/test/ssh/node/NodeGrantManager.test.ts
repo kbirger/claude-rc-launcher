@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
 import type { NodeBus } from "../../../src/hosts/nodeTopics";
 import { NO_WAITING_REQUEST } from "../../../src/ssh/constants";
 import { MAX_SOCKET_PATH } from "../../../src/ssh/node/files";

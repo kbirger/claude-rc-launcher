@@ -31,8 +31,8 @@ interface Line {
  * The state of the node stream that a new hub connection needs: the current update step, the last lines of output and the
  * latest session and instance lists. It follows the bus of the node. Its update hooks publish on that bus.
  */
-export class NodeEvents {
-  /** The bus of the node. The composition root reads it here, so that a test that gives `NodeEvents` gives the bus too. */
+export class NodeStreamState {
+  /** The bus of the node. The composition root reads it here, so that a test that gives `NodeStreamState` gives the bus too. */
   readonly bus: NodeBus;
   private readonly now: () => Date;
   private readonly maxLines: number;
