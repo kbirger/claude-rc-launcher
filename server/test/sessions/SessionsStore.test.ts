@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { HostEntry } from "../../src/hosts/HostRegistry";
+import type { HubTopics } from "../../src/hosts/hubTopics";
 import type { SessionRow, SessionsPayload } from "../../src/sessions/SessionIndex";
 import { SessionsStore } from "../../src/sessions/SessionsStore";
 import type { StoreChange } from "../../src/sessions/SessionsStore";
+import { MessageBus } from "../../src/shared/MessageBus";
 import type { Presence } from "../../src/shared/presence";
 
 const row = (id: string): SessionRow => ({
@@ -313,5 +315,24 @@ describe("SessionsStore", () => {
     expect(presence.subs.size).toBe(0);
     store.set("nas", list(["a"]));
     expect(changes).toEqual([]);
+  });
+});
+
+describe("SessionsStore.listen", () => {
+  test("a node.sessions message sets the list of that host, as set does, until the listen ends", () => {
+    const viaSet = build().store;
+    const { store } = build();
+    const bus = new MessageBus<HubTopics>();
+    const off = store.listen(bus);
+    const value: SessionsPayload = { scannedAt: "2026-12-06T00:00:00.000Z", available: true, sessions: [] };
+
+    viaSet.set("nas", value);
+    bus.publish("node.sessions", { host: "nas", value });
+
+    expect(hostOf(store, "nas")?.scannedAt).toBe(value.scannedAt);
+    expect(store.answer()).toEqual(viaSet.answer());
+    off();
+    bus.publish("node.sessions", { host: "nas", value: { ...value, scannedAt: "2026-12-06T00:01:00.000Z" } });
+    expect(hostOf(store, "nas")?.scannedAt).toBe(value.scannedAt);
   });
 });

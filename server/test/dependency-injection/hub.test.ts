@@ -160,6 +160,7 @@ test("the hub stops its parts in the stated order", async () => {
     hubSsh: part("hubSsh"),
     hubSudo: part("hubSudo"),
     offRecord: () => void stopped.push("offRecord"),
+    offBus: () => void stopped.push("offBus"),
     stopping: { abort: () => void stopped.push("stopping") },
     beatLoop: part("beatLoop"),
     processTrees: part("processTrees"),
@@ -186,6 +187,7 @@ test("the hub stops its parts in the stated order", async () => {
     "sessionWatch",
     "sessionIndex",
     "sessionsStore",
+    "offBus",
     "localSsh",
   ]);
 });

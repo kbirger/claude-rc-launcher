@@ -3,7 +3,7 @@ import type { SseEvent } from "../shared/ssereader";
 import type { UpdateLog } from "../updates";
 import type { HostClient } from "./client";
 import { HostError } from "./client";
-import type { NodeCallbacks } from "./NodeCallbacks";
+import type { HubBus } from "./hubTopics";
 import type { NodeClock } from "./NodeClock";
 import { NodeLogMirror } from "./NodeLogMirror";
 import type { PresenceBoard, PresenceDetail } from "./PresenceBoard";
@@ -18,7 +18,7 @@ export interface HostStreamWatcherDeps {
   host: string;
   signal: AbortSignal;
   board: PresenceBoard;
-  callbacks: NodeCallbacks;
+  bus: HubBus;
   clock: NodeClock;
   log: UpdateLog;
   clientOf(host: string): HostClient | undefined;
@@ -100,7 +100,7 @@ export class HostStreamWatcher {
     return new StreamEventRouter({
       host: this.deps.host,
       clock: this.deps.clock,
-      callbacks: this.deps.callbacks,
+      bus: this.deps.bus,
       mirror: this.mirror,
       restart: this.restart,
       publish: (status, detail) => {

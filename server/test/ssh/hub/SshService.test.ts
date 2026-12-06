@@ -3,6 +3,8 @@ import { createPublicKey, verify } from "node:crypto";
 import { sshService } from "../../../src/dependency-injection/ssh";
 import { HostError } from "../../../src/hosts/client";
 import type { HostClient } from "../../../src/hosts/client";
+import type { HubTopics } from "../../../src/hosts/hubTopics";
+import { MessageBus } from "../../../src/shared/MessageBus";
 import { GrantError, GrantStore } from "../../../src/ssh/hub/GrantStore";
 import type { Grant } from "../../../src/ssh/hub/GrantStore";
 import type { SshRunner } from "../../../src/ssh/hub/maintenance";
@@ -1889,3 +1891,24 @@ async function until(check: () => boolean): Promise<void> {
 
   throw new Error("timed out");
 }
+
+describe("SshService.listen", () => {
+  test("node.ssh.request, host.offline and host.removed reach the service", async () => {
+    const ctx = await setup();
+    const bus = new MessageBus<HubTopics>();
+    const off = ctx.service.listen(bus);
+
+    bus.publish("node.ssh.request", { host: "node1", value: request() });
+    await flush();
+    const grant = ctx.grants.list()[0];
+    expect(grant).toMatchObject({ nodeId: "node1", instanceId: "inst1" });
+    await ctx.service.approve(grant.id, "alice", unlock);
+    bus.publish("host.offline", { host: "node1" });
+    expect(ctx.grants.get(grant.id)).toMatchObject({ state: "ended", endReason: "node-lost" });
+    const pending = ctx.grants.request({ nodeId: "node1", instanceId: "inst2", targetId: "nas" });
+    bus.publish("host.removed", { host: "node1" });
+
+    expect(ctx.grants.get(pending.id)).toMatchObject({ state: "ended", endReason: "node-lost" });
+    off();
+  });
+});

@@ -1,3 +1,4 @@
+import type { HubBus } from "../hosts";
 import type { BeatLoop } from "../sessions";
 import type { Trigger } from "../shared/PollSource";
 import type { InstancesPayload } from "./InstanceIndex";
@@ -34,6 +35,13 @@ export class HubInstanceFeed {
   /** The list that a node sent. No payload means that the node is too old to send one. */
   set(host: string, payload: InstancesPayload | undefined): void {
     this.store.set(host, payload);
+  }
+
+  /** Takes the instance list of each host from `node.instances`. The result ends the subscription. */
+  listen(bus: Pick<HubBus, "subscribe">): () => void {
+    return bus.subscribe("node.instances", ({ host, value }) => {
+      this.set(host, value);
+    });
   }
 
   /** Reads the hub's own instances again. */

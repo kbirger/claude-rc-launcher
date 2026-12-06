@@ -4,8 +4,7 @@ import { createHostClient, hubAuthorizer, secretAuthorizer } from "../hosts/clie
 import type { Authorizer, HostClient } from "../hosts/client";
 import type { HostRegistry } from "../hosts/HostRegistry";
 import { HostStreamWatcher } from "../hosts/HostStreamWatcher";
-import { NodeCallbacks } from "../hosts/NodeCallbacks";
-import type { NodeWatcherCallbacks } from "../hosts/NodeCallbacks";
+import type { HubBus } from "../hosts/hubTopics";
 import { NodeClock } from "../hosts/NodeClock";
 import type { NodeClockOptions } from "../hosts/NodeClock";
 import { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
@@ -63,86 +62,86 @@ export function presenceLogger(
   };
 }
 
-/** Where the reports of the nodes go. */
+/** What the node watchers need: the registry, the update log, the hub bus where they publish, and their time. */
 export interface WatcherDeps {
   hosts: HostRegistry;
   updateLog: UpdateLog;
-  writeStep: UpdatesParts["writeStep"];
-  publish: (presence: Presence) => void;
-  store: SessionsStore;
-  feed: HubInstanceFeed;
-  trees: ProcessTreeHub;
-  ssh: SshService;
-  sudo: SudoService;
+  bus: HubBus;
   watcher: HubDeps["watcher"];
 }
 
-/** What a fleet is made from: where the reports go, the registry, and the time and chance of the watchers. */
-export interface FleetDeps extends NodeWatcherCallbacks, NodeClockOptions {
+/** The parts of the hub that take what the nodes report from the hub bus. */
+export interface HubConsumers {
+  writeStep: UpdatesParts["writeStep"];
+  publish: (presence: Presence) => void;
+  store: Pick<SessionsStore, "listen">;
+  feed: Pick<HubInstanceFeed, "listen">;
+  trees: Pick<ProcessTreeHub, "listen">;
+  ssh: SshService;
+  sudo: Pick<SudoService, "listen">;
+}
+
+/** What a fleet is made from: the registry, the update log, the hub bus, and the time and chance of the watchers. */
+export interface FleetDeps extends NodeClockOptions {
   registry: Pick<HostRegistry, "list" | "get" | "onChange">;
   log: UpdateLog;
+  bus: HubBus;
 }
 
 export interface FleetParts {
   clock: NodeClock;
-  callbacks: NodeCallbacks;
   board: PresenceBoard;
   createWatcher: WatcherFactory;
 }
 
-/** A fleet with its clock, callbacks and board. It is not started. */
+/** A fleet with its clock and board. It is not started. */
 export function nodeWatcherFleet(deps: FleetDeps, replace: Partial<FleetParts> = {}): NodeWatcherFleet {
-  const { registry, log } = deps;
+  const { registry, log, bus } = deps;
   const clock = replaced(replace, "clock", () => new NodeClock(deps));
-  const callbacks = replaced(replace, "callbacks", () => new NodeCallbacks(deps));
-  const board = replaced(replace, "board", () => new PresenceBoard(callbacks, clock));
+  const board = replaced(replace, "board", () => new PresenceBoard(bus, clock));
   const createWatcher = replaced(replace, "createWatcher", (): WatcherFactory => {
     const clientOf = (id: string) => registry.get(id)?.client;
 
-    return (watch) => new HostStreamWatcher({ ...watch, board, callbacks, clock, log, clientOf });
+    return (watch) => new HostStreamWatcher({ ...watch, board, bus, clock, log, clientOf });
   });
 
-  return new NodeWatcherFleet({ registry, log, clock, callbacks, board, createWatcher });
+  return new NodeWatcherFleet({ registry, log, clock, bus, board, createWatcher });
 }
 
-/** Sends what each node reports on its event stream to the part of the hub that uses it. The fleet is not started. */
+/** The node watchers. Each publishes what its node reports on the hub bus. The fleet is not started. */
 export function createWatchers(deps: WatcherDeps): NodeWatcherFleet {
-  const { hosts, updateLog, writeStep, publish, store, feed, trees, ssh, sudo, watcher } = deps;
+  const { hosts, updateLog, bus, watcher } = deps;
 
   return nodeWatcherFleet({
     registry: hosts,
     log: updateLog,
-    onPresence: publish,
-    onStep: writeStep,
-    onSessions: (host, payload) => {
-      store.set(host, payload);
-    },
-    onProcesses: (host, payload) => {
-      trees.set(host, payload);
-    },
-    onInstances: (host, payload) => {
-      feed.set(host, payload);
-    },
-    onSsh: (host, event, data) => {
-      ssh.onNodeEvent(host, event, data);
-    },
-    onSudo: (host, event, data) => {
-      sudo.onNodeEvent(host, event, data);
-    },
-    onOnline: (host) => {
-      announceOnline(ssh, host);
-    },
-    onOffline: (host) => {
-      ssh.onNodeOffline(host);
-      sudo.onNodeOffline(host);
-    },
-    onRemoved: (host) => {
-      ssh.onNodeRemoved(host);
-      sudo.onNodeOffline(host);
-    },
+    bus,
     ...(watcher?.sleep ? { sleep: watcher.sleep } : {}),
     ...(watcher?.random ? { random: watcher.random } : {}),
   });
+}
+
+/** Connects the parts of the hub that use what the nodes report to the hub bus. The result ends every subscription. */
+export function listenHubConsumers(bus: HubBus, consumers: HubConsumers): () => void {
+  const { writeStep, publish, ssh } = consumers;
+  const offs = [
+    consumers.store.listen(bus),
+    consumers.feed.listen(bus),
+    consumers.trees.listen(bus),
+    ssh.listen(bus),
+    consumers.sudo.listen(bus),
+    bus.subscribe("host.presence", publish),
+    bus.subscribe("host.online", ({ host }) => {
+      announceOnline(ssh, host);
+    }),
+    bus.subscribe("node.step", ({ host, value }) => {
+      writeStep(host, value);
+    }),
+  ];
+
+  return () => {
+    for (const off of offs) off();
+  };
 }
 
 /** The restarting state of a node ends at once when its update entry settles without a new version. */

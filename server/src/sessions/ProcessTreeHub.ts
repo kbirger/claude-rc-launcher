@@ -1,5 +1,6 @@
 // The process trees that the hub streams: while somebody listens to a session, its host gets a beat, and the samples of
 // the host go to the listeners.
+import type { HubBus } from "../hosts";
 import { LOCAL_HOST } from "../shared/hostid";
 import { realTimers } from "../shared/PollSource";
 import type { Timers } from "../shared/PollSource";
@@ -119,6 +120,13 @@ export class ProcessTreeHub {
     const { state, scannedAt, processes, truncated } = payload;
     entry.refused = false;
     publish(entry, { status: state, scannedAt, processes, ...(truncated ? { truncated } : {}) });
+  }
+
+  /** Takes the process tree samples of each host from `node.processes`. The result ends the subscription. */
+  listen(bus: Pick<HubBus, "subscribe">): () => void {
+    return bus.subscribe("node.processes", ({ host, value }) => {
+      this.set(host, value);
+    });
   }
 
   stop(): void {

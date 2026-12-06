@@ -8,6 +8,7 @@ import type { PeerResolver } from "../auth/proxy";
 import { userNameOf } from "../auth/user";
 import type { Config, HostConfig } from "../config/parse";
 import { HostRegistry } from "../hosts/HostRegistry";
+import type { HubBus, HubTopics } from "../hosts/hubTopics";
 import { NodeInstanceLister } from "../hosts/NodeInstanceLister";
 import type { NodeBus, NodeTopics } from "../hosts/nodeTopics";
 import type { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
@@ -41,7 +42,14 @@ import type { AuthParts } from "./auth";
 import { instanceCloner } from "./cloner";
 import { hubInstanceFeed } from "./feeds";
 import { forwardingRouter, hostAdminRouter } from "./forwarding";
-import { buildHostClients, createWatchers, endRestartingOnSettle, hostClientFactory, presenceLogger } from "./hosts";
+import {
+  buildHostClients,
+  createWatchers,
+  endRestartingOnSettle,
+  hostClientFactory,
+  listenHubConsumers,
+  presenceLogger,
+} from "./hosts";
 import { pushParts } from "./push";
 import type { PushParts } from "./push";
 import { replaced } from "./replace";
@@ -122,6 +130,10 @@ export interface HubParts extends AuthParts, PushParts, UpdatesParts, SessionsPa
   hubSudo: HubSudo | undefined;
   watchers: NodeWatcherFleet | undefined;
   offRecord: () => void;
+  /** The bus of the hub: what the nodes and the hub's own parts report. */
+  bus: HubBus;
+  /** Ends the subscriptions of the consumers of the bus, then closes the bus. */
+  offBus: () => void;
 }
 
 async function loadHubWebFiles() {
@@ -281,35 +293,50 @@ function serviceParts(loaded: LoadedHub, instances: Instances, replace: Partial<
   };
 }
 
-type WatcherParts = Pick<HubParts, "watchers" | "offRecord">;
+type WatcherParts = Pick<HubParts, "watchers" | "offRecord" | "offBus">;
+
+type WatcherInput = ListParts & ServiceParts & UpdatesParts & { bus: HubBus; publish: (presence: Presence) => void };
+
+/** The consumers of what the nodes report listen on the bus, when the hub has node watchers. */
+function busConsumers(parts: WatcherInput, watching: boolean): () => void {
+  const { bus, hubSsh, hubSudo, sessionsStore, instanceFeed, processTrees, writeStep, publish } = parts;
+
+  const off =
+    watching && hubSsh && hubSudo
+      ? listenHubConsumers(bus, {
+          writeStep,
+          publish,
+          store: sessionsStore,
+          feed: instanceFeed,
+          trees: processTrees,
+          ssh: hubSsh.service,
+          sudo: hubSudo.service,
+        })
+      : () => {};
+
+  return () => {
+    off();
+    bus.close();
+  };
+}
 
 function watcherParts(
   { deps, hosts, record, updateLog }: LoadedHub,
-  parts: ListParts & ServiceParts & UpdatesParts & { publish: (presence: Presence) => void },
+  parts: WatcherInput,
   replace: Partial<HubParts>,
 ): WatcherParts {
-  const { hubSsh, hubSudo, sessionsStore, instanceFeed, processTrees, writeStep, publish } = parts;
+  const { hubSsh, hubSudo, bus } = parts;
   const watchers = replaced(replace, "watchers", () => {
     if (!hubSsh || !hubSudo || !updateLog) return undefined;
 
-    return createWatchers({
-      hosts,
-      updateLog,
-      writeStep,
-      publish,
-      store: sessionsStore,
-      feed: instanceFeed,
-      trees: processTrees,
-      ssh: hubSsh.service,
-      sudo: hubSudo.service,
-      watcher: deps.watcher,
-    });
+    return createWatchers({ hosts, updateLog, bus, watcher: deps.watcher });
   });
   const offRecord = replaced(replace, "offRecord", () =>
     record && watchers ? endRestartingOnSettle(record, watchers) : () => {},
   );
+  const offBus = replaced(replace, "offBus", () => busConsumers(parts, watchers !== undefined));
 
-  return { watchers, offRecord };
+  return { watchers, offRecord, offBus };
 }
 
 /** The parts of a hub that its lifecycle starts and stops. */
@@ -325,6 +352,7 @@ export interface HubLifecycleParts {
   hubSsh: { stop(): void } | undefined;
   hubSudo: { stop(): void } | undefined;
   offRecord: () => void;
+  offBus: () => void;
   stopping: { abort(): void };
   beatLoop: { stop(): void };
   processTrees: { stop(): void };
@@ -357,6 +385,7 @@ const STOP_ORDER = [
   "sessionWatch",
   "sessionIndex",
   "sessionsStore",
+  "offBus",
 ] as const;
 
 export function hubLifecycle(parts: HubLifecycleParts) {
@@ -392,6 +421,7 @@ export function hubLifecycle(parts: HubLifecycleParts) {
       hubSsh: stopOf(parts.hubSsh),
       hubSudo: stopOf(parts.hubSudo),
       offRecord: { stop: parts.offRecord },
+      offBus: { stop: parts.offBus },
       stopping: {
         stop: () => {
           parts.stopping.abort();
@@ -503,6 +533,7 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
   // First, so that a configuration without `user_auth` stops the start before any other part is made.
   const auth = hubAuthParts(loaded, replace);
   const driven = driverParts(loaded, replace);
+  const bus = replaced(replace, "bus", () => new MessageBus<HubTopics>());
   const broadcaster = new PresenceBroadcaster(
     presenceLogger((line, level) => {
       console[level](line);
@@ -533,10 +564,19 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
     broadcaster.publish(item);
   };
 
-  const watched = watcherParts(loaded, { ...lists, ...services, ...updates, publish }, replace);
+  const watched = watcherParts(loaded, { ...lists, ...services, ...updates, bus, publish }, replace);
   if (watched.watchers) broadcaster.attach(watched.watchers);
   const web = replaced(replace, "staticHandler", () => staticHandler(loaded.files));
-  const parts: Assembled = { ...driven, ...lists, ...services, ...updates, ...watched, ...auth, staticHandler: web };
+  const parts: Assembled = {
+    ...driven,
+    ...lists,
+    ...services,
+    ...updates,
+    ...watched,
+    ...auth,
+    bus,
+    staticHandler: web,
+  };
 
   return { ...parts, app: hubApp(loaded, parts), lifecycle: lifecycleOf(parts) };
 }

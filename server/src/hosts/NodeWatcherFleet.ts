@@ -2,7 +2,7 @@ import type { Presence } from "../shared/presence";
 import type { UpdateLog } from "../updates";
 import type { HostRegistry } from "./HostRegistry";
 import type { HostStreamWatcher } from "./HostStreamWatcher";
-import type { NodeCallbacks } from "./NodeCallbacks";
+import type { HubBus } from "./hubTopics";
 import type { NodeClock } from "./NodeClock";
 import type { PresenceBoard } from "./PresenceBoard";
 
@@ -25,7 +25,8 @@ export interface NodeWatcherFleetOptions {
   registry: Registry;
   log: Pick<UpdateLog, "clear">;
   clock: Pick<NodeClock, "wait">;
-  callbacks: Pick<NodeCallbacks, "removed">;
+  /** Gets `host.removed` when a host leaves the registry. */
+  bus: Pick<HubBus, "publish">;
   board: Pick<PresenceBoard, "list" | "statusOf" | "forget" | "clear" | "publish">;
   createWatcher: WatcherFactory;
 }
@@ -85,7 +86,7 @@ export class NodeWatcherFleet {
     this.windowEnders.delete(host);
     this.options.log.clear(host);
     this.options.board.forget(host);
-    this.options.callbacks.removed(host);
+    this.options.bus.publish("host.removed", { host });
   }
 
   // A watcher that crashes publishes an error, waits and starts again.
