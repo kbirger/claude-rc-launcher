@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import type { HubTopics } from "../../src/hosts/hubTopics";
 import { InstancesStore } from "../../src/instances/InstancesStore";
 import type { InstanceStoreChange } from "../../src/instances/InstancesStore";
+import { MessageBus } from "../../src/shared/MessageBus";
 import type { Presence } from "../../src/shared/presence";
 
 const inst = { id: "a", path: "/p", name: "n", state: "active", startedAt: null };
@@ -10,18 +12,15 @@ function setup() {
   const presence: Presence[] = [];
   const hosts = new Map([["pi", { host: { id: "pi", name: "Pi" } }]]);
 
-  let onPresence = (_item: Presence) => {};
-
-  let onRegistry = (_change: { type: "removed"; id: string }) => {};
-
+  const bus = new MessageBus<HubTopics>();
   const store = new InstancesStore({
     localName: "hub",
     registry: {
       list: () => [...hosts.values()],
       get: (id) => hosts.get(id),
-      onChange: (fn) => ((onRegistry = fn), () => {}),
     },
-    presence: { list: () => presence, onChange: (fn) => ((onPresence = fn), () => {}) },
+    presence: { list: () => presence },
+    bus,
   });
   const changes: InstanceStoreChange[] = [];
   store.subscribe((change) => changes.push(change));
@@ -30,12 +29,12 @@ function setup() {
   const setPresence = (status: Presence["status"]) => {
     const item = { host: "pi", status, at: "t" };
     presence.splice(0, 1, item);
-    onPresence(item);
+    bus.publish("host.presence", item);
   };
 
   const remove = () => {
     hosts.delete("pi");
-    onRegistry({ type: "removed", id: "pi" });
+    bus.publish("hosts.changed", { type: "removed", id: "pi" });
   };
 
   return { store, changes, part, setPresence, remove };

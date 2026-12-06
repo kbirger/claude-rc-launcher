@@ -79,7 +79,7 @@ function setup(options: { result?: { ok: true } | { ok: false; error: string }; 
       updates: stub,
       history: stub,
       updateLog: stub,
-      presence: { list: () => [], onChange: () => () => {} },
+      presence: { list: () => [] },
       ...(withService ? { sudo: service } : {}),
       cli: {
         issuer: "https://i",

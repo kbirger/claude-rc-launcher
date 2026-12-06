@@ -12,5 +12,4 @@ export interface HostList {
         };
       }
     | undefined;
-  onChange(fn: (change: { type: "added" | "removed" | "renamed"; id: string }) => void): () => void;
 }

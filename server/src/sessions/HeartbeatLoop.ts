@@ -1,3 +1,4 @@
+import type { HubBus } from "../hosts";
 import { realTimers } from "../shared/PollSource";
 import type { Timers } from "../shared/PollSource";
 import type { Presence } from "../shared/presence";
@@ -15,7 +16,9 @@ export interface BeatLoop {
 
 export interface BeatOptions {
   registry: Pick<HostList, "list" | "get">;
-  presence: { list(): Presence[]; onChange(fn: (p: Presence) => void): () => void };
+  presence: { list(): Presence[] };
+  /** Gives the changes of the presence: a host that comes online gets a beat at once. */
+  bus: Pick<HubBus, "subscribe">;
   local: { beat(): void };
   intervalMs?: number;
   timers?: Timers;
@@ -45,7 +48,7 @@ export class HeartbeatLoop implements BeatLoop {
     this.every = options.intervalMs ?? BEAT_MS;
     this.path = options.path ?? "/api/sessions/watch";
     this.timers = options.timers ?? realTimers;
-    this.off = options.presence.onChange((item) => {
+    this.off = options.bus.subscribe("host.presence", (item) => {
       if (this.count > 0 && !this.stopped && isRemoteOnline(item)) this.send(item.host);
     });
   }

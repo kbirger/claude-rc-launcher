@@ -1,3 +1,4 @@
+import type { HubBus } from "../hosts/hubTopics";
 import type { NodeEventSink } from "../hosts/nodeTopics";
 import { HubInstanceFeed } from "../instances";
 import type { Instances } from "../instances";
@@ -44,7 +45,9 @@ function indexFor({ instances, background }: IndexDeps, replace: Partial<FeedPar
 export interface HubFeedDeps extends IndexDeps {
   localName: string;
   registry: HostList;
-  presence: { list(): Presence[]; onChange(fn: (item: Presence) => void): () => void };
+  presence: { list(): Presence[] };
+  /** Gives the changes of the registry and of the presence. */
+  bus: Pick<HubBus, "subscribe">;
   /** Where the list of the hub's own instances goes: the hub bus, as the host `local`. */
   sink: NodeEventSink;
   timers?: Timers;
@@ -57,14 +60,15 @@ export interface HubFeedParts extends FeedParts {
 
 /** The instance feed of a hub. It is not started. */
 export function hubInstanceFeed(deps: HubFeedDeps, replace: Partial<HubFeedParts> = {}): HubInstanceFeed {
-  const { localName, registry, presence } = deps;
+  const { localName, registry, presence, bus } = deps;
   const timers = deps.timers ? { timers: deps.timers } : {};
   const index = indexFor(deps, replace);
-  const store = replaced(replace, "feedStore", () => new InstancesStore({ localName, registry, presence }));
+  const store = replaced(replace, "feedStore", () => new InstancesStore({ localName, registry, presence, bus }));
   const viewers = replaced(replace, "feedViewers", () =>
     createBeatLoop({
       registry,
       presence,
+      bus,
       local: new WatchFlag({ target: index, ...timers }),
       path: "/api/instance-watch",
       ...timers,

@@ -6,6 +6,7 @@ import type { ProcessesPayload } from "../../src/sessions/ProcessWatches";
 import { MessageBus } from "../../src/shared/MessageBus";
 import type { Presence } from "../../src/shared/presence";
 import { fakeTimers } from "../faketimers";
+import { testHubBus } from "../hubbus";
 
 const INSTANCE = "0123456789ab";
 const SESSION = "11111111-2222-3333-4444-555555555555";
@@ -32,7 +33,7 @@ function rig() {
   };
   const calls: unknown[][] = [];
   const localBeats: string[][] = [];
-  const subscribers = new Set<(presence: Presence) => void>();
+  const bus = testHubBus();
   const presenceOf = (): Presence => ({ host: "nas", status: state.online, at: "" });
   const timers = fakeTimers();
   const hub = new ProcessTreeHub({
@@ -53,8 +54,8 @@ function rig() {
     },
     presence: {
       list: () => [presenceOf()],
-      onChange: (fn) => (subscribers.add(fn), () => void subscribers.delete(fn)),
     },
+    bus,
     local: { beat: (instance, session) => (localBeats.push([instance, session]), state.local) },
     timers,
   });
@@ -73,11 +74,11 @@ function rig() {
 
   const turn = async (status: Presence["status"]) => {
     state.online = status;
-    for (const subscriber of subscribers) subscriber(presenceOf());
+    bus.publish("host.presence", presenceOf());
     await flush();
   };
 
-  return { state, calls, localBeats, subscribers, timers, hub, watch, advance, turn };
+  return { state, calls, localBeats, bus, timers, hub, watch, advance, turn };
 }
 
 describe("ProcessTreeHub", () => {
@@ -218,8 +219,8 @@ describe("ProcessTreeHub", () => {
         list: () => {
           throw new Error("not attached");
         },
-        onChange: () => () => {},
       },
+      bus: testHubBus(),
       local: { beat: () => "ok" },
       timers: fakeTimers(),
     });
@@ -287,12 +288,12 @@ describe("ProcessTreeHub", () => {
   });
 
   test("stop clears every timer and leaves the presence source", async () => {
-    const { timers, subscribers, hub, watch } = rig();
+    const { timers, bus, hub, watch } = rig();
     await watch();
     await watch(LOCAL);
     hub.stop();
     expect(timers.pending()).toBe(0);
-    expect(subscribers.size).toBe(0);
+    expect(bus.open("host.presence")).toBe(0);
   });
 });
 

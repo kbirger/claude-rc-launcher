@@ -23,6 +23,8 @@ import { UpdateRefused } from "../src/updates/updater";
 import type { UpdateReport } from "../src/updates/updater";
 import type { UpdateEntry, UpdateRecord } from "../src/updates/UpdateRecord";
 import { staticHandler } from "../src/web/static";
+import { testHubBus } from "./hubbus";
+import type { TestHubBus } from "./hubbus";
 import { defined } from "./support";
 import { testHubApp } from "./wiring";
 
@@ -1082,17 +1084,16 @@ describe("GET /api/updates and /api/events", () => {
     status: "running",
   });
 
+  /** A record with its own hub bus: `emit` publishes `update.entry`, `count` gives its open subscriptions. */
   const fakeRecord = (initial: UpdateEntry[] = []) => {
-    const listeners = new Set<(item: UpdateEntry) => void>();
+    const bus = testHubBus();
     const rec = {
+      bus,
       list: () => initial.map((item) => ({ ...item })),
-      onChange: (fn: (item: UpdateEntry) => void) => (listeners.add(fn), () => void listeners.delete(fn)),
       emit: (item: UpdateEntry) => {
-        listeners.forEach((listener) => {
-          listener(item);
-        });
+        bus.publish("update.entry", item);
       },
-      count: () => listeners.size,
+      count: () => bus.open("update.entry"),
     };
     return rec;
   };
@@ -1104,17 +1105,14 @@ describe("GET /api/updates and /api/events", () => {
     at: "2026-11-09T00:00:00.000Z",
   });
 
-  const fakePresence = (initial: Presence[] = []) => {
-    const listeners = new Set<(item: Presence) => void>();
+  /** The presence on a hub bus: `emit` publishes `host.presence`, `count` gives its open subscriptions. */
+  const fakePresence = (initial: Presence[], bus: TestHubBus) => {
     return {
       list: () => initial.map((item) => ({ ...item })),
-      onChange: (fn: (item: Presence) => void) => (listeners.add(fn), () => void listeners.delete(fn)),
       emit: (item: Presence) => {
-        listeners.forEach((listener) => {
-          listener(item);
-        });
+        bus.publish("host.presence", item);
       },
-      count: () => listeners.size,
+      count: () => bus.open("host.presence"),
     };
   };
 
@@ -1124,7 +1122,7 @@ describe("GET /api/updates and /api/events", () => {
       cfg,
       instances: fake().svc,
       userAuth: oidcLogin(cfg, oidc),
-      ...(rec ? { updates: rec as unknown as UpdateRecord } : {}),
+      ...(rec ? { updates: rec as unknown as UpdateRecord, bus: rec.bus } : {}),
       ...(keepaliveMs ? { keepaliveMs } : {}),
       ...extra,
     });
@@ -1174,9 +1172,9 @@ describe("GET /api/updates and /api/events", () => {
   for (const [url, hdr] of routes) {
     test(`${url}: snapshot first with updates, logs and presence, then update, log and presence events; cancel removes every listener`, async () => {
       const rec = fakeRecord([entry("nas")]);
-      const log = new UpdateLog();
+      const log = new UpdateLog({ bus: rec.bus });
       log.add("nas", "hello", "2026-11-09T00:00:01.000Z");
-      const presence = fakePresence([pres("nas")]);
+      const presence = fakePresence([pres("nas")], rec.bus);
       const app = mkApp(rec, undefined, { updateLog: log, presence, ...withCli });
       // The session store of the app listens to presence for as long as the app lives: only the streams count here.
       const held = presence.count();
@@ -1210,7 +1208,7 @@ describe("GET /api/updates and /api/events", () => {
 
       await reader.cancel();
       await reader2.cancel();
-      const lines = () => (log as unknown as { subs: Set<unknown> }).subs.size;
+      const lines = () => rec.bus.open("update.log");
       await gone(rec.count, streams, lines);
       expect([rec.count(), streams(), lines()]).toEqual([0, 0, 0]);
     });

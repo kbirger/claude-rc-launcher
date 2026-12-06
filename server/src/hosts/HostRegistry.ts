@@ -6,6 +6,7 @@ import { HOST_ID_RE } from "../shared/hostid";
 import { HostPlatform } from "../shared/HostPlatform";
 import { HttpError } from "../shared/HttpError";
 import type { HostClient } from "./client";
+import type { HubBus } from "./hubTopics";
 import { MANAGED_HOSTS_FILE, ManagedHostsLoader } from "./ManagedHostsLoader";
 
 export interface HostEntry {
@@ -39,11 +40,11 @@ interface Store {
  */
 export class HostRegistry {
   private chain: Promise<unknown> = Promise.resolve();
-  private subs = new Set<(event: HostChange) => void>();
 
   private constructor(
     private entries: HostEntry[],
     private store?: Store,
+    private readonly bus?: Pick<HubBus, "publish">,
   ) {}
 
   /** No persistence: only the static hosts. */
@@ -56,27 +57,17 @@ export class HostRegistry {
     hosts: HostConfig[];
     clients: Map<string, HostClient>;
     makeClient: (hostConfig: HostConfig) => HostClient;
+    /** Gets `hosts.changed` after `add`, `remove` or `rename`. Without it, the changes go nowhere. */
+    bus?: Pick<HubBus, "publish">;
   }): Promise<HostRegistry> {
     const entries = staticEntries(options.hosts, options.clients);
     const loader = new ManagedHostsLoader(options.stateDir, options.makeClient);
     entries.push(...(await loader.load(new Set(entries.map((hostEntry) => hostEntry.host.id)))));
-    return new HostRegistry(entries, { dir: options.stateDir, makeClient: options.makeClient });
-  }
-
-  /** Runs `fn` after `add`, `remove` or `rename` has changed the list. A throwing listener does not break the others. Returns the unsubscribe function. */
-  onChange(fn: (event: HostChange) => void): () => void {
-    this.subs.add(fn);
-    return () => void this.subs.delete(fn);
+    return new HostRegistry(entries, { dir: options.stateDir, makeClient: options.makeClient }, options.bus);
   }
 
   private notify(type: HostChange["type"], id: string): void {
-    for (const fn of [...this.subs]) {
-      try {
-        fn({ type, id });
-      } catch {
-        // one bad listener must not stop the others
-      }
-    }
+    this.bus?.publish("hosts.changed", { type, id });
   }
 
   list(): HostEntry[] {

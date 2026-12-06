@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import type { HubBus } from "../hosts";
 import { writeAtomic } from "../shared/atomicwrite";
 import { HostPlatform } from "../shared/HostPlatform";
 import { isObject } from "../shared/requests";
@@ -30,15 +31,20 @@ const STATUSES: readonly string[] = ["running", "updated", "up-to-date", "failed
  */
 export class UpdateRecord {
   private chain: Promise<unknown> = Promise.resolve();
-  private listeners = new Set<(updateEntry: UpdateEntry) => void>();
 
   private constructor(
     private entries: UpdateEntry[],
     private dir: string,
     private now: () => Date,
+    private readonly bus?: Pick<HubBus, "publish">,
   ) {}
 
-  static async load(options: { stateDir: string; now?: () => Date }): Promise<UpdateRecord> {
+  /** `bus` gets `update.entry` after each change. Without it, the changes go nowhere. */
+  static async load(options: {
+    stateDir: string;
+    now?: () => Date;
+    bus?: Pick<HubBus, "publish">;
+  }): Promise<UpdateRecord> {
     const file = path.join(options.stateDir, FILE);
     let text: string | undefined;
 
@@ -50,7 +56,7 @@ export class UpdateRecord {
     }
 
     const entries = text === undefined ? [] : entriesOf(text);
-    return new UpdateRecord(entries, options.stateDir, options.now ?? (() => new Date()));
+    return new UpdateRecord(entries, options.stateDir, options.now ?? (() => new Date()), options.bus);
   }
 
   list(): UpdateEntry[] {
@@ -82,14 +88,6 @@ export class UpdateRecord {
     });
   }
 
-  onChange(fn: (updateEntry: UpdateEntry) => void): () => void {
-    this.listeners.add(fn);
-
-    return () => {
-      this.listeners.delete(fn);
-    };
-  }
-
   /** After a hub restart: settle a `running` entry of the hub itself. Writes only when it changes an entry. */
   reconcileHub(currentVersion: string): Promise<void> {
     return this.locked(async () => {
@@ -110,14 +108,8 @@ export class UpdateRecord {
     await HostPlatform.current().makePrivateDir(this.dir);
     await writeAtomic(path.join(this.dir, FILE), JSON.stringify({ updates: next }, null, 2) + "\n", 0o600);
     this.entries = next;
-
-    for (const fn of [...this.listeners]) {
-      try {
-        fn({ ...updateEntry });
-      } catch {
-        // a broken listener must not affect the others or the write
-      }
-    }
+    // A copy: a subscriber that changes it does not change the record.
+    this.bus?.publish("update.entry", { ...updateEntry });
   }
 
   private locked<Value>(fn: () => Promise<Value>): Promise<Value> {

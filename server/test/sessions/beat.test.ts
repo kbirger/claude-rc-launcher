@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { BEAT_MS, createBeatLoop } from "../../src/sessions/beat";
 import type { Presence } from "../../src/shared/presence";
 import { fakeTimers } from "../faketimers";
+import { testHubBus } from "../hubbus";
 import { defined } from "../support";
 
 function setup(opts: { fail?: boolean; path?: string } = {}) {
@@ -9,7 +10,7 @@ function setup(opts: { fail?: boolean; path?: string } = {}) {
   const calls: { node: string; method: string; path: string; options: unknown }[] = [];
   const hosts = new Map<string, { client: { call: (m: string, p: string, o?: unknown) => Promise<unknown> } }>();
   const presence: Presence[] = [];
-  const subs = new Set<(presence: Presence) => void>();
+  const bus = testHubBus();
   let local = 0;
 
   const add = (id: string, status: Presence["status"] = "online") => {
@@ -28,7 +29,7 @@ function setup(opts: { fail?: boolean; path?: string } = {}) {
   const turn = (id: string, status: Presence["status"]) => {
     const entry = defined(presence.find((item) => item.host === id));
     entry.status = status;
-    for (const subscriber of subs) subscriber({ ...entry });
+    bus.publish("host.presence", { ...entry });
   };
 
   const loop = createBeatLoop({
@@ -37,7 +38,8 @@ function setup(opts: { fail?: boolean; path?: string } = {}) {
       list: () => [...hosts.keys()].map((id) => hosts.get(id)) as never,
       get: (id) => hosts.get(id) as never,
     },
-    presence: { list: () => presence, onChange: (fn) => (subs.add(fn), () => void subs.delete(fn)) },
+    presence: { list: () => presence },
+    bus,
     local: {
       beat: () => {
         local++;

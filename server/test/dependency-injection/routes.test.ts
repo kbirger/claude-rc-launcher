@@ -5,8 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { cliBearerAuth } from "../../src/auth/cli";
 import type { Config } from "../../src/config/parse";
+import type { HubTopics } from "../../src/hosts/hubTopics";
 import type { Instances } from "../../src/instances/types";
 import { DEFAULT_ROLES } from "../../src/roles";
+import { MessageBus } from "../../src/shared/MessageBus";
 import { UpdateRecord } from "../../src/updates/UpdateRecord";
 import { testHubApp, testNodeApp } from "../wiring";
 
@@ -37,7 +39,8 @@ test("a wired node answers on the instance, session and permission routes", asyn
 
 test("an update posted through the CLI mount is recorded once, and the browser mount reads it", async () => {
   const stateDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rc-routes-")));
-  const record = await UpdateRecord.load({ stateDir });
+  const bus = new MessageBus<HubTopics>();
+  const record = await UpdateRecord.load({ stateDir, bus });
   const log = spyOn(console, "log").mockImplementation(() => {});
   const roles = { ...DEFAULT_ROLES, defaultRole: "admin" as const };
   const app = testHubApp({
@@ -46,6 +49,7 @@ test("an update posted through the CLI mount is recorded once, and the browser m
     sshUsable: () => Promise.resolve(false),
     userAuth: { middleware: async (_context, next) => next() },
     updates: record,
+    bus,
     update: { run: () => Promise.resolve({ status: "up-to-date", from: "1.0.0", clients: [] }) },
     cli: {
       issuer: "https://idp",
@@ -58,7 +62,7 @@ test("an update posted through the CLI mount is recorded once, and the browser m
     },
   });
   let changes = 0;
-  record.onChange((entry) => {
+  bus.subscribe("update.entry", (entry) => {
     if (entry.status !== "running") changes++;
   });
 

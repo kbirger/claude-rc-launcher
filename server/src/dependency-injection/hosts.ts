@@ -10,6 +10,7 @@ import type { NodeClockOptions } from "../hosts/NodeClock";
 import { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
 import type { WatcherFactory } from "../hosts/NodeWatcherFleet";
 import { PresenceBoard } from "../hosts/PresenceBoard";
+import type { PresenceLog } from "../hosts/PresenceLog";
 import type { HubInstanceFeed } from "../instances";
 import type { ProcessTreeHub } from "../sessions/ProcessTreeHub";
 import type { SessionsStore } from "../sessions/SessionsStore";
@@ -18,7 +19,6 @@ import type { Presence } from "../shared/presence";
 import type { SshService } from "../ssh/hub/SshService";
 import type { SudoService } from "../sudo/hub/SudoService";
 import type { UpdateLog } from "../updates/UpdateLog";
-import type { UpdateRecord } from "../updates/UpdateRecord";
 import type { HubDeps } from "./hub";
 import { replaced } from "./replace";
 import { announceOnline } from "./ssh";
@@ -73,7 +73,7 @@ export interface WatcherDeps {
 /** The parts of the hub that take what the nodes report from the hub bus. */
 export interface HubConsumers {
   writeStep: UpdatesParts["writeStep"];
-  publish: (presence: Presence) => void;
+  presenceLog: Pick<PresenceLog, "listen">;
   store: Pick<SessionsStore, "listen">;
   feed: Pick<HubInstanceFeed, "listen">;
   trees: Pick<ProcessTreeHub, "listen">;
@@ -84,7 +84,7 @@ export interface HubConsumers {
 
 /** What a fleet is made from: the registry, the update log, the hub bus, and the time and chance of the watchers. */
 export interface FleetDeps extends NodeClockOptions {
-  registry: Pick<HostRegistry, "list" | "get" | "onChange">;
+  registry: Pick<HostRegistry, "list" | "get">;
   log: UpdateLog;
   bus: HubBus;
 }
@@ -124,12 +124,12 @@ export function createWatchers(deps: WatcherDeps): NodeWatcherFleet {
 
 /** Connects the parts of the hub that use what the nodes report to the hub bus. The result ends every subscription. */
 export function listenHubConsumers(bus: HubBus, consumers: HubConsumers): () => void {
-  const { writeStep, publish, ssh, sudo } = consumers;
+  const { writeStep, presenceLog, ssh, sudo } = consumers;
   const offs = [
     consumers.store.listen(bus),
     consumers.feed.listen(bus),
     consumers.trees.listen(bus),
-    bus.subscribe("host.presence", publish),
+    presenceLog.listen(bus),
     bus.subscribe("node.step", ({ host, value }) => {
       writeStep(host, value);
     }),
@@ -150,8 +150,8 @@ export function listenHubConsumers(bus: HubBus, consumers: HubConsumers): () => 
 }
 
 /** The restarting state of a node ends at once when its update entry settles without a new version. */
-export function endRestartingOnSettle(record: UpdateRecord, watchers: NodeWatcherFleet): () => void {
-  return record.onChange((updateEntry) => {
+export function endRestartingOnSettle(bus: Pick<HubBus, "subscribe">, watchers: NodeWatcherFleet): () => void {
+  return bus.subscribe("update.entry", (updateEntry) => {
     if (updateEntry.host !== LOCAL_HOST && (updateEntry.status === "unknown" || updateEntry.status === "rolled back"))
       watchers.endRestarting(updateEntry.host);
   });

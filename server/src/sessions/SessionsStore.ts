@@ -31,7 +31,6 @@ export type StoreChange = { type: "host"; part: HostPart } | { type: "reset" };
 
 interface PresenceSource {
   list(): Presence[];
-  onChange(fn: (p: Presence) => void): () => void;
 }
 
 const LOCAL = "local";
@@ -65,17 +64,19 @@ export class SessionsStore {
   constructor(
     private readonly o: {
       localName: string;
-      registry: HostList;
+      registry: Pick<HostList, "list" | "get">;
       presence: PresenceSource;
+      /** Gives the changes of the registry and of the presence. */
+      bus: Pick<HubBus, "subscribe">;
     },
   ) {
     this.offs.push(
       // Added, removed or renamed: a new snapshot carries the new list of hosts and their names.
-      o.registry.onChange((change) => {
+      o.bus.subscribe("hosts.changed", (change) => {
         if (change.type === "removed") this.lists.delete(change.id);
         this.emit({ type: "reset" });
       }),
-      o.presence.onChange((item) => {
+      o.bus.subscribe("host.presence", (item) => {
         if (item.host === LOCAL || !o.registry.get(item.host)) return;
         this.emitHost(item.host, item);
       }),

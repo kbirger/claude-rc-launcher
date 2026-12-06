@@ -219,7 +219,7 @@ async function setup(options: SetupOptions = {}) {
     history: stub,
     updateLog: stub,
     hosts,
-    presence: { list: () => [], onChange: () => () => {} },
+    presence: { list: () => [] },
     ssh: { service, keys, targets, grants, ...(options.local ? { local: true } : {}) },
     cli: {
       issuer: "https://i",
