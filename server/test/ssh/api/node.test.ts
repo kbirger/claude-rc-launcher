@@ -8,6 +8,7 @@ import type { Config } from "../../../src/config/parse";
 import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
 import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
+import type { NodeBus } from "../../../src/hosts/nodeTopics";
 import type { Instances } from "../../../src/instances/types";
 import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
 import type { LinuxGrantPlatformOptions } from "../../../src/platform/linux/LinuxGrantPlatform";
@@ -24,6 +25,7 @@ import { grantConfig, knownHostsLine } from "../../../src/ssh/node/grantconfig";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
+import { newNodeBus, onNodeEvent } from "../../nodebus";
 import { testNodeApp } from "../../wiring";
 
 /** SSH requests work on the node of these tests. */
@@ -125,7 +127,7 @@ const signRequest = (data: Uint8Array) => framed(Uint8Array.of(13), str(BLOB), s
 const payloadOf = (answer: Uint8Array) => answer.slice(4);
 
 let dir: string;
-let events: NodeEvents;
+let events: NodeBus;
 let seen: NodeEvent[];
 let broker: SshBroker;
 let app: ReturnType<typeof testNodeApp>;
@@ -149,7 +151,7 @@ function build(): void {
     cfg,
     instances,
     auth,
-    events,
+    events: new NodeEvents(events),
     ssh: { dir, events, broker, signTimeoutMs: 300, grantPlatform: linuxPlatform(extra), ...extra },
   });
 }
@@ -183,7 +185,7 @@ const nextSign = (): Promise<Extract<NodeEvent, { type: "ssh.sign" }>> =>
       return;
     }
 
-    const off = events.subscribe((event) => {
+    const off = onNodeEvent(events, (event) => {
       if (event.type !== "ssh.sign") return;
       off();
       resolve(event);
@@ -196,9 +198,9 @@ beforeEach(async () => {
   // The node app writes an audit line for each write request.
   console.log = noop;
   dir = join(await mkdtemp(join(tmpdir(), "sshapi-")), "ssh");
-  events = new NodeEvents();
+  events = newNodeBus();
   seen = [];
-  events.subscribe((event) => seen.push(event));
+  onNodeEvent(events, (event) => seen.push(event));
   broker = new SshBroker({ events });
   probes = [];
   extra = {

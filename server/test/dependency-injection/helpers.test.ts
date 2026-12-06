@@ -37,7 +37,7 @@ test("the session index and the instance feeds start the given poll source", () 
     { sessionSource: fakeSource(started, "sessions") },
   ).sessionIndex.start();
   nodeInstanceFeed(
-    { instances, background, events: { emit: () => {} } },
+    { instances, background, events: { publish: () => {} } },
     { instanceSource: fakeSource(started, "node") },
   ).start();
   hubInstanceFeed(

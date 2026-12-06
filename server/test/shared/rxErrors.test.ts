@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { config } from "rxjs";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { MessageBus } from "../../src/shared/MessageBus";
 import { installRxErrorLog } from "../../src/shared/rxErrors";
 

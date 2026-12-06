@@ -13,6 +13,7 @@ import { HttpError } from "../../../src/shared/HttpError";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import { fakeLinuxSsh } from "../../fakessh";
+import { newNodeBus, onNodeEvent } from "../../nodebus";
 import { FakeSshd } from "../../ssh/node/fakesshd";
 import { defined, noSkill, rejection } from "../../support";
 import { testNodeApp } from "../../wiring";
@@ -104,7 +105,7 @@ function build(
   const ssh = fakeLinuxSsh({
     cfg,
     instances: fake.instances,
-    events: new NodeEvents(),
+    events: newNodeBus(),
     dir,
     users,
     isRoot: () => true,
@@ -171,9 +172,10 @@ describe("the SSH parts of a node on Linux", () => {
   });
 
   test("a control that the reconcile stops emits ssh.instance-off, and a node stop emits nothing", async () => {
-    const events = new NodeEvents();
+    const events = newNodeBus();
+    const state = new NodeEvents(events);
     const seen: NodeEvent[] = [];
-    events.subscribe((event) => seen.push(event));
+    onNodeEvent(events, (event) => seen.push(event));
     const { ssh } = build([instance(ID1, true, "alice"), instance(ID2, true, "alice")], { events });
     await ssh.start();
     await ssh.instances.update?.(ID1, { sshRequests: false });
@@ -184,7 +186,7 @@ describe("the SSH parts of a node on Linux", () => {
       { type: "ssh.instance-off", instanceId: ID2 },
     ]);
     // The event is for the hub only: it does not touch the update state of the node.
-    expect(events.snapshotUpdate()).toBeNull();
+    expect(state.snapshotUpdate()).toBeNull();
     await ssh.instances.update?.(ID1, { sshRequests: true });
     seen.length = 0;
     await ssh.stop();
@@ -202,9 +204,9 @@ describe("the SSH parts of a node on Linux", () => {
   });
 
   test("turning sudo off sends the reason to the waiting session before the socket closes", async () => {
-    const events = new NodeEvents();
+    const events = newNodeBus();
     const asked = Promise.withResolvers<undefined>();
-    events.subscribe((event) => {
+    onNodeEvent(events, (event) => {
       if (event.type === "sudo.request") asked.resolve(undefined);
     });
     const { ssh } = build([instance(ID1, false, "alice", true)], { events });
@@ -240,9 +242,9 @@ describe("the SSH parts of a node on Linux", () => {
   });
 
   test("a sudo-only instance gets a socket, and the socket stays while one of the two is on", async () => {
-    const events = new NodeEvents();
+    const events = newNodeBus();
     const seen: NodeEvent[] = [];
-    events.subscribe((event) => seen.push(event));
+    onNodeEvent(events, (event) => seen.push(event));
     const { ssh } = build([instance(ID1, false, "alice", true), instance(ID2, true, "alice", true)], { events });
     await ssh.start();
     expect(existsSync(socketOf(ID1))).toBe(true);
@@ -267,9 +269,9 @@ describe("the SSH parts of a node on Linux", () => {
   });
 
   test("an instance with both on that loses both emits both events", async () => {
-    const events = new NodeEvents();
+    const events = newNodeBus();
     const seen: NodeEvent[] = [];
-    events.subscribe((event) => seen.push(event));
+    onNodeEvent(events, (event) => seen.push(event));
     const { ssh } = build([instance(ID1, true, "alice", true)], { events });
     await ssh.start();
     await ssh.instances.stop(ID1);
@@ -301,9 +303,9 @@ describe("the SSH parts of a node on Linux", () => {
   });
 
   test("a kind that turns on keeps a socket and emits no event", async () => {
-    const events = new NodeEvents();
+    const events = newNodeBus();
     const seen: NodeEvent[] = [];
-    events.subscribe((event) => seen.push(event));
+    onNodeEvent(events, (event) => seen.push(event));
     const { ssh } = build([instance(ID1, true, "alice")], { events });
     await ssh.start();
     await ssh.instances.update?.(ID1, { sudoRequests: true });
@@ -635,7 +637,7 @@ describe("the skill of the node", () => {
     const ssh = fakeLinuxSsh({
       cfg: { ...cfg, installSkill: false },
       instances: fake.instances,
-      events: new NodeEvents(),
+      events: newNodeBus(),
       dir,
       users,
       isRoot: () => true,
@@ -656,7 +658,7 @@ describe("the skill of the node", () => {
     const ssh = fakeLinuxSsh({
       cfg: { ...cfg, scope: "user", serviceHome: "/home/me", servicePath: "/bin" },
       instances: fake.instances,
-      events: new NodeEvents(),
+      events: newNodeBus(),
       dir,
       users,
       isRoot: () => false,

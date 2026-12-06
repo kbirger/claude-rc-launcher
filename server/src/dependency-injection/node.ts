@@ -3,14 +3,15 @@ import { createNodeApp } from "../app";
 import { nodeAuth } from "../auth/node";
 import type { Config, NodeConfig } from "../config/parse";
 import { NodeEvents } from "../hosts/NodeEvents";
+import type { NodeTopics } from "../hosts/nodeTopics";
 import { ensureNodeCert } from "../hosts/tls";
 import type { DirOwner, Instances } from "../instances";
 import { refreshDaemonUnits } from "../instances/daemonrefresh";
 import type { PlatformDriver } from "../platform/driver";
 import type { ServeLimits } from "../serve";
-import type { BackgroundPlatform, ProcessesEvent, ProcessReader } from "../sessions";
-import type { SessionsEvent } from "../sessions/SessionIndex";
+import type { BackgroundPlatform, ProcessReader } from "../sessions";
 import { Lifecycle } from "../shared/Lifecycle";
+import { MessageBus } from "../shared/MessageBus";
 import type { ChangeSource, Timers } from "../shared/PollSource";
 import type { NodeSsh, NodeSshOptions } from "../ssh/node/types";
 import type { ClientVersionsLookup, DefinitionStatus, Updater } from "../updates";
@@ -109,7 +110,8 @@ function createNodeSsh({ cfg, deps }: LoadedNode, instances: Instances, events: 
   return deps.driver.ssh({
     cfg,
     instances,
-    events: events ?? new NodeEvents(),
+    // Without an event stream, the SSH wiring still needs somewhere to publish. Nobody reads that bus.
+    events: events?.bus ?? new MessageBus<NodeTopics>(),
     ...(deps.sshDir ? { dir: deps.sshDir } : {}),
     ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
   });
@@ -131,7 +133,7 @@ type DriverParts = Pick<
 function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverParts {
   const { driver } = loaded.deps;
   const instances = replaced(replace, "instances", () => driver.instances());
-  const events = replaced(replace, "events", () => loaded.deps.events ?? new NodeEvents());
+  const events = replaced(replace, "events", () => loaded.deps.events ?? new NodeEvents(new MessageBus<NodeTopics>()));
 
   return {
     instances,
@@ -225,21 +227,14 @@ export function assembleNode(loaded: LoadedNode, replace: Partial<NodeParts> = {
   const driven = driverParts(loaded, replace);
   const { events, sshNode } = driven;
   const { instances } = sshNode;
+  // The index, the process watches and the instance feed publish on the bus of the event stream, when there is one.
+  const sink = events ? { sink: events.bus } : {};
   const sessions = sessionsParts(
     {
       cfg,
       instances,
       processReader: driven.processReader,
-      ...(events
-        ? {
-            onEvent: (event: SessionsEvent) => {
-              events.emit(event);
-            },
-            onProcesses: (event: ProcessesEvent) => {
-              events.emit(event);
-            },
-          }
-        : {}),
+      ...sink,
       ...(deps.sessionSource ? { source: deps.sessionSource } : {}),
       ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
     },
@@ -251,7 +246,7 @@ export function assembleNode(loaded: LoadedNode, replace: Partial<NodeParts> = {
       base: driven.instances,
       instances,
       identityFor: deps.driver.identityFor,
-      events,
+      ...sink,
       ...(deps.instanceSource ? { source: deps.instanceSource } : {}),
       ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
     },

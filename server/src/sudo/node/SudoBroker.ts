@@ -1,4 +1,4 @@
-import type { NodeEvents } from "../../hosts";
+import type { NodeEventSink } from "../../hosts";
 
 /** The request limit of the hub (600 s) plus one minute, so the hub answers first. */
 const DEFAULT_REQUEST_TIMEOUT_MS = 660_000;
@@ -29,13 +29,13 @@ export const HUB_LOST = "the hub connection was lost";
  */
 export class SudoBroker {
   private readonly waiting = new Map<string, Waiter>();
-  private readonly events: NodeEvents;
+  private readonly events: NodeEventSink;
   private readonly requestTimeoutMs: number;
   /** The open event streams of hubs, by a number of this broker. */
   private readonly streams = new Set<number>();
   private lastStream = 0;
 
-  constructor(options: { events: NodeEvents; requestTimeoutMs?: number }) {
+  constructor(options: { events: NodeEventSink; requestTimeoutMs?: number }) {
     this.events = options.events;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   }
@@ -67,7 +67,7 @@ export class SudoBroker {
           const waiting = this.take(requestId);
           if (!waiting) return;
           waiting.reject(new Error("the request was cancelled"));
-          this.events.emit({ type: "sudo.cancel", requestId });
+          this.events.publish("sudo.cancel", { requestId });
         };
 
         signal.addEventListener("abort", cancel, { once: true });
@@ -78,7 +78,7 @@ export class SudoBroker {
       }
 
       this.waiting.set(requestId, waiter);
-      this.events.emit({ type: "sudo.request", requestId, ...input });
+      this.events.publish("sudo.request", { requestId, ...input });
     });
   }
 

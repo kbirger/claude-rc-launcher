@@ -116,8 +116,8 @@ export class LinuxSshControls {
 
     // The instance opted out of a kind or was deleted: the hub ends what it holds for that kind. A kind that stays on
     // gets a new socket below.
-    if (current.allow.ssh && !next.ssh) events.emit({ type: "ssh.instance-off", instanceId: id });
-    if (sudoOff) events.emit({ type: "sudo.instance-off", instanceId: id });
+    if (current.allow.ssh && !next.ssh) events.publish("ssh.instance-off", { instanceId: id });
+    if (sudoOff) events.publish("sudo.instance-off", { instanceId: id });
   }
 
   private async openMissing(wanted: Map<string, Allow>): Promise<void> {

@@ -5,6 +5,7 @@ import { onError } from "../src/app";
 import type { Config } from "../src/config/parse";
 import { NodeEvents } from "../src/hosts/NodeEvents";
 import type { Instances } from "../src/instances/types";
+import { newNodeBus } from "./nodebus";
 import { testNodeApp, testInstanceApi } from "./wiring";
 
 const ID = "0123456789ab";
@@ -31,7 +32,7 @@ afterEach(() => {
 
 function node() {
   const active: boolean[] = [];
-  const events = new NodeEvents();
+  const events = new NodeEvents(newNodeBus());
   const app = testNodeApp({
     cfg,
     instances,

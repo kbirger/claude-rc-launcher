@@ -1,5 +1,5 @@
 import type { Config } from "../../config";
-import type { NodeEvents } from "../../hosts";
+import type { NodeEventSink } from "../../hosts";
 import type { Instances } from "../../instances";
 import type { UserDirectory } from "../../shared/users";
 import type { SudoNodeOptions } from "../../sudo";
@@ -15,7 +15,7 @@ import type { SshdDropin } from "./SshdDropin";
 export interface SshNodeOptions {
   /** The folder for the sockets and the files of the grants. The routes create it with mode 711. Each instance gets its own folder inside it with mode 700. */
   dir: string;
-  events: NodeEvents;
+  events: NodeEventSink;
   broker: SshBroker;
   /** The host keys of a server as `<type> <base64>` lines. */
   keyscan?: (address: string, port: number) => Promise<string[]>;
@@ -43,7 +43,7 @@ export type SshManagedRoutes = Required<Pick<SshManagedOptions, "runAs" | "sshdR
 export interface NodeSshOptions {
   cfg: Config;
   instances: Instances;
-  events: NodeEvents;
+  events: NodeEventSink;
   /** The top folder for SSH files. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
   dir?: string;
   /** The accounts of the machine. Default: `/etc/passwd`. */

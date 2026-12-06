@@ -35,11 +35,12 @@ import { SUDO_SECRET_FILE } from "../../server/src/authentik/hubconfig";
 import { DEFAULTS, sudoNames } from "../../server/src/authentik/settings";
 import type { AuthentikBlueprintSettings } from "../../server/src/config";
 import type { HostClient } from "../../server/src/hosts";
-import { NodeEvents } from "../../server/src/hosts/NodeEvents";
+import type { NodeTopics } from "../../server/src/hosts/nodeTopics";
 import { applyBlueprint, BLUEPRINT_FILE, BLUEPRINT_PREV } from "../../server/src/platform/linux/authentikupdate";
 import type { BlueprintIo, ExpectFile } from "../../server/src/platform/linux/authentikupdate";
 import { realBlueprintIo } from "../../server/src/platform/linux/updateenv";
 import type { PushMessage } from "../../server/src/push";
+import { MessageBus } from "../../server/src/shared/MessageBus";
 import { localHostClient } from "../../server/src/ssh/api/local";
 import {
   ELEVATE_CONFIG_PATH,
@@ -746,7 +747,7 @@ async function audited(node: TestNode, nonce: string): Promise<void> {
  * user. The redirect catcher of the browser stands in for the callback host of the hub.
  */
 class HubRig {
-  readonly events = new NodeEvents();
+  readonly events = new MessageBus<NodeTopics>();
   readonly broker = new SudoBroker({ events: this.events });
   readonly service: SudoService;
   /** The calls of the hub to the node routes. */
@@ -779,9 +780,8 @@ class HubRig {
       },
     });
     // The node events go to the service, as the node watcher of the hub sends them.
-    this.events.subscribe((event) => {
-      const { type, ...data } = event;
-      if (type.startsWith("sudo.")) this.service.onNodeEvent(NODE_HOST, type, data);
+    this.events.all().subscribe(({ name, value }) => {
+      if (name.startsWith("sudo.")) this.service.onNodeEvent(NODE_HOST, name, value);
     });
   }
 

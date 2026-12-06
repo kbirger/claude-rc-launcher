@@ -6,12 +6,12 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sshGrantRouter } from "../../../src/dependency-injection/sshnode";
-import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import { LinuxGrantPlatform } from "../../../src/platform/linux/LinuxGrantPlatform";
 import { LinuxSshControl } from "../../../src/platform/linux/LinuxSshControl";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
 import { createPrivateFile, writeNewFile } from "../../../src/ssh/node/files";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
+import { newNodeBus } from "../../nodebus";
 import { rejection } from "../../support";
 
 const BLOB = publicKeyBlob(new Uint8Array(32).fill(7));
@@ -67,7 +67,7 @@ afterEach(async () => {
 
 describe("POST /grants never follows a link in the instance folder", () => {
   function router() {
-    const events = new NodeEvents();
+    const events = newNodeBus();
     return sshGrantRouter({
       dir,
       events,

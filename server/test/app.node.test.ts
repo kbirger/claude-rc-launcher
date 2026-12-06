@@ -7,6 +7,7 @@ import type { Instances } from "../src/instances/types";
 import { HttpError } from "../src/shared/HttpError";
 import { VERSION } from "../src/shared/version";
 import type { UpdateReport } from "../src/updates/updater";
+import { newNodeBus, publishNodeEvent } from "./nodebus";
 import { defined } from "./support";
 import { testNodeApp, testNodeInput } from "./wiring";
 
@@ -314,7 +315,7 @@ describe("node events route", () => {
   };
 
   test("needs authorization", async () => {
-    expect((await mk(new NodeEvents()).request("/api/events")).status).toBe(401);
+    expect((await mk(new NodeEvents(newNodeBus())).request("/api/events")).status).toBe(401);
   });
 
   test("is absent without events", async () => {
@@ -322,7 +323,7 @@ describe("node events route", () => {
   });
 
   test("the first event is a snapshot with the version and no update", async () => {
-    const response = await mk(new NodeEvents()).request("/api/events", { headers: ok });
+    const response = await mk(new NodeEvents(newNodeBus())).request("/api/events", { headers: ok });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/event-stream");
     expect(response.headers.get("transfer-encoding")).toBeNull();
@@ -335,10 +336,10 @@ describe("node events route", () => {
   });
 
   test("a connection in the middle of an update gets the step, then the kept lines", async () => {
-    const events = new NodeEvents();
-    events.emit({ type: "step", step: "downloading", to: "9.9.9" });
-    events.emit({ type: "log", line: "one", at: "t1" });
-    events.emit({ type: "log", line: "two", at: "t2" });
+    const events = new NodeEvents(newNodeBus());
+    publishNodeEvent(events.bus, { type: "step", step: "downloading", to: "9.9.9" });
+    publishNodeEvent(events.bus, { type: "log", line: "one", at: "t1" });
+    publishNodeEvent(events.bus, { type: "log", line: "two", at: "t2" });
     const response = await mk(events).request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     const text = await readUntil(reader, /"two"[^]*\n\n/);
@@ -360,28 +361,38 @@ describe("node events route", () => {
   });
 
   test("a step and a log reach the connection", async () => {
-    const events = new NodeEvents();
+    const events = new NodeEvents(newNodeBus());
     const response = await mk(events).request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     await readUntil(reader, /\n\n/);
-    events.emit({ type: "step", step: "downloading", to: "1.2.3" });
+    publishNodeEvent(events.bus, { type: "step", step: "downloading", to: "1.2.3" });
     expect(await readUntil(reader, /\n\n/)).toBe(
       `event: step\ndata: ${JSON.stringify({ step: "downloading", to: "1.2.3" })}\n\n`,
     );
-    events.emit({ type: "log", line: "hello", at: "t" });
+    publishNodeEvent(events.bus, { type: "log", line: "hello", at: "t" });
     expect(await readUntil(reader, /\n\n/)).toBe(`event: log\ndata: ${JSON.stringify({ line: "hello", at: "t" })}\n\n`);
     await reader.cancel();
   });
 
+  test("GET /api/events writes a bus message with the topic as the event name and the value as the data", async () => {
+    const bus = newNodeBus();
+    const response = await mk(new NodeEvents(bus)).request("/api/events", { headers: ok });
+    const reader = defined(response.body).getReader();
+    await readUntil(reader, /\n\n/);
+    bus.publish("ssh.instance-off", { instanceId: "i1" });
+    expect(await readUntil(reader, /\n\n/)).toContain('event: ssh.instance-off\ndata: {"instanceId":"i1"}');
+    await reader.cancel();
+  });
+
   test("a keepalive comment arrives on the interval", async () => {
-    const response = await mk(new NodeEvents(), 20).request("/api/events", { headers: ok });
+    const response = await mk(new NodeEvents(newNodeBus()), 20).request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     expect(await readUntil(reader, /: keepalive\n\n/)).toContain(": keepalive\n\n");
     await reader.cancel();
   });
 
   test("the ninth connection gets 429, the first eight keep working, and a closed one frees its slot", async () => {
-    const events = new NodeEvents();
+    const events = new NodeEvents(newNodeBus());
     const node = mk(events);
     const open: ReadableStreamDefaultReader<Uint8Array>[] = [];
 
@@ -395,7 +406,7 @@ describe("node events route", () => {
 
     const ninth = await node.request("/api/events", { headers: ok });
     expect(ninth.status).toBe(429);
-    events.emit({ type: "log", line: "x", at: "t" });
+    publishNodeEvent(events.bus, { type: "log", line: "x", at: "t" });
     for (const reader of open) expect(await readUntil(reader, /\n\n/)).toContain("event: log");
     await open[0].cancel();
     let again: Response | undefined;
@@ -460,7 +471,7 @@ describe("node sessions stream and heartbeat", () => {
 
   test("the snapshot holds sessions null before the first scan, then the latest list", async () => {
     const { gatedInstances, release } = gated();
-    const events = new NodeEvents();
+    const events = new NodeEvents(newNodeBus());
     const node = testNodeApp({
       sshUsable,
       cfg,
@@ -491,13 +502,13 @@ describe("node sessions stream and heartbeat", () => {
   });
 
   test("a later sessions event is written as event: sessions", async () => {
-    const events = new NodeEvents();
+    const events = new NodeEvents(newNodeBus());
     const node = testNodeApp({ sshUsable, cfg, instances, auth, events, sessionSource: fakeSource().source });
     const response = await node.request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     await readUntil(reader, /\n\n/);
     const payload = { scannedAt: "t", available: true, sessions: [] };
-    events.emit({ type: "sessions", ...payload });
+    publishNodeEvent(events.bus, { type: "sessions", ...payload });
     expect(await readUntil(reader, /\n\n/)).toBe(`event: sessions\ndata: ${JSON.stringify(payload)}\n\n`);
     await reader.cancel();
   });

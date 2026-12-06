@@ -1,7 +1,7 @@
+import type { NodeEventSink } from "../hosts/nodeTopics";
 import { HubInstanceFeed } from "../instances";
 import type { Instances } from "../instances";
 import { INSTANCE_ACTIVE_MS, INSTANCE_PASSIVE_MS, InstanceIndex } from "../instances/InstanceIndex";
-import type { InstancesEvent } from "../instances/InstanceIndex";
 import { InstancesStore } from "../instances/InstancesStore";
 import type { BackgroundLookup } from "../instances/memorylist";
 import { NodeInstanceFeed } from "../instances/NodeInstanceFeed";
@@ -73,7 +73,7 @@ export function hubInstanceFeed(deps: HubFeedDeps, replace: Partial<HubFeedParts
 }
 
 export interface NodeFeedDeps extends IndexDeps {
-  events: { emit(event: InstancesEvent): void };
+  events: NodeEventSink;
   timers?: Timers;
 }
 

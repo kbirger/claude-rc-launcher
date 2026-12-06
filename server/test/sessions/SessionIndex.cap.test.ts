@@ -10,6 +10,7 @@ import type { SessionsPayload } from "../../src/sessions/SessionIndex";
 import type { Presence } from "../../src/shared/presence";
 import { UpdateLog } from "../../src/updates/UpdateLog";
 import { createNodeWatchers } from "../hosts/nodewatchers";
+import { newNodeBus } from "../nodebus";
 import { testNodeApp } from "../wiring";
 
 // A node with a very large session list: the whole path from the index to the hub watcher, through the real SSE reader.
@@ -46,7 +47,7 @@ describe("a node with a session list over the SSE cap", () => {
       instance: () => ({ list: () => Promise.resolve(summaries) }),
       readLive: () => Promise.resolve(new Map()),
     } as unknown as SessionCatalog;
-    const events = new NodeEvents();
+    const events = new NodeEvents(newNodeBus());
     const source = { start: () => {}, stop: () => {}, setActive: () => {} };
     const app = testNodeApp({
       sshUsable: () => Promise.resolve(true),

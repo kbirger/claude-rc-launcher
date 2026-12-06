@@ -9,6 +9,7 @@ import { userNameOf } from "../auth/user";
 import type { Config, HostConfig } from "../config/parse";
 import { HostRegistry } from "../hosts/HostRegistry";
 import { NodeInstanceLister } from "../hosts/NodeInstanceLister";
+import type { NodeBus, NodeTopics } from "../hosts/nodeTopics";
 import type { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
 import { PresenceBroadcaster } from "../hosts/PresenceBroadcaster";
 import type { HubInstanceFeed, DirOwner, Instances } from "../instances";
@@ -28,6 +29,7 @@ import { ProcessTreeHub } from "../sessions/ProcessTreeHub";
 import { SessionsStore } from "../sessions/SessionsStore";
 import { LOCAL_HOST } from "../shared/hostid";
 import { Lifecycle } from "../shared/Lifecycle";
+import { MessageBus } from "../shared/MessageBus";
 import type { Timers } from "../shared/PollSource";
 import type { Presence } from "../shared/presence";
 import type { NodeSshOptions } from "../ssh/node/types";
@@ -199,6 +201,19 @@ function treeHub(
   return replaced(replace, "processTrees", () => new ProcessTreeHub({ registry: hosts, ...made, ...timers }));
 }
 
+/** The lists of the hub's own index and process watches go straight to the store and the process trees. */
+function localListBus(store: SessionsStore, local: { trees?: ProcessTreeHub }): NodeBus {
+  const bus = new MessageBus<NodeTopics>();
+  bus.subscribe("sessions", (payload) => {
+    store.set(LOCAL_HOST, payload);
+  });
+  bus.subscribe("processes", (payload) => {
+    local.trees?.set(LOCAL_HOST, payload);
+  });
+
+  return bus;
+}
+
 /** One catalog, one index and one store for the whole hub, the instance feed and the beat loop. Nothing is started. */
 function listParts(
   loaded: LoadedHub,
@@ -220,10 +235,7 @@ function listParts(
       cfg,
       instances,
       processReader: made.processReader,
-      onEvent: (event) => {
-        sessionsStore.set(LOCAL_HOST, event);
-      },
-      onProcesses: (event) => local.trees?.set(LOCAL_HOST, event),
+      sink: localListBus(sessionsStore, local),
       ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
     },
     replace,

@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { NodeEvents } from "../../../src/hosts/NodeEvents";
 import type { NodeEvent } from "../../../src/hosts/NodeEvents";
 import { SudoBroker } from "../../../src/sudo/node/SudoBroker";
+import { newNodeBus, onNodeEvent } from "../../nodebus";
 import { rejectsWith } from "../../support";
 
 function setup(requestTimeoutMs?: number) {
-  const events = new NodeEvents();
+  const events = newNodeBus();
   const seen: NodeEvent[] = [];
-  events.subscribe((event) => seen.push(event));
+  onNodeEvent(events, (event) => seen.push(event));
   const broker = new SudoBroker({ events, ...(requestTimeoutMs === undefined ? {} : { requestTimeoutMs }) });
 
   const requestId = (): string => {

@@ -1,4 +1,4 @@
-import type { NodeEvents } from "../../hosts";
+import type { NodeEventSink } from "../../hosts";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 600_000;
 
@@ -26,10 +26,10 @@ interface Waiter<T> {
 export class SshBroker {
   private readonly waiting = new Map<string, Waiter<AccessResult>>();
   private list: TargetSummary[] = [];
-  private readonly events: NodeEvents;
+  private readonly events: NodeEventSink;
   private readonly requestTimeoutMs: number;
 
-  constructor(options: { events: NodeEvents; requestTimeoutMs?: number }) {
+  constructor(options: { events: NodeEventSink; requestTimeoutMs?: number }) {
     this.events = options.events;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   }
@@ -44,7 +44,7 @@ export class SshBroker {
         reject(new Error("no answer from the hub"));
       }, this.requestTimeoutMs);
       this.waiting.set(requestId, { resolve, reject, timer });
-      this.events.emit({ type: "ssh.request", requestId, ...input });
+      this.events.publish("ssh.request", { requestId, ...input });
     });
   }
 

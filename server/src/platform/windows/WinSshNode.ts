@@ -98,7 +98,7 @@ export class WinSshNode {
       if (wanted.has(id)) continue;
       this.withToken.delete(id);
       this.control.unregister(id);
-      this.options.events.emit({ type: "ssh.instance-off", instanceId: id });
+      this.options.events.publish("ssh.instance-off", { instanceId: id });
     }
   }
 
