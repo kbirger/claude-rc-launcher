@@ -1,15 +1,20 @@
 import type { SSEStreamingApi } from "hono/streaming";
+import type { HubBus } from "../hosts";
 import type { Presence } from "../shared/presence";
 import type { UpdateLog } from "./UpdateLog";
 import type { UpdateRecord } from "./UpdateRecord";
 
 const DEFAULT_KEEPALIVE_MS = 15_000;
 
-/** What the hub stream reports on: the update entries, the output lines of the updates and the presence of the nodes. */
+/**
+ * What the hub stream reports on: the update entries, the output lines of the updates and the presence of the nodes.
+ * The sources give the state for the snapshot. The bus gives each change.
+ */
 export interface HubEventSources {
-  record: UpdateRecord;
-  updateLog?: UpdateLog | undefined;
-  presence?: { list(): Presence[]; onChange(fn: (presence: Presence) => void): () => void } | undefined;
+  record: Pick<UpdateRecord, "list">;
+  updateLog?: Pick<UpdateLog, "all"> | undefined;
+  presence?: { list(): Presence[] } | undefined;
+  bus: Pick<HubBus, "subscribe">;
   keepaliveMs?: number | undefined;
 }
 
@@ -58,24 +63,19 @@ export class HubEventsService {
     return { updates: record.list(), logs: updateLog?.all() ?? {}, presence: presence?.list() ?? [] };
   }
 
-  /** Subscribes to the three sources. The result removes every subscription. */
+  /** Subscribes to the three topics of the bus. The result removes every subscription. */
   private listen(send: (event: string, data: unknown) => void): () => void {
-    const { record, updateLog, presence } = this.sources;
-
+    const { bus } = this.sources;
     const offs = [
-      record.onChange((updateEntry) => {
+      bus.subscribe("update.entry", (updateEntry) => {
         send("update", updateEntry);
       }),
-      updateLog
-        ? updateLog.onLine((event) => {
-            send("log", event);
-          })
-        : () => {},
-      presence
-        ? presence.onChange((item) => {
-            send("presence", item);
-          })
-        : () => {},
+      bus.subscribe("update.log", (event) => {
+        send("log", event);
+      }),
+      bus.subscribe("host.presence", (item) => {
+        send("presence", item);
+      }),
     ];
 
     return () => {

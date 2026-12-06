@@ -12,7 +12,8 @@ import { hostScoped } from "../hosts/hubTopics";
 import type { HubBus, HubTopics } from "../hosts/hubTopics";
 import { NodeInstanceLister } from "../hosts/NodeInstanceLister";
 import type { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
-import { PresenceBroadcaster } from "../hosts/PresenceBroadcaster";
+import { PresenceList } from "../hosts/PresenceList";
+import { PresenceLog } from "../hosts/PresenceLog";
 import type { HubInstanceFeed, DirOwner, Instances } from "../instances";
 import { instancesEvents } from "../instances/api/handlers/events";
 import type { Cloner } from "../instances/cloner";
@@ -95,16 +96,17 @@ export interface LoadedHub extends UpdateState {
   dirOwner: DirOwner | undefined;
   hubKey: HubKey | undefined;
   hosts: HostRegistry;
+  /** The bus of the hub. `loadHub` makes it first, because the registry and the update record publish on it. */
+  bus: HubBus;
   /** The parts that `loadHub` makes before it writes anything, because making them can refuse the start. */
   early?: Pick<HubParts, "userAuth" | "instances" | "cloner">;
 }
 
 interface PresenceSource {
   list(): Presence[];
-  onChange(fn: (presence: Presence) => void): () => void;
 }
 
-export const NO_PRESENCE: PresenceSource = { list: () => [], onChange: () => () => {} };
+export const NO_PRESENCE: PresenceSource = { list: () => [] };
 
 type HubLifecycle = ReturnType<typeof hubLifecycle>;
 
@@ -171,14 +173,16 @@ export async function loadHub(cfg: Config, deps: HubDeps): Promise<LoadedHub> {
   // Each of these can refuse the configuration. A refused start must not settle a running update.
   const early = refusingParts(cfg, deps);
   // Forwarded headers are not consulted: the secure-cookie decision comes from public_url (https: => Secure).
+  const bus = new MessageBus<HubTopics>();
   const hosts = await HostRegistry.load({
     stateDir: cfg.stateDir,
     hosts: cfg.hosts,
     clients: buildHostClients(cfg, hubKey),
     makeClient: hostClientFactory(hubKey),
+    bus,
   });
 
-  return { cfg, deps, files, dirOwner, hubKey, hosts, early, ...(await loadUpdateState(cfg)) };
+  return { cfg, deps, files, dirOwner, hubKey, hosts, bus, early, ...(await loadUpdateState(cfg, bus)) };
 }
 
 type DriverParts = Pick<HubParts, "instances" | "cloner" | "backgroundPlatform" | "processReader">;
@@ -202,7 +206,7 @@ type ListParts = SessionsParts &
 /** The process trees of the browsers. They beat the local watches. The samples come back on the hub bus. */
 function treeHub(
   { deps, hosts }: LoadedHub,
-  made: { presence: PresenceSource; local: SessionsParts["processWatches"] },
+  made: { presence: PresenceSource; bus: HubBus; local: SessionsParts["processWatches"] },
   replace: Partial<HubParts>,
 ): ProcessTreeHub {
   const timers = deps.watchTimers ? { timers: deps.watchTimers } : {};
@@ -217,15 +221,15 @@ function listParts(
   replace: Partial<HubParts>,
 ): ListParts {
   const { cfg, deps, hosts } = loaded;
-  const { instances, presence } = made;
+  const { instances, presence, bus } = made;
   const seen = presence ?? NO_PRESENCE;
   const sessionsStore = replaced(
     replace,
     "sessionsStore",
-    () => new SessionsStore({ localName: cfg.name, registry: hosts, presence: seen }),
+    () => new SessionsStore({ localName: cfg.name, registry: hosts, presence: seen, bus }),
   );
   // The hub's own index, process watches and instance index publish on the hub bus with the host `local`.
-  const localSink = hostScoped(made.bus, LOCAL_HOST);
+  const localSink = hostScoped(bus, LOCAL_HOST);
   const sessions = sessionsParts(
     {
       cfg,
@@ -242,6 +246,7 @@ function listParts(
       localName: cfg.name,
       registry: hosts,
       presence: seen,
+      bus,
       instances,
       background,
       sink: localSink,
@@ -251,10 +256,10 @@ function listParts(
   // Built here, so that stop() can end it: a stream still open at stop keeps it running.
   const timers = deps.watchTimers ? { timers: deps.watchTimers } : {};
   const beatLoop = replaced(replace, "beatLoop", () =>
-    createBeatLoop({ registry: hosts, presence: seen, local: sessions.sessionWatch, ...timers }),
+    createBeatLoop({ registry: hosts, presence: seen, bus, local: sessions.sessionWatch, ...timers }),
   );
 
-  const processTrees = treeHub(loaded, { presence: seen, local: sessions.processWatches }, replace);
+  const processTrees = treeHub(loaded, { presence: seen, bus, local: sessions.processWatches }, replace);
 
   return { ...sessions, presence, sessionsStore, background, instanceFeed, beatLoop, processTrees };
 }
@@ -283,14 +288,14 @@ function serviceParts(
 
 type WatcherParts = Pick<HubParts, "watchers" | "offRecord" | "offBus">;
 
-type WatcherInput = ListParts & ServiceParts & UpdatesParts & { bus: HubBus; publish: (presence: Presence) => void };
+type WatcherInput = ListParts & ServiceParts & UpdatesParts & { bus: HubBus; presenceLog: PresenceLog };
 
 /** The consumers of what the nodes and the hub's own parts report listen on the bus. */
 function busConsumers(parts: WatcherInput): () => void {
-  const { bus, hubSsh, hubSudo, sessionsStore, instanceFeed, processTrees, writeStep, publish } = parts;
+  const { bus, hubSsh, hubSudo, sessionsStore, instanceFeed, processTrees, writeStep, presenceLog } = parts;
   const off = listenHubConsumers(bus, {
     writeStep,
-    publish,
+    presenceLog,
     store: sessionsStore,
     feed: instanceFeed,
     trees: processTrees,
@@ -316,7 +321,7 @@ function watcherParts(
     return createWatchers({ hosts, updateLog, bus, watcher: deps.watcher });
   });
   const offRecord = replaced(replace, "offRecord", () =>
-    record && watchers ? endRestartingOnSettle(record, watchers) : () => {},
+    record && watchers ? endRestartingOnSettle(bus, watchers) : () => {},
   );
   const offBus = replaced(replace, "offBus", () => busConsumers(parts));
 
@@ -517,13 +522,15 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
   // First, so that a configuration without `user_auth` stops the start before any other part is made.
   const auth = hubAuthParts(loaded, replace);
   const driven = driverParts(loaded, replace);
-  const bus = replaced(replace, "bus", () => new MessageBus<HubTopics>());
-  const broadcaster = new PresenceBroadcaster(
+  // Made by loadHub, because the registry and the update record publish on it.
+  const { bus } = loaded;
+  const presenceList = new PresenceList();
+  const presence = replaced(replace, "presence", () => presenceList);
+  const presenceLog = new PresenceLog(
     presenceLogger((line, level) => {
       console[level](line);
     }),
   );
-  const presence = replaced(replace, "presence", () => broadcaster);
   const lists = listParts(
     loaded,
     { instances: driven.instances, processReader: driven.processReader, presence, bus },
@@ -535,6 +542,7 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
       driver: deps.driver,
       registry: hosts,
       presence,
+      bus,
       record,
       updateLog,
       history,
@@ -545,12 +553,8 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
     replace,
   );
 
-  const publish = (item: Presence) => {
-    broadcaster.publish(item);
-  };
-
-  const watched = watcherParts(loaded, { ...lists, ...services, ...updates, bus, publish }, replace);
-  if (watched.watchers) broadcaster.attach(watched.watchers);
+  const watched = watcherParts(loaded, { ...lists, ...services, ...updates, bus, presenceLog }, replace);
+  if (watched.watchers) presenceList.attach(watched.watchers);
   const web = replaced(replace, "staticHandler", () => staticHandler(loaded.files));
   const parts: Assembled = {
     ...driven,

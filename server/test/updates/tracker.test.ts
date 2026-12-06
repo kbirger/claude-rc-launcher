@@ -6,18 +6,18 @@ import type { Presence } from "../../src/shared/presence";
 import { createUpdateTracker, UNKNOWN_REASON } from "../../src/updates/tracker";
 import type { UpdateReport } from "../../src/updates/updater";
 import { UpdateRecord } from "../../src/updates/UpdateRecord";
+import { testHubBus } from "../hubbus";
 import { defined } from "../support";
 
+/** The presence changes on a hub bus: `emit` publishes one, `count` gives the open subscriptions. */
 const fakePresence = () => {
-  const subs = new Set<(value: Presence) => void>();
+  const bus = testHubBus();
   return {
-    onChange: (fn: (value: Presence) => void) => (subs.add(fn), () => void subs.delete(fn)),
+    bus,
     emit: (item: Presence) => {
-      subs.forEach((sub) => {
-        sub(item);
-      });
+      bus.publish("host.presence", item);
     },
-    count: () => subs.size,
+    count: () => bus.open("host.presence"),
   };
 };
 
@@ -34,7 +34,7 @@ const setup = async (
     record,
     hubVersion: "1.0.0",
     probe,
-    ...(presence ? { presence } : {}),
+    ...(presence ? { bus: presence.bus } : {}),
     ...(signal ? { signal } : {}),
     now: () => new Date(clock.now),
     sleep: hold

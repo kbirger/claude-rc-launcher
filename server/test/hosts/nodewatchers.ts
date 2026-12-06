@@ -1,5 +1,6 @@
 import { nodeWatcherFleet } from "../../src/dependency-injection/hosts";
 import type { FleetDeps } from "../../src/dependency-injection/hosts";
+import type { HostChange } from "../../src/hosts/HostRegistry";
 import type { HubTopics } from "../../src/hosts/hubTopics";
 import type { NodeTopics } from "../../src/hosts/nodeTopics";
 import type { InstancesPayload } from "../../src/instances";
@@ -51,13 +52,25 @@ function forward(bus: MessageBus<HubTopics>, callbacks: FleetCallbacks): void {
  * publishes the presence of the node, copies the output lines into `log` and reports the steps. A stream that
  * is silent for 45 seconds is aborted. Bytes count as activity even when they are keepalive comments.
  */
-export function createNodeWatchers(options: Omit<FleetDeps, "bus"> & FleetCallbacks): {
+/** A test registry that tells its own changes. The harness puts them on the hub bus as `hosts.changed`. */
+interface ChangingRegistry {
+  onChange?(listener: (change: HostChange) => void): () => void;
+}
+
+export function createNodeWatchers(
+  options: Omit<FleetDeps, "bus" | "registry"> & {
+    registry: FleetDeps["registry"] & ChangingRegistry;
+  } & FleetCallbacks,
+): {
   presence(): Presence[];
   endRestarting(host: string): void;
   stop(): void;
 } {
   const bus = new MessageBus<HubTopics>();
   forward(bus, options);
+  const offRegistry = options.registry.onChange?.((change) => {
+    bus.publish("hosts.changed", change);
+  });
   const fleet = nodeWatcherFleet({ ...options, bus });
   fleet.start();
 
@@ -68,6 +81,7 @@ export function createNodeWatchers(options: Omit<FleetDeps, "bus"> & FleetCallba
     },
     stop: () => {
       fleet.stop();
+      offRegistry?.();
       bus.close();
     },
   };

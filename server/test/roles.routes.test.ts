@@ -54,7 +54,7 @@ const mk = () =>
     updates: stub,
     history: stub,
     updateLog: stub,
-    presence: { list: () => [], onChange: () => () => {} },
+    presence: { list: () => [] },
     cli: {
       issuer: "https://i",
       clientId: "c",

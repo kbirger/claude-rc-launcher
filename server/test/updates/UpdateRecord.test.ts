@@ -2,9 +2,19 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { HubTopics } from "../../src/hosts/hubTopics";
+import { MessageBus } from "../../src/shared/MessageBus";
 import { UpdateRecord } from "../../src/updates/UpdateRecord";
 import type { UpdateEntry } from "../../src/updates/UpdateRecord";
 import { rejection, defined } from "../support";
+
+/** A record on a hub bus, and the subscribe of that bus for `update.entry`. */
+async function busRecord(options: { stateDir: string; now?: () => Date }) {
+  const bus = new MessageBus<HubTopics>();
+  const record = await UpdateRecord.load({ ...options, bus });
+
+  return { record, onChange: (listener: (entry: UpdateEntry) => void) => bus.subscribe("update.entry", listener) };
+}
 
 let dir: string;
 beforeEach(async () => {
@@ -25,9 +35,9 @@ const entry = (item: Partial<UpdateEntry> = {}): UpdateEntry => ({
 
 describe("UpdateRecord", () => {
   test("step and stepDetail round-trip while running, reach listeners, and a final status drops them", async () => {
-    const updateRecord = await UpdateRecord.load({ stateDir: dir });
+    const { record: updateRecord, onChange } = await busRecord({ stateDir: dir });
     const seen: UpdateEntry[] = [];
-    updateRecord.onChange((updateEntry) => seen.push(updateEntry));
+    onChange((updateEntry) => seen.push(updateEntry));
     await updateRecord.set(entry({ host: "nas", step: "installing", stepDetail: "claude-rc 1.1.0" }));
     expect(seen[0]).toMatchObject({ step: "installing", stepDetail: "claude-rc 1.1.0" });
     expect((await UpdateRecord.load({ stateDir: dir })).list()).toEqual([
@@ -113,9 +123,9 @@ describe("UpdateRecord", () => {
   });
 
   test("listeners get each change and stop after unsubscribe", async () => {
-    const updateRecord = await UpdateRecord.load({ stateDir: dir });
+    const { record: updateRecord, onChange } = await busRecord({ stateDir: dir });
     const seen: string[] = [];
-    const off = updateRecord.onChange((updateEntry) => seen.push(updateEntry.status));
+    const off = onChange((updateEntry) => seen.push(updateEntry.status));
     await updateRecord.set(entry());
     await updateRecord.set(entry({ status: "failed", error: "x" }));
     off();
@@ -123,13 +133,22 @@ describe("UpdateRecord", () => {
     expect(seen).toEqual(["running", "failed"]);
   });
 
+  test("UpdateRecord.set publishes a copy: a subscriber that changes it does not change the record", async () => {
+    const { record: updateRecord, onChange } = await busRecord({ stateDir: dir });
+    onChange((updateEntry) => {
+      updateEntry.status = "failed";
+    });
+    await updateRecord.set(entry());
+    expect(updateRecord.list()[0].status).toBe("running");
+  });
+
   test("a throwing listener does not stop the others or fail set", async () => {
-    const updateRecord = await UpdateRecord.load({ stateDir: dir });
+    const { record: updateRecord, onChange } = await busRecord({ stateDir: dir });
     const seen: string[] = [];
-    updateRecord.onChange(() => {
+    onChange(() => {
       throw new Error("boom");
     });
-    updateRecord.onChange((updateEntry) => seen.push(updateEntry.host));
+    onChange((updateEntry) => seen.push(updateEntry.host));
     await updateRecord.set(entry());
     expect(seen).toEqual(["local"]);
   });
@@ -154,14 +173,14 @@ describe("UpdateRecord", () => {
   });
 
   test("reconcileHub leaves other hosts and finished entries alone, and writes nothing", async () => {
-    const updateRecord = await UpdateRecord.load({ stateDir: dir });
+    const { record: updateRecord, onChange } = await busRecord({ stateDir: dir });
     await updateRecord.set(entry({ host: "other" }));
     await updateRecord.set(entry({ status: "updated", to: "0.8.3" }));
     const file = path.join(dir, "updates.json");
     const before = await stat(file);
     await Bun.sleep(20);
     const seen: string[] = [];
-    updateRecord.onChange((updateEntry) => seen.push(updateEntry.host));
+    onChange((updateEntry) => seen.push(updateEntry.host));
     await updateRecord.reconcileHub("0.9.0");
     expect(updateRecord.list().find((updateEntry) => updateEntry.host === "other")?.status).toBe("running");
     expect(updateRecord.list().find((updateEntry) => updateEntry.host === "local")?.status).toBe("updated");
@@ -228,7 +247,10 @@ describe("UpdateRecord setIf and markStaleRunning", () => {
     expect(updateRecord.list()[0].from).toBe("0.8.2");
   });
   test("markStaleRunning settles running nodes, not local, and writes only on change", async () => {
-    const updateRecord = await UpdateRecord.load({ stateDir: dir, now: () => new Date("2026-11-09T11:00:00.000Z") });
+    const { record: updateRecord, onChange } = await busRecord({
+      stateDir: dir,
+      now: () => new Date("2026-11-09T11:00:00.000Z"),
+    });
     await updateRecord.set(entry({ host: "local" }));
     await updateRecord.set(entry({ host: "nas" }));
     await updateRecord.set(entry({ host: "pi", status: "updated" }));
@@ -242,7 +264,7 @@ describe("UpdateRecord setIf and markStaleRunning", () => {
       finishedAt: "2026-11-09T11:00:00.000Z",
     });
     let count = 0;
-    updateRecord.onChange(() => count++);
+    onChange(() => count++);
     await updateRecord.markStaleRunning();
     expect(count).toBe(0);
   });

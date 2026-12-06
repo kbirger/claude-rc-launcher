@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import type { HubTopics } from "../../src/hosts/hubTopics";
+import { MessageBus } from "../../src/shared/MessageBus";
 import { UpdateLog } from "../../src/updates/UpdateLog";
+
+/** A log on a hub bus, and the subscribe of that bus for `update.log`. */
+function busLog(options: { now?: () => Date } = {}) {
+  const bus = new MessageBus<HubTopics>();
+  const log = new UpdateLog({ ...options, bus });
+
+  return { log, onLine: (listener: (event: HubTopics["update.log"]) => void) => bus.subscribe("update.log", listener) };
+}
 
 describe("UpdateLog", () => {
   test("keeps the last 200 lines for each host", () => {
@@ -28,9 +38,9 @@ describe("UpdateLog", () => {
   });
 
   test("a line is cut to 500 characters, stored and broadcast alike; exactly 500 is unchanged", () => {
-    const log = new UpdateLog();
+    const { log, onLine } = busLog();
     const seen: string[] = [];
-    log.onLine((event) => seen.push(event.line));
+    onLine((event) => seen.push(event.line));
     log.add("nas", "x".repeat(1024 * 1024));
     log.add("nas", "y".repeat(500));
     const got = log.get("nas");
@@ -71,15 +81,15 @@ describe("UpdateLog", () => {
     expect(log.get("nas").length).toBe(1);
   });
 
-  test("onLine listeners get each line, an unsubscribed one gets nothing, a throwing one does not stop the others", () => {
-    const log = new UpdateLog({ now: () => new Date("2026-11-10T10:00:00.000Z") });
+  test("update.log subscribers get each line, an unsubscribed one gets nothing, a throwing one does not stop the others", () => {
+    const { log, onLine } = busLog({ now: () => new Date("2026-11-10T10:00:00.000Z") });
     const item: string[] = [];
     const entry: string[] = [];
-    log.onLine(() => {
+    onLine(() => {
       throw new Error("bad listener");
     });
-    const offA = log.onLine((event) => item.push(`${event.host}:${event.line}:${event.at}`));
-    log.onLine((event) => entry.push(event.line));
+    const offA = onLine((event) => item.push(`${event.host}:${event.line}:${event.at}`));
+    onLine((event) => entry.push(event.line));
     log.add("nas", "one");
     offA();
     log.add("nas", "two");
@@ -87,10 +97,24 @@ describe("UpdateLog", () => {
     expect(entry).toEqual(["one", "two"]);
   });
 
+  test("UpdateLog.add publishes update.log with the host, the line and the time", () => {
+    const { log, onLine } = busLog({ now: () => new Date("2026-12-06T00:00:00.000Z") });
+    const seen: HubTopics["update.log"][] = [];
+    onLine((event) => seen.push(event));
+    log.add("node-a", "hello");
+    expect(seen).toEqual([{ host: "node-a", line: "hello", at: "2026-12-06T00:00:00.000Z" }]);
+  });
+
+  test("without a bus, add still stores the line", () => {
+    const log = new UpdateLog();
+    log.add("nas", "a");
+    expect(log.get("nas").map((logLine) => logLine.line)).toEqual(["a"]);
+  });
+
   test("add takes an optional time that replaces now", () => {
-    const log = new UpdateLog({ now: () => new Date("2026-11-10T10:00:00.000Z") });
+    const { log, onLine } = busLog({ now: () => new Date("2026-11-10T10:00:00.000Z") });
     const seen: string[] = [];
-    log.onLine((event) => seen.push(event.at));
+    onLine((event) => seen.push(event.at));
     log.add("nas", "a", "2026-01-01T00:00:00.000Z");
     expect(log.get("nas")[0].at).toBe("2026-01-01T00:00:00.000Z");
     expect(seen).toEqual(["2026-01-01T00:00:00.000Z"]);

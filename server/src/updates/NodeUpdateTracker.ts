@@ -1,4 +1,4 @@
-import type { Presence } from "../shared/presence";
+import type { HubBus } from "../hosts";
 import { normalizeVersion } from "../shared/versions";
 import type { UpdateTracker } from "./tracker";
 import type { UpdateReport } from "./updater";
@@ -13,8 +13,11 @@ export interface TrackerOptions {
   record: UpdateRecord;
   hubVersion: string;
   probe(host: string): Promise<string | undefined>;
-  /** A presence event that says the node is online with the target version settles the wait at once; the poll stays as the fallback. */
-  presence?: { onChange(fn: (presence: Presence) => void): () => void };
+  /**
+   * Gives `host.presence`: a presence that says the node is online with the target version settles the wait at once.
+   * The poll stays as the fallback.
+   */
+  bus?: Pick<HubBus, "subscribe">;
   now?: () => Date;
   waitMs?: number;
   intervalMs?: number;
@@ -146,7 +149,7 @@ export class NodeUpdateTracker implements UpdateTracker {
 
   /** A presence event that says that the node is online with the new version settles the wait. */
   private settleOnPresence(run: NodeWaitRun, wait: Wait): (() => void) | undefined {
-    return this.options.presence?.onChange((presence) => {
+    return this.options.bus?.subscribe("host.presence", (presence) => {
       const arrived =
         presence.host === run.host &&
         presence.status === "online" &&

@@ -36,7 +36,9 @@ export interface ProcessTreeHubOptions {
         }
       | undefined;
   };
-  presence: { list(): Presence[]; onChange(fn: (presence: Presence) => void): () => void };
+  presence: { list(): Presence[] };
+  /** Gives the changes of the presence, and the samples of the nodes through `listen`. */
+  bus: Pick<HubBus, "subscribe">;
   local: Pick<ProcessWatches, "beat">;
   timers?: Timers;
 }
@@ -90,7 +92,7 @@ export class ProcessTreeHub {
   constructor(options: ProcessTreeHubOptions) {
     this.options = options;
     this.timers = options.timers ?? realTimers;
-    this.offPresence = options.presence.onChange((presence) => {
+    this.offPresence = options.bus.subscribe("host.presence", (presence) => {
       this.onPresence(presence);
     });
   }

@@ -6,6 +6,7 @@ import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import type { Instances } from "../../../src/instances/types";
 import type { SessionIndex } from "../../../src/sessions/SessionIndex";
 import { SessionsStore } from "../../../src/sessions/SessionsStore";
+import { testHubBus } from "../../hubbus";
 import { testHubApp } from "../../wiring";
 
 /** SSH requests work on the node of these tests. */
@@ -43,7 +44,7 @@ const cli = {
   enrollment: { hubKeys: [] },
 };
 const cfg = { name: "the-hub", hosts: [], roots: [], publicUrl: "https://rc.example.com" } as unknown as Config;
-const noPresence = { list: () => [], onChange: () => () => {} };
+const noPresence = { list: () => [] };
 
 /** A registry whose clients fail the test if anything calls them. */
 function registryThatMustNotBeCalled(ids: string[]) {
@@ -61,7 +62,7 @@ function registryThatMustNotBeCalled(ids: string[]) {
 describe("hub all-sessions route", () => {
   test("answers the store answer and calls no node", async () => {
     const { calls, registry } = registryThatMustNotBeCalled(["nas"]);
-    const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
+    const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence, bus: testHubBus() });
     store.set("local", list("l1"));
     store.set("nas", list("r1", "r2"));
     const app = testHubApp({
@@ -87,7 +88,7 @@ describe("hub all-sessions route", () => {
 
   test("the CLI route /cli/api/sessions answers the same", async () => {
     const { calls, registry } = registryThatMustNotBeCalled(["nas"]);
-    const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
+    const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence, bus: testHubBus() });
     store.set("nas", list("r1"));
     const app = testHubApp({
       sshUsable,
@@ -109,7 +110,7 @@ describe("hub all-sessions route", () => {
 
   test("createApp with no sessionIndex builds one and feeds local into the store", () => {
     const registry = HostRegistry.memory([], new Map());
-    const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence });
+    const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence, bus: testHubBus() });
     // No claudeHome: the index emits one unavailable list as soon as it starts, with no timer and no scan.
     testHubApp({
       sshUsable,

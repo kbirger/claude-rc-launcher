@@ -7,6 +7,7 @@ import { sessionCatalogFor, sessionsParts } from "../../src/dependency-injection
 import { sshService } from "../../src/dependency-injection/ssh";
 import type { Instances } from "../../src/instances";
 import type { ChangeSource } from "../../src/shared/PollSource";
+import { testHubBus } from "../hubbus";
 
 const cfg = { roots: [] } as Partial<Config> as Config;
 const instances = { claudeHome: () => Promise.reject(new Error("none")) } as Partial<Instances> as Instances;
@@ -43,8 +44,9 @@ test("the session index and the instance feeds start the given poll source", () 
   hubInstanceFeed(
     {
       localName: "hub",
-      registry: { list: () => [], get: () => undefined, onChange: () => () => {} },
-      presence: { list: () => [], onChange: () => () => {} },
+      registry: { list: () => [], get: () => undefined },
+      presence: { list: () => [] },
+      bus: testHubBus(),
       instances,
       background,
       sink: { publish: () => {} },

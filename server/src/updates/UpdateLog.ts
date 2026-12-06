@@ -1,3 +1,5 @@
+import type { HubBus } from "../hosts";
+
 const MAX_LINE = 500;
 export const MAX_AT = 40;
 
@@ -21,11 +23,13 @@ export class UpdateLog {
   private readonly maxLines: number;
   private readonly now: () => Date;
   private readonly lines = new Map<string, LogLine[]>();
-  private readonly subs = new Set<(event: { host: string; line: string; at: string }) => void>();
+  private readonly bus: Pick<HubBus, "publish"> | undefined;
 
-  constructor(options: { maxLines?: number; now?: () => Date } = {}) {
+  /** `bus` gets `update.log` for each line. Without it, the lines are only kept. */
+  constructor(options: { maxLines?: number; now?: () => Date; bus?: Pick<HubBus, "publish"> } = {}) {
     this.maxLines = options.maxLines ?? 200;
     this.now = options.now ?? (() => new Date());
+    this.bus = options.bus;
   }
 
   add(host: string, line: string, at?: string): void {
@@ -36,13 +40,7 @@ export class UpdateLog {
     if (list.length > this.maxLines) list.splice(0, list.length - this.maxLines);
     this.lines.set(host, list);
 
-    for (const fn of [...this.subs]) {
-      try {
-        fn({ host, line, at });
-      } catch {
-        // one bad listener must not stop the others
-      }
-    }
+    this.bus?.publish("update.log", { host, line, at });
   }
 
   clear(host: string): void {
@@ -57,10 +55,5 @@ export class UpdateLog {
     return Object.fromEntries(
       [...this.lines].map(([item, logLines]) => [item, logLines.map((logLine) => ({ ...logLine }))]),
     );
-  }
-
-  onLine(fn: (event: { host: string; line: string; at: string }) => void): () => void {
-    this.subs.add(fn);
-    return () => void this.subs.delete(fn);
   }
 }

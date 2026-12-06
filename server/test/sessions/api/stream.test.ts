@@ -10,6 +10,7 @@ import type { ChangeSource } from "../../../src/shared/PollSource";
 import type { Presence } from "../../../src/shared/presence";
 import { trackStreams } from "../../../src/shared/sse";
 import { fakeTimers } from "../../faketimers";
+import { testHubBus } from "../../hubbus";
 import { defined } from "../../support";
 import { testHubApp, testCatalog, testSessionIndex } from "../../wiring";
 
@@ -184,12 +185,8 @@ describe("the sessions stream in createApp", () => {
     };
 
     const sessionIndex = testSessionIndex({ instances, catalog: testCatalog({}), source });
-    const presenceSubs = new Set<(presence: Presence) => void>();
-    const presence = {
-      list: (): Presence[] => [],
-      onChange: (fn: (presence: Presence) => void) => (presenceSubs.add(fn), () => void presenceSubs.delete(fn)),
-    };
-    const updates = { list: () => [], onChange: () => () => {} };
+    const presence = { list: (): Presence[] => [] };
+    const updates = { list: () => [] };
     const app = testHubApp({
       sshUsable,
       cfg,
@@ -211,11 +208,8 @@ describe("the sessions stream in createApp", () => {
   }
 
   test("a presence change gives a host event", async () => {
-    const presenceSubs = new Set<(presence: Presence) => void>();
-    const presence = {
-      list: (): Presence[] => [],
-      onChange: (fn: (presence: Presence) => void) => (presenceSubs.add(fn), () => void presenceSubs.delete(fn)),
-    };
+    const bus = testHubBus();
+    const presence = { list: (): Presence[] => [] };
     const nas = { id: "nas", name: "NAS", url: "https://nas:1", auth: { type: "secret", secret: "x" } };
     const app = testHubApp({
       sshUsable,
@@ -223,12 +217,13 @@ describe("the sessions stream in createApp", () => {
       instances,
       userAuth,
       presence,
+      bus,
       hostClients: new Map([["nas", { call: () => Promise.resolve({ status: 204, body: null }) } as never]]),
     });
     const reader = defined((await app.request("/api/sessions/events")).body).getReader();
     await readUntil(reader, /\n\n/);
     const offline: Presence = { host: "nas", status: "offline", at: "t" };
-    for (const subscriber of presenceSubs) subscriber(offline);
+    bus.publish("host.presence", offline);
     const text = await readUntil(reader, /event: host\ndata: .*\n\n/);
     expect(text).toContain(
       `event: host\ndata: ${JSON.stringify({ host: { id: "nas", name: "NAS", status: "offline", error: "offline" }, rows: [] })}\n\n`,

@@ -8,7 +8,7 @@ import type { PresenceBoard } from "./PresenceBoard";
 
 const CRASH_WAIT_MS = 30_000;
 
-type Registry = Pick<HostRegistry, "list" | "get" | "onChange">;
+type Registry = Pick<HostRegistry, "list" | "get">;
 
 /** The stop call of a fleet that did not start. */
 function notListening(): void {
@@ -25,8 +25,8 @@ export interface NodeWatcherFleetOptions {
   registry: Registry;
   log: Pick<UpdateLog, "clear">;
   clock: Pick<NodeClock, "wait">;
-  /** Gets `host.removed` when a host leaves the registry. */
-  bus: Pick<HubBus, "publish">;
+  /** Gives `hosts.changed`, and gets `host.removed` when a host leaves the registry. */
+  bus: Pick<HubBus, "publish" | "subscribe">;
   board: Pick<PresenceBoard, "list" | "statusOf" | "forget" | "clear" | "publish">;
   createWatcher: WatcherFactory;
 }
@@ -45,7 +45,7 @@ export class NodeWatcherFleet {
   /** Starts a watcher for every host of the registry and for every host that comes later. */
   start(): void {
     // A rename keeps the id and the client, so the stream stays open.
-    this.stopListening = this.options.registry.onChange((change) => {
+    this.stopListening = this.options.bus.subscribe("hosts.changed", (change) => {
       if (change.type === "added") this.startHost(change.id);
       else if (change.type === "removed") this.stopHost(change.id);
     });

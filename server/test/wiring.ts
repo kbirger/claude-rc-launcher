@@ -15,7 +15,7 @@ import { sessionCatalogFor } from "../src/dependency-injection/sessions";
 import type { HostClient } from "../src/hosts/client";
 import { HostRegistry } from "../src/hosts/HostRegistry";
 import { hostScoped } from "../src/hosts/hubTopics";
-import type { HubTopics } from "../src/hosts/hubTopics";
+import type { HubBus, HubTopics } from "../src/hosts/hubTopics";
 import type { NodeEvents } from "../src/hosts/NodeEvents";
 import type { NodeInstanceFeed, HubInstanceFeed, Instances } from "../src/instances";
 import type { Cloner } from "../src/instances/cloner";
@@ -228,10 +228,13 @@ export interface HubAppDeps {
   latest?: ReturnType<typeof createLatestRelease>;
   releaseList?: ReturnType<typeof createReleaseList>;
   updates?: UpdateRecord;
+  /** The hub bus. A test that gives its own record or log gives the bus that they publish on. */
+  bus?: HubBus;
   stopSignal?: AbortSignal;
   history?: UpdateHistory;
   updateLog?: UpdateLog;
-  presence?: { list(): Presence[]; onChange(fn: (presence: Presence) => void): () => void };
+  /** The presence list. Its changes go on `bus` as `host.presence`. */
+  presence?: { list(): Presence[] };
   keepaliveMs?: number;
   sessions?: SessionCatalog;
   /** A given index and feed are started by the test, not here. */
@@ -308,6 +311,7 @@ export function testHubApp(options: HubAppDeps): Hono {
     files: new Map(),
     hubKey: undefined,
     hosts: options.hosts ?? HostRegistry.memory(cfg.hosts, options.hostClients ?? new Map<string, HostClient>()),
+    bus: options.bus ?? new MessageBus<HubTopics>(),
     record: updates,
     history,
     updateLog,
@@ -361,9 +365,9 @@ export function testInstanceIndex(
 }
 
 /** A hub feed on its own hub bus: the list of the hub's own instances comes back to its store as on a real hub. */
-export function testHubFeed(deps: Omit<HubFeedDeps, "sink">): HubInstanceFeed {
+export function testHubFeed(deps: Omit<HubFeedDeps, "sink" | "bus">): HubInstanceFeed {
   const bus = new MessageBus<HubTopics>();
-  const feed = hubInstanceFeed({ ...deps, sink: hostScoped(bus, "local") });
+  const feed = hubInstanceFeed({ ...deps, bus, sink: hostScoped(bus, "local") });
   feed.listen(bus);
 
   return feed;

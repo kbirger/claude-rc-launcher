@@ -17,8 +17,8 @@ const remote = {
 test("the hub feed stores its own list, and a viewer starts the heartbeat of the nodes", async () => {
   const feed = testHubFeed({
     localName: "hub",
-    registry: { list: () => [remote], get: () => remote, onChange: () => () => {} },
-    presence: { list: () => [{ host: "pi", status: "online", at: "t" }], onChange: () => () => {} },
+    registry: { list: () => [remote], get: () => remote },
+    presence: { list: () => [{ host: "pi", status: "online", at: "t" }] },
     instances,
     background: { find: () => Promise.resolve(new Map()) },
   });
@@ -35,8 +35,8 @@ test("the feed reads no instance before start()", async () => {
   const counted = { ...instances, list: () => (reads++, Promise.resolve([])) } as Instances;
   const feed = testHubFeed({
     localName: "hub",
-    registry: { list: () => [], get: () => undefined, onChange: () => () => {} },
-    presence: { list: () => [], onChange: () => () => {} },
+    registry: { list: () => [], get: () => undefined },
+    presence: { list: () => [] },
     instances: counted,
     background: { find: () => Promise.resolve(new Map()) },
   });
@@ -52,8 +52,8 @@ test("the feed reads no instance before start()", async () => {
 test("listen: a node.instances message sets the list of that host, until the listen ends", () => {
   const feed = testHubFeed({
     localName: "hub",
-    registry: { list: () => [remote], get: () => remote, onChange: () => () => {} },
-    presence: { list: () => [{ host: "pi", status: "online", at: "t" }], onChange: () => () => {} },
+    registry: { list: () => [remote], get: () => remote },
+    presence: { list: () => [{ host: "pi", status: "online", at: "t" }] },
     instances,
     background: { find: () => Promise.resolve(new Map()) },
   });

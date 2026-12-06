@@ -6,6 +6,8 @@ import { SessionsStore } from "../../src/sessions/SessionsStore";
 import type { StoreChange } from "../../src/sessions/SessionsStore";
 import { MessageBus } from "../../src/shared/MessageBus";
 import type { Presence } from "../../src/shared/presence";
+import { testHubBus } from "../hubbus";
+import type { TestHubBus } from "../hubbus";
 
 const row = (id: string): SessionRow => ({
   id,
@@ -27,9 +29,13 @@ interface RegEvent {
   id: string;
 }
 
-function fakeRegistry(ids: string[]) {
+function fakeRegistry(ids: string[], bus: TestHubBus) {
   const hosts = new Map(ids.map((id) => [id, { id, name: `name-${id}` }]));
-  const subs = new Set<(e: RegEvent) => void>();
+
+  const notify = (change: RegEvent) => {
+    bus.publish("hosts.changed", change);
+  };
+
   const entry = (host: { id: string; name: string }) =>
     ({ host, client: {}, source: "config" }) as unknown as HostEntry;
   return {
@@ -38,49 +44,45 @@ function fakeRegistry(ids: string[]) {
       const host = hosts.get(id);
       return host ? entry(host) : undefined;
     },
-    onChange: (fn: (e: RegEvent) => void) => (subs.add(fn), () => void subs.delete(fn)),
     add(id: string) {
       hosts.set(id, { id, name: `name-${id}` });
-      for (const fn of subs) fn({ type: "added", id });
+      notify({ type: "added", id });
     },
     remove(id: string) {
       hosts.delete(id);
-      for (const fn of subs) fn({ type: "removed", id });
+      notify({ type: "removed", id });
     },
     rename(id: string, name: string) {
       hosts.set(id, { id, name });
-      for (const fn of subs) fn({ type: "renamed", id });
+      notify({ type: "renamed", id });
     },
-    subs,
   };
 }
 
-function fakePresence() {
+function fakePresence(bus: TestHubBus) {
   const map = new Map<string, Presence>();
-  const subs = new Set<(p: Presence) => void>();
   let listCalls = 0;
   return {
     list: () => (listCalls++, [...map.values()]),
-    onChange: (fn: (p: Presence) => void) => (subs.add(fn), () => void subs.delete(fn)),
     publish(host: string, status: Presence["status"], reason?: string) {
       const presence: Presence = { host, status, at: "2026-01-01T00:00:00.000Z", ...(reason ? { reason } : {}) };
       map.set(host, presence);
-      for (const fn of subs) fn(presence);
+      bus.publish("host.presence", presence);
     },
     get listCalls() {
       return listCalls;
     },
-    subs,
   };
 }
 
 function build(ids: string[] = ["nas"]) {
-  const registry = fakeRegistry(ids);
-  const presence = fakePresence();
-  const store = new SessionsStore({ localName: "the-hub", registry, presence });
+  const bus = testHubBus();
+  const registry = fakeRegistry(ids, bus);
+  const presence = fakePresence(bus);
+  const store = new SessionsStore({ localName: "the-hub", registry, presence, bus });
   const changes: StoreChange[] = [];
   store.subscribe((change) => changes.push(change));
-  return { registry, presence, store, changes };
+  return { bus, registry, presence, store, changes };
 }
 
 const hostOf = (store: SessionsStore, id: string) => store.answer().hosts.find((host) => host.id === id);
@@ -309,10 +311,10 @@ describe("SessionsStore", () => {
   });
 
   test("stop ends the registry and presence subscriptions and the listeners", () => {
-    const { store, registry, presence, changes } = build();
+    const { store, bus, changes } = build();
     store.stop();
-    expect(registry.subs.size).toBe(0);
-    expect(presence.subs.size).toBe(0);
+    expect(bus.open("hosts.changed")).toBe(0);
+    expect(bus.open("host.presence")).toBe(0);
     store.set("nas", list(["a"]));
     expect(changes).toEqual([]);
   });

@@ -17,6 +17,7 @@ import { HttpError } from "../../../src/shared/HttpError";
 import { VERSION } from "../../../src/shared/version";
 import type { UpdateReport } from "../../../src/updates/updater";
 import { UpdateRecord } from "../../../src/updates/UpdateRecord";
+import { testHubBus } from "../../hubbus";
 import { defined } from "../../support";
 import { testNodeApp, testHubApp } from "../../wiring";
 
@@ -159,6 +160,7 @@ function hub(
     update?: { run(release?: string): Promise<UpdateReport> };
     updates?: UpdateRecord;
     presence?: Parameters<typeof testHubApp>[0]["presence"];
+    bus?: Parameters<typeof testHubApp>[0]["bus"];
     stopSignal?: AbortSignal;
   } = {},
 ) {
@@ -1540,27 +1542,26 @@ describe("update record", () => {
   test("the stop signal of the hub ends the wait for a restarting node", async () => {
     const record = await newRecord();
     const stop = new AbortController();
-    const subs = new Set<unknown>();
-    const presence = {
-      list: () => [],
-      onChange: (fn: unknown) => (subs.add(fn), () => void subs.delete(fn)),
-    };
+    const bus = testHubBus();
+    const presence = { list: () => [] };
     const client = nodeClient([
       { status: 202, body: { status: "restarting", from: "1.0.0", to: "1.1.0", clients: [] } },
     ]);
     const app = hub([hostCfg("nas")], new Map([["nas", client]]), {
       updates: record,
       presence,
+      bus,
       stopSignal: stop.signal,
     });
-    const before = subs.size;
+    const before = bus.open("host.presence");
     expect((await upPost(app, "/api/hosts/nas/update")).status).toBe(202);
     // The wait for the node listens for its presence until it ends.
-    expect(subs.size).toBe(before + 1);
+    expect(bus.open("host.presence")).toBe(before + 1);
     stop.abort();
     const end = Date.now() + 5000;
-    while (subs.size !== before && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(subs.size).toBe(before);
+    while (bus.open("host.presence") !== before && Date.now() < end)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(bus.open("host.presence")).toBe(before);
     expect(entryOf(record, "nas")).toMatchObject({ status: "running" });
   });
   test("a report with helper, authentik and unknown fields is accepted, and its warning is recorded", async () => {

@@ -1,5 +1,6 @@
 import type { Config } from "../config/parse";
 import type { HostRegistry } from "../hosts/HostRegistry";
+import type { HubBus } from "../hosts/hubTopics";
 import { nodeProbe } from "../hosts/nodeprobe";
 import type { NodeEventSink } from "../hosts/nodeTopics";
 import type { PlatformDriver } from "../platform/driver";
@@ -41,13 +42,14 @@ export function stepWriter(record: UpdateRecord): (host: string, value: StepEven
 }
 
 /** Both listeners come before `reconcileHub`, so that the settle of a hub update after its restart is also journaled and kept. */
-function listenToUpdateOutcomes(record: UpdateRecord, history: UpdateHistory, updateLog: UpdateLog): void {
-  record.onChange(
+function listenToUpdateOutcomes(bus: Pick<HubBus, "subscribe">, history: UpdateHistory, updateLog: UpdateLog): void {
+  bus.subscribe(
+    "update.entry",
     updateJournal((line, level) => {
       console[level](line);
     }),
   );
-  record.onChange((updateEntry) => {
+  bus.subscribe("update.entry", (updateEntry) => {
     if (updateEntry.status === "running") return;
     history.add(updateEntry, updateLog.get(updateEntry.host)).catch((err: unknown) => {
       console.error(`cannot write the update history: ${err instanceof Error ? err.message : String(err)}`);
@@ -62,11 +64,11 @@ export interface UpdateState {
   history: UpdateHistory | undefined;
 }
 
-export async function loadUpdateState(cfg: Config): Promise<Required<UpdateState>> {
-  const updateLog = new UpdateLog();
-  const record = await UpdateRecord.load({ stateDir: cfg.stateDir });
+export async function loadUpdateState(cfg: Config, bus: HubBus): Promise<Required<UpdateState>> {
+  const updateLog = new UpdateLog({ bus });
+  const record = await UpdateRecord.load({ stateDir: cfg.stateDir, bus });
   const history = await UpdateHistory.load({ stateDir: cfg.stateDir });
-  listenToUpdateOutcomes(record, history, updateLog);
+  listenToUpdateOutcomes(bus, history, updateLog);
   // A hub update that restarted this process is settled before the first request.
   await record.reconcileHub(VERSION);
   await record.markStaleRunning();
@@ -77,7 +79,9 @@ export async function loadUpdateState(cfg: Config): Promise<Required<UpdateState
 export interface UpdatesDeps extends UpdateState {
   driver: PlatformDriver;
   registry: HostRegistry;
-  presence: { list(): Presence[]; onChange(fn: (presence: Presence) => void): () => void } | undefined;
+  presence: { list(): Presence[] } | undefined;
+  /** Gives the changes of the update entries, the update lines and the presence. */
+  bus: HubBus;
   probeTimeoutMs?: number;
   keepaliveMs?: number;
   /** Where the hub updater publishes its steps: the hub bus, as the host `local`. */
@@ -134,7 +138,7 @@ function abortable(): UpdatesParts["stopping"] {
 type Tracked = Pick<UpdatesParts, "stopping">;
 
 function trackingFor(deps: UpdatesDeps, { stopping }: Tracked): UpdatesParts["tracking"] {
-  const { record, registry, presence, probeTimeoutMs } = deps;
+  const { record, registry, bus, probeTimeoutMs } = deps;
   if (!record) return undefined;
   const probe = nodeProbe(registry, probeTimeoutMs);
 
@@ -144,7 +148,7 @@ function trackingFor(deps: UpdatesDeps, { stopping }: Tracked): UpdatesParts["tr
       record,
       hubVersion: VERSION,
       probe,
-      ...(presence ? { presence } : {}),
+      bus,
       ...(stopping.signal ? { signal: stopping.signal } : {}),
     }),
     probe,
@@ -152,7 +156,7 @@ function trackingFor(deps: UpdatesDeps, { stopping }: Tracked): UpdatesParts["tr
 }
 
 export function updatesParts(deps: UpdatesDeps, replace: Partial<UpdatesParts> = {}): UpdatesParts {
-  const { driver, record, updateLog, presence, keepaliveMs } = deps;
+  const { driver, record, updateLog, presence, bus, keepaliveMs } = deps;
   const writeStep = replaced(replace, "writeStep", () => (record ? stepWriter(record) : () => {}));
   const stopping = replaced(replace, "stopping", abortable);
 
@@ -165,7 +169,7 @@ export function updatesParts(deps: UpdatesDeps, replace: Partial<UpdatesParts> =
     releaseList: replaced(replace, "releaseList", () => createReleaseList(releaseIo("releases"))),
     tracking: replaced(replace, "tracking", () => trackingFor(deps, { stopping })),
     events: replaced(replace, "events", () =>
-      record ? new HubEventsService({ record, updateLog, presence, keepaliveMs }) : undefined,
+      record ? new HubEventsService({ record, updateLog, presence, bus, keepaliveMs }) : undefined,
     ),
   };
 }
