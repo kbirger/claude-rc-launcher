@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { asProcesses } from "../../src/hosts/eventPayloads";
-import { NodeCallbacks } from "../../src/hosts/NodeCallbacks";
+import type { HostValue, HubTopics } from "../../src/hosts/hubTopics";
 import { StreamEventRouter } from "../../src/hosts/StreamEventRouter";
 import type { ProcessesPayload } from "../../src/sessions";
+import { MessageBus } from "../../src/shared/MessageBus";
 
 const node = { pid: 2, ppid: 1, name: "bun", target: "test", bytes: 5, total: 7 };
 const valid = {
@@ -48,17 +49,95 @@ describe("asProcesses", () => {
 });
 
 describe("StreamEventRouter", () => {
-  test("passes a valid processes event on and drops a bad one", () => {
-    const got: [string, ProcessesPayload][] = [];
-    const callbacks = new NodeCallbacks({
-      onPresence: () => {},
-      onStep: () => {},
-      onProcesses: (host, sent) => void got.push([host, sent]),
-    });
-    const router = new StreamEventRouter({ host: "nas", callbacks } as never);
+  /** A router of the host node-a that publishes on a real hub bus. The other parts of a connection do nothing. */
+  function routed() {
+    const bus = new MessageBus<HubTopics>();
+    const all: string[] = [];
+    bus.all().subscribe((message) => all.push(message.name));
+    const router = new StreamEventRouter({
+      host: "node-a",
+      bus,
+      clock: { nowMs: () => 0 },
+      mirror: { onSnapshot: () => {}, onLine: () => {}, onDownloading: () => {} },
+      restart: { noteSnapshot: () => {}, noteStep: () => {} },
+      publish: () => {},
+    } as never);
+
+    return { bus, all, router };
+  }
+
+  test("passes a valid processes event on as node.processes and drops a bad one", () => {
+    const { bus, router } = routed();
+    const got: HostValue<ProcessesPayload>[] = [];
+    bus.subscribe("node.processes", (value) => got.push(value));
 
     for (const data of ["nonsense", JSON.stringify({ ...valid, state: "x" }), JSON.stringify(valid)])
       router.handle({ event: "processes", data });
-    expect(got).toEqual([["nas", valid as ProcessesPayload]]);
+    expect(got).toEqual([{ host: "node-a", value: valid as ProcessesPayload }]);
+  });
+
+  test("a sessions event becomes node.sessions with the host", () => {
+    const { bus, router } = routed();
+    const seen: unknown[] = [];
+    bus.subscribe("node.sessions", (value) => seen.push(value));
+    const payload = { scannedAt: "t", available: true, sessions: [] };
+
+    router.handle({ event: "sessions", data: JSON.stringify(payload) });
+
+    expect(seen).toEqual([{ host: "node-a", value: payload }]);
+  });
+
+  test("a snapshot without an instances field becomes node.instances with value undefined", () => {
+    const { bus, router } = routed();
+    const seen: unknown[] = [];
+    bus.subscribe("node.instances", (value) => seen.push(value));
+
+    router.handle({ event: "snapshot", data: JSON.stringify({ version: "1.0.0", update: null }) });
+
+    expect(seen).toEqual([{ host: "node-a", value: undefined }]);
+  });
+
+  test("a sudo.request with all fields becomes node.sudo.request", () => {
+    const { bus, router } = routed();
+    const seen: unknown[] = [];
+    bus.subscribe("node.sudo.request", (value) => seen.push(value));
+
+    router.handle({ event: "sudo.request", data: JSON.stringify({ requestId: "r1", instanceId: "i1", nonce: "n1" }) });
+
+    expect(seen).toEqual([{ host: "node-a", value: { requestId: "r1", instanceId: "i1", nonce: "n1" } }]);
+  });
+
+  test("an ssh.sign with all fields becomes node.ssh.sign, and one without flags is dropped", () => {
+    const { bus, all, router } = routed();
+    const seen: unknown[] = [];
+    bus.subscribe("node.ssh.sign", (value) => seen.push(value));
+    const sign = { signId: "s1", grantId: "g1", keyBlob: "a2V5", data: "ZGF0YQ==", flags: 0 };
+
+    router.handle({ event: "ssh.sign", data: JSON.stringify({ ...sign, flags: undefined }) });
+    expect(all).toEqual([]);
+    router.handle({ event: "ssh.sign", data: JSON.stringify(sign) });
+
+    expect(seen).toEqual([{ host: "node-a", value: sign }]);
+  });
+
+  test("an ssh or sudo event with an unknown name is dropped without an error", () => {
+    const { all, router } = routed();
+
+    expect(() => {
+      router.handle({ event: "ssh.future", data: "{}" });
+      router.handle({ event: "sudo.future", data: JSON.stringify({ requestId: "r1" }) });
+    }).not.toThrow();
+    expect(all).toEqual([]);
+  });
+
+  test("a wrong type of an optional field drops the event", () => {
+    const { all, router } = routed();
+
+    router.handle({
+      event: "ssh.request",
+      data: JSON.stringify({ requestId: "r1", instanceId: "i1", targetId: "t1", minutes: "ten" }),
+    });
+
+    expect(all).toEqual([]);
   });
 });

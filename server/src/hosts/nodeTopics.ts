@@ -1,4 +1,4 @@
-import type { MessageBus, TopicName } from "../shared/MessageBus";
+import type { MessageBus, TopicMessage, TopicName } from "../shared/MessageBus";
 import type { NodeEvent } from "./NodeEvents";
 
 /**
@@ -14,4 +14,9 @@ export type NodeBus = MessageBus<NodeTopics>;
 /** Where a producer of node events publishes: the bus of a node, or the hub bus for one host (`hostScoped`). */
 export interface NodeEventSink {
   publish<Name extends NodeTopicName>(name: Name, value: NodeTopics[Name]): void;
+}
+
+/** Publishes one message of a union, such as a checked event of a node: TypeScript cannot match its name to its value. */
+export function publishMessage(sink: NodeEventSink, message: TopicMessage<NodeTopics>): void {
+  sink.publish(message.name, message.value);
 }

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import type { HubTopics } from "../../src/hosts/hubTopics";
 import { ProcessTreeHub } from "../../src/sessions/ProcessTreeHub";
 import type { TreeKey, TreeUpdate } from "../../src/sessions/ProcessTreeHub";
 import type { ProcessesPayload } from "../../src/sessions/ProcessWatches";
+import { MessageBus } from "../../src/shared/MessageBus";
 import type { Presence } from "../../src/shared/presence";
 import { fakeTimers } from "../faketimers";
 
@@ -291,5 +293,21 @@ describe("ProcessTreeHub", () => {
     hub.stop();
     expect(timers.pending()).toBe(0);
     expect(subscribers.size).toBe(0);
+  });
+});
+
+describe("ProcessTreeHub.listen", () => {
+  test("a node.processes message is stored as set does, until the listen ends", async () => {
+    const { hub, watch } = rig();
+    const bus = new MessageBus<HubTopics>();
+    const off = hub.listen(bus);
+    const listener = await watch();
+
+    bus.publish("node.processes", { host: "nas", value: { ...payload(), state: "error", processes: [] } });
+    expect(listener.statuses()).toEqual(["loading", "error"]);
+    off();
+    bus.publish("node.processes", { host: "nas", value: payload("t2") });
+
+    expect(listener.statuses()).toEqual(["loading", "error"]);
   });
 });

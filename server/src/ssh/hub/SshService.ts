@@ -1,4 +1,4 @@
-import type { HostClient } from "../../hosts";
+import type { HostClient, HubBus } from "../../hosts";
 import { logToken } from "../../roles";
 import { LOCAL_HOST } from "../../shared/hostid";
 import { realTimers } from "../../shared/PollSource";
@@ -334,6 +334,31 @@ export class SshService {
   /** The node was removed from the hub: all its grants end, the pending ones too, because it never comes back. */
   onNodeRemoved(hostId: string): void {
     this.deps.grants.endWhere((grant) => grant.nodeId === hostId, "node-lost");
+  }
+
+  /** Takes the `ssh.` events of the nodes and the end of a node from the hub bus. The result ends the subscriptions. */
+  listen(bus: Pick<HubBus, "subscribe">): () => void {
+    const offs = [
+      bus.subscribe("node.ssh.request", ({ host, value }) => {
+        this.onNodeEvent(host, "ssh.request", value);
+      }),
+      bus.subscribe("node.ssh.sign", ({ host, value }) => {
+        this.onNodeEvent(host, "ssh.sign", value);
+      }),
+      bus.subscribe("node.ssh.instance-off", ({ host, value }) => {
+        this.onNodeEvent(host, "ssh.instance-off", value);
+      }),
+      bus.subscribe("host.offline", ({ host }) => {
+        this.onNodeOffline(host);
+      }),
+      bus.subscribe("host.removed", ({ host }) => {
+        this.onNodeRemoved(host);
+      }),
+    ];
+
+    return () => {
+      for (const off of offs) off();
+    };
   }
 
   /**

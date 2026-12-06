@@ -1,5 +1,5 @@
 import type { Presence } from "../shared/presence";
-import type { NodeCallbacks } from "./NodeCallbacks";
+import type { HubBus } from "./hubTopics";
 import type { NodeClock } from "./NodeClock";
 
 export interface PresenceDetail {
@@ -12,12 +12,12 @@ function isSamePresence(old: Presence | undefined, status: Presence["status"], d
   return old?.status === status && old.version === detail.version && old.reason === detail.reason;
 }
 
-/** The last presence of each host. Publishing a change tells the callbacks, and `online` and `offline` get their own call. */
+/** The last presence of each host. A change goes on the hub bus as `host.presence`, then `host.online` or `host.offline`. */
 export class PresenceBoard {
   private readonly entries = new Map<string, Presence>();
 
   constructor(
-    private readonly callbacks: NodeCallbacks,
+    private readonly bus: Pick<HubBus, "publish">,
     private readonly clock: NodeClock,
   ) {}
 
@@ -50,12 +50,12 @@ export class PresenceBoard {
       at: this.clock.now().toISOString(),
     };
     this.entries.set(host, entry);
-    this.callbacks.presence(entry);
+    this.bus.publish("host.presence", entry);
     this.announceTransition(host, old?.status, status);
   }
 
   private announceTransition(host: string, before: Presence["status"] | undefined, after: Presence["status"]): void {
-    if (after === "online" && before !== "online") this.callbacks.online(host);
-    else if (after !== "online" && before === "online") this.callbacks.offline(host);
+    if (after === "online" && before !== "online") this.bus.publish("host.online", { host });
+    else if (after !== "online" && before === "online") this.bus.publish("host.offline", { host });
   }
 }

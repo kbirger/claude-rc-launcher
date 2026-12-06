@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import type { HubTopics } from "../../src/hosts/hubTopics";
 import type { Instances } from "../../src/instances/types";
+import { MessageBus } from "../../src/shared/MessageBus";
 import { testHubFeed } from "../wiring";
 
 const instances = {
@@ -44,5 +46,26 @@ test("the feed reads no instance before start()", async () => {
   feed.start();
   await Bun.sleep(10);
   expect(reads).toBeGreaterThan(0);
+  feed.stop();
+});
+
+test("listen: a node.instances message sets the list of that host, until the listen ends", () => {
+  const feed = testHubFeed({
+    localName: "hub",
+    registry: { list: () => [remote], get: () => remote, onChange: () => () => {} },
+    presence: { list: () => [{ host: "pi", status: "online", at: "t" }], onChange: () => () => {} },
+    instances,
+    background: { find: () => Promise.resolve(new Map()) },
+  });
+  const bus = new MessageBus<HubTopics>();
+  const off = feed.listen(bus);
+  const piOf = () => feed.store.answer().hosts.find((part) => part.host.id === "pi")?.host;
+
+  bus.publish("node.instances", { host: "pi", value: { scannedAt: "2026-12-06T00:00:00.000Z", instances: [] } });
+  expect(piOf()?.scannedAt).toBe("2026-12-06T00:00:00.000Z");
+  off();
+  bus.publish("node.instances", { host: "pi", value: { scannedAt: "2026-12-06T00:01:00.000Z", instances: [] } });
+
+  expect(piOf()?.scannedAt).toBe("2026-12-06T00:00:00.000Z");
   feed.stop();
 });

@@ -472,7 +472,7 @@ describe("createNodeWatchers events", () => {
     expect(rig.steps.map(([, event]) => event.step)).toEqual(["installing-helper", "applying-authentik"]);
   });
 
-  test("ssh events reach onSsh and offline reaches onOffline", async () => {
+  test("checked ssh events reach onSsh, an incomplete one does not, and offline reaches onOffline", async () => {
     const seen: string[] = [];
     const rig = setup(["nas"], {
       onSsh: (host, event, data) => seen.push(`${host} ${event} ${JSON.stringify(data)}`),
@@ -484,6 +484,7 @@ describe("createNodeWatchers events", () => {
     conn.snapshot();
     conn.push("ssh.request", { requestId: "r1", instanceId: "i1", targetId: "nas" });
     conn.push("ssh.sign", { signId: "s1" });
+    conn.push("ssh.sign", { signId: "s2", grantId: "g1", keyBlob: "a2V5", data: "ZA==", flags: 0 });
     conn.push("ssh.broken", "not an object");
     await flush();
     conn.close();
@@ -491,7 +492,7 @@ describe("createNodeWatchers events", () => {
     expect(seen).toEqual([
       "online nas",
       'nas ssh.request {"requestId":"r1","instanceId":"i1","targetId":"nas"}',
-      'nas ssh.sign {"signId":"s1"}',
+      'nas ssh.sign {"signId":"s2","grantId":"g1","keyBlob":"a2V5","data":"ZA==","flags":0}',
       "offline nas",
     ]);
   });

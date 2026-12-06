@@ -14,7 +14,7 @@ test("the fleet makes one watcher for each host after start(), and none before",
     registry,
     log: { clear: () => {} },
     clock: { wait: () => Promise.resolve() },
-    callbacks: { removed: () => {} },
+    bus: { publish: () => {} },
     board: { list: () => [], statusOf: () => undefined, forget: () => {}, clear: () => {}, publish: () => {} },
     createWatcher: ({ host }) => {
       made.push(host);

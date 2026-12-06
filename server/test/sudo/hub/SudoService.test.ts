@@ -1,7 +1,9 @@
 import * as client from "openid-client";
 import { describe, expect, test } from "bun:test";
 import type { HostClient } from "../../../src/hosts";
+import type { HubTopics } from "../../../src/hosts/hubTopics";
 import type { PushMessage } from "../../../src/push";
+import { MessageBus } from "../../../src/shared/MessageBus";
 import { SudoService } from "../../../src/sudo/hub/SudoService";
 import type { SudoExchange } from "../../../src/sudo/hub/SudoService";
 
@@ -423,5 +425,34 @@ describe("SudoService ends", () => {
     await rig.request({}, "gone");
     expect(rig.service.list()).toEqual([]);
     expect(rig.pushes).toEqual([]);
+  });
+});
+
+describe("SudoService.listen", () => {
+  test("node.sudo.request makes an entry, and host.removed ends the entries of that node", async () => {
+    const rig = setup();
+    const bus = new MessageBus<HubTopics>();
+    const off = rig.service.listen(bus);
+
+    bus.publish("node.sudo.request", { host: "n1", value: { requestId: "r1", instanceId: "i1", nonce: goodNonce() } });
+    await rig.flush();
+    expect(rig.service.list().map((entry) => entry.nodeId)).toEqual(["n1"]);
+    bus.publish("host.removed", { host: "n1" });
+    await rig.flush();
+
+    expect(rig.service.list()).toEqual([]);
+    off();
+  });
+
+  test("host.offline ends the entries of that node", async () => {
+    const rig = setup();
+    const bus = new MessageBus<HubTopics>();
+    rig.service.listen(bus);
+    await rig.request();
+
+    bus.publish("host.offline", { host: "n1" });
+    await rig.flush();
+
+    expect(rig.service.list()).toEqual([]);
   });
 });

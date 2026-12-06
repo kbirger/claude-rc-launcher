@@ -1,5 +1,5 @@
 import * as client from "openid-client";
-import type { HostClient } from "../../hosts";
+import type { HostClient, HubBus } from "../../hosts";
 import { plain } from "../../push";
 import type { PushMessage } from "../../push";
 import { logToken } from "../../roles";
@@ -169,6 +169,31 @@ export class SudoService {
   /** The node lost its stream: it cannot get a ticket any more. */
   onNodeOffline(hostId: string): void {
     this.endWhere((entry) => entry.pending.nodeId === hostId, "the node went offline");
+  }
+
+  /** Takes the `sudo.` events of the nodes and the end of a node from the hub bus. The result ends the subscriptions. */
+  listen(bus: Pick<HubBus, "subscribe">): () => void {
+    const offs = [
+      bus.subscribe("node.sudo.request", ({ host, value }) => {
+        this.onNodeEvent(host, "sudo.request", value);
+      }),
+      bus.subscribe("node.sudo.instance-off", ({ host, value }) => {
+        this.onNodeEvent(host, "sudo.instance-off", value);
+      }),
+      bus.subscribe("node.sudo.cancel", ({ host, value }) => {
+        this.onNodeEvent(host, "sudo.cancel", value);
+      }),
+      bus.subscribe("host.offline", ({ host }) => {
+        this.onNodeOffline(host);
+      }),
+      bus.subscribe("host.removed", ({ host }) => {
+        this.onNodeOffline(host);
+      }),
+    ];
+
+    return () => {
+      for (const off of offs) off();
+    };
   }
 
   /** The owner refuses a request. False when it is unknown, finished, or an approval already works on it. */

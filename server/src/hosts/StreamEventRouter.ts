@@ -3,10 +3,13 @@ import { isObject } from "../shared/requests";
 import type { SseEvent } from "../shared/ssereader";
 import type { StepName } from "../updates";
 import { HostError } from "./client";
-import { asInstances, asProcesses, asSessions, isStep, isStr, parse } from "./eventPayloads";
-import type { NodeCallbacks, StepEvent } from "./NodeCallbacks";
+import { asHostEvent, asInstances, asProcesses, asSessions, isStep, isStr, parse } from "./eventPayloads";
+import { hostScoped } from "./hubTopics";
+import type { HubBus } from "./hubTopics";
 import type { NodeClock } from "./NodeClock";
 import type { NodeLogMirror } from "./NodeLogMirror";
+import { publishMessage } from "./nodeTopics";
+import type { NodeEventSink, NodeTopics } from "./nodeTopics";
 import type { PresenceDetail } from "./PresenceBoard";
 import type { RestartWindow } from "./RestartWindow";
 
@@ -17,13 +20,14 @@ type EventHandler = (data: string, event: string) => void;
 export interface StreamEventRouterDeps {
   host: string;
   clock: NodeClock;
-  callbacks: NodeCallbacks;
+  /** The hub bus. The router publishes the events of its host there, through `hostScoped`. */
+  bus: HubBus;
   mirror: NodeLogMirror;
   restart: RestartWindow;
   publish(status: Presence["status"], detail?: PresenceDetail): void;
 }
 
-function stepEventOf(step: StepName, record: Record<string, unknown>): StepEvent {
+function stepEventOf(step: StepName, record: Record<string, unknown>): NodeTopics["step"] {
   return {
     step,
     ...(isStr(record.to) ? { to: record.to } : {}),
@@ -89,18 +93,22 @@ export class StreamEventRouter {
     [
       "ssh.",
       (data, event) => {
-        this.onSsh(data, event);
+        this.onHostEvent(data, event);
       },
     ],
     [
       "sudo.",
       (data, event) => {
-        this.onSudo(data, event);
+        this.onHostEvent(data, event);
       },
     ],
   ];
 
-  constructor(private readonly deps: StreamEventRouterDeps) {}
+  private readonly sink: NodeEventSink;
+
+  constructor(private readonly deps: StreamEventRouterDeps) {
+    this.sink = hostScoped(deps.bus, deps.host);
+  }
 
   handle(event: SseEvent): void {
     const handler =
@@ -123,7 +131,7 @@ export class StreamEventRouter {
   // A node of this version sends the field, with null before its first scan. An older node does not send it.
   private reportSnapshotInstances(snapshot: Record<string, unknown>): void {
     if ("instances" in snapshot) this.reportInstances(snapshot.instances);
-    else this.deps.callbacks.instances(this.deps.host, undefined);
+    else this.deps.bus.publish("node.instances", { host: this.deps.host, value: undefined });
   }
 
   private onInstances(data: string): void {
@@ -136,7 +144,7 @@ export class StreamEventRouter {
 
   private onProcesses(data: string): void {
     const tree = asProcesses(parse(data));
-    if (tree) this.deps.callbacks.processes(this.deps.host, tree);
+    if (tree) this.sink.publish("processes", tree);
   }
 
   private onLog(data: string): void {
@@ -151,26 +159,23 @@ export class StreamEventRouter {
     const step = stepEventOf(record.step, record);
     this.deps.restart.noteStep(step.step);
     if (step.step === "downloading") this.deps.mirror.onDownloading();
-    this.deps.callbacks.step(this.deps.host, step);
+    this.sink.publish("step", step);
   }
 
-  private onSsh(data: string, event: string): void {
+  /** An `ssh.` or `sudo.` event: published only when its name is known and its fields are right. */
+  private onHostEvent(data: string, event: string): void {
     const record = parse(data);
-    if (record) this.deps.callbacks.ssh(this.deps.host, event, record);
-  }
-
-  private onSudo(data: string, event: string): void {
-    const record = parse(data);
-    if (record) this.deps.callbacks.sudo(this.deps.host, event, record);
+    const message = record && asHostEvent(event, record);
+    if (message) publishMessage(this.sink, message);
   }
 
   private reportSessions(value: unknown): void {
     const list = asSessions(value);
-    if (list) this.deps.callbacks.sessions(this.deps.host, list);
+    if (list) this.sink.publish("sessions", list);
   }
 
   private reportInstances(value: unknown): void {
     const list = asInstances(value);
-    if (list) this.deps.callbacks.instances(this.deps.host, list);
+    if (list) this.sink.publish("instances", list);
   }
 }
