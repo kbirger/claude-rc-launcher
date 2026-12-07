@@ -4,9 +4,9 @@
  * work fast only while somebody looks.
  */
 import type { Context } from "hono";
-import { realTimers } from "./PollSource";
-import type { Timers } from "./PollSource";
 import { sseResponse } from "./sse";
+import { realTimers } from "./timers";
+import type { Timers } from "./timers";
 
 export interface StreamedStore<Part> {
   answer(): unknown;

@@ -2,9 +2,9 @@
 import type { Context } from "hono";
 import type { SSEStreamingApi } from "hono/streaming";
 import { HOST_ID_RE, LOCAL_HOST } from "../../../shared/hostid";
-import { realTimers } from "../../../shared/PollSource";
-import type { Timers } from "../../../shared/PollSource";
 import { sseResponse } from "../../../shared/sse";
+import { realTimers } from "../../../shared/timers";
+import type { Timers } from "../../../shared/timers";
 import type { ProcessTreeHub, TreeKey } from "../../ProcessTreeHub";
 import { SESSION_ID } from "../../transcript";
 

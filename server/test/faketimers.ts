@@ -1,4 +1,4 @@
-import type { Timers } from "../src/shared/PollSource";
+import type { Timers } from "../src/shared/timers";
 
 interface Entry {
   id: number;

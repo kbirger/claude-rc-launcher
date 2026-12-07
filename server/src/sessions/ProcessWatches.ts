@@ -2,8 +2,8 @@
 import type { Instances } from "../instances";
 import { HttpError } from "../shared/HttpError";
 import { KeyedQueue } from "../shared/KeyedQueue";
-import { realTimers } from "../shared/PollSource";
-import type { Timers } from "../shared/PollSource";
+import { realTimers } from "../shared/timers";
+import type { Timers } from "../shared/timers";
 import type { ProcessReader, ProcessRow } from "./processes";
 import { sessionHomeOf } from "./SessionMemory";
 import type { SessionMemory } from "./SessionMemory";
