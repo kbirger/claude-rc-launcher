@@ -3,6 +3,7 @@
 [![CI](https://github.com/kbirger/claude-rc-launcher/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kbirger/claude-rc-launcher/actions/workflows/ci.yml?query=branch%3Amain)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fgist.githubusercontent.com%2Fkbirger%2Ff633cb81a97fcf7c7f43eac02278fbd6%2Fraw%2Fcoverage.json)](docs/development.md#code-coverage)
 [![Latest release](https://img.shields.io/github/v/release/kbirger/claude-rc-launcher)](https://github.com/kbirger/claude-rc-launcher/releases/latest)
+[![Maintainability](https://qlty.sh/gh/kbirger/projects/claude-rc-launcher/maintainability.svg)](https://qlty.sh/gh/kbirger/projects/claude-rc-launcher)
 
 Start, watch and stop Claude Code Remote Control servers on your own machines, from your phone.
 
