@@ -14,7 +14,7 @@ import { NodeInstanceLister } from "../hosts/NodeInstanceLister";
 import type { NodeWatcherFleet } from "../hosts/NodeWatcherFleet";
 import { PresenceList } from "../hosts/PresenceList";
 import { PresenceLog } from "../hosts/PresenceLog";
-import type { HubInstanceFeed, DirOwner, InstanceStoreChange, Instances } from "../instances";
+import type { HubInstanceFeed, DirOwner, Instances } from "../instances";
 import { instancesEvents } from "../instances/api/handlers/events";
 import type { Cloner } from "../instances/cloner";
 import { refreshDaemonUnits } from "../instances/daemonrefresh";
@@ -29,7 +29,6 @@ import { createBeatLoop } from "../sessions/beat";
 import type { BeatLoop } from "../sessions/beat";
 import { ProcessTreeHub } from "../sessions/ProcessTreeHub";
 import { SessionsStore } from "../sessions/SessionsStore";
-import type { StoreChange } from "../sessions/SessionsStore";
 import { LOCAL_HOST } from "../shared/hostid";
 import { Lifecycle } from "../shared/Lifecycle";
 import { MessageBus } from "../shared/MessageBus";
@@ -489,11 +488,11 @@ function hubApp(loaded: LoadedHub, parts: Assembled): Hono {
   // Each stream reads the answer of its store and takes the changes of the store from the hub bus.
   const sessions = {
     answer: () => sessionsStore.answer(),
-    changes: (listener: (change: StoreChange) => void) => bus.subscribe("sessions.change", listener),
+    changes: bus.on("sessions.change"),
   };
   const instances = {
     answer: () => instanceFeed.store.answer(),
-    changes: (listener: (change: InstanceStoreChange) => void) => bus.subscribe("instances.change", listener),
+    changes: bus.on("instances.change"),
   };
 
   return createApp({
