@@ -124,6 +124,7 @@ export function createRunner(options: { path?: string } = {}): SshRunner {
     // The kill reaches the ssh process only, by its own handle. That is enough: with this configuration ssh starts no
     // child (no ProxyCommand, no LocalCommand, no ControlMaster). A child that a hub crash leaves behind can never sign
     // again: the agent socket lives in the hub process and goes with it, and the grant store holds the key in memory only.
+    // Raw timer: a one-shot time limit of this ssh run, cleared when it ends. No poll, so no stop().
     const timer = setTimeout(() => {
       run.timedOut = true;
       child.kill("SIGKILL");

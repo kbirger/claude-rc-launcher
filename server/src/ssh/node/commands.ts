@@ -22,6 +22,7 @@ export async function runCommand(
     return { code: 127, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
   }
 
+  // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
   const timer = setTimeout(() => {
     child.kill();
   }, timeoutMs);
@@ -88,6 +89,7 @@ async function runWithStdin(
     return { code: 127, stderr: error instanceof Error ? error.message : String(error), stdout: "" };
   }
 
+  // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
   const timer = setTimeout(() => {
     child.kill();
   }, timeoutMs);

@@ -90,6 +90,7 @@ function waitWithDefaults(wait: ApplyWait = {}): Required<ApplyWait> {
   return {
     stepMs: wait.stepMs ?? 3_000,
     waitMs: wait.waitMs ?? 60_000,
+    // Raw timer: the default one-shot sleep between two tries. Tests give their own.
     sleep: wait.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
   };
 }

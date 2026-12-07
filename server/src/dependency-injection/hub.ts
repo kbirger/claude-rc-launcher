@@ -90,6 +90,8 @@ export interface HubDeps {
   probeTimeoutMs?: number;
   requestTimeoutMs?: number;
   keepaliveMs?: number;
+  /** For tests: the timers of the keepalive of the browser streams. Default: real timers. */
+  streamTimers?: Timers;
   /** Replaces the owner change of a new folder. */
   adoptDir?: AdoptDir;
 }
@@ -500,7 +502,10 @@ function hubForwarding(loaded: LoadedHub, parts: Assembled) {
 function hubApp(loaded: LoadedHub, parts: Assembled): Hono {
   const { cfg, deps, hosts, record, history, updateLog } = loaded;
   const { cli, sessionsStore, beatLoop, instanceFeed, hubSsh, bus } = parts;
-  const keepalive = deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {};
+  const keepalive = {
+    ...(deps.keepaliveMs ? { keepaliveMs: deps.keepaliveMs } : {}),
+    ...(deps.streamTimers ? { timers: deps.streamTimers } : {}),
+  };
   // Each stream reads the answer of its store and takes the changes of the store from the hub bus.
   const sessions = {
     answer: () => sessionsStore.answer(),

@@ -97,6 +97,7 @@ export class SessionBackground {
     if (!claudeBin) throw unavailable();
     const findProcess = () => findSessionProcess({ home: target.home, sessionId });
     const stillLive = async () => (await findProcess()) !== undefined;
+    // Raw timer: a one-shot sleep between two checks of the process. No poll, so no stop().
     const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
     const lockKey = `${target.home}\u0000${sessionId}`;
 

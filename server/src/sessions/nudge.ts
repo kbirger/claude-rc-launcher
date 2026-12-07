@@ -55,6 +55,7 @@ export function sendLine(socket: string, line: string, options: { timeoutMs?: nu
       err ? reject(err) : resolve();
     };
 
+    // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
     const timer = setTimeout(() => {
       finish(new Error("timeout"));
     }, options.timeoutMs ?? 3000);
@@ -94,6 +95,7 @@ function startSendChild(identity: Identity, options: { argv0?: string[]; timeout
   void proc.exited.then(() => {
     exited = true;
   });
+  // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
   const timer = setTimeout(() => {
     proc.kill("SIGKILL");
   }, timeoutMs);

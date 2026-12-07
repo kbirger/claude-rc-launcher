@@ -150,6 +150,7 @@ export class PinnedHostClient implements HostClient {
     headers.authorization = await this.authorizeOrFail({ method: "GET", pathAndQuery: pathAndQueryOf(url), body: "" });
     const control = new AbortController();
     const unlink = linkAbort(opts.signal, control);
+    // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
     const timer = setTimeout(() => {
       control.abort(new DOMException("header timeout", "TimeoutError"));
     }, opts.headerTimeoutMs ?? DEFAULT_TIMEOUT_MS);

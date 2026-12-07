@@ -90,6 +90,7 @@ export class NodeUpdateTracker implements UpdateTracker {
     this.now = options.now ?? (() => new Date());
     this.waitMs = options.waitMs ?? 90_000;
     this.intervalMs = options.intervalMs ?? 2_000;
+    // Raw timer: the default one-shot sleep between two tries. Tests give their own.
     this.sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   }
 

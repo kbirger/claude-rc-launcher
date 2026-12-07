@@ -39,6 +39,7 @@ export class SshBroker {
     const requestId = crypto.randomUUID();
 
     return new Promise<AccessResult>((resolve, reject) => {
+      // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
       const timer = setTimeout(() => {
         this.waiting.delete(requestId);
         reject(new Error("no answer from the hub"));

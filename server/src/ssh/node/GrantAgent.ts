@@ -198,6 +198,7 @@ export class GrantAgent {
   private signWithTimeout(keyBlob: Uint8Array, data: Uint8Array, flags: number): Promise<Uint8Array> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
+      // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
       timer = setTimeout(() => {
         reject(new Error("sign timed out"));
       }, this.signTimeoutMs);
