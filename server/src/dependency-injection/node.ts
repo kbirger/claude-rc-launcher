@@ -38,12 +38,13 @@ export interface NodeDeps<Backend extends Instances = Instances> {
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];
   /**
-   * For tests: the clock of the poll and of the watch window of the indexes, the timers of the process watches and the
-   * keepalive of the event stream.
+   * For tests: the clock of the poll and of the watch window of the indexes, the timers of the process watches, and the
+   * keepalive of the event stream and its timers.
    */
   pollScheduler?: SchedulerLike;
   watchTimers?: Timers;
   keepaliveMs?: number;
+  streamTimers?: Timers;
 }
 
 /** What a node reads before its objects are made. */
@@ -61,7 +62,7 @@ export type NodeSshPart = Pick<NodeSsh, "instances" | "sshUsable" | "ssh" | "sud
 };
 
 type NodeLifecycle = Lifecycle<
-  "sessionIndex" | "instanceFeed" | "processWatches" | "ssh" | "daemonRefresh" | "streamState"
+  "sessionIndex" | "instanceFeed" | "processWatches" | "ssh" | "daemonRefresh" | "streamState" | "bus"
 >;
 
 export interface NodeParts extends SessionsParts, NodeInstancesParts {
@@ -156,15 +157,27 @@ function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverPar
   };
 }
 
-type Started = Pick<NodeParts, "instances" | "sessionIndex" | "instanceFeed" | "processWatches" | "sshNode" | "events">;
+type Started = Pick<
+  NodeParts,
+  "instances" | "sessionIndex" | "instanceFeed" | "processWatches" | "sshNode" | "events"
+> & {
+  /** The node bus. Its end ends each open event stream. */
+  bus: Pick<MessageBus<NodeTopics>, "close">;
+};
 
 /**
  * The process watches, the instance feed and the session index stop first, so that no poll or watch timer is left. The
- * SSH part stops after them. The state of the node stream stops following the bus last.
+ * SSH part stops after them. The state of the node stream stops following the bus. The bus closes last, after the
+ * SSH stop, so that the last SSH messages still go out. Its end ends each open event stream.
  */
 function nodeLifecycle(parts: Started): NodeLifecycle {
-  const { instances, sessionIndex, instanceFeed, processWatches, sshNode, events } = parts;
+  const { instances, sessionIndex, instanceFeed, processWatches, sshNode, events, bus } = parts;
   let daemonRefresh: Promise<unknown> = Promise.resolve();
+  let sshStopped: Promise<unknown> = Promise.resolve();
+
+  const closeBus = () => {
+    bus.close();
+  };
 
   return new Lifecycle({
     parts: {
@@ -185,7 +198,9 @@ function nodeLifecycle(parts: Started): NodeLifecycle {
       ssh: {
         start: () => sshNode.start(),
         // The SSH parts stop after the refresh of the daemon units, which never rejects.
-        stop: () => void daemonRefresh.then(() => sshNode.stop()),
+        stop: () => {
+          sshStopped = daemonRefresh.then(() => sshNode.stop());
+        },
       },
       // A daemon unit with an older text gets the text of today, in the background, so that it never delays the listener.
       daemonRefresh: {
@@ -198,9 +213,10 @@ function nodeLifecycle(parts: Started): NodeLifecycle {
           events?.stop();
         },
       },
+      bus: { stop: () => void sshStopped.then(closeBus, closeBus) },
     },
     startOrder: ["sessionIndex", "instanceFeed", "ssh", "daemonRefresh"],
-    stopOrder: ["processWatches", "instanceFeed", "sessionIndex", "ssh", "streamState"],
+    stopOrder: ["processWatches", "instanceFeed", "sessionIndex", "ssh", "streamState", "bus"],
   });
 }
 
@@ -220,6 +236,7 @@ function nodeApp({ cfg, deps, auth, dirOwner }: LoadedNode, parts: Omit<NodePart
     auth,
     events: parts.events,
     keepaliveMs: deps.keepaliveMs,
+    streamTimers: deps.streamTimers,
     sshNode,
     mountSsh: (api) => {
       mountSshRoutes(api, sshNode);
@@ -273,7 +290,7 @@ export function assembleNode(loaded: LoadedNode, replace: Partial<NodeParts> = {
     replace,
   );
   const app = nodeApp(loaded, { ...driven, ...sessions, ...made });
-  const lifecycle = nodeLifecycle({ ...driven, ...sessions, ...made });
+  const lifecycle = nodeLifecycle({ ...driven, ...sessions, ...made, bus });
 
   return { ...driven, ...sessions, ...made, app, lifecycle };
 }
