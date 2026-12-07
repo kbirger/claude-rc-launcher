@@ -4,14 +4,18 @@
  * work fast only while somebody looks.
  */
 import type { Context } from "hono";
-import { sseResponse } from "./sse";
-import { realTimers } from "./timers";
+import { Observable, concat, defer, finalize, map, of } from "rxjs";
+import { SseEdge } from "./SseEdge";
+import type { SseMessage } from "./SseEdge";
 import type { Timers } from "./timers";
+import { TimersScheduler, realScheduler } from "./TimersScheduler";
+
+type StoreChange<Part> = { type: "host"; part: Part } | { type: "reset" };
 
 export interface StreamedStore<Part> {
   answer(): unknown;
   /** Calls `listener` with each change of the store, from the hub bus. The result ends the subscription. */
-  changes(listener: (change: { type: "host"; part: Part } | { type: "reset" }) => void): () => void;
+  changes(listener: (change: StoreChange<Part>) => void): () => void;
 }
 export interface Viewers {
   opened(): void;
@@ -27,70 +31,36 @@ export interface StoreStreamOptions<Part> {
 }
 
 export class StoreStream<Part> {
-  private open = 0;
-  private readonly keepaliveMs: number;
-  private readonly timers: Timers;
+  private readonly edge: SseEdge;
+  private readonly source: Observable<SseMessage>;
 
-  constructor(private readonly o: StoreStreamOptions<Part>) {
-    this.keepaliveMs = o.keepaliveMs ?? 15_000;
-    this.timers = o.timers ?? realTimers;
+  constructor(options: StoreStreamOptions<Part>) {
+    const { name, keepaliveMs, timers } = options;
+    this.edge = new SseEdge({ name, keepaliveMs, scheduler: timers ? new TimersScheduler(timers) : realScheduler });
+    this.source = StoreStream.sourceOf(options);
   }
 
-  readonly handle = (context: Context): Response =>
-    sseResponse(context, async (stream) => {
-      const openedAt = Date.now();
-      const send = (event: string, data: unknown) =>
-        void stream.writeSSE({ event, data: JSON.stringify(data) }).catch(() => {});
-      let timer: unknown;
+  readonly handle = (context: Context): Response => this.edge.respond(context, this.source);
 
-      let off = () => {};
+  /** The answer of the store, then its changes. Each subscription is one viewer. */
+  private static sourceOf<Part>({ store, viewers }: StoreStreamOptions<Part>): Observable<SseMessage> {
+    const changes = new Observable<StoreChange<Part>>((subscriber) =>
+      store.changes((change) => {
+        subscriber.next(change);
+      }),
+    ).pipe(
+      map((change): SseMessage =>
+        change.type === "host" ? { event: "host", data: change.part } : { event: "snapshot", data: store.answer() },
+      ),
+    );
 
-      // One close for the abort and for the end of the handler: the viewer count must not drift.
-      let closed = false;
-
-      const close = () => {
-        if (closed) return;
-        closed = true;
-        if (timer !== undefined) this.timers.clearTimeout(timer);
-        timer = undefined;
-        off();
-        this.o.viewers.closed();
-        this.open--;
-        console.log(
-          `[${this.o.name}] stream closed after ${Math.round((Date.now() - openedAt) / 1000)}s (${this.open} open)`,
-        );
-      };
-
-      // Register the abort before any await, so that an early abort still runs close().
-      const done = new Promise<void>((resolve) => {
-        stream.onAbort(() => {
-          close();
-          resolve();
-        });
-      });
-
-      try {
-        this.open++;
-        console.log(`[${this.o.name}] stream opened (${this.open} open)`);
-        this.o.viewers.opened();
-        // Listen before reading the answer, so that a change in between is not lost (a duplicate is fine: the client replaces by host).
-        off = this.o.store.changes((change) => {
-          change.type === "host" ? send("host", change.part) : send("snapshot", this.o.store.answer());
-        });
-
-        const keepalive = () => {
-          timer = this.timers.setTimeout(() => {
-            if (closed) return;
-            void stream.write(": keepalive\n\n").catch(() => {});
-            keepalive();
-          }, this.keepaliveMs);
-        };
-
-        keepalive();
-        await stream.writeSSE({ event: "snapshot", data: JSON.stringify(this.o.store.answer()) });
-        await done;
-      } finally {
-        close();
-      }
-    });
+    return defer(() => {
+      viewers.opened();
+      return concat(of({ event: "snapshot", data: store.answer() }), changes);
+    }).pipe(
+      finalize(() => {
+        viewers.closed();
+      }),
+    );
+  }
 }

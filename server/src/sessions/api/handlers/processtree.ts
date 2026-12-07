@@ -1,10 +1,11 @@
 // `GET /process-trees/events`: the browser stream of the process tree of one session. Each event is a `tree` event.
 import type { Context } from "hono";
-import type { SSEStreamingApi } from "hono/streaming";
+import { Observable } from "rxjs";
 import { HOST_ID_RE, LOCAL_HOST } from "../../../shared/hostid";
-import { sseResponse } from "../../../shared/sse";
-import { realTimers } from "../../../shared/timers";
+import { SseEdge } from "../../../shared/SseEdge";
+import type { SseMessage } from "../../../shared/SseEdge";
 import type { Timers } from "../../../shared/timers";
+import { TimersScheduler, realScheduler } from "../../../shared/TimersScheduler";
 import type { ProcessTreeHub, TreeKey } from "../../ProcessTreeHub";
 import { SESSION_ID } from "../../transcript";
 
@@ -30,56 +31,25 @@ function badIdOf({ host, instance, session }: TreeKey): string | undefined {
   return SESSION_ID.test(session) ? undefined : "invalid session id";
 }
 
-/** One open stream: the updates of the tree and a keepalive, until the browser leaves. */
-async function serveTree(stream: SSEStreamingApi, key: TreeKey, options: ProcessTreeRouteOptions): Promise<void> {
-  const { trees, keepaliveMs = 15_000, timers = realTimers } = options;
-  let timer: unknown;
-
-  let release = () => {};
-
-  let closed = false;
-
-  // One close for the abort and for the end of the handler.
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    timers.clearTimeout(timer);
-    release();
-  };
-
-  // Register the abort before any await, so that an early abort still runs close().
-  const done = new Promise<void>((resolve) => {
-    stream.onAbort(() => {
-      close();
-      resolve();
-    });
-  });
-
-  const keepalive = () => {
-    timer = timers.setTimeout(() => {
-      void stream.write(": keepalive\n\n").catch(() => {});
-      keepalive();
-    }, keepaliveMs);
-  };
-
-  try {
-    keepalive();
-    release = trees.watch(key, (update) => {
-      void stream.writeSSE({ event: "tree", data: JSON.stringify(update) }).catch(() => {});
-    });
-    await done;
-  } finally {
-    close();
-  }
+/** The updates of the tree of one key, each as a `tree` message. The end of the subscription releases the watch. */
+function treeSource(trees: ProcessTreeRouteOptions["trees"], key: TreeKey): Observable<SseMessage> {
+  return new Observable<SseMessage>((subscriber) =>
+    trees.watch(key, (update) => {
+      subscriber.next({ event: "tree", data: update });
+    }),
+  );
 }
 
 export function processTreeRoute(options: ProcessTreeRouteOptions) {
+  const { trees, keepaliveMs, timers } = options;
+  const edge = new SseEdge({ keepaliveMs, scheduler: timers ? new TimersScheduler(timers) : realScheduler });
+
   return (context: Context) => {
     const key = keyOf(context);
     const error = badIdOf(key);
     if (error) return context.json({ error }, 400);
     if (key.host !== LOCAL_HOST && !options.hosts.get(key.host)) return context.json({ error: "unknown host" }, 404);
 
-    return sseResponse(context, (stream) => serveTree(stream, key, options));
+    return edge.respond(context, treeSource(trees, key));
   };
 }

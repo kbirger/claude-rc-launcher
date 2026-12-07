@@ -1,10 +1,12 @@
-import type { SSEStreamingApi } from "hono/streaming";
-import type { HubBus } from "../hosts";
+import type { Context } from "hono";
+import { Observable, concat, defer, merge, of } from "rxjs";
+import type { HubBus, HubTopics } from "../hosts";
+import type { TopicName } from "../shared/MessageBus";
 import type { Presence } from "../shared/presence";
+import { SseEdge } from "../shared/SseEdge";
+import type { SseMessage } from "../shared/SseEdge";
 import type { UpdateLog } from "./UpdateLog";
 import type { UpdateRecord } from "./UpdateRecord";
-
-const DEFAULT_KEEPALIVE_MS = 15_000;
 
 /**
  * What the hub stream reports on: the update entries, the output lines of the updates and the presence of the nodes.
@@ -20,42 +22,20 @@ export interface HubEventSources {
 
 /**
  * The hub stream: a snapshot, then `update`, `log` and `presence` events. The browser route and the CLI route share one
- * service, so the count of open streams in the log lines covers both.
+ * edge, so the count of open streams in the log lines covers both.
  */
 export class HubEventsService {
-  private openStreams = 0;
+  private readonly edge: SseEdge;
+  private readonly source: Observable<SseMessage>;
 
-  constructor(private readonly sources: HubEventSources) {}
+  constructor(private readonly sources: HubEventSources) {
+    this.edge = new SseEdge({ name: "events", keepaliveMs: sources.keepaliveMs });
+    this.source = defer(() => concat(of({ event: "snapshot", data: this.snapshot() }), this.changes()));
+  }
 
-  /** Serves one stream until the client goes. The listeners and the keepalive timer end with it. */
-  async serve(stream: SSEStreamingApi): Promise<void> {
-    const openedAt = Date.now();
-    this.openStreams++;
-    console.log(`[events] stream opened (${this.openStreams} open)`);
-    const send = (event: string, data: unknown) =>
-      void stream.writeSSE({ event, data: JSON.stringify(data) }).catch(() => {});
-    // Listen before reading the state so a change in between is not lost (a duplicate is fine: the client replaces by host).
-    const stopListening = this.listen(send);
-
-    const timer = setInterval(
-      () => void stream.write(": keepalive\n\n").catch(() => {}),
-      this.sources.keepaliveMs ?? DEFAULT_KEEPALIVE_MS,
-    );
-    const close = this.closer(openedAt, timer, stopListening);
-
-    const done = new Promise<void>((resolve) => {
-      stream.onAbort(() => {
-        close();
-        resolve();
-      });
-    });
-
-    try {
-      await stream.writeSSE({ event: "snapshot", data: JSON.stringify(this.snapshot()) });
-      await done;
-    } finally {
-      close();
-    }
+  /** Serves one stream until the client goes. The subscriptions and the keepalive end with it. */
+  respond(context: Context): Response {
+    return this.edge.respond(context, this.source);
   }
 
   private snapshot() {
@@ -63,39 +43,21 @@ export class HubEventsService {
     return { updates: record.list(), logs: updateLog?.all() ?? {}, presence: presence?.list() ?? [] };
   }
 
-  /** Subscribes to the three topics of the bus. The result removes every subscription. */
-  private listen(send: (event: string, data: unknown) => void): () => void {
-    const { bus } = this.sources;
-    const offs = [
-      bus.subscribe("update.entry", (updateEntry) => {
-        send("update", updateEntry);
-      }),
-      bus.subscribe("update.log", (event) => {
-        send("log", event);
-      }),
-      bus.subscribe("host.presence", (item) => {
-        send("presence", item);
-      }),
-    ];
-
-    return () => {
-      for (const off of offs) off();
-    };
+  /** The three topics of the bus, each as its event. */
+  private changes(): Observable<SseMessage> {
+    return merge(
+      this.topic("update.entry", "update"),
+      this.topic("update.log", "log"),
+      this.topic("host.presence", "presence"),
+    );
   }
 
-  /** The function that ends a stream. A second call does nothing. */
-  private closer(openedAt: number, timer: ReturnType<typeof setInterval>, stopListening: () => void): () => void {
-    let closed = false;
-
-    return () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(timer);
-      stopListening();
-      this.openStreams--;
-      console.log(
-        `[events] stream closed after ${Math.round((Date.now() - openedAt) / 1000)}s (${this.openStreams} open)`,
-      );
-    };
+  /** One topic of the bus as SSE messages. The end of the subscription ends the bus subscription. */
+  private topic(name: TopicName<HubTopics>, event: string): Observable<SseMessage> {
+    return new Observable<SseMessage>((subscriber) =>
+      this.sources.bus.subscribe(name, (data) => {
+        subscriber.next({ event, data });
+      }),
+    );
   }
 }
