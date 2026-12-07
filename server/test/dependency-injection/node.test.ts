@@ -152,8 +152,8 @@ test("node stop() leaves no timer", async () => {
       body: "{}",
     });
     expect(beat.status).toBe(204);
-    // The beat armed the watch window and the live polls of the session index.
-    expect(timers.pending()).toBeGreaterThan(0);
+    // The beat armed the watch window and the two active polls of the session index, in place of its passive poll.
+    expect(timers.pending()).toBe(polls + 1 + 2);
 
     parts.lifecycle.stop();
     // A scan that still runs could arm a timer after the stop.
