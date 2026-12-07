@@ -110,7 +110,7 @@ export class NodeStreamState {
     return { version: VERSION, update: this.snapshotUpdate(), sessions: this.sessions, instances: this.instances };
   }
 
-  snapshotUpdate(): { step: StepName; to?: string; startedAt: string } | null {
+  snapshotUpdate(): NodeSnapshot["update"] {
     return this.current ? { ...this.current } : null;
   }
 

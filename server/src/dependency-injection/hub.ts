@@ -82,15 +82,16 @@ export interface HubDeps {
   sshDir?: string;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];
-  /**
-   * For tests: the timers of the instance feed (its poll, watch window and beat loop), the time limits of the host
-   * routes, the keepalive and `adoptDir`.
-   */
+  /** For tests: the timers of the instance feed (its poll, watch window and beat loop). */
   feedTimers?: Timers;
+  // For tests: the time limits of the host routes and the keepalive interval of the streams.
   probeTimeoutMs?: number;
   requestTimeoutMs?: number;
   keepaliveMs?: number;
-  /** For tests: the timers of the keepalive of the browser streams. Default: real timers. */
+  /**
+   * For tests: the timers of the keepalive of the browser streams, also of the hub stream `/api/events`. Default: real
+   * timers.
+   */
   streamTimers?: Timers;
   /** Replaces the owner change of a new folder. */
   adoptDir?: AdoptDir;
@@ -578,6 +579,7 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
       history,
       probeTimeoutMs: deps.probeTimeoutMs,
       keepaliveMs: deps.keepaliveMs,
+      streamTimers: deps.streamTimers,
       localSink: hostScoped(bus, LOCAL_HOST),
     },
     replace,

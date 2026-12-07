@@ -2,10 +2,10 @@ import { Observable } from "rxjs";
 import type { SseMessage } from "./SseEdge";
 
 /**
- * The messages of one stream: the snapshot, then the changes, without a gap and without a change twice. At subscribe time
- * it subscribes to `changes` first and holds what arrives. Then it reads `snapshot()`, sends those messages, sends the
- * held changes and then passes the changes through. A throw in `snapshot()` is an error of the stream. The end of the
- * subscription ends the subscription to `changes`.
+ * The messages of one stream: the snapshot, then the changes, with no gap. The snapshot comes first. A change that comes
+ * while `snapshot()` runs can also be in the snapshot. At subscribe time it subscribes to `changes` first and holds what
+ * arrives. Then it reads `snapshot()`, sends those messages, sends the held changes and then passes the changes through.
+ * A throw in `snapshot()` is an error of the stream. The end of the subscription ends the subscription to `changes`.
  */
 export function snapshotThenChanges(
   snapshot: () => SseMessage[],
