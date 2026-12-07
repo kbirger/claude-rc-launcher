@@ -133,13 +133,30 @@ Moves:
 Files:
 - Create: `server/src/shared/snapshotThenChanges.ts`
 - Modify: `server/src/shared/StoreStream.ts`, `server/src/updates/HubEventsService.ts`, `server/src/hosts/api/handlers/nodeevents.ts`, `server/src/dependency-injection/hub.ts` (the `changes` of `hubApp`)
-- Test: `server/test/shared/snapshotThenChanges.test.ts`
+- Modify: `server/src/hosts/nodeTopics.ts`, `server/src/hosts/NodeStreamState.ts`, `server/src/hosts/StreamEventRouter.ts` (the named snapshot type)
+- Test: `server/test/shared/snapshotThenChanges.test.ts`, `server/test/hosts/NodeStreamState.test.ts`, `server/test/hosts/StreamEventRouter.test.ts`
 
 Interfaces:
 - Consumes: `SseMessage` (Task 2).
 - Produces: `snapshotThenChanges(snapshot: () => SseMessage[], changes: Observable<SseMessage>): Observable<SseMessage>`.
 - Produces: `StreamedStore<Part>.changes` becomes `Observable<{ type: "host"; part: Part } | { type: "reset" }>`. `hubApp` passes `bus.on("sessions.change")` and `bus.on("instances.change")`.
 - Produces: `HubEventSources.bus` becomes `Pick<HubBus, "on">`.
+- Produces in `nodeTopics.ts`, the contract of the first event of the node stream:
+
+```ts
+export interface NodeSnapshot {
+  version: string;
+  /** The running update, or null. Its output lines follow the snapshot as `log` events. */
+  update: { step: StepName; to?: string; startedAt: string } | null;
+  /** Null before the first scan. The same type as the data of the `sessions` event. */
+  sessions: SessionsPayload | null;
+  /** Null before the first scan. An old node leaves the field out. */
+  instances: InstancesPayload | null;
+}
+```
+
+- Produces: `NodeStreamState.snapshot(): NodeSnapshot`. The node route sends it and builds no object inline.
+- Produces: `StreamEventRouter` reads the parsed snapshot as `{ [Field in keyof NodeSnapshot]?: unknown }`, not `Record<string, unknown>`. A renamed field then fails to compile on the hub. The router keeps each check of today, because the data comes from another machine.
 
 Behavior: at subscribe time it subscribes to `changes` first and holds what arrives. Then it calls `snapshot()`, sends those messages, sends the held changes, and then passes the changes through. Unsubscribe ends the changes subscription.
 
@@ -148,8 +165,10 @@ Behavior: at subscribe time it subscribes to `changes` first and holds what arri
   - "a change published during snapshot() comes after the snapshot".
   - "the snapshot is read at subscribe time, not at creation".
   - "unsubscribe ends the subscription to the changes": a `Subject` has `observed` false.
+  - In `NodeStreamState.test.ts`: "snapshot() holds the version, the update and the last lists". Before any list it holds `sessions: null` and `instances: null`.
+  - In `StreamEventRouter.test.ts`: "a snapshot from NodeStreamState reaches the hub bus unchanged". Build the snapshot with `NodeStreamState.snapshot()` after one `sessions` and one `instances` message. Give it to the router as an SSE event. The `node.sessions` and `node.instances` values equal the payloads that the node published.
 - [ ] Step 2: Run the tests. Expected: FAIL.
-- [ ] Step 3: Implement it. Move `StoreStream`, `HubEventsService` and the node route to it. `HubEventsService` merges `bus.on("update.entry")` as `update`, `bus.on("update.log")` as `log` and `bus.on("host.presence")` as `presence`.
+- [ ] Step 3: Add `NodeSnapshot` and `NodeStreamState.snapshot()`, and type the snapshot fields in the router. Implement `snapshotThenChanges`. Move `StoreStream`, `HubEventsService` and the node route to it. `HubEventsService` merges `bus.on("update.entry")` as `update`, `bus.on("update.log")` as `log` and `bus.on("host.presence")` as `presence`.
 - [ ] Step 4: Run the gates of Task 2 unchanged, and the whole suite. In `stream.test.ts`, the `fakeStore()` helper gives `changes` as a `Subject`. Only the helper changes, not a test.
 - [ ] Step 5: Commit: `refactor(server): streams send the snapshot, then the changes`.
 
