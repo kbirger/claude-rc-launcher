@@ -1,17 +1,22 @@
 import { Hono } from "hono";
+import { Subject } from "rxjs";
 import { expect, test } from "bun:test";
 import { instancesEvents } from "../../../src/instances/api/handlers/events";
 import type { InstanceStoreChange } from "../../../src/instances/InstancesStore";
 
 test("the stream sends a snapshot, then a host event, and releases the viewer at close", async () => {
-  let emit = (_change: InstanceStoreChange) => {};
+  const changes = new Subject<InstanceStoreChange>();
+
+  const emit = (change: InstanceStoreChange) => {
+    changes.next(change);
+  };
 
   const viewers = { open: 0 };
   const app = new Hono();
   app.get(
     "/",
     instancesEvents({
-      store: { answer: () => ({ hosts: [] }), changes: (fn) => ((emit = fn), () => {}) },
+      store: { answer: () => ({ hosts: [] }), changes },
       viewers: {
         opened: () => {
           viewers.open++;

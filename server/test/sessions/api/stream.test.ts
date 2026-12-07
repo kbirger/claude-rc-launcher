@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
+import { Subject, defer, finalize } from "rxjs";
 import { describe, expect, test } from "bun:test";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config } from "../../../src/config/parse";
@@ -40,18 +41,18 @@ const part = (id: string, status: HostPart["host"]["status"] = "ok"): HostPart =
 });
 
 function fakeStore() {
-  const subs = new Set<(change: StoreChange) => void>();
+  const changes = new Subject<StoreChange>();
   let answer = { sessions: [], hosts: [part("local").host] };
+  let open = 0;
   return {
     answer: () => answer,
     setAnswer: (next: typeof answer) => void (answer = next),
-    changes: (fn: (change: StoreChange) => void) => (subs.add(fn), () => void subs.delete(fn)),
+    // Counts the subscriptions from start to end, as the callback store did.
+    changes: defer(() => (open++, changes)).pipe(finalize(() => open--)),
     emit: (change: StoreChange) => {
-      subs.forEach((subscriber) => {
-        subscriber(change);
-      });
+      changes.next(change);
     },
-    count: () => subs.size,
+    count: () => open,
   };
 }
 

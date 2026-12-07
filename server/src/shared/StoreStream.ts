@@ -4,7 +4,8 @@
  * work fast only while somebody looks.
  */
 import type { Context } from "hono";
-import { Observable, defer, finalize, map } from "rxjs";
+import { defer, finalize, map } from "rxjs";
+import type { Observable } from "rxjs";
 import { snapshotThenChanges } from "./snapshotThenChanges";
 import { SseEdge } from "./SseEdge";
 import type { SseMessage } from "./SseEdge";
@@ -15,8 +16,8 @@ type StoreChange<Part> = { type: "host"; part: Part } | { type: "reset" };
 
 export interface StreamedStore<Part> {
   answer(): unknown;
-  /** Calls `listener` with each change of the store, from the hub bus. The result ends the subscription. */
-  changes(listener: (change: StoreChange<Part>) => void): () => void;
+  /** Each change of the store, from the hub bus. */
+  changes: Observable<StoreChange<Part>>;
 }
 export interface Viewers {
   opened(): void;
@@ -45,11 +46,7 @@ export class StoreStream<Part> {
 
   /** The answer of the store, then its changes. Each subscription is one viewer. */
   private static sourceOf<Part>({ store, viewers }: StoreStreamOptions<Part>): Observable<SseMessage> {
-    const changes = new Observable<StoreChange<Part>>((subscriber) =>
-      store.changes((change) => {
-        subscriber.next(change);
-      }),
-    ).pipe(
+    const changes = store.changes.pipe(
       map((change): SseMessage =>
         change.type === "host" ? { event: "host", data: change.part } : { event: "snapshot", data: store.answer() },
       ),
