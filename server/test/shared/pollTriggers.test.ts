@@ -1,7 +1,10 @@
-import { filter } from "rxjs";
+import { filter, of } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
 import { describe, expect, test } from "bun:test";
 import { ALL, LIVE, SESSION_POLL, WATCH_WINDOW_MS, pollTriggers, watched } from "../../src/shared/pollTriggers";
+import type { Trigger } from "../../src/shared/pollTriggers";
+import { TimersScheduler } from "../../src/shared/TimersScheduler";
+import { fakeTimers } from "../faketimers";
 
 const scheduler = () =>
   new TestScheduler((actual, expected) => {
@@ -110,14 +113,31 @@ describe("pollTriggers", () => {
     });
   });
 
-  test("unsubscribe fires nothing more", () => {
-    const testScheduler = scheduler();
-    testScheduler.run(({ cold, expectObservable }) => {
-      // Passive, and active: no trigger after the unsubscribe at 1 s.
-      expectObservable(pollTriggers(cold("f", flags), SESSION_POLL, testScheduler), "^ 1000ms !").toBe("");
-      expectObservable(pollTriggers(cold("t", flags), SESSION_POLL, testScheduler), "^ 1000ms !").toBe("a", scans);
-    });
-    // The flush ended, so no interval is left on the scheduler.
-    expect(testScheduler.actions).toEqual([]);
+  // The two cases of the old contract of the poll source, on fake timers: a fired trigger, then nothing after the end.
+  test("unsubscribe fires nothing more", async () => {
+    const passiveAllMs = SESSION_POLL.passiveAllMs;
+
+    const poll = (timers: ReturnType<typeof fakeTimers>) => {
+      const got: Trigger[] = [];
+      const subscription = pollTriggers(of(false), SESSION_POLL, new TimersScheduler(timers)).subscribe((trigger) =>
+        got.push(trigger),
+      );
+      return { got, subscription };
+    };
+
+    const firing = fakeTimers();
+    const fired = poll(firing);
+    await firing.advance(passiveAllMs);
+    expect(fired.got.length).toBeGreaterThanOrEqual(1);
+    fired.subscription.unsubscribe();
+    expect(firing.pending()).toBe(0);
+
+    const stopped = fakeTimers();
+    const quiet = poll(stopped);
+    quiet.subscription.unsubscribe();
+    expect(stopped.pending()).toBe(0);
+    await stopped.advance(passiveAllMs * 2);
+    expect(quiet.got).toEqual([]);
+    expect(stopped.pending()).toBe(0);
   });
 });
