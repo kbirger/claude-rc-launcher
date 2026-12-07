@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { NodeStreamState } from "../../src/hosts/NodeStreamState";
 import type { NodeEvent } from "../../src/hosts/NodeStreamState";
+import { NODE_LOCAL_TOPICS } from "../../src/hosts/nodeTopics";
 import type { InstancesPayload } from "../../src/instances";
 import type { SessionsPayload } from "../../src/sessions";
 import { VERSION } from "../../src/shared/version";
@@ -145,5 +146,14 @@ describe("NodeStreamState", () => {
       sessions: payload,
       instances,
     });
+  });
+
+  test("a local topic changes no kept state", () => {
+    const { bus, ev } = made();
+    publishNodeEvent(bus, { type: "step", step: "downloading", to: "1.2.3" });
+    publishNodeEvent(bus, { type: "log", line: "a", at: "t" });
+    const before = { snapshot: ev.snapshot(), lines: ev.lines() };
+    for (const name of NODE_LOCAL_TOPICS) bus.publish(name, {});
+    expect({ snapshot: ev.snapshot(), lines: ev.lines() }).toEqual(before);
   });
 });

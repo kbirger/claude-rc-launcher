@@ -1,19 +1,22 @@
-import type { WatchFlag } from "../sessions";
-import type { Trigger } from "../shared/PollSource";
+import type { NodeBus } from "../hosts";
+import type { Trigger } from "../shared/pollTriggers";
 import type { InstanceIndex } from "./InstanceIndex";
 
 /** The index of the local instances, as a feed uses it. */
-export type FeedIndex = Pick<InstanceIndex, "start" | "stop" | "trigger" | "setActive">;
+export type FeedIndex = Pick<InstanceIndex, "start" | "stop" | "trigger">;
 
-/** The instance list that a node pushes to its hubs: the index, the heartbeat window and the node events. */
+/** The instance list that a node pushes to its hubs: the index and the heartbeat of a watching hub. */
 export class NodeInstanceFeed {
   private readonly index: FeedIndex;
-  private readonly watch: Pick<WatchFlag, "beat" | "stop">;
+  private readonly bus: Pick<NodeBus, "publish">;
 
-  /** The index publishes each list on the node bus, which the node stream sends to the hubs. */
-  constructor(options: { index: FeedIndex; watch: Pick<WatchFlag, "beat" | "stop"> }) {
+  /**
+   * The index publishes each list on the node bus, which the node stream sends to the hubs. It reads the heartbeats
+   * (`instances.watch`) from the same bus.
+   */
+  constructor(options: { index: FeedIndex; bus: Pick<NodeBus, "publish"> }) {
     this.index = options.index;
-    this.watch = options.watch;
+    this.bus = options.bus;
   }
 
   /** Starts to read the local instances. */
@@ -21,9 +24,9 @@ export class NodeInstanceFeed {
     this.index.start();
   }
 
-  /** A hub watches: read often for a while. */
+  /** A hub watches: the index reads often for a while. */
   beat(): void {
-    this.watch.beat();
+    this.bus.publish("instances.watch", {});
   }
 
   trigger(request: Trigger): void {
@@ -31,7 +34,6 @@ export class NodeInstanceFeed {
   }
 
   stop(): void {
-    this.watch.stop();
     this.index.stop();
   }
 }

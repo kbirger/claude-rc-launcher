@@ -4,7 +4,7 @@ import type { MessageBus } from "../shared/MessageBus";
 import type { Presence } from "../shared/presence";
 import type { UpdateEntry } from "../updates";
 import type { HostChange } from "./HostRegistry";
-import type { NodeEventSink, NodeTopicName, NodeTopics } from "./nodeTopics";
+import type { NodeEventSink, NodeLocalTopics, NodeWireTopicName, NodeWireTopics } from "./nodeTopics";
 
 /** A value that one host sent, or that the hub's own local part made. */
 export interface HostValue<Value> {
@@ -13,15 +13,15 @@ export interface HostValue<Value> {
 }
 
 /**
- * The node topics on the hub bus: `node.` and the node topic name, with the host. `node.instances` can be `undefined`:
- * the node is too old to send an instance list.
+ * The node topics on the hub bus: `node.` and the name of a wire topic, with the host. `node.instances` can be
+ * `undefined`: the node is too old to send an instance list. The local topics of a node have no `node.` topic.
  */
 export type HubNodeTopics = {
-  [Name in Exclude<NodeTopicName, "instances"> as `node.${Name}`]: HostValue<NodeTopics[Name]>;
+  [Name in Exclude<NodeWireTopicName, "instances"> as `node.${Name}`]: HostValue<NodeWireTopics[Name]>;
 } & { "node.instances": HostValue<InstancesPayload | undefined> };
 
-/** The topics of the hub itself. */
-export interface HubOwnTopics {
+/** The topics of the hub itself. The local topics (`sessions.watch`, `instances.watch`) are for the hub's own indexes. */
+export interface HubOwnTopics extends NodeLocalTopics {
   "host.presence": Presence;
   "host.online": { host: string };
   "host.offline": { host: string };

@@ -5,10 +5,10 @@ import type { MonoTypeOperatorFunction } from "rxjs";
 import { describe, expect, test } from "bun:test";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config } from "../../../src/config/parse";
+import type { WatchBeat } from "../../../src/hosts/nodeTopics";
 import type { Instances } from "../../../src/instances/types";
 import { sessionsStream } from "../../../src/sessions/api/handlers/stream";
 import type { HostPart, StoreChange } from "../../../src/sessions/SessionsStore";
-import type { ChangeSource } from "../../../src/shared/PollSource";
 import type { Presence } from "../../../src/shared/presence";
 import { trackStreams } from "../../../src/shared/sse";
 import type { SseMessage } from "../../../src/shared/SseEdge";
@@ -182,15 +182,12 @@ describe("the sessions stream in createApp", () => {
   const instances = { list: () => Promise.resolve([]) } as unknown as Instances;
 
   function hub() {
-    const active: boolean[] = [];
+    // The `sessions.watch` messages on the hub bus: the beats of the hub's own index.
+    const active: WatchBeat[] = [];
+    const bus = testHubBus();
+    bus.subscribe("sessions.watch", (beat) => void active.push(beat));
 
-    const source: ChangeSource = {
-      start: () => {},
-      stop: () => {},
-      setActive: (flag) => void active.push(flag),
-    };
-
-    const sessionIndex = testSessionIndex({ instances, catalog: testCatalog({}), source });
+    const sessionIndex = testSessionIndex({ instances, catalog: testCatalog({}) });
     const presence = { list: (): Presence[] => [] };
     const updates = { list: () => [] };
     const app = testHubApp({
@@ -199,6 +196,7 @@ describe("the sessions stream in createApp", () => {
       instances,
       userAuth,
       sessionIndex,
+      bus,
       presence,
       updates: updates as never,
       watchTimers: fakeTimers(),
@@ -259,7 +257,7 @@ describe("the sessions stream in createApp", () => {
     expect(response.status).toBe(200);
     const reader = defined(response.body).getReader();
     await readUntil(reader, /\n\n/);
-    expect(active).toEqual([true]);
+    expect(active).toEqual([{}]);
     await reader.cancel();
   });
 });

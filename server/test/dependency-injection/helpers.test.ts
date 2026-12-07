@@ -1,21 +1,20 @@
 // Each helper that the wiring makes reaches its user, also as a replacement from a test.
+import { Subject } from "rxjs";
 import { expect, test } from "bun:test";
 import type { Config } from "../../src/config/parse";
 import { clonerFor } from "../../src/dependency-injection/cloner";
 import { hubInstanceFeed, nodeInstanceFeed } from "../../src/dependency-injection/feeds";
 import { sessionCatalogFor, sessionsParts } from "../../src/dependency-injection/sessions";
 import { sshService } from "../../src/dependency-injection/ssh";
+import type { WatchBeat } from "../../src/hosts/nodeTopics";
 import type { Instances } from "../../src/instances";
-import type { ChangeSource } from "../../src/shared/PollSource";
+import { TimersScheduler } from "../../src/shared/TimersScheduler";
+import { fakeTimers } from "../faketimers";
 import { testHubBus } from "../hubbus";
 
 const cfg = { roots: [] } as Partial<Config> as Config;
 const instances = { claudeHome: () => Promise.reject(new Error("none")) } as Partial<Instances> as Instances;
 const background = { find: () => Promise.resolve(new Map<string, { pid: number }[]>()) };
-
-function fakeSource(started: string[], name: string): ChangeSource {
-  return { start: () => void started.push(name), stop: () => {}, setActive: () => {} };
-}
 
 test("the catalog takes the given chains and name memory", () => {
   const chains = {
@@ -31,30 +30,44 @@ test("the catalog takes the given chains and name memory", () => {
   expect(catalog.nameMemory).toBe(nameMemory);
 });
 
-test("the session index and the instance feeds start the given poll source", () => {
-  const started: string[] = [];
-  sessionsParts(
-    { cfg, instances, processReader: { read: () => Promise.resolve(new Map()) } },
-    { sessionSource: fakeSource(started, "sessions") },
-  ).sessionIndex.start();
-  nodeInstanceFeed(
-    { instances, background, events: { publish: () => {} } },
-    { instanceSource: fakeSource(started, "node") },
-  ).start();
-  hubInstanceFeed(
-    {
-      localName: "hub",
-      registry: { list: () => [], get: () => undefined },
-      presence: { list: () => [] },
-      bus: testHubBus(),
-      instances,
-      background,
-      sink: { publish: () => {} },
-    },
-    { instanceSource: fakeSource(started, "hub") },
-  ).start();
+test("the session index and the instance feeds follow the given heartbeats", () => {
+  const scheduler = new TimersScheduler(fakeTimers());
+  const sessionBeats = new Subject<WatchBeat>();
+  // No beat comes in this test. As `never`, the beats fit the type of the topic that the feed asks for.
+  const nodeBeats = new Subject<never>();
+  const hubBus = testHubBus();
+  const parts = sessionsParts({
+    cfg,
+    instances,
+    processReader: { read: () => Promise.resolve(new Map()) },
+    beats: sessionBeats,
+    beat: () => {},
+    pollScheduler: scheduler,
+  });
+  parts.sessionIndex.start();
+  const nodeFeed = nodeInstanceFeed({
+    instances,
+    background,
+    events: { publish: () => {}, on: () => nodeBeats },
+    scheduler,
+  });
+  nodeFeed.start();
+  const hubFeed = hubInstanceFeed({
+    localName: "hub",
+    registry: { list: () => [], get: () => undefined },
+    presence: { list: () => [] },
+    bus: hubBus,
+    instances,
+    background,
+    sink: { publish: () => {} },
+  });
+  hubFeed.start();
 
-  expect(started).toEqual(["sessions", "node", "hub"]);
+  expect([sessionBeats.observed, nodeBeats.observed, hubBus.open("instances.watch")]).toEqual([true, true, 1]);
+  parts.sessionIndex.stop();
+  nodeFeed.stop();
+  hubFeed.stop();
+  expect([sessionBeats.observed, nodeBeats.observed, hubBus.open("instances.watch")]).toEqual([false, false, 0]);
 });
 
 test("the cloner takes the given clone jobs", () => {

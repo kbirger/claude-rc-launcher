@@ -2,11 +2,15 @@
  * The instance list of one node, with memory, read again while somebody watches. It tells its listeners only about a
  * change: any field, or a memory move that is large enough. The pattern is the one of SessionIndex.
  */
+import { startWith } from "rxjs";
+import type { Observable, SchedulerLike, Subscription } from "rxjs";
 import type { NodeEventSink } from "../hosts";
 import { memoryMoved } from "../shared/memorystep";
-import type { ChangeSource, Trigger } from "../shared/PollSource";
+import { ALL, INSTANCE_POLL, WATCH_WINDOW_MS, pollTriggers, watched } from "../shared/pollTriggers";
+import type { PollIntervals, Trigger } from "../shared/pollTriggers";
 import { realTimers } from "../shared/timers";
 import type { Timers } from "../shared/timers";
+import { realScheduler } from "../shared/TimersScheduler";
 import { listWithMemory } from "./memorylist";
 import type { BackgroundLookup } from "./memorylist";
 import type { Instance, Instances } from "./types";
@@ -18,8 +22,6 @@ export interface InstancesPayload {
 }
 export type InstancesEvent = InstancesPayload & { type: "instances" };
 
-export const INSTANCE_ACTIVE_MS = 5000;
-export const INSTANCE_PASSIVE_MS = 300_000;
 const COMBINE_MS = 500;
 
 function differs(old: Instance[], next: Instance[]): boolean {
@@ -35,7 +37,6 @@ function differs(old: Instance[], next: Instance[]): boolean {
 }
 
 export class InstanceIndex {
-  private readonly source: ChangeSource;
   private readonly timers: Timers;
   private readonly now: () => number;
   private readonly combineMs: number;
@@ -45,12 +46,18 @@ export class InstanceIndex {
   private last: InstancesEvent | undefined;
   private lastEmitAt = Number.NEGATIVE_INFINITY;
   private combineTimer: unknown;
+  private polling: Subscription | undefined;
 
   constructor(
     private readonly o: {
       instances: Instances;
       background: BackgroundLookup;
-      source: ChangeSource;
+      /** The heartbeats of a watcher (`instances.watch`). The index polls often until `WATCH_WINDOW_MS` after the last one. */
+      beats: Observable<unknown>;
+      /** The poll times. Default: INSTANCE_POLL. */
+      intervals?: PollIntervals;
+      /** The clock of the watch window and of the poll. Default: realScheduler. */
+      scheduler?: SchedulerLike;
       timers?: Timers;
       now?: () => number;
       combineMs?: number;
@@ -60,7 +67,6 @@ export class InstanceIndex {
     },
   ) {
     this.timers = o.timers ?? realTimers;
-    this.source = o.source;
     this.now = o.now ?? Date.now;
     this.combineMs = o.combineMs ?? COMBINE_MS;
     this.log =
@@ -70,15 +76,22 @@ export class InstanceIndex {
       });
   }
 
+  /** Follows the heartbeats and polls, with a full scan at once. */
   start(): void {
-    this.source.start((trigger) => {
-      this.trigger(trigger);
-    });
-    this.trigger({ scope: "all" });
+    if (this.polling) return;
+    const scheduler = this.o.scheduler ?? realScheduler;
+    const active = watched(this.o.beats, WATCH_WINDOW_MS, scheduler);
+    this.polling = pollTriggers(active, this.o.intervals ?? INSTANCE_POLL, scheduler)
+      .pipe(startWith(ALL))
+      .subscribe((trigger) => {
+        this.trigger(trigger);
+      });
   }
 
+  /** Stops the poll, the watch window and the combine timer. */
   stop(): void {
-    this.source.stop();
+    this.polling?.unsubscribe();
+    this.polling = undefined;
     if (this.combineTimer !== undefined) this.timers.clearTimeout(this.combineTimer);
     this.combineTimer = undefined;
   }
@@ -107,10 +120,6 @@ export class InstanceIndex {
   /** Resolves when no scan runs. */
   settled(): Promise<void> {
     return this.running ?? Promise.resolve();
-  }
-
-  setActive(active: boolean): void {
-    this.source.setActive(active);
   }
 
   /** The last emitted event. */

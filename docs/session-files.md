@@ -22,8 +22,7 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `sessions/files.ts` | Opens project files safely inside one root folder. It lists a folder, makes a preview of a file and opens a file for download. It never reads a transcript. |
 | `shared/paths.ts` | Path checks. `within` checks that a path is inside a folder. `absRefused` checks that a full path is in a refused place. |
 | `sessions/SessionIndex.ts` | `SessionIndex`. It keeps the sessions of all instances of the node in memory. It compares each new result with the last event. If the list changed, it emits a `sessions` event. Read [The list of all sessions](#the-list-of-all-sessions). |
-| `shared/PollSource.ts` | The change source. It starts each new look of the index. `PollSource` is the first one. |
-| `sessions/WatchFlag.ts` | `WatchFlag`. It turns the heartbeat of the hub into the active state of the index. |
+| `shared/pollTriggers.ts` | `watched` turns the heartbeats of the hub (the local topic `sessions.watch`) into the active state of the index. `pollTriggers` turns the active state into the triggers of the index. |
 | `sessions/NodeHeartbeat.ts` | The hub heartbeat. It sends the heartbeat to all nodes while somebody looks at the Sessions view. Each browser stream goes through its `watched` operator (`shared/whileWatched.ts`). |
 | `sessions/SessionsStore.ts` | The hub store. It keeps the last list of each host in memory. |
 | `sessions/api/stream.ts` | The hub stream `GET /api/sessions/events` for browsers. |
@@ -260,15 +259,15 @@ The Sessions view shows the sessions of all instances on all nodes. A node does 
 
 The index works in three steps: trigger, compare and emit.
 
-1. **Trigger.** A change source tells the index when to look again. A trigger has a scope. Scope `all` scans every instance. Scope `instance` scans one instance. Scope `live` only reads the running-session files again. The source is easy to swap. `PollSource` is the first one. It fires triggers from timers. A file watcher can replace it later, and nothing after the trigger changes.
+1. **Trigger.** A change source tells the index when to look again. A trigger has a scope. Scope `all` scans every instance. Scope `instance` scans one instance. Scope `live` only reads the running-session files again. Today the poll (`pollTriggers`) fires triggers from timers. A file watcher can replace it later, and nothing after the trigger changes.
 2. **Compare.** After a trigger, the index lays the live state (running, busy, idle, Remote Control) over the last scan. It compares the result with the last event it emitted. The `scannedAt` time alone is not a change. A new or removed session, a rename, and a change of state are changes. A move of the memory of a session is a change if it is at least 16 MiB and 5 percent.
 3. **Emit.** If the list changed, the index emits one full `sessions` event. Events are combined: the index sends at most one event in each 500 ms. A node with no session files sends one event with `available: false`.
 
 The 30 second rule: a move of `lastActiveAt` counts as a change only if it is 30 seconds or more from the value in the last emitted event. A busy session writes to its transcript all the time. Without this rule, each write would send the whole list.
 
-`PollSource` has two modes. In the passive mode it fires `all` every 300 000 ms (5 minutes). In the active mode it fires `live` every 3 000 ms and `all` every 10 000 ms. A start, stop, pause, resume, restart or settings change of an instance fires an `instance` or `all` trigger at once. Only one scan runs at a time. If a scan fails, the old result stays.
+The poll has two modes. In the passive mode it fires `all` every 300 000 ms (5 minutes). In the active mode it fires `live` every 3 000 ms and `all` every 10 000 ms. A start, stop, pause, resume, restart or settings change of an instance fires an `instance` or `all` trigger at once. Only one scan runs at a time. If a scan fails, the old result stays.
 
-A node is active only while a hub watches. The hub sends a heartbeat, `POST /api/sessions/watch`, every 20 000 ms while at least one browser has the sessions stream open. The first heartbeat after a quiet time makes the node active and fires an `all` trigger. Each heartbeat restarts a timer of 60 000 ms. When the timer ends with no new heartbeat, the node drops to the passive mode. If nobody looks, the hub sends no heartbeat, so the cost stays low.
+A node is active only while a hub watches. The hub sends a heartbeat, `POST /api/sessions/watch`, every 20 000 ms while at least one browser has the sessions stream open. The route publishes the local topic `sessions.watch` on the node bus, and the index reads it there. The node stream never sends a local topic. The first heartbeat after a quiet time makes the node active and fires an `all` trigger. Each heartbeat restarts a timer of 60 000 ms. When the timer ends with no new heartbeat, the node drops to the passive mode. If nobody looks, the hub sends no heartbeat, so the cost stays low.
 
 The hub merges the lists of all nodes in `sessions/SessionsStore.ts`. Each node sends its list in the snapshot of its event stream, and again in each `sessions` event. The hub does not call a node to answer `GET /api/sessions`. A node that is not online shows its status from the watcher at once, and a node that returns keeps its old list. Before the first list of a node arrives, the host has the status `loading`.
 
