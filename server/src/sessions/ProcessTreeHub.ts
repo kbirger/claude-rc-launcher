@@ -109,8 +109,14 @@ export class ProcessTreeHub {
       this.watched.set(id, entry);
       subscriber.next(entry.latest);
       subscriber.add(
-        entry.updates.subscribe((update) => {
-          subscriber.next(update);
+        entry.updates.subscribe({
+          next: (update) => {
+            subscriber.next(update);
+          },
+          // stop() ends the tree, and so each stream of it.
+          complete: () => {
+            subscriber.complete();
+          },
         }),
       );
       // After the subscription, because a local beat can send its sample during the call.
@@ -145,10 +151,16 @@ export class ProcessTreeHub {
     });
   }
 
+  /** Ends the beats and the trees. A stream of a tree ends with it, so that its edge closes. */
   stop(): void {
     this.offPresence();
-    for (const entry of this.watched.values()) this.timers.clearTimeout(entry.next);
+    const entries = [...this.watched.values()];
     this.watched.clear();
+
+    for (const entry of entries) {
+      this.timers.clearTimeout(entry.next);
+      entry.updates.complete();
+    }
   }
 
   /** One beat now, and the next one in 20 s. */

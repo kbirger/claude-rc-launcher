@@ -159,8 +159,8 @@ function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverPar
 type Started = Pick<NodeParts, "instances" | "sessionIndex" | "instanceFeed" | "processWatches" | "sshNode" | "events">;
 
 /**
- * The node keeps its index and its feed running. The process watches and the SSH part have a stop. The state of the
- * node stream stops following the bus last.
+ * The process watches, the instance feed and the session index stop first, so that no poll or watch timer is left. The
+ * SSH part stops after them. The state of the node stream stops following the bus last.
  */
 function nodeLifecycle(parts: Started): NodeLifecycle {
   const { instances, sessionIndex, instanceFeed, processWatches, sshNode, events } = parts;
@@ -172,8 +172,11 @@ function nodeLifecycle(parts: Started): NodeLifecycle {
         start: () => {
           sessionIndex.start();
         },
+        stop: () => {
+          sessionIndex.stop();
+        },
       },
-      instanceFeed: { start: () => instanceFeed?.start() },
+      instanceFeed: { start: () => instanceFeed?.start(), stop: () => instanceFeed?.stop() },
       processWatches: {
         stop: () => {
           processWatches.stop();
@@ -197,7 +200,7 @@ function nodeLifecycle(parts: Started): NodeLifecycle {
       },
     },
     startOrder: ["sessionIndex", "instanceFeed", "ssh", "daemonRefresh"],
-    stopOrder: ["processWatches", "ssh", "streamState"],
+    stopOrder: ["processWatches", "instanceFeed", "sessionIndex", "ssh", "streamState"],
   });
 }
 

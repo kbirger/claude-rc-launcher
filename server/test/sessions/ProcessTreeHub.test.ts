@@ -323,6 +323,23 @@ describe("ProcessTreeHub", () => {
     expect(timers.pending()).toBe(0);
     expect(bus.open("host.presence")).toBe(0);
   });
+
+  test("stop ends the stream of each open tree", () => {
+    const { hub } = rig();
+    let ended = 0;
+    const counter = {
+      complete: () => {
+        ended += 1;
+      },
+    };
+    hub.watch(REMOTE).subscribe(counter);
+    hub.watch(REMOTE).subscribe(counter);
+    hub.watch(LOCAL).subscribe(counter);
+
+    hub.stop();
+
+    expect(ended).toBe(3);
+  });
 });
 
 describe("ProcessTreeHub.listen", () => {
