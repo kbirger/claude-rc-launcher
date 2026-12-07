@@ -1,11 +1,11 @@
 /*
  * The browser stream of a hub store: `snapshot` with the whole answer, then one `host` event for each change of one
- * host. A store reset (a host added or removed) sends a new `snapshot`. Each open stream is one viewer, so the nodes
- * work fast only while somebody looks.
+ * host. A store reset (a host added or removed) sends a new `snapshot`. Each open stream goes through `watched`, so the
+ * nodes work fast only while somebody looks.
  */
 import type { Context } from "hono";
-import { defer, finalize, map } from "rxjs";
-import type { Observable } from "rxjs";
+import { identity, map } from "rxjs";
+import type { MonoTypeOperatorFunction, Observable } from "rxjs";
 import { snapshotThenChanges } from "./snapshotThenChanges";
 import { SseEdge } from "./SseEdge";
 import type { SseMessage } from "./SseEdge";
@@ -19,15 +19,12 @@ export interface StreamedStore<Part> {
   /** Each change of the store, from the hub bus. */
   changes: Observable<StoreChange<Part>>;
 }
-export interface Viewers {
-  opened(): void;
-  closed(): void;
-}
 export interface StoreStreamOptions<Part> {
   /** The name in the log lines. */
   name: string;
   store: StreamedStore<Part>;
-  viewers: Viewers;
+  /** Each stream goes through it: the beats of the viewers. Default: no beat. */
+  watched?: MonoTypeOperatorFunction<SseMessage>;
   keepaliveMs?: number;
   timers?: Timers;
 }
@@ -45,20 +42,13 @@ export class StoreStream<Part> {
   readonly handle = (context: Context): Response => this.edge.respond(context, this.source);
 
   /** The answer of the store, then its changes. Each subscription is one viewer. */
-  private static sourceOf<Part>({ store, viewers }: StoreStreamOptions<Part>): Observable<SseMessage> {
+  private static sourceOf<Part>({ store, watched }: StoreStreamOptions<Part>): Observable<SseMessage> {
     const changes = store.changes.pipe(
       map((change): SseMessage =>
         change.type === "host" ? { event: "host", data: change.part } : { event: "snapshot", data: store.answer() },
       ),
     );
 
-    return defer(() => {
-      viewers.opened();
-      return snapshotThenChanges(() => [{ event: "snapshot", data: store.answer() }], changes);
-    }).pipe(
-      finalize(() => {
-        viewers.closed();
-      }),
-    );
+    return snapshotThenChanges(() => [{ event: "snapshot", data: store.answer() }], changes).pipe(watched ?? identity);
   }
 }

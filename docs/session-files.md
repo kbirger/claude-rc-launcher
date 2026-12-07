@@ -24,7 +24,7 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `sessions/SessionIndex.ts` | `SessionIndex`. It keeps the sessions of all instances of the node in memory. It compares each new result with the last event. If the list changed, it emits a `sessions` event. Read [The list of all sessions](#the-list-of-all-sessions). |
 | `shared/PollSource.ts` | The change source. It starts each new look of the index. `PollSource` is the first one. |
 | `sessions/WatchFlag.ts` | `WatchFlag`. It turns the heartbeat of the hub into the active state of the index. |
-| `sessions/beat.ts` | The hub beat loop. It sends the heartbeat to all nodes while somebody looks at the Sessions view. |
+| `sessions/NodeHeartbeat.ts` | The hub heartbeat. It sends the heartbeat to all nodes while somebody looks at the Sessions view. Each browser stream goes through its `watched` operator (`shared/whileWatched.ts`). |
 | `sessions/SessionsStore.ts` | The hub store. It keeps the last list of each host in memory. |
 | `sessions/api/stream.ts` | The hub stream `GET /api/sessions/events` for browsers. |
 | `sessions/api/all.ts` | The hub route `GET /api/sessions`. It answers from the hub store and calls no node. |
@@ -32,7 +32,7 @@ The server paths start at `server/src`. All web files are in `web/src/lib/featur
 | `sessions/target.ts` | Makes the name and the target of a process from its command line. |
 | `sessions/SessionMemory.ts` | Finds the root process of each running session and sums the memory of its tree. |
 | `sessions/ProcessWatches.ts`, `sessions/treecap.ts` | The node part of the process tree. It samples a watched session and cuts a large tree. |
-| `sessions/ProcessTreeHub.ts` | The hub part. It counts viewers, calls the watch route and keeps the latest tree. |
+| `sessions/ProcessTreeHub.ts` | The hub part. `watch(key)` gives an Observable of the tree. While the tree has a viewer, it calls the watch route and keeps the latest tree. |
 | `sessions/api/handlers/processwatch.ts`, `sessions/api/handlers/processtree.ts` | The node route `POST /api/process-watch` and the hub stream `GET /api/process-trees/events`. |
 | `sessions/api/session.ts` | The HTTP routes on the node. It is a thin layer over the session classes. It checks the instance id, the session id and the query, and it never holds a checked root as a string. |
 | `app.ts` | Mounts the routes. It builds one `SessionCatalog` for each app, with the state folders of the node. |

@@ -62,9 +62,14 @@ function rig() {
 
   const watch = async (key: TreeKey = REMOTE) => {
     const updates: TreeUpdate[] = [];
-    const release = hub.watch(key, (update) => void updates.push(update));
+    const subscription = hub.watch(key).subscribe((update) => void updates.push(update));
     await flush();
-    return { updates, release, statuses: () => updates.map((update) => update.status) };
+
+    const unsubscribe = () => {
+      subscription.unsubscribe();
+    };
+
+    return { updates, unsubscribe, statuses: () => updates.map((update) => update.status) };
   };
 
   const advance = async (ms: number) => {
@@ -93,11 +98,11 @@ describe("ProcessTreeHub", () => {
     expect(second.statuses()).toEqual(["loading"]);
     await advance(20_000);
     expect(calls.length).toBe(2);
-    first.release();
-    first.release();
+    first.unsubscribe();
+    first.unsubscribe();
     await advance(20_000);
     expect(calls.length).toBe(3);
-    second.release();
+    second.unsubscribe();
     expect(timers.pending()).toBe(0);
     await advance(60_000);
     expect(calls.length).toBe(3);
@@ -107,7 +112,7 @@ describe("ProcessTreeHub", () => {
     const { hub, watch } = rig();
     const first = await watch();
     hub.set("nas", payload());
-    first.release();
+    first.unsubscribe();
     expect((await watch()).statuses()).toEqual(["loading"]);
   });
 
@@ -225,7 +230,7 @@ describe("ProcessTreeHub", () => {
       timers: fakeTimers(),
     });
     const updates: TreeUpdate[] = [];
-    hub.watch(REMOTE, (update) => void updates.push(update));
+    hub.watch(REMOTE).subscribe((update) => void updates.push(update));
     expect(updates.at(-1)).toEqual({ status: "offline" });
   });
 
@@ -240,6 +245,29 @@ describe("ProcessTreeHub", () => {
     await advance(20_000);
     expect(listener.statuses()).toEqual(["loading", "busy", "loading"]);
     expect(calls.length).toBe(0);
+  });
+
+  test("a local sample during the first beat reaches the first viewer", () => {
+    const timers = fakeTimers();
+
+    const hub: ProcessTreeHub = new ProcessTreeHub({
+      registry: { get: () => undefined },
+      presence: { list: () => [] },
+      bus: testHubBus(),
+      // The local watch sends its stored sample at once, during the beat.
+      local: {
+        beat: () => {
+          hub.set("local", payload());
+          return "ok";
+        },
+      },
+      timers,
+    });
+    const updates: TreeUpdate[] = [];
+    const subscription = hub.watch(LOCAL).subscribe((update) => void updates.push(update));
+    expect(updates).toEqual([{ status: "loading" }, { status: "ok", scannedAt: "t1", processes: payload().processes }]);
+    subscription.unsubscribe();
+    expect(timers.pending()).toBe(0);
   });
 
   test("a sample reaches the listeners of its host only, and a new listener gets the stored one", async () => {
@@ -280,7 +308,7 @@ describe("ProcessTreeHub", () => {
     state.hold = new Promise<void>((resolve) => (release = resolve));
     state.status = 404;
     const listener = await watch();
-    listener.release();
+    listener.unsubscribe();
     release();
     await flush();
     expect(listener.statuses()).toEqual(["loading"]);

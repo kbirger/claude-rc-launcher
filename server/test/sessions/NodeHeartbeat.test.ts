@@ -1,6 +1,10 @@
+import { NEVER, Subject } from "rxjs";
+import type { Observable } from "rxjs";
 import { describe, expect, test } from "bun:test";
-import { BEAT_MS, createBeatLoop } from "../../src/sessions/beat";
+import { BEAT_MS, NodeHeartbeat } from "../../src/sessions/NodeHeartbeat";
 import type { Presence } from "../../src/shared/presence";
+import type { SseMessage } from "../../src/shared/SseEdge";
+import { TimersScheduler } from "../../src/shared/TimersScheduler";
 import { fakeTimers } from "../faketimers";
 import { testHubBus } from "../hubbus";
 import { defined } from "../support";
@@ -32,12 +36,9 @@ function setup(opts: { fail?: boolean; path?: string } = {}) {
     bus.publish("host.presence", { ...entry });
   };
 
-  const loop = createBeatLoop({
+  const heartbeat = new NodeHeartbeat({
     ...(opts.path ? { path: opts.path } : {}),
-    registry: {
-      list: () => [...hosts.keys()].map((id) => hosts.get(id)) as never,
-      get: (id) => hosts.get(id) as never,
-    },
+    registry: { get: (id) => hosts.get(id) as never },
     presence: { list: () => presence },
     bus,
     local: {
@@ -45,23 +46,26 @@ function setup(opts: { fail?: boolean; path?: string } = {}) {
         local++;
       },
     },
-    timers,
+    scheduler: new TimersScheduler(timers, () => timers.now()),
   });
-  return { timers, calls, add, turn, loop, local: () => local };
+  /** One open stream: a viewer. */
+  const open = () => (NEVER as Observable<SseMessage>).pipe(heartbeat.watched).subscribe();
+
+  return { timers, calls, add, turn, heartbeat, open, bus, local: () => local };
 }
 
-describe("beat loop", () => {
+describe("NodeHeartbeat", () => {
   test("a loop with its own path posts to it", () => {
     const rig = setup({ path: "/api/instance-watch" });
     rig.add("a");
-    rig.loop.opened();
+    rig.open();
     expect(rig.calls.map((call) => call.path)).toEqual(["/api/instance-watch"]);
   });
 
-  test("the first opened() beats at once", () => {
+  test("the first stream beats at once", () => {
     const rig = setup();
     rig.add("a");
-    rig.loop.opened();
+    rig.open();
     expect(rig.calls).toEqual([
       { node: "a", method: "POST", path: "/api/sessions/watch", options: { json: {}, timeoutMs: 3_000 } },
     ]);
@@ -70,7 +74,7 @@ describe("beat loop", () => {
   test("it beats every 20 s while a viewer is open", async () => {
     const rig = setup();
     rig.add("a");
-    rig.loop.opened();
+    rig.open();
     await rig.timers.advance(BEAT_MS - 1);
     expect(rig.calls.length).toBe(1);
     await rig.timers.advance(1);
@@ -82,9 +86,9 @@ describe("beat loop", () => {
   test("two viewers give one loop", async () => {
     const rig = setup();
     rig.add("a");
-    rig.loop.opened();
-    rig.loop.opened();
-    expect(rig.loop.viewers()).toBe(2);
+    rig.open();
+    rig.open();
+    expect(rig.timers.pending()).toBe(1);
     await rig.timers.advance(40_000);
     expect(rig.calls.length).toBe(3);
   });
@@ -92,30 +96,21 @@ describe("beat loop", () => {
   test("closed() of the last viewer stops the loop", async () => {
     const rig = setup();
     rig.add("a");
-    rig.loop.opened();
-    rig.loop.opened();
-    rig.loop.closed();
+    const first = rig.open();
+    const second = rig.open();
+    first.unsubscribe();
     expect(rig.timers.pending()).toBe(1);
-    rig.loop.closed();
+    second.unsubscribe();
     expect(rig.timers.pending()).toBe(0);
     await rig.timers.advance(60_000);
     expect(rig.calls.length).toBe(1);
-  });
-
-  test("closed() below zero keeps the count at zero", () => {
-    const rig = setup();
-    rig.loop.closed();
-    rig.loop.closed();
-    expect(rig.loop.viewers()).toBe(0);
-    rig.loop.opened();
-    expect(rig.loop.viewers()).toBe(1);
   });
 
   test("a node that is not online gets no beat", async () => {
     const rig = setup();
     rig.add("a", "offline");
     rig.add("b", "restarting");
-    rig.loop.opened();
+    rig.open();
     await rig.timers.advance(BEAT_MS);
     expect(rig.calls).toEqual([]);
   });
@@ -123,7 +118,7 @@ describe("beat loop", () => {
   test("a node that turns online gets a beat at once while a viewer is open", () => {
     const rig = setup();
     rig.add("a", "offline");
-    rig.loop.opened();
+    rig.open();
     rig.turn("a", "online");
     expect(rig.calls.map((call) => call.node)).toEqual(["a"]);
   });
@@ -137,7 +132,7 @@ describe("beat loop", () => {
 
   test("the local flag gets a beat with no network call", async () => {
     const rig = setup();
-    rig.loop.opened();
+    rig.open();
     expect(rig.local()).toBe(1);
     await rig.timers.advance(BEAT_MS);
     expect(rig.local()).toBe(2);
@@ -147,7 +142,7 @@ describe("beat loop", () => {
   test("a failed call does not stop the loop", async () => {
     const rig = setup({ fail: true });
     rig.add("a");
-    rig.loop.opened();
+    rig.open();
     await rig.timers.advance(BEAT_MS * 2);
     expect(rig.calls.length).toBe(3);
     expect(rig.timers.pending()).toBe(1);
@@ -156,10 +151,29 @@ describe("beat loop", () => {
   test("stop() clears the timer and the presence subscription", () => {
     const rig = setup();
     rig.add("a", "offline");
-    rig.loop.opened();
-    rig.loop.stop();
+    rig.open();
+    rig.heartbeat.stop();
     expect(rig.timers.pending()).toBe(0);
+    expect(rig.bus.open("host.presence")).toBe(0);
     rig.turn("a", "online");
     expect(rig.calls).toEqual([]);
+  });
+
+  test("stop() ends the beats while a stream is open", async () => {
+    const rig = setup();
+    rig.add("a");
+    const source = new Subject<SseMessage>();
+    const got: SseMessage[] = [];
+    const stream = source.pipe(rig.heartbeat.watched).subscribe((message) => got.push(message));
+    rig.heartbeat.stop();
+    await rig.timers.advance(BEAT_MS * 3);
+    expect(rig.calls.length).toBe(1);
+    expect(rig.local()).toBe(1);
+    source.next({ event: "host", data: 1 });
+    expect(got).toEqual([{ event: "host", data: 1 }]);
+    expect(stream.closed).toBe(false);
+    rig.open();
+    expect(rig.calls.length).toBe(1);
+    stream.unsubscribe();
   });
 });

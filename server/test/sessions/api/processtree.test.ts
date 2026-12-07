@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { Observable } from "rxjs";
 import { describe, expect, test } from "bun:test";
 import { processTreeRoute } from "../../../src/sessions/api/handlers/processtree";
 import type { TreeKey, TreeUpdate } from "../../../src/sessions/ProcessTreeHub";
@@ -38,15 +39,20 @@ function setup() {
     "/s",
     processTreeRoute({
       trees: {
-        watch: (key, listener) => {
-          watched.push(key);
-          send = listener;
-          listener({ status: "loading" });
+        watch: (key) =>
+          new Observable<TreeUpdate>((subscriber) => {
+            watched.push(key);
 
-          return () => {
-            counts.released++;
-          };
-        },
+            send = (update) => {
+              subscriber.next(update);
+            };
+
+            subscriber.next({ status: "loading" });
+
+            return () => {
+              counts.released++;
+            };
+          }),
       },
       hosts: { get: (id) => (id === "nas" ? {} : undefined) },
       keepaliveMs: 1_000,

@@ -1,7 +1,10 @@
+import { NEVER } from "rxjs";
+import type { Observable } from "rxjs";
 import { expect, test } from "bun:test";
 import type { HubTopics } from "../../src/hosts/hubTopics";
 import type { Instances } from "../../src/instances/types";
 import { MessageBus } from "../../src/shared/MessageBus";
+import type { SseMessage } from "../../src/shared/SseEdge";
 import { testHubFeed } from "../wiring";
 
 const instances = {
@@ -25,8 +28,9 @@ test("the hub feed stores its own list, and a viewer starts the heartbeat of the
   feed.start();
   await Bun.sleep(10);
   expect(feed.store.answer().hosts[0].host.status).toBe("ok");
-  feed.viewers.opened();
+  const viewer = (NEVER as Observable<SseMessage>).pipe(feed.viewers.watched).subscribe();
   expect(calls).toEqual(["/api/instance-watch"]);
+  viewer.unsubscribe();
   feed.stop();
 });
 

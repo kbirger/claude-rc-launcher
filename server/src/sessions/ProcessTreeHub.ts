@@ -1,5 +1,6 @@
 // The process trees that the hub streams: while somebody listens to a session, its host gets a beat, and the samples of
-// the host go to the listeners.
+// the host go to the viewers.
+import { Observable, Subject } from "rxjs";
 import type { HubBus } from "../hosts";
 import { LOCAL_HOST } from "../shared/hostid";
 import type { Presence } from "../shared/presence";
@@ -43,12 +44,11 @@ export interface ProcessTreeHubOptions {
   timers?: Timers;
 }
 
-type Listener = (update: TreeUpdate) => void;
-
 interface Watched {
   key: TreeKey;
-  listeners: Set<Listener>;
-  /** What the listeners got last, with the newest `scannedAt`. A new listener gets it. */
+  /** The updates of the tree. The tree ends when it has no observer. */
+  updates: Subject<TreeUpdate>;
+  /** What the viewers got last, with the newest `scannedAt`. A new viewer gets it. */
   latest: TreeUpdate;
   next?: unknown;
   /** True after the node refused a beat with a status other than 404 or 429. A beat that works ends the error. */
@@ -69,7 +69,7 @@ function publish(entry: Watched, update: TreeUpdate): void {
   const same = sameButTime(entry.latest, update);
   entry.latest = update;
   if (same) return;
-  for (const listener of entry.listeners) listener(update);
+  entry.updates.next(update);
 }
 
 /**
@@ -97,22 +97,36 @@ export class ProcessTreeHub {
     });
   }
 
-  /** Calls the listener at once, and then for each change. The returned function releases the listener. */
-  watch(key: TreeKey, listener: Listener): () => void {
-    const id = idOf(key.host, key.instance, key.session);
-    const known = this.watched.get(id);
-    const entry = known ?? { key, listeners: new Set<Listener>(), latest: LOADING };
-    this.watched.set(id, entry);
-    entry.listeners.add(listener);
-    listener(entry.latest);
-    // After the listener is in, because a local beat can send its sample during the call.
-    if (!known) this.beat(entry);
+  /**
+   * The updates of the tree of one key: the latest at once, then each change. The end of the last subscription of a
+   * key ends its tree.
+   */
+  watch(key: TreeKey): Observable<TreeUpdate> {
+    return new Observable<TreeUpdate>((subscriber) => {
+      const id = idOf(key.host, key.instance, key.session);
+      const known = this.watched.get(id);
+      const entry = known ?? { key, updates: new Subject<TreeUpdate>(), latest: LOADING };
+      this.watched.set(id, entry);
+      subscriber.next(entry.latest);
+      subscriber.add(
+        entry.updates.subscribe((update) => {
+          subscriber.next(update);
+        }),
+      );
+      // After the subscription, because a local beat can send its sample during the call.
+      if (!known) this.beat(entry);
 
-    return () => {
-      if (!entry.listeners.delete(listener) || entry.listeners.size > 0) return;
-      this.timers.clearTimeout(entry.next);
-      this.watched.delete(id);
-    };
+      return () => {
+        this.release(id, entry);
+      };
+    });
+  }
+
+  /** Ends the tree when its last viewer has left. A tree that stop() dropped is left as it is. */
+  private release(id: string, entry: Watched): void {
+    if (entry.updates.observed || this.watched.get(id) !== entry) return;
+    this.timers.clearTimeout(entry.next);
+    this.watched.delete(id);
   }
 
   /** A sample from a host. A session that nobody watches is ignored. */
