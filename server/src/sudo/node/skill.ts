@@ -60,7 +60,8 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 | \`the node went offline\` | The hub lost its link to the node. The request is gone. Ask again only if the owner agrees. |
 | \`the node closed the connection\` | The node stopped, or the owner changed a setting of this instance while the request waited. The request is gone. Ask again only if the owner agrees. |
 | \`cannot reach the SSH control socket <path>: <error>\` | The node does not serve the socket of this instance now. Tell the owner. |
-| \`sudo requests are off for this instance\` | Tell the owner to turn on sudo requests for this instance. |
+| \`sudo requests are off for this instance\` | The node has sudo requests off in the settings of this instance. Tell the owner to turn them on. |
+| \`this session has no link to its node: the variable CLAUDE_RC_SSH_CONTROL is not set. ...\` | The session has no control socket. The instance has sudo requests off, or it started before the owner turned them on. Tell the owner to turn them on and restart the instance. |
 | \`sudo requests are not set up on this node\` | This is a problem on the side of the owner. Tell the owner. |
 | \`this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>\` | The sudoers file has no line for this user. Nothing went to the owner. Give the message to the owner. |
 | \`sudo approval is not set up on the hub\` | This is a problem on the side of the owner. Tell the owner. |

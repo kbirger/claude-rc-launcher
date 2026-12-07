@@ -12,7 +12,9 @@ export const SUDO_USAGE =
 /** The shell of `--script`. The script text becomes the argument of `-c`, so the owner reads the whole script. */
 export const SCRIPT_SHELL = "/bin/bash";
 
-const SUDO_OFF_MESSAGE = "sudo requests are off for this instance";
+/** The session has no control socket: the node never gave it the variable. The node's own "off" answer is another text. */
+const NO_CONTROL_MESSAGE =
+  "this session has no link to its node: the variable CLAUDE_RC_SSH_CONTROL is not set. Turn on sudo requests for the instance and restart it, or run the command in a session of that instance";
 const NOT_SET_UP_MESSAGE = "sudo requests are not set up on this node";
 const LINUX_ONLY_MESSAGE = "claude-rc sudo works only on Linux nodes";
 const BAD_REQUEST_MESSAGE = "claude-rc-elevate gave an answer that is not a request";
@@ -221,7 +223,7 @@ async function runSudoRequest(request: SudoRequest, deps: SudoDeps): Promise<num
   if ((deps.platform ?? process.platform) !== "linux") throw new ExitError(LINUX_ONLY_MESSAGE, 1);
   if (request.script !== undefined) request.command.push(SCRIPT_SHELL, "-c", await scriptText(request.script, deps));
   const control = deps.environ.CLAUDE_RC_SSH_CONTROL;
-  if (!control) throw new ExitError(SUDO_OFF_MESSAGE, 1);
+  if (!control) throw new ExitError(NO_CONTROL_MESSAGE, 1);
 
   const nonce = await requestNonce(deps, request);
   const token = await askOwner(deps, control, nonce, request.reason);
