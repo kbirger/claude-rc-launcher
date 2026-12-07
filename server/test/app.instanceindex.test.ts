@@ -39,8 +39,9 @@ function node() {
     auth,
     sshUsable,
     events,
-    sessionSource: { start: () => {}, stop: () => {}, setActive: (value) => void active.push(value) },
   });
+  // The session index reads each heartbeat from the node bus: one beat is one `true`.
+  events.bus.subscribe("sessions.watch", () => void active.push(true));
   return { app, events, sessionActive: active };
 }
 

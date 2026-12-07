@@ -94,7 +94,8 @@ Each process has one message bus (`shared/MessageBus.ts`, on RxJS). A node has a
 - A class publishes and subscribes only through the bus of its process. Do not add a listener set or an `onChange` method to a class.
 - A new event type is a new key in `NodeTopics` (through the `NodeEvent` union) or in `HubOwnTopics`. The type of the value is part of the key.
 - A node topic is also an SSE event of the node stream (`GET /api/events`): its name is the event name and its value is the data. A new node topic therefore changes the wire format. The hub router (`hosts/StreamEventRouter.ts`) checks the data of a node before it publishes.
-- A producer of node events takes a `NodeEventSink`. On a node it gets the node bus. On the hub it gets `hostScoped(bus, LOCAL_HOST)`, so that the hub's own events take the same path as the events of a node.
+- A local topic is a name in `NODE_LOCAL_TOPICS` (`sessions.watch`, `instances.watch`). The node stream never sends it, so it does not change the wire format. A heartbeat route publishes it, and an index reads it to set its poll rate (`shared/pollTriggers.ts`). The hub has the same topics in `HubOwnTopics`, for its own indexes.
+- A producer of node events takes a `NodeEventSink`. It publishes wire topics only. On a node it gets the node bus. On the hub it gets `hostScoped(bus, LOCAL_HOST)`, so that the hub's own events take the same path as the events of a node.
 - A subscriber ends its subscription in `stop()` or through the function that its `listen(bus)` method returns.
 - A subscriber that throws does not stop the others. `installRxErrorLog` in `startHub`, `startNode` and `server/test/preload.ts` sends the error to the log.
 - In tests, `server/test/nodebus.ts` reads and writes a node bus as `NodeEvent` objects, and `server/test/hubbus.ts` gives a hub bus that counts the open subscriptions.

@@ -1,10 +1,12 @@
 // Builds a node or a hub for a test with the wiring functions of production. The test gives the parts that differ.
 import type { Hono, MiddlewareHandler } from "hono";
+import { NEVER } from "rxjs";
+import type { Observable, SchedulerLike } from "rxjs";
 import { instanceApi } from "../src/app";
 import type { CliDeps, InstanceApiDeps } from "../src/app";
 import type { UserAuthStrategy } from "../src/auth/user";
 import type { Config } from "../src/config/parse";
-import { hubInstanceFeed, instanceChangeSource, nodeInstanceFeed } from "../src/dependency-injection/feeds";
+import { hubInstanceFeed, nodeInstanceFeed } from "../src/dependency-injection/feeds";
 import type { HubFeedDeps, NodeFeedDeps } from "../src/dependency-injection/feeds";
 import { assembleHub } from "../src/dependency-injection/hub";
 import type { HubParts, LoadedHub } from "../src/dependency-injection/hub";
@@ -42,8 +44,6 @@ import type { SessionIndexOptions } from "../src/sessions/SessionIndex";
 import type { SessionsStore } from "../src/sessions/SessionsStore";
 import { defaultTranscriptFs } from "../src/sessions/transcriptfs";
 import { MessageBus } from "../src/shared/MessageBus";
-import { PollSource } from "../src/shared/PollSource";
-import type { ChangeSource } from "../src/shared/PollSource";
 import type { Presence } from "../src/shared/presence";
 import { bunRunner } from "../src/shared/runner";
 import type { Runner } from "../src/shared/runner";
@@ -76,8 +76,8 @@ export interface NodeAppDeps {
   events?: NodeStreamState;
   keepaliveMs?: number;
   definition?: () => DefinitionStatus | undefined;
-  sessionSource?: ChangeSource;
-  instanceSource?: ChangeSource;
+  /** The clock of the poll and of the watch window of the indexes. Default: realScheduler. */
+  pollScheduler?: SchedulerLike;
   watchTimers?: Timers;
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
@@ -110,13 +110,13 @@ const noDriver: PlatformDriver = {
 /** The arguments of `assembleNode` for a test node. */
 export function testNodeInput(options: NodeAppDeps): { loaded: LoadedNode; replace: Partial<NodeParts> } {
   const { cfg, auth, dirOwner, instances, events, sessions, ssh, sudo, sshManaged } = options;
-  const { sessionSource, instanceSource, watchTimers, keepaliveMs } = options;
+  const { pollScheduler, watchTimers, keepaliveMs } = options;
   const loaded: LoadedNode = {
     cfg,
     auth,
     dirOwner,
     cert: { certPem: "", keyPem: "", fingerprintSha256: "" },
-    deps: { driver: noDriver, sessionSource, instanceSource, watchTimers, keepaliveMs },
+    deps: { driver: noDriver, pollScheduler, watchTimers, keepaliveMs },
   };
   const replace: Partial<NodeParts> = {
     instances,
@@ -336,21 +336,20 @@ export function testCatalog(options: TestCatalogOptions = {}): SessionCatalog {
   return new SessionCatalog({ chains: new SessionChains(chainFile), nameMemory: memory, ...rest });
 }
 
-/** A session index with the poll source of production, unless the test gives one. */
+/** A session index with the poll of production. Without `beats`, nobody ever watches it. */
 export function testSessionIndex(
-  options: Omit<SessionIndexOptions, "source"> & { source?: ChangeSource },
+  options: Omit<SessionIndexOptions, "beats"> & { beats?: Observable<unknown> },
 ): SessionIndex {
-  const source = options.source ?? new PollSource(options.timers ? { timers: options.timers } : {});
-
-  return new SessionIndex({ ...options, source });
+  return new SessionIndex({ ...options, beats: options.beats ?? NEVER });
 }
 
 type InstanceIndexOptions = ConstructorParameters<typeof InstanceIndex>[0];
 
+/** An instance index with the poll of production. Without `beats`, nobody ever watches it. */
 export function testInstanceIndex(
-  options: Omit<InstanceIndexOptions, "source"> & { source?: ChangeSource },
+  options: Omit<InstanceIndexOptions, "beats"> & { beats?: Observable<unknown> },
 ): InstanceIndex {
-  return new InstanceIndex({ ...options, source: options.source ?? instanceChangeSource(options.timers) });
+  return new InstanceIndex({ ...options, beats: options.beats ?? NEVER });
 }
 
 /** A hub feed on its own hub bus: the list of the hub's own instances comes back to its store as on a real hub. */
@@ -362,6 +361,6 @@ export function testHubFeed(deps: Omit<HubFeedDeps, "sink" | "bus">): HubInstanc
   return feed;
 }
 
-export function testNodeFeed(deps: NodeFeedDeps & { source?: ChangeSource }): NodeInstanceFeed {
-  return nodeInstanceFeed(deps, deps.source ? { instanceSource: deps.source } : {});
+export function testNodeFeed(deps: NodeFeedDeps): NodeInstanceFeed {
+  return nodeInstanceFeed(deps);
 }

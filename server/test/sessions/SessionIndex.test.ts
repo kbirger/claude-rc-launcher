@@ -1,10 +1,14 @@
+import { Subject } from "rxjs";
 import { describe, expect, test } from "bun:test";
+import type { WatchBeat } from "../../src/hosts/nodeTopics";
 import type { Instances } from "../../src/instances/types";
 import type { SessionCatalog, SessionSummary } from "../../src/sessions/SessionCatalog";
 import { capSessions, MAX_SESSIONS_BYTES } from "../../src/sessions/SessionIndex";
 import type { SessionRow, SessionsEvent, SessionIndex, SessionIndexOptions } from "../../src/sessions/SessionIndex";
 import { SessionMemory } from "../../src/sessions/SessionMemory";
-import type { ChangeSource, Trigger } from "../../src/shared/PollSource";
+import { WATCH_WINDOW_MS } from "../../src/shared/pollTriggers";
+import type { Trigger } from "../../src/shared/pollTriggers";
+import { TimersScheduler } from "../../src/shared/TimersScheduler";
 import { fakeTimers } from "../faketimers";
 import { newNodeBus, onNodeEvent } from "../nodebus";
 import { defined, rejection } from "../support";
@@ -32,12 +36,6 @@ interface Parts {
   /** The memory totals, by `instance\u0000session`. */
   totals: Map<string, number> | undefined;
 }
-type FakeSource = ChangeSource & {
-  active: boolean[];
-  started: number;
-  stopped: number;
-  onTrigger: ((trigger: Trigger) => void) | null;
-};
 interface Rig {
   index: SessionIndex;
   scans: () => number;
@@ -45,29 +43,11 @@ interface Rig {
   reads: () => string[];
   set: (change: Partial<Parts>) => void;
   timers: ReturnType<typeof fakeTimers>;
-  source: FakeSource;
+  /** The clock of the poll and of the watch window. A poll timer is pending while the index polls. */
+  poll: ReturnType<typeof fakeTimers>;
+  /** The heartbeats of a watcher. */
+  beats: Subject<WatchBeat>;
   events: SessionsEvent[];
-}
-
-function fakeSource(): FakeSource {
-  const source: FakeSource = {
-    active: [],
-    started: 0,
-    stopped: 0,
-    onTrigger: null,
-    start(onTrigger) {
-      source.started++;
-      source.onTrigger = onTrigger;
-    },
-    stop() {
-      source.stopped++;
-      source.onTrigger = null;
-    },
-    setActive(active) {
-      source.active.push(active);
-    },
-  };
-  return source;
 }
 
 function rig(
@@ -114,13 +94,15 @@ function rig(
     readLive: (home: string) => Promise.resolve(parts.live.get(home) ?? new Map()),
   } as unknown as SessionCatalog;
 
-  const source = fakeSource();
+  const poll = fakeTimers(T0);
+  const beats = new Subject<WatchBeat>();
   const bus = newNodeBus();
   const index = testSessionIndex({
     sink: bus,
     instances,
     catalog,
-    source,
+    beats,
+    scheduler: new TimersScheduler(poll, () => poll.now()),
     timers,
     now: () => timers.now(),
     log: () => {},
@@ -137,7 +119,8 @@ function rig(
     reads: () => reads,
     set: (change) => Object.assign(parts, change),
     timers,
-    source,
+    poll,
+    beats,
     events,
   };
 }
@@ -147,9 +130,15 @@ async function settle(): Promise<void> {
   for (let step = 0; step < 20; step++) await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-/** Fires a trigger the way the source does, then lets the work finish. */
+/** Fires a trigger the way the poll does, then lets the work finish. */
 async function fire(harness: Rig, trigger: Trigger): Promise<void> {
-  defined(harness.source.onTrigger)(trigger);
+  harness.index.trigger(trigger);
+  await settle();
+}
+
+/** One heartbeat of a watcher, then the work of its full scan. */
+async function beat(harness: Rig): Promise<void> {
+  harness.beats.next({});
   await settle();
 }
 
@@ -226,7 +215,8 @@ describe("SessionIndex", () => {
     harness.index.start();
     await settle();
     expect(harness.scans()).toBe(1);
-    expect(harness.source.started).toBe(1);
+    // The poll runs: the 300 s timer of the passive rate is pending.
+    expect(harness.poll.pending()).toBe(1);
     expect(harness.events.length).toBe(1);
     expect(harness.events[0].type).toBe("sessions");
     const latest = defined(harness.index.latest());
@@ -427,18 +417,26 @@ describe("SessionIndex", () => {
     harness.index.trigger({ scope: "live" });
     await settle();
     expect(harness.scans()).toBe(0);
-    expect(harness.source.started).toBe(0);
+    // No poll runs.
+    expect(harness.poll.pending()).toBe(0);
     expect(harness.events.length).toBe(1);
     expect(harness.events[0]).toMatchObject({ type: "sessions", available: false, sessions: [] });
     expect(typeof harness.events[0].scannedAt).toBe("string");
     expect(await rejection(harness.index.get())).toMatchObject({ status: 501 });
   });
 
-  test("setActive is forwarded to the source", () => {
+  test("a beat makes the index read memory until the window ends", async () => {
     const harness = rig();
-    harness.index.setActive(true);
-    harness.index.setActive(false);
-    expect(harness.source.active).toEqual([true, false]);
+    harness.index.start();
+    await settle();
+    expect(harness.totalReads()).toBe(0);
+    await beat(harness);
+    expect(harness.totalReads()).toBe(1);
+    await harness.poll.advance(WATCH_WINDOW_MS);
+    await settle();
+    const reads = harness.totalReads();
+    await fire(harness, { scope: "all" });
+    expect(harness.totalReads()).toBe(reads);
   });
 
   test("get does not start a scan", async () => {
@@ -459,7 +457,8 @@ describe("SessionIndex", () => {
     await fire(harness, { scope: "all" }); // inside 500 ms of the first event: arms the combine timer
     expect(harness.timers.pending()).toBe(1);
     harness.index.stop();
-    expect(harness.source.stopped).toBe(1);
+    expect(harness.poll.pending()).toBe(0);
+    expect(harness.beats.observed).toBe(false);
     expect(harness.timers.pending()).toBe(0);
   });
 
@@ -483,9 +482,9 @@ describe("SessionIndex with memory", () => {
     const harness = rig({ rows, live: running, totals: totalsOf(bytes) });
     harness.index.start();
     await settle();
-    harness.index.setActive(true);
     await harness.timers.advance(1_000);
-    await fire(harness, { scope: "all" });
+    // The beat starts watching with a full scan at once, which reads the memory.
+    await beat(harness);
     expect(defined(harness.events.at(-1)).sessions[0].memory).toBe(bytes);
     return harness;
   }
@@ -508,7 +507,8 @@ describe("SessionIndex with memory", () => {
 
   test("rows have no memory after the watcher left", async () => {
     const harness = await watched(100 * MiB);
-    harness.index.setActive(false);
+    await harness.poll.advance(WATCH_WINDOW_MS);
+    await settle();
     expect((await harness.index.get()).sessions[0].memory).toBeUndefined();
   });
 
@@ -561,7 +561,8 @@ describe("SessionIndex with memory", () => {
     await fire(harness, { scope: "instance", id: "a" });
     expect(harness.events.length).toBe(before);
     expect((await harness.index.get()).sessions[0].memory).toBe(100 * MiB);
-    harness.index.setActive(false);
+    await harness.poll.advance(WATCH_WINDOW_MS);
+    await settle();
     await fire(harness, { scope: "all" });
     expect((await harness.index.get()).sessions[0].memory).toBeUndefined();
   });
@@ -573,7 +574,9 @@ describe("SessionIndex with memory", () => {
       timeoutMs: 5,
     });
     const harness = rig({ rows: rowsA(sess("s-a", { live })), live: running }, { memory });
-    harness.index.setActive(true);
+    // The beat comes before the first scan reads the memory, and its own scan follows that one.
+    harness.index.start();
+    harness.beats.next({});
     await harness.index.scan();
     expect(harness.events.length).toBe(1);
     expect(harness.events[0].sessions[0].memory).toBeUndefined();

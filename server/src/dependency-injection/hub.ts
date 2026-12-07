@@ -73,13 +73,19 @@ export interface HubDeps {
   cliVerify?: JwtVerifier;
   limits?: ServeLimits;
   watcher?: { sleep?: (ms: number) => Promise<void>; random?: () => number };
-  /** The timers of the local watch flag and of the beat loop. Default: real timers. */
+  /**
+   * The timers of the beat loop, of the process watches, and of the poll and the watch window of the session index.
+   * Default: real timers.
+   */
   watchTimers?: Timers;
   /** The top folder for the SSH sockets and grant files of the host `local`. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
   sshDir?: string;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];
-  /** For tests: the timers of the instance feed, the time limits of the host routes, the keepalive and `adoptDir`. */
+  /**
+   * For tests: the timers of the instance feed (its poll, watch window and beat loop), the time limits of the host
+   * routes, the keepalive and `adoptDir`.
+   */
   feedTimers?: Timers;
   probeTimeoutMs?: number;
   requestTimeoutMs?: number;
@@ -237,7 +243,14 @@ function listParts(
       instances,
       processReader: made.processReader,
       sink: localSink,
-      ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
+      // The beat loop beats the hub's own index through the hub bus, as a node route does through the node bus.
+      beats: bus.on("sessions.watch"),
+      beat: () => {
+        bus.publish("sessions.watch", {});
+      },
+      ...(deps.watchTimers
+        ? { watchTimers: deps.watchTimers, pollScheduler: new TimersScheduler(deps.watchTimers) }
+        : {}),
     },
     replace,
   );

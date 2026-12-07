@@ -17,7 +17,6 @@ export type { BackgroundTargetFolder } from "./backgroundpids";
 export { BackgroundSessions } from "./BackgroundSessions";
 export { NodeHeartbeat } from "./NodeHeartbeat";
 export type { HostList } from "./hostlist";
-export { WatchFlag } from "./WatchFlag";
 export type { ProcessReader, ProcessRow, SessionRoot } from "./processes";
 export { labelOf } from "./target";
 export { SessionMemory, sessionHomeOf } from "./SessionMemory";

@@ -1,3 +1,4 @@
+import type { Observable, SchedulerLike } from "rxjs";
 import { join } from "node:path";
 import type { Config } from "../config/parse";
 import type { NodeEventSink } from "../hosts/nodeTopics";
@@ -11,17 +12,13 @@ import { SessionChains } from "../sessions/SessionChains";
 import { SessionIndex } from "../sessions/SessionIndex";
 import { SessionMemory } from "../sessions/SessionMemory";
 import { defaultTranscriptFs } from "../sessions/transcriptfs";
-import { WatchFlag } from "../sessions/WatchFlag";
-import { PollSource } from "../shared/PollSource";
-import type { ChangeSource } from "../shared/PollSource";
 import type { Timers } from "../shared/timers";
 import { replaced } from "./replace";
 
-/** The helpers of the catalog and the poll source of the index, which a test can replace. */
+/** The helpers of the catalog, which a test can replace. */
 export interface CatalogHelpers {
   chains: SessionCatalogOptions["chains"];
   nameMemory: SessionCatalogOptions["nameMemory"];
-  sessionSource: ChangeSource;
 }
 
 /** The session catalog of one app. Each process builds one, so that all its session routes share one name cache. */
@@ -57,7 +54,13 @@ export interface SessionsDeps {
    * is never missed. Without it, they go nowhere.
    */
   sink?: NodeEventSink;
-  source?: ChangeSource;
+  /** The heartbeats of a watcher: `sessions.watch` of the bus of the process. */
+  beats: Observable<unknown>;
+  /** Publishes one heartbeat on that topic. */
+  beat: () => void;
+  /** The clock of the poll and of the watch window of the index. Default: realScheduler. */
+  pollScheduler?: SchedulerLike;
+  /** The timers of the process watches. */
   watchTimers?: Timers;
 }
 
@@ -65,8 +68,11 @@ export interface SessionsParts {
   catalog: SessionCatalog;
   /** Not started. Its owner starts it. */
   sessionIndex: SessionIndex;
-  /** The heartbeat window of a watcher of the sessions. */
-  sessionWatch: WatchFlag;
+  /**
+   * The heartbeat of a watcher of the sessions: it publishes `sessions.watch`, which the index reads. The index keeps
+   * the watch window, so the stop does nothing.
+   */
+  sessionWatch: { beat(): void; stop(): void };
   /** The memory of the process trees, for the index and the watches. */
   sessionMemory: SessionMemory;
   /** The watches of single process trees. They do nothing until a beat. */
@@ -77,7 +83,7 @@ export function sessionsParts(
   deps: SessionsDeps,
   replace: Partial<SessionsParts & CatalogHelpers> = {},
 ): SessionsParts {
-  const { cfg, instances, processReader, sink, source, watchTimers } = deps;
+  const { cfg, instances, processReader, sink, beats, pollScheduler, watchTimers } = deps;
   const catalog = replaced(replace, "catalog", () => sessionCatalogFor(cfg, replace));
   const sessionMemory = replaced(replace, "sessionMemory", () => new SessionMemory({ catalog, reader: processReader }));
   const sessionIndex = replaced(replace, "sessionIndex", () => {
@@ -85,14 +91,15 @@ export function sessionsParts(
       instances,
       catalog,
       memory: sessionMemory,
-      source: replaced(replace, "sessionSource", () => source ?? new PollSource({})),
+      beats,
+      ...(pollScheduler ? { scheduler: pollScheduler } : {}),
       ...(sink ? { sink } : {}),
     });
 
     return index;
   });
   const timers = watchTimers ? { timers: watchTimers } : {};
-  const sessionWatch = replaced(replace, "sessionWatch", () => new WatchFlag({ target: sessionIndex, ...timers }));
+  const sessionWatch = replaced(replace, "sessionWatch", () => ({ beat: deps.beat, stop: () => {} }));
 
   const processWatches = replaced(
     replace,

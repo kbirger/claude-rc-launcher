@@ -1,6 +1,6 @@
 import type { HubBus } from "../hosts";
 import type { NodeHeartbeat } from "../sessions";
-import type { Trigger } from "../shared/PollSource";
+import type { Trigger } from "../shared/pollTriggers";
 import type { InstancesPayload } from "./InstanceIndex";
 import type { InstancesStore } from "./InstancesStore";
 import type { FeedIndex } from "./NodeInstanceFeed";

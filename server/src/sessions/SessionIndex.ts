@@ -1,17 +1,22 @@
 /*
- * The sessions of all instances of this node, kept in memory. A change source (by default a PollSource) fires
- * triggers: `all` scans every instance, `instance` rescans one, `live` only reads the live-session files again.
+ * The sessions of all instances of this node, kept in memory. The heartbeats of a watching hub set the poll rate
+ * (`pollTriggers`), and the poll fires triggers: `all` scans every instance, `instance` rescans one, `live` only reads
+ * the live-session files again.
  * After each trigger the index lays the live state over the last scan, compares the result with the last event and
  * emits a full `sessions` event if the list changed. Events are combined: at most one in each combine window.
  * `get()` answers the node route with the last result and does not change the scan rate. See docs/session-files.md.
  */
+import { startWith, tap } from "rxjs";
+import type { Observable, SchedulerLike, Subscription } from "rxjs";
 import type { NodeEventSink } from "../hosts";
 import type { Instance, Instances } from "../instances";
 import { HttpError } from "../shared/HttpError";
 import { memoryMoved } from "../shared/memorystep";
-import type { ChangeSource, Trigger } from "../shared/PollSource";
+import { ALL, SESSION_POLL, WATCH_WINDOW_MS, pollTriggers, watched } from "../shared/pollTriggers";
+import type { PollIntervals, Trigger } from "../shared/pollTriggers";
 import { realTimers } from "../shared/timers";
 import type { Timers } from "../shared/timers";
+import { realScheduler } from "../shared/TimersScheduler";
 import { liveOf, mapLimit } from "./InstanceSessions";
 import type { LiveInfo } from "./live";
 import type { SessionCatalog, SessionSummary } from "./SessionCatalog";
@@ -85,8 +90,12 @@ export function capSessions(
 export interface SessionIndexOptions {
   instances: Instances;
   catalog: SessionCatalog;
-  /** Tells the index when to look again. Default: a PollSource. */
-  source: ChangeSource;
+  /** The heartbeats of a watcher (`sessions.watch`). The index is active until `WATCH_WINDOW_MS` after the last one. */
+  beats: Observable<unknown>;
+  /** The poll times. Default: SESSION_POLL. */
+  intervals?: PollIntervals;
+  /** The clock of the watch window and of the poll. Default: realScheduler. */
+  scheduler?: SchedulerLike;
   /** Missing: the rows have no memory. */
   memory?: Pick<SessionMemory, "totals">;
   /** At most this many instances are read at once. */
@@ -140,7 +149,6 @@ export class SessionIndex {
   private readonly combineMs: number;
   private readonly maxSessionsBytes: number;
   private readonly timers: Timers;
-  private readonly source: ChangeSource;
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private copy: Copy | undefined;
@@ -152,6 +160,7 @@ export class SessionIndex {
   private lastEmitAt = Number.NEGATIVE_INFINITY;
   private combineTimer: unknown;
   private started = false;
+  private polling: Subscription | undefined;
   /** True while somebody watches: only then the memory is read. */
   private active = false;
 
@@ -162,7 +171,6 @@ export class SessionIndex {
     this.combineMs = limits.combineMs;
     this.maxSessionsBytes = limits.maxSessionsBytes;
     this.timers = o.timers ?? realTimers;
-    this.source = o.source;
     this.now = o.now ?? Date.now;
     this.log =
       o.log ??
@@ -171,26 +179,39 @@ export class SessionIndex {
       });
   }
 
-  /** Starts the source, then scans all. With no claudeHome it emits one unavailable event and starts nothing. */
+  /**
+   * Follows the heartbeats and polls, with a full scan at once. With no claudeHome it emits one unavailable event and
+   * does not poll. It still follows the heartbeats then, as the watch window did before the poll.
+   */
   start(): void {
     if (this.started) return;
     this.started = true;
+    const scheduler = this.o.scheduler ?? realScheduler;
+    const active = watched(this.o.beats, WATCH_WINDOW_MS, scheduler).pipe(
+      tap((isActive) => {
+        this.active = isActive;
+      }),
+    );
 
     if (!this.o.instances.claudeHome) {
       this.emit({ type: "sessions", scannedAt: new Date(this.now()).toISOString(), available: false, sessions: [] });
+      this.polling = active.subscribe();
       return;
     }
 
-    this.source.start((trigger) => {
-      this.trigger(trigger);
-    });
-    this.trigger({ scope: "all" });
+    this.polling = pollTriggers(active, this.o.intervals ?? SESSION_POLL, scheduler)
+      .pipe(startWith(ALL))
+      .subscribe((trigger) => {
+        this.trigger(trigger);
+      });
   }
 
-  /** Stops the source and the combine timer. */
+  /** Stops the poll, the watch window and the combine timer. */
   stop(): void {
     this.started = false;
-    this.source.stop();
+    this.polling?.unsubscribe();
+    this.polling = undefined;
+    this.active = false;
     this.clearCombine();
   }
 
@@ -209,11 +230,6 @@ export class SessionIndex {
 
     if (request.scope === "instance" && this.copy) void this.run(() => this.scanInstance(request.id));
     else void this.scan();
-  }
-
-  setActive(active: boolean): void {
-    this.active = active;
-    this.source.setActive(active);
   }
 
   /** The last emitted event. */

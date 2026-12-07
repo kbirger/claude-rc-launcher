@@ -39,7 +39,6 @@ import type { ProcessWatches } from "./sessions/ProcessWatches";
 import type { SessionCatalog } from "./sessions/SessionCatalog";
 import type { SessionIndex } from "./sessions/SessionIndex";
 import type { SessionsStore } from "./sessions/SessionsStore";
-import type { WatchFlag } from "./sessions/WatchFlag";
 import { trackStreams } from "./shared/sse";
 import type { sshApi } from "./ssh/api/hub";
 import { adminOnlyPage } from "./sudo/api/handlers/admin";
@@ -166,7 +165,8 @@ export interface NodeAppParts {
   sshNode: NodeSshPart;
   /** Mounts the routes under `/ssh`. */
   mountSsh: (api: Hono) => void;
-  sessionWatch: WatchFlag;
+  /** Publishes `sessions.watch` on the node bus, which the session index reads. */
+  sessionWatch: { beat(): void };
   processWatches: Pick<ProcessWatches, "beat">;
   instanceFeed?: NodeInstanceFeed;
   local: InstanceApiDeps;

@@ -1,11 +1,12 @@
 // `GET /events` of a node: the stream that each hub holds open.
 import type { Context } from "hono";
-import { defer, finalize, map } from "rxjs";
+import { defer, filter, finalize, map } from "rxjs";
 import type { Observable } from "rxjs";
 import { snapshotThenChanges } from "../../../shared/snapshotThenChanges";
 import { SseEdge } from "../../../shared/SseEdge";
 import type { SseMessage } from "../../../shared/SseEdge";
 import type { NodeStreamState } from "../../NodeStreamState";
+import { isWireMessage } from "../../nodeTopics";
 
 /** A node accepts at most this many open event connections. */
 const MAX_EVENT_CONNECTIONS = 8;
@@ -26,12 +27,15 @@ function firstMessages(events: NodeEventsOptions["events"]): SseMessage[] {
 }
 
 /**
- * The messages of one stream: the snapshot and the kept lines, then each message of the node bus, all without a gap.
- * The topic is the event name and the value is the data.
+ * The messages of one stream: the snapshot and the kept lines, then each message of a wire topic of the node bus, all
+ * without a gap. The topic is the event name and the value is the data. A local topic never leaves the node.
  */
 function nodeSource(options: NodeEventsOptions): Observable<SseMessage> {
   const { events, hubStream } = options;
-  const changes = events.bus.all().pipe(map((message): SseMessage => ({ event: message.name, data: message.value })));
+  const changes = events.bus.all().pipe(
+    filter(isWireMessage),
+    map((message): SseMessage => ({ event: message.name, data: message.value })),
+  );
 
   return defer(() => {
     // Only a hub reads this stream. A sudo request that it carried ends when it closes (SudoBroker.hubStream).

@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import type { InstancesEvent } from "../../src/instances/InstanceIndex";
 import { listWithMemory } from "../../src/instances/memorylist";
 import type { Instance, Instances } from "../../src/instances/types";
+import { TimersScheduler } from "../../src/shared/TimersScheduler";
+import { fakeTimers } from "../faketimers";
 import { newNodeBus, onNodeEvent } from "../nodebus";
 import { testInstanceIndex } from "../wiring";
 
@@ -33,7 +35,7 @@ function setup(clock = { now: 1000 }) {
     combineMs: 0,
     now: () => clock.now,
     log: () => {},
-    source: { start: () => {}, stop: () => {}, setActive: () => {} },
+    scheduler: new TimersScheduler(fakeTimers()),
   });
   index.start();
 
@@ -116,7 +118,7 @@ test("scannedAt is the start of the scan", async () => {
     background: none,
     combineMs: 0,
     now: () => clock.now,
-    source: { start: () => {}, stop: () => {}, setActive: () => {} },
+    scheduler: new TimersScheduler(fakeTimers()),
   });
   index.start();
   await index.settled();

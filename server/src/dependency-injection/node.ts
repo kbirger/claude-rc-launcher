@@ -1,4 +1,5 @@
 import type { Hono, MiddlewareHandler } from "hono";
+import type { SchedulerLike } from "rxjs";
 import { createNodeApp } from "../app";
 import { nodeAuth } from "../auth/node";
 import type { Config, NodeConfig } from "../config/parse";
@@ -12,7 +13,6 @@ import type { ServeLimits } from "../serve";
 import type { BackgroundPlatform, ProcessReader } from "../sessions";
 import { Lifecycle } from "../shared/Lifecycle";
 import { MessageBus } from "../shared/MessageBus";
-import type { ChangeSource } from "../shared/PollSource";
 import type { Timers } from "../shared/timers";
 import type { NodeSsh, NodeSshOptions } from "../ssh/node/types";
 import type { ClientVersionsLookup, DefinitionStatus, Updater } from "../updates";
@@ -37,9 +37,11 @@ export interface NodeDeps<Backend extends Instances = Instances> {
   sshDir?: string;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];
-  /** For tests: the change sources, the timers of the watch flags and the keepalive of the event stream. */
-  sessionSource?: ChangeSource;
-  instanceSource?: ChangeSource;
+  /**
+   * For tests: the clock of the poll and of the watch window of the indexes, the timers of the process watches and the
+   * keepalive of the event stream.
+   */
+  pollScheduler?: SchedulerLike;
   watchTimers?: Timers;
   keepaliveMs?: number;
 }
@@ -245,27 +247,26 @@ export function assembleNode(loaded: LoadedNode, replace: Partial<NodeParts> = {
   const { instances } = sshNode;
   // The index, the process watches and the instance feed publish on the bus of the event stream, when there is one.
   const sink = events ? { sink: events.bus } : {};
+  // The heartbeat routes publish on the node bus, and the indexes read it there. A node without events still beats.
+  const bus = events?.bus ?? new MessageBus<NodeTopics>();
+  const pollScheduler = deps.pollScheduler ? { pollScheduler: deps.pollScheduler } : {};
   const sessions = sessionsParts(
     {
       cfg,
       instances,
       processReader: driven.processReader,
       ...sink,
-      ...(deps.sessionSource ? { source: deps.sessionSource } : {}),
+      beats: bus.on("sessions.watch"),
+      beat: () => {
+        bus.publish("sessions.watch", {});
+      },
+      ...pollScheduler,
       ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
     },
     replace,
   );
   const made = nodeInstancesParts(
-    {
-      cfg,
-      base: driven.instances,
-      instances,
-      identityFor: deps.driver.identityFor,
-      ...sink,
-      ...(deps.instanceSource ? { source: deps.instanceSource } : {}),
-      ...(deps.watchTimers ? { watchTimers: deps.watchTimers } : {}),
-    },
+    { cfg, base: driven.instances, instances, identityFor: deps.driver.identityFor, ...sink, ...pollScheduler },
     replace,
   );
   const app = nodeApp(loaded, { ...driven, ...sessions, ...made });

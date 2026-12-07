@@ -3,10 +3,13 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Config } from "../src/config/parse";
 import { assembleNode } from "../src/dependency-injection/node";
 import { NodeStreamState } from "../src/hosts/NodeStreamState";
+import { NODE_LOCAL_TOPICS } from "../src/hosts/nodeTopics";
 import type { Instances } from "../src/instances/types";
 import { HttpError } from "../src/shared/HttpError";
+import { TimersScheduler } from "../src/shared/TimersScheduler";
 import { VERSION } from "../src/shared/version";
 import type { UpdateReport } from "../src/updates/updater";
+import { fakeTimers } from "./faketimers";
 import { newNodeBus, publishNodeEvent } from "./nodebus";
 import { defined } from "./support";
 import { testNodeApp, testNodeInput } from "./wiring";
@@ -384,6 +387,19 @@ describe("node events route", () => {
     await reader.cancel();
   });
 
+  test("a local topic never reaches /api/events", async () => {
+    const bus = newNodeBus();
+    const response = await mk(new NodeStreamState(bus)).request("/api/events", { headers: ok });
+    const reader = defined(response.body).getReader();
+    await readUntil(reader, /\n\n/);
+    for (const name of NODE_LOCAL_TOPICS) bus.publish(name, {});
+    bus.publish("step", { step: "downloading", to: "1.2.3" });
+    expect(await readUntil(reader, /\n\n/)).toBe(
+      `event: step\ndata: ${JSON.stringify({ step: "downloading", to: "1.2.3" })}\n\n`,
+    );
+    await reader.cancel();
+  });
+
   test("a keepalive comment arrives on the interval", async () => {
     const response = await mk(new NodeStreamState(newNodeBus()), 20).request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
@@ -459,13 +475,12 @@ describe("node sessions stream and heartbeat", () => {
     return { gatedInstances, release };
   };
 
+  // The poll runs on a fake clock that never moves. The index reads each heartbeat from the node bus, as `active:true`.
   const fakeSource = () => {
     const calls: string[] = [];
-    const source = {
-      start: () => void calls.push("start"),
-      stop: () => void calls.push("stop"),
-      setActive: (active: boolean) => void calls.push(`active:${active}`),
-    };
+    const events = new NodeStreamState(newNodeBus());
+    events.bus.subscribe("sessions.watch", () => void calls.push("active:true"));
+    const source = { events, pollScheduler: new TimersScheduler(fakeTimers()) };
     return { source, calls };
   };
 
@@ -478,7 +493,7 @@ describe("node sessions stream and heartbeat", () => {
       instances: gatedInstances,
       auth,
       events,
-      sessionSource: fakeSource().source,
+      pollScheduler: fakeSource().source.pollScheduler,
     });
     const first = await node.request("/api/events", { headers: ok });
     const reader1 = defined(first.body).getReader();
@@ -503,7 +518,14 @@ describe("node sessions stream and heartbeat", () => {
 
   test("a later sessions event is written as event: sessions", async () => {
     const events = new NodeStreamState(newNodeBus());
-    const node = testNodeApp({ sshUsable, cfg, instances, auth, events, sessionSource: fakeSource().source });
+    const node = testNodeApp({
+      sshUsable,
+      cfg,
+      instances,
+      auth,
+      events,
+      pollScheduler: fakeSource().source.pollScheduler,
+    });
     const response = await node.request("/api/events", { headers: ok });
     const reader = defined(response.body).getReader();
     await readUntil(reader, /\n\n/);
@@ -520,7 +542,7 @@ describe("node sessions stream and heartbeat", () => {
       cfg,
       instances: { ...instances, claudeHome: "/nonexistent-claude-home" } as unknown as Instances,
       auth,
-      sessionSource: source,
+      ...source,
     });
     const response = await node.request("/api/sessions/watch", { method: "POST", headers: json, body: "{}" });
     expect(response.status).toBe(204);
@@ -528,7 +550,7 @@ describe("node sessions stream and heartbeat", () => {
   });
 
   test("POST /api/sessions/watch writes no audit line, and another write still does", async () => {
-    const node = testNodeApp({ sshUsable, cfg, instances, auth, sessionSource: fakeSource().source });
+    const node = testNodeApp({ sshUsable, cfg, instances, auth, ...fakeSource().source });
     logged.length = 0;
     expect((await node.request("/api/sessions/watch", { method: "POST", headers: json, body: "{}" })).status).toBe(204);
     expect(logged.filter((line) => line.startsWith("audit"))).toEqual([]);
@@ -540,7 +562,7 @@ describe("node sessions stream and heartbeat", () => {
 
   test("POST /api/sessions/watch without JSON content type answers 415", async () => {
     const { source, calls } = fakeSource();
-    const node = testNodeApp({ sshUsable, cfg, instances, auth, sessionSource: source });
+    const node = testNodeApp({ sshUsable, cfg, instances, auth, ...source });
     const response = await node.request("/api/sessions/watch", { method: "POST", headers: ok, body: "{}" });
     expect(response.status).toBe(415);
     expect(calls).not.toContain("active:true");

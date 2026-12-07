@@ -8,7 +8,9 @@ import type { Instances } from "../../src/instances/types";
 import type { SessionCatalog } from "../../src/sessions/SessionCatalog";
 import type { SessionsPayload } from "../../src/sessions/SessionIndex";
 import type { Presence } from "../../src/shared/presence";
+import { TimersScheduler } from "../../src/shared/TimersScheduler";
 import { UpdateLog } from "../../src/updates/UpdateLog";
+import { fakeTimers } from "../faketimers";
 import { createNodeWatchers } from "../hosts/nodewatchers";
 import { newNodeBus } from "../nodebus";
 import { testNodeApp } from "../wiring";
@@ -48,14 +50,13 @@ describe("a node with a session list over the SSE cap", () => {
       readLive: () => Promise.resolve(new Map()),
     } as unknown as SessionCatalog;
     const events = new NodeStreamState(newNodeBus());
-    const source = { start: () => {}, stop: () => {}, setActive: () => {} };
     const app = testNodeApp({
       sshUsable: () => Promise.resolve(true),
       cfg,
       instances,
       auth,
       events,
-      sessionSource: source,
+      pollScheduler: new TimersScheduler(fakeTimers()),
       sessions: catalog,
     });
     for (let step = 0; step < 100 && !events.latestSessions(); step++)
