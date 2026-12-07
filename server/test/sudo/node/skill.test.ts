@@ -33,9 +33,9 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
   "the node went offline": [[HUB, '"the node went offline"']],
   "the node closed the connection": [[CLI_SOCKET, '"the node closed the connection"']],
   "cannot reach the SSH control socket <path>: <error>": [[CLI_SOCKET, "`cannot reach the SSH control socket ${"]],
-  "sudo requests are off for this instance": [
-    [CLI, '"sudo requests are off for this instance"'],
-    [CONTROL, '"sudo requests are off for this instance"'],
+  "sudo requests are off for this instance": [[CONTROL, '"sudo requests are off for this instance"']],
+  "this session has no link to its node: the variable CLAUDE_RC_SSH_CONTROL is not set. ...": [
+    [CLI, '"this session has no link to its node: the variable CLAUDE_RC_SSH_CONTROL is not set. '],
   ],
   "sudo requests are not set up on this node": [[CLI, '"sudo requests are not set up on this node"']],
   "this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>": [

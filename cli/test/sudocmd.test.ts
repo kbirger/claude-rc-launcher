@@ -104,10 +104,14 @@ describe("claude-rc sudo", () => {
     expect(ctx.helperCalls).toEqual([]);
   });
 
-  test("without the control socket the requests are off", async () => {
+  test("without the control socket the message names the missing variable, not the instance setting", async () => {
     const ctx = setup({ environ: {} });
     expect(await sudoCommand(["--", "ls"], ctx.deps)).toBe(1);
-    expect(ctx.errLines).toEqual(["sudo requests are off for this instance"]);
+    expect(ctx.errLines).toHaveLength(1);
+    expect(ctx.errLines[0]).toContain(
+      "this session has no link to its node: the variable CLAUDE_RC_SSH_CONTROL is not set",
+    );
+    expect(ctx.errLines[0]).not.toContain("are off for this instance");
     expect(ctx.helperCalls).toEqual([]);
   });
 
