@@ -40,6 +40,7 @@ import type { SessionCatalog } from "./sessions/SessionCatalog";
 import type { SessionIndex } from "./sessions/SessionIndex";
 import type { SessionsStore } from "./sessions/SessionsStore";
 import { trackStreams } from "./shared/sse";
+import type { Timers } from "./shared/timers";
 import type { sshApi } from "./ssh/api/hub";
 import { adminOnlyPage } from "./sudo/api/handlers/admin";
 import { sudoApi, sudoPages } from "./sudo/api/hub";
@@ -149,12 +150,13 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
 /** The event stream of a node, when it has events. */
 function mountNodeEvents(
   api: Hono,
-  deps: { events?: NodeStreamState; keepaliveMs?: number; sudo?: SudoNodeOptions },
+  deps: { events?: NodeStreamState; keepaliveMs?: number; streamTimers?: Timers; sudo?: SudoNodeOptions },
 ): void {
-  const { events, keepaliveMs, sudo } = deps;
+  const { events, keepaliveMs, streamTimers, sudo } = deps;
   if (!events) return;
   const hubStream = sudo ? { hubStream: () => sudo.broker.hubStream() } : {};
-  api.get("/events", nodeEventsRoute({ events, keepaliveMs, ...hubStream }));
+  const timers = streamTimers ? { timers: streamTimers } : {};
+  api.get("/events", nodeEventsRoute({ events, keepaliveMs, ...timers, ...hubStream }));
 }
 
 /** What the API of a node works on. dependency-injection/node.ts makes each part. */
@@ -162,6 +164,8 @@ export interface NodeAppParts {
   auth: MiddlewareHandler;
   events?: NodeStreamState;
   keepaliveMs?: number;
+  /** The timers of the keepalive of the event stream. Default: real timers. */
+  streamTimers?: Timers;
   sshNode: NodeSshPart;
   /** Mounts the routes under `/ssh`. */
   mountSsh: (api: Hono) => void;
@@ -183,7 +187,8 @@ export function createNodeApp(parts: NodeAppParts): Hono {
   api.use("*", parts.auth);
   api.use("*", requireJsonWrites);
   api.use("*", auditNodeWrites);
-  mountNodeEvents(api, { events: parts.events, keepaliveMs: parts.keepaliveMs, sudo: sshNode.sudo });
+  const { events, keepaliveMs, streamTimers } = parts;
+  mountNodeEvents(api, { events, keepaliveMs, streamTimers, sudo: sshNode.sudo });
   // A hub that watches this node sends a heartbeat. Node only: the hub forwards /api/hosts/local/* to instanceApi.
   api.post("/sessions/watch", watchSessionsRoute(sessionWatch));
   api.post("/process-watch", watchProcessesRoute(parts.processWatches));

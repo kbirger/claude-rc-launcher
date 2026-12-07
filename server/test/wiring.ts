@@ -79,6 +79,8 @@ export interface NodeAppDeps {
   /** The clock of the poll and of the watch window of the indexes. Default: realScheduler. */
   pollScheduler?: SchedulerLike;
   watchTimers?: Timers;
+  /** The timers of the keepalive of the event stream. Default: real timers. */
+  streamTimers?: Timers;
   sessions?: SessionCatalog;
   /** The SSH grant routes. Without it every route under `/ssh` answers 501. */
   ssh?: SshNodeOptions;
@@ -110,13 +112,13 @@ const noDriver: PlatformDriver = {
 /** The arguments of `assembleNode` for a test node. */
 export function testNodeInput(options: NodeAppDeps): { loaded: LoadedNode; replace: Partial<NodeParts> } {
   const { cfg, auth, dirOwner, instances, events, sessions, ssh, sudo, sshManaged } = options;
-  const { pollScheduler, watchTimers, keepaliveMs } = options;
+  const { pollScheduler, watchTimers, streamTimers, keepaliveMs } = options;
   const loaded: LoadedNode = {
     cfg,
     auth,
     dirOwner,
     cert: { certPem: "", keyPem: "", fingerprintSha256: "" },
-    deps: { driver: noDriver, pollScheduler, watchTimers, keepaliveMs },
+    deps: { driver: noDriver, pollScheduler, watchTimers, streamTimers, keepaliveMs },
   };
   const replace: Partial<NodeParts> = {
     instances,

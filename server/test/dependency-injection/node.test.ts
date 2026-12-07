@@ -53,18 +53,21 @@ test("node stop() leaves no timer", async () => {
     auth: async (_context, next) => next(),
     sshUsable: () => Promise.resolve(false),
     events: new NodeStreamState(newNodeBus()),
-    // One fake clock for every timer option of the node. The keepalive of the hub stream has no option.
+    // One fake clock for every timer option of the node.
     pollScheduler: new TimersScheduler(timers, () => timers.now()),
     watchTimers: timers,
+    streamTimers: timers,
   });
   const parts = assembleNode(loaded, replace);
   await parts.lifecycle.start();
+  const polls = timers.pending();
   const stream = await parts.app.request("/api/events");
   const reader = defined(stream.body).getReader();
 
   try {
-    // The snapshot has come, so the hub stream is subscribed.
+    // The snapshot has come, so the hub stream is subscribed, and its keepalive runs on the fake clock.
     expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: snapshot");
+    expect(timers.pending()).toBe(polls + 1);
     const beat = await parts.app.request("/api/sessions/watch", {
       method: "POST",
       headers: { "content-type": "application/json" },

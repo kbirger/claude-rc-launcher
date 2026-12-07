@@ -5,6 +5,8 @@ import type { Observable } from "rxjs";
 import { snapshotThenChanges } from "../../../shared/snapshotThenChanges";
 import { SseEdge } from "../../../shared/SseEdge";
 import type { SseMessage } from "../../../shared/SseEdge";
+import type { Timers } from "../../../shared/timers";
+import { TimersScheduler, realScheduler } from "../../../shared/TimersScheduler";
 import type { NodeStreamState } from "../../NodeStreamState";
 import { isWireMessage } from "../../nodeTopics";
 
@@ -14,6 +16,8 @@ const MAX_EVENT_CONNECTIONS = 8;
 export interface NodeEventsOptions {
   events: Pick<NodeStreamState, "bus" | "snapshot" | "lines">;
   keepaliveMs?: number;
+  /** The timers of the keepalive. Default: real timers. */
+  timers?: Timers;
   /** Called at each open. The returned function runs when the stream closes. */
   hubStream?: () => () => void;
 }
@@ -46,7 +50,9 @@ function nodeSource(options: NodeEventsOptions): Observable<SseMessage> {
 }
 
 export function nodeEventsRoute(options: NodeEventsOptions) {
-  const edge = new SseEdge({ maxOpen: MAX_EVENT_CONNECTIONS, keepaliveMs: options.keepaliveMs });
+  const { keepaliveMs, timers } = options;
+  const scheduler = timers ? new TimersScheduler(timers) : realScheduler;
+  const edge = new SseEdge({ maxOpen: MAX_EVENT_CONNECTIONS, keepaliveMs, scheduler });
   const source = nodeSource(options);
   return (context: Context): Response => edge.respond(context, source);
 }
