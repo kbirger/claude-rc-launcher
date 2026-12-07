@@ -23,6 +23,7 @@ const PIPE_GRACE_MS = 300;
 
 /** The timers of the system. */
 export const realLoginClock: LoginClock = {
+  // Raw timers: the real clock of the login. Tests give a fake one.
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (timer) => {
     clearTimeout(timer as ReturnType<typeof setTimeout>);
@@ -72,6 +73,7 @@ async function waitForPipes(reads: Promise<void>[]): Promise<void> {
   await Promise.race([
     Promise.all(reads),
     new Promise((resolve) => {
+      // Raw timer: a one-shot grace for the pipes, cleared when they drain. No poll, so no stop().
       grace = setTimeout(resolve, PIPE_GRACE_MS);
     }),
   ]);

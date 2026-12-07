@@ -49,6 +49,7 @@ export class SudoBroker {
     const requestId = crypto.randomUUID();
 
     return new Promise<{ token: string }>((resolve, reject) => {
+      // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
       const timer = setTimeout(() => {
         this.reject(requestId, "no answer from the hub");
       }, this.requestTimeoutMs);

@@ -1,3 +1,4 @@
+import type { Hono, MiddlewareHandler } from "hono";
 import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync, realpathSync } from "node:fs";
 import os from "node:os";
@@ -12,6 +13,7 @@ import type { NodeSshOptions } from "../../src/ssh/node/types";
 import type { UpdateHooks } from "../../src/updates";
 import { UpdateRecord } from "../../src/updates/UpdateRecord";
 import { fakeLinuxSsh } from "../fakessh";
+import { fakeTimers } from "../faketimers";
 import { defined, noSkill, rejectsWith } from "../support";
 import { testDriver } from "../testdriver";
 
@@ -255,6 +257,77 @@ test("a scan of the local session index sets the local list in the sessions stor
 
     expect(hosts[0]).toBe("local");
   } finally {
+    for (const spy of [log, warn, fetchSpy]) spy.mockRestore();
+  }
+});
+
+/** Reads a stream of `app` until its first event, so that the stream is open and subscribed. */
+async function openStream(app: Hono, url: string): Promise<ReadableStreamDefaultReader<Uint8Array>> {
+  const response = await app.request(url);
+  expect(response.status).toBe(200);
+  const reader = defined(response.body).getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+
+  while (!text.includes("\n\n")) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error(`${url} ended before its first event`);
+    text += decoder.decode(value, { stream: true });
+  }
+
+  return reader;
+}
+
+test("hub stop() leaves no timer", async () => {
+  const cfg = config();
+  const timers = fakeTimers();
+  const instances = {
+    list: () => Promise.resolve([]),
+    claudeHome: () => Promise.resolve({ path: "/nonexistent", home: "/nonexistent" }),
+    trustFilter: () => Promise.resolve(() => false),
+  } as Partial<Instances> as Instances;
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  // The release lookup never answers.
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(() => new Promise<Response>(() => {}), { preconnect: () => {} }),
+  );
+  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+
+  try {
+    const driver = testDriver(cfg, { instances: () => instances, identityFor: undefined });
+    const loaded = await loadHub(cfg, {
+      driver,
+      oidc,
+      sshDir: path.join(tmp(), "ssh"),
+      deploySkill: noSkill,
+      // One fake clock for every timer option of the hub.
+      watchTimers: timers,
+      feedTimers: timers,
+      streamTimers: timers,
+      watcher: { sleep: (ms) => new Promise<void>((resolve) => timers.setTimeout(resolve, ms)) },
+    });
+
+    const pass: MiddlewareHandler = async (context, next) => {
+      context.set("user" as never, { sub: "u1", name: "Ann", username: "ann", role: "admin" } as never);
+      await next();
+    };
+
+    const parts = assembleHub(loaded, { userAuth: { middleware: pass } });
+    await parts.lifecycle.start();
+    const tree = "host=local&instance=0123456789ab&session=11111111-2222-3333-4444-555555555555";
+    for (const url of ["/api/sessions/events", "/api/instances/events", `/api/process-trees/events?${tree}`])
+      readers.push(await openStream(parts.app, url));
+    // The streams armed the keepalives, the beat loop, the watch windows and the polls.
+    expect(timers.pending()).toBeGreaterThan(0);
+
+    parts.lifecycle.stop();
+    // A scan that still runs could arm a timer after the stop.
+    await Bun.sleep(20);
+
+    expect(timers.pending()).toBe(0);
+  } finally {
+    for (const reader of readers) await reader.cancel().catch(() => {});
     for (const spy of [log, warn, fetchSpy]) spy.mockRestore();
   }
 });

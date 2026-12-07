@@ -50,6 +50,7 @@ function killAfter(proc: Pick<Bun.Subprocess, "pid" | "kill">, timeoutMs: number
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   if (timeoutMs !== undefined) {
+    // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
     timer = setTimeout(() => {
       fired = true;
 
@@ -96,6 +97,7 @@ export const bunRunner: Runner = async (cmd, args, opts = {}) => {
       await Promise.race([
         Promise.all([out.done, err.done]),
         new Promise((resolve) => {
+          // Raw timer: a one-shot grace for the pipes, cleared when they drain. No poll, so no stop().
           grace = setTimeout(resolve, 300);
         }),
       ]);
@@ -162,6 +164,7 @@ export async function runAsync(args: string[], opts?: { timeoutMs?: number }): P
     done.catch(() => {});
     if (!opts?.timeoutMs) return await done;
     const deadline = new Promise<RunResult>((resolve) => {
+      // Raw timers: a one-shot time limit and kill grace of this run, cleared in finally. No poll, so no stop().
       timers.push(
         setTimeout(() => {
           proc.kill("SIGKILL");

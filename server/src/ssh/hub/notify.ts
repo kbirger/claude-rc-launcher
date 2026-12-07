@@ -88,6 +88,7 @@ export function createRequestNotifier(options: RequestNotifierOptions): (grant: 
       const pending = options.listInstances(grant.nodeId);
       if (!pending) return grant.instanceId;
       const timeout = new Promise<undefined>((resolve) => {
+        // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
         timer = setTimeout(() => {
           resolve(undefined);
         }, timeoutMs);

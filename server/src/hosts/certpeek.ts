@@ -58,6 +58,7 @@ export function peekCertificate(options: {
       ...(servername ? { servername } : {}),
       rejectUnauthorized: false, // see the comment above: handshake only, nothing is sent
     });
+    // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
     const timer = setTimeout(() => {
       finish(() => {
         reject(new PeekError("timeout"));

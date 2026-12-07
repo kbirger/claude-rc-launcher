@@ -21,6 +21,7 @@ export class BackgroundStarter {
 
   constructor(private readonly deps: BackgroundDeps) {
     this.short = shortId(deps.sessionId);
+    // Raw timer: the default one-shot sleep between two tries. Tests give their own.
     this.sleep = deps.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   }
 

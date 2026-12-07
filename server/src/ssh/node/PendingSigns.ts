@@ -24,6 +24,7 @@ export class PendingSigns {
     return (keyBlob, data, flags) =>
       new Promise<Uint8Array>((resolve, reject) => {
         const signId = crypto.randomUUID();
+        // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
         const timer = setTimeout(() => {
           this.pending.delete(signId);
           reject(new Error("no signature from the hub"));

@@ -80,6 +80,7 @@ export function stopSession(deps: StopSessionDeps): Promise<StopSessionResult> {
       return fail(409, "This session cannot be stopped from here.");
     }
 
+    // Raw timer: the default one-shot sleep between two tries. Tests give their own.
     const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const outcome = await stopLive(live, { ...deps, sleep });
     return outcome === "stopped" ? { ok: true } : { ok: false, ...STOP_FAILURES[outcome] };

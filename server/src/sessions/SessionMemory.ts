@@ -72,6 +72,7 @@ export class SessionMemory {
       });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<undefined>((resolve) => {
+      // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
       timer = setTimeout(() => {
         resolve(undefined);
       }, this.timeoutMs);

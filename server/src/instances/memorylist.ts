@@ -43,6 +43,7 @@ export async function listWithMemory(
   let cancel = () => {};
 
   const late = new Promise<undefined>((resolve) => {
+    // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
     const timer = setTimeout(resolve, timeoutMs);
 
     cancel = () => {

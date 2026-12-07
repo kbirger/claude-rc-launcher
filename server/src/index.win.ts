@@ -85,6 +85,7 @@ try {
     remove: (path) => {
       rmSync(path, { force: true });
     },
+    // Raw timer: a one-shot delay in the entry point.
     after: (ms, fn) => void setTimeout(fn, ms),
     log: (line) => {
       console.log(line);
