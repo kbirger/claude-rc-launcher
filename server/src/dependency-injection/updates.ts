@@ -5,6 +5,7 @@ import { nodeProbe } from "../hosts/nodeprobe";
 import type { NodeEventSink } from "../hosts/nodeTopics";
 import type { PlatformDriver } from "../platform/driver";
 import type { Presence } from "../shared/presence";
+import type { Timers } from "../shared/timers";
 import { VERSION } from "../shared/version";
 import type { ClientVersionsLookup, Updater, UpdateHooks, UpdateTracker } from "../updates";
 import { HubEventsService } from "../updates/HubEventsService";
@@ -84,6 +85,8 @@ export interface UpdatesDeps extends UpdateState {
   bus: HubBus;
   probeTimeoutMs?: number;
   keepaliveMs?: number;
+  /** The timers of the keepalive of the hub stream. Default: real timers. */
+  streamTimers?: Timers | undefined;
   /** Where the hub updater publishes its steps: the hub bus, as the host `local`. */
   localSink: NodeEventSink;
 }
@@ -156,7 +159,7 @@ function trackingFor(deps: UpdatesDeps, { stopping }: Tracked): UpdatesParts["tr
 }
 
 export function updatesParts(deps: UpdatesDeps, replace: Partial<UpdatesParts> = {}): UpdatesParts {
-  const { driver, record, updateLog, presence, bus, keepaliveMs } = deps;
+  const { driver, record, updateLog, presence, bus, keepaliveMs, streamTimers } = deps;
   const writeStep = replaced(replace, "writeStep", () => (record ? stepWriter(record) : () => {}));
   const stopping = replaced(replace, "stopping", abortable);
 
@@ -169,7 +172,9 @@ export function updatesParts(deps: UpdatesDeps, replace: Partial<UpdatesParts> =
     releaseList: replaced(replace, "releaseList", () => createReleaseList(releaseIo("releases"))),
     tracking: replaced(replace, "tracking", () => trackingFor(deps, { stopping })),
     events: replaced(replace, "events", () =>
-      record ? new HubEventsService({ record, updateLog, presence, bus, keepaliveMs }) : undefined,
+      record
+        ? new HubEventsService({ record, updateLog, presence, bus, keepaliveMs, timers: streamTimers })
+        : undefined,
     ),
   };
 }

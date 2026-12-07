@@ -89,6 +89,36 @@ test("a sessions heartbeat makes the session index of the node active", async ()
   }
 });
 
+test("node stop() logs an SSH stop that fails and still closes the bus", async () => {
+  const bus = newNodeBus();
+  const ended: string[] = [];
+  bus.all().subscribe({ complete: () => void ended.push("bus") });
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    const { loaded, replace } = testNodeInput({
+      cfg: { mode: "node", name: "n", roots: ["/srv"] } as unknown as Config,
+      instances: { list: () => Promise.resolve([]) } as Partial<Instances> as Instances,
+      auth: async (_context, next) => next(),
+      sshUsable: () => Promise.resolve(false),
+      events: new NodeStreamState(bus),
+    });
+    const parts = assembleNode(loaded, {
+      ...replace,
+      sshNode: { ...defined(replace.sshNode), stop: () => Promise.reject(new Error("boom")) },
+    });
+    await parts.lifecycle.start();
+
+    parts.lifecycle.stop();
+    await Bun.sleep(10);
+
+    expect(errors.mock.calls.map((call) => String(call[0]))).toContain("ssh stop failed: boom");
+    expect(ended).toEqual(["bus"]);
+  } finally {
+    errors.mockRestore();
+  }
+});
+
 test("node stop() leaves no timer", async () => {
   const timers = fakeTimers();
   const instances = {

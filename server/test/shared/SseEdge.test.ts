@@ -161,12 +161,12 @@ describe("SseEdge", () => {
     expect(harness.edge.open()).toBe(0);
   });
 
-  test("without a name the edge writes no log line", async () => {
+  test("without a name the edge writes only the failure line, as sse", async () => {
     const lines = captureLog();
     const harness = setup();
     const reader = await harness.open();
     harness.subject.error(new Error("boom"));
     await reader.read();
-    expect(lines).toEqual([]);
+    expect(lines).toEqual(["[sse] stream failed: boom"]);
   });
 });

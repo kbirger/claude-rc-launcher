@@ -1,3 +1,4 @@
+import { throwError } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
 import { describe, expect, test } from "bun:test";
 import { whileWatched } from "../../src/shared/whileWatched";
@@ -46,6 +47,16 @@ describe("whileWatched", () => {
       const source = hot("--x--|");
       expectObservable(source.pipe(whileWatched<string>(beats))).toBe("--x--|");
       expectSubscriptions(beats.subscriptions).toBe("^----!");
+    });
+  });
+
+  test("an error of the beats at subscribe time ends the stream before it subscribes to the source", () => {
+    scheduler().run(({ cold, expectObservable, expectSubscriptions }) => {
+      // A marble error comes on a frame of the scheduler. throwError errors during the subscribe call itself.
+      const beats = throwError(() => "error");
+      const source = cold("--x--y");
+      expectObservable(source.pipe(whileWatched<string>(beats))).toBe("#");
+      expectSubscriptions(source.subscriptions).toBe([]);
     });
   });
 });

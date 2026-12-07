@@ -16,7 +16,7 @@ export interface SseMessage {
 }
 
 export interface SseEdgeOptions {
-  /** The log name. Without it the edge writes no log lines. */
+  /** The log name. Without it the edge writes only the failure line of a source error, as `[sse]`. */
   name?: string;
   keepaliveMs?: number;
   scheduler?: SchedulerLike;
@@ -78,7 +78,7 @@ export class SseEdge {
             void stream.writeSSE({ event, data: JSON.stringify(data) }).catch(() => {});
           },
           error: (error: unknown) => {
-            this.log(`stream failed: ${error instanceof Error ? error.message : String(error)}`);
+            this.logFailure(error);
             close();
           },
           complete: close,
@@ -108,5 +108,11 @@ export class SseEdge {
   private log(line: string): void {
     if (this.options.name === undefined) return;
     console.log(`[${this.options.name}] ${line}`);
+  }
+
+  /** The failure line goes out also without a name, so that a source error is never silent. */
+  private logFailure(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    console.log(`[${this.options.name ?? "sse"}] stream failed: ${message}`);
   }
 }

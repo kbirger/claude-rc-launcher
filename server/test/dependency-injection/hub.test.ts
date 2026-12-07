@@ -315,6 +315,10 @@ test("hub stop() leaves no timer", async () => {
 
     const parts = assembleHub(loaded, { userAuth: { middleware: pass } });
     await parts.lifecycle.start();
+    const beforeHubStream = timers.pending();
+    readers.push(await openStream(parts.app, "/api/events"));
+    // The keepalive of the hub stream runs on the fake clock too.
+    expect(timers.pending()).toBe(beforeHubStream + 1);
     const tree = "host=local&instance=0123456789ab&session=11111111-2222-3333-4444-555555555555";
     for (const url of ["/api/sessions/events", "/api/instances/events", `/api/process-trees/events?${tree}`])
       readers.push(await openStream(parts.app, url));

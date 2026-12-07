@@ -7,6 +7,8 @@ import type { Presence } from "../shared/presence";
 import { snapshotThenChanges } from "../shared/snapshotThenChanges";
 import { SseEdge } from "../shared/SseEdge";
 import type { SseMessage } from "../shared/SseEdge";
+import type { Timers } from "../shared/timers";
+import { TimersScheduler, realScheduler } from "../shared/TimersScheduler";
 import type { UpdateLog } from "./UpdateLog";
 import type { UpdateRecord } from "./UpdateRecord";
 
@@ -20,6 +22,8 @@ export interface HubEventSources {
   presence?: { list(): Presence[] } | undefined;
   bus: Pick<HubBus, "on">;
   keepaliveMs?: number | undefined;
+  /** The timers of the keepalive. Default: real timers. */
+  timers?: Timers | undefined;
 }
 
 /**
@@ -31,7 +35,8 @@ export class HubEventsService {
   private readonly source: Observable<SseMessage>;
 
   constructor(private readonly sources: HubEventSources) {
-    this.edge = new SseEdge({ name: "events", keepaliveMs: sources.keepaliveMs });
+    const scheduler = sources.timers ? new TimersScheduler(sources.timers) : realScheduler;
+    this.edge = new SseEdge({ name: "events", keepaliveMs: sources.keepaliveMs, scheduler });
     this.source = snapshotThenChanges(() => [{ event: "snapshot", data: this.snapshot() }], this.changes());
   }
 

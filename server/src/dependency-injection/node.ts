@@ -213,7 +213,13 @@ function nodeLifecycle(parts: Started): NodeLifecycle {
           events?.stop();
         },
       },
-      bus: { stop: () => void sshStopped.then(closeBus, closeBus) },
+      bus: {
+        stop: () =>
+          void sshStopped.then(closeBus, (error: unknown) => {
+            console.error(`ssh stop failed: ${error instanceof Error ? error.message : String(error)}`);
+            closeBus();
+          }),
+      },
     },
     startOrder: ["sessionIndex", "instanceFeed", "ssh", "daemonRefresh"],
     stopOrder: ["processWatches", "instanceFeed", "sessionIndex", "ssh", "streamState", "bus"],
