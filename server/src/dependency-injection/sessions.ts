@@ -13,7 +13,8 @@ import { SessionMemory } from "../sessions/SessionMemory";
 import { defaultTranscriptFs } from "../sessions/transcriptfs";
 import { WatchFlag } from "../sessions/WatchFlag";
 import { PollSource } from "../shared/PollSource";
-import type { ChangeSource, Timers } from "../shared/PollSource";
+import type { ChangeSource } from "../shared/PollSource";
+import type { Timers } from "../shared/timers";
 import { replaced } from "./replace";
 
 /** The helpers of the catalog and the poll source of the index, which a test can replace. */

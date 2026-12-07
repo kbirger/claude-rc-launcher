@@ -1,9 +1,9 @@
 import type { HostClient, HubBus } from "../../hosts";
 import { logToken } from "../../roles";
 import { LOCAL_HOST } from "../../shared/hostid";
-import { realTimers } from "../../shared/PollSource";
-import type { Timers } from "../../shared/PollSource";
 import { isObject } from "../../shared/requests";
+import { realTimers } from "../../shared/timers";
+import type { Timers } from "../../shared/timers";
 import { NO_WAITING_REQUEST } from "../constants";
 import { namesOtherKeyFile, needsSshdCheck } from "../keyfile";
 import { formatCommand, validSources } from "../provisioner";

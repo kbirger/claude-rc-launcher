@@ -10,8 +10,9 @@ import type { BeatLoop, HostList } from "../sessions";
 import { createBeatLoop } from "../sessions/beat";
 import { WatchFlag } from "../sessions/WatchFlag";
 import { PollSource } from "../shared/PollSource";
-import type { ChangeSource, Timers } from "../shared/PollSource";
+import type { ChangeSource } from "../shared/PollSource";
 import type { Presence } from "../shared/presence";
+import type { Timers } from "../shared/timers";
 import { replaced } from "./replace";
 
 /** The poll source of an instance list: the same short time for both active scopes. */

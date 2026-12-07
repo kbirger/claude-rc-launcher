@@ -4,8 +4,9 @@
  */
 import type { NodeEventSink } from "../hosts";
 import { memoryMoved } from "../shared/memorystep";
-import { realTimers } from "../shared/PollSource";
-import type { ChangeSource, Timers, Trigger } from "../shared/PollSource";
+import type { ChangeSource, Trigger } from "../shared/PollSource";
+import { realTimers } from "../shared/timers";
+import type { Timers } from "../shared/timers";
 import { listWithMemory } from "./memorylist";
 import type { BackgroundLookup } from "./memorylist";
 import type { Instance, Instances } from "./types";

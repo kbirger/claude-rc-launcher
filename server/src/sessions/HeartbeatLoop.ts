@@ -1,7 +1,7 @@
 import type { HubBus } from "../hosts";
-import { realTimers } from "../shared/PollSource";
-import type { Timers } from "../shared/PollSource";
 import type { Presence } from "../shared/presence";
+import { realTimers } from "../shared/timers";
+import type { Timers } from "../shared/timers";
 import type { HostList } from "./hostlist";
 
 export const BEAT_MS = 20_000;

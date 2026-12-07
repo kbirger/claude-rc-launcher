@@ -1,5 +1,6 @@
-import { realTimers } from "../shared/PollSource";
-import type { Timers, Trigger } from "../shared/PollSource";
+import type { Trigger } from "../shared/PollSource";
+import { realTimers } from "../shared/timers";
+import type { Timers } from "../shared/timers";
 
 /** A node stays active this long after the last heartbeat. */
 export const WATCH_WINDOW_MS = 60_000;

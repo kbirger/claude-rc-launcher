@@ -2,9 +2,9 @@
 // the host go to the listeners.
 import type { HubBus } from "../hosts";
 import { LOCAL_HOST } from "../shared/hostid";
-import { realTimers } from "../shared/PollSource";
-import type { Timers } from "../shared/PollSource";
 import type { Presence } from "../shared/presence";
+import { realTimers } from "../shared/timers";
+import type { Timers } from "../shared/timers";
 import type { ProcessesPayload, ProcessWatches, TreeState } from "./ProcessWatches";
 import type { ProcessNode } from "./treecap";
 

@@ -60,6 +60,12 @@ const OTHER_PATH_FAMILIES = {
   selector: "MemberExpression[computed=false][property.name=/^(win32|posix)$/]:not([object.name='path'])",
   message: PATH_MESSAGE,
 };
+// A timer or interval without a scheduler runs on the default RxJS scheduler, which the fake timers of a test cannot
+// move. Every one in server/src gets a scheduler argument.
+const TIMER_WITHOUT_SCHEDULER = {
+  selector: "CallExpression[callee.name=/^(timer|interval)$/][arguments.length<2]",
+  message: "Pass a scheduler: realScheduler from shared/TimersScheduler.ts, or one that the caller gives.",
+};
 
 // The builders of real parts and the real runners. A test that imports one can reach the machine, so tests use
 // testDriver and fake parts. The rule sees a static import only, not an import() call.
@@ -151,13 +157,13 @@ export default tseslint.config(
   { files: ["server/src/**/*.ts"], rules: { "server-layout/imports": "error" } },
   // Platform rules (g) and (h). no-restricted-properties and no-restricted-imports carry both, and a later block
   // replaces the options of an earlier one, so each block below lists all the entries that stay restricted for its
-  // files. no-restricted-syntax carries rule (h) only.
+  // files. no-restricted-syntax carries rule (h) and the timer rule.
   {
     files: ["server/src/**/*.ts"],
     rules: {
       "no-restricted-properties": ["error", ...READ_PLATFORM, ...PATH_FAMILIES],
       "no-restricted-imports": ["error", { paths: [...PLATFORM_IMPORTS, ...PATH_IMPORTS] }],
-      "no-restricted-syntax": ["error", OTHER_PATH_FAMILIES],
+      "no-restricted-syntax": ["error", OTHER_PATH_FAMILIES, TIMER_WITHOUT_SCHEDULER],
     },
   },
   // The composition root picks the wiring for the platform, and HostPlatform.ts is the one shared reader of the
@@ -175,13 +181,17 @@ export default tseslint.config(
     rules: {
       "no-restricted-properties": ["error", ...READ_PLATFORM],
       "no-restricted-imports": ["error", { paths: PLATFORM_IMPORTS }],
-      "no-restricted-syntax": "off",
+      "no-restricted-syntax": ["error", TIMER_WITHOUT_SCHEDULER],
     },
   },
   // platform/ holds the code of one operating system each. It may read the platform and use the path families.
   {
     files: ["server/src/platform/**/*.ts"],
-    rules: { "no-restricted-properties": "off", "no-restricted-imports": "off", "no-restricted-syntax": "off" },
+    rules: {
+      "no-restricted-properties": "off",
+      "no-restricted-imports": "off",
+      "no-restricted-syntax": ["error", TIMER_WITHOUT_SCHEDULER],
+    },
   },
   // Route files only delegate. A warning for now: package.json caps the number of warnings.
   {
