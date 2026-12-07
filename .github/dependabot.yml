@@ -12,7 +12,7 @@ updates:
     open-pull-requests-limit: 10
 
   - package-ecosystem: "gomod"
-    directory: "/"
+    directory: "elevate/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
