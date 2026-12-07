@@ -4,7 +4,8 @@
  * work fast only while somebody looks.
  */
 import type { Context } from "hono";
-import { Observable, concat, defer, finalize, map, of } from "rxjs";
+import { Observable, defer, finalize, map } from "rxjs";
+import { snapshotThenChanges } from "./snapshotThenChanges";
 import { SseEdge } from "./SseEdge";
 import type { SseMessage } from "./SseEdge";
 import type { Timers } from "./timers";
@@ -56,7 +57,7 @@ export class StoreStream<Part> {
 
     return defer(() => {
       viewers.opened();
-      return concat(of({ event: "snapshot", data: store.answer() }), changes);
+      return snapshotThenChanges(() => [{ event: "snapshot", data: store.answer() }], changes);
     }).pipe(
       finalize(() => {
         viewers.closed();

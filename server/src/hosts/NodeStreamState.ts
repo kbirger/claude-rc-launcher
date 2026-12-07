@@ -2,8 +2,9 @@ import type { Subscription } from "rxjs";
 import type { InstancesEvent, InstancesPayload } from "../instances";
 import type { ProcessesEvent, SessionsEvent, SessionsPayload } from "../sessions";
 import type { TopicMessage } from "../shared/MessageBus";
+import { VERSION } from "../shared/version";
 import type { StepName, UpdateHooks } from "../updates";
-import type { NodeBus, NodeTopics } from "./nodeTopics";
+import type { NodeBus, NodeSnapshot, NodeTopics } from "./nodeTopics";
 
 export type NodeEvent =
   | { type: "step"; step: StepName; to?: string; client?: string; detail?: string }
@@ -102,6 +103,11 @@ export class NodeStreamState {
     } else if (this.current) {
       this.current = { ...this.current, step: stepEvent.step, to: stepEvent.to ?? this.current.to };
     }
+  }
+
+  /** The first event of a new hub connection, as the state is now. */
+  snapshot(): NodeSnapshot {
+    return { version: VERSION, update: this.snapshotUpdate(), sessions: this.sessions, instances: this.instances };
   }
 
   snapshotUpdate(): { step: StepName; to?: string; startedAt: string } | null {
