@@ -1,5 +1,5 @@
 import type { HubBus } from "../hosts";
-import type { BeatLoop } from "../sessions";
+import type { NodeHeartbeat } from "../sessions";
 import type { Trigger } from "../shared/PollSource";
 import type { InstancesPayload } from "./InstanceIndex";
 import type { InstancesStore } from "./InstancesStore";
@@ -14,11 +14,11 @@ export type FeedStore = Pick<InstancesStore, "set" | "stop" | "answer">;
  */
 export class HubInstanceFeed {
   readonly store: FeedStore;
-  /** Each open browser stream is one viewer. */
-  readonly viewers: BeatLoop;
+  /** Each open browser stream goes through `viewers.watched`: one viewer. */
+  readonly viewers: Pick<NodeHeartbeat, "watched" | "stop">;
   private readonly index: FeedIndex;
 
-  constructor(options: { store: FeedStore; index: FeedIndex; viewers: BeatLoop }) {
+  constructor(options: { store: FeedStore; index: FeedIndex; viewers: Pick<NodeHeartbeat, "watched" | "stop"> }) {
     this.store = options.store;
     this.index = options.index;
     this.viewers = options.viewers;

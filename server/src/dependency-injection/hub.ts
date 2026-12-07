@@ -25,8 +25,7 @@ import { BackgroundSessions } from "../sessions";
 import type { BackgroundPlatform, ProcessReader } from "../sessions";
 import { processTreeRoute } from "../sessions/api/handlers/processtree";
 import { sessionsStream } from "../sessions/api/handlers/stream";
-import { createBeatLoop } from "../sessions/beat";
-import type { BeatLoop } from "../sessions/beat";
+import { NodeHeartbeat } from "../sessions/NodeHeartbeat";
 import { ProcessTreeHub } from "../sessions/ProcessTreeHub";
 import { SessionsStore } from "../sessions/SessionsStore";
 import { LOCAL_HOST } from "../shared/hostid";
@@ -34,6 +33,7 @@ import { Lifecycle } from "../shared/Lifecycle";
 import { MessageBus } from "../shared/MessageBus";
 import type { Presence } from "../shared/presence";
 import type { Timers } from "../shared/timers";
+import { TimersScheduler } from "../shared/TimersScheduler";
 import type { NodeSshOptions } from "../ssh/node/types";
 import { NodeService } from "../updates/NodeService";
 import { loadWebFiles } from "../web/files";
@@ -125,7 +125,8 @@ export interface HubParts extends AuthParts, PushParts, UpdatesParts, SessionsPa
   /** The one reader of the background sessions, shared by the feed and the routes. */
   background: BackgroundSessions;
   instanceFeed: HubInstanceFeed;
-  beatLoop: BeatLoop;
+  /** The beat of the nodes while a sessions stream is open. */
+  beatLoop: Pick<NodeHeartbeat, "watched" | "stop">;
   /** The process trees that browsers watch. */
   processTrees: ProcessTreeHub;
   hubSsh: HubSsh | undefined;
@@ -254,9 +255,11 @@ function listParts(
     }),
   );
   // Built here, so that stop() can end it: a stream still open at stop keeps it running.
-  const timers = deps.watchTimers ? { timers: deps.watchTimers } : {};
-  const beatLoop = replaced(replace, "beatLoop", () =>
-    createBeatLoop({ registry: hosts, presence: seen, bus, local: sessions.sessionWatch, ...timers }),
+  const scheduler = deps.watchTimers ? { scheduler: new TimersScheduler(deps.watchTimers) } : {};
+  const beatLoop = replaced(
+    replace,
+    "beatLoop",
+    () => new NodeHeartbeat({ registry: hosts, presence: seen, bus, local: sessions.sessionWatch, ...scheduler }),
   );
 
   const processTrees = treeHub(loaded, { presence: seen, bus, local: sessions.processWatches }, replace);
@@ -505,8 +508,8 @@ function hubApp(loaded: LoadedHub, parts: Assembled): Hono {
     forwarding: hubForwarding(loaded, parts),
     hostAdmin: cli && hostAdminRouter({ registry: hosts, makeClient: cli.makeClient }),
     // While a sessions stream is open, the beat loop tells every node, and the local index, that somebody watches.
-    sessionsEvents: sessionsStream({ store: sessions, viewers: beatLoop, ...keepalive }),
-    instancesEvents: instancesEvents({ store: instances, viewers: instanceFeed.viewers, ...keepalive }),
+    sessionsEvents: sessionsStream({ store: sessions, watched: beatLoop.watched, ...keepalive }),
+    instancesEvents: instancesEvents({ store: instances, watched: instanceFeed.viewers.watched, ...keepalive }),
     ssh: hubSsh && sshHubRouter({ ssh: hubSsh, registry: hosts, user: userNameOf }),
     sudo: parts.hubSudo?.service,
     processTreeEvents: processTreeRoute({ trees: parts.processTrees, hosts, ...keepalive }),

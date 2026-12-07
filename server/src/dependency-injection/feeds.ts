@@ -6,13 +6,14 @@ import { INSTANCE_ACTIVE_MS, INSTANCE_PASSIVE_MS, InstanceIndex } from "../insta
 import { InstancesStore } from "../instances/InstancesStore";
 import type { BackgroundLookup } from "../instances/memorylist";
 import { NodeInstanceFeed } from "../instances/NodeInstanceFeed";
-import type { BeatLoop, HostList } from "../sessions";
-import { createBeatLoop } from "../sessions/beat";
+import type { HostList } from "../sessions";
+import { NodeHeartbeat } from "../sessions/NodeHeartbeat";
 import { WatchFlag } from "../sessions/WatchFlag";
 import { PollSource } from "../shared/PollSource";
 import type { ChangeSource } from "../shared/PollSource";
 import type { Presence } from "../shared/presence";
 import type { Timers } from "../shared/timers";
+import { TimersScheduler } from "../shared/TimersScheduler";
 import { replaced } from "./replace";
 
 /** The poll source of an instance list: the same short time for both active scopes. */
@@ -52,7 +53,7 @@ export interface HubFeedDeps extends IndexDeps {
   registry: HostList;
   presence: { list(): Presence[] };
   /** Gives the changes of the registry and of the presence, and gets the changes of the store. */
-  bus: Pick<HubBus, "subscribe" | "publish">;
+  bus: Pick<HubBus, "subscribe" | "publish" | "on">;
   /** Where the list of the hub's own instances goes: the hub bus, as the host `local`. */
   sink: NodeEventSink;
   timers?: Timers;
@@ -60,7 +61,7 @@ export interface HubFeedDeps extends IndexDeps {
 
 export interface HubFeedParts extends FeedParts {
   feedStore: ConstructorParameters<typeof HubInstanceFeed>[0]["store"];
-  feedViewers: BeatLoop;
+  feedViewers: HubInstanceFeed["viewers"];
 }
 
 /** The instance feed of a hub. It is not started. */
@@ -69,15 +70,18 @@ export function hubInstanceFeed(deps: HubFeedDeps, replace: Partial<HubFeedParts
   const timers = deps.timers ? { timers: deps.timers } : {};
   const index = indexFor(deps, replace);
   const store = replaced(replace, "feedStore", () => new InstancesStore({ localName, registry, presence, bus }));
-  const viewers = replaced(replace, "feedViewers", () =>
-    createBeatLoop({
-      registry,
-      presence,
-      bus,
-      local: new WatchFlag({ target: index, ...timers }),
-      path: "/api/instance-watch",
-      ...timers,
-    }),
+  const viewers = replaced(
+    replace,
+    "feedViewers",
+    () =>
+      new NodeHeartbeat({
+        registry,
+        presence,
+        bus,
+        local: new WatchFlag({ target: index, ...timers }),
+        path: "/api/instance-watch",
+        ...(deps.timers ? { scheduler: new TimersScheduler(deps.timers) } : {}),
+      }),
   );
 
   return new HubInstanceFeed({ store, index, viewers });

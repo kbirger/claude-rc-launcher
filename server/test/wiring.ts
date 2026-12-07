@@ -29,7 +29,6 @@ import type { BackgroundPlatform } from "../src/sessions";
 import { permissionsApi } from "../src/sessions/api/permissions";
 import type { PermissionsApiDeps } from "../src/sessions/api/permissions";
 import { sessionApi } from "../src/sessions/api/session";
-import type { BeatLoop } from "../src/sessions/beat";
 import { NameMemory } from "../src/sessions/NameMemory";
 import { RuleEditor } from "../src/sessions/RuleEditor";
 import type { RuleEditorDeps } from "../src/sessions/RuleEditor";
@@ -245,7 +244,7 @@ export interface HubAppDeps {
   backgroundPlatform?: BackgroundPlatform;
   sshUsable: () => Promise<boolean>;
   watchTimers?: Timers;
-  beatLoop?: BeatLoop;
+  beatLoop?: HubParts["beatLoop"];
   push?: PushService;
   ssh?: { service: SshService; keys: SshKeyStore; targets: TargetStore; grants: GrantStore; local?: boolean };
   sudo?: SudoService;

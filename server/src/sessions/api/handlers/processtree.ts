@@ -1,6 +1,7 @@
 // `GET /process-trees/events`: the browser stream of the process tree of one session. Each event is a `tree` event.
 import type { Context } from "hono";
-import { Observable } from "rxjs";
+import { map } from "rxjs";
+import type { Observable } from "rxjs";
 import { HOST_ID_RE, LOCAL_HOST } from "../../../shared/hostid";
 import { SseEdge } from "../../../shared/SseEdge";
 import type { SseMessage } from "../../../shared/SseEdge";
@@ -33,11 +34,7 @@ function badIdOf({ host, instance, session }: TreeKey): string | undefined {
 
 /** The updates of the tree of one key, each as a `tree` message. The end of the subscription releases the watch. */
 function treeSource(trees: ProcessTreeRouteOptions["trees"], key: TreeKey): Observable<SseMessage> {
-  return new Observable<SseMessage>((subscriber) =>
-    trees.watch(key, (update) => {
-      subscriber.next({ event: "tree", data: update });
-    }),
-  );
+  return trees.watch(key).pipe(map((update): SseMessage => ({ event: "tree", data: update })));
 }
 
 export function processTreeRoute(options: ProcessTreeRouteOptions) {

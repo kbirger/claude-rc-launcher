@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { Subject } from "rxjs";
+import { Subject, defer, finalize } from "rxjs";
 import { expect, test } from "bun:test";
 import { instancesEvents } from "../../../src/instances/api/handlers/events";
 import type { InstanceStoreChange } from "../../../src/instances/InstancesStore";
@@ -17,14 +17,15 @@ test("the stream sends a snapshot, then a host event, and releases the viewer at
     "/",
     instancesEvents({
       store: { answer: () => ({ hosts: [] }), changes },
-      viewers: {
-        opened: () => {
+      watched: (source) =>
+        defer(() => {
           viewers.open++;
-        },
-        closed: () => {
-          viewers.open--;
-        },
-      },
+          return source;
+        }).pipe(
+          finalize(() => {
+            viewers.open--;
+          }),
+        ),
     }),
   );
   const res = await app.request("/");
