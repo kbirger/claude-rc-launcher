@@ -278,3 +278,29 @@ Files:
 - [ ] Step 3: Run `grep -rn "setInterval\|setTimeout(" server/src`. Each hit is in `shared/timers.ts`, `NodeClock.ts`, `stopServer` or a platform file, or it has a comment with its reason.
 - [ ] Step 4: Run the whole suite and both builds: `bun run build` and `bun run build:win`.
 - [ ] Step 5: Commit: `test(server): stop leaves no timer`.
+
+---
+
+## Follow-up after Phase 2: shared wire types (own PR, own plan)
+
+This work is not part of Phase 2. It starts after the Phase 2 PR merges, because it moves types that Tasks 3 and 4 edit. The owner chose this order on 2026-12-07.
+
+The problem: the web UI keeps its own copies of the wire types in each `web/src/lib/features/*/api.ts`. Nothing imports the server types, and no test compares the copies. The stream code reads each event as `JSON.parse(data) as HostPart`. A renamed or retyped field on the server therefore compiles on both sides and fails only on the page. The CLI does not have this problem, because it imports from `server/src`.
+
+The goal: one definition of each wire type, imported by the server and by the web. The web imports with `import type` only, so no server code reaches the browser bundle.
+
+Scope of the first PR: the types of the four browser streams.
+
+- `/api/sessions/events`: `AllSessions`, `HostPart` and the row types.
+- `/api/instances/events`: the instance answer and its host part.
+- `/api/events`: the snapshot and the `update`, `log` and `presence` events.
+- `/api/process-trees/events`: `TreeUpdate`.
+
+The REST answer types follow in later PRs, one feature at a time.
+
+Points for its plan to decide:
+
+- Where the types live. A folder that server code imports must follow `server/CLAUDE.md`. A folder at the repository root, next to `server/` and `web/`, avoids that, but it needs its own lint rules. Either way the folder holds types only and imports nothing outside itself. The types move into it, and the server imports them from there. The folder must not re-export server types, because the web check would then read server files that need the Bun types.
+- How the web reaches the folder: a path alias in `web/tsconfig.json`, and a rule in `web/src/lib/boundaries.test.ts` or the web lint that allows only `import type` from it.
+- Whether the browser keeps its runtime shape checks. The shared types catch drift at build time. The checks still guard against an older hub during an update.
+- The gate: `bun run typecheck` and `bun run --cwd web check` pass. As a hand check in the PR, rename one field in the shared folder and make sure that both checks then fail.
