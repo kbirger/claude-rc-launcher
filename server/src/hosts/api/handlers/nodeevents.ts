@@ -1,31 +1,28 @@
 // `GET /events` of a node: the stream that each hub holds open.
 import type { Context } from "hono";
-import { concat, defer, finalize, from, map } from "rxjs";
+import { defer, finalize, map } from "rxjs";
 import type { Observable } from "rxjs";
+import { snapshotThenChanges } from "../../../shared/snapshotThenChanges";
 import { SseEdge } from "../../../shared/SseEdge";
 import type { SseMessage } from "../../../shared/SseEdge";
-import { VERSION } from "../../../shared/version";
 import type { NodeStreamState } from "../../NodeStreamState";
 
 /** A node accepts at most this many open event connections. */
 const MAX_EVENT_CONNECTIONS = 8;
 
 export interface NodeEventsOptions {
-  events: NodeStreamState;
+  events: Pick<NodeStreamState, "bus" | "snapshot" | "lines">;
   keepaliveMs?: number;
   /** Called at each open. The returned function runs when the stream closes. */
   hubStream?: () => () => void;
 }
 
 /** The snapshot and the kept lines, as the state is now. */
-function firstMessages(events: NodeStreamState): SseMessage[] {
-  const snapshot = {
-    version: VERSION,
-    update: events.snapshotUpdate(),
-    sessions: events.latestSessions(),
-    instances: events.latestInstances(),
-  };
-  return [{ event: "snapshot", data: snapshot }, ...events.lines().map((line) => ({ event: "log", data: line }))];
+function firstMessages(events: NodeEventsOptions["events"]): SseMessage[] {
+  return [
+    { event: "snapshot", data: events.snapshot() },
+    ...events.lines().map((line) => ({ event: "log", data: line })),
+  ];
 }
 
 /**
@@ -34,12 +31,13 @@ function firstMessages(events: NodeStreamState): SseMessage[] {
  */
 function nodeSource(options: NodeEventsOptions): Observable<SseMessage> {
   const { events, hubStream } = options;
-  const all = events.bus.all().pipe(map((message): SseMessage => ({ event: message.name, data: message.value })));
+  const changes = events.bus.all().pipe(map((message): SseMessage => ({ event: message.name, data: message.value })));
 
   return defer(() => {
     // Only a hub reads this stream. A sudo request that it carried ends when it closes (SudoBroker.hubStream).
     const endHubStream = hubStream?.() ?? (() => {});
-    return concat(from(firstMessages(events)), all).pipe(finalize(endHubStream));
+    // The snapshot is read at subscribe time, inside the pipe: a throw there is an error, and `finalize` still runs.
+    return snapshotThenChanges(() => firstMessages(events), changes).pipe(finalize(endHubStream));
   });
 }
 

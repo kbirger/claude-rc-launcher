@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { NodeStreamState } from "../../src/hosts/NodeStreamState";
 import type { NodeEvent } from "../../src/hosts/NodeStreamState";
+import type { InstancesPayload } from "../../src/instances";
 import type { SessionsPayload } from "../../src/sessions";
+import { VERSION } from "../../src/shared/version";
 import { newNodeBus, onNodeEvent, publishNodeEvent } from "../nodebus";
 
 const fixed = () => new Date("2026-11-10T10:00:00.000Z");
@@ -128,5 +130,20 @@ describe("NodeStreamState", () => {
     ev.stop();
     bus.publish("sessions", payload);
     expect(ev.latestSessions()).toBeNull();
+  });
+
+  test("snapshot() holds the version, the update and the last lists", () => {
+    const { bus, ev } = made();
+    expect(ev.snapshot()).toEqual({ version: VERSION, update: null, sessions: null, instances: null });
+    const instances: InstancesPayload = { scannedAt: "t", instances: [] };
+    publishNodeEvent(bus, { type: "step", step: "downloading", to: "1.2.3" });
+    bus.publish("sessions", payload);
+    bus.publish("instances", instances);
+    expect(ev.snapshot()).toEqual({
+      version: VERSION,
+      update: { step: "downloading", to: "1.2.3", startedAt: "2026-11-10T10:00:00.000Z" },
+      sessions: payload,
+      instances,
+    });
   });
 });

@@ -9,13 +9,16 @@ import type { HubBus } from "./hubTopics";
 import type { NodeClock } from "./NodeClock";
 import type { NodeLogMirror } from "./NodeLogMirror";
 import { publishMessage } from "./nodeTopics";
-import type { NodeEventSink, NodeTopics } from "./nodeTopics";
+import type { NodeEventSink, NodeSnapshot, NodeTopics } from "./nodeTopics";
 import type { PresenceDetail } from "./PresenceBoard";
 import type { RestartWindow } from "./RestartWindow";
 
 const MAX_VERSION = 64;
 
 type EventHandler = (data: string, event: string) => void;
+
+/** A parsed snapshot of a node. It comes from another machine, so each field is checked before use. */
+type SnapshotFields = { [Field in keyof NodeSnapshot]?: unknown };
 
 export interface StreamEventRouterDeps {
   host: string;
@@ -117,7 +120,7 @@ export class StreamEventRouter {
   }
 
   private onSnapshot(data: string): void {
-    const snapshot = parse(data);
+    const snapshot: SnapshotFields | undefined = parse(data);
     if (!snapshot) throw new HostError(this.deps.host, "bad response");
     const update = updateOf(snapshot.update);
     this.deps.mirror.onSnapshot(update.startedAt);
@@ -129,7 +132,7 @@ export class StreamEventRouter {
   }
 
   // A node of this version sends the field, with null before its first scan. An older node does not send it.
-  private reportSnapshotInstances(snapshot: Record<string, unknown>): void {
+  private reportSnapshotInstances(snapshot: SnapshotFields): void {
     if ("instances" in snapshot) this.reportInstances(snapshot.instances);
     else this.deps.bus.publish("node.instances", { host: this.deps.host, value: undefined });
   }

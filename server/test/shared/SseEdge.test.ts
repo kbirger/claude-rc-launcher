@@ -114,7 +114,7 @@ describe("SseEdge", () => {
     const reader = await harness.open();
     await reader.cancel();
     await tick();
-    expect(harness.counts.tornDown).toBe(harness.counts.subscribed);
+    expect(harness.counts).toEqual({ subscribed: 1, tornDown: 1 });
     expect(harness.timers.pending()).toBe(0);
     expect(harness.edge.open()).toBe(0);
     expect(lines).toHaveLength(2);
@@ -140,9 +140,11 @@ describe("SseEdge", () => {
   test("the stream over maxOpen is 429", async () => {
     const harness = setup({ maxOpen: 1 });
     const first = await harness.open();
+    expect(harness.edge.open()).toBe(1);
     const second = await harness.app.request("/a");
     expect(second.status).toBe(429);
     expect(await second.json()).toEqual({ error: "too many event connections" });
+    expect(harness.edge.open()).toBe(1);
     await first.cancel();
   });
 

@@ -1,8 +1,10 @@
 import type { Context } from "hono";
-import { Observable, concat, defer, merge, of } from "rxjs";
+import { map, merge } from "rxjs";
+import type { Observable } from "rxjs";
 import type { HubBus, HubTopics } from "../hosts";
 import type { TopicName } from "../shared/MessageBus";
 import type { Presence } from "../shared/presence";
+import { snapshotThenChanges } from "../shared/snapshotThenChanges";
 import { SseEdge } from "../shared/SseEdge";
 import type { SseMessage } from "../shared/SseEdge";
 import type { UpdateLog } from "./UpdateLog";
@@ -16,7 +18,7 @@ export interface HubEventSources {
   record: Pick<UpdateRecord, "list">;
   updateLog?: Pick<UpdateLog, "all"> | undefined;
   presence?: { list(): Presence[] } | undefined;
-  bus: Pick<HubBus, "subscribe">;
+  bus: Pick<HubBus, "on">;
   keepaliveMs?: number | undefined;
 }
 
@@ -30,7 +32,7 @@ export class HubEventsService {
 
   constructor(private readonly sources: HubEventSources) {
     this.edge = new SseEdge({ name: "events", keepaliveMs: sources.keepaliveMs });
-    this.source = defer(() => concat(of({ event: "snapshot", data: this.snapshot() }), this.changes()));
+    this.source = snapshotThenChanges(() => [{ event: "snapshot", data: this.snapshot() }], this.changes());
   }
 
   /** Serves one stream until the client goes. The subscriptions and the keepalive end with it. */
@@ -52,12 +54,8 @@ export class HubEventsService {
     );
   }
 
-  /** One topic of the bus as SSE messages. The end of the subscription ends the bus subscription. */
+  /** One topic of the bus as SSE messages. */
   private topic(name: TopicName<HubTopics>, event: string): Observable<SseMessage> {
-    return new Observable<SseMessage>((subscriber) =>
-      this.sources.bus.subscribe(name, (data) => {
-        subscriber.next({ event, data });
-      }),
-    );
+    return this.sources.bus.on(name).pipe(map((data): SseMessage => ({ event, data })));
   }
 }

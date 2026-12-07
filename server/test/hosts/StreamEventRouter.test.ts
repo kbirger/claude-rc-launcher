@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { asProcesses } from "../../src/hosts/eventPayloads";
 import type { HostValue, HubTopics } from "../../src/hosts/hubTopics";
+import { NodeStreamState } from "../../src/hosts/NodeStreamState";
 import { StreamEventRouter } from "../../src/hosts/StreamEventRouter";
-import type { ProcessesPayload } from "../../src/sessions";
+import type { InstancesPayload } from "../../src/instances";
+import type { ProcessesPayload, SessionsPayload } from "../../src/sessions";
 import { MessageBus } from "../../src/shared/MessageBus";
+import { newNodeBus } from "../nodebus";
 
 const node = { pid: 2, ppid: 1, name: "bun", target: "test", bytes: 5, total: 7 };
 const valid = {
@@ -95,6 +98,27 @@ describe("StreamEventRouter", () => {
     router.handle({ event: "snapshot", data: JSON.stringify({ version: "1.0.0", update: null }) });
 
     expect(seen).toEqual([{ host: "node-a", value: undefined }]);
+  });
+
+  test("a snapshot from NodeStreamState reaches the hub bus unchanged", () => {
+    const nodeBus = newNodeBus();
+    const state = new NodeStreamState(nodeBus);
+    const sessions: SessionsPayload = { scannedAt: "t1", available: true, sessions: [] };
+    const instances: InstancesPayload = { scannedAt: "t2", instances: [] };
+    nodeBus.publish("sessions", sessions);
+    nodeBus.publish("instances", instances);
+    const { bus, router } = routed();
+    const seen: Record<string, unknown> = {};
+    bus.subscribe("node.sessions", (value) => (seen.sessions = value));
+    bus.subscribe("node.instances", (value) => (seen.instances = value));
+
+    router.handle({ event: "snapshot", data: JSON.stringify(state.snapshot()) });
+
+    expect(seen).toEqual({
+      sessions: { host: "node-a", value: sessions },
+      instances: { host: "node-a", value: instances },
+    });
+    state.stop();
   });
 
   test("a sudo.request with all fields becomes node.sudo.request", () => {

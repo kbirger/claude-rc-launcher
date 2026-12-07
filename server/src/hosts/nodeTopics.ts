@@ -1,4 +1,7 @@
+import type { InstancesPayload } from "../instances";
+import type { SessionsPayload } from "../sessions";
 import type { MessageBus, TopicMessage, TopicName } from "../shared/MessageBus";
+import type { StepName } from "../updates";
 import type { NodeEvent } from "./NodeStreamState";
 
 /**
@@ -10,6 +13,20 @@ export type NodeTopics = { [Event in NodeEvent as Event["type"]]: Omit<Event, "t
 export type NodeTopicName = TopicName<NodeTopics>;
 
 export type NodeBus = MessageBus<NodeTopics>;
+
+/**
+ * The first event of the node stream (`GET /api/events`), named `snapshot`: the state that a new hub connection needs.
+ * The kept output lines follow it as `log` events.
+ */
+export interface NodeSnapshot {
+  version: string;
+  /** The running update, or null. Its output lines follow the snapshot as `log` events. */
+  update: { step: StepName; to?: string; startedAt: string } | null;
+  /** Null before the first scan. The same type as the data of the `sessions` event. */
+  sessions: SessionsPayload | null;
+  /** Null before the first scan. An old node leaves the field out. */
+  instances: InstancesPayload | null;
+}
 
 /** Where a producer of node events publishes: the bus of a node, or the hub bus for one host (`hostScoped`). */
 export interface NodeEventSink {
