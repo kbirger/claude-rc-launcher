@@ -181,23 +181,23 @@ export class SessionIndex {
 
   /**
    * Follows the heartbeats and polls, with a full scan at once. With no claudeHome it emits one unavailable event and
-   * does not poll. It still follows the heartbeats then, as the watch window did before the poll.
+   * neither polls nor follows the heartbeats.
    */
   start(): void {
     if (this.started) return;
     this.started = true;
+
+    if (!this.o.instances.claudeHome) {
+      this.emit({ type: "sessions", scannedAt: new Date(this.now()).toISOString(), available: false, sessions: [] });
+      return;
+    }
+
     const scheduler = this.o.scheduler ?? realScheduler;
     const active = watched(this.o.beats, WATCH_WINDOW_MS, scheduler).pipe(
       tap((isActive) => {
         this.active = isActive;
       }),
     );
-
-    if (!this.o.instances.claudeHome) {
-      this.emit({ type: "sessions", scannedAt: new Date(this.now()).toISOString(), available: false, sessions: [] });
-      this.polling = active.subscribe();
-      return;
-    }
 
     this.polling = pollTriggers(active, this.o.intervals ?? SESSION_POLL, scheduler)
       .pipe(startWith(ALL))

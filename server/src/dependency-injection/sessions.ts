@@ -72,7 +72,7 @@ export interface SessionsParts {
    * The heartbeat of a watcher of the sessions: it publishes `sessions.watch`, which the index reads. The index keeps
    * the watch window, so the stop does nothing.
    */
-  sessionWatch: { beat(): void; stop(): void };
+  sessionWatch: { beat(): void };
   /** The memory of the process trees, for the index and the watches. */
   sessionMemory: SessionMemory;
   /** The watches of single process trees. They do nothing until a beat. */
@@ -99,7 +99,7 @@ export function sessionsParts(
     return index;
   });
   const timers = watchTimers ? { timers: watchTimers } : {};
-  const sessionWatch = replaced(replace, "sessionWatch", () => ({ beat: deps.beat, stop: () => {} }));
+  const sessionWatch = replaced(replace, "sessionWatch", () => ({ beat: deps.beat }));
 
   const processWatches = replaced(
     replace,

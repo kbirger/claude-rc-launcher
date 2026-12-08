@@ -365,7 +365,6 @@ export interface HubLifecycleParts {
   beatLoop: { stop(): void };
   processTrees: { stop(): void };
   processWatches: { stop(): void };
-  sessionWatch: { stop(): void };
   sessionsStore: { stop(): void };
 }
 
@@ -390,7 +389,6 @@ const STOP_ORDER = [
   "processTrees",
   "processWatches",
   "instanceFeed",
-  "sessionWatch",
   "sessionIndex",
   "sessionsStore",
   "offBus",
@@ -438,7 +436,6 @@ export function hubLifecycle(parts: HubLifecycleParts) {
       beatLoop: stopOf(parts.beatLoop),
       processTrees: stopOf(parts.processTrees),
       processWatches: stopOf(parts.processWatches),
-      sessionWatch: stopOf(parts.sessionWatch),
       sessionsStore: stopOf(parts.sessionsStore),
     },
     startOrder: START_ORDER,

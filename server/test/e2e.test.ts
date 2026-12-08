@@ -632,8 +632,8 @@ describe("hub stop and the beat loop", () => {
       signal: abort.signal,
     });
     for await (const event of readSse(defined(response.body))) if (event.event === "snapshot") break;
-    // The open stream started the beat loop (20 s) and the local watch flag (60 s).
-    expect(timers.pending()).toBe(2);
+    // The open stream started the beat loop (20 s).
+    expect(timers.pending()).toBe(1);
     hub.stop();
     stopped = true;
     expect(timers.pending()).toBe(0);

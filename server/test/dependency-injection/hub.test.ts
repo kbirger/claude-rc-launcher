@@ -170,7 +170,6 @@ test("the hub stops its parts in the stated order", async () => {
     beatLoop: part("beatLoop"),
     processTrees: part("processTrees"),
     processWatches: part("processWatches"),
-    sessionWatch: part("sessionWatch"),
     sessionsStore: part("sessionsStore"),
   });
 
@@ -189,7 +188,6 @@ test("the hub stops its parts in the stated order", async () => {
     "processTrees",
     "processWatches",
     "instanceFeed",
-    "sessionWatch",
     "sessionIndex",
     "sessionsStore",
     "offBus",
