@@ -60,6 +60,12 @@ test("renders nothing for one host", () => {
   expect(trigger()).toBeNull();
 });
 
+test("the button text is at the left and the chevron at the right when the button is wide", () => {
+  show({});
+  expect(trigger()!.className).toContain("justify-between");
+  expect(trigger()!.className).not.toContain("justify-center");
+});
+
 test("the button has no value when nothing is selected", () => {
   show({});
   expect(trigger()!.textContent!.trim()).toBe("Nodes");
