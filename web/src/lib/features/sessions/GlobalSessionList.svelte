@@ -28,8 +28,21 @@
     toggleKey,
     writeKeys,
   } from "./instancefilter";
+  import {
+    filterCount,
+    matchesOptions,
+    readOptions,
+    sortRows,
+    writeOptions,
+    type ListOptions,
+    type SortKey,
+    type StatusKey,
+    type TypeKey,
+  } from "./listoptions";
   import ProcessTreeDialog from "./ProcessTreeDialog.svelte";
   import SessionCard from "./SessionCard.svelte";
+  import SessionFilterMenu from "./SessionFilterMenu.svelte";
+  import SessionSortMenu from "./SessionSortMenu.svelte";
   import { groupKey, groupSessions } from "./sessiongroups";
   import { sessionKey, sortSessions } from "./sessionorder";
   import { isFilterShortcut } from "../../shell/keys";
@@ -155,13 +168,30 @@
     writeKeys(GROUPS_KEY, closed);
   }
 
+  // The filter and sort menus. The choices are saved per tab, like the node and instance filters.
+  let listOptions = $state(readOptions());
+  function setOptions(next: ListOptions) {
+    listOptions = next;
+    writeOptions(next);
+  }
+  const toggleChoice = (part: "status" | "type", key: StatusKey | TypeKey) =>
+    setOptions({ ...listOptions, [part]: toggleKey(listOptions[part], key) });
+
   const shown = $derived(
-    sorted.filter(
-      (entry) => inInstances(active, groupKey(entry.host.id, entry.instance.id)) && globalMatches(entry, filter),
+    sortRows(
+      sorted.filter(
+        (entry) =>
+          inInstances(active, groupKey(entry.host.id, entry.instance.id)) &&
+          globalMatches(entry, filter) &&
+          matchesOptions(entry, listOptions),
+      ),
+      listOptions,
     ),
   );
   const groups = $derived(groupSessions(shown, hostOrder));
-  const narrowed = $derived(!!filter || active.length > 0);
+  // Without grouping the list is one grid, and the cards name their node and instance. One instance has no grouping.
+  const flat = $derived(!listOptions.grouped && !filtered);
+  const narrowed = $derived(!!filter || active.length > 0 || filterCount(listOptions) > 0);
   const showNodes = $derived(hosts.length > 1 && !filtered);
   const showInstances = $derived(instanceCount > 1);
   // A node that did not answer is named, so that a missing node is not mistaken for "no sessions". One instance names its own node only.
@@ -175,14 +205,14 @@
 <svelte:window {onkeydown} />
 
 <!-- The cards do not name the node and the instance: the group headings or the page heading do. -->
-{#snippet grid(rows: GlobalSession[])}
+{#snippet grid(rows: GlobalSession[], where: boolean)}
   <CardGrid>
     {#each rows as s (sessionKey(s))}
       <li class="min-w-0">
         <SessionCard
           session={s}
           {now}
-          where={false}
+          {where}
           {canWrite}
           selected={sessionKey(s) === selected}
           busy={running.includes(sessionKey(s))}
@@ -224,6 +254,16 @@
             onclear={() => saveInstances([])}
           />
         </div>{/if}
+      <SessionFilterMenu
+        options={listOptions}
+        ontoggle={toggleChoice}
+        onclear={() => setOptions({ ...listOptions, status: [], type: [] })}
+      />
+      <SessionSortMenu
+        options={listOptions}
+        onsort={(sort: SortKey) => setOptions({ ...listOptions, sort })}
+        ongroup={(grouped: boolean) => setOptions({ ...listOptions, grouped })}
+      />
       <div
         class={"relative min-w-0 " +
           (pane || !(showNodes || showInstances) ? "basis-full" : "basis-full sm:basis-0 sm:flex-1")}
@@ -270,9 +310,13 @@
   {#if !scoped.length}
     {#if !notices.length}<p class="text-muted-foreground">No sessions yet.</p>{/if}
   {:else if !shown.length}
-    <p class="text-muted-foreground">No session matches "{filter}".</p>
+    <p class="text-muted-foreground">
+      {filter ? `No session matches "${filter}".` : "No session matches the filters."}
+    </p>
   {:else if filtered}
-    {@render grid(shown)}
+    {@render grid(shown, false)}
+  {:else if flat}
+    {@render grid(shown, true)}
   {:else}
     <!-- One section per node, one collapsible group per instance. The node heading shows only with more than one node.
          The line under an instance heading is on the heading element, so it stays straight under the rounded button. -->
@@ -318,7 +362,7 @@
               </Button>
             </svelte:element>
             <div id={panel}>
-              {#if open}{@render grid(inst.rows)}{/if}
+              {#if open}{@render grid(inst.rows, false)}{/if}
             </div>
           </div>
         {/each}

@@ -16,7 +16,7 @@
 
   const label = $derived(
     selected.length === 0
-      ? "all"
+      ? ""
       : selected.length === 1
         ? (hosts.find((entry) => entry.id === selected[0])?.name ?? selected[0])
         : `${selected.length} of ${hosts.length}`,
@@ -29,7 +29,7 @@
       class={buttonVariants({ variant: "outline", size: "touch" }) + " w-fit max-w-full justify-between"}
       aria-label="Filter by node"
     >
-      <span class="truncate">Nodes: {label}</span>
+      <span class="truncate">{label ? `Nodes: ${label}` : "Nodes"}</span>
       <ChevronDown width={18} height={18} aria-hidden="true" />
     </DropdownMenu.Trigger>
     <DropdownMenu.Content align="start" class="max-h-[60dvh] min-w-56 overflow-y-auto">

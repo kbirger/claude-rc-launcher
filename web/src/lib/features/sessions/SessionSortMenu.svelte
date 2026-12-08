@@ -23,7 +23,7 @@
       <span data-active class="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" aria-hidden="true"></span>
     {/if}
   </DropdownMenu.Trigger>
-  <DropdownMenu.Content align="start" class="min-w-56">
+  <DropdownMenu.Content align="start" collisionPadding={8} class="min-w-56">
     <DropdownMenu.RadioGroup value={options.sort} onValueChange={(value) => onsort(value as SortKey)}>
       <DropdownMenu.RadioItem class="min-h-11" value="recent">Recent activity</DropdownMenu.RadioItem>
       <DropdownMenu.RadioItem class="min-h-11" value="memory">Memory, highest first</DropdownMenu.RadioItem>

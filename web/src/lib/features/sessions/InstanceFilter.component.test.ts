@@ -60,9 +60,9 @@ test("renders nothing for one instance", () => {
   expect(trigger()).toBeNull();
 });
 
-test("the button says all when nothing is selected", () => {
+test("the button has no value when nothing is selected", () => {
   show({});
-  expect(trigger()!.textContent).toContain("Instances: all");
+  expect(trigger()!.textContent!.trim()).toBe("Instances");
 });
 
 test("the button names one selected instance and counts several", () => {

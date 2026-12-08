@@ -73,7 +73,7 @@ async function show(which: "touched" | "folder" | "list", path = "") {
 }
 
 const bad = (event: Element) => /\b(truncate|whitespace-nowrap|line-clamp-\d)\b/.test(event.className.toString());
-// A badge holds one short fixed word (live, offline), never text from the user, so it may stay on one line. The session name in the list is cut with an ellipsis on purpose: it is the card heading (h3) of EntityCard. The branch name and the id and time of a session are cut the same way, so that each stays on one line: the tooltip holds the whole text.
+// A badge holds one short fixed word (live, offline), never text from the user, so it may stay on one line. The filter and sort buttons of the list bar hold an icon only. The session name in the list is cut with an ellipsis on purpose: it is the card heading (h3) of EntityCard. The branch name and the id and time of a session are cut the same way, so that each stays on one line: the tooltip holds the whole text.
 const noClip = (item: HTMLElement) =>
   expect(
     [...item.querySelectorAll("*")].filter(
@@ -81,7 +81,7 @@ const noClip = (item: HTMLElement) =>
         bad(event) &&
         event.getAttribute("data-slot") !== "badge" &&
         !event.matches(
-          '[data-slot="entity-card"] h3, [data-session-branch] > span, [data-session-time] > span, [data-session-detail]',
+          '[data-slot="entity-card"] h3, [data-session-branch] > span, [data-session-time] > span, [data-session-detail], button[aria-label="Filter sessions by state and type"], button[aria-label="Sort sessions"]',
         ),
     ),
   ).toEqual([]);
