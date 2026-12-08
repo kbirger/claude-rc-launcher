@@ -958,3 +958,114 @@ test("the / listener goes away when the list unmounts", () => {
   for (const stop of open.splice(0)) stop();
   expect(slash(window).defaultPrevented).toBe(false);
 });
+
+// The filter and sort buttons of the bar. bits-ui opens a menu on pointer down and selects an item on pointer up.
+const mouse = (el: Element, ...types: string[]) => {
+  for (const type of types)
+    el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", button: 0 }));
+};
+
+async function choose(item: HTMLElement, button: string, label: string) {
+  mouse(item.querySelector(`button[aria-label="${button}"]`)!, "pointerdown");
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+  const el = [...document.querySelectorAll('[role^="menuitem"]')].find(
+    (entry) => entry.textContent?.trim() === label,
+  ) as HTMLElement;
+  mouse(el, "pointermove", "pointerdown", "pointerup");
+  el.click();
+  flushSync();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+}
+
+const FILTER = "Filter sessions by state and type";
+const SORT = "Sort sessions";
+const live = { status: "busy", remoteControl: false };
+const mixedRows = (): AllSessions => ({
+  sessions: [
+    row("a", "local", { origin: "server" }, "010000000000"),
+    row("b", "local", { origin: "terminal", live, memory: 500 }, "010000000000"),
+    row("c", "nas", { origin: "server", memory: 900, live: { status: "idle", remoteControl: false } }, "dddddddddddd"),
+  ],
+  hosts: [status("local", "ok"), status("nas", "ok")],
+});
+
+test("the filter menu narrows the list by status, and the count says so", async () => {
+  const item = show(mixedRows());
+  await choose(item, FILTER, "Offline");
+  expect(titles(item)).toEqual(["title-a"]);
+  expect(countLine(item)).toBe("1 of 3 sessions");
+});
+
+test("the filter menu narrows the list by type", async () => {
+  const item = show(mixedRows());
+  await choose(item, FILTER, "Server");
+  expect(titles(item).sort()).toEqual(["title-a", "title-c"]);
+});
+
+test("filters that match nothing say so without a text", async () => {
+  const item = show(mixedRows());
+  await choose(item, FILTER, "Script");
+  expect(item.textContent).toContain("No session matches the filters.");
+  expect(item.textContent).not.toContain('No session matches ""');
+});
+
+test("a text filter on top of the menu filters keeps the message with the text", async () => {
+  const item = show(mixedRows());
+  await choose(item, FILTER, "Script");
+  const input = item.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
+  input.value = "zzz";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  expect(item.textContent).toContain('No session matches "zzz"');
+});
+
+test("the memory sort orders the cards of a group by memory", async () => {
+  const data: AllSessions = {
+    sessions: [
+      row("a", "local", { memory: 10, live: { status: "idle", remoteControl: false } }),
+      row("b", "local", { memory: 900, live: { status: "idle", remoteControl: false } }),
+      row("c", "local", { lastActiveAt: "2026-12-01T00:00:00.000Z" }),
+    ],
+    hosts: [status("local", "ok")],
+  };
+  const item = show(data);
+  await choose(item, SORT, "Memory, highest first");
+  expect(titles(item)).toEqual(["title-b", "title-a", "title-c"]);
+  expect(JSON.parse(sessionStorage.getItem("claude-rc-list-options")!).sort).toBe("memory");
+});
+
+test("with grouping off the list is one flat grid in time order, and the cards name node and instance", async () => {
+  const data: AllSessions = {
+    sessions: [
+      row("old", "local", { lastActiveAt: "2026-01-01T00:00:00.000Z" }, "010000000000"),
+      row("new", "nas", { lastActiveAt: "2026-03-01T00:00:00.000Z" }, "dddddddddddd"),
+      row("busy", "local", { live, lastActiveAt: "2025-01-01T00:00:00.000Z" }, "020000000000"),
+    ],
+    hosts: [status("local", "ok"), status("nas", "ok")],
+  };
+  const item = show(data);
+  expect(item.querySelector("[data-session-where]")).toBeNull();
+  await choose(item, SORT, "Group by node and instance");
+  expect(groupButtons(item)).toEqual([]);
+  expect(titles(item)).toEqual(["title-new", "title-old", "title-busy"]);
+  expect([...item.querySelectorAll("[data-session-where]")].map((el) => el.textContent?.trim())).toEqual([
+    "Basement NAS · inst-dd",
+    "hub · inst-01",
+    "hub · inst-02",
+  ]);
+});
+
+test("the saved options apply at mount, and a broken value gives the default view", () => {
+  sessionStorage.setItem("claude-rc-list-options", JSON.stringify({ status: ["offline"], grouped: false }));
+  expect(titles(show(mixedRows()))).toEqual(["title-a"]);
+  document.body.innerHTML = "";
+  sessionStorage.setItem("claude-rc-list-options", "not json");
+  expect(titles(show(mixedRows()))).toEqual(["title-b", "title-a", "title-c"]);
+});
+
+test("the Nodes and Instances buttons have a value only when a choice is made", () => {
+  const item = show(threeInstances());
+  expect(item.querySelector('button[aria-label="Filter by node"]')!.textContent!.trim()).toBe("Nodes");
+  expect(item.querySelector('button[aria-label="Filter by instance"]')!.textContent!.trim()).toBe("Instances");
+});

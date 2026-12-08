@@ -16,7 +16,7 @@
   const all = $derived(groups.flatMap((node) => node.instances));
   const label = $derived(
     selected.length === 0
-      ? "all"
+      ? ""
       : selected.length === 1
         ? (all.find((inst) => inst.key === selected[0])?.name ?? selected[0])
         : `${selected.length} of ${all.length}`,
@@ -29,7 +29,7 @@
       class={buttonVariants({ variant: "outline", size: "touch" }) + " w-fit max-w-full justify-between"}
       aria-label="Filter by instance"
     >
-      <span class="truncate">Instances: {label}</span>
+      <span class="truncate">{label ? `Instances: ${label}` : "Instances"}</span>
       <ChevronDown width={18} height={18} aria-hidden="true" />
     </DropdownMenu.Trigger>
     <DropdownMenu.Content align="start" class="max-h-[60dvh] min-w-56 overflow-y-auto">

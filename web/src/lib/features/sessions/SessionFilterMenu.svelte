@@ -41,7 +41,7 @@
       <span data-active class="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" aria-hidden="true"></span>
     {/if}
   </DropdownMenu.Trigger>
-  <DropdownMenu.Content align="start" class="max-h-[60dvh] min-w-56 overflow-y-auto">
+  <DropdownMenu.Content align="start" collisionPadding={8} class="max-h-[60dvh] min-w-56 overflow-y-auto">
     <DropdownMenu.Group>
       <DropdownMenu.GroupHeading>Status</DropdownMenu.GroupHeading>
       {#each STATUS as choice (choice.key)}

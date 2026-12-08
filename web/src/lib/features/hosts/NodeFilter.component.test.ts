@@ -60,9 +60,9 @@ test("renders nothing for one host", () => {
   expect(trigger()).toBeNull();
 });
 
-test("the button says all nodes when nothing is selected", () => {
+test("the button has no value when nothing is selected", () => {
   show({});
-  expect(trigger()!.textContent).toContain("Nodes: all");
+  expect(trigger()!.textContent!.trim()).toBe("Nodes");
 });
 
 test("the button names one selected node and counts several", () => {
