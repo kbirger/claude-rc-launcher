@@ -58,18 +58,21 @@ const known = <Key extends string>(value: unknown, allowed: readonly Key[]): Key
   Array.isArray(value) ? allowed.filter((key) => value.includes(key)) : [];
 
 // sessionStorage can be missing or throw (private windows, blocked storage); the list must work without it.
+function parseOptions(value: unknown): ListOptions {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return { ...DEFAULT_OPTIONS };
+  const stored = value as Record<string, unknown>;
+
+  return {
+    status: known(stored.status, STATUS_KEYS),
+    type: known(stored.type, TYPE_KEYS),
+    sort: SORT_KEYS.find((key) => key === stored.sort) ?? DEFAULT_OPTIONS.sort,
+    grouped: typeof stored.grouped === "boolean" ? stored.grouped : DEFAULT_OPTIONS.grouped,
+  };
+}
+
 export function readOptions(): ListOptions {
   try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(LIST_OPTIONS_KEY) ?? "null");
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return { ...DEFAULT_OPTIONS };
-    const stored = value as Record<string, unknown>;
-
-    return {
-      status: known(stored.status, STATUS_KEYS),
-      type: known(stored.type, TYPE_KEYS),
-      sort: SORT_KEYS.find((key) => key === stored.sort) ?? DEFAULT_OPTIONS.sort,
-      grouped: typeof stored.grouped === "boolean" ? stored.grouped : DEFAULT_OPTIONS.grouped,
-    };
+    return parseOptions(JSON.parse(sessionStorage.getItem(LIST_OPTIONS_KEY) ?? "null"));
   } catch {
     return { ...DEFAULT_OPTIONS };
   }
