@@ -203,6 +203,11 @@
   const narrowed = $derived(!!filter || active.length > 0 || filterCount(listOptions) > 0);
   const showNodes = $derived(hosts.length > 1 && !filtered);
   const showInstances = $derived(instanceCount > 1);
+  // The Nodes and Instances buttons share the width of their row. From the sm breakpoint, beside the text filter, they
+  // take the room of their text. In the narrow pane the row has its own line at any width.
+  const cellClass = $derived(
+    "min-w-0 flex-1 [&_button]:w-full" + (pane ? "" : " sm:max-w-64 sm:flex-none sm:[&_button]:w-fit"),
+  );
   // A node that did not answer is named, so that a missing node is not mistaken for "no sessions". One instance names its own node only.
   const notices = $derived(
     (allSessions.data?.hosts ?? [])
@@ -254,18 +259,10 @@
     <div class="flex flex-wrap gap-2">
       {#if showNodes || showInstances}
         <div class={"flex min-w-0 gap-2 " + (pane ? "basis-full" : "basis-full sm:basis-auto")}>
-          {#if showNodes}<div
-              class={"min-w-0 shrink-0 " +
-                (showInstances ? "max-w-[calc(50%-0.25rem)]" : "max-w-[50%]") +
-                (pane ? "" : " sm:max-w-64")}
-            >
+          {#if showNodes}<div class={cellClass}>
               <NodeFilter {hosts} selected={nodes} {ontoggle} {onclear} />
             </div>{/if}
-          {#if showInstances}<div
-              class={"min-w-0 shrink-0 " +
-                (showNodes ? "max-w-[calc(50%-0.25rem)]" : "max-w-[50%]") +
-                (pane ? "" : " sm:max-w-64")}
-            >
+          {#if showInstances}<div class={cellClass}>
               <InstanceFilter
                 groups={options}
                 selected={active}
