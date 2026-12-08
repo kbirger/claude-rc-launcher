@@ -18,6 +18,7 @@ function mountMenu<Props extends Record<string, unknown>>(component: never, prop
   open.push(() => unmount(item));
   flushSync();
 }
+
 const showFilter = (props: Partial<ComponentProps<typeof SessionFilterMenu>> = {}) =>
   mountMenu(SessionFilterMenu as never, { options: DEFAULT_OPTIONS, ontoggle: () => {}, onclear: () => {}, ...props });
 const showSort = (props: Partial<ComponentProps<typeof SessionSortMenu>> = {}) =>
@@ -33,13 +34,15 @@ const send = (el: Element, ...types: string[]) => {
   for (const type of types)
     el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", button: 0 }));
 };
+
 async function openMenu(label: string) {
   send(trigger(label)!, "pointerdown");
   await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
 }
-const entries = () =>
-  [...document.querySelectorAll('[role^="menuitem"]')] as HTMLElement[];
+
+const entries = () => [...document.querySelectorAll('[role^="menuitem"]')] as HTMLElement[];
 const entry = (text: string) => entries().find((candidate) => candidate.textContent?.trim() === text)!;
+
 const pick = (el: HTMLElement) => {
   send(el, "pointermove", "pointerdown", "pointerup");
   el.click();
