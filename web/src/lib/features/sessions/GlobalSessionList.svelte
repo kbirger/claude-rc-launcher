@@ -248,51 +248,65 @@
     class={"sticky z-30 mb-3 grid gap-2 border-b bg-background pt-3 pb-3 " +
       (pane ? "top-0" : "top-[max(env(safe-area-inset-top),var(--header-h))] -mx-4 px-4")}
   >
-    <!-- The node and instance filters are one button each, so they take the same room for any number of nodes. From the
-         sm breakpoint they share the row with the text filter. On a phone and in the narrow pane the text filter has a
-         row of its own. -->
+    <!-- The node and instance filters are one button each, so they take the same room for any number of nodes. They have
+         a group of their own. The text filter and the filter and sort buttons are a row of their own: on a phone and in
+         the narrow pane it is the second row, from the sm breakpoint it shares the line with the group. -->
     <div class="flex flex-wrap gap-2">
-      {#if showNodes}<div class={"min-w-0 shrink-0 " + (showInstances ? "max-w-[calc(50%-0.25rem)]" : "max-w-[50%]")}>
-          <NodeFilter {hosts} selected={nodes} {ontoggle} {onclear} />
-        </div>{/if}
-      {#if showInstances}<div class={"min-w-0 shrink-0 " + (showNodes ? "max-w-[calc(50%-0.25rem)]" : "max-w-[50%]")}>
-          <InstanceFilter
-            groups={options}
-            selected={active}
-            ontoggle={(key) => saveInstances(toggleKey(active, key))}
-            onclear={() => saveInstances([])}
-          />
-        </div>{/if}
-      <SessionFilterMenu options={listOptions} ontoggle={toggleChoice} onclear={clearFilters} />
-      <SessionSortMenu
-        options={listOptions}
-        onsort={(sort: SortKey) => setOptions({ ...listOptions, sort })}
-        ongroup={(grouped: boolean) => setOptions({ ...listOptions, grouped })}
-      />
-      <div class={"relative min-w-0 " + (pane ? "basis-full" : "basis-full sm:basis-0 sm:flex-1")}>
-        <Search
-          width={18}
-          height={18}
-          class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
-          aria-hidden="true"
-        />
-        <Input
-          type="search"
-          bind:ref={filterInput}
-          bind:value={filter}
-          placeholder="Filter sessions"
-          aria-label="Filter sessions"
-          aria-keyshortcuts="/"
-          class="h-11 pl-10 lg:pr-9"
-        />
-        {#if !filter}
-          <kbd
+      {#if showNodes || showInstances}
+        <div class={"flex min-w-0 gap-2 " + (pane ? "basis-full" : "basis-full sm:basis-auto")}>
+          {#if showNodes}<div
+              class={"min-w-0 shrink-0 " +
+                (showInstances ? "max-w-[calc(50%-0.25rem)]" : "max-w-[50%]") +
+                (pane ? "" : " sm:max-w-64")}
+            >
+              <NodeFilter {hosts} selected={nodes} {ontoggle} {onclear} />
+            </div>{/if}
+          {#if showInstances}<div
+              class={"min-w-0 shrink-0 " +
+                (showNodes ? "max-w-[calc(50%-0.25rem)]" : "max-w-[50%]") +
+                (pane ? "" : " sm:max-w-64")}
+            >
+              <InstanceFilter
+                groups={options}
+                selected={active}
+                ontoggle={(key) => saveInstances(toggleKey(active, key))}
+                onclear={() => saveInstances([])}
+              />
+            </div>{/if}
+        </div>
+      {/if}
+      <div data-search-row class={"flex min-w-0 gap-2 " + (pane ? "basis-full" : "basis-full sm:flex-1 sm:basis-0")}>
+        <div class="relative min-w-0 flex-1">
+          <Search
+            width={18}
+            height={18}
+            class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
-            class="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 rounded border px-1.5 text-xs text-muted-foreground lg:block"
-          >
-            /
-          </kbd>
-        {/if}
+          />
+          <Input
+            type="search"
+            bind:ref={filterInput}
+            bind:value={filter}
+            placeholder="Filter sessions"
+            aria-label="Filter sessions"
+            aria-keyshortcuts="/"
+            class="h-11 pl-10 lg:pr-9"
+          />
+          {#if !filter}
+            <kbd
+              aria-hidden="true"
+              class="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 rounded border px-1.5 text-xs text-muted-foreground lg:block"
+            >
+              /
+            </kbd>
+          {/if}
+        </div>
+        <SessionFilterMenu options={listOptions} ontoggle={toggleChoice} onclear={clearFilters} />
+        <SessionSortMenu
+          options={listOptions}
+          onsort={(sort: SortKey) => setOptions({ ...listOptions, sort })}
+          ongroup={(grouped: boolean) => setOptions({ ...listOptions, grouped })}
+        />
       </div>
     </div>
     <p class="text-xs text-muted-foreground" aria-live="polite">
