@@ -11,16 +11,24 @@
     onsort,
     ongroup,
   }: { options: ListOptions; onsort: (sort: SortKey) => void; ongroup: (grouped: boolean) => void } = $props();
+
+  const uid = $props.id();
+  const state = $derived(
+    `Sorted by ${options.sort === "memory" ? "memory" : "recent activity"}${options.grouped ? "" : ", not grouped"}`,
+  );
 </script>
 
 <DropdownMenu.Root>
   <DropdownMenu.Trigger
     class={buttonVariants({ variant: "outline", size: "icon-touch" }) + " relative"}
     aria-label="Sort sessions"
+    aria-describedby={isDefaultSort(options) ? undefined : `${uid}-state`}
+    title={isDefaultSort(options) ? "Sort sessions" : `Sort sessions (${state.toLowerCase()})`}
   >
     <ArrowsSort width={18} height={18} aria-hidden="true" />
     {#if !isDefaultSort(options)}
       <span data-active class="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" aria-hidden="true"></span>
+      <span id="{uid}-state" class="sr-only">{state}</span>
     {/if}
   </DropdownMenu.Trigger>
   <DropdownMenu.Content align="start" collisionPadding={8} class="min-w-56">

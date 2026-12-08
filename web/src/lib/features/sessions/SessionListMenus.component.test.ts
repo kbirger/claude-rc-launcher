@@ -56,6 +56,28 @@ test("the filter button has no dot with the default options and a dot when a fil
   expect(trigger(FILTER)!.querySelector("[data-active]")).not.toBeNull();
 });
 
+const described = (label: string) => {
+  const id = trigger(label)!.getAttribute("aria-describedby");
+  return id ? document.getElementById(id)?.textContent?.trim() : undefined;
+};
+
+test("a screen reader hears that a filter or a sort is on", () => {
+  showFilter();
+  expect(described(FILTER)).toBeUndefined();
+  document.body.innerHTML = "";
+  showFilter({ options: withOptions({ status: ["busy"], type: ["server", "script"] }) });
+  expect(described(FILTER)).toBe("3 filters on");
+  document.body.innerHTML = "";
+  showSort();
+  expect(described(SORT)).toBeUndefined();
+  document.body.innerHTML = "";
+  showSort({ options: withOptions({ sort: "memory", grouped: false }) });
+  expect(described(SORT)).toBe("Sorted by memory, not grouped");
+  document.body.innerHTML = "";
+  showSort({ options: withOptions({ grouped: false }) });
+  expect(described(SORT)).toBe("Sorted by recent activity, not grouped");
+});
+
 test("the filter menu lists the two parts and their choices", async () => {
   showFilter();
   await openMenu(FILTER);

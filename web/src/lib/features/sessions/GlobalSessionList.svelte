@@ -174,6 +174,15 @@
     listOptions = next;
     writeOptions(next);
   }
+  // The empty state says which filters hide the rows. A saved menu filter must not be blamed on the text.
+  const emptyText = $derived(
+    filterCount(listOptions) === 0
+      ? `No session matches "${filter}".`
+      : filter
+        ? `No session matches "${filter}" with the filters.`
+        : "No session matches the filters.",
+  );
+  const clearFilters = () => setOptions({ ...listOptions, status: [], type: [] });
   const toggleChoice = (part: "status" | "type", key: StatusKey | TypeKey) =>
     setOptions({ ...listOptions, [part]: toggleKey(listOptions[part], key) });
 
@@ -254,20 +263,13 @@
             onclear={() => saveInstances([])}
           />
         </div>{/if}
-      <SessionFilterMenu
-        options={listOptions}
-        ontoggle={toggleChoice}
-        onclear={() => setOptions({ ...listOptions, status: [], type: [] })}
-      />
+      <SessionFilterMenu options={listOptions} ontoggle={toggleChoice} onclear={clearFilters} />
       <SessionSortMenu
         options={listOptions}
         onsort={(sort: SortKey) => setOptions({ ...listOptions, sort })}
         ongroup={(grouped: boolean) => setOptions({ ...listOptions, grouped })}
       />
-      <div
-        class={"relative min-w-0 " +
-          (pane || !(showNodes || showInstances) ? "basis-full" : "basis-full sm:basis-0 sm:flex-1")}
-      >
+      <div class={"relative min-w-0 " + (pane ? "basis-full" : "basis-full sm:basis-0 sm:flex-1")}>
         <Search
           width={18}
           height={18}
@@ -310,9 +312,10 @@
   {#if !scoped.length}
     {#if !notices.length}<p class="text-muted-foreground">No sessions yet.</p>{/if}
   {:else if !shown.length}
-    <p class="text-muted-foreground">
-      {filter ? `No session matches "${filter}".` : "No session matches the filters."}
-    </p>
+    <p class="text-muted-foreground">{emptyText}</p>
+    {#if filterCount(listOptions) > 0}
+      <Button variant="outline" size="touch" class="mt-3" onclick={clearFilters}>Clear filters</Button>
+    {/if}
   {:else if filtered}
     {@render grid(shown, false)}
   {:else if flat}
