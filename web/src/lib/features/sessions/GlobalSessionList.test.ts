@@ -1017,7 +1017,38 @@ test("a text filter on top of the menu filters keeps the message with the text",
   input.value = "zzz";
   input.dispatchEvent(new Event("input", { bubbles: true }));
   flushSync();
-  expect(item.textContent).toContain('No session matches "zzz"');
+  expect(item.textContent).toContain('No session matches "zzz" with the filters.');
+});
+
+test("the empty state has a Clear filters button that brings the rows back", async () => {
+  const item = show(mixedRows());
+  await choose(item, FILTER, "Script");
+  const clear = [...item.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "Clear filters")!;
+  clear.click();
+  flushSync();
+  expect(titles(item).length).toBe(3);
+  expect(JSON.parse(sessionStorage.getItem("claude-rc-list-options")!)).toMatchObject({ status: [], type: [] });
+});
+
+test("an empty list from the text filter alone has no Clear filters button", () => {
+  const item = show(mixedRows());
+  const input = item.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
+  input.value = "zzz";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  expect(item.textContent).toContain('No session matches "zzz".');
+  expect([...item.querySelectorAll("button")].some((entry) => entry.textContent?.trim() === "Clear filters")).toBe(
+    false,
+  );
+});
+
+test("with one node and one instance the text filter stays on the row of the buttons from the sm width", () => {
+  const item = show(
+    { sessions: [row("a", "local"), row("b", "local")], hosts: [status("local", "ok")] },
+    { hosts: [hosts[0]!] },
+  );
+  const input = item.querySelector('input[aria-label="Filter sessions"]')!;
+  expect(input.parentElement!.className).toContain("sm:flex-1");
 });
 
 test("the memory sort orders the cards of a group by memory", async () => {
