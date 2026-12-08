@@ -17,8 +17,6 @@ export class PresenceList {
     this.source = source;
   }
 
-  readonly list = (): Presence[] => {
-    if (!this.source) throw new Error("the presence source is not attached yet");
-    return this.source.presence();
-  };
+  /** Before the watchers are attached, no node is known to be online, so the list is empty. */
+  readonly list = (): Presence[] => this.source?.presence() ?? [];
 }

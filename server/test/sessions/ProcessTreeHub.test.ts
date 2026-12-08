@@ -108,6 +108,28 @@ describe("ProcessTreeHub", () => {
     expect(calls.length).toBe(3);
   });
 
+  test("a watch after stop() ends at once and leaves no timer", async () => {
+    const { calls, localBeats, timers, hub, advance } = rig();
+    hub.stop();
+
+    for (const key of [REMOTE, LOCAL]) {
+      const seen: TreeUpdate[] = [];
+      let completed = false;
+
+      hub.watch(key).subscribe({
+        next: (update) => void seen.push(update),
+        complete: () => void (completed = true),
+      });
+      expect(completed).toBe(true);
+      expect(seen).toEqual([]);
+    }
+
+    expect(timers.pending()).toBe(0);
+    await advance(60_000);
+    expect(calls).toEqual([]);
+    expect(localBeats).toEqual([]);
+  });
+
   test("the last release drops the stored sample", async () => {
     const { hub, watch } = rig();
     const first = await watch();
@@ -217,14 +239,10 @@ describe("ProcessTreeHub", () => {
     expect(calls.length).toBe(1);
   });
 
-  test("a presence source that cannot answer counts as not online", () => {
+  test("an empty presence list counts as not online", () => {
     const hub = new ProcessTreeHub({
       registry: { get: () => undefined },
-      presence: {
-        list: () => {
-          throw new Error("not attached");
-        },
-      },
+      presence: { list: () => [] },
       bus: testHubBus(),
       local: { beat: () => "ok" },
       timers: fakeTimers(),

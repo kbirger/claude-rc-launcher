@@ -1,6 +1,6 @@
 // The process trees that the hub streams: while somebody listens to a session, its host gets a beat, and the samples of
 // the host go to the viewers.
-import { Observable, Subject } from "rxjs";
+import { EMPTY, Observable, Subject } from "rxjs";
 import type { HubBus } from "../hosts";
 import { LOCAL_HOST } from "../shared/hostid";
 import type { Presence } from "../shared/presence";
@@ -88,6 +88,7 @@ export class ProcessTreeHub {
   private readonly timers: Timers;
   private readonly watched = new Map<string, Watched>();
   private readonly offPresence: () => void;
+  private stopped = false;
 
   constructor(options: ProcessTreeHubOptions) {
     this.options = options;
@@ -102,6 +103,8 @@ export class ProcessTreeHub {
    * key ends its tree.
    */
   watch(key: TreeKey): Observable<TreeUpdate> {
+    // After stop() no tree starts: the stream ends at once, so its edge closes and no beat timer is armed.
+    if (this.stopped) return EMPTY;
     return new Observable<TreeUpdate>((subscriber) => {
       const id = idOf(key.host, key.instance, key.session);
       const known = this.watched.get(id);
@@ -153,6 +156,7 @@ export class ProcessTreeHub {
 
   /** Ends the beats and the trees. A stream of a tree ends with it, so that its edge closes. */
   stop(): void {
+    this.stopped = true;
     this.offPresence();
     const entries = [...this.watched.values()];
     this.watched.clear();
@@ -222,13 +226,8 @@ export class ProcessTreeHub {
     return this.watched.get(idOf(host, instance, session)) === entry;
   }
 
-  /** A presence source that cannot answer yet (no node watchers) counts as not online. */
   private online(host: string): boolean {
-    try {
-      return this.options.presence.list().some((entry) => entry.host === host && entry.status === "online");
-    } catch {
-      return false;
-    }
+    return this.options.presence.list().some((entry) => entry.host === host && entry.status === "online");
   }
 
   private onPresence({ host, status }: Presence): void {
