@@ -1042,13 +1042,27 @@ test("an empty list from the text filter alone has no Clear filters button", () 
   );
 });
 
-test("with one node and one instance the text filter stays on the row of the buttons from the sm width", () => {
+const searchRow = (item: HTMLElement) =>
+  item.querySelector('input[aria-label="Filter sessions"]')!.closest("[data-search-row]")!;
+
+test("the filter and sort buttons share a row with the text filter, not with the Nodes and Instances buttons", () => {
+  const item = show(threeInstances());
+  const bar = searchRow(item);
+  expect(bar.querySelector('button[aria-label="Filter sessions by state and type"]')).not.toBeNull();
+  expect(bar.querySelector('button[aria-label="Sort sessions"]')).not.toBeNull();
+  expect(bar.querySelector('button[aria-label="Filter by node"]')).toBeNull();
+  expect(bar.querySelector('button[aria-label="Filter by instance"]')).toBeNull();
+  expect(item.querySelector('button[aria-label="Filter by node"]')).not.toBeNull();
+});
+
+test("with one node and one instance the text filter and the two buttons are the only row", () => {
   const item = show(
     { sessions: [row("a", "local"), row("b", "local")], hosts: [status("local", "ok")] },
     { hosts: [hosts[0]!] },
   );
-  const input = item.querySelector('input[aria-label="Filter sessions"]')!;
-  expect(input.parentElement!.className).toContain("sm:flex-1");
+  const bar = searchRow(item);
+  expect(bar.querySelector('button[aria-label="Sort sessions"]')).not.toBeNull();
+  expect(bar.previousElementSibling).toBeNull();
 });
 
 test("the memory sort orders the cards of a group by memory", async () => {
