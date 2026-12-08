@@ -1055,6 +1055,17 @@ test("the filter and sort buttons share a row with the text filter, not with the
   expect(item.querySelector('button[aria-label="Filter by node"]')).not.toBeNull();
 });
 
+test("the Nodes and Instances buttons share the width of their row", () => {
+  const item = show(threeInstances());
+  const group = searchRow(item).previousElementSibling!;
+  expect(group.children).toHaveLength(2);
+
+  for (const cell of group.children) {
+    expect(cell.className).toContain("flex-1");
+    expect(cell.className).toContain("[&_button]:w-full");
+  }
+});
+
 test("with one node and one instance the text filter and the two buttons are the only row", () => {
   const item = show(
     { sessions: [row("a", "local"), row("b", "local")], hosts: [status("local", "ok")] },
