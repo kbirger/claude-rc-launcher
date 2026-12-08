@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChevronDown from "~icons/tabler/chevron-down";
   import { buttonVariants } from "#lib/components/ui/button/index.js";
+  import { cn } from "#lib/utils.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import StatusDot from "#lib/components/StatusDot.svelte";
   import type { HostInfo } from "./api";
@@ -26,7 +27,7 @@
 {#if hosts.length > 1}
   <DropdownMenu.Root>
     <DropdownMenu.Trigger
-      class={buttonVariants({ variant: "outline", size: "touch" }) + " w-fit max-w-full justify-between"}
+      class={cn(buttonVariants({ variant: "outline", size: "touch" }), "w-fit max-w-full justify-between")}
       aria-label="Filter by node"
     >
       <span class="truncate">{label ? `Nodes: ${label}` : "Nodes"}</span>
