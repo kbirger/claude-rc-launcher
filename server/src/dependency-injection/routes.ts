@@ -7,7 +7,6 @@ import type { BackgroundLookup } from "../instances/memorylist";
 import type { BackgroundPlatform } from "../sessions";
 import { RuleEditor } from "../sessions/RuleEditor";
 import { SessionBackground } from "../sessions/SessionBackground";
-import { bunRunner } from "../shared/runner";
 import type { Runner } from "../shared/runner";
 
 /** The objects that the instance, session and permission routes of one host work on. */
@@ -26,11 +25,12 @@ export interface HostRouteDeps {
   background: BackgroundLookup;
   cloner: Cloner | undefined;
   backgroundPlatform: BackgroundPlatform | undefined;
+  /** Runs a command on this machine. It comes from the driver. */
+  run: Runner;
 }
 
 export function hostRouteObjects(deps: HostRouteDeps): HostRouteObjects {
-  const { cfg, instances, background, cloner, backgroundPlatform } = deps;
-  const run = bunRunner;
+  const { cfg, instances, background, cloner, backgroundPlatform, run } = deps;
 
   return {
     starter: new InstanceStarter({ instances, roots: cfg.roots, cloner }),

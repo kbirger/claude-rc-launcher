@@ -13,6 +13,7 @@ import type { ProcOwnerReads } from "../../../src/platform/linux/background";
 import { startBackground } from "../../../src/sessions/background/start";
 import type { LiveProcess } from "../../../src/sessions/live";
 import type { RunResult, Runner } from "../../../src/shared/runner";
+import { noCommands } from "../../fakemachine";
 import { defined } from "../../support";
 
 const proc: LiveProcess = { pid: 7, procStart: "42", kind: "bg", remoteControl: true };
@@ -178,7 +179,7 @@ describe("userSignal", () => {
   });
   test("a node that switches user and has no kill program cannot signal", () => {
     expect(
-      userSignal({ home: "/home/u", path: "/usr/bin", uid: 1000, gid: 1001 }, { kill: undefined }),
+      userSignal({ home: "/home/u", path: "/usr/bin", uid: 1000, gid: 1001 }, { kill: undefined, run: noCommands }),
     ).toBeUndefined();
   });
   test("an identity with only a uid or only a gid is refused and signals nothing", async () => {
@@ -205,7 +206,7 @@ describe("userSignal", () => {
     expect(seen).toEqual([]);
   });
   test("a node without a user switch signals itself", () => {
-    expect(userSignal({ home: "/home/u", path: "/usr/bin" }, { kill: undefined })).toBeFunction();
+    expect(userSignal({ home: "/home/u", path: "/usr/bin" }, { kill: undefined, run: noCommands })).toBeFunction();
   });
   test("findKill takes the first fixed path that exists, never a PATH search", () => {
     expect(findKill((path) => path === "/bin/kill")).toBe("/bin/kill");

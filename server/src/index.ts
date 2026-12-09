@@ -10,6 +10,7 @@ import {
   LINUX_CONFIG_DEFAULTS,
   linuxDriver,
   realElevateInstaller,
+  realLinuxMachine,
   realSshdDropin,
   sshdDropinMain,
 } from "./platform/linux";
@@ -66,7 +67,7 @@ try {
 let running: { stop(): void };
 
 try {
-  const driver = linuxDriver(cfg);
+  const driver = linuxDriver(cfg, realLinuxMachine(cfg));
   running = cfg.mode === "node" ? await startNode(cfg, { driver }) : await startHub(cfg, { driver });
 } catch (caught) {
   console.error(`startup failed: ${(caught as Error).message}`);

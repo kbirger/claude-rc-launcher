@@ -15,6 +15,7 @@ import type { SshService } from "../../../src/ssh/hub/SshService";
 import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { TargetError, TargetStore } from "../../../src/ssh/TargetStore";
 import type { Target } from "../../../src/ssh/TargetStore";
+import { noMaintenanceSsh } from "../../fakemachine";
 import { fakeTimers } from "../../faketimers";
 import { rejection } from "../../support";
 import { fakeRunner } from "./fakerunner";
@@ -102,6 +103,7 @@ async function setup(
     grants,
     client: (hostId) => (nodes as Partial<typeof nodes>)[hostId]?.client,
     audit: (line) => audit.push(line),
+    runSsh: noMaintenanceSsh,
     ...(options.notify ? { notify: options.notify } : {}),
     ...(options.notifyClose ? { notifyClose: options.notifyClose } : {}),
   });
@@ -366,6 +368,7 @@ describe("SshService approve", () => {
       grants: ctx.grants,
       client: () => ctx.node.client,
       audit: () => undefined,
+      runSsh: noMaintenanceSsh,
     });
     const error = await service.approve(grant.id, "alice", unlock).then(
       () => undefined,

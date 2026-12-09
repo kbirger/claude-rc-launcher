@@ -235,6 +235,7 @@ function nodeApp({ cfg, deps, auth, dirOwner }: LoadedNode, parts: Omit<NodePart
     background,
     cloner,
     backgroundPlatform: parts.backgroundPlatform,
+    run: deps.driver.run,
   });
   const node = new NodeService({ name: cfg.name, clone: cloner !== undefined, update, clientVersions, definition });
 

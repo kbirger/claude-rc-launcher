@@ -62,7 +62,7 @@ import type { createReleaseList } from "../src/updates/releaselist";
 import type { UpdateHistory } from "../src/updates/UpdateHistory";
 import type { UpdateLog } from "../src/updates/UpdateLog";
 import type { UpdateRecord } from "../src/updates/UpdateRecord";
-import { noProcesses } from "./testdriver";
+import { noCommands, noMaintenanceSsh, noProcesses } from "./fakemachine";
 
 /** What a test builds a node from. */
 export interface NodeAppDeps {
@@ -99,7 +99,7 @@ const replacedOnly = (): never => {
   throw new Error("a test node replaces every part of the driver");
 };
 
-/** Every part of a test node is a replacement, so the driver is never called. */
+/** Every factory of a test node is a replacement, so the driver is never called. Its runners run nothing. */
 const noDriver: PlatformDriver = {
   instances: replacedOnly,
   updater: replacedOnly,
@@ -107,6 +107,8 @@ const noDriver: PlatformDriver = {
   ssh: replacedOnly,
   processReader: replacedOnly,
   dirOwner: replacedOnly,
+  run: noCommands,
+  maintenanceSsh: noMaintenanceSsh,
 };
 
 /** The arguments of `assembleNode` for a test node. */
@@ -169,7 +171,7 @@ export function testInstanceApi(
     sessions,
     sessionIndex: options.sessionIndex ?? testSessionIndex({ instances, catalog: sessions }),
     node: options.node ?? new NodeService({ name: cfg.name, clone: cloner !== undefined }),
-    routes: hostRouteObjects({ cfg, instances, background, cloner, backgroundPlatform }),
+    routes: hostRouteObjects({ cfg, instances, background, cloner, backgroundPlatform, run: noCommands }),
   });
 }
 

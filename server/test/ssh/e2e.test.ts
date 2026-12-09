@@ -31,6 +31,7 @@ import type { SshService } from "../../src/ssh/hub/SshService";
 import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
+import { noMaintenanceSsh } from "../fakemachine";
 import { fakeLinuxSsh } from "../fakessh";
 import { newNodeBus, onNodeEvent } from "../nodebus";
 import { defined, noSkill } from "../support";
@@ -591,6 +592,7 @@ describe("SSH maintenance with a real sshd", () => {
         grants,
         client: (hostId) => (hostId === "local" ? local.client : undefined),
         audit: (line) => audit.push(line),
+        runSsh: noMaintenanceSsh,
       });
       hook.service = service;
       const off = onNodeEvent(events, (event) => {

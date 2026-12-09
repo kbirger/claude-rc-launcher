@@ -38,6 +38,9 @@ const resolve = (item: string, roots: string[]) => {
   return Promise.resolve(item);
 };
 
+/** A process list with no process, so that a test reads none of the host. */
+const noSnapshot = () => Promise.resolve([]);
+
 const trust: TrustStore = {
   checker: () => Promise.resolve((item) => trustedPaths.has(item)),
   add: (_u, absPath) => {
@@ -98,6 +101,7 @@ function make(over: Partial<WinInstanceOptions> = {}, deps: Partial<WinDeps> = {
     trust,
     restartDelayMs: 10,
     repoKind: (item) => Promise.resolve(repos.has(item) ? "git" : undefined),
+    snapshot: noSnapshot,
     ...deps,
   });
 }
@@ -538,6 +542,7 @@ describe("restricted sessions", () => {
       now: () => new Date("2026-11-08T12:00:00Z"),
       resolvePath: resolve,
       trust,
+      snapshot: noSnapshot,
       restartDelayMs: 10,
     });
   }

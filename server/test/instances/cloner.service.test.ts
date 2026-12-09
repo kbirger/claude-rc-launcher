@@ -9,6 +9,7 @@ import { withDirOwner } from "../../src/platform/linux/asuser";
 import { LinuxInstances } from "../../src/platform/linux/LinuxInstances";
 import type { IdentityFor } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
+import { resolveWithinRoots } from "../../src/shared/paths";
 import type { RunOptions, Runner } from "../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../src/shared/users";
 import { allTrusted } from "../platform/linux/alltrusted";
@@ -77,6 +78,7 @@ async function firstCall(
   const instances = new LinuxInstances(config, harness.run, (entry) => Promise.resolve(entry), {
     users,
     trust: allTrusted,
+    isRoot: () => false,
     canSwitchUser,
   });
   const cloner = defined(
@@ -118,9 +120,10 @@ describe("serviceCloner trust", () => {
       };
 
       const cc = { ...config, roots: [base] };
-      const instances = new LinuxInstances(cc, () => Promise.resolve(ok), undefined, {
+      const instances = new LinuxInstances(cc, () => Promise.resolve(ok), resolveWithinRoots, {
         users,
         trust,
+        isRoot: () => false,
         canSwitchUser: true,
       });
       // The wiring of startNode and startHub: the trust step comes from the instances.
@@ -196,6 +199,7 @@ describe("serviceCloner", () => {
     const instances = new LinuxInstances(config, harness.run, (value) => Promise.resolve(value), {
       users,
       trust: allTrusted,
+      isRoot: () => false,
       canSwitchUser: true,
     });
     const cloner = defined(

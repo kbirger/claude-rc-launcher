@@ -28,19 +28,16 @@ import { asUser } from "../../shared/asuser";
 import type { Identity } from "../../shared/asuser";
 import { HttpError } from "../../shared/HttpError";
 import { KeyedQueue } from "../../shared/KeyedQueue";
-import { resolveWithinRoots } from "../../shared/paths";
 import type { Runner } from "../../shared/runner";
 import type { UserDirectory } from "../../shared/users";
 import { switchedIdentity } from "./asuser";
 import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "./daemonunit";
 import { instanceMemory, procMemoryReads } from "./memory";
 import type { MemoryReads } from "./memory";
-import { fileTrust } from "./trust";
 import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
 import type { RunAs } from "./unit";
 import { UnitReplacement } from "./UnitReplacement";
 import type { UnitControl } from "./UnitReplacement";
-import { passwdDirectory } from "./users";
 
 /** The user an instance runs as: its unit values, and where its trust file lives. */
 interface Target {
@@ -50,12 +47,16 @@ interface Target {
   isDefault: boolean;
 }
 
-/** The parts of the machine that a test can replace. Each missing part is the real one. */
+/**
+ * The parts of the machine. `users`, `trust` and `isRoot` are required: `realLinuxMachine` in wiring.ts gives the
+ * real ones. Each other missing part is the plain default.
+ */
 export interface LinuxInstancesDeps {
-  users?: UserDirectory;
-  trust?: TrustStore;
+  users: UserDirectory;
+  trust: TrustStore;
+  /** Default: `isRoot()`. */
   canSwitchUser?: boolean;
-  isRoot?: () => boolean;
+  isRoot: () => boolean;
   repoKind?: (dir: string) => Promise<RepoKind | undefined>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -64,13 +65,11 @@ export interface LinuxInstancesDeps {
   guard?: OperationGuard<string>;
 }
 
-const runsAsRoot = (): boolean => process.getuid?.() === 0;
-
 /** The root check, and whether an instance can run as another user. A user-scope unit has no User= line, so it never can. */
 function userSwitchDeps(cfg: Config, deps: LinuxInstancesDeps) {
   return {
-    isRoot: deps.isRoot ?? runsAsRoot,
-    canSwitchUser: cfg.scope === "system" && (deps.canSwitchUser ?? runsAsRoot()),
+    isRoot: deps.isRoot,
+    canSwitchUser: cfg.scope === "system" && (deps.canSwitchUser ?? deps.isRoot()),
   };
 }
 
@@ -82,8 +81,8 @@ function resolveDeps(cfg: Config, deps: LinuxInstancesDeps) {
     guard: deps.guard ?? new OperationGuard<string>(),
     repoKind: deps.repoKind ?? repoKind,
     sleep: deps.sleep,
-    users: deps.users ?? passwdDirectory(),
-    trust: deps.trust ?? fileTrust(),
+    users: deps.users,
+    trust: deps.trust,
     ...userSwitchDeps(cfg, deps),
   };
 }
@@ -187,8 +186,8 @@ export class LinuxInstances implements Instances {
   constructor(
     private cfg: Config,
     private run: Runner,
-    private resolvePath: (path: string, roots: string[]) => Promise<string> = resolveWithinRoots,
-    deps: LinuxInstancesDeps = {},
+    private resolvePath: (path: string, roots: string[]) => Promise<string>,
+    deps: LinuxInstancesDeps,
   ) {
     const resolved = resolveDeps(cfg, deps);
     this.now = resolved.now;

@@ -18,7 +18,7 @@ export class LinuxBackground implements BackgroundPlatform {
     const { run, stillLive, sleep } = common;
 
     return {
-      run: userRunner(identity, claudeBin),
+      run: userRunner(identity, claudeBin, run),
       // The signal goes as the instance user, and only to Claude Code of that user.
       stopPid: linuxStopper({ identity, claudeBin, run, stillLive, sleep }),
       ensureDaemon: () => ensure(user),

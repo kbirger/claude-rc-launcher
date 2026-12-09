@@ -1,7 +1,9 @@
 // The real parts of a Linux machine for the server, so that a test cannot get them through a forgotten argument. The
 // claude-rc client creates its own sshd drop-in, in cli/src/wiring.ts.
+import type { Config } from "../../config";
+import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
-import { SSH_SKILL, SshdDropin, ensureSkill, runScript } from "../../ssh";
+import { SSH_SKILL, SshdDropin, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
 import type { NodeSshFactory, NodeSshOptions, SkillUser } from "../../ssh";
 import { ElevateInstaller, SUDO_SKILL, SUDO_SKILL_DIR } from "../../sudo";
 import { LinuxElevateMachine, spawnElevateTool } from "./LinuxElevateMachine";
@@ -9,8 +11,11 @@ import { LinuxNodeSsh } from "./LinuxNodeSsh";
 import type { LinuxSshParts } from "./LinuxNodeSsh";
 import { LinuxProcessReader } from "./LinuxProcessReader";
 import { LinuxSshdMachine, spawnSshdTool } from "./LinuxSshdMachine";
+import type { LinuxMachine } from "./machine";
 import { procMemoryReads } from "./memory";
+import { fileTrust } from "./trust";
 import { SSH_RUN_DIR } from "./unit";
+import { realUpdateEnv } from "./updateenv";
 import { passwdDirectory } from "./users";
 
 /** The reader of the processes of this machine. */
@@ -68,3 +73,18 @@ export function realLinuxSshParts(options: NodeSshOptions): LinuxSshParts {
 /** The SSH wiring of a Linux node on the real machine. */
 export const createLinuxSsh: NodeSshFactory = (options) =>
   new LinuxNodeSsh(options, realLinuxSshParts(options)).nodeSsh();
+
+/** The parts of this machine for `linuxDriver`. Creating them reads no file and starts no process. */
+export function realLinuxMachine(cfg: Config, host: HostPlatform = HostPlatform.current()): LinuxMachine {
+  return {
+    host,
+    run: bunRunner,
+    isRoot: runsAsRoot,
+    users: passwdDirectory(),
+    trust: fileTrust(),
+    updateEnv: realUpdateEnv(cfg),
+    ssh: createLinuxSsh,
+    processReader: realLinuxProcessReader,
+    maintenanceSsh: createMaintenanceSsh(),
+  };
+}

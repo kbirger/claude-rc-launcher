@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WinInstances } from "../../../src/platform/windows/WinInstances";
 import type { WinDeps } from "../../../src/platform/windows/WinInstances";
+import { allTrusted } from "../linux/alltrusted";
 
 let dir: string;
 beforeEach(() => {
@@ -36,7 +37,13 @@ describe("WinInstances.backgroundRunner", () => {
         instanceDir: dir,
         serviceIsAdmin: admin,
       },
-      { spawn: fake("plain"), spawnRestricted: fake("restricted"), killTree: async () => {} },
+      {
+        spawn: fake("plain"),
+        spawnRestricted: fake("restricted"),
+        killTree: async () => {},
+        snapshot: () => Promise.resolve([]),
+        trust: allTrusted,
+      },
     );
     return { instances, used };
   }
