@@ -66,6 +66,14 @@ test("a snapshot fills each host, and a host event replaces one", () => {
   expect(list("b")).toEqual([inst("3")]);
 });
 
+test("a host event from an older node without the SSH and sudo settings is applied", () => {
+  stream().acquire();
+  const settings = { createSession: true, spawnMode: "same-dir" as const };
+  FakeES.all[0].send("host", part("a", [{ ...inst("1"), settings }]));
+  expect(list("a")).toEqual([{ ...inst("1"), settings }]);
+  expect(list("a")?.[0].settings).toStrictEqual(settings);
+});
+
 test("a list that is older than the last read is dropped", () => {
   stream().acquire();
   client.setQueryData(["instances", "a"], []);

@@ -5,20 +5,8 @@
 import type { HubBus } from "../hosts";
 import type { Presence } from "../shared/presence";
 import type { InstancesPayload } from "./InstanceIndex";
-import type { Instance } from "./types";
+import type { Instance, InstanceHostPart, InstancesSnapshot } from "#contracts/instances";
 
-export interface InstanceHostStatus {
-  id: string;
-  name: string;
-  /** `unsupported` is a node that is older than this hub: the web reads its list over HTTP. */
-  status: "ok" | "offline" | "error" | "loading" | "unsupported";
-  error?: string;
-  scannedAt?: string;
-}
-export interface InstanceHostPart {
-  host: InstanceHostStatus;
-  instances: Instance[];
-}
 export type InstanceStoreChange = { type: "host"; part: InstanceHostPart } | { type: "reset" };
 
 /** The part of the host registry that the store reads. This feature names only what it uses. */
@@ -84,7 +72,7 @@ export class InstancesStore {
   }
 
   /** The local node first, then the hosts in registry order. */
-  answer(): { hosts: InstanceHostPart[] } {
+  answer(): InstancesSnapshot {
     const presence = this.o.presence.list();
     return {
       hosts: [

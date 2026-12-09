@@ -5,13 +5,13 @@ import type { SseMessage } from "../../../shared/SseEdge";
 import { StoreStream } from "../../../shared/StoreStream";
 import type { StreamedStore } from "../../../shared/StoreStream";
 import type { Timers } from "../../../shared/timers";
-import type { InstanceHostPart } from "../../InstancesStore";
+import type { InstanceHostPart, InstancesSnapshot } from "#contracts/instances";
 
 export function instancesEvents(options: {
-  store: StreamedStore<InstanceHostPart>;
+  store: StreamedStore<InstancesSnapshot, InstanceHostPart>;
   watched: MonoTypeOperatorFunction<SseMessage>;
   keepaliveMs?: number;
   timers?: Timers;
 }): (context: Context) => Response {
-  return new StoreStream<InstanceHostPart>({ name: "instances", ...options }).handle;
+  return new StoreStream<InstancesSnapshot, InstanceHostPart>({ name: "instances", ...options }).handle;
 }

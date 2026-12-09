@@ -1,12 +1,11 @@
-export type SpawnMode = "same-dir" | "worktree";
-export interface InstanceSettings {
-  createSession: boolean;
-  spawnMode: SpawnMode;
-  /** Whether a session of the instance may ask the hub for SSH access. Needs a Linux node. */
-  sshRequests: boolean;
-  /** Whether a session of the instance may ask to run one command as root. Needs a Linux node. */
-  sudoRequests: boolean;
-}
+import type { InstanceSettings as ContractInstanceSettings, SpawnMode } from "#contracts/instances";
+
+export type { SpawnMode };
+/**
+ * The settings of an instance on this node: every field is known. `sshRequests` says whether a session of the instance
+ * may ask the hub for SSH access, `sudoRequests` whether it may ask to run one command as root. Both need a Linux node.
+ */
+export type InstanceSettings = Required<ContractInstanceSettings>;
 export type SettingsPatch = Partial<InstanceSettings>;
 
 export const DEFAULT_SETTINGS: InstanceSettings = {
