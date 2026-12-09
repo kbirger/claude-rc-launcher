@@ -11,6 +11,7 @@ import type { Instances } from "../../src/instances";
 import { TimersScheduler } from "../../src/shared/TimersScheduler";
 import { fakeTimers } from "../faketimers";
 import { testHubBus } from "../hubbus";
+import { noLoginSpawner } from "../support";
 
 const cfg = { roots: [] } as Partial<Config> as Config;
 const instances = { claudeHome: () => Promise.reject(new Error("none")) } as Partial<Instances> as Instances;
@@ -73,7 +74,7 @@ test("the session index and the instance feeds follow the given heartbeats", () 
 test("the cloner takes the given clone jobs", () => {
   const nothing = () => Promise.reject(new Error("not in this test"));
   const cloner = clonerFor(
-    { cfg, run: nothing, identityFor: nothing },
+    { cfg, run: nothing, identityFor: nothing, spawnLogin: noLoginSpawner },
     { jobs: { start: nothing, status: nothing, activeTargets: () => ["/srv/busy"] } },
   );
 

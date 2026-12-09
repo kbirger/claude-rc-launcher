@@ -12,7 +12,7 @@ import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, Runner } from "../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../src/shared/users";
 import { allTrusted } from "../platform/linux/alltrusted";
-import { defined, rejectionOf } from "../support";
+import { defined, noLoginSpawner, rejectionOf } from "../support";
 
 const USERS: SystemUser[] = [
   { name: "root", uid: 0, gid: 0, home: "/root" },
@@ -79,7 +79,12 @@ async function firstCall(
     trust: allTrusted,
     canSwitchUser,
   });
-  const cloner = defined(instanceCloner(config, instances, ownerIdentity(instances, dirOwner), { run: harness.run }));
+  const cloner = defined(
+    instanceCloner(config, instances, ownerIdentity(instances, dirOwner), {
+      run: harness.run,
+      spawnLogin: noLoginSpawner,
+    }),
+  );
   await cloner.repos(user).catch((error: unknown) => {
     if (!(error instanceof HttpError) || error.status !== 502) throw error;
   });
@@ -122,6 +127,7 @@ describe("serviceCloner trust", () => {
       const cloner = defined(
         instanceCloner(cc, instances, ownerIdentity(instances, dirOwner), {
           run: () => Promise.resolve(ok),
+          spawnLogin: noLoginSpawner,
           adoptDir,
         }),
       );
@@ -193,7 +199,10 @@ describe("serviceCloner", () => {
       canSwitchUser: true,
     });
     const cloner = defined(
-      instanceCloner(config, instances, ownerIdentity(instances, undefined), { run: harness.run }),
+      instanceCloner(config, instances, ownerIdentity(instances, undefined), {
+        run: harness.run,
+        spawnLogin: noLoginSpawner,
+      }),
     );
     const entry = await rejectionOf(cloner.repos("alice"), HttpError);
     expect(entry.status).toBe(400);

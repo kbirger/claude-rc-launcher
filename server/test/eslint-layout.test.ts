@@ -581,11 +581,40 @@ describe("route handlers", () => {
 describe("tests and the real machine builders", () => {
   const RULE = "no-restricted-imports";
 
-  async function restricted(file: string, code: string): Promise<boolean> {
+  async function restricted(file: string, code: string, rule = RULE): Promise<boolean> {
     const results = await real.lintText(code, { filePath: join(root, file) });
 
-    return results.some((result) => result.messages.some((message) => message.ruleId === RULE));
+    return results.some((result) => result.messages.some((message) => message.ruleId === rule));
   }
+
+  test("a test cannot load a module with real parts by an import() call", async () => {
+    const calls = [
+      'export const mod = import("../src/platform/linux");',
+      'export const mod = import("../src/platform/windows/wiring");',
+      'export const mod = import("../src/ssh");',
+      'export const mod = import("../src/ssh/hub/maintenance");',
+      'export const mod = import("../src/instances/ghlogin");',
+      'export const mod = import("../src/index");',
+    ];
+
+    for (const code of calls)
+      expect([code, await restricted(TEST_FILE, code, "no-restricted-syntax")]).toEqual([code, true]);
+    expect(
+      await restricted("cli/test/main.test.ts", 'export const mod = import("../src/wiring");', "no-restricted-syntax"),
+    ).toBe(true);
+  });
+
+  test("a test can load another module by an import() call", async () => {
+    const calls = [
+      'export const mod = import("node:fs/promises");',
+      'export const mod = import("../src/sessions/files");',
+      'export const mod = import("../src/hubmain");',
+      'export const mod = import("../src/ssh/hub/SshService");',
+    ];
+
+    for (const code of calls)
+      expect([code, await restricted(TEST_FILE, code, "no-restricted-syntax")]).toEqual([code, false]);
+  });
 
   const TEST_FILE = "server/test/testdriver.test.ts";
 
@@ -602,6 +631,10 @@ describe("tests and the real machine builders", () => {
       'import { currentUserSid, sshPipes } from "../src/platform/windows/pipe";',
       'import { runIcacls } from "../src/platform/windows/sshfiles";',
       'import { checkSshClientHere } from "../src/platform/windows/sshclient";',
+      'import { defaultRunner } from "../src/ssh/hub/maintenance";',
+      'import { realFolderIo } from "../src/authentik/blueprintfolder";',
+      'import { realIo } from "../src/authentik/prompt";',
+      'import { realWinUpdateEnv } from "../src/platform/windows/update";',
     ];
 
     for (const code of imports) expect([code, await restricted(TEST_FILE, code)]).toEqual([code, true]);
@@ -609,6 +642,8 @@ describe("tests and the real machine builders", () => {
 
   test("a client test cannot import the real environment", async () => {
     expect(await restricted("cli/test/main.test.ts", 'import { defaultEnv } from "../src/index";')).toBe(true);
+    expect(await restricted("cli/test/main.test.ts", 'import { realSshdDropin } from "../src/wiring";')).toBe(true);
+    expect(await restricted("cli/test/main.test.ts", 'import { defaultSudoDeps } from "../src/sudocmd";')).toBe(true);
   });
 
   test("the test driver can import the Linux driver", async () => {

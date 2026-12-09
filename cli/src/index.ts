@@ -1,8 +1,6 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline/promises";
-import { LinuxSshdMachine, spawnSshdTool } from "../../server/src/platform/linux/LinuxSshdMachine";
 import { VERSION } from "../../server/src/shared/version";
-import { SshdDropin } from "../../server/src/ssh";
 import { parseCli } from "./args";
 import type { Flags } from "./args";
 import type { CommandContext, Env, Io } from "./context";
@@ -11,6 +9,7 @@ import { isHubCommand, runHubCommand } from "./hubcmds";
 import { LOCAL_COMMANDS } from "./localcmds";
 import { openHubSession } from "./signin";
 import { defaultSudoDeps, sudoCommand } from "./sudocmd";
+import { realSshdDropin } from "./wiring";
 
 export type { Env } from "./context";
 
@@ -107,7 +106,7 @@ export function defaultEnv(): Env {
   return {
     credsFile: credsPath(),
     open: openBrowser,
-    sshdDropin: new SshdDropin(new LinuxSshdMachine({ run: spawnSshdTool }), { command: "claude-rc node sshd" }),
+    sshdDropin: realSshdDropin(),
     async readLine(prompt, signal) {
       const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
 

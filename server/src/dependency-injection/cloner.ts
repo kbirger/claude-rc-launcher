@@ -23,7 +23,8 @@ export interface ClonerDeps {
   cfg: Config;
   run: Runner;
   identityFor: IdentityFor;
-  spawnLogin?: LoginSpawner;
+  /** Starts a `gh auth login`. Required, because it starts a process. */
+  spawnLogin: LoginSpawner;
   loginClock?: LoginClock;
   /** Gives the new folder to the user through an open handle, after checking it (the default is `adoptNewDir`). */
   adoptDir?: AdoptDir;
@@ -61,7 +62,7 @@ export function clonerFor(deps: ClonerDeps, replace: Partial<ClonerWiring> = {})
         new GhLogins({
           run: deps.run,
           identityFor: deps.identityFor,
-          spawn: deps.spawnLogin ?? bunLoginSpawner,
+          spawn: deps.spawnLogin,
           clock: deps.loginClock ?? realLoginClock,
           missingTool,
         }),
@@ -86,12 +87,14 @@ export function serviceCloner(
     run?: Runner;
     /** For tests. Production call sites pass none. */
     adoptDir?: AdoptDir;
+    /** For tests. Production call sites pass none. */
+    spawnLogin?: LoginSpawner;
   } = {},
 ): Cloner | undefined {
   if (!identityFor) return undefined;
-  const { run = bunRunner, trustFolder, ...extra } = options;
+  const { run = bunRunner, spawnLogin = bunLoginSpawner, trustFolder, ...extra } = options;
   if (!trustFolder) throw new Error("the node can run commands as an instance user but cannot trust a cloned folder");
-  return clonerFor({ cfg, run, identityFor, trustFolder, ...extra });
+  return clonerFor({ cfg, run, spawnLogin, identityFor, trustFolder, ...extra });
 }
 
 /**
@@ -102,7 +105,7 @@ export function instanceCloner(
   cfg: Config,
   instances: Instances,
   identityFor: IdentityFor | undefined,
-  options: { run?: Runner; adoptDir?: AdoptDir } = {},
+  options: { run?: Runner; adoptDir?: AdoptDir; spawnLogin?: LoginSpawner } = {},
 ): Cloner | undefined {
   return serviceCloner(cfg, identityFor, {
     ...options,
