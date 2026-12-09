@@ -34,6 +34,15 @@ Area-specific guidance is in `server/CLAUDE.md`, `web/CLAUDE.md` and `.claude/ru
 - Give every variable, parameter and function a name of two characters or more that says what it holds. Do not use one-letter names such as `i`, `e`, `x` or `_`. Write `index`, `error` or `entry` instead. Lint (`id-length`) refuses one-letter names in both configs.
 - Lint (`svelte/no-restricted-html-elements` in `web/eslint.config.js`) refuses a plain `button`, `input`, `select`, `textarea` or `dialog` outside `components/ui/`. If a plain element is correct, for example in the `child` snippet of a bits-ui component, add a disable comment with the reason.
 
+## Reviewing code
+
+When you review a change, check these points. The lint finds some of them, but not all.
+
+- The change does not raise a lint limit, set a warning cap above 0, or add an `eslint-disable` without a reason.
+- A route file only connects paths to handlers. The handler parses the request, calls one service method and maps the result to a status.
+- A function has a complexity of 7 or less (5 in server `api/` files). If a new branch needs more, split the function.
+- A new branch, error path or security rule has a test.
+
 ## Install and deploy scripts
 
 To install, deploy or set up a service, read `docs/install.md` first. Do not run these scripts on your own initiative. They change the host, and most need root or administrator rights. Ask before you run one.

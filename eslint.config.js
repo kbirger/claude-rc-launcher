@@ -212,7 +212,7 @@ export default tseslint.config(
   {
     files: ["server/src/**/api/**/*.ts", "server/src/app.ts"],
     plugins: { routes },
-    rules: { "routes/no-inline-handler": "warn" },
+    rules: { "routes/no-inline-handler": "error" },
   },
   // Explicit exceptions to the layout rules. Each one names the file and the reason.
   //

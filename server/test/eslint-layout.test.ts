@@ -561,12 +561,12 @@ describe("route handlers", () => {
     return results.flatMap((result) => result.messages.filter((entry) => entry.ruleId === "routes/no-inline-handler"));
   };
 
-  test("a handler inside a route registration is a warning", async () => {
+  test("a handler inside a route registration is an error", async () => {
     const messages = await found(
       'declare const app: { get(path: string, handler: () => 1): void };\napp.get("/x", () => 1);\n',
     );
 
-    expect(messages.map((entry) => entry.severity)).toEqual([1]);
+    expect(messages.map((entry) => entry.severity)).toEqual([2]);
   });
 
   test("a handler passed by name is accepted", async () => {
