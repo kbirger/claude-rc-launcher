@@ -9,6 +9,18 @@ Start, watch and stop Claude Code Remote Control servers on your own machines, f
 
 `claude remote-control` lets you work with a Claude Code session from the Claude app or from claude.ai. But somebody must start it in the right folder on the right machine first, and keep it running. Claude RC Launcher does that part. You open a web page on your phone, pick a folder on one of your machines, and tap Start. The launcher runs `claude remote-control` there as a service. The session then shows up in the Claude app.
 
+The launcher does not replace the Claude app. It uses Claude Code's own Remote Control, so you keep talking to Claude in the official app or on claude.ai.
+
+<p align="center">
+<img src="docs/images/demo.gif" alt="A phone starts an instance on another machine, opens a plan that Claude wrote, and allows a blocked command" width="320">
+</p>
+
+## Why not tmux, or another mobile client?
+
+- **tmux or screen over SSH.** That keeps one `claude remote-control` alive in one folder. To start another one in another folder, or on another machine, you need an SSH client on your phone again, and a reboot ends them all. The launcher starts each one as a service from a web page, in any allowed folder on any of your machines, and the service comes back after a reboot.
+- **Mobile clients that drive Claude Code over stdio.** These tools run `claude` themselves and show the conversation in their own chat UI, so you must use their app. The launcher never touches the conversation. It only starts the Remote Control server and keeps it running. You chat in the Claude app or on claude.ai, with their notifications, file attachments and sync between devices.
+- **A terminal app on the phone.** It works in a pinch, but typing into a terminal on a phone is slow, and the connection drops when the phone puts the app to sleep. The launcher also shows what a terminal cannot show well on a phone: the files that a session changed, rendered markdown, and blocked tool calls that you can allow with two taps.
+
 <p>
 <img src="docs/images/screens/instances.png" alt="The instance list" width="220">
 <img src="docs/images/screens/new-instance.png" alt="The New instance dialog" width="220">
@@ -77,7 +89,29 @@ You need these things: a Linux host with systemd, an OIDC provider, and a revers
 4. Fill in `public_url` and the OIDC values in `config.toml`, put the client secret in `oidc-client.secret` (mode 600), and run the same command again. It starts the service.
 5. Point your reverse proxy at port 8080 and open `public_url` on your phone.
 
-[Install](docs/install.md) has every option, including a build from source and the Windows node.
+[Install](docs/install.md) has every option, including a build from source.
+
+### Add a Linux node
+
+On the new machine, install the [command-line client](#command-line-client), log in to the hub, and run `claude-rc node setup`. [Set up a node with one command](docs/cli.md#set-up-a-node-with-one-command) has the details.
+
+### Add a Windows node
+
+A Windows PC can be a node. It cannot be a hub. The node runs as a Windows service.
+
+1. Install `claude` and sign in as the Windows user that the service will run as. `SYSTEM` and the built-in service accounts do not work, because the sign-in is in the user's profile.
+2. In a PowerShell that runs as administrator, run the installer. It checks the download against `SHA256SUMS`, installs the node service and the `claude-rc` client, writes `C:\ProgramData\claude-rc-launcher\config.toml`, and asks for the password of the service user. The first line is optional. It opens the node port for Private and Domain networks.
+
+   ```powershell
+   $env:CLAUDE_RC_OPEN_FIREWALL = '1'
+   irm https://github.com/kbirger/claude-rc-launcher/releases/latest/download/install.ps1 | iex
+   ```
+
+3. Fill in `config.toml`: `host` (a private address of the PC), `tls.names` (the names and addresses that the hub will use), and a `[[node_auth.hub_key]]` table with the public key of the hub. To get the key, run `claude-rc node config --listen <address> --output -` on any machine where the client is logged in to the hub, and copy the `[[node_auth.hub_key]]` table from its output.
+4. Run the same install command again. It starts the service when the file has no placeholders left.
+5. From a machine with the client, pair the node: `claude-rc host add gaming-pc --url https://<address>:8443`. The command asks for the certificate fingerprint. Copy it from the node log in `C:\ProgramData\claude-rc-launcher\logs`.
+
+[Windows node](docs/install.md#windows-node) has the options of the installer, updates and removal.
 
 ## Authentication and roles
 
