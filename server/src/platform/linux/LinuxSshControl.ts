@@ -45,6 +45,16 @@ export interface SshControlOptions {
   chown?: (path: string, uid: number, gid: number) => Promise<void>;
 }
 
+/** The control socket of one instance, as its owner uses it. */
+export interface SshControlLike {
+  /** Starts to listen. Returns the socket path. */
+  start(): Promise<string>;
+  stop(): Promise<void>;
+}
+
+/** Makes the control socket of an instance. It listens on the machine, so the wiring gives it. */
+export type SshControlFactory = (options: SshControlOptions) => SshControlLike;
+
 /** The folder of the instance and the path of its socket. Refuses an unsafe id and a path that is too long. */
 function socketPlace(dir: string, instanceId: string): { folder: string; path: string } {
   if (!TOKEN_RE.test(instanceId)) throw new Error(`unsafe instance id: ${JSON.stringify(instanceId)}`);

@@ -37,8 +37,8 @@ export interface SshClientDeps {
   exists: (path: string) => boolean;
   /** Runs a program and returns its exit code and all of its output (standard output and standard error). */
   run: (exe: string, args: string[], env?: Record<string, string>) => Promise<RunResult>;
-  /** Proves that `ssh-add` can read a key from a pipe agent. Default: `pipeSelfTest`. */
-  selfTest?: (sshAddPath: string, run: SshClientDeps["run"]) => Promise<boolean>;
+  /** Proves that `ssh-add` can read a key from a pipe agent. `checkSshClientHere` gives `pipeSelfTest`. */
+  selfTest: (sshAddPath: string, run: SshClientDeps["run"]) => Promise<boolean>;
 }
 
 /** The folders of the Windows OpenSSH client, best first. */
@@ -128,7 +128,7 @@ export async function pipeSelfTest(sshAddPath: string, run: SshClientDeps["run"]
 async function tryClient(
   paths: { sshPath: string; sshAddPath: string },
   run: SshClientDeps["run"],
-  selfTest: NonNullable<SshClientDeps["selfTest"]>,
+  selfTest: SshClientDeps["selfTest"],
 ): Promise<SshClient | string> {
   const { sshPath, sshAddPath } = paths;
   const result = await run(sshPath, ["-V"]);
@@ -148,14 +148,13 @@ async function tryClient(
 
 /** Looks for a working client. The first folder that has both programs and passes every step wins. */
 export async function checkSshClient(deps: SshClientDeps): Promise<SshClientCheck> {
-  const selfTest = deps.selfTest ?? pipeSelfTest;
   let reason = NOT_FOUND;
 
   for (const dir of clientDirs(deps.env)) {
     const sshPath = join(dir, "ssh.exe");
     const sshAddPath = join(dir, "ssh-add.exe");
     if (!deps.exists(sshPath) || !deps.exists(sshAddPath)) continue;
-    const tried = await tryClient({ sshPath, sshAddPath }, deps.run, selfTest);
+    const tried = await tryClient({ sshPath, sshAddPath }, deps.run, deps.selfTest);
     if (typeof tried !== "string") return tried;
     reason = tried;
   }
@@ -163,7 +162,7 @@ export async function checkSshClient(deps: SshClientDeps): Promise<SshClientChec
   return { ok: false, reason };
 }
 
-/** The check with the real machine. */
+/** The check on this machine, with a throwaway pipe agent as its self test. */
 export function checkSshClientHere(env: SshClientDeps["env"] = process.env): Promise<SshClientCheck> {
-  return checkSshClient({ env, exists: existsSync, run: bunRun });
+  return checkSshClient({ env, exists: existsSync, run: bunRun, selfTest: pipeSelfTest });
 }

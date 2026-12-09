@@ -5,6 +5,7 @@ import type { UserDirectory } from "../../shared/users";
 import type { SudoNodeOptions } from "../../sudo";
 import type { GrantPlatform } from "./GrantPlatform";
 import type { RunAs, SshdReads } from "./ManagedKeyInstaller";
+import type { GrantAgentFactory } from "./NodeGrantManager";
 import type { SkillResult, SkillUser } from "./skill";
 import type { SshBroker } from "./SshBroker";
 import type { SshdDropin } from "./SshdDropin";
@@ -25,6 +26,8 @@ export interface SshNodeOptions {
   chown?: (path: string, uid: number, gid: number) => Promise<void>;
   /** The platform part of the grants. The wiring builds it. */
   grantPlatform: GrantPlatform;
+  /** Makes the agent of a grant. The wiring of the platform gives it. */
+  createAgent: GrantAgentFactory;
 }
 
 export interface SshManagedOptions {

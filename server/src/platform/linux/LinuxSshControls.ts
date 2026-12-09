@@ -4,7 +4,7 @@ import type { Instance } from "../../instances";
 import type { UserDirectory } from "../../shared/users";
 import type { NodeSshOptions, SshBroker } from "../../ssh";
 import type { SudoBroker } from "../../sudo";
-import { LinuxSshControl } from "./LinuxSshControl";
+import type { SshControlFactory, SshControlLike } from "./LinuxSshControl";
 
 /** The kinds of request that an instance may send over its control socket. */
 interface Allow {
@@ -26,6 +26,7 @@ export interface LinuxSshControlsOptions {
   sudoBroker: SudoBroker;
   chown?: NodeSshOptions["chown"];
   log: (line: string) => void;
+  createControl: SshControlFactory;
 }
 
 /** The reason that a waiting sudo request gets when its instance turns sudo requests off or is deleted. */
@@ -47,7 +48,7 @@ function processOwner(): Owner | undefined {
 export class LinuxSshControls {
   /** The uid and gid of the user of each instance, as of the last reconcile. */
   readonly owners = new Map<string, Owner>();
-  private readonly controls = new Map<string, { control: LinuxSshControl; allow: Allow }>();
+  private readonly controls = new Map<string, { control: SshControlLike; allow: Allow }>();
 
   constructor(private readonly options: LinuxSshControlsOptions) {}
 
@@ -100,7 +101,7 @@ export class LinuxSshControls {
     }
   }
 
-  private async close(id: string, current: { control: LinuxSshControl; allow: Allow }, next: Allow): Promise<void> {
+  private async close(id: string, current: { control: SshControlLike; allow: Allow }, next: Allow): Promise<void> {
     const { events, sudoBroker, log } = this.options;
     const sudoOff = current.allow.sudo && !next.sudo;
 
@@ -128,7 +129,7 @@ export class LinuxSshControls {
 
   private async open(id: string, allow: Allow): Promise<void> {
     const { dir, log } = this.options;
-    let control: LinuxSshControl | undefined;
+    let control: SshControlLike | undefined;
 
     try {
       // The top folder belongs to the node: an instance user can enter it but cannot list it.
@@ -144,10 +145,10 @@ export class LinuxSshControls {
     }
   }
 
-  private newControl(id: string, allow: Allow): LinuxSshControl {
-    const { dir, chown, broker, sudoBroker } = this.options;
+  private newControl(id: string, allow: Allow): SshControlLike {
+    const { dir, chown, broker, sudoBroker, createControl } = this.options;
 
-    return new LinuxSshControl({
+    return createControl({
       dir,
       instanceId: id,
       allow,

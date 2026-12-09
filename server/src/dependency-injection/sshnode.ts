@@ -20,6 +20,7 @@ export function sshGrantRouter(options: SshNodeOptions) {
     broker,
     signs: new PendingSigns(events, signTimeoutMs),
     platform: options.grantPlatform,
+    createAgent: options.createAgent,
     probe: options.probe ?? probeDefault,
     signTimeoutMs,
     ...(options.chown ? { chown: options.chown } : {}),

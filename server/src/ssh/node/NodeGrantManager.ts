@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { NO_WAITING_REQUEST } from "../constants";
 import { ensureTopFolder, MAX_SOCKET_PATH, removeQuietly } from "./files";
 import type { Chown } from "./files";
-import { GrantAgent } from "./GrantAgent";
 import type { GrantAgentOptions } from "./GrantAgent";
 import { grantConfig, knownHostsLine } from "./grantconfig";
 import type { GrantPlatform, GrantSetup, Owner } from "./GrantPlatform";
@@ -52,6 +51,9 @@ export interface GrantAgentLike {
   stop(): Promise<void>;
 }
 
+/** Makes the agent of a grant. It listens on the machine, so the wiring of the platform gives it. */
+export type GrantAgentFactory = (options: GrantAgentOptions) => GrantAgentLike;
+
 /** The answer of the hub to one sign request: a signature, or the reason it did not sign. */
 export type SignOutcome = { error: string } | { signature: Uint8Array };
 
@@ -65,8 +67,7 @@ export interface NodeGrantDeps {
   signTimeoutMs: number;
   /** Changes the owner of the staged socket of an agent. For tests. */
   chown?: Chown;
-  /** Makes the agent of a grant. Default: a `GrantAgent`. For tests. */
-  createAgent?: (options: GrantAgentOptions) => GrantAgentLike;
+  createAgent: GrantAgentFactory;
 }
 
 interface Grant {
@@ -87,11 +88,8 @@ function grantFilePath(folder: string, grantId: string, suffix: string): string 
  */
 export class NodeGrantManager {
   private readonly grants = new Map<string, Grant>();
-  private readonly createAgent: (options: GrantAgentOptions) => GrantAgentLike;
 
-  constructor(private readonly deps: NodeGrantDeps) {
-    this.createAgent = deps.createAgent ?? ((options) => new GrantAgent(options));
-  }
+  constructor(private readonly deps: NodeGrantDeps) {}
 
   /** The body of `GET /status`: whether the node has an `ssh` client and a usable top folder. */
   async status(): Promise<{ ssh: boolean; dir: boolean; reason?: string }> {
@@ -153,7 +151,7 @@ export class NodeGrantManager {
   private makeAgent(request: GrantRequest, folder: string, owner: Owner | undefined): GrantAgentLike {
     const transport = this.deps.platform.transport(request.grantId);
 
-    return this.createAgent({
+    return this.deps.createAgent({
       dir: folder,
       topDir: this.deps.dir,
       ...(transport ? { transport } : {}),

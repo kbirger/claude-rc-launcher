@@ -637,6 +637,8 @@ describe("tests and the real machine builders", () => {
       'import { diskFolderIo } from "../src/authentik/blueprintfolder";',
       'import { terminalIo } from "../src/authentik/prompt";',
       'import { windowsUpdateEnv } from "../src/platform/windows/update";',
+      'import { unixGrantAgent, unixSshControl } from "../src/platform/linux/wiring";',
+      'import { pipeGrantAgent } from "../src/platform/windows/wiring";',
     ];
 
     for (const code of imports) expect([code, await restricted(TEST_FILE, code)]).toEqual([code, true]);
