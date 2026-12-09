@@ -1,5 +1,6 @@
 import { isTestBuild, normalizeVersion } from "../shared/versions";
 import { fetchGithubJson, releaseApiUrl } from "./githubjson";
+import { TimedCache } from "./TimedCache";
 
 export interface LatestRelease {
   version: string;
@@ -14,7 +15,7 @@ export class LatestError extends Error {
   }
 }
 
-export const DEFAULT_TTL_MS = 300_000;
+export { DEFAULT_TTL_MS } from "./TimedCache";
 
 /** The version of the latest release that GitHub names. A test build, and an answer with no tag, are errors. */
 async function readLatestVersion(fetchFn: typeof fetch): Promise<string> {
@@ -40,64 +41,28 @@ export function createLatestRelease(options: {
   onError?: (message: string) => void;
 }) {
   const now = options.now ?? Date.now;
-  const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
-  const failBackoffMs = options.failBackoffMs ?? 60_000;
-  let cached: { value: LatestRelease; at: number } | undefined;
-  let failure: { error: LatestError; at: number } | undefined;
-  let inflight: Promise<LatestRelease> | undefined;
 
-  async function load(): Promise<LatestRelease> {
-    const version = await readLatestVersion(options.fetch);
-    const at = now();
-    const value = { version, checkedAt: new Date(at).toISOString() };
-    cached = { value, at };
-    failure = undefined;
-    return value;
-  }
-
-  function stale(): LatestRelease {
-    if (cached) return cached.value;
-    throw failure?.error ?? new LatestError("no release information");
-  }
-
-  async function refresh(): Promise<LatestRelease> {
-    try {
-      return await load();
-    } catch (error) {
-      failure = { error: error instanceof LatestError ? error : new LatestError(String(error)), at: now() };
-
+  const cache = new TimedCache<LatestRelease>({
+    ...options,
+    async load() {
       try {
-        options.onError?.(failure.error.message);
-      } catch {
-        // a broken logger must not change the answer
+        const version = await readLatestVersion(options.fetch);
+        return { version, checkedAt: new Date(now()).toISOString() };
+      } catch (error) {
+        throw error instanceof LatestError ? error : new LatestError(String(error));
       }
-
-      return stale();
-    } finally {
-      inflight = undefined;
-    }
-  }
-
-  /** The answer during the failure backoff: the last good value, or the failure. */
-  function staleAnswer(): Promise<LatestRelease> {
-    try {
-      return Promise.resolve(stale());
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
-  }
+    },
+  });
 
   return {
-    get(): Promise<LatestRelease> {
-      if (cached && now() - cached.at < ttlMs) return Promise.resolve(cached.value);
-      if (inflight) return inflight;
-
-      if (failure && now() - failure.at < failBackoffMs) return staleAnswer();
-
-      return (inflight = refresh());
+    async get(): Promise<LatestRelease> {
+      const value = await cache.get();
+      if (value !== undefined) return value;
+      const error = cache.lastError();
+      throw error instanceof LatestError ? error : new LatestError("no release information");
     },
     peek(): LatestRelease | undefined {
-      return cached?.value;
+      return cache.peek();
     },
   };
 }

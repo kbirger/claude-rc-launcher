@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { HOST_ID_RE } from "../shared/hostid";
+import { CommittedState, isRecord } from "./CommittedState";
 
 // Target store for SSH delegation. A target is a machine that the hub opens an SSH connection to, with the key that
 // the key store holds for it. The store also keeps the source address of each node, which goes into the `from=` option
@@ -13,7 +11,6 @@ import { HOST_ID_RE } from "../shared/hostid";
 
 const MAX_TARGETS = 200;
 export const MAX_NODES = 200;
-const MAX_BYTES = 1024 * 1024;
 const MAX_TEXT = 4096;
 const VERSION = 1;
 const SYSTEM_TYPES: readonly string[] = ["linux", "windows", "synology", "dropbear"];
@@ -112,10 +109,6 @@ export class TargetError extends Error {
 interface State {
   targets: Map<string, Target>;
   nodes: Map<string, NodeAccess>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function isSystemType(value: unknown): value is SystemType {
@@ -243,26 +236,24 @@ function readNodes(raw: unknown): Map<string, NodeAccess> {
   return nodes;
 }
 
-function parse(text: string): State {
-  if (text.length > MAX_BYTES) return { targets: new Map(), nodes: new Map() };
-  const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed) || parsed.version !== VERSION) return { targets: new Map(), nodes: new Map() };
-  return { targets: readTargets(parsed.targets), nodes: readNodes(parsed.nodes) };
-}
-
 export class TargetStore {
-  private state: State = { targets: new Map(), nodes: new Map() };
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly store: CommittedState<State>;
 
   /** Without `file` the store lives in memory only. A missing, too big or damaged file is an empty store. */
-  constructor(private readonly file?: string) {
-    if (!file) return;
+  constructor(file?: string) {
+    this.store = new CommittedState<State>({
+      file,
+      version: VERSION,
+      what: "target file",
+      empty: () => ({ targets: new Map(), nodes: new Map() }),
+      parse: (parsed) => ({ targets: readTargets(parsed.targets), nodes: readNodes(parsed.nodes) }),
+      copy: (state) => ({ targets: new Map(state.targets), nodes: new Map(state.nodes) }),
+      fields: (state) => ({ targets: Object.fromEntries(state.targets), nodes: Object.fromEntries(state.nodes) }),
+    });
+  }
 
-    try {
-      this.state = parse(readFileSync(file, "utf8"));
-    } catch {
-      // missing or not valid: start empty
-    }
+  private get state(): State {
+    return this.store.current();
   }
 
   list(): Target[] {
@@ -424,35 +415,9 @@ export class TargetStore {
     });
   }
 
-  /**
-   * Changes a copy of the state, writes it, and only then keeps it. The queue makes each change see the one before it.
-   * A failed write (or a refused change) leaves the state as it was.
-   */
+  /** Changes a copy of the state, writes it, and only then keeps it. A failed write (or a refused change) changes nothing. */
   private mutate<T>(change: (draft: State) => T): Promise<T> {
-    const run = this.queue.then(async () => {
-      const draft: State = { targets: new Map(this.state.targets), nodes: new Map(this.state.nodes) };
-      const result = change(draft);
-      await this.write(draft);
-      this.state = draft;
-      return result;
-    });
-    this.queue = run.catch(() => undefined);
-    return run;
-  }
-
-  private async write(state: State): Promise<void> {
-    const file = this.file;
-    if (!file) return;
-    const text = JSON.stringify({
-      version: VERSION,
-      targets: Object.fromEntries(state.targets),
-      nodes: Object.fromEntries(state.nodes),
-    });
-    if (text.length > MAX_BYTES) throw new Error("the target file would be too big");
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.tmp`;
-    await writeFile(tmp, text, { mode: 0o600 });
-    await rename(tmp, file);
+    return this.store.mutate(change);
   }
 }
 

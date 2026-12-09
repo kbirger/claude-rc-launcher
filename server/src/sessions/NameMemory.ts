@@ -1,6 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { isObject } from "../shared/requests";
+import { JsonStateFile } from "./JsonStateFile";
 import { NAME_RANK, tidy } from "./names";
 import type { NameInfo, NameSource } from "./names";
 import { SESSION_ID } from "./transcript";
@@ -18,7 +17,6 @@ import type { TranscriptFs } from "./transcriptfs";
 const MAX_NAMES = 1000;
 const MAX_NAME_LEN = 200;
 const MAX_FILE_LEN = 1024;
-const MAX_BYTES = 1024 * 1024;
 const SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
 /** A `seen` that is newer than this is not written again, so that a list call does not write the file each time. */
 const SEEN_GRANULARITY_MS = 60 * 60 * 1000;
@@ -120,31 +118,22 @@ export class NameMemory {
   private loaded?: Promise<void>;
   private sweeping?: Promise<void>;
   private lastSweep = 0;
-  private writing: Promise<void> = Promise.resolve();
+  private readonly store: JsonStateFile;
 
   /** Without `file` the store lives in memory only. `now` is for tests. */
   constructor(
-    private readonly file?: string,
+    file?: string,
     private readonly now: () => number = Date.now,
-  ) {}
-
-  private load(): Promise<void> {
-    this.loaded ??= this.loadFile();
-    return this.loaded;
+  ) {
+    this.store = new JsonStateFile(file);
   }
 
   /** Reads the file once. A file that is missing, too big or not valid is empty. */
-  private async loadFile(): Promise<void> {
-    if (!this.file) return;
-
-    try {
-      const text = await readFile(this.file, "utf8");
-      if (text.length > MAX_BYTES) return;
-      const parsed: unknown = JSON.parse(text);
-      if (isObject(parsed)) this.take(parsed);
-    } catch {
-      // missing or not valid: start empty
-    }
+  private load(): Promise<void> {
+    this.loaded ??= this.store.read().then((parsed) => {
+      this.take(parsed ?? {});
+    });
+    return this.loaded;
   }
 
   private take(parsed: Record<string, unknown>): void {
@@ -269,19 +258,6 @@ export class NameMemory {
       for (const id of ids.slice(0, ids.length - MAX_NAMES)) this.data.delete(id);
     }
 
-    const file = this.file;
-    if (!file) return Promise.resolve();
-    const text = JSON.stringify(Object.fromEntries(this.data));
-    this.writing = this.writing.then(async () => {
-      try {
-        await mkdir(dirname(file), { recursive: true });
-        const tmp = `${file}.tmp`;
-        await writeFile(tmp, text, { mode: 0o600 });
-        await rename(tmp, file);
-      } catch {
-        // The store still works in memory.
-      }
-    });
-    return this.writing;
+    return this.store.write(Object.fromEntries(this.data));
   }
 }

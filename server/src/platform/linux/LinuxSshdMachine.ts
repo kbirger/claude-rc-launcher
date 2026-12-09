@@ -1,9 +1,8 @@
-import { constants, existsSync } from "node:fs";
-import { chmod, lstat, mkdir, open, readFile, rename } from "node:fs/promises";
-import type { FileHandle } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { removeEntry, removeQuietly, runCommand } from "../../ssh";
 import type { CommandResult, SshdMachine } from "../../ssh";
+import { findTool, requireRealFolder, unlessMissing, writeTemp } from "./rootfiles";
 
 // The real machine of the sshd drop-in. The drop-in folder belongs to root, but the writes still never follow a link:
 // a link at the drop-in path or a folder that is a link is refused, and the file is written to a temporary file in
@@ -13,7 +12,6 @@ import type { CommandResult, SshdMachine } from "../../ssh";
 const SSHD_FALLBACK = "/usr/sbin/sshd";
 /** `sshd -T`, `sshd -t` and `systemctl reload` normally end in well under a second. */
 const COMMAND_TIMEOUT_MS = 30_000;
-const NEW_FILE = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
 
 export interface LinuxSshdMachineOptions {
   /** Runs one command. A platform wiring gives `spawnSshdTool`. */
@@ -23,15 +21,9 @@ export interface LinuxSshdMachineOptions {
   isRoot?: () => boolean;
 }
 
-const codeOf = (error: unknown): unknown => (error as NodeJS.ErrnoException | undefined)?.code;
-
 /** The real runner. Only a platform wiring gives it: a command changes the machine. */
 export function spawnSshdTool(cmd: string[]): Promise<CommandResult> {
   return runCommand(cmd, COMMAND_TIMEOUT_MS);
-}
-
-function defaultFindSshd(): string | undefined {
-  return Bun.which("sshd") ?? (existsSync(SSHD_FALLBACK) ? SSHD_FALLBACK : undefined);
 }
 
 /** The sshd of a Linux machine with systemd. */
@@ -42,7 +34,7 @@ export class LinuxSshdMachine implements SshdMachine {
 
   constructor(options: LinuxSshdMachineOptions) {
     this.run = options.run;
-    this.findSshd = options.findSshd ?? defaultFindSshd;
+    this.findSshd = options.findSshd ?? (() => findTool("sshd", SSHD_FALLBACK));
     this.root = options.isRoot ?? (() => process.getuid?.() === 0);
   }
 
@@ -63,13 +55,8 @@ export class LinuxSshdMachine implements SshdMachine {
     return this.run([sshd, "-t"]);
   }
 
-  async readFile(path: string): Promise<string | undefined> {
-    try {
-      return await readFile(path, "utf8");
-    } catch (error) {
-      if (codeOf(error) === "ENOENT") return undefined;
-      throw error;
-    }
+  readFile(path: string): Promise<string | undefined> {
+    return unlessMissing(() => readFile(path, "utf8"));
   }
 
   /**
@@ -80,32 +67,21 @@ export class LinuxSshdMachine implements SshdMachine {
     const folder = dirname(path);
     const made = await mkdir(folder, { recursive: true, mode: 0o755 });
     // mkdir does not complain about a link to a folder, so the check comes after it.
-    await this.requireRealFolder(folder);
+    await requireRealFolder(folder);
     // The umask can take bits off the mode of a new folder. An existing folder keeps the mode its admin gave it.
     if (made !== undefined) await chmod(folder, 0o755);
-    await this.refuseLinkAt(path);
-
-    const temp = `${path}.tmp-${process.pid}`;
-    // A temporary file of a run that crashed. The folder is a real folder, so the unlink cannot leave it.
-    await removeEntry(temp);
-    const handle: FileHandle = await open(temp, NEW_FILE, 0o644);
+    const temp = await writeTemp({ path, data: text, mode: 0o644, root: this.root() });
 
     try {
-      await handle.writeFile(text);
-      await handle.chmod(0o644);
-      if (this.root()) await handle.chown(0, 0);
-      await handle.sync();
-      await handle.close();
       await rename(temp, path);
     } catch (error) {
-      await handle.close().catch(() => {});
       await removeQuietly(temp);
       throw error;
     }
   }
 
   async removeFile(path: string): Promise<void> {
-    await this.requireRealFolder(dirname(path));
+    await requireRealFolder(dirname(path));
     await removeEntry(path);
   }
 
@@ -116,28 +92,6 @@ export class LinuxSshdMachine implements SshdMachine {
     const sshd = await this.run(["systemctl", "reload", "sshd"]);
     if (sshd.code === 0) return { ok: true, detail: "reloaded sshd" };
     return { ok: false, detail: `ssh: ${failure(ssh)}; sshd: ${failure(sshd)}` };
-  }
-
-  private async requireRealFolder(folder: string): Promise<void> {
-    let info;
-
-    try {
-      info = await lstat(folder);
-    } catch (error) {
-      if (codeOf(error) === "ENOENT") return;
-      throw error;
-    }
-
-    if (info.isSymbolicLink()) throw new Error(`${folder} is a symbolic link. Nothing was changed.`);
-    if (!info.isDirectory()) throw new Error(`${folder} is not a folder. Nothing was changed.`);
-  }
-
-  private async refuseLinkAt(path: string): Promise<void> {
-    try {
-      if ((await lstat(path)).isSymbolicLink()) throw new Error(`${path} is a symbolic link. Nothing was changed.`);
-    } catch (error) {
-      if (codeOf(error) !== "ENOENT") throw error;
-    }
   }
 }
 
