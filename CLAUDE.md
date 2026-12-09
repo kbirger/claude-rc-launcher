@@ -1,6 +1,6 @@
 # claude-rc-launcher
 
-Bun server (`server/`), command-line client (`cli/`) and SvelteKit web UI (`web/`). Only [Bun](https://bun.sh) is needed. The version is pinned in `.bun-version`. Runtime is Linux with systemd, or a Windows node.
+Bun server (`server/`), command-line client (`cli/`) and SvelteKit web UI (`web/`). The wire types of the browser streams live in `shared/contracts/`, as type-only files that the three share. Only [Bun](https://bun.sh) is needed. The version is pinned in `.bun-version`. Runtime is Linux with systemd, or a Windows node.
 
 ## First task
 

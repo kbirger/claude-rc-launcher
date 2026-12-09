@@ -38,6 +38,20 @@ export default tseslint.config(
     },
   },
   {
+    // A contract of shared/contracts/ holds types only, so every import of one is a type import.
+    files: ["src/**/*.ts", "src/**/*.svelte"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["#contracts/*"], allowTypeImports: true, message: "Import a contract with import type." },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ["**/*.svelte.ts"],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },

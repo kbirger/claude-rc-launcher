@@ -8,7 +8,8 @@
     "noUnusedParameters": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["bun"]
+    "types": ["bun"],
+    "paths": { "#contracts/*": ["./shared/contracts/*"] }
   },
-  "include": ["server", "cli", "scripts"]
+  "include": ["server", "cli", "scripts", "shared"]
 }

@@ -33,3 +33,7 @@ Icons come from `unplugin-icons`. Import one as `import Home from "~icons/tabler
 The server is the community package `shadcn-svelte-mcp`, pinned in `.mcp.json`. Read the code of a new version before you change the pin.
 
 If the MCP is not available, read `https://shadcn-svelte.com/docs/components/<name>.md`. The index of all pages is `https://shadcn-svelte.com/llms.txt`.
+
+## Wire contracts
+
+The wire types of the browser streams come from `#contracts/...` (the root folder `shared/contracts/`), with `import type` only. Do not declare a copy in the web.
