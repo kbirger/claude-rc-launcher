@@ -19,11 +19,14 @@ describe("parsedListeners", () => {
   });
 
   test("skips a listener that throws", () => {
-    const listeners: StreamListeners<Events> = {
-      tick: () => {
-        throw new Error("broken listener");
-      },
-    };
-    expect(() => parsedListeners<Events>(listeners).tick('{"count":1}')).not.toThrow();
+    const tick = vi.fn().mockImplementationOnce(() => {
+      throw new Error("broken listener");
+    });
+    const listeners: StreamListeners<Events> = { tick };
+    const parsed = parsedListeners<Events>(listeners);
+    expect(() => parsed.tick('{"count":1}')).not.toThrow();
+    parsed.tick('{"count":2}');
+    expect(tick).toHaveBeenCalledTimes(2);
+    expect(tick).toHaveBeenLastCalledWith({ count: 2 });
   });
 });

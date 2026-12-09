@@ -45,7 +45,8 @@ export default tseslint.config(
         "error",
         {
           patterns: [
-            { group: ["#contracts/*"], allowTypeImports: true, message: "Import a contract with import type." },
+            // A regex, because a group is a gitignore pattern, where a leading # starts a comment.
+            { regex: "^#contracts/", allowTypeImports: true, message: "Import a contract with import type." },
           ],
         },
       ],
