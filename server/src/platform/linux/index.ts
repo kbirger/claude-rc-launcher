@@ -2,48 +2,49 @@
 // not contain the Linux driver. Like every file of platform/, it imports a feature only through its index.ts.
 import type { Config } from "../../config";
 import type { DirOwner } from "../../instances";
-import { HostPlatform } from "../../shared/HostPlatform";
 import { once } from "../../shared/once";
-import { bunRunner } from "../../shared/runner";
+import { resolveWithinRoots } from "../../shared/paths";
 import { createClientVersions, oneUpdater } from "../../updates";
 import type { PlatformDriver } from "../driver";
 import { withDirOwner } from "./asuser";
 import { LinuxBackground } from "./LinuxBackground";
 import { LinuxInstances } from "./LinuxInstances";
+import type { LinuxMachine } from "./machine";
 import { resolveDirOwner } from "./owner";
 import { clientsOf, createServiceUpdater } from "./update";
-import { realUpdateEnv } from "./updateenv";
-import { createLinuxSsh, realLinuxProcessReader } from "./wiring";
 
 export { LINUX_CONFIG_DEFAULTS } from "./config";
 export { elevateMain } from "./elevatecommand";
+export type { LinuxMachine } from "./machine";
 export { sshdDropinMain } from "./sshdcommand";
-export { realElevateInstaller, realSshdDropin } from "./wiring";
+export { linuxElevateInstaller, linuxMachine, linuxSshdDropin } from "./wiring";
 
 /**
- * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring. Building it reads no
- * file and starts no process. `host` decides the background sessions: a host without procfs, such as macOS, has none.
+ * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring, on the parts of
+ * `machine`. Building it reads no file and starts no process.
  */
-export function linuxDriver(cfg: Config, host: HostPlatform = HostPlatform.current()): PlatformDriver {
-  const instances = once("instances", () => new LinuxInstances(cfg, bunRunner));
+export function linuxDriver(cfg: Config, machine: LinuxMachine): PlatformDriver {
+  const { run, isRoot, users, trust, updateEnv } = machine;
+  const instances = once("instances", () => new LinuxInstances(cfg, run, resolveWithinRoots, { users, trust, isRoot }));
   // One environment for the updater and the client versions, as the node and the hub had before the driver.
-  const updateEnv = realUpdateEnv(cfg);
   const clientVersions = once("clientVersions", () =>
     createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) }),
   );
-  const background = LinuxBackground.forHost(host);
+  const background = LinuxBackground.forHost(machine.host);
   const backgroundPlatform = background && once("backgroundPlatform", () => background);
   // The dir owner is resolved once, at the first call, so that building the driver starts no process.
   let owner: Promise<DirOwner | undefined> | undefined;
-  const dirOwner = () => (owner ??= resolveDirOwner(cfg));
+  const dirOwner = () => (owner ??= resolveDirOwner(cfg, { isRoot, run }));
 
   return {
     instances: instances.create,
     updater: oneUpdater((hooks) => createServiceUpdater(updateEnv, hooks)),
     clientVersions: clientVersions.create,
     ...(backgroundPlatform ? { backgroundPlatform: backgroundPlatform.create } : {}),
-    ssh: createLinuxSsh,
-    processReader: realLinuxProcessReader,
+    ssh: machine.ssh,
+    processReader: machine.processReader,
+    run,
+    maintenanceSsh: machine.maintenanceSsh,
     dirOwner,
     // When the launcher runs as root for a non-root service user, the default identity is that user, not root.
     identityFor: withDirOwner((user) => instances.current().identityFor(user), dirOwner),

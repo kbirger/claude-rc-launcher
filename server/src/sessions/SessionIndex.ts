@@ -14,9 +14,9 @@ import { HttpError } from "../shared/HttpError";
 import { memoryMoved } from "../shared/memorystep";
 import { ALL, SESSION_POLL, WATCH_WINDOW_MS, pollTriggers, watched } from "../shared/pollTriggers";
 import type { PollIntervals, Trigger } from "../shared/pollTriggers";
-import { realTimers } from "../shared/timers";
+import { systemTimers } from "../shared/timers";
 import type { Timers } from "../shared/timers";
-import { realScheduler } from "../shared/TimersScheduler";
+import { systemScheduler } from "../shared/TimersScheduler";
 import { liveOf, mapLimit } from "./InstanceSessions";
 import type { LiveInfo } from "./live";
 import type { SessionCatalog } from "./SessionCatalog";
@@ -91,7 +91,7 @@ export interface SessionIndexOptions {
   beats: Observable<unknown>;
   /** The poll times. Default: SESSION_POLL. */
   intervals?: PollIntervals;
-  /** The clock of the watch window and of the poll. Default: realScheduler. */
+  /** The clock of the watch window and of the poll. Default: systemScheduler. */
   scheduler?: SchedulerLike;
   /** Missing: the rows have no memory. */
   memory?: Pick<SessionMemory, "totals">;
@@ -167,7 +167,7 @@ export class SessionIndex {
     this.thresholdMs = limits.thresholdMs;
     this.combineMs = limits.combineMs;
     this.maxSessionsBytes = limits.maxSessionsBytes;
-    this.timers = o.timers ?? realTimers;
+    this.timers = o.timers ?? systemTimers;
     this.now = o.now ?? Date.now;
     this.log =
       o.log ??
@@ -189,7 +189,7 @@ export class SessionIndex {
       return;
     }
 
-    const scheduler = this.o.scheduler ?? realScheduler;
+    const scheduler = this.o.scheduler ?? systemScheduler;
     const active = watched(this.o.beats, WATCH_WINDOW_MS, scheduler).pipe(
       tap((isActive) => {
         this.active = isActive;

@@ -2,7 +2,7 @@ import type { HostClient, HubBus } from "../../hosts";
 import { logToken } from "../../roles";
 import { LOCAL_HOST } from "../../shared/hostid";
 import { isObject } from "../../shared/requests";
-import { realTimers } from "../../shared/timers";
+import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
 import { NO_WAITING_REQUEST } from "../constants";
 import { namesOtherKeyFile, needsSshdCheck } from "../keyfile";
@@ -12,7 +12,7 @@ import { authorizedKeysLine, TargetError } from "../TargetStore";
 import type { Target, TargetStore } from "../TargetStore";
 import { GrantError } from "./GrantStore";
 import type { Grant, GrantStore, Maintenance, MaintenanceAction } from "./GrantStore";
-import { defaultRunner, runProvisioner } from "./maintenance";
+import { runProvisioner } from "./maintenance";
 import type { SshRunner } from "./maintenance";
 import type { MaintenancePlanner } from "./MaintenancePlanner";
 import { NodeError } from "./NodeError";
@@ -67,8 +67,8 @@ export interface SshServiceDeps {
   notifyClose?: (grant: Grant) => void;
   /** Called once for each new maintenance request. A throw is audited and does not fail the request. */
   notifyMaintenance?: (grant: Grant, target: Target) => void;
-  /** Runs one `ssh` child process for a maintenance grant. Default: `defaultRunner` of `sshmaintenance.ts`. */
-  runSsh?: SshRunner;
+  /** Runs one `ssh` child process for a maintenance grant. The driver gives the real one. */
+  runSsh: SshRunner;
   /** The checks of a maintenance action before its grant. */
   planner: Pick<MaintenancePlanner, "plan">;
   /** The timers of the commit time limit. Default: real timers. */
@@ -652,7 +652,7 @@ export class SshService {
    * ever. At the limit the signal aborts and the call throws `COMMIT_TIMEOUT_TEXT`. A late end of `commit` is ignored.
    */
   private async boundedCommit(commit: MaintenanceCommit, grant: Grant, grantId: string): Promise<void> {
-    const timers = this.deps.timers ?? realTimers;
+    const timers = this.deps.timers ?? systemTimers;
     const controller = new AbortController();
     let handle: unknown;
 
@@ -764,7 +764,7 @@ export class SshService {
    * the exit code and the answer word only.
    */
   private async runStep(grant: Grant, config: string, command: ProvisionerCommand): Promise<StepRun> {
-    const run = this.deps.runSsh ?? defaultRunner;
+    const run = this.deps.runSsh;
     const seen: { code?: number } = {};
 
     const runner: SshRunner = async (...args) => {

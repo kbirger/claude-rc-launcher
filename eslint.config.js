@@ -64,11 +64,12 @@ const OTHER_PATH_FAMILIES = {
 // move. Every one in server/src gets a scheduler argument.
 const TIMER_WITHOUT_SCHEDULER = {
   selector: "CallExpression[callee.name=/^(timer|interval)$/][arguments.length<2]",
-  message: "Pass a scheduler: realScheduler from shared/TimersScheduler.ts, or one that the caller gives.",
+  message: "Pass a scheduler: systemScheduler from shared/TimersScheduler.ts, or one that the caller gives.",
 };
 
-// The builders of real parts and the real runners. A test that imports one can reach the machine, so tests use
-// testDriver and fake parts. The rule sees a static import only, not an import() call.
+// The builders of the parts of the machine and the runners of commands. A test that imports one can reach the
+// machine, so tests use testDriver and fake parts. REAL_MACHINE_IMPORT_CALL refuses an import() call of the same modules, because an import()
+// call names no import, so the rule cannot check the names.
 const REAL_MACHINE = {
   group: [
     "**/platform/linux",
@@ -77,32 +78,52 @@ const REAL_MACHINE = {
     "**/platform/windows/*",
     "**/ssh",
     "**/ssh/node/commands",
+    "**/ssh/hub/maintenance",
     "**/instances/ghlogin",
-    "**/cli/src/index",
+    "**/authentik/blueprintfolder",
+    "**/authentik/prompt",
     "**/src/index",
+    "**/src/wiring",
+    "**/src/sudocmd",
   ],
   importNames: [
     "linuxDriver",
     "windowsDriver",
     "createLinuxSsh",
-    "realLinuxSshParts",
-    "realWindowsSshParts",
-    "realLinuxProcessReader",
-    "realWinProcessReader",
-    "realSshdDropin",
-    "realElevateInstaller",
+    "linuxSshParts",
+    "windowsSshParts",
+    "linuxProcessReader",
+    "windowsProcessReader",
+    "linuxSshdDropin",
+    "clientSshdDropin",
+    "linuxElevateInstaller",
     "spawnSshdTool",
     "spawnElevateTool",
     "runScript",
     "bunLoginSpawner",
-    "defaultEnv",
+    "terminalEnv",
     "runCommand",
     "currentUserSid",
     "runIcacls",
     "sshPipes",
     "checkSshClientHere",
+    "linuxMachine",
+    "windowsMachine",
+    "createMaintenanceSsh",
+    "diskFolderIo",
+    "terminalIo",
+    "windowsUpdateEnv",
+    "processSudoDeps",
   ],
   message: "This reaches the real machine. Use testDriver and fake parts.",
+};
+// The modules of REAL_MACHINE.group as one pattern. The selector cannot hold a slash, so `\W` and `.` stand for it.
+const REAL_MACHINE_MODULES =
+  "(^|\\W)(platform.(linux|windows)(.\\w+)?|ssh(.node.commands|.hub.maintenance)?|instances.ghlogin|" +
+  "authentik.(blueprintfolder|prompt)|src.(index|wiring|sudocmd))$";
+const REAL_MACHINE_IMPORT_CALL = {
+  selector: `ImportExpression[source.value=/${REAL_MACHINE_MODULES}/]`,
+  message: "An import() call of a module with real parts. Use a static import, so that the lint can check the names.",
 };
 
 const importX = honoConfig.find((block) => block.plugins?.["import-x"])?.plugins["import-x"];
@@ -273,7 +294,10 @@ export default tseslint.config(
       "server/test/platform/windows/sshclient.test.ts",
       "server/test/platform/windows/sshfiles.test.ts",
     ],
-    rules: { "no-restricted-imports": ["error", { patterns: [REAL_MACHINE] }] },
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [REAL_MACHINE] }],
+      "no-restricted-syntax": ["error", REAL_MACHINE_IMPORT_CALL],
+    },
   },
   // The config files are plain JavaScript, outside any tsconfig, so they get no type-aware rules.
   { files: ["**/*.js"], extends: [tseslint.configs.disableTypeChecked] },

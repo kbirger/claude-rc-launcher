@@ -91,7 +91,7 @@ export function hubInstanceFeed(deps: HubFeedDeps, replace: Partial<HubFeedParts
 export interface NodeFeedDeps extends IndexDeps {
   /** The node bus: the index publishes each list on it and reads the heartbeats (`instances.watch`) from it. */
   events: Pick<NodeBus, "publish" | "on">;
-  /** The clock of the poll and of the watch window. Default: realScheduler. */
+  /** The clock of the poll and of the watch window. Default: systemScheduler. */
   scheduler?: SchedulerLike;
 }
 

@@ -3,7 +3,7 @@ export interface Timers {
   clearTimeout(handle: unknown): void;
 }
 
-export const realTimers: Timers = {
+export const systemTimers: Timers = {
   setTimeout(fn, ms) {
     const handle = setTimeout(fn, ms);
     (handle as { unref?: () => void }).unref?.();

@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { VERSION } from "../../server/src/shared/version";
 import { ExitError } from "../src/creds";
-import { main } from "../src/index";
+import { USAGE as HELP_TEXT, main } from "../src/index";
 import type { Env } from "../src/index";
-import { realSys } from "../src/nodesetup";
+import { hostSys } from "../src/nodesetup";
 import type { Sys } from "../src/nodesetup";
 import { selfUpdate } from "../src/update";
 import { defined } from "./support";
@@ -393,21 +393,19 @@ describe("claude-rc update", () => {
   });
 
   test("help text lists update", () => {
-    return import("../src/index").then((item) => {
-      expect(item.USAGE).toContain("update [--release tag]");
-    });
+    expect(HELP_TEXT).toContain("update [--release tag]");
   });
 });
 
-describe("realSys.run", () => {
+describe("hostSys.run", () => {
   test("kills a command that runs past the timeout and reports a failure", () => {
     const item = Date.now();
-    const outcome = realSys.run(["sleep", "5"], { timeoutMs: 200 });
+    const outcome = hostSys.run(["sleep", "5"], { timeoutMs: 200 });
     expect(outcome.code).not.toBe(0);
     expect(Date.now() - item).toBeLessThan(3000);
   });
   test("returns stderr", () => {
-    const outcome = realSys.run(["sh", "-c", "echo oops >&2; exit 3"]);
+    const outcome = hostSys.run(["sh", "-c", "echo oops >&2; exit 3"]);
     expect(outcome).toMatchObject({ code: 3, stderr: "oops\n" });
   });
 });

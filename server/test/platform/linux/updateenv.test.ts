@@ -3,22 +3,22 @@ import { lstatSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../../src/config/parse";
-import { realUpdateEnv, registryStat, trustedClientCheck } from "../../../src/platform/linux/updateenv";
+import { linuxUpdateEnv, registryStat, trustedClientCheck } from "../../../src/platform/linux/updateenv";
 import { VERSION } from "../../../src/shared/version";
 import { defined } from "../../support";
 
-describe("realUpdateEnv", () => {
+describe("linuxUpdateEnv", () => {
   test("the authentik settings and the blueprint io are there only on the authentik host", () => {
     const settings = { folder: "/opt/ak/claude-rc", url: "https://auth.example.com", tokenFile: "/etc/t" };
-    const host = realUpdateEnv({ serviceHome: "/root", scope: "system", authentik: settings });
+    const host = linuxUpdateEnv({ serviceHome: "/root", scope: "system", authentik: settings });
     expect(host.authentik).toEqual(settings);
     expect(host.blueprintIo).toBeDefined();
-    const other = realUpdateEnv({ serviceHome: "/root", scope: "system" });
+    const other = linuxUpdateEnv({ serviceHome: "/root", scope: "system" });
     expect("authentik" in other).toBe(false);
     expect("blueprintIo" in other).toBe(false);
   });
   test("fills every field from the process and the configuration", () => {
-    const env = realUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
+    const env = linuxUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
     expect(env.homes).toEqual(["/home/svc", "/root"]);
     expect(env.scope).toBe("system");
     expect(env.pathEnv).toBe(process.env.PATH ?? "");
@@ -42,7 +42,7 @@ describe("realUpdateEnv", () => {
   const enoent = () => Object.assign(new Error("nope"), { code: "ENOENT" });
 
   test("registeredClients is empty when the registry file is missing", () => {
-    const env = realUpdateEnv(cfg, {
+    const env = linuxUpdateEnv(cfg, {
       lstat: () => {
         throw enoent();
       },
@@ -55,7 +55,7 @@ describe("realUpdateEnv", () => {
 
   test("registeredClients reads a trusted registry file", () => {
     const dirs = new Set(["/etc", "/etc/claude-rc-launcher"]);
-    const env = realUpdateEnv(cfg, {
+    const env = linuxUpdateEnv(cfg, {
       lstat: (file) => ({ uid: 0, mode: dirs.has(file) ? 0o040755 : 0o100644 }),
       readFile: () => "client /opt/claude-rc\n",
     });
@@ -131,7 +131,7 @@ describe("realUpdateEnv", () => {
   });
 
   test("run, writeTemp and removeTemp work on this machine", () => {
-    const env = realUpdateEnv({ serviceHome: "/root", scope: "system" });
+    const env = linuxUpdateEnv({ serviceHome: "/root", scope: "system" });
     expect(env.run(["sh", "-c", "echo hi; exit 3"])).toEqual({ code: 3, stdout: "hi\n", stderr: "" });
     expect(env.run(["/no/such/binary"]).code).not.toBe(0);
     const item = env.writeTemp("x", new Uint8Array([1, 2]));
@@ -141,7 +141,7 @@ describe("realUpdateEnv", () => {
   });
 
   test("runAsync returns output, a spawn failure as 127, and kills a command that outlives its timeout", async () => {
-    const env = realUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
+    const env = linuxUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
     expect(await env.runAsync?.(["echo", "claude-rc 1.2.3"])).toEqual({
       code: 0,
       stdout: "claude-rc 1.2.3\n",
@@ -155,7 +155,7 @@ describe("realUpdateEnv", () => {
   });
 
   test("runAsync returns after the timeout even when a grandchild keeps the pipes open", async () => {
-    const env = realUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
+    const env = linuxUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
     const t0 = Date.now();
     const runResult = defined(await env.runAsync?.(["sh", "-c", "sleep 3 & echo hi; sleep 3"], { timeoutMs: 200 }));
     expect(runResult.code).not.toBe(0);
@@ -163,11 +163,11 @@ describe("realUpdateEnv", () => {
   });
 });
 
-describe("realBlueprintIo", () => {
+describe("diskBlueprintIo", () => {
   test("uses the shared root-only rule of HostPlatform", () => {
     // /tmp has the sticky bit and others can write it, so the rule refuses it.
     expect(() => {
-      realUpdateEnv({
+      linuxUpdateEnv({
         serviceHome: "/root",
         scope: "system",
         authentik: { folder: "/tmp", url: "https://a.example.com", tokenFile: "/etc/t" },

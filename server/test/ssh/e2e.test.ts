@@ -26,6 +26,7 @@ import { startHub } from "../../src/hubmain";
 import type { Instance } from "../../src/instances/types";
 import { DEFAULT_ROLES } from "../../src/roles";
 import { GrantStore } from "../../src/ssh/hub/GrantStore";
+import { createRunner } from "../../src/ssh/hub/maintenance";
 import { SshKeyStore } from "../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../src/ssh/hub/SshService";
 import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
@@ -591,6 +592,8 @@ describe("SSH maintenance with a real sshd", () => {
         grants,
         client: (hostId) => (hostId === "local" ? local.client : undefined),
         audit: (line) => audit.push(line),
+        // This test proves the maintenance run against a real sshd, so it runs the real `ssh`.
+        runSsh: createRunner(),
       });
       hook.service = service;
       const off = onNodeEvent(events, (event) => {

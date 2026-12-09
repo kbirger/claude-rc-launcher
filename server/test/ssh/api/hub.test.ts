@@ -12,6 +12,7 @@ import { SshKeyStore } from "../../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../../src/ssh/hub/SshService";
 import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { installNotes, TargetStore } from "../../../src/ssh/TargetStore";
+import { noMaintenanceSsh } from "../../fakemachine";
 import { fakeTimers } from "../../faketimers";
 import { defined } from "../../support";
 import { testHubApp } from "../../wiring";
@@ -195,6 +196,7 @@ async function setup(options: SetupOptions = {}) {
     grants,
     client: (hostId) => (nodes as Partial<typeof nodes>)[hostId]?.client,
     audit: options.local ? (line) => logs.push(line) : () => {},
+    runSsh: noMaintenanceSsh,
     ...localSshDeps(options.local, runner, timers),
   });
   hook.service = service;

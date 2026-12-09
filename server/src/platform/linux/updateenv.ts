@@ -84,8 +84,8 @@ export function trustedClientCheck(lstat: Lstat, warn: (line: string) => void): 
   };
 }
 
-/** The real disk and network of the blueprint step. The service runs as root, so the files belong to root. */
-export function realBlueprintIo(): BlueprintIo {
+/** The disk and network of the blueprint step. The service runs as root, so the files belong to root. */
+export function diskBlueprintIo(): BlueprintIo {
   return {
     readFile: (file) => readFileSync(file),
     assertOwnerOnly(file) {
@@ -114,10 +114,10 @@ export function realBlueprintIo(): BlueprintIo {
 }
 
 /**
- * The real machine for the service updater. The service runs as root, so commands run without sudo. The watchdog
+ * The machine for the service updater. The service runs as root, so commands run without sudo. The watchdog
  * runs in a transient systemd unit, which is not part of the service and so survives its restart.
  */
-export function realUpdateEnv(
+export function linuxUpdateEnv(
   cfg: Pick<Config, "serviceHome" | "scope"> & Partial<Pick<Config, "authentik">>,
   fs: RegistryFs = {},
 ): UpdateEnv {
@@ -156,7 +156,7 @@ export function realUpdateEnv(
       ),
     trustedClient: trustedClientCheck(lstat, warn),
     homes: [cfg.serviceHome, "/root"],
-    ...(cfg.authentik ? { authentik: cfg.authentik, blueprintIo: realBlueprintIo() } : {}),
+    ...(cfg.authentik ? { authentik: cfg.authentik, blueprintIo: diskBlueprintIo() } : {}),
     startWatchdog(script) {
       const unit = `claude-rc-update-${Date.now()}`;
       const runResult = run(

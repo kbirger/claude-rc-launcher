@@ -52,8 +52,8 @@ export interface SudoDeps {
   err: (line: string) => void;
 }
 
-/** The real process calls. */
-export function defaultSudoDeps(
+/** The process calls of this machine. */
+export function processSudoDeps(
   environ: Record<string, string | undefined>,
   io: { out: (line: string) => void; err: (line: string) => void },
 ): SudoDeps {

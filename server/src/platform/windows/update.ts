@@ -131,8 +131,8 @@ export function confirmPendingUpdate(options: {
   });
 }
 
-/** The real machine. `scheduleExit` is the caller's, so that it can end the instances first. */
-export function realWinUpdateEnv(options: { dataDir: string; scheduleExit: () => void }): WinUpdateEnv {
+/** The update environment of this machine. `scheduleExit` is the caller's, so that it can end the instances first. */
+export function windowsUpdateEnv(options: { dataDir: string; scheduleExit: () => void }): WinUpdateEnv {
   // windowsDriver builds its own lookup with the same function for `clients` of `GET /node`.
   return {
     clients: windowsClientLookup(),

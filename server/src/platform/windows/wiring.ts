@@ -1,19 +1,27 @@
-// The real parts of a Windows machine. Only the driver creates them, so a test cannot get them through a forgotten
-// argument.
-import { bunRunner } from "../../shared/runner";
-import { SSH_SKILL, ensureSkill, runScript } from "../../ssh";
+// The parts of a Windows machine: processes, the service token, the registry, icacls and the SSH pipes. Only the entry
+// point and the driver use them.
+import { readFileSync } from "node:fs";
+import { bunRunner, run, runAsync } from "../../shared/runner";
+import { SSH_SKILL, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
 import type { NodeSshOptions, SkillUser } from "../../ssh";
+import { windowsClientLookup } from "./clients";
 import { readCommandLine } from "./commandline";
+import { definitionStatus } from "./definition";
+import type { WindowsMachine } from "./machine";
 import { processSnapshot } from "./memory";
 import { ownerSid } from "./owner";
 import { currentUserSid, sshPipes } from "./pipe";
 import type { WinSshParts } from "./ssh";
 import { checkSshClientHere } from "./sshclient";
 import { runIcacls } from "./sshfiles";
+import { restrictedSpawn, serviceAdminState } from "./token";
+import { windowsTrust } from "./trust";
+import { windowsUpdateEnv } from "./update";
+import { bunSpawn } from "./WinInstances";
 import { WinProcessReader } from "./WinProcessReader";
 
 /** The reader of the processes of this machine. */
-export function realWinProcessReader(): WinProcessReader {
+export function windowsProcessReader(): WinProcessReader {
   return new WinProcessReader({ snapshot: processSnapshot, commandLine: readCommandLine, ownerSid });
 }
 
@@ -22,13 +30,13 @@ const errorLog = (line: string): void => {
 };
 
 /** The deployer of the skill when the caller gives none. */
-function realSkillDeployer(options: NodeSshOptions, log: (line: string) => void) {
+function skillDeployer(options: NodeSshOptions, log: (line: string) => void) {
   const skillText = options.skillContent ?? (() => SSH_SKILL);
   return (user: SkillUser) => ensureSkill(user, { run: bunRunner, log, content: skillText() });
 }
 
 /** The parts of this machine for the SSH wiring. A value in `options` wins. Creating them touches nothing. */
-export function realWindowsSshParts(options: NodeSshOptions): WinSshParts {
+export function windowsSshParts(options: NodeSshOptions): WinSshParts {
   const log = options.log ?? errorLog;
 
   return {
@@ -36,8 +44,27 @@ export function realWindowsSshParts(options: NodeSshOptions): WinSshParts {
     sid: currentUserSid,
     icacls: runIcacls,
     transports: sshPipes,
-    deploySkill: options.deploySkill ?? realSkillDeployer(options, log),
+    deploySkill: options.deploySkill ?? skillDeployer(options, log),
     runScript,
     log,
+  };
+}
+
+/** The parts of this machine for `windowsDriver`. Creating them reads no file and starts no process. */
+export function windowsMachine(): WindowsMachine {
+  return {
+    adminState: serviceAdminState,
+    restrictedSpawn,
+    run: bunRunner,
+    spawn: bunSpawn(),
+    snapshot: processSnapshot,
+    trust: windowsTrust(),
+    clientVersionIo: { run, runAsync },
+    clients: windowsClientLookup(),
+    updateEnv: windowsUpdateEnv,
+    sshParts: windowsSshParts,
+    processReader: windowsProcessReader,
+    definition: () => definitionStatus({ exePath: process.execPath, readFile: (path) => readFileSync(path, "utf8") }),
+    maintenanceSsh: createMaintenanceSsh(),
   };
 }

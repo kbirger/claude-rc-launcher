@@ -143,8 +143,6 @@ export function createRunner(options: { path?: string } = {}): SshRunner {
   };
 }
 
-export const defaultRunner: SshRunner = createRunner();
-
 /** One line of at most 200 characters, with no control characters. */
 function oneLine(text: string): string {
   return text

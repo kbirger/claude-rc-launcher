@@ -5,6 +5,7 @@ import { setprivWrap } from "../../src/platform/linux/asuser";
 import type { Identity } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, RunResult } from "../../src/shared/runner";
+import { noLoginSpawner } from "../support";
 
 const id = { home: "/home/u", path: "/usr/bin" };
 interface Call {
@@ -23,6 +24,7 @@ function setup(
   const calls: Call[] = [];
   const cloner = clonerFor({
     cfg: { roots: [] } as unknown as Config,
+    spawnLogin: noLoginSpawner,
     run: async (cmd, args, opts) => {
       calls.push({ cmd, args, opts });
       return handler(cmd.endsWith("/setpriv") ? args.slice(args.indexOf("--") + 2) : args);
@@ -294,6 +296,7 @@ describe("repos", () => {
     const calls: Call[] = [];
     const cloner = clonerFor({
       cfg: { roots: [] } as unknown as Config,
+      spawnLogin: noLoginSpawner,
       now: () => count,
       run: (cmd, args, opts) => {
         calls.push({ cmd, args, opts });
@@ -313,6 +316,7 @@ describe("repos", () => {
     let count = 0;
     const cloner = clonerFor({
       cfg: { roots: [] } as unknown as Config,
+      spawnLogin: noLoginSpawner,
       now: () => count,
       run: (_cmd, args) => {
         if (args[0] === "api") return Promise.resolve(ok(args[1] === "user" ? "me" : "org1\n"));
@@ -333,6 +337,7 @@ describe("repos", () => {
     let count = 0;
     const cloner = clonerFor({
       cfg: { roots: [] } as unknown as Config,
+      spawnLogin: noLoginSpawner,
       now: () => count,
       run: (_cmd, args, opts) => {
         if (args[0] === "api") return Promise.resolve(ok(args[1] === "user" ? "me" : "org1\n"));

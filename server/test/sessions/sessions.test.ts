@@ -9,7 +9,7 @@ import type { NameCache } from "../../src/sessions/names";
 import { scan } from "../../src/sessions/scan";
 import { touchedIn } from "../../src/sessions/touched";
 import { encodeProjectDir, SESSION_ID } from "../../src/sessions/transcript";
-import { defaultTranscriptFs } from "../../src/sessions/transcriptfs";
+import { diskTranscriptFs } from "../../src/sessions/transcriptfs";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 import { asyncItems, asyncItemsThenFail, defined } from "../support";
 import { testCatalog } from "../wiring";
@@ -47,7 +47,7 @@ const touchedFiles = async (
   options: Query & { root: string; file?: string; platform?: NodeJS.Platform; dirs?: readonly string[] },
 ) => {
   if (!SESSION_ID.test(options.sessionId)) return [];
-  const fs = options.fs ?? defaultTranscriptFs;
+  const fs = options.fs ?? diskTranscriptFs;
   const file =
     options.file ?? (await scan({ home: options.home, path: options.path, fs, only: options.sessionId }))[0]?.file;
   if (!file) return [];

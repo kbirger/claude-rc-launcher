@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adoptNewDir, DirChanged, realOps } from "../../src/instances/ownedir";
+import { adoptNewDir, DirChanged, diskOwnedirOps } from "../../src/instances/ownedir";
 import type { OwnedirOps } from "../../src/instances/ownedir";
 import { defined } from "../support";
 
@@ -69,7 +69,7 @@ describe.skipIf(win)("adoptNewDir on the real filesystem", () => {
     expect(src).toMatch(/O_DIRECTORY/);
     expect(src).toMatch(/\.chown\(/);
     expect(src).not.toMatch(/\blchown\b/);
-    expect(realOps).toBeDefined();
+    expect(diskOwnedirOps).toBeDefined();
   });
 });
 

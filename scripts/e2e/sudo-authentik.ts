@@ -38,7 +38,7 @@ import type { HostClient } from "../../server/src/hosts";
 import type { NodeTopics } from "../../server/src/hosts/nodeTopics";
 import { applyBlueprint, BLUEPRINT_FILE, BLUEPRINT_PREV } from "../../server/src/platform/linux/authentikupdate";
 import type { BlueprintIo, ExpectFile } from "../../server/src/platform/linux/authentikupdate";
-import { realBlueprintIo } from "../../server/src/platform/linux/updateenv";
+import { diskBlueprintIo } from "../../server/src/platform/linux/updateenv";
 import type { PushMessage } from "../../server/src/push";
 import { MessageBus } from "../../server/src/shared/MessageBus";
 import { localHostClient } from "../../server/src/ssh/api/local";
@@ -976,14 +976,14 @@ class BlueprintRig {
     readonly release: Release,
     readonly setupOutput: string,
   ) {
-    const real = realBlueprintIo();
+    const disk = diskBlueprintIo();
     this.io = {
-      ...real,
+      ...disk,
       writeFile: (file, data, mode) => {
-        real.writeFile(file === BLUEPRINT_PREV ? this.prev : file, data, mode);
+        disk.writeFile(file === BLUEPRINT_PREV ? this.prev : file, data, mode);
       },
       mkdirp: (dir) => {
-        if (dir !== join(BLUEPRINT_PREV, "..")) real.mkdirp(dir);
+        if (dir !== join(BLUEPRINT_PREV, "..")) disk.mkdirp(dir);
       },
     };
   }

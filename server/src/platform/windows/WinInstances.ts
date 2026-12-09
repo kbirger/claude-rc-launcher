@@ -35,10 +35,9 @@ import { HttpError } from "../../shared/HttpError";
 import { resolveWithinRoots } from "../../shared/paths";
 import type { Runner } from "../../shared/runner";
 import { winRunner } from "./background";
-import { processSnapshot, treeMemory } from "./memory";
+import { treeMemory } from "./memory";
 import type { WinProcess } from "./memory";
 import { RestrictedTokenError } from "./token";
-import { windowsTrust } from "./trust";
 
 /**
  * The instance backend for a Windows node. Each instance is a `claude remote-control` child process.
@@ -256,15 +255,13 @@ export class WinInstances implements Instances {
 
   constructor(
     private o: WinInstanceOptions,
-    deps: Partial<WinDeps> & Pick<WinDeps, "killTree">,
+    /** The parts that reach the machine are required: `windowsMachine` in wiring.ts gives them. */
+    deps: Partial<WinDeps> & Pick<WinDeps, "spawn" | "killTree" | "snapshot" | "trust">,
   ) {
     this.deps = {
-      spawn: bunSpawn(),
-      snapshot: processSnapshot,
       sleep: sleepUnref,
       now: () => new Date(),
       resolvePath: resolveWithinRoots,
-      trust: windowsTrust(),
       restartDelayMs: 10_000,
       repoKind,
       guard: new OperationGuard(),

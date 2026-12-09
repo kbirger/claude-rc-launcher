@@ -1,9 +1,12 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { Config } from "../../../src/config/parse";
-import { linuxDriver } from "../../../src/platform/linux";
-import { realLinuxSshParts } from "../../../src/platform/linux/wiring";
+import { linuxDriver, linuxMachine } from "../../../src/platform/linux";
+import type { LinuxMachine } from "../../../src/platform/linux";
+import { linuxSshParts } from "../../../src/platform/linux/wiring";
 import { HostPlatform } from "../../../src/shared/HostPlatform";
+import type { Runner } from "../../../src/shared/runner";
 import type { NodeSshOptions } from "../../../src/ssh";
+import { testLinuxMachine } from "../../fakemachine";
 import { newNodeBus } from "../../nodebus";
 
 const cfg = {
@@ -20,54 +23,80 @@ const cfg = {
   unitDir: "/tmp/none",
 } as unknown as Config;
 
-describe("realLinuxSshParts", () => {
+describe("linuxSshParts", () => {
   const options = (extra: Partial<NodeSshOptions>) =>
     ({ cfg: { scope: "user" } as Config, events: newNodeBus(), ...extra }) as NodeSshOptions;
 
   test("without values it gives the live folder of the machine", () => {
-    expect(realLinuxSshParts(options({})).dir).toBe("/run/claude-rc-ssh");
+    expect(linuxSshParts(options({})).dir).toBe("/run/claude-rc-ssh");
   });
 
   test("a given folder and deployer win", () => {
     const deploySkill = () => Promise.resolve("unchanged" as const);
-    const parts = realLinuxSshParts(options({ dir: "/tmp/other", deploySkill }));
+    const parts = linuxSshParts(options({ dir: "/tmp/other", deploySkill }));
     expect(parts.dir).toBe("/tmp/other");
     expect(parts.deploySkill).toBe(deploySkill);
   });
 });
 
+describe("linuxMachine", () => {
+  test("creating it reads no file and starts no process, and it gives the given host", () => {
+    const host = HostPlatform.of("darwin");
+    expect(linuxMachine(cfg, host).host).toBe(host);
+  });
+});
+
 describe("linuxDriver", () => {
+  const driverOn = (machine: Partial<LinuxMachine> = {}) => linuxDriver(cfg, testLinuxMachine(machine));
+
   test("a host without procfs, such as macOS, has no background platform", () => {
-    expect(linuxDriver(cfg, HostPlatform.of("darwin")).backgroundPlatform).toBeUndefined();
+    expect(driverOn({ host: HostPlatform.of("darwin") }).backgroundPlatform).toBeUndefined();
   });
 
   test("a Linux host has a background platform", () => {
-    expect(linuxDriver(cfg, HostPlatform.of("linux")).backgroundPlatform).toBeDefined();
+    expect(driverOn({ host: HostPlatform.of("linux") }).backgroundPlatform).toBeDefined();
   });
 
   test("it can run commands as an instance user", () => {
-    expect(typeof linuxDriver(cfg).identityFor).toBe("function");
+    expect(typeof driverOn().identityFor).toBe("function");
   });
 
   test("dirOwner and identityFor share one resolution of the dir owner", async () => {
-    const driver = linuxDriver(cfg);
+    let rootChecks = 0;
+    const driver = driverOn({
+      isRoot: () => {
+        rootChecks++;
+        return false;
+      },
+    });
     driver.instances();
-    // The resolution reads the uid of the process once. Nothing else in these calls reads it.
-    const getuid = spyOn(process, "getuid");
+    rootChecks = 0;
+    const first = driver.dirOwner();
+    await driver.identityFor?.();
+    await driver.identityFor?.();
+    expect(driver.dirOwner()).toBe(first);
+    expect(rootChecks).toBe(1);
+  });
 
-    try {
-      const first = driver.dirOwner();
-      await driver.identityFor?.();
-      await driver.identityFor?.();
-      expect(driver.dirOwner()).toBe(first);
-      expect(getuid).toHaveBeenCalledTimes(1);
-    } finally {
-      getuid.mockRestore();
-    }
+  test("as root for another service user, the dir owner comes from `id` through the runner of the machine", async () => {
+    const calls: string[][] = [];
+
+    const run: Runner = (cmd, args) => {
+      calls.push([cmd, ...args]);
+      return Promise.resolve({ code: 0, stdout: args[0] === "-u" ? "1000\n" : "1001\n", stderr: "" });
+    };
+
+    const driver = linuxDriver({ ...cfg, serviceUser: "alice" }, testLinuxMachine({ run, isRoot: () => true }));
+
+    expect(await driver.dirOwner()).toEqual({ uid: 1000, gid: 1001 });
+    expect(calls).toEqual([
+      ["id", "-u", "alice"],
+      ["id", "-g", "alice"],
+    ]);
   });
 
   test("with the service user root, the default identity runs as the node itself", async () => {
-    const driver = linuxDriver(cfg);
+    const driver = driverOn();
     driver.instances();
     const { identityFor } = driver;
 
@@ -75,20 +104,27 @@ describe("linuxDriver", () => {
   });
 
   test("its instances can trust a folder, so its cloner has a trust step", () => {
-    const instances = linuxDriver(cfg).instances();
+    const instances = driverOn().instances();
 
     expect(typeof instances.trustFolder).toBe("function");
   });
 
+  test("it gives the runners of the machine", () => {
+    const machine = testLinuxMachine();
+    const driver = linuxDriver(cfg, machine);
+
+    expect([driver.run, driver.maintenanceSsh, driver.ssh]).toEqual([machine.run, machine.maintenanceSsh, machine.ssh]);
+  });
+
   test("it builds one updater only, so a process never holds two update locks", () => {
-    const driver = linuxDriver(cfg);
+    const driver = driverOn();
     driver.updater({});
 
     expect(() => driver.updater({})).toThrow("the updater of this process exists already");
   });
 
   test("each factory works one time", () => {
-    const driver = linuxDriver(cfg, HostPlatform.of("linux"));
+    const driver = driverOn({ host: HostPlatform.of("linux") });
 
     for (const name of ["instances", "clientVersions", "backgroundPlatform"] as const) {
       driver[name]?.();
@@ -97,6 +133,6 @@ describe("linuxDriver", () => {
   });
 
   test("it has no Windows service definition", () => {
-    expect("definition" in linuxDriver(cfg)).toBe(false);
+    expect("definition" in driverOn()).toBe(false);
   });
 });

@@ -1,7 +1,8 @@
 import type { DirOwner, Instances } from "../instances";
 import type { BackgroundPlatform, ProcessReader } from "../sessions";
 import type { IdentityFor } from "../shared/asuser";
-import type { NodeSshFactory } from "../ssh";
+import type { Runner } from "../shared/runner";
+import type { NodeSshFactory, SshRunner } from "../ssh";
 import type { ClientVersionsLookup, DefinitionStatus, Updater, UpdateHooks } from "../updates";
 
 // The parts of a node or a hub that differ by operating system. The entry point of each platform builds one
@@ -26,6 +27,10 @@ export interface PlatformDriver<Backend extends Instances = Instances> {
   dirOwner(): Promise<DirOwner | undefined>;
   /** Missing: the node cannot run commands as an instance user, so it has no cloner. */
   identityFor?: IdentityFor;
+  /** Runs a command on this machine. The session routes and the background sessions use it. */
+  run: Runner;
+  /** Runs `ssh` on this machine for a maintenance grant of the hub. */
+  maintenanceSsh: SshRunner;
   /** The state of the Windows service definition. Missing on Linux. */
   definition?(): DefinitionStatus | undefined;
 }

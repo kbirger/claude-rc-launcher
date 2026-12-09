@@ -57,7 +57,7 @@ import type { createReleaseList } from "./updates/releaselist";
 import type { UpdateHistory } from "./updates/UpdateHistory";
 import type { UpdateLog } from "./updates/UpdateLog";
 import type { UpdateRecord } from "./updates/UpdateRecord";
-import { isPwaFile } from "./web/static";
+import { pageGuard } from "./web/api/handlers/pageguard";
 
 /** The command-line client's surface: bearer-authenticated, mounted under `/cli`. */
 export interface CliDeps {
@@ -300,12 +300,7 @@ export function createApp(parts: HubAppParts): Hono {
   app.route("/api", browserApi(parts, routes));
   if (cli) mountCli(app, cli, parts, routes);
 
-  if (staticHandler)
-    app.get(
-      "*",
-      (context, next) => (isPwaFile(new URL(context.req.url).pathname) ? next() : userAuth.middleware(context, next)),
-      staticHandler,
-    );
+  if (staticHandler) app.get("*", pageGuard(userAuth.middleware), staticHandler);
 
   app.onError(onError);
 

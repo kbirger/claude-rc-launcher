@@ -91,7 +91,7 @@ export interface NodeFs {
   isRoot(): boolean;
 }
 
-export const realNodeFs: NodeFs = {
+export const diskNodeFs: NodeFs = {
   exists: (file) => existsSync(file),
   write(line, text) {
     mkdirSync(path.dirname(line), { recursive: true });
@@ -267,7 +267,7 @@ export async function nodeConfig(options: {
   fs?: NodeFs;
 }): Promise<void> {
   const { flags } = options;
-  const fs = options.fs ?? realNodeFs;
+  const fs = options.fs ?? diskNodeFs;
   const nf = nodeFlags(flags, NODE_CONFIG_USAGE);
   const file = outputFileOf(flags);
   const exists = file !== "-" && fs.exists(file);

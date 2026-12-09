@@ -6,7 +6,6 @@ import { asUser } from "../../shared/asuser";
 import type { Identity } from "../../shared/asuser";
 import { PathRules } from "../../shared/PathRules";
 import { within } from "../../shared/paths";
-import { bunRunner } from "../../shared/runner";
 import type { Runner } from "../../shared/runner";
 
 export type StopSignal = "SIGTERM" | "SIGKILL";
@@ -138,7 +137,7 @@ const KILL_TIMEOUT_MS = 10_000;
  */
 export function userSignal(
   identity: Identity,
-  options: { kill: string | undefined; run?: Runner },
+  options: { kill: string | undefined; run: Runner },
 ): ((pid: number, sig: StopSignal) => Promise<void>) | undefined {
   if (identity.uid === undefined && identity.gid === undefined) {
     return (pid, sig) => {
@@ -157,7 +156,7 @@ export function userSignal(
     return () => Promise.reject(new Error("the node has no user switch"));
   const { kill } = options;
   if (kill === undefined) return undefined;
-  const run = options.run ?? bunRunner;
+  const { run } = options;
 
   return async (pid, sig) => {
     const wrapped = asUser(identity, kill, ["-s", sig === "SIGTERM" ? "TERM" : "KILL", String(pid)]);
@@ -174,7 +173,7 @@ export function linuxStopper(options: {
   claudeBin: string;
   stillLive: () => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
-  run?: Runner;
+  run: Runner;
   reads?: ProcOwnerReads;
   /** The kill program. Defaults to `findKill()`. */
   kill?: string;
@@ -202,7 +201,7 @@ export function linuxStopper(options: {
 
 /** Runs `claude` as the identity's user, with the clean environment of `asUser`. */
 export const userRunner =
-  (identity: Identity, claudeBin: string, run: Runner = bunRunner): ClaudeRun =>
+  (identity: Identity, claudeBin: string, run: Runner): ClaudeRun =>
   (args, options) => {
     const wrapped = asUser(identity, claudeBin, args);
     return run(wrapped.cmd, wrapped.args, { cwd: options.cwd, env: wrapped.env, timeoutMs: options.timeoutMs });

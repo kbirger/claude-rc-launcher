@@ -62,7 +62,7 @@ async function tailLines(path: string, bytes: number): Promise<string[]> {
   }
 }
 
-export const defaultTranscriptFs: TranscriptFs = {
+export const diskTranscriptFs: TranscriptFs = {
   readdir: (dir) => readdir(dir),
   stat: (path) => stat(path),
   lines: streamLines,

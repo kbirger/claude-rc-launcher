@@ -6,7 +6,7 @@ import { HOST_ID_RE, LOCAL_HOST } from "../../../shared/hostid";
 import { SseEdge } from "../../../shared/SseEdge";
 import type { SseMessage } from "../../../shared/SseEdge";
 import type { Timers } from "../../../shared/timers";
-import { TimersScheduler, realScheduler } from "../../../shared/TimersScheduler";
+import { TimersScheduler, systemScheduler } from "../../../shared/TimersScheduler";
 import type { ProcessTreeHub, TreeKey } from "../../ProcessTreeHub";
 import { SESSION_ID } from "../../transcript";
 import type { ProcessTreeStreamEvents } from "#contracts/processTrees";
@@ -43,7 +43,7 @@ function treeSource(trees: ProcessTreeRouteOptions["trees"], key: TreeKey): Obse
 
 export function processTreeRoute(options: ProcessTreeRouteOptions) {
   const { trees, keepaliveMs, timers } = options;
-  const edge = new SseEdge({ keepaliveMs, scheduler: timers ? new TimersScheduler(timers) : realScheduler });
+  const edge = new SseEdge({ keepaliveMs, scheduler: timers ? new TimersScheduler(timers) : systemScheduler });
 
   return (context: Context) => {
     const key = keyOf(context);

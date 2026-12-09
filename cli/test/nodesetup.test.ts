@@ -9,7 +9,7 @@ import { LINUX_CONFIG_DEFAULTS } from "../../server/src/platform/linux/config";
 import { parseCli } from "../src/args";
 import { ExitError } from "../src/creds";
 import type { HubClient } from "../src/hub";
-import { UNIT, nodeSetup, realSys } from "../src/nodesetup";
+import { UNIT, nodeSetup, hostSys } from "../src/nodesetup";
 import type { Sys } from "../src/nodesetup";
 import { defined } from "./support";
 
@@ -402,9 +402,9 @@ describe("nodeSetup", () => {
 
   test("the real sys runs privileged commands directly as root, and passes input and output through", () => {
     if (process.getuid?.() !== 0) return;
-    const result = realSys.sudo(["cat"], "from stdin");
+    const result = hostSys.sudo(["cat"], "from stdin");
     expect(result).toMatchObject({ code: 0, stdout: "from stdin" });
-    expect(realSys.sudo(["false"]).code).not.toBe(0);
+    expect(hostSys.sudo(["false"]).code).not.toBe(0);
   });
 
   test("a missing claude for the service user is a warning, not an error", async () => {

@@ -1,8 +1,6 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline/promises";
-import { LinuxSshdMachine, spawnSshdTool } from "../../server/src/platform/linux/LinuxSshdMachine";
 import { VERSION } from "../../server/src/shared/version";
-import { SshdDropin } from "../../server/src/ssh";
 import { parseCli } from "./args";
 import type { Flags } from "./args";
 import type { CommandContext, Env, Io } from "./context";
@@ -10,7 +8,8 @@ import { ExitError, credsPath } from "./creds";
 import { isHubCommand, runHubCommand } from "./hubcmds";
 import { LOCAL_COMMANDS } from "./localcmds";
 import { openHubSession } from "./signin";
-import { defaultSudoDeps, sudoCommand } from "./sudocmd";
+import { processSudoDeps, sudoCommand } from "./sudocmd";
+import { clientSshdDropin } from "./wiring";
 
 export type { Env } from "./context";
 
@@ -103,11 +102,11 @@ function openBrowser(url: string): Promise<void> {
   });
 }
 
-export function defaultEnv(): Env {
+export function terminalEnv(): Env {
   return {
     credsFile: credsPath(),
     open: openBrowser,
-    sshdDropin: new SshdDropin(new LinuxSshdMachine({ run: spawnSshdTool }), { command: "claude-rc node sshd" }),
+    sshdDropin: clientSshdDropin(),
     async readLine(prompt, signal) {
       const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
 
@@ -158,7 +157,7 @@ function printInfo(command: string[], flags: Flags, io: Io): boolean {
 export async function main(argv: string[], io: Io, env: Env): Promise<number> {
   try {
     // `sudo` takes the command after `--` as it is, so it reads its own arguments. It needs no login and no hub.
-    if (argv[0] === "sudo") return await sudoCommand(argv.slice(1), defaultSudoDeps(env.environ ?? process.env, io));
+    if (argv[0] === "sudo") return await sudoCommand(argv.slice(1), processSudoDeps(env.environ ?? process.env, io));
 
     const { command, flags } = parseCli(argv);
 
@@ -186,7 +185,7 @@ if (import.meta.main) {
           console.error(line);
         },
       },
-      defaultEnv(),
+      terminalEnv(),
     ),
   );
 }

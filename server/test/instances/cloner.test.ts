@@ -22,7 +22,7 @@ import { setprivWrap } from "../../src/platform/linux/asuser";
 import type { Identity } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
 import type { RunOptions, RunResult } from "../../src/shared/runner";
-import { defined } from "../support";
+import { defined, noLoginSpawner } from "../support";
 
 let base: string;
 let root: string;
@@ -57,6 +57,7 @@ function setup(
   const chowns: [string, number, number][] = [];
   const cloner = clonerFor({
     cfg: { roots: [root] } as unknown as Config,
+    spawnLogin: noLoginSpawner,
     run: async (cmd, args, opts) => {
       calls.push({ cmd, args, opts });
       const result = inner(cmd, args);
@@ -217,6 +218,7 @@ describe("clone", () => {
     const calls: Call[] = [];
     const cloner = clonerFor({
       cfg: { roots: [root] } as unknown as Config,
+      spawnLogin: noLoginSpawner,
       run: (cmd, args, opts) => Promise.resolve((calls.push({ cmd, args, opts }), ok)),
       identityFor: () => Promise.resolve(id),
       loginClock: { setTimeout: (fn, ms) => (timers.push([fn, ms]), timers.length), clearTimeout: () => {} },
@@ -498,6 +500,7 @@ describe("clone", () => {
     const calls: Call[] = [];
     const cloner = clonerFor({
       cfg: { roots: [root] } as unknown as Config,
+      spawnLogin: noLoginSpawner,
       run: async (cmd, args, opts) => {
         calls.push({ cmd, args, opts });
         if (inner(cmd, args).cmd === "rm")

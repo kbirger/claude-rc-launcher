@@ -54,7 +54,7 @@ async function* entries(dir: string): AsyncIterable<{ name: string; folder: bool
   for await (const dirent of await opendir(dir)) yield { name: dirent.name, folder: dirent.isDirectory() };
 }
 
-const defaultFs: JobsFs = { entries, readHead, realpath: (path) => realpath(path) };
+const diskFs: JobsFs = { entries, readHead, realpath: (path) => realpath(path) };
 
 /** The real jobs folder, only when it is inside the real home (a link out is refused). Undefined when it cannot be resolved. */
 async function jobsDir(fs: JobsFs, home: string): Promise<string | undefined> {
@@ -107,7 +107,7 @@ async function jobOf(fs: JobsFs, path: string): Promise<[string, JobInfo] | unde
 }
 
 /** The jobs under `home`, by session id. A missing or unreadable folder, or one that is not inside the real home, gives an empty map. */
-export async function readJobs(home: string, fs: JobsFs = defaultFs): Promise<Map<string, JobInfo>> {
+export async function readJobs(home: string, fs: JobsFs = diskFs): Promise<Map<string, JobInfo>> {
   const out = new Map<string, JobInfo>();
   const dir = await jobsDir(fs, home);
   if (dir === undefined) return out;

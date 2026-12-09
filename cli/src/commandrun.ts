@@ -56,7 +56,7 @@ export interface PollState {
 
 const POLL_LIMIT_MS = 11 * 60 * 1000;
 const MAX_POLL_FAILURES = 5;
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Quotes a word for a POSIX shell when it holds anything outside [A-Za-z0-9_./-]. */
 export const shellQuote = (text: string) =>
@@ -115,7 +115,7 @@ export class CommandRun {
     this.hub = input.hub;
     this.host = `/cli/api/hosts/${encodeURIComponent(input.flags.host ?? "local")}`;
     this.printLine = input.out;
-    this.sleep = input.sleep ?? defaultSleep;
+    this.sleep = input.sleep ?? timerSleep;
     this.readLine = input.readLine;
   }
 

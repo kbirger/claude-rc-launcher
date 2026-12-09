@@ -9,8 +9,8 @@ export interface FolderIo {
   assertRootOnlyFolder(dir: string): void;
 }
 
-/** The real disk. The rule is the one of the agent, from `HostPlatform`, so the setup and the update agree. */
-export function realFolderIo(): FolderIo {
+/** The disk. The rule is the one of the agent, from `HostPlatform`, so the setup and the update agree. */
+export function diskFolderIo(): FolderIo {
   const host = HostPlatform.current();
   return {
     exists: (file) => existsSync(file),

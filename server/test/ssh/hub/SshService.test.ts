@@ -15,6 +15,7 @@ import type { SshService } from "../../../src/ssh/hub/SshService";
 import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { TargetError, TargetStore } from "../../../src/ssh/TargetStore";
 import type { Target } from "../../../src/ssh/TargetStore";
+import { noMaintenanceSsh } from "../../fakemachine";
 import { fakeTimers } from "../../faketimers";
 import { rejection } from "../../support";
 import { fakeRunner } from "./fakerunner";
@@ -102,6 +103,7 @@ async function setup(
     grants,
     client: (hostId) => (nodes as Partial<typeof nodes>)[hostId]?.client,
     audit: (line) => audit.push(line),
+    runSsh: noMaintenanceSsh,
     ...(options.notify ? { notify: options.notify } : {}),
     ...(options.notifyClose ? { notifyClose: options.notifyClose } : {}),
   });
@@ -366,6 +368,7 @@ describe("SshService approve", () => {
       grants: ctx.grants,
       client: () => ctx.node.client,
       audit: () => undefined,
+      runSsh: noMaintenanceSsh,
     });
     const error = await service.approve(grant.id, "alice", unlock).then(
       () => undefined,
@@ -1287,15 +1290,21 @@ describe("SshService maintenance", () => {
     expect(body.publicKey).not.toBe(keys.publicLine("nas").split(" ")[1]);
   });
 
-  test("requestMaintenance refuses a managed target, a target without a provisioner and a second request", async () => {
+  // Each refusal of the plan has its own test in MaintenancePlanner.test.ts. These two check that a refusal reaches the
+  // caller and makes no grant, through the planner and through the service's own check.
+  test("a refusal of the planner reaches the caller and makes no grant", async () => {
     const managed = await maintenanceSetup({ managed: true });
     expect(
       await refusal(() => managed.service.requestMaintenance({ targetId: "nas", action: "install", by: "a" })),
     ).toEqual({ status: 409, message: "the target is a managed target" });
-    const bare = await maintenanceSetup({ provisioner: false });
+    const noLocal = await maintenanceSetup({ localReady: false });
     expect(
-      await refusal(() => bare.service.requestMaintenance({ targetId: "nas", action: "install", by: "a" })),
-    ).toEqual({ status: 409, message: "this target has no provisioner" });
+      await refusal(() => noLocal.service.requestMaintenance({ targetId: "nas", action: "install", by: "a" })),
+    ).toEqual({ status: 501, message: "the hub cannot run maintenance on this system" });
+    for (const item of [managed, noLocal]) expect(item.grants.list()).toHaveLength(0);
+  });
+
+  test("requestMaintenance refuses a second request for the same target", async () => {
     const { service, grants } = await maintenanceSetup();
     service.requestMaintenance({ targetId: "nas", action: "install", by: "a" });
     expect(await refusal(() => service.requestMaintenance({ targetId: "nas", action: "uninstall", by: "a" }))).toEqual({
@@ -1303,65 +1312,6 @@ describe("SshService maintenance", () => {
       message: "a maintenance request waits for this target",
     });
     expect(grants.list()).toHaveLength(1);
-  });
-
-  test("requestMaintenance refuses without ssh, without a local client and without a local source", async () => {
-    const noSsh = await maintenanceSetup({ hasSsh: false });
-    expect(
-      await refusal(() => noSsh.service.requestMaintenance({ targetId: "nas", action: "install", by: "a" })),
-    ).toEqual({ status: 409, message: "the hub has no ssh program: install the OpenSSH client on the hub machine" });
-    const noLocal = await maintenanceSetup({ localReady: false });
-    expect(
-      await refusal(() => noLocal.service.requestMaintenance({ targetId: "nas", action: "install", by: "a" })),
-    ).toEqual({ status: 501, message: "the hub cannot run maintenance on this system" });
-    const off = await maintenanceSetup();
-    await off.targets.setNodeAccess("local", { enabled: false, sourceAddress: LOCAL_SOURCE });
-    expect(
-      await refusal(() => off.service.requestMaintenance({ targetId: "nas", action: "install", by: "a" })),
-    ).toEqual({
-      status: 409,
-      message: "turn on SSH access for the node local with a source address",
-    });
-    for (const item of [noSsh, noLocal, off]) expect(item.grants.list()).toHaveLength(0);
-  });
-
-  test("requestMaintenance refuses a stale local source with the repair command in the text", async () => {
-    const { service, targets } = await maintenanceSetup();
-    await targets.setNodeAccess("local", { enabled: true, sourceAddress: "192.168.1.104" });
-    const { status, message } = await refusal(() =>
-      service.requestMaintenance({ targetId: "nas", action: "sources", toNodes: ["node2"], by: "a" }),
-    );
-    expect(status).toBe(409);
-    expect(message).toContain("claude-rc ssh target provisioner nas --identity <file>");
-  });
-
-  test("requestMaintenance refuses a target that waits for a re-lock", async () => {
-    const { service, keys, recovery } = await maintenanceSetup();
-    await keys.beginRecovery({ code: recovery.code, method: "passphrase" });
-    expect(await refusal(() => service.requestMaintenance({ targetId: "nas", action: "install", by: "a" }))).toEqual({
-      status: 409,
-      message: "this target needs its key to be recovered",
-    });
-  });
-
-  test("requestMaintenance takes only exact addresses for a new list, and toNodes only for sources", async () => {
-    const { service, targets } = await maintenanceSetup();
-    expect(
-      (
-        await refusal(() =>
-          service.requestMaintenance({ targetId: "nas", action: "install", toNodes: ["node2"], by: "a" }),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (await refusal(() => service.requestMaintenance({ targetId: "nas", action: "sources", by: "a" }))).status,
-    ).toBe(400);
-    await targets.setNodeAccess("node2", { enabled: false, sourceAddress: "192.168.1.20" });
-    expect(
-      await refusal(() =>
-        service.requestMaintenance({ targetId: "nas", action: "sources", toNodes: ["node2"], by: "a" }),
-      ),
-    ).toEqual({ status: 409, message: "no node of the new list has access enabled with a source address" });
   });
 
   test("approve runs the action then status and ends the grant with done", async () => {

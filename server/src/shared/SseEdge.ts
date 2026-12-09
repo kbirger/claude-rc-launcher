@@ -8,7 +8,7 @@ import type { SSEStreamingApi } from "hono/streaming";
 import { Subscription, interval } from "rxjs";
 import type { Observable, SchedulerLike } from "rxjs";
 import { sseResponse } from "./sse";
-import { realScheduler } from "./TimersScheduler";
+import { systemScheduler } from "./TimersScheduler";
 
 export interface SseMessage {
   event: string;
@@ -33,7 +33,7 @@ export class SseEdge {
 
   constructor(private readonly options: SseEdgeOptions) {
     this.keepaliveMs = options.keepaliveMs ?? DEFAULT_KEEPALIVE_MS;
-    this.scheduler = options.scheduler ?? realScheduler;
+    this.scheduler = options.scheduler ?? systemScheduler;
   }
 
   /** The count of open streams. */

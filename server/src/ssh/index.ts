@@ -5,7 +5,10 @@ export { GrantAgent } from "./node/GrantAgent";
 export type { AgentTransport, ConnectionHandler, RawConnection } from "./node/GrantAgent";
 export type { AccessResult, TargetSummary } from "./node/SshBroker";
 export { MANAGED_KEY_FILE } from "./constants";
-export { defaultRunAs, defaultSshdReads, runCommand, runScript } from "./node/commands";
+// The real runner of a maintenance grant. Only the wiring of a platform creates it.
+export { createRunner as createMaintenanceSsh } from "./hub/maintenance";
+export type { SshRunner } from "./hub/maintenance";
+export { accountRunAs, dropinSshdReads, runCommand, runScript } from "./node/commands";
 export type { ScriptRunner } from "./node/commands";
 export {
   createPrivateFile,

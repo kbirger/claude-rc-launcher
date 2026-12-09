@@ -4,7 +4,7 @@ import { EMPTY, Observable, Subject } from "rxjs";
 import type { HubBus } from "../hosts";
 import { LOCAL_HOST } from "../shared/hostid";
 import type { Presence } from "../shared/presence";
-import { realTimers } from "../shared/timers";
+import { systemTimers } from "../shared/timers";
 import type { Timers } from "../shared/timers";
 import type { ProcessesPayload, ProcessWatches } from "./ProcessWatches";
 import type { TreeUpdate } from "#contracts/processTrees";
@@ -87,7 +87,7 @@ export class ProcessTreeHub {
 
   constructor(options: ProcessTreeHubOptions) {
     this.options = options;
-    this.timers = options.timers ?? realTimers;
+    this.timers = options.timers ?? systemTimers;
     this.offPresence = options.bus.subscribe("host.presence", (presence) => {
       this.onPresence(presence);
     });

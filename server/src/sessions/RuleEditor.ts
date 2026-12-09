@@ -1,7 +1,7 @@
 import type { Identity } from "../shared/asuser";
 import { HttpError } from "../shared/HttpError";
 import { auditLine } from "./editaudit";
-import { nudge as realNudge, nudgeMessage } from "./nudge";
+import { nudge as socketNudge, nudgeMessage } from "./nudge";
 import type { NudgeResult } from "./nudge";
 import { parseRuleEdit } from "./requests";
 import type { RuleEdit } from "./requests";
@@ -40,7 +40,7 @@ export interface RuleEditResult {
 export interface RuleEditorDeps {
   /** Where the audit lines go. */
   log: (line: string) => void;
-  nudge?: typeof realNudge;
+  nudge?: typeof socketNudge;
 }
 
 /** The file of a scope, or the refusal that says why there is none. */
@@ -112,7 +112,7 @@ export class RuleEditor {
     try {
       if (path === null) return { sent: false, reason: "send_failed" };
       const target = await request.nudgeTarget();
-      return await (this.deps.nudge ?? realNudge)({
+      return await (this.deps.nudge ?? socketNudge)({
         home: target.home,
         sessionId: target.sessionId,
         message: nudgeMessage({ list: edit.list, path }),

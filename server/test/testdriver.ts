@@ -1,19 +1,21 @@
 import type { Config } from "../src/config/parse";
 import type { PlatformDriver } from "../src/platform/driver";
 import { linuxDriver } from "../src/platform/linux";
-import type { ProcessReader } from "../src/sessions";
-import { fakeLinuxSsh } from "./fakessh";
+import type { LinuxMachine } from "../src/platform/linux";
+import { testLinuxMachine } from "./fakemachine";
 
-/** A test reads no processes of the host. */
-export const noProcesses: ProcessReader = { read: () => Promise.resolve(new Map()) };
+export { noProcesses } from "./fakemachine";
 
 /**
- * The Linux driver for a test, with the parts the test gives in place of the real ones. Its SSH wiring is always on
- * fake parts of the machine, so that a test cannot reach the real one. Its process reader reads nothing, unless the
- * test gives one. Building it reads no file and
- * starts no process, so a test that overrides `instances` still builds a real driver underneath. A test with fake
- * instances also passes `identityFor: undefined`, so that its node or hub has no cloner, as a fake backend had before.
+ * The Linux driver for a test, on the fake parts of `testLinuxMachine`: it runs no command, its SSH wiring is fake,
+ * its updater refuses and its process reader reads nothing. `machine` replaces a part of the machine, and `overrides`
+ * replaces a part of the driver. Building it reads no file and starts no process. A test with fake instances also
+ * passes `identityFor: undefined`, so that its node or hub has no cloner, as a fake backend had before.
  */
-export function testDriver(cfg: Config, overrides: Partial<PlatformDriver> = {}): PlatformDriver {
-  return { ...linuxDriver(cfg), ssh: fakeLinuxSsh, processReader: () => noProcesses, ...overrides };
+export function testDriver(
+  cfg: Config,
+  overrides: Partial<PlatformDriver> = {},
+  machine: Partial<LinuxMachine> = {},
+): PlatformDriver {
+  return { ...linuxDriver(cfg, testLinuxMachine(machine)), ...overrides };
 }

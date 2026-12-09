@@ -108,7 +108,7 @@ describe("hub all-sessions route", () => {
     expect(calls).toEqual([]);
   });
 
-  test("createApp with no sessionIndex builds one and feeds local into the store", () => {
+  test("a hub with no sessionIndex builds one and feeds local into the store", () => {
     const registry = HostRegistry.memory([], new Map());
     const store = new SessionsStore({ localName: "the-hub", registry, presence: noPresence, bus: testHubBus() });
     // No claudeHome: the index emits one unavailable list as soon as it starts, with no timer and no scan.
@@ -124,7 +124,7 @@ describe("hub all-sessions route", () => {
     expect(store.available("local")).toBe(false);
   });
 
-  test("createApp with no store and no presence answers the local list from its own store", async () => {
+  test("a hub with no store and no presence answers the local list from its own store", async () => {
     const app = testHubApp({ sshUsable, cfg, instances, userAuth });
     const body: unknown = await (await app.request("/api/sessions")).json();
     expect(body).toEqual({ sessions: [], hosts: [{ id: "local", name: "the-hub", status: "unavailable" }] });

@@ -7,9 +7,10 @@ import { instanceId } from "../../../src/instances/naming";
 import type { TrustStore } from "../../../src/instances/types";
 import { renderDaemonUnit } from "../../../src/platform/linux/daemonunit";
 import { LinuxInstances } from "../../../src/platform/linux/LinuxInstances";
+import type { LinuxInstancesDeps } from "../../../src/platform/linux/LinuxInstances";
 import { renderUnit, runAsFor, unitName } from "../../../src/platform/linux/unit";
 import { HttpError } from "../../../src/shared/HttpError";
-import { PathError } from "../../../src/shared/paths";
+import { PathError, resolveWithinRoots } from "../../../src/shared/paths";
 import type { RunResult, Runner } from "../../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
 import { defined, rejectionOf } from "../../support";
@@ -107,9 +108,15 @@ const users: UserDirectory = {
   get: (name) => Promise.resolve(USERS.find((systemUser) => systemUser.name === name)),
   lookup: (name) => Promise.resolve([...USERS, SERVICE_ACCOUNT].find((systemUser) => systemUser.name === name)),
 };
-type Deps = ConstructorParameters<typeof LinuxInstances>[3];
+type Deps = Partial<LinuxInstancesDeps>;
 const svc = (over: Partial<Config> = {}, deps: Deps = {}) =>
-  new LinuxInstances(cfg(over), fake, fakeResolve, { trust: allTrusted, users, canSwitchUser: true, ...deps });
+  new LinuxInstances(cfg(over), fake, fakeResolve, {
+    trust: allTrusted,
+    users,
+    isRoot: () => false,
+    canSwitchUser: true,
+    ...deps,
+  });
 const sc = (...args: string[]) => ({ cmd: "systemctl", args: args });
 
 async function status(promise: Promise<unknown>): Promise<number | string> {
@@ -221,9 +228,10 @@ describe("start", () => {
     expect(calls.every((call) => call.args[0] === "--user")).toBe(true);
   });
   test.skipIf(process.platform === "win32")("real resolver works with temp dir", async () => {
-    const real = new LinuxInstances(cfg({ roots: [dir] }), fake, undefined, {
+    const real = new LinuxInstances(cfg({ roots: [dir] }), fake, resolveWithinRoots, {
       trust: allTrusted,
       users,
+      isRoot: () => false,
       canSwitchUser: true,
     });
     const proj = join(dir, "proj");
@@ -592,11 +600,7 @@ describe("start as a user, with trust", () => {
 
 describe("users", () => {
   test("users(): selectable is false in user scope", async () => {
-    const instanceService = new LinuxInstances(cfg({ scope: "user", serviceUser: "me" }), fake, fakeResolve, {
-      trust: allTrusted,
-      users,
-      canSwitchUser: true,
-    });
+    const instanceService = svc({ scope: "user", serviceUser: "me" });
     expect(await instanceService.users()).toEqual({ selectable: false, default: "me", users: [{ name: "me" }] });
   });
   test("not selectable when canSwitchUser is false", async () => {

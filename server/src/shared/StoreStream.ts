@@ -10,7 +10,7 @@ import { snapshotThenChanges } from "./snapshotThenChanges";
 import { SseEdge } from "./SseEdge";
 import type { SseMessage } from "./SseEdge";
 import type { Timers } from "./timers";
-import { TimersScheduler, realScheduler } from "./TimersScheduler";
+import { TimersScheduler, systemScheduler } from "./TimersScheduler";
 import type { StoreStreamEvents, StreamMessage } from "#contracts/stream";
 
 type StoreChange<Part> = { type: "host"; part: Part } | { type: "reset" };
@@ -36,7 +36,7 @@ export class StoreStream<Snapshot, Part> {
 
   constructor(options: StoreStreamOptions<Snapshot, Part>) {
     const { name, keepaliveMs, timers } = options;
-    this.edge = new SseEdge({ name, keepaliveMs, scheduler: timers ? new TimersScheduler(timers) : realScheduler });
+    this.edge = new SseEdge({ name, keepaliveMs, scheduler: timers ? new TimersScheduler(timers) : systemScheduler });
     this.source = StoreStream.sourceOf(options);
   }
 

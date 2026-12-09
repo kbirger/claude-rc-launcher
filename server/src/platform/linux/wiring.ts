@@ -1,7 +1,9 @@
-// The real parts of a Linux machine for the server, so that a test cannot get them through a forgotten argument. The
-// claude-rc client creates its own sshd drop-in, in defaultEnv() of cli/src/index.ts.
+// The parts of a Linux machine for the server: systemd, /proc, /etc/passwd, sshd and the ssh program. Only the entry
+// point and the driver use them. The claude-rc client creates its own sshd drop-in, in cli/src/wiring.ts.
+import type { Config } from "../../config";
+import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
-import { SSH_SKILL, SshdDropin, ensureSkill, runScript } from "../../ssh";
+import { SSH_SKILL, SshdDropin, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
 import type { NodeSshFactory, NodeSshOptions, SkillUser } from "../../ssh";
 import { ElevateInstaller, SUDO_SKILL, SUDO_SKILL_DIR } from "../../sudo";
 import { LinuxElevateMachine, spawnElevateTool } from "./LinuxElevateMachine";
@@ -9,22 +11,25 @@ import { LinuxNodeSsh } from "./LinuxNodeSsh";
 import type { LinuxSshParts } from "./LinuxNodeSsh";
 import { LinuxProcessReader } from "./LinuxProcessReader";
 import { LinuxSshdMachine, spawnSshdTool } from "./LinuxSshdMachine";
+import type { LinuxMachine } from "./machine";
 import { procMemoryReads } from "./memory";
+import { fileTrust } from "./trust";
 import { SSH_RUN_DIR } from "./unit";
+import { linuxUpdateEnv } from "./updateenv";
 import { passwdDirectory } from "./users";
 
 /** The reader of the processes of this machine. */
-export function realLinuxProcessReader(): LinuxProcessReader {
+export function linuxProcessReader(): LinuxProcessReader {
   return new LinuxProcessReader(procMemoryReads);
 }
 
 /** The drop-in of the sshd of this machine. `command` is what its messages tell the owner to run. */
-export function realSshdDropin(command?: string): SshdDropin {
+export function linuxSshdDropin(command?: string): SshdDropin {
   return new SshdDropin(new LinuxSshdMachine({ run: spawnSshdTool }), command === undefined ? {} : { command });
 }
 
 /** The installer of the sudo helper on this machine. */
-export function realElevateInstaller(): ElevateInstaller {
+export function linuxElevateInstaller(): ElevateInstaller {
   return new ElevateInstaller(new LinuxElevateMachine({ run: spawnElevateTool }));
 }
 
@@ -35,7 +40,7 @@ const errorLog = (line: string): void => {
 };
 
 /** The deployer of the skills that a node uses when nobody gives one. The sudo skill has its own folder. */
-function realSkillDeployer(log: (line: string) => void, skillText: () => string) {
+function skillDeployer(log: (line: string) => void, skillText: () => string) {
   return (user: SkillUser, dir?: string) =>
     ensureSkill(
       user,
@@ -49,7 +54,7 @@ function realSkillDeployer(log: (line: string) => void, skillText: () => string)
 const skillTextOf = (options: NodeSshOptions) => options.skillContent ?? (() => SSH_SKILL);
 
 /** The parts of this machine for the SSH wiring. A value in `options` wins. Creating them touches nothing. */
-export function realLinuxSshParts(options: NodeSshOptions): LinuxSshParts {
+export function linuxSshParts(options: NodeSshOptions): LinuxSshParts {
   const log = options.log ?? errorLog;
   const skillText = skillTextOf(options);
 
@@ -58,13 +63,27 @@ export function realLinuxSshParts(options: NodeSshOptions): LinuxSshParts {
     users: options.users ?? passwdDirectory(),
     isRoot: options.isRoot ?? runsAsRoot,
     log,
-    sshd: options.sshd ?? realSshdDropin(),
-    deploySkill: options.deploySkill ?? realSkillDeployer(log, skillText),
+    sshd: options.sshd ?? linuxSshdDropin(),
+    deploySkill: options.deploySkill ?? skillDeployer(log, skillText),
     skillText,
     runScript,
   };
 }
 
-/** The SSH wiring of a Linux node on the real machine. */
-export const createLinuxSsh: NodeSshFactory = (options) =>
-  new LinuxNodeSsh(options, realLinuxSshParts(options)).nodeSsh();
+/** The SSH wiring of a Linux node on this machine. */
+export const createLinuxSsh: NodeSshFactory = (options) => new LinuxNodeSsh(options, linuxSshParts(options)).nodeSsh();
+
+/** The parts of this machine for `linuxDriver`. Creating them reads no file and starts no process. */
+export function linuxMachine(cfg: Config, host: HostPlatform = HostPlatform.current()): LinuxMachine {
+  return {
+    host,
+    run: bunRunner,
+    isRoot: runsAsRoot,
+    users: passwdDirectory(),
+    trust: fileTrust(),
+    updateEnv: linuxUpdateEnv(cfg),
+    ssh: createLinuxSsh,
+    processReader: linuxProcessReader,
+    maintenanceSsh: createMaintenanceSsh(),
+  };
+}

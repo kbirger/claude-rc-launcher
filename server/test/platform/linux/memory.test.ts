@@ -6,7 +6,13 @@ import type { Config } from "../../../src/config";
 import { LinuxInstances } from "../../../src/platform/linux/LinuxInstances";
 import { instanceMemory } from "../../../src/platform/linux/memory";
 import type { MemoryReads } from "../../../src/platform/linux/memory";
+import { resolveWithinRoots } from "../../../src/shared/paths";
 import type { Runner } from "../../../src/shared/runner";
+import { noUsers } from "../../fakemachine";
+import { allTrusted } from "./alltrusted";
+
+/** The machine parts of the instances: no users, every folder trusted, not root. */
+const machineParts = { users: noUsers, trust: allTrusted, isRoot: () => false };
 
 const I1 = "aaaaaaaaaaaa";
 const I2 = "bbbbbbbbbbbb";
@@ -77,7 +83,7 @@ test("a paused unit has no entry", async () => {
   const unitFile = "# managed-by: claude-rc-launcher path=/work/p\n[Service]\n";
   await writeFile(join(dir, `claude-rc-${I1}.service`), unitFile);
   const run: Runner = () => Promise.resolve({ code: 0, stdout: "ActiveState=inactive\nControlGroup=\n", stderr: "" });
-  const instances = new LinuxInstances(cfg, run, undefined, { memoryReads: reads({}) });
+  const instances = new LinuxInstances(cfg, run, resolveWithinRoots, { ...machineParts, memoryReads: reads({}) });
   expect((await instances.memory(new Map())).size).toBe(0);
   await rm(dir, { recursive: true, force: true });
 });
@@ -105,7 +111,8 @@ test("one systemctl call with a timeout reads all units", async () => {
     return Promise.resolve({ code: 0, stdout: `${block(I1)}\n\n${block(I2)}\n`, stderr: "" });
   };
 
-  const instances = new LinuxInstances({ unitDir: dir, scope: "system" } as Config, run, undefined, {
+  const instances = new LinuxInstances({ unitDir: dir, scope: "system" } as Config, run, resolveWithinRoots, {
+    ...machineParts,
     memoryReads: reads({ [STAT(I1)]: "anon 1\n", [STAT(I2)]: "anon 2\n" }),
   });
   expect([...(await instances.memory(new Map()))]).toEqual([

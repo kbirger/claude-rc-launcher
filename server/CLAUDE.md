@@ -18,6 +18,7 @@ These files stay at the top of `server/src/`:
 
 - The entry points `index.ts`, `index.win.ts`, `hubmain.ts` and `nodemain.ts`, and `app.ts`, which mounts the routers. Together they are the composition root.
 - `roles.ts` and `serve.ts`. Many features use them, so they are in no feature.
+- `fallbacks.ts`: the handlers that belong to no feature, which are the health check, the unknown path and the error answer.
 
 When you add a file, look for its feature folder first. Create a new feature folder only for a new feature.
 
@@ -53,7 +54,8 @@ The server passes each object its dependencies. It uses plain TypeScript: no con
 ### Who creates what
 
 - The composition root creates the long-lived objects and connects them: the entry points, `app.ts` and `dependency-injection/`.
-- Each platform folder has a `wiring.ts` that creates the real parts of the machine, such as the SSH folder, the sshd drop-in, the skill deployer and the command runners. The driver and the entry points use it. The `claude-rc` client creates its own in `cli/src/index.ts`.
+- Each platform folder has a `wiring.ts` that creates the parts of the machine, such as the SSH folder, the sshd drop-in, the skill deployer and the command runners. `linuxMachine` and `windowsMachine` gather them into a `LinuxMachine` or a `WindowsMachine` (`machine.ts` of the folder). The entry point gives it to `linuxDriver` or `windowsDriver`, and the driver creates nothing that reaches the machine. The `claude-rc` client creates its own in `cli/src/wiring.ts`.
+- The driver also gives the runners that the platform-neutral code needs: `run` for the session routes and the background sessions, and `maintenanceSsh` for the maintenance grants of the hub.
 - A class creates only what is its own private state, such as a map or an operation guard. It creates no service, store or client that another object could need.
 - Pass a class only what it uses. Do not pass it the whole set of objects.
 
@@ -83,9 +85,10 @@ Two owners do not share a lock or a queue unless they must guard the same thing.
 
 ### Tests
 
-- A test builds a node or a hub with `server/test/wiring.ts`, and a driver with `testDriver`. The SSH wiring of that driver runs on the fake parts of `server/test/fakessh.ts`.
+- A test builds a node or a hub with `server/test/wiring.ts`, and a driver with `testDriver`. That driver is `linuxDriver` on `testLinuxMachine` of `server/test/fakemachine.ts`: it runs no command, its updater refuses, it has no users and no processes, and its SSH wiring runs on the fake parts of `server/test/fakessh.ts`. A test gives a part of the machine as the third argument of `testDriver`.
 - Replace a dependency through a constructor or `replace`. Do not spy on a prototype or cast a partial object with `as never` when you can type the dependency narrowly.
-- The lint refuses a test that imports a builder of real parts or a real runner (`REAL_MACHINE` in `eslint.config.js`). It does not see an `import()` call, and its list is not complete. When you add a builder or a real runner, add it to the list.
+- The lint refuses a test that imports a builder of the parts of the machine or a command runner (`REAL_MACHINE` in `eslint.config.js`). It also refuses an `import()` call of a module that holds one (`REAL_MACHINE_MODULES`), because it cannot check the names of such a call. When you add such a builder or runner, add its name to the list, and its module to both lists if it is new.
+- Name a builder of a machine part after what it reaches, such as `linuxMachine`, `linuxSshdDropin` or `windowsUpdateEnv`. Do not call it `real` or `default`: production code does not know that tests have fakes.
 
 ## Events
 

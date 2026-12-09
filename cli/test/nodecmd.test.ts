@@ -8,7 +8,7 @@ import type { Flags } from "../src/args";
 import { ExitError, saveCreds } from "../src/creds";
 import { main } from "../src/index";
 import type { Env } from "../src/index";
-import { nodeFlags, realNodeFs, renderNodeConfig, urlHost } from "../src/nodecmd";
+import { nodeFlags, diskNodeFs, renderNodeConfig, urlHost } from "../src/nodecmd";
 import type { NodeFs } from "../src/nodecmd";
 import { defined } from "./support";
 
@@ -159,7 +159,7 @@ describe("claude-rc node config", () => {
   test("by default it writes the file itself and prints one status line, not instructions", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "rc-out-"));
     const file = path.join(dir, "etc", "config.toml");
-    const harness = setup({ "GET /cli/api/node-enrollment": () => enrollment }, realNodeFs);
+    const harness = setup({ "GET /cli/api/node-enrollment": () => enrollment }, diskNodeFs);
     const outcome = await harness.run("node", "config", ...flagsOk, "--output", file);
     expect(outcome.code).toBe(0);
     expect(parse(readFileSync(file, "utf8")).mode).toBe("node");
@@ -186,7 +186,7 @@ describe("claude-rc node config", () => {
   test("an existing file is refused without --force and left unchanged", async () => {
     const file = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-out-")), "config.toml");
     writeFileSync(file, "old\n");
-    const harness = setup({ "GET /cli/api/node-enrollment": () => enrollment }, realNodeFs);
+    const harness = setup({ "GET /cli/api/node-enrollment": () => enrollment }, diskNodeFs);
     const outcome = await harness.run("node", "config", ...flagsOk, "--output", file);
     expect(outcome.code).toBe(1);
     expect(harness.err[0]).toContain("--force");
@@ -197,7 +197,7 @@ describe("claude-rc node config", () => {
   test("--force replaces the file and keeps the old one as .bak", async () => {
     const file = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-out-")), "config.toml");
     writeFileSync(file, "old\n");
-    const harness = setup({ "GET /cli/api/node-enrollment": () => enrollment }, realNodeFs);
+    const harness = setup({ "GET /cli/api/node-enrollment": () => enrollment }, diskNodeFs);
     expect((await harness.run("node", "config", ...flagsOk, "--output", file, "--force")).code).toBe(0);
     expect(readFileSync(`${file}.bak`, "utf8")).toBe("old\n");
     expect(parse(readFileSync(file, "utf8")).mode).toBe("node");

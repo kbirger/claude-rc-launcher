@@ -2,7 +2,7 @@
 import type { Instances } from "../instances";
 import { HttpError } from "../shared/HttpError";
 import { KeyedQueue } from "../shared/KeyedQueue";
-import { realTimers } from "../shared/timers";
+import { systemTimers } from "../shared/timers";
 import type { Timers } from "../shared/timers";
 import type { ProcessReader, ProcessRow } from "./processes";
 import { sessionHomeOf } from "./SessionMemory";
@@ -83,7 +83,7 @@ export class ProcessWatches {
 
   constructor(options: ProcessWatchesOptions) {
     this.options = options;
-    this.timers = options.timers ?? realTimers;
+    this.timers = options.timers ?? systemTimers;
     this.now = options.now ?? Date.now;
   }
 

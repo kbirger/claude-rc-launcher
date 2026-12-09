@@ -1,5 +1,5 @@
 import { HostPlatform } from "../../shared/HostPlatform";
-import { defaultRunAs } from "../../ssh";
+import { accountRunAs } from "../../ssh";
 import type { AgentTransport, NodeSsh, NodeSshOptions, ScriptRunner, SshManagedRoutes } from "../../ssh";
 import type { SshClientCheck } from "./sshclient";
 import type { RunIcacls } from "./sshfiles";
@@ -36,10 +36,10 @@ export { CLIENT_CACHE_MS };
 
 /** The managed target routes of a Windows node. */
 function managedRoutes(run: ScriptRunner): SshManagedRoutes {
-  // The node is not root on Windows. So the sshd check answers `skipped`, and `defaultRunAs` without a user switch runs
+  // The node is not root on Windows. So the sshd check answers `skipped`, and `accountRunAs` without a user switch runs
   // a PowerShell script but refuses an `sh` script with 501.
   return {
-    runAs: defaultRunAs(undefined, run),
+    runAs: accountRunAs(undefined, run),
     sshdReads: () => Promise.resolve("skipped"),
     hostKeyFile: HostPlatform.current().sshHostKeyFile,
   };

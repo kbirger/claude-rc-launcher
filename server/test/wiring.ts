@@ -42,7 +42,7 @@ import { SessionChains } from "../src/sessions/SessionChains";
 import { SessionIndex } from "../src/sessions/SessionIndex";
 import type { SessionIndexOptions } from "../src/sessions/SessionIndex";
 import type { SessionsStore } from "../src/sessions/SessionsStore";
-import { defaultTranscriptFs } from "../src/sessions/transcriptfs";
+import { diskTranscriptFs } from "../src/sessions/transcriptfs";
 import { MessageBus } from "../src/shared/MessageBus";
 import type { Presence } from "../src/shared/presence";
 import { bunRunner } from "../src/shared/runner";
@@ -62,7 +62,7 @@ import type { createReleaseList } from "../src/updates/releaselist";
 import type { UpdateHistory } from "../src/updates/UpdateHistory";
 import type { UpdateLog } from "../src/updates/UpdateLog";
 import type { UpdateRecord } from "../src/updates/UpdateRecord";
-import { noProcesses } from "./testdriver";
+import { noCommands, noMaintenanceSsh, noProcesses } from "./fakemachine";
 
 /** What a test builds a node from. */
 export interface NodeAppDeps {
@@ -76,7 +76,7 @@ export interface NodeAppDeps {
   events?: NodeStreamState;
   keepaliveMs?: number;
   definition?: () => DefinitionStatus | undefined;
-  /** The clock of the poll and of the watch window of the indexes. Default: realScheduler. */
+  /** The clock of the poll and of the watch window of the indexes. Default: systemScheduler. */
   pollScheduler?: SchedulerLike;
   watchTimers?: Timers;
   /** The timers of the keepalive of the event stream. Default: real timers. */
@@ -99,7 +99,7 @@ const replacedOnly = (): never => {
   throw new Error("a test node replaces every part of the driver");
 };
 
-/** Every part of a test node is a replacement, so the driver is never called. */
+/** Every factory of a test node is a replacement, so the driver is never called. Its runners run nothing. */
 const noDriver: PlatformDriver = {
   instances: replacedOnly,
   updater: replacedOnly,
@@ -107,6 +107,8 @@ const noDriver: PlatformDriver = {
   ssh: replacedOnly,
   processReader: replacedOnly,
   dirOwner: replacedOnly,
+  run: noCommands,
+  maintenanceSsh: noMaintenanceSsh,
 };
 
 /** The arguments of `assembleNode` for a test node. */
@@ -169,7 +171,7 @@ export function testInstanceApi(
     sessions,
     sessionIndex: options.sessionIndex ?? testSessionIndex({ instances, catalog: sessions }),
     node: options.node ?? new NodeService({ name: cfg.name, clone: cloner !== undefined }),
-    routes: hostRouteObjects({ cfg, instances, background, cloner, backgroundPlatform }),
+    routes: hostRouteObjects({ cfg, instances, background, cloner, backgroundPlatform, run: noCommands }),
   });
 }
 
@@ -331,7 +333,7 @@ export type TestCatalogOptions = Omit<SessionCatalogOptions, "chains" | "nameMem
 /** A real catalog with its helpers, as the wiring makes it. */
 export function testCatalog(options: TestCatalogOptions = {}): SessionCatalog {
   const { chainFile, nameFile, ...rest } = options;
-  const fs = rest.fs ?? defaultTranscriptFs;
+  const fs = rest.fs ?? diskTranscriptFs;
   const memory = new NameMemory(nameFile);
   memory.useFs(fs);
 

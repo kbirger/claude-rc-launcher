@@ -142,7 +142,7 @@ export function serviceIsAdmin(): boolean {
  */
 export function planSessions(
   adminState: AdminState,
-  makeRestricted: () => WinDeps["spawn"] = restrictedSpawn,
+  makeRestricted: () => WinDeps["spawn"],
 ): { serviceIsAdmin: boolean; spawnRestricted?: WinDeps["spawn"]; log: string } {
   if (adminState.state === "admin") {
     return {

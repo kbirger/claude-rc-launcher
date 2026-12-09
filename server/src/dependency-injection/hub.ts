@@ -295,7 +295,7 @@ function serviceParts(
   const { push } = pushParts(cfg, replace);
   const local = localSshParts({ cfg, deps, ...made }, replace);
   const lister = new NodeInstanceLister(hosts, () => local.localSsh.instances.list());
-  const wiring = push && { cfg, hosts, push, lister, ...local };
+  const wiring = push && { cfg, hosts, push, lister, runSsh: deps.driver.maintenanceSsh, ...local };
 
   return {
     ...local,
@@ -469,6 +469,7 @@ function hubForwarding(loaded: LoadedHub, parts: Assembled) {
     background: parts.background,
     cloner,
     backgroundPlatform: parts.backgroundPlatform,
+    run: deps.driver.run,
   });
   const local = instanceApi({
     cfg,

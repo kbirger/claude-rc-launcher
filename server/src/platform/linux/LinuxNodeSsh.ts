@@ -1,7 +1,7 @@
 import type { IdentityFor } from "../../shared/asuser";
 import { HostPlatform } from "../../shared/HostPlatform";
 import type { UserDirectory } from "../../shared/users";
-import { SshBroker, defaultRunAs, defaultSshdReads, serialSync, withSync } from "../../ssh";
+import { SshBroker, accountRunAs, dropinSshdReads, serialSync, withSync } from "../../ssh";
 import type { NodeSsh, NodeSshOptions, ScriptRunner, SshManagedRoutes, SshNodeOptions, SshdDropin } from "../../ssh";
 import { SudoBroker } from "../../sudo";
 import type { SudoNodeOptions } from "../../sudo";
@@ -111,8 +111,8 @@ export class LinuxNodeSsh {
   /** The user switch of the instances, the sshd check of the drop-in and the host key of sshd. */
   private managedRoutes(): SshManagedRoutes {
     return {
-      runAs: defaultRunAs(this.identityOf, this.parts.runScript),
-      sshdReads: defaultSshdReads(this.identityOf, this.parts.isRoot, this.parts.sshd),
+      runAs: accountRunAs(this.identityOf, this.parts.runScript),
+      sshdReads: dropinSshdReads(this.identityOf, this.parts.isRoot, this.parts.sshd),
       hostKeyFile: HostPlatform.current().sshHostKeyFile,
     };
   }

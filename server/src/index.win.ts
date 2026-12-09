@@ -8,6 +8,7 @@ import { startNode } from "./nodemain";
 import {
   checkServiceAccount,
   confirmPendingUpdate,
+  windowsMachine,
   UPDATE_EXIT_CODE,
   windowsDataDir,
   WINDOWS_CONFIG_DEFAULTS,
@@ -58,6 +59,7 @@ if (!nodeConfig) throw new Error("the configuration has no node section");
 const driver = windowsDriver(cfg, {
   // Wait a moment so that the answer to the update request is sent first.
   exitForUpdate: () => void setTimeout(() => void shutdown(UPDATE_EXIT_CODE), 2000),
+  machine: windowsMachine(),
 });
 let running: Awaited<ReturnType<typeof startNode<WinInstances>>> | undefined;
 let closing = false;

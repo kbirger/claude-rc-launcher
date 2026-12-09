@@ -6,7 +6,7 @@ import { snapshotThenChanges } from "../../../shared/snapshotThenChanges";
 import { SseEdge } from "../../../shared/SseEdge";
 import type { SseMessage } from "../../../shared/SseEdge";
 import type { Timers } from "../../../shared/timers";
-import { TimersScheduler, realScheduler } from "../../../shared/TimersScheduler";
+import { TimersScheduler, systemScheduler } from "../../../shared/TimersScheduler";
 import type { NodeStreamState } from "../../NodeStreamState";
 import { isWireMessage } from "../../nodeTopics";
 
@@ -51,7 +51,7 @@ function nodeSource(options: NodeEventsOptions): Observable<SseMessage> {
 
 export function nodeEventsRoute(options: NodeEventsOptions) {
   const { keepaliveMs, timers } = options;
-  const scheduler = timers ? new TimersScheduler(timers) : realScheduler;
+  const scheduler = timers ? new TimersScheduler(timers) : systemScheduler;
   const edge = new SseEdge({ maxOpen: MAX_EVENT_CONNECTIONS, keepaliveMs, scheduler });
   const source = nodeSource(options);
   return (context: Context): Response => edge.respond(context, source);

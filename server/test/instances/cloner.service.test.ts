@@ -9,10 +9,11 @@ import { withDirOwner } from "../../src/platform/linux/asuser";
 import { LinuxInstances } from "../../src/platform/linux/LinuxInstances";
 import type { IdentityFor } from "../../src/shared/asuser";
 import { HttpError } from "../../src/shared/HttpError";
+import { resolveWithinRoots } from "../../src/shared/paths";
 import type { RunOptions, Runner } from "../../src/shared/runner";
 import type { SystemUser, UserDirectory } from "../../src/shared/users";
 import { allTrusted } from "../platform/linux/alltrusted";
-import { defined, rejectionOf } from "../support";
+import { defined, noLoginSpawner, rejectionOf } from "../support";
 
 const USERS: SystemUser[] = [
   { name: "root", uid: 0, gid: 0, home: "/root" },
@@ -77,9 +78,15 @@ async function firstCall(
   const instances = new LinuxInstances(config, harness.run, (entry) => Promise.resolve(entry), {
     users,
     trust: allTrusted,
+    isRoot: () => false,
     canSwitchUser,
   });
-  const cloner = defined(instanceCloner(config, instances, ownerIdentity(instances, dirOwner), { run: harness.run }));
+  const cloner = defined(
+    instanceCloner(config, instances, ownerIdentity(instances, dirOwner), {
+      run: harness.run,
+      spawnLogin: noLoginSpawner,
+    }),
+  );
   await cloner.repos(user).catch((error: unknown) => {
     if (!(error instanceof HttpError) || error.status !== 502) throw error;
   });
@@ -113,15 +120,17 @@ describe("serviceCloner trust", () => {
       };
 
       const cc = { ...config, roots: [base] };
-      const instances = new LinuxInstances(cc, () => Promise.resolve(ok), undefined, {
+      const instances = new LinuxInstances(cc, () => Promise.resolve(ok), resolveWithinRoots, {
         users,
         trust,
+        isRoot: () => false,
         canSwitchUser: true,
       });
       // The wiring of startNode and startHub: the trust step comes from the instances.
       const cloner = defined(
         instanceCloner(cc, instances, ownerIdentity(instances, dirOwner), {
           run: () => Promise.resolve(ok),
+          spawnLogin: noLoginSpawner,
           adoptDir,
         }),
       );
@@ -190,10 +199,14 @@ describe("serviceCloner", () => {
     const instances = new LinuxInstances(config, harness.run, (value) => Promise.resolve(value), {
       users,
       trust: allTrusted,
+      isRoot: () => false,
       canSwitchUser: true,
     });
     const cloner = defined(
-      instanceCloner(config, instances, ownerIdentity(instances, undefined), { run: harness.run }),
+      instanceCloner(config, instances, ownerIdentity(instances, undefined), {
+        run: harness.run,
+        spawnLogin: noLoginSpawner,
+      }),
     );
     const entry = await rejectionOf(cloner.repos("alice"), HttpError);
     expect(entry.status).toBe(400);

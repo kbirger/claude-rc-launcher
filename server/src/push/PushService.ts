@@ -71,7 +71,7 @@ function subscriptionsFromText(text: string): Map<string, PushSubscriptionJson[]
 }
 
 /** The default transport: `web-push` encrypts the payload (aes128gcm) and signs the VAPID header. */
-const defaultTransport: PushTransport = async (sub, payload, vapid, options) => {
+const webPushTransport: PushTransport = async (sub, payload, vapid, options) => {
   try {
     const result = await webpush.sendNotification(sub, payload, {
       TTL: TTL_SECONDS,
@@ -123,7 +123,7 @@ export class PushService {
   constructor(options: { dir: string; subject: string; transport?: PushTransport; audit?: (line: string) => void }) {
     this.dir = options.dir;
     this.subject = options.subject;
-    this.transport = options.transport ?? defaultTransport;
+    this.transport = options.transport ?? webPushTransport;
     this.audit = options.audit ?? (() => {});
   }
 

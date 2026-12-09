@@ -43,7 +43,7 @@ export interface OwnedirOps {
   getuid(): number | undefined;
 }
 
-export const realOps: OwnedirOps = {
+export const diskOwnedirOps: OwnedirOps = {
   open: (path, flags) => open(path, flags),
   readdir: (path) => readdir(path),
   lstat: (path) => lstat(path),
@@ -112,7 +112,11 @@ async function verifyNewDir(ops: OwnedirOps, target: string, fh: DirHandle, self
  * Changes the owner of the folder at `target`, which this process has just created, to `owner`.
  * Throws `DirChanged` when the path is not that empty folder any more; the owner is then unchanged.
  */
-export async function adoptNewDir(target: string, owner: DirOwnerIds, ops: OwnedirOps = realOps): Promise<AdoptedDir> {
+export async function adoptNewDir(
+  target: string,
+  owner: DirOwnerIds,
+  ops: OwnedirOps = diskOwnedirOps,
+): Promise<AdoptedDir> {
   const self = ops.getuid();
   if (self === undefined) throw new Error("folder owners are not supported on this platform");
   let fh: DirHandle;

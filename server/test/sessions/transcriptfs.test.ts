@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultTranscriptFs } from "../../src/sessions/transcriptfs";
+import { diskTranscriptFs } from "../../src/sessions/transcriptfs";
 import { rejection } from "../support";
 
 const MAX_LINE = 1024 * 1024;
@@ -22,11 +22,11 @@ async function linesOf(content: string | Buffer): Promise<string[]> {
   const path = join(dir, `file-${count++}.jsonl`);
   await writeFile(path, content);
   const out: string[] = [];
-  for await (const line of defaultTranscriptFs.lines(path)) out.push(line);
+  for await (const line of diskTranscriptFs.lines(path)) out.push(line);
   return out;
 }
 
-describe("defaultTranscriptFs.lines", () => {
+describe("diskTranscriptFs.lines", () => {
   test("lines come in order, and a final line without a newline is kept", async () => {
     expect(await linesOf("one\ntwo\nthree")).toEqual(["one", "two", "three"]);
   });
@@ -73,7 +73,7 @@ describe("defaultTranscriptFs.lines", () => {
 
   test("a file that is not there rejects", async () => {
     const reading = async () => {
-      for await (const line of defaultTranscriptFs.lines(join(dir, "nope.jsonl"))) expect(line).toBeUndefined();
+      for await (const line of diskTranscriptFs.lines(join(dir, "nope.jsonl"))) expect(line).toBeUndefined();
     };
 
     await rejection(reading());

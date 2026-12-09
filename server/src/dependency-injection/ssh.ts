@@ -16,7 +16,7 @@ import { sshApi } from "../ssh/api/hub";
 import type { LocalSsh } from "../ssh/api/local";
 import { UnlockParser } from "../ssh/api/UnlockParser";
 import { GrantStore } from "../ssh/hub/GrantStore";
-import { defaultRunner } from "../ssh/hub/maintenance";
+import type { SshRunner } from "../ssh/hub/maintenance";
 import { MaintenancePlanner } from "../ssh/hub/MaintenancePlanner";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "../ssh/hub/notify";
 import { SshKeyStore } from "../ssh/hub/SshKeyStore";
@@ -70,6 +70,8 @@ export interface ServiceWiring extends LocalSshParts {
   hosts: HostRegistry;
   push: PushService;
   lister: NodeInstanceLister;
+  /** Runs `ssh` on the hub machine for a maintenance grant. It comes from the driver. */
+  runSsh: SshRunner;
 }
 
 /** SSH delegation. `stop` ends every grant, because the grant store holds unlocked keys. */
@@ -153,7 +155,7 @@ export function createHubSsh(wiring: ServiceWiring): HubSsh {
     client: (hostId) => sshHostClient(hostId, localSsh.client, (id) => hosts.get(id)?.client),
     audit,
     // A maintenance grant runs `ssh` on the hub machine through the grant files of the host `local`.
-    runSsh: defaultRunner,
+    runSsh: wiring.runSsh,
     hasSsh: () => Bun.which("ssh") !== null,
     localReady: () => localSsh.client !== undefined,
     notifyClose: (grant) => void push.send(closeMessage(grant)),

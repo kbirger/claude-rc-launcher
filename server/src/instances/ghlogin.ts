@@ -22,8 +22,8 @@ export interface LoginStatus {
 const PIPE_GRACE_MS = 300;
 
 /** The timers of the system. */
-export const realLoginClock: LoginClock = {
-  // Raw timers: the real clock of the login. Tests give a fake one.
+export const systemLoginClock: LoginClock = {
+  // Raw timers: the clock of the system.
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (timer) => {
     clearTimeout(timer as ReturnType<typeof setTimeout>);
