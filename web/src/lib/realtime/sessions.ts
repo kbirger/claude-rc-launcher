@@ -1,6 +1,8 @@
 import type { QueryClient } from "@tanstack/svelte-query";
-import type { AllSessions, HostPart } from "../features/sessions/api";
+import type { AllSessions } from "../features/sessions/api";
 import { ALL_SESSIONS_KEY } from "../features/sessions/queries";
+import type { SessionsStreamEvents } from "#contracts/sessions";
+import { parsedListeners } from "./parsedListeners";
 import { keepStream } from "./stream";
 
 type StreamOptions = Omit<Parameters<typeof keepStream>[0], "url" | "name" | "listeners" | "onOpen">;
@@ -21,36 +23,26 @@ export function createSessionsStream(options: { client: QueryClient } & StreamOp
       ...rest,
       url: "/api/sessions/events",
       name: "sessions stream",
-      listeners: {
-        snapshot(data) {
-          try {
-            const snap = JSON.parse(data) as AllSessions;
-            if (!snap || !Array.isArray(snap.sessions) || !Array.isArray(snap.hosts)) return;
-            log.info(`[claude-rc] sessions snapshot: ${snap.sessions.length} sessions, ${snap.hosts.length} hosts`);
-            client.setQueryData<AllSessions>(ALL_SESSIONS_KEY, snap);
-          } catch {
-            // An event that does not parse is skipped. The next event brings the state.
-          }
+      listeners: parsedListeners<SessionsStreamEvents>({
+        snapshot(snap) {
+          if (!snap || !Array.isArray(snap.sessions) || !Array.isArray(snap.hosts)) return;
+          log.info(`[claude-rc] sessions snapshot: ${snap.sessions.length} sessions, ${snap.hosts.length} hosts`);
+          client.setQueryData<AllSessions>(ALL_SESSIONS_KEY, snap);
         },
-        host(data) {
-          try {
-            const item = JSON.parse(data) as HostPart;
-            if (!item?.host || !Array.isArray(item.rows)) return;
-            const id = item.host.id;
-            // A cold cache is left alone: every open starts with a snapshot.
-            client.setQueryData<AllSessions>(ALL_SESSIONS_KEY, (cur) => {
-              if (!cur) return cur;
-              const known = cur.hosts.some((host) => host.id === id);
-              return {
-                sessions: [...cur.sessions.filter((text) => text.host.id !== id), ...item.rows],
-                hosts: known ? cur.hosts.map((host) => (host.id === id ? item.host : host)) : [...cur.hosts, item.host],
-              };
-            });
-          } catch {
-            // An event that does not parse is skipped. The next event brings the state.
-          }
+        host(item) {
+          if (!item?.host || !Array.isArray(item.rows)) return;
+          const id = item.host.id;
+          // A cold cache is left alone: every open starts with a snapshot.
+          client.setQueryData<AllSessions>(ALL_SESSIONS_KEY, (cur) => {
+            if (!cur) return cur;
+            const known = cur.hosts.some((host) => host.id === id);
+            return {
+              sessions: [...cur.sessions.filter((text) => text.host.id !== id), ...item.rows],
+              hosts: known ? cur.hosts.map((host) => (host.id === id ? item.host : host)) : [...cur.hosts, item.host],
+            };
+          });
         },
-      },
+      }),
     });
 
   return {

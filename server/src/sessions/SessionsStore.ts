@@ -7,26 +7,10 @@
 import type { HubBus } from "../hosts";
 import type { Presence } from "../shared/presence";
 import type { HostList } from "./hostlist";
-import type { SessionRow, SessionsPayload } from "./SessionIndex";
+import type { SessionsPayload } from "./SessionIndex";
+import type { AllSessions, HostPart, SessionRow } from "#contracts/sessions";
 
-/** `truncated` is true when the node sent only its newest rows (see MAX_SESSIONS_BYTES). It is absent when the list is whole. */
-export interface HostSessionsStatus {
-  id: string;
-  name: string;
-  status: "ok" | "offline" | "error" | "unavailable" | "loading";
-  error?: string;
-  scannedAt?: string;
-  truncated?: boolean;
-}
-export type HubSession = SessionRow & { host: { id: string; name: string } };
-export interface HubSessions {
-  sessions: HubSession[];
-  hosts: HostSessionsStatus[];
-}
-export interface HostPart {
-  host: HostSessionsStatus;
-  rows: HubSession[];
-}
+export type { HostPart };
 export type StoreChange = { type: "host"; part: HostPart } | { type: "reset" };
 
 interface PresenceSource {
@@ -104,7 +88,7 @@ export class SessionsStore {
   }
 
   /** The local node first, then the hosts in registry order. */
-  answer(): HubSessions {
+  answer(): AllSessions {
     const presence = this.o.presence.list();
     const parts = [
       this.partOf({ id: LOCAL, name: this.o.localName }, presence),

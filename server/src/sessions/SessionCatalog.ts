@@ -18,25 +18,13 @@ import type { NameCache } from "./names";
 import type { SessionChains } from "./SessionChains";
 import { defaultTranscriptFs } from "./transcriptfs";
 import type { TranscriptFs } from "./transcriptfs";
+import type { Session as ContractSession } from "#contracts/sessions";
 
 /** `live`: set only while the session runs (see live.ts). `root` is used by the node and is never shown in the web. */
-export interface SessionSummary {
-  id: string;
-  root: string;
-  name?: string;
-  branch?: string;
-  startedAt: string;
-  lastActiveAt: string;
-  live?: { status?: string; remoteControl: boolean; background?: true };
-  /** How the session started. Absent when no fact tells (a transcript from a tool that is not Claude Code, say). */
-  origin?: "server" | "background" | "terminal" | "script";
+export type SessionSummary = Omit<ContractSession, "memory" | "remoteControl"> & {
   /** True when the session uses Remote Control: a server session always, any other one while it runs with it. */
   remoteControl: boolean;
-  /** The claude.ai address of the session, when one of the sources names its Remote Control connection. */
-  claudeUrl?: string;
-  /** Set when `/clear` made this session out of earlier ones (same Remote Control connection): their ids, oldest first. */
-  earlier?: string[];
-}
+};
 
 export type LiveReader = (home: string) => Promise<ReadonlyMap<string, LiveInfo>>;
 

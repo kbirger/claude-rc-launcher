@@ -9,13 +9,13 @@ import type { SseMessage } from "../../../shared/SseEdge";
 import { StoreStream } from "../../../shared/StoreStream";
 import type { StreamedStore } from "../../../shared/StoreStream";
 import type { Timers } from "../../../shared/timers";
-import type { HostPart, HubSessions } from "../../SessionsStore";
+import type { AllSessions, HostPart } from "#contracts/sessions";
 
 export function sessionsStream(options: {
-  store: StreamedStore<HubSessions, HostPart>;
+  store: StreamedStore<AllSessions, HostPart>;
   watched: MonoTypeOperatorFunction<SseMessage>;
   keepaliveMs?: number;
   timers?: Timers;
 }): (context: Context) => Response {
-  return new StoreStream<HubSessions, HostPart>({ name: "sessions", ...options }).handle;
+  return new StoreStream<AllSessions, HostPart>({ name: "sessions", ...options }).handle;
 }

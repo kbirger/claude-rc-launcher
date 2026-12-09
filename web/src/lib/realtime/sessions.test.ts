@@ -145,6 +145,17 @@ test("a host event replaces the rows and status of one host and keeps the others
   expect(cached()!.hosts).toEqual([hostOf("a", { status: "offline", error: "gone" }), hostOf("b")]);
 });
 
+test("a host event from an older node without remoteControl is applied", () => {
+  stream().acquire();
+  const es = FakeES.all[0]!;
+  es.emit("snapshot", snap({ sessions: [], hosts: [hostOf("a")] }));
+  const older = row("a1", "a");
+  expect("remoteControl" in older).toBe(false);
+  es.emit("host", part({ host: hostOf("a"), rows: [older] }));
+  expect(cached()!.sessions).toEqual([older]);
+  expect(cached()!.sessions[0]).not.toHaveProperty("remoteControl");
+});
+
 test("a host event for a new host appends it", () => {
   stream().acquire();
   const es = FakeES.all[0]!;
