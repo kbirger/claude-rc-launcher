@@ -1,4 +1,4 @@
-import { askSettings, realIo } from "./prompt";
+import { askSettings, terminalIo } from "./prompt";
 import { parseSettings } from "./settings";
 import type { Parsed } from "./settings";
 import { runSetup } from "./setup";
@@ -7,7 +7,7 @@ import { SetupReport } from "./SetupReport";
 /** With `--interactive`, the operator answers the questions first. The terminal is closed again, also after an error. */
 async function askWhenInteractive(parsed: Parsed): Promise<Parsed> {
   if (!parsed.interactive) return parsed;
-  const { io, close } = realIo();
+  const { io, close } = terminalIo();
 
   try {
     return await askSettings(parsed, io);

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { logToken } from "../../roles";
-import { realTimers } from "../../shared/timers";
+import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
 import type { UnlockedKey } from "./SshKeyStore";
 
@@ -137,7 +137,7 @@ export class GrantStore {
 
   constructor(options: Options) {
     this.now = options.now ?? Date.now;
-    this.timers = options.timers ?? realTimers;
+    this.timers = options.timers ?? systemTimers;
     this.audit = options.audit;
     this.onEnd = options.onEnd;
     this.onLeavePending = options.onLeavePending;

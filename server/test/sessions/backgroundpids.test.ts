@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { backgroundPids } from "../../src/sessions/backgroundpids";
 import type { ProcReads } from "../../src/sessions/live";
 import { encodeProjectDir } from "../../src/sessions/transcript";
-import { defaultTranscriptFs } from "../../src/sessions/transcriptfs";
+import { diskTranscriptFs } from "../../src/sessions/transcriptfs";
 import type { TranscriptFs } from "../../src/sessions/transcriptfs";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -94,10 +94,10 @@ test("a home that cannot be read gives no entry and no throw", async () => {
 function countingFs() {
   const listed: string[] = [];
   const fs: TranscriptFs = {
-    ...defaultTranscriptFs,
+    ...diskTranscriptFs,
     readdir: (path) => {
       listed.push(path);
-      return defaultTranscriptFs.readdir(path);
+      return diskTranscriptFs.readdir(path);
     },
   };
   return { fs, listed };

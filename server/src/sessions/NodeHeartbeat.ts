@@ -7,7 +7,7 @@ import type { MonoTypeOperatorFunction, SchedulerLike } from "rxjs";
 import type { HubBus } from "../hosts";
 import type { Presence } from "../shared/presence";
 import type { SseMessage } from "../shared/SseEdge";
-import { realScheduler } from "../shared/TimersScheduler";
+import { systemScheduler } from "../shared/TimersScheduler";
 import { whileWatched } from "../shared/whileWatched";
 import type { HostList } from "./hostlist";
 
@@ -41,7 +41,7 @@ export class NodeHeartbeat {
   constructor(private readonly options: NodeHeartbeatOptions) {
     this.path = options.path ?? "/api/sessions/watch";
     const every = options.intervalMs ?? BEAT_MS;
-    const scheduler = options.scheduler ?? realScheduler;
+    const scheduler = options.scheduler ?? systemScheduler;
     // The first beat runs at subscribe time, not on a timer of delay 0, so that the first viewer gets it at once.
     const ticks = interval(every, scheduler).pipe(
       startWith(0),

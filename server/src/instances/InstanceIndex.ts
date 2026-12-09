@@ -8,9 +8,9 @@ import type { NodeEventSink } from "../hosts";
 import { memoryMoved } from "../shared/memorystep";
 import { ALL, INSTANCE_POLL, WATCH_WINDOW_MS, pollTriggers, watched } from "../shared/pollTriggers";
 import type { PollIntervals, Trigger } from "../shared/pollTriggers";
-import { realTimers } from "../shared/timers";
+import { systemTimers } from "../shared/timers";
 import type { Timers } from "../shared/timers";
-import { realScheduler } from "../shared/TimersScheduler";
+import { systemScheduler } from "../shared/TimersScheduler";
 import { listWithMemory } from "./memorylist";
 import type { BackgroundLookup } from "./memorylist";
 import type { Instance, Instances } from "./types";
@@ -56,7 +56,7 @@ export class InstanceIndex {
       beats: Observable<unknown>;
       /** The poll times. Default: INSTANCE_POLL. */
       intervals?: PollIntervals;
-      /** The clock of the watch window and of the poll. Default: realScheduler. */
+      /** The clock of the watch window and of the poll. Default: systemScheduler. */
       scheduler?: SchedulerLike;
       timers?: Timers;
       now?: () => number;
@@ -66,7 +66,7 @@ export class InstanceIndex {
       sink?: NodeEventSink;
     },
   ) {
-    this.timers = o.timers ?? realTimers;
+    this.timers = o.timers ?? systemTimers;
     this.now = o.now ?? Date.now;
     this.combineMs = o.combineMs ?? COMBINE_MS;
     this.log =
@@ -79,7 +79,7 @@ export class InstanceIndex {
   /** Follows the heartbeats and polls, with a full scan at once. */
   start(): void {
     if (this.polling) return;
-    const scheduler = this.o.scheduler ?? realScheduler;
+    const scheduler = this.o.scheduler ?? systemScheduler;
     const active = watched(this.o.beats, WATCH_WINDOW_MS, scheduler);
     this.polling = pollTriggers(active, this.o.intervals ?? INSTANCE_POLL, scheduler)
       .pipe(startWith(ALL))

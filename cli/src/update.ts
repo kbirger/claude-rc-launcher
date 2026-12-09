@@ -3,7 +3,7 @@ import { installWithBackup, restorePrevious, ReleaseError } from "../../server/s
 import type { ReleaseIo } from "../../server/src/updates/release";
 import type { Flags } from "./args";
 import { ExitError } from "./creds";
-import { obtainBinary, releaseCpu, sha256, realSys } from "./nodesetup";
+import { obtainBinary, releaseCpu, sha256, hostSys } from "./nodesetup";
 import type { Sys } from "./nodesetup";
 
 const NAME = "claude-rc";
@@ -74,7 +74,7 @@ function rollBackSelfUpdate(io: ReleaseIo, exe: string, plain: boolean): never {
  * comes back if the new one does not run. Nothing else is touched and the hub is not called.
  */
 export async function selfUpdate(options: { flags: Flags; out: (line: string) => void; sys?: Sys }): Promise<void> {
-  const sys = options.sys ?? realSys;
+  const sys = options.sys ?? hostSys;
   const { flags, out } = options;
   const { exe, cpu } = checkSelfUpdate(sys);
   const binary = await obtainBinary(sys, flags, `${NAME}-${sys.platform}-${cpu}`, out);

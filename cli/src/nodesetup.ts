@@ -84,7 +84,7 @@ export interface Sys {
 /** The command line that runs `args` as root: through sudo, unless this user is root. */
 const asRoot = (args: string[]): string[] => (process.getuid?.() === 0 ? args : ["sudo", ...args]);
 
-export const realSys: Sys = {
+export const hostSys: Sys = {
   platform: process.platform,
   arch: process.arch,
   execPath: process.execPath,
@@ -425,7 +425,7 @@ export async function nodeSetup(options: {
   /** Whether there is a terminal to ask on. The default is `process.stdin.isTTY`. */
   isTerminal?: () => boolean;
 }): Promise<void> {
-  const sys = options.sys ?? realSys;
+  const sys = options.sys ?? hostSys;
   const { out } = options;
   const flags = options.flags.interactive ? await askSudoValues(options) : options.flags;
 
@@ -760,7 +760,7 @@ function rollBackNodeUpdate(sys: Sys, out: (line: string) => void): never {
  * certificate and the registration are not touched, and the hub is not called.
  */
 export async function nodeUpdate(options: { flags: Flags; out: (line: string) => void; sys?: Sys }): Promise<void> {
-  const sys = options.sys ?? realSys;
+  const sys = options.sys ?? hostSys;
   const { flags, out } = options;
   const cpu = checkNodeUpdate(sys, flags);
   const binary = await obtainBinary(sys, flags, `${NAME}-linux-${cpu}`, out);

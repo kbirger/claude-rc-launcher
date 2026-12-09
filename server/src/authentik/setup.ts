@@ -5,7 +5,7 @@
 import { AppAccess } from "./AppAccess";
 import { ensureApplications } from "./apps";
 import type { AppsResult } from "./apps";
-import { checkBlueprintFolder, realFolderIo } from "./blueprintfolder";
+import { checkBlueprintFolder, diskFolderIo } from "./blueprintfolder";
 import type { FolderIo } from "./blueprintfolder";
 import { makeCtx } from "./ctx";
 import type { ApplyWait, Ctx } from "./ctx";
@@ -57,7 +57,7 @@ function resolveSettings(options: Options): Settings {
  */
 function checkSudoFolder(ctx: Ctx, settings: Settings, options: Options): void {
   if (!settings.sudo || !options.blueprintFolder) return;
-  const folder = checkBlueprintFolder(options.blueprintFolder, options.folderIo ?? realFolderIo());
+  const folder = checkBlueprintFolder(options.blueprintFolder, options.folderIo ?? diskFolderIo());
   for (const note of folder.notes) ctx.log(note);
   ctx.problems.push(...folder.problems);
   if (options.apply && ctx.problems.length) throw new Error(ctx.problems.join("; "));

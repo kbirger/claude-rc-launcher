@@ -8,7 +8,7 @@ export { MANAGED_KEY_FILE } from "./constants";
 // The real runner of a maintenance grant. Only the wiring of a platform creates it.
 export { createRunner as createMaintenanceSsh } from "./hub/maintenance";
 export type { SshRunner } from "./hub/maintenance";
-export { defaultRunAs, defaultSshdReads, runCommand, runScript } from "./node/commands";
+export { accountRunAs, dropinSshdReads, runCommand, runScript } from "./node/commands";
 export type { ScriptRunner } from "./node/commands";
 export {
   createPrivateFile,

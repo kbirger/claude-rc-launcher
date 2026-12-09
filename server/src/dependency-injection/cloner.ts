@@ -5,7 +5,7 @@ import { CloneJobs } from "../instances/CloneJobs";
 import { createCloner } from "../instances/cloner";
 import type { Cloner, ClonerParts } from "../instances/cloner";
 import { missingTool } from "../instances/commandtext";
-import { bunLoginSpawner, realLoginClock } from "../instances/ghlogin";
+import { bunLoginSpawner, systemLoginClock } from "../instances/ghlogin";
 import type { LoginClock, LoginSpawner } from "../instances/ghlogin";
 import { GhLogins } from "../instances/GhLogins";
 import { adoptNewDir } from "../instances/ownedir";
@@ -40,7 +40,7 @@ function cloneJobs(deps: ClonerDeps, cleanup: Pick<CloneCleanup, "remove">): Clo
     run: deps.run,
     identityFor: deps.identityFor,
     adoptDir: deps.adoptDir ?? adoptNewDir,
-    clock: deps.loginClock ?? realLoginClock,
+    clock: deps.loginClock ?? systemLoginClock,
     cleanup,
     ...(deps.trustFolder ? { trustFolder: deps.trustFolder } : {}),
   });
@@ -63,7 +63,7 @@ export function clonerFor(deps: ClonerDeps, replace: Partial<ClonerWiring> = {})
           run: deps.run,
           identityFor: deps.identityFor,
           spawn: deps.spawnLogin,
-          clock: deps.loginClock ?? realLoginClock,
+          clock: deps.loginClock ?? systemLoginClock,
           missingTool,
         }),
     ),

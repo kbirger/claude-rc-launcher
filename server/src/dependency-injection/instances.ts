@@ -18,7 +18,7 @@ export interface NodeInstancesDeps {
   identityFor?: IdentityFor;
   /** Where the feed publishes the instance list and reads the heartbeats. Without it, the node has no feed. */
   sink?: Pick<NodeBus, "publish" | "on">;
-  /** The clock of the poll and of the watch window. Default: realScheduler. */
+  /** The clock of the poll and of the watch window. Default: systemScheduler. */
   pollScheduler?: SchedulerLike;
 }
 

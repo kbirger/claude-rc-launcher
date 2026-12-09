@@ -1,7 +1,7 @@
 import type { SchedulerLike, Subscription } from "rxjs";
 import { TimerAction } from "./TimerAction";
 import type { TimerWork } from "./TimerAction";
-import { realTimers } from "./timers";
+import { systemTimers } from "./timers";
 import type { Timers } from "./timers";
 
 // An RxJS scheduler over the Timers interface. Tests give it fake timers, so RxJS time runs on the fake clock.
@@ -20,4 +20,4 @@ export class TimersScheduler implements SchedulerLike {
   }
 }
 
-export const realScheduler = new TimersScheduler(realTimers);
+export const systemScheduler = new TimersScheduler(systemTimers);

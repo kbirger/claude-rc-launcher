@@ -106,10 +106,10 @@ async function runWithStdin(
   }
 }
 
-/** The real runner. Only a platform wiring gives it: a script changes the machine. */
+/** The runner of scripts on this machine. Only a platform wiring gives it: a script changes the machine. */
 export const runScript: ScriptRunner = runWithStdin;
 
-export function defaultRunAs(
+export function accountRunAs(
   identityFor: IdentityFor | undefined,
   run: ScriptRunner,
 ): NonNullable<SshManagedOptions["runAs"]> {
@@ -131,7 +131,7 @@ export function defaultRunAs(
  * it asks sshd for the list of the account, with the home of the account for the full path form. The caller gives the
  * drop-in: `commands.ts` cannot build the real machine, which imports it. Without one it fails closed.
  */
-export function defaultSshdReads(
+export function dropinSshdReads(
   identityFor: IdentityFor | undefined,
   isRoot: () => boolean,
   dropin?: SshdDropin,

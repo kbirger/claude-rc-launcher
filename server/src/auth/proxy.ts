@@ -8,7 +8,7 @@ import type { UserAuthStrategy } from "./user";
 
 export type PeerResolver = (context: Context) => string | undefined;
 
-const defaultPeer: PeerResolver = (context) => {
+const socketPeer: PeerResolver = (context) => {
   try {
     return getConnInfo(context).remote.address;
   } catch {
@@ -29,7 +29,7 @@ export function proxyJwtUserAuth(options: {
   peer?: PeerResolver;
 }): UserAuthStrategy {
   const { settings, verify } = options;
-  const peer = options.peer ?? defaultPeer;
+  const peer = options.peer ?? socketPeer;
   return {
     ...(settings.logoutUrl ? { logoutUrl: settings.logoutUrl } : {}),
     middleware: async (context, next) => {

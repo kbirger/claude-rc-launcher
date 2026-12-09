@@ -1,4 +1,4 @@
-const defaultSleep = (ms: number) =>
+const timerSleep = (ms: number) =>
   new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, ms) as { unref?: () => void };
     timer.unref?.();
@@ -18,7 +18,7 @@ export class NodeClock {
 
   constructor(options: NodeClockOptions) {
     this.clock = options.now ?? (() => new Date());
-    this.sleep = options.sleep ?? defaultSleep;
+    this.sleep = options.sleep ?? timerSleep;
     this.chance = options.random ?? Math.random;
   }
 

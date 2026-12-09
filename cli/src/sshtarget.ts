@@ -65,7 +65,7 @@ export interface SshTargetAddOptions {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const PASSPHRASE_PROMPT = "Passphrase for the SSH keys: ";
 
@@ -86,7 +86,7 @@ class TargetAdd {
   ) {
     this.target = `${BASE}/targets/${encodeURIComponent(request.id)}`;
     this.link = `${options.hubUrl.replace(/\/+$/, "")}/settings/ssh?target=${encodeURIComponent(request.id)}`;
-    this.sleep = options.sleep ?? defaultSleep;
+    this.sleep = options.sleep ?? timerSleep;
   }
 
   /** Runs one step. A failure names the step and says that the target stays a draft. */

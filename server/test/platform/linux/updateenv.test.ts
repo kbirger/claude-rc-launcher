@@ -163,7 +163,7 @@ describe("linuxUpdateEnv", () => {
   });
 });
 
-describe("realBlueprintIo", () => {
+describe("diskBlueprintIo", () => {
   test("uses the shared root-only rule of HostPlatform", () => {
     // /tmp has the sticky bit and others can write it, so the rule refuses it.
     expect(() => {

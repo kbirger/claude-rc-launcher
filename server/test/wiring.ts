@@ -42,7 +42,7 @@ import { SessionChains } from "../src/sessions/SessionChains";
 import { SessionIndex } from "../src/sessions/SessionIndex";
 import type { SessionIndexOptions } from "../src/sessions/SessionIndex";
 import type { SessionsStore } from "../src/sessions/SessionsStore";
-import { defaultTranscriptFs } from "../src/sessions/transcriptfs";
+import { diskTranscriptFs } from "../src/sessions/transcriptfs";
 import { MessageBus } from "../src/shared/MessageBus";
 import type { Presence } from "../src/shared/presence";
 import { bunRunner } from "../src/shared/runner";
@@ -76,7 +76,7 @@ export interface NodeAppDeps {
   events?: NodeStreamState;
   keepaliveMs?: number;
   definition?: () => DefinitionStatus | undefined;
-  /** The clock of the poll and of the watch window of the indexes. Default: realScheduler. */
+  /** The clock of the poll and of the watch window of the indexes. Default: systemScheduler. */
   pollScheduler?: SchedulerLike;
   watchTimers?: Timers;
   /** The timers of the keepalive of the event stream. Default: real timers. */
@@ -333,7 +333,7 @@ export type TestCatalogOptions = Omit<SessionCatalogOptions, "chains" | "nameMem
 /** A real catalog with its helpers, as the wiring makes it. */
 export function testCatalog(options: TestCatalogOptions = {}): SessionCatalog {
   const { chainFile, nameFile, ...rest } = options;
-  const fs = rest.fs ?? defaultTranscriptFs;
+  const fs = rest.fs ?? diskTranscriptFs;
   const memory = new NameMemory(nameFile);
   memory.useFs(fs);
 

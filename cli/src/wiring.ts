@@ -1,4 +1,4 @@
-// The parts of this machine for the claude-rc client. Only defaultEnv() in index.ts uses them. The server creates its
+// The parts of this machine for the claude-rc client. Only terminalEnv() in index.ts uses them. The server creates its
 // own in server/src/platform/linux/wiring.ts.
 import { LinuxSshdMachine, spawnSshdTool } from "../../server/src/platform/linux/LinuxSshdMachine";
 import { SshdDropin } from "../../server/src/ssh";

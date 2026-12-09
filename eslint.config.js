@@ -64,7 +64,7 @@ const OTHER_PATH_FAMILIES = {
 // move. Every one in server/src gets a scheduler argument.
 const TIMER_WITHOUT_SCHEDULER = {
   selector: "CallExpression[callee.name=/^(timer|interval)$/][arguments.length<2]",
-  message: "Pass a scheduler: realScheduler from shared/TimersScheduler.ts, or one that the caller gives.",
+  message: "Pass a scheduler: systemScheduler from shared/TimersScheduler.ts, or one that the caller gives.",
 };
 
 // The builders of the parts of the machine and the runners of commands. A test that imports one can reach the
@@ -101,7 +101,7 @@ const REAL_MACHINE = {
     "spawnElevateTool",
     "runScript",
     "bunLoginSpawner",
-    "defaultEnv",
+    "terminalEnv",
     "runCommand",
     "currentUserSid",
     "runIcacls",
@@ -110,10 +110,10 @@ const REAL_MACHINE = {
     "linuxMachine",
     "windowsMachine",
     "createMaintenanceSsh",
-    "realFolderIo",
-    "realIo",
+    "diskFolderIo",
+    "terminalIo",
     "windowsUpdateEnv",
-    "defaultSudoDeps",
+    "processSudoDeps",
   ],
   message: "This reaches the real machine. Use testDriver and fake parts.",
 };

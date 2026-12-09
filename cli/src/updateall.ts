@@ -8,7 +8,7 @@ import { sanitizeLine, table } from "./format";
 import { HubError } from "./hub";
 import type { HubClient } from "./hub";
 import { isObject } from "./json";
-import { realSys } from "./nodesetup";
+import { hostSys } from "./nodesetup";
 import type { Sys } from "./nodesetup";
 import { selfUpdate } from "./update";
 import type { HostLogLine } from "#contracts/hubEvents";
@@ -400,7 +400,7 @@ class UpdateRun {
     private readonly hosts: HostInfo[],
   ) {
     this.flags = options.flags;
-    this.sys = options.sys ?? realSys;
+    this.sys = options.sys ?? hostSys;
     this.progress = options.flags.json ? () => {} : options.out;
     this.updater = new NodeUpdater(options.hub, this.sys, options.flags.release, this.progress);
   }

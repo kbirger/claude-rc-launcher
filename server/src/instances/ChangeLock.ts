@@ -15,7 +15,7 @@ export const PROBE_INTERVAL_MS = 1_000;
 export const REFUSED_EXIT_CODE = 69;
 
 // Raw timer: the default one-shot sleep between two tries. Tests give their own.
-const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
  * Probe an instance until the window ends. The result is `ok` only if every probe says `up`.
@@ -26,7 +26,7 @@ export async function waitSettled(
   probe: () => Promise<ProbeResult>,
   options: { timeoutMs: number; intervalMs: number; sleep?: (ms: number) => Promise<void> },
 ): Promise<SettleResult> {
-  const sleep = options.sleep ?? realSleep;
+  const sleep = options.sleep ?? timerSleep;
   const step = Math.max(1, options.intervalMs);
   let elapsed = 0;
 

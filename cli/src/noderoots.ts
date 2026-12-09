@@ -3,7 +3,7 @@ import type { Flags } from "./args";
 import { ExitError } from "./creds";
 import { isObject } from "./json";
 import { DEFAULT_NODE_CONFIG } from "./nodecmd";
-import { realSys, waitForActive } from "./nodesetup";
+import { hostSys, waitForActive } from "./nodesetup";
 import type { Sys } from "./nodesetup";
 
 const SERVICE = "claude-rc-launcher";
@@ -189,7 +189,7 @@ export async function nodeRoots(options: {
   out: (line: string) => void;
   sys?: Sys;
 }): Promise<void> {
-  const sys = options.sys ?? realSys;
+  const sys = options.sys ?? hostSys;
   const { flags, out } = options;
   const restart = !flags["no-restart"];
   const command = parseRootsArgs(options.args);

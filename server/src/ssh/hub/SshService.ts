@@ -2,7 +2,7 @@ import type { HostClient, HubBus } from "../../hosts";
 import { logToken } from "../../roles";
 import { LOCAL_HOST } from "../../shared/hostid";
 import { isObject } from "../../shared/requests";
-import { realTimers } from "../../shared/timers";
+import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
 import { NO_WAITING_REQUEST } from "../constants";
 import { namesOtherKeyFile, needsSshdCheck } from "../keyfile";
@@ -652,7 +652,7 @@ export class SshService {
    * ever. At the limit the signal aborts and the call throws `COMMIT_TIMEOUT_TEXT`. A late end of `commit` is ignored.
    */
   private async boundedCommit(commit: MaintenanceCommit, grant: Grant, grantId: string): Promise<void> {
-    const timers = this.deps.timers ?? realTimers;
+    const timers = this.deps.timers ?? systemTimers;
     const controller = new AbortController();
     let handle: unknown;
 

@@ -87,7 +87,7 @@ async function* entries(dir: string): AsyncIterable<string> {
   for await (const dirent of await opendir(dir)) yield dirent.name;
 }
 
-const defaultFs: LiveFs = { entries, readHead, realpath: (path) => realpath(path) };
+const diskFs: LiveFs = { entries, readHead, realpath: (path) => realpath(path) };
 
 /** Field 22 of a /proc/<pid>/stat line. The name (field 2) can hold spaces and ")", so count after the LAST ")". */
 export function statStartTime(line: string): string | undefined {
@@ -187,7 +187,7 @@ async function liveEntries(options: {
   chain?: boolean;
 }): Promise<Entry[]> {
   const files = new LiveSessionFiles({
-    fs: options.fs ?? defaultFs,
+    fs: options.fs ?? diskFs,
     alive: options.alive ?? pidAlive,
     proc: options.proc ?? ((options.host ?? HostPlatform.current()).procfs ? linuxProc : noProc),
     chain: options.chain !== false,

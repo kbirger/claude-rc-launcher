@@ -16,7 +16,7 @@ import type { NameMemory } from "./NameMemory";
 import { newNameCache } from "./names";
 import type { NameCache } from "./names";
 import type { SessionChains } from "./SessionChains";
-import { defaultTranscriptFs } from "./transcriptfs";
+import { diskTranscriptFs } from "./transcriptfs";
 import type { TranscriptFs } from "./transcriptfs";
 import type { Session as ContractSession } from "#contracts/sessions";
 
@@ -74,7 +74,7 @@ export class SessionCatalog {
   private readonly refuseDirs?: readonly string[];
 
   constructor(sessionCatalogOptions: SessionCatalogOptions) {
-    this.fs = sessionCatalogOptions.fs ?? defaultTranscriptFs;
+    this.fs = sessionCatalogOptions.fs ?? diskTranscriptFs;
     this.names = sessionCatalogOptions.names ?? newNameCache();
     this.chains = sessionCatalogOptions.chains;
     this.nameMemory = sessionCatalogOptions.nameMemory;

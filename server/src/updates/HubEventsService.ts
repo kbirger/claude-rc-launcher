@@ -7,7 +7,7 @@ import type { Presence } from "../shared/presence";
 import { snapshotThenChanges } from "../shared/snapshotThenChanges";
 import { SseEdge } from "../shared/SseEdge";
 import type { Timers } from "../shared/timers";
-import { TimersScheduler, realScheduler } from "../shared/TimersScheduler";
+import { TimersScheduler, systemScheduler } from "../shared/TimersScheduler";
 import type { UpdateLog } from "./UpdateLog";
 import type { UpdateRecord } from "./UpdateRecord";
 import type { HubSnapshot, HubStreamEvents } from "#contracts/hubEvents";
@@ -41,7 +41,7 @@ export class HubEventsService {
   private readonly source: Observable<StreamMessage<HubStreamEvents>>;
 
   constructor(private readonly sources: HubEventSources) {
-    const scheduler = sources.timers ? new TimersScheduler(sources.timers) : realScheduler;
+    const scheduler = sources.timers ? new TimersScheduler(sources.timers) : systemScheduler;
     this.edge = new SseEdge({ name: "events", keepaliveMs: sources.keepaliveMs, scheduler });
     this.source = snapshotThenChanges(() => [{ event: "snapshot", data: this.snapshot() }], this.changes());
   }

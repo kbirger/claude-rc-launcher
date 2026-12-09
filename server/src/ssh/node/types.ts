@@ -30,9 +30,9 @@ export interface SshNodeOptions {
 export interface SshManagedOptions {
   /** The sshd host key file. The wirings give the Ed25519 key of sshd of `HostPlatform.current()`. */
   hostKeyFile?: string;
-  /** Runs a provisioning script as the account. The wirings give `defaultRunAs`, which runs `sh -s` or PowerShell with the script on stdin. */
+  /** Runs a provisioning script as the account. The wirings give `accountRunAs`, which runs `sh -s` or PowerShell with the script on stdin. */
   runAs?: RunAs;
-  /** Asks sshd whether it reads a key file. The Linux wiring gives `defaultSshdReads` with its drop-in. */
+  /** Asks sshd whether it reads a key file. The Linux wiring gives `dropinSshdReads` with its drop-in. */
   sshdReads?: SshdReads;
 }
 

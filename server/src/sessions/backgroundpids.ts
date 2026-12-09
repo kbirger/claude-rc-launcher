@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { listBackgroundProcesses } from "./live";
 import type { ProcReads } from "./live";
 import { scan } from "./scan";
-import { defaultTranscriptFs } from "./transcriptfs";
+import { diskTranscriptFs } from "./transcriptfs";
 import type { TranscriptFs } from "./transcriptfs";
 
 /** The value of `key`, loaded at the first ask. */
@@ -26,7 +26,7 @@ function addTo<Value>(lists: Map<string, Value[]>, key: string, value: Value): v
 }
 
 /** Answers whether the transcript of a session is in the folder of an instance. */
-function transcriptLookup(fs: TranscriptFs = defaultTranscriptFs) {
+function transcriptLookup(fs: TranscriptFs = diskTranscriptFs) {
   // The names in the projects folder of each home, read once for all instances and sessions of that home.
   const listings = new Map<string, Promise<string[]>>();
 

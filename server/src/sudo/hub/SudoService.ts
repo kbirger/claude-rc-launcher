@@ -4,7 +4,7 @@ import { plain } from "../../push";
 import type { PushMessage } from "../../push";
 import { logToken } from "../../roles";
 import { isObject } from "../../shared/requests";
-import { realTimers } from "../../shared/timers";
+import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
 import { sudoCloseMessage, sudoRequestMessage } from "./notify";
 import { SudoPending } from "./SudoPending";
@@ -112,7 +112,7 @@ export class SudoService {
 
   constructor(private readonly deps: SudoServiceDeps) {
     this.now = deps.now ?? Date.now;
-    this.timers = deps.timers ?? realTimers;
+    this.timers = deps.timers ?? systemTimers;
     this.newId = deps.newId ?? (() => crypto.randomUUID());
   }
 

@@ -10,7 +10,7 @@ import type { Instances } from "../../../src/instances/types";
 import type { IdentityFor } from "../../../src/shared/asuser";
 import { HttpError } from "../../../src/shared/HttpError";
 import { keyFingerprint } from "../../../src/ssh/agentproto";
-import { defaultRunAs, defaultSshdReads } from "../../../src/ssh/node/commands";
+import { accountRunAs, dropinSshdReads } from "../../../src/ssh/node/commands";
 import type { ScriptRunner } from "../../../src/ssh/node/commands";
 import { DROPIN_MARKER, DROPIN_PATH, SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshManagedOptions } from "../../../src/ssh/node/types";
@@ -73,16 +73,16 @@ function build(options: Partial<SshManagedOptions> = {}): void {
 const noScript: ScriptRunner = () => Promise.reject(new Error("no script in this test"));
 
 /**
- * The managed routes on their own, with the commands of the node and no drop-in: `defaultRunAs` and
- * `defaultSshdReads` with the user switch of the test, as root when the test process is root.
+ * The managed routes on their own, with the commands of the node and no drop-in: `accountRunAs` and
+ * `dropinSshdReads` with the user switch of the test, as root when the test process is root.
  */
 function standaloneApi(
   options: Partial<SshManagedOptions> & { hostKeyFile: string; identityFor?: IdentityFor },
 ): ReturnType<typeof sshManagedRouter> {
   const { identityFor, ...managed } = options;
   return sshManagedRouter({
-    runAs: defaultRunAs(identityFor, noScript),
-    sshdReads: defaultSshdReads(identityFor, () => process.getuid?.() === 0),
+    runAs: accountRunAs(identityFor, noScript),
+    sshdReads: dropinSshdReads(identityFor, () => process.getuid?.() === 0),
     ...managed,
   });
 }
@@ -248,7 +248,7 @@ describe("managed SSH targets on the node", () => {
 
   test("POST /authorize answers 400 when the account does not exist on the node", async () => {
     const identityFor = () => Promise.reject(new HttpError(400, "unknown user"));
-    build({ runAs: defaultRunAs(identityFor, noScript) });
+    build({ runAs: accountRunAs(identityFor, noScript) });
     const response = await authorize({ account: "nobody-here" });
     expect(response.status).toBe(400);
     expect(await response.text()).toContain("unknown user");
@@ -528,7 +528,7 @@ describe("key file on the node routes", () => {
   });
 });
 
-describe("defaultRunAs", () => {
+describe("accountRunAs", () => {
   /** A runner that records what it got. */
   function recording() {
     const runs: { cmd: string; args: string[]; script: string }[] = [];
@@ -543,21 +543,21 @@ describe("defaultRunAs", () => {
 
   test("an sh script goes to the runner as the account", async () => {
     const { runs, run } = recording();
-    const runAs = defaultRunAs(() => Promise.resolve({ home: "/home/alice", path: "/usr/bin" }), run);
+    const runAs = accountRunAs(() => Promise.resolve({ home: "/home/alice", path: "/usr/bin" }), run);
     await runAs("alice", { shell: "sh", script: "true" }, 1000);
     expect(runs).toEqual([{ cmd: "sh", args: ["-s"], script: "true" }]);
   });
 
   test("a powershell script goes to the runner", async () => {
     const { runs, run } = recording();
-    await defaultRunAs(undefined, run)("bob", { shell: "powershell", script: "x" }, 1000);
+    await accountRunAs(undefined, run)("bob", { shell: "powershell", script: "x" }, 1000);
     expect(runs).toEqual([
       { cmd: "powershell", args: ["-NoProfile", "-NonInteractive", "-Command", "-"], script: "x" },
     ]);
   });
 });
 
-describe("defaultSshdReads", () => {
+describe("dropinSshdReads", () => {
   const MANAGED_LIST = "AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys.claude-rc";
   const homes: (string | undefined)[] = [];
 
@@ -570,15 +570,15 @@ describe("defaultSshdReads", () => {
     homes.length = 0;
   });
 
-  test("defaultSshdReads skips on a node that is not root", async () => {
+  test("dropinSshdReads skips on a node that is not root", async () => {
     const fake = new FakeSshd();
-    const reads = defaultSshdReads(identityFor, () => false, new SshdDropin(fake));
+    const reads = dropinSshdReads(identityFor, () => false, new SshdDropin(fake));
     expect(await reads("alice", "authorized_keys.claude-rc")).toBe("skipped");
     expect(fake.calls).toEqual([]);
     expect(homes).toEqual([]);
   });
 
-  test("defaultSshdReads uses the home of the account", async () => {
+  test("dropinSshdReads uses the home of the account", async () => {
     const fake = new FakeSshd();
     const dropin = new SshdDropin(fake);
     const seen: [string, string, string][] = [];
@@ -590,48 +590,48 @@ describe("defaultSshdReads", () => {
     };
 
     fake.accountLists.set("alice", ["/home/alice/.ssh/authorized_keys.claude-rc"]);
-    const reads = defaultSshdReads(identityFor, () => true, dropin);
+    const reads = dropinSshdReads(identityFor, () => true, dropin);
 
     expect(await reads("alice", "authorized_keys.claude-rc")).toBe("passed");
     expect(seen).toEqual([["alice", "/home/alice", "authorized_keys.claude-rc"]]);
     expect(fake.calls).toContain("sshdEffective alice");
   });
 
-  test("defaultSshdReads answers missing when sshd does not read the file", async () => {
+  test("dropinSshdReads answers missing when sshd does not read the file", async () => {
     const fake = new FakeSshd();
-    const reads = defaultSshdReads(identityFor, () => true, new SshdDropin(fake));
+    const reads = dropinSshdReads(identityFor, () => true, new SshdDropin(fake));
     expect(await reads("alice", "authorized_keys.claude-rc")).toBe("missing");
 
     fake.files.set(DROPIN_PATH, `${DROPIN_MARKER}\n${MANAGED_LIST}\n`);
     expect(await reads("alice", "authorized_keys.claude-rc")).toBe("passed");
   });
 
-  test("defaultSshdReads answers match-block when only a Match block of the account leaves the file out", async () => {
+  test("dropinSshdReads answers match-block when only a Match block of the account leaves the file out", async () => {
     const fake = new FakeSshd();
     fake.files.set(DROPIN_PATH, `${DROPIN_MARKER}\n${MANAGED_LIST}\n`);
     fake.accountLists.set("alice", [".ssh/authorized_keys"]);
-    const reads = defaultSshdReads(identityFor, () => true, new SshdDropin(fake));
+    const reads = dropinSshdReads(identityFor, () => true, new SshdDropin(fake));
     expect(await reads("alice", "authorized_keys.claude-rc")).toBe("match-block");
     expect(fake.calls).toContain("sshdEffective alice");
     expect(fake.calls).toContain("sshdEffective");
   });
 
-  test("defaultSshdReads as root without a user switch is a 501", async () => {
-    const reads = defaultSshdReads(undefined, () => true, new SshdDropin(new FakeSshd()));
+  test("dropinSshdReads as root without a user switch is a 501", async () => {
+    const reads = dropinSshdReads(undefined, () => true, new SshdDropin(new FakeSshd()));
     const error = await reads("alice", "authorized_keys.claude-rc").catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(HttpError);
     expect((error as HttpError).status).toBe(501);
   });
 
-  test("defaultSshdReads without a drop-in is a 500", async () => {
-    const reads = defaultSshdReads(identityFor, () => true);
+  test("dropinSshdReads without a drop-in is a 500", async () => {
+    const reads = dropinSshdReads(identityFor, () => true);
     const error = await reads("alice", "authorized_keys.claude-rc").catch((caught: unknown) => caught);
     expect(error).toMatchObject({ status: 500, message: "the node has no sshd check" });
   });
 
   test("an account with a control character never reaches sshd -C, through the route too", async () => {
     const fake = new FakeSshd();
-    build({ sshdReads: defaultSshdReads(identityFor, () => true, new SshdDropin(fake)) });
+    build({ sshdReads: dropinSshdReads(identityFor, () => true, new SshdDropin(fake)) });
     const account = "al\u0001ice";
     expect(isAccount(account)).toBe(true);
     const response = await authorize({ account, keyFile: "authorized_keys.claude-rc" });

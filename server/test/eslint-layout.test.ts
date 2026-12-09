@@ -634,8 +634,8 @@ describe("tests and the real machine builders", () => {
       'import { createMaintenanceSsh } from "../src/ssh";',
       'import { linuxMachine } from "../src/platform/linux";',
       'import { windowsMachine } from "../src/platform/windows";',
-      'import { realFolderIo } from "../src/authentik/blueprintfolder";',
-      'import { realIo } from "../src/authentik/prompt";',
+      'import { diskFolderIo } from "../src/authentik/blueprintfolder";',
+      'import { terminalIo } from "../src/authentik/prompt";',
       'import { windowsUpdateEnv } from "../src/platform/windows/update";',
     ];
 
@@ -643,9 +643,9 @@ describe("tests and the real machine builders", () => {
   });
 
   test("a client test cannot import the real environment", async () => {
-    expect(await restricted("cli/test/main.test.ts", 'import { defaultEnv } from "../src/index";')).toBe(true);
+    expect(await restricted("cli/test/main.test.ts", 'import { terminalEnv } from "../src/index";')).toBe(true);
     expect(await restricted("cli/test/main.test.ts", 'import { clientSshdDropin } from "../src/wiring";')).toBe(true);
-    expect(await restricted("cli/test/main.test.ts", 'import { defaultSudoDeps } from "../src/sudocmd";')).toBe(true);
+    expect(await restricted("cli/test/main.test.ts", 'import { processSudoDeps } from "../src/sudocmd";')).toBe(true);
   });
 
   test("the test driver can import the Linux driver", async () => {

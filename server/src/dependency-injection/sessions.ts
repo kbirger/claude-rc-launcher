@@ -11,7 +11,7 @@ import type { SessionCatalogOptions } from "../sessions/SessionCatalog";
 import { SessionChains } from "../sessions/SessionChains";
 import { SessionIndex } from "../sessions/SessionIndex";
 import { SessionMemory } from "../sessions/SessionMemory";
-import { defaultTranscriptFs } from "../sessions/transcriptfs";
+import { diskTranscriptFs } from "../sessions/transcriptfs";
 import type { Timers } from "../shared/timers";
 import { replaced } from "./replace";
 
@@ -28,7 +28,7 @@ export function sessionCatalogFor(cfg: Config, replace: Partial<CatalogHelpers> 
     (value): value is string => typeof value === "string" && value.length > 0,
   );
   const dir = cfg.node?.tls.stateDir ?? cfg.stateDir;
-  const fs = defaultTranscriptFs;
+  const fs = diskTranscriptFs;
   const chains = replaced(
     replace,
     "chains",
@@ -58,7 +58,7 @@ export interface SessionsDeps {
   beats: Observable<unknown>;
   /** Publishes one heartbeat on that topic. */
   beat: () => void;
-  /** The clock of the poll and of the watch window of the index. Default: realScheduler. */
+  /** The clock of the poll and of the watch window of the index. Default: systemScheduler. */
   pollScheduler?: SchedulerLike;
   /** The timers of the process watches. */
   watchTimers?: Timers;
