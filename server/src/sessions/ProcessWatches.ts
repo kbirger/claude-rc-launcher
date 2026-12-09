@@ -8,9 +8,7 @@ import type { ProcessReader, ProcessRow } from "./processes";
 import { sessionHomeOf } from "./SessionMemory";
 import type { SessionMemory } from "./SessionMemory";
 import { treeNodes } from "./treecap";
-import type { ProcessNode } from "./treecap";
-
-export type TreeState = "ok" | "ended" | "error";
+import type { ProcessNode, TreeState } from "#contracts/processTrees";
 
 export interface ProcessesPayload {
   instance: string;

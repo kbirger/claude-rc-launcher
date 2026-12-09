@@ -6,20 +6,15 @@ import { LOCAL_HOST } from "../shared/hostid";
 import type { Presence } from "../shared/presence";
 import { realTimers } from "../shared/timers";
 import type { Timers } from "../shared/timers";
-import type { ProcessesPayload, ProcessWatches, TreeState } from "./ProcessWatches";
-import type { ProcessNode } from "./treecap";
+import type { ProcessesPayload, ProcessWatches } from "./ProcessWatches";
+import type { TreeUpdate } from "#contracts/processTrees";
+
+export type { TreeUpdate } from "#contracts/processTrees";
 
 export interface TreeKey {
   host: string;
   instance: string;
   session: string;
-}
-
-export interface TreeUpdate {
-  status: "loading" | TreeState | "offline" | "unsupported" | "busy";
-  scannedAt?: string;
-  processes?: ProcessNode[];
-  truncated?: true;
 }
 
 /** The parts of the host registry and of the presence that the trees use, so that sessions/ does not import hosts. */

@@ -7,7 +7,7 @@
 //   (a) A feature imports another feature only through its index.ts. shared/ has no index, so its files are
 //       imported directly. The composition root (index.ts, index.win.ts, hubmain.ts, nodemain.ts, app.ts) is
 //       exempt. roles.ts and serve.ts follow the rule.
-//   (b) shared/ imports nothing outside shared/.
+//   (b) shared/ imports nothing outside shared/, except types from shared/contracts/ in the root folder.
 //   (c) Only the api/ folder of the same feature and the composition root import an api/ file.
 //   (d) In ssh/, hub/ and api/hub.ts never import node/, and node/ and api/node.ts never import hub/.
 //   (i) Only index.ts imports platform/linux and only index.win.ts imports platform/windows, each through the folder's
@@ -191,6 +191,21 @@ export default tseslint.config(
       "no-restricted-properties": "off",
       "no-restricted-imports": "off",
       "no-restricted-syntax": ["error", TIMER_WITHOUT_SCHEDULER],
+    },
+  },
+  // A contract of shared/contracts/ holds types only, so every import of one is a type import.
+  {
+    files: ["server/**/*.ts", "cli/**/*.ts", "scripts/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            // A regex, because a group is a gitignore pattern, where a leading # starts a comment.
+            { regex: "^#contracts/", allowTypeImports: true, message: "Import a contract with import type." },
+          ],
+        },
+      ],
     },
   },
   // Route files only delegate. A warning for now: package.json caps the number of warnings.

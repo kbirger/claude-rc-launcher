@@ -1,18 +1,10 @@
 import type { Identity } from "../shared/asuser";
 import type { SystemUser } from "../shared/users";
 import type { InstanceSettings, SettingsPatch } from "./settings";
+import type { Instance as ContractInstance } from "#contracts/instances";
 
-export interface Instance {
-  id: string;
-  path: string;
-  name: string;
-  state: string;
-  startedAt: string | null;
-  user?: string;
-  settings?: InstanceSettings;
-  /** Bytes of process memory, background sessions included. Absent when unknown or paused. */
-  memory?: number;
-}
+/** An instance of this node: its settings, when present, have every field. */
+export type Instance = Omit<ContractInstance, "settings"> & { settings?: InstanceSettings };
 /** The answer of a settings change. `applied` is false when the change was only saved (a paused instance). */
 export interface UpdateResult {
   instance: Instance;

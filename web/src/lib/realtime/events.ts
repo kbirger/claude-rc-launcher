@@ -1,17 +1,13 @@
 import type { QueryCacheNotifyEvent, QueryClient } from "@tanstack/svelte-query";
+import type { HostLogLine, HubSnapshot, HubStreamEvents, Presence } from "#contracts/hubEvents";
 import type { HostInfo } from "../features/hosts";
 import { HOSTS_KEY } from "../features/hosts";
 import type { LogLine, UpdateEntry } from "../features/updates";
 import { HISTORY_KEY, LATEST_KEY, LOGS_KEY, UPDATES_KEY } from "../features/updates";
+import { parsedListeners } from "./parsedListeners";
 import { keepStream, type Visibility } from "./stream";
 
-export type Presence = {
-  host: string;
-  status: "online" | "offline" | "restarting" | "error";
-  version?: string;
-  reason?: string;
-  at: string;
-};
+export type { Presence } from "#contracts/hubEvents";
 
 const MAX_LINES = 200;
 const HOST_STATUS = { online: "ok", offline: "offline", restarting: "restarting", error: "error" } as const;
@@ -34,15 +30,6 @@ function hostAfterPresence(host: HostInfo, item: Presence): HostInfo {
   };
 }
 
-// An event that does not parse is skipped. The next event brings the state.
-const skipIfBroken = (handler: (data: string) => void) => (data: string) => {
-  try {
-    handler(data);
-  } catch {
-    // Skipped.
-  }
-};
-
 /** Writes the events of the stream into the query cache. */
 class EventCacheWriter {
   readonly #client: QueryClient;
@@ -55,12 +42,12 @@ class EventCacheWriter {
 
   /** The handlers of the named events of the stream. */
   listeners(): Record<string, (data: string) => void> {
-    return {
-      snapshot: skipIfBroken((data) => this.#onSnapshot(data)),
-      update: skipIfBroken((data) => this.#onUpdate(data)),
-      log: skipIfBroken((data) => this.#onLog(data)),
-      presence: skipIfBroken((data) => this.#onPresence(data)),
-    };
+    return parsedListeners<HubStreamEvents>({
+      snapshot: (snap) => this.#onSnapshot(snap),
+      update: (entry) => this.#onUpdate(entry),
+      log: (line) => this.#onLog(line),
+      presence: (item) => this.#onPresence(item),
+    });
   }
 
   /** After a reconnect the page may have missed events: read the state again. The first open needs no read, the snapshot carries it. */
@@ -93,33 +80,31 @@ class EventCacheWriter {
     return stale;
   }
 
-  #onSnapshot(data: string) {
-    const snap = JSON.parse(data);
+  #onSnapshot(snap: HubSnapshot | null) {
+    // The shape checks stay: a hub of another version can send any JSON.
     if (!snap || !Array.isArray(snap.updates) || !Array.isArray(snap.presence)) return;
     this.#log.info(`[claude-rc] snapshot: ${snap.updates.length} updates, ${snap.presence.length} hosts`);
     this.#client.setQueryData<UpdateEntry[]>(UPDATES_KEY, snap.updates);
     if (isPlainObject(snap.logs)) this.#client.setQueryData<Record<string, LogLine[]>>(LOGS_KEY, snap.logs);
-    if ((snap.presence as Presence[]).map((item) => this.#patchHost(item)).some(Boolean)) this.#invalidateHosts();
+    if (snap.presence.map((item) => this.#patchHost(item)).some(Boolean)) this.#invalidateHosts();
   }
 
-  #onUpdate(data: string) {
-    const entry = JSON.parse(data) as UpdateEntry;
+  #onUpdate(entry: UpdateEntry) {
     this.#client.setQueryData<UpdateEntry[]>(UPDATES_KEY, (cur = []) => {
       const index = cur.findIndex((existing) => existing.host === entry.host);
       return index < 0 ? [...cur, entry] : cur.map((existing, position) => (position === index ? entry : existing));
     });
   }
 
-  #onLog(data: string) {
-    const line = JSON.parse(data) as { host: string; line: string; at: string };
+  #onLog(line: HostLogLine) {
     this.#client.setQueryData<Record<string, LogLine[]>>(LOGS_KEY, (cur = {}) => ({
       ...cur,
       [line.host]: [...(cur[line.host] ?? []), { line: line.line, at: line.at }].slice(-MAX_LINES),
     }));
   }
 
-  #onPresence(data: string) {
-    if (this.#patchHost(JSON.parse(data) as Presence)) this.#invalidateHosts();
+  #onPresence(item: Presence) {
+    if (this.#patchHost(item)) this.#invalidateHosts();
   }
 }
 

@@ -7,12 +7,12 @@ import type { SseMessage } from "./SseEdge";
  * arrives. Then it reads `snapshot()`, sends those messages, sends the held changes and then passes the changes through.
  * A throw in `snapshot()` is an error of the stream. The end of the subscription ends the subscription to `changes`.
  */
-export function snapshotThenChanges(
-  snapshot: () => SseMessage[],
-  changes: Observable<SseMessage>,
-): Observable<SseMessage> {
-  return new Observable<SseMessage>((subscriber) => {
-    const held: SseMessage[] = [];
+export function snapshotThenChanges<Message extends SseMessage = SseMessage>(
+  snapshot: () => Message[],
+  changes: Observable<Message>,
+): Observable<Message> {
+  return new Observable<Message>((subscriber) => {
+    const held: Message[] = [];
     // An object, so that TypeScript does not narrow the flags: the callbacks below change them.
     const state = { live: false, ended: false };
 

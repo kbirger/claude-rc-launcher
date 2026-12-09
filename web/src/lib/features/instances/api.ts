@@ -1,13 +1,8 @@
 import { ApiError, hostUrl, request } from "../../shared/http";
 
-export type SpawnMode = "same-dir" | "worktree";
-// `sshRequests` and `sudoRequests` are missing on an old node: that reads as off.
-export type InstanceSettings = {
-  createSession: boolean;
-  spawnMode: SpawnMode;
-  sshRequests?: boolean;
-  sudoRequests?: boolean;
-};
+import type { Instance, InstanceSettings, SpawnMode } from "#contracts/instances";
+
+export type { Instance, InstanceSettings, SpawnMode } from "#contracts/instances";
 export type SettingsPatch = Partial<InstanceSettings>;
 // The built-in values of a node. The page uses them only for a node whose help has no `defaults`.
 export const DEFAULT_SETTINGS: InstanceSettings = { createSession: true, spawnMode: "same-dir" };
@@ -23,19 +18,6 @@ export type SettingsHelp = {
   }[];
   /** The settings that a start with no settings gets on this node. The operator list decides them. An older node does not send them. */
   defaults?: InstanceSettings;
-};
-
-// An old node has no settings: the field is missing.
-export type Instance = {
-  id: string;
-  path: string;
-  name: string;
-  state: string;
-  startedAt: string | null;
-  user?: string;
-  settings?: InstanceSettings;
-  /** Bytes of process memory. Missing on an old node and for an instance that does not run. */
-  memory?: number;
 };
 
 /** The time of the last read of the list of each host, by the clock of its node. A pushed list that is older is dropped. */

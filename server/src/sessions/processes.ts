@@ -1,10 +1,7 @@
-export interface ProcessRow {
-  pid: number;
-  ppid: number;
-  name: string;
-  target?: string;
-  bytes: number;
-}
+import type { ProcessNode } from "#contracts/processTrees";
+
+/** One row of a reader: a process with its own memory, before the totals of the subtrees are known. */
+export type ProcessRow = Omit<ProcessNode, "total">;
 
 /** `uid` is set on Linux: each process of the tree must run as it. `procStart` is checked on Windows. */
 export interface SessionRoot {

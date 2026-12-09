@@ -283,6 +283,8 @@ Files:
 
 ## Follow-up after Phase 2: shared wire types (own PR, own plan)
 
+Done in `docs/superpowers/plans/2026-12-08-shared-contracts.md`.
+
 This work is not part of Phase 2. It starts after the Phase 2 PR merges, because it moves types that Tasks 3 and 4 edit. The owner chose this order on 2026-12-07.
 
 The problem: the web UI keeps its own copies of the wire types in each `web/src/lib/features/*/api.ts`. Nothing imports the server types, and no test compares the copies. The stream code reads each event as `JSON.parse(data) as HostPart`. A renamed or retyped field on the server therefore compiles on both sides and fails only on the page. The CLI does not have this problem, because it imports from `server/src`.

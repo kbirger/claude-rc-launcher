@@ -1,17 +1,12 @@
 import type { QueryClient } from "@tanstack/svelte-query";
+import type { InstanceHostPart, InstancesStreamEvents } from "#contracts/instances";
 import { lastReadAt, pushedLists, unsupportedHosts, type Instance } from "../features/instances/api";
+import { parsedListeners } from "./parsedListeners";
 import { keepStream } from "./stream";
 
 type StreamOptions = Omit<Parameters<typeof keepStream>[0], "url" | "name" | "listeners" | "onOpen">;
 
-export type InstanceHostStatus = {
-  id: string;
-  name: string;
-  status: "ok" | "offline" | "error" | "loading" | "unsupported";
-  error?: string;
-  scannedAt?: string;
-};
-type HostPart = { host: InstanceHostStatus; instances: Instance[] };
+export type { InstanceHostStatus } from "#contracts/instances";
 
 /** The status of one host in the stream is under `[...INSTANCE_STATUS_KEY, host]`. */
 export const INSTANCE_STATUS_KEY = ["instance-status"] as const;
@@ -24,13 +19,13 @@ function pollFrom(client: QueryClient, id: string) {
   void client.invalidateQueries({ queryKey: ["instances", id] });
 }
 
-const isComplete = (part: HostPart) => !!part?.host && Array.isArray(part.instances);
+const isComplete = (part: InstanceHostPart) => !!part?.host && Array.isArray(part.instances);
 
 // A list that the node took before the last read can still hold an instance that was stopped since.
 const isOutdated = (readAt: string | null | undefined, scannedAt: string | null | undefined) =>
   !!readAt && !!scannedAt && scannedAt < readAt;
 
-function apply(client: QueryClient, part: HostPart) {
+function apply(client: QueryClient, part: InstanceHostPart) {
   if (!isComplete(part)) return;
   const { id, status, scannedAt } = part.host;
   client.setQueryData([...INSTANCE_STATUS_KEY, id], part.host);
@@ -58,27 +53,19 @@ export function createInstancesStream(options: { client: QueryClient } & StreamO
   // The status has no query function and must outlive a page change.
   client.setQueryDefaults(INSTANCE_STATUS_KEY, { gcTime: Infinity });
 
-  const listen = (read: (value: unknown) => void) => (data: string) => {
-    try {
-      read(JSON.parse(data));
-    } catch {
-      // An event that does not parse is skipped. The next event brings the state.
-    }
-  };
-
   const start = () =>
     keepStream({
       ...rest,
       url: "/api/instances/events",
       name: "instances stream",
-      listeners: {
-        snapshot: listen((value) => {
-          for (const part of (value as { hosts: HostPart[] }).hosts) apply(client, part);
-        }),
-        host: listen((value) => {
-          apply(client, value as HostPart);
-        }),
-      },
+      listeners: parsedListeners<InstancesStreamEvents>({
+        snapshot: (value) => {
+          for (const part of value.hosts) apply(client, part);
+        },
+        host: (value) => {
+          apply(client, value);
+        },
+      }),
     });
 
   return {

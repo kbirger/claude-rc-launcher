@@ -1,4 +1,5 @@
 import type { HubBus } from "../hosts";
+import type { LogLine } from "#contracts/hubEvents";
 
 const MAX_LINE = 500;
 export const MAX_AT = 40;
@@ -13,10 +14,7 @@ export function cleanAt(at: unknown, fallback: string): string {
   return typeof at === "string" && at.length <= MAX_AT && !Number.isNaN(Date.parse(at)) ? at : fallback;
 }
 
-export interface LogLine {
-  line: string;
-  at: string;
-}
+export type { LogLine } from "#contracts/hubEvents";
 
 /** The last lines of output of the node updates, for each host, in memory only. */
 export class UpdateLog {

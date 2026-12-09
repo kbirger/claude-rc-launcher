@@ -145,6 +145,17 @@ test("a host event replaces the rows and status of one host and keeps the others
   expect(cached()!.hosts).toEqual([hostOf("a", { status: "offline", error: "gone" }), hostOf("b")]);
 });
 
+test("a host event from an older node without remoteControl is applied", () => {
+  stream().acquire();
+  const es = FakeES.all[0]!;
+  es.emit("snapshot", snap({ sessions: [], hosts: [hostOf("a")] }));
+  const older = row("a1", "a");
+  expect("remoteControl" in older).toBe(false);
+  es.emit("host", part({ host: hostOf("a"), rows: [older] }));
+  expect(cached()!.sessions).toEqual([older]);
+  expect(cached()!.sessions[0]).not.toHaveProperty("remoteControl");
+});
+
 test("a host event for a new host appends it", () => {
   stream().acquire();
   const es = FakeES.all[0]!;
@@ -152,6 +163,26 @@ test("a host event for a new host appends it", () => {
   es.emit("host", part({ host: hostOf("c", { status: "loading" }), rows: [row("c1", "c")] }));
   expect(cached()!.sessions.map((text) => text.id)).toEqual(["a1", "c1"]);
   expect(cached()!.hosts).toEqual([hostOf("a"), hostOf("c", { status: "loading" })]);
+});
+
+test("a snapshot without a sessions or hosts array leaves the cache alone", () => {
+  stream().acquire();
+  const es = FakeES.all[0]!;
+  const data: AllSessions = { sessions: [row("a1", "a")], hosts: [hostOf("a")] };
+  es.emit("snapshot", snap(data));
+  es.emit("snapshot", { data: JSON.stringify({ hosts: [hostOf("b")] }) });
+  es.emit("snapshot", { data: JSON.stringify({ sessions: [row("b1", "b")] }) });
+  expect(cached()).toEqual(data);
+});
+
+test("a host event without a host or without a rows array leaves the cache alone", () => {
+  stream().acquire();
+  const es = FakeES.all[0]!;
+  const data: AllSessions = { sessions: [row("a1", "a")], hosts: [hostOf("a")] };
+  es.emit("snapshot", snap(data));
+  es.emit("host", { data: JSON.stringify({ rows: [row("a2", "a")] }) });
+  es.emit("host", { data: JSON.stringify({ host: hostOf("a", { status: "offline" }) }) });
+  expect(cached()).toEqual(data);
 });
 
 test("a reconnect replaces the data with the new snapshot", () => {

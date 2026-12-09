@@ -38,6 +38,38 @@ export default tseslint.config(
     },
   },
   {
+    // A contract of shared/contracts/ holds types only, so every import of one is a type import.
+    files: ["src/**/*.ts", "src/**/*.svelte"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            // A regex, because a group is a gitignore pattern, where a leading # starts a comment.
+            { regex: "^#contracts/", allowTypeImports: true, message: "Import a contract with import type." },
+          ],
+        },
+      ],
+      // allowTypeImports also accepts an inline `import { type X }`. With verbatimModuleSyntax the build keeps a bare
+      // `import "#contracts/x"` for it, and Vite cannot resolve that. So only a top-level type import is allowed.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ImportDeclaration[source.value=/^#contracts\\//][importKind!='type']",
+          message: "Import a contract with a top-level import type, not an inline type specifier.",
+        },
+        {
+          selector: "ExportNamedDeclaration[source.value=/^#contracts\\//][exportKind!='type']",
+          message: "Export from a contract with a top-level export type, not an inline type specifier.",
+        },
+        {
+          selector: "ExportAllDeclaration[source.value=/^#contracts\\//][exportKind!='type']",
+          message: "Export from a contract with a top-level export type.",
+        },
+      ],
+    },
+  },
+  {
     files: ["**/*.svelte.ts"],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },

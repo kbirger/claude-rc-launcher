@@ -5,6 +5,7 @@ import type { Presence } from "../shared/presence";
 import type { UpdateEntry } from "../updates";
 import type { HostChange } from "./HostRegistry";
 import type { NodeEventSink, NodeLocalTopics, NodeWireTopicName, NodeWireTopics } from "./nodeTopics";
+import type { HostLogLine } from "#contracts/hubEvents";
 
 /** A value that one host sent, or that the hub's own local part made. */
 export interface HostValue<Value> {
@@ -28,7 +29,7 @@ export interface HubOwnTopics extends NodeLocalTopics {
   "host.removed": { host: string };
   "hosts.changed": HostChange;
   "update.entry": UpdateEntry;
-  "update.log": { host: string; line: string; at: string };
+  "update.log": HostLogLine;
   "sessions.change": StoreChange;
   "instances.change": InstanceStoreChange;
 }

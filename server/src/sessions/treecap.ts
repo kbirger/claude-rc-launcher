@@ -1,8 +1,6 @@
 // The cut of a process tree for an event: the totals of all rows, then the largest rows that fit.
 import type { ProcessRow } from "./processes";
-
-/** A row with the bytes of its whole subtree. */
-export type ProcessNode = ProcessRow & { total: number };
+import type { ProcessNode } from "#contracts/processTrees";
 
 /** The row and its parents, nearest first. A loop of parents (a reused pid) ends the walk. */
 function lineOf(row: ProcessRow, byPid: Map<number, ProcessRow>): ProcessRow[] {

@@ -1,4 +1,6 @@
-import type { TreeKey, TreeUpdate } from "../features/sessions/api";
+import type { ProcessTreeStreamEvents, TreeUpdate } from "#contracts/processTrees";
+import type { TreeKey } from "../features/sessions/api";
+import { parsedListeners } from "./parsedListeners";
 import { keepStream } from "./stream";
 
 type StreamOptions = Omit<Parameters<typeof keepStream>[0], "url" | "name" | "listeners" | "onOpen">;
@@ -18,15 +20,10 @@ export function connectProcessTree(
     ...options,
     url: `/api/process-trees/events?${params}`,
     name: "process tree stream",
-    listeners: {
-      tree(data) {
-        try {
-          const update = JSON.parse(data) as TreeUpdate;
-          if (typeof update?.status === "string") onUpdate(update);
-        } catch {
-          // An event that does not parse is skipped. The next event brings the state.
-        }
+    listeners: parsedListeners<ProcessTreeStreamEvents>({
+      tree(update) {
+        if (typeof update?.status === "string") onUpdate(update);
       },
-    },
+    }),
   });
 }

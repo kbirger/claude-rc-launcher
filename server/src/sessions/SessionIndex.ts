@@ -19,15 +19,12 @@ import type { Timers } from "../shared/timers";
 import { realScheduler } from "../shared/TimersScheduler";
 import { liveOf, mapLimit } from "./InstanceSessions";
 import type { LiveInfo } from "./live";
-import type { SessionCatalog, SessionSummary } from "./SessionCatalog";
+import type { SessionCatalog } from "./SessionCatalog";
 import { sessionHomeOf } from "./SessionMemory";
 import type { SessionHome, SessionMemory } from "./SessionMemory";
+import type { SessionRow } from "#contracts/sessions";
 
-/** `memory`: the bytes of the process tree of a running session. Set only while somebody watches. */
-export type SessionRow = SessionSummary & {
-  instance: { id: string; name: string; path: string; state: string };
-  memory?: number;
-};
+export type { SessionRow };
 export interface SessionsAnswer {
   scannedAt: string;
   sessions: SessionRow[];

@@ -112,12 +112,12 @@ Each process has one message bus (`shared/MessageBus.ts`, on RxJS). A node has a
 
 - `api/` can import services. A service must never import `api/`. Only the `api/` folder of the same feature and the composition root import an `api/` file.
 - A feature imports another feature only through its `index.ts`. The platform folders, `roles.ts` and `serve.ts` also import a feature only through its `index.ts`. The composition root and the tests are exempt. `cli/` is a separate package, and these rules do not apply to it.
-- `shared/` never imports a feature.
+- `shared/` never imports a feature. It imports nothing outside `shared/`, except types from the root folder `shared/contracts/` (the wire types of the browser streams, imported with `import type` as `#contracts/<file>`).
 - Hub-only code never imports node-only code, and node-only code never imports hub-only code. In `ssh/`, this means `hub/` and `node/`.
 
 If fewer than two features need the code, or the code knows about one of them, keep it out of `shared/`.
 
-`eslint.config.js` checks the import rules and the main file name rules. In the lint, `shared/` imports nothing outside `shared/`. The lint also stops import cycles with `import-x/no-cycle`. That rule ignores type-only imports. The config lists two exceptions, each with its reason.
+`eslint.config.js` checks the import rules and the main file name rules. The lint checks relative imports only, so a `#contracts` type import from `shared/` is allowed. The lint also stops import cycles with `import-x/no-cycle`. That rule ignores type-only imports. The config lists two exceptions, each with its reason.
 
 ## Tests
 
