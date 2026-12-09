@@ -1,19 +1,7 @@
+import type { LogLine, UpdateEntry } from "#contracts/hubEvents";
 import { hostUrl, request } from "../../shared/http";
 
-export type UpdateEntry = {
-  host: string;
-  startedAt: string;
-  finishedAt?: string;
-  startedBy: string;
-  from: string;
-  to?: string;
-  status: "running" | "updated" | "up-to-date" | "failed" | "rolled back" | "unknown";
-  error?: string;
-  step?: string;
-  stepDetail?: string;
-  warning?: string;
-};
-export type LogLine = { line: string; at: string };
+export type { LogLine, UpdateEntry } from "#contracts/hubEvents";
 export type Latest = { version: string; checkedAt: string };
 export type HistoryItem = { entry: UpdateEntry; lines: LogLine[] };
 

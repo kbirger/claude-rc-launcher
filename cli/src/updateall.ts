@@ -11,6 +11,7 @@ import { isObject } from "./json";
 import { realSys } from "./nodesetup";
 import type { Sys } from "./nodesetup";
 import { selfUpdate } from "./update";
+import type { HostLogLine } from "#contracts/hubEvents";
 
 /** The hub forwards POST /update with 180 s and the server allows 190 s for update routes: wait longer than both. */
 const UPDATE_TIMEOUT_MS = 200_000;
@@ -237,7 +238,7 @@ function logLineOf(ev: { event?: string; data: string }, current: string | undef
   try {
     const parsed: unknown = JSON.parse(ev.data);
     if (!isObject(parsed)) return undefined;
-    const { host, line } = parsed;
+    const { host, line }: Partial<HostLogLine> = parsed;
     if (typeof host === "string" && typeof line === "string" && host === current)
       return `[${host}] ${sanitizeLine(line)}`;
   } catch {

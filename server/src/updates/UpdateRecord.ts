@@ -4,23 +4,9 @@ import type { HubBus } from "../hosts";
 import { writeAtomic } from "../shared/atomicwrite";
 import { HostPlatform } from "../shared/HostPlatform";
 import { isObject } from "../shared/requests";
+import type { UpdateEntry } from "#contracts/hubEvents";
 
-export type UpdateStatus = "running" | "updated" | "up-to-date" | "failed" | "rolled back" | "unknown";
-export interface UpdateEntry {
-  host: string;
-  startedAt: string;
-  finishedAt?: string;
-  startedBy: string;
-  from: string;
-  to?: string;
-  status: UpdateStatus;
-  error?: string;
-  /** Only while `status` is `running`. */
-  step?: string;
-  stepDetail?: string;
-  /** A part of the update failed while the update itself went on, such as the authentik blueprint. */
-  warning?: string;
-}
+export type { UpdateEntry } from "#contracts/hubEvents";
 
 const FILE = "updates.json";
 const STATUSES: readonly string[] = ["running", "updated", "up-to-date", "failed", "rolled back", "unknown"];
