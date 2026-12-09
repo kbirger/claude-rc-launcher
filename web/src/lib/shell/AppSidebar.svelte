@@ -178,16 +178,19 @@
                 <DropdownMenu.Label class="font-normal">
                   {shell.user}{#if shell.role}<span class="ml-1.5 text-muted-foreground">· {shell.role}</span>{/if}
                 </DropdownMenu.Label>
-                <DropdownMenu.Separator />
+                {#if shell.logoutUrl}<DropdownMenu.Separator />{/if}
               {/if}
-              <DropdownMenu.Item class="min-h-11">
-                {#snippet child({ props })}
-                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the logout address of the hub, not a route of this app -->
-                  <a {...props} href={shell.logoutUrl}>
-                    <LogOut width={20} height={20} aria-hidden="true" />Log out
-                  </a>
-                {/snippet}
-              </DropdownMenu.Item>
+              {#if shell.logoutUrl}
+                {@const logoutUrl = shell.logoutUrl}
+                <DropdownMenu.Item class="min-h-11">
+                  {#snippet child({ props })}
+                    <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the logout address of the hub, not a route of this app -->
+                    <a {...props} href={logoutUrl}>
+                      <LogOut width={20} height={20} aria-hidden="true" />Log out
+                    </a>
+                  {/snippet}
+                </DropdownMenu.Item>
+              {/if}
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         </Sidebar.MenuItem>

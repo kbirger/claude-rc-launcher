@@ -9,6 +9,8 @@ You need these things before you start:
 - An OIDC identity provider, or a reverse proxy that sends a signed JWT. Read [Authentication](authentication.md).
 - A reverse proxy that terminates TLS. Read [Reverse proxy](reverse-proxy.md).
 
+To try the launcher first, you can skip the last two: `sudo deploy/install-binary.sh --service --trusted-network <binary>` sets up a hub without login that admits only this machine and your Tailscale network. Read [Trusted network](authentication.md#trusted-network).
+
 ## Linux hub
 
 The compiled binary embeds the web UI, so the server needs no JavaScript runtime (no Node.js, no

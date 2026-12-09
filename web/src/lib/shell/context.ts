@@ -17,7 +17,8 @@ export type Shell = {
   readonly email: string | undefined;
   /** The role to show: a user with no role acts as read. Empty while the user is loading. */
   readonly role: Role | "";
-  readonly logoutUrl: string;
+  /** Where Log out goes. `undefined` when the hub has no login: then there is no Log out. */
+  readonly logoutUrl: string | undefined;
   /** Whether the user can use a control that needs this role. The hub enforces the role: this only hides what would be refused. */
   can(need: Role): boolean;
   /** The nodes that the Sessions and Instances views show. Empty means all nodes. */

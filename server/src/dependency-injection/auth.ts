@@ -5,9 +5,11 @@ import { createJwtVerifier, remoteKeys } from "../auth/jwt";
 import { createOidcClient } from "../auth/oidc";
 import type { OidcClient } from "../auth/oidc";
 import { OidcLoginFlow } from "../auth/OidcLoginFlow";
-import { proxyJwtUserAuth } from "../auth/proxy";
+import { proxyJwtUserAuth, socketPeer } from "../auth/proxy";
+import { trustedNetworkUserAuth } from "../auth/trustednetwork";
+import { TrustedNetworkGate } from "../auth/TrustedNetworkGate";
 import type { UserAuthStrategy } from "../auth/user";
-import type { Config, HostConfig } from "../config/parse";
+import type { Config, HostConfig, ProxyJwtUserAuth } from "../config/parse";
 import type { HostClient } from "../hosts/client";
 import { rolesFrom } from "../roles";
 import type { HubDeps } from "./hub";
@@ -18,14 +20,18 @@ export function oidcLogin(cfg: Config, oidc: OidcClient, now: () => number = Dat
   return oidcUserAuth({ cfg, flow: new OidcLoginFlow(cfg, oidc, now), now });
 }
 
+function proxyJwtLogin(settings: ProxyJwtUserAuth, deps: HubDeps): UserAuthStrategy {
+  const { jwksUrl, issuer, audience } = settings;
+  const verify = deps.verify ?? createJwtVerifier({ keys: remoteKeys(jwksUrl), issuer, audience });
+  return proxyJwtUserAuth({ settings, verify, ...(deps.peer ? { peer: deps.peer } : {}) });
+}
+
 export function buildUserAuth(cfg: Config, deps: HubDeps): UserAuthStrategy {
   const ua = cfg.userAuth;
   if (!ua) throw new Error("hub configuration has no user_auth");
   if (ua.mode === "oidc") return oidcLogin(cfg, deps.oidc ?? createOidcClient(cfg));
-  const verify =
-    deps.verify ?? createJwtVerifier({ keys: remoteKeys(ua.jwksUrl), issuer: ua.issuer, audience: ua.audience });
-
-  return proxyJwtUserAuth({ settings: ua, verify, ...(deps.peer ? { peer: deps.peer } : {}) });
+  if (ua.mode === "proxy-jwt") return proxyJwtLogin(ua, deps);
+  return trustedNetworkUserAuth(new TrustedNetworkGate(ua, cfg, deps.peer ?? socketPeer));
 }
 
 /** What the command-line client login needs, besides the configuration. */

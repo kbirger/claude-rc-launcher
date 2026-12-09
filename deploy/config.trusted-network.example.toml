@@ -1,0 +1,23 @@
+# claude-rc-launcher hub configuration for a quick start WITHOUT an identity provider.
+# There is no login. Every request that comes straight from a trusted address acts as admin.
+# The hub refuses a request that came through a proxy or a tunnel (nginx, cloudflared, ngrok, Tailscale Funnel),
+# and a request whose Host header does not name public_url. See docs/authentication.md#trusted-network.
+# For more than one person, or for access from the internet, use mode = "oidc" (deploy/config.example.toml).
+
+mode = "hub"
+port = 8080
+host = "0.0.0.0"                          # the trusted_peers check, not the listen address, decides who gets in
+# The address that you open in the browser, as http://<address>:<port>. The hub refuses any other Host header.
+# Over Tailscale, use the Tailscale address or the MagicDNS name of this machine.
+public_url = "http://localhost:8080"
+
+[instance]
+# roots = ["/srv/claude/projects"]        # absolute directories users may browse/start in; default [service_home]
+# service_user = "root"
+# service_home = "/root"
+
+[user_auth]
+mode = "trusted-network"
+# Only loopback, private (10/8, 172.16/12, 192.168/16), Tailscale (100.64.0.0/10) and unique local (fc00::/7)
+# ranges are accepted. The default is this machine and the Tailscale network. Add your LAN to trust it too.
+# trusted_peers = ["127.0.0.0/8", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]

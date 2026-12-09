@@ -2,7 +2,7 @@
 # Installs the compiled claude-rc-launcher binary onto the system PATH, optionally sets up the
 # systemd service, and restarts the service if it is running.
 #
-#   sudo deploy/install-binary.sh [--service [--node] [--no-sshd] [--interactive]
+#   sudo deploy/install-binary.sh [--service [--node] [--no-sshd] [--interactive] [--trusted-network [--public-url <url>]]
 #       [--authentik-url <url> --public-url <url> [--admin-user <name>]]
 #       [--sudo [--sudo-user <name>]... [--sudo-approver <name>]...
 #           [--sudo-issuer <url> --sudo-client-id <id> (--sudo-key-fingerprint <hex> | --sudo-key-file <path>)]
@@ -16,6 +16,11 @@
 #   --node      with --service: set this host up as a NODE (managed by a hub) instead of a hub
 #   --no-sshd   with --service: do not install the sshd drop-in (see below)
 #   --interactive  with --service: ask for the authentik and sudo values (needs a terminal)
+#   --trusted-network  with --service, hub only: a quick start WITHOUT an identity provider. The new config has
+#               user_auth.mode = "trusted-network": no login, and every request straight from this machine or the
+#               Tailscale network acts as admin. public_url is --public-url, else http://<tailscale ip>:8080 when
+#               tailscale is installed, else http://localhost:8080. No secret is needed, so the service starts
+#               at once. See docs/authentication.md#trusted-network
 #
 # Authentik (hub only, with --service):
 #   --authentik-url <url>   run "claude-rc-launcher authentik-setup --apply" against this authentik.
@@ -70,6 +75,7 @@ DEST="$DEST_DIR/$NAME"
 
 SERVICE=0
 NODE=0
+TRUSTED=0
 NO_SSHD=0
 SRC=""
 INTERACTIVE=0
@@ -93,6 +99,7 @@ while [ "$#" -gt 0 ]; do
     --service) SERVICE=1 ;;
     --node) NODE=1 ;;
     --no-sshd) NO_SSHD=1 ;;
+    --trusted-network) TRUSTED=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --interactive) INTERACTIVE=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo) SUDO=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo-fix-sudoers) SUDO_FIX=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
@@ -175,7 +182,7 @@ ask_fix_sudoers() {
 if [ "$INTERACTIVE" -eq 1 ]; then
   [ -t 0 ] || { echo "error: --interactive needs a terminal" >&2; exit 1; }
   if [ "$NODE" -eq 0 ]; then
-    if [ -z "$AK_URL" ] && confirm "Set up authentik now?"; then ask AK_URL "Address of authentik (for example https://auth.example.com):"; fi
+    if [ "$TRUSTED" -eq 0 ] && [ -z "$AK_URL" ] && confirm "Set up authentik now?"; then ask AK_URL "Address of authentik (for example https://auth.example.com):"; fi
     if [ -n "$AK_URL" ]; then
       [ -n "$PUBLIC_URL" ] || ask PUBLIC_URL "Address of this hub (for example https://rc.example.com):"
       [ -n "$ADMIN_USER" ] || ask ADMIN_USER "authentik user who becomes admin (empty for none):"
@@ -220,6 +227,7 @@ if [ "$NODE" -eq 1 ]; then
   [ -z "$AK_URL" ] || usage_error "--authentik-url works on a hub only"
   [ -z "$PUBLIC_URL" ] || usage_error "--public-url works on a hub only"
   [ -z "$ADMIN_USER" ] || usage_error "--admin-user works on a hub only"
+  [ "$TRUSTED" -eq 0 ] || usage_error "--trusted-network works on a hub only"
   if [ "$SUDO" -eq 1 ]; then
     [ -n "$SUDO_ISSUER" ] || usage_error "--sudo needs --sudo-issuer: the issuer address of the sudo application"
     [ -n "$SUDO_CLIENT_ID" ] || usage_error "--sudo needs --sudo-client-id: the client id of the sudo application"
@@ -229,8 +237,15 @@ if [ "$NODE" -eq 1 ]; then
     [ -z "$SUDO_FP" ] || [ -z "$SUDO_KEY_FILE" ] || usage_error "use --sudo-key-fingerprint or --sudo-key-file, not both"
   fi
 else
-  if [ -z "$AK_URL" ]; then
-    [ -z "$PUBLIC_URL" ] || usage_error "--public-url needs --authentik-url"
+  if [ "$TRUSTED" -eq 1 ]; then
+    [ -z "$AK_URL" ] || usage_error "--trusted-network has no login: it cannot be used with --authentik-url"
+    [ -z "$ADMIN_USER" ] || usage_error "--admin-user needs --authentik-url"
+    [ "$SUDO" -eq 0 ] || usage_error "--sudo needs --authentik-url, which --trusted-network does not use"
+    url_re='^https?://[][A-Za-z0-9.:_-]+$'
+    [ -z "$PUBLIC_URL" ] || [[ "$PUBLIC_URL" =~ $url_re ]] ||
+      usage_error "--public-url must be http:// or https:// with a host and an optional port, and no path"
+  elif [ -z "$AK_URL" ]; then
+    [ -z "$PUBLIC_URL" ] || usage_error "--public-url needs --authentik-url or --trusted-network"
     [ -z "$ADMIN_USER" ] || usage_error "--admin-user needs --authentik-url"
     [ "$SUDO" -eq 0 ] || usage_error "--sudo on a hub needs --authentik-url (on a node, use --node --sudo)"
   else
@@ -290,7 +305,9 @@ fi
 
 # ---- --service ------------------------------------------------------------------------------
 UNIT_SRC="$HERE/$NAME.service"
-if [ "$NODE" -eq 1 ]; then CONF_SRC="$HERE/node.config.example.toml"; else CONF_SRC="$HERE/config.example.toml"; fi
+if [ "$NODE" -eq 1 ]; then CONF_SRC="$HERE/node.config.example.toml"
+elif [ "$TRUSTED" -eq 1 ]; then CONF_SRC="$HERE/config.trusted-network.example.toml"
+else CONF_SRC="$HERE/config.example.toml"; fi
 [ -f "$UNIT_SRC" ] && [ -f "$CONF_SRC" ] || { echo "error: $UNIT_SRC or $CONF_SRC missing (run from a full checkout)" >&2; exit 1; }
 
 # Unit: render with the real binary path, never clobber a different existing unit.
@@ -309,6 +326,20 @@ else
   echo "         Compare with: diff $UNIT_DEST $UNIT_SRC" >&2
 fi
 
+# --trusted-network: the address of the hub in the new config. --public-url wins. Else the Tailscale address of this
+# machine, so that a phone on the tailnet can open it. Else localhost. TAILSCALE_BIN is for tests.
+set_trusted_public_url() {
+  local url=$PUBLIC_URL address="" tailscale=${TAILSCALE_BIN:-tailscale}
+  if [ -z "$url" ] && command -v "$tailscale" >/dev/null 2>&1; then
+    address=$("$tailscale" ip -4 2>/dev/null | head -n1 || true)
+    case "$address" in 100.*) url="http://$address:8080" ;; esac
+  fi
+  [ -n "$url" ] || url="http://localhost:8080"
+  local escaped=${url//|/\\|}
+  sed -i "s|^public_url = .*|public_url = \"$escaped\"|" "$CONF"
+  echo "Set public_url = \"$url\" in $CONF"
+}
+
 # Config: create once; never touch existing files.
 CONF="$CONFIG_DIR/config.toml"
 SESSION_SECRET_FILE="$CONFIG_DIR/session.secret"
@@ -316,10 +347,15 @@ mkdir -p "$CONFIG_DIR"
 if [ ! -e "$CONF" ]; then
   install -m 644 "$CONF_SRC" "$CONF"
   echo "Created $CONF (mode 644, contains no secrets)"
+  [ "$TRUSTED" -eq 0 ] || set_trusted_public_url
 else
   echo "Keeping existing $CONF"
+  [ "$TRUSTED" -eq 0 ] || [ -z "$PUBLIC_URL" ] || echo "note: --public-url is not written into an existing $CONF. Set public_url there yourself."
 fi
-if [ "$NODE" -eq 0 ]; then
+# A config without login (written by --trusted-network, or switched by hand) needs no secret.
+IS_TRUSTED=0
+if grep -qE '^[[:space:]]*mode[[:space:]]*=[[:space:]]*"trusted-network"' "$CONF"; then IS_TRUSTED=1; fi
+if [ "$NODE" -eq 0 ] && [ "$IS_TRUSTED" -eq 0 ]; then
   if [ ! -e "$SESSION_SECRET_FILE" ]; then
     if command -v openssl >/dev/null 2>&1; then
       SECRET=$(openssl rand -hex 32)
@@ -443,7 +479,7 @@ if [ "$NODE" -eq 1 ]; then
   if ! grep -qE '^\[\[node_auth\.(hub_key|secret)\]\]' "$CONF"; then
     MISSING+=("a node_auth method in $CONF ([[node_auth.hub_key]] with the hub public key from 'claude-rc node config', or [[node_auth.secret]] with the sha256 from 'claude-rc-launcher gen-secret')")
   fi
-elif [ ! -s "$CONFIG_DIR/oidc-client.secret" ]; then
+elif [ "$IS_TRUSTED" -eq 0 ] && [ ! -s "$CONFIG_DIR/oidc-client.secret" ]; then
   MISSING+=("$CONFIG_DIR/oidc-client.secret (mode 600)")
 fi
 
@@ -455,6 +491,13 @@ if [ "$NODE" -eq 1 ]; then
   echo "  * certificate to pin on the hub: $STATE_DIR/node-cert.pem (copy it to the hub as the host's ca_file)"
   echo "  * compare the SHA-256 fingerprint with the one logged at start:"
   echo "      journalctl -u $NAME | grep 'node certificate fingerprint'"
+fi
+
+if [ "$IS_TRUSTED" -eq 1 ]; then
+  echo
+  echo "No login: every request that comes straight from user_auth.trusted_peers acts as admin."
+  echo "  * open $(grep -E '^public_url[[:space:]]*=' "$CONF" | tail -n1 | sed 's/^[^=]*=[[:space:]]*//; s/"//g') in the browser (the hub refuses any other address)"
+  echo "  * requests through a proxy or a tunnel are refused. Read docs/authentication.md#trusted-network"
 fi
 
 FLAGS="--service"; [ "$NODE" -eq 0 ] || FLAGS="--service --node"

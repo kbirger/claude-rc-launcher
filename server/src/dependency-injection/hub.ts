@@ -165,6 +165,13 @@ function warnOnPlainHttpIssuer(cfg: Config): void {
   }
 }
 
+function announceTrustedNetwork(cfg: Config): void {
+  if (cfg.userAuth?.mode !== "trusted-network") return;
+  console.warn(
+    `warning: user_auth.mode = "trusted-network": no login. Every request from ${cfg.userAuth.trustedPeers.join(", ")} acts as admin. Requests through a proxy are refused. Open ${cfg.publicUrl}`,
+  );
+}
+
 function refusingParts(cfg: Config, deps: HubDeps): NonNullable<LoadedHub["early"]> {
   const userAuth = buildUserAuth(cfg, deps);
   const instances = deps.driver.instances();
@@ -179,6 +186,7 @@ export async function loadHub(cfg: Config, deps: HubDeps): Promise<LoadedHub> {
   console.log(`hub key ${hubKey.kid} public_key=${hubKey.publicKey}`);
   const files = await loadHubWebFiles();
   warnOnPlainHttpIssuer(cfg);
+  announceTrustedNetwork(cfg);
   const dirOwner = await deps.driver.dirOwner();
   // Each of these can refuse the configuration. A refused start must not settle a running update.
   const early = refusingParts(cfg, deps);

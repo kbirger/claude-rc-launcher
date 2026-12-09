@@ -9,4 +9,5 @@ export type {
   OidcUserAuth,
   ProxyJwtUserAuth,
   SudoSettings,
+  TrustedNetworkUserAuth,
 } from "./parse";

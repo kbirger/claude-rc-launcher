@@ -91,9 +91,11 @@
       >
         <Github width={20} height={20} aria-hidden="true" />GitHub
       </Button>
-      <Button variant="ghost" size="touch" class="justify-start" externalHref={shell.logoutUrl}>
-        <LogOut width={20} height={20} aria-hidden="true" />Log out
-      </Button>
+      {#if shell.logoutUrl}
+        <Button variant="ghost" size="touch" class="justify-start" externalHref={shell.logoutUrl}>
+          <LogOut width={20} height={20} aria-hidden="true" />Log out
+        </Button>
+      {/if}
     </nav>
   </Sheet.Content>
 </Sheet.Root>

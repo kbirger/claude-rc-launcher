@@ -41,6 +41,19 @@ export interface ProxyJwtUserAuth {
   allowedUsers?: string[];
 }
 
+/**
+ * No login: every request from a trusted network address acts as `admin`. For a quick start without an identity
+ * provider. `trustedPeers` holds only loopback, private, Tailscale and unique-local ranges.
+ */
+export interface TrustedNetworkUserAuth {
+  mode: "trusted-network";
+  trustedPeers: string[];
+  roles?: undefined;
+  allowedUsers?: undefined;
+}
+
+export type UserAuthSettings = OidcUserAuth | ProxyJwtUserAuth | TrustedNetworkUserAuth;
+
 export interface NodeConfig {
   tls: { stateDir: string; names: string[] };
   auth: {
@@ -67,7 +80,7 @@ export interface Config {
   namePrefix: string;
   /** Whether the node puts the `ssh-access` skill into the home of the users that its instances run as. */
   installSkill?: boolean;
-  userAuth?: OidcUserAuth | ProxyJwtUserAuth; // hub
+  userAuth?: UserAuthSettings; // hub
   node?: NodeConfig; // node
   hosts: HostConfig[]; // hub; [] otherwise
   stateDir: string; // hub: holds managed hosts. Node: unused (see node.tls.stateDir)

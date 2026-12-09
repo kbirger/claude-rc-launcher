@@ -250,7 +250,7 @@ function browserApi(parts: HubAppParts, routes: HubRoutes): Hono {
   api.use("*", parts.userAuth.middleware);
   api.use("*", enforceRoles("/api"));
   api.use("*", csrf(parts.cfg));
-  api.get("/me", browserMeRoute(parts.userAuth.logoutUrl));
+  api.get("/me", browserMeRoute(parts.userAuth));
   const { latest, releaseList, history, record } = parts;
   api.route("/", updatesApi({ latest, releaseList, history, record }));
   // The web page renames a host. It cannot add or remove one: that stays with the CLI.

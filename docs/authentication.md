@@ -1,13 +1,14 @@
 # Authentication
 
-The hub has no user database and no passwords. An identity provider (IdP) proves who a person is. The hub then decides what that person can do, from one role claim in the token. There is no mode without login. Only `GET /healthz` and `GET /cli/config` are open.
+The hub has no user database and no passwords. An identity provider (IdP) proves who a person is. The hub then decides what that person can do, from one role claim in the token. The one mode without login is the trusted network quick start, and it admits only trusted addresses. Only `GET /healthz` and `GET /cli/config` are open to everyone.
 
-You choose one of two modes for the browser in `user_auth.mode`:
+You choose one of three modes for the browser in `user_auth.mode`:
 
 | Mode | Who logs the user in | Use it for |
 |---|---|---|
 | `oidc` | The hub, through OpenID Connect (OIDC) with your IdP. | This is the main mode. Your IdP must speak OIDC. |
 | `proxy-jwt` | A reverse proxy in front of the hub (forward auth). The proxy sends a signed JWT (JSON Web Token) to the hub. | A proxy already protects your services and can send a signed JWT. |
+| `trusted-network` | Nobody. A request that comes straight from a trusted address acts as `admin`. | A quick start for one person, on one machine or a private Tailscale network, without an IdP. Read [Trusted network](#trusted-network). |
 
 The command-line client always uses OIDC, with its own public client. You can add CLI login to both modes. Read [CLI login](#cli-login).
 
@@ -194,6 +195,40 @@ Keep these limits in mind:
 - `session_secret_file` and `[user_auth.oidc]` are not allowed in this mode.
 
 The setup for the authentik proxy outpost is in [Authentik proxy outpost](#authentik-proxy-outpost).
+
+## Trusted network
+
+`user_auth.mode = "trusted-network"` is a quick start without an identity provider. Nobody logs in. The hub admits a request only when the request comes straight from an address in `trusted_peers`, and then the request acts as the one user `trusted-network` with the role `admin`. The web page shows no Log out.
+
+```toml
+public_url = "http://100.101.102.103:8080"   # the address that you open: the Tailscale address of this machine
+
+[user_auth]
+mode = "trusted-network"
+# trusted_peers = ["127.0.0.0/8", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]   # the default
+```
+
+`deploy/install-binary.sh --service --trusted-network` writes this file. It sets `public_url` to the Tailscale address of the machine when `tailscale` is installed, else to `http://localhost:8080`. Pass `--public-url` to choose another address, for example the MagicDNS name of the machine. The service needs no secret, so the script starts it at once.
+
+The hub checks three things on every request, in this order. A request that fails one of them gets 403 with the reason.
+
+1. **No proxy.** The request has none of the headers that a proxy or a tunnel adds: `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `Via`, `CF-Connecting-IP` or `Tailscale-Funnel-Request`. Behind a proxy, the address of the TCP peer is the proxy, often `127.0.0.1`. Without this check, a local nginx, cloudflared, ngrok or Tailscale Funnel would make the whole internet look like this machine.
+2. **A trusted address.** The address of the TCP peer is in `trusted_peers`. The hub never reads an address from a header. The default is this machine (`127.0.0.0/8`, `::1`) and the Tailscale network (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). A LAN is trusted only when you name it, for example `"192.168.1.0/24"`. `trusted_peers` accepts only loopback, private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), Tailscale and unique local (`fc00::/7`) ranges. Any other entry stops the start, so the hub cannot be opened to the internet by mistake.
+3. **The right name.** The `Host` header is the host and port of `public_url`, or `localhost`, `127.0.0.1` or `[::1]` with the `port` of the configuration. This stops DNS rebinding, where a web page that you visit points its own name at your machine and reads the hub. Open the hub at `public_url`. Any other name is refused.
+
+The CSRF check of the API stays on, so a write from a page of another origin is refused too.
+
+Keep these limits in mind:
+
+- Anyone who can reach the hub from a trusted address is `admin`, and an admin can run any command as the run-as user. On Tailscale, that is every device of your tailnet. Do not use this mode on a tailnet that you share with other people, or on a LAN that you do not control.
+- Every user and every program on the hub machine is trusted too, because each can connect from `127.0.0.1`. Use this mode only on a machine where you are the only user.
+- A tunnel that forwards plain TCP adds no header. If you forward the port of the hub to the internet with such a tunnel, only the `Host` check stays in the way. Do not do that.
+- Tailscale Serve and Funnel are refused, because they add `X-Forwarded-For`. Open `http://` at the Tailscale address instead. Tailscale encrypts the traffic.
+- The page is plain `http://`, so push notifications, which need https, do not work. Sudo approval and CLI login need an IdP.
+- The audit log names the user `trusted-network` for every request.
+- `allowed_users`, the role keys, `session_secret_file`, `session_ttl_hours`, `[user_auth.oidc]` and `[user_auth.proxy_jwt]` are not allowed in this mode.
+
+To move to logins later, set `user_auth.mode = "oidc"` and add the OIDC keys. Nothing else changes.
 
 ## Authentik setup script
 

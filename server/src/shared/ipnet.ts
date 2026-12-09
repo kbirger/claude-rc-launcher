@@ -66,6 +66,19 @@ function parseNet(entry: string): Net | null {
 /** True if `entry` is an IPv4/IPv6 address or CIDR we can match against. */
 export const validPeer = (entry: string) => parseNet(entry) !== null;
 
+/** True if the address or CIDR `entry` lies wholly inside one of the CIDRs of `ranges`. Malformed input is never inside. */
+export function netWithin(entry: string, ranges: string[]): boolean {
+  const net = parseNet(entry);
+  if (!net) return false;
+  const max = BigInt(maxBits(net));
+  return ranges.some((range) => {
+    const outer = parseNet(range);
+    if (outer?.version !== net.version || net.bits < outer.bits) return false;
+    const shift = max - BigInt(outer.bits);
+    return net.value >> shift === outer.value >> shift;
+  });
+}
+
 /** Exact address or CIDR match; `::ffff:a.b.c.d` is treated as IPv4. Malformed input never matches. */
 export function cidrContains(list: string[], addr: string): boolean {
   const ip = parseIp(addr);

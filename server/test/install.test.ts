@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseConfig } from "../src/config/parse";
+import { LINUX_CONFIG_DEFAULTS } from "../src/platform/linux/config";
 
 const script = path.resolve(import.meta.dir, "../../deploy/install-binary.sh");
 const mode = (item: string) => statSync(item).mode & 0o777;
@@ -64,6 +66,74 @@ describe.skipIf(process.platform === "win32")("install-binary.sh --service", () 
     const outcome = run(["--service", bin], env);
     expect(outcome.out).not.toContain("Not enabling");
     expect(existsSync(path.join(env.CONFIG_DIR, "session.secret"))).toBe(true);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("install-binary.sh --service --trusted-network", () => {
+  const configOf = (env: Record<string, string>) => readFileSync(path.join(env.CONFIG_DIR, "config.toml"), "utf8");
+
+  test("writes a config without login that parses, makes no secret, and does not wait for one", () => {
+    const { bin, env } = setup();
+    const outcome = run(["--service", "--trusted-network", bin], { ...env, TAILSCALE_BIN: "/nonexistent" });
+    expect(outcome.code).toBe(0);
+    const text = configOf(env);
+    expect(text).toContain('mode = "trusted-network"');
+    expect(text).toContain('public_url = "http://localhost:8080"');
+    expect(existsSync(path.join(env.CONFIG_DIR, "session.secret"))).toBe(false);
+    expect(outcome.out).not.toContain("Not enabling");
+    expect(outcome.out).toContain("No login");
+    const config = parseConfig(Bun.TOML.parse(text), { readFile: () => "" }, { defaults: LINUX_CONFIG_DEFAULTS });
+    expect(config.userAuth).toEqual({
+      mode: "trusted-network",
+      trustedPeers: ["127.0.0.0/8", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"],
+    });
+  });
+
+  test("--public-url goes into the new config, and a second run keeps the file", () => {
+    const { bin, env } = setup();
+    run(["--service", "--trusted-network", "--public-url", "http://box.tail1.ts.net:8080", bin], env);
+    expect(configOf(env)).toContain('public_url = "http://box.tail1.ts.net:8080"');
+    const outcome = run(["--service", "--trusted-network", "--public-url", "http://other:8080", bin], env);
+    expect(configOf(env)).toContain('public_url = "http://box.tail1.ts.net:8080"');
+    expect(outcome.out).toContain("is not written into an existing");
+  });
+
+  test("the Tailscale address of the machine is the default public_url", () => {
+    const { dir, bin, env } = setup();
+    const tailscale = path.join(dir, "tailscale");
+    writeFileSync(tailscale, '#!/bin/sh\n[ "$1 $2" = "ip -4" ] && echo 100.101.102.103\n', { mode: 0o755 });
+    run(["--service", "--trusted-network", bin], { ...env, TAILSCALE_BIN: tailscale });
+    expect(configOf(env)).toContain('public_url = "http://100.101.102.103:8080"');
+  });
+
+  test("a bad --public-url, a node, authentik and sudo are usage errors", () => {
+    const { bin, env } = setup();
+    const cases: [string[], string][] = [
+      [["--public-url", "http://x/path"], "--public-url must be http:// or https://"],
+      [["--public-url", 'http://x"; rm'], "--public-url must be http:// or https://"],
+      [["--node"], "--trusted-network works on a hub only"],
+      [["--sudo"], "--sudo needs --authentik-url, which --trusted-network does not use"],
+      [
+        ["--authentik-url", "https://auth.example.com", "--public-url", "https://x"],
+        "cannot be used with --authentik-url",
+      ],
+    ];
+
+    for (const [extra, message] of cases) {
+      const outcome = run(["--service", "--trusted-network", ...extra, bin], env);
+      expect(outcome.code).toBe(2);
+      expect(outcome.out).toContain(message);
+    }
+
+    expect(existsSync(path.join(env.CONFIG_DIR, "config.toml"))).toBe(false);
+    expect(run(["--trusted-network", bin], env).out).toContain("--trusted-network requires --service");
+  });
+
+  test("--public-url without --authentik-url or --trusted-network is still an error", () => {
+    const { bin, env } = setup();
+    const outcome = run(["--service", "--public-url", "https://x", bin], env);
+    expect(outcome.code).toBe(2);
+    expect(outcome.out).toContain("--public-url needs --authentik-url or --trusted-network");
   });
 });
 

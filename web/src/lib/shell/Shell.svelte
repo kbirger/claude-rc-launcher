@@ -9,7 +9,7 @@
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { can, meQuery } from "../features/auth";
+  import { can, logoutUrlOf, meQuery } from "../features/auth";
   import { connectEvents } from "../realtime/events";
   import {
     hostsQuery,
@@ -183,7 +183,7 @@
       return meQ.data ? (meQ.data.role ?? "read") : "";
     },
     get logoutUrl() {
-      return meQ.data?.logoutUrl ?? "/auth/logout";
+      return logoutUrlOf(meQ.data);
     },
     // While the user loads, the role is unknown and every control shows. The hub still refuses what the role cannot do.
     can: (need) => can(meQ.data?.role, need, meQ.data !== undefined),
@@ -249,15 +249,18 @@
           <span class="hidden truncate min-[481px]:inline">{meQ.data?.name ?? ""}</span>
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end" class="w-auto min-w-40">
+          {@const logoutUrl = logoutUrlOf(meQ.data)}
           {#if meQ.data?.name}
             <DropdownMenu.Label class="font-normal">
               {meQ.data.name}{#if meQ.data.role}<span class="ml-1.5 text-muted-foreground">· {meQ.data.role}</span>{/if}
             </DropdownMenu.Label>
-            <DropdownMenu.Separator />
+            {#if logoutUrl}<DropdownMenu.Separator />{/if}
           {/if}
-          <DropdownMenu.Item class="min-h-11" onSelect={() => (location.href = meQ.data?.logoutUrl ?? "/auth/logout")}>
-            <LogOut width={20} height={20} aria-hidden="true" />Log out
-          </DropdownMenu.Item>
+          {#if logoutUrl}
+            <DropdownMenu.Item class="min-h-11" onSelect={() => (location.href = logoutUrl)}>
+              <LogOut width={20} height={20} aria-hidden="true" />Log out
+            </DropdownMenu.Item>
+          {/if}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
       <RefreshBar />
