@@ -74,6 +74,27 @@ test("a host event from an older node without the SSH and sudo settings is appli
   expect(list("a")?.[0].settings).toStrictEqual(settings);
 });
 
+test("a host part that fails isComplete is not applied", () => {
+  stream().acquire();
+  FakeES.all[0].send("host", { instances: [inst("1")] });
+  FakeES.all[0].send("host", { host: part("a", []).host });
+  FakeES.all[0].send("host", { host: part("b", []).host, instances: "none" });
+  expect(list("a")).toBeUndefined();
+  expect(list("b")).toBeUndefined();
+  expect(client.getQueryData([...INSTANCE_STATUS_KEY, "a"])).toBeUndefined();
+  expect(client.getQueryData([...INSTANCE_STATUS_KEY, "b"])).toBeUndefined();
+});
+
+test("a snapshot skips a host part that fails isComplete and applies the others", () => {
+  stream().acquire();
+  FakeES.all[0].send("snapshot", {
+    hosts: [{ instances: [inst("9")] }, part("a", [inst("1")]), { host: part("b", []).host }],
+  });
+  expect(list("a")).toEqual([inst("1")]);
+  expect(list("b")).toBeUndefined();
+  expect(client.getQueryData([...INSTANCE_STATUS_KEY, "b"])).toBeUndefined();
+});
+
 test("a list that is older than the last read is dropped", () => {
   stream().acquire();
   client.setQueryData(["instances", "a"], []);

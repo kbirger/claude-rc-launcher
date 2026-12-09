@@ -117,7 +117,7 @@ Each process has one message bus (`shared/MessageBus.ts`, on RxJS). A node has a
 
 If fewer than two features need the code, or the code knows about one of them, keep it out of `shared/`.
 
-`eslint.config.js` checks the import rules and the main file name rules. In the lint, `shared/` imports nothing outside `shared/`. The lint also stops import cycles with `import-x/no-cycle`. That rule ignores type-only imports. The config lists two exceptions, each with its reason.
+`eslint.config.js` checks the import rules and the main file name rules. The lint checks relative imports only, so a `#contracts` type import from `shared/` is allowed. The lint also stops import cycles with `import-x/no-cycle`. That rule ignores type-only imports. The config lists two exceptions, each with its reason.
 
 ## Tests
 

@@ -238,7 +238,7 @@ function logLineOf(ev: { event?: string; data: string }, current: string | undef
   try {
     const parsed: unknown = JSON.parse(ev.data);
     if (!isObject(parsed)) return undefined;
-    const { host, line }: Partial<HostLogLine> = parsed;
+    const { host, line }: { [Key in keyof HostLogLine]?: unknown } = parsed;
     if (typeof host === "string" && typeof line === "string" && host === current)
       return `[${host}] ${sanitizeLine(line)}`;
   } catch {

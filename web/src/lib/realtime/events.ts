@@ -1,5 +1,5 @@
-import type { HostLogLine, HubSnapshot, HubStreamEvents, Presence } from "#contracts/hubEvents";
 import type { QueryCacheNotifyEvent, QueryClient } from "@tanstack/svelte-query";
+import type { HostLogLine, HubSnapshot, HubStreamEvents, Presence } from "#contracts/hubEvents";
 import type { HostInfo } from "../features/hosts";
 import { HOSTS_KEY } from "../features/hosts";
 import type { LogLine, UpdateEntry } from "../features/updates";

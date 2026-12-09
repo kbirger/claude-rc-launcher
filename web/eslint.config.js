@@ -50,6 +50,23 @@ export default tseslint.config(
           ],
         },
       ],
+      // allowTypeImports also accepts an inline `import { type X }`. With verbatimModuleSyntax the build keeps a bare
+      // `import "#contracts/x"` for it, and Vite cannot resolve that. So only a top-level type import is allowed.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ImportDeclaration[source.value=/^#contracts\\//][importKind!='type']",
+          message: "Import a contract with a top-level import type, not an inline type specifier.",
+        },
+        {
+          selector: "ExportNamedDeclaration[source.value=/^#contracts\\//][exportKind!='type']",
+          message: "Export from a contract with a top-level export type, not an inline type specifier.",
+        },
+        {
+          selector: "ExportAllDeclaration[source.value=/^#contracts\\//][exportKind!='type']",
+          message: "Export from a contract with a top-level export type.",
+        },
+      ],
     },
   },
   {

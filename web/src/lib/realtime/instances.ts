@@ -1,8 +1,8 @@
 import type { QueryClient } from "@tanstack/svelte-query";
-import { lastReadAt, pushedLists, unsupportedHosts, type Instance } from "../features/instances/api";
 import type { InstanceHostPart, InstancesStreamEvents } from "#contracts/instances";
-import { keepStream } from "./stream";
+import { lastReadAt, pushedLists, unsupportedHosts, type Instance } from "../features/instances/api";
 import { parsedListeners } from "./parsedListeners";
+import { keepStream } from "./stream";
 
 type StreamOptions = Omit<Parameters<typeof keepStream>[0], "url" | "name" | "listeners" | "onOpen">;
 

@@ -1,6 +1,6 @@
 # Shared contracts for the browser streams
 
-Date: 2026-12-08. Status: design, approved in conversation, not built.
+Date: 2026-12-08. Status: design, decisions 1-12 approved by the owner on 2026-12-08; built on branch refactor/shared-contracts.
 
 This is the follow-up that the section "Follow-up after Phase 2: shared wire types" in `docs/superpowers/plans/2026-12-07-rx-stream-layer.md` names. That section fixed the order and the scope. This document holds the design.
 
@@ -83,7 +83,7 @@ The owner decided these in the conversation of 2026-12-08:
 7. The browser keeps its runtime shape checks. The types cannot protect the page from an older hub during an update.
 8. The gate is `bun run typecheck` and `bun run --cwd web check`, with the hand check below.
 
-The design calls these points (proposed, not yet confirmed by the owner):
+The design calls these points (the owner approved them on 2026-12-08):
 
 9. Node code that builds and reads its own data keeps the fields required, through a type derived from the contract. Only code that reads data from another process uses the optional contract type. See "Optional fields inside the server".
 10. The session types follow the web layering. See "Names and layering".

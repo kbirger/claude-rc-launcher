@@ -19,7 +19,7 @@ export interface Instance {
   startedAt: string | null;
   user?: string;
   settings?: InstanceSettings;
-  /** Bytes of process memory, background sessions included. Absent when unknown or paused. */
+  /** Bytes of process memory, background sessions included. Absent when unknown or paused. An older node does not send it. */
   memory?: number;
 }
 

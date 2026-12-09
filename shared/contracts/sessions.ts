@@ -15,14 +15,17 @@ export interface Session {
   branch?: string;
   startedAt: string;
   lastActiveAt: string;
-  /** Bytes of memory of the process tree. Only on a running session; missing on an old node. */
+  /** Bytes of memory of the process tree. Only on a running session, and set only while somebody watches; missing on an old node. */
   memory?: number;
   live?: { status?: string; remoteControl: boolean; background?: true };
   /** How the session started. Absent when no fact tells (a transcript from a tool that is not Claude Code, say). */
   origin?: SessionOrigin;
-  /** The session can be reached through Remote Control (also while it is not running). An older node does not send it. */
+  /**
+   * The session uses Remote Control: a server session always, any other one while it runs with it. It can be reached
+   * through Remote Control also while it is not running. An older node does not send it.
+   */
   remoteControl?: boolean;
-  /** The address of the session on claude.ai. */
+  /** The claude.ai address of the session, when one of the sources names its Remote Control connection. */
   claudeUrl?: string;
   /** Set when `/clear` made this session out of earlier ones (same Remote Control connection): their ids, oldest first. */
   earlier?: string[];

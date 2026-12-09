@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/svelte-query";
+import type { SessionsStreamEvents } from "#contracts/sessions";
 import type { AllSessions } from "../features/sessions/api";
 import { ALL_SESSIONS_KEY } from "../features/sessions/queries";
-import type { SessionsStreamEvents } from "#contracts/sessions";
 import { parsedListeners } from "./parsedListeners";
 import { keepStream } from "./stream";
 
