@@ -1,9 +1,7 @@
 import { createPrivateKey, generateKeyPairSync, randomBytes, sign as edSign, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { HOST_ID_RE } from "../../shared/hostid";
 import { keyFingerprint, publicKeyBlob, publicKeyLine } from "../agentproto";
+import { CommittedState, isRecord } from "../CommittedState";
 import { deriveWrapKey, openWithRecovery, recoveryPublicKeyOf, seal, sealToRecovery, unseal, WrapError } from "./wrap";
 import type { Sealed } from "./wrap";
 
@@ -19,7 +17,6 @@ import type { Sealed } from "./wrap";
 
 // Each target can hold a main key and a provisioner key, so the store takes twice the number of targets.
 const MAX_KEYS = 400;
-const MAX_BYTES = 1024 * 1024;
 const SALT_LEN = 16;
 // Do not change VERSION to add a field or a slot: an old binary reads another version as an empty store, and would then
 // write that empty store over the main keys at its next change. The provisioner slot only adds entries that an old
@@ -106,10 +103,6 @@ interface State {
 const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64url");
 const unb64 = (text: string): Buffer => Buffer.from(text, "base64url");
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isSealed(value: unknown): value is Sealed {
   return isRecord(value) && typeof value.iv === "string" && typeof value.ct === "string";
 }
@@ -173,10 +166,7 @@ function readPending(raw: unknown, keys: Map<string, KeyRecord>): Set<string> {
   return pending;
 }
 
-function parse(text: string): State {
-  if (text.length > MAX_BYTES) return emptyState();
-  const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed) || parsed.version !== VERSION) return emptyState();
+function parse(parsed: Record<string, unknown>): State {
   const keys = readKeyRecords(parsed.keys);
 
   const state: State = {
@@ -225,18 +215,35 @@ function checkTarget(targetId: string): void {
 }
 
 export class SshKeyStore {
-  private state: State = emptyState();
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly store: CommittedState<State>;
 
   /** Without `file` the store lives in memory only. A missing, too big or damaged file is an empty store. */
-  constructor(private readonly file?: string) {
-    if (!file) return;
+  constructor(file?: string) {
+    this.store = new CommittedState<State>({
+      file,
+      version: VERSION,
+      what: "key file",
+      empty: emptyState,
+      parse,
+      copy: (state) => ({
+        ...state,
+        salts: new Map(state.salts),
+        keys: new Map(state.keys),
+        pending: new Set(state.pending),
+      }),
+      fields: (state) => ({
+        method: state.method,
+        credentialId: state.credentialId,
+        recoveryPublicKey: state.recoveryPublicKey,
+        salts: Object.fromEntries(state.salts),
+        keys: Object.fromEntries(state.keys),
+        ...(state.pending.size > 0 ? { pending: [...state.pending] } : {}),
+      }),
+    });
+  }
 
-    try {
-      this.state = parse(readFileSync(file, "utf8"));
-    } catch {
-      // missing or not valid: start empty
-    }
+  private get state(): State {
+    return this.store.current();
   }
 
   isSetUp(): boolean {
@@ -498,43 +505,8 @@ export class SshKeyStore {
     return record;
   }
 
-  /**
-   * Changes a copy of the state, writes it, and only then keeps it. The queue makes each change see the one before it.
-   * A failed write (or a refused change) leaves the state as it was.
-   */
+  /** Changes a copy of the state, writes it, and only then keeps it. A failed write (or a refused change) changes nothing. */
   private mutate<T>(change: (draft: State) => T): Promise<T> {
-    const run = this.queue.then(async () => {
-      const draft: State = {
-        ...this.state,
-        salts: new Map(this.state.salts),
-        keys: new Map(this.state.keys),
-        pending: new Set(this.state.pending),
-      };
-      const result = change(draft);
-      await this.write(draft);
-      this.state = draft;
-      return result;
-    });
-    this.queue = run.catch(() => undefined);
-    return run;
-  }
-
-  private async write(state: State): Promise<void> {
-    const file = this.file;
-    if (!file) return;
-    const text = JSON.stringify({
-      version: VERSION,
-      method: state.method,
-      credentialId: state.credentialId,
-      recoveryPublicKey: state.recoveryPublicKey,
-      salts: Object.fromEntries(state.salts),
-      keys: Object.fromEntries(state.keys),
-      ...(state.pending.size > 0 ? { pending: [...state.pending] } : {}),
-    });
-    if (text.length > MAX_BYTES) throw new Error("the key file would be too big");
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.tmp`;
-    await writeFile(tmp, text, { mode: 0o600 });
-    await rename(tmp, file);
+    return this.store.mutate(change);
   }
 }

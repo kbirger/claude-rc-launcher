@@ -126,11 +126,16 @@ export function parseAnswer(stdout: string): ProvisionerAnswer | undefined {
 
 /** The provisioner line for `authorized_keys`: from, restrict and command in front of the key. */
 export function provisionerLine(input: { publicLine: string; source: string; scriptPath: string }): string {
-  const id = PROVISIONER_LINE_RE.exec(input.publicLine)?.[3];
-  if (id === undefined || !HOST_ID_RE.test(id)) throw new Error("the provisioner key line is not valid");
+  checkProvisionerLine(input.publicLine);
   if (!ADDRESS_RE.test(input.source)) throw new Error("the source address is not valid");
   if (!SCRIPT_PATH_RE.test(input.scriptPath)) throw new Error("the script path is not valid");
   return `from="${input.source}",restrict,command="${input.scriptPath}" ${input.publicLine}`;
+}
+
+/** Throws for a provisioner key line that has no valid target id in its comment. */
+function checkProvisionerLine(publicLine: string): void {
+  const id = PROVISIONER_LINE_RE.exec(publicLine)?.[3];
+  if (id === undefined || !HOST_ID_RE.test(id)) throw new Error("the provisioner key line is not valid");
 }
 
 interface KeyParts {
@@ -146,6 +151,16 @@ function keyParts(line: string, re: RegExp, targetId: string, what: string): Key
 
 function checkTargetId(targetId: string): void {
   if (!HOST_ID_RE.test(targetId)) throw new Error("the target id is not valid");
+}
+
+/** The checked target id and the parts of the provisioner key line, for an install script. */
+function provisionerKeyOf(targetId: string, provisionerPublicLine: string): KeyParts {
+  checkTargetId(targetId);
+  return keyParts(provisionerPublicLine, PROVISIONER_LINE_RE, targetId, "provisioner key");
+}
+
+function checkSources(sources: string[]): void {
+  if (!validSources(sources)) throw new Error("the source list is not valid");
 }
 
 // The script. Every value is quoted as data. The only input of the caller is `SSH_ORIGINAL_COMMAND`, and it must match
@@ -259,6 +274,42 @@ interface ScriptSpec {
   guardTest: GuardTest | undefined;
 }
 
+/** The spec of a script from the input of the caller. Throws for a target id, a main key line or a blob that is not valid. */
+function scriptSpecOf(input: {
+  targetId: string;
+  mainPublicLine: string;
+  provisionerBlob: string;
+  guardTest?: GuardTest;
+}): ScriptSpec {
+  checkTargetId(input.targetId);
+  const main = keyParts(input.mainPublicLine, MAIN_LINE_RE, input.targetId, "main key");
+  if (!BLOB_RE.test(input.provisionerBlob)) throw new Error("the provisioner key blob is not valid");
+  return {
+    targetId: input.targetId,
+    main,
+    mainLine: input.mainPublicLine,
+    provisionerBlob: input.provisionerBlob,
+    guardTest: input.guardTest,
+  };
+}
+
+/** The values of the keys, the first lines of both scripts after the header. */
+function keyVariableLines({ targetId, main, mainLine, provisionerBlob }: ScriptSpec): string[] {
+  return [
+    `id=${shQuote(targetId)}`,
+    `mainkey=${shQuote(mainLine)}`,
+    `mblob=${shQuote(main.blob)}`,
+    `mcomment=${shQuote(main.comment)}`,
+    `pblob=${shQuote(provisionerBlob)}`,
+    `pcomment=${shQuote(`claude-rc-provisioner:${targetId}`)}`,
+  ];
+}
+
+/** The first values of both install scripts: the script text, the list and the provisioner key line. */
+function installValueLines(text: string, sources: string[], provisionerPublicLine: string): string[] {
+  return [`body=${shQuote(text)}`, `list=${shQuote(sources.join(","))}`, `pub=${shQuote(provisionerPublicLine)}`];
+}
+
 function scriptLines(spec: ScriptSpec): string[] {
   return [
     ...SCRIPT_HEADER_LINES,
@@ -277,17 +328,8 @@ function scriptLines(spec: ScriptSpec): string[] {
 }
 
 /** The values of the key, then the paths, of the Linux script. */
-function linuxVariableLines({ targetId, main, mainLine, provisionerBlob }: ScriptSpec): string[] {
-  return [
-    `id=${shQuote(targetId)}`,
-    `mainkey=${shQuote(mainLine)}`,
-    `mblob=${shQuote(main.blob)}`,
-    `mcomment=${shQuote(main.comment)}`,
-    `pblob=${shQuote(provisionerBlob)}`,
-    `pcomment=${shQuote(`claude-rc-provisioner:${targetId}`)}`,
-    `prog=${shQuote(AWK_PROGRAM)}`,
-    ...LINUX_PATH_LINES,
-  ];
+function linuxVariableLines(spec: ScriptSpec): string[] {
+  return [...keyVariableLines(spec), `prog=${shQuote(AWK_PROGRAM)}`, ...LINUX_PATH_LINES];
 }
 
 /** The paths, the temporary files and the check files of the Linux script. */
@@ -409,16 +451,7 @@ export function linuxScript(input: {
   provisionerBlob: string;
   guardTest?: GuardTest;
 }): string {
-  checkTargetId(input.targetId);
-  const main = keyParts(input.mainPublicLine, MAIN_LINE_RE, input.targetId, "main key");
-  if (!BLOB_RE.test(input.provisionerBlob)) throw new Error("the provisioner key blob is not valid");
-  return scriptLines({
-    targetId: input.targetId,
-    main,
-    mainLine: input.mainPublicLine,
-    provisionerBlob: input.provisionerBlob,
-    guardTest: input.guardTest,
-  }).join("\n");
+  return scriptLines(scriptSpecOf(input)).join("\n");
 }
 
 /**
@@ -434,15 +467,14 @@ export function linuxInstallScript(input: {
   localSource: string;
   sources: string[];
 }): Script {
-  checkTargetId(input.targetId);
-  const provisioner = keyParts(input.provisionerPublicLine, PROVISIONER_LINE_RE, input.targetId, "provisioner key");
+  const provisioner = provisionerKeyOf(input.targetId, input.provisionerPublicLine);
   const text = linuxScript({
     targetId: input.targetId,
     mainPublicLine: input.mainPublicLine,
     provisionerBlob: provisioner.blob,
   });
   if (!ADDRESS_RE.test(input.localSource)) throw new Error("the source address is not valid");
-  if (!validSources(input.sources)) throw new Error("the source list is not valid");
+  checkSources(input.sources);
   const lines = [
     ...INSTALL_HEADER_LINES,
     ...linuxInstallVariableLines(input, text, provisioner),
@@ -464,9 +496,7 @@ function linuxInstallVariableLines(
   provisioner: KeyParts,
 ): string[] {
   return [
-    `body=${shQuote(text)}`,
-    `list=${shQuote(input.sources.join(","))}`,
-    `pub=${shQuote(input.provisionerPublicLine)}`,
+    ...installValueLines(text, input.sources, input.provisionerPublicLine),
     // `*`: every provisioner line of this target goes, also the line of an older key after a key replacement.
     "RC_BLOB='*'",
     `RC_COMMENT=${shQuote(provisioner.comment)}`,
@@ -581,8 +611,7 @@ const ROUTER_OPTIONS = DROPBEAR_OPTIONS;
 
 /** The provisioner line for Dropbear: the four `no-` flags and command, no `from=` (Dropbear refuses it). The script checks the source. */
 export function routerProvisionerLine(input: { publicLine: string; scriptPath: string }): string {
-  const id = PROVISIONER_LINE_RE.exec(input.publicLine)?.[3];
-  if (id === undefined || !HOST_ID_RE.test(id)) throw new Error("the provisioner key line is not valid");
+  checkProvisionerLine(input.publicLine);
   if (!SCRIPT_PATH_RE.test(input.scriptPath)) throw new Error("the script path is not valid");
   return `${ROUTER_OPTIONS},command="${input.scriptPath}" ${input.publicLine}`;
 }
@@ -768,17 +797,8 @@ function routerScriptLines(spec: RouterScriptSpec): string[] {
 }
 
 /** The values of the keys and of the source of `local` in the router script. */
-function routerVariableLines({ targetId, main, mainLine, provisionerBlob, localSource }: RouterScriptSpec): string[] {
-  return [
-    `id=${shQuote(targetId)}`,
-    `mainkey=${shQuote(mainLine)}`,
-    `mblob=${shQuote(main.blob)}`,
-    `mcomment=${shQuote(main.comment)}`,
-    `pblob=${shQuote(provisionerBlob)}`,
-    `pcomment=${shQuote(`claude-rc-provisioner:${targetId}`)}`,
-    `localsrc=${shQuote(localSource)}`,
-    `prog=${shQuote(AWK_PROGRAM)}`,
-  ];
+function routerVariableLines(spec: RouterScriptSpec): string[] {
+  return [...keyVariableLines(spec), `localsrc=${shQuote(spec.localSource)}`, `prog=${shQuote(AWK_PROGRAM)}`];
 }
 
 /** The check of the client address. */
@@ -878,19 +898,9 @@ export function routerScript(input: {
   root?: string;
   guardTest?: GuardTest;
 }): string {
-  checkTargetId(input.targetId);
-  const main = keyParts(input.mainPublicLine, MAIN_LINE_RE, input.targetId, "main key");
-  if (!BLOB_RE.test(input.provisionerBlob)) throw new Error("the provisioner key blob is not valid");
+  const spec = scriptSpecOf(input);
   checkRouterSource(input.localSource);
-  return routerScriptLines({
-    targetId: input.targetId,
-    main,
-    mainLine: input.mainPublicLine,
-    provisionerBlob: input.provisionerBlob,
-    localSource: input.localSource,
-    root: rootPrefix(input.root),
-    guardTest: input.guardTest,
-  }).join("\n");
+  return routerScriptLines({ ...spec, localSource: input.localSource, root: rootPrefix(input.root) }).join("\n");
 }
 
 /**
@@ -908,8 +918,7 @@ export function routerInstallScript(input: {
   sources: string[];
   root?: string;
 }): Script {
-  checkTargetId(input.targetId);
-  const provisioner = keyParts(input.provisionerPublicLine, PROVISIONER_LINE_RE, input.targetId, "provisioner key");
+  const provisioner = provisionerKeyOf(input.targetId, input.provisionerPublicLine);
   const main = keyParts(input.mainPublicLine, MAIN_LINE_RE, input.targetId, "main key");
   const root = rootPrefix(input.root);
   const text = routerScript({
@@ -919,7 +928,7 @@ export function routerInstallScript(input: {
     localSource: input.localSource,
     root: input.root,
   });
-  if (!validSources(input.sources)) throw new Error("the source list is not valid");
+  checkSources(input.sources);
   // The line with the real path, to check it here. The script builds the same line from `$self`.
   routerProvisionerLine({ publicLine: input.provisionerPublicLine, scriptPath: routerScriptPath(input.targetId) });
   const lines = [
@@ -952,9 +961,7 @@ function routerInstallVariableLines(
 
   return [
     `id=${shQuote(input.targetId)}`,
-    `body=${shQuote(text)}`,
-    `list=${shQuote(input.sources.join(","))}`,
-    `pub=${shQuote(input.provisionerPublicLine)}`,
+    ...installValueLines(text, input.sources, input.provisionerPublicLine),
     `mainkey=${shQuote(input.mainPublicLine)}`,
     `mblob=${shQuote(main.blob)}`,
     `mcomment=${shQuote(main.comment)}`,
