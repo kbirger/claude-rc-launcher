@@ -3,6 +3,7 @@
 export { publicKeyBlob, publicKeyLine } from "./agentproto";
 export { GrantAgent } from "./node/GrantAgent";
 export type { AgentTransport, ConnectionHandler, RawConnection } from "./node/GrantAgent";
+export type { GrantAgentFactory } from "./node/NodeGrantManager";
 export type { AccessResult, TargetSummary } from "./node/SshBroker";
 export { MANAGED_KEY_FILE } from "./constants";
 // The real runner of a maintenance grant. Only the wiring of a platform creates it.

@@ -2,8 +2,8 @@
 // point and the driver use them.
 import { readFileSync } from "node:fs";
 import { bunRunner, run, runAsync } from "../../shared/runner";
-import { SSH_SKILL, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
-import type { NodeSshOptions, SkillUser } from "../../ssh";
+import { GrantAgent, SSH_SKILL, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
+import type { GrantAgentFactory, NodeSshOptions, SkillUser } from "../../ssh";
 import { windowsClientLookup } from "./clients";
 import { readCommandLine } from "./commandline";
 import { definitionStatus } from "./definition";
@@ -24,6 +24,9 @@ import { WinProcessReader } from "./WinProcessReader";
 export function windowsProcessReader(): WinProcessReader {
   return new WinProcessReader({ snapshot: processSnapshot, commandLine: readCommandLine, ownerSid });
 }
+
+/** The agent of a grant on a named pipe of this machine. The grant platform gives the pipe as its transport. */
+export const pipeGrantAgent: GrantAgentFactory = (options) => new GrantAgent(options);
 
 const errorLog = (line: string): void => {
   console.error(line);
@@ -47,6 +50,7 @@ export function windowsSshParts(options: NodeSshOptions): WinSshParts {
     deploySkill: options.deploySkill ?? skillDeployer(options, log),
     runScript,
     log,
+    createAgent: pipeGrantAgent,
   };
 }
 

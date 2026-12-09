@@ -2,10 +2,19 @@ import type { IdentityFor } from "../../shared/asuser";
 import { HostPlatform } from "../../shared/HostPlatform";
 import type { UserDirectory } from "../../shared/users";
 import { SshBroker, accountRunAs, dropinSshdReads, serialSync, withSync } from "../../ssh";
-import type { NodeSsh, NodeSshOptions, ScriptRunner, SshManagedRoutes, SshNodeOptions, SshdDropin } from "../../ssh";
+import type {
+  GrantAgentFactory,
+  NodeSsh,
+  NodeSshOptions,
+  ScriptRunner,
+  SshManagedRoutes,
+  SshNodeOptions,
+  SshdDropin,
+} from "../../ssh";
 import { SudoBroker } from "../../sudo";
 import type { SudoNodeOptions } from "../../sudo";
 import { LinuxGrantPlatform } from "./LinuxGrantPlatform";
+import type { SshControlFactory } from "./LinuxSshControl";
 import { LinuxSshControls } from "./LinuxSshControls";
 import { SkillScheduler } from "./SkillScheduler";
 import { accountIdentity, removeGrantFiles } from "./ssh";
@@ -19,7 +28,7 @@ import { SshdReadCheck } from "./SshdReadCheck";
 /** The SSH parts of a Linux node. It always has the grant routes. */
 export type LinuxSshWiring = NodeSsh & { ssh: SshNodeOptions; sudo: SudoNodeOptions };
 
-/** The parts of the machine that the SSH wiring touches. wiring.ts gives the real ones. */
+/** The parts of the machine that the SSH wiring touches. wiring.ts gives those of this machine. */
 export interface LinuxSshParts {
   /** The top folder for SSH files. */
   dir: string;
@@ -32,6 +41,10 @@ export interface LinuxSshParts {
   deploySkill: NonNullable<NodeSshOptions["deploySkill"]>;
   skillText: () => string;
   runScript: ScriptRunner;
+  /** Makes the agent of a grant: a Unix socket in the folder of the instance. */
+  createAgent: GrantAgentFactory;
+  /** Makes the control socket of an instance. */
+  createControl: SshControlFactory;
 }
 
 /** The SSH wiring of a Linux node. SSH requests always work there, so `sshUsable` always resolves true. */
@@ -63,6 +76,7 @@ export class LinuxNodeSsh {
       broker: this.broker,
       sudoBroker: this.sudoBroker,
       log,
+      createControl: parts.createControl,
       ...this.chown(),
     });
     this.sshdCheck = new SshdReadCheck(sshd, isRoot, log);
@@ -105,6 +119,7 @@ export class LinuxNodeSsh {
       broker: this.broker,
       ...chown,
       grantPlatform: new LinuxGrantPlatform({ dir, resolveUser: (id) => this.controls.owners.get(id), ...chown }),
+      createAgent: this.parts.createAgent,
     };
   }
 

@@ -21,6 +21,7 @@ import {
 } from "../../../src/ssh/agentproto";
 import { unsupportedSshApi } from "../../../src/ssh/api/node";
 import { FrameReader } from "../../../src/ssh/FrameReader";
+import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
 import { grantConfig, knownHostsLine } from "../../../src/ssh/node/grantconfig";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
@@ -145,6 +146,9 @@ function linuxPlatform(options: Extra, folder = dir): LinuxGrantPlatform {
   });
 }
 
+/** The agents of the grants listen in the temp folder of the test. */
+const createAgent: SshNodeOptions["createAgent"] = (options) => new GrantAgent(options);
+
 function build(): void {
   app = testNodeApp({
     sshUsable,
@@ -152,7 +156,7 @@ function build(): void {
     instances,
     auth,
     events: new NodeStreamState(events),
-    ssh: { dir, events, broker, signTimeoutMs: 300, grantPlatform: linuxPlatform(extra), ...extra },
+    ssh: { dir, events, broker, signTimeoutMs: 300, grantPlatform: linuxPlatform(extra), createAgent, ...extra },
   });
 }
 
@@ -501,7 +505,7 @@ describe("ssh node routes: validation", () => {
       cfg,
       instances,
       auth,
-      ssh: { dir: longDir, events, broker, grantPlatform: linuxPlatform({}, longDir) },
+      ssh: { dir: longDir, events, broker, grantPlatform: linuxPlatform({}, longDir), createAgent },
     });
     const refused = await call("POST", "/grants", grantBody());
     expect(refused.status).toBe(400);
@@ -568,7 +572,7 @@ describe("ssh node routes: validation", () => {
 
 describe("sshNodeApi alone", () => {
   test("the router is usable without testNodeApp", async () => {
-    const router = sshGrantRouter({ dir, events, broker, grantPlatform: linuxPlatform({}) });
+    const router = sshGrantRouter({ dir, events, broker, grantPlatform: linuxPlatform({}), createAgent });
     const response = await router.request("/status");
     expect(response.status).toBe(200);
   });

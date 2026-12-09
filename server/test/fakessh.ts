@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LinuxNodeSsh } from "../src/platform/linux/LinuxNodeSsh";
 import type { LinuxSshParts, LinuxSshWiring } from "../src/platform/linux/LinuxNodeSsh";
+import { LinuxSshControl } from "../src/platform/linux/LinuxSshControl";
 import type { UserDirectory } from "../src/shared/users";
-import { SSH_SKILL } from "../src/ssh";
+import { GrantAgent, SSH_SKILL } from "../src/ssh";
 import type { NodeSshOptions } from "../src/ssh";
 
 const noUsers: UserDirectory = {
@@ -25,6 +26,9 @@ function fakeParts(options: NodeSshOptions): LinuxSshParts {
     deploySkill: options.deploySkill ?? (() => Promise.resolve("unchanged" as const)),
     skillText: options.skillContent ?? (() => SSH_SKILL),
     runScript: () => Promise.reject(new Error("a test runs no provision script")),
+    // The sockets of the agents and the controls go into `dir`, which is under the temp folder.
+    createAgent: (agentOptions) => new GrantAgent(agentOptions),
+    createControl: (controlOptions) => new LinuxSshControl(controlOptions),
   };
 }
 

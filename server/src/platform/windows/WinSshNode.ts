@@ -121,6 +121,7 @@ export class WinSshNode {
         agentTransport: (grantId) => this.transports.agent(grantId),
         runIcacls: this.parts.icacls,
       }),
+      createAgent: this.parts.createAgent,
     };
   }
 

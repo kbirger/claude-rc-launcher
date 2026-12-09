@@ -1,6 +1,13 @@
 import { HostPlatform } from "../../shared/HostPlatform";
 import { accountRunAs } from "../../ssh";
-import type { AgentTransport, NodeSsh, NodeSshOptions, ScriptRunner, SshManagedRoutes } from "../../ssh";
+import type {
+  AgentTransport,
+  GrantAgentFactory,
+  NodeSsh,
+  NodeSshOptions,
+  ScriptRunner,
+  SshManagedRoutes,
+} from "../../ssh";
 import type { SshClientCheck } from "./sshclient";
 import type { RunIcacls } from "./sshfiles";
 import type { WinSshBridge } from "./WinSshBridge";
@@ -18,7 +25,7 @@ export interface WindowsSshOptions extends NodeSshOptions {
   winEnabled?: boolean;
 }
 
-/** The parts of the machine that the SSH wiring touches. wiring.ts gives the real ones. */
+/** The parts of the machine that the SSH wiring touches. wiring.ts gives those of this machine. */
 export interface WinSshParts {
   checkClient: () => Promise<SshClientCheck>;
   /** The SID of the service user. */
@@ -30,6 +37,8 @@ export interface WinSshParts {
   runScript: ScriptRunner;
   /** One line for each failure. */
   log: (line: string) => void;
+  /** Makes the agent of a grant, on the pipe that `transports` gives. */
+  createAgent: GrantAgentFactory;
 }
 
 export { CLIENT_CACHE_MS };

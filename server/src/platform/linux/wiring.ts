@@ -3,13 +3,15 @@
 import type { Config } from "../../config";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
-import { SSH_SKILL, SshdDropin, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
-import type { NodeSshFactory, NodeSshOptions, SkillUser } from "../../ssh";
+import { GrantAgent, SSH_SKILL, SshdDropin, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
+import type { GrantAgentFactory, NodeSshFactory, NodeSshOptions, SkillUser } from "../../ssh";
 import { ElevateInstaller, SUDO_SKILL, SUDO_SKILL_DIR } from "../../sudo";
 import { LinuxElevateMachine, spawnElevateTool } from "./LinuxElevateMachine";
 import { LinuxNodeSsh } from "./LinuxNodeSsh";
 import type { LinuxSshParts } from "./LinuxNodeSsh";
 import { LinuxProcessReader } from "./LinuxProcessReader";
+import { LinuxSshControl } from "./LinuxSshControl";
+import type { SshControlFactory } from "./LinuxSshControl";
 import { LinuxSshdMachine, spawnSshdTool } from "./LinuxSshdMachine";
 import type { LinuxMachine } from "./machine";
 import { procMemoryReads } from "./memory";
@@ -27,6 +29,12 @@ export function linuxProcessReader(): LinuxProcessReader {
 export function linuxSshdDropin(command?: string): SshdDropin {
   return new SshdDropin(new LinuxSshdMachine({ run: spawnSshdTool }), command === undefined ? {} : { command });
 }
+
+/** The agent of a grant on a Unix socket of this machine. */
+export const unixGrantAgent: GrantAgentFactory = (options) => new GrantAgent(options);
+
+/** The control socket of an instance, a Unix socket of this machine. */
+export const unixSshControl: SshControlFactory = (options) => new LinuxSshControl(options);
 
 /** The installer of the sudo helper on this machine. */
 export function linuxElevateInstaller(): ElevateInstaller {
@@ -67,6 +75,8 @@ export function linuxSshParts(options: NodeSshOptions): LinuxSshParts {
     deploySkill: options.deploySkill ?? skillDeployer(log, skillText),
     skillText,
     runScript,
+    createAgent: unixGrantAgent,
+    createControl: unixSshControl,
   };
 }
 

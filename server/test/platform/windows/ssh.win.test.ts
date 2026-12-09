@@ -18,6 +18,7 @@ import { runIcacls } from "../../../src/platform/windows/sshfiles";
 import { WinSshBridge } from "../../../src/platform/windows/WinSshBridge";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { ScriptRunner } from "../../../src/ssh/node/commands";
+import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { newNodeBus, onNodeEvent } from "../../nodebus";
@@ -127,6 +128,8 @@ function winParts(overrides: Partial<WinSshParts> = {}): WinSshParts {
     deploySkill: () => Promise.resolve("unchanged"),
     runScript: () => Promise.reject(new Error("a test runs no provision script")),
     log: () => {},
+    // The agent listens on the transport of `transports`: busy pipes, unless the test gives real ones.
+    createAgent: (options) => new GrantAgent(options),
     ...overrides,
   };
 }
