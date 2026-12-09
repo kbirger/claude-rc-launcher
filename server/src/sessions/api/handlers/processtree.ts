@@ -9,6 +9,8 @@ import type { Timers } from "../../../shared/timers";
 import { TimersScheduler, realScheduler } from "../../../shared/TimersScheduler";
 import type { ProcessTreeHub, TreeKey } from "../../ProcessTreeHub";
 import { SESSION_ID } from "../../transcript";
+import type { ProcessTreeStreamEvents } from "#contracts/processTrees";
+import type { StreamMessage } from "#contracts/stream";
 
 const INSTANCE_ID = /^[0-9a-f]{12}$/;
 
@@ -34,7 +36,9 @@ function badIdOf({ host, instance, session }: TreeKey): string | undefined {
 
 /** The updates of the tree of one key, each as a `tree` message. The end of the subscription releases the watch. */
 function treeSource(trees: ProcessTreeRouteOptions["trees"], key: TreeKey): Observable<SseMessage> {
-  return trees.watch(key).pipe(map((update): SseMessage => ({ event: "tree", data: update })));
+  return trees
+    .watch(key)
+    .pipe(map((update): StreamMessage<ProcessTreeStreamEvents> => ({ event: "tree", data: update })));
 }
 
 export function processTreeRoute(options: ProcessTreeRouteOptions) {
