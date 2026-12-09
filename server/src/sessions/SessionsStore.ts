@@ -1,23 +1,17 @@
 /*
  * The hub copy of the session lists. Each node sends its list on the node stream, and the hub's own index gives the
  * list of `local`. The hub bus carries both as `node.sessions` (see `listen`). The store keeps the latest list of each
- * host and combines it with presence: it is the one place that says what status a host has in `GET /api/sessions`. The
- * hub sorts nothing.
+ * host and combines it with presence (see HostListStore): it is the one place that says what status a host has in
+ * `GET /api/sessions`. The hub sorts nothing.
  */
-import type { HubBus } from "../hosts";
-import type { Presence } from "../shared/presence";
+import { HostListStore } from "../hosts";
+import type { EmptyHost, HostListStoreOptions, HostName, HostStoreChange, HubBus } from "../hosts";
 import type { HostList } from "./hostlist";
 import type { SessionsPayload } from "./SessionIndex";
 import type { AllSessions, HostPart, SessionRow } from "#contracts/sessions";
 
 export type { HostPart };
-export type StoreChange = { type: "host"; part: HostPart } | { type: "reset" };
-
-interface PresenceSource {
-  list(): Presence[];
-}
-
-const LOCAL = "local";
+export type StoreChange = HostStoreChange<HostPart>;
 
 /** The watcher checks the shape of a list, not of its items. A row the hub cannot show is dropped here. */
 const isRow = (value: unknown): value is SessionRow => {
@@ -26,58 +20,28 @@ const isRow = (value: unknown): value is SessionRow => {
   return typeof id === "string" && typeof instance === "object" && instance !== null;
 };
 
-/**
- * The part of a host that is not online, or undefined. `local` has no presence. A host without an entry counts as
- * online: the first second after a hub start, or a host just added.
- */
-function downPart(host: { id: string; name: string }, presence: Presence[]): HostPart | undefined {
-  const item = host.id === LOCAL ? undefined : presence.find((entry) => entry.host === host.id);
-  if (!item || item.status === "online") return undefined;
-  return {
-    host: { ...host, status: item.status === "error" ? "error" : "offline", error: item.reason ?? item.status },
-    rows: [],
-  };
-}
-
-export class SessionsStore {
-  private readonly lists = new Map<string, SessionsPayload>();
-  private stopped = false;
-  private readonly offs: (() => void)[] = [];
-
-  /** Reads no presence here: the hub builds the store before the watcher that fills presence exists. */
+export class SessionsStore extends HostListStore<SessionsPayload, HostPart> {
   constructor(
-    private readonly o: {
-      localName: string;
+    options: Omit<HostListStoreOptions, "registry" | "bus"> & {
       registry: Pick<HostList, "list" | "get">;
-      presence: PresenceSource;
       /** Gives the changes of the registry and of the presence. */
       bus: Pick<HubBus, "subscribe" | "publish">;
     },
   ) {
-    this.offs.push(
-      // Added, removed or renamed: a new snapshot carries the new list of hosts and their names.
-      o.bus.subscribe("hosts.changed", (change) => {
-        if (change.type === "removed") this.lists.delete(change.id);
-        this.emit({ type: "reset" });
-      }),
-      o.bus.subscribe("host.presence", (item) => {
-        if (item.host === LOCAL || !o.registry.get(item.host)) return;
-        this.emitHost(item.host, item);
-      }),
-    );
+    super(options, (change) => {
+      options.bus.publish("sessions.change", change);
+    });
   }
 
   /** Keeps the newest list of `host`. A list of a host that is not local and not in the registry is dropped. */
   set(host: string, payload: SessionsPayload): void {
-    if (host !== LOCAL && !this.o.registry.get(host)) return;
     const sessions = Array.isArray(payload.sessions) ? payload.sessions.filter(isRow) : [];
-    this.lists.set(host, {
+    this.keep(host, {
       scannedAt: payload.scannedAt,
       available: payload.available,
       sessions,
       ...(payload.truncated === true ? { truncated: true } : {}),
     });
-    this.emitHost(host);
   }
 
   /** Takes the list of each host from `node.sessions`. The result ends the subscription. */
@@ -89,40 +53,20 @@ export class SessionsStore {
 
   /** The local node first, then the hosts in registry order. */
   answer(): AllSessions {
-    const presence = this.o.presence.list();
-    const parts = [
-      this.partOf({ id: LOCAL, name: this.o.localName }, presence),
-      ...this.o.registry.list().map((entry) => this.partOf({ id: entry.host.id, name: entry.host.name }, presence)),
-    ];
+    const parts = this.parts();
     return { sessions: parts.flatMap((part) => part.rows), hosts: parts.map((part) => part.host) };
   }
 
   /** False only when the last list of `host` says the node has no session files. */
   available(host: string): boolean {
-    return this.lists.get(host)?.available !== false;
+    return this.listOf(host)?.available !== false;
   }
 
-  stop(): void {
-    for (const off of this.offs.splice(0)) off();
-    this.stopped = true;
+  protected override emptyPart(host: EmptyHost): HostPart {
+    return { host, rows: [] };
   }
 
-  /** `p` is the presence that caused the change, so the part does not depend on when the watcher updates its list. */
-  private emitHost(id: string, item?: Presence): void {
-    const name = id === LOCAL ? this.o.localName : this.o.registry.get(id)?.host.name;
-    if (name === undefined) return;
-    this.emit({ type: "host", part: this.partOf({ id, name }, item ? [item] : this.o.presence.list()) });
-  }
-
-  private emit(change: StoreChange): void {
-    if (!this.stopped) this.o.bus.publish("sessions.change", change);
-  }
-
-  private partOf(host: { id: string; name: string }, presence: Presence[]): HostPart {
-    const down = downPart(host, presence);
-    if (down) return down;
-    const list = this.lists.get(host.id);
-    if (!list) return { host: { ...host, status: "loading" }, rows: [] };
+  protected override listPart(host: HostName, list: SessionsPayload): HostPart {
     if (!list.available) return { host: { ...host, status: "unavailable" }, rows: [] };
     return {
       host: { ...host, status: "ok", scannedAt: list.scannedAt, ...(list.truncated ? { truncated: true } : {}) },

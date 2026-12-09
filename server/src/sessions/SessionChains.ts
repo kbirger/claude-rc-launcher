@@ -1,7 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { claudeUrlOf } from "./claudeurl";
-import { isRecord, SESSION_ID } from "./transcript";
+import { JsonStateFile } from "./JsonStateFile";
+import { SESSION_ID } from "./transcript";
 
 // Session chains. `/clear` starts a new transcript with a new session id, but the process keeps its Remote Control
 // connection (`bridgeSessionId`). The transcripts do not name their predecessor, so this store remembers, for each
@@ -11,7 +10,6 @@ import { isRecord, SESSION_ID } from "./transcript";
 
 const MAX_BRIDGES = 1000;
 const MAX_IDS = 100;
-const MAX_BYTES = 1024 * 1024;
 const MAX_BRIDGE_LEN = 256;
 
 type Data = Map<string, string[]>;
@@ -28,28 +26,19 @@ export class SessionChains {
   /** Session id to bridge id, built from `data` when `bridgeOf` needs it. Every change of `data` drops it. */
   private bridges?: Map<string, string>;
   private loaded?: Promise<void>;
-  private writing: Promise<void> = Promise.resolve();
+  private readonly store: JsonStateFile;
 
   /** Without `file` the store lives in memory only. */
-  constructor(private readonly file?: string) {}
-
-  private load(): Promise<void> {
-    this.loaded ??= this.loadFile();
-    return this.loaded;
+  constructor(file?: string) {
+    this.store = new JsonStateFile(file);
   }
 
   /** Reads the file once. A file that is missing, too big or not valid is empty. */
-  private async loadFile(): Promise<void> {
-    if (!this.file) return;
-
-    try {
-      const text = await readFile(this.file, "utf8");
-      if (text.length > MAX_BYTES) return;
-      const parsed: unknown = JSON.parse(text);
-      if (isRecord(parsed)) this.take(parsed);
-    } catch {
-      // missing or not valid: start empty
-    }
+  private load(): Promise<void> {
+    this.loaded ??= this.store.read().then((parsed) => {
+      this.take(parsed ?? {});
+    });
+    return this.loaded;
   }
 
   private take(parsed: Record<string, unknown>): void {
@@ -157,19 +146,6 @@ export class SessionChains {
   }
 
   private save(): Promise<void> {
-    const file = this.file;
-    if (!file) return Promise.resolve();
-    const text = JSON.stringify(Object.fromEntries(this.data));
-    this.writing = this.writing.then(async () => {
-      try {
-        await mkdir(dirname(file), { recursive: true });
-        const tmp = `${file}.tmp`;
-        await writeFile(tmp, text, { mode: 0o600 });
-        await rename(tmp, file);
-      } catch {
-        // The store still works in memory.
-      }
-    });
-    return this.writing;
+    return this.store.write(Object.fromEntries(this.data));
   }
 }

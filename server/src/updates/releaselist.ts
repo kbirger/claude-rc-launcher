@@ -1,5 +1,6 @@
 import { compareVersions, isKnownVersion, isStale, isTestBuild, normalizeVersion, releaseOf } from "../shared/versions";
 import { fetchGithubJson, releaseApiUrl } from "./githubjson";
+import { TimedCache } from "./TimedCache";
 
 export interface ReleaseNote {
   version: string;
@@ -26,8 +27,6 @@ export interface ReleaseNotes {
   manualHub: boolean;
   manualNode: boolean;
 }
-
-const DEFAULT_TTL_MS = 300_000;
 
 // The headings that cliff.toml writes. Only a whole line counts, so a commit subject cannot set a flag.
 const BREAKING_HEADING = /^### Breaking changes[ \t]*\r?$/m;
@@ -142,14 +141,6 @@ async function loadReleases(fetchFn: typeof fetch): Promise<ReleaseNote[]> {
     .sort((releaseNote, right) => compareVersions(right.version, releaseNote.version));
 }
 
-function reportError(onError: ((message: string) => void) | undefined, error: unknown): void {
-  try {
-    onError?.(error instanceof Error ? error.message : String(error));
-  } catch {
-    // a broken logger must not change the answer
-  }
-}
-
 /** The range of `between`: the release that the notes start above, the release that they end at, and a check of a version. */
 interface Range {
   fromRelease: string;
@@ -209,51 +200,19 @@ export function createReleaseList(options: {
   onError?: (message: string) => void;
 }) {
   const now = options.now ?? Date.now;
-  const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
-  const failBackoffMs = options.failBackoffMs ?? 60_000;
-  let cached: { list: ReleaseNote[]; at: number } | undefined;
-  let failedAt: number | undefined;
-  let inflight: Promise<ReleaseNote[] | undefined> | undefined;
+  const cache = new TimedCache<ReleaseNote[]>({ ...options, load: () => loadReleases(options.fetch) });
   let forcedAt: number | undefined;
 
-  const backoffOver = (since: number | undefined) => since === undefined || now() - since >= failBackoffMs;
-
-  async function load(): Promise<ReleaseNote[]> {
-    const list = await loadReleases(options.fetch);
-    cached = { list, at: now() };
-    failedAt = undefined;
-    return list;
-  }
-
-  async function refresh(): Promise<ReleaseNote[] | undefined> {
-    try {
-      return await load();
-    } catch (error) {
-      failedAt = now();
-      reportError(options.onError, error);
-      return cached?.list;
-    } finally {
-      inflight = undefined;
-    }
-  }
-
-  function list(): Promise<ReleaseNote[] | undefined> {
-    if (cached && now() - cached.at < ttlMs) return Promise.resolve(cached.list);
-    if (inflight) return inflight;
-    if (failedAt !== undefined && now() - failedAt < failBackoffMs) return Promise.resolve(cached?.list);
-    return (inflight = refresh());
-  }
-
-  const forcedReadAllowed = () => backoffOver(forcedAt) && backoffOver(failedAt);
+  const forcedReadAllowed = () => !cache.isRecent(forcedAt) && !cache.inFailureBackoff();
 
   // The list, read again once when it is older than `toRelease` (a node updated right after a publish), but not more
   // often than the failure backoff: a `to` that GitHub never lists must not cost a call for every request.
   async function listReaching(toRelease: string): Promise<ReleaseNote[] | undefined> {
-    const before = cached?.at;
-    const all = await list();
-    if (!isBehind(all, toRelease) || cached?.at !== before || !forcedReadAllowed()) return all;
+    const before = cache.loadedAt();
+    const all = await cache.get();
+    if (!isBehind(all, toRelease) || cache.loadedAt() !== before || !forcedReadAllowed()) return all;
     forcedAt = now();
-    return await (inflight ?? (inflight = refresh()));
+    return await cache.refresh();
   }
 
   return {
