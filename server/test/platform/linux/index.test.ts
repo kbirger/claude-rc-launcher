@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../../../src/config/parse";
-import { linuxDriver, realLinuxMachine } from "../../../src/platform/linux";
+import { linuxDriver, linuxMachine } from "../../../src/platform/linux";
 import type { LinuxMachine } from "../../../src/platform/linux";
-import { realLinuxSshParts } from "../../../src/platform/linux/wiring";
+import { linuxSshParts } from "../../../src/platform/linux/wiring";
 import { HostPlatform } from "../../../src/shared/HostPlatform";
 import type { Runner } from "../../../src/shared/runner";
 import type { NodeSshOptions } from "../../../src/ssh";
@@ -23,26 +23,26 @@ const cfg = {
   unitDir: "/tmp/none",
 } as unknown as Config;
 
-describe("realLinuxSshParts", () => {
+describe("linuxSshParts", () => {
   const options = (extra: Partial<NodeSshOptions>) =>
     ({ cfg: { scope: "user" } as Config, events: newNodeBus(), ...extra }) as NodeSshOptions;
 
   test("without values it gives the live folder of the machine", () => {
-    expect(realLinuxSshParts(options({})).dir).toBe("/run/claude-rc-ssh");
+    expect(linuxSshParts(options({})).dir).toBe("/run/claude-rc-ssh");
   });
 
   test("a given folder and deployer win", () => {
     const deploySkill = () => Promise.resolve("unchanged" as const);
-    const parts = realLinuxSshParts(options({ dir: "/tmp/other", deploySkill }));
+    const parts = linuxSshParts(options({ dir: "/tmp/other", deploySkill }));
     expect(parts.dir).toBe("/tmp/other");
     expect(parts.deploySkill).toBe(deploySkill);
   });
 });
 
-describe("realLinuxMachine", () => {
+describe("linuxMachine", () => {
   test("creating it reads no file and starts no process, and it gives the given host", () => {
     const host = HostPlatform.of("darwin");
-    expect(realLinuxMachine(cfg, host).host).toBe(host);
+    expect(linuxMachine(cfg, host).host).toBe(host);
   });
 });
 

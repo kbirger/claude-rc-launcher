@@ -7,8 +7,8 @@ import type { NodeSshFactory, SshRunner } from "../../ssh";
 import type { UpdateEnv } from "./update";
 
 /**
- * The parts of a Linux machine that `linuxDriver` builds on. `realLinuxMachine` in wiring.ts gives the real ones, and
- * a test gives fake ones, so that the driver itself creates nothing that reaches the machine.
+ * The parts of a Linux machine that `linuxDriver` builds on. `linuxMachine` in wiring.ts gives them, so that the driver
+ * itself creates nothing that reaches the machine.
  */
 export interface LinuxMachine {
   /** Decides the background sessions: a host without procfs, such as macOS, has none. */

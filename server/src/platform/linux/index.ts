@@ -17,7 +17,7 @@ export { LINUX_CONFIG_DEFAULTS } from "./config";
 export { elevateMain } from "./elevatecommand";
 export type { LinuxMachine } from "./machine";
 export { sshdDropinMain } from "./sshdcommand";
-export { realElevateInstaller, realLinuxMachine, realSshdDropin } from "./wiring";
+export { linuxElevateInstaller, linuxMachine, linuxSshdDropin } from "./wiring";
 
 /**
  * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring, on the parts of

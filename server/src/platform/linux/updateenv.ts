@@ -117,7 +117,7 @@ export function realBlueprintIo(): BlueprintIo {
  * The real machine for the service updater. The service runs as root, so commands run without sudo. The watchdog
  * runs in a transient systemd unit, which is not part of the service and so survives its restart.
  */
-export function realUpdateEnv(
+export function linuxUpdateEnv(
   cfg: Pick<Config, "serviceHome" | "scope"> & Partial<Pick<Config, "authentik">>,
   fs: RegistryFs = {},
 ): UpdateEnv {

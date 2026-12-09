@@ -9,8 +9,8 @@ import type { WinUpdateEnv } from "./update";
 import type { WinDeps } from "./WinInstances";
 
 /**
- * The parts of a Windows machine that `windowsDriver` builds on. `realWindowsMachine` in wiring.ts gives the real
- * ones, so that the driver itself creates nothing that reaches the machine.
+ * The parts of a Windows machine that `windowsDriver` builds on. `windowsMachine` in wiring.ts gives them, so that the
+ * driver itself creates nothing that reaches the machine.
  */
 export interface WindowsMachine {
   /** Whether the service account is an administrator. It reads the token of the process. */

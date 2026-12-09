@@ -19,7 +19,7 @@ export type { WinInstances } from "./WinInstances";
 export { windowsDataDir, WINDOWS_CONFIG_DEFAULTS } from "./config";
 export type { WindowsMachine } from "./machine";
 export { confirmPendingUpdate, UPDATE_EXIT_CODE } from "./update";
-export { realWindowsMachine } from "./wiring";
+export { windowsMachine } from "./wiring";
 
 /** What the instance backend gets from the driver, besides the configuration. */
 interface InstanceWiring {

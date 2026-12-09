@@ -255,7 +255,7 @@ export class WinInstances implements Instances {
 
   constructor(
     private o: WinInstanceOptions,
-    /** The parts that reach the machine are required: `realWindowsMachine` in wiring.ts gives the real ones. */
+    /** The parts that reach the machine are required: `windowsMachine` in wiring.ts gives them. */
     deps: Partial<WinDeps> & Pick<WinDeps, "spawn" | "killTree" | "snapshot" | "trust">,
   ) {
     this.deps = {

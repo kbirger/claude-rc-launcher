@@ -67,8 +67,8 @@ const TIMER_WITHOUT_SCHEDULER = {
   message: "Pass a scheduler: realScheduler from shared/TimersScheduler.ts, or one that the caller gives.",
 };
 
-// The builders of real parts and the real runners. A test that imports one can reach the machine, so tests use
-// testDriver and fake parts. REAL_MACHINE_IMPORT_CALL refuses an import() call of the same modules, because an import()
+// The builders of the parts of the machine and the runners of commands. A test that imports one can reach the
+// machine, so tests use testDriver and fake parts. REAL_MACHINE_IMPORT_CALL refuses an import() call of the same modules, because an import()
 // call names no import, so the rule cannot check the names.
 const REAL_MACHINE = {
   group: [
@@ -90,12 +90,13 @@ const REAL_MACHINE = {
     "linuxDriver",
     "windowsDriver",
     "createLinuxSsh",
-    "realLinuxSshParts",
-    "realWindowsSshParts",
-    "realLinuxProcessReader",
-    "realWinProcessReader",
-    "realSshdDropin",
-    "realElevateInstaller",
+    "linuxSshParts",
+    "windowsSshParts",
+    "linuxProcessReader",
+    "windowsProcessReader",
+    "linuxSshdDropin",
+    "clientSshdDropin",
+    "linuxElevateInstaller",
     "spawnSshdTool",
     "spawnElevateTool",
     "runScript",
@@ -106,12 +107,12 @@ const REAL_MACHINE = {
     "runIcacls",
     "sshPipes",
     "checkSshClientHere",
-    "realLinuxMachine",
-    "realWindowsMachine",
+    "linuxMachine",
+    "windowsMachine",
     "createMaintenanceSsh",
     "realFolderIo",
     "realIo",
-    "realWinUpdateEnv",
+    "windowsUpdateEnv",
     "defaultSudoDeps",
   ],
   message: "This reaches the real machine. Use testDriver and fake parts.",

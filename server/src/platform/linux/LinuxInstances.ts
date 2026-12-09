@@ -48,8 +48,8 @@ interface Target {
 }
 
 /**
- * The parts of the machine. `users`, `trust` and `isRoot` are required: `realLinuxMachine` in wiring.ts gives the
- * real ones. Each other missing part is the plain default.
+ * The parts of the machine. `users`, `trust` and `isRoot` are required: `linuxMachine` in wiring.ts gives them. Each
+ * other part has a plain fallback.
  */
 export interface LinuxInstancesDeps {
   users: UserDirectory;
@@ -73,7 +73,7 @@ function userSwitchDeps(cfg: Config, deps: LinuxInstancesDeps) {
   };
 }
 
-/** The deps with the real part for each one that is missing. */
+/** The deps, with the plain fallback for each optional one that is missing. */
 function resolveDeps(cfg: Config, deps: LinuxInstancesDeps) {
   return {
     now: deps.now ?? Date.now,

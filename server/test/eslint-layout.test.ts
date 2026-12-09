@@ -622,8 +622,8 @@ describe("tests and the real machine builders", () => {
     const imports = [
       'import { linuxDriver } from "../src/platform/linux";',
       'import { windowsDriver } from "../src/platform/windows";',
-      'import { createLinuxSsh, realLinuxSshParts } from "../src/platform/linux/wiring";',
-      'import { realWindowsSshParts } from "../src/platform/windows/wiring";',
+      'import { createLinuxSsh, linuxSshParts } from "../src/platform/linux/wiring";',
+      'import { windowsSshParts } from "../src/platform/windows/wiring";',
       'import { spawnSshdTool } from "../src/platform/linux/LinuxSshdMachine";',
       'import { runScript } from "../src/ssh";',
       'import { bunLoginSpawner } from "../src/instances/ghlogin";',
@@ -632,11 +632,11 @@ describe("tests and the real machine builders", () => {
       'import { runIcacls } from "../src/platform/windows/sshfiles";',
       'import { checkSshClientHere } from "../src/platform/windows/sshclient";',
       'import { createMaintenanceSsh } from "../src/ssh";',
-      'import { realLinuxMachine } from "../src/platform/linux";',
-      'import { realWindowsMachine } from "../src/platform/windows";',
+      'import { linuxMachine } from "../src/platform/linux";',
+      'import { windowsMachine } from "../src/platform/windows";',
       'import { realFolderIo } from "../src/authentik/blueprintfolder";',
       'import { realIo } from "../src/authentik/prompt";',
-      'import { realWinUpdateEnv } from "../src/platform/windows/update";',
+      'import { windowsUpdateEnv } from "../src/platform/windows/update";',
     ];
 
     for (const code of imports) expect([code, await restricted(TEST_FILE, code)]).toEqual([code, true]);
@@ -644,7 +644,7 @@ describe("tests and the real machine builders", () => {
 
   test("a client test cannot import the real environment", async () => {
     expect(await restricted("cli/test/main.test.ts", 'import { defaultEnv } from "../src/index";')).toBe(true);
-    expect(await restricted("cli/test/main.test.ts", 'import { realSshdDropin } from "../src/wiring";')).toBe(true);
+    expect(await restricted("cli/test/main.test.ts", 'import { clientSshdDropin } from "../src/wiring";')).toBe(true);
     expect(await restricted("cli/test/main.test.ts", 'import { defaultSudoDeps } from "../src/sudocmd";')).toBe(true);
   });
 

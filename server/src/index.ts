@@ -9,9 +9,9 @@ import {
   elevateMain,
   LINUX_CONFIG_DEFAULTS,
   linuxDriver,
-  realElevateInstaller,
-  realLinuxMachine,
-  realSshdDropin,
+  linuxElevateInstaller,
+  linuxMachine,
+  linuxSshdDropin,
   sshdDropinMain,
 } from "./platform/linux";
 import { runNudgeSend } from "./sessions/nudge";
@@ -41,11 +41,11 @@ if (process.argv[2] === "authentik-setup") {
 }
 
 if (process.argv[2] === "sshd-dropin") {
-  exitWith(await sshdDropinMain(process.argv[3], { dropin: realSshdDropin("claude-rc-launcher sshd-dropin") }));
+  exitWith(await sshdDropinMain(process.argv[3], { dropin: linuxSshdDropin("claude-rc-launcher sshd-dropin") }));
 }
 
 if (process.argv[2] === "elevate") {
-  exitWith(await elevateMain(process.argv.slice(3), { installer: realElevateInstaller() }));
+  exitWith(await elevateMain(process.argv.slice(3), { installer: linuxElevateInstaller() }));
 }
 
 let cfg: Config;
@@ -67,7 +67,7 @@ try {
 let running: { stop(): void };
 
 try {
-  const driver = linuxDriver(cfg, realLinuxMachine(cfg));
+  const driver = linuxDriver(cfg, linuxMachine(cfg));
   running = cfg.mode === "node" ? await startNode(cfg, { driver }) : await startHub(cfg, { driver });
 } catch (caught) {
   console.error(`startup failed: ${(caught as Error).message}`);
