@@ -8,7 +8,7 @@ import { bunRunner } from "../../../src/shared/runner";
 import type { Runner } from "../../../src/shared/runner";
 import { SSH_SKILL, ensureSkill } from "../../../src/ssh/node/skill";
 import type { SkillUser } from "../../../src/ssh/node/skill";
-import { SUDO_SKILL } from "../../../src/sudo/node/skill";
+import { SUDO_SKILL, sudoSkill } from "../../../src/sudo/node/skill";
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
 const HUB = "server/src/sudo/hub/SudoService.ts";
@@ -93,6 +93,86 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
 };
 
+const WIN_CONTROL = "server/src/platform/windows/WinSshControl.ts";
+const WIN_NODE = "server/src/platform/windows/WinSshNode.ts";
+const WIN_CLI = "cli/src/winelevate.ts";
+const RUN_STEP = "elevate/runwin_windows.go";
+
+/** The rows that only the Linux text has: the socket, sudo itself, --runas and --script. */
+const LINUX_ONLY_ROWS = new Set([
+  "cannot reach the SSH control socket <path>: <error>",
+  "this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>",
+  "claude-rc-elevate: program: <path> can be written by a user other than root (...)",
+  "cannot read the script <file>: ...",
+  "claude-rc-elevate: ticket: ...",
+  "sudo: a password is required",
+]);
+
+/** The rows of the Windows text, with the sources on Windows. A shared row keeps its sources unless it is named here. */
+const WINDOWS_MESSAGE_SOURCES: Record<string, [string, string][]> = {
+  ...Object.fromEntries(Object.entries(MESSAGE_SOURCES).filter(([row]) => !LINUX_ONLY_ROWS.has(row))),
+  "cannot reach the SSH control pipe <path>: <error>": [[CLI_SOCKET, "`cannot reach the SSH control pipe ${"]],
+  "sudo requests are off for this instance": [[WIN_CONTROL, '"sudo requests are off for this instance"']],
+  "sudo requests are not set up on this node": [
+    [CLI, '"sudo requests are not set up on this node"'],
+    [WIN_CLI, '"sudo requests are not set up on this node"'],
+  ],
+  "the instance stopped sudo requests": [
+    [WIN_NODE, '"the instance stopped sudo requests"'],
+    [HUB, '"the instance stopped sudo requests"'],
+  ],
+  "claude-rc-elevate: program not found: <name>": [
+    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/cmdline_windows.go", '"program not found: %s"'],
+  ],
+  "claude-rc-elevate: a batch file cannot run directly: name cmd.exe and pass the file with /c": [
+    ["elevate/cmdline_windows.go", '"a batch file cannot run directly: name cmd.exe and pass the file with /c"'],
+  ],
+  "claude-rc-elevate: only .exe programs can run: <name>": [
+    ["elevate/cmdline_windows.go", '"only .exe programs can run: %s"'],
+  ],
+  "claude-rc-elevate: the command is too long: ...": [
+    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/request_windows.go", '"the command is too long: '],
+  ],
+  "ticket: ...": [["elevate/ticket.go", '"ticket: "']],
+  "program: ...": [
+    [RUN_STEP, '"program: %w"'],
+    [RUN_STEP, '"folder: %w"'],
+    ["elevate/acl_windows.go", '"%s can be written by %s"'],
+  ],
+  "a console is not supported: redirect the output": [[RUN_STEP, '"a console is not supported: redirect the output"']],
+  "this process has no stdout or stderr handle: redirect the output to a file": [
+    [WIN_CLI, '"this process has no stdout or stderr handle: redirect the output to a file"'],
+  ],
+  "cannot write the audit record: ...": [[RUN_STEP, '"cannot write the audit record: %w"']],
+  "caller: ...": [["elevate/caller_windows.go", '"caller: account is not a session account"']],
+  "the elevate service closed the connection without an answer": [
+    [WIN_CLI, '"the elevate service closed the connection without an answer"'],
+    [WIN_CLI, "`the connection to the elevate service failed: ${"],
+    [WIN_CLI, '"the elevate service sent a bad answer"'],
+  ],
+};
+
+/** The first code text of each row of the message table of a skill text. */
+function tableRows(text: string): string[] {
+  return text
+    .slice(text.indexOf("## Messages"))
+    .split("\n")
+    .filter((line) => line.startsWith("| `"))
+    .map((line) => /^\| `([^`]+)`/.exec(line)?.[1] ?? "");
+}
+
+/** Throws when a row of `sources` names a file that does not hold its literal. */
+function checkSources(sources: Record<string, [string, string][]>): void {
+  for (const [row, list] of Object.entries(sources)) {
+    for (const [file, literal] of list) {
+      const text = readFileSync(join(REPO, file), "utf8");
+      if (!text.includes(literal)) throw new Error(`the row ${JSON.stringify(row)}: ${file} has no ${literal}`);
+    }
+  }
+}
+
 // Every test uses a temporary folder as the home. No test reaches a real home.
 
 let root: string;
@@ -147,19 +227,8 @@ describe("the text of the sudo skill", () => {
   });
 
   test("each row of the message table is a text that the code really sends, and no row is missing a source", () => {
-    const section = SUDO_SKILL.slice(SUDO_SKILL.indexOf("## Messages"));
-    const rows = section
-      .split("\n")
-      .filter((line) => line.startsWith("| `"))
-      .map((line) => /^\| `([^`]+)`/.exec(line)?.[1] ?? "");
-    expect(rows.sort()).toEqual(Object.keys(MESSAGE_SOURCES).sort());
-
-    for (const [row, sources] of Object.entries(MESSAGE_SOURCES)) {
-      for (const [file, literal] of sources) {
-        const text = readFileSync(join(REPO, file), "utf8");
-        if (!text.includes(literal)) throw new Error(`the row ${JSON.stringify(row)}: ${file} has no ${literal}`);
-      }
-    }
+    expect(tableRows(SUDO_SKILL).sort()).toEqual(Object.keys(MESSAGE_SOURCES).sort());
+    checkSources(MESSAGE_SOURCES);
   });
 
   test("the requester is gone is not a row: it never reaches the session", () => {
@@ -173,6 +242,48 @@ describe("the text of the sudo skill", () => {
   test("it has no semicolon and no em-dash in the prose", () => {
     expect(SUDO_SKILL).not.toContain("—");
     expect(SUDO_SKILL).not.toContain(";");
+  });
+});
+
+describe("the Windows text of the sudo skill", () => {
+  const windows = sudoSkill("windows");
+
+  test("the Linux text is SUDO_SKILL, and the two differ", () => {
+    expect(sudoSkill("linux")).toBe(SUDO_SKILL);
+    expect(windows).not.toBe(SUDO_SKILL);
+    expect(windows.startsWith("---\nname: sudo-access\ndescription: ")).toBe(true);
+  });
+
+  test("it says how a command runs on Windows", () => {
+    for (const text of [
+      "SYSTEM",
+      "System32",
+      "exact command line",
+      "closed",
+      "cmd.exe /c",
+      "powershell -NoProfile -Command",
+      "Administrators",
+      "claude-rc sudo",
+      "--reason",
+      "waiting for approval: <link>",
+      "5632",
+    ])
+      expect(windows).toContain(text);
+  });
+
+  test("it does not name what only Linux has", () => {
+    for (const text of ["/dev/null", "--script", "--runas", "bash -c", "root owns", "/usr/bin"])
+      expect(windows).not.toContain(text);
+  });
+
+  test("each row of the message table is a text that the code really sends, and no row is missing a source", () => {
+    expect(tableRows(windows).sort()).toEqual(Object.keys(WINDOWS_MESSAGE_SOURCES).sort());
+    checkSources(WINDOWS_MESSAGE_SOURCES);
+  });
+
+  test("it has no semicolon and no em-dash in the prose", () => {
+    expect(windows).not.toContain("—");
+    expect(windows).not.toContain(";");
   });
 });
 

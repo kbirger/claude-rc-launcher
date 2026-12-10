@@ -401,17 +401,73 @@ describe("a Windows node with sudo requests, on a fake control pipe", () => {
   });
   const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
-  function make(list: Instance[]) {
+  function make(list: Instance[], overrides: Partial<WinSshParts> = {}) {
     const bridge = new WinSshBridge();
     const events = newNodeBus();
     const pipe = fakeControlPipe();
     const instances = { list: () => Promise.resolve(list), update: () => Promise.resolve({}) } as unknown as Instances;
     const node = createWindowsSsh(
       { cfg, instances, events, dir, bridge },
-      winParts({ transports: pipe.transports, icacls: listsWhatItSet() }),
+      winParts({ transports: pipe.transports, icacls: listsWhatItSet(), ...overrides }),
     );
     return { bridge, events, node, pipe };
   }
+
+  /** The parts with a skill deployer that records the folder of each skill it deploys: "ssh-access" when none. */
+  function recordingDeploys() {
+    const folders: string[] = [];
+
+    const deploySkill: WinSshParts["deploySkill"] = (_user, skillDir) => {
+      folders.push(skillDir ?? "ssh-access");
+      return Promise.resolve("written");
+    };
+
+    return { folders, deploySkill };
+  }
+
+  test("the sudo skill goes to the service user when an instance has sudo requests on", async () => {
+    const deploys = recordingDeploys();
+    const { node } = make([sudoOnly(ID1), instance(ID2, true)], { deploySkill: deploys.deploySkill });
+    await node.start();
+    await node.stop();
+    expect(deploys.folders.filter((folder) => folder === "sudo-access")).toHaveLength(1);
+  });
+
+  test("without an instance with sudo requests on, the sudo skill stays away until one turns them on", async () => {
+    const deploys = recordingDeploys();
+    const list = [instance(ID1, true)];
+    const { node } = make(list, { deploySkill: deploys.deploySkill });
+    await node.start();
+
+    try {
+      expect(deploys.folders).not.toContain("sudo-access");
+      list.splice(0, 1, sudoOnly(ID1));
+      await defined(node.instances).update?.(ID1, { sudoRequests: true });
+      await tick();
+      expect(deploys.folders.filter((folder) => folder === "sudo-access")).toHaveLength(1);
+    } finally {
+      await node.stop();
+    }
+  });
+
+  test("installSkill = false deploys no sudo skill", async () => {
+    const deploys = recordingDeploys();
+    const bridge = new WinSshBridge();
+    const pipe = fakeControlPipe();
+    const node = createWindowsSsh(
+      {
+        cfg: { ...cfg, installSkill: false },
+        instances: fakeInstances([sudoOnly(ID1)]),
+        events: newNodeBus(),
+        dir,
+        bridge,
+      },
+      winParts({ transports: pipe.transports, icacls: listsWhatItSet(), deploySkill: deploys.deploySkill }),
+    );
+    await node.start();
+    await node.stop();
+    expect(deploys.folders).toEqual([]);
+  });
 
   /** The id of the next `sudo.request` event. */
   function nextSudoRequest(events: ReturnType<typeof newNodeBus>): Promise<string> {

@@ -1,6 +1,6 @@
 import { SshBroker, serialSync, withSync } from "../../ssh";
 import type { AgentTransport, NodeSsh, SshManagedRoutes, SshNodeOptions } from "../../ssh";
-import { SudoBroker } from "../../sudo";
+import { SUDO_SKILL_DIR, SudoBroker } from "../../sudo";
 import type { WindowsSshOptions, WinSshParts } from "./ssh";
 import type { SshClientCheck } from "./sshclient";
 import { ensurePrivateFolder, removeStaleGrantFiles } from "./sshfiles";
@@ -18,6 +18,18 @@ const NOTHING: InstanceAllow = { ssh: false, sudo: false };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+type ListedInstance = Awaited<ReturnType<WindowsSshOptions["instances"]["list"]>>[number];
+
+/** What each instance allows now, by its id. */
+function allowOfEach(list: ListedInstance[]): Map<string, InstanceAllow> {
+  return new Map(
+    list.map((item) => [
+      item.id,
+      { ssh: item.settings?.sshRequests === true, sudo: item.settings?.sudoRequests === true },
+    ]),
+  );
+}
+
 /**
  * The SSH wiring of a Windows node that offers SSH requests. The agent of a grant is a named pipe, the files have
  * access lists, and the control channel is one named pipe with a token for each instance (WinSshControl.ts). Every grant
@@ -34,6 +46,8 @@ export class WinSshNode {
   private cached: { at: number; result: SshClientCheck } | undefined;
   /** Set only after the control pipe is open, so no instance gets an empty pipe name. */
   private pipe = "";
+  /** True once the sudo skill is in the home of the service user. A failure leaves it false, so the next sync tries again. */
+  private sudoSkillDeployed = false;
 
   constructor(
     private readonly options: WindowsSshOptions,
@@ -119,18 +133,35 @@ export class WinSshNode {
    * instance that turns a kind on gets a new token when it starts again.
    */
   private async reconcile(): Promise<void> {
-    const list = await this.options.instances.list();
-    const wanted = new Map<string, InstanceAllow>(
-      list.map((item) => [
-        item.id,
-        { ssh: item.settings?.sshRequests === true, sudo: item.settings?.sudoRequests === true },
-      ]),
-    );
+    const wanted = allowOfEach(await this.options.instances.list());
 
-    for (const [id, current] of [...this.withToken]) {
-      const next = wanted.get(id) ?? NOTHING;
-      const kept = { ssh: current.ssh && next.ssh, sudo: current.sudo && next.sudo };
-      if (kept.ssh !== current.ssh || kept.sudo !== current.sudo) this.narrow(id, current, kept);
+    for (const [id, current] of [...this.withToken]) this.keepOnly(id, current, wanted.get(id) ?? NOTHING);
+
+    if ([...wanted.values()].some((allow) => allow.sudo)) await this.deploySudoSkill();
+  }
+
+  /** Narrows the token of one instance to what it still allows, when that is less than its token allows. */
+  private keepOnly(id: string, current: InstanceAllow, next: InstanceAllow): void {
+    const kept = { ssh: current.ssh && next.ssh, sudo: current.sudo && next.sudo };
+    if (kept.ssh !== current.ssh || kept.sudo !== current.sudo) this.narrow(id, current, kept);
+  }
+
+  /**
+   * The sudo skill goes into the home of the service user, which is the user of every session, once an instance has
+   * sudo requests on. It does not need the SSH client.
+   */
+  private async deploySudoSkill(): Promise<void> {
+    const { cfg } = this.options;
+    if (this.sudoSkillDeployed || cfg.installSkill === false) return;
+
+    try {
+      await this.parts.deploySkill(
+        { home: cfg.serviceHome, path: cfg.servicePath, name: cfg.serviceUser },
+        SUDO_SKILL_DIR,
+      );
+      this.sudoSkillDeployed = true;
+    } catch (error) {
+      this.parts.log(`sudo skill: cannot install: ${messageOf(error)}`);
     }
   }
 
