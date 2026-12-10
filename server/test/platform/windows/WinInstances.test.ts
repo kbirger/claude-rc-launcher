@@ -1050,13 +1050,62 @@ describe("instance settings", () => {
     expect(refused.status).toBe(400);
     expect(refused.message).toBe("SSH requests are not turned on for this node");
     expect(killed).toEqual([]);
-    // Sudo requests are refused too, and a Windows node never turns a sudo socket on.
+    // A node with no sudo gate refuses sudo requests too.
     expect(await status(winInstances.start({ path: P1, settings: { sudoRequests: true } }))).toBe(400);
     const sudoRefused = await rejectionOf(winInstances.update(inst.id, { sudoRequests: true }), HttpError);
     expect(sudoRefused.status).toBe(400);
-    expect(sudoRefused.message).toBe("sudo requests need a Linux node");
+    expect(sudoRefused.message).toBe("sudo requests are not turned on for this node");
     // A false value is no change and works.
     expect(await status(settle(winInstances.update(inst.id, { sshRequests: false, sudoRequests: false })))).toBe("ok");
+  });
+
+  test("sudo requests are refused with the text of the gate, on start and on update", async () => {
+    const reason = "sudo requests need the claude-rc-elevate service; install it with install.ps1 -Sudo";
+    const winInstances = make({
+      sshEnv: () => ({ CLAUDE_RC_SSH_TOKEN: "t" }),
+      sudoGate: { refusal: () => Promise.resolve(reason) },
+    });
+    const started = await rejectionOf(winInstances.start({ path: P1, settings: { sudoRequests: true } }), HttpError);
+    expect(started.status).toBe(400);
+    expect(started.message).toBe(reason);
+    expect(procs.length).toBe(0);
+    const inst = await winInstances.start({ path: P1 });
+    const updated = await rejectionOf(winInstances.update(inst.id, { sudoRequests: true }), HttpError);
+    expect(updated.message).toBe(reason);
+  });
+
+  test("when the gate agrees, a sudo-only instance starts with a token that allows sudo only", async () => {
+    const allows: unknown[] = [];
+    const seen: (Record<string, string> | undefined)[] = [];
+    const winInstances = make(
+      {
+        sshEnv: (id, allow) => {
+          allows.push(allow);
+          return { CLAUDE_RC_SSH_TOKEN: `${id}-tok` };
+        },
+        sudoGate: { refusal: () => Promise.resolve(undefined) },
+      },
+      {
+        spawn: (cmd, args, item) => {
+          seen.push(item.env);
+          const fakeProc: FakeProc = {
+            pid: nextPid++,
+            exited: new Promise<number>(() => {}),
+            cmd,
+            args,
+            cwd: item.cwd,
+            logFile: item.logFile,
+            exit: () => {},
+          };
+          procs.push(fakeProc);
+          return fakeProc;
+        },
+      },
+    );
+    const inst = await winInstances.start({ path: P1, settings: { sudoRequests: true } });
+    expect(inst.settings?.sudoRequests).toBe(true);
+    expect(allows).toEqual([{ ssh: false, sudo: true }]);
+    expect(seen[0]).toEqual({ CLAUDE_RC_SSH_TOKEN: `${inst.id}-tok` });
   });
 
   test("with an SSH link the setting works and each start gets the variables of the instance", async () => {

@@ -330,6 +330,17 @@ describe("WinSshControl sudo", () => {
     expect(lines(conn.sent())).toEqual([off, off]);
   });
 
+  test("update narrows what a token may ask for at once", async () => {
+    const { control, open } = makeSudo(() => Promise.resolve({ token: "t" }));
+    await control.start();
+    const token = control.register("a", { ssh: true, sudo: true });
+    control.update("a", SSH_ONLY);
+    const conn = open();
+    conn.send(JSON.stringify({ op: "sudo", nonce: "n", token }) + "\n");
+    await tick();
+    expect(lines(conn.sent())).toEqual([{ ok: false, error: "sudo requests are off for this instance" }]);
+  });
+
   test("a node with no sudo wiring answers the sudo-off error", async () => {
     const fake = fakeTransport();
     const control = new WinSshControl({

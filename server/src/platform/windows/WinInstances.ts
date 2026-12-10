@@ -34,6 +34,7 @@ import type { ClaudeRun } from "../../sessions";
 import { HttpError } from "../../shared/HttpError";
 import { resolveWithinRoots } from "../../shared/paths";
 import type { Runner } from "../../shared/runner";
+import type { ElevateServiceStatus } from "../../sudo";
 import { winRunner } from "./background";
 import { treeMemory } from "./memory";
 import type { WinProcess } from "./memory";
@@ -64,6 +65,8 @@ export interface WinInstanceOptions {
   sshEnv?: (instanceId: string, allow: { ssh: boolean; sudo: boolean }) => Record<string, string>;
   /** A plain reason when the SSH client of the node is not usable. Checked when a change turns the setting on. */
   sshRefusal?: () => Promise<string | undefined>;
+  /** Whether sudo requests can work now: the control pipe is open and the elevate service runs. Without it the node refuses the setting. */
+  sudoGate?: ElevateServiceStatus;
 }
 
 export interface Spawned {
@@ -133,9 +136,26 @@ interface SettingsFailure {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** Sudo requests exist on Linux nodes only. */
-function refuseSudoRequests(patch: SettingsPatch | undefined): void {
-  if (patch?.sudoRequests === true) throw new HttpError(400, "sudo requests need a Linux node");
+/**
+ * Sudo requests need the control pipe (`sshEnv`) and a gate that agrees: the pipe is open and the elevate service runs.
+ */
+async function refuseSudoRequests(
+  patch: SettingsPatch | undefined,
+  options: Pick<WinInstanceOptions, "sshEnv" | "sudoGate">,
+): Promise<void> {
+  if (patch?.sudoRequests !== true) return;
+  if (!options.sshEnv || !options.sudoGate) throw new HttpError(400, "sudo requests are not turned on for this node");
+  const reason = await options.sudoGate.refusal();
+  if (reason) throw new HttpError(400, reason);
+}
+
+/** The checks of both settings that use the control pipe. */
+async function refuseControlRequests(
+  patch: SettingsPatch | undefined,
+  options: Pick<WinInstanceOptions, "sshEnv" | "sshRefusal" | "sudoGate">,
+): Promise<void> {
+  await refuseSshRequests(patch, options);
+  await refuseSudoRequests(patch, options);
 }
 
 /** A node with no SSH wiring (`sshEnv` is not set) refuses the setting, and so does a node with no usable SSH client. */
@@ -143,7 +163,6 @@ async function refuseSshRequests(
   patch: SettingsPatch | undefined,
   options: Pick<WinInstanceOptions, "sshEnv" | "sshRefusal">,
 ): Promise<void> {
-  refuseSudoRequests(patch);
   if (patch?.sshRequests !== true) return;
   if (!options.sshEnv) throw new HttpError(400, "SSH requests are not turned on for this node");
   const reason = await options.sshRefusal?.();
@@ -370,14 +389,20 @@ export class WinInstances implements Instances {
     const spawn = this.o.serviceIsAdmin && !entryBase.admin ? spawnRestricted : spawnPlain;
     if (!spawn) throw new Error("this node cannot start a restricted process");
     const args = ["remote-control", "--name", entryBase.name, ...argsWith(this.o.claudeRcArgs, entryBase.settings)];
-    const { sshRequests, sudoRequests } = entryBase.settings;
-    const env = sshRequests ? this.o.sshEnv?.(entryBase.id, { ssh: sshRequests, sudo: sudoRequests }) : undefined;
+    const env = this.controlEnv(entryBase);
 
     return spawn(this.o.claudeBin, args, {
       cwd: entryBase.path,
       logFile: this.logFile(entryBase.id),
       ...(env ? { env } : {}),
     });
+  }
+
+  /** The control pipe variables of an instance with SSH or sudo requests on. Undefined for any other instance. */
+  private controlEnv(entryBase: EntryBase): Record<string, string> | undefined {
+    const { sshRequests, sudoRequests } = entryBase.settings;
+    if (!sshRequests && !sudoRequests) return undefined;
+    return this.o.sshEnv?.(entryBase.id, { ssh: sshRequests, sudo: sudoRequests });
   }
 
   private wait(entry: Entry): Promise<void> {
@@ -511,7 +536,7 @@ export class WinInstances implements Instances {
   }): Promise<EntryBase> {
     if (input.name !== undefined && !isValidName(input.name)) throw new HttpError(400, "invalid name");
     if (input.settings !== undefined && !isValidPatch(input.settings)) throw new HttpError(400, "invalid settings");
-    await refuseSshRequests(input.settings, this.o);
+    await refuseControlRequests(input.settings, this.o);
     const real = await this.deps.resolvePath(input.path, this.o.roots);
     const admin = this.checkUser(input.user);
     // The operator list gives the defaults. The check uses the value that the process really gets.
@@ -765,7 +790,7 @@ export class WinInstances implements Instances {
   /** The change of one instance. The caller holds the change lock and the in-flight mark of the id. */
   private async changeSettings(id: string, patch: SettingsPatch): Promise<UpdateResult> {
     if (!isValidPatch(patch)) throw new HttpError(400, "invalid settings");
-    await refuseSshRequests(patch, this.o);
+    await refuseControlRequests(patch, this.o);
     const entry = this.requireEntry(id);
     const previous: InstanceSettings = { ...entry.settings };
     const next: InstanceSettings = { ...previous, ...definedFields(patch) };

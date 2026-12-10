@@ -150,6 +150,11 @@ export class WinSshControl {
     return token;
   }
 
+  /** Sets what the token of an instance may ask for from now on. The instance keeps its token. */
+  update(instanceId: string, allow: ControlAllow): void {
+    for (const caller of this.tokens.values()) if (caller.instanceId === instanceId) caller.allow = { ...allow };
+  }
+
   unregister(instanceId: string): void {
     for (const [token, caller] of this.tokens) if (caller.instanceId === instanceId) this.tokens.delete(token);
   }

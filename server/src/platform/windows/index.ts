@@ -11,6 +11,7 @@ import { createWindowsSsh } from "./ssh";
 import { planSessions } from "./token";
 import { createWindowsUpdater } from "./update";
 import { WinBackground } from "./WinBackground";
+import { WinElevateStatus } from "./WinElevateStatus";
 import { taskkillTree, WinInstances } from "./WinInstances";
 import { WinSshBridge } from "./WinSshBridge";
 
@@ -30,6 +31,7 @@ interface InstanceWiring {
 }
 
 function windowsInstances(cfg: Config, { plan, sshBridge, instanceDir, machine }: InstanceWiring): WinInstances {
+  const elevate = new WinElevateStatus(machine.run);
   return new WinInstances(
     {
       roots: cfg.roots,
@@ -43,11 +45,15 @@ function windowsInstances(cfg: Config, { plan, sshBridge, instanceDir, machine }
       sshEnv: (id, allow) => {
         if (sshBridge.env) return sshBridge.env(id, allow);
         console.error(
-          `instance ${id} has SSH requests on, but the node has no SSH link: it starts without the variables`,
+          `instance ${id} has SSH or sudo requests on, but the node has no control pipe: it starts without the variables`,
         );
         return {};
       },
       sshRefusal: () => sshBridge.refusal(),
+      // The pipe must be open first. Then the elevate service must run, or no approved command can start.
+      sudoGate: {
+        refusal: async () => (await sshBridge.sudoRefusal()) ?? (await elevate.refusal()),
+      },
     },
     {
       spawn: machine.spawn,

@@ -7,6 +7,11 @@ function notTurnedOn(): Promise<string> {
   return Promise.resolve("SSH requests are not turned on for this node");
 }
 
+/** The refusal of sudo requests until the wiring of the node fills the bridge in. */
+function sudoNotTurnedOn(): Promise<string> {
+  return Promise.resolve("sudo requests are not turned on for this node");
+}
+
 /** Which kinds of request an instance may send on the control pipe. */
 export interface InstanceAllow {
   ssh: boolean;
@@ -18,4 +23,6 @@ export class WinSshBridge {
   env?: (instanceId: string, allow: InstanceAllow) => Record<string, string>;
   /** A plain reason when SSH requests cannot work now. Undefined when they can. */
   refusal: () => Promise<string | undefined> = notTurnedOn;
+  /** A plain reason when the control pipe cannot carry sudo requests now. Undefined when it can. */
+  sudoRefusal: () => Promise<string | undefined> = sudoNotTurnedOn;
 }

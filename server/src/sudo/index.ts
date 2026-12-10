@@ -3,7 +3,7 @@
 export { SudoBroker } from "./node/SudoBroker";
 export type { SudoRequestInput } from "./node/SudoBroker";
 export { SUDO_SKILL, SUDO_SKILL_DIR } from "./node/skill";
-export type { SudoNodeOptions } from "./node/types";
+export type { ElevateServiceStatus, SudoNodeOptions } from "./node/types";
 export {
   ELEVATE_CONFIG_PATH,
   ELEVATE_FIXED_PATH,

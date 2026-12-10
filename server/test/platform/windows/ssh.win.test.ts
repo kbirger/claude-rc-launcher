@@ -19,6 +19,7 @@ import { WinSshBridge } from "../../../src/platform/windows/WinSshBridge";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { ScriptRunner } from "../../../src/ssh/node/commands";
 import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
+import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/GrantAgent";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { newNodeBus, onNodeEvent } from "../../nodebus";
@@ -337,6 +338,161 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
     expect(await defined(node.sshUsable)()).toBe(false);
     expect(await bridge.refusal()).toBe("SSH requests are not ready on this node");
     await node.stop();
+  });
+});
+
+/** An icacls that sets nothing, and lists back one entry for each grant of the last set, as the real one does. */
+function listsWhatItSet(): WinSshParts["icacls"] {
+  let entries: string[] = [];
+
+  return (args) => {
+    if (args.length > 1) {
+      entries = args.filter((arg) => arg.startsWith("*"));
+      return Promise.resolve({ code: 0, output: "" });
+    }
+
+    const listing = entries.map((entry, index) => `${index === 0 ? args[0] : ""} ${entry.slice(1)}`);
+    return Promise.resolve({ code: 0, output: listing.join("\n") });
+  };
+}
+
+/** A control pipe with no pipe: the test opens connections and reads the answer lines. */
+function fakeControlPipe() {
+  let accept: ((raw: RawConnection) => ConnectionHandler) | undefined;
+  const control: AgentTransport = {
+    listen: (handler) => {
+      accept = handler;
+      return Promise.resolve({ path: `${PIPE_START}claude-rc-control-fake`, stop: () => Promise.resolve() });
+    },
+  };
+
+  const open = () => {
+    const sent: string[] = [];
+    let ended = false;
+    const handler = defined(accept)({
+      write: (bytes) => void sent.push(Buffer.from(bytes).toString("utf8")),
+      end: () => void (ended = true),
+    });
+    return {
+      send: (line: object) => {
+        handler.data(new Uint8Array(Buffer.from(`${JSON.stringify(line)}\n`)));
+      },
+      lines: () =>
+        sent
+          .join("")
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => JSON.parse(line) as unknown),
+      ended: () => ended,
+    };
+  };
+
+  const transports: WinSshParts["transports"] = () => ({
+    control: () => control,
+    agent: () => ({ listen: () => Promise.reject(new Error("a test opens no agent pipe")) }),
+  });
+  return { transports, open };
+}
+
+describe("a Windows node with sudo requests, on a fake control pipe", () => {
+  const sudoOnly = (id: string): Instance => ({
+    ...instance(id, false),
+    settings: { createSession: true, spawnMode: "same-dir", sshRequests: false, sudoRequests: true },
+  });
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  function make(list: Instance[]) {
+    const bridge = new WinSshBridge();
+    const events = newNodeBus();
+    const pipe = fakeControlPipe();
+    const instances = { list: () => Promise.resolve(list), update: () => Promise.resolve({}) } as unknown as Instances;
+    const node = createWindowsSsh(
+      { cfg, instances, events, dir, bridge },
+      winParts({ transports: pipe.transports, icacls: listsWhatItSet() }),
+    );
+    return { bridge, events, node, pipe };
+  }
+
+  /** The id of the next `sudo.request` event. */
+  function nextSudoRequest(events: ReturnType<typeof newNodeBus>): Promise<string> {
+    return new Promise((resolve) => {
+      const stop = onNodeEvent(events, (event) => {
+        if (event.type !== "sudo.request") return;
+        stop();
+        resolve(event.requestId);
+      });
+    });
+  }
+
+  test("is not ready before the pipe opens", async () => {
+    const { bridge } = make([sudoOnly(ID1)]);
+    expect(await bridge.sudoRefusal()).toBe("sudo requests are not ready on this node");
+  });
+
+  test("a bridge with no node wiring refuses sudo requests", async () => {
+    expect(await new WinSshBridge().sudoRefusal()).toBe("sudo requests are not turned on for this node");
+  });
+
+  test("a sudo-only instance gets a token, and its request reaches the broker and gets the link and the token", async () => {
+    const { bridge, events, node, pipe } = make([sudoOnly(ID1)]);
+    await node.start();
+
+    try {
+      expect(await bridge.sudoRefusal()).toBeUndefined();
+      const env = defined(bridge.env)(ID1, { ssh: false, sudo: true });
+      expect(env.CLAUDE_RC_CONTROL_ALLOW).toBe("sudo");
+      const requested = nextSudoRequest(events);
+      const conn = pipe.open();
+      conn.send({ op: "sudo", nonce: "n1", token: env.CLAUDE_RC_SSH_TOKEN });
+      const requestId = await requested;
+      const broker = defined(node.sudo).broker;
+      expect(broker.link(requestId, "https://auth.test/x")).toBe(true);
+      expect(broker.ticket(requestId, "tok1")).toBe(true);
+      await tick();
+      expect(conn.lines()).toEqual([
+        { ok: true, link: "https://auth.test/x" },
+        { ok: true, token: "tok1" },
+      ]);
+      expect(conn.ended()).toBe(true);
+    } finally {
+      await node.stop();
+    }
+  });
+
+  test("an instance that turns sudo off ends its waiting request, and its token loses sudo", async () => {
+    const list = [sudoOnly(ID1)];
+    const { bridge, events, node, pipe } = make(list);
+    await node.start();
+
+    try {
+      const env = defined(bridge.env)(ID1, { ssh: false, sudo: true });
+      const offEvents: string[] = [];
+      const stop = onNodeEvent(events, (event) => {
+        if (event.type === "sudo.instance-off") offEvents.push(event.instanceId);
+      });
+      const requested = nextSudoRequest(events);
+      const waiting = pipe.open();
+      waiting.send({ op: "sudo", nonce: "n1", token: env.CLAUDE_RC_SSH_TOKEN });
+      await requested;
+
+      list.splice(0, 1, { ...sudoOnly(ID1), settings: { ...defined(sudoOnly(ID1).settings), sudoRequests: false } });
+      const synced = defined(node.instances);
+      expect(typeof synced.update).toBe("function");
+      await synced.update?.(ID1, { sudoRequests: false });
+      await tick();
+      expect(waiting.lines()).toEqual([{ ok: false, error: "the instance stopped sudo requests" }]);
+      expect(offEvents).toEqual([ID1]);
+      stop();
+
+      // The old token no longer reaches the pipe at all: the instance has neither kind of request now.
+      const after = pipe.open();
+      after.send({ op: "sudo", nonce: "n2", token: env.CLAUDE_RC_SSH_TOKEN });
+      await tick();
+      expect(after.lines()).toEqual([]);
+      expect(after.ended()).toBe(true);
+    } finally {
+      await node.stop();
+    }
   });
 });
 
