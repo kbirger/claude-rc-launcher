@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"regexp"
 	"strconv"
 )
 
@@ -20,15 +21,23 @@ type JWK struct {
 	Y   string `json:"y"`
 }
 
-// Config is the node configuration, /etc/claude-rc/elevate.json. It holds no secret.
+// Account is a session account of a Windows node: the accounts whose sessions may ask the elevate service.
+type Account struct {
+	Name string `json:"name"`
+	SID  string `json:"sid"`
+}
+
+// Config is the node configuration, /etc/claude-rc/elevate.json on Linux and
+// C:\ProgramData\claude-rc-elevate\elevate.json on Windows. It holds no secret.
 type Config struct {
-	Node      string   `json:"node"`
-	Issuer    string   `json:"issuer"`
-	ClientID  string   `json:"clientId"`
-	Keys      []JWK    `json:"keys"`
-	Approvers []string `json:"approvers"`
-	RunAs     []string `json:"runAs"`
-	Path      string   `json:"path"`
+	Node      string    `json:"node"`
+	Issuer    string    `json:"issuer"`
+	ClientID  string    `json:"clientId"`
+	Keys      []JWK     `json:"keys"`
+	Approvers []string  `json:"approvers"`
+	RunAs     []string  `json:"runAs"`
+	Path      string    `json:"path"`
+	Accounts  []Account `json:"accounts,omitempty"`
 }
 
 // LoadConfig reads the configuration file at path. It refuses a file that is
@@ -48,13 +57,18 @@ func LoadConfig(path string) (Config, error) {
 	if !fi.Mode().IsRegular() {
 		return Config{}, errors.New("config: not a regular file")
 	}
-	if err := checkConfigOwner(fi); err != nil {
+	if err := checkConfigOwner(f, fi); err != nil {
 		return Config{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	if err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
+	return parseConfig(data)
+}
+
+// parseConfig reads the JSON of the configuration and checks its fields.
+func parseConfig(data []byte) (Config, error) {
 	var cfg Config
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -74,13 +88,36 @@ func LoadConfig(path string) (Config, error) {
 	case len(cfg.Keys) == 0:
 		return Config{}, errors.New("config: keys is empty")
 	}
+	if err := checkAccounts(cfg.Accounts); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
-// Caller is the user that sudo names.
+// sidForm is the text form of a SID: S-1, the authority, then one or more sub-authorities.
+var sidForm = regexp.MustCompile(`^S-1-[0-9]+(-[0-9]+)+$`)
+
+// checkAccounts refuses an account without a name or with a SID that is missing or of a bad form.
+func checkAccounts(accounts []Account) error {
+	for _, account := range accounts {
+		switch {
+		case account.Name == "":
+			return errors.New("config: an account has no name")
+		case account.SID == "":
+			return fmt.Errorf("config: account %s has no SID", account.Name)
+		case !sidForm.MatchString(account.SID):
+			return fmt.Errorf("config: account %s has a SID of a bad form", account.Name)
+		}
+	}
+	return nil
+}
+
+// Caller is the user that asks: on Linux the user that sudo names, on Windows the session account of the pipe client.
 type Caller struct {
 	User string
 	UID  int
+	// SID is the account SID of a Windows caller. It is empty on Linux.
+	SID string
 }
 
 // CallerFromEnv reads SUDO_USER and SUDO_UID. It refuses a missing user, a uid

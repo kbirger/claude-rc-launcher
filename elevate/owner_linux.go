@@ -9,7 +9,7 @@ import (
 
 // checkConfigOwner refuses a config file that group or others can write, or (when the process runs as root) that
 // root does not own.
-func checkConfigOwner(fi os.FileInfo) error {
+func checkConfigOwner(_ *os.File, fi os.FileInfo) error {
 	if fi.Mode().Perm()&0o022 != 0 {
 		return errors.New("config: file is writable by group or others")
 	}
