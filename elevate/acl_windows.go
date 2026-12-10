@@ -1,0 +1,235 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// The accounts that may own and write the program, its folders and the folders of PATH.
+const (
+	sidSystem           = "S-1-5-18"
+	sidAdministrators   = "S-1-5-32-544"
+	sidTrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+)
+
+// The kinds of access entry that the rule reads. An allow entry with a condition counts as a plain allow entry.
+const (
+	aceAllowed         = 0
+	aceDenied          = 1
+	aceAllowedCallback = 9
+)
+
+// pathError puts the path in front of an error.
+const pathError = "%s: %w"
+
+// inheritOnly marks an entry that applies only to the children of a folder, not to the folder itself.
+const inheritOnly = 0x8
+
+// The access rights that the rule reads.
+const (
+	fileReadData        = 0x1
+	fileWriteData       = 0x2 // a file: write; a folder: add a file
+	fileAppendData      = 0x4 // a file: append; a folder: add a folder
+	fileWriteEA         = 0x10
+	fileDeleteChild     = 0x40
+	fileWriteAttributes = 0x100
+	deleteRight         = 0x10000
+	writeDac            = 0x40000
+	writeOwner          = 0x80000
+	genericAll          = 0x10000000
+	genericWrite        = 0x40000000
+)
+
+// changeRights let an account change, delete or replace the entry itself, or take it over.
+const changeRights = fileWriteData | fileWriteEA | fileDeleteChild | fileWriteAttributes | deleteRight | writeDac |
+	writeOwner | genericAll | genericWrite
+
+// aclInfo is what the rule needs to know about one path: its owner, the accounts with a right in changeRights, and
+// the accounts whose only write right is fileAppendData. All are SIDs.
+type aclInfo struct {
+	Owner     string
+	Writers   []string
+	Appenders []string
+}
+
+// aclEntry is one access entry of a list.
+type aclEntry struct {
+	kind  uint8
+	flags uint8
+	mask  uint32
+	sid   string
+}
+
+func isAdminSid(sid string) bool {
+	return sid == sidSystem || sid == sidAdministrators || sid == sidTrustedInstaller
+}
+
+// adminOnly is the Windows form of rootOnly. It checks that path and every folder above it is owned by SYSTEM,
+// Administrators or TrustedInstaller, and that no other account may change it. path must be a final path: absolute,
+// on a drive, with no link or junction. On a folder above the last element, a right to add a file or a folder does
+// not count: it cannot change an entry that is already there. The check runs upward, so the error names the deepest
+// path that fails.
+func adminOnly(path string, read func(string) (aclInfo, error)) error {
+	if !isWindowsAbs(path) {
+		return fmt.Errorf("%s is not an absolute path", path)
+	}
+	last := true
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		info, err := read(p)
+		if err != nil {
+			return err
+		}
+		if err := checkOne(p, info, last); err != nil {
+			return err
+		}
+		if filepath.Dir(p) == p {
+			return nil
+		}
+		last = false
+	}
+}
+
+// checkOne applies the rule to one path. last is true for the path that adminOnly was given.
+func checkOne(p string, info aclInfo, last bool) error {
+	if !isAdminSid(info.Owner) {
+		return fmt.Errorf("%s is owned by %s, not SYSTEM, Administrators or TrustedInstaller", p, info.Owner)
+	}
+	writers := info.Writers
+	if last {
+		writers = append(append([]string{}, writers...), info.Appenders...)
+	}
+	for _, sid := range writers {
+		if !isAdminSid(sid) {
+			return fmt.Errorf("%s can be written by %s", p, sid)
+		}
+	}
+	return nil
+}
+
+// summarize sorts the allow entries of a list into writers and appenders. Deny entries and inherit-only entries do not
+// count. An entry of another kind is refused, so that a kind the rule cannot read never passes.
+func summarize(owner string, entries []aclEntry) (aclInfo, error) {
+	info := aclInfo{Owner: owner}
+	for _, entry := range entries {
+		switch entry.kind {
+		case aceDenied:
+			continue
+		case aceAllowed, aceAllowedCallback:
+		default:
+			return aclInfo{}, fmt.Errorf("an access entry of kind %d is not supported", entry.kind)
+		}
+		switch {
+		case entry.flags&inheritOnly != 0:
+		case entry.mask&changeRights != 0:
+			info.Writers = append(info.Writers, entry.sid)
+		case entry.mask&fileAppendData != 0:
+			info.Appenders = append(info.Appenders, entry.sid)
+		}
+	}
+	return info, nil
+}
+
+// readACL reads the owner and the access list of a path.
+func readACL(path string) (aclInfo, error) {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return aclInfo{}, fmt.Errorf(pathError, path, err)
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil {
+		return aclInfo{}, fmt.Errorf("%s: cannot read the owner", path)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil {
+		return aclInfo{}, fmt.Errorf("%s has no access list, so any account may change it", path)
+	}
+	entries, err := aclEntries(dacl)
+	if err != nil {
+		return aclInfo{}, fmt.Errorf(pathError, path, err)
+	}
+	info, err := summarize(owner.String(), entries)
+	if err != nil {
+		return aclInfo{}, fmt.Errorf(pathError, path, err)
+	}
+	return info, nil
+}
+
+// aclEntries reads the entries of an access list. The SID is read only for the kinds whose SID follows the mask.
+func aclEntries(dacl *windows.ACL) ([]aclEntry, error) {
+	entries := make([]aclEntry, 0, dacl.AceCount)
+	for index := uint32(0); index < uint32(dacl.AceCount); index++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, index, &ace); err != nil {
+			return nil, err
+		}
+		entry := aclEntry{kind: ace.Header.AceType, flags: ace.Header.AceFlags, mask: uint32(ace.Mask)}
+		if entry.kind == aceAllowed || entry.kind == aceDenied || entry.kind == aceAllowedCallback {
+			entry.sid = (*windows.SID)(unsafe.Pointer(&ace.SidStart)).String()
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+// finalPath resolves every link and junction of path with GetFinalPathNameByHandle. It refuses a path on a network
+// share.
+func finalPath(path string) (string, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	handle, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", fmt.Errorf(pathError, path, err)
+	}
+	defer windows.CloseHandle(handle)
+	final, err := finalName(handle)
+	if err != nil {
+		return "", fmt.Errorf(pathError, path, err)
+	}
+	if strings.HasPrefix(final, `\\?\UNC\`) || !strings.HasPrefix(final, `\\?\`) {
+		return "", fmt.Errorf("%s is not on a local drive", path)
+	}
+	return strings.TrimPrefix(final, `\\?\`), nil
+}
+
+// finalName is the normalized DOS name of an open file, with its \\?\ prefix.
+func finalName(handle windows.Handle) (string, error) {
+	buf := make([]uint16, windows.MAX_PATH)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(handle, &buf[0], uint32(len(buf)), 0)
+		if err != nil {
+			return "", err
+		}
+		if int(n) < len(buf) {
+			return windows.UTF16ToString(buf[:n]), nil
+		}
+		buf = make([]uint16, n+1)
+	}
+}
+
+// checkPathFolders applies the rule to every folder of the fixed PATH. A program loads DLLs from PATH, so a folder
+// there that a session can write would let it plant one.
+func checkPathFolders(path string) error {
+	for _, entry := range strings.Split(path, ";") {
+		if entry == "" {
+			return errors.New("path: an entry is empty")
+		}
+		final, err := finalPath(entry)
+		if err != nil {
+			return fmt.Errorf("path: %w", err)
+		}
+		if err := adminOnly(final, readACL); err != nil {
+			return fmt.Errorf("path: %w", err)
+		}
+	}
+	return nil
+}
