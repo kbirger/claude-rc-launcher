@@ -38,74 +38,99 @@ type jwtClaims struct {
 	Nonce string          `json:"nonce"`
 }
 
-// CheckTicket runs checks 1 to 9 of the design, in that order, and stops at
-// the first failure. It returns the request that the token approves. Check 10
-// (the used numbers) is UsedStore.Claim. The error text starts with "ticket: "
-// and names the failed check.
-func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (Request, error) {
-	// 1. Header: exactly ES256 and a pinned key id.
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return Request{}, refuse("token does not have three parts")
-	}
-	var hdr jwtHeader
-	if err := decodePart(parts[0], &hdr); err != nil {
-		return Request{}, refuse("header is not valid")
-	}
-	if hdr.Alg != "ES256" {
-		return Request{}, refuse("algorithm is not ES256")
-	}
-	if len(hdr.Crit) != 0 {
-		return Request{}, refuse("header is not accepted: it has crit")
-	}
-	jwk, ok := findKey(cfg.Keys, hdr.Kid)
-	if !ok {
-		return Request{}, refuse("key id is not pinned")
-	}
-
-	// 2. Signature, from the raw 64-byte r||s.
-	pub, err := jwk.publicKey()
+// verifyToken runs checks 1 to 6 of the design, which do not depend on the
+// request version, and stops at the first failure. It returns the bytes of the
+// nonce, which the caller decodes as a request of its version, and the token
+// iat, which the caller needs for check 8.
+func verifyToken(token string, cfg Config, now time.Time) (nonce []byte, iat int64, err error) {
+	claims, err := verifySignedClaims(token, cfg)
 	if err != nil {
-		return Request{}, refuse("pinned key is not valid")
-	}
-	sig, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
-	if err != nil || len(sig) != 64 {
-		return Request{}, refuse("signature is not valid")
-	}
-	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	r := new(big.Int).SetBytes(sig[:32])
-	s := new(big.Int).SetBytes(sig[32:])
-	if !ecdsa.Verify(pub, sum[:], r, s) {
-		return Request{}, refuse("signature is not valid")
-	}
-	var claims jwtClaims
-	if err := decodePart(parts[1], &claims); err != nil {
-		return Request{}, refuse("claims are not valid")
+		return nil, 0, err
 	}
 
 	// 3. Issuer and audience.
 	if claims.Iss != cfg.Issuer {
-		return Request{}, refuse("issuer is not %s", cfg.Issuer)
+		return nil, 0, refuse("issuer is not %s", cfg.Issuer)
 	}
 	if !audienceIs(claims.Aud, cfg.ClientID) {
-		return Request{}, refuse("audience is not %s", cfg.ClientID)
+		return nil, 0, refuse("audience is not %s", cfg.ClientID)
 	}
 
 	// 4. Token exp, with a skew.
 	exp, ok := claimInt(claims.Exp)
 	if !ok || now.Unix() > exp+tokenSkew {
-		return Request{}, refuse("token is expired")
+		return nil, 0, refuse("token is expired")
 	}
 
 	// 5. Approver.
 	if claims.Sub == "" || !slices.Contains(cfg.Approvers, claims.Sub) {
-		return Request{}, refuse("subject is not an approver")
+		return nil, 0, refuse("subject is not an approver")
 	}
 
-	// 6. The nonce holds the canonical request.
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(claims.Nonce)
+	// 6. The nonce holds the canonical request. The caller decodes it.
+	nonce, err = base64.RawURLEncoding.Strict().DecodeString(claims.Nonce)
 	if err != nil {
-		return Request{}, refuse("nonce is not a canonical request")
+		return nil, 0, refuse("nonce is not a canonical request")
+	}
+	iat, ok = claimInt(claims.Iat)
+	if !ok {
+		return nil, 0, refuse("token has no iat")
+	}
+	return nonce, iat, nil
+}
+
+// verifySignedClaims runs checks 1 and 2: the header (exactly ES256 and a
+// pinned key id) and the signature. It returns the signed claims.
+func verifySignedClaims(token string, cfg Config) (jwtClaims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return jwtClaims{}, refuse("token does not have three parts")
+	}
+	var hdr jwtHeader
+	if err := decodePart(parts[0], &hdr); err != nil {
+		return jwtClaims{}, refuse("header is not valid")
+	}
+	if hdr.Alg != "ES256" {
+		return jwtClaims{}, refuse("algorithm is not ES256")
+	}
+	if len(hdr.Crit) != 0 {
+		return jwtClaims{}, refuse("header is not accepted: it has crit")
+	}
+	jwk, ok := findKey(cfg.Keys, hdr.Kid)
+	if !ok {
+		return jwtClaims{}, refuse("key id is not pinned")
+	}
+
+	// 2. Signature, from the raw 64-byte r||s.
+	pub, err := jwk.publicKey()
+	if err != nil {
+		return jwtClaims{}, refuse("pinned key is not valid")
+	}
+	sig, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
+	if err != nil || len(sig) != 64 {
+		return jwtClaims{}, refuse("signature is not valid")
+	}
+	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	r := new(big.Int).SetBytes(sig[:32])
+	s := new(big.Int).SetBytes(sig[32:])
+	if !ecdsa.Verify(pub, sum[:], r, s) {
+		return jwtClaims{}, refuse("signature is not valid")
+	}
+	var claims jwtClaims
+	if err := decodePart(parts[1], &claims); err != nil {
+		return jwtClaims{}, refuse("claims are not valid")
+	}
+	return claims, nil
+}
+
+// CheckTicket runs checks 1 to 9 of the design for a version 1 request, in
+// that order, and stops at the first failure. It returns the request that the
+// token approves. Check 10 (the used numbers) is UsedStore.Claim. The error
+// text starts with "ticket: " and names the failed check.
+func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (Request, error) {
+	raw, iat, err := verifyToken(token, cfg, now)
+	if err != nil {
+		return Request{}, err
 	}
 	req, err := DecodeRequest(raw)
 	if err != nil {
@@ -127,10 +152,6 @@ func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (Reques
 	}
 
 	// 8. Request exp: in the future and at most 600 seconds after the token iat.
-	iat, ok := claimInt(claims.Iat)
-	if !ok {
-		return Request{}, refuse("token has no iat")
-	}
 	if req.Exp <= now.Unix() {
 		return Request{}, refuse("request is expired")
 	}
