@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -51,12 +52,8 @@ func startServing(ctx context.Context) error {
 	if err := serveChecks(cfg, configPath); err != nil {
 		return err
 	}
-	return serve(ctx, cfg, runStep)
-}
-
-// runStep is the run step of one client. It is built in a later step; until then every request is refused.
-func runStep(*pipeConn, []byte) error {
-	return errors.New("elevate: the run step is not built yet")
+	deps := runDeps{cfg: cfg, used: UsedStore{Dir: usedDir}, now: time.Now, audit: auditEvent}
+	return serve(ctx, cfg, func(conn *pipeConn, line []byte) error { return handleRun(conn, line, deps) })
 }
 
 // serveChecks refuses to serve when no session account is configured, when a session could change the

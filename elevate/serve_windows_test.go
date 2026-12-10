@@ -133,7 +133,7 @@ func TestServeWritesTheErrorOfTheHandler(t *testing.T) {
 	startServer(t, name, func(*pipeConn, []byte) error { return errors.New(`ticket: "bad"`) })
 	client := mustDial(t, name)
 	clientWrite(t, client, []byte("x\n"))
-	if out := clientReadAll(client); out != `{"error":"ticket: \"bad\""}`+"\n" {
+	if out := clientReadAll(client); out != `{"ok":false,"error":"ticket: \"bad\""}`+"\n" {
 		t.Fatalf("answer = %q", out)
 	}
 }
@@ -159,7 +159,7 @@ func TestServeClosesAClientThatSendsNothing(t *testing.T) {
 	if elapsed < 4*time.Second || elapsed > 9*time.Second {
 		t.Fatalf("closed after %v", elapsed)
 	}
-	if out != `{"error":"pipe: no request line within 5 seconds"}`+"\n" || calls.Load() != 0 {
+	if out != `{"ok":false,"error":"pipe: no request line within 5 seconds"}`+"\n" || calls.Load() != 0 {
 		t.Fatalf("answer = %q, calls = %d", out, calls.Load())
 	}
 }
@@ -169,10 +169,10 @@ func TestServeClosesALineOver16KiB(t *testing.T) {
 	var calls atomic.Int32
 	startServer(t, name, func(*pipeConn, []byte) error { calls.Add(1); return nil })
 	client := mustDial(t, name)
-	go func() {
-		var done uint32
-		_ = windows.WriteFile(client, append(bytes.Repeat([]byte("a"), 20*1024), '\n'), &done, nil)
-	}()
+	// I/O on a synchronous handle runs one call at a time, so the write must end before the read starts. The server
+	// reads 20 KiB before it refuses, and the last byte fits in the pipe buffer, so the write ends.
+	var done uint32
+	_ = windows.WriteFile(client, append(bytes.Repeat([]byte("a"), 20*1024), '\n'), &done, nil)
 	out := clientReadAll(client)
 	if !strings.Contains(out, "pipe: the request line is longer than 16 KiB") || calls.Load() != 0 {
 		t.Fatalf("answer = %q, calls = %d", out, calls.Load())

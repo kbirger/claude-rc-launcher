@@ -1,0 +1,245 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+)
+
+const (
+	testAccount = `HOST\tester`
+	exitZero    = "/c exit 0"
+	auditsAre   = "audits = %v"
+)
+
+// runSetup is a served pipe whose handler is handleRun, with a signing key and a recorded audit.
+type runSetup struct {
+	key    *ticketCase
+	cfg    Config
+	pipe   string
+	mu     sync.Mutex
+	audits []string
+	// auditErr, when set, is the error of the audit.
+	auditErr error
+}
+
+func newRunSetup(t *testing.T) *runSetup {
+	t.Helper()
+	key := newKey(t)
+	cfg := testConfig(t, key)
+	cfg.RunAs = nil
+	cfg.Path = systemDir(t) + ";" + filepath.Dir(systemDir(t))
+	cfg.Accounts = []Account{{Name: testAccount, SID: currentSid(t).String()}}
+	setup := &runSetup{key: newCase(t, key), cfg: cfg, pipe: testPipe()}
+	deps := runDeps{
+		cfg:  cfg,
+		used: UsedStore{Dir: t.TempDir()},
+		now:  func() time.Time { return testNow },
+		audit: func(line string) error {
+			setup.mu.Lock()
+			defer setup.mu.Unlock()
+			if setup.auditErr != nil {
+				return setup.auditErr
+			}
+			setup.audits = append(setup.audits, line)
+			return nil
+		},
+	}
+	startServer(t, setup.pipe, func(conn *pipeConn, line []byte) error { return handleRun(conn, line, deps) })
+	return setup
+}
+
+// request is an approved request of cmd.exe with the arguments after the program.
+func (s *runSetup) request(t *testing.T, args string) RequestV2 {
+	t.Helper()
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	cmd := filepath.Join(systemDir(t), "cmd.exe")
+	return RequestV2{V: 2, Node: s.cfg.Node, User: testAccount, Runas: runasSystem, Cwd: systemDir(t), Prog: cmd,
+		Cmdline: cmd + " " + args, Rand: b64(random), Exp: testNow.Unix() + 300}
+}
+
+func (s *runSetup) ticket(t *testing.T, req RequestV2) string {
+	t.Helper()
+	nonce := b64(mustEncodeV2(t, req))
+	s.key.nonce = &nonce
+	return s.key.token(t)
+}
+
+// send sends the run message and returns the answer line.
+func (s *runSetup) send(t *testing.T, ticket string, stdout, stderr windows.Handle) map[string]any {
+	t.Helper()
+	client := mustDial(t, s.pipe)
+	line, err := json.Marshal(map[string]any{"ticket": ticket, "stdout": uint64(stdout), "stderr": uint64(stderr)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientWrite(t, client, append(line, '\n'))
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(clientReadAll(client)), &answer); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	return answer
+}
+
+// outputFile makes a file for the output of a command and returns its handle and path.
+func outputFile(t *testing.T) (windows.Handle, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "out.txt")
+	name, _ := windows.UTF16PtrFromString(path)
+	handle, err := windows.CreateFile(name, windows.GENERIC_WRITE, windows.FILE_SHARE_READ, nil, windows.CREATE_ALWAYS, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = windows.CloseHandle(handle) })
+	return handle, path
+}
+
+func readText(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
+}
+
+func wantError(t *testing.T, answer map[string]any, text string) {
+	t.Helper()
+	if answer["ok"] != false || !strings.Contains(answer["error"].(string), text) {
+		t.Fatalf("answer = %v, want an error with %q", answer, text)
+	}
+}
+
+func TestRunWritesTheOutputToTheClientsFile(t *testing.T) {
+	setup := newRunSetup(t)
+	out, path := outputFile(t)
+	answer := setup.send(t, setup.ticket(t, setup.request(t, "/c echo hello")), out, out)
+	if answer["ok"] != true || answer["exit"] != float64(0) {
+		t.Fatalf("answer = %v", answer)
+	}
+	if got := readText(t, path); got != "hello\n" {
+		t.Fatalf("output = %q", got)
+	}
+	if len(setup.audits) != 1 || !strings.Contains(setup.audits[0], `cmdline="`) {
+		t.Fatalf(auditsAre, setup.audits)
+	}
+}
+
+func TestRunKeepsTheOrderOfOneHandleForBothStreams(t *testing.T) {
+	setup := newRunSetup(t)
+	out, path := outputFile(t)
+	setup.send(t, setup.ticket(t, setup.request(t, "/c echo one& echo two 1>&2& echo three")), out, out)
+	if got := readText(t, path); got != "one\ntwo\nthree\n" {
+		t.Fatalf("output = %q", got)
+	}
+}
+
+func TestRunReturnsTheExitCode(t *testing.T) {
+	setup := newRunSetup(t)
+	out, _ := outputFile(t)
+	answer := setup.send(t, setup.ticket(t, setup.request(t, "/c exit 3")), out, out)
+	if answer["ok"] != true || answer["exit"] != float64(3) {
+		t.Fatalf("answer = %v", answer)
+	}
+}
+
+func TestRunRefusesAReusedTicket(t *testing.T) {
+	setup := newRunSetup(t)
+	out, _ := outputFile(t)
+	ticket := setup.ticket(t, setup.request(t, exitZero))
+	setup.send(t, ticket, out, out)
+	wantError(t, setup.send(t, ticket, out, out), "ticket: already used")
+}
+
+func TestRunRefusesATicketOfAnotherUserBeforeAnyCopy(t *testing.T) {
+	setup := newRunSetup(t)
+	req := setup.request(t, exitZero)
+	req.User = `HOST\other`
+	// The handle values are not open: a copy would fail with another error.
+	wantError(t, setup.send(t, setup.ticket(t, req), windows.Handle(0x7ff0), windows.Handle(0x7ff4)),
+		"ticket: user is not the sudo user")
+	if len(setup.audits) != 0 {
+		t.Fatalf(auditsAre, setup.audits)
+	}
+}
+
+func TestRunRefusesAConsole(t *testing.T) {
+	name, _ := windows.UTF16PtrFromString("CONOUT$")
+	console, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_WRITE, nil,
+		windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		skipOutsideCI(t, "this test process has no console: %v", err)
+	}
+	defer windows.CloseHandle(console)
+	setup := newRunSetup(t)
+	wantError(t, setup.send(t, setup.ticket(t, setup.request(t, "/c echo x")), console, console),
+		"a console is not supported: redirect the output")
+	if len(setup.audits) != 0 {
+		t.Fatalf(auditsAre, setup.audits)
+	}
+}
+
+func TestRunDoesNotRunWithoutTheAuditRecord(t *testing.T) {
+	setup := newRunSetup(t)
+	setup.auditErr = errors.New("the log is full")
+	out, path := outputFile(t)
+	wantError(t, setup.send(t, setup.ticket(t, setup.request(t, "/c echo ran")), out, out),
+		"cannot write the audit record: the log is full")
+	if got := readText(t, path); got != "" {
+		t.Fatalf("the command ran: %q", got)
+	}
+}
+
+func TestRunRefusesAFolderOtherThanTheSystemFolder(t *testing.T) {
+	setup := newRunSetup(t)
+	req := setup.request(t, exitZero)
+	req.Cwd = filepath.Dir(systemDir(t))
+	out, _ := outputFile(t)
+	wantError(t, setup.send(t, setup.ticket(t, req), out, out), "is not the system folder")
+}
+
+func TestRunEndsTheCommandWhenTheClientGoes(t *testing.T) {
+	setup := newRunSetup(t)
+	out, path := outputFile(t)
+	client := dialOwned(t, setup.pipe)
+	ticket := setup.ticket(t, setup.request(t, "/c echo started& ping -n 30 127.0.0.1 >nul& echo finished"))
+	line, _ := json.Marshal(map[string]any{"ticket": ticket, "stdout": uint64(out), "stderr": uint64(out)})
+	clientWrite(t, client, append(line, '\n'))
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(readText(t, path), "started"); {
+		if time.Now().After(deadline) {
+			t.Fatal("the command did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = windows.CloseHandle(client)
+	time.Sleep(3 * time.Second)
+	if got := readText(t, path); strings.Contains(got, "finished") {
+		t.Fatalf("the command ran to its end: %q", got)
+	}
+}
+
+// dialOwned connects to name; the test closes the handle itself.
+func dialOwned(t *testing.T, name string) windows.Handle {
+	t.Helper()
+	name16, _ := windows.UTF16PtrFromString(name)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		handle, err := windows.CreateFile(name16, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, 0, 0)
+		if err == nil {
+			return handle
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("dial: %v", err)
+		}
+	}
+}

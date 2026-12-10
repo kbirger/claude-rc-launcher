@@ -209,7 +209,7 @@ func connectPipe(handle, stop windows.Handle) error {
 	if errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
 		return nil
 	}
-	_, err = op.wait(handle, err, stop, windows.INFINITE)
+	_, err = op.wait(handle, err, windows.INFINITE, stop)
 	return err
 }
 
@@ -228,13 +228,13 @@ func newOverlapped() (*overlapped, error) {
 
 func (o *overlapped) close() { _ = windows.CloseHandle(o.ov.HEvent) }
 
-// wait waits for the operation that started with issueErr, for stop, or for timeout milliseconds. On stop or timeout
-// it cancels the operation and waits for the cancel, so that the buffer and o are free again.
-func (o *overlapped) wait(handle windows.Handle, issueErr error, stop windows.Handle, timeout uint32) (uint32, error) {
+// wait waits for the operation that started with issueErr, for one of the stop events, or for timeout milliseconds.
+// On a stop or the timeout it cancels the operation and waits for the cancel, so that the buffer and o are free again.
+func (o *overlapped) wait(handle windows.Handle, issueErr error, timeout uint32, stops ...windows.Handle) (uint32, error) {
 	if issueErr != nil && !errors.Is(issueErr, windows.ERROR_IO_PENDING) {
 		return 0, issueErr
 	}
-	event, err := windows.WaitForMultipleObjects([]windows.Handle{o.ov.HEvent, stop}, false, timeout)
+	event, err := windows.WaitForMultipleObjects(append([]windows.Handle{o.ov.HEvent}, stops...), false, timeout)
 	var done uint32
 	if err == nil && event == windows.WAIT_OBJECT_0 {
 		return done, windows.GetOverlappedResult(handle, &o.ov, &done, false)
@@ -244,10 +244,10 @@ func (o *overlapped) wait(handle windows.Handle, issueErr error, stop windows.Ha
 	switch {
 	case err != nil:
 		return 0, err
-	case event == windows.WAIT_OBJECT_0+1:
-		return 0, errStopped
-	default:
+	case event == uint32(windows.WAIT_TIMEOUT):
 		return 0, errTimedOut
+	default:
+		return 0, errStopped
 	}
 }
 
@@ -260,7 +260,8 @@ type pipeConn struct {
 // Handle is the server end of the pipe, for callerFromPipe and the copy of the client's handles.
 func (c *pipeConn) Handle() windows.Handle { return c.handle }
 
-func (c *pipeConn) read(buf []byte, timeout uint32) (uint32, error) {
+// read reads into buf. It ends early when the server stops or an extra stop event is set.
+func (c *pipeConn) read(buf []byte, timeout uint32, extra ...windows.Handle) (uint32, error) {
 	op, err := newOverlapped()
 	if err != nil {
 		return 0, err
@@ -268,7 +269,40 @@ func (c *pipeConn) read(buf []byte, timeout uint32) (uint32, error) {
 	defer op.close()
 	var done uint32
 	err = windows.ReadFile(c.handle, buf, &done, &op.ov)
-	return op.wait(c.handle, err, c.stop, timeout)
+	return op.wait(c.handle, err, timeout, append([]windows.Handle{c.stop}, extra...)...)
+}
+
+// watchClose reports when the client closes its end, or when the server stops. A client keeps its end open while
+// its command runs; anything more that it sends is read and dropped. stop ends the watch.
+func (c *pipeConn) watchClose() (gone <-chan struct{}, stop func()) {
+	closed := make(chan struct{})
+	cancel, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		close(closed) // without a watch, the command cannot outlive its client
+		return closed, func() {
+			// No watch runs, so there is nothing to stop.
+		}
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		buf := make([]byte, 512)
+		for {
+			_, err := c.read(buf, windows.INFINITE, cancel)
+			if err == nil {
+				continue
+			}
+			if signaled, _ := windows.WaitForSingleObject(cancel, 0); signaled != windows.WAIT_OBJECT_0 {
+				close(closed)
+			}
+			return
+		}
+	}()
+	return closed, func() {
+		_ = windows.SetEvent(cancel)
+		<-finished
+		_ = windows.CloseHandle(cancel)
+	}
 }
 
 // readLine reads the first line, without its newline. The client must send it within wait, and it must be at most
@@ -308,7 +342,7 @@ func (c *pipeConn) write(data []byte) error {
 		}
 		var done uint32
 		err = windows.WriteFile(c.handle, data, &done, &op.ov)
-		done, err = op.wait(c.handle, err, c.stop, uint32(writeWait.Milliseconds()))
+		done, err = op.wait(c.handle, err, uint32(writeWait.Milliseconds()), c.stop)
 		op.close()
 		if err != nil {
 			return err
@@ -318,13 +352,27 @@ func (c *pipeConn) write(data []byte) error {
 	return nil
 }
 
-// writeError sends err as one line {"error": text}.
+// answer is the one line that the service sends back: the exit code of the command, or an error.
+type answer struct {
+	OK    bool    `json:"ok"`
+	Exit  *uint32 `json:"exit,omitempty"`
+	Error string  `json:"error,omitempty"`
+}
+
+// writeError sends err as {"ok":false,"error":text}.
 func (c *pipeConn) writeError(err error) error {
-	line, jsonErr := json.Marshal(struct {
-		Error string `json:"error"`
-	}{err.Error()})
-	if jsonErr != nil {
-		return jsonErr
+	return c.writeAnswer(answer{Error: err.Error()})
+}
+
+// writeExit sends {"ok":true,"exit":code}.
+func (c *pipeConn) writeExit(code uint32) error {
+	return c.writeAnswer(answer{OK: true, Exit: &code})
+}
+
+func (c *pipeConn) writeAnswer(value answer) error {
+	line, err := json.Marshal(value)
+	if err != nil {
+		return err
 	}
 	return c.write(append(line, '\n'))
 }
