@@ -20,23 +20,22 @@ const (
 	finalPathFails = "finalPath: %v"
 )
 
+// admin is a path that only the admin accounts own and write.
+var admin = aclInfo{Owner: sidTrustedInstaller, Grants: []grant{{SID: sidSystem, Mask: genericAll}}}
+
+// owned is a path of an admin owner where one account has the given rights.
+func owned(sid string, mask uint32) aclInfo {
+	return aclInfo{Owner: sidAdministrators, Grants: []grant{{SID: sidAdministrators, Mask: genericAll}, {SID: sid, Mask: mask}}}
+}
+
 // systemTree is the access of the folders of a normal Windows disk, as far as the rule reads them. Authenticated
 // Users may add folders to C:\, as on a fresh install.
 func systemTree() map[string]aclInfo {
 	return map[string]aclInfo{
-		`C:\`:                           {Owner: sidTrustedInstaller, Appenders: []string{sidAuthenticated}},
-		`C:\Windows`:                    {Owner: sidTrustedInstaller, Writers: []string{sidSystem, sidAdministrators}},
-		`C:\Windows\System32`:           {Owner: sidTrustedInstaller, Writers: []string{sidTrustedInstaller}},
-		`C:\Windows\System32\cmd.exe`:   {Owner: sidTrustedInstaller, Writers: []string{sidTrustedInstaller}},
-		`C:\Tools`:                      {Owner: sidAdministrators, Writers: []string{sidUser}},
-		`C:\Tools\tool.exe`:             {Owner: sidAdministrators},
-		`C:\Mine`:                       {Owner: sidUser},
-		`C:\Mine\tool.exe`:              {Owner: sidAdministrators},
-		`C:\Shared`:                     {Owner: sidAdministrators, Appenders: []string{sidUser}},
-		`C:\Shared\tool.exe`:            {Owner: sidAdministrators, Appenders: []string{sidUser}},
-		`C:\Creator`:                    {Owner: sidAdministrators, Writers: []string{sidCreatorOwner}},
-		`C:\Creator\tool.exe`:           {Owner: sidAdministrators},
-		`C:\Windows\System32\other.exe`: {Owner: sidAdministrators},
+		`C:\`:                         owned(sidAuthenticated, fileAppendData),
+		`C:\Windows`:                  admin,
+		`C:\Windows\System32`:         admin,
+		`C:\Windows\System32\cmd.exe`: admin,
 	}
 }
 
@@ -50,21 +49,61 @@ func fakeRead(tree map[string]aclInfo) func(string) (aclInfo, error) {
 	}
 }
 
+// adminOnlyIn runs the rule on a path of systemTree with more entries.
+func adminOnlyIn(path string, more map[string]aclInfo) error {
+	tree := systemTree()
+	for key, info := range more {
+		tree[key] = info
+	}
+	return adminOnly(path, fakeRead(tree))
+}
+
 func TestAdminOnly(t *testing.T) {
-	cases := map[string]struct{ path, message string }{
-		"a system program":                   {`C:\Windows\System32\cmd.exe`, ""},
-		"a folder that a user can write":     {`C:\Tools\tool.exe`, `C:\Tools can be written by ` + sidUser},
-		"a folder of a user":                 {`C:\Mine\tool.exe`, `C:\Mine is owned by ` + sidUser + `, not SYSTEM, Administrators or TrustedInstaller`},
-		"a file that a user can append to":   {`C:\Shared\tool.exe`, `C:\Shared\tool.exe can be written by ` + sidUser},
-		"CREATOR OWNER counts":               {`C:\Creator\tool.exe`, `C:\Creator can be written by ` + sidCreatorOwner},
-		"a relative path":                    {`tool.exe`, `tool.exe is not an absolute path`},
-		"a network path":                     {`\\server\share\tool.exe`, `\\server\share\tool.exe is not an absolute path`},
-		"a path that the reader cannot read": {`C:\Windows\System32\none.exe`, `C:\Windows\System32\none.exe: not in the fake tree`},
-		"an admin file in an admin folder":   {`C:\Windows\System32\other.exe`, ""},
+	cases := map[string]struct {
+		path    string
+		more    map[string]aclInfo
+		message string
+	}{
+		"a system program": {`C:\Windows\System32\cmd.exe`, nil, ""},
+		"a folder that a user can write": {`C:\Tools\tool.exe`,
+			map[string]aclInfo{`C:\Tools`: owned(sidUser, fileWriteData), `C:\Tools\tool.exe`: admin},
+			`C:\Tools can be written by ` + sidUser},
+		"a folder of a user": {`C:\Mine\tool.exe`,
+			map[string]aclInfo{`C:\Mine`: {Owner: sidUser}, `C:\Mine\tool.exe`: admin},
+			`C:\Mine is owned by ` + sidUser + `, not SYSTEM, Administrators or TrustedInstaller`},
+		"a file that a user can append to": {`C:\Tools\tool.exe`,
+			map[string]aclInfo{`C:\Tools`: admin, `C:\Tools\tool.exe`: owned(sidUser, fileAppendData)},
+			`C:\Tools\tool.exe can be written by ` + sidUser},
+		"a user may add a folder next to the program": {`C:\Apps\tool.exe`,
+			map[string]aclInfo{`C:\Apps`: owned(sidUser, fileAppendData), `C:\Apps\tool.exe`: admin},
+			`C:\Apps can be written by ` + sidUser},
+		"a user may add files and folders two levels up": {`C:\Apps\bin\tool.exe`,
+			map[string]aclInfo{`C:\Apps`: owned(sidUser, fileWriteData|fileAppendData|fileWriteEA|fileWriteAttributes),
+				`C:\Apps\bin`: admin, `C:\Apps\bin\tool.exe`: admin},
+			""},
+		"a user may delete children two levels up": {`C:\Apps\bin\tool.exe`,
+			map[string]aclInfo{`C:\Apps`: owned(sidUser, fileDeleteChild), `C:\Apps\bin`: admin, `C:\Apps\bin\tool.exe`: admin},
+			`C:\Apps can be written by ` + sidUser},
+		"a user may change the access two levels up": {`C:\Apps\bin\tool.exe`,
+			map[string]aclInfo{`C:\Apps`: owned(sidUser, writeDac), `C:\Apps\bin`: admin, `C:\Apps\bin\tool.exe`: admin},
+			`C:\Apps can be written by ` + sidUser},
+		"a user may delete the drive root's child": {`C:\Apps\bin\tool.exe`,
+			map[string]aclInfo{`C:\`: owned(sidUser, deleteRight), `C:\Apps`: admin, `C:\Apps\bin`: admin,
+				`C:\Apps\bin\tool.exe`: admin},
+			`C:\ can be written by ` + sidUser},
+		"CREATOR OWNER counts": {`C:\Creator\tool.exe`,
+			map[string]aclInfo{`C:\Creator`: owned(sidCreatorOwner, genericAll), `C:\Creator\tool.exe`: admin},
+			`C:\Creator can be written by ` + sidCreatorOwner},
+		"an owner of the user on the file": {`C:\Windows\System32\mine.exe`,
+			map[string]aclInfo{`C:\Windows\System32\mine.exe`: {Owner: sidUser}},
+			`C:\Windows\System32\mine.exe is owned by ` + sidUser + `, not SYSTEM, Administrators or TrustedInstaller`},
+		"a relative path":                    {`tool.exe`, nil, `tool.exe is not an absolute path`},
+		"a network path":                     {`\\server\share\tool.exe`, nil, `\\server\share\tool.exe is not an absolute path`},
+		"a path that the reader cannot read": {`C:\Windows\System32\none.exe`, nil, `C:\Windows\System32\none.exe: not in the fake tree`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := adminOnly(tc.path, fakeRead(systemTree()))
+			err := adminOnlyIn(tc.path, tc.more)
 			if tc.message == "" {
 				if err != nil {
 					t.Fatalf(errIs, err)
@@ -79,9 +118,7 @@ func TestAdminOnly(t *testing.T) {
 }
 
 func TestAdminOnlyCountsAddingToTheLastFolder(t *testing.T) {
-	tree := systemTree()
-	tree[`C:\Shared`] = aclInfo{Owner: sidAdministrators, Appenders: []string{sidUser}}
-	err := adminOnly(`C:\Shared`, fakeRead(tree))
+	err := adminOnlyIn(`C:\Shared`, map[string]aclInfo{`C:\Shared`: owned(sidUser, fileAppendData)})
 	if err == nil || err.Error() != `C:\Shared can be written by `+sidUser {
 		t.Fatalf(errIs, err)
 	}
@@ -89,7 +126,7 @@ func TestAdminOnlyCountsAddingToTheLastFolder(t *testing.T) {
 
 func TestSummarizeEntries(t *testing.T) {
 	entries := []aclEntry{
-		{kind: aceAllowed, mask: fileWriteData, sid: sidUser},
+		{kind: aceAllowed, mask: fileWriteData | fileReadData, sid: sidUser},
 		{kind: aceAllowed, flags: inheritOnly, mask: genericAll, sid: sidAuthenticated},
 		{kind: aceDenied, mask: genericAll, sid: sidCreatorOwner},
 		{kind: aceAllowed, mask: fileAppendData, sid: sidAuthenticated},
@@ -100,11 +137,15 @@ func TestSummarizeEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("summarize: %v", err)
 	}
-	if strings.Join(info.Writers, ",") != sidUser+","+sidCreatorOwner {
-		t.Fatalf("writers = %v", info.Writers)
+	want := []grant{{SID: sidUser, Mask: fileWriteData}, {SID: sidAuthenticated, Mask: fileAppendData},
+		{SID: sidCreatorOwner, Mask: writeDac}}
+	if info.Owner != sidSystem || len(info.Grants) != len(want) {
+		t.Fatalf("info = %+v", info)
 	}
-	if strings.Join(info.Appenders, ",") != sidAuthenticated {
-		t.Fatalf("appenders = %v", info.Appenders)
+	for index, entry := range want {
+		if info.Grants[index] != entry {
+			t.Fatalf("grant %d = %+v, want %+v", index, info.Grants[index], entry)
+		}
 	}
 }
 

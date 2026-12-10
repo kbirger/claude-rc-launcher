@@ -45,16 +45,25 @@ const (
 	genericWrite        = 0x40000000
 )
 
-// changeRights let an account change, delete or replace the entry itself, or take it over.
-const changeRights = fileWriteData | fileWriteEA | fileDeleteChild | fileWriteAttributes | deleteRight | writeDac |
-	writeOwner | genericAll | genericWrite
+// replaceRights let an account delete, rename or replace an entry that is already there, or take it over. The rule
+// counts them on every folder. GENERIC_WRITE adds nothing of these, but it counts so that the rule fails closed.
+const replaceRights = fileDeleteChild | deleteRight | writeDac | writeOwner | genericAll | genericWrite
 
-// aclInfo is what the rule needs to know about one path: its owner, the accounts with a right in changeRights, and
-// the accounts whose only write right is fileAppendData. All are SIDs.
+// writeRights are every right that writes. The rule counts them on the path itself and on its own folder: a file
+// added there, or a folder of a private assembly, is loaded next to the program.
+const writeRights = replaceRights | fileWriteData | fileAppendData | fileWriteEA | fileWriteAttributes
+
+// grant is the rights that one allow entry gives one account.
+type grant struct {
+	SID  string
+	Mask uint32
+}
+
+// aclInfo is what the rule needs to know about one path: its owner and the write rights of its allow entries. The
+// SIDs are in text form.
 type aclInfo struct {
-	Owner     string
-	Writers   []string
-	Appenders []string
+	Owner  string
+	Grants []grant
 }
 
 // aclEntry is one access entry of a list.
@@ -71,48 +80,47 @@ func isAdminSid(sid string) bool {
 
 // adminOnly is the Windows form of rootOnly. It checks that path and every folder above it is owned by SYSTEM,
 // Administrators or TrustedInstaller, and that no other account may change it. path must be a final path: absolute,
-// on a drive, with no link or junction. On a folder above the last element, a right to add a file or a folder does
-// not count: it cannot change an entry that is already there. The check runs upward, so the error names the deepest
-// path that fails.
+// on a drive, with no link or junction. On the path and its own folder, every write right of another account counts.
+// On a folder two or more levels up, only replaceRights count: a right to add a file or a folder there cannot change
+// an entry that is already below it. Without this, a fresh C:\, which lets Authenticated Users add folders, would
+// refuse every program. The check runs upward, so the error names the deepest path that fails.
 func adminOnly(path string, read func(string) (aclInfo, error)) error {
 	if !isWindowsAbs(path) {
 		return fmt.Errorf("%s is not an absolute path", path)
 	}
-	last := true
-	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+	rights := uint32(writeRights)
+	for depth, p := 0, filepath.Clean(path); ; depth, p = depth+1, filepath.Dir(p) {
+		if depth >= 2 {
+			rights = replaceRights
+		}
 		info, err := read(p)
 		if err != nil {
 			return err
 		}
-		if err := checkOne(p, info, last); err != nil {
+		if err := checkOne(p, info, rights); err != nil {
 			return err
 		}
 		if filepath.Dir(p) == p {
 			return nil
 		}
-		last = false
 	}
 }
 
-// checkOne applies the rule to one path. last is true for the path that adminOnly was given.
-func checkOne(p string, info aclInfo, last bool) error {
+// checkOne applies the rule to one path: an admin owner, and no right in rights for another account.
+func checkOne(p string, info aclInfo, rights uint32) error {
 	if !isAdminSid(info.Owner) {
 		return fmt.Errorf("%s is owned by %s, not SYSTEM, Administrators or TrustedInstaller", p, info.Owner)
 	}
-	writers := info.Writers
-	if last {
-		writers = append(append([]string{}, writers...), info.Appenders...)
-	}
-	for _, sid := range writers {
-		if !isAdminSid(sid) {
-			return fmt.Errorf("%s can be written by %s", p, sid)
+	for _, entry := range info.Grants {
+		if entry.Mask&rights != 0 && !isAdminSid(entry.SID) {
+			return fmt.Errorf("%s can be written by %s", p, entry.SID)
 		}
 	}
 	return nil
 }
 
-// summarize sorts the allow entries of a list into writers and appenders. Deny entries and inherit-only entries do not
-// count. An entry of another kind is refused, so that a kind the rule cannot read never passes.
+// summarize keeps the write rights of the allow entries of a list. Deny entries and inherit-only entries do not count.
+// An entry of another kind is refused, so that a kind the rule cannot read never passes.
 func summarize(owner string, entries []aclEntry) (aclInfo, error) {
 	info := aclInfo{Owner: owner}
 	for _, entry := range entries {
@@ -123,12 +131,8 @@ func summarize(owner string, entries []aclEntry) (aclInfo, error) {
 		default:
 			return aclInfo{}, fmt.Errorf("an access entry of kind %d is not supported", entry.kind)
 		}
-		switch {
-		case entry.flags&inheritOnly != 0:
-		case entry.mask&changeRights != 0:
-			info.Writers = append(info.Writers, entry.sid)
-		case entry.mask&fileAppendData != 0:
-			info.Appenders = append(info.Appenders, entry.sid)
+		if entry.flags&inheritOnly == 0 && entry.mask&writeRights != 0 {
+			info.Grants = append(info.Grants, grant{SID: entry.sid, Mask: entry.mask & writeRights})
 		}
 	}
 	return info, nil
