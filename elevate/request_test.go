@@ -1,3 +1,7 @@
+//go:build linux
+
+// Version 1 requests are Linux only: their paths are Linux paths.
+
 package main
 
 import (

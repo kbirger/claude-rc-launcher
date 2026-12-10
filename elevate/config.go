@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/user"
 	"strconv"
-	"syscall"
 )
 
 // JWK is a pinned public key. Only P-256 keys are accepted.
@@ -49,14 +48,8 @@ func LoadConfig(path string) (Config, error) {
 	if !fi.Mode().IsRegular() {
 		return Config{}, errors.New("config: not a regular file")
 	}
-	if fi.Mode().Perm()&0o022 != 0 {
-		return Config{}, errors.New("config: file is writable by group or others")
-	}
-	if os.Getuid() == 0 {
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok || st.Uid != 0 {
-			return Config{}, errors.New("config: file is not owned by root")
-		}
+	if err := checkConfigOwner(fi); err != nil {
+		return Config{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	if err != nil {

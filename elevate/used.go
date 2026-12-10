@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -38,10 +37,11 @@ func (s UsedStore) Claim(rand string, exp int64, now time.Time) error {
 		return fmt.Errorf("used numbers: %w", err)
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	unlock, err := lockFile(lock)
+	if err != nil {
 		return fmt.Errorf("used numbers: %w", err)
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) //nolint:errcheck // closing the file also unlocks
+	defer unlock()
 
 	// An expired request is refused here, under the lock. Without this, a
 	// ticket whose entry was pruned after its expiry could be claimed again.

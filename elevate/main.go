@@ -24,10 +24,9 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// configPath, usedDir and platformModes are in main_linux.go and main_windows.go.
 const (
-	configPath = "/etc/claude-rc/elevate.json"
-	usedDir    = "/var/lib/claude-rc-elevate"
-	usage      = "usage: claude-rc-elevate request [--runas <user>] [--expires <seconds>] -- <argv...>\n" +
+	usage = "usage: claude-rc-elevate request [--runas <user>] [--expires <seconds>] -- <argv...>\n" +
 		"       claude-rc-elevate run <token>\n"
 
 	defaultExpires = 300
@@ -45,15 +44,12 @@ func cli(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "request":
 		return requestMode(args[1:], stdout, stderr)
-	case "run":
-		if len(args) != 2 {
-			fmt.Fprint(stderr, usage)
-			return 2
-		}
-		return runMode(args[1], stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, version)
 		return 0
+	}
+	if mode, ok := platformModes[args[0]]; ok {
+		return mode(args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2
