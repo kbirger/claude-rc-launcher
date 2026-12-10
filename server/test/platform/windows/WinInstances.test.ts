@@ -1061,11 +1061,15 @@ describe("instance settings", () => {
 
   test("with an SSH link the setting works and each start gets the variables of the instance", async () => {
     const seen: (Record<string, string> | undefined)[] = [];
+    const allows: unknown[] = [];
     let tokenNumber = 0;
     const refusal: { text?: string } = {};
     const winInstances = make(
       {
-        sshEnv: (id) => ({ CLAUDE_RC_SSH_CONTROL: "PIPE", CLAUDE_RC_SSH_TOKEN: `${id}-${++tokenNumber}` }),
+        sshEnv: (id, allow) => {
+          allows.push(allow);
+          return { CLAUDE_RC_SSH_CONTROL: "PIPE", CLAUDE_RC_SSH_TOKEN: `${id}-${++tokenNumber}` };
+        },
         sshRefusal: () => Promise.resolve(refusal.text),
       },
       {
@@ -1093,6 +1097,8 @@ describe("instance settings", () => {
     );
     const inst = await winInstances.start({ path: P1, settings: { sshRequests: true } });
     expect(seen[0]).toEqual({ CLAUDE_RC_SSH_CONTROL: "PIPE", CLAUDE_RC_SSH_TOKEN: `${inst.id}-1` });
+    // The token says what the instance may ask for.
+    expect(allows[0]).toEqual({ ssh: true, sudo: false });
     await winInstances.restart(inst.id);
     expect(seen.at(-1)?.CLAUDE_RC_SSH_TOKEN).toBe(`${inst.id}-2`);
     // An instance without the setting gets no variables.

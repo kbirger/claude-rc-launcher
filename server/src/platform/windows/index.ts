@@ -40,8 +40,8 @@ function windowsInstances(cfg: Config, { plan, sshBridge, instanceDir, machine }
       namePrefix: cfg.namePrefix,
       instanceDir,
       serviceIsAdmin: plan.serviceIsAdmin,
-      sshEnv: (id) => {
-        if (sshBridge.env) return sshBridge.env(id);
+      sshEnv: (id, allow) => {
+        if (sshBridge.env) return sshBridge.env(id, allow);
         console.error(
           `instance ${id} has SSH requests on, but the node has no SSH link: it starts without the variables`,
         );

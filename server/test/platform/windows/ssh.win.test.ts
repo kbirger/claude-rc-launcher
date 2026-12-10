@@ -161,8 +161,9 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
 
     try {
       expect(await bridge.refusal()).toBeUndefined();
-      const env = defined(bridge.env)(ID1);
+      const env = defined(bridge.env)(ID1, { ssh: true, sudo: false });
       expect(env.CLAUDE_RC_SSH_CONTROL.startsWith(`${PIPE_START}claude-rc-control-`)).toBe(true);
+      expect(env.CLAUDE_RC_CONTROL_ALLOW).toBe("ssh");
       const control = env.CLAUDE_RC_SSH_CONTROL;
       const token = env.CLAUDE_RC_SSH_TOKEN;
       defined(node.ssh).broker.setTargets([{ id: "nas", account: "root", address: "10.0.0.2" }]);
@@ -256,8 +257,9 @@ describe.skipIf(!REAL)("a Windows node with SSH requests, on real pipes and real
     await node.start();
 
     try {
-      const first = defined(bridge.env)(ID1);
-      const second = defined(bridge.env)(ID1);
+      const first = defined(bridge.env)(ID1, { ssh: true, sudo: true });
+      const second = defined(bridge.env)(ID1, { ssh: true, sudo: true });
+      expect(first.CLAUDE_RC_CONTROL_ALLOW).toBe("ssh,sudo");
       expect(second.CLAUDE_RC_SSH_TOKEN).not.toBe(first.CLAUDE_RC_SSH_TOKEN);
       await rejectsWith(
         sshTargets({ control: first.CLAUDE_RC_SSH_CONTROL, token: first.CLAUDE_RC_SSH_TOKEN, out: () => {} }),

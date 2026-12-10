@@ -306,6 +306,40 @@ describe("askControlTwice", () => {
     }
   }
 
+  test("with a token, it sends the token in the line (the Windows pipe) and returns the second line", async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "rc-sudopipe-"));
+    const control = path.join(folder, "pipe.sock");
+    const received: string[] = [];
+    const listener = Bun.listen({
+      unix: control,
+      socket: {
+        data: (socket, chunk) => {
+          received.push(Buffer.from(chunk).toString("utf8"));
+          socket.write(`${JSON.stringify({ ok: true, link: "https://x/1" })}\n`);
+          socket.write(`${JSON.stringify({ ok: true, token: "tok" })}\n`);
+          socket.end();
+        },
+      },
+    });
+    cleanups.push(() => {
+      listener.stop(true);
+      rmSync(folder, { recursive: true, force: true });
+    });
+    const firsts: unknown[] = [];
+
+    const answer = await askControlTwice(
+      control,
+      { op: "sudo", nonce: "n1" },
+      (first) => {
+        firsts.push(first);
+      },
+      "secret",
+    );
+    expect(JSON.parse(received.join(""))).toEqual({ op: "sudo", nonce: "n1", token: "secret" });
+    expect(firsts).toEqual([{ ok: true, link: "https://x/1" }]);
+    expect(answer).toEqual({ ok: true, token: "tok" });
+  });
+
   test("gives the first line to onFirst and returns the second", async () => {
     const control = node(
       [

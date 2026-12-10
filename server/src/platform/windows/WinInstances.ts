@@ -58,9 +58,10 @@ export interface WinInstanceOptions {
   serviceIsAdmin?: boolean;
   /**
    * The variables of an instance that has `sshRequests` on: the control pipe and the token. Called at each start of the
-   * process, so a restart gets a new token. Without it the node refuses the setting.
+   * process, so a restart gets a new token. `allow` says which kinds of request the token may send. Without it the node
+   * refuses the setting.
    */
-  sshEnv?: (instanceId: string) => Record<string, string>;
+  sshEnv?: (instanceId: string, allow: { ssh: boolean; sudo: boolean }) => Record<string, string>;
   /** A plain reason when the SSH client of the node is not usable. Checked when a change turns the setting on. */
   sshRefusal?: () => Promise<string | undefined>;
 }
@@ -369,7 +370,8 @@ export class WinInstances implements Instances {
     const spawn = this.o.serviceIsAdmin && !entryBase.admin ? spawnRestricted : spawnPlain;
     if (!spawn) throw new Error("this node cannot start a restricted process");
     const args = ["remote-control", "--name", entryBase.name, ...argsWith(this.o.claudeRcArgs, entryBase.settings)];
-    const env = entryBase.settings.sshRequests ? this.o.sshEnv?.(entryBase.id) : undefined;
+    const { sshRequests, sudoRequests } = entryBase.settings;
+    const env = sshRequests ? this.o.sshEnv?.(entryBase.id, { ssh: sshRequests, sudo: sudoRequests }) : undefined;
 
     return spawn(this.o.claudeBin, args, {
       cwd: entryBase.path,

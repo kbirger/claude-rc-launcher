@@ -7,9 +7,15 @@ function notTurnedOn(): Promise<string> {
   return Promise.resolve("SSH requests are not turned on for this node");
 }
 
+/** Which kinds of request an instance may send on the control pipe. */
+export interface InstanceAllow {
+  ssh: boolean;
+  sudo: boolean;
+}
+
 export class WinSshBridge {
-  /** The variables of an instance that has SSH requests on. A new call gives a new token. */
-  env?: (instanceId: string) => Record<string, string>;
+  /** The variables of an instance that has SSH or sudo requests on. A new call gives a new token. */
+  env?: (instanceId: string, allow: InstanceAllow) => Record<string, string>;
   /** A plain reason when SSH requests cannot work now. Undefined when they can. */
   refusal: () => Promise<string | undefined> = notTurnedOn;
 }

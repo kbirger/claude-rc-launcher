@@ -4,6 +4,7 @@ import type { WindowsSshOptions, WinSshParts } from "./ssh";
 import type { SshClientCheck } from "./sshclient";
 import { ensurePrivateFolder, removeStaleGrantFiles } from "./sshfiles";
 import { WindowsGrantPlatform } from "./WindowsGrantPlatform";
+import type { InstanceAllow } from "./WinSshBridge";
 import { WinSshControl } from "./WinSshControl";
 
 /** How long the result of the client check stays valid for the settings help and for a change of the setting. */
@@ -83,10 +84,18 @@ export class WinSshNode {
     return result.ok ? undefined : result.reason;
   }
 
-  /** The variables of an instance that has `sshRequests` on: the control pipe and a token. */
-  private issueEnv = (instanceId: string): Record<string, string> => {
+  /**
+   * The variables of an instance that has `sshRequests` or `sudoRequests` on: the control pipe, a token, and what the
+   * instance may ask for, as the Linux unit has it. The pipe checks the kinds again with the token.
+   */
+  private issueEnv = (instanceId: string, allow: InstanceAllow): Record<string, string> => {
     this.withToken.add(instanceId);
-    return { CLAUDE_RC_SSH_CONTROL: this.pipe, CLAUDE_RC_SSH_TOKEN: this.control.register(instanceId) };
+    const kinds = [allow.ssh ? "ssh" : "", allow.sudo ? "sudo" : ""].filter(Boolean);
+    return {
+      CLAUDE_RC_SSH_CONTROL: this.pipe,
+      CLAUDE_RC_SSH_TOKEN: this.control.register(instanceId, allow),
+      CLAUDE_RC_CONTROL_ALLOW: kinds.join(","),
+    };
   };
 
   /** Takes the token of each instance that turned the setting off or is gone, and says so. */
