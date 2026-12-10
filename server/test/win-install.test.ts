@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, setDefaultTimeout } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { jwkFingerprint } from "../src/authentik/sudo";
 import { defined } from "./support";
 
 // Each test starts PowerShell, which can take longer than the default 5 seconds on a busy runner.
@@ -445,5 +447,188 @@ describe.skipIf(!windows)("install.ps1: the layout and the client registry value
     const outcome = await run(["-ClientOnly", "-InstallDir", spaced]);
     expect(outcome.code).toBe(0);
     expect(await clientValue()).toBe(join(spaced, "bin", "claude-rc.exe"));
+  });
+});
+
+describe("install.ps1 -Sudo (text checks)", () => {
+  let script: string;
+  beforeEach(async () => {
+    script = await readFile(SCRIPT, "utf8");
+  });
+
+  test("the helper goes to the admin-only bin folder, never to the service folder that the account can change", () => {
+    expect(script).toContain("$ElevateDest = Join-Path $ClientDir 'claude-rc-elevate.exe'");
+    expect(script).not.toMatch(/Join-Path \$ServiceDir 'claude-rc-elevate\.exe'/);
+  });
+
+  test("the service program path is quoted, so a path with a space cannot start another program", () => {
+    expect(script).toContain(`$elevateCommand = '"' + $ElevateDest + '" serve'`);
+  });
+
+  test("-SudoApprover takes a list, and the bootstrap stops on a sudo option that an older release lacks", () => {
+    expect(script).toMatch(/\[string\[\]\]\$SudoApprover/);
+    expect(script).toContain("has no -$k option. A sudo install needs a newer release");
+  });
+
+  test("the path rule is the helper's own: install.ps1 asks it with filter-path", () => {
+    expect(script).toContain("'filter-path'");
+  });
+
+  test("-Uninstall removes the elevate parts and keeps the used tickets", () => {
+    const un = script.slice(script.indexOf("if ($Uninstall) {"), script.indexOf("# ---- checks"));
+    expect(un).toContain("Remove-Elevate");
+    expect(script).toContain("Kept ${ElevateUsedDir}: it holds the used tickets");
+  });
+});
+
+describe.skipIf(!windows)("install.ps1 -Sudo (Windows)", () => {
+  const unique = () => `claude-rc-elevate-test-${Math.random().toString(36).slice(2)}`;
+  const ISSUER = "https://auth.example.test/application/o/claude-rc-sudo/";
+  let name: string;
+  let helper: string;
+  let keyFile: string;
+  let fingerprint: string;
+
+  const ps = async (command: string) => {
+    const subprocess = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", command], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, code] = await Promise.all([new Response(subprocess.stdout).text(), subprocess.exited]);
+    return { out: out.trim(), code };
+  };
+
+  const elevateDir = () => join(dir, "elevate");
+
+  /** The sudo options of a test: a key file, test names for the service and the source, and a fixed PATH. */
+  const sudoArgs = (extra: string[] = []) => [
+    "-Sudo",
+    "-SudoIssuer",
+    ISSUER,
+    "-SudoClientId",
+    "claude-rc-sudo",
+    "-SudoApprover",
+    "owner",
+    "-SudoNodeName",
+    "testnode",
+    "-SudoKeyFile",
+    keyFile,
+    "-ElevateBinary",
+    helper,
+    "-ElevateDir",
+    elevateDir(),
+    "-ElevatePath",
+    "C:\\Windows\\System32;C:\\Windows",
+    "-ElevateServiceName",
+    name,
+    "-ElevateEventSource",
+    name,
+    ...(extra.includes("-SudoKeyFingerprint") ? [] : ["-SudoKeyFingerprint", fingerprint]),
+    ...extra,
+  ];
+
+  const icacls = async (path: string) => (await ps(`icacls '${path}'`)).out;
+
+  beforeEach(async () => {
+    name = unique();
+    helper = join(dir, "fake-elevate.exe");
+    await writeFile(helper, "MZ fake elevate helper");
+    const jwk = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+    const key = { ...jwk, kid: "sudo-test", use: "sig" };
+    keyFile = join(dir, "key.json");
+    await writeFile(keyFile, JSON.stringify({ keys: [key] }));
+    fingerprint = jwkFingerprint(key as Parameters<typeof jwkFingerprint>[0]);
+  });
+  afterEach(async () => {
+    await ps(
+      `sc.exe delete '${name}' | Out-Null; Remove-Item -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\${name}' -Recurse -Force -ErrorAction SilentlyContinue`,
+    );
+  });
+
+  test("writes elevate.json with the account and its SID, and the folder gives the account read only", async () => {
+    const result = await install(sudoArgs());
+    expect(result.err).toBe("");
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(`sudo key fingerprint: ${fingerprint}`);
+    expect(await readFile(join(dir, "app", "bin", "claude-rc-elevate.exe"), "utf8")).toBe("MZ fake elevate helper");
+
+    const config = JSON.parse(await readFile(join(elevateDir(), "elevate.json"), "utf8")) as {
+      node: string;
+      issuer: string;
+      clientId: string;
+      keys: { kid: string }[];
+      approvers: string[];
+      path: string;
+      accounts: { name: string; sid: string }[];
+    };
+    const sid = (await ps("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value")).out;
+    const account = (await ps("[Security.Principal.WindowsIdentity]::GetCurrent().Name")).out;
+    expect(config).toMatchObject({
+      node: "testnode",
+      issuer: ISSUER,
+      clientId: "claude-rc-sudo",
+      approvers: ["owner"],
+    });
+    expect(config.keys.map((key) => key.kid)).toEqual(["sudo-test"]);
+    expect(config.path).toBe("C:\\Windows\\System32;C:\\Windows");
+    expect(config.accounts).toEqual([{ name: account, sid }]);
+
+    // The account reads the folder and the file, and nothing it can read lets it write. used\ names no account at all.
+    expect(await icacls(elevateDir())).toMatch(new RegExp(`${account.replace(/\\/g, "\\\\")}:\\(RX\\)`, "i"));
+    const entries = (await icacls(join(elevateDir(), "used")))
+      .split(/\r?\n/)
+      .filter((line) => line.includes(":("))
+      .map((line) => line.replace(/^.*?(?=[^\s]+:\()/, ""));
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) expect(entry).toMatch(/^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators):/);
+  });
+
+  test("a second run changes nothing", async () => {
+    expect((await install(sudoArgs())).code).toBe(0);
+    const file = join(elevateDir(), "elevate.json");
+    const before = [
+      await readFile(file, "utf8"),
+      (await stat(file)).mtimeMs,
+      await icacls(elevateDir()),
+      await icacls(file),
+    ];
+    expect((await install(sudoArgs())).code).toBe(0);
+    expect([
+      await readFile(file, "utf8"),
+      (await stat(file)).mtimeMs,
+      await icacls(elevateDir()),
+      await icacls(file),
+    ]).toEqual(before);
+  });
+
+  test("a key that does not match the fingerprint stops the install before any elevate file", async () => {
+    const result = await install(sudoArgs(["-SudoKeyFingerprint", "0".repeat(64)]));
+    expect(result.code).not.toBe(0);
+    expect(result.err).toContain("does not match");
+    expect(existsSync(join(elevateDir(), "elevate.json"))).toBe(false);
+    expect(existsSync(join(dir, "app", "bin", "claude-rc-elevate.exe"))).toBe(false);
+  });
+
+  test("registers the service and the event source, and -Uninstall removes them and keeps the used tickets", async () => {
+    expect((await install(sudoArgs())).code).toBe(0);
+    expect((await ps(`(Get-Service -Name '${name}').Name`)).out).toBe(name);
+    const source = `HKLM:\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\${name}`;
+    expect((await ps(`Test-Path -LiteralPath '${source}'`)).out).toBe("True");
+
+    const removed = await install([
+      "-Uninstall",
+      "-ElevateDir",
+      elevateDir(),
+      "-ElevateServiceName",
+      name,
+      "-ElevateEventSource",
+      name,
+    ]);
+    expect(removed.code).toBe(0);
+    expect((await ps(`[bool](Get-Service -Name '${name}' -ErrorAction SilentlyContinue)`)).out).toBe("False");
+    expect((await ps(`Test-Path -LiteralPath '${source}'`)).out).toBe("False");
+    expect(existsSync(join(elevateDir(), "elevate.json"))).toBe(false);
+    expect(existsSync(join(dir, "app", "bin", "claude-rc-elevate.exe"))).toBe(false);
+    expect(existsSync(join(elevateDir(), "used"))).toBe(true);
   });
 });
