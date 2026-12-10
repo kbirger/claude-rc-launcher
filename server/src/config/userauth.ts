@@ -1,11 +1,11 @@
 import { DEFAULT_ROLES, isRole, isRoleValue } from "../roles";
 import type { RoleSettings, RoleValue } from "../roles";
-import { validPeer } from "../shared/ipnet";
+import { netWithin, validPeer } from "../shared/ipnet";
 import { checkUrl } from "./checkurl";
-import type { OidcUserAuth, ProxyJwtUserAuth } from "./parse";
+import type { OidcUserAuth, ProxyJwtUserAuth, UserAuthSettings } from "./parse";
 import type { Tbl } from "./Tbl";
 
-type UserAuth = OidcUserAuth | ProxyJwtUserAuth;
+type UserAuth = UserAuthSettings;
 
 /** What both modes read before they look at their own keys. */
 interface SharedSettings {
@@ -13,7 +13,7 @@ interface SharedSettings {
   allowedUsers: string[] | undefined;
 }
 
-type ModeParser = (userAuth: Tbl, shared: SharedSettings) => UserAuth;
+type ModeParser = (userAuth: Tbl, shared: SharedSettings) => OidcUserAuth | ProxyJwtUserAuth;
 
 const DEFAULT_SESSION_TTL_HOURS = 12;
 const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -212,17 +212,71 @@ export function parseUserAuth(tbl: Tbl): UserAuth | undefined {
   }
 
   const mode = userAuth.str("mode", { req: true });
-  const allowedUsers = userAuth.strs("allowed_users", { nonEmpty: true });
-  const parsed = readMode(userAuth, mode, { roles: parseRoles(userAuth), allowedUsers });
+  const parsed = mode === "trusted-network" ? parseTrustedNetworkMode(userAuth) : readLoginMode(userAuth, mode);
   userAuth.finish();
   return parsed;
+}
+
+/** A mode that logs a person in: it reads the roles and `allowed_users` before its own keys. */
+function readLoginMode(userAuth: Tbl, mode: string | undefined): UserAuth | undefined {
+  const allowedUsers = userAuth.strs("allowed_users", { nonEmpty: true });
+  return readMode(userAuth, mode, { roles: parseRoles(userAuth), allowedUsers });
+}
+
+/** The addresses that `trusted_peers` may name: loopback, private (RFC 1918), Tailscale (CGNAT) and IPv6 unique local. */
+export const NON_PUBLIC_RANGES = [
+  "127.0.0.0/8",
+  "10.0.0.0/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "100.64.0.0/10",
+  "::1/128",
+  "fc00::/7",
+];
+
+/** The default of `trusted_peers`: this machine and the Tailscale network. A LAN is trusted only when it is named. */
+export const DEFAULT_TRUSTED_NETWORK = ["127.0.0.0/8", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"];
+
+/** The keys of the login modes. Nobody logs in, so none of them can apply. */
+const LOGIN_KEYS = [
+  "allowed_users",
+  "role_claim",
+  "role_scope",
+  "role_map",
+  "default_role",
+  "session_secret_file",
+  "session_ttl_hours",
+  "oidc",
+  "proxy_jwt",
+];
+
+function readNetworkPeers(userAuth: Tbl): string[] {
+  const peers = userAuth.strs("trusted_peers", { nonEmpty: true }) ?? DEFAULT_TRUSTED_NETWORK;
+
+  for (const peer of peers) {
+    if (!validPeer(peer)) userAuth.problems.push(`user_auth.trusted_peers entry is not an IP address or CIDR: ${peer}`);
+    else if (!netWithin(peer, NON_PUBLIC_RANGES))
+      userAuth.problems.push(
+        `user_auth.trusted_peers entry ${peer} is not a loopback, private, Tailscale (100.64.0.0/10) or unique local (fc00::/7) range: a hub without login must not be open to the internet`,
+      );
+  }
+
+  return peers;
+}
+
+/** `mode = "trusted-network"`: no login, and a request must come straight from a trusted address. */
+function parseTrustedNetworkMode(userAuth: Tbl): UserAuth {
+  refuseKeys(userAuth, "trusted-network", LOGIN_KEYS);
+  return { mode: "trusted-network", trustedPeers: readNetworkPeers(userAuth) };
 }
 
 function readMode(userAuth: Tbl, mode: string | undefined, shared: SharedSettings): UserAuth | undefined {
   if (mode === undefined) return undefined;
   const parseMode = MODE_PARSERS.get(mode);
   if (parseMode) return parseMode(userAuth, shared);
-  userAuth.problems.push(`user_auth.mode must be "oidc" or "proxy-jwt" (got ${JSON.stringify(mode)})`);
+  userAuth.problems.push(
+    `user_auth.mode must be "oidc", "proxy-jwt" or "trusted-network" (got ${JSON.stringify(mode)})`,
+  );
   userAuth.skip("oidc", "session_secret_file", "proxy_jwt");
   return undefined;
 }

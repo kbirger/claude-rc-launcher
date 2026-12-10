@@ -166,7 +166,7 @@ describe("parseConfig: the file as a whole", () => {
         "hosts[0].url is required",
         "hosts[0].ca_file is required",
         "hosts[0].auth is required",
-        'user_auth.mode must be "oidc" or "proxy-jwt" (got "none")',
+        'user_auth.mode must be "oidc", "proxy-jwt" or "trusted-network" (got "none")',
         "unknown key extra",
       ),
     );
@@ -327,7 +327,7 @@ describe("parseConfig: [user_auth]", () => {
   test("the mode is required, and only oidc and proxy-jwt exist", () => {
     expect(failure({ public_url: "https://x", user_auth: {} })).toBe(list("user_auth.mode is required"));
     expect(failure({ public_url: "https://x", user_auth: { mode: "none" } })).toBe(
-      list('user_auth.mode must be "oidc" or "proxy-jwt" (got "none")'),
+      list('user_auth.mode must be "oidc", "proxy-jwt" or "trusted-network" (got "none")'),
     );
   });
 
@@ -335,7 +335,7 @@ describe("parseConfig: [user_auth]", () => {
     const user = { mode: "x", oidc: {}, session_secret_file: "s", proxy_jwt: {}, session_ttl_hours: 3, other: 1 };
     expect(failure({ public_url: "https://x", user_auth: user })).toBe(
       list(
-        'user_auth.mode must be "oidc" or "proxy-jwt" (got "x")',
+        'user_auth.mode must be "oidc", "proxy-jwt" or "trusted-network" (got "x")',
         "unknown key user_auth.session_ttl_hours",
         "unknown key user_auth.other",
       ),
@@ -418,6 +418,67 @@ describe("parseConfig: [user_auth]", () => {
   test("oidc mode refuses proxy_jwt", () => {
     expect(failure(hub({ user_auth: oidcAuth({ proxy_jwt: {} }) }))).toBe(
       list('user_auth.proxy_jwt is not allowed when user_auth.mode = "oidc"'),
+    );
+  });
+
+  test("trusted-network mode: the default peers are this machine and the Tailscale network", () => {
+    const config = parseConfig(hub({ user_auth: { mode: "trusted-network" } }), io, linux);
+    expect(config.userAuth).toEqual({
+      mode: "trusted-network",
+      trustedPeers: ["127.0.0.0/8", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"],
+    });
+  });
+
+  test("trusted-network mode: private and unique local peers are accepted", () => {
+    const peers = ["192.168.1.0/24", "10.0.0.5", "172.20.0.0/16", "fd00::/8", "100.101.102.103"];
+    const config = parseConfig(hub({ user_auth: { mode: "trusted-network", trusted_peers: peers } }), io, linux);
+    expect(config.userAuth).toEqual({ mode: "trusted-network", trustedPeers: peers });
+  });
+
+  test("trusted-network mode: a public or too wide peer is refused", () => {
+    const why =
+      "is not a loopback, private, Tailscale (100.64.0.0/10) or unique local (fc00::/7) range: a hub without login must not be open to the internet";
+    const user = { mode: "trusted-network", trusted_peers: ["0.0.0.0/0", "8.8.8.8", "10.0.0.0/7", "::/0", "nope"] };
+    expect(failure(hub({ user_auth: user }))).toBe(
+      list(
+        `user_auth.trusted_peers entry 0.0.0.0/0 ${why}`,
+        `user_auth.trusted_peers entry 8.8.8.8 ${why}`,
+        `user_auth.trusted_peers entry 10.0.0.0/7 ${why}`,
+        `user_auth.trusted_peers entry ::/0 ${why}`,
+        "user_auth.trusted_peers entry is not an IP address or CIDR: nope",
+      ),
+    );
+    expect(failure(hub({ user_auth: { mode: "trusted-network", trusted_peers: [] } }))).toBe(
+      list("user_auth.trusted_peers must not be empty"),
+    );
+  });
+
+  test("trusted-network mode: a CLI login table is refused", () => {
+    const cliAuth = {
+      oidc: { issuer: "https://auth.example.com/", client_id: "cli", jwks_url: "https://auth.example.com/jwks" },
+    };
+    expect(failure(hub({ user_auth: { mode: "trusted-network" }, cli_auth: cliAuth }))).toBe(
+      list(
+        'cli_auth is not allowed when user_auth.mode = "trusted-network": the CLI passes the same trusted network check as the browser',
+      ),
+    );
+  });
+
+  test("trusted-network mode: the keys of the login modes are refused", () => {
+    const user = {
+      mode: "trusted-network",
+      allowed_users: ["kir"],
+      default_role: "admin",
+      session_secret_file: "s",
+      oidc: {},
+    };
+    expect(failure(hub({ user_auth: user }))).toBe(
+      list(
+        'user_auth.allowed_users is not allowed when user_auth.mode = "trusted-network"',
+        'user_auth.default_role is not allowed when user_auth.mode = "trusted-network"',
+        'user_auth.session_secret_file is not allowed when user_auth.mode = "trusted-network"',
+        'user_auth.oidc is not allowed when user_auth.mode = "trusted-network"',
+      ),
     );
   });
 

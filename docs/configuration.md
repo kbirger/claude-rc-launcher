@@ -27,7 +27,8 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `port` | `8080` | Listen port |
 | `host` | `0.0.0.0` | Listen address (use `127.0.0.1` if the proxy is local) |
 | `public_url` | required | External URL; redirect URI is `public_url/auth/callback`; cookie is `Secure` when https |
-| `user_auth.mode` | required | `oidc` or `proxy-jwt`. There is no unauthenticated mode |
+| `user_auth.mode` | required | `oidc`, `proxy-jwt` or `trusted-network`. `trusted-network` has no login and admits only trusted addresses: read [Trusted network](authentication.md#trusted-network) |
+| `user_auth.trusted_peers` | `["127.0.0.0/8", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]` | `trusted-network` only. The addresses and CIDRs whose requests act as `admin`. Only loopback, private, Tailscale (`100.64.0.0/10`) and unique local (`fc00::/7`) ranges are accepted. `[]` is an error |
 | `user_auth.allowed_users` | unset | Usernames or emails allowed to log in. An email that the IdP marks `email_verified: false` never matches, so that user must match by username. The list is checked on every request. A user who is removed from it loses access as soon as the hub runs with the new list. A user who is removed at the IdP keeps a browser session for up to 12 hours. Omit = anyone the IdP admits. `[]` is an error |
 | `user_auth.default_role` | `read` | Role of a user whose token has no role claim: `read`, `write`, or `admin`. See [Roles](authentication.md#roles) |
 | `user_auth.role_claim` | `clauderc_role` | Name of the claim that carries the role. The value is one text value or a list of text values |

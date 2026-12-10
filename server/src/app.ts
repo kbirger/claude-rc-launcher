@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
 import { cliConfigRoute } from "./auth/api/cli";
+import type { CliLogin } from "./auth/api/handlers/cli";
 import { csrf } from "./auth/api/handlers/csrf";
 import { browserMeRoute, cliMeRoute } from "./auth/api/handlers/me";
 import type { UserAuthStrategy } from "./auth/user";
@@ -59,15 +60,15 @@ import type { UpdateLog } from "./updates/UpdateLog";
 import type { UpdateRecord } from "./updates/UpdateRecord";
 import { pageGuard } from "./web/api/handlers/pageguard";
 
-/** The command-line client's surface: bearer-authenticated, mounted under `/cli`. */
-export interface CliDeps {
-  issuer: string;
-  clientId: string;
-  roleScope?: string;
+/**
+ * The command-line client's surface, mounted under `/cli`. `auth` checks the bearer token of the CLI client, or, in
+ * `trusted-network` mode, runs the same gate as the browser. The login fields go to `GET /cli/config`.
+ */
+export type CliDeps = CliLogin & {
   auth: MiddlewareHandler;
   makeClient: (hostConfig: HostConfig) => HostClient;
   enrollment: { hubKeys: string[] };
-}
+};
 
 /** What the routes of the hub work on. dependency-injection/hub.ts makes each part. */
 export interface HubAppParts {
@@ -250,7 +251,7 @@ function browserApi(parts: HubAppParts, routes: HubRoutes): Hono {
   api.use("*", parts.userAuth.middleware);
   api.use("*", enforceRoles("/api"));
   api.use("*", csrf(parts.cfg));
-  api.get("/me", browserMeRoute(parts.userAuth.logoutUrl));
+  api.get("/me", browserMeRoute(parts.userAuth));
   const { latest, releaseList, history, record } = parts;
   api.route("/", updatesApi({ latest, releaseList, history, record }));
   // The web page renames a host. It cannot add or remove one: that stays with the CLI.

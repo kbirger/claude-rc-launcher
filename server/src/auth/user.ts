@@ -24,6 +24,8 @@ export interface UserAuthStrategy {
   routes?: Hono;
   middleware: MiddlewareHandler;
   logoutUrl?: string;
+  /** Nobody logs in (`trusted-network`), so the web page shows no log out. */
+  noLogin?: true;
 }
 
 const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);

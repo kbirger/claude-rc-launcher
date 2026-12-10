@@ -41,6 +41,19 @@ export interface ProxyJwtUserAuth {
   allowedUsers?: string[];
 }
 
+/**
+ * No login: every request from a trusted network address acts as `admin`. For a quick start without an identity
+ * provider. `trustedPeers` holds only loopback, private, Tailscale and unique-local ranges.
+ */
+export interface TrustedNetworkUserAuth {
+  mode: "trusted-network";
+  trustedPeers: string[];
+  roles?: undefined;
+  allowedUsers?: undefined;
+}
+
+export type UserAuthSettings = OidcUserAuth | ProxyJwtUserAuth | TrustedNetworkUserAuth;
+
 export interface NodeConfig {
   tls: { stateDir: string; names: string[] };
   auth: {
@@ -67,7 +80,7 @@ export interface Config {
   namePrefix: string;
   /** Whether the node puts the `ssh-access` skill into the home of the users that its instances run as. */
   installSkill?: boolean;
-  userAuth?: OidcUserAuth | ProxyJwtUserAuth; // hub
+  userAuth?: UserAuthSettings; // hub
   node?: NodeConfig; // node
   hosts: HostConfig[]; // hub; [] otherwise
   stateDir: string; // hub: holds managed hosts. Node: unused (see node.tls.stateDir)
@@ -258,6 +271,14 @@ function parseNodeSettings(tbl: Tbl, defaults: ConfigDefaults): ModeSettings {
   return { stateDir: HUB_STATE_DIR, hosts: [], ...(node ? { node } : {}), ...(authentik ? { authentik } : {}) };
 }
 
+/** A hub without login has no CLI login either: the CLI passes the same trusted network check as the browser. */
+function refuseCliLoginWithoutLogin(tbl: Tbl, userAuth: UserAuthSettings | undefined, cliAuth: unknown): void {
+  if (userAuth?.mode !== "trusted-network" || cliAuth === undefined) return;
+  tbl.problems.push(
+    'cli_auth is not allowed when user_auth.mode = "trusted-network": the CLI passes the same trusted network check as the browser',
+  );
+}
+
 /** The sections of a hub file. The node sections are an error. */
 function parseHubSettings(tbl: Tbl): ModeSettings {
   refuseKeys(tbl, NODE_ONLY_KEYS, "is only allowed in node mode");
@@ -269,6 +290,7 @@ function parseHubSettings(tbl: Tbl): ModeSettings {
   const authentik = parseAuthentikBlueprint(tbl);
   const hosts = parseHosts(tbl);
   const userAuth = parseUserAuth(tbl);
+  refuseCliLoginWithoutLogin(tbl, userAuth, cliAuth);
 
   return {
     stateDir,

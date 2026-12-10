@@ -3,7 +3,18 @@ import os from "node:os";
 import path from "node:path";
 import { isObject } from "./json";
 
-export interface Credentials {
+/** A login at a hub that runs without login (`user_auth.mode = "trusted-network"`). It holds no token. */
+export interface NetworkCredentials {
+  hub: string;
+  login: "trusted-network";
+}
+
+/** What `claude-rc login` saves: an OIDC login, or the hub of a trusted network. */
+export type Credentials = OidcCredentials | NetworkCredentials;
+
+export const isNetworkLogin = (credentials: Credentials): credentials is NetworkCredentials => "login" in credentials;
+
+export interface OidcCredentials {
   hub: string;
   issuer: string;
   clientId: string;
@@ -50,10 +61,17 @@ function posixConfigHome(env: Record<string, string | undefined>, home: string):
   return configHome === undefined || configHome === "" ? path.posix.join(home, ".config") : configHome;
 }
 
+/** The hub of a trusted network login. Only the two fields are kept. */
+function parseNetworkCredentials(parsed: Record<string, unknown>): NetworkCredentials {
+  if (typeof parsed.hub !== "string" || !parsed.hub) throw new Error("hub");
+  return { hub: parsed.hub, login: "trusted-network" };
+}
+
 /** The credentials of the file text. It throws when the text is not JSON or a required field is missing. */
 function parseCredentials(text: string): Credentials {
   const parsed: unknown = JSON.parse(text);
   if (!isObject(parsed)) throw new Error("not an object");
+  if (parsed.login === "trusted-network") return parseNetworkCredentials(parsed);
   for (const key of ["hub", "issuer", "clientId", "tokenEndpoint", "idToken"])
     if (typeof parsed[key] !== "string" || !parsed[key]) throw new Error(key);
   if (typeof parsed.expiresAt !== "number") throw new Error("expiresAt");

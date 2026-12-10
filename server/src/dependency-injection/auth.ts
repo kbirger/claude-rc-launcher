@@ -5,9 +5,11 @@ import { createJwtVerifier, remoteKeys } from "../auth/jwt";
 import { createOidcClient } from "../auth/oidc";
 import type { OidcClient } from "../auth/oidc";
 import { OidcLoginFlow } from "../auth/OidcLoginFlow";
-import { proxyJwtUserAuth } from "../auth/proxy";
+import { proxyJwtUserAuth, socketPeer } from "../auth/proxy";
+import { trustedNetworkUserAuth } from "../auth/trustednetwork";
+import { TrustedNetworkGate } from "../auth/TrustedNetworkGate";
 import type { UserAuthStrategy } from "../auth/user";
-import type { Config, HostConfig } from "../config/parse";
+import type { Config, HostConfig, ProxyJwtUserAuth } from "../config/parse";
 import type { HostClient } from "../hosts/client";
 import { rolesFrom } from "../roles";
 import type { HubDeps } from "./hub";
@@ -18,14 +20,18 @@ export function oidcLogin(cfg: Config, oidc: OidcClient, now: () => number = Dat
   return oidcUserAuth({ cfg, flow: new OidcLoginFlow(cfg, oidc, now), now });
 }
 
+function proxyJwtLogin(settings: ProxyJwtUserAuth, deps: HubDeps): UserAuthStrategy {
+  const { jwksUrl, issuer, audience } = settings;
+  const verify = deps.verify ?? createJwtVerifier({ keys: remoteKeys(jwksUrl), issuer, audience });
+  return proxyJwtUserAuth({ settings, verify, ...(deps.peer ? { peer: deps.peer } : {}) });
+}
+
 export function buildUserAuth(cfg: Config, deps: HubDeps): UserAuthStrategy {
   const ua = cfg.userAuth;
   if (!ua) throw new Error("hub configuration has no user_auth");
   if (ua.mode === "oidc") return oidcLogin(cfg, deps.oidc ?? createOidcClient(cfg));
-  const verify =
-    deps.verify ?? createJwtVerifier({ keys: remoteKeys(ua.jwksUrl), issuer: ua.issuer, audience: ua.audience });
-
-  return proxyJwtUserAuth({ settings: ua, verify, ...(deps.peer ? { peer: deps.peer } : {}) });
+  if (ua.mode === "proxy-jwt") return proxyJwtLogin(ua, deps);
+  return trustedNetworkUserAuth(new TrustedNetworkGate(ua, cfg, deps.peer ?? socketPeer));
 }
 
 /** What the command-line client login needs, besides the configuration. */
@@ -37,7 +43,19 @@ export interface AuthDeps {
   makeClient: (hostConfig: HostConfig) => HostClient;
 }
 
-function buildCliDeps({ cfg, deps, hubKey, makeClient }: AuthDeps): CliDeps | undefined {
+/** `trusted-network`: the CLI passes the same gate as the browser, and logs in to nothing. */
+function trustedNetworkCli(userAuth: UserAuthStrategy, { hubKey, makeClient }: AuthDeps): CliDeps | undefined {
+  if (!hubKey) return undefined;
+  return { trustedNetwork: true, auth: userAuth.middleware, makeClient, enrollment: { hubKeys: [hubKey.publicKey] } };
+}
+
+function buildCliDeps(userAuth: UserAuthStrategy, authDeps: AuthDeps): CliDeps | undefined {
+  if (authDeps.cfg.userAuth?.mode === "trusted-network") return trustedNetworkCli(userAuth, authDeps);
+  return oidcCli(authDeps);
+}
+
+/** `[cli_auth.oidc]`: the CLI sends an ID token of its public client. */
+function oidcCli({ cfg, deps, hubKey, makeClient }: AuthDeps): CliDeps | undefined {
   const cliAuthSettings = cfg.cliAuth;
   if (!cliAuthSettings || !hubKey) return undefined;
   const verify =
@@ -68,8 +86,6 @@ export interface AuthParts {
 }
 
 export function authParts(deps: AuthDeps, replace: Partial<AuthParts> = {}): AuthParts {
-  return {
-    userAuth: replaced(replace, "userAuth", () => buildUserAuth(deps.cfg, deps.deps)),
-    cli: replaced(replace, "cli", () => buildCliDeps(deps)),
-  };
+  const userAuth = replaced(replace, "userAuth", () => buildUserAuth(deps.cfg, deps.deps));
+  return { userAuth, cli: replaced(replace, "cli", () => buildCliDeps(userAuth, deps)) };
 }

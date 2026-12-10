@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { VERSION } from "../../server/src/shared/version";
@@ -56,7 +56,15 @@ function otherSystem(): Sys {
   };
 }
 
-function rig(options: { signedIn?: boolean; environ?: Record<string, string | undefined>; answer?: unknown } = {}) {
+interface RigOptions {
+  signedIn?: boolean;
+  environ?: Record<string, string | undefined>;
+  answer?: unknown;
+  /** The answer for one URL. Without it, every call gets `answer`. */
+  respond?: (url: string) => Response;
+}
+
+function rig(options: RigOptions = {}) {
   const credsFile = path.join(mkdtempSync(path.join(os.tmpdir(), "rc-main-")), "credentials.json");
   if (options.signedIn !== false) saveCreds(credsFile, credentials());
   const out: string[] = [];
@@ -66,7 +74,7 @@ function rig(options: { signedIn?: boolean; environ?: Record<string, string | un
   const hubFetch = (input: URL | RequestInfo, init?: RequestInit): Promise<Response> => {
     const url = input instanceof URL ? input.href : input instanceof Request ? input.url : input;
     calls.push({ method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? init.body : "" });
-    return Promise.resolve(Response.json(options.answer ?? {}));
+    return Promise.resolve(options.respond ? options.respond(url) : Response.json(options.answer ?? {}));
   };
 
   const env: Env = {
@@ -152,6 +160,46 @@ describe("main: login and logout", () => {
   test("login without --hub uses the hub of the saved login", async () => {
     const result = await rig().run("login");
     expect(result.calls[0]?.url).toBe(`${HUB}/cli/config`);
+  });
+
+  test("login at a hub without login saves the hub only, after the hub admits this machine", async () => {
+    const plain = "http://100.101.102.103:8080";
+    const harness = rig({
+      signedIn: false,
+      respond: (url) =>
+        url.endsWith("/cli/config") ? Response.json({ login: "trusted-network" }) : Response.json({ role: "admin" }),
+    });
+    const result = await harness.run("login", "--hub", `${plain}/`, "--no-browser");
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual([
+      `signed in to ${plain} (the hub runs without login: it trusts this machine's address)`,
+    ]);
+    expect(result.calls.map((call) => call.url)).toEqual([`${plain}/cli/config`, `${plain}/cli/api/me`]);
+    expect(JSON.parse(readFileSync(harness.credsFile, "utf8"))).toEqual({ hub: plain, login: "trusted-network" });
+  });
+
+  test("login at a hub without login fails with the reason when the hub refuses this machine", async () => {
+    const reason = "refused: the address 192.168.1.5 is not in user_auth.trusted_peers";
+    const harness = rig({
+      signedIn: false,
+      respond: (url) =>
+        url.endsWith("/cli/config")
+          ? Response.json({ login: "trusted-network" })
+          : Response.json({ error: reason }, { status: 403 }),
+    });
+    const result = await harness.run("login", "--hub", "http://box:8080");
+    expect(result.code).toBe(1);
+    expect(result.err).toEqual([`http://box:8080 runs without login, but it refused this machine: ${reason}`]);
+    expect(existsSync(harness.credsFile)).toBe(false);
+  });
+
+  test("logout of a trusted network login deletes the file and calls nothing", async () => {
+    const harness = rig({ signedIn: false });
+    saveCreds(harness.credsFile, { hub: "http://box:8080", login: "trusted-network" });
+    const result = await harness.run("logout");
+    expect(result.out).toEqual(["signed out"]);
+    expect(result.calls).toEqual([]);
+    expect(existsSync(harness.credsFile)).toBe(false);
   });
 
   test("node setup with --hub and no login signs in first", async () => {

@@ -7,15 +7,21 @@
   import { setShell } from "./context";
   import AppSidebar from "./AppSidebar.svelte";
 
-  let { role, client = createQueryClient() }: { role: Role; client?: QueryClient } = $props();
+  let {
+    role,
+    client = createQueryClient(),
+    noLogin = false,
+  }: { role: Role; client?: QueryClient; noLogin?: boolean } = $props();
   // The role of a test does not change while the harness is mounted.
   // svelte-ignore state_referenced_locally
   const mine = role;
+  // svelte-ignore state_referenced_locally
+  const logoutUrl = noLogin ? undefined : "/auth/logout";
   setShell({
     user: "Ada Owner",
     email: undefined,
     role: mine,
-    logoutUrl: "/auth/logout",
+    logoutUrl,
     can: (need: Role) => ({ read: 1, write: 2, admin: 3 })[mine] >= { read: 1, write: 2, admin: 3 }[need],
   } as never);
 </script>

@@ -223,4 +223,7 @@ These limits remain:
   signed proof after the user confirms the certificate fingerprint. The proof is bound to the confirmed
   certificate, so the receiving server cannot replay it at another node. The user already has full control through the
   hub, so this adds no new level of access, but it is a new way to make the hub connect somewhere.
-- There is no unauthenticated mode. Only `/healthz` and `GET /cli/config` (two public values) are open.
+- Only `/healthz` and `GET /cli/config` (two public values) are open. The one mode without login,
+  `trusted-network`, admits only a request that comes straight from a loopback, private or Tailscale address in
+  `trusted_peers`, with no proxy header and a `Host` that names the hub. Every such request is `admin`. Read
+  [Trusted network](authentication.md#trusted-network) for its limits.

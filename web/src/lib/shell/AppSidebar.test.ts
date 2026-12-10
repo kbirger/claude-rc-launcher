@@ -44,10 +44,10 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function show(role: "read" | "write" | "admin", client?: QueryClient) {
+function show(role: "read" | "write" | "admin", client?: QueryClient, noLogin = false) {
   const target = document.createElement("div");
   document.body.append(target);
-  const item = mount(AppSidebarHarness, { target, props: { role, client } });
+  const item = mount(AppSidebarHarness, { target, props: { role, client, noLogin } });
   open.push(() => unmount(item));
   flushSync();
   return target;
@@ -129,6 +129,19 @@ test("the user menu shows the name, and Log out goes to the logout address", asy
     text(entry).includes("Log out"),
   )!;
   expect(logout.getAttribute("href")).toBe("/auth/logout");
+});
+
+test("a hub without login shows the name and no Log out", async () => {
+  const item = show("admin", undefined, true);
+  const user = item.querySelector<HTMLElement>('[data-slot="sidebar-footer"] [aria-haspopup="menu"]')!;
+
+  user.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }),
+  );
+  flushSync();
+
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain("Ada Owner"));
+  expect(document.querySelector('[role="menu"]')?.textContent).not.toContain("Log out");
 });
 
 test("Refresh refreshes once, and a second click during the refresh does nothing", async () => {

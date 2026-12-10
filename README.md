@@ -42,7 +42,7 @@ The launcher does not replace the Claude app. It uses Claude Code's own Remote C
 - Let a session log in to another machine over SSH. You approve each request on your phone, and the key stays on the hub. Read [SSH delegation](docs/ssh-delegation.md).
 - Manage many machines from one hub: Linux nodes and Windows nodes.
 - Update the hub, every node and every client from the web UI or with one command.
-- Log in with any OIDC provider, or behind a forward-auth proxy that sends a signed JWT. Three roles: `read`, `write` and `admin`.
+- Log in with any OIDC provider, or behind a forward-auth proxy that sends a signed JWT. Three roles: `read`, `write` and `admin`. To try it first, a quick-start mode needs no identity provider and admits only your own machine and your Tailscale network.
 - A command-line client, `claude-rc`, for instances, folders, clones, nodes and updates.
 - A phone-first web UI that you can install as an app. On a desktop screen, the lists show their cards in columns. It has four color themes with light and dark modes.
 
@@ -67,6 +67,23 @@ Read [Using the web UI](docs/web-ui.md) for a tour of every screen.
 The compiled binary contains the web UI. The server needs no Node.js and no Bun at runtime.
 
 ## Quick start
+
+### Try it without an identity provider
+
+To try the launcher on one machine, you need only a Linux host with systemd, and Claude Code installed and signed in for the run-as user (`root` by default). To use it from your phone, put the host and the phone on the same [Tailscale](https://tailscale.com) network.
+
+1. Download the binary and check it, as in step 1 below.
+2. In a clone of this repository at the tag of the release, install the binary and the service in trusted network mode:
+
+   ```sh
+   sudo deploy/install-binary.sh --service --trusted-network path/to/claude-rc-launcher-linux-$ARCH
+   ```
+
+3. Open the address that the script prints. With Tailscale it is `http://<tailscale address>:8080`, which also works on your phone. Without Tailscale it is `http://localhost:8080`.
+
+There is no login in this mode. Every request that comes straight from this machine or from your Tailscale network acts as `admin`, and anything else is refused. The [command-line client](#command-line-client) works the same way: `claude-rc login --hub <address>` needs no identity provider. The hub also refuses a request that came through a proxy or a tunnel, such as nginx, cloudflared or Tailscale Funnel, and a request for any address other than `public_url`. Do not use this mode on a tailnet that you share with other people. [Trusted network](docs/authentication.md#trusted-network) has the details and the limits. When you want logins, roles, HTTPS or more than one person, move to the full setup below.
+
+### Full setup
 
 You need these things: a Linux host with systemd, an OIDC provider, and a reverse proxy with TLS. Claude Code must be installed and signed in for the run-as user.
 
@@ -115,7 +132,7 @@ A Windows PC can be a node. It cannot be a hub. The node runs as a Windows servi
 
 ## Authentication and roles
 
-The hub has no passwords. An OIDC identity provider logs the user in, and the hub reads one claim from the ID token to set the role:
+The hub has no passwords. An OIDC identity provider logs the user in, and the hub reads one claim from the ID token to set the role. The [trusted network](docs/authentication.md#trusted-network) quick start has no login, and everyone that it admits is `admin`. The roles:
 
 | Role | Can do |
 |---|---|

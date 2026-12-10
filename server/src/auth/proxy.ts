@@ -8,7 +8,8 @@ import type { UserAuthStrategy } from "./user";
 
 export type PeerResolver = (context: Context) => string | undefined;
 
-const socketPeer: PeerResolver = (context) => {
+/** The address of the TCP peer. Headers are never read. */
+export const socketPeer: PeerResolver = (context) => {
   try {
     return getConnInfo(context).remote.address;
   } catch {

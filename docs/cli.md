@@ -55,6 +55,17 @@ mode. In `proxy-jwt` mode you must also let paths that start with `/cli/` throug
 (in the Authentik proxy provider, add `^/cli/` to the unauthenticated paths). The hub still requires a valid token
 on every `/cli/api` route.
 
+### A hub without login
+
+A hub with `user_auth.mode = "trusted-network"` needs no `[cli_auth.oidc]`, and refuses one. The CLI passes the same check as the browser: the request must come straight from an address in `trusted_peers`, with no proxy header, and the hub address must be `public_url`. Read [Trusted network](authentication.md#trusted-network).
+
+```sh
+claude-rc login --hub http://100.101.102.103:8080
+# signed in to http://100.101.102.103:8080 (the hub runs without login: it trusts this machine's address)
+```
+
+`login` reads `GET /cli/config`, which answers `{"login": "trusted-network"}`. Then it calls `GET /cli/api/me` once, so that a machine that the hub refuses fails now, with the reason of the hub. It saves only the hub address. It opens no browser and keeps no token, and `logout` only deletes the file. A plain `http://` hub address is accepted for this login, because no secret travels. If the hub later gets a login, the next command answers that you must run `claude-rc login` again.
+
 ## Sign in
 
 `login` always prints the sign-in URL. If the browser runs on the same machine, it finishes by itself. Over ssh, open the URL in a browser on your own machine and sign in. The browser then ends on an error page for `127.0.0.1`, because nothing listens there on your machine. Copy the URL from the address bar and paste it into the terminal. `--no-browser` skips the attempt to open a browser.

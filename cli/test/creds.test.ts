@@ -37,6 +37,15 @@ describe("credentials file", () => {
       expect(statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
     }
   });
+  test("a trusted network login round-trips with only its two fields", () => {
+    const file = path.join(tmp(), "credentials.json");
+    writeFileSync(file, JSON.stringify({ hub: "http://box:8080", login: "trusted-network", idToken: "x" }), {
+      mode: 0o600,
+    });
+    expect(loadCreds(file)).toEqual({ hub: "http://box:8080", login: "trusted-network" });
+    writeFileSync(file, JSON.stringify({ login: "trusted-network" }), { mode: 0o600 });
+    expect(() => loadCreds(file)).toThrow("claude-rc login");
+  });
   test("loadCreds of a missing file is undefined", () => {
     expect(loadCreds(path.join(tmp(), "none.json"))).toBeUndefined();
   });

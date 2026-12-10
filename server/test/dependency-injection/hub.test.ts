@@ -92,6 +92,44 @@ test("assembleHub starts nothing, and the start does not wait for the release lo
   }
 });
 
+test("a trusted-network hub says so at the start and admits a trusted peer as admin", async () => {
+  const cfg = {
+    ...config(),
+    publicUrl: "http://127.0.0.1:8080",
+    port: 8080,
+    userAuth: { mode: "trusted-network", trustedPeers: ["127.0.0.0/8"] },
+  } as Config;
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+  try {
+    const driver = testDriver(cfg, { identityFor: undefined });
+    const loaded = await loadHub(cfg, {
+      driver,
+      peer: () => "127.0.0.1",
+      sshDir: path.join(tmp(), "ssh"),
+      deploySkill: noSkill,
+    });
+    expect(warn.mock.calls.flat().join("\n")).toContain('user_auth.mode = "trusted-network": no login');
+    const parts = assembleHub(loaded);
+    const response = await parts.app.request("http://127.0.0.1:8080/api/me", { headers: { host: "127.0.0.1:8080" } });
+    expect(await response.json()).toMatchObject({ role: "admin", noLogin: true });
+    // The CLI logs in to nothing and passes the same gate, with no token.
+    const host = { host: "127.0.0.1:8080" };
+    const config = await parts.app.request("http://127.0.0.1:8080/cli/config", { headers: host });
+    expect(await config.json()).toEqual({ login: "trusted-network" });
+    const cliMe = await parts.app.request("http://127.0.0.1:8080/cli/api/me", { headers: host });
+    expect(await cliMe.json()).toMatchObject({ sub: "trusted-network", role: "admin" });
+    const forwarded = await parts.app.request("http://127.0.0.1:8080/cli/api/me", {
+      headers: { ...host, "x-forwarded-for": "203.0.113.9" },
+    });
+    expect(forwarded.status).toBe(403);
+    expect(((await forwarded.json()) as { error: string }).error).toContain("came through a proxy");
+  } finally {
+    for (const spy of [log, warn]) spy.mockRestore();
+  }
+});
+
 test("a hub update that restarted the hub is settled into the history while the hub loads", async () => {
   const cfg = config();
   const log = spyOn(console, "log").mockImplementation(() => {});

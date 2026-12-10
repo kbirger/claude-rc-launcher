@@ -1,7 +1,7 @@
 import { readSse } from "../../server/src/shared/ssereader";
 import type { SseEvent } from "../../server/src/shared/ssereader";
-import { ExitError, LOGIN_MESSAGE } from "./creds";
-import type { Credentials } from "./creds";
+import { ExitError, LOGIN_MESSAGE, isNetworkLogin } from "./creds";
+import type { Credentials, OidcCredentials } from "./creds";
 import { isObject } from "./json";
 
 /** A non-2xx answer from the hub, keeping the status and parsed body so callers can react to it. */
@@ -15,7 +15,7 @@ export class HubError extends ExitError {
   }
 }
 
-export type Renew = (credentials: Credentials) => Promise<Credentials>;
+export type Renew = (credentials: OidcCredentials) => Promise<OidcCredentials>;
 
 const RENEW_WINDOW_S = 60;
 
@@ -58,8 +58,12 @@ class HubConnection {
   }
 
   private async renewOnce(): Promise<void> {
+    // A trusted network login has no token to renew. A 401 means that the hub has a login now.
+    const creds = this.creds;
+    if (isNetworkLogin(creds)) throw new ExitError(LOGIN_MESSAGE, 2);
+
     try {
-      this.creds = await this.options.renew(this.creds);
+      this.creds = await this.options.renew(creds);
     } catch (error) {
       // `renew` reports a rejected refresh token as code 2. Any other failure (the identity provider is down, an
       // unexpected error) is not an expired login, so it keeps its own message and does not tell the user to log in.
@@ -73,14 +77,17 @@ class HubConnection {
 
   /** Renews the login when it expires within a minute. */
   private async renewIfNearExpiry(): Promise<void> {
+    if (isNetworkLogin(this.creds)) return;
     if (this.creds.expiresAt - this.now() < RENEW_WINDOW_S) await this.refresh();
   }
 
+  /** The bearer token of an OIDC login. A trusted network login sends none: the hub checks the address. */
+  private authorization(): Record<string, string> {
+    return isNetworkLogin(this.creds) ? {} : { authorization: `Bearer ${this.creds.idToken}` };
+  }
+
   private async send(method: string, path: string, body: unknown, timeoutMs?: number): Promise<Response> {
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${this.creds.idToken}`,
-      accept: "application/json",
-    };
+    const headers: Record<string, string> = { ...this.authorization(), accept: "application/json" };
     if (method !== "GET") headers["content-type"] = "application/json";
 
     try {
@@ -104,7 +111,7 @@ class HubConnection {
     try {
       return await this.doFetch(new URL(path, this.creds.hub), {
         method: "GET",
-        headers: { authorization: `Bearer ${this.creds.idToken}`, accept: "text/event-stream" },
+        headers: { ...this.authorization(), accept: "text/event-stream" },
         redirect: "manual",
         ...(signal ? { signal } : {}),
       });
