@@ -97,10 +97,10 @@ describe("claude-rc sudo", () => {
     expect(ctx.errLines[0]).toStartWith("usage: claude-rc sudo");
   });
 
-  test("another platform than Linux is refused", async () => {
-    const ctx = setup({ platform: "win32" });
+  test("a platform other than Linux and Windows is refused", async () => {
+    const ctx = setup({ platform: "darwin" });
     expect(await sudoCommand(["--", "ls"], ctx.deps)).toBe(1);
-    expect(ctx.errLines).toEqual(["claude-rc sudo works only on Linux nodes"]);
+    expect(ctx.errLines).toEqual(["claude-rc sudo works only on Linux and Windows nodes"]);
     expect(ctx.helperCalls).toEqual([]);
   });
 
@@ -268,6 +268,78 @@ describe("claude-rc sudo --script", () => {
       expect(ctx.helperCalls).toEqual([]);
       expect(ctx.controlCalls).toEqual([]);
     }
+  });
+});
+
+describe("claude-rc sudo on Windows", () => {
+  const WINDOWS_HELPER = String.raw`C:\Program Files\claude-rc\claude-rc-elevate.exe`;
+
+  /** The fake deps of a Windows node: `runElevated` records the ticket and returns 5. */
+  function windowsSetup(overrides: Partial<SudoDeps> = {}) {
+    const elevated: string[] = [];
+    const ctx = setup({
+      platform: "win32",
+      elevateHelper: WINDOWS_HELPER,
+      environ: { CLAUDE_RC_SSH_CONTROL: String.raw`\\.\pipe\claude-rc-ssh-control`, CLAUDE_RC_SSH_TOKEN: "t" },
+      runElevated: (token) => {
+        elevated.push(token);
+        return Promise.resolve(5);
+      },
+      ...overrides,
+    });
+    return { ...ctx, elevated };
+  }
+
+  test("the flow asks the helper and the node, then runs the ticket through the elevate service", async () => {
+    const ctx = windowsSetup();
+    expect(await sudoCommand(["--reason", "fix", "--", "net", "stop", "spooler"], ctx.deps)).toBe(5);
+    expect(ctx.checks).toEqual(["check"]);
+    expect(ctx.helperCalls).toEqual([[WINDOWS_HELPER, "request", "--", "net", "stop", "spooler"]]);
+    expect(ctx.controlCalls).toEqual([
+      {
+        control: String.raw`\\.\pipe\claude-rc-ssh-control`,
+        message: { op: "sudo", nonce: NONCE, reason: "fix" },
+      },
+    ]);
+    expect(ctx.elevated).toEqual([TOKEN]);
+    expect(ctx.sudoCalls).toEqual([]);
+  });
+
+  test("the service check comes before any request", async () => {
+    const ctx = windowsSetup({ canRunHelper: () => Promise.resolve(false) });
+    expect(await sudoCommand(["--", "net", "stop", "spooler"], ctx.deps)).toBe(1);
+    expect(ctx.errLines).toEqual(["sudo requests are not set up on this node"]);
+    expect(ctx.helperCalls).toEqual([]);
+    expect(ctx.controlCalls).toEqual([]);
+  });
+
+  test("--script and --runas are refused with exit 2", async () => {
+    for (const args of [
+      ["--script", "/work/fix.sh"],
+      ["--runas", "Administrator", "--", "whoami"],
+    ]) {
+      const ctx = windowsSetup();
+      expect(await sudoCommand(args, ctx.deps)).toBe(2);
+      expect(ctx.errLines.join("\n")).toContain("not supported on Windows");
+      expect(ctx.helperCalls).toEqual([]);
+      expect(ctx.controlCalls).toEqual([]);
+    }
+  });
+
+  test("a stopped wait for the owner runs nothing", async () => {
+    const ctx = windowsSetup({
+      askControl: () => Promise.reject(new ExitError("the node closed the connection", 1)),
+    });
+    expect(await sudoCommand(["--", "whoami"], ctx.deps)).toBe(1);
+    expect(ctx.errLines).toEqual(["the node closed the connection"]);
+    expect(ctx.elevated).toEqual([]);
+  });
+
+  test("a ticket for another request is not run", async () => {
+    const ctx = windowsSetup({ askControl: () => Promise.resolve({ ok: true, token: tokenFor({ nonce: "other" }) }) });
+    expect(await sudoCommand(["--", "whoami"], ctx.deps)).toBe(1);
+    expect(ctx.errLines).toEqual(["the ticket does not match this request"]);
+    expect(ctx.elevated).toEqual([]);
   });
 });
 

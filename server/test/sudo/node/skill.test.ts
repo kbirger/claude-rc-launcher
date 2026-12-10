@@ -88,7 +88,9 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
     ["elevate/ticket.go", '"ticket: "'],
   ],
   "sudo: a password is required": [],
-  "claude-rc sudo works only on Linux nodes": [[CLI, '"claude-rc sudo works only on Linux nodes"']],
+  "claude-rc sudo works only on Linux and Windows nodes": [
+    [CLI, '"claude-rc sudo works only on Linux and Windows nodes"'],
+  ],
 };
 
 // Every test uses a temporary folder as the home. No test reaches a real home.

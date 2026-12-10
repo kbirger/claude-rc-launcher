@@ -81,7 +81,7 @@ You have no sudo rights. The owner approves each root command on a phone, one co
 | \`claude-rc-elevate: config: ...\` | The helper cannot read its settings. Tell the owner. |
 | \`claude-rc-elevate: ticket: ...\` | The helper refused the ticket after the approval. Nothing ran. Report the message to the owner. Do not ask again in a loop. |
 | \`sudo: a password is required\` | The sudoers line for this user is gone. Nothing ran. Tell the owner. |
-| \`claude-rc sudo works only on Linux nodes\` | This node is not a Linux node. Root commands are not available here. |
+| \`claude-rc sudo works only on Linux and Windows nodes\` | This node is neither a Linux nor a Windows node. Root commands are not available here. |
 `;
 
 /** The text of the sudo skill as the node deploys it. */

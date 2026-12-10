@@ -260,7 +260,9 @@ The CLI has no retire command. Retire a target with a provisioner on the web pag
 
 ## Run one command as root
 
-The command `sudo` asks the owner to approve one command and then runs it as root. It runs inside a session of an instance that has Allow sudo requests on. It works only on Linux nodes. It needs no login and no hub address. It talks to the node through the socket in `CLAUDE_RC_SSH_CONTROL`.
+The command `sudo` asks the owner to approve one command and then runs it as root. It runs inside a session of an instance that has Allow sudo requests on. It works on Linux and Windows nodes. It needs no login and no hub address. It talks to the node through the socket in `CLAUDE_RC_SSH_CONTROL`.
+
+On a Windows node, the command runs as SYSTEM in the `System32` folder, through the elevate service. `--runas` and `--script` are not supported there and exit with code 2. Name the program instead, for example `cmd.exe /c` or `powershell -NoProfile -Command`. The output of the command goes straight to the output of `claude-rc sudo`, which must be a file or a pipe, not a console. Stdin is closed.
 
 ```sh
 claude-rc sudo --reason "restart the web server" -- systemctl restart nginx
