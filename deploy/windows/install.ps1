@@ -590,7 +590,9 @@ function Get-ElevatePath {
       Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) })
   # The helper prints each refused folder on standard error. With the global setting Stop, that text would end the script.
   $ErrorActionPreference = 'Continue'
-  $lines = @(& $ElevateDest 'filter-path' ($folders -join ';') 2>&1)
+  # The list ends with ';': Windows PowerShell 5.1 quotes an argument with a space, and a final '\' before that quote
+  # would escape it. The helper skips the empty entry.
+  $lines = @(& $ElevateDest 'filter-path' (($folders -join ';') + ';') 2>&1)
   $code = $LASTEXITCODE
   $kept = ''
   foreach ($line in $lines) {
@@ -924,7 +926,11 @@ try {
   if (-not $NoClient) { Install-ClientAndPath $clientSource }
 
   # ---- sudo approval: the elevate service -----------------------------------------------------------------
-  if ($Sudo) { Install-Elevate $elevateSource $sudoKey }
+  # A failure here is a warning, as on Linux: the node service must still start again below.
+  if ($Sudo) {
+    try { Install-Elevate $elevateSource $sudoKey }
+    catch { Write-Warning "sudo approval was not set up: $($_.Exception.Message). Fix the cause, then run the same install command again." }
+  }
 
   # ---- the Windows OpenSSH client (for SSH access of sessions) --------------------------------------------
   Install-SshClient

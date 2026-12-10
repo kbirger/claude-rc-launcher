@@ -472,6 +472,14 @@ describe("install.ps1 -Sudo (text checks)", () => {
 
   test("the path rule is the helper's own: install.ps1 asks it with filter-path", () => {
     expect(script).toContain("'filter-path'");
+    // A last folder that ends in '\' would escape the quote that Windows PowerShell 5.1 adds.
+    expect(script).toContain("(($folders -join ';') + ';')");
+  });
+
+  test("a failed elevate install is a warning, so the node service still starts again", () => {
+    expect(script).toMatch(
+      /try \{ Install-Elevate \$elevateSource \$sudoKey \}\s*catch \{ Write-Warning "sudo approval was not set up/,
+    );
   });
 
   test("-Uninstall removes the elevate parts and keeps the used tickets", () => {
@@ -550,6 +558,7 @@ describe.skipIf(!windows)("install.ps1 -Sudo (Windows)", () => {
     expect(result.err).toBe("");
     expect(result.code).toBe(0);
     expect(result.out).toContain(`sudo key fingerprint: ${fingerprint}`);
+    expect(result.out).not.toContain("sudo approval was not set up");
     expect(await readFile(join(dir, "app", "bin", "claude-rc-elevate.exe"), "utf8")).toBe("MZ fake elevate helper");
 
     const config = JSON.parse(await readFile(join(elevateDir(), "elevate.json"), "utf8")) as {
@@ -575,12 +584,18 @@ describe.skipIf(!windows)("install.ps1 -Sudo (Windows)", () => {
 
     // The account reads the folder and the file, and nothing it can read lets it write. used\ names no account at all.
     expect(await icacls(elevateDir())).toMatch(new RegExp(`${account.replace(/\\/g, "\\\\")}:\\(RX\\)`, "i"));
-    const entries = (await icacls(join(elevateDir(), "used")))
-      .split(/\r?\n/)
-      .filter((line) => line.includes(":("))
-      .map((line) => line.replace(/^.*?(?=[^\s]+:\()/, ""));
-    expect(entries.length).toBeGreaterThan(0);
-    for (const entry of entries) expect(entry).toMatch(/^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators):/);
+    expect(await icacls(join(elevateDir(), "elevate.json"))).toMatch(
+      new RegExp(`${account.replace(/\\/g, "\\\\")}:\\(RX\\)`, "i"),
+    );
+    // SIDs, not names: the names of icacls hold spaces and depend on the display language.
+    const usedSids = (
+      await ps(
+        `(Get-Acl -LiteralPath '${join(elevateDir(), "used")}').Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }`,
+      )
+    ).out.split(/\r?\n/);
+    expect(usedSids.length).toBeGreaterThan(0);
+    expect(usedSids).not.toContain(sid);
+    for (const entry of usedSids) expect(["S-1-5-18", "S-1-5-32-544"]).toContain(entry);
   });
 
   test("a second run changes nothing", async () => {
