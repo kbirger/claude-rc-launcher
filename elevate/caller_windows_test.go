@@ -91,9 +91,19 @@ func configFileOwnedBy(t *testing.T, owner *windows.SID) string {
 	}
 	err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, owner, nil, nil, nil)
 	if err != nil {
-		t.Skipf("cannot set the owner %s: %v", owner, err)
+		skipOutsideCI(t, "cannot set the owner %s: %v", owner, err)
 	}
 	return path
+}
+
+// skipOutsideCI skips a test that needs administrator rights. On CI the runner has them, so there the test fails
+// instead, and a check that never ran cannot pass unseen.
+func skipOutsideCI(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("CI") != "" {
+		t.Fatalf(format, args...)
+	}
+	t.Skipf(format, args...)
 }
 
 func TestLoadConfigRefusesAFileOfAnotherOwner(t *testing.T) {

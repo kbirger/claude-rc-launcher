@@ -34,6 +34,23 @@ func auditLine(sub string, req Request) string {
 		sub, req.User, req.Runas, cwd, argv, req.Rand)
 }
 
+// auditLineV2 is the audit record of an approved Windows request. The strings are JSON quoted, so a quote or a line
+// break in the command line cannot fake another field. The Event Log takes a string of about 31 000 characters, and a
+// request is at most 5632 bytes, so the command line stays whole.
+func auditLineV2(sub string, req RequestV2) string {
+	return fmt.Sprintf("approved by %s: user=%s runas=%s cwd=%s prog=%s cmdline=%s rand=%s",
+		sub, quoteJSON(req.User), req.Runas, quoteJSON(req.Cwd), quoteJSON(req.Prog), quoteJSON(req.Cmdline), req.Rand)
+}
+
+// quoteJSON is s as a JSON string, with <, > and & kept as they are, because a command line often holds them.
+func quoteJSON(s string) string {
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // a string always encodes
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
 // tokenSubject reads sub from a token that CheckTicket has already verified.
 func tokenSubject(token string) string {
 	parts := strings.Split(token, ".")

@@ -56,18 +56,28 @@ func TestUsedStoreConcurrent(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	var wins atomic.Int32
 	var wg sync.WaitGroup
+	errs := make(chan error, 20)
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := s.Claim("SAME", now.Unix()+300, now); err == nil {
-				wins.Add(1)
+			if err := s.Claim("SAME", now.Unix()+300, now); err != nil {
+				errs <- err
+				return
 			}
+			wins.Add(1)
 		}()
 	}
 	wg.Wait()
+	close(errs)
 	if wins.Load() != 1 {
 		t.Fatalf("%d claims succeeded", wins.Load())
+	}
+	// Every other claim lost to the lock, not to a file error.
+	for err := range errs {
+		if err.Error() != "ticket: already used" {
+			t.Fatalf("a losing claim got %v", err)
+		}
 	}
 }
 
