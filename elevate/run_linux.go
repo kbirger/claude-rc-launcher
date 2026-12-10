@@ -104,21 +104,30 @@ func startApproved(req Request, prog, cwd string, c creds, env []string) error {
 		return fmt.Errorf("cannot change to %s: %v", req.Cwd, err)
 	}
 	// The approved command must not read the caller's standard input.
-	null, err := syscall.Open("/dev/null", syscall.O_RDONLY, 0)
-	if err != nil {
+	if err := stdinFromNull(); err != nil {
 		return fmt.Errorf("cannot close standard input: %v", err)
-	}
-	// Dup3 rather than Dup2: linux/arm64 has no dup2 system call.
-	// When descriptor 0 was closed, open returned 0 and there is nothing to copy.
-	if null != 0 {
-		if err := syscall.Dup3(null, 0, 0); err != nil {
-			return fmt.Errorf("cannot close standard input: %v", err)
-		}
-		syscall.Close(null)
 	}
 	if err := syscall.Exec(prog, req.Argv, env); err != nil {
 		return fmt.Errorf("cannot run %s: %v", req.Argv[0], err)
 	}
+	return nil
+}
+
+// stdinFromNull makes /dev/null the standard input of the process.
+func stdinFromNull() error {
+	null, err := syscall.Open("/dev/null", syscall.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	// When descriptor 0 was closed, open returned 0 and there is nothing to copy.
+	if null == 0 {
+		return nil
+	}
+	// Dup3 rather than Dup2: linux/arm64 has no dup2 system call.
+	if err := syscall.Dup3(null, 0, 0); err != nil {
+		return err
+	}
+	_ = syscall.Close(null) // descriptor 0 holds the copy; a failed close of the spare one changes nothing
 	return nil
 }
 
@@ -128,8 +137,11 @@ func audit(sub string, req Request) error {
 	if err != nil {
 		return err
 	}
-	defer w.Close()
-	return w.Notice(auditLine(sub, req))
+	if err := w.Notice(auditLine(sub, req)); err != nil {
+		_ = w.Close() // the write error is the one to report
+		return err
+	}
+	return w.Close()
 }
 
 // credentials returns the uid, the primary gid and the group list of u.
@@ -163,7 +175,7 @@ func lookupShell(name string) string {
 	if err != nil {
 		return "/bin/sh"
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read only: a close error loses nothing
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fields := strings.Split(sc.Text(), ":")
