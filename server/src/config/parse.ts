@@ -271,6 +271,14 @@ function parseNodeSettings(tbl: Tbl, defaults: ConfigDefaults): ModeSettings {
   return { stateDir: HUB_STATE_DIR, hosts: [], ...(node ? { node } : {}), ...(authentik ? { authentik } : {}) };
 }
 
+/** A hub without login has no CLI login either: the CLI passes the same trusted network check as the browser. */
+function refuseCliLoginWithoutLogin(tbl: Tbl, userAuth: UserAuthSettings | undefined, cliAuth: unknown): void {
+  if (userAuth?.mode !== "trusted-network" || cliAuth === undefined) return;
+  tbl.problems.push(
+    'cli_auth is not allowed when user_auth.mode = "trusted-network": the CLI passes the same trusted network check as the browser',
+  );
+}
+
 /** The sections of a hub file. The node sections are an error. */
 function parseHubSettings(tbl: Tbl): ModeSettings {
   refuseKeys(tbl, NODE_ONLY_KEYS, "is only allowed in node mode");
@@ -282,6 +290,7 @@ function parseHubSettings(tbl: Tbl): ModeSettings {
   const authentik = parseAuthentikBlueprint(tbl);
   const hosts = parseHosts(tbl);
   const userAuth = parseUserAuth(tbl);
+  refuseCliLoginWithoutLogin(tbl, userAuth, cliAuth);
 
   return {
     stateDir,

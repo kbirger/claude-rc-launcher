@@ -224,7 +224,8 @@ Keep these limits in mind:
 - Every user and every program on the hub machine is trusted too, because each can connect from `127.0.0.1`. Use this mode only on a machine where you are the only user.
 - A tunnel that forwards plain TCP adds no header. If you forward the port of the hub to the internet with such a tunnel, only the `Host` check stays in the way. Do not do that.
 - Tailscale Serve and Funnel are refused, because they add `X-Forwarded-For`. Open `http://` at the Tailscale address instead. Tailscale encrypts the traffic.
-- The page is plain `http://`, so push notifications, which need https, do not work. Sudo approval and CLI login need an IdP.
+- The page is plain `http://`, so push notifications, which need https, do not work. Sudo approval needs an IdP.
+- The CLI passes the same checks, with no token: `claude-rc login --hub <public_url>` saves only the address. `[cli_auth.oidc]` is not allowed in this mode. Read [A hub without login](cli.md#a-hub-without-login).
 - The audit log names the user `trusted-network` for every request.
 - `allowed_users`, the role keys, `session_secret_file`, `session_ttl_hours`, `[user_auth.oidc]` and `[user_auth.proxy_jwt]` are not allowed in this mode.
 

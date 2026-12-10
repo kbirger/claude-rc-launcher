@@ -114,6 +114,17 @@ test("a trusted-network hub says so at the start and admits a trusted peer as ad
     const parts = assembleHub(loaded);
     const response = await parts.app.request("http://127.0.0.1:8080/api/me", { headers: { host: "127.0.0.1:8080" } });
     expect(await response.json()).toMatchObject({ role: "admin", noLogin: true });
+    // The CLI logs in to nothing and passes the same gate, with no token.
+    const host = { host: "127.0.0.1:8080" };
+    const config = await parts.app.request("http://127.0.0.1:8080/cli/config", { headers: host });
+    expect(await config.json()).toEqual({ login: "trusted-network" });
+    const cliMe = await parts.app.request("http://127.0.0.1:8080/cli/api/me", { headers: host });
+    expect(await cliMe.json()).toMatchObject({ sub: "trusted-network", role: "admin" });
+    const forwarded = await parts.app.request("http://127.0.0.1:8080/cli/api/me", {
+      headers: { ...host, "x-forwarded-for": "203.0.113.9" },
+    });
+    expect(forwarded.status).toBe(403);
+    expect(((await forwarded.json()) as { error: string }).error).toContain("came through a proxy");
   } finally {
     for (const spy of [log, warn]) spy.mockRestore();
   }

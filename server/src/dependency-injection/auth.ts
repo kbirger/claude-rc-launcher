@@ -43,7 +43,19 @@ export interface AuthDeps {
   makeClient: (hostConfig: HostConfig) => HostClient;
 }
 
-function buildCliDeps({ cfg, deps, hubKey, makeClient }: AuthDeps): CliDeps | undefined {
+/** `trusted-network`: the CLI passes the same gate as the browser, and logs in to nothing. */
+function trustedNetworkCli(userAuth: UserAuthStrategy, { hubKey, makeClient }: AuthDeps): CliDeps | undefined {
+  if (!hubKey) return undefined;
+  return { trustedNetwork: true, auth: userAuth.middleware, makeClient, enrollment: { hubKeys: [hubKey.publicKey] } };
+}
+
+function buildCliDeps(userAuth: UserAuthStrategy, authDeps: AuthDeps): CliDeps | undefined {
+  if (authDeps.cfg.userAuth?.mode === "trusted-network") return trustedNetworkCli(userAuth, authDeps);
+  return oidcCli(authDeps);
+}
+
+/** `[cli_auth.oidc]`: the CLI sends an ID token of its public client. */
+function oidcCli({ cfg, deps, hubKey, makeClient }: AuthDeps): CliDeps | undefined {
   const cliAuthSettings = cfg.cliAuth;
   if (!cliAuthSettings || !hubKey) return undefined;
   const verify =
@@ -74,8 +86,6 @@ export interface AuthParts {
 }
 
 export function authParts(deps: AuthDeps, replace: Partial<AuthParts> = {}): AuthParts {
-  return {
-    userAuth: replaced(replace, "userAuth", () => buildUserAuth(deps.cfg, deps.deps)),
-    cli: replaced(replace, "cli", () => buildCliDeps(deps)),
-  };
+  const userAuth = replaced(replace, "userAuth", () => buildUserAuth(deps.cfg, deps.deps));
+  return { userAuth, cli: replaced(replace, "cli", () => buildCliDeps(userAuth, deps)) };
 }

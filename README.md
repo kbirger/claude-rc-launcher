@@ -81,7 +81,7 @@ To try the launcher on one machine, you need only a Linux host with systemd, and
 
 3. Open the address that the script prints. With Tailscale it is `http://<tailscale address>:8080`, which also works on your phone. Without Tailscale it is `http://localhost:8080`.
 
-There is no login in this mode. Every request that comes straight from this machine or from your Tailscale network acts as `admin`, and anything else is refused. The hub also refuses a request that came through a proxy or a tunnel, such as nginx, cloudflared or Tailscale Funnel, and a request for any address other than `public_url`. Do not use this mode on a tailnet that you share with other people. [Trusted network](docs/authentication.md#trusted-network) has the details and the limits. When you want logins, roles, HTTPS or more than one person, move to the full setup below.
+There is no login in this mode. Every request that comes straight from this machine or from your Tailscale network acts as `admin`, and anything else is refused. The [command-line client](#command-line-client) works the same way: `claude-rc login --hub <address>` needs no identity provider. The hub also refuses a request that came through a proxy or a tunnel, such as nginx, cloudflared or Tailscale Funnel, and a request for any address other than `public_url`. Do not use this mode on a tailnet that you share with other people. [Trusted network](docs/authentication.md#trusted-network) has the details and the limits. When you want logins, roles, HTTPS or more than one person, move to the full setup below.
 
 ### Full setup
 

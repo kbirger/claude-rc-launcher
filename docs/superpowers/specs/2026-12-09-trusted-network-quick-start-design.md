@@ -28,10 +28,10 @@ These paths already work without an IdP. None of them lets a browser in.
 8. **No Log out.** `GET /api/me` adds `noLogin: true`. The web page hides Log out (`logoutUrlOf` in `web/src/lib/features/auth/api.ts`).
 9. **The installer writes it.** `install-binary.sh --service --trusted-network [--public-url <url>]` writes `deploy/config.trusted-network.example.toml`. `public_url` is `--public-url`, else `http://<tailscale ip -4>:8080`, else `http://localhost:8080`. The service starts without a secret.
 10. **The start says so.** The hub logs a warning at the start with the trusted peers and the address to open.
+11. **The CLI passes the same gate (owner asked 2026-12-10).** `/cli/api` uses the same gate instance as the browser, and `GET /cli/config` answers `{"login": "trusted-network"}`. `[cli_auth.oidc]` is an error in this mode. `claude-rc login` reads `/cli/config` first: for such a hub it calls `/cli/api/me` once to show a refusal now, then saves `{hub, login: "trusted-network"}`. The client sends no `Authorization` header and never renews. A 401 later means that the hub has a login now, so the CLI says to log in again. A plain `http://` hub address is accepted, because no secret travels. An older CLI that meets such a hub reports an unexpected answer of `/cli/config`.
 
 ## Non-goals
 
-- A CLI login without an IdP. `claude-rc` still needs `[cli_auth.oidc]`. Nodes can still be added by hand with a shared secret or `[[node_auth.hub_key]]`.
 - Push notifications and sudo approval in this mode. Push needs https, and sudo approval needs authentik.
 - Tailscale identity headers (`Tailscale-User-Login`) as a login. They can be forged by any local program.
 
@@ -40,5 +40,6 @@ These paths already work without an IdP. None of them lets a browser in.
 - `config/parse.ts`: `TrustedNetworkUserAuth` and the union `UserAuthSettings`.
 - `config/userauth.ts`: `parseTrustedNetworkMode`, `NON_PUBLIC_RANGES`, `DEFAULT_TRUSTED_NETWORK`.
 - `auth/TrustedNetworkGate.ts`: the three checks, in the order above. `auth/trustednetwork.ts`: the `UserAuthStrategy`.
-- `dependency-injection/auth.ts`: `buildUserAuth` builds the gate. `dependency-injection/hub.ts`: the start warning.
+- `dependency-injection/auth.ts`: `buildUserAuth` builds the gate, and `trustedNetworkCli` gives its middleware to the CLI API. `dependency-injection/hub.ts`: the start warning. `auth/api/handlers/cli.ts`: the `CliLogin` union of `/cli/config`.
+- CLI: `NetworkCredentials` in `cli/src/creds.ts`, `trustedNetworkLogin` in `cli/src/networklogin.ts`, the login and logout in `cli/src/signin.ts`, and no token in `cli/src/hub.ts`.
 - Tests: `server/test/auth/TrustedNetworkGate.test.ts`, `server/test/auth/trustednetwork.test.ts`, `server/test/config/parse.sections.test.ts`, `server/test/shared/ipnet.test.ts`, `server/test/install.test.ts`, `server/test/dependency-injection/hub.test.ts`, `web/src/lib/features/auth/api.test.ts`, `web/src/lib/shell/AppSidebar.test.ts`.

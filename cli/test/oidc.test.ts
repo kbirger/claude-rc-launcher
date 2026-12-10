@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { ExitError } from "../src/creds";
-import type { Credentials } from "../src/creds";
+import type { OidcCredentials } from "../src/creds";
 import { login, logout, renew } from "../src/oidc";
 import { rejection, rejectionOf, defined } from "./support";
 
@@ -295,7 +295,7 @@ describe("login", () => {
   });
 });
 
-const sample = (idp: ReturnType<typeof fakeIdp>, over: Partial<Credentials> = {}): Credentials => ({
+const sample = (idp: ReturnType<typeof fakeIdp>, over: Partial<OidcCredentials> = {}): OidcCredentials => ({
   hub: "https://hub",
   issuer: `${idp.base}/o/cli/`,
   clientId: "cli",

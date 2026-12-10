@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { parseCli } from "../src/args";
 import { ExitError, LOGIN_MESSAGE } from "../src/creds";
-import type { Credentials } from "../src/creds";
+import type { Credentials, OidcCredentials } from "../src/creds";
 import { hubClient, HubError } from "../src/hub";
-import { rejection, defined } from "./support";
+import { rejection, rejectionOf, defined } from "./support";
 
 interface Req {
   method: string;
@@ -40,7 +40,7 @@ function fakeHub(handler: (req: Req, other: number) => Response) {
   return { url: `http://127.0.0.1:${server.port}`, seen };
 }
 
-const creds = (hub: string, over: Partial<Credentials> = {}): Credentials => ({
+const creds = (hub: string, over: Partial<OidcCredentials> = {}): OidcCredentials => ({
   hub,
   issuer: "i",
   clientId: "c",
@@ -52,6 +52,48 @@ const creds = (hub: string, over: Partial<Credentials> = {}): Credentials => ({
 });
 const json = (item: unknown, status = 200) =>
   new Response(JSON.stringify(item), { status, headers: { "content-type": "application/json" } });
+
+describe("hubClient with a trusted network login", () => {
+  const network = (hub: string): Credentials => ({ hub, login: "trusted-network" });
+
+  test("sends no authorization header and never renews", async () => {
+    const hub = fakeHub(() => json({ ok: 1 }));
+    let renews = 0;
+    const client = hubClient({
+      creds: network(hub.url),
+      save: () => {},
+      renew: (credentials) => (renews++, Promise.resolve(credentials)),
+      now: () => 1e12,
+    });
+    expect(await client.request("GET", "/cli/api/hosts")).toEqual({ ok: 1 });
+    expect(hub.seen[0].auth).toBeNull();
+    expect(renews).toBe(0);
+  });
+
+  test("a 401 means that the hub has a login now: log in again", async () => {
+    const hub = fakeHub(() => json({ error: "unauthenticated" }, 401));
+    const client = hubClient({
+      creds: network(hub.url),
+      save: () => {},
+      renew: (credentials) => Promise.resolve(credentials),
+    });
+    const error = await rejectionOf(client.request("GET", "/cli/api/me"), ExitError);
+    expect(error.code).toBe(2);
+    expect(error.message).toBe(LOGIN_MESSAGE);
+  });
+
+  test("a 403 of the gate is a HubError with its reason", async () => {
+    const hub = fakeHub(() => json({ error: "refused: the address 10.0.0.5 is not in user_auth.trusted_peers" }, 403));
+    const client = hubClient({
+      creds: network(hub.url),
+      save: () => {},
+      renew: (credentials) => Promise.resolve(credentials),
+    });
+    const error = await rejectionOf(client.request("GET", "/cli/api/me"), HubError);
+    expect(error.status).toBe(403);
+    expect(error.message).toContain("not in user_auth.trusted_peers");
+  });
+});
 
 describe("hubClient.request", () => {
   test("sends the bearer token, and JSON content type on writes", async () => {
@@ -100,7 +142,7 @@ describe("hubClient.request", () => {
     const hub = fakeHub(() => json({}));
     let renews = 0;
 
-    const renew = async (credentials: Credentials) => {
+    const renew = async (credentials: OidcCredentials) => {
       renews++;
       await new Promise((resolve) => setTimeout(resolve, 20));
       return { ...credentials, idToken: "tok2", expiresAt: 9999 };

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { ExitError, LOGIN_MESSAGE } from "./creds";
-import type { Credentials } from "./creds";
+import type { OidcCredentials } from "./creds";
 import { isObject, readJson } from "./json";
 
 const SCOPE = "openid email profile offline_access";
@@ -360,7 +360,7 @@ function credentialsOf(
   login: { hub: string; issuer: string; clientId: string; tokenEndpoint: string; scope: string },
   disco: Record<string, unknown>,
   tokens: TokenAnswer,
-): Credentials {
+): OidcCredentials {
   return {
     hub: login.hub,
     issuer: login.issuer,
@@ -374,7 +374,7 @@ function credentialsOf(
   };
 }
 
-export async function login(options: LoginOptions): Promise<Credentials> {
+export async function login(options: LoginOptions): Promise<OidcCredentials> {
   const fetchImpl = options.fetch ?? fetch;
   const hub = options.hub.replace(/\/+$/, "");
   requireSecure("the hub URL", hub);
@@ -408,7 +408,7 @@ export async function login(options: LoginOptions): Promise<Credentials> {
 }
 
 /** Exchanges the refresh token for a new ID token. Code 2 means that the user must log in again. */
-export async function renew(credentials: Credentials, fetchImpl: typeof fetch = fetch): Promise<Credentials> {
+export async function renew(credentials: OidcCredentials, fetchImpl: typeof fetch = fetch): Promise<OidcCredentials> {
   if (!credentials.refreshToken) throw new ExitError(LOGIN_MESSAGE, 2);
   const form = await postForm(fetchImpl, credentials.tokenEndpoint, {
     grant_type: "refresh_token",
@@ -428,7 +428,7 @@ export async function renew(credentials: Credentials, fetchImpl: typeof fetch = 
 }
 
 /** Best effort: asks the identity provider to revoke the refresh token. Never throws. */
-export async function logout(credentials: Credentials, fetchImpl: typeof fetch = fetch): Promise<void> {
+export async function logout(credentials: OidcCredentials, fetchImpl: typeof fetch = fetch): Promise<void> {
   if (!credentials.revocationEndpoint || !credentials.refreshToken) return;
 
   try {

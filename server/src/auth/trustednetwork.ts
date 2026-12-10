@@ -3,9 +3,10 @@ import type { GateRefusal, TrustedNetworkGate } from "./TrustedNetworkGate";
 import { TRUSTED_NETWORK_USER } from "./TrustedNetworkGate";
 import type { UserAuthStrategy } from "./user";
 
-const isApiPath = (path: string) => path === "/api" || path.startsWith("/api/");
+/** The browser API and the CLI API answer in JSON. */
+const isApiPath = (path: string) => /^\/(api|cli)(\/|$)/.test(path);
 
-/** A refusal: JSON for the API, a short text for a page. */
+/** A refusal: JSON for the APIs, a short text for a page. */
 function refuse(context: Context, refusal: NonNullable<GateRefusal>): Response {
   const message = `refused: ${refusal.reason}. This hub runs without login (user_auth.mode = "trusted-network").`;
   return isApiPath(context.req.path) ? context.json({ error: message }, 403) : context.text(message, 403);

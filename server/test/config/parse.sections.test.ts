@@ -453,6 +453,17 @@ describe("parseConfig: [user_auth]", () => {
     );
   });
 
+  test("trusted-network mode: a CLI login table is refused", () => {
+    const cliAuth = {
+      oidc: { issuer: "https://auth.example.com/", client_id: "cli", jwks_url: "https://auth.example.com/jwks" },
+    };
+    expect(failure(hub({ user_auth: { mode: "trusted-network" }, cli_auth: cliAuth }))).toBe(
+      list(
+        'cli_auth is not allowed when user_auth.mode = "trusted-network": the CLI passes the same trusted network check as the browser',
+      ),
+    );
+  });
+
   test("trusted-network mode: the keys of the login modes are refused", () => {
     const user = {
       mode: "trusted-network",
