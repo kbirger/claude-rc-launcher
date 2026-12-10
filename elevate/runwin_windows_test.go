@@ -139,7 +139,7 @@ func TestRunWritesTheOutputToTheClientsFile(t *testing.T) {
 func TestRunKeepsTheOrderOfOneHandleForBothStreams(t *testing.T) {
 	setup := newRunSetup(t)
 	out, path := outputFile(t)
-	setup.send(t, setup.ticket(t, setup.request(t, "/c echo one& echo two 1>&2& echo three")), out, out)
+	setup.send(t, setup.ticket(t, setup.request(t, "/c echo one& 1>&2 echo two& echo three")), out, out)
 	if got := readText(t, path); got != "one\ntwo\nthree\n" {
 		t.Fatalf("output = %q", got)
 	}
