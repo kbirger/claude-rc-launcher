@@ -28,13 +28,19 @@ func owned(sid string, mask uint32) aclInfo {
 	return aclInfo{Owner: sidAdministrators, Grants: []grant{{SID: sidAdministrators, Mask: genericAll}, {SID: sid, Mask: mask}}}
 }
 
+// asFolder marks info as the access of a folder.
+func asFolder(info aclInfo) aclInfo {
+	info.Folder = true
+	return info
+}
+
 // systemTree is the access of the folders of a normal Windows disk, as far as the rule reads them. Authenticated
 // Users may add folders to C:\, as on a fresh install.
 func systemTree() map[string]aclInfo {
 	return map[string]aclInfo{
-		`C:\`:                         owned(sidAuthenticated, fileAppendData),
-		`C:\Windows`:                  admin,
-		`C:\Windows\System32`:         admin,
+		`C:\`:                         asFolder(owned(sidAuthenticated, fileAppendData)),
+		`C:\Windows`:                  asFolder(admin),
+		`C:\Windows\System32`:         asFolder(admin),
 		`C:\Windows\System32\cmd.exe`: admin,
 	}
 }
@@ -65,6 +71,10 @@ func TestAdminOnly(t *testing.T) {
 		message string
 	}{
 		"a system program": {`C:\Windows\System32\cmd.exe`, nil, ""},
+		"a folder whose parent lets users add folders": {`C:\Windows`, nil, ""},
+		"a file whose folder lets users add folders": {`C:\Windows\System32\cmd.exe`,
+			map[string]aclInfo{`C:\Windows\System32`: asFolder(owned(sidUser, fileAppendData))},
+			`C:\Windows\System32 can be written by ` + sidUser},
 		"a folder that a user can write": {`C:\Tools\tool.exe`,
 			map[string]aclInfo{`C:\Tools`: owned(sidUser, fileWriteData), `C:\Tools\tool.exe`: admin},
 			`C:\Tools can be written by ` + sidUser},
@@ -118,7 +128,7 @@ func TestAdminOnly(t *testing.T) {
 }
 
 func TestAdminOnlyCountsAddingToTheLastFolder(t *testing.T) {
-	err := adminOnlyIn(`C:\Shared`, map[string]aclInfo{`C:\Shared`: owned(sidUser, fileAppendData)})
+	err := adminOnlyIn(`C:\Shared`, map[string]aclInfo{`C:\Shared`: asFolder(owned(sidUser, fileAppendData))})
 	if err == nil || err.Error() != `C:\Shared can be written by `+sidUser {
 		t.Fatalf(errIs, err)
 	}

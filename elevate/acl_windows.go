@@ -64,6 +64,8 @@ type grant struct {
 type aclInfo struct {
 	Owner  string
 	Grants []grant
+	// Folder is true for a folder. For a file, its own folder gets the full check too.
+	Folder bool
 }
 
 // aclEntry is one access entry of a list.
@@ -80,22 +82,27 @@ func isAdminSid(sid string) bool {
 
 // adminOnly is the Windows form of rootOnly. It checks that path and every folder above it is owned by SYSTEM,
 // Administrators or TrustedInstaller, and that no other account may change it. path must be a final path: absolute,
-// on a drive, with no link or junction. On the path and its own folder, every write right of another account counts.
-// On a folder two or more levels up, only replaceRights count: a right to add a file or a folder there cannot change
-// an entry that is already below it. Without this, a fresh C:\, which lets Authenticated Users add folders, would
-// refuse every program. The check runs upward, so the error names the deepest path that fails.
+// on a drive, with no link or junction. Every write right of another account counts on the folders that Windows loads
+// code from: path itself, and the folder of path when path is a file. On any other folder above, only replaceRights
+// count: a right to add a file or a folder there cannot change an entry that is already below it. Without this, a
+// fresh C:\, which lets Authenticated Users add folders, would refuse every program. The check runs upward, so the
+// error names the deepest path that fails.
 func adminOnly(path string, read func(string) (aclInfo, error)) error {
 	if !isWindowsAbs(path) {
 		return fmt.Errorf("%s is not an absolute path", path)
 	}
-	rights := uint32(writeRights)
+	full := 1 // how many paths, from path upward, get the check of every write right
 	for depth, p := 0, filepath.Clean(path); ; depth, p = depth+1, filepath.Dir(p) {
-		if depth >= 2 {
-			rights = replaceRights
-		}
 		info, err := read(p)
 		if err != nil {
 			return err
+		}
+		if depth == 0 && !info.Folder {
+			full = 2
+		}
+		rights := uint32(replaceRights)
+		if depth < full {
+			rights = writeRights
 		}
 		if err := checkOne(p, info, rights); err != nil {
 			return err
@@ -161,7 +168,23 @@ func readACL(path string) (aclInfo, error) {
 	if err != nil {
 		return aclInfo{}, fmt.Errorf(pathError, path, err)
 	}
+	info.Folder, err = isFolder(path)
+	if err != nil {
+		return aclInfo{}, fmt.Errorf(pathError, path, err)
+	}
 	return info, nil
+}
+
+func isFolder(path string) (bool, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false, err
+	}
+	attributes, err := windows.GetFileAttributes(name)
+	if err != nil {
+		return false, err
+	}
+	return attributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0, nil
 }
 
 // aclEntries reads the entries of an access list. The SID is read only for the kinds whose SID follows the mask.
