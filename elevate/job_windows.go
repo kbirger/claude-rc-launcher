@@ -1,0 +1,242 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"unicode/utf16"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const (
+	jobError   = "job: %w"
+	startError = "start: %w"
+)
+
+// jobProcess is an approved command in its own job. Closing the job ends the command and every process it started.
+type jobProcess struct {
+	job     windows.Handle
+	process windows.Handle
+}
+
+// startInJob starts app with cmdline, unchanged, in cwd with env. The child inherits stdin, stdout and stderr and no
+// other handle. It starts suspended and runs only once it is in a job that ends its whole tree when the job closes.
+func startInJob(app, cmdline, cwd string, env []string, stdin, stdout, stderr windows.Handle) (*jobProcess, error) {
+	job, err := newKillJob()
+	if err != nil {
+		return nil, err
+	}
+	info, err := startSuspended(app, cmdline, cwd, env, [3]windows.Handle{stdin, stdout, stderr})
+	if err != nil {
+		_ = windows.CloseHandle(job)
+		return nil, err
+	}
+	defer windows.CloseHandle(info.Thread)
+	if err := windows.AssignProcessToJobObject(job, info.Process); err != nil {
+		_ = windows.TerminateProcess(info.Process, 1)
+		_ = windows.CloseHandle(info.Process)
+		_ = windows.CloseHandle(job)
+		return nil, fmt.Errorf(jobError, err)
+	}
+	if _, err := windows.ResumeThread(info.Thread); err != nil {
+		_ = windows.CloseHandle(job) // ends the suspended process
+		_ = windows.CloseHandle(info.Process)
+		return nil, fmt.Errorf(startError, err)
+	}
+	return &jobProcess{job: job, process: info.Process}, nil
+}
+
+// newKillJob makes a job that ends all its processes when its last handle closes.
+func newKillJob() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf(jobError, err)
+	}
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
+	if err != nil {
+		_ = windows.CloseHandle(job)
+		return 0, fmt.Errorf(jobError, err)
+	}
+	return job, nil
+}
+
+// startSuspended creates the process. PROC_THREAD_ATTRIBUTE_HANDLE_LIST limits the inherited handles to stdio.
+func startSuspended(app, cmdline, cwd string, env []string, stdio [3]windows.Handle) (*windows.ProcessInformation, error) {
+	inherit := uniqueHandles(stdio[:])
+	for _, handle := range inherit {
+		if err := windows.SetHandleInformation(handle, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
+			return nil, fmt.Errorf(startError, err)
+		}
+	}
+	attributes, err := windows.NewProcThreadAttributeList(1)
+	if err != nil {
+		return nil, fmt.Errorf(startError, err)
+	}
+	defer attributes.Delete()
+	err = attributes.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&inherit[0]),
+		uintptr(len(inherit))*unsafe.Sizeof(inherit[0]))
+	if err != nil {
+		return nil, fmt.Errorf(startError, err)
+	}
+	startup := &windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
+	startup.Cb = uint32(unsafe.Sizeof(*startup))
+	startup.Flags = windows.STARTF_USESTDHANDLES
+	startup.StdInput, startup.StdOutput, startup.StdErr = stdio[0], stdio[1], stdio[2]
+
+	strs, err := newChildStrings(app, cmdline, cwd, env)
+	if err != nil {
+		return nil, fmt.Errorf(startError, err)
+	}
+	var info windows.ProcessInformation
+	flags := uint32(windows.CREATE_SUSPENDED | windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT |
+		windows.CREATE_NO_WINDOW)
+	err = windows.CreateProcess(&strs.app[0], &strs.cmdline[0], nil, nil, true, flags, &strs.env[0], &strs.cwd[0],
+		&startup.StartupInfo, &info)
+	runtime.KeepAlive(inherit)
+	if err != nil {
+		return nil, fmt.Errorf("start: %s: %w", filepath.Base(app), err)
+	}
+	return &info, nil
+}
+
+// childStrings are the UTF-16 strings that CreateProcess takes. The command line must be a buffer it can write.
+type childStrings struct {
+	app, cmdline, cwd, env []uint16
+}
+
+func newChildStrings(app, cmdline, cwd string, env []string) (*childStrings, error) {
+	strs := &childStrings{}
+	var err error
+	if strs.app, err = windows.UTF16FromString(app); err != nil {
+		return nil, err
+	}
+	if strs.cmdline, err = windows.UTF16FromString(cmdline); err != nil {
+		return nil, err
+	}
+	if strs.cwd, err = windows.UTF16FromString(cwd); err != nil {
+		return nil, err
+	}
+	strs.env, err = envBlock(env)
+	return strs, err
+}
+
+func uniqueHandles(handles []windows.Handle) []windows.Handle {
+	var unique []windows.Handle
+	for _, handle := range handles {
+		seen := false
+		for _, kept := range unique {
+			seen = seen || kept == handle
+		}
+		if !seen {
+			unique = append(unique, handle)
+		}
+	}
+	return unique
+}
+
+// envBlock is env as a Windows environment block: each entry ends with a NUL, and the block ends with one more.
+func envBlock(env []string) ([]uint16, error) {
+	var block []uint16
+	for _, entry := range env {
+		if strings.ContainsRune(entry, 0) || !strings.Contains(entry, "=") {
+			return nil, errors.New("environment: an entry is not valid")
+		}
+		block = append(block, utf16.Encode([]rune(entry))...)
+		block = append(block, 0)
+	}
+	return append(block, 0), nil
+}
+
+// wait waits for the command. If clientGone closes first, it ends the job, and with it the command and every process
+// that the command started. When the command ends on its own, the job closes too, so no process of it stays behind.
+func (p *jobProcess) wait(clientGone <-chan struct{}) (exit uint32, killed bool) {
+	exited := make(chan struct{})
+	go func() {
+		_, _ = windows.WaitForSingleObject(p.process, windows.INFINITE) // a failed wait cannot be helped; the job ends below
+		close(exited)
+	}()
+	select {
+	case <-exited:
+	case <-clientGone:
+		killed = true
+		_ = windows.TerminateJobObject(p.job, 1)
+		<-exited
+	}
+	_ = windows.GetExitCodeProcess(p.process, &exit) // the process ended, so the code is there
+	_ = windows.CloseHandle(p.job)
+	_ = windows.CloseHandle(p.process)
+	return exit, killed
+}
+
+// systemProfile is the profile folder of SYSTEM.
+func systemProfile() string {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		dir = `C:\Windows\System32`
+	}
+	return filepath.Join(dir, "config", "systemprofile")
+}
+
+// fixedEnv is the environment of an approved command: the variables of the machine from the registry, PATH from the
+// configuration, and the profile and temp folders of SYSTEM. Nothing comes from the client or the service. The temp
+// folder of the SYSTEM profile is one that only SYSTEM and Administrators can write.
+func fixedEnv(cfg Config) ([]string, error) {
+	machine, err := machineEnv()
+	if err != nil {
+		return nil, fmt.Errorf("environment: %w", err)
+	}
+	profile := systemProfile()
+	local := filepath.Join(profile, "AppData", "Local")
+	fixed := map[string]string{
+		"PATH":         cfg.Path,
+		"USERPROFILE":  profile,
+		"APPDATA":      filepath.Join(profile, "AppData", "Roaming"),
+		"LOCALAPPDATA": local,
+		"TEMP":         filepath.Join(local, "Temp"),
+		"TMP":          filepath.Join(local, "Temp"),
+	}
+	var env []string
+	for _, entry := range machine {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, replaced := fixed[strings.ToUpper(key)]; !replaced && key != "" {
+			env = append(env, entry)
+		}
+	}
+	for key, value := range fixed {
+		env = append(env, key+"="+value)
+	}
+	// Windows keeps the block sorted by name, without regard to case.
+	sort.Slice(env, func(left, right int) bool { return envKey(env[left]) < envKey(env[right]) })
+	return env, nil
+}
+
+// machineEnv is the environment block of no user: with a NULL token, CreateEnvironmentBlock gives the variables of
+// the machine only.
+func machineEnv() ([]string, error) {
+	var block *uint16
+	if err := windows.CreateEnvironmentBlock(&block, 0, false); err != nil {
+		return nil, err
+	}
+	defer windows.DestroyEnvironmentBlock(block) //nolint:errcheck // nothing to do when the free fails
+	var env []string
+	for entry := block; *entry != 0; {
+		text := windows.UTF16PtrToString(entry)
+		env = append(env, text)
+		// Step over the entry and its NUL: the next one starts right after it.
+		entry = (*uint16)(unsafe.Add(unsafe.Pointer(entry), (len(utf16.Encode([]rune(text)))+1)*2))
+	}
+	return env, nil
+}
+
+func envKey(entry string) string {
+	key, _, _ := strings.Cut(entry, "=")
+	return strings.ToUpper(key)
+}
