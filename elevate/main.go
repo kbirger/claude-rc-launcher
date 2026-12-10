@@ -6,19 +6,17 @@
 //
 // "request" runs as the session user and prints the request to approve. "run"
 // runs as root through a sudoers line, checks the ticket and runs the command.
+// On Windows, "request" prints a version 2 request, and the elevate service
+// runs the command.
 package main
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"strconv"
-	"time"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -60,47 +58,66 @@ func fail(stderr io.Writer, format string, a ...any) int {
 	return 1
 }
 
-// requestMode prints the request for a command. It needs no rights: the
-// config is only read for the node name and the PATH. The request holds no
-// secret and approves nothing; the helper checks it again in run mode.
-func requestMode(args []string, stdout, stderr io.Writer) int {
-	runas := "root"
-	expires := defaultExpires
-	var argv []string
-parse:
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--runas", "--expires":
-			if i+1 >= len(args) {
-				fmt.Fprint(stderr, usage)
-				return 2
-			}
-			if args[i] == "--runas" {
-				runas = args[i+1]
-			} else {
-				n, err := strconv.Atoi(args[i+1])
-				if err != nil || n < 1 || n > maxLifetime {
-					fmt.Fprintf(stderr, "claude-rc-elevate: --expires must be a number from 1 to %d\n", maxLifetime)
-					return 2
-				}
-				expires = n
-			}
-			i++
-		case "--":
-			argv = args[i+1:]
-			break parse
-		default:
-			fmt.Fprint(stderr, usage)
-			return 2
+// requestArgs are the options of request mode. runas is empty when --runas was not given.
+type requestArgs struct {
+	runas   string
+	expires int
+	argv    []string
+}
+
+// parseRequestArgs reads the options of request mode. It returns the text to print and false when they are wrong.
+func parseRequestArgs(args []string) (requestArgs, string, bool) {
+	opts := requestArgs{expires: defaultExpires}
+	for i := 0; i < len(args); i += 2 {
+		if args[i] == "--" {
+			opts.argv = args[i+1:]
+			break
+		}
+		if i+1 >= len(args) {
+			return opts, usage, false
+		}
+		if text, ok := opts.set(args[i], args[i+1]); !ok {
+			return opts, text, false
 		}
 	}
-	if len(argv) == 0 || runas == "" {
-		fmt.Fprint(stderr, usage)
+	if len(opts.argv) == 0 {
+		return opts, usage, false
+	}
+	return opts, "", true
+}
+
+// set applies one option and its value. It returns the text to print and false when they are wrong.
+func (opts *requestArgs) set(name, value string) (string, bool) {
+	switch name {
+	case "--runas":
+		if value == "" {
+			return usage, false
+		}
+		opts.runas = value
+	case "--expires":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > maxLifetime {
+			return fmt.Sprintf("claude-rc-elevate: --expires must be a number from 1 to %d\n", maxLifetime), false
+		}
+		opts.expires = n
+	default:
+		return usage, false
+	}
+	return "", true
+}
+
+// requestMode prints the request for a command. It needs no rights: the
+// config is only read for the node name and the PATH. The request holds no
+// secret and approves nothing; the ticket check runs again before the command.
+func requestMode(args []string, stdout, stderr io.Writer) int {
+	opts, text, ok := parseRequestArgs(args)
+	if !ok {
+		_, _ = fmt.Fprint(stderr, text) // nothing more to do when stderr fails
 		return 2
 	}
 
 	// ELEVATE_REQUEST_CONFIG exists for the tests. It has no power: this mode
-	// only prints text, and run mode always reads the fixed path.
+	// only prints text, and the run step always reads the fixed path.
 	path := configPath
 	if p := os.Getenv("ELEVATE_REQUEST_CONFIG"); p != "" {
 		path = p
@@ -109,49 +126,14 @@ parse:
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}
-	prog, err := resolveProgram(argv[0], cfg.Path)
-	if err != nil {
-		return fail(stderr, "%v", err)
-	}
-	argv = append([]string{prog}, argv[1:]...)
-
-	self, err := user.LookupId(strconv.Itoa(os.Getuid()))
-	if err != nil {
-		return fail(stderr, "cannot find the current user: %v", err)
-	}
 	var rnd [16]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return fail(stderr, "cannot make a random number: %v", err)
 	}
-	req := Request{
-		V:     1,
-		Node:  cfg.Node,
-		User:  self.Username,
-		Runas: runas,
-		// The command always runs in /. The folder of the session is not used: a session can write it.
-		Cwd:  "/",
-		Argv: argv,
-		Rand: base64.RawURLEncoding.EncodeToString(rnd[:]),
-		Exp:  time.Now().Unix() + int64(expires),
-	}
-	if err := req.Validate(time.Now()); err != nil {
-		return fail(stderr, "%v", err)
-	}
-	b, err := EncodeRequest(req)
+	b, err := buildRequest(cfg, opts, base64.RawURLEncoding.EncodeToString(rnd[:]))
 	if err != nil {
-		return fail(stderr, "the command is too long: the request is %d bytes, the limit is %d", encodedSize(req), MaxRequestBytes)
+		return fail(stderr, "%v", err)
 	}
 	fmt.Fprintln(stdout, base64.RawURLEncoding.EncodeToString(b))
 	return 0
-}
-
-// encodedSize is the length of the canonical form of r, for the error message.
-func encodedSize(r Request) int {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(r); err != nil {
-		return 0
-	}
-	return buf.Len() - 1
 }

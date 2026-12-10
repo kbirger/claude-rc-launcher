@@ -14,7 +14,7 @@ const (
 var platformModes = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"run": func(args []string, _, stderr io.Writer) int {
 		if len(args) != 1 {
-			fmt.Fprint(stderr, usage)
+			_, _ = fmt.Fprint(stderr, usage) // nothing more to do when stderr fails
 			return 2
 		}
 		return runMode(args[0], stderr)
