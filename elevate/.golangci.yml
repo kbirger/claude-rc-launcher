@@ -1,0 +1,102 @@
+# The limits of the TypeScript lint (eslint.config.js), for the Go helper.
+version: "2"
+
+linters:
+  enable:
+    - cyclop
+    - depguard
+    - dupl
+    - errcheck
+    - forbidigo
+    - funlen
+    - nolintlint
+    - revive
+    - varnamelen
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    cyclop:
+      max-complexity: 7
+    funlen:
+      lines: 60
+      statements: -1
+    revive:
+      rules:
+        - name: argument-limit
+          arguments: [4]
+    varnamelen:
+      min-name-length: 2
+      max-distance: 1
+      check-receiver: true
+      check-return: true
+      check-type-param: true
+      ignore-names: []
+      ignore-decls: []
+    # Only the wiring files and the tests build the parts that reach the machine. depguard checks import paths only,
+    # so forbidigo checks the names of these types. The types are in internal/platform/linuxhost and
+    # internal/platform/winhost, so the pattern matches them both inside their package and qualified with its name.
+    forbidigo:
+      forbid:
+        - pattern: ^((linuxhost\.)?(LinuxFileSystem|SyslogAudit)|(winhost\.)?(Win32FileSystem|EventLogAudit|JobObjectLauncher))$
+          msg: only wiring_linux.go, wiring_windows.go and the tests build a part that reaches the machine
+    depguard:
+      rules:
+        # The core packages work the same on both platforms, so they import no platform package.
+        core:
+          files:
+            - "**/internal/request/**"
+            - "**/internal/ticket/**"
+            - "**/internal/usedstore/**"
+            - "**/internal/config/**"
+            - "**/internal/approval/**"
+            - "**/internal/cli/**"
+          deny:
+            - pkg: github.com/claude-rc-launcher/elevate/internal/platform
+              desc: a core package works on both platforms; only package main and the platform packages know one
+        # The Linux package does not use the Windows package.
+        linuxhost:
+          files:
+            - "**/internal/platform/linuxhost/**"
+          deny:
+            - pkg: github.com/claude-rc-launcher/elevate/internal/platform/winhost
+              desc: the two platforms stay apart
+        # The Windows package does not use the Linux package.
+        winhost:
+          files:
+            - "**/internal/platform/winhost/**"
+          deny:
+            - pkg: github.com/claude-rc-launcher/elevate/internal/platform/linuxhost
+              desc: the two platforms stay apart
+        # tickettest makes keys and tickets for tests, so only test files import it.
+        tickettest:
+          files:
+            - "$all"
+            - "!$test"
+          deny:
+            - pkg: github.com/claude-rc-launcher/elevate/internal/ticket/tickettest
+              desc: tickettest is test code; only _test.go files import it
+  exclusions:
+    rules:
+      # Tests have a complexity limit of 10 and no length limit, like the tests of eslint.config.js.
+      - path: _test\.go$
+        linters: [cyclop]
+        text: "is ([89]|10), max is 7"
+      - path: _test\.go$
+        linters: [funlen]
+      - path: (^|/)wiring_(linux|windows)\.go$
+        linters: [forbidigo]
+      - path: _test\.go$
+        linters: [forbidigo]
+      # internal/ticket/tickettest is test code that the tests of several packages import, so it gets the
+      # exemptions of the tests.
+      - path: (^|/)internal/ticket/tickettest/
+        linters: [cyclop]
+        text: "is ([89]|10), max is 7"
+      - path: (^|/)internal/ticket/tickettest/
+        linters: [funlen, forbidigo]
+
+issues:
+  # No caps: every finding shows, like --max-warnings 0 in the TypeScript lint.
+  max-issues-per-linter: 0
+  max-same-issues: 0

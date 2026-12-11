@@ -65,7 +65,9 @@ interface Vector {
   requestJson: string;
   valid: boolean;
 }
-const VECTORS = JSON.parse(readFileSync(join(import.meta.dir, "../../../elevate/testdata/vectors.json"), "utf8")) as {
+const VECTORS = JSON.parse(
+  readFileSync(join(import.meta.dir, "../../../elevate/internal/request/testdata/vectors.json"), "utf8"),
+) as {
   now: number;
   vectors: Vector[];
 };

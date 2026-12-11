@@ -551,7 +551,7 @@ export interface ElevateConfigValues {
   runAs: string[];
 }
 
-/** The text of /etc/claude-rc/elevate.json. Its keys are the ones of the Go `Config` in elevate/config.go. */
+/** The text of /etc/claude-rc/elevate.json. Its keys are the ones of the Go `Config` in elevate/internal/config/config.go. */
 export function elevateConfigText(values: ElevateConfigValues): string {
   const { key } = values;
   const config = {
