@@ -31,10 +31,11 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function install(extra: string[] = [], over: { binary?: string } = {}) {
+/** Runs install.ps1 in Windows PowerShell 5.1, or in PowerShell 7 with shell "pwsh.exe". */
+async function install(extra: string[] = [], over: { binary?: string; shell?: string } = {}) {
   const subprocess = Bun.spawn(
     [
-      "powershell.exe",
+      over.shell ?? "powershell.exe",
       "-NoProfile",
       "-ExecutionPolicy",
       "Bypass",
@@ -475,6 +476,10 @@ describe("install.ps1 -Sudo (text checks)", () => {
     expect(script).toContain("$item.SetAccessControl($acl)");
   });
 
+  test("PowerShell 7 sets the access lists through FileSystemAclExtensions, because its DirectoryInfo has no SetAccessControl", () => {
+    expect(script).toContain("[IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)");
+  });
+
   test("the path rule is the helper's own: install.ps1 asks it with filter-path", () => {
     expect(script).toContain("'filter-path'");
     // A last folder that ends in '\' would escape the quote that Windows PowerShell 5.1 adds.
@@ -608,6 +613,18 @@ describe.skipIf(!windows)("install.ps1 -Sudo (Windows)", () => {
     expect(usedSids.length).toBeGreaterThan(0);
     expect(usedSids).not.toContain(sid);
     for (const entry of usedSids) expect(["S-1-5-18", "S-1-5-32-544"]).toContain(entry);
+  });
+
+  test("an elevated PowerShell 7 also sets up sudo approval", async () => {
+    const result = await install(sudoArgs(), { shell: "pwsh.exe" });
+    expect(result.err).toBe("");
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain("sudo approval was not set up");
+    const sid = (await ps("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value")).out;
+    const config = JSON.parse(await readFile(join(elevateDir(), "elevate.json"), "utf8")) as {
+      accounts: { sid: string }[];
+    };
+    expect(config.accounts.map((entry) => entry.sid)).toEqual([sid]);
   });
 
   test("a second run changes nothing", async () => {

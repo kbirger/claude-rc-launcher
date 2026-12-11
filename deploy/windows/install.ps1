@@ -640,8 +640,14 @@ function Set-ElevateAcl([string]$Path, [string]$ReadSid) {
   }
   $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($AdminSid)))
   # .NET, not Set-Acl: Windows PowerShell started from PowerShell 7 (its PSModulePath) cannot load the module of Set-Acl.
+  # In PowerShell 7 (.NET 5 and later), SetAccessControl is an extension method, which PowerShell does not find on the
+  # object, so it is called through its static class there.
   $item = if ($isFolder) { New-Object IO.DirectoryInfo $Path } else { New-Object IO.FileInfo $Path }
-  $item.SetAccessControl($acl)
+  if ($item.PSObject.Methods['SetAccessControl']) {
+    $item.SetAccessControl($acl)
+  } else {
+    [IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+  }
 }
 
 # Writes elevate.json when its text changed, then sets the folder, used\ and the file to their access lists.
