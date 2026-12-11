@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
+	"github.com/claude-rc-launcher/elevate/internal/platform/winhost"
 )
 
 // newApp builds the helper of a Windows node with the parts that reach the machine. "serve" runs the elevate service.
@@ -13,23 +14,23 @@ func newApp() app {
 		Config: `C:\ProgramData\claude-rc-elevate\elevate.json`,
 		Used:   `C:\ProgramData\claude-rc-elevate\used`,
 	}
-	files := win32FileSystem{}
-	rule := aclPathRule{files: files}
-	server := elevateServer{
-		paths: paths,
-		rule:  rule,
-		audit: eventLogAudit{source: eventSource},
-		newLauncher: func(path string) launcher {
-			return jobObjectLauncher{files: files, path: path}
+	files := winhost.Win32FileSystem{}
+	rule := winhost.ACLPathRule{Files: files}
+	server := winhost.ElevateServer{
+		Paths: paths,
+		Rule:  rule,
+		Audit: winhost.EventLogAudit{Source: winhost.EventSource},
+		NewLauncher: func(path string) winhost.Launcher {
+			return winhost.JobObjectLauncher{Files: files, Path: path}
 		},
-		now: time.Now,
+		Now: time.Now,
 	}
 	return app{
 		paths:        paths,
-		buildRequest: windowsRequests{files: files}.build,
+		buildRequest: winhost.WindowsRequests{Files: files}.Build,
 		modes: map[string]mode{
-			"serve":       server.mode,
-			"filter-path": pathFilter{rule: rule}.mode,
+			"serve":       server.Mode,
+			"filter-path": winhost.PathFilter{Rule: rule}.Mode,
 		},
 	}
 }

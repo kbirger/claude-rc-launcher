@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"errors"
@@ -10,14 +10,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// windowsRequests builds the requests of a Windows node. It reads the final paths through files.
-type windowsRequests struct {
-	files win32Files
+// WindowsRequests builds the requests of a Windows node. It reads the final paths through Files.
+type WindowsRequests struct {
+	Files win32Files
 }
 
-// build returns the canonical version 2 request for opts. The command runs as SYSTEM in the System32 folder;
+// Build returns the canonical version 2 request for opts. The command runs as SYSTEM in the System32 folder;
 // --runas is refused.
-func (requests windowsRequests) build(cfg config.Config, opts request.Args, rnd string) ([]byte, error) {
+func (requests WindowsRequests) Build(cfg config.Config, opts request.Args, rnd string) ([]byte, error) {
 	if opts.Runas != "" {
 		return nil, errors.New("--runas is not supported on Windows: the command runs as SYSTEM")
 	}
@@ -56,16 +56,16 @@ func (requests windowsRequests) build(cfg config.Config, opts request.Args, rnd 
 
 // finalRequestPaths returns the final paths of the program and of the system folder, with links, junctions and short
 // names resolved. The service runs only the final path that the owner approved, so the request must name it.
-func (requests windowsRequests) finalRequestPaths(prog string) (string, string, error) {
-	finalProg, err := requests.files.finalPath(prog)
+func (requests WindowsRequests) finalRequestPaths(prog string) (string, string, error) {
+	finalProg, err := requests.Files.finalPath(prog)
 	if err != nil {
 		return "", "", fmt.Errorf("program: %w", err)
 	}
-	systemDir, err := requests.files.systemFolder()
+	systemDir, err := requests.Files.systemFolder()
 	if err != nil {
 		return "", "", fmt.Errorf("cannot find the System32 folder: %v", err)
 	}
-	cwd, err := requests.files.finalPath(systemDir)
+	cwd, err := requests.Files.finalPath(systemDir)
 	if err != nil {
 		return "", "", fmt.Errorf("cannot find the System32 folder: %v", err)
 	}

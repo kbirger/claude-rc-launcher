@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"os"
@@ -16,8 +16,8 @@ func TestFinalRequestPathsFollowAJunction(t *testing.T) {
 	}
 	link := junctionTo(t, target)
 
-	files := win32FileSystem{}
-	prog, cwd, err := windowsRequests{files: files}.finalRequestPaths(filepath.Join(link, "tool.exe"))
+	files := Win32FileSystem{}
+	prog, cwd, err := WindowsRequests{Files: files}.finalRequestPaths(filepath.Join(link, "tool.exe"))
 	if err != nil {
 		t.Fatal(err)
 	}

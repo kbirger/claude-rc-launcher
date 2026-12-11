@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import "golang.org/x/sys/windows"
 

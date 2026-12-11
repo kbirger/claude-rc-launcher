@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"errors"
@@ -189,19 +189,19 @@ type runningCommand interface {
 	wait(clientGone <-chan struct{}) (exit uint32, killed bool)
 }
 
-// launcher starts a prepared command.
-type launcher interface {
+// Launcher starts a prepared command.
+type Launcher interface {
 	start(launch windowsLaunch) (runningCommand, error)
 }
 
-// jobObjectLauncher starts an approved command as SYSTEM in its own job, with stdin from NUL, the output handles of
-// the client and the fixed environment. path is the PATH of the command, from the config.
-type jobObjectLauncher struct {
-	files win32Files
-	path  string
+// JobObjectLauncher starts an approved command as SYSTEM in its own job, with stdin from NUL, the output handles of
+// the client and the fixed environment. Path is the PATH of the command, from the config.
+type JobObjectLauncher struct {
+	Files win32Files
+	Path  string
 }
 
-func (launcher jobObjectLauncher) start(launch windowsLaunch) (runningCommand, error) {
+func (launcher JobObjectLauncher) start(launch windowsLaunch) (runningCommand, error) {
 	env, err := launcher.environment()
 	if err != nil {
 		return nil, err
@@ -222,8 +222,8 @@ func (launcher jobObjectLauncher) start(launch windowsLaunch) (runningCommand, e
 // environment is the environment of an approved command: the variables of the machine from the registry, PATH from
 // the configuration, and the profile and temp folders of SYSTEM. Nothing comes from the client or the service. The
 // temp folder of the SYSTEM profile is one that only SYSTEM and Administrators can write.
-func (launcher jobObjectLauncher) environment() ([]string, error) {
-	systemDir, err := launcher.files.systemFolder()
+func (launcher JobObjectLauncher) environment() ([]string, error) {
+	systemDir, err := launcher.Files.systemFolder()
 	if err != nil {
 		return nil, fmt.Errorf("environment: cannot find the System32 folder: %w", err)
 	}
@@ -231,7 +231,7 @@ func (launcher jobObjectLauncher) environment() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
 	}
-	return fixedEnv(machine, launcher.path, filepath.Join(systemDir, "config", "systemprofile")), nil
+	return fixedEnv(machine, launcher.Path, filepath.Join(systemDir, "config", "systemprofile")), nil
 }
 
 // fixedEnv sets PATH and the profile and temp folders of SYSTEM over the variables of the machine.

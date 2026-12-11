@@ -96,8 +96,8 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
 const WIN_CONTROL = "server/src/platform/windows/WinSshControl.ts";
 const WIN_NODE = "server/src/platform/windows/WinSshNode.ts";
 const WIN_CLI = "cli/src/winelevate.ts";
-const RUN_STEP = "elevate/run_windows.go";
-const RUN_HOST = "elevate/host_windows.go";
+const RUN_STEP = "elevate/internal/platform/winhost/run_windows.go";
+const RUN_HOST = "elevate/internal/platform/winhost/host_windows.go";
 
 /** The rows that only the Linux text has: the socket, sudo itself, --runas and --script. */
 const LINUX_ONLY_ROWS = new Set([
@@ -124,13 +124,16 @@ const WINDOWS_MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
   "claude-rc-elevate: program not found: <name>": [
     ["elevate/internal/cli/cli.go", '"claude-rc-elevate: "'],
-    ["elevate/cmdline_windows.go", '"program not found: %s"'],
+    ["elevate/internal/platform/winhost/cmdline_windows.go", '"program not found: %s"'],
   ],
   "claude-rc-elevate: a batch file cannot run directly: name cmd.exe and pass the file with /c": [
-    ["elevate/cmdline_windows.go", '"a batch file cannot run directly: name cmd.exe and pass the file with /c"'],
+    [
+      "elevate/internal/platform/winhost/cmdline_windows.go",
+      '"a batch file cannot run directly: name cmd.exe and pass the file with /c"',
+    ],
   ],
   "claude-rc-elevate: only .exe programs can run: <name>": [
-    ["elevate/cmdline_windows.go", '"only .exe programs can run: %s"'],
+    ["elevate/internal/platform/winhost/cmdline_windows.go", '"only .exe programs can run: %s"'],
   ],
   "claude-rc-elevate: the command is too long: ...": [
     ["elevate/internal/cli/cli.go", '"claude-rc-elevate: "'],
@@ -140,14 +143,18 @@ const WINDOWS_MESSAGE_SOURCES: Record<string, [string, string][]> = {
   "program: ...": [
     [RUN_HOST, '"program: %w"'],
     [RUN_HOST, '"folder: %w"'],
-    ["elevate/acl_windows.go", '"%s can be written by %s"'],
+    ["elevate/internal/platform/winhost/acl_windows.go", '"%s can be written by %s"'],
   ],
   "a console is not supported: redirect the output": [[RUN_STEP, '"a console is not supported: redirect the output"']],
   "this process has no stdout or stderr handle: redirect the output to a file": [
     [WIN_CLI, '"this process has no stdout or stderr handle: redirect the output to a file"'],
   ],
-  "cannot write the audit record: ...": [["elevate/audit_windows.go", '"cannot write the audit record: %w"']],
-  "caller: ...": [["elevate/caller_windows.go", '"caller: account is not a session account"']],
+  "cannot write the audit record: ...": [
+    ["elevate/internal/platform/winhost/audit_windows.go", '"cannot write the audit record: %w"'],
+  ],
+  "caller: ...": [
+    ["elevate/internal/platform/winhost/caller_windows.go", '"caller: account is not a session account"'],
+  ],
   "the elevate service closed the connection without an answer": [
     [WIN_CLI, '"the elevate service closed the connection without an answer"'],
     [WIN_CLI, "`the connection to the elevate service failed: ${"],

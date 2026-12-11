@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"fmt"
@@ -33,8 +33,8 @@ type windowsLaunch struct {
 type windowsRunHost struct {
 	client   windows.Handle // the client process, opened with the right to copy its handles
 	message  runMessage
-	rule     aclPathRule
-	launcher launcher
+	rule     ACLPathRule
+	launcher Launcher
 	conn     pipeClient
 	output   *clientOutput
 }
@@ -109,11 +109,11 @@ func (host *windowsRunHost) systemFolder(cwd string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	systemDir, err := host.rule.files.systemFolder()
+	systemDir, err := host.rule.Files.systemFolder()
 	if err != nil {
 		return "", err
 	}
-	system, err := host.rule.files.finalPath(systemDir)
+	system, err := host.rule.Files.finalPath(systemDir)
 	if err != nil {
 		return "", err
 	}

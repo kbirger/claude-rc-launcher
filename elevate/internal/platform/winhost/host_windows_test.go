@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"crypto/rand"
@@ -79,7 +79,7 @@ func TestWindowsHostRefusesAProgramPathThatIsNotFinalBeforeAnyCopy(t *testing.T)
 	files := hostFiles(t)
 	link := `C:\link\cmd.exe`
 	files.finals[link] = filepath.Join(files.system, cmdExe)
-	host := &windowsRunHost{client: windows.CurrentProcess(), message: unopenedHandles, rule: aclPathRule{files: files}}
+	host := &windowsRunHost{client: windows.CurrentProcess(), message: unopenedHandles, rule: ACLPathRule{Files: files}}
 	_, err := host.Prepare(request.RequestV2{Prog: link, Cwd: files.system})
 	if err == nil || !strings.HasPrefix(err.Error(), "program: ") || !strings.Contains(err.Error(), "is not the approved path") {
 		t.Fatalf(errIs, err)
@@ -91,7 +91,7 @@ func TestWindowsHostRefusesAProgramPathThatIsNotFinalBeforeAnyCopy(t *testing.T)
 
 func TestWindowsHostRefusesAFolderOtherThanTheSystemFolder(t *testing.T) {
 	files := hostFiles(t)
-	host := &windowsRunHost{client: windows.CurrentProcess(), message: unopenedHandles, rule: aclPathRule{files: files}}
+	host := &windowsRunHost{client: windows.CurrentProcess(), message: unopenedHandles, rule: ACLPathRule{Files: files}}
 	_, err := host.Prepare(request.RequestV2{Prog: filepath.Join(files.system, cmdExe), Cwd: filepath.Dir(files.system)})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") || !strings.Contains(err.Error(), "is not the system folder") {
 		t.Fatalf(errIs, err)
@@ -147,7 +147,7 @@ func newHostRun(t *testing.T, exit uint32) *hostRun {
 	run.host = &windowsRunHost{
 		client:   windows.CurrentProcess(),
 		message:  runMessage{Ticket: tokenCase.Token(t), Stdout: out, Stderr: out},
-		rule:     aclPathRule{files: files},
+		rule:     ACLPathRule{Files: files},
 		launcher: run.launcher,
 		conn:     run.client,
 	}

@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"fmt"
@@ -7,21 +7,21 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 )
 
-// eventSource is the source of the audit records in the Application log. The installer registers it.
-const eventSource = "claude-rc-elevate"
+// EventSource is the source of the audit records in the Application log. The installer registers it.
+const EventSource = "claude-rc-elevate"
 
 // auditEventID is the id of an audit record. The installer registers the source with EventCreate.exe as its message
 // file, and that file has a message for the ids 1 to 1000 that shows the string as it is.
 const auditEventID = 1
 
-// eventLogAudit writes the audit record of an approved request to the Application log, under source. Without the
+// EventLogAudit writes the audit record of an approved request to the Application log, under Source. Without the
 // record, the command does not run.
-type eventLogAudit struct {
-	source string
+type EventLogAudit struct {
+	Source string
 }
 
-func (audit eventLogAudit) Write(line string) error {
-	if err := auditEventFrom(audit.source, line); err != nil {
+func (audit EventLogAudit) Write(line string) error {
+	if err := auditEventFrom(audit.Source, line); err != nil {
 		return fmt.Errorf("cannot write the audit record: %w", err)
 	}
 	return nil

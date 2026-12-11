@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"bytes"
@@ -18,8 +18,8 @@ import (
 type runDeps struct {
 	approval approval.Approval[request.RequestV2]
 	accounts []config.Account
-	rule     aclPathRule
-	launcher launcher
+	rule     ACLPathRule
+	launcher Launcher
 }
 
 // runMessage is the one line that a client sends: its ticket and the values of its stdout and stderr handles.

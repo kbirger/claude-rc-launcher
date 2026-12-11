@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"bytes"
@@ -27,8 +27,8 @@ func systemDir(t *testing.T) string {
 }
 
 // machineLauncher is the job object launcher on the machine that runs the test, with path as the PATH of commands.
-func machineLauncher(path string) jobObjectLauncher {
-	return jobObjectLauncher{files: win32FileSystem{}, path: path}
+func machineLauncher(path string) JobObjectLauncher {
+	return JobObjectLauncher{Files: Win32FileSystem{}, Path: path}
 }
 
 func testEnv(t *testing.T) []string {

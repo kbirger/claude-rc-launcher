@@ -1,4 +1,6 @@
-package main
+// Package winhost is the elevate service of a Windows node, its run step, the parts that it reaches the machine with,
+// and the request builder of version 2 requests. wiring_windows.go in package main builds the production parts.
+package winhost
 
 import (
 	"context"
@@ -22,19 +24,19 @@ import (
 // serviceName is the name of the elevate service in the service manager.
 const serviceName = "claude-rc-elevate"
 
-// elevateServer is the "serve" mode: the elevate service. Its parts come from wiring_windows.go. newLauncher builds
+// ElevateServer is the "serve" mode: the elevate service. Its parts come from wiring_windows.go. NewLauncher builds
 // the launcher for the PATH of the config, which the service reads only when it starts.
-type elevateServer struct {
-	paths       config.Paths
-	rule        aclPathRule
-	audit       approval.AuditLog
-	newLauncher func(path string) launcher
-	now         func() time.Time
+type ElevateServer struct {
+	Paths       config.Paths
+	Rule        ACLPathRule
+	Audit       approval.AuditLog
+	NewLauncher func(path string) Launcher
+	Now         func() time.Time
 }
 
-// mode runs the elevate service: under the service manager when it started the process, else in the foreground until
+// Mode runs the elevate service: under the service manager when it started the process, else in the foreground until
 // Ctrl+C.
-func (server elevateServer) mode(args []string, _, stderr io.Writer) int {
+func (server ElevateServer) Mode(args []string, _, stderr io.Writer) int {
 	if len(args) != 0 {
 		return cli.Fail(stderr, "%s", cli.Usage)
 	}
@@ -44,7 +46,7 @@ func (server elevateServer) mode(args []string, _, stderr io.Writer) int {
 	return 0
 }
 
-func (server elevateServer) runService() error {
+func (server ElevateServer) runService() error {
 	inService, err := svc.IsWindowsService()
 	if err != nil {
 		return err
@@ -59,24 +61,24 @@ func (server elevateServer) runService() error {
 
 // start reads and checks the configuration, then serves the pipe until ctx ends. ready is called once the checks
 // passed and the pipe exists.
-func (server elevateServer) start(ctx context.Context, ready func()) error {
-	cfg, err := config.LoadConfig(server.paths.Config)
+func (server ElevateServer) start(ctx context.Context, ready func()) error {
+	cfg, err := config.LoadConfig(server.Paths.Config)
 	if err != nil {
 		return err
 	}
-	if err := server.rule.serveChecks(cfg, server.paths.Config); err != nil {
+	if err := server.Rule.serveChecks(cfg, server.Paths.Config); err != nil {
 		return err
 	}
 	deps := runDeps{
 		approval: approval.Approval[request.RequestV2]{
 			Tickets: ticket.V2Tickets(cfg),
-			Used:    usedstore.UsedStore{Dir: server.paths.Used},
-			Audit:   server.audit,
-			Now:     server.now,
+			Used:    usedstore.UsedStore{Dir: server.Paths.Used},
+			Audit:   server.Audit,
+			Now:     server.Now,
 		},
 		accounts: cfg.Accounts,
-		rule:     server.rule,
-		launcher: server.newLauncher(cfg.Path),
+		rule:     server.Rule,
+		launcher: server.NewLauncher(cfg.Path),
 	}
 	return serve(ctx, cfg, func(conn *pipeConn, line []byte) error { return handleRun(conn, line, deps) }, ready)
 }
@@ -84,7 +86,7 @@ func (server elevateServer) start(ctx context.Context, ready func()) error {
 // serveChecks refuses to serve when no session account is configured, when a session could change the
 // configuration, or when a session could plant a DLL in a folder that every command loads from: the Windows folder,
 // the system folder and the folders of PATH.
-func (rule aclPathRule) serveChecks(cfg config.Config, configFile string) error {
+func (rule ACLPathRule) serveChecks(cfg config.Config, configFile string) error {
 	if len(cfg.Accounts) == 0 {
 		return errors.New("config: accounts is empty")
 	}
@@ -98,12 +100,12 @@ func (rule aclPathRule) serveChecks(cfg config.Config, configFile string) error 
 }
 
 // checkSystemFolders applies the rule to the Windows folder and the System32 folder.
-func (rule aclPathRule) checkSystemFolders() error {
-	windowsDir, err := rule.files.windowsFolder()
+func (rule ACLPathRule) checkSystemFolders() error {
+	windowsDir, err := rule.Files.windowsFolder()
 	if err != nil {
 		return err
 	}
-	systemDir, err := rule.files.systemFolder()
+	systemDir, err := rule.Files.systemFolder()
 	if err != nil {
 		return err
 	}
@@ -117,7 +119,7 @@ func (rule aclPathRule) checkSystemFolders() error {
 
 // elevateService is the elevate service under the service manager.
 type elevateService struct {
-	server elevateServer
+	server ElevateServer
 }
 
 // Execute serves until the service manager asks to stop. The service reports Running only after the checks passed and
@@ -181,7 +183,7 @@ func serviceExit(err error) (bool, uint32) {
 	if err == nil {
 		return false, 0
 	}
-	if log, openErr := eventlog.Open(eventSource); openErr == nil {
+	if log, openErr := eventlog.Open(EventSource); openErr == nil {
 		_ = log.Error(auditEventID, "the elevate service stopped: "+err.Error()) // the exit code still says it failed
 		_ = log.Close()
 	}

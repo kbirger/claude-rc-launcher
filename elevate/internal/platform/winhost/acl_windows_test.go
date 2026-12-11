@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"errors"
@@ -74,7 +74,7 @@ func (files fakeWin32Files) systemFolder() (string, error)  { return files.syste
 func (files fakeWin32Files) windowsFolder() (string, error) { return filepath.Dir(files.system), nil }
 
 // machineRule is the path rule on the files of the machine that runs the test.
-var machineRule = aclPathRule{files: win32FileSystem{}}
+var machineRule = ACLPathRule{Files: Win32FileSystem{}}
 
 // adminOnlyIn runs the rule on a path of systemTree with more entries.
 func adminOnlyIn(path string, more map[string]aclInfo) error {
@@ -82,7 +82,7 @@ func adminOnlyIn(path string, more map[string]aclInfo) error {
 	for key, info := range more {
 		tree[key] = info
 	}
-	return aclPathRule{files: fakeWin32Files{tree: tree, system: `C:\Windows\System32`}}.check(path)
+	return ACLPathRule{Files: fakeWin32Files{tree: tree, system: `C:\Windows\System32`}}.check(path)
 }
 
 func TestAdminOnly(t *testing.T) {
@@ -189,7 +189,7 @@ func TestSummarizeRefusesAnEntryOfAnUnknownKind(t *testing.T) {
 
 func TestAdminOnlyOnThisDisk(t *testing.T) {
 	cmd := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
-	final, err := machineRule.files.finalPath(cmd)
+	final, err := machineRule.Files.finalPath(cmd)
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}
@@ -197,7 +197,7 @@ func TestAdminOnlyOnThisDisk(t *testing.T) {
 		t.Fatalf("cmd.exe: %v", err)
 	}
 
-	dir, err := machineRule.files.finalPath(t.TempDir())
+	dir, err := machineRule.Files.finalPath(t.TempDir())
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}
@@ -216,11 +216,11 @@ func TestFinalPathFollowsAJunction(t *testing.T) {
 	if out, err := exec.Command("cmd.exe", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
 		t.Fatalf("mklink: %v: %s", err, out)
 	}
-	viaLink, err := machineRule.files.finalPath(link)
+	viaLink, err := machineRule.Files.finalPath(link)
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}
-	direct, err := machineRule.files.finalPath(target)
+	direct, err := machineRule.Files.finalPath(target)
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}

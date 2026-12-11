@@ -1,4 +1,4 @@
-package main
+package winhost
 
 import (
 	"errors"
@@ -89,27 +89,27 @@ type win32Files interface {
 	windowsFolder() (string, error)
 }
 
-// win32FileSystem is the file system of the machine.
-type win32FileSystem struct{}
+// Win32FileSystem is the file system of the machine.
+type Win32FileSystem struct{}
 
 // systemFolder is the System32 folder. Every caller asks here, so there is one lookup.
-func (win32FileSystem) systemFolder() (string, error) {
+func (Win32FileSystem) systemFolder() (string, error) {
 	return windows.GetSystemDirectory()
 }
 
 // windowsFolder is the Windows folder.
-func (win32FileSystem) windowsFolder() (string, error) {
+func (Win32FileSystem) windowsFolder() (string, error) {
 	return windows.GetWindowsDirectory()
 }
 
-// aclPathRule is the path rule of a Windows node. It reads the machine through files.
-type aclPathRule struct {
-	files win32Files
+// ACLPathRule is the path rule of a Windows node. It reads the machine through Files.
+type ACLPathRule struct {
+	Files win32Files
 }
 
 // checkFinal applies the rule to the final path of path, and returns that final path.
-func (rule aclPathRule) checkFinal(path string) (string, error) {
-	final, err := rule.files.finalPath(path)
+func (rule ACLPathRule) checkFinal(path string) (string, error) {
+	final, err := rule.Files.finalPath(path)
 	if err != nil {
 		return "", err
 	}
@@ -118,8 +118,8 @@ func (rule aclPathRule) checkFinal(path string) (string, error) {
 
 // approvedFinal returns the final path of path, and refuses a path that is not final itself: the owner approved the
 // path as the request names it. Letter case is not part of the check, because Windows ignores it.
-func (rule aclPathRule) approvedFinal(path string) (string, error) {
-	final, err := rule.files.finalPath(path)
+func (rule ACLPathRule) approvedFinal(path string) (string, error) {
+	final, err := rule.Files.finalPath(path)
 	if err != nil {
 		return "", err
 	}
@@ -136,13 +136,13 @@ func (rule aclPathRule) approvedFinal(path string) (string, error) {
 // count: a right to add a file or a folder there cannot change an entry that is already below it. Without this, a
 // fresh C:\, which lets Authenticated Users add folders, would refuse every program. The check runs upward, so the
 // error names the deepest path that fails.
-func (rule aclPathRule) check(path string) error {
+func (rule ACLPathRule) check(path string) error {
 	if !request.IsWindowsAbs(path) {
 		return fmt.Errorf("%s is not an absolute path", path)
 	}
 	full := 1 // how many paths, from path upward, get the check of every write right
 	for depth, current := 0, filepath.Clean(path); ; depth, current = depth+1, filepath.Dir(current) {
-		info, err := rule.files.readACL(current)
+		info, err := rule.Files.readACL(current)
 		if err != nil {
 			return err
 		}
@@ -208,7 +208,7 @@ func summarize(owner string, entries []aclEntry) (aclInfo, error) {
 }
 
 // readACL reads the owner and the access list of a path.
-func (win32FileSystem) readACL(path string) (aclInfo, error) {
+func (Win32FileSystem) readACL(path string) (aclInfo, error) {
 	owner, dacl, err := securityOf(path)
 	if err != nil {
 		return aclInfo{}, err
@@ -277,7 +277,7 @@ func aclEntries(dacl *windows.ACL) ([]aclEntry, error) {
 
 // finalPath resolves every link and junction of path with GetFinalPathNameByHandle. It refuses a path on a network
 // share.
-func (win32FileSystem) finalPath(path string) (string, error) {
+func (Win32FileSystem) finalPath(path string) (string, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return "", err
@@ -316,7 +316,7 @@ func finalName(handle windows.Handle) (string, error) {
 
 // checkPathFolders applies the rule to every folder of the fixed PATH. A program loads DLLs from PATH, so a folder
 // there that a session can write would let it plant one.
-func (rule aclPathRule) checkPathFolders(path string) error {
+func (rule ACLPathRule) checkPathFolders(path string) error {
 	for _, entry := range strings.Split(path, ";") {
 		if entry == "" {
 			return errors.New("path: an entry is empty")
