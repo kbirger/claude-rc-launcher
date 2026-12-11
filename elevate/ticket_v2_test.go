@@ -37,6 +37,19 @@ func TestCheckTicketV2Valid(t *testing.T) {
 	}
 }
 
+func TestTicketCheckerV2GivesTheSubject(t *testing.T) {
+	c, cfg := v2Case(t, validRequestV2(t))
+	c.claims["sub"] = "carol"
+	cfg.Approvers = append(cfg.Approvers, "carol")
+	got, err := v2Tickets(cfg).check(c.token(t), testCallerV2, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.subject != "carol" || got.request.Prog != `C:\Program Files\Git\cmd\git.exe` {
+		t.Fatalf("got subject %q and request %+v", got.subject, got.request)
+	}
+}
+
 func TestCheckTicketV2Refuses(t *testing.T) {
 	cases := []struct {
 		name   string

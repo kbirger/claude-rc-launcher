@@ -29,11 +29,12 @@ type runMessage struct {
 	Stderr windows.Handle
 }
 
-// approvedRun is a checked request, with the final paths of its program and folder.
+// approvedRun is a checked request, with the subject that approved it and the final paths of its program and folder.
 type approvedRun struct {
-	req  RequestV2
-	prog string
-	cwd  string
+	req     RequestV2
+	subject string
+	prog    string
+	cwd     string
 }
 
 // handleRun is the run step of one client, in the order of the design: read the message, name the client, check the
@@ -60,7 +61,7 @@ func handleRun(conn *pipeConn, line []byte, deps runDeps) error {
 		return err
 	}
 	defer output.release()
-	exit, killed, err := claimAndRun(conn, run, output, msg.Ticket, deps)
+	exit, killed, err := claimAndRun(conn, run, output, deps)
 	if err != nil || killed {
 		return err
 	}
@@ -94,10 +95,11 @@ func approve(client windows.Handle, ticket string, deps runDeps) (approvedRun, e
 	if err != nil {
 		return approvedRun{}, err
 	}
-	req, err := CheckTicketV2(ticket, deps.cfg, caller, deps.now())
+	checked, err := v2Tickets(deps.cfg).check(ticket, caller, deps.now())
 	if err != nil {
 		return approvedRun{}, err
 	}
+	req := checked.request
 	prog, err := checkProgram(req.Prog)
 	if err != nil {
 		return approvedRun{}, err
@@ -106,7 +108,7 @@ func approve(client windows.Handle, ticket string, deps runDeps) (approvedRun, e
 	if err != nil {
 		return approvedRun{}, err
 	}
-	return approvedRun{req: req, prog: prog, cwd: cwd}, nil
+	return approvedRun{req: req, subject: checked.subject, prog: prog, cwd: cwd}, nil
 }
 
 // checkProgram returns the final path of prog. It must be an existing .exe file that passes the path rule, and prog
@@ -235,11 +237,11 @@ func checkOutputHandle(handle windows.Handle) error {
 }
 
 // claimAndRun uses up the ticket, writes the audit record and runs the command. Nothing runs without both.
-func claimAndRun(conn *pipeConn, run approvedRun, output *clientOutput, ticket string, deps runDeps) (uint32, bool, error) {
+func claimAndRun(conn *pipeConn, run approvedRun, output *clientOutput, deps runDeps) (uint32, bool, error) {
 	if err := deps.used.Claim(run.req.Rand, run.req.Exp, deps.now()); err != nil {
 		return 0, false, err
 	}
-	if err := deps.audit(run.req.auditLine(tokenSubject(ticket))); err != nil {
+	if err := deps.audit(run.req.auditLine(run.subject)); err != nil {
 		return 0, false, fmt.Errorf("cannot write the audit record: %w", err)
 	}
 	env, err := fixedEnv(deps.cfg)

@@ -15,15 +15,18 @@ func TestVerifyTokenReturnsNonce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nonce, iat, err := verifyToken(c.token(t), testConfig(t, key), testNow)
+	verified, err := verifyToken(c.token(t), testConfig(t, key), testNow)
 	if err != nil {
 		t.Fatalf("verifyToken: %v", err)
 	}
-	if !bytes.Equal(nonce, want) {
-		t.Fatalf("nonce: got %s want %s", nonce, want)
+	if !bytes.Equal(verified.nonce, want) {
+		t.Fatalf("nonce: got %s want %s", verified.nonce, want)
 	}
-	if iat != testNow.Unix() {
-		t.Fatalf("iat: got %d want %d", iat, testNow.Unix())
+	if verified.iat != testNow.Unix() {
+		t.Fatalf("iat: got %d want %d", verified.iat, testNow.Unix())
+	}
+	if verified.subject != "alice" {
+		t.Fatalf("subject: got %q want alice", verified.subject)
 	}
 }
 
@@ -31,7 +34,7 @@ func TestVerifyTokenRefusesAStranger(t *testing.T) {
 	key := newKey(t)
 	c := newCase(t, key)
 	c.claims["sub"] = "mallory"
-	_, _, err := verifyToken(c.token(t), testConfig(t, key), testNow)
+	_, err := verifyToken(c.token(t), testConfig(t, key), testNow)
 	if err == nil || !strings.Contains(err.Error(), "ticket: subject is not an approver") {
 		t.Fatalf("want the approver error, got %v", err)
 	}
@@ -41,7 +44,7 @@ func TestVerifyTokenNeedsIat(t *testing.T) {
 	key := newKey(t)
 	c := newCase(t, key)
 	delete(c.claims, "iat")
-	_, _, err := verifyToken(c.token(t), testConfig(t, key), testNow)
+	_, err := verifyToken(c.token(t), testConfig(t, key), testNow)
 	if err == nil || !strings.Contains(err.Error(), "ticket: token has no iat") {
 		t.Fatalf("want the iat error, got %v", err)
 	}

@@ -35,11 +35,11 @@ func runMode(token string, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}
-	req, err := CheckTicket(token, cfg, caller, time.Now())
+	ticket, err := v1Tickets(cfg).check(token, caller, time.Now())
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}
-	sub := tokenSubject(token)
+	req, sub := ticket.request, ticket.subject
 
 	// Refuse a program or folder that a user other than root can change. This is before the claim, so a refusal
 	// does not use up the ticket.

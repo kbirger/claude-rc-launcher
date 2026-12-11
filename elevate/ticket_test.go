@@ -25,6 +25,21 @@ func TestCheckTicketValid(t *testing.T) {
 	}
 }
 
+func TestTicketCheckerGivesTheSubject(t *testing.T) {
+	key := newKey(t)
+	c := newCase(t, key)
+	c.claims["sub"] = "carol"
+	cfg := testConfig(t, key)
+	cfg.Approvers = append(cfg.Approvers, "carol")
+	got, err := v1Tickets(cfg).check(c.token(t), testCaller, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.subject != "carol" || got.request.Rand != c.req.Rand {
+		t.Fatalf("got subject %q and request %+v", got.subject, got.request)
+	}
+}
+
 func TestCheckTicketAudList(t *testing.T) {
 	key := newKey(t)
 	c := newCase(t, key)

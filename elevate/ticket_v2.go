@@ -10,45 +10,32 @@ import (
 // pipe caller, and runas SYSTEM. Check 8 is the request expiry. The checks of the files on the node (the program, the
 // folder, the path rule) are not here: the elevate service runs them in its run step.
 func CheckTicketV2(token string, cfg Config, caller Caller, now time.Time) (RequestV2, error) {
-	raw, iat, err := verifyToken(token, cfg, now)
-	if err != nil {
-		return RequestV2{}, err
+	result, err := v2Tickets(cfg).check(token, caller, now)
+	return result.request, err
+}
+
+// v2Tickets checks version 2 tickets: the run-as user is always SYSTEM.
+func v2Tickets(cfg Config) ticketChecker[RequestV2] {
+	return ticketChecker[RequestV2]{
+		cfg:          cfg,
+		version:      2,
+		preDecode:    requireVersion2,
+		decode:       DecodeRequestV2,
+		runasAllowed: func(runas string) bool { return runas == runasSystem },
+		runasRefusal: "run-as user is not SYSTEM",
 	}
-	// The version comes first, so a version 1 request gets a clear error and not a decode error.
+}
+
+// requireVersion2 reads v before the decode, so a version 1 request gets a clear error and not a decode error.
+func requireVersion2(raw []byte) error {
 	var head struct {
 		V json.RawMessage `json:"v"`
 	}
 	if err := json.Unmarshal(raw, &head); err != nil {
-		return RequestV2{}, refuse("nonce is not a canonical request")
+		return refuse("nonce is not a canonical request")
 	}
 	if string(head.V) != "2" {
-		return RequestV2{}, refuse("version is not 2")
+		return refuse("version is not 2")
 	}
-	req, err := DecodeRequestV2(raw)
-	if err != nil {
-		return RequestV2{}, refuse("nonce is not a canonical request: %v", err)
-	}
-
-	// 7. Node, user, run-as user.
-	if req.Node != cfg.Node {
-		return RequestV2{}, refuse("node is not %s", cfg.Node)
-	}
-	if caller.User == "" || req.User != caller.User {
-		return RequestV2{}, refuse("user is not the sudo user")
-	}
-	if req.Runas != runasSystem {
-		return RequestV2{}, refuse("run-as user is not SYSTEM")
-	}
-
-	// 8. Request exp: in the future and at most 600 seconds after the token iat. Validate also bounds exp by now+600.
-	if req.Exp <= now.Unix() {
-		return RequestV2{}, refuse("request is expired")
-	}
-	if req.Exp > iat+maxLifetime {
-		return RequestV2{}, refuse("request exp is more than %d seconds after iat", maxLifetime)
-	}
-	if err := req.Validate(now); err != nil {
-		return RequestV2{}, refuse("request is not valid: %v", err)
-	}
-	return req, nil
+	return nil
 }
