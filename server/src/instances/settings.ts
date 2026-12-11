@@ -154,7 +154,7 @@ export const SETTINGS_HELP: SettingsHelp = {
 
 /**
  * The help of a node. It offers the SSH setting only when SSH requests work on the node, and the sudo setting only
- * when sudo requests work there (a Linux node).
+ * when sudo requests work there (a Linux node, or a Windows node).
  */
 export function settingsHelpFor(sshUsable: boolean, sudoUsable: boolean): SettingsHelp {
   if (sshUsable && sudoUsable) return SETTINGS_HELP;

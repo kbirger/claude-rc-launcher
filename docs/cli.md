@@ -260,7 +260,7 @@ The CLI has no retire command. Retire a target with a provisioner on the web pag
 
 ## Run one command as root
 
-The command `sudo` asks the owner to approve one command and then runs it as root. It runs inside a session of an instance that has Allow sudo requests on. It works on Linux and Windows nodes. It needs no login and no hub address. It talks to the node through the socket in `CLAUDE_RC_SSH_CONTROL`.
+The command `sudo` asks the owner to approve one command and then runs it as root. It runs inside a session of an instance that has Allow sudo requests on. It works on Linux and Windows nodes. It needs no login and no hub address. It talks to the node through the control channel in `CLAUDE_RC_SSH_CONTROL`: a socket on Linux, or a named pipe and the token in `CLAUDE_RC_SSH_TOKEN` on Windows. Read [Sudo approval](sudo-approval.md) for the setup and the design.
 
 On a Windows node, the command runs as SYSTEM in the `System32` folder, through the elevate service. `--runas` and `--script` are not supported there and exit with code 2. Name the program instead, for example `cmd.exe /c` or `powershell -NoProfile -Command`. The output of the command goes straight to the output of `claude-rc sudo`, which must be a file or a pipe, not a console. Stdin is closed.
 
@@ -270,7 +270,7 @@ claude-rc sudo --runas postgres -- psql -c "select 1"
 claude-rc sudo --reason "rotate the logs" --script ./rotate.sh
 ```
 
-Put `--` before the command. Everything after it is the command and its arguments, so flags there go to the command. `--reason` shows a short text to the owner. `--runas` runs the command as another user instead of root. The owner must allow that user.
+Put `--` before the command. Everything after it is the command and its arguments, so flags there go to the command. `--reason` shows a short text to the owner. `--runas` runs the command as another user instead of root. That user must be in the run-as list of the node, which `elevate install --runas` sets.
 
 `--script <file>` replaces `-- <command>`. The command reads the file and asks to run `/bin/bash -c '<the whole text>'`. So the owner reads every line of the script on the approval page, and the node runs exactly that text. A later change to the file has no effect. The file must be UTF-8 text without a NUL byte. Never ask to run a script file by its name, such as `-- /bin/bash ./rotate.sh`: the owner would see only the name.
 
@@ -284,7 +284,7 @@ The command works in these steps:
 2. It checks with `sudo -n -l` that the sudoers file lets this user run the helper without a password. If not, it stops before the owner sees anything.
 3. It sends the request to the node and prints `waiting for approval: <link>` on stderr.
 4. The owner opens the link and approves or denies.
-5. It checks that the ticket from the node is for this request. Then it runs the command through `sudo -n` and the helper. The command uses the input and output of `claude-rc sudo`. The exit code of `claude-rc sudo` is the exit code of the command.
+5. It checks that the ticket from the node is for this request. Then it runs the command through `sudo -n` and the helper. The command uses the output of `claude-rc sudo`. It gets no input, because the helper connects stdin to `/dev/null`. The exit code of `claude-rc sudo` is the exit code of the command.
 
 All messages from `claude-rc sudo` itself go to stderr, so stdout holds only the output of the command. A refusal prints the reason and exits with code 1. Examples are `the owner refused` and `the request expired`. A refusal of the helper after the approval also exits with code 1. A wrong call exits with code 2 and prints the usage. If the helper file is missing, the command prints `sudo requests are not set up on this node`. In a session that has no `CLAUDE_RC_SSH_CONTROL` variable, it prints `this session has no link to its node: the variable CLAUDE_RC_SSH_CONTROL is not set. ...`. The instance has Allow sudo requests off, or it started before you turned the setting on, so restart it. If the node answers that the setting is off, the command prints `sudo requests are off for this instance`. If the sudoers file has no line for the user, it prints `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>`. The skill `sudo-access` lists every message.
 

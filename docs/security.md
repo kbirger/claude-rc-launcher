@@ -144,7 +144,7 @@ The router version is not yet tested on a real router. Read [Manual test of the 
 
 ## Sudo approval
 
-Sudo approval lets a session on a node run one command as root. The owner must approve that exact command on a phone with a passkey. Read [the node files](install.md#the-sudo-node-files) for the setup.
+Sudo approval lets a session on a node run one command as root, or as `SYSTEM` on a Windows node. The owner must approve that exact command on a phone with a passkey. Read [Sudo approval](sudo-approval.md) for the setup, the use and the design.
 
 The guarantee:
 
@@ -152,9 +152,9 @@ The guarantee:
 - Authentik signs the approval, and the hub does not. The hub carries the request and the answer. It cannot forge, widen or reuse an approval.
 - Each approval needs a new passkey tap. No approval is cached.
 - A ticket works only for one node, one session user and one run-as user. It is useless after one run or after its expiry.
-- The helper on the node checks the signature against a public key that is pinned in `/etc/claude-rc/elevate.json`. The key comes from authentik directly, and the operator confirms its fingerprint at the install.
-- The sudoers file allows only `claude-rc-elevate run *` for the listed session users. The `request` mode needs no sudo.
-- No claude-rc service needs root for this feature.
+- The helper on the node checks the signature against a public key that is pinned in `elevate.json`. The key comes from authentik directly, and the operator confirms its fingerprint at the install.
+- On Linux, the sudoers file allows only `claude-rc-elevate run *` for the listed session users. The `request` mode needs no sudo. No claude-rc service needs root for this feature.
+- On Windows, the service `claude-rc-elevate` runs as `LocalSystem`. It runs a command only for the session account of `elevate.json`, and it finds the account from the pipe, not from the request.
 
 These limits remain:
 
@@ -165,8 +165,9 @@ These limits remain:
 - The ticket does not bind the contents of files. If the owner approves `bash ./install.sh`, the command runs with whatever `install.sh` holds when it starts. `claude-rc sudo --script <file>` avoids this: it puts the whole script into the request, the page shows it as numbered lines, and the node runs that text.
 - A request can be at most 5632 bytes, because it travels in the address of the authentik page. Authentik 2026.8.4 accepts the authorization request only by GET. A longer job must be split into steps that the owner approves one by one.
 - The audit line holds an argument of more than 256 bytes as its SHA-256 and its size, not as text. The approval page shows the same SHA-256 under the argument.
-- A program path that the session user can write is allowed. The page shows the path, and the owner decides.
-- A root user on a node can change the local syslog, so the audit line of the helper is not proof against root.
+- The helper refuses a program or a folder that another user can write. On Linux, root must own the program, the folder and every folder above them. On Windows, `SYSTEM`, Administrators or TrustedInstaller must own the program. A program that is safe by this rule can still do harm with the arguments of the request. The page shows them, and the owner decides.
+- A root user on a node can change the local syslog, so the audit line of the helper is not proof against root. On Windows, an administrator can clear the Application log.
+- On a Windows node, all sessions run as one account. A session can read the token of another instance and ask in its name. So the instance name on the Access requests page and in the push message is a claim, not proof.
 - A user from LDAP or sssd cannot be a session user or a run-as user, because the helper reads `/etc/passwd` and `/etc/group` only.
 
 ## All security notes
