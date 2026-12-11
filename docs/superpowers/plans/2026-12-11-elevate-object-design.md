@@ -4,7 +4,7 @@
 
 **Goal:** Give the Go helper a platform-neutral core with injected platform parts. Keep one copy of each shared rule, and remove the test hook from production code. No wire format or error text changes.
 
-**Architecture:** First a shared request and ticket layer. Then an approval core that holds the order "check, prepare, claim, audit, run" and takes its parts through interfaces. Then the Linux and Windows parts, named after what they reach and built only in `wiring_<os>.go`. Then lint. An optional last task splits the files into `internal/` packages.
+**Architecture:** First a shared request and ticket layer. Then an approval core that holds the order "check, prepare, claim, audit, run" and takes its parts through interfaces. Then the Linux and Windows parts, named after what they reach and built only in `wiring_<os>.go`. Then lint. A last task splits the files into `internal/` packages.
 
 **Tech Stack:** Go (version from `elevate/go.mod`), `golang.org/x/sys/windows`, golangci-lint.
 
@@ -163,7 +163,7 @@
 - [ ] **Step 3:** Add a lint step to both CI jobs with `golangci/golangci-lint-action`, pinned by SHA.
 - [ ] **Step 4:** Verify. Commit `ci(elevate): golangci-lint with the limits of the TypeScript lint`.
 
-### Task 10 (optional, owner's choice): internal packages
+### Task 10: internal packages
 
 **Files:**
 - Create: `elevate/internal/request/`, `internal/ticket/`, `internal/approval/`, `internal/usedstore/`, `internal/platform/linuxhost/`, `internal/platform/winhost/`

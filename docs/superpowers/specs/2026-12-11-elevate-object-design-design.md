@@ -64,7 +64,7 @@ The design uses B. Build tags stay, but they pick only which wiring file builds 
 | 1. One `package main`, with types and interfaces | Smallest diff. Unexported fields and functions are visible to every file, so the boundaries hold only by convention |
 | 2. `internal/` packages for the core, the request, the ticket, the used numbers and each platform | Go's unit of encapsulation. A platform package cannot reach into the core, like the `index.ts` rule of the server. Bigger diff: names that cross a package must be exported, and tests move with their code |
 
-Recommendation: do the design in one package first (tasks 1 to 9 of the plan), then split it into packages as a separate, mechanical task (task 10). The owner decides whether task 10 runs.
+The owner chose (2026-12-11) to do both: the design in one package first (tasks 1 to 9 of the plan), then the split into packages as a separate, mechanical task (task 10).
 
 ## Design
 
@@ -172,9 +172,9 @@ func runApproved[R approvableRequest, P any](core approval[R], host commandHost[
 - CI runs it in the Linux job and the Windows job, with the action pinned by SHA, like the other actions.
 - A `depguard` rule lets only `wiring_*.go` and their tests import the constructors of production parts. This is the Go form of the server rule that keeps tests away from the real builders.
 
-### 9. Optional: packages
+### 9. Packages
 
-If the owner approves, the files move into `elevate/internal/{request,ticket,approval,usedstore,platform/linuxhost,platform/winhost}`. `main` keeps the CLI and the wiring. Only names that cross a package become exported. This is task 10 of the plan, and it changes no logic.
+The files move into `elevate/internal/{request,ticket,approval,usedstore,platform/linuxhost,platform/winhost}`. `main` keeps the CLI and the wiring. Only names that cross a package become exported. This is task 10 of the plan, and it changes no logic.
 
 ## Order of work
 
@@ -187,7 +187,7 @@ If the owner approves, the files move into `elevate/internal/{request,ticket,app
 7. The pipe transport split from the run step.
 8. Names and files.
 9. Lint, and fixes until it passes.
-10. Optional: the package split.
+10. The package split.
 11. Update `CLAUDE.md` and `docs/development.md` for the Go lint.
 
 ## Left to the builder
