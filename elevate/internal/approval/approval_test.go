@@ -1,4 +1,4 @@
-package main
+package approval
 
 import (
 	"errors"
@@ -40,7 +40,7 @@ type fakeAudit struct {
 	lines  []string
 }
 
-func (audit *fakeAudit) write(line string) error {
+func (audit *fakeAudit) Write(line string) error {
 	audit.record.add("audit")
 	audit.lines = append(audit.lines, line)
 	return audit.err
@@ -49,17 +49,17 @@ func (audit *fakeAudit) write(line string) error {
 type fakeHost struct {
 	record     *approvalRecord
 	prepareErr error
-	result     outcome
+	result     Outcome
 	runErr     error
 	prepared   string
 }
 
-func (host *fakeHost) prepare(request request.Request) (string, error) {
+func (host *fakeHost) Prepare(request request.Request) (string, error) {
 	host.record.add("prepare")
 	return "prepared " + request.Argv[0], host.prepareErr
 }
 
-func (host *fakeHost) run(prepared string) (outcome, error) {
+func (host *fakeHost) Run(prepared string) (Outcome, error) {
 	host.record.add("run")
 	host.prepared = prepared
 	return host.result, host.runErr
@@ -71,7 +71,7 @@ type approvalSetup struct {
 	used   *fakeUsed
 	audit  *fakeAudit
 	host   *fakeHost
-	core   approval[request.Request]
+	core   Approval[request.Request]
 	token  string
 	reads  []time.Time
 }
@@ -86,14 +86,14 @@ func newApprovalSetup(t *testing.T) *approvalSetup {
 		record: record,
 		used:   &fakeUsed{record: record},
 		audit:  &fakeAudit{record: record},
-		host:   &fakeHost{record: record, result: outcome{exit: 3}},
+		host:   &fakeHost{record: record, result: Outcome{Exit: 3}},
 		token:  tokenCase.Token(t),
 	}
-	setup.core = approval[request.Request]{
-		tickets: ticket.V1Tickets(tickettest.Config(t, key)),
-		used:    setup.used,
-		audit:   setup.audit,
-		now: func() time.Time {
+	setup.core = Approval[request.Request]{
+		Tickets: ticket.V1Tickets(tickettest.Config(t, key)),
+		Used:    setup.used,
+		Audit:   setup.audit,
+		Now: func() time.Time {
 			read := tickettest.Now.Add(time.Duration(len(setup.reads)) * time.Second)
 			setup.reads = append(setup.reads, read)
 			return read
@@ -102,8 +102,8 @@ func newApprovalSetup(t *testing.T) *approvalSetup {
 	return setup
 }
 
-func (setup *approvalSetup) run() (outcome, error) {
-	return runApproved[request.Request, string](setup.core, setup.host, setup.token, tickettest.Caller)
+func (setup *approvalSetup) run() (Outcome, error) {
+	return Run[request.Request, string](setup.core, setup.host, setup.token, tickettest.Caller)
 }
 
 func TestApprovalRunsTheStepsInOrder(t *testing.T) {
@@ -112,7 +112,7 @@ func TestApprovalRunsTheStepsInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.exit != 3 || setup.host.prepared != "prepared /bin/sh" {
+	if got.Exit != 3 || setup.host.prepared != "prepared /bin/sh" {
 		t.Fatalf("outcome %+v, prepared %q", got, setup.host.prepared)
 	}
 	if want := []string{"prepare", "claim", "audit", "run"}; !slices.Equal(setup.record.steps, want) {
@@ -182,9 +182,9 @@ func TestApprovalClaimReadsTheClockAgain(t *testing.T) {
 
 func TestApprovalPassesAKilledOutcome(t *testing.T) {
 	setup := newApprovalSetup(t)
-	setup.host.result = outcome{killed: true}
+	setup.host.result = Outcome{Killed: true}
 	got, err := setup.run()
-	if err != nil || !got.killed {
+	if err != nil || !got.Killed {
 		t.Fatalf("want killed, got %+v, %v", got, err)
 	}
 }

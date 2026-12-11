@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/approval"
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/ticket"
@@ -79,7 +80,7 @@ func TestWindowsHostRefusesAProgramPathThatIsNotFinalBeforeAnyCopy(t *testing.T)
 	link := `C:\link\cmd.exe`
 	files.finals[link] = filepath.Join(files.system, cmdExe)
 	host := &windowsRunHost{client: windows.CurrentProcess(), message: unopenedHandles, rule: aclPathRule{files: files}}
-	_, err := host.prepare(request.RequestV2{Prog: link, Cwd: files.system})
+	_, err := host.Prepare(request.RequestV2{Prog: link, Cwd: files.system})
 	if err == nil || !strings.HasPrefix(err.Error(), "program: ") || !strings.Contains(err.Error(), "is not the approved path") {
 		t.Fatalf(errIs, err)
 	}
@@ -91,18 +92,28 @@ func TestWindowsHostRefusesAProgramPathThatIsNotFinalBeforeAnyCopy(t *testing.T)
 func TestWindowsHostRefusesAFolderOtherThanTheSystemFolder(t *testing.T) {
 	files := hostFiles(t)
 	host := &windowsRunHost{client: windows.CurrentProcess(), message: unopenedHandles, rule: aclPathRule{files: files}}
-	_, err := host.prepare(request.RequestV2{Prog: filepath.Join(files.system, cmdExe), Cwd: filepath.Dir(files.system)})
+	_, err := host.Prepare(request.RequestV2{Prog: filepath.Join(files.system, cmdExe), Cwd: filepath.Dir(files.system)})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") || !strings.Contains(err.Error(), "is not the system folder") {
 		t.Fatalf(errIs, err)
 	}
 }
+
+// acceptingUsed accepts the number of every ticket.
+type acceptingUsed struct{}
+
+func (acceptingUsed) Claim(string, int64, time.Time) error { return nil }
+
+// acceptingAudit accepts every audit line.
+type acceptingAudit struct{}
+
+func (acceptingAudit) Write(string) error { return nil }
 
 // hostRun is one approved request of cmd.exe for a fake client in this process, on hostFiles.
 type hostRun struct {
 	host     *windowsRunHost
 	launcher *fakeLauncher
 	client   *fakePipeClient
-	core     approval[request.RequestV2]
+	core     approval.Approval[request.RequestV2]
 	caller   config.Caller
 }
 
@@ -122,15 +133,14 @@ func newHostRun(t *testing.T, exit uint32) *hostRun {
 	nonce := tickettest.B64(tickettest.MustEncodeV2(t, req))
 	tokenCase.Nonce = &nonce
 	out, _ := outputFile(t)
-	record := &approvalRecord{}
 	run := &hostRun{
 		launcher: &fakeLauncher{running: fakeRunning{exit: exit}},
 		client:   &fakePipeClient{gone: make(chan struct{})},
-		core: approval[request.RequestV2]{
-			tickets: ticket.V2Tickets(cfg),
-			used:    &fakeUsed{record: record},
-			audit:   &fakeAudit{record: record},
-			now:     func() time.Time { return tickettest.Now },
+		core: approval.Approval[request.RequestV2]{
+			Tickets: ticket.V2Tickets(cfg),
+			Used:    acceptingUsed{},
+			Audit:   acceptingAudit{},
+			Now:     func() time.Time { return tickettest.Now },
 		},
 		caller: config.Caller{User: testAccount},
 	}

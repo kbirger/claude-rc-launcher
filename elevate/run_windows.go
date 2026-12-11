@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/claude-rc-launcher/elevate/internal/approval"
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
@@ -15,7 +16,7 @@ import (
 // runDeps is what the run step needs from outside: the approval core, the session accounts of the config, the path
 // rule and the launcher.
 type runDeps struct {
-	approval approval[request.RequestV2]
+	approval approval.Approval[request.RequestV2]
 	accounts []config.Account
 	rule     aclPathRule
 	launcher launcher
@@ -29,7 +30,7 @@ type runMessage struct {
 }
 
 // handleRun is the run step of one client, in the order of the design: read the message, name the client, then
-// runApproved: check the ticket and the paths, copy the output handles, use up the ticket, write the audit record and
+// approval.Run: check the ticket and the paths, copy the output handles, use up the ticket, write the audit record and
 // run the command. Last it sends the exit code. It stops at the first failure; the server sends that error to the
 // client. When the client goes before the command ends, the command ends too and no answer is sent.
 func handleRun(conn pipeClient, line []byte, deps runDeps) error {
@@ -53,13 +54,13 @@ func handleRun(conn pipeClient, line []byte, deps runDeps) error {
 
 // runForClient runs the approved command of a named client and sends its exit code. The copies of the output handles
 // close on every path.
-func runForClient(host *windowsRunHost, caller config.Caller, core approval[request.RequestV2]) error {
+func runForClient(host *windowsRunHost, caller config.Caller, core approval.Approval[request.RequestV2]) error {
 	defer host.release()
-	result, err := runApproved[request.RequestV2, windowsLaunch](core, host, host.message.Ticket, caller)
-	if err != nil || result.killed {
+	result, err := approval.Run[request.RequestV2, windowsLaunch](core, host, host.message.Ticket, caller)
+	if err != nil || result.Killed {
 		return err
 	}
-	return host.conn.writeExit(result.exit)
+	return host.conn.writeExit(result.Exit)
 }
 
 // answer is the one line that the service sends back: the exit code of the command, or an error.

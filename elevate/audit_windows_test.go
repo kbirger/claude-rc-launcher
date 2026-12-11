@@ -21,7 +21,7 @@ func TestAuditEventRefusesAnUnregisteredSource(t *testing.T) {
 // The run step shows this text to the client when the record cannot be written.
 func TestEventLogAuditNamesTheRecord(t *testing.T) {
 	source := fmt.Sprintf("claude-rc-elevate-test-none-%d", os.Getpid())
-	err := eventLogAudit{source: source}.write("approved by kir: test")
+	err := eventLogAudit{source: source}.Write("approved by kir: test")
 	if err == nil || !strings.HasPrefix(err.Error(), "cannot write the audit record: audit: the event source ") {
 		t.Fatalf(errIs, err)
 	}

@@ -113,7 +113,7 @@ func hostRequest(cwd, runas string) request.Request {
 
 func TestLinuxHostRefusesAGroupWritableFolder(t *testing.T) {
 	var launches []linuxLaunch
-	_, err := testHost(t, &launches).prepare(hostRequest("/opt", "svc"))
+	_, err := testHost(t, &launches).Prepare(hostRequest("/opt", "svc"))
 	want := "folder: /opt can be written by a user other than root (group can write)"
 	if err == nil || err.Error() != want {
 		t.Fatalf("want %q, got %v", want, err)
@@ -122,7 +122,7 @@ func TestLinuxHostRefusesAGroupWritableFolder(t *testing.T) {
 
 func TestLinuxHostRefusesAnUnknownRunasUser(t *testing.T) {
 	var launches []linuxLaunch
-	_, err := testHost(t, &launches).prepare(hostRequest("/", "ghost"))
+	_, err := testHost(t, &launches).Prepare(hostRequest("/", "ghost"))
 	if err == nil || !strings.HasPrefix(err.Error(), "run-as user: ") {
 		t.Fatalf("want a run-as user error, got %v", err)
 	}
@@ -132,14 +132,14 @@ func TestLinuxHostRunsWhatItPrepared(t *testing.T) {
 	var launches []linuxLaunch
 	host := testHost(t, &launches)
 	request := hostRequest("/", "svc")
-	launch, err := host.prepare(request)
+	launch, err := host.Prepare(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(launches) != 0 {
 		t.Fatal("prepare started the command")
 	}
-	if _, err := host.run(launch); err == nil || err.Error() != "exec ended" {
+	if _, err := host.Run(launch); err == nil || err.Error() != "exec ended" {
 		t.Fatalf("want the exec error, got %v", err)
 	}
 	if len(launches) != 1 {
@@ -168,7 +168,7 @@ type fakeSyslog struct {
 	lines []string
 }
 
-func (audit *fakeSyslog) write(line string) error {
+func (audit *fakeSyslog) Write(line string) error {
 	audit.lines = append(audit.lines, line)
 	return nil
 }

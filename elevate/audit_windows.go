@@ -20,7 +20,7 @@ type eventLogAudit struct {
 	source string
 }
 
-func (audit eventLogAudit) write(line string) error {
+func (audit eventLogAudit) Write(line string) error {
 	if err := auditEventFrom(audit.source, line); err != nil {
 		return fmt.Errorf("cannot write the audit record: %w", err)
 	}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/approval"
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/ticket"
@@ -48,11 +49,11 @@ func newRunSetup(t *testing.T) *runSetup {
 	cfg.Accounts = []config.Account{{Name: testAccount, SID: currentSid(t).String()}}
 	setup := &runSetup{key: tickettest.NewCase(t, key), cfg: cfg, pipe: testPipe()}
 	deps := runDeps{
-		approval: approval[request.RequestV2]{
-			tickets: ticket.V2Tickets(cfg),
-			used:    usedstore.UsedStore{Dir: t.TempDir()},
-			audit:   setup,
-			now:     func() time.Time { return tickettest.Now },
+		approval: approval.Approval[request.RequestV2]{
+			Tickets: ticket.V2Tickets(cfg),
+			Used:    usedstore.UsedStore{Dir: t.TempDir()},
+			Audit:   setup,
+			Now:     func() time.Time { return tickettest.Now },
 		},
 		accounts: cfg.Accounts,
 		rule:     machineRule,
@@ -62,8 +63,8 @@ func newRunSetup(t *testing.T) *runSetup {
 	return setup
 }
 
-// write is the audit log of the setup. Like the Event Log audit, its error names what it could not write.
-func (setup *runSetup) write(line string) error {
+// Write is the audit log of the setup. Like the Event Log audit, its error names what it could not write.
+func (setup *runSetup) Write(line string) error {
 	setup.mu.Lock()
 	defer setup.mu.Unlock()
 	if setup.auditErr != nil {

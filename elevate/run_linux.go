@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/approval"
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/ticket"
@@ -24,7 +25,7 @@ import (
 type linuxRunMode struct {
 	paths        config.Paths
 	host         linuxExecHost
-	audit        auditLog
+	audit        approval.AuditLog
 	geteuid      func() int
 	getenv       func(name string) string
 	lookupCaller func(name string) (*user.User, error)
@@ -44,7 +45,7 @@ func (mode linuxRunMode) command(args []string, _, stderr io.Writer) int {
 // replaces the process.
 //
 // The order is fixed. Nothing runs, and nothing is logged as approved, before the number of the ticket is claimed:
-// euid check, config, caller, then runApproved: ticket checks, the paths and the run-as user (no effects), claim,
+// euid check, config, caller, then approval.Run: ticket checks, the paths and the run-as user (no effects), claim,
 // audit line, switch user, chdir, exec.
 func (mode linuxRunMode) run(token string, stderr io.Writer) int {
 	if mode.geteuid() != 0 {
@@ -60,13 +61,13 @@ func (mode linuxRunMode) run(token string, stderr io.Writer) int {
 	}
 	host := mode.host
 	host.path, host.term = cfg.Path, mode.getenv("TERM")
-	core := approval[request.Request]{
-		tickets: ticket.V1Tickets(cfg),
-		used:    usedstore.UsedStore{Dir: mode.paths.Used},
-		audit:   mode.audit,
-		now:     mode.now,
+	core := approval.Approval[request.Request]{
+		Tickets: ticket.V1Tickets(cfg),
+		Used:    usedstore.UsedStore{Dir: mode.paths.Used},
+		Audit:   mode.audit,
+		Now:     mode.now,
 	}
-	_, err = runApproved(core, host, token, caller)
+	_, err = approval.Run(core, host, token, caller)
 	return fail(stderr, "%v", err)
 }
 

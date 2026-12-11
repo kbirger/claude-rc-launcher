@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/claude-rc-launcher/elevate/internal/approval"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
@@ -27,7 +28,7 @@ type windowsLaunch struct {
 }
 
 // windowsRunHost checks a version 2 request against this node and runs it for one client. The run step builds one
-// for each connection. It holds the copies of the client's output handles from prepare until run starts the command;
+// for each connection. It holds the copies of the client's output handles from Prepare until Run starts the command;
 // release closes them on every path.
 type windowsRunHost struct {
 	client   windows.Handle // the client process, opened with the right to copy its handles
@@ -38,9 +39,9 @@ type windowsRunHost struct {
 	output   *clientOutput
 }
 
-// prepare applies the path rule to the program and the folder, then copies the output handles of the client. The
+// Prepare applies the path rule to the program and the folder, then copies the output handles of the client. The
 // copies close again when the run step ends, so a refusal does not use up the ticket and leaves nothing behind.
-func (host *windowsRunHost) prepare(request request.RequestV2) (windowsLaunch, error) {
+func (host *windowsRunHost) Prepare(request request.RequestV2) (windowsLaunch, error) {
 	prog, err := host.checkProgram(request.Prog)
 	if err != nil {
 		return windowsLaunch{}, err
@@ -57,21 +58,21 @@ func (host *windowsRunHost) prepare(request request.RequestV2) (windowsLaunch, e
 	return windowsLaunch{request: request, prog: prog, cwd: cwd, output: output}, nil
 }
 
-// run starts the command in its job and waits for it. When the client goes before the command ends, the command
+// Run starts the command in its job and waits for it. When the client goes before the command ends, the command
 // ends too, and the outcome is killed.
-func (host *windowsRunHost) run(launch windowsLaunch) (outcome, error) {
+func (host *windowsRunHost) Run(launch windowsLaunch) (approval.Outcome, error) {
 	process, err := host.launcher.start(launch)
 	host.release() // the command holds its own copies now
 	if err != nil {
-		return outcome{}, err
+		return approval.Outcome{}, err
 	}
 	gone, stopWatch := host.conn.watchClose()
 	defer stopWatch()
 	exit, killed := process.wait(gone)
-	return outcome{exit: exit, killed: killed}, nil
+	return approval.Outcome{Exit: exit, Killed: killed}, nil
 }
 
-// release closes the copies of the output handles, if prepare made them. A second call does nothing.
+// release closes the copies of the output handles, if Prepare made them. A second call does nothing.
 func (host *windowsRunHost) release() {
 	if host.output != nil {
 		host.output.release()

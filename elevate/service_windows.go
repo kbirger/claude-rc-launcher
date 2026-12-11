@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/approval"
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/ticket"
@@ -25,7 +26,7 @@ const serviceName = "claude-rc-elevate"
 type elevateServer struct {
 	paths       config.Paths
 	rule        aclPathRule
-	audit       auditLog
+	audit       approval.AuditLog
 	newLauncher func(path string) launcher
 	now         func() time.Time
 }
@@ -66,11 +67,11 @@ func (server elevateServer) start(ctx context.Context, ready func()) error {
 		return err
 	}
 	deps := runDeps{
-		approval: approval[request.RequestV2]{
-			tickets: ticket.V2Tickets(cfg),
-			used:    usedstore.UsedStore{Dir: server.paths.Used},
-			audit:   server.audit,
-			now:     server.now,
+		approval: approval.Approval[request.RequestV2]{
+			Tickets: ticket.V2Tickets(cfg),
+			Used:    usedstore.UsedStore{Dir: server.paths.Used},
+			Audit:   server.audit,
+			Now:     server.now,
 		},
 		accounts: cfg.Accounts,
 		rule:     server.rule,

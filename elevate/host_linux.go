@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/claude-rc-launcher/elevate/internal/approval"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -58,9 +59,9 @@ type linuxExecHost struct {
 	exec       func(launch linuxLaunch) error
 }
 
-// prepare resolves and checks the program and the folder, then looks up everything about the run-as user. It has no
+// Prepare resolves and checks the program and the folder, then looks up everything about the run-as user. It has no
 // effects, so a refusal does not use up the ticket.
-func (host linuxExecHost) prepare(request request.Request) (linuxLaunch, error) {
+func (host linuxExecHost) Prepare(request request.Request) (linuxLaunch, error) {
 	prog, cwd, err := host.rule.checkRequestPaths(request)
 	if err != nil {
 		return linuxLaunch{}, err
@@ -77,15 +78,15 @@ func (host linuxExecHost) prepare(request request.Request) (linuxLaunch, error) 
 	return linuxLaunch{request: request, prog: prog, cwd: cwd, creds: ids, env: env}, nil
 }
 
-// run starts the prepared command. On success the command replaces the process, so run returns only on failure.
-func (host linuxExecHost) run(launch linuxLaunch) (outcome, error) {
-	return outcome{}, host.exec(launch)
+// Run starts the prepared command. On success the command replaces the process, so Run returns only on failure.
+func (host linuxExecHost) Run(launch linuxLaunch) (approval.Outcome, error) {
+	return approval.Outcome{}, host.exec(launch)
 }
 
 // syslogAudit writes the audit line to syslog, as authpriv.notice. It fails when no syslog is reachable.
 type syslogAudit struct{}
 
-func (syslogAudit) write(line string) error {
+func (syslogAudit) Write(line string) error {
 	if err := writeSyslog(line); err != nil {
 		return fmt.Errorf("cannot write the audit line: %v", err)
 	}
