@@ -470,6 +470,11 @@ describe("install.ps1 -Sudo (text checks)", () => {
     expect(script).toContain("has no -$k option. A sudo install needs a newer release");
   });
 
+  test("the access lists are set through .NET, because Windows PowerShell started from PowerShell 7 cannot load Set-Acl", () => {
+    expect(script).not.toMatch(/^\s*(Set|Get)-Acl\b/m);
+    expect(script).toContain("$item.SetAccessControl($acl)");
+  });
+
   test("the path rule is the helper's own: install.ps1 asks it with filter-path", () => {
     expect(script).toContain("'filter-path'");
     // A last folder that ends in '\' would escape the quote that Windows PowerShell 5.1 adds.
@@ -597,7 +602,7 @@ describe.skipIf(!windows)("install.ps1 -Sudo (Windows)", () => {
     // SIDs, not names: the names of icacls hold spaces and depend on the display language.
     const usedSids = (
       await ps(
-        `(Get-Acl -LiteralPath '${join(elevateDir(), "used")}').Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }`,
+        `(New-Object IO.DirectoryInfo '${join(elevateDir(), "used")}').GetAccessControl().Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }`,
       )
     ).out.split(/\r?\n/);
     expect(usedSids.length).toBeGreaterThan(0);

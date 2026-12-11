@@ -639,7 +639,9 @@ function Set-ElevateAcl([string]$Path, [string]$ReadSid) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($ReadSid)), 'ReadAndExecute', 'None', 'None', 'Allow')))
   }
   $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($AdminSid)))
-  Set-Acl -LiteralPath $Path -AclObject $acl
+  # .NET, not Set-Acl: Windows PowerShell started from PowerShell 7 (its PSModulePath) cannot load the module of Set-Acl.
+  $item = if ($isFolder) { New-Object IO.DirectoryInfo $Path } else { New-Object IO.FileInfo $Path }
+  $item.SetAccessControl($acl)
 }
 
 # Writes elevate.json when its text changed, then sets the folder, used\ and the file to their access lists.
