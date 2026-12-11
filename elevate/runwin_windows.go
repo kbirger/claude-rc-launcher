@@ -58,6 +58,31 @@ func runForClient(host *windowsRunHost, caller Caller, core approval[RequestV2])
 	return host.conn.writeExit(result.exit)
 }
 
+// answer is the one line that the service sends back: the exit code of the command, or an error.
+type answer struct {
+	OK    bool    `json:"ok"`
+	Exit  *uint32 `json:"exit,omitempty"`
+	Error string  `json:"error,omitempty"`
+}
+
+// writeError sends err as {"ok":false,"error":text}.
+func (c *pipeConn) writeError(err error) error {
+	return c.writeAnswer(answer{Error: err.Error()})
+}
+
+// writeExit sends {"ok":true,"exit":code}.
+func (c *pipeConn) writeExit(code uint32) error {
+	return c.writeAnswer(answer{OK: true, Exit: &code})
+}
+
+func (c *pipeConn) writeAnswer(value answer) error {
+	line, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return c.write(append(line, '\n'))
+}
+
 // parseRunMessage reads the message of a client. It refuses unknown keys, missing keys and anything after the object.
 func parseRunMessage(line []byte) (runMessage, error) {
 	var raw struct {
