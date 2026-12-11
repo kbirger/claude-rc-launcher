@@ -305,7 +305,7 @@ func TestAClientAccountCannotAddAnInstance(t *testing.T) {
 }
 
 func TestServeChecksRefusesAConfigWithoutAccounts(t *testing.T) {
-	err := serveChecks(Config{Path: `C:\Windows\System32`}, filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
+	err := machineRule.serveChecks(Config{Path: `C:\Windows\System32`}, filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
 	if err == nil || err.Error() != "config: accounts is empty" {
 		t.Fatalf(errIs, err)
 	}
@@ -317,7 +317,7 @@ func TestServeChecksRefusesAConfigThatAUserCanWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := Config{Path: `C:\Windows\System32`, Accounts: []Account{{Name: "a", SID: currentSid(t).String()}}}
-	err := serveChecks(cfg, file)
+	err := machineRule.serveChecks(cfg, file)
 	if err == nil || !strings.HasPrefix(err.Error(), "config: ") {
 		t.Fatalf(errIs, err)
 	}

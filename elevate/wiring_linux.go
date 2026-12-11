@@ -24,5 +24,5 @@ func newApp() app {
 		lookupCaller: user.Lookup,
 		now:          time.Now,
 	}
-	return app{paths: paths, modes: map[string]mode{"run": run.command}}
+	return app{paths: paths, buildRequest: buildRequest, modes: map[string]mode{"run": run.command}}
 }

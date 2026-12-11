@@ -14,10 +14,17 @@ const eventSource = "claude-rc-elevate"
 // file, and that file has a message for the ids 1 to 1000 that shows the string as it is.
 const auditEventID = 1
 
-// auditEvent writes the audit record of an approved request to the Application log. Without the record, the command
-// does not run.
-func auditEvent(line string) error {
-	return auditEventFrom(eventSource, line)
+// eventLogAudit writes the audit record of an approved request to the Application log, under source. Without the
+// record, the command does not run.
+type eventLogAudit struct {
+	source string
+}
+
+func (audit eventLogAudit) write(line string) error {
+	if err := auditEventFrom(audit.source, line); err != nil {
+		return fmt.Errorf("cannot write the audit record: %w", err)
+	}
+	return nil
 }
 
 // auditEventFrom writes line as an information record of source. It refuses a source that is not registered:

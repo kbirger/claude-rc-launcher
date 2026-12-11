@@ -16,15 +16,16 @@ func TestFinalRequestPathsFollowAJunction(t *testing.T) {
 	}
 	link := junctionTo(t, target)
 
-	prog, cwd, err := finalRequestPaths(filepath.Join(link, "tool.exe"))
+	files := win32FileSystem{}
+	prog, cwd, err := windowsRequests{files: files}.finalRequestPaths(filepath.Join(link, "tool.exe"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantProg, err := finalPath(tool)
+	wantProg, err := files.finalPath(tool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCwd, err := finalPath(systemDir(t))
+	wantCwd, err := files.finalPath(systemDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

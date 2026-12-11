@@ -7,10 +7,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"time"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 )
@@ -18,89 +16,113 @@ import (
 // serviceName is the name of the elevate service in the service manager.
 const serviceName = "claude-rc-elevate"
 
-// serveMode runs the elevate service: under the service manager when it started the process, else in the
-// foreground until Ctrl+C.
-func serveMode(args []string, _, stderr io.Writer) int {
+// elevateServer is the "serve" mode: the elevate service. Its parts come from wiring_windows.go. newLauncher builds
+// the launcher for the PATH of the config, which the service reads only when it starts.
+type elevateServer struct {
+	paths       platformPaths
+	rule        aclPathRule
+	audit       auditLog
+	newLauncher func(path string) launcher
+	now         func() time.Time
+}
+
+// mode runs the elevate service: under the service manager when it started the process, else in the foreground until
+// Ctrl+C.
+func (server elevateServer) mode(args []string, _, stderr io.Writer) int {
 	if len(args) != 0 {
 		return fail(stderr, "%s", usage)
 	}
-	if err := runService(); err != nil {
+	if err := server.runService(); err != nil {
 		return fail(stderr, "serve: %v", err)
 	}
 	return 0
 }
 
-func runService() error {
+func (server elevateServer) runService() error {
 	inService, err := svc.IsWindowsService()
 	if err != nil {
 		return err
 	}
 	if inService {
-		return svc.Run(serviceName, elevateService{})
+		return svc.Run(serviceName, elevateService{server: server})
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return startServing(ctx, nil)
+	return server.start(ctx, nil)
 }
 
-// startServing reads and checks the configuration, then serves the pipe until ctx ends. ready is called once the
-// checks passed and the pipe exists.
-func startServing(ctx context.Context, ready func()) error {
-	cfg, err := LoadConfig(configPath)
+// start reads and checks the configuration, then serves the pipe until ctx ends. ready is called once the checks
+// passed and the pipe exists.
+func (server elevateServer) start(ctx context.Context, ready func()) error {
+	cfg, err := LoadConfig(server.paths.config)
 	if err != nil {
 		return err
 	}
-	if err := serveChecks(cfg, configPath); err != nil {
+	if err := server.rule.serveChecks(cfg, server.paths.config); err != nil {
 		return err
 	}
-	deps := runDeps{cfg: cfg, used: UsedStore{Dir: usedDir}, now: time.Now, audit: auditEvent}
+	deps := runDeps{
+		approval: approval[RequestV2]{
+			tickets: v2Tickets(cfg),
+			used:    UsedStore{Dir: server.paths.used},
+			audit:   server.audit,
+			now:     server.now,
+		},
+		rule:     server.rule,
+		launcher: server.newLauncher(cfg.Path),
+	}
 	return serve(ctx, cfg, func(conn *pipeConn, line []byte) error { return handleRun(conn, line, deps) }, ready)
 }
 
 // serveChecks refuses to serve when no session account is configured, when a session could change the
 // configuration, or when a session could plant a DLL in a folder that every command loads from: the Windows folder,
 // the system folder and the folders of PATH.
-func serveChecks(cfg Config, configFile string) error {
+func (rule aclPathRule) serveChecks(cfg Config, configFile string) error {
 	if len(cfg.Accounts) == 0 {
 		return errors.New("config: accounts is empty")
 	}
-	if err := adminOnlyFinal(configFile); err != nil {
+	if _, err := rule.checkFinal(configFile); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	windowsDir, err := windows.GetWindowsDirectory()
-	if err != nil {
+	if err := rule.checkSystemFolders(); err != nil {
 		return fmt.Errorf("system folders: %w", err)
 	}
-	for _, folder := range []string{windowsDir, filepath.Join(windowsDir, "System32")} {
-		if err := adminOnlyFinal(folder); err != nil {
-			return fmt.Errorf("system folders: %w", err)
-		}
-	}
-	return checkPathFolders(cfg.Path)
+	return rule.checkPathFolders(cfg.Path)
 }
 
-// adminOnlyFinal applies the path rule to the final path of path.
-func adminOnlyFinal(path string) error {
-	final, err := finalPath(path)
+// checkSystemFolders applies the rule to the Windows folder and the System32 folder.
+func (rule aclPathRule) checkSystemFolders() error {
+	windowsDir, err := rule.files.windowsFolder()
 	if err != nil {
 		return err
 	}
-	return adminOnly(final, readACL)
+	systemDir, err := rule.files.systemFolder()
+	if err != nil {
+		return err
+	}
+	for _, folder := range []string{windowsDir, systemDir} {
+		if _, err := rule.checkFinal(folder); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // elevateService is the elevate service under the service manager.
-type elevateService struct{}
+type elevateService struct {
+	server elevateServer
+}
 
 // Execute serves until the service manager asks to stop. The service reports Running only after the checks passed and
 // the pipe exists, so a start that waits for Running never counts a helper that fails at once. A failed start or check
 // goes to the Application log, and the service stops with exit code 1.
-func (elevateService) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+func (service elevateService) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	ready := make(chan struct{})
-	go func() { done <- startServing(ctx, func() { close(ready) }) }()
+	go func() { done <- service.server.start(ctx, func() { close(ready) }) }()
 	if err := waitReady(ready, done); err != nil {
 		status <- svc.Status{State: svc.StopPending}
 		return serviceExit(err)

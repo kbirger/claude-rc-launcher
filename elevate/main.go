@@ -38,11 +38,15 @@ type platformPaths struct {
 	used   string
 }
 
-// app is the helper: its paths and the modes that only its platform has. newApp in wiring_linux.go and
-// wiring_windows.go builds the production app.
+// requestBuilder returns the canonical request of the platform for the options of request mode.
+type requestBuilder func(cfg Config, opts requestArgs, rnd string) ([]byte, error)
+
+// app is the helper: its paths, the request builder of its platform and the modes that only its platform has. newApp
+// in wiring_linux.go and wiring_windows.go builds the production app.
 type app struct {
-	paths platformPaths
-	modes map[string]mode
+	paths        platformPaths
+	buildRequest requestBuilder
+	modes        map[string]mode
 }
 
 func main() {
@@ -138,7 +142,7 @@ func (application app) requestMode(args []string, stdout, stderr io.Writer) int 
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return fail(stderr, "cannot make a random number: %v", err)
 	}
-	b, err := buildRequest(cfg, opts, base64.RawURLEncoding.EncodeToString(rnd[:]))
+	b, err := application.buildRequest(cfg, opts, base64.RawURLEncoding.EncodeToString(rnd[:]))
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}

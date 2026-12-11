@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -76,24 +77,80 @@ type aclEntry struct {
 	sid   string
 }
 
+// The admin accounts. pathOwners may own and write the program, its folders and the folders of PATH. configOwners may
+// own the config file: TrustedInstaller owns system files, but the installer never makes it the owner of the config.
+var (
+	pathOwners   = []string{sidSystem, sidAdministrators, sidTrustedInstaller}
+	configOwners = []string{sidSystem, sidAdministrators}
+)
+
 func isAdminSid(sid string) bool {
-	return sid == sidSystem || sid == sidAdministrators || sid == sidTrustedInstaller
+	return slices.Contains(pathOwners, sid)
 }
 
-// adminOnly is the Windows form of rootOnly. It checks that path and every folder above it is owned by SYSTEM,
+// win32Files reads the files of a Windows node: the final path of a path, the owner and the access list of a path,
+// and the two system folders.
+type win32Files interface {
+	finalPath(path string) (string, error)
+	readACL(path string) (aclInfo, error)
+	systemFolder() (string, error)
+	windowsFolder() (string, error)
+}
+
+// win32FileSystem is the file system of the machine.
+type win32FileSystem struct{}
+
+// systemFolder is the System32 folder. Every caller asks here, so there is one lookup.
+func (win32FileSystem) systemFolder() (string, error) {
+	return windows.GetSystemDirectory()
+}
+
+// windowsFolder is the Windows folder.
+func (win32FileSystem) windowsFolder() (string, error) {
+	return windows.GetWindowsDirectory()
+}
+
+// aclPathRule is the path rule of a Windows node. It reads the machine through files.
+type aclPathRule struct {
+	files win32Files
+}
+
+// checkFinal applies the rule to the final path of path, and returns that final path.
+func (rule aclPathRule) checkFinal(path string) (string, error) {
+	final, err := rule.files.finalPath(path)
+	if err != nil {
+		return "", err
+	}
+	return final, rule.check(final)
+}
+
+// approvedFinal returns the final path of path, and refuses a path that is not final itself: the owner approved the
+// path as the request names it. Letter case is not part of the check, because Windows ignores it.
+func (rule aclPathRule) approvedFinal(path string) (string, error) {
+	final, err := rule.files.finalPath(path)
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(final, path) {
+		return "", fmt.Errorf("%s is not the approved path: it leads to %s through a link, a junction or a short name", path, final)
+	}
+	return final, nil
+}
+
+// check is the Windows form of the Linux path rule. It checks that path and every folder above it is owned by SYSTEM,
 // Administrators or TrustedInstaller, and that no other account may change it. path must be a final path: absolute,
 // on a drive, with no link or junction. Every write right of another account counts on the folders that Windows loads
 // code from: path itself, and the folder of path when path is a file. On any other folder above, only replaceRights
 // count: a right to add a file or a folder there cannot change an entry that is already below it. Without this, a
 // fresh C:\, which lets Authenticated Users add folders, would refuse every program. The check runs upward, so the
 // error names the deepest path that fails.
-func adminOnly(path string, read func(string) (aclInfo, error)) error {
+func (rule aclPathRule) check(path string) error {
 	if !isWindowsAbs(path) {
 		return fmt.Errorf("%s is not an absolute path", path)
 	}
 	full := 1 // how many paths, from path upward, get the check of every write right
 	for depth, p := 0, filepath.Clean(path); ; depth, p = depth+1, filepath.Dir(p) {
-		info, err := read(p)
+		info, err := rule.files.readACL(p)
 		if err != nil {
 			return err
 		}
@@ -146,7 +203,7 @@ func summarize(owner string, entries []aclEntry) (aclInfo, error) {
 }
 
 // readACL reads the owner and the access list of a path.
-func readACL(path string) (aclInfo, error) {
+func (win32FileSystem) readACL(path string) (aclInfo, error) {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -206,7 +263,7 @@ func aclEntries(dacl *windows.ACL) ([]aclEntry, error) {
 
 // finalPath resolves every link and junction of path with GetFinalPathNameByHandle. It refuses a path on a network
 // share.
-func finalPath(path string) (string, error) {
+func (win32FileSystem) finalPath(path string) (string, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return "", err
@@ -245,16 +302,12 @@ func finalName(handle windows.Handle) (string, error) {
 
 // checkPathFolders applies the rule to every folder of the fixed PATH. A program loads DLLs from PATH, so a folder
 // there that a session can write would let it plant one.
-func checkPathFolders(path string) error {
+func (rule aclPathRule) checkPathFolders(path string) error {
 	for _, entry := range strings.Split(path, ";") {
 		if entry == "" {
 			return errors.New("path: an entry is empty")
 		}
-		final, err := finalPath(entry)
-		if err != nil {
-			return fmt.Errorf("path: %w", err)
-		}
-		if err := adminOnly(final, readACL); err != nil {
+		if _, err := rule.checkFinal(entry); err != nil {
 			return fmt.Errorf("path: %w", err)
 		}
 	}

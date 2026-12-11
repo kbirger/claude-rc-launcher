@@ -119,7 +119,9 @@ func requestApp(t *testing.T) app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return app{paths: platformPaths{config: cfg, used: t.TempDir()}, modes: newApp().modes}
+	production := newApp()
+	return app{paths: platformPaths{config: cfg, used: t.TempDir()}, buildRequest: production.buildRequest,
+		modes: production.modes}
 }
 
 // runApp runs the cli of application in this process and returns its output, stdout then stderr, and its exit code.

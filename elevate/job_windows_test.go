@@ -26,11 +26,16 @@ func systemDir(t *testing.T) string {
 	return dir
 }
 
+// machineLauncher is the job object launcher on the machine that runs the test, with path as the PATH of commands.
+func machineLauncher(path string) jobObjectLauncher {
+	return jobObjectLauncher{files: win32FileSystem{}, path: path}
+}
+
 func testEnv(t *testing.T) []string {
 	t.Helper()
-	env, err := fixedEnv(Config{Path: systemDir(t) + ";" + filepath.Dir(systemDir(t))})
+	env, err := machineLauncher(systemDir(t) + ";" + filepath.Dir(systemDir(t))).environment()
 	if err != nil {
-		t.Fatalf("fixedEnv: %v", err)
+		t.Fatalf("environment: %v", err)
 	}
 	return env
 }
@@ -130,9 +135,9 @@ func TestJobEndsTheWholeTreeWhenTheClientGoes(t *testing.T) {
 
 func TestFixedEnv(t *testing.T) {
 	t.Setenv("CLAUDE_RC_TEST_MARKER", "x")
-	env, err := fixedEnv(Config{Path: `C:\One;C:\Two`})
+	env, err := machineLauncher(`C:\One;C:\Two`).environment()
 	if err != nil {
-		t.Fatalf("fixedEnv: %v", err)
+		t.Fatalf("environment: %v", err)
 	}
 	values := map[string][]string{}
 	for _, entry := range env {

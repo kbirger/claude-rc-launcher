@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"golang.org/x/sys/windows"
 )
@@ -20,7 +21,7 @@ func checkConfigOwner(f *os.File, _ os.FileInfo) error {
 	if err != nil || owner == nil {
 		return errors.New("config: cannot read the owner")
 	}
-	if !owner.IsWellKnown(windows.WinLocalSystemSid) && !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+	if !slices.Contains(configOwners, owner.String()) {
 		return errors.New("config: the owner of the file is not SYSTEM or Administrators")
 	}
 	return nil

@@ -6,10 +6,15 @@ import (
 	"strings"
 )
 
-// filterPathMode prints the folders of a PATH list that pass the path rule, joined with ";", in their order and once
+// pathFilter is the "filter-path" mode.
+type pathFilter struct {
+	rule aclPathRule
+}
+
+// mode prints the folders of a PATH list that pass the path rule, joined with ";", in their order and once
 // each. It prints each refused folder with the reason on stderr. install.ps1 uses it to write the fixed PATH of
 // elevate.json, so that the rule exists only here and the service, which checks the same rule at start, can serve.
-func filterPathMode(args []string, stdout, stderr io.Writer) int {
+func (filter pathFilter) mode(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
 		_, _ = fmt.Fprint(stderr, "usage: claude-rc-elevate filter-path <folder>;<folder>...\n") // nothing more to do when stderr fails
 		return 2
@@ -21,7 +26,7 @@ func filterPathMode(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		seen[strings.ToLower(folder)] = true
-		if err := checkPathFolders(folder); err != nil {
+		if err := filter.rule.checkPathFolders(folder); err != nil {
 			_, _ = fmt.Fprintf(stderr, "skipped %s: %v\n", folder, err) // a lost note changes no result
 			continue
 		}

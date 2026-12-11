@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,21 +43,28 @@ func newRunSetup(t *testing.T) *runSetup {
 	cfg.Accounts = []Account{{Name: testAccount, SID: currentSid(t).String()}}
 	setup := &runSetup{key: newCase(t, key), cfg: cfg, pipe: testPipe()}
 	deps := runDeps{
-		cfg:  cfg,
-		used: UsedStore{Dir: t.TempDir()},
-		now:  func() time.Time { return testNow },
-		audit: func(line string) error {
-			setup.mu.Lock()
-			defer setup.mu.Unlock()
-			if setup.auditErr != nil {
-				return setup.auditErr
-			}
-			setup.audits = append(setup.audits, line)
-			return nil
+		approval: approval[RequestV2]{
+			tickets: v2Tickets(cfg),
+			used:    UsedStore{Dir: t.TempDir()},
+			audit:   setup,
+			now:     func() time.Time { return testNow },
 		},
+		rule:     machineRule,
+		launcher: machineLauncher(cfg.Path),
 	}
 	startServer(t, setup.pipe, func(conn *pipeConn, line []byte) error { return handleRun(conn, line, deps) })
 	return setup
+}
+
+// write is the audit log of the setup. Like the Event Log audit, its error names what it could not write.
+func (s *runSetup) write(line string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.auditErr != nil {
+		return fmt.Errorf("cannot write the audit record: %w", s.auditErr)
+	}
+	s.audits = append(s.audits, line)
+	return nil
 }
 
 // request is an approved request of cmd.exe with the arguments after the program.

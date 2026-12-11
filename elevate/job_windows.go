@@ -176,27 +176,61 @@ func (p *jobProcess) wait(clientGone <-chan struct{}) (exit uint32, killed bool)
 	return exit, killed
 }
 
-// systemProfile is the profile folder of SYSTEM.
-func systemProfile() string {
-	dir, err := windows.GetSystemDirectory()
-	if err != nil {
-		dir = `C:\Windows\System32`
-	}
-	return filepath.Join(dir, "config", "systemprofile")
+// runningCommand is a started command. wait ends it when clientGone closes first.
+type runningCommand interface {
+	wait(clientGone <-chan struct{}) (exit uint32, killed bool)
 }
 
-// fixedEnv is the environment of an approved command: the variables of the machine from the registry, PATH from the
-// configuration, and the profile and temp folders of SYSTEM. Nothing comes from the client or the service. The temp
-// folder of the SYSTEM profile is one that only SYSTEM and Administrators can write.
-func fixedEnv(cfg Config) ([]string, error) {
+// launcher starts a prepared command.
+type launcher interface {
+	start(launch windowsLaunch) (runningCommand, error)
+}
+
+// jobObjectLauncher starts an approved command as SYSTEM in its own job, with stdin from NUL, the output handles of
+// the client and the fixed environment. path is the PATH of the command, from the config.
+type jobObjectLauncher struct {
+	files win32Files
+	path  string
+}
+
+func (launcher jobObjectLauncher) start(launch windowsLaunch) (runningCommand, error) {
+	env, err := launcher.environment()
+	if err != nil {
+		return nil, err
+	}
+	stdin, err := openNul()
+	if err != nil {
+		return nil, err
+	}
+	defer windows.CloseHandle(stdin) // the command holds its own copy
+	process, err := startInJob(launch.prog, launch.request.Cmdline, launch.cwd, env, stdin, launch.output.stdout,
+		launch.output.stderr)
+	if err != nil {
+		return nil, err
+	}
+	return process, nil
+}
+
+// environment is the environment of an approved command: the variables of the machine from the registry, PATH from
+// the configuration, and the profile and temp folders of SYSTEM. Nothing comes from the client or the service. The
+// temp folder of the SYSTEM profile is one that only SYSTEM and Administrators can write.
+func (launcher jobObjectLauncher) environment() ([]string, error) {
+	systemDir, err := launcher.files.systemFolder()
+	if err != nil {
+		return nil, fmt.Errorf("environment: cannot find the System32 folder: %w", err)
+	}
 	machine, err := machineEnv()
 	if err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
 	}
-	profile := systemProfile()
+	return fixedEnv(machine, launcher.path, filepath.Join(systemDir, "config", "systemprofile")), nil
+}
+
+// fixedEnv sets PATH and the profile and temp folders of SYSTEM over the variables of the machine.
+func fixedEnv(machine []string, path, profile string) []string {
 	local := filepath.Join(profile, "AppData", "Local")
 	fixed := map[string]string{
-		"PATH":         cfg.Path,
+		"PATH":         path,
 		"USERPROFILE":  profile,
 		"APPDATA":      filepath.Join(profile, "AppData", "Roaming"),
 		"LOCALAPPDATA": local,
@@ -215,7 +249,7 @@ func fixedEnv(cfg Config) ([]string, error) {
 	}
 	// Windows keeps the block sorted by name, without regard to case.
 	sort.Slice(env, func(left, right int) bool { return envKey(env[left]) < envKey(env[right]) })
-	return env, nil
+	return env
 }
 
 // machineEnv is the environment block of no user: with a NULL token, CreateEnvironmentBlock gives the variables of
@@ -234,6 +268,20 @@ func machineEnv() ([]string, error) {
 		entry = (*uint16)(unsafe.Add(unsafe.Pointer(entry), (len(utf16.Encode([]rune(text)))+1)*2))
 	}
 	return env, nil
+}
+
+// openNul opens the NUL device for the stdin of the command.
+func openNul() (windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString("NUL")
+	if err != nil {
+		return 0, err
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
+		windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return 0, fmt.Errorf("stdin: %w", err)
+	}
+	return handle, nil
 }
 
 func envKey(entry string) string {

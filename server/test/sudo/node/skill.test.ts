@@ -97,6 +97,7 @@ const WIN_CONTROL = "server/src/platform/windows/WinSshControl.ts";
 const WIN_NODE = "server/src/platform/windows/WinSshNode.ts";
 const WIN_CLI = "cli/src/winelevate.ts";
 const RUN_STEP = "elevate/runwin_windows.go";
+const RUN_HOST = "elevate/host_windows.go";
 
 /** The rows that only the Linux text has: the socket, sudo itself, --runas and --script. */
 const LINUX_ONLY_ROWS = new Set([
@@ -137,15 +138,15 @@ const WINDOWS_MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
   "ticket: ...": [["elevate/ticket.go", '"ticket: "']],
   "program: ...": [
-    [RUN_STEP, '"program: %w"'],
-    [RUN_STEP, '"folder: %w"'],
+    [RUN_HOST, '"program: %w"'],
+    [RUN_HOST, '"folder: %w"'],
     ["elevate/acl_windows.go", '"%s can be written by %s"'],
   ],
   "a console is not supported: redirect the output": [[RUN_STEP, '"a console is not supported: redirect the output"']],
   "this process has no stdout or stderr handle: redirect the output to a file": [
     [WIN_CLI, '"this process has no stdout or stderr handle: redirect the output to a file"'],
   ],
-  "cannot write the audit record: ...": [[RUN_STEP, '"cannot write the audit record: %w"']],
+  "cannot write the audit record: ...": [["elevate/audit_windows.go", '"cannot write the audit record: %w"']],
   "caller: ...": [["elevate/caller_windows.go", '"caller: account is not a session account"']],
   "the elevate service closed the connection without an answer": [
     [WIN_CLI, '"the elevate service closed the connection without an answer"'],

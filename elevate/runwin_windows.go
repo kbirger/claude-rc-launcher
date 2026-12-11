@@ -6,20 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
-	"strings"
-	"time"
 
 	"golang.org/x/sys/windows"
 )
 
-// runDeps is what the run step needs from outside: the configuration, the list of used tickets, the clock and the
-// audit record.
+// runDeps is what the run step needs from outside: the approval core, the path rule and the launcher.
 type runDeps struct {
-	cfg   Config
-	used  UsedStore
-	now   func() time.Time
-	audit func(line string) error
+	approval approval[RequestV2]
+	rule     aclPathRule
+	launcher launcher
 }
 
 // runMessage is the one line that a client sends: its ticket and the values of its stdout and stderr handles.
@@ -29,19 +24,11 @@ type runMessage struct {
 	Stderr windows.Handle
 }
 
-// approvedRun is a checked request, with the subject that approved it and the final paths of its program and folder.
-type approvedRun struct {
-	req     RequestV2
-	subject string
-	prog    string
-	cwd     string
-}
-
-// handleRun is the run step of one client, in the order of the design: read the message, name the client, check the
-// ticket and the paths, copy the output handles, use up the ticket, write the audit record, run the command and send
-// its exit code. It stops at the first failure; the server sends that error to the client. When the client goes
-// before the command ends, the command ends too and no answer is sent.
-func handleRun(conn *pipeConn, line []byte, deps runDeps) error {
+// handleRun is the run step of one client, in the order of the design: read the message, name the client, then
+// runApproved: check the ticket and the paths, copy the output handles, use up the ticket, write the audit record and
+// run the command. Last it sends the exit code. It stops at the first failure; the server sends that error to the
+// client. When the client goes before the command ends, the command ends too and no answer is sent.
+func handleRun(conn pipeClient, line []byte, deps runDeps) error {
 	msg, err := parseRunMessage(line)
 	if err != nil {
 		return err
@@ -52,20 +39,23 @@ func handleRun(conn *pipeConn, line []byte, deps runDeps) error {
 		return err
 	}
 	defer windows.CloseHandle(client)
-	run, err := approve(client, msg.Ticket, deps)
+	caller, err := callerFromProcess(client, deps.approval.tickets.cfg.Accounts)
 	if err != nil {
 		return err
 	}
-	output, err := copyClientOutput(client, msg.Stdout, msg.Stderr)
-	if err != nil {
+	host := &windowsRunHost{client: client, message: msg, rule: deps.rule, launcher: deps.launcher, conn: conn}
+	return runForClient(host, caller, deps.approval)
+}
+
+// runForClient runs the approved command of a named client and sends its exit code. The copies of the output handles
+// close on every path.
+func runForClient(host *windowsRunHost, caller Caller, core approval[RequestV2]) error {
+	defer host.release()
+	result, err := runApproved[RequestV2, windowsLaunch](core, host, host.message.Ticket, caller)
+	if err != nil || result.killed {
 		return err
 	}
-	defer output.release()
-	exit, killed, err := claimAndRun(conn, run, output, deps)
-	if err != nil || killed {
-		return err
-	}
-	return conn.writeExit(exit)
+	return host.conn.writeExit(result.exit)
 }
 
 // parseRunMessage reads the message of a client. It refuses unknown keys, missing keys and anything after the object.
@@ -87,85 +77,6 @@ func parseRunMessage(line []byte) (runMessage, error) {
 		return runMessage{}, errors.New("message: ticket, stdout and stderr are required")
 	}
 	return runMessage{Ticket: *raw.Ticket, Stdout: windows.Handle(*raw.Stdout), Stderr: windows.Handle(*raw.Stderr)}, nil
-}
-
-// approve names the client, checks its ticket and applies the path rule to the program and the folder.
-func approve(client windows.Handle, ticket string, deps runDeps) (approvedRun, error) {
-	caller, err := callerFromProcess(client, deps.cfg.Accounts)
-	if err != nil {
-		return approvedRun{}, err
-	}
-	checked, err := v2Tickets(deps.cfg).check(ticket, caller, deps.now())
-	if err != nil {
-		return approvedRun{}, err
-	}
-	req := checked.request
-	prog, err := checkProgram(req.Prog)
-	if err != nil {
-		return approvedRun{}, err
-	}
-	cwd, err := checkSystemFolder(req.Cwd)
-	if err != nil {
-		return approvedRun{}, err
-	}
-	return approvedRun{req: req, subject: checked.subject, prog: prog, cwd: cwd}, nil
-}
-
-// checkProgram returns the final path of prog. It must be an existing .exe file that passes the path rule, and prog
-// must be that final path: a path through a junction would run another program than the one the owner approved.
-func checkProgram(prog string) (string, error) {
-	final, err := approvedFinalPath(prog)
-	if err != nil {
-		return "", fmt.Errorf("program: %w", err)
-	}
-	if !strings.EqualFold(filepath.Ext(final), ".exe") || !isFile(final) {
-		return "", fmt.Errorf("program: %s is not an .exe file", final)
-	}
-	if err := adminOnly(final, readACL); err != nil {
-		return "", fmt.Errorf("program: %w", err)
-	}
-	return final, nil
-}
-
-// checkSystemFolder returns the final path of cwd. It must be the system folder, and pass the path rule.
-func checkSystemFolder(cwd string) (string, error) {
-	final, err := systemFolder(cwd)
-	if err != nil {
-		return "", fmt.Errorf("folder: %w", err)
-	}
-	return final, nil
-}
-
-// approvedFinalPath returns the final path of path, and refuses a path that is not final itself: the owner approved the
-// path as the request names it. Letter case is not part of the check, because Windows ignores it.
-func approvedFinalPath(path string) (string, error) {
-	final, err := finalPath(path)
-	if err != nil {
-		return "", err
-	}
-	if !strings.EqualFold(final, path) {
-		return "", fmt.Errorf("%s is not the approved path: it leads to %s through a link, a junction or a short name", path, final)
-	}
-	return final, nil
-}
-
-func systemFolder(cwd string) (string, error) {
-	final, err := approvedFinalPath(cwd)
-	if err != nil {
-		return "", err
-	}
-	systemDir, err := windows.GetSystemDirectory()
-	if err != nil {
-		return "", err
-	}
-	system, err := finalPath(systemDir)
-	if err != nil {
-		return "", err
-	}
-	if !strings.EqualFold(final, system) {
-		return "", fmt.Errorf("%s is not the system folder", final)
-	}
-	return final, adminOnly(final, readACL)
 }
 
 // clientOutput holds this process's copies of the client's stdout and stderr. They are one handle when the client
@@ -234,46 +145,4 @@ func checkOutputHandle(handle windows.Handle) error {
 	default:
 		return errors.New("the output handle is not a file, a pipe or a device")
 	}
-}
-
-// claimAndRun uses up the ticket, writes the audit record and runs the command. Nothing runs without both.
-func claimAndRun(conn *pipeConn, run approvedRun, output *clientOutput, deps runDeps) (uint32, bool, error) {
-	if err := deps.used.Claim(run.req.Rand, run.req.Exp, deps.now()); err != nil {
-		return 0, false, err
-	}
-	if err := deps.audit(run.req.auditLine(run.subject)); err != nil {
-		return 0, false, fmt.Errorf("cannot write the audit record: %w", err)
-	}
-	env, err := fixedEnv(deps.cfg)
-	if err != nil {
-		return 0, false, err
-	}
-	stdin, err := openNul()
-	if err != nil {
-		return 0, false, err
-	}
-	process, err := startInJob(run.prog, run.req.Cmdline, run.cwd, env, stdin, output.stdout, output.stderr)
-	_ = windows.CloseHandle(stdin)
-	output.release() // the command holds its own copies now
-	if err != nil {
-		return 0, false, err
-	}
-	gone, stopWatch := conn.watchClose()
-	defer stopWatch()
-	exit, killed := process.wait(gone)
-	return exit, killed, nil
-}
-
-// openNul opens the NUL device for the stdin of the command.
-func openNul() (windows.Handle, error) {
-	name, err := windows.UTF16PtrFromString("NUL")
-	if err != nil {
-		return 0, err
-	}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
-		windows.OPEN_EXISTING, 0, 0)
-	if err != nil {
-		return 0, fmt.Errorf("stdin: %w", err)
-	}
-	return handle, nil
 }

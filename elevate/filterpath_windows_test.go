@@ -12,7 +12,7 @@ func TestFilterPathKeepsTheAdminOnlyFolders(t *testing.T) {
 	system := filepath.Join(os.Getenv("SystemRoot"), "System32")
 	temp := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	code := filterPathMode([]string{system + ";" + temp + ";;" + os.Getenv("SystemRoot") + ";" + strings.ToUpper(system)},
+	code := pathFilter{rule: machineRule}.mode([]string{system + ";" + temp + ";;" + os.Getenv("SystemRoot") + ";" + strings.ToUpper(system)},
 		&stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
@@ -28,7 +28,7 @@ func TestFilterPathKeepsTheAdminOnlyFolders(t *testing.T) {
 
 func TestFilterPathWithoutAFolderIsAnError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := filterPathMode([]string{t.TempDir()}, &stdout, &stderr); code != 1 {
+	if code := (pathFilter{rule: machineRule}).mode([]string{t.TempDir()}, &stdout, &stderr); code != 1 {
 		t.Fatalf("code = %d", code)
 	}
 	if !strings.Contains(stderr.String(), "no folder of the list passes the path rule") {
@@ -38,7 +38,7 @@ func TestFilterPathWithoutAFolderIsAnError(t *testing.T) {
 
 func TestFilterPathNeedsOneArgument(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := filterPathMode(nil, &stdout, &stderr); code != 2 {
+	if code := (pathFilter{rule: machineRule}).mode(nil, &stdout, &stderr); code != 2 {
 		t.Fatalf("code = %d", code)
 	}
 }

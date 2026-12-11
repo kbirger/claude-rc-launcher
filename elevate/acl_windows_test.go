@@ -45,15 +45,33 @@ func systemTree() map[string]aclInfo {
 	}
 }
 
-func fakeRead(tree map[string]aclInfo) func(string) (aclInfo, error) {
-	return func(path string) (aclInfo, error) {
-		info, ok := tree[path]
-		if !ok {
-			return aclInfo{}, errors.New(path + ": not in the fake tree")
-		}
-		return info, nil
-	}
+// fakeWin32Files is a Windows machine made of a map. finals maps a path to its final path; any other path is final.
+type fakeWin32Files struct {
+	tree   map[string]aclInfo
+	finals map[string]string
+	system string
 }
+
+func (files fakeWin32Files) finalPath(path string) (string, error) {
+	if final, ok := files.finals[path]; ok {
+		return final, nil
+	}
+	return path, nil
+}
+
+func (files fakeWin32Files) readACL(path string) (aclInfo, error) {
+	info, ok := files.tree[path]
+	if !ok {
+		return aclInfo{}, errors.New(path + ": not in the fake tree")
+	}
+	return info, nil
+}
+
+func (files fakeWin32Files) systemFolder() (string, error)  { return files.system, nil }
+func (files fakeWin32Files) windowsFolder() (string, error) { return filepath.Dir(files.system), nil }
+
+// machineRule is the path rule on the files of the machine that runs the test.
+var machineRule = aclPathRule{files: win32FileSystem{}}
 
 // adminOnlyIn runs the rule on a path of systemTree with more entries.
 func adminOnlyIn(path string, more map[string]aclInfo) error {
@@ -61,7 +79,7 @@ func adminOnlyIn(path string, more map[string]aclInfo) error {
 	for key, info := range more {
 		tree[key] = info
 	}
-	return adminOnly(path, fakeRead(tree))
+	return aclPathRule{files: fakeWin32Files{tree: tree, system: `C:\Windows\System32`}}.check(path)
 }
 
 func TestAdminOnly(t *testing.T) {
@@ -168,19 +186,19 @@ func TestSummarizeRefusesAnEntryOfAnUnknownKind(t *testing.T) {
 
 func TestAdminOnlyOnThisDisk(t *testing.T) {
 	cmd := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
-	final, err := finalPath(cmd)
+	final, err := machineRule.files.finalPath(cmd)
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}
-	if err := adminOnly(final, readACL); err != nil {
+	if err := machineRule.check(final); err != nil {
 		t.Fatalf("cmd.exe: %v", err)
 	}
 
-	dir, err := finalPath(t.TempDir())
+	dir, err := machineRule.files.finalPath(t.TempDir())
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}
-	if err := adminOnly(dir, readACL); err == nil {
+	if err := machineRule.check(dir); err == nil {
 		t.Fatalf("the temp folder %s passed", dir)
 	}
 }
@@ -195,11 +213,11 @@ func TestFinalPathFollowsAJunction(t *testing.T) {
 	if out, err := exec.Command("cmd.exe", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
 		t.Fatalf("mklink: %v: %s", err, out)
 	}
-	viaLink, err := finalPath(link)
+	viaLink, err := machineRule.files.finalPath(link)
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}
-	direct, err := finalPath(target)
+	direct, err := machineRule.files.finalPath(target)
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}
@@ -210,13 +228,13 @@ func TestFinalPathFollowsAJunction(t *testing.T) {
 
 func TestCheckPathFolders(t *testing.T) {
 	system := filepath.Join(os.Getenv("SystemRoot"), "System32")
-	if err := checkPathFolders(system + ";" + os.Getenv("SystemRoot")); err != nil {
+	if err := machineRule.checkPathFolders(system + ";" + os.Getenv("SystemRoot")); err != nil {
 		t.Fatalf("system folders: %v", err)
 	}
-	if err := checkPathFolders(system + ";" + t.TempDir()); err == nil {
+	if err := machineRule.checkPathFolders(system + ";" + t.TempDir()); err == nil {
 		t.Fatal("a temp folder in PATH passed")
 	}
-	if err := checkPathFolders(system + ";;"); err == nil || err.Error() != "path: an entry is empty" {
+	if err := machineRule.checkPathFolders(system + ";;"); err == nil || err.Error() != "path: an entry is empty" {
 		t.Fatalf(errIs, err)
 	}
 }
