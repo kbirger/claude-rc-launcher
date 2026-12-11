@@ -108,6 +108,28 @@ function make(over: Partial<WinInstanceOptions> = {}, deps: Partial<WinDeps> = {
 
 const flush = () => new Promise<void>((item) => setTimeout(item, 0));
 
+/**
+ * taskkill /T as it fails on a real node: the process ends, but a child that ended on its own makes taskkill report an
+ * error.
+ */
+const endsThenFails = (pid: number): Promise<void> => {
+  killed.push(pid);
+  procs.find((fakeProc) => fakeProc.pid === pid)?.exit(1);
+  return Promise.reject(
+    new Error(
+      `ERROR: The process with PID ${pid + 1000} (child process of PID ${pid}) could not be terminated. Reason: There is no running instance of the task.`,
+    ),
+  );
+};
+
+/** Ends the grace wait after a taskkill error, for a process that does not end. */
+const endGrace = async () => {
+  for (let tries = 0; sleeps.length === 0 && tries < 50; tries++) await flush();
+  sleeps.splice(0).forEach((callback) => {
+    callback();
+  });
+};
+
 const status = async (promise: Promise<unknown>) => {
   try {
     await promise;
@@ -344,11 +366,21 @@ describe("stop", () => {
     expect(await status(winInstances.stop("../etc"))).toBe(404);
   });
 
+  test("a taskkill error from a child that ended on its own still stops the instance", async () => {
+    const winInstances = make({}, { killTree: endsThenFails });
+    await winInstances.start({ path: P1 });
+    expect(await status(winInstances.stop(instanceId(P1)))).toBe("ok");
+    expect(await winInstances.list()).toEqual([]);
+    expect(procs).toHaveLength(1);
+  });
+
   test("when the process cannot be ended, it is 500 and the instance stays and keeps running", async () => {
     const winInstances = make();
     await winInstances.start({ path: P1 });
     killError = new Error("access denied");
-    expect(await status(winInstances.stop(instanceId(P1)))).toBe(500);
+    const stop = status(winInstances.stop(instanceId(P1)));
+    await endGrace();
+    expect(await stop).toBe(500);
     expect(await winInstances.list()).toHaveLength(1);
     killError = null;
     procs[0].exit(1);
@@ -1173,11 +1205,22 @@ describe("instance settings", () => {
     expect(await status(settle(winInstances.update(inst.id, { createSession: false })))).toBe("ok");
   });
 
+  test("a taskkill error from a child that ended on its own does not undo the change", async () => {
+    const winInstances = make({}, { killTree: endsThenFails });
+    const inst = await winInstances.start({ path: P1 });
+    const updateResult = await settle(winInstances.update(inst.id, { createSession: false }));
+    expect(updateResult.instance.settings?.createSession).toBe(false);
+    expect((await fileRecord()).createSession).toBe(false);
+    expect(procs).toHaveLength(2);
+  });
+
   test("when the old process cannot be ended, the old record comes back and it is 409 settings_failed", async () => {
     const winInstances = make();
     const inst = await winInstances.start({ path: P1 });
     killError = new Error("access denied");
-    const err = await errOf(settle(winInstances.update(inst.id, { createSession: false })));
+    const update = winInstances.update(inst.id, { createSession: false });
+    await endGrace();
+    const err = await errOf(settle(update));
     expect(err.status).toBe(409);
     expect(err.extra).toMatchObject({ code: "settings_failed" });
     expect(err.message).toContain("access denied");
@@ -1189,6 +1232,7 @@ describe("instance settings", () => {
       sudoRequests: false,
     });
     expect(procs).toHaveLength(1); // the old process runs on
+    expect(sleeps).toHaveLength(0); // the grace wait ended
     killError = null;
     expect(await status(settle(winInstances.update(inst.id, { createSession: false })))).toBe("ok");
   });
@@ -1274,7 +1318,9 @@ describe("instance settings", () => {
     expect(await status(winInstances.restart("0".repeat(12)))).toBe(404);
     const inst = await winInstances.start({ path: P1 });
     killError = new Error("access denied");
-    expect(await status(winInstances.restart(inst.id))).toBe(500);
+    const restart = status(winInstances.restart(inst.id));
+    await endGrace();
+    expect(await restart).toBe(500);
     killError = null;
     await winInstances.restart(inst.id);
     expect(procs).toHaveLength(2);

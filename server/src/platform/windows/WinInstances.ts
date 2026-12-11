@@ -100,6 +100,8 @@ export interface WinDeps {
 
 const ID_RE = /^[0-9a-f]{12}$/;
 const MAX_LOG_READ = 256 * 1024;
+/** How long a process may take to end after taskkill reported an error. */
+const KILL_GRACE_MS = 5_000;
 /** The text that a server writes when a terminal `claude remote-control` already serves its folder. */
 const REFUSED_TEXT = "already served";
 
@@ -668,7 +670,7 @@ export class WinInstances implements Instances {
 
       if (entry.proc) {
         try {
-          await this.deps.killTree(entry.proc.pid);
+          await this.endTree(entry.proc);
         } catch (err) {
           entry.stopping = false; // still running: the supervisor goes on
           throw new HttpError(500, `failed to stop ${id}: ${messageOf(err)}`);
@@ -689,6 +691,22 @@ export class WinInstances implements Instances {
   }
 
   /**
+   * Ends a process and its children. taskkill /T also reports an error when a child ended on its own during the kill,
+   * so after an error the process itself decides: if it ends within the grace time, the kill worked.
+   */
+  private async endTree(proc: Spawned): Promise<void> {
+    try {
+      await this.deps.killTree(proc.pid);
+    } catch (err) {
+      const ended = await Promise.race([
+        proc.exited.then(() => true),
+        this.deps.sleep(KILL_GRACE_MS).then(() => false),
+      ]);
+      if (!ended) throw err;
+    }
+  }
+
+  /**
    * Ends the process tree and lets the supervisor start a new process at once, with the settings of the entry.
    * Resolves when the supervisor has tried that start. Does nothing for an entry that stops.
    */
@@ -704,7 +722,7 @@ export class WinInstances implements Instances {
       entry.done = this.supervise(entry);
     } else if (entry.proc) {
       try {
-        await this.deps.killTree(entry.proc.pid);
+        await this.endTree(entry.proc);
       } catch (err) {
         entry.skipWait = false;
         entry.onStart = undefined;
