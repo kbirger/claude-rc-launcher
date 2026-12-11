@@ -1,9 +1,19 @@
 import { win32 } from "node:path";
 import { downloadAsset, ReleaseError, sha256 } from "../../updates";
-import type { ClientResult, UpdateReport, UpdateReporter } from "../../updates";
+import type { ClientResult, ComponentResult, UpdateReport, UpdateReporter } from "../../updates";
 import type { WinUpdateEnv } from "./update";
-import { BY_HAND, PENDING_FILE, pendingPath, WIN_ASSET, WIN_CLIENT_ASSET } from "./updatefiles";
+import {
+  BY_HAND,
+  BY_HAND_HELPER,
+  ELEVATE_HELPER_EXE,
+  PENDING_FILE,
+  pendingPath,
+  WIN_ASSET,
+  WIN_CLIENT_ASSET,
+  WIN_ELEVATE_ASSET,
+} from "./updatefiles";
 import { WinClientUpdate } from "./WinClientUpdate";
+import { WinElevateUpdate } from "./WinElevateUpdate";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -12,11 +22,12 @@ class UpdateFailure extends Error {}
 
 type ClientDownload = { binary: Uint8Array } | { error: string };
 
-/** One update of a Windows node: the client copies first, then the service binary. */
+/** One update of a Windows node: the client copies first, then the elevate helper, then the service binary. */
 export class WinUpdateRun {
   private readonly from: string;
   private readonly clients: ClientResult[] = [];
   private readonly clientUpdate: WinClientUpdate;
+  private helper: ComponentResult | undefined;
 
   constructor(
     private readonly env: WinUpdateEnv,
@@ -42,13 +53,57 @@ export class WinUpdateRun {
     this.reporter.step({ step: "verifying" });
     this.reporter.log("sha256 matches SHA256SUMS");
     await this.updateClients();
+    await this.updateHelper();
     return this.reportIfServiceIsCurrent(binary) ?? this.installService(binary);
   }
 
   private failed(error: string): UpdateReport {
     this.reporter.step({ step: "failed", detail: error });
     this.reporter.log(error);
-    return { status: "failed", from: this.from, clients: this.clients, error };
+    return { status: "failed", from: this.from, clients: this.clients, ...this.components(), error };
+  }
+
+  private components(): { helper?: ComponentResult } {
+    return this.helper ? { helper: this.helper } : {};
+  }
+
+  /**
+   * The elevate helper, only where install.ps1 -Sudo registered the service. A failure stops the update here, as on
+   * Linux: the node binary stays, and the clients stay installed. The service manager names the program, so the path
+   * must name the helper before anything is written there.
+   */
+  private async updateHelper(): Promise<void> {
+    const path = await this.env.elevate.helperPath();
+    if (path === undefined) return;
+    if (win32.basename(path).toLowerCase() !== ELEVATE_HELPER_EXE)
+      this.helperFailed(`${path} is not named ${ELEVATE_HELPER_EXE}, so it is not touched. ${BY_HAND_HELPER}`);
+    const binary = await this.downloadHelper();
+    this.reporter.step({ step: "installing-helper" });
+
+    const log = (line: string) => {
+      this.reporter.log(line);
+    };
+
+    this.helper = await new WinElevateUpdate(this.env, this.env.elevate, path, log).update(binary);
+    if (this.helper.status === "failed") throw new UpdateFailure(`the helper update failed: ${this.helper.error}`);
+  }
+
+  private async downloadHelper(): Promise<Uint8Array> {
+    this.reporter.log(`downloading ${WIN_ELEVATE_ASSET}`);
+
+    try {
+      const binary = await downloadAsset(this.env, WIN_ELEVATE_ASSET, this.release);
+      this.reporter.log("sha256 matches SHA256SUMS");
+      return binary;
+    } catch (error) {
+      if (!(error instanceof ReleaseError)) throw error;
+      return this.helperFailed(`helper asset: ${error.message}. ${BY_HAND_HELPER}`);
+    }
+  }
+
+  private helperFailed(error: string): never {
+    this.helper = { status: "failed", error };
+    throw new UpdateFailure(`the helper update failed: ${error}`);
   }
 
   private async downloadService(): Promise<Uint8Array> {
@@ -103,8 +158,14 @@ export class WinUpdateRun {
     if (clientErrors.length > 0) throw new UpdateFailure(`the client update failed: ${clientErrors.join("; ")}`);
     this.reporter.step({ step: "up-to-date" });
     this.reporter.log("the service binary is up to date");
-    const updated = this.clients.some((clientResult) => clientResult.status === "updated");
-    return { status: updated ? "clients-only" : "up-to-date", from: this.from, clients: this.clients };
+    const updated =
+      this.clients.some((clientResult) => clientResult.status === "updated") || this.helper?.status === "updated";
+    return {
+      status: updated ? "clients-only" : "up-to-date",
+      from: this.from,
+      clients: this.clients,
+      ...this.components(),
+    };
   }
 
   private installService(binary: Uint8Array): UpdateReport {
@@ -141,7 +202,7 @@ export class WinUpdateRun {
     this.reporter.step({ step: "restarting", to });
     this.reporter.log("restarting in 2 seconds");
     this.env.scheduleExit();
-    return { status: "restarting", from: this.from, to, clients: this.clients };
+    return { status: "restarting", from: this.from, to, clients: this.clients, ...this.components() };
   }
 
   private swapIn(fresh: string, prev: string): void {

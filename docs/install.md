@@ -362,7 +362,17 @@ gives it Modify rights there. The service already runs as that account, so this 
 
 If the service account cannot write the client folder, the node leaves the client as it was. The update report shows
 that client as failed and says to update it by hand. Run `install.ps1 -ClientOnly` in an elevated PowerShell. This
-failure does not stop the update of the service. Until you update that client by hand,
+failure does not stop the update of the service.
+
+On a node with the elevate service (`install.ps1 -Sudo`), the update also replaces the sudo helper, after the clients
+and before the node binary. It downloads `claude-rc-elevate.exe`, checks it against `SHA256SUMS`, and runs the new
+file with `version`. Then it stops the elevate service, renames the old helper to `claude-rc-elevate.exe.prev`, puts
+the new one in place and starts the service. If the new helper does not start, the old one goes back and starts again.
+Stopping the service ends a command that runs at that moment. A helper that cannot be replaced, for example because the
+service account is not an administrator, stops the update: the node binary stays as it was, and the report says
+`Update the sudo helper by hand: run install.ps1 -Sudo in an elevated PowerShell`.
+
+Until you update a failed client by hand,
 `claude-rc update --all-nodes` exits with code 1 for that Windows host. The
 `claude-rc update` command still does not run on Windows. See [Command-line client](cli.md).
 
