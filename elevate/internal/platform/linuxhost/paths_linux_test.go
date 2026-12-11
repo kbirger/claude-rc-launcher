@@ -1,4 +1,4 @@
-package main
+package linuxhost
 
 import (
 	"io/fs"
@@ -17,7 +17,7 @@ const (
 )
 
 // diskRule is the path rule on the files of the machine that runs the test.
-var diskRule = posixPathRule{files: linuxFileSystem{}}
+var diskRule = PosixPathRule{Files: LinuxFileSystem{}}
 
 func TestRootOnlyAcceptsRootPath(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}

@@ -33,10 +33,11 @@ linters:
       ignore-names: []
       ignore-decls: []
     # Only the wiring files and the tests build the parts that reach the machine. depguard checks import paths only,
-    # so forbidigo checks the names of these types.
+    # so forbidigo checks the names of these types. The Linux types are in internal/platform/linuxhost, so the pattern
+    # matches them both inside that package and qualified with its name.
     forbidigo:
       forbid:
-        - pattern: ^(linuxFileSystem|win32FileSystem|syslogAudit|eventLogAudit|jobObjectLauncher)$
+        - pattern: ^((linuxhost\.)?(LinuxFileSystem|SyslogAudit)|win32FileSystem|eventLogAudit|jobObjectLauncher)$
           msg: only wiring_linux.go, wiring_windows.go and the tests build a part that reaches the machine
   exclusions:
     rules:

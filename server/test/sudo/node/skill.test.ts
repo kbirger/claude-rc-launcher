@@ -63,14 +63,14 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
     [CLI, '"claude-rc-elevate gave an answer that is not a request"'],
   ],
   "claude-rc-elevate: program not found: <name>": [
-    ["elevate/main.go", '"claude-rc-elevate: "'],
-    ["elevate/request_linux.go", '"program not found: %s"'],
+    ["elevate/internal/cli/cli.go", '"claude-rc-elevate: "'],
+    ["elevate/internal/platform/linuxhost/request_linux.go", '"program not found: %s"'],
   ],
   "claude-rc-elevate: program: <path> can be written by a user other than root (...)": [
-    ["elevate/paths_linux.go", "can be written by a user other than root ("],
+    ["elevate/internal/platform/linuxhost/paths_linux.go", "can be written by a user other than root ("],
   ],
   "claude-rc-elevate: the command is too long: ...": [
-    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/internal/cli/cli.go", '"claude-rc-elevate: "'],
     ["elevate/internal/request/canonical.go", '"the command is too long: '],
   ],
   "cannot read the script <file>: ...": [
@@ -80,11 +80,11 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
     [CLI, "is empty`"],
   ],
   "claude-rc-elevate: config: ...": [
-    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/internal/cli/cli.go", '"claude-rc-elevate: "'],
     ["elevate/internal/config/config.go", '"config: %w"'],
   ],
   "claude-rc-elevate: ticket: ...": [
-    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/internal/cli/cli.go", '"claude-rc-elevate: "'],
     ["elevate/internal/ticket/ticket.go", '"ticket: "'],
   ],
   "sudo: a password is required": [],
@@ -123,7 +123,7 @@ const WINDOWS_MESSAGE_SOURCES: Record<string, [string, string][]> = {
     [HUB, '"the instance stopped sudo requests"'],
   ],
   "claude-rc-elevate: program not found: <name>": [
-    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/internal/cli/cli.go", '"claude-rc-elevate: "'],
     ["elevate/cmdline_windows.go", '"program not found: %s"'],
   ],
   "claude-rc-elevate: a batch file cannot run directly: name cmd.exe and pass the file with /c": [
@@ -133,7 +133,7 @@ const WINDOWS_MESSAGE_SOURCES: Record<string, [string, string][]> = {
     ["elevate/cmdline_windows.go", '"only .exe programs can run: %s"'],
   ],
   "claude-rc-elevate: the command is too long: ...": [
-    ["elevate/main.go", '"claude-rc-elevate: "'],
+    ["elevate/internal/cli/cli.go", '"claude-rc-elevate: "'],
     ["elevate/internal/request/canonical.go", '"the command is too long: '],
   ],
   "ticket: ...": [["elevate/internal/ticket/ticket.go", '"ticket: "']],

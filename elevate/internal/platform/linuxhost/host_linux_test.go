@@ -1,4 +1,4 @@
-package main
+package linuxhost
 
 import (
 	"bytes"
@@ -63,8 +63,8 @@ func (info fakeFileInfo) ModTime() time.Time { return time.Time{} }
 func (info fakeFileInfo) IsDir() bool        { return info.mode.IsDir() }
 func (info fakeFileInfo) Sys() any           { return nil }
 
-func fakeRule(tree map[string]fileInfo) posixPathRule {
-	return posixPathRule{files: fakeLinuxFiles{tree: tree}}
+func fakeRule(tree map[string]fileInfo) PosixPathRule {
+	return PosixPathRule{Files: fakeLinuxFiles{tree: tree}}
 }
 
 // hostTree has a root-only program /usr/bin/tool, the root folder, and a folder /opt that its group can write.
@@ -86,21 +86,21 @@ func currentUser(t *testing.T) *user.User {
 }
 
 // testHost is a host on hostTree whose only run-as user is "svc", the user that runs the test. It records each launch.
-func testHost(t *testing.T, launches *[]linuxLaunch) linuxExecHost {
+func testHost(t *testing.T, launches *[]linuxLaunch) LinuxExecHost {
 	t.Helper()
 	self := currentUser(t)
-	return linuxExecHost{
-		rule: fakeRule(hostTree()),
-		lookupUser: func(name string) (*user.User, error) {
+	return LinuxExecHost{
+		Rule: fakeRule(hostTree()),
+		LookupUser: func(name string) (*user.User, error) {
 			if name == "svc" {
 				return self, nil
 			}
 			return nil, user.UnknownUserError(name)
 		},
-		shell: func(string) string { return "/bin/zsh" },
+		Shell: func(string) string { return "/bin/zsh" },
 		term:  "xterm",
 		path:  "/usr/bin:/bin",
-		exec: func(launch linuxLaunch) error {
+		Exec: func(launch linuxLaunch) error {
 			*launches = append(*launches, launch)
 			return errors.New("exec ended")
 		},
@@ -184,19 +184,19 @@ func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
 	cfg.RunAs = []string{"svc"}
 	var launches []linuxLaunch
 	audit := &fakeSyslog{}
-	mode := linuxRunMode{
-		paths:   config.Paths{Config: writeTestConfig(t, cfg), Used: t.TempDir()},
-		host:    testHost(t, &launches),
-		audit:   audit,
-		geteuid: func() int { return 0 },
-		getenv:  environment{"SUDO_USER": "bob", "SUDO_UID": "1000", "TERM": "vt100"}.get,
-		lookupCaller: func(name string) (*user.User, error) {
+	mode := RunMode{
+		Paths:   config.Paths{Config: writeTestConfig(t, cfg), Used: t.TempDir()},
+		Host:    testHost(t, &launches),
+		Audit:   audit,
+		Geteuid: func() int { return 0 },
+		Getenv:  environment{"SUDO_USER": "bob", "SUDO_UID": "1000", "TERM": "vt100"}.get,
+		LookupCaller: func(name string) (*user.User, error) {
 			return &user.User{Username: name, Uid: "1000"}, nil
 		},
-		now: time.Now,
+		Now: time.Now,
 	}
 	var stderr bytes.Buffer
-	if code := mode.command([]string{ticket.Token(t)}, nil, &stderr); code != 1 {
+	if code := mode.Command([]string{ticket.Token(t)}, nil, &stderr); code != 1 {
 		t.Fatalf("code %d", code)
 	}
 	if stderr.String() != "claude-rc-elevate: exec ended\n" {
@@ -211,13 +211,13 @@ func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
 }
 
 func TestLinuxRunModeNeedsRoot(t *testing.T) {
-	mode := linuxRunMode{geteuid: func() int { return 1000 }}
+	mode := RunMode{Geteuid: func() int { return 1000 }}
 	var stderr bytes.Buffer
-	if code := mode.command([]string{"x.y.z"}, nil, &stderr); code != 1 ||
+	if code := mode.Command([]string{"x.y.z"}, nil, &stderr); code != 1 ||
 		!strings.Contains(stderr.String(), "must run through sudo") {
 		t.Fatalf("code %d, stderr %q", code, stderr.String())
 	}
-	if code := mode.command(nil, nil, &stderr); code != 2 {
+	if code := mode.Command(nil, nil, &stderr); code != 2 {
 		t.Fatalf("no token: code %d", code)
 	}
 }

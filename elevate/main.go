@@ -18,6 +18,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/claude-rc-launcher/elevate/internal/cli"
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
@@ -25,12 +26,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const (
-	usage = "usage: claude-rc-elevate request [--runas <user>] [--expires <seconds>] -- <argv...>\n" +
-		"       claude-rc-elevate run <token>\n"
-
-	defaultExpires = 300
-)
+const defaultExpires = 300
 
 // mode is one mode of the helper: it gets the arguments after the mode name and returns the exit code.
 type mode func(args []string, stdout, stderr io.Writer) int
@@ -52,7 +48,7 @@ func main() {
 
 func (application app) cli(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprint(stderr, usage) // nothing more to do when stderr fails
+		_, _ = fmt.Fprint(stderr, cli.Usage) // nothing more to do when stderr fails
 		return 2
 	}
 	switch args[0] {
@@ -65,13 +61,8 @@ func (application app) cli(args []string, stdout, stderr io.Writer) int {
 	if run, ok := application.modes[args[0]]; ok {
 		return run(args[1:], stdout, stderr)
 	}
-	_, _ = fmt.Fprint(stderr, usage) // nothing more to do when stderr fails
+	_, _ = fmt.Fprint(stderr, cli.Usage) // nothing more to do when stderr fails
 	return 2
-}
-
-func fail(stderr io.Writer, format string, values ...any) int {
-	_, _ = fmt.Fprintf(stderr, "claude-rc-elevate: "+format+"\n", values...) // the exit code still reports the failure
-	return 1
 }
 
 // parseRequestArgs reads the options of request mode. It returns the text to print and false when they are wrong.
@@ -83,14 +74,14 @@ func parseRequestArgs(args []string) (request.Args, string, bool) {
 			break
 		}
 		if index+1 >= len(args) {
-			return opts, usage, false
+			return opts, cli.Usage, false
 		}
 		if text, ok := setRequestOption(&opts, args[index], args[index+1]); !ok {
 			return opts, text, false
 		}
 	}
 	if len(opts.Argv) == 0 {
-		return opts, usage, false
+		return opts, cli.Usage, false
 	}
 	return opts, "", true
 }
@@ -101,7 +92,7 @@ func setRequestOption(opts *request.Args, name, value string) (string, bool) {
 	switch name {
 	case "--runas":
 		if value == "" {
-			return usage, false
+			return cli.Usage, false
 		}
 		opts.Runas = value
 	case "--expires":
@@ -111,7 +102,7 @@ func setRequestOption(opts *request.Args, name, value string) (string, bool) {
 		}
 		opts.Expires = seconds
 	default:
-		return usage, false
+		return cli.Usage, false
 	}
 	return "", true
 }
@@ -136,15 +127,15 @@ func (application app) requestMode(args []string, stdout, stderr io.Writer) int 
 	}
 	cfg, err := config.LoadConfig(application.paths.Config)
 	if err != nil {
-		return fail(stderr, "%v", err)
+		return cli.Fail(stderr, "%v", err)
 	}
 	var rnd [16]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		return fail(stderr, "cannot make a random number: %v", err)
+		return cli.Fail(stderr, "cannot make a random number: %v", err)
 	}
 	request, err := application.buildRequest(cfg, opts, base64.RawURLEncoding.EncodeToString(rnd[:]))
 	if err != nil {
-		return fail(stderr, "%v", err)
+		return cli.Fail(stderr, "%v", err)
 	}
 	_, _ = fmt.Fprintln(stdout, base64.RawURLEncoding.EncodeToString(request)) // the caller sees an empty answer as a failure
 	return 0

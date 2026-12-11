@@ -1,4 +1,4 @@
-package main
+package linuxhost
 
 import (
 	"fmt"
@@ -13,8 +13,8 @@ import (
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
-// buildRequest returns the canonical version 1 request for opts.
-func buildRequest(cfg config.Config, opts request.Args, rnd string) ([]byte, error) {
+// BuildRequest returns the canonical version 1 request for opts.
+func BuildRequest(cfg config.Config, opts request.Args, rnd string) ([]byte, error) {
 	runas := opts.Runas
 	if runas == "" {
 		runas = "root"

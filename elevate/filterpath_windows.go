@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/claude-rc-launcher/elevate/internal/cli"
 )
 
 // pathFilter is the "filter-path" mode.
@@ -33,7 +35,7 @@ func (filter pathFilter) mode(args []string, stdout, stderr io.Writer) int {
 		kept = append(kept, folder)
 	}
 	if len(kept) == 0 {
-		return fail(stderr, "no folder of the list passes the path rule")
+		return cli.Fail(stderr, "no folder of the list passes the path rule")
 	}
 	_, _ = fmt.Fprintln(stdout, strings.Join(kept, ";")) // the caller sees an empty answer as a failure
 	return 0

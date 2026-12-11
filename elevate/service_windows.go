@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/claude-rc-launcher/elevate/internal/approval"
+	"github.com/claude-rc-launcher/elevate/internal/cli"
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/ticket"
@@ -35,10 +36,10 @@ type elevateServer struct {
 // Ctrl+C.
 func (server elevateServer) mode(args []string, _, stderr io.Writer) int {
 	if len(args) != 0 {
-		return fail(stderr, "%s", usage)
+		return cli.Fail(stderr, "%s", cli.Usage)
 	}
 	if err := server.runService(); err != nil {
-		return fail(stderr, "serve: %v", err)
+		return cli.Fail(stderr, "serve: %v", err)
 	}
 	return 0
 }
