@@ -73,7 +73,7 @@ export function instanceAction(method: "pause" | "resume" | "restart"): Route {
 /** The defaults are what a start that names no settings gets: the operator list claude_rc_args decides them. */
 export const instanceSettings: Route = async (context) =>
   context.json({
-    ...settingsHelpFor(await context.var.instanceSshUsable(), HostPlatform.current().name === "linux"),
+    ...settingsHelpFor(await context.var.instanceSshUsable(), HostPlatform.current().sudoRequests),
     defaults: settingsFromArgs(context.var.instanceCfg.claudeRcArgs),
   });
 

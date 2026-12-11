@@ -34,6 +34,12 @@ describe("sudoRequests", () => {
       "A session can ask to run one command as root with claude-rc sudo. The owner approves each command on the authentik page.",
     );
   });
+  test("the limits name the Windows elevate service, not Linux only", () => {
+    const entry = defined(SETTINGS_HELP.settings.find((setting) => setting.key === "sudoRequests"));
+    expect(entry.limits).toContain(
+      "This needs a Linux node, or a Windows node with the elevate service (install.ps1 -Sudo).",
+    );
+  });
   test("a node that cannot do sudo leaves the setting out, and the SSH setting stays", () => {
     const keys = settingsHelpFor(true, false).settings.map((setting) => setting.key);
     expect(keys).toEqual(["createSession", "spawnMode", "sshRequests"]);
