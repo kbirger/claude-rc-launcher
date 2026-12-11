@@ -100,20 +100,25 @@ func checkProg(prog string) error {
 
 // isWindowsAbs accepts a path such as C:\Windows\System32: a drive letter, a colon, a backslash, no forward slash and
 // no "." or ".." part. Device paths (\\?\, \\.\) and shares (\\server\share) are refused.
-func isWindowsAbs(p string) bool {
-	if len(p) < 3 || p[1] != ':' || p[2] != '\\' || strings.Contains(p, "/") {
+func isWindowsAbs(path string) bool {
+	if !hasDriveRoot(path) || strings.Contains(path, "/") {
 		return false
 	}
-	drive := p[0] | 0x20 // lower case
-	if drive < 'a' || drive > 'z' {
-		return false
-	}
-	for _, part := range strings.Split(p[3:], `\`) {
+	for _, part := range strings.Split(path[3:], `\`) {
 		if part == "." || part == ".." {
 			return false
 		}
 	}
 	return true
+}
+
+// hasDriveRoot reports whether path starts with a drive letter, a colon and a backslash.
+func hasDriveRoot(path string) bool {
+	if len(path) < 3 || path[1] != ':' || path[2] != '\\' {
+		return false
+	}
+	drive := path[0] | 0x20 // lower case
+	return drive >= 'a' && drive <= 'z'
 }
 
 // cmdlineStartsWith reports whether the first token of cmdline is prog, quoted as the C runtime rules quote a path.

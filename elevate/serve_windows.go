@@ -68,12 +68,18 @@ func securityAttributes(sddl string) (*windows.SecurityAttributes, error) {
 // returns goes to the client as one line {"error": text}. ready, when not nil, is called once the first pipe
 // instance exists, so a client can connect.
 func serve(ctx context.Context, cfg Config, handle func(conn *pipeConn, line []byte) error, ready func()) error {
-	return serveOn(ctx, pipeName, pipeSDDL(cfg.Accounts), handle, ready)
+	return serveOn(ctx, pipeAddress{name: pipeName, sddl: pipeSDDL(cfg.Accounts)}, handle, ready)
+}
+
+// pipeAddress is a pipe name and the access list (in SDDL) of its instances.
+type pipeAddress struct {
+	name string
+	sddl string
 }
 
 // serveOn is serve on any pipe name and access list. It fails at once when another process holds the name.
-func serveOn(ctx context.Context, name, sddl string, handle func(*pipeConn, []byte) error, ready func()) error {
-	sa, err := securityAttributes(sddl)
+func serveOn(ctx context.Context, address pipeAddress, handle func(*pipeConn, []byte) error, ready func()) error {
+	sa, err := securityAttributes(address.sddl)
 	if err != nil {
 		return fmt.Errorf(serveError, err)
 	}
@@ -81,11 +87,11 @@ func serveOn(ctx context.Context, name, sddl string, handle func(*pipeConn, []by
 	if err != nil {
 		return fmt.Errorf(serveError, err)
 	}
-	defer windows.CloseHandle(stop)
-	server := &pipeServer{name: name, sa: sa, stop: stop, slots: make(chan struct{}, maxConnections), handle: handle}
+	defer closeHandle(stop)
+	server := &pipeServer{name: address.name, sa: sa, stop: stop, slots: make(chan struct{}, maxConnections), handle: handle}
 	first, err := server.instance(true)
 	if err != nil {
-		return fmt.Errorf("serve: %s: %w", name, err)
+		return fmt.Errorf("serve: %s: %w", address.name, err)
 	}
 	if ready != nil {
 		ready()

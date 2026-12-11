@@ -1,0 +1,57 @@
+# The limits of the TypeScript lint (eslint.config.js), for the Go helper.
+version: "2"
+
+linters:
+  enable:
+    - cyclop
+    - dupl
+    - errcheck
+    - forbidigo
+    - funlen
+    - nolintlint
+    - revive
+    - varnamelen
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    cyclop:
+      max-complexity: 7
+    funlen:
+      lines: 60
+      statements: -1
+    revive:
+      rules:
+        - name: argument-limit
+          arguments: [4]
+    varnamelen:
+      min-name-length: 2
+      max-distance: 1
+      check-receiver: true
+      check-return: true
+      check-type-param: true
+      ignore-names: []
+      ignore-decls: []
+    # Only the wiring files and the tests build the parts that reach the machine. depguard checks import paths only,
+    # so forbidigo checks the names of these types.
+    forbidigo:
+      forbid:
+        - pattern: ^(linuxFileSystem|win32FileSystem|syslogAudit|eventLogAudit|jobObjectLauncher)$
+          msg: only wiring_linux.go, wiring_windows.go and the tests build a part that reaches the machine
+  exclusions:
+    rules:
+      # Tests have a complexity limit of 10 and no length limit, like the tests of eslint.config.js.
+      - path: _test\.go$
+        linters: [cyclop]
+        text: "is ([89]|10), max is 7"
+      - path: _test\.go$
+        linters: [funlen]
+      - path: (^|/)wiring_(linux|windows)\.go$
+        linters: [forbidigo]
+      - path: _test\.go$
+        linters: [forbidigo]
+
+issues:
+  # No caps: every finding shows, like --max-warnings 0 in the TypeScript lint.
+  max-issues-per-linter: 0
+  max-same-issues: 0

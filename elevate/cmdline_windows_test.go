@@ -21,10 +21,10 @@ func TestJoinCommandLine(t *testing.T) {
 		{"trailing backslash with a space", `C:\x.exe`, []string{`a b\`}, `C:\x.exe "a b\\"`},
 		{"no arguments", `C:\x.exe`, nil, `C:\x.exe`},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := joinCommandLine(c.prog, c.args); got != c.want {
-				t.Fatalf("got %s want %s", got, c.want)
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := joinCommandLine(testCase.prog, testCase.args); got != testCase.want {
+				t.Fatalf("got %s want %s", got, testCase.want)
 			}
 		})
 	}

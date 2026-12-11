@@ -149,35 +149,48 @@ func (rule aclPathRule) check(path string) error {
 		return fmt.Errorf("%s is not an absolute path", path)
 	}
 	full := 1 // how many paths, from path upward, get the check of every write right
-	for depth, p := 0, filepath.Clean(path); ; depth, p = depth+1, filepath.Dir(p) {
-		info, err := rule.files.readACL(p)
+	for depth, current := 0, filepath.Clean(path); ; depth, current = depth+1, filepath.Dir(current) {
+		info, err := rule.files.readACL(current)
 		if err != nil {
 			return err
 		}
-		if depth == 0 && !info.Folder {
-			full = 2
+		if depth == 0 {
+			full = fullCheckDepth(info)
 		}
-		rights := uint32(replaceRights)
-		if depth < full {
-			rights = writeRights
-		}
-		if err := checkOne(p, info, rights); err != nil {
+		if err := checkOne(current, info, rightsAt(depth, full)); err != nil {
 			return err
 		}
-		if filepath.Dir(p) == p {
+		if filepath.Dir(current) == current {
 			return nil
 		}
 	}
 }
 
+// fullCheckDepth is how many paths, from the checked path upward, get the check of every write right: the path
+// alone when it is a folder, and the path and its folder when it is a file.
+func fullCheckDepth(info aclInfo) int {
+	if info.Folder {
+		return 1
+	}
+	return 2
+}
+
+// rightsAt gives the rights that count at depth: every write right below full, and only replaceRights above.
+func rightsAt(depth, full int) uint32 {
+	if depth < full {
+		return writeRights
+	}
+	return replaceRights
+}
+
 // checkOne applies the rule to one path: an admin owner, and no right in rights for another account.
-func checkOne(p string, info aclInfo, rights uint32) error {
+func checkOne(path string, info aclInfo, rights uint32) error {
 	if !isAdminSid(info.Owner) {
-		return fmt.Errorf("%s is owned by %s, not SYSTEM, Administrators or TrustedInstaller", p, info.Owner)
+		return fmt.Errorf("%s is owned by %s, not SYSTEM, Administrators or TrustedInstaller", path, info.Owner)
 	}
 	for _, entry := range info.Grants {
 		if entry.Mask&rights != 0 && !isAdminSid(entry.SID) {
-			return fmt.Errorf("%s can be written by %s", p, entry.SID)
+			return fmt.Errorf("%s can be written by %s", path, entry.SID)
 		}
 	}
 	return nil
@@ -204,18 +217,9 @@ func summarize(owner string, entries []aclEntry) (aclInfo, error) {
 
 // readACL reads the owner and the access list of a path.
 func (win32FileSystem) readACL(path string) (aclInfo, error) {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	owner, dacl, err := securityOf(path)
 	if err != nil {
-		return aclInfo{}, fmt.Errorf(pathError, path, err)
-	}
-	owner, _, err := sd.Owner()
-	if err != nil || owner == nil {
-		return aclInfo{}, fmt.Errorf("%s: cannot read the owner", path)
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil || dacl == nil {
-		return aclInfo{}, fmt.Errorf("%s has no access list, so any account may change it", path)
+		return aclInfo{}, err
 	}
 	entries, err := aclEntries(dacl)
 	if err != nil {
@@ -230,6 +234,24 @@ func (win32FileSystem) readACL(path string) (aclInfo, error) {
 		return aclInfo{}, fmt.Errorf(pathError, path, err)
 	}
 	return info, nil
+}
+
+// securityOf reads the owner and the access list of path. It refuses a path with no access list.
+func securityOf(path string) (*windows.SID, *windows.ACL, error) {
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return nil, nil, fmt.Errorf(pathError, path, err)
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil || owner == nil {
+		return nil, nil, fmt.Errorf("%s: cannot read the owner", path)
+	}
+	dacl, _, err := descriptor.DACL()
+	if err != nil || dacl == nil {
+		return nil, nil, fmt.Errorf("%s has no access list, so any account may change it", path)
+	}
+	return owner, dacl, nil
 }
 
 func isFolder(path string) (bool, error) {
@@ -274,7 +296,7 @@ func (win32FileSystem) finalPath(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf(pathError, path, err)
 	}
-	defer windows.CloseHandle(handle)
+	defer closeHandle(handle)
 	final, err := finalName(handle)
 	if err != nil {
 		return "", fmt.Errorf(pathError, path, err)
@@ -289,14 +311,14 @@ func (win32FileSystem) finalPath(path string) (string, error) {
 func finalName(handle windows.Handle) (string, error) {
 	buf := make([]uint16, windows.MAX_PATH)
 	for {
-		n, err := windows.GetFinalPathNameByHandle(handle, &buf[0], uint32(len(buf)), 0)
+		length, err := windows.GetFinalPathNameByHandle(handle, &buf[0], uint32(len(buf)), 0)
 		if err != nil {
 			return "", err
 		}
-		if int(n) < len(buf) {
-			return windows.UTF16ToString(buf[:n]), nil
+		if int(length) < len(buf) {
+			return windows.UTF16ToString(buf[:length]), nil
 		}
-		buf = make([]uint16, n+1)
+		buf = make([]uint16, length+1)
 	}
 }
 

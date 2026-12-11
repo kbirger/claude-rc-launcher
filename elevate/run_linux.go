@@ -77,19 +77,10 @@ type creds struct {
 // program and folder that checkRequestPaths returned. The process runs prog but gets request.Argv as its arguments,
 // so argv[0] stays the path that the owner approved. It returns only on failure.
 func startApproved(launch linuxLaunch) error {
-	req, ids := launch.request, launch.creds
-	if ids.uid != os.Geteuid() {
-		if err := syscall.Setgroups(ids.groups); err != nil {
-			return fmt.Errorf("cannot set groups: %v", err)
-		}
-		if err := syscall.Setgid(ids.gid); err != nil {
-			return fmt.Errorf("cannot set gid: %v", err)
-		}
-		if err := syscall.Setuid(ids.uid); err != nil {
-			return fmt.Errorf("cannot set uid: %v", err)
-		}
-		if os.Getuid() != ids.uid || os.Geteuid() != ids.uid || os.Getgid() != ids.gid || os.Getegid() != ids.gid {
-			return fmt.Errorf("cannot switch to %s", ids.name)
+	req := launch.request
+	if launch.creds.uid != os.Geteuid() {
+		if err := switchUser(launch.creds); err != nil {
+			return err
 		}
 	}
 	if err := os.Chdir(launch.cwd); err != nil {
@@ -103,6 +94,29 @@ func startApproved(launch linuxLaunch) error {
 		return fmt.Errorf("cannot run %s: %v", req.Argv[0], err)
 	}
 	return nil
+}
+
+// switchUser sets the groups, the gid and the uid of ids, in that order, and requires that the real and effective
+// ids of the process are now those of ids.
+func switchUser(ids creds) error {
+	if err := syscall.Setgroups(ids.groups); err != nil {
+		return fmt.Errorf("cannot set groups: %v", err)
+	}
+	if err := syscall.Setgid(ids.gid); err != nil {
+		return fmt.Errorf("cannot set gid: %v", err)
+	}
+	if err := syscall.Setuid(ids.uid); err != nil {
+		return fmt.Errorf("cannot set uid: %v", err)
+	}
+	if !runsAs(ids) {
+		return fmt.Errorf("cannot switch to %s", ids.name)
+	}
+	return nil
+}
+
+// runsAs reports whether the real and effective uid and gid of the process are those of ids.
+func runsAs(ids creds) bool {
+	return os.Getuid() == ids.uid && os.Geteuid() == ids.uid && os.Getgid() == ids.gid && os.Getegid() == ids.gid
 }
 
 // stdinFromNull makes /dev/null the standard input of the process.
@@ -152,14 +166,14 @@ func credentials(target *user.User) (creds, error) {
 
 // lookupShell returns the login shell of name from /etc/passwd, or /bin/sh.
 func lookupShell(name string) string {
-	f, err := os.Open("/etc/passwd")
+	passwd, err := os.Open("/etc/passwd")
 	if err != nil {
 		return "/bin/sh"
 	}
-	defer func() { _ = f.Close() }() // read only: a close error loses nothing
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		fields := strings.Split(sc.Text(), ":")
+	defer func() { _ = passwd.Close() }() // read only: a close error loses nothing
+	scanner := bufio.NewScanner(passwd)
+	for scanner.Scan() {
+		fields := strings.Split(scanner.Text(), ":")
 		if len(fields) == 7 && fields[0] == name && fields[6] != "" {
 			return fields[6]
 		}

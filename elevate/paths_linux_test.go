@@ -19,17 +19,17 @@ var diskRule = posixPathRule{files: linuxFileSystem{}}
 
 func TestRootOnlyAcceptsRootPath(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
-	m := map[string]fileInfo{"/": root, "/usr": root, "/usr/bin": root, envProgram: {0, 0o755}}
-	if err := fakeRule(m).check(envProgram); err != nil {
+	tree := map[string]fileInfo{"/": root, "/usr": root, "/usr/bin": root, envProgram: {0, 0o755}}
+	if err := fakeRule(tree).check(envProgram); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestRootOnlyRefusesUserFolder(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
-	m := map[string]fileInfo{"/": root, "/home": root, "/home/u": {1000, fs.ModeDir | 0o755},
+	tree := map[string]fileInfo{"/": root, "/home": root, "/home/u": {1000, fs.ModeDir | 0o755},
 		"/home/u/bin": root, "/home/u/bin/x": {0, 0o755}}
-	err := fakeRule(m).check("/home/u/bin/x")
+	err := fakeRule(tree).check("/home/u/bin/x")
 	if err == nil || !strings.Contains(err.Error(), "/home/u ") || !strings.Contains(err.Error(), "owner uid 1000") {
 		t.Fatalf(gotError, err)
 	}
@@ -37,8 +37,8 @@ func TestRootOnlyRefusesUserFolder(t *testing.T) {
 
 func TestRootOnlyRefusesGroupWritable(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
-	m := map[string]fileInfo{"/": root, "/opt": {0, fs.ModeDir | 0o775}, "/opt/x": {0, 0o755}}
-	err := fakeRule(m).check("/opt/x")
+	tree := map[string]fileInfo{"/": root, "/opt": {0, fs.ModeDir | 0o775}, "/opt/x": {0, 0o755}}
+	err := fakeRule(tree).check("/opt/x")
 	if err == nil || !strings.Contains(err.Error(), "/opt ") || !strings.Contains(err.Error(), "group can write") {
 		t.Fatalf(gotError, err)
 	}
@@ -46,8 +46,8 @@ func TestRootOnlyRefusesGroupWritable(t *testing.T) {
 
 func TestRootOnlyRefusesSticky(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
-	m := map[string]fileInfo{"/": root, "/tmp": {0, fs.ModeDir | fs.ModeSticky | 0o777}, "/tmp/x": {0, 0o755}}
-	err := fakeRule(m).check("/tmp/x")
+	tree := map[string]fileInfo{"/": root, "/tmp": {0, fs.ModeDir | fs.ModeSticky | 0o777}, "/tmp/x": {0, 0o755}}
+	err := fakeRule(tree).check("/tmp/x")
 	if err == nil || !strings.Contains(err.Error(), "/tmp ") || !strings.Contains(err.Error(), "others can write") {
 		t.Fatalf(gotError, err)
 	}

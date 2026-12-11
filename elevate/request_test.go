@@ -30,29 +30,29 @@ func loadVectors(t *testing.T) vectorFile {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var f vectorFile
-	if err := json.Unmarshal(raw, &f); err != nil {
+	var file vectorFile
+	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	return f
+	return file
 }
 
 // check runs the full request path: decode, then validate.
-func check(b []byte, now time.Time) error {
-	r, err := DecodeRequest(b)
+func check(data []byte, now time.Time) error {
+	request, err := DecodeRequest(data)
 	if err != nil {
 		return err
 	}
-	return r.Validate(now)
+	return request.Validate(now)
 }
 
 func TestVectors(t *testing.T) {
-	f := loadVectors(t)
-	now := time.Unix(f.Now, 0)
-	for _, v := range f.Vectors {
-		t.Run(v.Name, func(t *testing.T) {
-			err := check([]byte(v.RequestJSON), now)
-			if v.Valid {
+	file := loadVectors(t)
+	now := time.Unix(file.Now, 0)
+	for _, entry := range file.Vectors {
+		t.Run(entry.Name, func(t *testing.T) {
+			err := check([]byte(entry.RequestJSON), now)
+			if entry.Valid {
 				if err != nil {
 					t.Fatalf("want valid, got %v", err)
 				}
@@ -61,37 +61,37 @@ func TestVectors(t *testing.T) {
 			if err == nil {
 				t.Fatal("want an error, got none")
 			}
-			if !strings.Contains(err.Error(), v.Error) {
-				t.Fatalf("error %q does not contain %q", err, v.Error)
+			if !strings.Contains(err.Error(), entry.Error) {
+				t.Fatalf("error %q does not contain %q", err, entry.Error)
 			}
 		})
 	}
 }
 
 func TestEncodeRoundTrip(t *testing.T) {
-	for _, v := range loadVectors(t).Vectors {
-		if !v.Valid {
+	for _, entry := range loadVectors(t).Vectors {
+		if !entry.Valid {
 			continue
 		}
-		t.Run(v.Name, func(t *testing.T) {
-			r, err := DecodeRequest([]byte(v.RequestJSON))
+		t.Run(entry.Name, func(t *testing.T) {
+			request, err := DecodeRequest([]byte(entry.RequestJSON))
 			if err != nil {
 				t.Fatal(err)
 			}
-			b, err := EncodeRequest(r)
+			data, err := EncodeRequest(request)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(b) != v.RequestJSON {
-				t.Fatalf("got %s want %s", b, v.RequestJSON)
+			if string(data) != entry.RequestJSON {
+				t.Fatalf("got %s want %s", data, entry.RequestJSON)
 			}
 		})
 	}
 }
 
 func TestEncodeTooBig(t *testing.T) {
-	r := Request{V: 1, Argv: []string{"/bin/true", strings.Repeat("a", 5700)}}
-	_, err := EncodeRequest(r)
+	request := Request{V: 1, Argv: []string{"/bin/true", strings.Repeat("a", 5700)}}
+	_, err := EncodeRequest(request)
 	if err == nil || !strings.Contains(err.Error(), "5632") {
 		t.Fatalf("want an error with 5632, got %v", err)
 	}

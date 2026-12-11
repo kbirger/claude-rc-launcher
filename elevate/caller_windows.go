@@ -14,7 +14,7 @@ func callerFromPipe(pipe windows.Handle, accounts []Account) (Caller, error) {
 	if err != nil {
 		return Caller{}, err
 	}
-	defer windows.CloseHandle(process)
+	defer closeHandle(process)
 	return callerFromProcess(process, accounts)
 }
 
@@ -53,7 +53,7 @@ func processSid(process windows.Handle) (*windows.SID, error) {
 	if err := windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); err != nil {
 		return nil, fmt.Errorf("caller: cannot open the client token: %w", err)
 	}
-	defer token.Close()
+	defer func() { _ = token.Close() }() // read only: a close error loses nothing
 	user, err := token.GetTokenUser()
 	if err != nil {
 		return nil, fmt.Errorf("caller: cannot read the client account: %w", err)

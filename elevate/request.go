@@ -108,6 +108,6 @@ func (request Request) auditLine(subject string) string {
 		subject, request.User, request.Runas, cwd, argv, request.Rand)
 }
 
-func isAbs(p string) bool {
-	return strings.HasPrefix(p, "/") && path.IsAbs(p)
+func isAbs(name string) bool {
+	return strings.HasPrefix(name, "/") && path.IsAbs(name)
 }

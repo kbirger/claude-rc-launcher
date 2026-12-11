@@ -141,7 +141,12 @@ func TestLinuxHostRunsWhatItPrepared(t *testing.T) {
 	if len(launches) != 1 {
 		t.Fatalf("launches %d", len(launches))
 	}
-	got := launches[0]
+	expectLaunchOf(t, launches[0], request)
+}
+
+// expectLaunchOf checks that got runs request as the test user "svc", with the environment of testHost.
+func expectLaunchOf(t *testing.T, got linuxLaunch, request Request) {
+	t.Helper()
 	self := currentUser(t)
 	if got.prog != hostTool || got.cwd != "/" || !reflect.DeepEqual(got.request.Argv, request.Argv) {
 		t.Fatalf("launch %+v", got)

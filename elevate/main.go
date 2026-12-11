@@ -55,25 +55,25 @@ func main() {
 
 func (application app) cli(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage) // nothing more to do when stderr fails
 		return 2
 	}
 	switch args[0] {
 	case "request":
 		return application.requestMode(args[1:], stdout, stderr)
 	case "version", "--version":
-		fmt.Fprintln(stdout, version)
+		_, _ = fmt.Fprintln(stdout, version) // the caller sees an empty answer as a failure
 		return 0
 	}
 	if run, ok := application.modes[args[0]]; ok {
 		return run(args[1:], stdout, stderr)
 	}
-	fmt.Fprint(stderr, usage)
+	_, _ = fmt.Fprint(stderr, usage) // nothing more to do when stderr fails
 	return 2
 }
 
-func fail(stderr io.Writer, format string, a ...any) int {
-	fmt.Fprintf(stderr, "claude-rc-elevate: "+format+"\n", a...)
+func fail(stderr io.Writer, format string, values ...any) int {
+	_, _ = fmt.Fprintf(stderr, "claude-rc-elevate: "+format+"\n", values...) // the exit code still reports the failure
 	return 1
 }
 
@@ -87,15 +87,15 @@ type requestArgs struct {
 // parseRequestArgs reads the options of request mode. It returns the text to print and false when they are wrong.
 func parseRequestArgs(args []string) (requestArgs, string, bool) {
 	opts := requestArgs{expires: defaultExpires}
-	for i := 0; i < len(args); i += 2 {
-		if args[i] == "--" {
-			opts.argv = args[i+1:]
+	for index := 0; index < len(args); index += 2 {
+		if args[index] == "--" {
+			opts.argv = args[index+1:]
 			break
 		}
-		if i+1 >= len(args) {
+		if index+1 >= len(args) {
 			return opts, usage, false
 		}
-		if text, ok := opts.set(args[i], args[i+1]); !ok {
+		if text, ok := opts.set(args[index], args[index+1]); !ok {
 			return opts, text, false
 		}
 	}
@@ -114,15 +114,24 @@ func (opts *requestArgs) set(name, value string) (string, bool) {
 		}
 		opts.runas = value
 	case "--expires":
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 1 || n > maxLifetime {
+		seconds, ok := parseExpires(value)
+		if !ok {
 			return fmt.Sprintf("claude-rc-elevate: --expires must be a number from 1 to %d\n", maxLifetime), false
 		}
-		opts.expires = n
+		opts.expires = seconds
 	default:
 		return usage, false
 	}
 	return "", true
+}
+
+// parseExpires reads the value of --expires: a number of seconds from 1 to maxLifetime.
+func parseExpires(value string) (int, bool) {
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds < 1 || seconds > maxLifetime {
+		return 0, false
+	}
+	return seconds, true
 }
 
 // requestMode prints the request for a command. It needs no rights: the
@@ -142,10 +151,10 @@ func (application app) requestMode(args []string, stdout, stderr io.Writer) int 
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return fail(stderr, "cannot make a random number: %v", err)
 	}
-	b, err := application.buildRequest(cfg, opts, base64.RawURLEncoding.EncodeToString(rnd[:]))
+	request, err := application.buildRequest(cfg, opts, base64.RawURLEncoding.EncodeToString(rnd[:]))
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}
-	fmt.Fprintln(stdout, base64.RawURLEncoding.EncodeToString(b))
+	_, _ = fmt.Fprintln(stdout, base64.RawURLEncoding.EncodeToString(request)) // the caller sees an empty answer as a failure
 	return 0
 }

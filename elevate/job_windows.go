@@ -24,19 +24,27 @@ type jobProcess struct {
 	process windows.Handle
 }
 
-// startInJob starts app with cmdline, unchanged, in cwd with env. The child inherits stdin, stdout and stderr and no
-// other handle. It starts suspended and runs only once it is in a job that ends its whole tree when the job closes.
-func startInJob(app, cmdline, cwd string, env []string, stdin, stdout, stderr windows.Handle) (*jobProcess, error) {
+// childCommand is the command to start: the program, the command line as the client gave it, the working folder and
+// the whole environment.
+type childCommand struct {
+	app, cmdline, cwd string
+	env               []string
+}
+
+// startInJob starts the app of command with its cmdline, unchanged, in its cwd with its env. The child inherits the
+// three handles of stdio (stdin, stdout, stderr) and no other handle. It starts suspended and runs only once it is in
+// a job that ends its whole tree when the job closes.
+func startInJob(command childCommand, stdio [3]windows.Handle) (*jobProcess, error) {
 	job, err := newKillJob()
 	if err != nil {
 		return nil, err
 	}
-	info, err := startSuspended(app, cmdline, cwd, env, [3]windows.Handle{stdin, stdout, stderr})
+	info, err := startSuspended(command, stdio)
 	if err != nil {
 		_ = windows.CloseHandle(job)
 		return nil, err
 	}
-	defer windows.CloseHandle(info.Thread)
+	defer closeHandle(info.Thread)
 	if err := windows.AssignProcessToJobObject(job, info.Process); err != nil {
 		_ = windows.TerminateProcess(info.Process, 1)
 		_ = windows.CloseHandle(info.Process)
@@ -69,7 +77,7 @@ func newKillJob() (windows.Handle, error) {
 }
 
 // startSuspended creates the process. PROC_THREAD_ATTRIBUTE_HANDLE_LIST limits the inherited handles to stdio.
-func startSuspended(app, cmdline, cwd string, env []string, stdio [3]windows.Handle) (*windows.ProcessInformation, error) {
+func startSuspended(command childCommand, stdio [3]windows.Handle) (*windows.ProcessInformation, error) {
 	inherit := uniqueHandles(stdio[:])
 	for _, handle := range inherit {
 		if err := windows.SetHandleInformation(handle, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
@@ -91,7 +99,7 @@ func startSuspended(app, cmdline, cwd string, env []string, stdio [3]windows.Han
 	startup.Flags = windows.STARTF_USESTDHANDLES
 	startup.StdInput, startup.StdOutput, startup.StdErr = stdio[0], stdio[1], stdio[2]
 
-	strs, err := newChildStrings(app, cmdline, cwd, env)
+	strs, err := newChildStrings(command)
 	if err != nil {
 		return nil, fmt.Errorf(startError, err)
 	}
@@ -102,7 +110,7 @@ func startSuspended(app, cmdline, cwd string, env []string, stdio [3]windows.Han
 		&startup.StartupInfo, &info)
 	runtime.KeepAlive(inherit)
 	if err != nil {
-		return nil, fmt.Errorf("start: %s: %w", filepath.Base(app), err)
+		return nil, fmt.Errorf("start: %s: %w", filepath.Base(command.app), err)
 	}
 	return &info, nil
 }
@@ -112,19 +120,19 @@ type childStrings struct {
 	app, cmdline, cwd, env []uint16
 }
 
-func newChildStrings(app, cmdline, cwd string, env []string) (*childStrings, error) {
+func newChildStrings(command childCommand) (*childStrings, error) {
 	strs := &childStrings{}
 	var err error
-	if strs.app, err = windows.UTF16FromString(app); err != nil {
+	if strs.app, err = windows.UTF16FromString(command.app); err != nil {
 		return nil, err
 	}
-	if strs.cmdline, err = windows.UTF16FromString(cmdline); err != nil {
+	if strs.cmdline, err = windows.UTF16FromString(command.cmdline); err != nil {
 		return nil, err
 	}
-	if strs.cwd, err = windows.UTF16FromString(cwd); err != nil {
+	if strs.cwd, err = windows.UTF16FromString(command.cwd); err != nil {
 		return nil, err
 	}
-	strs.env, err = envBlock(env)
+	strs.env, err = envBlock(command.env)
 	return strs, err
 }
 
@@ -157,22 +165,22 @@ func envBlock(env []string) ([]uint16, error) {
 
 // wait waits for the command. If clientGone closes first, it ends the job, and with it the command and every process
 // that the command started. When the command ends on its own, the job closes too, so no process of it stays behind.
-func (p *jobProcess) wait(clientGone <-chan struct{}) (exit uint32, killed bool) {
+func (command *jobProcess) wait(clientGone <-chan struct{}) (exit uint32, killed bool) {
 	exited := make(chan struct{})
 	go func() {
-		_, _ = windows.WaitForSingleObject(p.process, windows.INFINITE) // a failed wait cannot be helped; the job ends below
+		_, _ = windows.WaitForSingleObject(command.process, windows.INFINITE) // a failed wait cannot be helped; the job ends below
 		close(exited)
 	}()
 	select {
 	case <-exited:
 	case <-clientGone:
 		killed = true
-		_ = windows.TerminateJobObject(p.job, 1)
+		_ = windows.TerminateJobObject(command.job, 1)
 		<-exited
 	}
-	_ = windows.GetExitCodeProcess(p.process, &exit) // the process ended, so the code is there
-	_ = windows.CloseHandle(p.job)
-	_ = windows.CloseHandle(p.process)
+	_ = windows.GetExitCodeProcess(command.process, &exit) // the process ended, so the code is there
+	_ = windows.CloseHandle(command.job)
+	_ = windows.CloseHandle(command.process)
 	return exit, killed
 }
 
@@ -202,9 +210,9 @@ func (launcher jobObjectLauncher) start(launch windowsLaunch) (runningCommand, e
 	if err != nil {
 		return nil, err
 	}
-	defer windows.CloseHandle(stdin) // the command holds its own copy
-	process, err := startInJob(launch.prog, launch.request.Cmdline, launch.cwd, env, stdin, launch.output.stdout,
-		launch.output.stderr)
+	defer closeHandle(stdin) // the command holds its own copy
+	command := childCommand{app: launch.prog, cmdline: launch.request.Cmdline, cwd: launch.cwd, env: env}
+	process, err := startInJob(command, [3]windows.Handle{stdin, launch.output.stdout, launch.output.stderr})
 	if err != nil {
 		return nil, err
 	}

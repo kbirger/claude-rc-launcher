@@ -57,21 +57,22 @@ func startCmd(t *testing.T, cmdline string) *jobProcess {
 	t.Helper()
 	nul := nulHandle(t)
 	cmd := filepath.Join(systemDir(t), "cmd.exe")
-	process, err := startInJob(cmd, cmdline, systemDir(t), testEnv(t), nul, nul, nul)
+	process, err := startInJob(childCommand{app: cmd, cmdline: cmdline, cwd: systemDir(t), env: testEnv(t)},
+		[3]windows.Handle{nul, nul, nul})
 	if err != nil {
 		t.Fatalf("startInJob: %v", err)
 	}
 	return process
 }
 
-// jobPids lists the processes in the job of p.
-func jobPids(t *testing.T, p *jobProcess) []uint32 {
+// jobPids lists the processes in the job of process.
+func jobPids(t *testing.T, process *jobProcess) []uint32 {
 	t.Helper()
 	var list struct {
 		assigned, listed uint32
 		ids              [64]uintptr
 	}
-	err := windows.QueryInformationJobObject(p.job, windows.JobObjectBasicProcessIdList,
+	err := windows.QueryInformationJobObject(process.job, windows.JobObjectBasicProcessIdList,
 		uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil)
 	if err != nil {
 		t.Fatalf("job process list: %v", err)
@@ -88,7 +89,7 @@ func running(pid uint32) bool {
 	if err != nil {
 		return false
 	}
-	defer windows.CloseHandle(process)
+	defer func() { _ = windows.CloseHandle(process) }()
 	event, _ := windows.WaitForSingleObject(process, 0)
 	return event == uint32(windows.WAIT_TIMEOUT)
 }
@@ -178,20 +179,21 @@ func TestJobPassesOnlyTheThreeHandles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(marker)
+	defer func() { _ = windows.CloseHandle(marker) }()
 
 	var read, write windows.Handle
 	if err := windows.CreatePipe(&read, &write, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(read)
+	defer func() { _ = windows.CloseHandle(read) }()
 	nul := nulHandle(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmdline := fmt.Sprintf(`%s -test.run=^TestHandleChild$ %s%d`, windows.EscapeArg(exe), childMarkerArg, marker)
-	process, err := startInJob(exe, cmdline, systemDir(t), testEnv(t), nul, write, write)
+	process, err := startInJob(childCommand{app: exe, cmdline: cmdline, cwd: systemDir(t), env: testEnv(t)},
+		[3]windows.Handle{nul, write, write})
 	_ = windows.CloseHandle(write) // the child holds its own copy; the read ends when the child ends
 	if err != nil {
 		t.Fatalf("startInJob: %v", err)

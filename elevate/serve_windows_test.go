@@ -43,11 +43,12 @@ func startServer(t *testing.T, name string, handle func(*pipeConn, []byte) error
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveOn(ctx, name, ownerOnly(t), handle, nil) }()
+	go func() { done <- serveOn(ctx, pipeAddress{name: name, sddl: ownerOnly(t)}, handle, nil) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case <-done:
+		case err := <-done:
+			t.Logf("serveOn ended: %v", err)
 		case <-time.After(10 * time.Second):
 			t.Error("serveOn did not stop")
 		}
@@ -143,7 +144,7 @@ func TestServeRefusesANameThatIsHeld(t *testing.T) {
 	startServer(t, name, func(*pipeConn, []byte) error { return nil })
 	mustDial(t, name) // the first server listens
 	readyCalled := false
-	err := serveOn(context.Background(), name, ownerOnly(t), func(*pipeConn, []byte) error { return nil },
+	err := serveOn(context.Background(), pipeAddress{name: name, sddl: ownerOnly(t)}, func(*pipeConn, []byte) error { return nil },
 		func() { readyCalled = true })
 	if err == nil || !strings.HasPrefix(err.Error(), "serve: ") {
 		t.Fatalf(errIs, err)
@@ -161,7 +162,7 @@ func TestServeCallsReadyOnceThePipeExists(t *testing.T) {
 	ready := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- serveOn(ctx, name, ownerOnly(t), func(*pipeConn, []byte) error { return nil }, func() { close(ready) })
+		done <- serveOn(ctx, pipeAddress{name: name, sddl: ownerOnly(t)}, func(*pipeConn, []byte) error { return nil }, func() { close(ready) })
 	}()
 	select {
 	case <-ready:
@@ -174,7 +175,7 @@ func TestServeCallsReadyOnceThePipeExists(t *testing.T) {
 	}
 	_ = windows.CloseHandle(client)
 	cancel()
-	<-done
+	t.Logf("serveOn ended: %v", <-done)
 }
 
 func TestWaitReadyGivesTheErrorOfAFailedStart(t *testing.T) {
@@ -253,7 +254,9 @@ func TestServeStopsWhenTheContextEnds(t *testing.T) {
 	name := testPipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveOn(ctx, name, ownerOnly(t), func(*pipeConn, []byte) error { return nil }, nil) }()
+	go func() {
+		done <- serveOn(ctx, pipeAddress{name: name, sddl: ownerOnly(t)}, func(*pipeConn, []byte) error { return nil }, nil)
+	}()
 	mustDial(t, name)
 	cancel()
 	select {
@@ -292,7 +295,7 @@ func TestAClientAccountCannotAddAnInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first instance: %v", err)
 	}
-	defer windows.CloseHandle(first)
+	defer func() { _ = windows.CloseHandle(first) }()
 
 	second, err := windows.CreateNamedPipe(name16, windows.PIPE_ACCESS_DUPLEX, mode, maxConnections, 4096, 4096, 0, nil)
 	if err == nil {

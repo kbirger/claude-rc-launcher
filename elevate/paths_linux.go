@@ -25,39 +25,67 @@ func (rule posixPathRule) check(path string) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("%s is not an absolute path", path)
 	}
-	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
-		fi, err := rule.files.lstat(p)
+	for current := filepath.Clean(path); ; current = filepath.Dir(current) {
+		info, err := rule.files.lstat(current)
 		if err != nil {
 			return err
 		}
-		reason := ""
-		switch {
-		case fi.uid != 0:
-			reason = fmt.Sprintf("owner uid %d", fi.uid)
-		case fi.mode.Perm()&0o002 != 0:
-			reason = "others can write"
-		case fi.mode.Perm()&0o020 != 0:
-			reason = "group can write"
+		if reason := notRootOnly(info); reason != "" {
+			return fmt.Errorf("%s can be written by a user other than root (%s)", current, reason)
 		}
-		if reason != "" {
-			return fmt.Errorf("%s can be written by a user other than root (%s)", p, reason)
-		}
-		if p == "/" {
+		if current == "/" {
 			return nil
 		}
 	}
 }
 
+// notRootOnly gives the reason why a user other than root can write the path of info, or "" when only root can.
+func notRootOnly(info fileInfo) string {
+	switch {
+	case info.uid != 0:
+		return fmt.Sprintf("owner uid %d", info.uid)
+	case info.mode.Perm()&0o002 != 0:
+		return "others can write"
+	case info.mode.Perm()&0o020 != 0:
+		return "group can write"
+	}
+	return ""
+}
+
 // checkRequestFiles is check 9 of the design: the program is an executable file and the folder is a folder on this
 // node. It has no effects, and its error texts are those of the ticket checks.
 func (rule posixPathRule) checkRequestFiles(req Request) error {
-	if fi, err := rule.files.stat(req.Argv[0]); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+	if info, err := rule.files.stat(req.Argv[0]); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return refuse("argv[0] is not an executable file")
 	}
-	if fi, err := rule.files.stat(req.Cwd); err != nil || !fi.IsDir() {
+	if info, err := rule.files.stat(req.Cwd); err != nil || !info.IsDir() {
 		return refuse("cwd is not a folder")
 	}
 	return nil
+}
+
+// checkProgramArg requires a program in argv, named by an absolute path.
+func checkProgramArg(argv []string) error {
+	if len(argv) == 0 {
+		return fmt.Errorf("program: argv is empty")
+	}
+	if !filepath.IsAbs(argv[0]) {
+		return fmt.Errorf("program: %q is not an absolute path", argv[0])
+	}
+	return nil
+}
+
+// resolveRootOnly resolves every link of path and requires the result to be reachable only through paths that root
+// alone can write.
+func (rule posixPathRule) resolveRootOnly(path string) (string, error) {
+	resolved, err := rule.files.evalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	if err := rule.check(resolved); err != nil {
+		return "", err
+	}
+	return resolved, nil
 }
 
 // checkRequestPaths resolves the program and the working folder of the request, with every link resolved, and
@@ -65,27 +93,18 @@ func (rule posixPathRule) checkRequestFiles(req Request) error {
 // caller must run the resolved program and change to the resolved folder, not the paths of the request: a link in a
 // folder that a user can write could point to another target by the time of the exec.
 func (rule posixPathRule) checkRequestPaths(req Request) (prog, cwd string, err error) {
-	if len(req.Argv) == 0 || !filepath.IsAbs(req.Argv[0]) {
-		if len(req.Argv) == 0 {
-			return "", "", fmt.Errorf("program: argv is empty")
-		}
-		return "", "", fmt.Errorf("program: %q is not an absolute path", req.Argv[0])
+	if err := checkProgramArg(req.Argv); err != nil {
+		return "", "", err
 	}
 	if err := rule.checkRequestFiles(req); err != nil {
 		return "", "", err
 	}
-	prog, err = rule.files.evalSymlinks(req.Argv[0])
+	prog, err = rule.resolveRootOnly(req.Argv[0])
 	if err != nil {
 		return "", "", fmt.Errorf("program: %v", err)
 	}
-	if err := rule.check(prog); err != nil {
-		return "", "", fmt.Errorf("program: %v", err)
-	}
-	cwd, err = rule.files.evalSymlinks(req.Cwd)
+	cwd, err = rule.resolveRootOnly(req.Cwd)
 	if err != nil {
-		return "", "", fmt.Errorf("folder: %v", err)
-	}
-	if err := rule.check(cwd); err != nil {
 		return "", "", fmt.Errorf("folder: %v", err)
 	}
 	return prog, cwd, nil

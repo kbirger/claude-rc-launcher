@@ -61,18 +61,26 @@ func resolveProgram(name, path string) (string, error) {
 		}
 		return "", notFound
 	}
-	for _, dir := range strings.Split(path, ":") {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		if p := filepath.Join(dir, name); isExecutable(p) {
-			return p, nil
-		}
+	if found := searchPath(name, path); found != "" {
+		return found, nil
 	}
 	return "", notFound
 }
 
-func isExecutable(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+// searchPath gives the first executable file name in the absolute folders of path, or "" when there is none.
+func searchPath(name, path string) string {
+	for _, dir := range strings.Split(path, ":") {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if candidate := filepath.Join(dir, name); isExecutable(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }

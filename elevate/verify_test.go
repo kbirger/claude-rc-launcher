@@ -10,12 +10,12 @@ import (
 
 func TestVerifyTokenReturnsNonce(t *testing.T) {
 	key := newKey(t)
-	c := newCase(t, key)
-	want, err := EncodeRequest(c.req)
+	ticket := newCase(t, key)
+	want, err := EncodeRequest(ticket.req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	verified, err := verifyToken(c.token(t), testConfig(t, key), testNow)
+	verified, err := verifyToken(ticket.token(t), testConfig(t, key), testNow)
 	if err != nil {
 		t.Fatalf("verifyToken: %v", err)
 	}
@@ -32,9 +32,9 @@ func TestVerifyTokenReturnsNonce(t *testing.T) {
 
 func TestVerifyTokenRefusesAStranger(t *testing.T) {
 	key := newKey(t)
-	c := newCase(t, key)
-	c.claims["sub"] = "mallory"
-	_, err := verifyToken(c.token(t), testConfig(t, key), testNow)
+	ticket := newCase(t, key)
+	ticket.claims["sub"] = "mallory"
+	_, err := verifyToken(ticket.token(t), testConfig(t, key), testNow)
 	if err == nil || !strings.Contains(err.Error(), "ticket: subject is not an approver") {
 		t.Fatalf("want the approver error, got %v", err)
 	}
@@ -42,9 +42,9 @@ func TestVerifyTokenRefusesAStranger(t *testing.T) {
 
 func TestVerifyTokenNeedsIat(t *testing.T) {
 	key := newKey(t)
-	c := newCase(t, key)
-	delete(c.claims, "iat")
-	_, err := verifyToken(c.token(t), testConfig(t, key), testNow)
+	ticket := newCase(t, key)
+	delete(ticket.claims, "iat")
+	_, err := verifyToken(ticket.token(t), testConfig(t, key), testNow)
 	if err == nil || !strings.Contains(err.Error(), "ticket: token has no iat") {
 		t.Fatalf("want the iat error, got %v", err)
 	}

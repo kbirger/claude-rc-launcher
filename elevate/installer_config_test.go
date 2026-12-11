@@ -20,7 +20,13 @@ func TestLoadConfigOfTheInstaller(t *testing.T) {
 	if want == "" {
 		t.Fatal("ELEVATE_EXPECT_NODE is not set")
 	}
-	if cfg.Node != want || len(cfg.Keys) != 1 || cfg.Keys[0].Kty != "EC" || cfg.Keys[0].Crv != "P-256" {
+	expectInstallerConfig(t, cfg, want)
+}
+
+// expectInstallerConfig checks the shape of the config that the installer writes for the node wantNode.
+func expectInstallerConfig(t *testing.T, cfg Config, wantNode string) {
+	t.Helper()
+	if cfg.Node != wantNode || len(cfg.Keys) != 1 || cfg.Keys[0].Kty != "EC" || cfg.Keys[0].Crv != "P-256" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 	if len(cfg.RunAs) != 2 || len(cfg.Approvers) != 1 || cfg.Path == "" {

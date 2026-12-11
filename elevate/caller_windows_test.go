@@ -71,12 +71,12 @@ func TestCallerFromPipeRefusesAnAccountThatIsNotListed(t *testing.T) {
 }
 
 func TestCallerFromPipeRefusesAHandleThatIsNotAPipe(t *testing.T) {
-	f, err := os.Create(filepath.Join(t.TempDir(), "file"))
+	file, err := os.Create(filepath.Join(t.TempDir(), "file"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if _, err := callerFromPipe(windows.Handle(f.Fd()), []Account{{Name: "x", SID: currentSid(t).String()}}); err == nil {
+	defer func() { _ = file.Close() }()
+	if _, err := callerFromPipe(windows.Handle(file.Fd()), []Account{{Name: "x", SID: currentSid(t).String()}}); err == nil {
 		t.Fatal("callerFromPipe accepted a file")
 	}
 }

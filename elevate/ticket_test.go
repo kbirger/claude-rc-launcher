@@ -15,108 +15,116 @@ import (
 
 func TestCheckTicketValid(t *testing.T) {
 	key := newKey(t)
-	c := newCase(t, key)
-	got, err := CheckTicket(c.token(t), testConfig(t, key), testCaller, testNow)
+	ticket := newCase(t, key)
+	got, err := CheckTicket(ticket.token(t), testConfig(t, key), testCaller, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Rand != c.req.Rand || got.Runas != "root" || got.Argv[0] != "/bin/sh" {
+	if got.Rand != ticket.req.Rand || got.Runas != "root" || got.Argv[0] != "/bin/sh" {
 		t.Fatalf("wrong request: %+v", got)
 	}
 }
 
 func TestTicketCheckerGivesTheSubject(t *testing.T) {
 	key := newKey(t)
-	c := newCase(t, key)
-	c.claims["sub"] = "carol"
+	ticket := newCase(t, key)
+	ticket.claims["sub"] = "carol"
 	cfg := testConfig(t, key)
 	cfg.Approvers = append(cfg.Approvers, "carol")
-	got, err := v1Tickets(cfg).check(c.token(t), testCaller, testNow)
+	got, err := v1Tickets(cfg).check(ticket.token(t), testCaller, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.subject != "carol" || got.request.Rand != c.req.Rand {
+	if got.subject != "carol" || got.request.Rand != ticket.req.Rand {
 		t.Fatalf("got subject %q and request %+v", got.subject, got.request)
 	}
 }
 
 func TestCheckTicketAudList(t *testing.T) {
 	key := newKey(t)
-	c := newCase(t, key)
-	c.claims["aud"] = []string{testClientID}
-	if _, err := CheckTicket(c.token(t), testConfig(t, key), testCaller, testNow); err != nil {
+	ticket := newCase(t, key)
+	ticket.claims["aud"] = []string{testClientID}
+	if _, err := CheckTicket(ticket.token(t), testConfig(t, key), testCaller, testNow); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestCheckTicketSkew(t *testing.T) {
 	key := newKey(t)
-	c := newCase(t, key)
-	c.claims["exp"] = testNow.Unix() - 20
-	if _, err := CheckTicket(c.token(t), testConfig(t, key), testCaller, testNow); err != nil {
+	ticket := newCase(t, key)
+	ticket.claims["exp"] = testNow.Unix() - 20
+	if _, err := CheckTicket(ticket.token(t), testConfig(t, key), testCaller, testNow); err != nil {
 		t.Fatal(err)
 	}
 }
 
+// The refusals that several cases of TestCheckTicketRefuses expect.
+const (
+	refusedAlgorithm    = "algorithm is not ES256"
+	refusedAudience     = "audience is not " + testClientID
+	refusedExpiredToken = "token is expired"
+	refusedNonce        = "nonce is not a canonical request"
+)
+
 func TestCheckTicketRefuses(t *testing.T) {
 	key := newKey(t)
 	other := newKey(t)
-	nonCanonical := func(c *ticketCase) {
-		enc, _ := EncodeRequest(c.req)
-		s := b64([]byte(strings.Replace(string(enc), `"v":1,`, `"v": 1,`, 1)))
-		c.nonce = &s
+	nonCanonical := func(ticket *ticketCase) {
+		enc, _ := EncodeRequest(ticket.req)
+		nonce := b64([]byte(strings.Replace(string(enc), `"v":1,`, `"v": 1,`, 1)))
+		ticket.nonce = &nonce
 	}
 	cases := []struct {
 		name   string
 		mutate func(*ticketCase)
 		want   string
 	}{
-		{"alg HS256", func(c *ticketCase) { c.header["alg"] = "HS256" }, "algorithm is not ES256"},
-		{"alg none", func(c *ticketCase) { c.header["alg"] = "none" }, "algorithm is not ES256"},
-		{"alg lower case", func(c *ticketCase) { c.header["alg"] = "es256" }, "algorithm is not ES256"},
-		{"alg missing", func(c *ticketCase) { delete(c.header, "alg") }, "algorithm is not ES256"},
-		{"crit header", func(c *ticketCase) { c.header["crit"] = []string{"x"} }, "header is not accepted"},
-		{"unknown kid", func(c *ticketCase) { c.header["kid"] = "other" }, "key id is not pinned"},
-		{"missing kid", func(c *ticketCase) { delete(c.header, "kid") }, "key id is not pinned"},
-		{"bad signature", func(c *ticketCase) { c.key = other }, "signature is not valid"},
-		{"wrong iss", func(c *ticketCase) { c.claims["iss"] = "https://evil.test/" }, "issuer is not " + testIssuer},
-		{"missing iss", func(c *ticketCase) { delete(c.claims, "iss") }, "issuer is not " + testIssuer},
-		{"aud other", func(c *ticketCase) { c.claims["aud"] = "other-app" }, "audience is not " + testClientID},
-		{"aud missing", func(c *ticketCase) { delete(c.claims, "aud") }, "audience is not " + testClientID},
-		{"aud list with two ids", func(c *ticketCase) { c.claims["aud"] = []string{testClientID, "other"} }, "audience is not " + testClientID},
-		{"aud empty list", func(c *ticketCase) { c.claims["aud"] = []string{} }, "audience is not " + testClientID},
-		{"aud number", func(c *ticketCase) { c.claims["aud"] = 5 }, "audience is not " + testClientID},
-		{"token exp 31 s ago", func(c *ticketCase) { c.claims["exp"] = testNow.Unix() - 31 }, "token is expired"},
-		{"token exp missing", func(c *ticketCase) { delete(c.claims, "exp") }, "token is expired"},
-		{"token exp not a number", func(c *ticketCase) { c.claims["exp"] = "soon" }, "token is expired"},
-		{"token exp quoted number", func(c *ticketCase) { c.claims["exp"] = "9999999999" }, "token is expired"},
-		{"iat quoted number", func(c *ticketCase) { c.claims["iat"] = "1800000000" }, "token has no iat"},
-		{"sub not approver", func(c *ticketCase) { c.claims["sub"] = "mallory" }, "subject is not an approver"},
-		{"sub missing", func(c *ticketCase) { delete(c.claims, "sub") }, "subject is not an approver"},
-		{"nonce missing", func(c *ticketCase) { s := ""; c.nonce = &s }, "nonce is not a canonical request"},
-		{"nonce not base64", func(c *ticketCase) { s := "!!!"; c.nonce = &s }, "nonce is not a canonical request"},
-		{"nonce not canonical", nonCanonical, "nonce is not a canonical request"},
-		{"version 2", func(c *ticketCase) { c.req.V = 2 }, "version is not 1"},
-		{"node other", func(c *ticketCase) { c.req.Node = "node2" }, "node is not node1"},
-		{"user other", func(c *ticketCase) { c.req.User = "carol" }, "user is not the sudo user"},
-		{"runas not allowed", func(c *ticketCase) { c.req.Runas = "daemon" }, "run-as user is not allowed"},
-		{"iat missing", func(c *ticketCase) { delete(c.claims, "iat") }, "token has no iat"},
-		{"request exp > iat+600", func(c *ticketCase) {
-			c.claims["iat"] = testNow.Unix() - 60
-			c.req.Exp = testNow.Unix() - 60 + 601
+		{"alg HS256", func(ticket *ticketCase) { ticket.header["alg"] = "HS256" }, refusedAlgorithm},
+		{"alg none", func(ticket *ticketCase) { ticket.header["alg"] = "none" }, refusedAlgorithm},
+		{"alg lower case", func(ticket *ticketCase) { ticket.header["alg"] = "es256" }, refusedAlgorithm},
+		{"alg missing", func(ticket *ticketCase) { delete(ticket.header, "alg") }, refusedAlgorithm},
+		{"crit header", func(ticket *ticketCase) { ticket.header["crit"] = []string{"x"} }, "header is not accepted"},
+		{"unknown kid", func(ticket *ticketCase) { ticket.header["kid"] = "other" }, "key id is not pinned"},
+		{"missing kid", func(ticket *ticketCase) { delete(ticket.header, "kid") }, "key id is not pinned"},
+		{"bad signature", func(ticket *ticketCase) { ticket.key = other }, "signature is not valid"},
+		{"wrong iss", func(ticket *ticketCase) { ticket.claims["iss"] = "https://evil.test/" }, "issuer is not " + testIssuer},
+		{"missing iss", func(ticket *ticketCase) { delete(ticket.claims, "iss") }, "issuer is not " + testIssuer},
+		{"aud other", func(ticket *ticketCase) { ticket.claims["aud"] = "other-app" }, refusedAudience},
+		{"aud missing", func(ticket *ticketCase) { delete(ticket.claims, "aud") }, refusedAudience},
+		{"aud list with two ids", func(ticket *ticketCase) { ticket.claims["aud"] = []string{testClientID, "other"} }, refusedAudience},
+		{"aud empty list", func(ticket *ticketCase) { ticket.claims["aud"] = []string{} }, refusedAudience},
+		{"aud number", func(ticket *ticketCase) { ticket.claims["aud"] = 5 }, refusedAudience},
+		{"token exp 31 s ago", func(ticket *ticketCase) { ticket.claims["exp"] = testNow.Unix() - 31 }, refusedExpiredToken},
+		{"token exp missing", func(ticket *ticketCase) { delete(ticket.claims, "exp") }, refusedExpiredToken},
+		{"token exp not a number", func(ticket *ticketCase) { ticket.claims["exp"] = "soon" }, refusedExpiredToken},
+		{"token exp quoted number", func(ticket *ticketCase) { ticket.claims["exp"] = "9999999999" }, refusedExpiredToken},
+		{"iat quoted number", func(ticket *ticketCase) { ticket.claims["iat"] = "1800000000" }, "token has no iat"},
+		{"sub not approver", func(ticket *ticketCase) { ticket.claims["sub"] = "mallory" }, "subject is not an approver"},
+		{"sub missing", func(ticket *ticketCase) { delete(ticket.claims, "sub") }, "subject is not an approver"},
+		{"nonce missing", func(ticket *ticketCase) { nonce := ""; ticket.nonce = &nonce }, refusedNonce},
+		{"nonce not base64", func(ticket *ticketCase) { nonce := "!!!"; ticket.nonce = &nonce }, refusedNonce},
+		{"nonce not canonical", nonCanonical, refusedNonce},
+		{"version 2", func(ticket *ticketCase) { ticket.req.V = 2 }, "version is not 1"},
+		{"node other", func(ticket *ticketCase) { ticket.req.Node = "node2" }, "node is not node1"},
+		{"user other", func(ticket *ticketCase) { ticket.req.User = "carol" }, "user is not the sudo user"},
+		{"runas not allowed", func(ticket *ticketCase) { ticket.req.Runas = "daemon" }, "run-as user is not allowed"},
+		{"iat missing", func(ticket *ticketCase) { delete(ticket.claims, "iat") }, "token has no iat"},
+		{"request exp > iat+600", func(ticket *ticketCase) {
+			ticket.claims["iat"] = testNow.Unix() - 60
+			ticket.req.Exp = testNow.Unix() - 60 + 601
 		}, "request exp is more than 600 seconds after iat"},
-		{"request exp far in the future", func(c *ticketCase) {
-			c.claims["iat"] = testNow.Unix() + 5000
-			c.req.Exp = testNow.Unix() + 5300
+		{"request exp far in the future", func(ticket *ticketCase) {
+			ticket.claims["iat"] = testNow.Unix() + 5000
+			ticket.req.Exp = testNow.Unix() + 5300
 		}, "request is not valid"},
-		{"request expired", func(c *ticketCase) { c.req.Exp = testNow.Unix() - 1 }, "request is expired"},
-		{"argv empty", func(c *ticketCase) { c.req.Argv = []string{} }, "request is not valid"},
+		{"request expired", func(ticket *ticketCase) { ticket.req.Exp = testNow.Unix() - 1 }, "request is expired"},
+		{"argv empty", func(ticket *ticketCase) { ticket.req.Argv = []string{} }, "request is not valid"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := newCase(t, key)
-			tc.mutate(c)
-			got, err := CheckTicket(c.token(t), testConfig(t, key), testCaller, testNow)
+			ticket := newCase(t, key)
+			tc.mutate(ticket)
+			got, err := CheckTicket(ticket.token(t), testConfig(t, key), testCaller, testNow)
 			if err == nil {
 				t.Fatalf("accepted: %+v", got)
 			}
@@ -184,14 +192,14 @@ func TestCallerFromEnv(t *testing.T) {
 		}
 		return nil, user.UnknownUserError(name)
 	}
-	env := func(m map[string]string) func(string) string {
-		return func(k string) string { return m[k] }
+	env := func(values map[string]string) func(string) string {
+		return func(key string) string { return values[key] }
 	}
 	got, err := CallerFromEnv(env(map[string]string{"SUDO_USER": "bob", "SUDO_UID": "1000"}), lookup)
 	if err != nil || got != (Caller{User: "bob", UID: 1000}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	for name, m := range map[string]map[string]string{
+	for name, values := range map[string]map[string]string{
 		"missing SUDO_USER": {"SUDO_UID": "1000"},
 		"missing SUDO_UID":  {"SUDO_USER": "bob"},
 		"SUDO_UID abc":      {"SUDO_USER": "bob", "SUDO_UID": "abc"},
@@ -201,7 +209,7 @@ func TestCallerFromEnv(t *testing.T) {
 		"unknown user":      {"SUDO_USER": "eve", "SUDO_UID": "1000"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := CallerFromEnv(env(m), lookup); err == nil {
+			if _, err := CallerFromEnv(env(values), lookup); err == nil {
 				t.Fatal("accepted")
 			}
 		})
@@ -217,14 +225,14 @@ func TestCallerFromEnv(t *testing.T) {
 
 func writeConfigFile(t *testing.T, dir string, mode os.FileMode, body string) string {
 	t.Helper()
-	p := filepath.Join(dir, "elevate.json")
-	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+	path := filepath.Join(dir, "elevate.json")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(p, mode); err != nil {
+	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	return path
 }
 
 const goodConfigJSON = `{"node":"node1","issuer":"https://a.test/","clientId":"claude-rc-sudo",
@@ -285,11 +293,11 @@ func TestLoadConfigOwner(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("the owner check runs only as root")
 	}
-	p := writeConfigFile(t, t.TempDir(), 0o644, goodConfigJSON)
-	if err := os.Chown(p, 12345, 0); err != nil {
+	path := writeConfigFile(t, t.TempDir(), 0o644, goodConfigJSON)
+	if err := os.Chown(path, 12345, 0); err != nil {
 		t.Skipf("cannot chown: %v", err)
 	}
-	if _, err := LoadConfig(p); err == nil || !strings.Contains(err.Error(), "owned by root") {
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "owned by root") {
 		t.Fatalf("got %v", err)
 	}
 }

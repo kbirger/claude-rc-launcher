@@ -52,24 +52,8 @@ func verifyToken(token string, cfg Config, now time.Time) (verifiedToken, error)
 	if err != nil {
 		return verifiedToken{}, err
 	}
-
-	// 3. Issuer and audience.
-	if claims.Iss != cfg.Issuer {
-		return verifiedToken{}, refuse("issuer is not %s", cfg.Issuer)
-	}
-	if !audienceIs(claims.Aud, cfg.ClientID) {
-		return verifiedToken{}, refuse("audience is not %s", cfg.ClientID)
-	}
-
-	// 4. Token exp, with a skew.
-	exp, ok := claimInt(claims.Exp)
-	if !ok || now.Unix() > exp+tokenSkew {
-		return verifiedToken{}, refuse("token is expired")
-	}
-
-	// 5. Approver.
-	if claims.Sub == "" || !slices.Contains(cfg.Approvers, claims.Sub) {
-		return verifiedToken{}, refuse("subject is not an approver")
+	if err := checkClaims(claims, cfg, now); err != nil {
+		return verifiedToken{}, err
 	}
 
 	// 6. The nonce holds the canonical request. The caller decodes it.
@@ -82,6 +66,29 @@ func verifyToken(token string, cfg Config, now time.Time) (verifiedToken, error)
 		return verifiedToken{}, refuse("token has no iat")
 	}
 	return verifiedToken{nonce: nonce, iat: iat, subject: claims.Sub}, nil
+}
+
+// checkClaims runs checks 3 to 5 of the design, in that order.
+func checkClaims(claims jwtClaims, cfg Config, now time.Time) error {
+	// 3. Issuer and audience.
+	if claims.Iss != cfg.Issuer {
+		return refuse("issuer is not %s", cfg.Issuer)
+	}
+	if !audienceIs(claims.Aud, cfg.ClientID) {
+		return refuse("audience is not %s", cfg.ClientID)
+	}
+
+	// 4. Token exp, with a skew.
+	exp, ok := claimInt(claims.Exp)
+	if !ok || now.Unix() > exp+tokenSkew {
+		return refuse("token is expired")
+	}
+
+	// 5. Approver.
+	if claims.Sub == "" || !slices.Contains(cfg.Approvers, claims.Sub) {
+		return refuse("subject is not an approver")
+	}
+	return nil
 }
 
 // ticketChecker runs the ticket checks for one request version: checks 1 to 6 (verifyToken), then 7 and 8, which
@@ -177,41 +184,57 @@ func verifySignedClaims(token string, cfg Config) (jwtClaims, error) {
 	if len(parts) != 3 {
 		return jwtClaims{}, refuse("token does not have three parts")
 	}
-	var hdr jwtHeader
-	if err := decodePart(parts[0], &hdr); err != nil {
-		return jwtClaims{}, refuse("header is not valid")
-	}
-	if hdr.Alg != "ES256" {
-		return jwtClaims{}, refuse("algorithm is not ES256")
-	}
-	if len(hdr.Crit) != 0 {
-		return jwtClaims{}, refuse("header is not accepted: it has crit")
-	}
-	jwk, ok := findKey(cfg.Keys, hdr.Kid)
-	if !ok {
-		return jwtClaims{}, refuse("key id is not pinned")
-	}
-
-	// 2. Signature, from the raw 64-byte r||s.
-	pub, err := jwk.publicKey()
+	jwk, err := pinnedKey(parts[0], cfg.Keys)
 	if err != nil {
-		return jwtClaims{}, refuse("pinned key is not valid")
+		return jwtClaims{}, err
 	}
-	sig, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
-	if err != nil || len(sig) != 64 {
-		return jwtClaims{}, refuse("signature is not valid")
-	}
-	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	r := new(big.Int).SetBytes(sig[:32])
-	s := new(big.Int).SetBytes(sig[32:])
-	if !ecdsa.Verify(pub, sum[:], r, s) {
-		return jwtClaims{}, refuse("signature is not valid")
+	if err := verifySignature(jwk, parts); err != nil {
+		return jwtClaims{}, err
 	}
 	var claims jwtClaims
 	if err := decodePart(parts[1], &claims); err != nil {
 		return jwtClaims{}, refuse("claims are not valid")
 	}
 	return claims, nil
+}
+
+// pinnedKey runs check 1 on the header part: exactly ES256, no crit, and a key id that the config pins. It returns
+// the pinned key.
+func pinnedKey(headerPart string, keys []JWK) (JWK, error) {
+	var hdr jwtHeader
+	if err := decodePart(headerPart, &hdr); err != nil {
+		return JWK{}, refuse("header is not valid")
+	}
+	if hdr.Alg != "ES256" {
+		return JWK{}, refuse("algorithm is not ES256")
+	}
+	if len(hdr.Crit) != 0 {
+		return JWK{}, refuse("header is not accepted: it has crit")
+	}
+	jwk, ok := findKey(keys, hdr.Kid)
+	if !ok {
+		return JWK{}, refuse("key id is not pinned")
+	}
+	return jwk, nil
+}
+
+// verifySignature runs check 2: the signature of the three token parts, from the raw 64-byte r||s.
+func verifySignature(jwk JWK, parts []string) error {
+	pub, err := jwk.publicKey()
+	if err != nil {
+		return refuse("pinned key is not valid")
+	}
+	sig, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
+	if err != nil || len(sig) != 64 {
+		return refuse("signature is not valid")
+	}
+	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	sigR := new(big.Int).SetBytes(sig[:32])
+	sigS := new(big.Int).SetBytes(sig[32:])
+	if !ecdsa.Verify(pub, sum[:], sigR, sigS) {
+		return refuse("signature is not valid")
+	}
+	return nil
 }
 
 // CheckTicket runs checks 1 to 8 of the design for a version 1 request, in
@@ -235,42 +258,42 @@ func v1Tickets(cfg Config) ticketChecker[Request] {
 	}
 }
 
-func decodePart(part string, v any) error {
-	b, err := base64.RawURLEncoding.Strict().DecodeString(part)
+func decodePart(part string, target any) error {
+	data, err := base64.RawURLEncoding.Strict().DecodeString(part)
 	if err != nil {
 		return err
 	}
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.UseNumber()
-	return dec.Decode(v)
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.UseNumber()
+	return decoder.Decode(target)
 }
 
 func findKey(keys []JWK, kid string) (JWK, bool) {
 	if kid == "" {
 		return JWK{}, false
 	}
-	for _, k := range keys {
-		if k.Kid == kid {
-			return k, true
+	for _, key := range keys {
+		if key.Kid == kid {
+			return key, true
 		}
 	}
 	return JWK{}, false
 }
 
 // publicKey builds the key. The point must be on the P-256 curve.
-func (k JWK) publicKey() (*ecdsa.PublicKey, error) {
-	if k.Kty != "EC" || k.Crv != "P-256" {
+func (key JWK) publicKey() (*ecdsa.PublicKey, error) {
+	if key.Kty != "EC" || key.Crv != "P-256" {
 		return nil, errors.New("not a P-256 key")
 	}
-	x, err := base64.RawURLEncoding.Strict().DecodeString(k.X)
-	if err != nil || len(x) != 32 {
+	pointX, err := base64.RawURLEncoding.Strict().DecodeString(key.X)
+	if err != nil || len(pointX) != 32 {
 		return nil, errors.New("bad x")
 	}
-	y, err := base64.RawURLEncoding.Strict().DecodeString(k.Y)
-	if err != nil || len(y) != 32 {
+	pointY, err := base64.RawURLEncoding.Strict().DecodeString(key.Y)
+	if err != nil || len(pointY) != 32 {
 		return nil, errors.New("bad y")
 	}
-	point := append([]byte{0x04}, append(x, y...)...)
+	point := append([]byte{0x04}, append(pointX, pointY...)...)
 	return ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
 }
 
@@ -294,6 +317,6 @@ func audienceIs(raw json.RawMessage, want string) bool {
 // claimInt reads a claim that must be a JSON number of whole seconds. A
 // string, null, a fraction or a missing claim fails.
 func claimInt(raw json.RawMessage) (int64, bool) {
-	v, err := strconv.ParseInt(string(raw), 10, 64)
-	return v, err == nil
+	value, err := strconv.ParseInt(string(raw), 10, 64)
+	return value, err == nil
 }

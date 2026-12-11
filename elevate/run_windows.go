@@ -38,7 +38,7 @@ func handleRun(conn pipeClient, line []byte, deps runDeps) error {
 	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(client)
+	defer closeHandle(client)
 	caller, err := callerFromProcess(client, deps.approval.tickets.cfg.Accounts)
 	if err != nil {
 		return err
@@ -66,21 +66,21 @@ type answer struct {
 }
 
 // writeError sends err as {"ok":false,"error":text}.
-func (c *pipeConn) writeError(err error) error {
-	return c.writeAnswer(answer{Error: err.Error()})
+func (conn *pipeConn) writeError(err error) error {
+	return conn.writeAnswer(answer{Error: err.Error()})
 }
 
 // writeExit sends {"ok":true,"exit":code}.
-func (c *pipeConn) writeExit(code uint32) error {
-	return c.writeAnswer(answer{OK: true, Exit: &code})
+func (conn *pipeConn) writeExit(code uint32) error {
+	return conn.writeAnswer(answer{OK: true, Exit: &code})
 }
 
-func (c *pipeConn) writeAnswer(value answer) error {
+func (conn *pipeConn) writeAnswer(value answer) error {
 	line, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	return c.write(append(line, '\n'))
+	return conn.write(append(line, '\n'))
 }
 
 // parseRunMessage reads the message of a client. It refuses unknown keys, missing keys and anything after the object.
@@ -129,14 +129,14 @@ func copyClientOutput(client, stdout, stderr windows.Handle) (*clientOutput, err
 }
 
 // release closes the copies. A second call does nothing.
-func (o *clientOutput) release() {
-	if o.stdout != 0 {
-		_ = windows.CloseHandle(o.stdout)
+func (output *clientOutput) release() {
+	if output.stdout != 0 {
+		_ = windows.CloseHandle(output.stdout)
 	}
-	if o.stderr != 0 && o.stderr != o.stdout {
-		_ = windows.CloseHandle(o.stderr)
+	if output.stderr != 0 && output.stderr != output.stdout {
+		_ = windows.CloseHandle(output.stderr)
 	}
-	o.stdout, o.stderr = 0, 0
+	output.stdout, output.stderr = 0, 0
 }
 
 // copyClientHandle copies one handle of the client, with the access that the client has to it.

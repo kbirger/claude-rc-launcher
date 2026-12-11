@@ -25,15 +25,9 @@ func joinCommandLine(prog string, args []string) string {
 // absolute. Relative and empty PATH entries are skipped, so the current folder is never searched.
 func resolveProgram(name, path string) (string, error) {
 	notFound := fmt.Errorf("program not found: %s", name)
-	ext := strings.ToLower(filepath.Ext(name))
-	switch ext {
-	case ".bat", ".cmd":
-		return "", errors.New("a batch file cannot run directly: name cmd.exe and pass the file with /c")
-	case "":
-		name += ".exe"
-	case ".exe":
-	default:
-		return "", fmt.Errorf("only .exe programs can run: %s", name)
+	name, err := exeName(name)
+	if err != nil {
+		return "", err
 	}
 	if strings.ContainsAny(name, `\/`) {
 		if isWindowsAbs(name) && isFile(name) {
@@ -41,18 +35,40 @@ func resolveProgram(name, path string) (string, error) {
 		}
 		return "", notFound
 	}
-	for _, dir := range strings.Split(path, ";") {
-		if !isWindowsAbs(dir) {
-			continue
-		}
-		if p := filepath.Join(dir, name); isFile(p) {
-			return p, nil
-		}
+	if found := searchPath(name, path); found != "" {
+		return found, nil
 	}
 	return "", notFound
 }
 
-func isFile(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular()
+// exeName gives name with the .exe extension. It refuses a batch file, with a hint, and any other extension.
+func exeName(name string) (string, error) {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".bat", ".cmd":
+		return "", errors.New("a batch file cannot run directly: name cmd.exe and pass the file with /c")
+	case "":
+		return name + ".exe", nil
+	case ".exe":
+		return name, nil
+	default:
+		return "", fmt.Errorf("only .exe programs can run: %s", name)
+	}
+}
+
+// searchPath gives the first file name in the absolute folders of path, or "" when there is none.
+func searchPath(name, path string) string {
+	for _, dir := range strings.Split(path, ";") {
+		if !isWindowsAbs(dir) {
+			continue
+		}
+		if candidate := filepath.Join(dir, name); isFile(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }

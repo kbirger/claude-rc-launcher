@@ -44,23 +44,23 @@ type Config struct {
 // not a regular file, that group or others can write, or (when the process
 // runs as root) that root does not own.
 func LoadConfig(path string) (Config, error) {
-	f, err := os.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = file.Close() }()
 	// Check the open file, not the path, so the file cannot change after the check.
-	fi, err := f.Stat()
+	info, err := file.Stat()
 	if err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
-	if !fi.Mode().IsRegular() {
+	if !info.Mode().IsRegular() {
 		return Config{}, errors.New("config: not a regular file")
 	}
-	if err := checkConfigOwner(f, fi); err != nil {
+	if err := checkConfigOwner(file, info); err != nil {
 		return Config{}, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(file, 1<<20))
 	if err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
@@ -70,28 +70,36 @@ func LoadConfig(path string) (Config, error) {
 // parseConfig reads the JSON of the configuration and checks its fields.
 func parseConfig(data []byte) (Config, error) {
 	var cfg Config
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
-	if dec.More() {
+	if decoder.More() {
 		return Config{}, errors.New("config: data after the JSON object")
 	}
-	switch {
-	case cfg.Node == "":
-		return Config{}, errors.New("config: node is empty")
-	case cfg.Issuer == "":
-		return Config{}, errors.New("config: issuer is empty")
-	case cfg.ClientID == "":
-		return Config{}, errors.New("config: clientId is empty")
-	case len(cfg.Keys) == 0:
-		return Config{}, errors.New("config: keys is empty")
+	if err := checkRequiredFields(cfg); err != nil {
+		return Config{}, err
 	}
 	if err := checkAccounts(cfg.Accounts); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+// checkRequiredFields refuses a configuration without a node, an issuer, a client ID or keys.
+func checkRequiredFields(cfg Config) error {
+	switch {
+	case cfg.Node == "":
+		return errors.New("config: node is empty")
+	case cfg.Issuer == "":
+		return errors.New("config: issuer is empty")
+	case cfg.ClientID == "":
+		return errors.New("config: clientId is empty")
+	case len(cfg.Keys) == 0:
+		return errors.New("config: keys is empty")
+	}
+	return nil
 }
 
 // sidForm is the text form of a SID: S-1, the authority, then one or more sub-authorities.
@@ -133,11 +141,11 @@ func CallerFromEnv(getenv func(string) string, lookup func(string) (*user.User, 
 	if err != nil || strconv.FormatUint(uid, 10) != uidText {
 		return Caller{}, errors.New("caller: SUDO_UID is not a number")
 	}
-	u, err := lookup(name)
+	account, err := lookup(name)
 	if err != nil {
 		return Caller{}, fmt.Errorf("caller: %w", err)
 	}
-	if u == nil || u.Uid != uidText {
+	if account == nil || account.Uid != uidText {
 		return Caller{}, errors.New("caller: SUDO_UID does not match the uid of SUDO_USER")
 	}
 	return Caller{User: name, UID: int(uid)}, nil

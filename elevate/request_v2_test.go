@@ -12,31 +12,31 @@ const validV2 = `{"v":2,"node":"node1","user":"KIR\\bob","runas":"SYSTEM","cwd":
 	`"rand":"AAAAAAAAAAAAAAAAAAAAAA","exp":1800000300}`
 
 // checkV2 runs the full request path: decode, then validate.
-func checkV2(b []byte, now time.Time) error {
-	r, err := DecodeRequestV2(b)
+func checkV2(data []byte, now time.Time) error {
+	request, err := DecodeRequestV2(data)
 	if err != nil {
 		return err
 	}
-	return r.Validate(now)
+	return request.Validate(now)
 }
 
 func TestRequestV2Canonical(t *testing.T) {
-	r, err := DecodeRequestV2([]byte(validV2))
+	request, err := DecodeRequestV2([]byte(validV2))
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if err := r.Validate(testNow); err != nil {
+	if err := request.Validate(testNow); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	b, err := EncodeRequestV2(r)
+	data, err := EncodeRequestV2(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != validV2 {
-		t.Fatalf("got  %s\nwant %s", b, validV2)
+	if string(data) != validV2 {
+		t.Fatalf("got  %s\nwant %s", data, validV2)
 	}
-	if r.Prog != `C:\Program Files\Git\cmd\git.exe` || r.User != `KIR\bob` || r.Runas != "SYSTEM" {
-		t.Fatalf("fields: %+v", r)
+	if request.Prog != `C:\Program Files\Git\cmd\git.exe` || request.User != `KIR\bob` || request.Runas != "SYSTEM" {
+		t.Fatalf("fields: %+v", request)
 	}
 }
 
@@ -66,47 +66,47 @@ func TestRequestV2Refuses(t *testing.T) {
 		{"non-canonical spacing", replace(`"v":2,`, `"v": 2,`), "canonical"},
 		{"5633 bytes", string(mustEncodeV2Unchecked(t, big)), "5632"},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			err := checkV2([]byte(c.json), testNow)
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("want an error with %q, got %v", c.want, err)
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := checkV2([]byte(testCase.json), testNow)
+			if err == nil || !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("want an error with %q, got %v", testCase.want, err)
 			}
 		})
 	}
-	if n := len(mustEncodeV2Unchecked(t, big)); n != MaxRequestBytes+1 {
-		t.Fatalf("the long case is %d bytes, not %d", n, MaxRequestBytes+1)
+	if size := len(mustEncodeV2Unchecked(t, big)); size != MaxRequestBytes+1 {
+		t.Fatalf("the long case is %d bytes, not %d", size, MaxRequestBytes+1)
 	}
 }
 
 func TestRequestV2Expiry(t *testing.T) {
-	r, err := DecodeRequestV2([]byte(validV2))
+	request, err := DecodeRequestV2([]byte(validV2))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Validate(time.Unix(r.Exp, 0)); err == nil || !strings.Contains(err.Error(), "expired") {
+	if err := request.Validate(time.Unix(request.Exp, 0)); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("want expired, got %v", err)
 	}
-	if err := r.Validate(time.Unix(r.Exp-maxLifetime-1, 0)); err == nil || !strings.Contains(err.Error(), "seconds ahead") {
+	if err := request.Validate(time.Unix(request.Exp-maxLifetime-1, 0)); err == nil || !strings.Contains(err.Error(), "seconds ahead") {
 		t.Fatalf("want too far ahead, got %v", err)
 	}
 }
 
-func mustEncodeV2(t *testing.T, r RequestV2) []byte {
+func mustEncodeV2(t *testing.T, request RequestV2) []byte {
 	t.Helper()
-	b, err := EncodeRequestV2(r)
+	data, err := EncodeRequestV2(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	return data
 }
 
-// mustEncodeV2Unchecked encodes r without the size limit, to build a request that is too long.
-func mustEncodeV2Unchecked(t *testing.T, r RequestV2) []byte {
+// mustEncodeV2Unchecked encodes request without the size limit, to build a request that is too long.
+func mustEncodeV2Unchecked(t *testing.T, request RequestV2) []byte {
 	t.Helper()
-	b, err := canonicalJSON(r)
+	data, err := canonicalJSON(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	return data
 }

@@ -57,39 +57,39 @@ func newRunSetup(t *testing.T) *runSetup {
 }
 
 // write is the audit log of the setup. Like the Event Log audit, its error names what it could not write.
-func (s *runSetup) write(line string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.auditErr != nil {
-		return fmt.Errorf("cannot write the audit record: %w", s.auditErr)
+func (setup *runSetup) write(line string) error {
+	setup.mu.Lock()
+	defer setup.mu.Unlock()
+	if setup.auditErr != nil {
+		return fmt.Errorf("cannot write the audit record: %w", setup.auditErr)
 	}
-	s.audits = append(s.audits, line)
+	setup.audits = append(setup.audits, line)
 	return nil
 }
 
 // request is an approved request of cmd.exe with the arguments after the program.
-func (s *runSetup) request(t *testing.T, args string) RequestV2 {
+func (setup *runSetup) request(t *testing.T, args string) RequestV2 {
 	t.Helper()
 	random := make([]byte, 16)
 	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
 	}
 	cmd := filepath.Join(systemDir(t), cmdExe)
-	return RequestV2{V: 2, Node: s.cfg.Node, User: testAccount, Runas: runasSystem, Cwd: systemDir(t), Prog: cmd,
+	return RequestV2{V: 2, Node: setup.cfg.Node, User: testAccount, Runas: runasSystem, Cwd: systemDir(t), Prog: cmd,
 		Cmdline: cmd + " " + args, Rand: b64(random), Exp: testNow.Unix() + 300}
 }
 
-func (s *runSetup) ticket(t *testing.T, req RequestV2) string {
+func (setup *runSetup) ticket(t *testing.T, req RequestV2) string {
 	t.Helper()
 	nonce := b64(mustEncodeV2(t, req))
-	s.key.nonce = &nonce
-	return s.key.token(t)
+	setup.key.nonce = &nonce
+	return setup.key.token(t)
 }
 
 // send sends the run message and returns the answer line.
-func (s *runSetup) send(t *testing.T, ticket string, stdout, stderr windows.Handle) map[string]any {
+func (setup *runSetup) send(t *testing.T, ticket string, stdout, stderr windows.Handle) map[string]any {
 	t.Helper()
-	client := mustDial(t, s.pipe)
+	client := mustDial(t, setup.pipe)
 	line, err := json.Marshal(map[string]any{"ticket": ticket, "stdout": uint64(stdout), "stderr": uint64(stderr)})
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func TestRunRefusesAConsole(t *testing.T) {
 	if err != nil {
 		skipOutsideCI(t, "this test process has no console: %v", err)
 	}
-	defer windows.CloseHandle(console)
+	defer func() { _ = windows.CloseHandle(console) }()
 	setup := newRunSetup(t)
 	wantError(t, setup.send(t, setup.ticket(t, setup.request(t, "/c echo x")), console, console),
 		"a console is not supported: redirect the output")

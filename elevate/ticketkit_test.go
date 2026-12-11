@@ -20,24 +20,24 @@ const (
 	testClientID = "claude-rc-sudo"
 )
 
-func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+func b64(data []byte) string { return base64.RawURLEncoding.EncodeToString(data) }
 
 func newKey(t *testing.T) *ecdsa.PrivateKey {
 	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return k
+	return key
 }
 
-func jwkOf(t *testing.T, kid string, k *ecdsa.PrivateKey) JWK {
+func jwkOf(t *testing.T, kid string, key *ecdsa.PrivateKey) JWK {
 	t.Helper()
-	pt, err := k.PublicKey.Bytes()
+	point, err := key.PublicKey.Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return JWK{Kid: kid, Kty: "EC", Crv: "P-256", X: b64(pt[1:33]), Y: b64(pt[33:65])}
+	return JWK{Kid: kid, Kty: "EC", Crv: "P-256", X: b64(point[1:33]), Y: b64(point[33:65])}
 }
 
 // ticketCase holds the parts of a token. A test changes parts, then calls token.
@@ -73,30 +73,30 @@ func newCase(t *testing.T, key *ecdsa.PrivateKey) *ticketCase {
 	}
 }
 
-func (c *ticketCase) token(t *testing.T) string {
+func (ticket *ticketCase) token(t *testing.T) string {
 	t.Helper()
 	claims := map[string]any{}
-	for k, v := range c.claims {
-		claims[k] = v
+	for name, value := range ticket.claims {
+		claims[name] = value
 	}
-	if c.nonce != nil {
-		claims["nonce"] = *c.nonce
+	if ticket.nonce != nil {
+		claims["nonce"] = *ticket.nonce
 	} else {
-		enc, err := EncodeRequest(c.req)
+		enc, err := EncodeRequest(ticket.req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		claims["nonce"] = b64(enc)
 	}
-	h, _ := json.Marshal(c.header)
-	p, _ := json.Marshal(claims)
-	input := b64(h) + "." + b64(p)
+	header, _ := json.Marshal(ticket.header)
+	payload, _ := json.Marshal(claims)
+	input := b64(header) + "." + b64(payload)
 	sum := sha256.Sum256([]byte(input))
-	r, s, err := ecdsa.Sign(rand.Reader, c.key, sum[:])
+	sigR, sigS, err := ecdsa.Sign(rand.Reader, ticket.key, sum[:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig := append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...)
+	sig := append(sigR.FillBytes(make([]byte, 32)), sigS.FillBytes(make([]byte, 32))...)
 	return input + "." + b64(sig)
 }
 
