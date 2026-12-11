@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -33,13 +34,13 @@ func newKey(t *testing.T) *ecdsa.PrivateKey {
 	return key
 }
 
-func jwkOf(t *testing.T, kid string, key *ecdsa.PrivateKey) JWK {
+func jwkOf(t *testing.T, kid string, key *ecdsa.PrivateKey) config.JWK {
 	t.Helper()
 	point, err := key.PublicKey.Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return JWK{Kid: kid, Kty: "EC", Crv: "P-256", X: b64(point[1:33]), Y: b64(point[33:65])}
+	return config.JWK{Kid: kid, Kty: "EC", Crv: "P-256", X: b64(point[1:33]), Y: b64(point[33:65])}
 }
 
 // ticketCase holds the parts of a token. A test changes parts, then calls token.
@@ -102,13 +103,13 @@ func (ticket *ticketCase) token(t *testing.T) string {
 	return input + "." + b64(sig)
 }
 
-func testConfig(t *testing.T, key *ecdsa.PrivateKey) Config {
-	return Config{
+func testConfig(t *testing.T, key *ecdsa.PrivateKey) config.Config {
+	return config.Config{
 		Node: "node1", Issuer: testIssuer, ClientID: testClientID,
-		Keys:      []JWK{jwkOf(t, "k1", key)},
+		Keys:      []config.JWK{jwkOf(t, "k1", key)},
 		Approvers: []string{"alice"}, RunAs: []string{"root", "svc"},
 		Path: "/usr/bin:/bin",
 	}
 }
 
-var testCaller = Caller{User: "bob", UID: 1000}
+var testCaller = config.Caller{User: "bob", UID: 1000}

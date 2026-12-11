@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 	"golang.org/x/sys/windows"
@@ -28,7 +29,7 @@ const (
 // runSetup is a served pipe whose handler is handleRun, with a signing key and a recorded audit.
 type runSetup struct {
 	key    *ticketCase
-	cfg    Config
+	cfg    config.Config
 	pipe   string
 	mu     sync.Mutex
 	audits []string
@@ -42,7 +43,7 @@ func newRunSetup(t *testing.T) *runSetup {
 	cfg := testConfig(t, key)
 	cfg.RunAs = nil
 	cfg.Path = systemDir(t) + ";" + filepath.Dir(systemDir(t))
-	cfg.Accounts = []Account{{Name: testAccount, SID: currentSid(t).String()}}
+	cfg.Accounts = []config.Account{{Name: testAccount, SID: currentSid(t).String()}}
 	setup := &runSetup{key: newCase(t, key), cfg: cfg, pipe: testPipe()}
 	deps := runDeps{
 		approval: approval[request.RequestV2]{

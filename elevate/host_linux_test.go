@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -183,7 +184,7 @@ func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
 	var launches []linuxLaunch
 	audit := &fakeSyslog{}
 	mode := linuxRunMode{
-		paths:   platformPaths{config: writeTestConfig(t, cfg), used: t.TempDir()},
+		paths:   config.Paths{Config: writeTestConfig(t, cfg), Used: t.TempDir()},
 		host:    testHost(t, &launches),
 		audit:   audit,
 		geteuid: func() int { return 0 },
@@ -226,7 +227,7 @@ type environment map[string]string
 func (env environment) get(name string) string { return env[name] }
 
 // writeTestConfig writes cfg as an elevate.json that only its owner can write, and returns its path.
-func writeTestConfig(t *testing.T, cfg Config) string {
+func writeTestConfig(t *testing.T, cfg config.Config) string {
 	t.Helper()
 	raw, err := request.CanonicalJSON(cfg)
 	if err != nil {

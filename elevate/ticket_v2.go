@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -11,13 +12,13 @@ import (
 // failure. Checks 1 to 6 are shared with version 1 (verifyToken). Check 7 is: v is 2, the node, the user from the
 // pipe caller, and runas SYSTEM. Check 8 is the request expiry. The checks of the files on the node (the program, the
 // folder, the path rule) are not here: the elevate service runs them in its run step.
-func CheckTicketV2(token string, cfg Config, caller Caller, now time.Time) (request.RequestV2, error) {
+func CheckTicketV2(token string, cfg config.Config, caller config.Caller, now time.Time) (request.RequestV2, error) {
 	result, err := v2Tickets(cfg).check(token, caller, now)
 	return result.request, err
 }
 
 // v2Tickets checks version 2 tickets: the run-as user is always SYSTEM.
-func v2Tickets(cfg Config) ticketChecker[request.RequestV2] {
+func v2Tickets(cfg config.Config) ticketChecker[request.RequestV2] {
 	return ticketChecker[request.RequestV2]{
 		cfg:          cfg,
 		version:      2,

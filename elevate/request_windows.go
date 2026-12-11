@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
@@ -16,7 +17,7 @@ type windowsRequests struct {
 
 // build returns the canonical version 2 request for opts. The command runs as SYSTEM in the System32 folder;
 // --runas is refused.
-func (requests windowsRequests) build(cfg Config, opts request.Args, rnd string) ([]byte, error) {
+func (requests windowsRequests) build(cfg config.Config, opts request.Args, rnd string) ([]byte, error) {
 	if opts.Runas != "" {
 		return nil, errors.New("--runas is not supported on Windows: the command runs as SYSTEM")
 	}

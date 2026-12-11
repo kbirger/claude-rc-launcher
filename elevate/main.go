@@ -18,6 +18,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -34,19 +35,13 @@ const (
 // mode is one mode of the helper: it gets the arguments after the mode name and returns the exit code.
 type mode func(args []string, stdout, stderr io.Writer) int
 
-// platformPaths are the fixed files of the helper on a node: the config and the folder of the used numbers.
-type platformPaths struct {
-	config string
-	used   string
-}
-
 // requestBuilder returns the canonical request of the platform for the options of request mode.
-type requestBuilder func(cfg Config, opts request.Args, rnd string) ([]byte, error)
+type requestBuilder func(cfg config.Config, opts request.Args, rnd string) ([]byte, error)
 
 // app is the helper: its paths, the request builder of its platform and the modes that only its platform has. newApp
 // in wiring_linux.go and wiring_windows.go builds the production app.
 type app struct {
-	paths        platformPaths
+	paths        config.Paths
 	buildRequest requestBuilder
 	modes        map[string]mode
 }
@@ -139,7 +134,7 @@ func (application app) requestMode(args []string, stdout, stderr io.Writer) int 
 		_, _ = fmt.Fprint(stderr, text) // nothing more to do when stderr fails
 		return 2
 	}
-	cfg, err := LoadConfig(application.paths.config)
+	cfg, err := config.LoadConfig(application.paths.Config)
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}

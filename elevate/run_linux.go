@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 )
@@ -20,7 +21,7 @@ import (
 // linuxRunMode is the "run" mode of the helper. It runs as root through a sudoers line, checks the ticket and runs the
 // approved command. Its parts come from wiring_linux.go.
 type linuxRunMode struct {
-	paths        platformPaths
+	paths        config.Paths
 	host         linuxExecHost
 	audit        auditLog
 	geteuid      func() int
@@ -48,11 +49,11 @@ func (mode linuxRunMode) run(token string, stderr io.Writer) int {
 	if mode.geteuid() != 0 {
 		return fail(stderr, "must run through sudo")
 	}
-	cfg, err := LoadConfig(mode.paths.config)
+	cfg, err := config.LoadConfig(mode.paths.Config)
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}
-	caller, err := CallerFromEnv(mode.getenv, mode.lookupCaller)
+	caller, err := config.CallerFromEnv(mode.getenv, mode.lookupCaller)
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}
@@ -60,7 +61,7 @@ func (mode linuxRunMode) run(token string, stderr io.Writer) int {
 	host.path, host.term = cfg.Path, mode.getenv("TERM")
 	core := approval[request.Request]{
 		tickets: v1Tickets(cfg),
-		used:    usedstore.UsedStore{Dir: mode.paths.used},
+		used:    usedstore.UsedStore{Dir: mode.paths.Used},
 		audit:   mode.audit,
 		now:     mode.now,
 	}

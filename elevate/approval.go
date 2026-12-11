@@ -3,6 +3,7 @@ package main
 import (
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -43,7 +44,7 @@ type approval[R request.Approvable] struct {
 // number, write the audit line, run. It stops at the first failure. Nothing runs, and nothing is logged as approved,
 // before the number is claimed, and nothing runs without its audit line.
 func runApproved[R request.Approvable, P any](core approval[R], host commandHost[R, P], token string,
-	caller Caller,
+	caller config.Caller,
 ) (outcome, error) {
 	checked, err := core.tickets.check(token, caller, core.now())
 	if err != nil {

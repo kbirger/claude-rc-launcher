@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // buildRequest returns the canonical version 1 request for opts.
-func buildRequest(cfg Config, opts request.Args, rnd string) ([]byte, error) {
+func buildRequest(cfg config.Config, opts request.Args, rnd string) ([]byte, error) {
 	runas := opts.Runas
 	if runas == "" {
 		runas = "root"

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -125,7 +126,7 @@ func requestApp(t *testing.T) app {
 		t.Fatal(err)
 	}
 	production := newApp()
-	return app{paths: platformPaths{config: cfg, used: t.TempDir()}, buildRequest: production.buildRequest,
+	return app{paths: config.Paths{Config: cfg, Used: t.TempDir()}, buildRequest: production.buildRequest,
 		modes: production.modes}
 }
 

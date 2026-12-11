@@ -4,12 +4,14 @@ import (
 	"os"
 	"os/user"
 	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/config"
 )
 
 // newApp builds the helper of a Linux node with the parts that reach the machine. "run" runs as root through a
 // sudoers line.
 func newApp() app {
-	paths := platformPaths{config: "/etc/claude-rc/elevate.json", used: "/var/lib/claude-rc-elevate"}
+	paths := config.Paths{Config: "/etc/claude-rc/elevate.json", Used: "/var/lib/claude-rc-elevate"}
 	run := linuxRunMode{
 		paths: paths,
 		host: linuxExecHost{

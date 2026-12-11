@@ -7,8 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"golang.org/x/sys/windows"
 )
+
+// ownedConfigJSON is a valid configuration without session accounts, for the tests of the owner of the config file.
+const ownedConfigJSON = `{"node":"kirstation4","issuer":"https://auth.test/app/","clientId":"rc",` +
+	`"keys":[{"kid":"k1","kty":"EC","crv":"P-256","x":"AA","y":"AA"}],"accounts":[]}`
 
 // currentSid is the user SID of the test process.
 func currentSid(t *testing.T) *windows.SID {
@@ -51,7 +56,7 @@ func connectedPipe(t *testing.T) windows.Handle {
 func TestCallerFromPipeNamesAListedAccount(t *testing.T) {
 	server := connectedPipe(t)
 	sid := currentSid(t).String()
-	accounts := []Account{{Name: "other", SID: "S-1-5-21-1-2-3-1001"}, {Name: `HOST\tester`, SID: sid}}
+	accounts := []config.Account{{Name: "other", SID: "S-1-5-21-1-2-3-1001"}, {Name: `HOST\tester`, SID: sid}}
 
 	caller, err := callerFromPipe(server, accounts)
 	if err != nil {
@@ -64,7 +69,7 @@ func TestCallerFromPipeNamesAListedAccount(t *testing.T) {
 
 func TestCallerFromPipeRefusesAnAccountThatIsNotListed(t *testing.T) {
 	server := connectedPipe(t)
-	_, err := callerFromPipe(server, []Account{{Name: "other", SID: "S-1-5-21-1-2-3-1001"}})
+	_, err := callerFromPipe(server, []config.Account{{Name: "other", SID: "S-1-5-21-1-2-3-1001"}})
 	if err == nil || err.Error() != "caller: account is not a session account" {
 		t.Fatalf("err = %v", err)
 	}
@@ -76,7 +81,7 @@ func TestCallerFromPipeRefusesAHandleThatIsNotAPipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if _, err := callerFromPipe(windows.Handle(file.Fd()), []Account{{Name: "x", SID: currentSid(t).String()}}); err == nil {
+	if _, err := callerFromPipe(windows.Handle(file.Fd()), []config.Account{{Name: "x", SID: currentSid(t).String()}}); err == nil {
 		t.Fatal("callerFromPipe accepted a file")
 	}
 }
@@ -86,7 +91,7 @@ func TestCallerFromPipeRefusesAHandleThatIsNotAPipe(t *testing.T) {
 func configFileOwnedBy(t *testing.T, owner *windows.SID) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "elevate.json")
-	if err := os.WriteFile(path, configWithAccounts(`[]`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(ownedConfigJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, owner, nil, nil, nil)
@@ -111,7 +116,7 @@ func TestLoadConfigRefusesAFileOfAnotherOwner(t *testing.T) {
 	if sid.IsWellKnown(windows.WinLocalSystemSid) {
 		t.Skip("the test runs as SYSTEM")
 	}
-	_, err := LoadConfig(configFileOwnedBy(t, sid))
+	_, err := config.LoadConfig(configFileOwnedBy(t, sid))
 	if err == nil || err.Error() != "config: the owner of the file is not SYSTEM or Administrators" {
 		t.Fatalf("err = %v", err)
 	}
@@ -122,7 +127,7 @@ func TestLoadConfigReadsAFileOfAdministrators(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfig(configFileOwnedBy(t, admins))
+	cfg, err := config.LoadConfig(configFileOwnedBy(t, admins))
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}

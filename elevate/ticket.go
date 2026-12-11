@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -49,7 +50,7 @@ type verifiedToken struct {
 
 // verifyToken runs checks 1 to 6 of the design, which do not depend on the
 // request version, and stops at the first failure.
-func verifyToken(token string, cfg Config, now time.Time) (verifiedToken, error) {
+func verifyToken(token string, cfg config.Config, now time.Time) (verifiedToken, error) {
 	claims, err := verifySignedClaims(token, cfg)
 	if err != nil {
 		return verifiedToken{}, err
@@ -71,7 +72,7 @@ func verifyToken(token string, cfg Config, now time.Time) (verifiedToken, error)
 }
 
 // checkClaims runs checks 3 to 5 of the design, in that order.
-func checkClaims(claims jwtClaims, cfg Config, now time.Time) error {
+func checkClaims(claims jwtClaims, cfg config.Config, now time.Time) error {
 	// 3. Issuer and audience.
 	if claims.Iss != cfg.Issuer {
 		return refuse("issuer is not %s", cfg.Issuer)
@@ -96,7 +97,7 @@ func checkClaims(claims jwtClaims, cfg Config, now time.Time) error {
 // ticketChecker runs the ticket checks for one request version: checks 1 to 6 (verifyToken), then 7 and 8, which
 // both versions share and which read the request through request.Approvable.
 type ticketChecker[R request.Approvable] struct {
-	cfg     Config
+	cfg     config.Config
 	version int
 	// preDecode runs on the nonce before decode. Version 2 checks v there, so a version 1 request gets "version is
 	// not 2" and not a decode error. It is nil for version 1.
@@ -114,7 +115,7 @@ type approved[R request.Approvable] struct {
 
 // check runs checks 1 to 8 in the order of the design and stops at the first failure. The error text starts with
 // "ticket: " and names the failed check.
-func (checker ticketChecker[R]) check(token string, caller Caller, now time.Time) (approved[R], error) {
+func (checker ticketChecker[R]) check(token string, caller config.Caller, now time.Time) (approved[R], error) {
 	verified, err := verifyToken(token, checker.cfg, now)
 	if err != nil {
 		return approved[R]{}, err
@@ -148,7 +149,7 @@ func (checker ticketChecker[R]) decodeNonce(raw []byte) (R, error) {
 }
 
 // checkHeader is check 7: the version, the node, the user and the run-as user.
-func (checker ticketChecker[R]) checkHeader(head request.Header, caller Caller) error {
+func (checker ticketChecker[R]) checkHeader(head request.Header, caller config.Caller) error {
 	switch {
 	case head.V != checker.version:
 		return refuse("version is not %d", checker.version)
@@ -181,7 +182,7 @@ func checkRequestExpiry(req request.Approvable, iat int64, now time.Time) error 
 
 // verifySignedClaims runs checks 1 and 2: the header (exactly ES256 and a
 // pinned key id) and the signature. It returns the signed claims.
-func verifySignedClaims(token string, cfg Config) (jwtClaims, error) {
+func verifySignedClaims(token string, cfg config.Config) (jwtClaims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return jwtClaims{}, refuse("token does not have three parts")
@@ -202,27 +203,27 @@ func verifySignedClaims(token string, cfg Config) (jwtClaims, error) {
 
 // pinnedKey runs check 1 on the header part: exactly ES256, no crit, and a key id that the config pins. It returns
 // the pinned key.
-func pinnedKey(headerPart string, keys []JWK) (JWK, error) {
+func pinnedKey(headerPart string, keys []config.JWK) (config.JWK, error) {
 	var hdr jwtHeader
 	if err := decodePart(headerPart, &hdr); err != nil {
-		return JWK{}, refuse("header is not valid")
+		return config.JWK{}, refuse("header is not valid")
 	}
 	if hdr.Alg != "ES256" {
-		return JWK{}, refuse("algorithm is not ES256")
+		return config.JWK{}, refuse("algorithm is not ES256")
 	}
 	if len(hdr.Crit) != 0 {
-		return JWK{}, refuse("header is not accepted: it has crit")
+		return config.JWK{}, refuse("header is not accepted: it has crit")
 	}
 	jwk, ok := findKey(keys, hdr.Kid)
 	if !ok {
-		return JWK{}, refuse("key id is not pinned")
+		return config.JWK{}, refuse("key id is not pinned")
 	}
 	return jwk, nil
 }
 
 // verifySignature runs check 2: the signature of the three token parts, from the raw 64-byte r||s.
-func verifySignature(jwk JWK, parts []string) error {
-	pub, err := jwk.publicKey()
+func verifySignature(jwk config.JWK, parts []string) error {
+	pub, err := pinnedPublicKey(jwk)
 	if err != nil {
 		return refuse("pinned key is not valid")
 	}
@@ -244,13 +245,13 @@ func verifySignature(jwk JWK, parts []string) error {
 // token approves. It reads no file: check 9 (the files on the node) is
 // checkRequestPaths, and check 10 (the used numbers) is usedstore.UsedStore.Claim. The
 // error text starts with "ticket: " and names the failed check.
-func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (request.Request, error) {
+func CheckTicket(token string, cfg config.Config, caller config.Caller, now time.Time) (request.Request, error) {
 	result, err := v1Tickets(cfg).check(token, caller, now)
 	return result.request, err
 }
 
 // v1Tickets checks version 1 tickets: the run-as user must be in the runAs list of the config.
-func v1Tickets(cfg Config) ticketChecker[request.Request] {
+func v1Tickets(cfg config.Config) ticketChecker[request.Request] {
 	return ticketChecker[request.Request]{
 		cfg:          cfg,
 		version:      1,
@@ -270,20 +271,20 @@ func decodePart(part string, target any) error {
 	return decoder.Decode(target)
 }
 
-func findKey(keys []JWK, kid string) (JWK, bool) {
+func findKey(keys []config.JWK, kid string) (config.JWK, bool) {
 	if kid == "" {
-		return JWK{}, false
+		return config.JWK{}, false
 	}
 	for _, key := range keys {
 		if key.Kid == kid {
 			return key, true
 		}
 	}
-	return JWK{}, false
+	return config.JWK{}, false
 }
 
-// publicKey builds the key. The point must be on the P-256 curve.
-func (key JWK) publicKey() (*ecdsa.PublicKey, error) {
+// pinnedPublicKey builds the key. The point must be on the P-256 curve.
+func pinnedPublicKey(key config.JWK) (*ecdsa.PublicKey, error) {
 	if key.Kty != "EC" || key.Crv != "P-256" {
 		return nil, errors.New("not a P-256 key")
 	}

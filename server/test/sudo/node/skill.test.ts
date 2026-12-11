@@ -81,7 +81,7 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
   "claude-rc-elevate: config: ...": [
     ["elevate/main.go", '"claude-rc-elevate: "'],
-    ["elevate/config.go", '"config: %w"'],
+    ["elevate/internal/config/config.go", '"config: %w"'],
   ],
   "claude-rc-elevate: ticket: ...": [
     ["elevate/main.go", '"claude-rc-elevate: "'],

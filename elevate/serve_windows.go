@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"golang.org/x/sys/windows"
 )
 
@@ -44,7 +45,7 @@ var (
 
 // pipeSDDL is the access list of the pipe: SYSTEM full control, and the client rights for each session account.
 // The SIDs passed the form check of the config, so they cannot add an entry of their own.
-func pipeSDDL(accounts []Account) string {
+func pipeSDDL(accounts []config.Account) string {
 	var sddl strings.Builder
 	sddl.WriteString("D:P(A;;GA;;;SY)")
 	for _, account := range accounts {
@@ -67,7 +68,7 @@ func securityAttributes(sddl string) (*windows.SecurityAttributes, error) {
 // serve runs the elevate pipe until ctx ends. handle gets each client with its first line. An error that handle
 // returns goes to the client as one line {"error": text}. ready, when not nil, is called once the first pipe
 // instance exists, so a client can connect.
-func serve(ctx context.Context, cfg Config, handle func(conn *pipeConn, line []byte) error, ready func()) error {
+func serve(ctx context.Context, cfg config.Config, handle func(conn *pipeConn, line []byte) error, ready func()) error {
 	return serveOn(ctx, pipeAddress{name: pipeName, sddl: pipeSDDL(cfg.Accounts)}, handle, ready)
 }
 

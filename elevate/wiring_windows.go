@@ -1,13 +1,17 @@
 package main
 
-import "time"
+import (
+	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/config"
+)
 
 // newApp builds the helper of a Windows node with the parts that reach the machine. "serve" runs the elevate service.
 // "filter-path" keeps the folders of a PATH list that pass the path rule, for install.ps1.
 func newApp() app {
-	paths := platformPaths{
-		config: `C:\ProgramData\claude-rc-elevate\elevate.json`,
-		used:   `C:\ProgramData\claude-rc-elevate\used`,
+	paths := config.Paths{
+		Config: `C:\ProgramData\claude-rc-elevate\elevate.json`,
+		Used:   `C:\ProgramData\claude-rc-elevate\used`,
 	}
 	files := win32FileSystem{}
 	rule := aclPathRule{files: files}

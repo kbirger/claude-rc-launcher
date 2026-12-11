@@ -1,4 +1,6 @@
-package main
+// Package config reads the configuration file of the helper and checks its owner. It also holds the caller, the admin
+// SIDs of Windows and the fixed paths of the helper on a node.
+package config
 
 import (
 	"bytes"
@@ -11,6 +13,9 @@ import (
 	"regexp"
 	"strconv"
 )
+
+// configError wraps an error of the file system or of the JSON decoder.
+const configError = "config: %w"
 
 // JWK is a pinned public key. Only P-256 keys are accepted.
 type JWK struct {
@@ -46,13 +51,13 @@ type Config struct {
 func LoadConfig(path string) (Config, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, fmt.Errorf(configError, err)
 	}
 	defer func() { _ = file.Close() }()
 	// Check the open file, not the path, so the file cannot change after the check.
 	info, err := file.Stat()
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, fmt.Errorf(configError, err)
 	}
 	if !info.Mode().IsRegular() {
 		return Config{}, errors.New("config: not a regular file")
@@ -62,7 +67,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 1<<20))
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, fmt.Errorf(configError, err)
 	}
 	return parseConfig(data)
 }
@@ -73,7 +78,7 @@ func parseConfig(data []byte) (Config, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&cfg); err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, fmt.Errorf(configError, err)
 	}
 	if decoder.More() {
 		return Config{}, errors.New("config: data after the JSON object")

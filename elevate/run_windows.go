@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
@@ -50,7 +51,7 @@ func handleRun(conn pipeClient, line []byte, deps runDeps) error {
 
 // runForClient runs the approved command of a named client and sends its exit code. The copies of the output handles
 // close on every path.
-func runForClient(host *windowsRunHost, caller Caller, core approval[request.RequestV2]) error {
+func runForClient(host *windowsRunHost, caller config.Caller, core approval[request.RequestV2]) error {
 	defer host.release()
 	result, err := runApproved[request.RequestV2, windowsLaunch](core, host, host.message.Ticket, caller)
 	if err != nil || result.killed {

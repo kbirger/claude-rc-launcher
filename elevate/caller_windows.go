@@ -4,15 +4,16 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"golang.org/x/sys/windows"
 )
 
 // callerFromPipe names the client of a connected pipe. Windows gives the process id of the client, and the account
 // of that process's token must be one of the session accounts. The message of the client names nothing here.
-func callerFromPipe(pipe windows.Handle, accounts []Account) (Caller, error) {
+func callerFromPipe(pipe windows.Handle, accounts []config.Account) (config.Caller, error) {
 	process, err := openPipeClient(pipe, windows.PROCESS_QUERY_LIMITED_INFORMATION)
 	if err != nil {
-		return Caller{}, err
+		return config.Caller{}, err
 	}
 	defer closeHandle(process)
 	return callerFromProcess(process, accounts)
@@ -33,18 +34,18 @@ func openPipeClient(pipe windows.Handle, access uint32) (windows.Handle, error) 
 }
 
 // callerFromProcess names the session account of a process. The user SID of its token must be one of accounts.
-func callerFromProcess(process windows.Handle, accounts []Account) (Caller, error) {
+func callerFromProcess(process windows.Handle, accounts []config.Account) (config.Caller, error) {
 	sid, err := processSid(process)
 	if err != nil {
-		return Caller{}, err
+		return config.Caller{}, err
 	}
 	for _, account := range accounts {
 		listed, err := windows.StringToSid(account.SID)
 		if err == nil && listed.Equals(sid) {
-			return Caller{User: account.Name, SID: account.SID}, nil
+			return config.Caller{User: account.Name, SID: account.SID}, nil
 		}
 	}
-	return Caller{}, errors.New("caller: account is not a session account")
+	return config.Caller{}, errors.New("caller: account is not a session account")
 }
 
 // processSid is the user SID of the token of a process.

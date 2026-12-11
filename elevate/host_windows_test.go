@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
@@ -100,7 +101,7 @@ type hostRun struct {
 	launcher *fakeLauncher
 	client   *fakePipeClient
 	core     approval[request.RequestV2]
-	caller   Caller
+	caller   config.Caller
 }
 
 func newHostRun(t *testing.T, exit uint32) *hostRun {
@@ -129,7 +130,7 @@ func newHostRun(t *testing.T, exit uint32) *hostRun {
 			audit:   &fakeAudit{record: record},
 			now:     func() time.Time { return testNow },
 		},
-		caller: Caller{User: testAccount},
+		caller: config.Caller{User: testAccount},
 	}
 	run.host = &windowsRunHost{
 		client:   windows.CurrentProcess(),

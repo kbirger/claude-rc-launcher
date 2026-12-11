@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -23,11 +24,11 @@ const (
 )
 
 // admin is a path that only the admin accounts own and write.
-var admin = aclInfo{Owner: sidTrustedInstaller, Grants: []grant{{SID: sidSystem, Mask: genericAll}}}
+var admin = aclInfo{Owner: config.SidTrustedInstaller, Grants: []grant{{SID: config.SidSystem, Mask: genericAll}}}
 
 // owned is a path of an admin owner where one account has the given rights.
 func owned(sid string, mask uint32) aclInfo {
-	return aclInfo{Owner: sidAdministrators, Grants: []grant{{SID: sidAdministrators, Mask: genericAll}, {SID: sid, Mask: mask}}}
+	return aclInfo{Owner: config.SidAdministrators, Grants: []grant{{SID: config.SidAdministrators, Mask: genericAll}, {SID: sid, Mask: mask}}}
 }
 
 // asFolder marks info as the access of a folder.
@@ -163,13 +164,13 @@ func TestSummarizeEntries(t *testing.T) {
 		{kind: aceAllowed, mask: fileReadData, sid: "S-1-5-32-545"},
 		{kind: aceAllowedCallback, mask: writeDac, sid: sidCreatorOwner},
 	}
-	info, err := summarize(sidSystem, entries)
+	info, err := summarize(config.SidSystem, entries)
 	if err != nil {
 		t.Fatalf("summarize: %v", err)
 	}
 	want := []grant{{SID: sidUser, Mask: fileWriteData}, {SID: sidAuthenticated, Mask: fileAppendData},
 		{SID: sidCreatorOwner, Mask: writeDac}}
-	if info.Owner != sidSystem || len(info.Grants) != len(want) {
+	if info.Owner != config.SidSystem || len(info.Grants) != len(want) {
 		t.Fatalf("info = %+v", info)
 	}
 	for index, entry := range want {
@@ -180,7 +181,7 @@ func TestSummarizeEntries(t *testing.T) {
 }
 
 func TestSummarizeRefusesAnEntryOfAnUnknownKind(t *testing.T) {
-	_, err := summarize(sidSystem, []aclEntry{{kind: 5, mask: fileReadData, sid: sidUser}})
+	_, err := summarize(config.SidSystem, []aclEntry{{kind: 5, mask: fileReadData, sid: sidUser}})
 	if err == nil || err.Error() != "an access entry of kind 5 is not supported" {
 		t.Fatalf(errIs, err)
 	}

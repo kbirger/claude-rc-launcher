@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
-var testCallerV2 = Caller{User: `KIR\bob`}
+var testCallerV2 = config.Caller{User: `KIR\bob`}
 
 // validV2 is a valid version 2 request at testNow, in canonical form.
 const validV2 = `{"v":2,"node":"node1","user":"KIR\\bob","runas":"SYSTEM","cwd":"C:\\Windows\\System32",` +
@@ -24,7 +25,7 @@ func mustEncodeV2(t *testing.T, req request.RequestV2) []byte {
 }
 
 // v2Case is a token whose nonce is the version 2 request.
-func v2Case(t *testing.T, request request.RequestV2) (*ticketCase, Config) {
+func v2Case(t *testing.T, request request.RequestV2) (*ticketCase, config.Config) {
 	t.Helper()
 	key := newKey(t)
 	ticket := newCase(t, key)
@@ -69,16 +70,16 @@ func TestTicketCheckerV2GivesTheSubject(t *testing.T) {
 func TestCheckTicketV2Refuses(t *testing.T) {
 	cases := []struct {
 		name   string
-		change func(request *request.RequestV2, caller *Caller)
+		change func(request *request.RequestV2, caller *config.Caller)
 		want   string
 	}{
-		{"user mismatch", func(_ *request.RequestV2, caller *Caller) { caller.User = `KIR\eve` }, "ticket: user is not the sudo user"},
-		{"no caller", func(_ *request.RequestV2, caller *Caller) { caller.User = "" }, "ticket: user is not the sudo user"},
-		{"run as kir", func(request *request.RequestV2, _ *Caller) { request.Runas = "kir" }, "ticket: run-as user is not SYSTEM"},
-		{"other node", func(request *request.RequestV2, _ *Caller) { request.Node = "node2" }, "ticket: node is not node1"},
-		{"expired", func(request *request.RequestV2, _ *Caller) { request.Exp = testNow.Unix() }, "ticket: request is expired"},
-		{"exp after iat", func(req *request.RequestV2, _ *Caller) { req.Exp = testNow.Unix() + request.MaxLifetime + 1 }, "after iat"},
-		{"batch program", func(request *request.RequestV2, _ *Caller) {
+		{"user mismatch", func(_ *request.RequestV2, caller *config.Caller) { caller.User = `KIR\eve` }, "ticket: user is not the sudo user"},
+		{"no caller", func(_ *request.RequestV2, caller *config.Caller) { caller.User = "" }, "ticket: user is not the sudo user"},
+		{"run as kir", func(request *request.RequestV2, _ *config.Caller) { request.Runas = "kir" }, "ticket: run-as user is not SYSTEM"},
+		{"other node", func(request *request.RequestV2, _ *config.Caller) { request.Node = "node2" }, "ticket: node is not node1"},
+		{"expired", func(request *request.RequestV2, _ *config.Caller) { request.Exp = testNow.Unix() }, "ticket: request is expired"},
+		{"exp after iat", func(req *request.RequestV2, _ *config.Caller) { req.Exp = testNow.Unix() + request.MaxLifetime + 1 }, "after iat"},
+		{"batch program", func(request *request.RequestV2, _ *config.Caller) {
 			request.Prog = `C:\x.bat`
 			request.Cmdline = `C:\x.bat`
 		}, "ticket: request is not valid: prog is a batch file"},

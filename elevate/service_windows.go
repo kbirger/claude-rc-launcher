@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 	"golang.org/x/sys/windows/svc"
@@ -21,7 +22,7 @@ const serviceName = "claude-rc-elevate"
 // elevateServer is the "serve" mode: the elevate service. Its parts come from wiring_windows.go. newLauncher builds
 // the launcher for the PATH of the config, which the service reads only when it starts.
 type elevateServer struct {
-	paths       platformPaths
+	paths       config.Paths
 	rule        aclPathRule
 	audit       auditLog
 	newLauncher func(path string) launcher
@@ -56,17 +57,17 @@ func (server elevateServer) runService() error {
 // start reads and checks the configuration, then serves the pipe until ctx ends. ready is called once the checks
 // passed and the pipe exists.
 func (server elevateServer) start(ctx context.Context, ready func()) error {
-	cfg, err := LoadConfig(server.paths.config)
+	cfg, err := config.LoadConfig(server.paths.Config)
 	if err != nil {
 		return err
 	}
-	if err := server.rule.serveChecks(cfg, server.paths.config); err != nil {
+	if err := server.rule.serveChecks(cfg, server.paths.Config); err != nil {
 		return err
 	}
 	deps := runDeps{
 		approval: approval[request.RequestV2]{
 			tickets: v2Tickets(cfg),
-			used:    usedstore.UsedStore{Dir: server.paths.used},
+			used:    usedstore.UsedStore{Dir: server.paths.Used},
 			audit:   server.audit,
 			now:     server.now,
 		},
@@ -79,7 +80,7 @@ func (server elevateServer) start(ctx context.Context, ready func()) error {
 // serveChecks refuses to serve when no session account is configured, when a session could change the
 // configuration, or when a session could plant a DLL in a folder that every command loads from: the Windows folder,
 // the system folder and the folders of PATH.
-func (rule aclPathRule) serveChecks(cfg Config, configFile string) error {
+func (rule aclPathRule) serveChecks(cfg config.Config, configFile string) error {
 	if len(cfg.Accounts) == 0 {
 		return errors.New("config: accounts is empty")
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -197,8 +198,8 @@ func TestCallerFromEnv(t *testing.T) {
 	env := func(values map[string]string) func(string) string {
 		return func(key string) string { return values[key] }
 	}
-	got, err := CallerFromEnv(env(map[string]string{"SUDO_USER": "bob", "SUDO_UID": "1000"}), lookup)
-	if err != nil || got != (Caller{User: "bob", UID: 1000}) {
+	got, err := config.CallerFromEnv(env(map[string]string{"SUDO_USER": "bob", "SUDO_UID": "1000"}), lookup)
+	if err != nil || got != (config.Caller{User: "bob", UID: 1000}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	for name, values := range map[string]map[string]string{
@@ -211,13 +212,13 @@ func TestCallerFromEnv(t *testing.T) {
 		"unknown user":      {"SUDO_USER": "eve", "SUDO_UID": "1000"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := CallerFromEnv(env(values), lookup); err == nil {
+			if _, err := config.CallerFromEnv(env(values), lookup); err == nil {
 				t.Fatal("accepted")
 			}
 		})
 	}
 	t.Run("lookup error", func(t *testing.T) {
-		_, err := CallerFromEnv(env(map[string]string{"SUDO_USER": "bob", "SUDO_UID": "1000"}),
+		_, err := config.CallerFromEnv(env(map[string]string{"SUDO_USER": "bob", "SUDO_UID": "1000"}),
 			func(string) (*user.User, error) { return nil, errors.New("boom") })
 		if err == nil {
 			t.Fatal("accepted")
@@ -243,7 +244,7 @@ const goodConfigJSON = `{"node":"node1","issuer":"https://a.test/","clientId":"c
 
 func TestLoadConfig(t *testing.T) {
 	dir := t.TempDir()
-	cfg, err := LoadConfig(writeConfigFile(t, dir, 0o644, goodConfigJSON))
+	cfg, err := config.LoadConfig(writeConfigFile(t, dir, 0o644, goodConfigJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +259,7 @@ func TestLoadConfigRefuses(t *testing.T) {
 		"group writable": 0o664, "other writable": 0o646, "world writable": 0o666,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := LoadConfig(writeConfigFile(t, t.TempDir(), mode, goodConfigJSON))
+			_, err := config.LoadConfig(writeConfigFile(t, t.TempDir(), mode, goodConfigJSON))
 			if err == nil || !strings.Contains(err.Error(), "writable") {
 				t.Fatalf("got %v", err)
 			}
@@ -274,18 +275,18 @@ func TestLoadConfigRefuses(t *testing.T) {
 		"no keys":       strings.Replace(goodConfigJSON, `"keys":[{"kid":"k1","kty":"EC","crv":"P-256","x":"AAAA","y":"BBBB"}],`, "", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := LoadConfig(writeConfigFile(t, t.TempDir(), 0o644, body)); err == nil {
+			if _, err := config.LoadConfig(writeConfigFile(t, t.TempDir(), 0o644, body)); err == nil {
 				t.Fatal("accepted")
 			}
 		})
 	}
 	t.Run("missing file", func(t *testing.T) {
-		if _, err := LoadConfig(filepath.Join(t.TempDir(), "none.json")); err == nil {
+		if _, err := config.LoadConfig(filepath.Join(t.TempDir(), "none.json")); err == nil {
 			t.Fatal("accepted")
 		}
 	})
 	t.Run("folder", func(t *testing.T) {
-		if _, err := LoadConfig(t.TempDir()); err == nil {
+		if _, err := config.LoadConfig(t.TempDir()); err == nil {
 			t.Fatal("accepted")
 		}
 	})
@@ -299,7 +300,7 @@ func TestLoadConfigOwner(t *testing.T) {
 	if err := os.Chown(path, 12345, 0); err != nil {
 		t.Skipf("cannot chown: %v", err)
 	}
-	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "owned by root") {
+	if _, err := config.LoadConfig(path); err == nil || !strings.Contains(err.Error(), "owned by root") {
 		t.Fatalf("got %v", err)
 	}
 }

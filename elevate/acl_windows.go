@@ -8,15 +8,9 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
-)
-
-// The accounts that may own and write the program, its folders and the folders of PATH.
-const (
-	sidSystem           = "S-1-5-18"
-	sidAdministrators   = "S-1-5-32-544"
-	sidTrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
 )
 
 // The kinds of access entry that the rule reads. An allow entry with a condition counts as a plain allow entry.
@@ -78,12 +72,9 @@ type aclEntry struct {
 	sid   string
 }
 
-// The admin accounts. pathOwners may own and write the program, its folders and the folders of PATH. configOwners may
-// own the config file: TrustedInstaller owns system files, but the installer never makes it the owner of the config.
-var (
-	pathOwners   = []string{sidSystem, sidAdministrators, sidTrustedInstaller}
-	configOwners = []string{sidSystem, sidAdministrators}
-)
+// pathOwners are the admin accounts that may own and write the program, its folders and the folders of PATH. The
+// config file has a shorter list, without TrustedInstaller, in internal/config.
+var pathOwners = []string{config.SidSystem, config.SidAdministrators, config.SidTrustedInstaller}
 
 func isAdminSid(sid string) bool {
 	return slices.Contains(pathOwners, sid)

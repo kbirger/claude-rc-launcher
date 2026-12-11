@@ -13,6 +13,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"golang.org/x/sys/windows"
 )
 
@@ -270,7 +271,7 @@ func TestServeStopsWhenTheContextEnds(t *testing.T) {
 }
 
 func TestPipeSDDL(t *testing.T) {
-	got := pipeSDDL([]Account{{Name: "a", SID: "S-1-5-21-1-2-3-1001"}, {Name: "b", SID: "S-1-5-21-1-2-3-1002"}})
+	got := pipeSDDL([]config.Account{{Name: "a", SID: "S-1-5-21-1-2-3-1001"}, {Name: "b", SID: "S-1-5-21-1-2-3-1002"}})
 	want := "D:P(A;;GA;;;SY)(A;;0x12019b;;;S-1-5-21-1-2-3-1001)(A;;0x12019b;;;S-1-5-21-1-2-3-1002)"
 	if got != want {
 		t.Fatalf("pipeSDDL = %s", got)
@@ -308,7 +309,7 @@ func TestAClientAccountCannotAddAnInstance(t *testing.T) {
 }
 
 func TestServeChecksRefusesAConfigWithoutAccounts(t *testing.T) {
-	err := machineRule.serveChecks(Config{Path: `C:\Windows\System32`}, filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
+	err := machineRule.serveChecks(config.Config{Path: `C:\Windows\System32`}, filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
 	if err == nil || err.Error() != "config: accounts is empty" {
 		t.Fatalf(errIs, err)
 	}
@@ -319,7 +320,7 @@ func TestServeChecksRefusesAConfigThatAUserCanWrite(t *testing.T) {
 	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Path: `C:\Windows\System32`, Accounts: []Account{{Name: "a", SID: currentSid(t).String()}}}
+	cfg := config.Config{Path: `C:\Windows\System32`, Accounts: []config.Account{{Name: "a", SID: currentSid(t).String()}}}
 	err := machineRule.serveChecks(cfg, file)
 	if err == nil || !strings.HasPrefix(err.Error(), "config: ") {
 		t.Fatalf(errIs, err)
