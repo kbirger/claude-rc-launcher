@@ -470,7 +470,8 @@ function Test-SudoOptions {
   if (-not $SudoNodeName -or $SudoNodeName.Length -gt 64 -or $SudoNodeName -notmatch '^[A-Za-z0-9_.-]+$') {
     throw "-SudoNodeName '$SudoNodeName' is not valid: use letters, digits and . _ - only, up to 64 characters"
   }
-  $approvers = Get-Approvers
+  # @(): a function returns one item as a single value, and Windows PowerShell 5.1 under StrictMode has no .Count on it.
+  $approvers = @(Get-Approvers)
   if ($approvers.Count -eq 0) { throw 'at least one approver is needed: -SudoApprover <authentik user>[,<user>...]' }
   foreach ($approver in $approvers) {
     if ($approver.Length -gt 150 -or $approver -notmatch '^[A-Za-z0-9_.@+-]+$') {
