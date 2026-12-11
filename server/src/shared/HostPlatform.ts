@@ -132,7 +132,7 @@ export class HostPlatform implements HostFacts {
 
   /**
    * Throws unless `dir` and every folder above it, up to /, are owned by root with no group or other write bit. This is
-   * the rule of the helper (`rootOnly` in elevate/paths.go). The sticky bit does not excuse a writable folder. It checks
+   * the rule of the helper (`posixPathRule.check` in elevate/paths_linux.go). The sticky bit does not excuse a writable folder. It checks
    * the real path, so a link into a writable folder fails. The agent and the authentik setup both use it. Without file
    * modes (win32) there is nothing to check.
    */

@@ -19,7 +19,7 @@ func (requests windowsRequests) build(cfg Config, opts requestArgs, rnd string) 
 	if opts.runas != "" {
 		return nil, errors.New("--runas is not supported on Windows: the command runs as SYSTEM")
 	}
-	found, err := resolveProgramWindows(opts.argv[0], cfg.Path)
+	found, err := resolveProgram(opts.argv[0], cfg.Path)
 	if err != nil {
 		return nil, err
 	}

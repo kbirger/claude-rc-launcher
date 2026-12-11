@@ -50,7 +50,7 @@ func TestResolveProgramWindows(t *testing.T) {
 	path := `relative;` + dir
 	want := filepath.Join(dir, tool)
 	for _, name := range []string{"tool", tool, "TOOL.EXE", want} {
-		got, err := resolveProgramWindows(name, path)
+		got, err := resolveProgram(name, path)
 		if err != nil || !strings.EqualFold(got, want) {
 			t.Fatalf("%s: got %q, %v", name, got, err)
 		}
@@ -59,12 +59,12 @@ func TestResolveProgramWindows(t *testing.T) {
 		script: batch, "other.cmd": batch, filepath.Join(dir, script): batch,
 		"plain.ps1": "only .exe", "missing": "program not found", `sub\` + tool: "program not found",
 	} {
-		if _, err := resolveProgramWindows(name, path); err == nil || !strings.Contains(err.Error(), msg) {
+		if _, err := resolveProgram(name, path); err == nil || !strings.Contains(err.Error(), msg) {
 			t.Fatalf("%s: want %q, got %v", name, msg, err)
 		}
 	}
 	// A relative entry of PATH is never searched.
-	if _, err := resolveProgramWindows("tool", "relative"); err == nil {
+	if _, err := resolveProgram("tool", "relative"); err == nil {
 		t.Fatal("a relative PATH entry was searched")
 	}
 }

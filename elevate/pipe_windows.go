@@ -12,7 +12,7 @@ import (
 )
 
 // The transport of the elevate pipe: the server that makes and serves the instances, the overlapped operations and
-// one connected client. The reply protocol of the run step is in runwin_windows.go.
+// one connected client. The reply protocol of the run step is in run_windows.go.
 
 // pipeServer makes the instances of one pipe and serves them.
 type pipeServer struct {

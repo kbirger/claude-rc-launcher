@@ -20,10 +20,10 @@ func joinCommandLine(prog string, args []string) string {
 	return strings.Join(parts, " ")
 }
 
-// resolveProgramWindows finds name in the folders of path, which is a Windows PATH string. It uses the .exe extension
+// resolveProgram finds name in the folders of path, which is a Windows PATH string. It uses the .exe extension
 // only: a name without an extension gets .exe, and a batch file is refused with a hint. A name with a folder must be
 // absolute. Relative and empty PATH entries are skipped, so the current folder is never searched.
-func resolveProgramWindows(name, path string) (string, error) {
+func resolveProgram(name, path string) (string, error) {
 	notFound := fmt.Errorf("program not found: %s", name)
 	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {

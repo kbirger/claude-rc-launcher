@@ -1,5 +1,3 @@
-//go:build linux
-
 package main
 
 import (
@@ -10,13 +8,19 @@ import (
 	"testing"
 )
 
+const (
+	// envProgram is a program that root owns on every test machine.
+	envProgram = "/usr/bin/env"
+	gotError   = "got %v"
+)
+
 // diskRule is the path rule on the files of the machine that runs the test.
 var diskRule = posixPathRule{files: linuxFileSystem{}}
 
 func TestRootOnlyAcceptsRootPath(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
-	m := map[string]fileInfo{"/": root, "/usr": root, "/usr/bin": root, "/usr/bin/env": {0, 0o755}}
-	if err := fakeRule(m).check("/usr/bin/env"); err != nil {
+	m := map[string]fileInfo{"/": root, "/usr": root, "/usr/bin": root, envProgram: {0, 0o755}}
+	if err := fakeRule(m).check(envProgram); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -27,7 +31,7 @@ func TestRootOnlyRefusesUserFolder(t *testing.T) {
 		"/home/u/bin": root, "/home/u/bin/x": {0, 0o755}}
 	err := fakeRule(m).check("/home/u/bin/x")
 	if err == nil || !strings.Contains(err.Error(), "/home/u ") || !strings.Contains(err.Error(), "owner uid 1000") {
-		t.Fatalf("got %v", err)
+		t.Fatalf(gotError, err)
 	}
 }
 
@@ -36,7 +40,7 @@ func TestRootOnlyRefusesGroupWritable(t *testing.T) {
 	m := map[string]fileInfo{"/": root, "/opt": {0, fs.ModeDir | 0o775}, "/opt/x": {0, 0o755}}
 	err := fakeRule(m).check("/opt/x")
 	if err == nil || !strings.Contains(err.Error(), "/opt ") || !strings.Contains(err.Error(), "group can write") {
-		t.Fatalf("got %v", err)
+		t.Fatalf(gotError, err)
 	}
 }
 
@@ -45,7 +49,7 @@ func TestRootOnlyRefusesSticky(t *testing.T) {
 	m := map[string]fileInfo{"/": root, "/tmp": {0, fs.ModeDir | fs.ModeSticky | 0o777}, "/tmp/x": {0, 0o755}}
 	err := fakeRule(m).check("/tmp/x")
 	if err == nil || !strings.Contains(err.Error(), "/tmp ") || !strings.Contains(err.Error(), "others can write") {
-		t.Fatalf("got %v", err)
+		t.Fatalf(gotError, err)
 	}
 }
 
@@ -60,7 +64,7 @@ func TestCheckRequestPathsResolvesLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(real)
+	t.Cleanup(func() { _ = os.RemoveAll(real) }) // a leftover temp folder changes no result
 	// 0777 makes the folder fail for any user who runs the test, root or not.
 	if err := os.Chmod(real, 0o777); err != nil {
 		t.Fatal(err)
@@ -73,15 +77,15 @@ func TestCheckRequestPathsResolvesLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(linkDir)
+	t.Cleanup(func() { _ = os.RemoveAll(linkDir) }) // a leftover temp folder changes no result
 	link := filepath.Join(linkDir, "l")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
 	// The link is the working folder, so the leaf that rootOnly checks first is the 0777 folder itself.
-	_, _, err = diskRule.checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: link})
+	_, _, err = diskRule.checkRequestPaths(Request{Argv: []string{envProgram}, Cwd: link})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
-		t.Fatalf("got %v", err)
+		t.Fatalf(gotError, err)
 	}
 	if !strings.Contains(err.Error(), resolved+" ") {
 		t.Fatalf("error does not name the real folder %s: %v", resolved, err)
@@ -96,9 +100,9 @@ func TestCheckRequestPathsSessionFolder(t *testing.T) {
 	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: dir})
+	_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{envProgram}, Cwd: dir})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
-		t.Fatalf("got %v", err)
+		t.Fatalf(gotError, err)
 	}
 }
 
@@ -113,8 +117,8 @@ func TestCheckRequestPathsNeedsTheFiles(t *testing.T) {
 		{"argv0 missing file", "/nonexistent/prog", "/", notExecutable},
 		{"argv0 folder", "/tmp", "/", notExecutable},
 		{"argv0 not executable", "/etc/hostname", "/", notExecutable},
-		{"cwd missing", "/usr/bin/env", "/nonexistent/dir", notFolder},
-		{"cwd is a file", "/usr/bin/env", "/bin/sh", notFolder},
+		{"cwd missing", envProgram, "/nonexistent/dir", notFolder},
+		{"cwd is a file", envProgram, "/bin/sh", notFolder},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,7 +133,7 @@ func TestCheckRequestPathsNeedsTheFiles(t *testing.T) {
 func TestCheckRequestPathsRelativeProgram(t *testing.T) {
 	_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{"env"}, Cwd: "/"})
 	if err == nil || !strings.HasPrefix(err.Error(), "program: ") {
-		t.Fatalf("got %v", err)
+		t.Fatalf(gotError, err)
 	}
 }
 
@@ -138,10 +142,10 @@ func TestCheckRequestPathsRelativeProgram(t *testing.T) {
 func TestCheckRequestPathsReturnsResolved(t *testing.T) {
 	linkDir := t.TempDir()
 	link := filepath.Join(linkDir, "env-link")
-	if err := os.Symlink("/usr/bin/env", link); err != nil {
+	if err := os.Symlink(envProgram, link); err != nil {
 		t.Fatal(err)
 	}
-	wantProg, err := filepath.EvalSymlinks("/usr/bin/env")
+	wantProg, err := filepath.EvalSymlinks(envProgram)
 	if err != nil {
 		t.Fatal(err)
 	}

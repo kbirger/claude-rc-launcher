@@ -64,10 +64,10 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
   "claude-rc-elevate: program not found: <name>": [
     ["elevate/main.go", '"claude-rc-elevate: "'],
-    ["elevate/run.go", '"program not found: %s"'],
+    ["elevate/request_linux.go", '"program not found: %s"'],
   ],
   "claude-rc-elevate: program: <path> can be written by a user other than root (...)": [
-    ["elevate/paths.go", "can be written by a user other than root ("],
+    ["elevate/paths_linux.go", "can be written by a user other than root ("],
   ],
   "claude-rc-elevate: the command is too long: ...": [
     ["elevate/main.go", '"claude-rc-elevate: "'],
@@ -96,7 +96,7 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
 const WIN_CONTROL = "server/src/platform/windows/WinSshControl.ts";
 const WIN_NODE = "server/src/platform/windows/WinSshNode.ts";
 const WIN_CLI = "cli/src/winelevate.ts";
-const RUN_STEP = "elevate/runwin_windows.go";
+const RUN_STEP = "elevate/run_windows.go";
 const RUN_HOST = "elevate/host_windows.go";
 
 /** The rows that only the Linux text has: the socket, sudo itself, --runas and --script. */
