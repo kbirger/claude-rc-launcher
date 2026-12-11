@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // The test signer: it makes tokens as authentik signs them. The ticket tests of both platforms use it.
@@ -45,7 +47,7 @@ type ticketCase struct {
 	key    *ecdsa.PrivateKey
 	header map[string]any
 	claims map[string]any
-	req    Request
+	req    request.Request
 	nonce  *string // when set, replaces the encoded request
 }
 
@@ -65,7 +67,7 @@ func newCase(t *testing.T, key *ecdsa.PrivateKey) *ticketCase {
 			"iat": testNow.Unix(),
 			"exp": testNow.Unix() + 300,
 		},
-		req: Request{
+		req: request.Request{
 			V: 1, Node: "node1", User: "bob", Runas: "root",
 			Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "id"},
 			Rand: b64(rnd), Exp: testNow.Unix() + 300,
@@ -82,7 +84,7 @@ func (ticket *ticketCase) token(t *testing.T) string {
 	if ticket.nonce != nil {
 		claims["nonce"] = *ticket.nonce
 	} else {
-		enc, err := EncodeRequest(ticket.req)
+		enc, err := request.EncodeRequest(ticket.req)
 		if err != nil {
 			t.Fatal(err)
 		}

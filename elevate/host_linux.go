@@ -7,6 +7,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"syscall"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // linuxFiles reads the files of a Linux node: the owner and the mode of a path, the target of its links, and what it
@@ -39,7 +41,7 @@ func (linuxFileSystem) stat(path string) (os.FileInfo, error) { return os.Stat(p
 // linuxLaunch is a prepared command: the request, its resolved program and folder, the user to switch to and the
 // whole environment of the command.
 type linuxLaunch struct {
-	request Request
+	request request.Request
 	prog    string
 	cwd     string
 	creds   creds
@@ -58,7 +60,7 @@ type linuxExecHost struct {
 
 // prepare resolves and checks the program and the folder, then looks up everything about the run-as user. It has no
 // effects, so a refusal does not use up the ticket.
-func (host linuxExecHost) prepare(request Request) (linuxLaunch, error) {
+func (host linuxExecHost) prepare(request request.Request) (linuxLaunch, error) {
 	prog, cwd, err := host.rule.checkRequestPaths(request)
 	if err != nil {
 		return linuxLaunch{}, err

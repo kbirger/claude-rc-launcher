@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
 
 // runDeps is what the run step needs from outside: the approval core, the path rule and the launcher.
 type runDeps struct {
-	approval approval[RequestV2]
+	approval approval[request.RequestV2]
 	rule     aclPathRule
 	launcher launcher
 }
@@ -49,9 +50,9 @@ func handleRun(conn pipeClient, line []byte, deps runDeps) error {
 
 // runForClient runs the approved command of a named client and sends its exit code. The copies of the output handles
 // close on every path.
-func runForClient(host *windowsRunHost, caller Caller, core approval[RequestV2]) error {
+func runForClient(host *windowsRunHost, caller Caller, core approval[request.RequestV2]) error {
 	defer host.release()
-	result, err := runApproved[RequestV2, windowsLaunch](core, host, host.message.Ticket, caller)
+	result, err := runApproved[request.RequestV2, windowsLaunch](core, host, host.message.Ticket, caller)
 	if err != nil || result.killed {
 		return err
 	}

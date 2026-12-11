@@ -8,25 +8,27 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // buildRequest returns the canonical version 1 request for opts.
-func buildRequest(cfg Config, opts requestArgs, rnd string) ([]byte, error) {
-	runas := opts.runas
+func buildRequest(cfg Config, opts request.Args, rnd string) ([]byte, error) {
+	runas := opts.Runas
 	if runas == "" {
 		runas = "root"
 	}
-	prog, err := resolveProgram(opts.argv[0], cfg.Path)
+	prog, err := resolveProgram(opts.Argv[0], cfg.Path)
 	if err != nil {
 		return nil, err
 	}
-	argv := append([]string{prog}, opts.argv[1:]...)
+	argv := append([]string{prog}, opts.Argv[1:]...)
 
 	self, err := user.LookupId(strconv.Itoa(os.Getuid()))
 	if err != nil {
 		return nil, fmt.Errorf("cannot find the current user: %v", err)
 	}
-	req := Request{
+	req := request.Request{
 		V:     1,
 		Node:  cfg.Node,
 		User:  self.Username,
@@ -35,14 +37,14 @@ func buildRequest(cfg Config, opts requestArgs, rnd string) ([]byte, error) {
 		Cwd:  "/",
 		Argv: argv,
 		Rand: rnd,
-		Exp:  time.Now().Unix() + int64(opts.expires),
+		Exp:  time.Now().Unix() + int64(opts.Expires),
 	}
 	if err := req.Validate(time.Now()); err != nil {
 		return nil, err
 	}
-	encoded, err := EncodeRequest(req)
+	encoded, err := request.EncodeRequest(req)
 	if err != nil {
-		return nil, tooLongText(err)
+		return nil, request.TooLongText(err)
 	}
 	return encoded, nil
 }

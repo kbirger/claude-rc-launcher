@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 const (
@@ -83,7 +85,7 @@ func TestCheckRequestPathsResolvesLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The link is the working folder, so the leaf that rootOnly checks first is the 0777 folder itself.
-	_, _, err = diskRule.checkRequestPaths(Request{Argv: []string{envProgram}, Cwd: link})
+	_, _, err = diskRule.checkRequestPaths(request.Request{Argv: []string{envProgram}, Cwd: link})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
 		t.Fatalf(gotError, err)
 	}
@@ -100,7 +102,7 @@ func TestCheckRequestPathsSessionFolder(t *testing.T) {
 	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{envProgram}, Cwd: dir})
+	_, _, err := diskRule.checkRequestPaths(request.Request{Argv: []string{envProgram}, Cwd: dir})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
 		t.Fatalf(gotError, err)
 	}
@@ -122,7 +124,7 @@ func TestCheckRequestPathsNeedsTheFiles(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{tc.prog}, Cwd: tc.cwd})
+			_, _, err := diskRule.checkRequestPaths(request.Request{Argv: []string{tc.prog}, Cwd: tc.cwd})
 			if err == nil || err.Error() != tc.want {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
@@ -131,7 +133,7 @@ func TestCheckRequestPathsNeedsTheFiles(t *testing.T) {
 }
 
 func TestCheckRequestPathsRelativeProgram(t *testing.T) {
-	_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{"env"}, Cwd: "/"})
+	_, _, err := diskRule.checkRequestPaths(request.Request{Argv: []string{"env"}, Cwd: "/"})
 	if err == nil || !strings.HasPrefix(err.Error(), "program: ") {
 		t.Fatalf(gotError, err)
 	}
@@ -149,7 +151,7 @@ func TestCheckRequestPathsReturnsResolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prog, cwd, err := diskRule.checkRequestPaths(Request{Argv: []string{link}, Cwd: "/"})
+	prog, cwd, err := diskRule.checkRequestPaths(request.Request{Argv: []string{link}, Cwd: "/"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
 
@@ -75,7 +76,7 @@ func TestWindowsHostRefusesAProgramPathThatIsNotFinalBeforeAnyCopy(t *testing.T)
 	link := `C:\link\cmd.exe`
 	files.finals[link] = filepath.Join(files.system, cmdExe)
 	host := &windowsRunHost{client: windows.CurrentProcess(), message: unopenedHandles, rule: aclPathRule{files: files}}
-	_, err := host.prepare(RequestV2{Prog: link, Cwd: files.system})
+	_, err := host.prepare(request.RequestV2{Prog: link, Cwd: files.system})
 	if err == nil || !strings.HasPrefix(err.Error(), "program: ") || !strings.Contains(err.Error(), "is not the approved path") {
 		t.Fatalf(errIs, err)
 	}
@@ -87,7 +88,7 @@ func TestWindowsHostRefusesAProgramPathThatIsNotFinalBeforeAnyCopy(t *testing.T)
 func TestWindowsHostRefusesAFolderOtherThanTheSystemFolder(t *testing.T) {
 	files := hostFiles(t)
 	host := &windowsRunHost{client: windows.CurrentProcess(), message: unopenedHandles, rule: aclPathRule{files: files}}
-	_, err := host.prepare(RequestV2{Prog: filepath.Join(files.system, cmdExe), Cwd: filepath.Dir(files.system)})
+	_, err := host.prepare(request.RequestV2{Prog: filepath.Join(files.system, cmdExe), Cwd: filepath.Dir(files.system)})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") || !strings.Contains(err.Error(), "is not the system folder") {
 		t.Fatalf(errIs, err)
 	}
@@ -98,7 +99,7 @@ type hostRun struct {
 	host     *windowsRunHost
 	launcher *fakeLauncher
 	client   *fakePipeClient
-	core     approval[RequestV2]
+	core     approval[request.RequestV2]
 	caller   Caller
 }
 
@@ -113,16 +114,16 @@ func newHostRun(t *testing.T, exit uint32) *hostRun {
 		t.Fatal(err)
 	}
 	cmd := filepath.Join(files.system, cmdExe)
-	request := RequestV2{V: 2, Node: cfg.Node, User: testAccount, Runas: runasSystem, Cwd: files.system, Prog: cmd,
-		Cmdline: cmd + " " + exitZero, Rand: b64(random), Exp: testNow.Unix() + 300}
-	nonce := b64(mustEncodeV2(t, request))
+	req := request.RequestV2{V: 2, Node: cfg.Node, User: testAccount, Runas: request.RunasSystem, Cwd: files.system,
+		Prog: cmd, Cmdline: cmd + " " + exitZero, Rand: b64(random), Exp: testNow.Unix() + 300}
+	nonce := b64(mustEncodeV2(t, req))
 	ticket.nonce = &nonce
 	out, _ := outputFile(t)
 	record := &approvalRecord{}
 	run := &hostRun{
 		launcher: &fakeLauncher{running: fakeRunning{exit: exit}},
 		client:   &fakePipeClient{gone: make(chan struct{})},
-		core: approval[RequestV2]{
+		core: approval[request.RequestV2]{
 			tickets: v2Tickets(cfg),
 			used:    &fakeUsed{record: record},
 			audit:   &fakeAudit{record: record},

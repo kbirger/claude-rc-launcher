@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
 
@@ -19,7 +20,7 @@ type pipeClient interface {
 // windowsLaunch is a prepared command: the request, the final paths of its program and folder, and this process's
 // copies of the client's output handles.
 type windowsLaunch struct {
-	request RequestV2
+	request request.RequestV2
 	prog    string
 	cwd     string
 	output  *clientOutput
@@ -39,7 +40,7 @@ type windowsRunHost struct {
 
 // prepare applies the path rule to the program and the folder, then copies the output handles of the client. The
 // copies close again when the run step ends, so a refusal does not use up the ticket and leaves nothing behind.
-func (host *windowsRunHost) prepare(request RequestV2) (windowsLaunch, error) {
+func (host *windowsRunHost) prepare(request request.RequestV2) (windowsLaunch, error) {
 	prog, err := host.checkProgram(request.Prog)
 	if err != nil {
 		return windowsLaunch{}, err

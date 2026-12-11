@@ -1,4 +1,4 @@
-package main
+package request
 
 import (
 	"bytes"
@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// canonicalJSON is the canonical form of value: the output of encoding/json with HTML escaping off, so "<", ">" and
+// CanonicalJSON is the canonical form of value: the output of encoding/json with HTML escaping off, so "<", ">" and
 // "&" stay as they are, and with no trailing newline. Both request versions and the audit lines use it.
-func canonicalJSON(value any) ([]byte, error) {
+func CanonicalJSON(value any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -23,7 +23,7 @@ func canonicalJSON(value any) ([]byte, error) {
 
 // quoteJSON is text as a JSON string in the canonical form. A string always encodes.
 func quoteJSON(text string) string {
-	quoted, _ := canonicalJSON(text) // a string always encodes
+	quoted, _ := CanonicalJSON(text) // a string always encodes
 	return string(quoted)
 }
 
@@ -44,8 +44,8 @@ func limitRequest(encoded []byte) error {
 	return nil
 }
 
-// tooLongText is the text that request mode prints for a command whose request is too long.
-func tooLongText(err error) error {
+// TooLongText is the text that request mode prints for a command whose request is too long.
+func TooLongText(err error) error {
 	var tooLong *requestTooLongError
 	if errors.As(err, &tooLong) {
 		return fmt.Errorf("the command is too long: the request is %d bytes, the limit is %d", tooLong.Size, MaxRequestBytes)
@@ -72,9 +72,9 @@ func decodeCanonical[T any](raw []byte, encode func(T) ([]byte, error)) (T, erro
 	return value, nil
 }
 
-// requestHeader holds the fields that both request versions have. It is not embedded in the request types, because
+// Header holds the fields that both request versions have. It is not embedded in the request types, because
 // embedding would change the order of the JSON keys.
-type requestHeader struct {
+type Header struct {
 	V     int
 	Node  string
 	User  string
@@ -83,15 +83,15 @@ type requestHeader struct {
 	Exp   int64
 }
 
-// approvableRequest is a request of either version: the ticket checks and the approval core read it through this.
-type approvableRequest interface {
-	header() requestHeader
+// Approvable is a request of either version: the ticket checks and the approval core read it through this.
+type Approvable interface {
+	Header() Header
 	Validate(now time.Time) error
-	auditLine(subject string) string
+	AuditLine(subject string) string
 }
 
 // validateRandAndExpiry holds the checks at the end of Validate that both versions share: rand is 16 bytes in
-// base64url, and exp is in the future and at most maxLifetime seconds ahead of now.
+// base64url, and exp is in the future and at most MaxLifetime seconds ahead of now.
 func validateRandAndExpiry(rand string, exp int64, now time.Time) error {
 	decoded, err := base64.RawURLEncoding.DecodeString(rand)
 	if err != nil || len(decoded) != 16 {
@@ -100,8 +100,8 @@ func validateRandAndExpiry(rand string, exp int64, now time.Time) error {
 	if exp <= now.Unix() {
 		return errors.New("request is expired")
 	}
-	if exp > now.Unix()+maxLifetime {
-		return fmt.Errorf("exp is more than %d seconds ahead", maxLifetime)
+	if exp > now.Unix()+MaxLifetime {
+		return fmt.Errorf("exp is more than %d seconds ahead", MaxLifetime)
 	}
 	return nil
 }

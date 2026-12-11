@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // joinCommandLine joins the program path and the arguments into one command line with the C runtime quoting rules.
@@ -30,7 +32,7 @@ func resolveProgram(name, path string) (string, error) {
 		return "", err
 	}
 	if strings.ContainsAny(name, `\/`) {
-		if isWindowsAbs(name) && isFile(name) {
+		if request.IsWindowsAbs(name) && isFile(name) {
 			return name, nil
 		}
 		return "", notFound
@@ -58,7 +60,7 @@ func exeName(name string) (string, error) {
 // searchPath gives the first file name in the absolute folders of path, or "" when there is none.
 func searchPath(name, path string) string {
 	for _, dir := range strings.Split(path, ";") {
-		if !isWindowsAbs(dir) {
+		if !request.IsWindowsAbs(dir) {
 			continue
 		}
 		if candidate := filepath.Join(dir, name); isFile(candidate) {

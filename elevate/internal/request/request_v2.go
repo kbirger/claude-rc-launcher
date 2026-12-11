@@ -1,4 +1,4 @@
-package main
+package request
 
 import (
 	"errors"
@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// runasSystem is the only run-as value of a version 2 request.
-const runasSystem = "SYSTEM"
+// RunasSystem is the only run-as value of a version 2 request.
+const RunasSystem = "SYSTEM"
 
 // RequestV2 names one command to run as SYSTEM on a Windows node.
 //
@@ -31,7 +31,7 @@ type RequestV2 struct {
 // EncodeRequestV2 returns the canonical bytes of request. It refuses a request of more than MaxRequestBytes with a
 // *requestTooLongError.
 func EncodeRequestV2(request RequestV2) ([]byte, error) {
-	encoded, err := canonicalJSON(request)
+	encoded, err := CanonicalJSON(request)
 	if err != nil {
 		return nil, err
 	}
@@ -47,8 +47,8 @@ func DecodeRequestV2(raw []byte) (RequestV2, error) {
 }
 
 // header returns the fields that both request versions have.
-func (request RequestV2) header() requestHeader {
-	return requestHeader{V: request.V, Node: request.Node, User: request.User, Runas: request.Runas,
+func (request RequestV2) Header() Header {
+	return Header{V: request.V, Node: request.Node, User: request.User, Runas: request.Runas,
 		Rand: request.Rand, Exp: request.Exp}
 }
 
@@ -58,25 +58,25 @@ func (request RequestV2) Validate(now time.Time) error {
 	if request.V != 2 {
 		return fmt.Errorf("unsupported version %d", request.V)
 	}
-	if request.Runas != runasSystem {
+	if request.Runas != RunasSystem {
 		return errors.New("runas is not SYSTEM")
 	}
 	if err := checkProg(request.Prog); err != nil {
 		return err
 	}
-	if !isWindowsAbs(request.Cwd) {
+	if !IsWindowsAbs(request.Cwd) {
 		return errors.New("cwd is not an absolute path")
 	}
-	if !cmdlineStartsWith(request.Cmdline, request.Prog) {
+	if !CmdlineStartsWith(request.Cmdline, request.Prog) {
 		return errors.New("cmdline does not start with prog")
 	}
 	return validateRandAndExpiry(request.Rand, request.Exp, now)
 }
 
-// auditLine is the audit record of an approved Windows request. The strings are JSON quoted, so a quote or a line
+// AuditLine is the audit record of an approved Windows request. The strings are JSON quoted, so a quote or a line
 // break in the command line cannot fake another field. The Event Log takes a string of about 31 000 characters, and a
 // request is at most 5632 bytes, so the command line stays whole.
-func (request RequestV2) auditLine(subject string) string {
+func (request RequestV2) AuditLine(subject string) string {
 	return fmt.Sprintf("approved by %s: user=%s runas=%s cwd=%s prog=%s cmdline=%s rand=%s",
 		subject, quoteJSON(request.User), request.Runas, quoteJSON(request.Cwd), quoteJSON(request.Prog),
 		quoteJSON(request.Cmdline), request.Rand)
@@ -85,7 +85,7 @@ func (request RequestV2) auditLine(subject string) string {
 // checkProg accepts an absolute path to an .exe file. CreateProcess runs a .bat or .cmd file through cmd.exe without
 // saying so, so the owner must see cmd.exe as the program instead.
 func checkProg(prog string) error {
-	if !isWindowsAbs(prog) {
+	if !IsWindowsAbs(prog) {
 		return errors.New("prog is not an absolute path")
 	}
 	lower := strings.ToLower(prog)
@@ -98,9 +98,9 @@ func checkProg(prog string) error {
 	return nil
 }
 
-// isWindowsAbs accepts a path such as C:\Windows\System32: a drive letter, a colon, a backslash, no forward slash and
+// IsWindowsAbs accepts a path such as C:\Windows\System32: a drive letter, a colon, a backslash, no forward slash and
 // no "." or ".." part. Device paths (\\?\, \\.\) and shares (\\server\share) are refused.
-func isWindowsAbs(path string) bool {
+func IsWindowsAbs(path string) bool {
 	if !hasDriveRoot(path) || strings.Contains(path, "/") {
 		return false
 	}
@@ -121,10 +121,10 @@ func hasDriveRoot(path string) bool {
 	return drive >= 'a' && drive <= 'z'
 }
 
-// cmdlineStartsWith reports whether the first token of cmdline is prog, quoted as the C runtime rules quote a path.
+// CmdlineStartsWith reports whether the first token of cmdline is prog, quoted as the C runtime rules quote a path.
 // A Windows path holds no quote and an .exe path does not end in a backslash, so the path is quoted only when it
 // holds a space or a tab.
-func cmdlineStartsWith(cmdline, prog string) bool {
+func CmdlineStartsWith(cmdline, prog string) bool {
 	first := prog
 	if strings.ContainsAny(prog, " \t") {
 		first = `"` + prog + `"`

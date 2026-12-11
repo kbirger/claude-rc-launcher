@@ -1,6 +1,10 @@
 package main
 
-import "time"
+import (
+	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
+)
 
 // usedNumbers records the number of each accepted ticket. UsedStore is the production part.
 type usedNumbers interface {
@@ -21,14 +25,14 @@ type outcome struct {
 
 // commandHost checks a request against the machine and runs it. prepare has no effect that outlives a refusal, so a
 // refusal there does not use up the ticket. run starts the command. On Linux it returns only on failure.
-type commandHost[R approvableRequest, P any] interface {
+type commandHost[R request.Approvable, P any] interface {
 	prepare(request R) (P, error)
 	run(prepared P) (outcome, error)
 }
 
 // approval holds the platform-neutral parts of the run step: the ticket checks, the used numbers, the audit log and
 // the clock.
-type approval[R approvableRequest] struct {
+type approval[R request.Approvable] struct {
 	tickets ticketChecker[R]
 	used    usedNumbers
 	audit   auditLog
@@ -38,7 +42,7 @@ type approval[R approvableRequest] struct {
 // runApproved is the run step of both platforms, in the order of the design: check the ticket, prepare, claim the
 // number, write the audit line, run. It stops at the first failure. Nothing runs, and nothing is logged as approved,
 // before the number is claimed, and nothing runs without its audit line.
-func runApproved[R approvableRequest, P any](core approval[R], host commandHost[R, P], token string,
+func runApproved[R request.Approvable, P any](core approval[R], host commandHost[R, P], token string,
 	caller Caller,
 ) (outcome, error) {
 	checked, err := core.tickets.check(token, caller, core.now())
@@ -49,12 +53,12 @@ func runApproved[R approvableRequest, P any](core approval[R], host commandHost[
 	if err != nil {
 		return outcome{}, err
 	}
-	head := checked.request.header()
+	head := checked.request.Header()
 	// A fresh clock read: the checks above may have taken time.
 	if err := core.used.Claim(head.Rand, head.Exp, core.now()); err != nil {
 		return outcome{}, err
 	}
-	if err := core.audit.write(checked.request.auditLine(checked.subject)); err != nil {
+	if err := core.audit.write(checked.request.AuditLine(checked.subject)); err != nil {
 		return outcome{}, err
 	}
 	return host.run(prepared)

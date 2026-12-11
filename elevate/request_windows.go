@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
 
@@ -15,11 +16,11 @@ type windowsRequests struct {
 
 // build returns the canonical version 2 request for opts. The command runs as SYSTEM in the System32 folder;
 // --runas is refused.
-func (requests windowsRequests) build(cfg Config, opts requestArgs, rnd string) ([]byte, error) {
-	if opts.runas != "" {
+func (requests windowsRequests) build(cfg Config, opts request.Args, rnd string) ([]byte, error) {
+	if opts.Runas != "" {
 		return nil, errors.New("--runas is not supported on Windows: the command runs as SYSTEM")
 	}
-	found, err := resolveProgram(opts.argv[0], cfg.Path)
+	found, err := resolveProgram(opts.Argv[0], cfg.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -31,23 +32,23 @@ func (requests windowsRequests) build(cfg Config, opts requestArgs, rnd string) 
 	if err != nil {
 		return nil, fmt.Errorf("cannot find the current user: %v", err)
 	}
-	req := RequestV2{
+	req := request.RequestV2{
 		V:       2,
 		Node:    cfg.Node,
 		User:    self,
-		Runas:   runasSystem,
+		Runas:   request.RunasSystem,
 		Cwd:     cwd,
 		Prog:    prog,
-		Cmdline: joinCommandLine(prog, opts.argv[1:]),
+		Cmdline: joinCommandLine(prog, opts.Argv[1:]),
 		Rand:    rnd,
-		Exp:     time.Now().Unix() + int64(opts.expires),
+		Exp:     time.Now().Unix() + int64(opts.Expires),
 	}
 	if err := req.Validate(time.Now()); err != nil {
 		return nil, err
 	}
-	encoded, err := EncodeRequestV2(req)
+	encoded, err := request.EncodeRequestV2(req)
 	if err != nil {
-		return nil, tooLongText(err)
+		return nil, request.TooLongText(err)
 	}
 	return encoded, nil
 }

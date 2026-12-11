@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
 
@@ -145,7 +146,7 @@ func (rule aclPathRule) approvedFinal(path string) (string, error) {
 // fresh C:\, which lets Authenticated Users add folders, would refuse every program. The check runs upward, so the
 // error names the deepest path that fails.
 func (rule aclPathRule) check(path string) error {
-	if !isWindowsAbs(path) {
+	if !request.IsWindowsAbs(path) {
 		return fmt.Errorf("%s is not an absolute path", path)
 	}
 	full := 1 // how many paths, from path upward, get the check of every write right

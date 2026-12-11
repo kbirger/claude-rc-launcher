@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 const (
@@ -221,7 +223,7 @@ func TestFinalPathFollowsAJunction(t *testing.T) {
 	if err != nil {
 		t.Fatalf(finalPathFails, err)
 	}
-	if viaLink != direct || strings.HasPrefix(direct, `\\`) || !isWindowsAbs(direct) {
+	if viaLink != direct || strings.HasPrefix(direct, `\\`) || !request.IsWindowsAbs(direct) {
 		t.Fatalf("link %q, target %q", viaLink, direct)
 	}
 }

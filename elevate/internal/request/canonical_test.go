@@ -1,4 +1,4 @@
-package main
+package request
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 )
 
 func TestCanonicalJSONKeepsHTMLCharacters(t *testing.T) {
-	got, err := canonicalJSON(struct {
+	got, err := CanonicalJSON(struct {
 		Text string `json:"text"`
 	}{Text: "a<b>&c"})
 	if err != nil {
@@ -20,7 +20,7 @@ func TestCanonicalJSONKeepsHTMLCharacters(t *testing.T) {
 }
 
 func TestCanonicalJSONString(t *testing.T) {
-	got, err := canonicalJSON(`C:\x "y"`)
+	got, err := CanonicalJSON(`C:\x "y"`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ type canonicalSample struct {
 	Beta  string `json:"b"`
 }
 
-func encodeSample(sample canonicalSample) ([]byte, error) { return canonicalJSON(sample) }
+func encodeSample(sample canonicalSample) ([]byte, error) { return CanonicalJSON(sample) }
 
 func TestCanonicalDecode(t *testing.T) {
 	got, err := decodeCanonical([]byte(`{"a":1,"b":"x"}`), encodeSample)
@@ -87,7 +87,7 @@ func TestCanonicalRandAndExpiry(t *testing.T) {
 		{"short rand", "AAAA", now.Unix() + 60, "rand is not 16 bytes in base64url"},
 		{"bad rand", "!!!!!!!!!!!!!!!!!!!!!!", now.Unix() + 60, "rand is not 16 bytes in base64url"},
 		{"expired", good, now.Unix(), "request is expired"},
-		{"too far", good, now.Unix() + maxLifetime + 1, "exp is more than 600 seconds ahead"},
+		{"too far", good, now.Unix() + MaxLifetime + 1, "exp is more than 600 seconds ahead"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,9 +102,9 @@ func TestCanonicalRandAndExpiry(t *testing.T) {
 func TestRequestHeaders(t *testing.T) {
 	one := Request{V: 1, Node: "n", User: "u", Runas: "r", Rand: "x", Exp: 9}
 	two := RequestV2{V: 2, Node: "n", User: "u", Runas: "r", Rand: "x", Exp: 9}
-	var requests = []approvableRequest{one, two}
+	var requests = []Approvable{one, two}
 	for _, request := range requests {
-		head := request.header()
+		head := request.Header()
 		if head.Node != "n" || head.User != "u" || head.Runas != "r" || head.Rand != "x" || head.Exp != 9 {
 			t.Fatalf("header: %+v", head)
 		}

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // TestMain lets the tests run the helper as a separate process: with
@@ -180,7 +182,7 @@ func TestRequestModeUsesRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("not base64url: %v, output %q", err, stdout.String())
 	}
-	req, err := DecodeRequest(raw)
+	req, err := request.DecodeRequest(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,9 +213,9 @@ func TestMainRunsTheProductionApp(t *testing.T) {
 
 // startChild runs startApproved in a child process. The child gets the
 // request and the run-as user from the environment, then execs the command.
-func startChild(t *testing.T, req Request, target *user.User, parentEnv []string) (string, int) {
+func startChild(t *testing.T, req request.Request, target *user.User, parentEnv []string) (string, int) {
 	t.Helper()
-	reqJSON, err := EncodeRequest(req)
+	reqJSON, err := request.EncodeRequest(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +226,7 @@ func startChild(t *testing.T, req Request, target *user.User, parentEnv []string
 
 // runStartChild is the child side of startChild.
 func runStartChild() {
-	req, err := DecodeRequest([]byte(os.Getenv("ELEVATE_TEST_START")))
+	req, err := request.DecodeRequest([]byte(os.Getenv("ELEVATE_TEST_START")))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -340,7 +342,7 @@ func devNullID(t *testing.T) string {
 func expectStartedAs(t *testing.T, printer printerCopy, target *user.User) {
 	t.Helper()
 	bin, cwd := printer.bin, printer.cwd
-	req := Request{V: 1, Node: "n1", User: "u", Runas: target.Username, Cwd: cwd,
+	req := request.Request{V: 1, Node: "n1", User: "u", Runas: target.Username, Cwd: cwd,
 		Argv: []string{bin, "__print__", "a b", "--flag=1"}, Rand: "x", Exp: 1}
 	out, code := startChild(t, req, target, printer.parent)
 	if code != 0 {
@@ -376,7 +378,7 @@ func TestStartApproved(t *testing.T) {
 			t.Fatal(err)
 		}
 		link := filepath.Join(printer.dir, "no-such-link")
-		req := Request{V: 1, Node: "n1", User: "u", Runas: self.Username, Cwd: printer.cwd,
+		req := request.Request{V: 1, Node: "n1", User: "u", Runas: self.Username, Cwd: printer.cwd,
 			Argv: []string{link, "__print__"}, Rand: "x", Exp: 1}
 		out, code := startChild(t, req, self, append([]string{"ELEVATE_TEST_PROG=" + printer.bin}, printer.parent...))
 		if code != 0 {

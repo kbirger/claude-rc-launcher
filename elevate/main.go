@@ -17,6 +17,8 @@ import (
 	"io"
 	"os"
 	"strconv"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -39,7 +41,7 @@ type platformPaths struct {
 }
 
 // requestBuilder returns the canonical request of the platform for the options of request mode.
-type requestBuilder func(cfg Config, opts requestArgs, rnd string) ([]byte, error)
+type requestBuilder func(cfg Config, opts request.Args, rnd string) ([]byte, error)
 
 // app is the helper: its paths, the request builder of its platform and the modes that only its platform has. newApp
 // in wiring_linux.go and wiring_windows.go builds the production app.
@@ -77,58 +79,52 @@ func fail(stderr io.Writer, format string, values ...any) int {
 	return 1
 }
 
-// requestArgs are the options of request mode. runas is empty when --runas was not given.
-type requestArgs struct {
-	runas   string
-	expires int
-	argv    []string
-}
-
 // parseRequestArgs reads the options of request mode. It returns the text to print and false when they are wrong.
-func parseRequestArgs(args []string) (requestArgs, string, bool) {
-	opts := requestArgs{expires: defaultExpires}
+func parseRequestArgs(args []string) (request.Args, string, bool) {
+	opts := request.Args{Expires: defaultExpires}
 	for index := 0; index < len(args); index += 2 {
 		if args[index] == "--" {
-			opts.argv = args[index+1:]
+			opts.Argv = args[index+1:]
 			break
 		}
 		if index+1 >= len(args) {
 			return opts, usage, false
 		}
-		if text, ok := opts.set(args[index], args[index+1]); !ok {
+		if text, ok := setRequestOption(&opts, args[index], args[index+1]); !ok {
 			return opts, text, false
 		}
 	}
-	if len(opts.argv) == 0 {
+	if len(opts.Argv) == 0 {
 		return opts, usage, false
 	}
 	return opts, "", true
 }
 
-// set applies one option and its value. It returns the text to print and false when they are wrong.
-func (opts *requestArgs) set(name, value string) (string, bool) {
+// setRequestOption applies one option and its value to opts. It returns the text to print and false when they are
+// wrong.
+func setRequestOption(opts *request.Args, name, value string) (string, bool) {
 	switch name {
 	case "--runas":
 		if value == "" {
 			return usage, false
 		}
-		opts.runas = value
+		opts.Runas = value
 	case "--expires":
 		seconds, ok := parseExpires(value)
 		if !ok {
-			return fmt.Sprintf("claude-rc-elevate: --expires must be a number from 1 to %d\n", maxLifetime), false
+			return fmt.Sprintf("claude-rc-elevate: --expires must be a number from 1 to %d\n", request.MaxLifetime), false
 		}
-		opts.expires = seconds
+		opts.Expires = seconds
 	default:
 		return usage, false
 	}
 	return "", true
 }
 
-// parseExpires reads the value of --expires: a number of seconds from 1 to maxLifetime.
+// parseExpires reads the value of --expires: a number of seconds from 1 to request.MaxLifetime.
 func parseExpires(value string) (int, bool) {
 	seconds, err := strconv.Atoi(value)
-	if err != nil || seconds < 1 || seconds > maxLifetime {
+	if err != nil || seconds < 1 || seconds > request.MaxLifetime {
 		return 0, false
 	}
 	return seconds, true

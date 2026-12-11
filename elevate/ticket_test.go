@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 func TestCheckTicketValid(t *testing.T) {
@@ -70,7 +72,7 @@ func TestCheckTicketRefuses(t *testing.T) {
 	key := newKey(t)
 	other := newKey(t)
 	nonCanonical := func(ticket *ticketCase) {
-		enc, _ := EncodeRequest(ticket.req)
+		enc, _ := request.EncodeRequest(ticket.req)
 		nonce := b64([]byte(strings.Replace(string(enc), `"v":1,`, `"v": 1,`, 1)))
 		ticket.nonce = &nonce
 	}

@@ -1,10 +1,13 @@
-package main
+package request
 
 import (
 	"strings"
 	"testing"
 	"time"
 )
+
+// testNow is the time of the request tests, the same as the time of the ticket tests.
+var testNow = time.Unix(1_800_000_000, 0)
 
 // validV2 is a valid version 2 request at testNow, in canonical form.
 const validV2 = `{"v":2,"node":"node1","user":"KIR\\bob","runas":"SYSTEM","cwd":"C:\\Windows\\System32",` +
@@ -87,7 +90,7 @@ func TestRequestV2Expiry(t *testing.T) {
 	if err := request.Validate(time.Unix(request.Exp, 0)); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("want expired, got %v", err)
 	}
-	if err := request.Validate(time.Unix(request.Exp-maxLifetime-1, 0)); err == nil || !strings.Contains(err.Error(), "seconds ahead") {
+	if err := request.Validate(time.Unix(request.Exp-MaxLifetime-1, 0)); err == nil || !strings.Contains(err.Error(), "seconds ahead") {
 		t.Fatalf("want too far ahead, got %v", err)
 	}
 }
@@ -104,7 +107,7 @@ func mustEncodeV2(t *testing.T, request RequestV2) []byte {
 // mustEncodeV2Unchecked encodes request without the size limit, to build a request that is too long.
 func mustEncodeV2Unchecked(t *testing.T, request RequestV2) []byte {
 	t.Helper()
-	data, err := canonicalJSON(request)
+	data, err := CanonicalJSON(request)
 	if err != nil {
 		t.Fatal(err)
 	}

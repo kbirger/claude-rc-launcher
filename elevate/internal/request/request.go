@@ -1,4 +1,4 @@
-package main
+package request
 
 import (
 	"crypto/sha256"
@@ -17,8 +17,8 @@ import (
 // characters. That allowed about 5900 bytes of request. 5632 bytes (5.5 KiB) leaves a margin for a longer host name.
 const MaxRequestBytes = 5632
 
-// maxLifetime is the longest time a request can live, in seconds.
-const maxLifetime = 600
+// MaxLifetime is the longest time a request can live, in seconds.
+const MaxLifetime = 600
 
 // Request names one command to run with elevated rights.
 //
@@ -49,7 +49,7 @@ type Request struct {
 // EncodeRequest returns the canonical bytes of request. It refuses a request of more than MaxRequestBytes with a
 // *requestTooLongError.
 func EncodeRequest(request Request) ([]byte, error) {
-	encoded, err := canonicalJSON(request)
+	encoded, err := CanonicalJSON(request)
 	if err != nil {
 		return nil, err
 	}
@@ -65,8 +65,8 @@ func DecodeRequest(raw []byte) (Request, error) {
 }
 
 // header returns the fields that both request versions have.
-func (request Request) header() requestHeader {
-	return requestHeader{V: request.V, Node: request.Node, User: request.User, Runas: request.Runas,
+func (request Request) Header() Header {
+	return Header{V: request.V, Node: request.Node, User: request.User, Runas: request.Runas,
 		Rand: request.Rand, Exp: request.Exp}
 }
 
@@ -92,8 +92,8 @@ func (request Request) Validate(now time.Time) error {
 // shows the same SHA-256 under each long argument, so the line can be matched with what the owner approved.
 const auditArgMax = 256
 
-// auditLine is the text of the syslog line of an approved command.
-func (request Request) auditLine(subject string) string {
+// AuditLine is the text of the syslog line of an approved command.
+func (request Request) AuditLine(subject string) string {
 	args := make([]string, len(request.Argv))
 	for index, arg := range request.Argv {
 		if len(arg) > auditArgMax {

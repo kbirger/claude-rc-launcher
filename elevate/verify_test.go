@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // verifyToken runs the checks that do not depend on the request version, so both platforms run this test.
@@ -11,7 +13,7 @@ import (
 func TestVerifyTokenReturnsNonce(t *testing.T) {
 	key := newKey(t)
 	ticket := newCase(t, key)
-	want, err := EncodeRequest(ticket.req)
+	want, err := request.EncodeRequest(ticket.req)
 	if err != nil {
 		t.Fatal(err)
 	}

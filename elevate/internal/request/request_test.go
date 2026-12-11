@@ -2,7 +2,7 @@
 
 // Version 1 requests are Linux only: their paths are Linux paths.
 
-package main
+package request
 
 import (
 	"encoding/json"

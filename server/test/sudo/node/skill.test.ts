@@ -71,7 +71,7 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
   "claude-rc-elevate: the command is too long: ...": [
     ["elevate/main.go", '"claude-rc-elevate: "'],
-    ["elevate/canonical.go", '"the command is too long: '],
+    ["elevate/internal/request/canonical.go", '"the command is too long: '],
   ],
   "cannot read the script <file>: ...": [
     [CLI, "`cannot read the script ${"],
@@ -134,7 +134,7 @@ const WINDOWS_MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
   "claude-rc-elevate: the command is too long: ...": [
     ["elevate/main.go", '"claude-rc-elevate: "'],
-    ["elevate/canonical.go", '"the command is too long: '],
+    ["elevate/internal/request/canonical.go", '"the command is too long: '],
   ],
   "ticket: ...": [["elevate/ticket.go", '"ticket: "']],
   "program: ...": [

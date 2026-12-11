@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 const stepsFormat = "steps %v, want %v"
@@ -50,7 +52,7 @@ type fakeHost struct {
 	prepared   string
 }
 
-func (host *fakeHost) prepare(request Request) (string, error) {
+func (host *fakeHost) prepare(request request.Request) (string, error) {
 	host.record.add("prepare")
 	return "prepared " + request.Argv[0], host.prepareErr
 }
@@ -67,7 +69,7 @@ type approvalSetup struct {
 	used   *fakeUsed
 	audit  *fakeAudit
 	host   *fakeHost
-	core   approval[Request]
+	core   approval[request.Request]
 	token  string
 	reads  []time.Time
 }
@@ -85,7 +87,7 @@ func newApprovalSetup(t *testing.T) *approvalSetup {
 		host:   &fakeHost{record: record, result: outcome{exit: 3}},
 		token:  ticket.token(t),
 	}
-	setup.core = approval[Request]{
+	setup.core = approval[request.Request]{
 		tickets: v1Tickets(testConfig(t, key)),
 		used:    setup.used,
 		audit:   setup.audit,
@@ -99,7 +101,7 @@ func newApprovalSetup(t *testing.T) *approvalSetup {
 }
 
 func (setup *approvalSetup) run() (outcome, error) {
-	return runApproved[Request, string](setup.core, setup.host, setup.token, testCaller)
+	return runApproved[request.Request, string](setup.core, setup.host, setup.token, testCaller)
 }
 
 func TestApprovalRunsTheStepsInOrder(t *testing.T) {

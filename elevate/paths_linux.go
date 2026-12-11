@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // fileInfo is what the path rule needs to know about one path.
@@ -54,7 +56,7 @@ func notRootOnly(info fileInfo) string {
 
 // checkRequestFiles is check 9 of the design: the program is an executable file and the folder is a folder on this
 // node. It has no effects, and its error texts are those of the ticket checks.
-func (rule posixPathRule) checkRequestFiles(req Request) error {
+func (rule posixPathRule) checkRequestFiles(req request.Request) error {
 	if info, err := rule.files.stat(req.Argv[0]); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return refuse("argv[0] is not an executable file")
 	}
@@ -92,7 +94,7 @@ func (rule posixPathRule) resolveRootOnly(path string) (string, error) {
 // requires both to be reachable only through paths that root alone can write. It returns the two resolved paths. The
 // caller must run the resolved program and change to the resolved folder, not the paths of the request: a link in a
 // folder that a user can write could point to another target by the time of the exec.
-func (rule posixPathRule) checkRequestPaths(req Request) (prog, cwd string, err error) {
+func (rule posixPathRule) checkRequestPaths(req request.Request) (prog, cwd string, err error) {
 	if err := checkProgramArg(req.Argv); err != nil {
 		return "", "", err
 	}

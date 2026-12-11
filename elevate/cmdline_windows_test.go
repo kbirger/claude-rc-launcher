@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 func TestJoinCommandLine(t *testing.T) {
@@ -33,7 +35,7 @@ func TestJoinCommandLine(t *testing.T) {
 // The command line that request mode joins must pass the check that the ticket check runs.
 func TestJoinCommandLineStartsWithProg(t *testing.T) {
 	for _, prog := range []string{`C:\Program Files\Git\cmd\git.exe`, `C:\Windows\System32\whoami.exe`} {
-		if !cmdlineStartsWith(joinCommandLine(prog, []string{"a b"}), prog) {
+		if !request.CmdlineStartsWith(joinCommandLine(prog, []string{"a b"}), prog) {
 			t.Fatalf("%s: the joined line does not start with the program", prog)
 		}
 	}

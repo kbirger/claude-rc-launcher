@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // hostTool is the one program of hostTree.
@@ -103,8 +105,8 @@ func testHost(t *testing.T, launches *[]linuxLaunch) linuxExecHost {
 	}
 }
 
-func hostRequest(cwd, runas string) Request {
-	return Request{V: 1, Runas: runas, Cwd: cwd, Argv: []string{hostTool, "a b"}}
+func hostRequest(cwd, runas string) request.Request {
+	return request.Request{V: 1, Runas: runas, Cwd: cwd, Argv: []string{hostTool, "a b"}}
 }
 
 func TestLinuxHostRefusesAGroupWritableFolder(t *testing.T) {
@@ -145,7 +147,7 @@ func TestLinuxHostRunsWhatItPrepared(t *testing.T) {
 }
 
 // expectLaunchOf checks that got runs request as the test user "svc", with the environment of testHost.
-func expectLaunchOf(t *testing.T, got linuxLaunch, request Request) {
+func expectLaunchOf(t *testing.T, got linuxLaunch, request request.Request) {
 	t.Helper()
 	self := currentUser(t)
 	if got.prog != hostTool || got.cwd != "/" || !reflect.DeepEqual(got.request.Argv, request.Argv) {
@@ -226,7 +228,7 @@ func (env environment) get(name string) string { return env[name] }
 // writeTestConfig writes cfg as an elevate.json that only its owner can write, and returns its path.
 func writeTestConfig(t *testing.T, cfg Config) string {
 	t.Helper()
-	raw, err := canonicalJSON(cfg)
+	raw, err := request.CanonicalJSON(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

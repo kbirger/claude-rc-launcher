@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // tokenSkew is the clock skew that the helper allows for the token exp, in seconds.
@@ -92,8 +94,8 @@ func checkClaims(claims jwtClaims, cfg Config, now time.Time) error {
 }
 
 // ticketChecker runs the ticket checks for one request version: checks 1 to 6 (verifyToken), then 7 and 8, which
-// both versions share and which read the request through approvableRequest.
-type ticketChecker[R approvableRequest] struct {
+// both versions share and which read the request through request.Approvable.
+type ticketChecker[R request.Approvable] struct {
 	cfg     Config
 	version int
 	// preDecode runs on the nonce before decode. Version 2 checks v there, so a version 1 request gets "version is
@@ -105,7 +107,7 @@ type ticketChecker[R approvableRequest] struct {
 }
 
 // approved is a request whose ticket passed checks 1 to 8, with the subject of the token that approved it.
-type approved[R approvableRequest] struct {
+type approved[R request.Approvable] struct {
 	request R
 	subject string
 }
@@ -121,7 +123,7 @@ func (checker ticketChecker[R]) check(token string, caller Caller, now time.Time
 	if err != nil {
 		return approved[R]{}, err
 	}
-	if err := checker.checkHeader(request.header(), caller); err != nil {
+	if err := checker.checkHeader(request.Header(), caller); err != nil {
 		return approved[R]{}, err
 	}
 	if err := checkRequestExpiry(request, verified.iat, now); err != nil {
@@ -146,7 +148,7 @@ func (checker ticketChecker[R]) decodeNonce(raw []byte) (R, error) {
 }
 
 // checkHeader is check 7: the version, the node, the user and the run-as user.
-func (checker ticketChecker[R]) checkHeader(head requestHeader, caller Caller) error {
+func (checker ticketChecker[R]) checkHeader(head request.Header, caller Caller) error {
 	switch {
 	case head.V != checker.version:
 		return refuse("version is not %d", checker.version)
@@ -163,15 +165,15 @@ func (checker ticketChecker[R]) checkHeader(head requestHeader, caller Caller) e
 // checkRequestExpiry is check 8: the request exp is in the future and at most 600 seconds after the token iat.
 // Validate also bounds exp by now+600, so a token with a far-future iat cannot stretch the life of the request, and
 // it checks the other fields of the request.
-func checkRequestExpiry(request approvableRequest, iat int64, now time.Time) error {
-	exp := request.header().Exp
+func checkRequestExpiry(req request.Approvable, iat int64, now time.Time) error {
+	exp := req.Header().Exp
 	if exp <= now.Unix() {
 		return refuse("request is expired")
 	}
-	if exp > iat+maxLifetime {
-		return refuse("request exp is more than %d seconds after iat", maxLifetime)
+	if exp > iat+request.MaxLifetime {
+		return refuse("request exp is more than %d seconds after iat", request.MaxLifetime)
 	}
-	if err := request.Validate(now); err != nil {
+	if err := req.Validate(now); err != nil {
 		return refuse("request is not valid: %v", err)
 	}
 	return nil
@@ -242,17 +244,17 @@ func verifySignature(jwk JWK, parts []string) error {
 // token approves. It reads no file: check 9 (the files on the node) is
 // checkRequestPaths, and check 10 (the used numbers) is UsedStore.Claim. The
 // error text starts with "ticket: " and names the failed check.
-func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (Request, error) {
+func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (request.Request, error) {
 	result, err := v1Tickets(cfg).check(token, caller, now)
 	return result.request, err
 }
 
 // v1Tickets checks version 1 tickets: the run-as user must be in the runAs list of the config.
-func v1Tickets(cfg Config) ticketChecker[Request] {
-	return ticketChecker[Request]{
+func v1Tickets(cfg Config) ticketChecker[request.Request] {
+	return ticketChecker[request.Request]{
 		cfg:          cfg,
 		version:      1,
-		decode:       DecodeRequest,
+		decode:       request.DecodeRequest,
 		runasAllowed: func(runas string) bool { return slices.Contains(cfg.RunAs, runas) },
 		runasRefusal: "run-as user is not allowed",
 	}

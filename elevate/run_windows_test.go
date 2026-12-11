@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/request"
 	"golang.org/x/sys/windows"
 )
 
@@ -43,7 +44,7 @@ func newRunSetup(t *testing.T) *runSetup {
 	cfg.Accounts = []Account{{Name: testAccount, SID: currentSid(t).String()}}
 	setup := &runSetup{key: newCase(t, key), cfg: cfg, pipe: testPipe()}
 	deps := runDeps{
-		approval: approval[RequestV2]{
+		approval: approval[request.RequestV2]{
 			tickets: v2Tickets(cfg),
 			used:    UsedStore{Dir: t.TempDir()},
 			audit:   setup,
@@ -68,18 +69,18 @@ func (setup *runSetup) write(line string) error {
 }
 
 // request is an approved request of cmd.exe with the arguments after the program.
-func (setup *runSetup) request(t *testing.T, args string) RequestV2 {
+func (setup *runSetup) request(t *testing.T, args string) request.RequestV2 {
 	t.Helper()
 	random := make([]byte, 16)
 	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
 	}
 	cmd := filepath.Join(systemDir(t), cmdExe)
-	return RequestV2{V: 2, Node: setup.cfg.Node, User: testAccount, Runas: runasSystem, Cwd: systemDir(t), Prog: cmd,
-		Cmdline: cmd + " " + args, Rand: b64(random), Exp: testNow.Unix() + 300}
+	return request.RequestV2{V: 2, Node: setup.cfg.Node, User: testAccount, Runas: request.RunasSystem,
+		Cwd: systemDir(t), Prog: cmd, Cmdline: cmd + " " + args, Rand: b64(random), Exp: testNow.Unix() + 300}
 }
 
-func (setup *runSetup) ticket(t *testing.T, req RequestV2) string {
+func (setup *runSetup) ticket(t *testing.T, req request.RequestV2) string {
 	t.Helper()
 	nonce := b64(mustEncodeV2(t, req))
 	setup.key.nonce = &nonce
