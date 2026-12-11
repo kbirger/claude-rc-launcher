@@ -40,15 +40,11 @@ func buildRequest(cfg Config, opts requestArgs, rnd string) ([]byte, error) {
 	if err := req.Validate(time.Now()); err != nil {
 		return nil, err
 	}
-	b, err := EncodeRequestV2(req)
+	encoded, err := EncodeRequestV2(req)
 	if err != nil {
-		size := 0
-		if all, err := encodeV2(req); err == nil {
-			size = len(all)
-		}
-		return nil, fmt.Errorf("the command is too long: the request is %d bytes, the limit is %d", size, MaxRequestBytes)
+		return nil, tooLongText(err)
 	}
-	return b, nil
+	return encoded, nil
 }
 
 // finalRequestPaths returns the final paths of the program and of the system folder, with links, junctions and short

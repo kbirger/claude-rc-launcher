@@ -1,9 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,76 +28,58 @@ type RequestV2 struct {
 	Exp     int64  `json:"exp"`
 }
 
-// encodeV2 returns the canonical bytes of r with no size limit.
-func encodeV2(r RequestV2) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(r); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
-}
-
-// EncodeRequestV2 returns the canonical bytes of r.
-func EncodeRequestV2(r RequestV2) ([]byte, error) {
-	b, err := encodeV2(r)
+// EncodeRequestV2 returns the canonical bytes of request. It refuses a request of more than MaxRequestBytes with a
+// *requestTooLongError.
+func EncodeRequestV2(request RequestV2) ([]byte, error) {
+	encoded, err := canonicalJSON(request)
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > MaxRequestBytes {
-		return nil, fmt.Errorf("request is longer than %d bytes", MaxRequestBytes)
+	if err := limitRequest(encoded); err != nil {
+		return nil, err
 	}
-	return b, nil
+	return encoded, nil
 }
 
-// DecodeRequestV2 parses b and accepts it only when b is the canonical form.
-func DecodeRequestV2(b []byte) (RequestV2, error) {
-	var r RequestV2
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return RequestV2{}, err
-	}
-	again, err := EncodeRequestV2(r)
-	if err != nil {
-		return RequestV2{}, err
-	}
-	if !bytes.Equal(again, b) {
-		return RequestV2{}, errors.New("request is not in canonical form")
-	}
-	return r, nil
+// DecodeRequestV2 parses raw and accepts it only when raw is the canonical form.
+func DecodeRequestV2(raw []byte) (RequestV2, error) {
+	return decodeCanonical(raw, EncodeRequestV2)
 }
 
-// Validate checks the fields of r against the time now. It does not look at the files of the node: the elevate
-// service checks the program and the folder.
-func (r RequestV2) Validate(now time.Time) error {
-	if r.V != 2 {
-		return fmt.Errorf("unsupported version %d", r.V)
+// header returns the fields that both request versions have.
+func (request RequestV2) header() requestHeader {
+	return requestHeader{V: request.V, Node: request.Node, User: request.User, Runas: request.Runas,
+		Rand: request.Rand, Exp: request.Exp}
+}
+
+// Validate checks the fields of request against the time now. It does not look at the files of the node: the
+// elevate service checks the program and the folder.
+func (request RequestV2) Validate(now time.Time) error {
+	if request.V != 2 {
+		return fmt.Errorf("unsupported version %d", request.V)
 	}
-	if r.Runas != runasSystem {
+	if request.Runas != runasSystem {
 		return errors.New("runas is not SYSTEM")
 	}
-	if err := checkProg(r.Prog); err != nil {
+	if err := checkProg(request.Prog); err != nil {
 		return err
 	}
-	if !isWindowsAbs(r.Cwd) {
+	if !isWindowsAbs(request.Cwd) {
 		return errors.New("cwd is not an absolute path")
 	}
-	if !cmdlineStartsWith(r.Cmdline, r.Prog) {
+	if !cmdlineStartsWith(request.Cmdline, request.Prog) {
 		return errors.New("cmdline does not start with prog")
 	}
-	rnd, err := base64.RawURLEncoding.DecodeString(r.Rand)
-	if err != nil || len(rnd) != 16 {
-		return errors.New("rand is not 16 bytes in base64url")
-	}
-	if r.Exp <= now.Unix() {
-		return errors.New("request is expired")
-	}
-	if r.Exp > now.Unix()+maxLifetime {
-		return fmt.Errorf("exp is more than %d seconds ahead", maxLifetime)
-	}
-	return nil
+	return validateRandAndExpiry(request.Rand, request.Exp, now)
+}
+
+// auditLine is the audit record of an approved Windows request. The strings are JSON quoted, so a quote or a line
+// break in the command line cannot fake another field. The Event Log takes a string of about 31 000 characters, and a
+// request is at most 5632 bytes, so the command line stays whole.
+func (request RequestV2) auditLine(subject string) string {
+	return fmt.Sprintf("approved by %s: user=%s runas=%s cwd=%s prog=%s cmdline=%s rand=%s",
+		subject, quoteJSON(request.User), request.Runas, quoteJSON(request.Cwd), quoteJSON(request.Prog),
+		quoteJSON(request.Cmdline), request.Rand)
 }
 
 // checkProg accepts an absolute path to an .exe file. CreateProcess runs a .bat or .cmd file through cmd.exe without

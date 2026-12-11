@@ -239,7 +239,7 @@ func claimAndRun(conn *pipeConn, run approvedRun, output *clientOutput, ticket s
 	if err := deps.used.Claim(run.req.Rand, run.req.Exp, deps.now()); err != nil {
 		return 0, false, err
 	}
-	if err := deps.audit(auditLineV2(tokenSubject(ticket), run.req)); err != nil {
+	if err := deps.audit(run.req.auditLine(tokenSubject(ticket))); err != nil {
 		return 0, false, fmt.Errorf("cannot write the audit record: %w", err)
 	}
 	env, err := fixedEnv(deps.cfg)

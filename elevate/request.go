@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bytes"
-	"encoding/base64"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,64 +46,66 @@ type Request struct {
 	Exp   int64    `json:"exp"`
 }
 
-// EncodeRequest returns the canonical bytes of r.
-func EncodeRequest(r Request) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(r); err != nil {
+// EncodeRequest returns the canonical bytes of request. It refuses a request of more than MaxRequestBytes with a
+// *requestTooLongError.
+func EncodeRequest(request Request) ([]byte, error) {
+	encoded, err := canonicalJSON(request)
+	if err != nil {
 		return nil, err
 	}
-	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	if len(b) > MaxRequestBytes {
-		return nil, fmt.Errorf("request is longer than %d bytes", MaxRequestBytes)
+	if err := limitRequest(encoded); err != nil {
+		return nil, err
 	}
-	return b, nil
+	return encoded, nil
 }
 
-// DecodeRequest parses b and accepts it only when b is the canonical form.
-func DecodeRequest(b []byte) (Request, error) {
-	var r Request
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return Request{}, err
-	}
-	again, err := EncodeRequest(r)
-	if err != nil {
-		return Request{}, err
-	}
-	if !bytes.Equal(again, b) {
-		return Request{}, errors.New("request is not in canonical form")
-	}
-	return r, nil
+// DecodeRequest parses raw and accepts it only when raw is the canonical form.
+func DecodeRequest(raw []byte) (Request, error) {
+	return decodeCanonical(raw, EncodeRequest)
 }
 
-// Validate checks the fields of r against the time now.
-func (r Request) Validate(now time.Time) error {
-	if r.V != 1 {
-		return fmt.Errorf("unsupported version %d", r.V)
+// header returns the fields that both request versions have.
+func (request Request) header() requestHeader {
+	return requestHeader{V: request.V, Node: request.Node, User: request.User, Runas: request.Runas,
+		Rand: request.Rand, Exp: request.Exp}
+}
+
+// Validate checks the fields of request against the time now.
+func (request Request) Validate(now time.Time) error {
+	if request.V != 1 {
+		return fmt.Errorf("unsupported version %d", request.V)
 	}
-	if len(r.Argv) == 0 {
+	if len(request.Argv) == 0 {
 		return errors.New("argv is empty")
 	}
-	if !isAbs(r.Argv[0]) {
+	if !isAbs(request.Argv[0]) {
 		return errors.New("argv[0] is not an absolute path")
 	}
-	if !isAbs(r.Cwd) {
+	if !isAbs(request.Cwd) {
 		return errors.New("cwd is not an absolute path")
 	}
-	rnd, err := base64.RawURLEncoding.DecodeString(r.Rand)
-	if err != nil || len(rnd) != 16 {
-		return errors.New("rand is not 16 bytes in base64url")
+	return validateRandAndExpiry(request.Rand, request.Exp, now)
+}
+
+// auditArgMax is the longest argument that the audit line holds as text. rsyslog cuts a message at 8 KB by default,
+// and a script can be 5.5 KB, so a longer argument goes into the line as its SHA-256 and its length. The approval page
+// shows the same SHA-256 under each long argument, so the line can be matched with what the owner approved.
+const auditArgMax = 256
+
+// auditLine is the text of the syslog line of an approved command.
+func (request Request) auditLine(subject string) string {
+	args := make([]string, len(request.Argv))
+	for index, arg := range request.Argv {
+		if len(arg) > auditArgMax {
+			sum := sha256.Sum256([]byte(arg))
+			arg = fmt.Sprintf("sha256:%s bytes:%d", hex.EncodeToString(sum[:]), len(arg))
+		}
+		args[index] = arg
 	}
-	if r.Exp <= now.Unix() {
-		return errors.New("request is expired")
-	}
-	if r.Exp > now.Unix()+maxLifetime {
-		return fmt.Errorf("exp is more than %d seconds ahead", maxLifetime)
-	}
-	return nil
+	cwd, _ := json.Marshal(request.Cwd)
+	argv, _ := json.Marshal(args)
+	return fmt.Sprintf("approved by %s: user=%s runas=%s cwd=%s argv=%s rand=%s",
+		subject, request.User, request.Runas, cwd, argv, request.Rand)
 }
 
 func isAbs(p string) bool {

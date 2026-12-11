@@ -137,7 +137,7 @@ func audit(sub string, req Request) error {
 	if err != nil {
 		return err
 	}
-	if err := w.Notice(auditLine(sub, req)); err != nil {
+	if err := w.Notice(req.auditLine(sub)); err != nil {
 		_ = w.Close() // the write error is the one to report
 		return err
 	}

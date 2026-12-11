@@ -104,7 +104,7 @@ func mustEncodeV2(t *testing.T, r RequestV2) []byte {
 // mustEncodeV2Unchecked encodes r without the size limit, to build a request that is too long.
 func mustEncodeV2Unchecked(t *testing.T, r RequestV2) []byte {
 	t.Helper()
-	b, err := encodeV2(r)
+	b, err := canonicalJSON(r)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/user"
@@ -40,20 +38,9 @@ func buildRequest(cfg Config, opts requestArgs, rnd string) ([]byte, error) {
 	if err := req.Validate(time.Now()); err != nil {
 		return nil, err
 	}
-	b, err := EncodeRequest(req)
+	encoded, err := EncodeRequest(req)
 	if err != nil {
-		return nil, fmt.Errorf("the command is too long: the request is %d bytes, the limit is %d", encodedSize(req), MaxRequestBytes)
+		return nil, tooLongText(err)
 	}
-	return b, nil
-}
-
-// encodedSize is the length of the canonical form of r, for the error message.
-func encodedSize(r Request) int {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(r); err != nil {
-		return 0
-	}
-	return buf.Len() - 1
+	return encoded, nil
 }
