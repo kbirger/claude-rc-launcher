@@ -113,14 +113,16 @@ func TestCheckRequestPathsSessionFolder(t *testing.T) {
 // Check 9 of the design: the program is an executable file and the folder is a folder. It moved here from
 // CheckTicket, with the same texts.
 func TestCheckRequestPathsNeedsTheFiles(t *testing.T) {
+	const notExecutable = "ticket: argv[0] is not an executable file"
+	const notFolder = "ticket: cwd is not a folder"
 	cases := []struct {
 		name, prog, cwd, want string
 	}{
-		{"argv0 missing file", "/nonexistent/prog", "/", "ticket: argv[0] is not an executable file"},
-		{"argv0 folder", "/tmp", "/", "ticket: argv[0] is not an executable file"},
-		{"argv0 not executable", "/etc/hostname", "/", "ticket: argv[0] is not an executable file"},
-		{"cwd missing", "/usr/bin/env", "/nonexistent/dir", "ticket: cwd is not a folder"},
-		{"cwd is a file", "/usr/bin/env", "/bin/sh", "ticket: cwd is not a folder"},
+		{"argv0 missing file", "/nonexistent/prog", "/", notExecutable},
+		{"argv0 folder", "/tmp", "/", notExecutable},
+		{"argv0 not executable", "/etc/hostname", "/", notExecutable},
+		{"cwd missing", "/usr/bin/env", "/nonexistent/dir", notFolder},
+		{"cwd is a file", "/usr/bin/env", "/bin/sh", notFolder},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
