@@ -254,7 +254,7 @@ Three settings control the server. Two control how it starts:
 
 A third setting, "Allow SSH requests" (`sshRequests`), is off by default. When it is on, a session of the instance can ask for SSH access with `claude-rc ssh request`. A Windows node offers it only when the node has a working OpenSSH client. Read [SSH delegation](ssh-delegation.md).
 
-A fourth setting, "Allow sudo requests" (`sudoRequests`), is off by default. When it is on, a session of the instance can ask for one command as root with `claude-rc sudo`. You approve the command on the authentik page. A Windows node does not offer it.
+A fourth setting, "Allow sudo requests" (`sudoRequests`), is off by default. When it is on, a session of the instance can ask for one command as root with `claude-rc sudo`. You approve the command on the authentik page. On a Windows node, the command runs as `SYSTEM`, and the node refuses to turn the setting on until the `claude-rc-elevate` service runs. Read [Sudo approval on Windows](install.md#sudo-approval-on-windows).
 
 Press Apply to save the change. If the instance runs, the change restarts its server. If the server does not stay up with the new settings, the node puts the old settings back and the dialog shows the reason. If the instance is paused, the change is only saved. It starts at the next resume.
 

@@ -179,6 +179,8 @@ interface StateRecord {
   admin: unknown;
   createSession: unknown;
   spawnMode: unknown;
+  sshRequests: unknown;
+  sudoRequests: unknown;
 }
 
 /** The list of records in the parsed state file. Anything else is an empty list. */
@@ -208,18 +210,23 @@ function parseStateRecord(item: unknown): StateRecord | undefined {
     admin: Reflect.get(item, "admin"),
     createSession: Reflect.get(item, "createSession"),
     spawnMode: Reflect.get(item, "spawnMode"),
+    sshRequests: Reflect.get(item, "sshRequests"),
+    sudoRequests: Reflect.get(item, "sudoRequests"),
   };
 }
 
-/** The settings of a restored instance: what the record holds, and the node defaults for what it lacks. */
+/**
+ * The settings of a restored instance: what the record holds, and the node defaults for what it lacks. SSH and sudo
+ * requests stay on only when the record says true: anything else is off.
+ */
 function restoredSettings(record: StateRecord, defaults: InstanceSettings): InstanceSettings {
   const { createSession, spawnMode } = record;
 
   return {
     createSession: typeof createSession === "boolean" ? createSession : defaults.createSession,
     spawnMode: spawnMode === "same-dir" || spawnMode === "worktree" ? spawnMode : defaults.spawnMode,
-    sshRequests: false,
-    sudoRequests: false,
+    sshRequests: record.sshRequests === true,
+    sudoRequests: record.sudoRequests === true,
   };
 }
 
@@ -372,6 +379,8 @@ export class WinInstances implements Instances {
         ...(entry.admin ? { admin: true } : {}),
         createSession: entry.settings.createSession,
         spawnMode: entry.settings.spawnMode,
+        sshRequests: entry.settings.sshRequests,
+        sudoRequests: entry.settings.sudoRequests,
       })),
     };
     await mkdir(this.o.instanceDir, { recursive: true });

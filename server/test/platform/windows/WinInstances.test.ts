@@ -206,7 +206,17 @@ describe("start", () => {
     await make().start({ path: P1, name: "mine" });
     expect(JSON.parse(await readFile(stateFile(), "utf8"))).toEqual({
       version: 1,
-      instances: [{ id: instanceId(P1), path: P1, name: "mine", createSession: true, spawnMode: "same-dir" }],
+      instances: [
+        {
+          id: instanceId(P1),
+          path: P1,
+          name: "mine",
+          createSession: true,
+          spawnMode: "same-dir",
+          sshRequests: false,
+          sudoRequests: false,
+        },
+      ],
     });
   });
 
@@ -812,6 +822,8 @@ describe("instance settings", () => {
       name: "one",
       createSession: false,
       spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
     });
     expect((await winInstances.list())[0].settings).toEqual({
       createSession: false,
@@ -873,6 +885,8 @@ describe("instance settings", () => {
       name: "one",
       createSession: false,
       spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
     });
   });
 
@@ -901,6 +915,28 @@ describe("instance settings", () => {
       sshRequests: false,
       sudoRequests: false,
     });
+  });
+
+  test("SSH and sudo requests are saved and come back when the node starts again", async () => {
+    const allows: unknown[] = [];
+    const control = {
+      sshEnv: (_id: string, allow: unknown) => {
+        allows.push(allow);
+        return { CLAUDE_RC_SSH_TOKEN: "t" };
+      },
+      sshRefusal: () => Promise.resolve(undefined),
+      sudoGate: { refusal: () => Promise.resolve(undefined) },
+    };
+    const first = make(control);
+    await first.start({ path: P1, settings: { sshRequests: true, sudoRequests: true } });
+    expect(await fileRecord()).toMatchObject({ sshRequests: true, sudoRequests: true });
+
+    allows.length = 0;
+    const again = make(control);
+    await again.restore();
+    await flush();
+    expect((await again.list())[0].settings).toMatchObject({ sshRequests: true, sudoRequests: true });
+    expect(allows).toEqual([{ ssh: true, sudo: true }]);
   });
 
   test("update kills the tree once, starts the new settings at once and keeps them when the server stays up", async () => {
@@ -967,6 +1003,8 @@ describe("instance settings", () => {
       name: "one",
       createSession: true,
       spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
     });
     const now = (await winInstances.list())[0];
     expect(now.settings).toEqual({
