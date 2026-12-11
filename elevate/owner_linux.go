@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"syscall"
 )
@@ -20,16 +19,4 @@ func checkConfigOwner(_ *os.File, fi os.FileInfo) error {
 		}
 	}
 	return nil
-}
-
-func osLstat(p string) (fileInfo, error) {
-	st, err := os.Lstat(p)
-	if err != nil {
-		return fileInfo{}, err
-	}
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fileInfo{}, fmt.Errorf("%s: cannot read the owner", p)
-	}
-	return fileInfo{uid: sys.Uid, mode: st.Mode()}, nil
 }

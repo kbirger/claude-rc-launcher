@@ -3,7 +3,6 @@
 package main
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,20 +10,13 @@ import (
 	"testing"
 )
 
-func fakeLstat(m map[string]fileInfo) func(string) (fileInfo, error) {
-	return func(p string) (fileInfo, error) {
-		fi, ok := m[p]
-		if !ok {
-			return fileInfo{}, errors.New("no such file: " + p)
-		}
-		return fi, nil
-	}
-}
+// diskRule is the path rule on the files of the machine that runs the test.
+var diskRule = posixPathRule{files: linuxFileSystem{}}
 
 func TestRootOnlyAcceptsRootPath(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
 	m := map[string]fileInfo{"/": root, "/usr": root, "/usr/bin": root, "/usr/bin/env": {0, 0o755}}
-	if err := rootOnly("/usr/bin/env", fakeLstat(m)); err != nil {
+	if err := fakeRule(m).check("/usr/bin/env"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -33,7 +25,7 @@ func TestRootOnlyRefusesUserFolder(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
 	m := map[string]fileInfo{"/": root, "/home": root, "/home/u": {1000, fs.ModeDir | 0o755},
 		"/home/u/bin": root, "/home/u/bin/x": {0, 0o755}}
-	err := rootOnly("/home/u/bin/x", fakeLstat(m))
+	err := fakeRule(m).check("/home/u/bin/x")
 	if err == nil || !strings.Contains(err.Error(), "/home/u ") || !strings.Contains(err.Error(), "owner uid 1000") {
 		t.Fatalf("got %v", err)
 	}
@@ -42,7 +34,7 @@ func TestRootOnlyRefusesUserFolder(t *testing.T) {
 func TestRootOnlyRefusesGroupWritable(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
 	m := map[string]fileInfo{"/": root, "/opt": {0, fs.ModeDir | 0o775}, "/opt/x": {0, 0o755}}
-	err := rootOnly("/opt/x", fakeLstat(m))
+	err := fakeRule(m).check("/opt/x")
 	if err == nil || !strings.Contains(err.Error(), "/opt ") || !strings.Contains(err.Error(), "group can write") {
 		t.Fatalf("got %v", err)
 	}
@@ -51,14 +43,14 @@ func TestRootOnlyRefusesGroupWritable(t *testing.T) {
 func TestRootOnlyRefusesSticky(t *testing.T) {
 	root := fileInfo{0, fs.ModeDir | 0o755}
 	m := map[string]fileInfo{"/": root, "/tmp": {0, fs.ModeDir | fs.ModeSticky | 0o777}, "/tmp/x": {0, 0o755}}
-	err := rootOnly("/tmp/x", fakeLstat(m))
+	err := fakeRule(m).check("/tmp/x")
 	if err == nil || !strings.Contains(err.Error(), "/tmp ") || !strings.Contains(err.Error(), "others can write") {
 		t.Fatalf("got %v", err)
 	}
 }
 
 func TestRootOnlyRefusesRelative(t *testing.T) {
-	if err := rootOnly("x/y", fakeLstat(nil)); err == nil {
+	if err := fakeRule(nil).check("x/y"); err == nil {
 		t.Fatal("want an error")
 	}
 }
@@ -87,7 +79,7 @@ func TestCheckRequestPathsResolvesLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The link is the working folder, so the leaf that rootOnly checks first is the 0777 folder itself.
-	_, _, err = checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: link})
+	_, _, err = diskRule.checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: link})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
 		t.Fatalf("got %v", err)
 	}
@@ -104,7 +96,7 @@ func TestCheckRequestPathsSessionFolder(t *testing.T) {
 	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: dir})
+	_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{"/usr/bin/env"}, Cwd: dir})
 	if err == nil || !strings.HasPrefix(err.Error(), "folder: ") {
 		t.Fatalf("got %v", err)
 	}
@@ -126,7 +118,7 @@ func TestCheckRequestPathsNeedsTheFiles(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := checkRequestPaths(Request{Argv: []string{tc.prog}, Cwd: tc.cwd})
+			_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{tc.prog}, Cwd: tc.cwd})
 			if err == nil || err.Error() != tc.want {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
@@ -135,7 +127,7 @@ func TestCheckRequestPathsNeedsTheFiles(t *testing.T) {
 }
 
 func TestCheckRequestPathsRelativeProgram(t *testing.T) {
-	_, _, err := checkRequestPaths(Request{Argv: []string{"env"}, Cwd: "/"})
+	_, _, err := diskRule.checkRequestPaths(Request{Argv: []string{"env"}, Cwd: "/"})
 	if err == nil || !strings.HasPrefix(err.Error(), "program: ") {
 		t.Fatalf("got %v", err)
 	}
@@ -153,7 +145,7 @@ func TestCheckRequestPathsReturnsResolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prog, cwd, err := checkRequestPaths(Request{Argv: []string{link}, Cwd: "/"})
+	prog, cwd, err := diskRule.checkRequestPaths(Request{Argv: []string{link}, Cwd: "/"})
 	if err != nil {
 		t.Fatal(err)
 	}

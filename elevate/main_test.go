@@ -110,50 +110,59 @@ func TestBuildEnvKeepsOnlyAPlainTerm(t *testing.T) {
 	}
 }
 
-func TestRequestModeTooBig(t *testing.T) {
+// requestApp is an app whose config is a test file, and whose used numbers folder is a temporary folder. It has the
+// modes of the production app, so a test can call any of them in this process.
+func requestApp(t *testing.T) app {
+	t.Helper()
 	cfg := filepath.Join(t.TempDir(), "elevate.json")
 	err := os.WriteFile(cfg, []byte(`{"node":"n1","issuer":"https://i","clientId":"c","keys":[{"kid":"k","kty":"EC","crv":"P-256","x":"","y":""}],"path":"/usr/bin:/bin"}`), 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, code := runSelf(t, []string{"ELEVATE_REQUEST_CONFIG=" + cfg}, "request", "--", "sh", "-c", strings.Repeat("a", 6000))
+	return app{paths: platformPaths{config: cfg, used: t.TempDir()}, modes: newApp().modes}
+}
+
+// runApp runs the cli of application in this process and returns its output, stdout then stderr, and its exit code.
+func runApp(application app, args ...string) (string, int) {
+	var stdout, stderr strings.Builder
+	code := application.cli(args, &stdout, &stderr)
+	return stdout.String() + stderr.String(), code
+}
+
+func TestRequestModeTooBig(t *testing.T) {
+	application := requestApp(t)
+	out, code := runApp(application, "request", "--", "sh", "-c", strings.Repeat("a", 6000))
 	if code != 1 || !strings.Contains(out, "5632") || !strings.Contains(out, "the command is too long") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
-	out, code = runSelf(t, []string{"ELEVATE_REQUEST_CONFIG=" + cfg}, "request", "--", "sh", "-c", "true")
+	out, code = runApp(application, "request", "--", "sh", "-c", "true")
 	if code != 0 || strings.TrimSpace(out) == "" || strings.Contains(out, " ") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
-	out, code = runSelf(t, []string{"ELEVATE_REQUEST_CONFIG=" + cfg}, "request", "--", "no-such-x")
+	out, code = runApp(application, "request", "--", "no-such-x")
 	if code != 1 || !strings.Contains(out, "program not found: no-such-x") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
-	out, code = runSelf(t, []string{"ELEVATE_REQUEST_CONFIG=" + cfg}, "request", "--expires", "601", "--", "sh")
+	out, code = runApp(application, "request", "--expires", "601", "--", "sh")
 	if code != 2 {
 		t.Fatalf("expires 601: code %d, output %q", code, out)
 	}
-	if _, code = runSelf(t, nil, "bogus"); code != 2 {
+	if _, code = runApp(application, "bogus"); code != 2 {
 		t.Fatalf("usage: code %d", code)
 	}
 }
 
 func TestRequestModeUsesRoot(t *testing.T) {
-	cfg := filepath.Join(t.TempDir(), "elevate.json")
-	err := os.WriteFile(cfg, []byte(`{"node":"n1","issuer":"https://i","clientId":"c","keys":[{"kid":"k","kty":"EC","crv":"P-256","x":"","y":""}],"path":"/usr/bin:/bin"}`), 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	application := requestApp(t)
 	// Run from a temp folder: the request must not carry it.
-	cmd := exec.Command(os.Args[0], "request", "--", "sh", "-c", "true")
-	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), "ELEVATE_TEST_AS_MAIN=1", "ELEVATE_REQUEST_CONFIG="+cfg)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v, output %q", err, out)
+	t.Chdir(t.TempDir())
+	var stdout, stderr strings.Builder
+	if code := application.cli([]string{"request", "--", "sh", "-c", "true"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, stderr.String())
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(out)))
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(stdout.String()))
 	if err != nil {
-		t.Fatalf("not base64url: %v, output %q", err, out)
+		t.Fatalf("not base64url: %v, output %q", err, stdout.String())
 	}
 	req, err := DecodeRequest(raw)
 	if err != nil {
@@ -164,12 +173,22 @@ func TestRequestModeUsesRoot(t *testing.T) {
 	}
 }
 
+// TestRunNeedsRoot runs the production app. It reaches no file, because the euid check comes first, and it does not
+// run as root.
 func TestRunNeedsRoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("needs a non-root user")
 	}
-	out, code := runSelf(t, nil, "run", "x.y.z")
+	out, code := runApp(newApp(), "run", "x.y.z")
 	if code != 1 || !strings.Contains(out, "must run through sudo") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+// TestMainRunsTheProductionApp runs main() in a child process, for the usage text and its exit code.
+func TestMainRunsTheProductionApp(t *testing.T) {
+	out, code := runSelf(t, nil, "bogus")
+	if code != 2 || !strings.HasPrefix(out, "usage: claude-rc-elevate request") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 }
@@ -199,7 +218,7 @@ func runStartChild() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	uid, gid, groups, err := credentials(target)
+	ids, err := credentials(target)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -210,7 +229,7 @@ func runStartChild() {
 	if p := os.Getenv("ELEVATE_TEST_PROG"); p != "" {
 		prog = p
 	}
-	err = startApproved(req, prog, req.Cwd, creds{uid: uid, gid: gid, groups: groups, name: target.Username}, env)
+	err = startApproved(linuxLaunch{request: req, prog: prog, cwd: req.Cwd, creds: ids, env: env})
 	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
 }

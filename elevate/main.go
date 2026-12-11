@@ -22,7 +22,6 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-// configPath, usedDir and platformModes are in main_linux.go and main_windows.go.
 const (
 	usage = "usage: claude-rc-elevate request [--runas <user>] [--expires <seconds>] -- <argv...>\n" +
 		"       claude-rc-elevate run <token>\n"
@@ -30,24 +29,40 @@ const (
 	defaultExpires = 300
 )
 
-func main() {
-	os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr))
+// mode is one mode of the helper: it gets the arguments after the mode name and returns the exit code.
+type mode func(args []string, stdout, stderr io.Writer) int
+
+// platformPaths are the fixed files of the helper on a node: the config and the folder of the used numbers.
+type platformPaths struct {
+	config string
+	used   string
 }
 
-func cli(args []string, stdout, stderr io.Writer) int {
+// app is the helper: its paths and the modes that only its platform has. newApp in wiring_linux.go and
+// wiring_windows.go builds the production app.
+type app struct {
+	paths platformPaths
+	modes map[string]mode
+}
+
+func main() {
+	os.Exit(newApp().cli(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func (application app) cli(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 	switch args[0] {
 	case "request":
-		return requestMode(args[1:], stdout, stderr)
+		return application.requestMode(args[1:], stdout, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, version)
 		return 0
 	}
-	if mode, ok := platformModes[args[0]]; ok {
-		return mode(args[1:], stdout, stderr)
+	if run, ok := application.modes[args[0]]; ok {
+		return run(args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2
@@ -109,20 +124,13 @@ func (opts *requestArgs) set(name, value string) (string, bool) {
 // requestMode prints the request for a command. It needs no rights: the
 // config is only read for the node name and the PATH. The request holds no
 // secret and approves nothing; the ticket check runs again before the command.
-func requestMode(args []string, stdout, stderr io.Writer) int {
+func (application app) requestMode(args []string, stdout, stderr io.Writer) int {
 	opts, text, ok := parseRequestArgs(args)
 	if !ok {
 		_, _ = fmt.Fprint(stderr, text) // nothing more to do when stderr fails
 		return 2
 	}
-
-	// ELEVATE_REQUEST_CONFIG exists for the tests. It has no power: this mode
-	// only prints text, and the run step always reads the fixed path.
-	path := configPath
-	if p := os.Getenv("ELEVATE_REQUEST_CONFIG"); p != "" {
-		path = p
-	}
-	cfg, err := LoadConfig(path)
+	cfg, err := LoadConfig(application.paths.config)
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}
