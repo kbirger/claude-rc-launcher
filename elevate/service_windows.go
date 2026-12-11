@@ -40,11 +40,12 @@ func runService() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return startServing(ctx)
+	return startServing(ctx, nil)
 }
 
-// startServing reads and checks the configuration, then serves the pipe until ctx ends.
-func startServing(ctx context.Context) error {
+// startServing reads and checks the configuration, then serves the pipe until ctx ends. ready is called once the
+// checks passed and the pipe exists.
+func startServing(ctx context.Context, ready func()) error {
 	cfg, err := LoadConfig(configPath)
 	if err != nil {
 		return err
@@ -53,7 +54,7 @@ func startServing(ctx context.Context) error {
 		return err
 	}
 	deps := runDeps{cfg: cfg, used: UsedStore{Dir: usedDir}, now: time.Now, audit: auditEvent}
-	return serve(ctx, cfg, func(conn *pipeConn, line []byte) error { return handleRun(conn, line, deps) })
+	return serve(ctx, cfg, func(conn *pipeConn, line []byte) error { return handleRun(conn, line, deps) }, ready)
 }
 
 // serveChecks refuses to serve when no session account is configured, when a session could change the
@@ -90,14 +91,20 @@ func adminOnlyFinal(path string) error {
 // elevateService is the elevate service under the service manager.
 type elevateService struct{}
 
-// Execute serves until the service manager asks to stop. A failed start or check goes to the Application log, and the
-// service stops with exit code 1.
+// Execute serves until the service manager asks to stop. The service reports Running only after the checks passed and
+// the pipe exists, so a start that waits for Running never counts a helper that fails at once. A failed start or check
+// goes to the Application log, and the service stops with exit code 1.
 func (elevateService) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- startServing(ctx) }()
+	ready := make(chan struct{})
+	go func() { done <- startServing(ctx, func() { close(ready) }) }()
+	if err := waitReady(ready, done); err != nil {
+		status <- svc.Status{State: svc.StopPending}
+		return serviceExit(err)
+	}
 	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 
 	for {
@@ -112,6 +119,20 @@ func (elevateService) Execute(_ []string, requests <-chan svc.ChangeRequest, sta
 				return serviceExit(<-done)
 			}
 		}
+	}
+}
+
+// waitReady waits until serving is ready, or until it ended first. It returns the error of a start that ended, and
+// nil once ready. A start that ends without an error before it was ready is an error too.
+func waitReady(ready <-chan struct{}, done <-chan error) error {
+	select {
+	case <-ready:
+		return nil
+	case err := <-done:
+		if err == nil {
+			return errors.New("the elevate service ended before its pipe was ready")
+		}
+		return err
 	}
 }
 

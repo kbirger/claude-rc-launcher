@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 )
 
 const (
+	cmdExe      = "cmd.exe"
 	testAccount = `HOST\tester`
 	exitZero    = "/c exit 0"
 	auditsAre   = "audits = %v"
@@ -64,7 +66,7 @@ func (s *runSetup) request(t *testing.T, args string) RequestV2 {
 	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
 	}
-	cmd := filepath.Join(systemDir(t), "cmd.exe")
+	cmd := filepath.Join(systemDir(t), cmdExe)
 	return RequestV2{V: 2, Node: s.cfg.Node, User: testAccount, Runas: runasSystem, Cwd: systemDir(t), Prog: cmd,
 		Cmdline: cmd + " " + args, Rand: b64(random), Exp: testNow.Unix() + 300}
 }
@@ -207,6 +209,35 @@ func TestRunRefusesAFolderOtherThanTheSystemFolder(t *testing.T) {
 	req.Cwd = filepath.Dir(systemDir(t))
 	out, _ := outputFile(t)
 	wantError(t, setup.send(t, setup.ticket(t, req), out, out), "is not the system folder")
+}
+
+// junctionTo makes a junction to target in a new temporary folder and returns its path. A session can make one
+// without any privilege.
+func junctionTo(t *testing.T, target string) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "link")
+	if out, err := exec.Command(cmdExe, "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+	return link
+}
+
+// The owner approves the path on the page. A path through a junction would run another program than the one shown.
+func TestRunRefusesAProgramPathThatIsNotFinal(t *testing.T) {
+	setup := newRunSetup(t)
+	req := setup.request(t, exitZero)
+	req.Prog = filepath.Join(junctionTo(t, systemDir(t)), cmdExe)
+	req.Cmdline = req.Prog + " " + exitZero
+	out, _ := outputFile(t)
+	wantError(t, setup.send(t, setup.ticket(t, req), out, out), "is not the approved path")
+}
+
+func TestRunRefusesAFolderPathThatIsNotFinal(t *testing.T) {
+	setup := newRunSetup(t)
+	req := setup.request(t, exitZero)
+	req.Cwd = junctionTo(t, systemDir(t))
+	out, _ := outputFile(t)
+	wantError(t, setup.send(t, setup.ticket(t, req), out, out), "is not the approved path")
 }
 
 func TestRunEndsTheCommandWhenTheClientGoes(t *testing.T) {

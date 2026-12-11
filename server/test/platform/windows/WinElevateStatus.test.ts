@@ -32,6 +32,11 @@ describe("WinElevateStatus", () => {
     expect(fake.calls).toEqual([["sc.exe", "query", "claude-rc-elevate"]]);
   });
 
+  test("a running service gives no refusal when the label of the line is not English", async () => {
+    const fake = fakeRun({ code: 0, stdout: query("4  RUNNING").replace("STATE", "ÉTAT"), stderr: "" });
+    expect(await new WinElevateStatus(fake.run).refusal()).toBeUndefined();
+  });
+
   test("a stopped service is refused", async () => {
     const fake = fakeRun({ code: 0, stdout: query("1  STOPPED"), stderr: "" });
     expect(await new WinElevateStatus(fake.run).refusal()).toBe(ELEVATE_SERVICE_MISSING);

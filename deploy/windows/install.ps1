@@ -585,7 +585,7 @@ function Get-AccountIdentity([string]$Name) {
 
 # The folders of the machine PATH that pass the path rule. The helper applies the rule (filter-path), so the rule
 # exists only in the helper, which checks the same folders again when the service starts.
-function Get-ElevatePath {
+function Get-ElevatePath([string]$Helper) {
   if ($ElevatePath) { return $ElevatePath }
   $folders = @(Get-PathEntries $PathRegistryKey | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } |
       Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) })
@@ -593,7 +593,7 @@ function Get-ElevatePath {
   $ErrorActionPreference = 'Continue'
   # The list ends with ';': Windows PowerShell 5.1 quotes an argument with a space, and a final '\' before that quote
   # would escape it. The helper skips the empty entry.
-  $lines = @(& $ElevateDest 'filter-path' (($folders -join ';') + ';') 2>&1)
+  $lines = @(& $Helper 'filter-path' (($folders -join ';') + ';') 2>&1)
   $code = $LASTEXITCODE
   $kept = ''
   foreach ($line in $lines) {
@@ -707,21 +707,28 @@ function Start-Elevate {
 }
 
 # The steps of -Sudo after the key is confirmed: the helper, elevate.json, the event source and the service.
+# The config text is made first, with the new helper ($Source) for the path rule, so most failures happen while the
+# elevate service still runs. A step that fails after the stop still starts the service again in the finally.
 function Install-Elevate([string]$Source, $Key) {
   $identity = Get-AccountIdentity $Account
+  $configText = Get-ElevateConfigText $Key $identity (Get-ElevatePath $Source)
   $register = (-not $NoService) -or $ElevateNamedService
   [void](Stop-Elevate)
-  Initialize-ClientDir
-  if (-not (Test-Path -LiteralPath $ElevateDest) -or (Get-Sha256 $ElevateDest) -ne (Get-Sha256 $Source)) {
-    Copy-Item -LiteralPath $Source -Destination "$ElevateDest.new" -Force
-    Move-Item -LiteralPath "$ElevateDest.new" -Destination $ElevateDest -Force
-    Write-Host "Installed $ElevateDest"
+  try {
+    Initialize-ClientDir
+    if (-not (Test-Path -LiteralPath $ElevateDest) -or (Get-Sha256 $ElevateDest) -ne (Get-Sha256 $Source)) {
+      Copy-Item -LiteralPath $Source -Destination "$ElevateDest.new" -Force
+      Move-Item -LiteralPath "$ElevateDest.new" -Destination $ElevateDest -Force
+      Write-Host "Installed $ElevateDest"
+    }
+    Write-ElevateConfig $configText $identity.Sid
+    if ($register) {
+      Register-ElevateEventSource
+      Register-ElevateService
+    }
+  } finally {
+    if (-not $NoService -and (Get-Service -Name $ElevateServiceName -ErrorAction SilentlyContinue)) { Start-Elevate }
   }
-  Write-ElevateConfig (Get-ElevateConfigText $Key $identity (Get-ElevatePath)) $identity.Sid
-  if (-not $register) { return }
-  Register-ElevateEventSource
-  Register-ElevateService
-  if (-not $NoService) { Start-Elevate }
 }
 
 # -Uninstall: the service, the event source, the helper and elevate.json. used\ stays.

@@ -368,9 +368,10 @@ On a node with the elevate service (`install.ps1 -Sudo`), the update also replac
 and before the node binary. It downloads `claude-rc-elevate.exe`, checks it against `SHA256SUMS`, and runs the new
 file with `version`. Then it stops the elevate service, renames the old helper to `claude-rc-elevate.exe.prev`, puts
 the new one in place and starts the service. If the new helper does not start, the old one goes back and starts again.
-Stopping the service ends a command that runs at that moment. A helper that cannot be replaced, for example because the
-service account is not an administrator, stops the update: the node binary stays as it was, and the report says
-`Update the sudo helper by hand: run install.ps1 -Sudo in an elevated PowerShell`.
+Stopping the service ends a command that runs at that moment. If the helper cannot be replaced, for example because
+the service account is not an administrator, the old helper stays and runs, and the node binary is still updated. The
+update record on the hub then has the warning `sudo helper: ... Update the sudo helper by hand: run install.ps1 -Sudo
+in an elevated PowerShell`, and `claude-rc update --all-nodes` shows the row as failed and exits with code 1.
 
 Until you update a failed client by hand,
 `claude-rc update --all-nodes` exits with code 1 for that Windows host. The

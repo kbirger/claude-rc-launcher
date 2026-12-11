@@ -8,9 +8,12 @@ const ALREADY_RUNNING = 1056;
 const NOT_INSTALLED = 1060;
 const NOT_RUNNING = 1062;
 
-/** The state numbers of `sc.exe query` (`STATE : 1  STOPPED`). The numbers are the same in every language. */
-const STOPPED = 1;
-const RUNNING = 4;
+/**
+ * The states of `sc.exe query` (`STATE : 1  STOPPED`). The label of the line can depend on the language of Windows, so
+ * only the number and the state name are read, as the `claude-rc` client does.
+ */
+const STOPPED = { number: 1, pattern: /:\s*1\s+STOPPED\b/ };
+const RUNNING = { number: 4, pattern: /:\s*4\s+RUNNING\b/ };
 
 const POLL_MS = 500;
 const STOP_TIMEOUT_MS = 30_000;
@@ -64,15 +67,13 @@ export class WinElevateService implements ElevateServiceControl {
     throw new Error(`sc.exe ${verb} ${ELEVATE_SERVICE} failed (exit ${result.code})`);
   }
 
-  private async waitFor(state: number, timeoutMs: number): Promise<void> {
-    const pattern = new RegExp(`^\\s*STATE\\s*:\\s*${state}\\b`, "m");
-
+  private async waitFor(state: { number: number; pattern: RegExp }, timeoutMs: number): Promise<void> {
     for (let waited = 0; waited <= timeoutMs; waited += POLL_MS) {
       const result = await this.run("sc.exe", ["query", ELEVATE_SERVICE]);
-      if (result.code === 0 && pattern.test(result.stdout)) return;
+      if (result.code === 0 && state.pattern.test(result.stdout)) return;
       await this.sleep(POLL_MS);
     }
 
-    throw new Error(`${ELEVATE_SERVICE} did not reach state ${state} in ${timeoutMs / 1000} seconds`);
+    throw new Error(`${ELEVATE_SERVICE} did not reach state ${state.number} in ${timeoutMs / 1000} seconds`);
   }
 }

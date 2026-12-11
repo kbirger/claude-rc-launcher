@@ -43,7 +43,7 @@ func startServer(t *testing.T, name string, handle func(*pipeConn, []byte) error
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveOn(ctx, name, ownerOnly(t), handle) }()
+	go func() { done <- serveOn(ctx, name, ownerOnly(t), handle, nil) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -142,8 +142,51 @@ func TestServeRefusesANameThatIsHeld(t *testing.T) {
 	name := testPipe()
 	startServer(t, name, func(*pipeConn, []byte) error { return nil })
 	mustDial(t, name) // the first server listens
-	err := serveOn(context.Background(), name, ownerOnly(t), func(*pipeConn, []byte) error { return nil })
+	readyCalled := false
+	err := serveOn(context.Background(), name, ownerOnly(t), func(*pipeConn, []byte) error { return nil },
+		func() { readyCalled = true })
 	if err == nil || !strings.HasPrefix(err.Error(), "serve: ") {
+		t.Fatalf(errIs, err)
+	}
+	if readyCalled {
+		t.Fatal("ready was called for a server that could not make its pipe")
+	}
+}
+
+// The service reports Running only on ready, so a client can connect once ready was called.
+func TestServeCallsReadyOnceThePipeExists(t *testing.T) {
+	name := testPipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- serveOn(ctx, name, ownerOnly(t), func(*pipeConn, []byte) error { return nil }, func() { close(ready) })
+	}()
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ready was not called")
+	}
+	client, err := dial(t, name, 0)
+	if err != nil {
+		t.Fatalf("no pipe after ready: %v", err)
+	}
+	_ = windows.CloseHandle(client)
+	cancel()
+	<-done
+}
+
+func TestWaitReadyGivesTheErrorOfAFailedStart(t *testing.T) {
+	failed := errors.New("config: accounts is empty")
+	done := make(chan error, 1)
+	done <- failed
+	if err := waitReady(make(chan struct{}), done); !errors.Is(err, failed) {
+		t.Fatalf(errIs, err)
+	}
+	ready := make(chan struct{})
+	close(ready)
+	if err := waitReady(ready, make(chan error)); err != nil {
 		t.Fatalf(errIs, err)
 	}
 }
@@ -210,7 +253,7 @@ func TestServeStopsWhenTheContextEnds(t *testing.T) {
 	name := testPipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveOn(ctx, name, ownerOnly(t), func(*pipeConn, []byte) error { return nil }) }()
+	go func() { done <- serveOn(ctx, name, ownerOnly(t), func(*pipeConn, []byte) error { return nil }, nil) }()
 	mustDial(t, name)
 	cancel()
 	select {

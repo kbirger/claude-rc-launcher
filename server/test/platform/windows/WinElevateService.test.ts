@@ -66,6 +66,12 @@ describe("WinElevateService", () => {
     expect(sleeps).toBe(1);
   });
 
+  test("the wait reads the state number when the label of the line is not English", async () => {
+    answers = [answer(0), answer(0, state(1, "STOPPED").replace("STATE", "ÉTAT"))];
+    await service().stop();
+    expect(sleeps).toBe(0);
+  });
+
   test("a service that is stopped already is fine for a stop", async () => {
     answers = [answer(1062), answer(0, state(1, "STOPPED"))];
     await service().stop();

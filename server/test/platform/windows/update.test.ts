@@ -782,37 +782,41 @@ describe("elevate helper update", () => {
     expect(service.calls).toEqual(["stop", "start NEWHELPER", "exit"]);
   });
 
-  test("a helper that does not start is replaced by the old one, which starts again, and the node stays", async () => {
+  /** A failed helper is in the report, and the node binary is still updated (the spec: the helper stays as it was). */
+  const expectNodeUpdatedWithFailedHelper = (
+    updateReport: Awaited<ReturnType<ReturnType<typeof createWindowsUpdater>["run"]>>,
+  ) => {
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.helper?.status).toBe("failed");
+    expect(updateReport.helper?.error).toContain(BY_HAND_HELPER);
+    expect(dec(files.get(EXE))).toBe("NEW");
+    expect(exits).toBe(1);
+  };
+
+  test("a helper that does not start is replaced by the old one, which starts again, and the node is updated", async () => {
     service.startFails = (content) => content === "NEWHELPER";
     const updateReport = await createWindowsUpdater(env()).run();
-    expect(updateReport.status).toBe("failed");
-    expect(updateReport.helper?.status).toBe("failed");
-    expect(updateReport.error).toContain("the helper update failed: the new helper did not start");
-    expect(updateReport.error).toContain("The previous helper runs again");
-    expect(updateReport.error).toContain(BY_HAND_HELPER);
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("the new helper did not start");
+    expect(updateReport.helper?.error).toContain("The previous helper runs again");
     expect(dec(files.get(HELPER))).toBe("OLDHELPER");
-    expect(service.calls).toEqual(["stop", "start NEWHELPER", "stop", "start OLDHELPER"]);
-    expect(dec(files.get(EXE))).toBe("OLD");
-    expect(exits).toBe(0);
+    expect(service.calls).toEqual(["stop", "start NEWHELPER", "stop", "start OLDHELPER", "exit"]);
   });
 
-  test("without the rights to write the helper, nothing is stopped and the report says to update it by hand", async () => {
+  test("without the rights to write the helper, nothing is stopped, the helper stays and the node is updated", async () => {
     failWrite = (path) => path === `${HELPER}.new`;
     const updateReport = await createWindowsUpdater(env()).run();
-    expect(updateReport.status).toBe("failed");
-    expect(updateReport.helper?.error).toContain(BY_HAND_HELPER);
-    expect(updateReport.error).toContain(BY_HAND_HELPER);
-    expect(service.calls).toEqual([]);
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(service.calls).toEqual(["exit"]);
     expect(dec(files.get(HELPER))).toBe("OLDHELPER");
-    expect(dec(files.get(EXE))).toBe("OLD");
   });
 
-  test("a refused stop leaves the old helper, makes sure the service runs, and says to update it by hand", async () => {
+  test("a refused stop leaves the old helper, makes sure the service runs, and the node is updated", async () => {
     service.stopError = "sc.exe stop claude-rc-elevate: access is denied";
     const updateReport = await createWindowsUpdater(env()).run();
-    expect(updateReport.error).toContain("access is denied");
-    expect(updateReport.error).toContain(BY_HAND_HELPER);
-    expect(service.calls).toEqual(["stop", "start OLDHELPER"]);
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("access is denied");
+    expect(service.calls).toEqual(["stop", "start OLDHELPER", "exit"]);
     expect(dec(files.get(HELPER))).toBe("OLDHELPER");
     expect(files.has(`${HELPER}.new`)).toBe(false);
   });
@@ -820,9 +824,32 @@ describe("elevate helper update", () => {
   test("a new helper that does not answer version is not installed and nothing is stopped", async () => {
     publishHelper("BADHELPER", null);
     const updateReport = await createWindowsUpdater(env()).run();
-    expect(updateReport.error).toContain("the new helper did not answer version");
-    expect(service.calls).toEqual([]);
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("the new helper did not answer version");
+    expect(service.calls).toEqual(["exit"]);
     expect(files.has(`${HELPER}.new`)).toBe(false);
+  });
+
+  test("a service manager that cannot be asked is a failed helper, not a failed update", async () => {
+    const updateReport = await createWindowsUpdater(
+      env({
+        elevate: {
+          ...elevateControl(),
+          helperPath: () => Promise.reject(new Error("sc.exe qc claude-rc-elevate failed (exit 5)")),
+        },
+      }),
+    ).run();
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("sc.exe qc claude-rc-elevate failed (exit 5)");
+    expect(helperFetches).toBe(0);
+  });
+
+  test("a failed helper with a current node binary is up to date, with the failed helper in the report", async () => {
+    publish("OLD", "0.5.0");
+    failWrite = (path) => path === `${HELPER}.new`;
+    const updateReport = await createWindowsUpdater(env()).run();
+    expect(updateReport.status).toBe("up-to-date");
+    expect(updateReport.helper?.status).toBe("failed");
   });
 
   test("a helper with the release sum is up to date and the service keeps running", async () => {
@@ -850,10 +877,10 @@ describe("elevate helper update", () => {
   test("a service path that is not the helper is never written", async () => {
     service.path = "C:\\Windows\\System32\\cmd.exe";
     const updateReport = await createWindowsUpdater(env()).run();
-    expect(updateReport.status).toBe("failed");
-    expect(updateReport.error).toContain("is not named claude-rc-elevate.exe, so it is not touched");
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("is not named claude-rc-elevate.exe, so it is not touched");
     expect(helperFetches).toBe(0);
     expect(files.has("C:\\Windows\\System32\\cmd.exe.new")).toBe(false);
-    expect(service.calls).toEqual([]);
+    expect(service.calls).toEqual(["exit"]);
   });
 });

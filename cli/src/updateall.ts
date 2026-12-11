@@ -1,7 +1,7 @@
 import type { HostInfo } from "../../server/src/hosts/api/forward";
 import { VERSION } from "../../server/src/shared/version";
 import { RELEASE_TAG_RE } from "../../server/src/updates/release";
-import type { ClientResult, UpdateReport } from "../../server/src/updates/updater";
+import type { ClientResult, ComponentResult, UpdateReport } from "../../server/src/updates/updater";
 import type { Flags } from "./args";
 import { ExitError } from "./creds";
 import { sanitizeLine, table } from "./format";
@@ -109,11 +109,16 @@ type HubReport = Omit<UpdateReport, "from" | "clients"> & { from?: string; clien
 /** The answer of a node to an update: its report, or the status text of a row when the call failed. */
 type UpdateAnswer = { report: HubReport } | { failure: string };
 
-/** The status of a row when some client binaries on the node failed to update. */
-function clientFailureOf(clients: ClientResult[]): string | undefined {
-  const failed = clients.filter((clientResult) => clientResult.status === "failed");
-  if (failed.length === 0) return undefined;
-  return `failed (${failed.map((clientResult) => `${clientResult.path}: ${clientResult.error ?? "unknown error"}`).join("; ")})`;
+/**
+ * The status of a row when some client binaries or the sudo helper on the node failed to update. Both stay as they
+ * were, and the rest of the node can still be updated.
+ */
+function clientFailureOf(clients: ClientResult[], helper?: ComponentResult): string | undefined {
+  const failed = clients
+    .filter((clientResult) => clientResult.status === "failed")
+    .map((clientResult) => `${clientResult.path}: ${clientResult.error ?? "unknown error"}`);
+  if (helper?.status === "failed") failed.push(`sudo helper: ${helper.error ?? "unknown error"}`);
+  return failed.length === 0 ? undefined : `failed (${failed.join("; ")})`;
 }
 
 /** Updates one node through the hub and turns its answer into a row of the result table. */
@@ -164,7 +169,7 @@ class NodeUpdater {
 
   private async rowOfReport(id: string, report: HubReport, row: UpdateRow): Promise<UpdateRow> {
     const { status } = report;
-    const clientFailure = clientFailureOf(report.clients ?? []);
+    const clientFailure = clientFailureOf(report.clients ?? [], report.helper);
 
     switch (status) {
       case "failed":

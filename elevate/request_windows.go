@@ -14,17 +14,17 @@ func buildRequest(cfg Config, opts requestArgs, rnd string) ([]byte, error) {
 	if opts.runas != "" {
 		return nil, errors.New("--runas is not supported on Windows: the command runs as SYSTEM")
 	}
-	prog, err := resolveProgramWindows(opts.argv[0], cfg.Path)
+	found, err := resolveProgramWindows(opts.argv[0], cfg.Path)
+	if err != nil {
+		return nil, err
+	}
+	prog, cwd, err := finalRequestPaths(found)
 	if err != nil {
 		return nil, err
 	}
 	self, err := currentAccount()
 	if err != nil {
 		return nil, fmt.Errorf("cannot find the current user: %v", err)
-	}
-	cwd, err := windows.GetSystemDirectory()
-	if err != nil {
-		return nil, fmt.Errorf("cannot find the System32 folder: %v", err)
 	}
 	req := RequestV2{
 		V:       2,
@@ -49,6 +49,24 @@ func buildRequest(cfg Config, opts requestArgs, rnd string) ([]byte, error) {
 		return nil, fmt.Errorf("the command is too long: the request is %d bytes, the limit is %d", size, MaxRequestBytes)
 	}
 	return b, nil
+}
+
+// finalRequestPaths returns the final paths of the program and of the system folder, with links, junctions and short
+// names resolved. The service runs only the final path that the owner approved, so the request must name it.
+func finalRequestPaths(prog string) (string, string, error) {
+	finalProg, err := finalPath(prog)
+	if err != nil {
+		return "", "", fmt.Errorf("program: %w", err)
+	}
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "", "", fmt.Errorf("cannot find the System32 folder: %v", err)
+	}
+	cwd, err := finalPath(systemDir)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot find the System32 folder: %v", err)
+	}
+	return finalProg, cwd, nil
 }
 
 // currentAccount is the account of the process token as DOMAIN\name. For a local account, the domain is the

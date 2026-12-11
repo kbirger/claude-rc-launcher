@@ -476,6 +476,13 @@ describe("install.ps1 -Sudo (text checks)", () => {
     expect(script).toContain("(($folders -join ';') + ';')");
   });
 
+  test("the elevate config is made before the elevate service stops, and a failed step starts the service again", () => {
+    const body = script.slice(script.indexOf("function Install-Elevate"), script.indexOf("function Remove-Elevate"));
+    expect(body.indexOf("Get-ElevateConfigText")).toBeLessThan(body.indexOf("Stop-Elevate"));
+    expect(body).toMatch(/finally \{[\s\S]*Start-Elevate/);
+    expect(script).toContain("& $Helper 'filter-path'");
+  });
+
   test("a failed elevate install is a warning, so the node service still starts again", () => {
     expect(script).toMatch(
       /try \{ Install-Elevate \$elevateSource \$sudoKey \}\s*catch \{ Write-Warning "sudo approval was not set up/,

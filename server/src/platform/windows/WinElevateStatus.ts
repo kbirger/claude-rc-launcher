@@ -8,8 +8,11 @@ export const ELEVATE_SERVICE = "claude-rc-elevate";
 export const ELEVATE_SERVICE_MISSING =
   "sudo requests need the claude-rc-elevate service; install it with install.ps1 -Sudo";
 
-/** The state line of `sc.exe query` for a running service: `STATE : 4  RUNNING`. The number is the same in every language. */
-const RUNNING = /^\s*STATE\s*:\s*4\b/m;
+/**
+ * The state of `sc.exe query` for a running service: `STATE : 4  RUNNING`. The label can depend on the language of
+ * Windows, so only the number and the state name are read, as the `claude-rc` client does.
+ */
+const RUNNING = /:\s*4\s+RUNNING\b/;
 
 /** Whether the elevate service of this Windows node runs. It asks the service manager with `sc.exe query`. */
 export class WinElevateStatus implements ElevateServiceStatus {

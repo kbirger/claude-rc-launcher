@@ -68,15 +68,24 @@ export class WinUpdateRun {
   }
 
   /**
-   * The elevate helper, only where install.ps1 -Sudo registered the service. A failure stops the update here, as on
-   * Linux: the node binary stays, and the clients stay installed. The service manager names the program, so the path
-   * must name the helper before anything is written there.
+   * The elevate helper, only where install.ps1 -Sudo registered the service. A failure leaves the helper as it was:
+   * the report says so, and the node binary is still updated (the helper speaks the same version 2 requests).
    */
   private async updateHelper(): Promise<void> {
-    const path = await this.env.elevate.helperPath();
-    if (path === undefined) return;
+    try {
+      const path = await this.env.elevate.helperPath();
+      if (path !== undefined) this.helper = await this.replaceHelper(path);
+    } catch (error) {
+      this.helper = { status: "failed", error: `${message(error)}. ${BY_HAND_HELPER}` };
+    }
+
+    if (this.helper?.status === "failed") this.reporter.log(`the helper update failed: ${this.helper.error}`);
+  }
+
+  /** The service manager names the program, so the path must name the helper before anything is written there. */
+  private async replaceHelper(path: string): Promise<ComponentResult> {
     if (win32.basename(path).toLowerCase() !== ELEVATE_HELPER_EXE)
-      this.helperFailed(`${path} is not named ${ELEVATE_HELPER_EXE}, so it is not touched. ${BY_HAND_HELPER}`);
+      throw new Error(`${path} is not named ${ELEVATE_HELPER_EXE}, so it is not touched`);
     const binary = await this.downloadHelper();
     this.reporter.step({ step: "installing-helper" });
 
@@ -84,8 +93,7 @@ export class WinUpdateRun {
       this.reporter.log(line);
     };
 
-    this.helper = await new WinElevateUpdate(this.env, this.env.elevate, path, log).update(binary);
-    if (this.helper.status === "failed") throw new UpdateFailure(`the helper update failed: ${this.helper.error}`);
+    return new WinElevateUpdate(this.env, this.env.elevate, path, log).update(binary);
   }
 
   private async downloadHelper(): Promise<Uint8Array> {
@@ -97,13 +105,8 @@ export class WinUpdateRun {
       return binary;
     } catch (error) {
       if (!(error instanceof ReleaseError)) throw error;
-      return this.helperFailed(`helper asset: ${error.message}. ${BY_HAND_HELPER}`);
+      throw new Error(`helper asset: ${error.message}`);
     }
-  }
-
-  private helperFailed(error: string): never {
-    this.helper = { status: "failed", error };
-    throw new UpdateFailure(`the helper update failed: ${error}`);
   }
 
   private async downloadService(): Promise<Uint8Array> {

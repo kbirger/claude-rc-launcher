@@ -68,13 +68,14 @@ func securityAttributes(sddl string) (*windows.SecurityAttributes, error) {
 }
 
 // serve runs the elevate pipe until ctx ends. handle gets each client with its first line. An error that handle
-// returns goes to the client as one line {"error": text}.
-func serve(ctx context.Context, cfg Config, handle func(conn *pipeConn, line []byte) error) error {
-	return serveOn(ctx, pipeName, pipeSDDL(cfg.Accounts), handle)
+// returns goes to the client as one line {"error": text}. ready, when not nil, is called once the first pipe
+// instance exists, so a client can connect.
+func serve(ctx context.Context, cfg Config, handle func(conn *pipeConn, line []byte) error, ready func()) error {
+	return serveOn(ctx, pipeName, pipeSDDL(cfg.Accounts), handle, ready)
 }
 
 // serveOn is serve on any pipe name and access list. It fails at once when another process holds the name.
-func serveOn(ctx context.Context, name, sddl string, handle func(*pipeConn, []byte) error) error {
+func serveOn(ctx context.Context, name, sddl string, handle func(*pipeConn, []byte) error, ready func()) error {
 	sa, err := securityAttributes(sddl)
 	if err != nil {
 		return fmt.Errorf(serveError, err)
@@ -88,6 +89,9 @@ func serveOn(ctx context.Context, name, sddl string, handle func(*pipeConn, []by
 	first, err := server.instance(true)
 	if err != nil {
 		return fmt.Errorf("serve: %s: %w", name, err)
+	}
+	if ready != nil {
+		ready()
 	}
 	ended := make(chan struct{})
 	watching := make(chan struct{})

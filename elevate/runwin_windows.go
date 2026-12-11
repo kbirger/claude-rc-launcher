@@ -109,9 +109,10 @@ func approve(client windows.Handle, ticket string, deps runDeps) (approvedRun, e
 	return approvedRun{req: req, prog: prog, cwd: cwd}, nil
 }
 
-// checkProgram returns the final path of prog. It must be an existing .exe file that passes the path rule.
+// checkProgram returns the final path of prog. It must be an existing .exe file that passes the path rule, and prog
+// must be that final path: a path through a junction would run another program than the one the owner approved.
 func checkProgram(prog string) (string, error) {
-	final, err := finalPath(prog)
+	final, err := approvedFinalPath(prog)
 	if err != nil {
 		return "", fmt.Errorf("program: %w", err)
 	}
@@ -133,8 +134,21 @@ func checkSystemFolder(cwd string) (string, error) {
 	return final, nil
 }
 
+// approvedFinalPath returns the final path of path, and refuses a path that is not final itself: the owner approved the
+// path as the request names it. Letter case is not part of the check, because Windows ignores it.
+func approvedFinalPath(path string) (string, error) {
+	final, err := finalPath(path)
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(final, path) {
+		return "", fmt.Errorf("%s is not the approved path: it leads to %s through a link, a junction or a short name", path, final)
+	}
+	return final, nil
+}
+
 func systemFolder(cwd string) (string, error) {
-	final, err := finalPath(cwd)
+	final, err := approvedFinalPath(cwd)
 	if err != nil {
 		return "", err
 	}
