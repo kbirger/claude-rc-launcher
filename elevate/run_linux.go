@@ -207,6 +207,18 @@ func buildEnv(target *user.User, shell, path, term string) []string {
 	return env
 }
 
+// checkRequestFiles is check 9 of the design: the program is an executable file and the folder is a folder on this
+// node. It has no effects, and its error texts are those of the ticket checks.
+func checkRequestFiles(req Request) error {
+	if fi, err := os.Stat(req.Argv[0]); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+		return refuse("argv[0] is not an executable file")
+	}
+	if fi, err := os.Stat(req.Cwd); err != nil || !fi.IsDir() {
+		return refuse("cwd is not a folder")
+	}
+	return nil
+}
+
 // checkRequestPaths resolves the program and the working folder of the request, with every link resolved, and
 // requires both to be reachable only through paths that root alone can write. It returns the two resolved paths. The
 // caller must run the resolved program and change to the resolved folder, not the paths of the request: a link in a
@@ -217,6 +229,9 @@ func checkRequestPaths(req Request) (prog, cwd string, err error) {
 			return "", "", fmt.Errorf("program: argv is empty")
 		}
 		return "", "", fmt.Errorf("program: %q is not an absolute path", req.Argv[0])
+	}
+	if err := checkRequestFiles(req); err != nil {
+		return "", "", err
 	}
 	prog, err = filepath.EvalSymlinks(req.Argv[0])
 	if err != nil {

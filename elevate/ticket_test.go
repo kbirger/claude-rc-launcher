@@ -96,11 +96,6 @@ func TestCheckTicketRefuses(t *testing.T) {
 		}, "request is not valid"},
 		{"request expired", func(c *ticketCase) { c.req.Exp = testNow.Unix() - 1 }, "request is expired"},
 		{"argv empty", func(c *ticketCase) { c.req.Argv = []string{} }, "request is not valid"},
-		{"argv0 missing file", func(c *ticketCase) { c.req.Argv = []string{"/nonexistent/prog"} }, "argv[0] is not an executable file"},
-		{"argv0 folder", func(c *ticketCase) { c.req.Argv = []string{"/tmp"} }, "argv[0] is not an executable file"},
-		{"argv0 not executable", func(c *ticketCase) { c.req.Argv = []string{"/etc/hostname"} }, "argv[0] is not an executable file"},
-		{"cwd missing", func(c *ticketCase) { c.req.Cwd = "/nonexistent/dir" }, "cwd is not a folder"},
-		{"cwd is a file", func(c *ticketCase) { c.req.Cwd = "/bin/sh" }, "cwd is not a folder"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

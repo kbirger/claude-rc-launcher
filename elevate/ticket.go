@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,10 +122,11 @@ func verifySignedClaims(token string, cfg Config) (jwtClaims, error) {
 	return claims, nil
 }
 
-// CheckTicket runs checks 1 to 9 of the design for a version 1 request, in
+// CheckTicket runs checks 1 to 8 of the design for a version 1 request, in
 // that order, and stops at the first failure. It returns the request that the
-// token approves. Check 10 (the used numbers) is UsedStore.Claim. The error
-// text starts with "ticket: " and names the failed check.
+// token approves. It reads no file: check 9 (the files on the node) is
+// checkRequestPaths, and check 10 (the used numbers) is UsedStore.Claim. The
+// error text starts with "ticket: " and names the failed check.
 func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (Request, error) {
 	raw, iat, err := verifyToken(token, cfg, now)
 	if err != nil {
@@ -163,14 +163,7 @@ func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (Reques
 	if err := req.Validate(now); err != nil {
 		return Request{}, refuse("request is not valid: %v", err)
 	}
-
-	// 9. The files on this node.
-	if fi, err := os.Stat(req.Argv[0]); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
-		return Request{}, refuse("argv[0] is not an executable file")
-	}
-	if fi, err := os.Stat(req.Cwd); err != nil || !fi.IsDir() {
-		return Request{}, refuse("cwd is not a folder")
-	}
+	// 9. The files on this node: checkRequestPaths, which the run step calls right after this, before the claim.
 	return req, nil
 }
 
