@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 )
@@ -65,7 +66,7 @@ func (server elevateServer) start(ctx context.Context, ready func()) error {
 	deps := runDeps{
 		approval: approval[request.RequestV2]{
 			tickets: v2Tickets(cfg),
-			used:    UsedStore{Dir: server.paths.used},
+			used:    usedstore.UsedStore{Dir: server.paths.used},
 			audit:   server.audit,
 			now:     server.now,
 		},

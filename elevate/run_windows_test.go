@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 	"golang.org/x/sys/windows"
 )
 
@@ -46,7 +47,7 @@ func newRunSetup(t *testing.T) *runSetup {
 	deps := runDeps{
 		approval: approval[request.RequestV2]{
 			tickets: v2Tickets(cfg),
-			used:    UsedStore{Dir: t.TempDir()},
+			used:    usedstore.UsedStore{Dir: t.TempDir()},
 			audit:   setup,
 			now:     func() time.Time { return testNow },
 		},

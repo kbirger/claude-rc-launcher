@@ -1,4 +1,5 @@
-package main
+// Package usedstore keeps the numbers of the tickets that the helper has accepted, so that a ticket works only once.
+package usedstore
 
 import (
 	"bufio"

@@ -6,7 +6,7 @@ import (
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
-// usedNumbers records the number of each accepted ticket. UsedStore is the production part.
+// usedNumbers records the number of each accepted ticket. usedstore.UsedStore is the production part.
 type usedNumbers interface {
 	Claim(rand string, exp int64, now time.Time) error
 }

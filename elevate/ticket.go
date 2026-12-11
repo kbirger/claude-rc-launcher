@@ -242,7 +242,7 @@ func verifySignature(jwk JWK, parts []string) error {
 // CheckTicket runs checks 1 to 8 of the design for a version 1 request, in
 // that order, and stops at the first failure. It returns the request that the
 // token approves. It reads no file: check 9 (the files on the node) is
-// checkRequestPaths, and check 10 (the used numbers) is UsedStore.Claim. The
+// checkRequestPaths, and check 10 (the used numbers) is usedstore.UsedStore.Claim. The
 // error text starts with "ticket: " and names the failed check.
 func CheckTicket(token string, cfg Config, caller Caller, now time.Time) (request.Request, error) {
 	result, err := v1Tickets(cfg).check(token, caller, now)

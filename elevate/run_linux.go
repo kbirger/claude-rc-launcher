@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 )
 
 // linuxRunMode is the "run" mode of the helper. It runs as root through a sudoers line, checks the ticket and runs the
@@ -59,7 +60,7 @@ func (mode linuxRunMode) run(token string, stderr io.Writer) int {
 	host.path, host.term = cfg.Path, mode.getenv("TERM")
 	core := approval[request.Request]{
 		tickets: v1Tickets(cfg),
-		used:    UsedStore{Dir: mode.paths.used},
+		used:    usedstore.UsedStore{Dir: mode.paths.used},
 		audit:   mode.audit,
 		now:     mode.now,
 	}

@@ -1,4 +1,4 @@
-package main
+package usedstore
 
 import (
 	"os"
@@ -10,6 +10,13 @@ import (
 	"time"
 )
 
+const (
+	// alreadyUsedText is the error text of Claim for a number that is in the list.
+	alreadyUsedText = "ticket: already used"
+	// gotErrorFormat is the failure text of a test that got the wrong error.
+	gotErrorFormat = "got %v"
+)
+
 func TestUsedStoreClaim(t *testing.T) {
 	store := UsedStore{Dir: t.TempDir()}
 	now := time.Unix(1_800_000_000, 0)
@@ -17,8 +24,8 @@ func TestUsedStoreClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := store.Claim("AAAA", now.Unix()+300, now)
-	if err == nil || err.Error() != "ticket: already used" {
-		t.Fatalf("got %v", err)
+	if err == nil || err.Error() != alreadyUsedText {
+		t.Fatalf(gotErrorFormat, err)
 	}
 	if err := store.Claim("BBBB", now.Unix()+300, now); err != nil {
 		t.Fatal(err)
@@ -75,7 +82,7 @@ func TestUsedStoreConcurrent(t *testing.T) {
 	}
 	// Every other claim lost to the lock, not to a file error.
 	for err := range errs {
-		if err.Error() != "ticket: already used" {
+		if err.Error() != alreadyUsedText {
 			t.Fatalf("a losing claim got %v", err)
 		}
 	}
@@ -115,7 +122,7 @@ func TestUsedStoreRefusesReplayAfterPrune(t *testing.T) {
 	}
 	err := store.Claim("TTTT", exp, time.Unix(exp+2, 0))
 	if err == nil || err.Error() != "ticket: request is expired" {
-		t.Fatalf("got %v", err)
+		t.Fatalf(gotErrorFormat, err)
 	}
 }
 
@@ -129,7 +136,7 @@ func TestUsedStoreRefusesKnownWhilePresent(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := store.Claim("TTTT", t0.Unix()+300, t0.Add(2*time.Second))
-	if err == nil || err.Error() != "ticket: already used" {
-		t.Fatalf("got %v", err)
+	if err == nil || err.Error() != alreadyUsedText {
+		t.Fatalf(gotErrorFormat, err)
 	}
 }
