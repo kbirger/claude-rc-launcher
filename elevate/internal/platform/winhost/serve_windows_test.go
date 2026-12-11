@@ -14,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
+	"github.com/claude-rc-launcher/elevate/internal/wintest"
 	"golang.org/x/sys/windows"
 )
 
@@ -36,7 +37,7 @@ func testPipe() string {
 
 // ownerOnly is a pipe access list that gives the test process full control, as the service has as SYSTEM.
 func ownerOnly(t *testing.T) string {
-	return "D:P(A;;GA;;;" + currentSid(t).String() + ")"
+	return "D:P(A;;GA;;;" + wintest.CurrentSid(t).String() + ")"
 }
 
 // startServer serves name until the test ends. It returns the error channel of serveOn.
@@ -281,7 +282,7 @@ func TestPipeSDDL(t *testing.T) {
 // A session account may read and write the pipe, but it may not add a server instance of it: such an instance could
 // answer the request of another session.
 func TestAClientAccountCannotAddAnInstance(t *testing.T) {
-	sa, err := securityAttributes("D:P(A;;" + clientRights + ";;;" + currentSid(t).String() + ")")
+	sa, err := securityAttributes("D:P(A;;" + clientRights + ";;;" + wintest.CurrentSid(t).String() + ")")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +321,7 @@ func TestServeChecksRefusesAConfigThatAUserCanWrite(t *testing.T) {
 	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{Path: `C:\Windows\System32`, Accounts: []config.Account{{Name: "a", SID: currentSid(t).String()}}}
+	cfg := config.Config{Path: `C:\Windows\System32`, Accounts: []config.Account{{Name: "a", SID: wintest.CurrentSid(t).String()}}}
 	err := machineRule.serveChecks(cfg, file)
 	if err == nil || !strings.HasPrefix(err.Error(), "config: ") {
 		t.Fatalf(errIs, err)

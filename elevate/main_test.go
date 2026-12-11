@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
@@ -40,8 +39,8 @@ func runSelf(t *testing.T, env []string, args ...string) (string, int) {
 	return string(out), 0
 }
 
-// requestApp is an app whose config is a test file, and whose used numbers folder is a temporary folder. It has the
-// modes of the production app, so a test can call any of them in this process.
+// requestApp is an app for request mode only: its config is a test file, and it has no platform modes, so a test
+// cannot reach the machine through it.
 func requestApp(t *testing.T) app {
 	t.Helper()
 	cfg := filepath.Join(t.TempDir(), "elevate.json")
@@ -49,9 +48,7 @@ func requestApp(t *testing.T) app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	production := newApp()
-	return app{paths: config.Paths{Config: cfg, Used: t.TempDir()}, buildRequest: production.buildRequest,
-		modes: production.modes}
+	return app{configPath: cfg, buildRequest: newApp().buildRequest}
 }
 
 // runApp runs the cli of application in this process and returns its output, stdout then stderr, and its exit code.

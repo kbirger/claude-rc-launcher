@@ -161,14 +161,15 @@ The sudo helper in `elevate/` is one Go module with these packages:
 | `internal/cli`                | The usage text and the error print of the modes.                                                              |
 | `internal/platform/linuxhost` | The Linux run mode, its path rule, its parts and its request builder.                                         |
 | `internal/platform/winhost`   | The Windows service, its pipe, its run step, its parts and its request builder.                               |
+| `internal/wintest`            | Test helpers that the Windows tests of several packages share. Only tests import it.                          |
 
 These rules hold, and the lint (`elevate/.golangci.yml`) checks them:
 
 - A core package (request, ticket, usedstore, config, approval, cli) never imports `internal/platform`.
 - `linuxhost` never imports `winhost`, and `winhost` never imports `linuxhost`.
-- Only test files import `tickettest`.
-- Only `wiring_linux.go`, `wiring_windows.go` and tests build a part that reaches the machine: `LinuxFileSystem`,
-  `SyslogAudit`, `Win32FileSystem`, `EventLogAudit` and `JobObjectLauncher`.
+- Only test files import `tickettest` and `wintest`.
+- Only `wiring_linux.go`, `wiring_windows.go` and tests build or name a part that reaches the machine: `LinuxFileSystem`,
+  `SyslogAudit`, `StartApproved`, `Win32FileSystem`, `EventLogAudit` and `JobObjectLauncher`.
 - The limits are those of the TypeScript lint: complexity 7 (10 in tests), 60 lines for each function (no limit in
   tests), 4 parameters, and names of two characters or more. There is no warning cap, and each `nolint` comment needs
   a reason.

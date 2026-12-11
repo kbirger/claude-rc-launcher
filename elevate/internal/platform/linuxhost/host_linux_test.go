@@ -173,8 +173,21 @@ func (audit *fakeSyslog) Write(line string) error {
 	return nil
 }
 
-// TestLinuxRunModeRunsAnApprovedTicket drives the whole run mode with a real ticket and fake machine parts.
-func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
+// execEnded is the stderr of a run whose fake exec returned.
+const execEnded = "claude-rc-elevate: exec ended\n"
+
+// runModeCase is the whole run mode with fake machine parts, and an approved ticket for it. A test can change tree,
+// the files that the path rule reads, between two runs.
+type runModeCase struct {
+	mode     RunMode
+	token    string
+	tree     map[string]fileInfo
+	launches *[]linuxLaunch
+	audit    *fakeSyslog
+}
+
+func newRunModeCase(t *testing.T) runModeCase {
+	t.Helper()
 	key := tickettest.NewKey(t)
 	ticket := tickettest.NewCase(t, key)
 	ticket.Request.Runas, ticket.Request.Cwd, ticket.Request.Argv = "svc", "/", []string{hostTool, "x"}
@@ -182,11 +195,14 @@ func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
 	ticket.Claims["iat"], ticket.Claims["exp"] = time.Now().Unix(), time.Now().Unix()+300
 	cfg := tickettest.Config(t, key)
 	cfg.RunAs = []string{"svc"}
-	var launches []linuxLaunch
+	launches := &[]linuxLaunch{}
+	tree := hostTree()
+	host := testHost(t, launches)
+	host.Rule = fakeRule(tree)
 	audit := &fakeSyslog{}
 	mode := RunMode{
 		Paths:   config.Paths{Config: writeTestConfig(t, cfg), Used: t.TempDir()},
-		Host:    testHost(t, &launches),
+		Host:    host,
 		Audit:   audit,
 		Geteuid: func() int { return 0 },
 		Getenv:  environment{"SUDO_USER": "bob", "SUDO_UID": "1000", "TERM": "vt100"}.get,
@@ -195,18 +211,49 @@ func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
 		},
 		Now: time.Now,
 	}
+	return runModeCase{mode: mode, token: ticket.Token(t), tree: tree, launches: launches, audit: audit}
+}
+
+// command runs the mode with the ticket of the case, and returns the exit code and stderr.
+func (run runModeCase) command() (int, string) {
 	var stderr bytes.Buffer
-	if code := mode.Command([]string{ticket.Token(t)}, nil, &stderr); code != 1 {
-		t.Fatalf("code %d", code)
+	code := run.mode.Command([]string{run.token}, nil, &stderr)
+	return code, stderr.String()
+}
+
+// TestLinuxRunModeRunsAnApprovedTicket drives the whole run mode with a real ticket and fake machine parts.
+func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
+	run := newRunModeCase(t)
+	if code, stderr := run.command(); code != 1 || stderr != execEnded {
+		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
-	if stderr.String() != "claude-rc-elevate: exec ended\n" {
-		t.Fatalf("stderr %q", stderr.String())
-	}
-	if len(launches) != 1 || len(audit.lines) != 1 || !strings.HasPrefix(audit.lines[0], "approved by alice: user=bob runas=svc") {
-		t.Fatalf("launches %+v, audit %q", launches, audit.lines)
+	launches, lines := *run.launches, run.audit.lines
+	if len(launches) != 1 || len(lines) != 1 || !strings.HasPrefix(lines[0], "approved by alice: user=bob runas=svc") {
+		t.Fatalf("launches %+v, audit %q", launches, lines)
 	}
 	if env := launches[0].env; env[len(env)-1] != "TERM=vt100" {
 		t.Fatalf("env %v", launches[0].env)
+	}
+}
+
+// TestLinuxRunModeKeepsTheTicketAfterARefusal sends one ticket three times. The first run is refused in prepare, so the
+// ticket is not used up: once the folder passes the path rule, the same ticket runs. A third run finds it used.
+func TestLinuxRunModeKeepsTheTicketAfterARefusal(t *testing.T) {
+	run := newRunModeCase(t)
+	run.tree["/usr/bin"] = fileInfo{0, fs.ModeDir | 0o775}
+	code, stderr := run.command()
+	if code != 1 || !strings.Contains(stderr, "/usr/bin can be written by a user other than root (group can write)") {
+		t.Fatalf("first run: code %d, stderr %q", code, stderr)
+	}
+	if len(*run.launches) != 0 || len(run.audit.lines) != 0 {
+		t.Fatalf("a refused run launched %+v or wrote %q", *run.launches, run.audit.lines)
+	}
+	run.tree["/usr/bin"] = fileInfo{0, fs.ModeDir | 0o755}
+	if code, stderr = run.command(); code != 1 || stderr != execEnded || len(*run.launches) != 1 {
+		t.Fatalf("second run: code %d, stderr %q, launches %d", code, stderr, len(*run.launches))
+	}
+	if code, stderr = run.command(); code != 1 || !strings.Contains(stderr, "ticket: already used") {
+		t.Fatalf("third run: code %d, stderr %q", code, stderr)
 	}
 }
 

@@ -27,5 +27,5 @@ func newApp() app {
 		LookupCaller: user.Lookup,
 		Now:          time.Now,
 	}
-	return app{paths: paths, buildRequest: linuxhost.BuildRequest, modes: map[string]mode{"run": run.Command}}
+	return app{configPath: paths.Config, buildRequest: linuxhost.BuildRequest, modes: map[string]mode{"run": run.Command}}
 }
