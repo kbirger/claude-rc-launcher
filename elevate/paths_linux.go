@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket"
 )
 
 // fileInfo is what the path rule needs to know about one path.
@@ -58,10 +59,10 @@ func notRootOnly(info fileInfo) string {
 // node. It has no effects, and its error texts are those of the ticket checks.
 func (rule posixPathRule) checkRequestFiles(req request.Request) error {
 	if info, err := rule.files.stat(req.Argv[0]); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return refuse("argv[0] is not an executable file")
+		return ticket.Refuse("argv[0] is not an executable file")
 	}
 	if info, err := rule.files.stat(req.Cwd); err != nil || !info.IsDir() {
-		return refuse("cwd is not a folder")
+		return ticket.Refuse("cwd is not a folder")
 	}
 	return nil
 }

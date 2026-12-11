@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket"
+	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
 )
 
 const stepsFormat = "steps %v, want %v"
@@ -76,23 +78,23 @@ type approvalSetup struct {
 
 func newApprovalSetup(t *testing.T) *approvalSetup {
 	t.Helper()
-	key := newKey(t)
-	ticket := newCase(t, key)
-	ticket.req.Cwd = "/"
+	key := tickettest.NewKey(t)
+	tokenCase := tickettest.NewCase(t, key)
+	tokenCase.Request.Cwd = "/"
 	record := &approvalRecord{}
 	setup := &approvalSetup{
 		record: record,
 		used:   &fakeUsed{record: record},
 		audit:  &fakeAudit{record: record},
 		host:   &fakeHost{record: record, result: outcome{exit: 3}},
-		token:  ticket.token(t),
+		token:  tokenCase.Token(t),
 	}
 	setup.core = approval[request.Request]{
-		tickets: v1Tickets(testConfig(t, key)),
+		tickets: ticket.V1Tickets(tickettest.Config(t, key)),
 		used:    setup.used,
 		audit:   setup.audit,
 		now: func() time.Time {
-			read := testNow.Add(time.Duration(len(setup.reads)) * time.Second)
+			read := tickettest.Now.Add(time.Duration(len(setup.reads)) * time.Second)
 			setup.reads = append(setup.reads, read)
 			return read
 		},
@@ -101,7 +103,7 @@ func newApprovalSetup(t *testing.T) *approvalSetup {
 }
 
 func (setup *approvalSetup) run() (outcome, error) {
-	return runApproved[request.Request, string](setup.core, setup.host, setup.token, testCaller)
+	return runApproved[request.Request, string](setup.core, setup.host, setup.token, tickettest.Caller)
 }
 
 func TestApprovalRunsTheStepsInOrder(t *testing.T) {

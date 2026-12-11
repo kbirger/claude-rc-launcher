@@ -5,6 +5,7 @@ import (
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket"
 )
 
 // usedNumbers records the number of each accepted ticket. usedstore.UsedStore is the production part.
@@ -34,7 +35,7 @@ type commandHost[R request.Approvable, P any] interface {
 // approval holds the platform-neutral parts of the run step: the ticket checks, the used numbers, the audit log and
 // the clock.
 type approval[R request.Approvable] struct {
-	tickets ticketChecker[R]
+	tickets ticket.Checker[R]
 	used    usedNumbers
 	audit   auditLog
 	now     func() time.Time
@@ -46,20 +47,20 @@ type approval[R request.Approvable] struct {
 func runApproved[R request.Approvable, P any](core approval[R], host commandHost[R, P], token string,
 	caller config.Caller,
 ) (outcome, error) {
-	checked, err := core.tickets.check(token, caller, core.now())
+	checked, err := core.tickets.Check(token, caller, core.now())
 	if err != nil {
 		return outcome{}, err
 	}
-	prepared, err := host.prepare(checked.request)
+	prepared, err := host.prepare(checked.Request)
 	if err != nil {
 		return outcome{}, err
 	}
-	head := checked.request.Header()
+	head := checked.Request.Header()
 	// A fresh clock read: the checks above may have taken time.
 	if err := core.used.Claim(head.Rand, head.Exp, core.now()); err != nil {
 		return outcome{}, err
 	}
-	if err := core.audit.write(checked.request.AuditLine(checked.subject)); err != nil {
+	if err := core.audit.write(checked.Request.AuditLine(checked.Subject)); err != nil {
 		return outcome{}, err
 	}
 	return host.run(prepared)

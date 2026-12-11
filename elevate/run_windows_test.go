@@ -15,6 +15,8 @@ import (
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket"
+	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
 	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 	"golang.org/x/sys/windows"
 )
@@ -28,7 +30,7 @@ const (
 
 // runSetup is a served pipe whose handler is handleRun, with a signing key and a recorded audit.
 type runSetup struct {
-	key    *ticketCase
+	key    *tickettest.Case
 	cfg    config.Config
 	pipe   string
 	mu     sync.Mutex
@@ -39,19 +41,20 @@ type runSetup struct {
 
 func newRunSetup(t *testing.T) *runSetup {
 	t.Helper()
-	key := newKey(t)
-	cfg := testConfig(t, key)
+	key := tickettest.NewKey(t)
+	cfg := tickettest.Config(t, key)
 	cfg.RunAs = nil
 	cfg.Path = systemDir(t) + ";" + filepath.Dir(systemDir(t))
 	cfg.Accounts = []config.Account{{Name: testAccount, SID: currentSid(t).String()}}
-	setup := &runSetup{key: newCase(t, key), cfg: cfg, pipe: testPipe()}
+	setup := &runSetup{key: tickettest.NewCase(t, key), cfg: cfg, pipe: testPipe()}
 	deps := runDeps{
 		approval: approval[request.RequestV2]{
-			tickets: v2Tickets(cfg),
+			tickets: ticket.V2Tickets(cfg),
 			used:    usedstore.UsedStore{Dir: t.TempDir()},
 			audit:   setup,
-			now:     func() time.Time { return testNow },
+			now:     func() time.Time { return tickettest.Now },
 		},
+		accounts: cfg.Accounts,
 		rule:     machineRule,
 		launcher: machineLauncher(cfg.Path),
 	}
@@ -79,14 +82,14 @@ func (setup *runSetup) request(t *testing.T, args string) request.RequestV2 {
 	}
 	cmd := filepath.Join(systemDir(t), cmdExe)
 	return request.RequestV2{V: 2, Node: setup.cfg.Node, User: testAccount, Runas: request.RunasSystem,
-		Cwd: systemDir(t), Prog: cmd, Cmdline: cmd + " " + args, Rand: b64(random), Exp: testNow.Unix() + 300}
+		Cwd: systemDir(t), Prog: cmd, Cmdline: cmd + " " + args, Rand: tickettest.B64(random), Exp: tickettest.Now.Unix() + 300}
 }
 
 func (setup *runSetup) ticket(t *testing.T, req request.RequestV2) string {
 	t.Helper()
-	nonce := b64(mustEncodeV2(t, req))
-	setup.key.nonce = &nonce
-	return setup.key.token(t)
+	nonce := tickettest.B64(tickettest.MustEncodeV2(t, req))
+	setup.key.Nonce = &nonce
+	return setup.key.Token(t)
 }
 
 // send sends the run message and returns the answer line.

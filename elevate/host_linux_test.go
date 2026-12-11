@@ -15,6 +15,7 @@ import (
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
 )
 
 // hostTool is the one program of hostTree.
@@ -174,12 +175,12 @@ func (audit *fakeSyslog) write(line string) error {
 
 // TestLinuxRunModeRunsAnApprovedTicket drives the whole run mode with a real ticket and fake machine parts.
 func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
-	key := newKey(t)
-	ticket := newCase(t, key)
-	ticket.req.Runas, ticket.req.Cwd, ticket.req.Argv = "svc", "/", []string{hostTool, "x"}
-	ticket.req.Exp = time.Now().Unix() + 300
-	ticket.claims["iat"], ticket.claims["exp"] = time.Now().Unix(), time.Now().Unix()+300
-	cfg := testConfig(t, key)
+	key := tickettest.NewKey(t)
+	ticket := tickettest.NewCase(t, key)
+	ticket.Request.Runas, ticket.Request.Cwd, ticket.Request.Argv = "svc", "/", []string{hostTool, "x"}
+	ticket.Request.Exp = time.Now().Unix() + 300
+	ticket.Claims["iat"], ticket.Claims["exp"] = time.Now().Unix(), time.Now().Unix()+300
+	cfg := tickettest.Config(t, key)
 	cfg.RunAs = []string{"svc"}
 	var launches []linuxLaunch
 	audit := &fakeSyslog{}
@@ -195,7 +196,7 @@ func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
 		now: time.Now,
 	}
 	var stderr bytes.Buffer
-	if code := mode.command([]string{ticket.token(t)}, nil, &stderr); code != 1 {
+	if code := mode.command([]string{ticket.Token(t)}, nil, &stderr); code != 1 {
 		t.Fatalf("code %d", code)
 	}
 	if stderr.String() != "claude-rc-elevate: exec ended\n" {

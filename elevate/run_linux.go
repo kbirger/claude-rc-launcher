@@ -15,6 +15,7 @@ import (
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket"
 	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 )
 
@@ -60,7 +61,7 @@ func (mode linuxRunMode) run(token string, stderr io.Writer) int {
 	host := mode.host
 	host.path, host.term = cfg.Path, mode.getenv("TERM")
 	core := approval[request.Request]{
-		tickets: v1Tickets(cfg),
+		tickets: ticket.V1Tickets(cfg),
 		used:    usedstore.UsedStore{Dir: mode.paths.Used},
 		audit:   mode.audit,
 		now:     mode.now,

@@ -12,9 +12,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// runDeps is what the run step needs from outside: the approval core, the path rule and the launcher.
+// runDeps is what the run step needs from outside: the approval core, the session accounts of the config, the path
+// rule and the launcher.
 type runDeps struct {
 	approval approval[request.RequestV2]
+	accounts []config.Account
 	rule     aclPathRule
 	launcher launcher
 }
@@ -41,7 +43,7 @@ func handleRun(conn pipeClient, line []byte, deps runDeps) error {
 		return err
 	}
 	defer closeHandle(client)
-	caller, err := callerFromProcess(client, deps.approval.tickets.cfg.Accounts)
+	caller, err := callerFromProcess(client, deps.accounts)
 	if err != nil {
 		return err
 	}

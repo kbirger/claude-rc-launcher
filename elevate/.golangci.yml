@@ -50,6 +50,13 @@ linters:
         linters: [forbidigo]
       - path: _test\.go$
         linters: [forbidigo]
+      # internal/ticket/tickettest is test code that the tests of several packages import, so it gets the
+      # exemptions of the tests.
+      - path: (^|/)internal/ticket/tickettest/
+        linters: [cyclop]
+        text: "is ([89]|10), max is 7"
+      - path: (^|/)internal/ticket/tickettest/
+        linters: [funlen, forbidigo]
 
 issues:
   # No caps: every finding shows, like --max-warnings 0 in the TypeScript lint.

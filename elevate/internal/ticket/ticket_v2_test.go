@@ -1,4 +1,4 @@
-package main
+package ticket
 
 import (
 	"strings"
@@ -6,32 +6,24 @@ import (
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
 )
 
 var testCallerV2 = config.Caller{User: `KIR\bob`}
 
-// validV2 is a valid version 2 request at testNow, in canonical form.
+// validV2 is a valid version 2 request at tickettest.Now, in canonical form.
 const validV2 = `{"v":2,"node":"node1","user":"KIR\\bob","runas":"SYSTEM","cwd":"C:\\Windows\\System32",` +
 	`"prog":"C:\\Program Files\\Git\\cmd\\git.exe","cmdline":"\"C:\\Program Files\\Git\\cmd\\git.exe\" status",` +
 	`"rand":"AAAAAAAAAAAAAAAAAAAAAA","exp":1800000300}`
 
-func mustEncodeV2(t *testing.T, req request.RequestV2) []byte {
-	t.Helper()
-	data, err := request.EncodeRequestV2(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
 // v2Case is a token whose nonce is the version 2 request.
-func v2Case(t *testing.T, request request.RequestV2) (*ticketCase, config.Config) {
+func v2Case(t *testing.T, request request.RequestV2) (*tickettest.Case, config.Config) {
 	t.Helper()
-	key := newKey(t)
-	ticket := newCase(t, key)
-	nonce := b64(mustEncodeV2(t, request))
-	ticket.nonce = &nonce
-	return ticket, testConfig(t, key)
+	key := tickettest.NewKey(t)
+	ticket := tickettest.NewCase(t, key)
+	nonce := tickettest.B64(tickettest.MustEncodeV2(t, request))
+	ticket.Nonce = &nonce
+	return ticket, tickettest.Config(t, key)
 }
 
 func validRequestV2(t *testing.T) request.RequestV2 {
@@ -45,7 +37,7 @@ func validRequestV2(t *testing.T) request.RequestV2 {
 
 func TestCheckTicketV2Valid(t *testing.T) {
 	ticket, cfg := v2Case(t, validRequestV2(t))
-	got, err := CheckTicketV2(ticket.token(t), cfg, testCallerV2, testNow)
+	got, err := CheckTicketV2(ticket.Token(t), cfg, testCallerV2, tickettest.Now)
 	if err != nil {
 		t.Fatalf("CheckTicketV2: %v", err)
 	}
@@ -56,14 +48,14 @@ func TestCheckTicketV2Valid(t *testing.T) {
 
 func TestTicketCheckerV2GivesTheSubject(t *testing.T) {
 	ticket, cfg := v2Case(t, validRequestV2(t))
-	ticket.claims["sub"] = "carol"
+	ticket.Claims["sub"] = "carol"
 	cfg.Approvers = append(cfg.Approvers, "carol")
-	got, err := v2Tickets(cfg).check(ticket.token(t), testCallerV2, testNow)
+	got, err := V2Tickets(cfg).Check(ticket.Token(t), testCallerV2, tickettest.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.subject != "carol" || got.request.Prog != `C:\Program Files\Git\cmd\git.exe` {
-		t.Fatalf("got subject %q and request %+v", got.subject, got.request)
+	if got.Subject != "carol" || got.Request.Prog != `C:\Program Files\Git\cmd\git.exe` {
+		t.Fatalf("got subject %q and request %+v", got.Subject, got.Request)
 	}
 }
 
@@ -77,8 +69,10 @@ func TestCheckTicketV2Refuses(t *testing.T) {
 		{"no caller", func(_ *request.RequestV2, caller *config.Caller) { caller.User = "" }, "ticket: user is not the sudo user"},
 		{"run as kir", func(request *request.RequestV2, _ *config.Caller) { request.Runas = "kir" }, "ticket: run-as user is not SYSTEM"},
 		{"other node", func(request *request.RequestV2, _ *config.Caller) { request.Node = "node2" }, "ticket: node is not node1"},
-		{"expired", func(request *request.RequestV2, _ *config.Caller) { request.Exp = testNow.Unix() }, "ticket: request is expired"},
-		{"exp after iat", func(req *request.RequestV2, _ *config.Caller) { req.Exp = testNow.Unix() + request.MaxLifetime + 1 }, "after iat"},
+		{"expired", func(request *request.RequestV2, _ *config.Caller) { request.Exp = tickettest.Now.Unix() }, "ticket: request is expired"},
+		{"exp after iat", func(req *request.RequestV2, _ *config.Caller) {
+			req.Exp = tickettest.Now.Unix() + request.MaxLifetime + 1
+		}, "after iat"},
 		{"batch program", func(request *request.RequestV2, _ *config.Caller) {
 			request.Prog = `C:\x.bat`
 			request.Cmdline = `C:\x.bat`
@@ -90,7 +84,7 @@ func TestCheckTicketV2Refuses(t *testing.T) {
 			caller := testCallerV2
 			tc.change(&request, &caller)
 			ticket, cfg := v2Case(t, request)
-			_, err := CheckTicketV2(ticket.token(t), cfg, caller, testNow)
+			_, err := CheckTicketV2(ticket.Token(t), cfg, caller, tickettest.Now)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
@@ -99,9 +93,9 @@ func TestCheckTicketV2Refuses(t *testing.T) {
 }
 
 func TestCheckTicketV2RefusesVersion1(t *testing.T) {
-	key := newKey(t)
-	ticket := newCase(t, key) // its nonce is a version 1 request
-	_, err := CheckTicketV2(ticket.token(t), testConfig(t, key), testCallerV2, testNow)
+	key := tickettest.NewKey(t)
+	ticket := tickettest.NewCase(t, key) // its nonce is a version 1 request
+	_, err := CheckTicketV2(ticket.Token(t), tickettest.Config(t, key), testCallerV2, tickettest.Now)
 	if err == nil || err.Error() != "ticket: version is not 2" {
 		t.Fatalf("want the version error, got %v", err)
 	}
@@ -109,8 +103,8 @@ func TestCheckTicketV2RefusesVersion1(t *testing.T) {
 
 func TestCheckTicketV2KeepsTheTokenChecks(t *testing.T) {
 	ticket, cfg := v2Case(t, validRequestV2(t))
-	ticket.claims["sub"] = "mallory"
-	_, err := CheckTicketV2(ticket.token(t), cfg, testCallerV2, testNow)
+	ticket.Claims["sub"] = "mallory"
+	_, err := CheckTicketV2(ticket.Token(t), cfg, testCallerV2, tickettest.Now)
 	if err == nil || !strings.Contains(err.Error(), "subject is not an approver") {
 		t.Fatalf("want the approver error, got %v", err)
 	}

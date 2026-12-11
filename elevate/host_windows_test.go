@@ -9,6 +9,8 @@ import (
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket"
+	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
 	"golang.org/x/sys/windows"
 )
 
@@ -106,9 +108,9 @@ type hostRun struct {
 
 func newHostRun(t *testing.T, exit uint32) *hostRun {
 	t.Helper()
-	key := newKey(t)
-	ticket := newCase(t, key)
-	cfg := testConfig(t, key)
+	key := tickettest.NewKey(t)
+	tokenCase := tickettest.NewCase(t, key)
+	cfg := tickettest.Config(t, key)
 	files := hostFiles(t)
 	random := make([]byte, 16)
 	if _, err := rand.Read(random); err != nil {
@@ -116,25 +118,25 @@ func newHostRun(t *testing.T, exit uint32) *hostRun {
 	}
 	cmd := filepath.Join(files.system, cmdExe)
 	req := request.RequestV2{V: 2, Node: cfg.Node, User: testAccount, Runas: request.RunasSystem, Cwd: files.system,
-		Prog: cmd, Cmdline: cmd + " " + exitZero, Rand: b64(random), Exp: testNow.Unix() + 300}
-	nonce := b64(mustEncodeV2(t, req))
-	ticket.nonce = &nonce
+		Prog: cmd, Cmdline: cmd + " " + exitZero, Rand: tickettest.B64(random), Exp: tickettest.Now.Unix() + 300}
+	nonce := tickettest.B64(tickettest.MustEncodeV2(t, req))
+	tokenCase.Nonce = &nonce
 	out, _ := outputFile(t)
 	record := &approvalRecord{}
 	run := &hostRun{
 		launcher: &fakeLauncher{running: fakeRunning{exit: exit}},
 		client:   &fakePipeClient{gone: make(chan struct{})},
 		core: approval[request.RequestV2]{
-			tickets: v2Tickets(cfg),
+			tickets: ticket.V2Tickets(cfg),
 			used:    &fakeUsed{record: record},
 			audit:   &fakeAudit{record: record},
-			now:     func() time.Time { return testNow },
+			now:     func() time.Time { return tickettest.Now },
 		},
 		caller: config.Caller{User: testAccount},
 	}
 	run.host = &windowsRunHost{
 		client:   windows.CurrentProcess(),
-		message:  runMessage{Ticket: ticket.token(t), Stdout: out, Stderr: out},
+		message:  runMessage{Ticket: tokenCase.Token(t), Stdout: out, Stderr: out},
 		rule:     aclPathRule{files: files},
 		launcher: run.launcher,
 		conn:     run.client,

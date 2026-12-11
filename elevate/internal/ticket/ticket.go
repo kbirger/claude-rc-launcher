@@ -1,4 +1,6 @@
-package main
+// Package ticket checks the tickets of both request versions: the token that authentik signed, and the request in
+// its nonce.
+package ticket
 
 import (
 	"crypto/ecdsa"
@@ -21,7 +23,8 @@ import (
 // tokenSkew is the clock skew that the helper allows for the token exp, in seconds.
 const tokenSkew = 30
 
-func refuse(format string, a ...any) error {
+// Refuse is a ticket error: its text starts with "ticket: ".
+func Refuse(format string, a ...any) error {
 	return fmt.Errorf("ticket: "+format, a...)
 }
 
@@ -62,11 +65,11 @@ func verifyToken(token string, cfg config.Config, now time.Time) (verifiedToken,
 	// 6. The nonce holds the canonical request. The caller decodes it.
 	nonce, err := base64.RawURLEncoding.Strict().DecodeString(claims.Nonce)
 	if err != nil {
-		return verifiedToken{}, refuse("nonce is not a canonical request")
+		return verifiedToken{}, Refuse("nonce is not a canonical request")
 	}
 	iat, ok := claimInt(claims.Iat)
 	if !ok {
-		return verifiedToken{}, refuse("token has no iat")
+		return verifiedToken{}, Refuse("token has no iat")
 	}
 	return verifiedToken{nonce: nonce, iat: iat, subject: claims.Sub}, nil
 }
@@ -75,28 +78,28 @@ func verifyToken(token string, cfg config.Config, now time.Time) (verifiedToken,
 func checkClaims(claims jwtClaims, cfg config.Config, now time.Time) error {
 	// 3. Issuer and audience.
 	if claims.Iss != cfg.Issuer {
-		return refuse("issuer is not %s", cfg.Issuer)
+		return Refuse("issuer is not %s", cfg.Issuer)
 	}
 	if !audienceIs(claims.Aud, cfg.ClientID) {
-		return refuse("audience is not %s", cfg.ClientID)
+		return Refuse("audience is not %s", cfg.ClientID)
 	}
 
 	// 4. Token exp, with a skew.
 	exp, ok := claimInt(claims.Exp)
 	if !ok || now.Unix() > exp+tokenSkew {
-		return refuse("token is expired")
+		return Refuse("token is expired")
 	}
 
 	// 5. Approver.
 	if claims.Sub == "" || !slices.Contains(cfg.Approvers, claims.Sub) {
-		return refuse("subject is not an approver")
+		return Refuse("subject is not an approver")
 	}
 	return nil
 }
 
-// ticketChecker runs the ticket checks for one request version: checks 1 to 6 (verifyToken), then 7 and 8, which
+// Checker runs the ticket checks for one request version: checks 1 to 6 (verifyToken), then 7 and 8, which
 // both versions share and which read the request through request.Approvable.
-type ticketChecker[R request.Approvable] struct {
+type Checker[R request.Approvable] struct {
 	cfg     config.Config
 	version int
 	// preDecode runs on the nonce before decode. Version 2 checks v there, so a version 1 request gets "version is
@@ -107,34 +110,34 @@ type ticketChecker[R request.Approvable] struct {
 	runasRefusal string // the text of check 7 for a run-as user that is not allowed, after "ticket: "
 }
 
-// approved is a request whose ticket passed checks 1 to 8, with the subject of the token that approved it.
-type approved[R request.Approvable] struct {
-	request R
-	subject string
+// Approved is a request whose ticket passed checks 1 to 8, with the subject of the token that approved it.
+type Approved[R request.Approvable] struct {
+	Request R
+	Subject string
 }
 
-// check runs checks 1 to 8 in the order of the design and stops at the first failure. The error text starts with
+// Check runs checks 1 to 8 in the order of the design and stops at the first failure. The error text starts with
 // "ticket: " and names the failed check.
-func (checker ticketChecker[R]) check(token string, caller config.Caller, now time.Time) (approved[R], error) {
+func (checker Checker[R]) Check(token string, caller config.Caller, now time.Time) (Approved[R], error) {
 	verified, err := verifyToken(token, checker.cfg, now)
 	if err != nil {
-		return approved[R]{}, err
+		return Approved[R]{}, err
 	}
 	request, err := checker.decodeNonce(verified.nonce)
 	if err != nil {
-		return approved[R]{}, err
+		return Approved[R]{}, err
 	}
 	if err := checker.checkHeader(request.Header(), caller); err != nil {
-		return approved[R]{}, err
+		return Approved[R]{}, err
 	}
 	if err := checkRequestExpiry(request, verified.iat, now); err != nil {
-		return approved[R]{}, err
+		return Approved[R]{}, err
 	}
-	return approved[R]{request: request, subject: verified.subject}, nil
+	return Approved[R]{Request: request, Subject: verified.subject}, nil
 }
 
 // decodeNonce reads the request of the nonce in the canonical form of this version.
-func (checker ticketChecker[R]) decodeNonce(raw []byte) (R, error) {
+func (checker Checker[R]) decodeNonce(raw []byte) (R, error) {
 	if checker.preDecode != nil {
 		if err := checker.preDecode(raw); err != nil {
 			var zero R
@@ -143,22 +146,22 @@ func (checker ticketChecker[R]) decodeNonce(raw []byte) (R, error) {
 	}
 	request, err := checker.decode(raw)
 	if err != nil {
-		return request, refuse("nonce is not a canonical request: %v", err)
+		return request, Refuse("nonce is not a canonical request: %v", err)
 	}
 	return request, nil
 }
 
 // checkHeader is check 7: the version, the node, the user and the run-as user.
-func (checker ticketChecker[R]) checkHeader(head request.Header, caller config.Caller) error {
+func (checker Checker[R]) checkHeader(head request.Header, caller config.Caller) error {
 	switch {
 	case head.V != checker.version:
-		return refuse("version is not %d", checker.version)
+		return Refuse("version is not %d", checker.version)
 	case head.Node != checker.cfg.Node:
-		return refuse("node is not %s", checker.cfg.Node)
+		return Refuse("node is not %s", checker.cfg.Node)
 	case caller.User == "" || head.User != caller.User:
-		return refuse("user is not the sudo user")
+		return Refuse("user is not the sudo user")
 	case !checker.runasAllowed(head.Runas):
-		return refuse("%s", checker.runasRefusal)
+		return Refuse("%s", checker.runasRefusal)
 	}
 	return nil
 }
@@ -169,13 +172,13 @@ func (checker ticketChecker[R]) checkHeader(head request.Header, caller config.C
 func checkRequestExpiry(req request.Approvable, iat int64, now time.Time) error {
 	exp := req.Header().Exp
 	if exp <= now.Unix() {
-		return refuse("request is expired")
+		return Refuse("request is expired")
 	}
 	if exp > iat+request.MaxLifetime {
-		return refuse("request exp is more than %d seconds after iat", request.MaxLifetime)
+		return Refuse("request exp is more than %d seconds after iat", request.MaxLifetime)
 	}
 	if err := req.Validate(now); err != nil {
-		return refuse("request is not valid: %v", err)
+		return Refuse("request is not valid: %v", err)
 	}
 	return nil
 }
@@ -185,7 +188,7 @@ func checkRequestExpiry(req request.Approvable, iat int64, now time.Time) error 
 func verifySignedClaims(token string, cfg config.Config) (jwtClaims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return jwtClaims{}, refuse("token does not have three parts")
+		return jwtClaims{}, Refuse("token does not have three parts")
 	}
 	jwk, err := pinnedKey(parts[0], cfg.Keys)
 	if err != nil {
@@ -196,7 +199,7 @@ func verifySignedClaims(token string, cfg config.Config) (jwtClaims, error) {
 	}
 	var claims jwtClaims
 	if err := decodePart(parts[1], &claims); err != nil {
-		return jwtClaims{}, refuse("claims are not valid")
+		return jwtClaims{}, Refuse("claims are not valid")
 	}
 	return claims, nil
 }
@@ -206,17 +209,17 @@ func verifySignedClaims(token string, cfg config.Config) (jwtClaims, error) {
 func pinnedKey(headerPart string, keys []config.JWK) (config.JWK, error) {
 	var hdr jwtHeader
 	if err := decodePart(headerPart, &hdr); err != nil {
-		return config.JWK{}, refuse("header is not valid")
+		return config.JWK{}, Refuse("header is not valid")
 	}
 	if hdr.Alg != "ES256" {
-		return config.JWK{}, refuse("algorithm is not ES256")
+		return config.JWK{}, Refuse("algorithm is not ES256")
 	}
 	if len(hdr.Crit) != 0 {
-		return config.JWK{}, refuse("header is not accepted: it has crit")
+		return config.JWK{}, Refuse("header is not accepted: it has crit")
 	}
 	jwk, ok := findKey(keys, hdr.Kid)
 	if !ok {
-		return config.JWK{}, refuse("key id is not pinned")
+		return config.JWK{}, Refuse("key id is not pinned")
 	}
 	return jwk, nil
 }
@@ -225,17 +228,17 @@ func pinnedKey(headerPart string, keys []config.JWK) (config.JWK, error) {
 func verifySignature(jwk config.JWK, parts []string) error {
 	pub, err := pinnedPublicKey(jwk)
 	if err != nil {
-		return refuse("pinned key is not valid")
+		return Refuse("pinned key is not valid")
 	}
 	sig, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
 	if err != nil || len(sig) != 64 {
-		return refuse("signature is not valid")
+		return Refuse("signature is not valid")
 	}
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	sigR := new(big.Int).SetBytes(sig[:32])
 	sigS := new(big.Int).SetBytes(sig[32:])
 	if !ecdsa.Verify(pub, sum[:], sigR, sigS) {
-		return refuse("signature is not valid")
+		return Refuse("signature is not valid")
 	}
 	return nil
 }
@@ -246,13 +249,13 @@ func verifySignature(jwk config.JWK, parts []string) error {
 // checkRequestPaths, and check 10 (the used numbers) is usedstore.UsedStore.Claim. The
 // error text starts with "ticket: " and names the failed check.
 func CheckTicket(token string, cfg config.Config, caller config.Caller, now time.Time) (request.Request, error) {
-	result, err := v1Tickets(cfg).check(token, caller, now)
-	return result.request, err
+	result, err := V1Tickets(cfg).Check(token, caller, now)
+	return result.Request, err
 }
 
-// v1Tickets checks version 1 tickets: the run-as user must be in the runAs list of the config.
-func v1Tickets(cfg config.Config) ticketChecker[request.Request] {
-	return ticketChecker[request.Request]{
+// V1Tickets checks version 1 tickets: the run-as user must be in the runAs list of the config.
+func V1Tickets(cfg config.Config) Checker[request.Request] {
+	return Checker[request.Request]{
 		cfg:          cfg,
 		version:      1,
 		decode:       request.DecodeRequest,

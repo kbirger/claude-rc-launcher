@@ -1,4 +1,4 @@
-package main
+package ticket
 
 import (
 	"encoding/json"
@@ -13,13 +13,13 @@ import (
 // pipe caller, and runas SYSTEM. Check 8 is the request expiry. The checks of the files on the node (the program, the
 // folder, the path rule) are not here: the elevate service runs them in its run step.
 func CheckTicketV2(token string, cfg config.Config, caller config.Caller, now time.Time) (request.RequestV2, error) {
-	result, err := v2Tickets(cfg).check(token, caller, now)
-	return result.request, err
+	result, err := V2Tickets(cfg).Check(token, caller, now)
+	return result.Request, err
 }
 
-// v2Tickets checks version 2 tickets: the run-as user is always SYSTEM.
-func v2Tickets(cfg config.Config) ticketChecker[request.RequestV2] {
-	return ticketChecker[request.RequestV2]{
+// V2Tickets checks version 2 tickets: the run-as user is always SYSTEM.
+func V2Tickets(cfg config.Config) Checker[request.RequestV2] {
+	return Checker[request.RequestV2]{
 		cfg:          cfg,
 		version:      2,
 		preDecode:    requireVersion2,
@@ -35,10 +35,10 @@ func requireVersion2(raw []byte) error {
 		V json.RawMessage `json:"v"`
 	}
 	if err := json.Unmarshal(raw, &head); err != nil {
-		return refuse("nonce is not a canonical request")
+		return Refuse("nonce is not a canonical request")
 	}
 	if string(head.V) != "2" {
-		return refuse("version is not 2")
+		return Refuse("version is not 2")
 	}
 	return nil
 }

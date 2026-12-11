@@ -85,7 +85,7 @@ const MESSAGE_SOURCES: Record<string, [string, string][]> = {
   ],
   "claude-rc-elevate: ticket: ...": [
     ["elevate/main.go", '"claude-rc-elevate: "'],
-    ["elevate/ticket.go", '"ticket: "'],
+    ["elevate/internal/ticket/ticket.go", '"ticket: "'],
   ],
   "sudo: a password is required": [],
   "claude-rc sudo works only on Linux and Windows nodes": [
@@ -136,7 +136,7 @@ const WINDOWS_MESSAGE_SOURCES: Record<string, [string, string][]> = {
     ["elevate/main.go", '"claude-rc-elevate: "'],
     ["elevate/internal/request/canonical.go", '"the command is too long: '],
   ],
-  "ticket: ...": [["elevate/ticket.go", '"ticket: "']],
+  "ticket: ...": [["elevate/internal/ticket/ticket.go", '"ticket: "']],
   "program: ...": [
     [RUN_HOST, '"program: %w"'],
     [RUN_HOST, '"folder: %w"'],
