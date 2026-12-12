@@ -138,6 +138,8 @@ More than one phone:
 - The certificate's key id names the device, so the sshd log on the target shows which phone signed each login.
 - A stolen phone is weaker than it sounds: it still needs the owner's biometrics, and its certificates work only from the nodes' addresses.
 - For sudo, the nodes can take a signed device list. An existing device signs the new list with a version number, and each node checks it against the keys it already pins. Then a new phone reaches every node without a maintenance step. Targets are arbitrary machines, so the same trick does not fit SSH without a script on each target (`AuthorizedKeysCommand`).
+- No machine needs to be online at enrollment. For SSH, nodes hold no trust at all: they only make the key pair of a grant. The targets hold the CA lines. The hub keeps a list of targets that still need the new lines, like `pendingRewrap` today, and runs the provisioner when a target is reachable. For sudo, the hub keeps the latest signed device list and sends it with each ticket. The node checks the list, keeps the highest version, then checks the ticket. A node that was offline catches up at its next request.
+- The gap: a compromised hub can hold back a newer list, so a node keeps trusting a removed phone until a list reaches it. Using that still needs the lost phone and the owner's biometrics. A new node pins the current list at install, and the operator confirms its fingerprint on a phone, like the authentik key today.
 
 The provisioner key can work the same way: a certificate with `force-command` set to the provisioner script.
 
