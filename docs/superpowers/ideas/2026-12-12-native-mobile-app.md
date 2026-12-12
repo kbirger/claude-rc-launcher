@@ -143,6 +143,16 @@ More than one phone:
 
 The provisioner key can work the same way: a certificate with `force-command` set to the provisioner script.
 
+## Alongside the current model
+
+Every part can run next to what exists today, so nothing must move at once.
+
+- SSH: each target gets a mode, `key` (today) or `cert`. A grant on a `key` target works as now. A grant on a `cert` target asks the app for a certificate. During a move, a target can hold both lines. Going back means removing the CA line. Dropbear targets stay on `key`.
+- Unlock: `keys.json` moves from one method to a list of slots, the sops shape. The passkey with PRF or the passphrase becomes one slot, and each phone is another. The browser keeps working for `key` targets with its slot. The file needs a format version and a migration that keeps the current method as the first slot.
+- Sudo: `elevate.json` pins the authentik key and the device keys side by side. The helper accepts either ticket type. Browser users keep authentik, app users skip it, and a hub without authentik can use the app alone.
+- Push: Web Push stays for browsers. The app registers as one more kind of device in `PushService`, with a relay or local transport.
+- A `cert` target needs the app, because a browser has no hardware key that can sign an SSH certificate.
+
 ## Trust model: bundled code against code from the hub
 
 - An app that loads the UI from the hub (`server.url` in Capacitor) gains nothing. Worse, it gives the hub's pages access to the native plugins, including the secure key. This must not happen.
