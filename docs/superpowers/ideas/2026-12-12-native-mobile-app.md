@@ -71,6 +71,19 @@ This is the part that surprised me. Sources are listed at the end.
   2. A key in the secure hardware of the phone, with no passkey: Secure Enclave on iOS, Android Keystore with StrongBox where it exists. The key never leaves the chip, and each use needs Face ID, a fingerprint or the device code. For the SSH unlock, the app does ECDH between this key and a public key of the hub for each target, then HKDF. That gives the same 32 bytes as PRF does today. Both platforms support P-256 ECDH in hardware (Android from API 31). No domain is needed. The key does not sync to a new phone, so the recovery code becomes the way to move to a new phone, or the owner adds the new phone as a second unlock.
   3. Keep the web UI for the unlock. The app opens the hub page in the system browser (`ASWebAuthenticationSession` or Chrome Custom Tabs), which can use the hub's passkeys like Safari and Chrome do. This gives no gain in trust or PRF.
 - My recommendation is choice 2 for the unlock and for sudo approval. It removes the PRF support problem (Bitwarden, hardware keys, browser versions) and the domain problem. It changes the hub data: an unlock method `device-key` next to `prf` and `passphrase`.
+- With choice 2 the app needs no passkey at all. The app does the crypto itself, and the biometric prompt of the phone guards the hardware key. A passkey is only one way to get a hardware-bound secret through a browser. An app can ask the hardware directly.
+
+## More than one unlock
+
+Today the hub has one unlock for all SSH keys: one method (`prf` or `passphrase`) and one passkey `credentialId` in `keys.json`, set at setup and changed only by a recovery. A second phone, or a phone and a hardware key, cannot both unlock. Sudo does not have this gap: `elevate.json` lists approvers, and authentik accepts any passkey of an approver.
+
+Device keys fix this in a simple way, because they are public keys. The hub keeps a list of enrolled devices, each with its public key. It seals each target key once for each device, like LUKS key slots. The recovery key already works like this: the hub seals a second copy to the public half of the recovery key, without any secret.
+
+- A new target key: the hub seals one copy to each enrolled device and one to the recovery key. No unlock is needed.
+- Enroll a device: the new phone shows its public key. An existing device approves the enrollment, opens each target key and seals it for the new device. The hub must not open the keys for this alone, or the hub could add its own device. So the approval of an enrollment is an unlock like a grant, and the hub holds the open keys only for that step. Without any device, the recovery code does the same.
+- Remove a device: delete its copies and its entry. A lost phone still holds its hardware key, but the key is useless without its copies. The hub cannot prove that it deleted them, so a careful owner rotates the target keys after a loss.
+- A passkey with PRF or a passphrase can stay as one more slot, for the browser.
+- For sudo, each device key is one more approver key in `elevate.json`. A new phone needs an update of `elevate.json` on each node, through a maintenance step or a signed list that an existing device signs.
 
 ## Sudo with an app key
 
