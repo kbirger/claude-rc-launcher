@@ -131,6 +131,14 @@ What stays or gets worse:
 - A lost phone means its CA line must be removed from each target. A lost CA key with no other enrolled device means a new line on each target, which today's provisioner key can do.
 - A compromised app or phone can sign anything for the targets that trust it. The biometric prompt for each signature limits this to the owner's taps.
 
+More than one phone:
+
+- Each device has its own CA key, because a hardware key cannot be copied. OpenSSH certificates cannot chain, so a phone cannot get a certificate from a root key. Each target needs one `cert-authority` line for each device.
+- Add or remove a device: one approval on an existing device, then the hub runs the provisioner on every target to rewrite the lines. The work grows with the number of targets, and an offline target keeps the old lines until it is reachable.
+- The certificate's key id names the device, so the sshd log on the target shows which phone signed each login.
+- A stolen phone is weaker than it sounds: it still needs the owner's biometrics, and its certificates work only from the nodes' addresses.
+- For sudo, the nodes can take a signed device list. An existing device signs the new list with a version number, and each node checks it against the keys it already pins. Then a new phone reaches every node without a maintenance step. Targets are arbitrary machines, so the same trick does not fit SSH without a script on each target (`AuthorizedKeysCommand`).
+
 The provisioner key can work the same way: a certificate with `force-command` set to the provisioner script.
 
 ## Trust model: bundled code against code from the hub
