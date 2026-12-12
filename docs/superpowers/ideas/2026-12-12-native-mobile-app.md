@@ -196,10 +196,21 @@ Capacitor fits best. The web UI is already a static SPA, the team writes TypeScr
 
 ## Suggested order
 
-1. Fix Web Push in the web UI now. This is needed in any case, because the browser stays.
-2. Add `device-key` as an unlock method and the app-signed sudo ticket in the hub and the helper, behind a flag. They can be tested with a software key in tests.
-3. Build an Android-first Capacitor approver app, delivered as an APK on GitHub releases, with FCM through a small relay and local push over the hub stream.
-4. If it works well, add iOS: Apple account, APNs on the relay, TestFlight.
+Each phase ships on its own and is useful without the next one.
+
+1. Fix Web Push in the web UI. This is needed in any case, because the browser stays.
+2. More than one unlock, browser only. This is useful now: a phone passkey and a hardware key, or a passkey and a passphrase. The shape:
+   - The hub makes one X25519 vault key. Each target key is sealed to the public half of the vault key, so a new target needs no unlock. The recovery key already works this way.
+   - Each slot (a passkey with PRF, or a passphrase) holds its own wrapped copy of the vault's private half.
+   - Add a slot: unlock an existing slot, then wrap the vault key for the new slot. This is one step, with no work for each target.
+   - Remove a slot: delete its copy. To rotate the vault key after a loss, unlock once and reseal every target key.
+   - A grant unlocks one slot, opens the vault key, then opens the target key.
+   - `keys.json` gets a format version. The migration needs one unlock, because today's keys are sealed straight to the method. Until that unlock, the hub keeps the old format.
+   - A phone's device key is later one more slot type, so phase 4 adds no new key model.
+3. A second sudo ticket type in the helper, signed by a pinned device key, with the signed device list. It can be built and tested with a software key before any app exists.
+4. Android-first Capacitor approver app, delivered as an APK on GitHub releases: a device-key slot, the sudo ticket of phase 3, FCM through a small relay and local push over the hub stream.
+5. SSH certificate mode for OpenSSH targets, next to the key mode.
+6. If it works well, add iOS: Apple account, APNs on the relay, TestFlight.
 
 ## Open questions
 
