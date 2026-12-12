@@ -26,7 +26,7 @@ func newApp() app {
 		Now: time.Now,
 	}
 	return app{
-		paths:        paths,
+		configPath:   paths.Config,
 		buildRequest: winhost.WindowsRequests{Files: files}.Build,
 		modes: map[string]mode{
 			"serve":       server.Mode,

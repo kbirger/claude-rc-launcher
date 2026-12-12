@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/claude-rc-launcher/elevate/internal/wintest"
 	"golang.org/x/sys/windows/svc/eventlog"
 )
 
@@ -30,7 +31,7 @@ func TestEventLogAuditNamesTheRecord(t *testing.T) {
 func TestAuditEventWritesToTheApplicationLog(t *testing.T) {
 	source := fmt.Sprintf("claude-rc-elevate-test-%d", os.Getpid())
 	if err := eventlog.InstallAsEventCreate(source, eventlog.Info); err != nil {
-		skipOutsideCI(t, "cannot register the event source: %v", err)
+		wintest.SkipOutsideCI(t, "cannot register the event source: %v", err)
 	}
 	t.Cleanup(func() { _ = eventlog.Remove(source) })
 

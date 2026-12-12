@@ -34,10 +34,10 @@ type mode func(args []string, stdout, stderr io.Writer) int
 // requestBuilder returns the canonical request of the platform for the options of request mode.
 type requestBuilder func(cfg config.Config, opts request.Args, rnd string) ([]byte, error)
 
-// app is the helper: its paths, the request builder of its platform and the modes that only its platform has. newApp
-// in wiring_linux.go and wiring_windows.go builds the production app.
+// app is the helper: the config path of request mode, the request builder of its platform and the modes that only its
+// platform has. Each mode holds its own paths. newApp in wiring_linux.go and wiring_windows.go builds the production app.
 type app struct {
-	paths        config.Paths
+	configPath   string
 	buildRequest requestBuilder
 	modes        map[string]mode
 }
@@ -125,7 +125,7 @@ func (application app) requestMode(args []string, stdout, stderr io.Writer) int 
 		_, _ = fmt.Fprint(stderr, text) // nothing more to do when stderr fails
 		return 2
 	}
-	cfg, err := config.LoadConfig(application.paths.Config)
+	cfg, err := config.LoadConfig(application.configPath)
 	if err != nil {
 		return cli.Fail(stderr, "%v", err)
 	}

@@ -38,7 +38,7 @@ linters:
     # internal/platform/winhost, so the pattern matches them both inside their package and qualified with its name.
     forbidigo:
       forbid:
-        - pattern: ^((linuxhost\.)?(LinuxFileSystem|SyslogAudit)|(winhost\.)?(Win32FileSystem|EventLogAudit|JobObjectLauncher))$
+        - pattern: ^((linuxhost\.)?(LinuxFileSystem|SyslogAudit|StartApproved)|(winhost\.)?(Win32FileSystem|EventLogAudit|JobObjectLauncher))$
           msg: only wiring_linux.go, wiring_windows.go and the tests build a part that reaches the machine
     depguard:
       rules:
@@ -76,6 +76,8 @@ linters:
           deny:
             - pkg: github.com/claude-rc-launcher/elevate/internal/ticket/tickettest
               desc: tickettest is test code; only _test.go files import it
+            - pkg: github.com/claude-rc-launcher/elevate/internal/wintest
+              desc: wintest is test code; only _test.go files import it
   exclusions:
     rules:
       # Tests have a complexity limit of 10 and no length limit, like the tests of eslint.config.js.

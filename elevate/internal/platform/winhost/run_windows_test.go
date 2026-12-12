@@ -19,6 +19,7 @@ import (
 	"github.com/claude-rc-launcher/elevate/internal/ticket"
 	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
 	"github.com/claude-rc-launcher/elevate/internal/usedstore"
+	"github.com/claude-rc-launcher/elevate/internal/wintest"
 	"golang.org/x/sys/windows"
 )
 
@@ -46,7 +47,7 @@ func newRunSetup(t *testing.T) *runSetup {
 	cfg := tickettest.Config(t, key)
 	cfg.RunAs = nil
 	cfg.Path = systemDir(t) + ";" + filepath.Dir(systemDir(t))
-	cfg.Accounts = []config.Account{{Name: testAccount, SID: currentSid(t).String()}}
+	cfg.Accounts = []config.Account{{Name: testAccount, SID: wintest.CurrentSid(t).String()}}
 	setup := &runSetup{key: tickettest.NewCase(t, key), cfg: cfg, pipe: testPipe()}
 	deps := runDeps{
 		approval: approval.Approval[request.RequestV2]{
@@ -179,6 +180,25 @@ func TestRunRefusesAReusedTicket(t *testing.T) {
 	wantError(t, setup.send(t, ticket, out, out), "ticket: already used")
 }
 
+// TestRunKeepsTheTicketAfterARefusal sends one ticket twice. The first message names handles that are not open, so the
+// copy refuses it before the claim. The same ticket then runs with a real file.
+func TestRunKeepsTheTicketAfterARefusal(t *testing.T) {
+	setup := newRunSetup(t)
+	ticket := setup.ticket(t, setup.request(t, exitZero))
+	wantError(t, setup.send(t, ticket, windows.Handle(0x7ff0), windows.Handle(0x7ff4)),
+		"stdout: cannot copy the handle of the client")
+	if len(setup.audits) != 0 {
+		t.Fatalf(auditsAre, setup.audits)
+	}
+	out, _ := outputFile(t)
+	if answer := setup.send(t, ticket, out, out); answer["ok"] != true || answer["exit"] != float64(0) {
+		t.Fatalf("answer = %v", answer)
+	}
+	if len(setup.audits) != 1 {
+		t.Fatalf(auditsAre, setup.audits)
+	}
+}
+
 func TestRunRefusesATicketOfAnotherUserBeforeAnyCopy(t *testing.T) {
 	setup := newRunSetup(t)
 	req := setup.request(t, exitZero)
@@ -196,7 +216,7 @@ func TestRunRefusesAConsole(t *testing.T) {
 	console, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_WRITE, nil,
 		windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		skipOutsideCI(t, "this test process has no console: %v", err)
+		wintest.SkipOutsideCI(t, "this test process has no console: %v", err)
 	}
 	defer func() { _ = windows.CloseHandle(console) }()
 	setup := newRunSetup(t)

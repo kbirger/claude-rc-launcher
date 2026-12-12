@@ -8,22 +8,9 @@ import (
 	"testing"
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
+	"github.com/claude-rc-launcher/elevate/internal/wintest"
 	"golang.org/x/sys/windows"
 )
-
-// currentSid is the user SID of the test process.
-func currentSid(t *testing.T) *windows.SID {
-	t.Helper()
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		t.Fatalf("token user: %v", err)
-	}
-	sid, err := user.User.Sid.Copy()
-	if err != nil {
-		t.Fatalf("copy SID: %v", err)
-	}
-	return sid
-}
 
 // connectedPipe makes a pipe, connects this process to it as the client, and returns the server end.
 func connectedPipe(t *testing.T) windows.Handle {
@@ -51,7 +38,7 @@ func connectedPipe(t *testing.T) windows.Handle {
 
 func TestCallerFromPipeNamesAListedAccount(t *testing.T) {
 	server := connectedPipe(t)
-	sid := currentSid(t).String()
+	sid := wintest.CurrentSid(t).String()
 	accounts := []config.Account{{Name: "other", SID: "S-1-5-21-1-2-3-1001"}, {Name: `HOST\tester`, SID: sid}}
 
 	caller, err := callerFromPipe(server, accounts)
@@ -77,17 +64,7 @@ func TestCallerFromPipeRefusesAHandleThatIsNotAPipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if _, err := callerFromPipe(windows.Handle(file.Fd()), []config.Account{{Name: "x", SID: currentSid(t).String()}}); err == nil {
+	if _, err := callerFromPipe(windows.Handle(file.Fd()), []config.Account{{Name: "x", SID: wintest.CurrentSid(t).String()}}); err == nil {
 		t.Fatal("callerFromPipe accepted a file")
 	}
-}
-
-// skipOutsideCI skips a test that needs administrator rights. On CI the runner has them, so there the test fails
-// instead, and a check that never ran cannot pass unseen.
-func skipOutsideCI(t *testing.T, format string, args ...any) {
-	t.Helper()
-	if os.Getenv("CI") != "" {
-		t.Fatalf(format, args...)
-	}
-	t.Skipf(format, args...)
 }
