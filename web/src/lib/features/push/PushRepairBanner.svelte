@@ -1,0 +1,31 @@
+<script lang="ts">
+  import { resolve } from "$app/paths";
+  import * as Alert from "#lib/components/ui/alert/index.js";
+  import { repairPush, type PushApi } from "./subscription.svelte";
+
+  // At app start, an admin's device that chose notifications registers its subscription with the hub again, so that a
+  // lost subscription comes back by itself. When the browser blocks the notifications, a banner says so.
+  let { admin, api }: { admin: boolean; api?: PushApi } = $props();
+
+  let started = false;
+  let blocked = $state(false);
+
+  $effect(() => {
+    if (!admin || started) return;
+    started = true;
+    void repairPush(api).then((result) => (blocked = result === "blocked"));
+  });
+</script>
+
+{#if blocked}
+  <Alert.Root role="status" class="border-l-[3px] border-l-warning">
+    <Alert.Description class="text-foreground">
+      <span>
+        Notifications are on for this device, but the browser does not allow them.
+        <a class="underline" href={resolve("/settings/notifications")} onclick={() => (blocked = false)}>
+          Open Notifications
+        </a>
+      </span>
+    </Alert.Description>
+  </Alert.Root>
+{/if}

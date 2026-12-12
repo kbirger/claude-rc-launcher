@@ -1,5 +1,13 @@
 import { expect, test, vi } from "vitest";
-import { handleClick, notificationOptions, parsePush, safeUrl, showPush } from "./worker";
+import {
+  handleClick,
+  notificationOptions,
+  parsePush,
+  renewSubscription,
+  safeUrl,
+  showPush,
+  type RenewDeps,
+} from "./worker";
 
 const message = { title: "SSH", body: "Node wants access", url: "/access", tag: "ssh-g1", grantId: "g1" };
 
@@ -180,4 +188,49 @@ test("a failed sudo deny opens the page, and Open goes to the url of the push", 
   await handleClick("open", { url: "/sudo/open/s1", sudoRequestId: "s1" }, fake);
   expect(fake.open).toHaveBeenCalledTimes(2);
   expect(fake.deny).not.toHaveBeenCalled();
+});
+
+const renewDeps = (overrides: Partial<RenewDeps> = {}) => ({
+  oldKey: undefined,
+  newSubscription: undefined,
+  hubKey: vi.fn(async () => "-_8"),
+  subscribe: vi.fn(async () => ({ toJSON: () => ({ endpoint: "https://push.example/made" }) })),
+  register: vi.fn(async (_json: unknown) => new Response(null, { status: 204 })),
+  ...overrides,
+});
+
+test("renewSubscription registers the new subscription that the browser gave", async () => {
+  const deps = renewDeps({ newSubscription: { toJSON: () => ({ endpoint: "https://push.example/new" }) } });
+  expect(await renewSubscription(deps)).toBe(true);
+  expect(deps.subscribe).not.toHaveBeenCalled();
+  expect(deps.register).toHaveBeenCalledWith({ endpoint: "https://push.example/new" });
+});
+
+test("renewSubscription subscribes with the old key when the browser gave no new subscription", async () => {
+  const oldKey = new Uint8Array([1, 2]);
+  const deps = renewDeps({ oldKey });
+  expect(await renewSubscription(deps)).toBe(true);
+  expect(deps.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: oldKey });
+  expect(deps.hubKey).not.toHaveBeenCalled();
+  expect(deps.register).toHaveBeenCalledWith({ endpoint: "https://push.example/made" });
+});
+
+test("renewSubscription asks the hub for the key when the old subscription has none", async () => {
+  const deps = renewDeps();
+  expect(await renewSubscription(deps)).toBe(true);
+  expect(deps.subscribe).toHaveBeenCalledWith({
+    userVisibleOnly: true,
+    applicationServerKey: new Uint8Array([251, 255]),
+  });
+});
+
+test("renewSubscription never rejects and reports a refused registration", async () => {
+  const refused = renewDeps({ register: vi.fn(async () => new Response(null, { status: 401 })) });
+  expect(await renewSubscription(refused)).toBe(false);
+  const offline = renewDeps({
+    hubKey: vi.fn(async () => {
+      throw new Error("offline");
+    }),
+  });
+  expect(await renewSubscription(offline)).toBe(false);
 });

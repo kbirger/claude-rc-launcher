@@ -4,7 +4,7 @@
 /// <reference lib="webworker" />
 import { immutable } from "$app/manifest";
 import { version } from "$app/env";
-import { handleClick, parsePush, showPush, type ClickData } from "#lib/features/push/worker";
+import { handleClick, parsePush, renewSubscription, showPush, type ClickData } from "#lib/features/push/worker";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -53,6 +53,38 @@ self.addEventListener("push", (event) => {
         data: { url: "/access" },
       });
   event.waitUntil(show);
+});
+
+/** The event that the DOM types of TypeScript leave out. Firefox fires it; Chrome may not, so the app also repairs at start. */
+type PushSubscriptionChangeEvent = ExtendableEvent & {
+  oldSubscription: PushSubscription | null;
+  newSubscription: PushSubscription | null;
+};
+
+const postJson = (path: string, body: unknown) =>
+  fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    redirect: "manual",
+    body: JSON.stringify(body),
+  });
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const change = event as PushSubscriptionChangeEvent;
+  change.waitUntil(
+    renewSubscription({
+      oldKey: change.oldSubscription?.options.applicationServerKey,
+      newSubscription: change.newSubscription,
+      hubKey: async () => {
+        const answer = await fetch("/api/push/key", { credentials: "same-origin", redirect: "manual" });
+        if (!answer.ok) throw new Error(`key ${answer.status}`);
+        return ((await answer.json()) as { key: string }).key;
+      },
+      subscribe: (options) => self.registration.pushManager.subscribe(options),
+      register: (json) => postJson("/api/push/subscribe", json),
+    }),
+  );
 });
 
 async function focusOrOpen(url: string) {

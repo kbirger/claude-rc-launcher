@@ -21,6 +21,7 @@ function fakeSub(endpoint: string) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   calls = [];
   hubFails = false;
   permission = "default";
@@ -90,12 +91,55 @@ test("NotifySwitch says so without PushManager", async () => {
   expect(target.querySelector('[data-slot="switch"]')).toBeNull();
 });
 
-test("NotifySwitch is off when permission is denied and says how to allow it", async () => {
+test("NotifySwitch says how to allow notifications when permission is denied, and stays usable", async () => {
   permission = "denied";
   const target = await show();
-  expect(toggle(target).disabled).toBe(true);
+  expect(toggle(target).disabled).toBe(false);
   expect(isOn(target)).toBe(false);
   expect(target.textContent?.replace(/\s+/g, " ")).toContain("browser settings");
+});
+
+test("a saved choice of on shows the switch on and says when the permission is missing", async () => {
+  localStorage.setItem("claude-rc:push", "on");
+  const target = await show();
+  await vi.waitFor(() => expect(isOn(target)).toBe(true));
+  expect(target.textContent?.replace(/\s+/g, " ")).toContain("does not have permission");
+  expect(toggle(target).disabled).toBe(false);
+  expect(calls.some((call) => call.url === "/api/push/subscribe")).toBe(false);
+});
+
+test("turning on saves the choice, and turning off saves it too", async () => {
+  const target = await show();
+  toggle(target).click();
+  await vi.waitFor(() => expect(isOn(target)).toBe(true));
+  expect(localStorage.getItem("claude-rc:push")).toBe("on");
+  existing = fakeSub("https://push.example/1");
+  toggle(target).click();
+  await vi.waitFor(() => expect(isOn(target)).toBe(false));
+  expect(localStorage.getItem("claude-rc:push")).toBe("off");
+});
+
+test("a service worker that never starts ends the change with a message instead of a stuck switch", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  try {
+    permission = "granted";
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { ready: new Promise(() => {}) } });
+    const target = document.createElement("div");
+    document.body.append(target);
+    const mounted = mount(NotifySwitch, { target });
+    open.push(() => unmount(mounted));
+    flushSync();
+    await vi.advanceTimersByTimeAsync(10_000);
+    toggle(target).click();
+    await vi.advanceTimersByTimeAsync(10_000);
+    flushSync();
+    expect(target.querySelector('[role="alert"]')?.textContent).toContain("did not start");
+    expect(toggle(target).disabled).toBe(false);
+    expect(isOn(target)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("turning on asks permission, subscribes with the hub key and posts the subscription", async () => {

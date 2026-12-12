@@ -143,3 +143,36 @@ export async function showPush(message: PushMessage, registration: RegistrationL
 
   if (!(await closeAll())) await closeAll();
 }
+
+/** The parts of a `pushsubscriptionchange` event and of the worker that `renewSubscription` needs. */
+export type RenewDeps = {
+  oldKey: BufferSource | null | undefined;
+  newSubscription: { toJSON: () => unknown } | null | undefined;
+  /** The key of the hub, base64url, from `/api/push/key`. Used when the old subscription does not hold it. */
+  hubKey: () => Promise<string>;
+  subscribe: (options: PushSubscriptionOptionsInit) => Promise<{ toJSON: () => unknown }>;
+  /** Posts the subscription to `/api/push/subscribe`. */
+  register: (json: unknown) => Promise<Response>;
+};
+
+const keyFromText = (key: string) =>
+  Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
+
+/**
+ * The browser replaced or dropped the subscription. The person chose notifications, so the worker makes a new one when
+ * the browser did not, and registers it with the hub. Without this the hub keeps the dead one until the app opens.
+ * Never rejects: when it fails, the app repairs the subscription at its next start.
+ */
+export async function renewSubscription(deps: RenewDeps): Promise<boolean> {
+  try {
+    const subscription =
+      deps.newSubscription ??
+      (await deps.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: deps.oldKey ?? keyFromText(await deps.hubKey()),
+      }));
+    return (await deps.register(subscription.toJSON())).ok;
+  } catch {
+    return false;
+  }
+}
