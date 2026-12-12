@@ -568,6 +568,8 @@ Only an `admin` can use this page.
 
 Open Notifications from Settings in the menu. The switch Notify this device is for admins. If you turn it on, the browser asks for permission to show notifications. The hub then sends a push message to this device for each new request. If you turn it off, the hub forgets the device. If the browser cannot do push, the page says so. If the permission is blocked, the page tells you to allow notifications for the site in the browser settings. Read [SSH delegation](ssh-delegation.md#notifications).
 
+The device remembers your choice, in the local storage of the browser. Only the switch changes it. Each time an admin opens the app with the choice on, the app registers the device with the hub again, and makes a new subscription when the browser lost it. So a device that the hub dropped comes back by itself. The app never asks for the permission on its own. When the choice is on but the browser does not allow notifications, a banner at the top of the app says so and links to the Notifications page. When the browser replaces the subscription, the service worker registers the new one. If the background worker of the app does not start within 10 seconds, the switch shows an error: close the app completely and open it again.
+
 ## Updates
 
 The Updates page shows the versions of every machine, offers updates, and shows the output of an update while it runs. The History page lists the last updates of each machine with their output and the release notes. When a machine is out of date, a banner on the other pages says so, and its `View updates` button opens the Updates page. Release notes can require a tick or lock an update button. See [Release notes that gate an update](updates.md#release-notes-that-gate-an-update).

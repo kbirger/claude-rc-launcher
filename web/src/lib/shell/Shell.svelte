@@ -23,6 +23,7 @@
   import { UpdateBanner, busyReason, lastEntry, latestQuery, reloadDecision, updatesQuery } from "../features/updates";
   import { startInstanceMutation, type StartArgs } from "../features/instances";
   import { NewDialog, startErrorAction } from "../features/new-instance";
+  import PushRepairBanner from "../features/push/PushRepairBanner.svelte";
   import { createStartFlow } from "../startflow.svelte";
   import ActionIcon from "../shared/ui/ActionIcon.svelte";
   import BottomNav from "./BottomNav.svelte";
@@ -281,6 +282,8 @@
         {/if}
         <!-- The Updates page shows the whole panel itself. Only an admin can act on an update, so everyone else gets the small
        indicators (the arrow in the host picker, the node list) and no banner. -->
+        <!-- Only once the user is known: the push routes need an admin. -->
+        <PushRepairBanner admin={meQ.data !== undefined && can(meQ.data.role, "admin")} />
         {#if page.url.pathname !== "/updates" && can(meQ.data?.role, "admin", meQ.data !== undefined)}
           <UpdateBanner {hosts} updates={updatesQ.data ?? []} latestError={latestQ.isError} />
         {/if}
