@@ -28,6 +28,7 @@ const (
 	testAccount = `HOST\tester`
 	exitZero    = "/c exit 0"
 	auditsAre   = "audits = %v"
+	answerIs    = "answer = %v"
 )
 
 // runSetup is a served pipe whose handler is handleRun, with a signing key and a recorded audit.
@@ -144,7 +145,7 @@ func TestRunWritesTheOutputToTheClientsFile(t *testing.T) {
 	out, path := outputFile(t)
 	answer := setup.send(t, setup.ticket(t, setup.request(t, "/c echo hello")), out, out)
 	if answer["ok"] != true || answer["exit"] != float64(0) {
-		t.Fatalf("answer = %v", answer)
+		t.Fatalf(answerIs, answer)
 	}
 	if got := readText(t, path); got != "hello\n" {
 		t.Fatalf("output = %q", got)
@@ -168,7 +169,7 @@ func TestRunReturnsTheExitCode(t *testing.T) {
 	out, _ := outputFile(t)
 	answer := setup.send(t, setup.ticket(t, setup.request(t, "/c exit 3")), out, out)
 	if answer["ok"] != true || answer["exit"] != float64(3) {
-		t.Fatalf("answer = %v", answer)
+		t.Fatalf(answerIs, answer)
 	}
 }
 
@@ -192,7 +193,7 @@ func TestRunKeepsTheTicketAfterARefusal(t *testing.T) {
 	}
 	out, _ := outputFile(t)
 	if answer := setup.send(t, ticket, out, out); answer["ok"] != true || answer["exit"] != float64(0) {
-		t.Fatalf("answer = %v", answer)
+		t.Fatalf(answerIs, answer)
 	}
 	if len(setup.audits) != 1 {
 		t.Fatalf(auditsAre, setup.audits)

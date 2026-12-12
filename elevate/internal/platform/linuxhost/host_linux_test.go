@@ -18,8 +18,11 @@ import (
 	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
 )
 
+// binFolder is the folder of hostTool.
+const binFolder = "/usr/bin"
+
 // hostTool is the one program of hostTree.
-const hostTool = "/usr/bin/tool"
+const hostTool = binFolder + "/tool"
 
 func noSuchFile(path string) error { return errors.New("no such file: " + path) }
 
@@ -71,7 +74,7 @@ func fakeRule(tree map[string]fileInfo) PosixPathRule {
 func hostTree() map[string]fileInfo {
 	folder := fileInfo{0, fs.ModeDir | 0o755}
 	return map[string]fileInfo{
-		"/": folder, "/usr": folder, "/usr/bin": folder, hostTool: {0, 0o755},
+		"/": folder, "/usr": folder, binFolder: folder, hostTool: {0, 0o755},
 		"/opt": {0, fs.ModeDir | 0o775},
 	}
 }
@@ -240,7 +243,7 @@ func TestLinuxRunModeRunsAnApprovedTicket(t *testing.T) {
 // ticket is not used up: once the folder passes the path rule, the same ticket runs. A third run finds it used.
 func TestLinuxRunModeKeepsTheTicketAfterARefusal(t *testing.T) {
 	run := newRunModeCase(t)
-	run.tree["/usr/bin"] = fileInfo{0, fs.ModeDir | 0o775}
+	run.tree[binFolder] = fileInfo{0, fs.ModeDir | 0o775}
 	code, stderr := run.command()
 	if code != 1 || !strings.Contains(stderr, "/usr/bin can be written by a user other than root (group can write)") {
 		t.Fatalf("first run: code %d, stderr %q", code, stderr)
@@ -248,7 +251,7 @@ func TestLinuxRunModeKeepsTheTicketAfterARefusal(t *testing.T) {
 	if len(*run.launches) != 0 || len(run.audit.lines) != 0 {
 		t.Fatalf("a refused run launched %+v or wrote %q", *run.launches, run.audit.lines)
 	}
-	run.tree["/usr/bin"] = fileInfo{0, fs.ModeDir | 0o755}
+	run.tree[binFolder] = fileInfo{0, fs.ModeDir | 0o755}
 	if code, stderr = run.command(); code != 1 || stderr != execEnded || len(*run.launches) != 1 {
 		t.Fatalf("second run: code %d, stderr %q, launches %d", code, stderr, len(*run.launches))
 	}
