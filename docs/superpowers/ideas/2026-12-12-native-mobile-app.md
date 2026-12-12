@@ -102,6 +102,37 @@ What this changes:
 - The trust moves from authentik to the app binary. A changed app could sign anything. The app comes from the store with the project's signature, or from a build the owner makes. The hub never serves this code.
 - The helper needs a second ticket type. The authentik path stays for browser users.
 
+## SSH certificates signed on the phone
+
+The SSH design once looked at a certificate authority (CA) and set it aside, because a CA needed its own server. The phone can be the CA. Its hardware key signs OpenSSH user certificates. The Secure Enclave and Android Keystore hold P-256 keys, and OpenSSH accepts `ecdsa-sha2-nistp256` as a CA key.
+
+One grant:
+
+1. The node makes a new key pair for the grant, in the grant agent. The private half never leaves the node and dies with the grant.
+2. The node sends the public half, through the hub, to the app.
+3. The app shows the target from its own list, the account, the node and the minutes. After Face ID, it signs a certificate: the public key of step 1, principal = the account, `valid-after` = one minute ago, `valid-before` = now plus the minutes, `source-address` = the node's addresses, and no forwarding.
+4. The node loads the key and the certificate into the grant agent. The session uses it as today.
+
+The target trusts the CA with one `authorized_keys` line, `cert-authority,principals="<account>",from="<addresses>" <CA public key>`. This needs no change to `sshd_config`. `TrustedUserCAKeys` is the other way. Each enrolled phone is one more line, so more than one device works with no key slots.
+
+What this gives:
+
+- The expiry is enforced by cryptography. sshd on the target refuses the certificate after `valid-before`, whatever the hub or the node does. Today the hub ends a grant by forgetting the key, and a hub that keeps the key keeps the access.
+- The hub holds no SSH key at all. `keys.json`, the wrap keys and the PRF unlock go away for these targets. A compromised hub can carry requests and drop them, but it cannot sign a certificate or widen one, because the app shows what it signs.
+- The target checks the scope too: account, source addresses, time.
+- The hub host itself (`local`) loses its exception, because the open key lives on the node, not in the hub's memory.
+
+What stays or gets worse:
+
+- An open SSH connection keeps working after the certificate expires. sshd checks the certificate only at login. This is the same as today.
+- An early Revoke cannot stop the certificate on the target. The node still destroys the private key of the grant, so the certificate is useless without it, as long as the node is honest. A root user on the node during the grant can copy the private key and use it until `valid-before`, from the node's addresses only. Today that root user can use the agent socket only while the grant lives. A key revocation list (`RevokedKeys`) on each target closes this, but it is more infrastructure. Shorter certificates are the cheaper answer.
+- The target's clock must be right, within the minute of `valid-after`.
+- Dropbear does not accept certificates, so those targets keep the current key mode. Windows OpenSSH accepts them.
+- A lost phone means its CA line must be removed from each target. A lost CA key with no other enrolled device means a new line on each target, which today's provisioner key can do.
+- A compromised app or phone can sign anything for the targets that trust it. The biometric prompt for each signature limits this to the owner's taps.
+
+The provisioner key can work the same way: a certificate with `force-command` set to the provisioner script.
+
 ## Trust model: bundled code against code from the hub
 
 - An app that loads the UI from the hub (`server.url` in Capacitor) gains nothing. Worse, it gives the hub's pages access to the native plugins, including the secure key. This must not happen.
@@ -156,7 +187,7 @@ Capacitor fits best. The web UI is already a static SPA, the team writes TypeScr
 - Is a passkey that syncs (choice 1) worth a project domain, or is a device-bound key with the recovery code enough?
 - Does a sudo approval signed by the app replace authentik for the owner's own use, or is it an extra for hubs without authentik?
 - Is the approver app enough, or does the owner want the whole UI in the app?
-- Does the CA design for SSH (certificates signed on the phone) deserve its own idea document?
+- Do SSH certificates signed on the phone replace the hub-held keys for OpenSSH targets, with the key mode kept for Dropbear?
 
 ## Sources
 
