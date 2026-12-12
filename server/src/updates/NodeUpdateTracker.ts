@@ -1,7 +1,7 @@
 import type { HubBus } from "../hosts";
 import { normalizeVersion } from "../shared/versions";
 import type { UpdateTracker } from "./tracker";
-import type { UpdateReport } from "./updater";
+import type { ComponentResult, UpdateReport } from "./updater";
 import type { UpdateEntry, UpdateRecord } from "./UpdateRecord";
 
 /** A `running` entry older than this no longer blocks a new update. */
@@ -64,9 +64,16 @@ const same = (left: string | undefined, right: string | undefined) =>
 const toOf = (report: { to?: string | undefined }) => (report.to !== undefined ? { to: report.to } : {});
 
 /** The authentik step of an update may fail without failing the update: it is kept as a warning on the entry. */
+/** The warning of the record: each optional part of the update that failed (the sudo helper, the authentik blueprint). */
 function warningOf(report: UpdateReport | { status: "failed"; error: string }): Partial<UpdateEntry> {
-  const authentik = "authentik" in report ? report.authentik : undefined;
-  return authentik?.status === "failed" ? { warning: `authentik: ${authentik.error ?? "failed"}` } : {};
+  const parts: [string, ComponentResult | undefined][] = [
+    ["sudo helper", "helper" in report ? report.helper : undefined],
+    ["authentik", "authentik" in report ? report.authentik : undefined],
+  ];
+  const failed = parts
+    .filter(([, part]) => part?.status === "failed")
+    .map(([name, part]) => `${name}: ${part?.error ?? "failed"}`);
+  return failed.length > 0 ? { warning: failed.join("; ") } : {};
 }
 
 const logWriteFailure = (message: string) => (error: unknown) => {

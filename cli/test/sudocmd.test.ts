@@ -97,10 +97,10 @@ describe("claude-rc sudo", () => {
     expect(ctx.errLines[0]).toStartWith("usage: claude-rc sudo");
   });
 
-  test("another platform than Linux is refused", async () => {
-    const ctx = setup({ platform: "win32" });
+  test("a platform other than Linux and Windows is refused", async () => {
+    const ctx = setup({ platform: "darwin" });
     expect(await sudoCommand(["--", "ls"], ctx.deps)).toBe(1);
-    expect(ctx.errLines).toEqual(["claude-rc sudo works only on Linux nodes"]);
+    expect(ctx.errLines).toEqual(["claude-rc sudo works only on Linux and Windows nodes"]);
     expect(ctx.helperCalls).toEqual([]);
   });
 
@@ -271,6 +271,78 @@ describe("claude-rc sudo --script", () => {
   });
 });
 
+describe("claude-rc sudo on Windows", () => {
+  const WINDOWS_HELPER = String.raw`C:\Program Files\claude-rc\claude-rc-elevate.exe`;
+
+  /** The fake deps of a Windows node: `runElevated` records the ticket and returns 5. */
+  function windowsSetup(overrides: Partial<SudoDeps> = {}) {
+    const elevated: string[] = [];
+    const ctx = setup({
+      platform: "win32",
+      elevateHelper: WINDOWS_HELPER,
+      environ: { CLAUDE_RC_SSH_CONTROL: String.raw`\\.\pipe\claude-rc-ssh-control`, CLAUDE_RC_SSH_TOKEN: "t" },
+      runElevated: (token) => {
+        elevated.push(token);
+        return Promise.resolve(5);
+      },
+      ...overrides,
+    });
+    return { ...ctx, elevated };
+  }
+
+  test("the flow asks the helper and the node, then runs the ticket through the elevate service", async () => {
+    const ctx = windowsSetup();
+    expect(await sudoCommand(["--reason", "fix", "--", "net", "stop", "spooler"], ctx.deps)).toBe(5);
+    expect(ctx.checks).toEqual(["check"]);
+    expect(ctx.helperCalls).toEqual([[WINDOWS_HELPER, "request", "--", "net", "stop", "spooler"]]);
+    expect(ctx.controlCalls).toEqual([
+      {
+        control: String.raw`\\.\pipe\claude-rc-ssh-control`,
+        message: { op: "sudo", nonce: NONCE, reason: "fix" },
+      },
+    ]);
+    expect(ctx.elevated).toEqual([TOKEN]);
+    expect(ctx.sudoCalls).toEqual([]);
+  });
+
+  test("the service check comes before any request", async () => {
+    const ctx = windowsSetup({ canRunHelper: () => Promise.resolve(false) });
+    expect(await sudoCommand(["--", "net", "stop", "spooler"], ctx.deps)).toBe(1);
+    expect(ctx.errLines).toEqual(["sudo requests are not set up on this node"]);
+    expect(ctx.helperCalls).toEqual([]);
+    expect(ctx.controlCalls).toEqual([]);
+  });
+
+  test("--script and --runas are refused with exit 2", async () => {
+    for (const args of [
+      ["--script", "/work/fix.sh"],
+      ["--runas", "Administrator", "--", "whoami"],
+    ]) {
+      const ctx = windowsSetup();
+      expect(await sudoCommand(args, ctx.deps)).toBe(2);
+      expect(ctx.errLines.join("\n")).toContain("not supported on Windows");
+      expect(ctx.helperCalls).toEqual([]);
+      expect(ctx.controlCalls).toEqual([]);
+    }
+  });
+
+  test("a stopped wait for the owner runs nothing", async () => {
+    const ctx = windowsSetup({
+      askControl: () => Promise.reject(new ExitError("the node closed the connection", 1)),
+    });
+    expect(await sudoCommand(["--", "whoami"], ctx.deps)).toBe(1);
+    expect(ctx.errLines).toEqual(["the node closed the connection"]);
+    expect(ctx.elevated).toEqual([]);
+  });
+
+  test("a ticket for another request is not run", async () => {
+    const ctx = windowsSetup({ askControl: () => Promise.resolve({ ok: true, token: tokenFor({ nonce: "other" }) }) });
+    expect(await sudoCommand(["--", "whoami"], ctx.deps)).toBe(1);
+    expect(ctx.errLines).toEqual(["the ticket does not match this request"]);
+    expect(ctx.elevated).toEqual([]);
+  });
+});
+
 describe("askControlTwice", () => {
   /** A fake node that writes `lines` after the request and then, if `close`, ends the connection. */
   function node(lines: unknown[], close: boolean) {
@@ -305,6 +377,40 @@ describe("askControlTwice", () => {
       return (error as Error).message;
     }
   }
+
+  test("with a token, it sends the token in the line (the Windows pipe) and returns the second line", async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "rc-sudopipe-"));
+    const control = path.join(folder, "pipe.sock");
+    const received: string[] = [];
+    const listener = Bun.listen({
+      unix: control,
+      socket: {
+        data: (socket, chunk) => {
+          received.push(Buffer.from(chunk).toString("utf8"));
+          socket.write(`${JSON.stringify({ ok: true, link: "https://x/1" })}\n`);
+          socket.write(`${JSON.stringify({ ok: true, token: "tok" })}\n`);
+          socket.end();
+        },
+      },
+    });
+    cleanups.push(() => {
+      listener.stop(true);
+      rmSync(folder, { recursive: true, force: true });
+    });
+    const firsts: unknown[] = [];
+
+    const answer = await askControlTwice(
+      control,
+      { op: "sudo", nonce: "n1" },
+      (first) => {
+        firsts.push(first);
+      },
+      "secret",
+    );
+    expect(JSON.parse(received.join(""))).toEqual({ op: "sudo", nonce: "n1", token: "secret" });
+    expect(firsts).toEqual([{ ok: true, link: "https://x/1" }]);
+    expect(answer).toEqual({ ok: true, token: "tok" });
+  });
 
   test("gives the first line to onFirst and returns the second", async () => {
     const control = node(

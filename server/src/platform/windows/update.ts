@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { win32 } from "node:path";
 import { isObject } from "../../shared/requests";
+import { bunRunner } from "../../shared/runner";
 import { VERSION } from "../../shared/version";
 import { SingleRunUpdater, UpdateRefused } from "../../updates";
 import type { ReleaseIo, Updater, UpdateHooks } from "../../updates";
@@ -14,8 +15,11 @@ import {
   UPDATE_EXIT_CODE,
   WIN_ASSET,
   WIN_CLIENT_ASSET,
+  WIN_ELEVATE_ASSET,
   WINSW_EXE,
 } from "./updatefiles";
+import { WinElevateService } from "./WinElevateService";
+import type { ElevateServiceControl } from "./WinElevateUpdate";
 import { WinUpdateRun } from "./WinUpdateRun";
 
 /**
@@ -38,8 +42,10 @@ export {
   UPDATE_EXIT_CODE,
   WIN_ASSET,
   WIN_CLIENT_ASSET,
+  WIN_ELEVATE_ASSET,
   WINSW_EXE,
 };
+export type { ElevateServiceControl };
 
 const VERSION_TIMEOUT_MS = 10_000;
 const PREFIX = "claude-rc-launcher";
@@ -54,6 +60,8 @@ export interface WinUpdateEnv extends Pick<ReleaseIo, "fetch"> {
   dataDir: string;
   /** The client copies on this machine (the same lookup as the version list of `GET /node`). */
   clients(): string[];
+  /** The elevate service of install.ps1 -Sudo, whose helper the update replaces too. */
+  elevate: ElevateServiceControl;
   exists(path: string): boolean;
   readFile(path: string): Uint8Array;
   writeFile(path: string, data: Uint8Array): void;
@@ -136,6 +144,7 @@ export function windowsUpdateEnv(options: { dataDir: string; scheduleExit: () =>
   // windowsDriver builds its own lookup with the same function for `clients` of `GET /node`.
   return {
     clients: windowsClientLookup(),
+    elevate: new WinElevateService(bunRunner, (ms) => Bun.sleep(ms)),
     fetch: globalThis.fetch,
     platform: process.platform,
     arch: process.arch,

@@ -137,14 +137,17 @@ class TwoLineAnswer {
 /**
  * Like `askControl`, for an op that answers with two lines (the `sudo` op). `onFirst` gets the first line when it is
  * `{ok:true}`, for example to print a link. The result is the second line. A refusal in either line is an
- * `ExitError` with the text of the node. Only a Unix socket: the `sudo` op exists on Linux nodes only.
+ * `ExitError` with the text of the node. With a token, `control` is the shared pipe of a Windows node and every line
+ * carries the token. Without one, it is the Unix socket of the instance on a Linux node.
  */
 export async function askControlTwice(
   control: string,
   message: object,
   onFirst: (first: Record<string, unknown>) => void,
+  token?: string,
 ): Promise<Record<string, unknown>> {
   const answer = new TwoLineAnswer(onFirst);
+  if (token !== undefined) return askPipeTwice(control, { ...message, token }, answer);
 
   const socket = await Bun.connect({
     unix: control,
@@ -173,6 +176,32 @@ export async function askControlTwice(
     return await answer.done;
   } finally {
     socket.end();
+  }
+}
+
+/** The two-line answer over the shared pipe of a Windows node. `line` already holds the token. */
+async function askPipeTwice(pipe: string, line: object, answer: TwoLineAnswer): Promise<Record<string, unknown>> {
+  const socket = connect(pipe);
+  const connection = {
+    end: () => {
+      socket.end();
+    },
+  };
+  socket.on("connect", () => socket.write(`${JSON.stringify(line)}\n`));
+  socket.on("data", (chunk: Buffer) => {
+    answer.feed(new Uint8Array(chunk), connection);
+  });
+  socket.on("close", () => {
+    answer.fail(new ExitError("the node closed the connection", 1));
+  });
+  socket.on("error", (error) => {
+    answer.fail(new ExitError(`cannot reach the SSH control pipe ${pipe}: ${error.message}`, 1));
+  });
+
+  try {
+    return await answer.done;
+  } finally {
+    socket.destroy();
   }
 }
 

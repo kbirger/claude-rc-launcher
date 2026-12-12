@@ -1,15 +1,34 @@
 import { SshBroker, serialSync, withSync } from "../../ssh";
 import type { AgentTransport, NodeSsh, SshManagedRoutes, SshNodeOptions } from "../../ssh";
+import { SUDO_SKILL_DIR, SudoBroker } from "../../sudo";
 import type { WindowsSshOptions, WinSshParts } from "./ssh";
 import type { SshClientCheck } from "./sshclient";
 import { ensurePrivateFolder, removeStaleGrantFiles } from "./sshfiles";
 import { WindowsGrantPlatform } from "./WindowsGrantPlatform";
+import type { InstanceAllow } from "./WinSshBridge";
 import { WinSshControl } from "./WinSshControl";
 
 /** How long the result of the client check stays valid for the settings help and for a change of the setting. */
 export const CLIENT_CACHE_MS = 30_000;
 
+/** What a waiting sudo request reads when its instance turns sudo requests off, as on Linux. */
+const SUDO_INSTANCE_OFF = "the instance stopped sudo requests";
+
+const NOTHING: InstanceAllow = { ssh: false, sudo: false };
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+type ListedInstance = Awaited<ReturnType<WindowsSshOptions["instances"]["list"]>>[number];
+
+/** What each instance allows now, by its id. */
+function allowOfEach(list: ListedInstance[]): Map<string, InstanceAllow> {
+  return new Map(
+    list.map((item) => [
+      item.id,
+      { ssh: item.settings?.sshRequests === true, sudo: item.settings?.sudoRequests === true },
+    ]),
+  );
+}
 
 /**
  * The SSH wiring of a Windows node that offers SSH requests. The agent of a grant is a named pipe, the files have
@@ -18,14 +37,17 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
  */
 export class WinSshNode {
   private readonly broker: SshBroker;
+  private readonly sudoBroker: SudoBroker;
   private readonly transports: { control: () => AgentTransport; agent: (grantId: string) => AgentTransport };
   private readonly control: WinSshControl;
-  /** The instances that have a token, so that one that turns the setting off can be reported. */
-  private readonly withToken = new Set<string>();
+  /** The instances that have a token, with what it allows, so that one that turns a kind off can be reported. */
+  private readonly withToken = new Map<string, InstanceAllow>();
   private sidText: string | undefined;
   private cached: { at: number; result: SshClientCheck } | undefined;
   /** Set only after the control pipe is open, so no instance gets an empty pipe name. */
   private pipe = "";
+  /** True once the sudo skill is in the home of the service user. A failure leaves it false, so the next sync tries again. */
+  private sudoSkillDeployed = false;
 
   constructor(
     private readonly options: WindowsSshOptions,
@@ -33,13 +55,16 @@ export class WinSshNode {
     private readonly sshManaged: SshManagedRoutes,
   ) {
     this.broker = new SshBroker({ events: options.events });
+    this.sudoBroker = new SudoBroker({ events: options.events });
     this.transports = parts.transports(() => this.sid());
     this.control = new WinSshControl({
       transport: this.transports.control(),
       targets: () => this.broker.targets(),
       request: (input) => this.broker.request(input),
+      sudo: (input, onLink, signal) => this.sudoBroker.request(input, onLink, signal),
     });
     options.bridge.refusal = () => this.refusal();
+    options.bridge.sudoRefusal = () => this.sudoRefusal();
   }
 
   /** The node as the entry point wants it: the routes, the instances with their sync, and the start and stop. */
@@ -49,6 +74,7 @@ export class WinSshNode {
     return {
       ssh: this.grantOptions(),
       sshManaged: this.sshManaged,
+      sudo: { events: this.options.events, broker: this.sudoBroker },
       sshUsable: async () => this.pipe !== "" && (await this.cachedCheck()).ok,
       instances: withSync(this.options.instances, sync),
       skillsSettled: () => Promise.resolve(),
@@ -77,28 +103,86 @@ export class WinSshNode {
     return result;
   }
 
+  /** The pipe part of the sudo setting gate. The elevate service is the other part (WinElevateStatus.ts). */
+  private sudoRefusal(): Promise<string | undefined> {
+    return Promise.resolve(this.pipe === "" ? "sudo requests are not ready on this node" : undefined);
+  }
+
   private async refusal(): Promise<string | undefined> {
     if (this.pipe === "") return "SSH requests are not ready on this node";
     const result = await this.cachedCheck();
     return result.ok ? undefined : result.reason;
   }
 
-  /** The variables of an instance that has `sshRequests` on: the control pipe and a token. */
-  private issueEnv = (instanceId: string): Record<string, string> => {
-    this.withToken.add(instanceId);
-    return { CLAUDE_RC_SSH_CONTROL: this.pipe, CLAUDE_RC_SSH_TOKEN: this.control.register(instanceId) };
+  /**
+   * The variables of an instance that has `sshRequests` or `sudoRequests` on: the control pipe, a token, and what the
+   * instance may ask for, as the Linux unit has it. The pipe checks the kinds again with the token.
+   */
+  private issueEnv = (instanceId: string, allow: InstanceAllow): Record<string, string> => {
+    this.withToken.set(instanceId, { ...allow });
+    const kinds = [allow.ssh ? "ssh" : "", allow.sudo ? "sudo" : ""].filter(Boolean);
+    return {
+      CLAUDE_RC_SSH_CONTROL: this.pipe,
+      CLAUDE_RC_SSH_TOKEN: this.control.register(instanceId, allow),
+      CLAUDE_RC_CONTROL_ALLOW: kinds.join(","),
+    };
   };
 
-  /** Takes the token of each instance that turned the setting off or is gone, and says so. */
+  /**
+   * Narrows the token of each instance that turned a kind off or is gone, and says so. A token never widens here: an
+   * instance that turns a kind on gets a new token when it starts again.
+   */
   private async reconcile(): Promise<void> {
-    const list = await this.options.instances.list();
-    const wanted = new Set(list.filter((item) => item.settings?.sshRequests === true).map((item) => item.id));
+    const wanted = allowOfEach(await this.options.instances.list());
 
-    for (const id of [...this.withToken]) {
-      if (wanted.has(id)) continue;
+    for (const [id, current] of [...this.withToken]) this.keepOnly(id, current, wanted.get(id) ?? NOTHING);
+
+    if ([...wanted.values()].some((allow) => allow.sudo)) await this.deploySudoSkill();
+  }
+
+  /** Narrows the token of one instance to what it still allows, when that is less than its token allows. */
+  private keepOnly(id: string, current: InstanceAllow, next: InstanceAllow): void {
+    const kept = { ssh: current.ssh && next.ssh, sudo: current.sudo && next.sudo };
+    if (kept.ssh !== current.ssh || kept.sudo !== current.sudo) this.narrow(id, current, kept);
+  }
+
+  /**
+   * The sudo skill goes into the home of the service user, which is the user of every session, once an instance has
+   * sudo requests on. It does not need the SSH client.
+   */
+  private async deploySudoSkill(): Promise<void> {
+    const { cfg } = this.options;
+    if (this.sudoSkillDeployed || cfg.installSkill === false) return;
+
+    try {
+      await this.parts.deploySkill(
+        { home: cfg.serviceHome, path: cfg.servicePath, name: cfg.serviceUser },
+        SUDO_SKILL_DIR,
+      );
+      this.sudoSkillDeployed = true;
+    } catch (error) {
+      this.parts.log(`sudo skill: cannot install: ${messageOf(error)}`);
+    }
+  }
+
+  /** Waiting sudo requests end first, so that their sessions read the reason. Then the token loses the kinds. */
+  private narrow(id: string, current: InstanceAllow, kept: InstanceAllow): void {
+    const { events } = this.options;
+    const sudoOff = current.sudo && !kept.sudo;
+    if (sudoOff) this.sudoBroker.endInstance(id, SUDO_INSTANCE_OFF);
+    this.setToken(id, kept);
+    if (current.ssh && !kept.ssh) events.publish("ssh.instance-off", { instanceId: id });
+    if (sudoOff) events.publish("sudo.instance-off", { instanceId: id });
+  }
+
+  /** Keeps the token of an instance with what it now allows, or forgets it when it allows nothing. */
+  private setToken(id: string, kept: InstanceAllow): void {
+    if (kept.ssh || kept.sudo) {
+      this.withToken.set(id, kept);
+      this.control.update(id, kept);
+    } else {
       this.withToken.delete(id);
       this.control.unregister(id);
-      this.options.events.publish("ssh.instance-off", { instanceId: id });
     }
   }
 

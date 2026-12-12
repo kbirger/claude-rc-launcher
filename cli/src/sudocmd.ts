@@ -2,6 +2,7 @@ import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { ExitError } from "./creds";
 import { askControlTwice } from "./sshcmd";
+import { elevateServiceRunning, runElevatedWindows, windowsHelperPath } from "./winelevate";
 
 /** The helper that builds a request and, with a ticket, runs the approved command as root. */
 export const ELEVATE_HELPER = "/usr/local/libexec/claude-rc-elevate";
@@ -16,7 +17,10 @@ export const SCRIPT_SHELL = "/bin/bash";
 const NO_CONTROL_MESSAGE =
   "this session has no link to its node: the variable CLAUDE_RC_SSH_CONTROL is not set. Turn on sudo requests for the instance and restart it, or run the command in a session of that instance";
 const NOT_SET_UP_MESSAGE = "sudo requests are not set up on this node";
-const LINUX_ONLY_MESSAGE = "claude-rc sudo works only on Linux nodes";
+const OTHER_PLATFORM_MESSAGE = "claude-rc sudo works only on Linux and Windows nodes";
+const NO_SCRIPT_ON_WINDOWS =
+  "--script is not supported on Windows: name the program, for example cmd.exe /c or powershell -NoProfile -Command";
+const NO_RUNAS_ON_WINDOWS = "--runas is not supported on Windows: the command runs as SYSTEM";
 const BAD_REQUEST_MESSAGE = "claude-rc-elevate gave an answer that is not a request";
 const NO_MATCH_MESSAGE = "the ticket does not match this request";
 const noSudoersLine = (user: string) =>
@@ -29,11 +33,13 @@ export interface SudoDeps {
   environ: Record<string, string | undefined>;
   /** The platform of this machine. The default is `process.platform`. */
   platform?: NodeJS.Platform;
+  /** The path of the helper. The default is `ELEVATE_HELPER`, the Linux path. */
+  elevateHelper?: string;
   /** Runs the helper and keeps its output. It rejects when the program cannot start. */
   runHelper: (argv: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
   /**
-   * True when `sudo` lets this user run the helper without a password (`sudo -n -l <helper> run x` exits 0). Without
-   * it, the command would fail only after the owner approved.
+   * On Linux, true when `sudo` lets this user run the helper without a password (`sudo -n -l <helper> run x` exits 0).
+   * On Windows, true when the elevate service runs. Without it, the command would fail only after the owner approved.
    */
   canRunHelper: () => Promise<boolean>;
   /** The name of the account that runs this process. */
@@ -46,6 +52,8 @@ export interface SudoDeps {
   ) => Promise<Record<string, unknown>>;
   /** Runs `sudo` with the arguments, with the input and output of this process. Resolves with its exit code. */
   runSudo: (argv: string[]) => Promise<number>;
+  /** Windows only: runs the ticket through the elevate service with this process's output. Resolves with the exit code. */
+  runElevated?: (token: string) => Promise<number>;
   /** Reads the file of `--script`. It rejects when the file cannot be read. */
   readScript: (path: string) => Promise<Uint8Array>;
   out: (line: string) => void;
@@ -90,6 +98,25 @@ export function processSudoDeps(
     },
     readScript: async (path) => new Uint8Array(await Bun.file(path).arrayBuffer()),
     ...io,
+    ...(process.platform === "win32" ? windowsSudoDeps(environ) : {}),
+  };
+}
+
+/** The calls that differ on a Windows node: the helper path, the service check, the token of the pipe and the run. */
+function windowsSudoDeps(environ: Record<string, string | undefined>): Partial<SudoDeps> {
+  return {
+    elevateHelper: windowsHelperPath(),
+    canRunHelper: elevateServiceRunning,
+    askControl: (control, message, onLink) =>
+      askControlTwice(
+        control,
+        message,
+        (first) => {
+          if (typeof first.link === "string") onLink(first.link);
+        },
+        environ.CLAUDE_RC_SSH_TOKEN,
+      ),
+    runElevated: (token) => runElevatedWindows(token),
   };
 }
 
@@ -178,19 +205,11 @@ function parseSudoArgs(args: string[]): SudoRequest | undefined {
   }
 }
 
-/** Asks the helper for the request of the command. The request is one base64url line, and this user must be allowed to run the helper. */
-async function requestNonce(deps: SudoDeps, request: SudoRequest): Promise<string> {
-  const helper = await deps
-    .runHelper([
-      ELEVATE_HELPER,
-      "request",
-      ...(request.runas === undefined ? [] : ["--runas", request.runas]),
-      "--",
-      ...request.command,
-    ])
-    .catch(() => {
-      throw new ExitError(NOT_SET_UP_MESSAGE, 1);
-    });
+/** Runs the request mode of the helper. Its answer must be one base64url line. */
+async function helperRequest(deps: SudoDeps, args: string[]): Promise<string> {
+  const helper = await deps.runHelper([deps.elevateHelper ?? ELEVATE_HELPER, "request", ...args]).catch(() => {
+    throw new ExitError(NOT_SET_UP_MESSAGE, 1);
+  });
 
   if (helper.code !== 0) {
     const text = helper.stderr.trim();
@@ -200,6 +219,13 @@ async function requestNonce(deps: SudoDeps, request: SudoRequest): Promise<strin
   // Anything but one base64url line is not sent to the node.
   const nonce = helper.stdout.replace(/\n$/, "");
   if (!/^[A-Za-z0-9_-]+$/.test(nonce)) throw new ExitError(BAD_REQUEST_MESSAGE, 1);
+  return nonce;
+}
+
+/** Asks the helper for the request of the command. The request is one base64url line, and this user must be allowed to run the helper. */
+async function requestNonce(deps: SudoDeps, request: SudoRequest): Promise<string> {
+  const runas = request.runas === undefined ? [] : ["--runas", request.runas];
+  const nonce = await helperRequest(deps, [...runas, "--", ...request.command]);
   if (!(await deps.canRunHelper())) throw new ExitError(noSudoersLine(deps.userName()), 1);
   return nonce;
 }
@@ -218,16 +244,39 @@ async function askOwner(deps: SudoDeps, control: string, nonce: string, reason: 
   return answer.token;
 }
 
-/** The steps after the arguments are right: the checks, the request, the approval and the run. */
-async function runSudoRequest(request: SudoRequest, deps: SudoDeps): Promise<number> {
-  if ((deps.platform ?? process.platform) !== "linux") throw new ExitError(LINUX_ONLY_MESSAGE, 1);
-  if (request.script !== undefined) request.command.push(SCRIPT_SHELL, "-c", await scriptText(request.script, deps));
+/** The control socket of the node. Without it, the session has no link to its node. */
+function controlOf(deps: SudoDeps): string {
   const control = deps.environ.CLAUDE_RC_SSH_CONTROL;
   if (!control) throw new ExitError(NO_CONTROL_MESSAGE, 1);
+  return control;
+}
+
+/** The steps after the arguments are right: the checks, the request, the approval and the run. */
+async function runSudoRequest(request: SudoRequest, deps: SudoDeps): Promise<number> {
+  const platform = deps.platform ?? process.platform;
+  if (platform === "win32") return runWindowsRequest(request, deps);
+  if (platform !== "linux") throw new ExitError(OTHER_PLATFORM_MESSAGE, 1);
+  if (request.script !== undefined) request.command.push(SCRIPT_SHELL, "-c", await scriptText(request.script, deps));
+  const control = controlOf(deps);
 
   const nonce = await requestNonce(deps, request);
   const token = await askOwner(deps, control, nonce, request.reason);
   return deps.runSudo(["-n", ELEVATE_HELPER, "run", token]);
+}
+
+/**
+ * The steps on a Windows node. The command runs as SYSTEM in the System32 folder, so `--runas` and `--script` have
+ * no meaning there. The service check comes first: without the service, no request reaches the owner.
+ */
+async function runWindowsRequest(request: SudoRequest, deps: SudoDeps): Promise<number> {
+  if (request.script !== undefined) throw new ExitError(NO_SCRIPT_ON_WINDOWS, 2);
+  if (request.runas !== undefined) throw new ExitError(NO_RUNAS_ON_WINDOWS, 2);
+  const control = controlOf(deps);
+  if (!deps.runElevated || !(await deps.canRunHelper())) throw new ExitError(NOT_SET_UP_MESSAGE, 1);
+
+  const nonce = await helperRequest(deps, ["--", ...request.command]);
+  const token = await askOwner(deps, control, nonce, request.reason);
+  return deps.runElevated(token);
 }
 
 /** Asks the owner to approve one command, waits, then runs it as root. Returns the exit code of the process. */

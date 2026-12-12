@@ -28,7 +28,9 @@ The node agent holds no key. A root user on a separate node can use the socket d
 
 This guarantee does not hold on the own host of the hub (the host `local`). Sessions there run with the trust of the hub. A root session on that host can read the memory of the hub during a grant, and so the open key and the unlock. It can also read `keys.json` and `hub-key.pem`. When you allow requests from instances of `local`, you give up the "cannot copy" guarantee for root sessions there.
 
-A grant has one of three states: `pending`, `active` and `ended`. A grant ends with one of these reasons: `expired`, `revoked`, `denied`, `node-lost`, `target-disabled` and `hub-restart`. The hub writes one audit line for each step.
+A grant has one of three states: `pending`, `active` and `ended`. A grant ends with one of these reasons: `expired`, `revoked`, `denied`, `node-lost`, `target-disabled` and `hub-restart`. A maintenance grant ends with `done` after its one run. The hub writes one audit line for each step.
+
+Read [Architecture](#architecture) for diagrams of the parts and of one grant.
 
 A grant lasts 60 minutes by default and 480 minutes at most. When you approve, you can change the time. A test grant lasts 1 minute. A grant cannot be extended. These limits are fixed in the code. No configuration key changes them.
 
@@ -52,7 +54,7 @@ A passkey is tied to the host name of the hub. If the name of the hub changes, t
 
 ### Node setup
 
-A node needs the OpenSSH client program `ssh`. It also needs the folder `/run/claude-rc-ssh`, which the node makes itself. A node holds sockets there. Each instance has a folder of its own with mode 700.
+A Linux node needs the OpenSSH client program `ssh`. It also needs the folder `/run/claude-rc-ssh`, which the node makes itself. A node holds sockets there. Each instance has a folder of its own with mode 700. A Windows node uses named pipes instead. Read [SSH requests on a Windows node](#ssh-requests-on-a-windows-node).
 
 1. Open the SSH access page. The Nodes part lists every host.
 2. Turn on the switch of the node.
@@ -342,7 +344,7 @@ No instance can request access by default. Open the More menu of the instance ca
 
 A session of the instance can then run `claude-rc ssh`. It sees only the `ready` targets that list its node. A `draft` target is not in the list, and a request for it fails. For each target, it sees the id, the account and the address. It never sees a key.
 
-The node finds the instance from the systemd unit of the calling process. A root session can fake this. So the approval screen shows the instance name as a claim and not as proof.
+The node knows the instance from the channel that the session uses. On Linux, each instance has its own control socket in a folder that only the instance user can open. On Windows, each instance has its own token. A root session on Linux, or any session on Windows, can use the channel of another instance. So the approval screen shows the instance name as a claim and not as proof.
 
 ### The ssh-access skill
 
@@ -352,7 +354,7 @@ The skill tells the session to list the targets first. Then it asks for one targ
 
 The node writes the skill to `~/.claude/skills/ssh-access/SKILL.md`. The home is the home of the user that the instances run as. This is the `instance.service_user` of the node, and the user of each instance that runs as another user. The hub does the same for the instances of its own host.
 
-The node installs the skill at each start. Every update and every restart of the node refreshes it. A change to the instances also installs it for a new user. A node on Windows does nothing.
+The node installs the skill at each start. Every update and every restart of the node refreshes it. A change to the instances also installs it for a new user. A Windows node writes the skill once at start, into the home of the service user. It writes the skill only when the OpenSSH client check passes.
 
 The file has a managed line right after the frontmatter. The line holds a hash of the rest of the file. The node uses this line to decide what to do:
 
@@ -704,6 +706,135 @@ Do these checks once after you install a provisioner on a Linux target:
 7. Change the source address of `local`. Check that the card shows the repair command. Run it, and check that maintenance works again.
 8. Retire the target from the phone. Check that both lines are gone. Check that `~/.claude-rc` holds no file of this target.
 
+## Architecture
+
+This section shows the parts of SSH delegation and how one grant moves between them. The diagrams use Mermaid. GitHub renders them.
+
+### Parts
+
+The hub holds every key. A node holds no key. It gives each session a control channel and, during a grant, an agent. An agent is a socket that the `ssh` program asks for signatures. The node sends each of these asks to the hub. The hub talks to a node with requests that it signs with `hub-key.pem`, as for every other node route. The node talks to the hub through its event stream, `GET /api/events`.
+
+```mermaid
+flowchart TB
+  subgraph Node["Node"]
+    S["Session: claude-rc ssh, then ssh -F"]
+    C["Control channel, one for each instance"]
+    G["Agent of the grant, holds no key"]
+    N["Node service"]
+  end
+  subgraph Hub["Hub"]
+    H["SSH service"]
+    K[("keys.json: locked keys")]
+    O["Open key, in memory for the grant"]
+  end
+  P["Owner: Access requests page"]
+  T["Target"]
+
+  S -- "targets, request" --> C --> N
+  S -. "sign request" .-> G --> N
+  N -- "ssh.request and ssh.sign events on GET /api/events" --> H
+  H -- "POST /api/ssh/grants, POST /api/ssh/sign-result, DELETE /api/ssh/grants/:id" --> N
+  P -- "approve, then unlock with passkey or passphrase" --> H
+  K -. "unlock" .-> O
+  S -- "SSH connection" --> T
+```
+
+On the own host of the hub (the host `local`), the same node routes run inside the hub process, with no network between them.
+
+### One grant
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant S as Session
+  participant N as Node
+  participant H as Hub
+  participant P as Owner
+  participant T as Target
+  S->>N: claude-rc ssh request <target>, on the control channel
+  N->>H: ssh.request event
+  H->>H: Check that the node is on and the target is ready
+  H-->>P: Push message, and the request on Access requests
+  P->>H: Approve, with the minutes and the passkey or passphrase
+  H->>H: Open the key of the target, keep it in memory
+  H->>N: POST /api/ssh/grants: public key, address, host key, end time
+  N->>N: Start the agent, write the ssh configuration file, known_hosts and public key
+  N-->>S: approved, and the line ssh -F <config> <target>
+  S->>T: ssh -F <config> <target>
+  loop Each signature
+    S->>N: Sign request on the agent
+    N->>H: ssh.sign event
+    H->>H: Check that the grant is active, the node and the key
+    H->>N: POST /api/ssh/sign-result
+    N-->>S: Signature
+  end
+  S->>T: Login with the signature
+  Note over H: End time, revoke, node lost or hub stop
+  H->>H: Destroy the open key
+  H->>N: DELETE /api/ssh/grants/:id
+  N->>N: Stop the agent, delete the grant files
+```
+
+These points belong to the diagram:
+
+- A request waits for an answer for at most 10 minutes. Then the command fails with `no answer from the hub`.
+- In step 6, a wrong passkey or passphrase answers 403, and the request stays pending.
+- The node waits 10 seconds for each signature. The hub signs only with the key of the grant, and only for the node of the grant.
+- The ssh configuration file of the grant sets `IdentityAgent`, `IdentitiesOnly yes`, `StrictHostKeyChecking yes` and `ControlMaster no`. The host key comes from the target record, so a session cannot accept a new host key.
+- An open SSH connection stays open after the end of the grant. Only new signatures stop.
+- If the node stream is lost, the hub ends the active grants of that node with `node-lost`. If the instance turns off its SSH requests, the hub ends its grants with `revoked`.
+
+### How a key is locked
+
+The hub makes one Ed25519 key for each target. It keeps two locked copies of the key in `<state_dir>/ssh/keys.json`. One opens with your unlock. The other opens with the recovery code.
+
+```mermaid
+flowchart TD
+  PK["Passkey: PRF output"] -- "HKDF-SHA256" --> W["Wrap key, own salt for each target"]
+  PP["Passphrase"] -- "scrypt" --> W
+  W -- "AES-256-GCM" --> KEY["Ed25519 key of the target"]
+  RC["Recovery code: X25519 private key"] -- "ECDH, HKDF, AES-256-GCM" --> KEY
+  PUB["Public half of the recovery key, kept on the hub"] -. "seals the second copy of each new key" .-> KEY
+```
+
+The hub keeps only the public half of the recovery key. So it can lock the second copy of a new key without any secret. The recovery code itself is never on the hub.
+
+### A maintenance grant
+
+A maintenance grant uses the provisioner key of a target. The hub runs it itself. No node and no session takes part.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Admin
+  participant H as Hub
+  participant T as Target
+  A->>H: Start an action: change the nodes, reinstall the key line or retire
+  A->>H: Approve, and unlock the provisioner key
+  H->>T: ssh -T with the provisioner key, 15 seconds at most
+  T->>T: sshd runs only the provisioner script, from the command= option of the key line
+  T-->>H: The result of the script
+  H->>H: Destroy the open key, end the grant with done
+```
+
+The provisioner line in `authorized_keys` has `from=`, `restrict` and `command=` options. So the key can run only the script, only from the source address of the hub. The script can switch the main key line on and off, set its source addresses, and remove both lines. The hub host needs an `ssh` program for this.
+
+### Linux node and Windows node
+
+The hub runs only on Linux. A node can run on Linux or Windows. The flow is the same on both. These parts differ:
+
+| Part | Linux node | Windows node |
+|---|---|---|
+| Control channel | One Unix socket for each instance, `/run/claude-rc-ssh/<instance>/control.sock`. The folder has mode 700 and belongs to the instance user. | One named pipe for the node, `\\.\pipe\claude-rc-control-<hex>`. Each instance has its own token in `CLAUDE_RC_SSH_TOKEN`. |
+| How the node knows the instance | The socket that the session opened | The token that the session sends |
+| Agent of a grant | A Unix socket in the folder of the instance | A named pipe, `\\.\pipe\claude-rc-agent-<hex>`. Only SYSTEM and the service user can open it. |
+| Grant files | In `/run/claude-rc-ssh/<instance>/` | In the `ssh` folder of the data folder of the node. Only SYSTEM, Administrators and the service user can open it. |
+| SSH client | Any `ssh` on the path | Windows OpenSSH 9.0 or newer. The node checks it at start and before each grant. |
+| The `ssh-access` skill | Written at each start and after each change of the instances | Written once at start, when the client check passes |
+| As a managed target | The node runs the install script as the target account and checks that sshd reads the key file | The node runs a PowerShell install script. It does not check the sshd configuration. |
+
+SSH requests on a Windows node are built and have tests, but nobody tried them on a real Windows machine yet. Read [Known open checks](#known-open-checks).
+
 ## What it does not do
 
 - It cannot make a router read-only. A grant gives the full power of the account on the target.
@@ -751,7 +882,7 @@ A Windows node can host sessions that ask for access. The steps are the same as 
 - The key on Asuswrt-Merlin was not tested across a reboot.
 - The router version of the provisioner script was not tested on a real router. Read [The router version](#the-router-version).
 - The provisioner was not tested with a real `claude` session and a real phone. The hand checks above are open.
-- The Windows install script was checked for syntax. It was not run on a real Windows machine.
+- The Windows install script ran on one real Windows machine, for the node and for sudo approval. SSH requests were not tried on that machine.
 - SSH requests on a Windows node were not tested with the real service account or with a second Windows user.
 - The Windows install steps that add the OpenSSH client were not run on a machine that lacked it.
 - The passkey flow was proven on one phone.

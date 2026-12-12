@@ -316,6 +316,40 @@ Then pair the node with the hub as in [Add a node](cli.md#add-a-node): `claude-r
   it ignores backslash entries because `claude` does too.
 - The service and update logs are in `C:\ProgramData\claude-rc-launcher\logs`.
 
+### Sudo approval on Windows
+
+Sudo approval lets a session run one command as `SYSTEM` after the owner approves that exact command on the phone. Read [Run one command as root](cli.md#run-one-command-as-root) for the `claude-rc sudo` command and [Sudo approval](security.md#sudo-approval) for the guarantee and the limits. The authentik setup on the hub prints the issuer, the client id and the key fingerprint. Give them to the installer with `-Sudo`, in an elevated PowerShell:
+
+```powershell
+.\install.ps1 -Sudo -SudoIssuer https://auth.example.com/application/o/claude-rc-sudo/ -SudoClientId <client id> -SudoApprover alex -SudoKeyFingerprint <hex>
+```
+
+`| iex` cannot take these parameters. Use the script block form:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/kbirger/claude-rc-launcher/releases/latest/download/install.ps1))) -Sudo -SudoIssuer https://auth.example.com/application/o/claude-rc-sudo/ -SudoClientId <client id> -SudoApprover alex -SudoKeyFingerprint <hex>
+```
+
+- `-SudoApprover` names an authentik user who can approve. Give more users with commas: `-SudoApprover alex,sam`.
+- `-SudoNodeName` sets the node name. The default is the computer name. A ticket works only on the node that it names.
+- The session account is the account of the service (`-Account`). The installer writes its name in the spelling that Windows gives it, with its SID.
+- The installer gets the public key from the issuer over https, with the same rules as `elevate install` on Linux. The `issuer` of the discovery document must equal `-SudoIssuer` exactly. The `jwks_uri` must be on the same host. The key set must hold exactly one EC P-256 signing key. `-SudoKeyFile <path>` takes the key from a file instead.
+- The installer prints `sudo key fingerprint: <hex>`. With `-SudoKeyFingerprint`, it compares the two and stops if they differ. Without it, it asks you to confirm. It does both before it changes anything.
+- A release zip that has no `-Sudo` option stops the install with `A sudo install needs a newer release`.
+- `-Sudo` cannot be used with `-ClientOnly`.
+
+The installer writes these parts:
+
+- `bin\claude-rc-elevate.exe` is the helper. It is a small Go program. Only `SYSTEM` and Administrators can write `bin`, and the service account cannot change it.
+- `C:\ProgramData\claude-rc-elevate\elevate.json` holds the node name, the issuer, the client id, the public key, the approvers, the session account and the fixed `PATH`. It holds no secret. The folder and the file belong to Administrators. `SYSTEM` and Administrators have full control. The session account can read the folder and the file, and nothing more.
+- `C:\ProgramData\claude-rc-elevate\used\` holds the list of used tickets. Only `SYSTEM` and Administrators can open it.
+- The service `claude-rc-elevate` runs the helper as `LocalSystem` and starts with Windows. It listens on the named pipe `\\.\pipe\claude-rc-elevate`.
+- The event source `claude-rc-elevate` in the Application log. The helper writes one audit record for each command there, and it refuses to run a command when it cannot write the record.
+
+The fixed `PATH` holds the folders of the machine `PATH` that the helper accepts. The helper refuses a folder if an account other than `SYSTEM`, Administrators or TrustedInstaller can write it or a folder above it. The installer prints each folder that it skips and the reason. If no folder is left, it stops.
+
+The installer can run again. It replaces the helper only when the file changed, and it writes `elevate.json` only when the text changed. If the service does not start, the installer prints a warning. The reason is in the Application event log, source `claude-rc-elevate`.
+
 ### Updating
 
 `claude-rc update --all-nodes` updates a Windows node like any other. Run it from a Linux or macOS
@@ -330,7 +364,18 @@ gives it Modify rights there. The service already runs as that account, so this 
 
 If the service account cannot write the client folder, the node leaves the client as it was. The update report shows
 that client as failed and says to update it by hand. Run `install.ps1 -ClientOnly` in an elevated PowerShell. This
-failure does not stop the update of the service. Until you update that client by hand,
+failure does not stop the update of the service.
+
+On a node with the elevate service (`install.ps1 -Sudo`), the update also replaces the sudo helper, after the clients
+and before the node binary. It downloads `claude-rc-elevate.exe`, checks it against `SHA256SUMS`, and runs the new
+file with `version`. Then it stops the elevate service, renames the old helper to `claude-rc-elevate.exe.prev`, puts
+the new one in place and starts the service. If the new helper does not start, the old one goes back and starts again.
+Stopping the service ends a command that runs at that moment. If the helper cannot be replaced, for example because
+the service account is not an administrator, the old helper stays and runs, and the node binary is still updated. The
+update record on the hub then has the warning `sudo helper: ... Update the sudo helper by hand: run install.ps1 -Sudo
+in an elevated PowerShell`, and `claude-rc update --all-nodes` shows the row as failed and exits with code 1.
+
+Until you update a failed client by hand,
 `claude-rc update --all-nodes` exits with code 1 for that Windows host. The
 `claude-rc update` command still does not run on Windows. See [Command-line client](cli.md).
 
@@ -340,6 +385,10 @@ failure does not stop the update of the service. Until you update that client by
 files, the registry value `HKLM\SOFTWARE\claude-rc`, the config and the certificate, and it prints what it kept. The
 password of the account and the recovery actions are set when the service is registered. To change them, uninstall and
 run the script again.
+
+`-Uninstall` also removes the elevate service, its event source, `bin\claude-rc-elevate.exe` and `elevate.json`. It
+keeps `C:\ProgramData\claude-rc-elevate\used\`, because that list stops a new install from running a used ticket again.
+Delete the folder by hand if you want it gone.
 
 ## Print the version
 

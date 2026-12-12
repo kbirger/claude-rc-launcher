@@ -108,6 +108,28 @@ function make(over: Partial<WinInstanceOptions> = {}, deps: Partial<WinDeps> = {
 
 const flush = () => new Promise<void>((item) => setTimeout(item, 0));
 
+/**
+ * taskkill /T as it fails on a real node: the process ends, but a child that ended on its own makes taskkill report an
+ * error.
+ */
+const endsThenFails = (pid: number): Promise<void> => {
+  killed.push(pid);
+  procs.find((fakeProc) => fakeProc.pid === pid)?.exit(1);
+  return Promise.reject(
+    new Error(
+      `ERROR: The process with PID ${pid + 1000} (child process of PID ${pid}) could not be terminated. Reason: There is no running instance of the task.`,
+    ),
+  );
+};
+
+/** Ends the grace wait after a taskkill error, for a process that does not end. */
+const endGrace = async () => {
+  for (let tries = 0; sleeps.length === 0 && tries < 50; tries++) await flush();
+  sleeps.splice(0).forEach((callback) => {
+    callback();
+  });
+};
+
 const status = async (promise: Promise<unknown>) => {
   try {
     await promise;
@@ -184,7 +206,17 @@ describe("start", () => {
     await make().start({ path: P1, name: "mine" });
     expect(JSON.parse(await readFile(stateFile(), "utf8"))).toEqual({
       version: 1,
-      instances: [{ id: instanceId(P1), path: P1, name: "mine", createSession: true, spawnMode: "same-dir" }],
+      instances: [
+        {
+          id: instanceId(P1),
+          path: P1,
+          name: "mine",
+          createSession: true,
+          spawnMode: "same-dir",
+          sshRequests: false,
+          sudoRequests: false,
+        },
+      ],
     });
   });
 
@@ -344,11 +376,21 @@ describe("stop", () => {
     expect(await status(winInstances.stop("../etc"))).toBe(404);
   });
 
+  test("a taskkill error from a child that ended on its own still stops the instance", async () => {
+    const winInstances = make({}, { killTree: endsThenFails });
+    await winInstances.start({ path: P1 });
+    expect(await status(winInstances.stop(instanceId(P1)))).toBe("ok");
+    expect(await winInstances.list()).toEqual([]);
+    expect(procs).toHaveLength(1);
+  });
+
   test("when the process cannot be ended, it is 500 and the instance stays and keeps running", async () => {
     const winInstances = make();
     await winInstances.start({ path: P1 });
     killError = new Error("access denied");
-    expect(await status(winInstances.stop(instanceId(P1)))).toBe(500);
+    const stop = status(winInstances.stop(instanceId(P1)));
+    await endGrace();
+    expect(await stop).toBe(500);
     expect(await winInstances.list()).toHaveLength(1);
     killError = null;
     procs[0].exit(1);
@@ -780,6 +822,8 @@ describe("instance settings", () => {
       name: "one",
       createSession: false,
       spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
     });
     expect((await winInstances.list())[0].settings).toEqual({
       createSession: false,
@@ -841,6 +885,8 @@ describe("instance settings", () => {
       name: "one",
       createSession: false,
       spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
     });
   });
 
@@ -869,6 +915,28 @@ describe("instance settings", () => {
       sshRequests: false,
       sudoRequests: false,
     });
+  });
+
+  test("SSH and sudo requests are saved and come back when the node starts again", async () => {
+    const allows: unknown[] = [];
+    const control = {
+      sshEnv: (_id: string, allow: unknown) => {
+        allows.push(allow);
+        return { CLAUDE_RC_SSH_TOKEN: "t" };
+      },
+      sshRefusal: () => Promise.resolve(undefined),
+      sudoGate: { refusal: () => Promise.resolve(undefined) },
+    };
+    const first = make(control);
+    await first.start({ path: P1, settings: { sshRequests: true, sudoRequests: true } });
+    expect(await fileRecord()).toMatchObject({ sshRequests: true, sudoRequests: true });
+
+    allows.length = 0;
+    const again = make(control);
+    await again.restore();
+    await flush();
+    expect((await again.list())[0].settings).toMatchObject({ sshRequests: true, sudoRequests: true });
+    expect(allows).toEqual([{ ssh: true, sudo: true }]);
   });
 
   test("update kills the tree once, starts the new settings at once and keeps them when the server stays up", async () => {
@@ -935,6 +1003,8 @@ describe("instance settings", () => {
       name: "one",
       createSession: true,
       spawnMode: "same-dir",
+      sshRequests: false,
+      sudoRequests: false,
     });
     const now = (await winInstances.list())[0];
     expect(now.settings).toEqual({
@@ -1050,22 +1120,75 @@ describe("instance settings", () => {
     expect(refused.status).toBe(400);
     expect(refused.message).toBe("SSH requests are not turned on for this node");
     expect(killed).toEqual([]);
-    // Sudo requests are refused too, and a Windows node never turns a sudo socket on.
+    // A node with no sudo gate refuses sudo requests too.
     expect(await status(winInstances.start({ path: P1, settings: { sudoRequests: true } }))).toBe(400);
     const sudoRefused = await rejectionOf(winInstances.update(inst.id, { sudoRequests: true }), HttpError);
     expect(sudoRefused.status).toBe(400);
-    expect(sudoRefused.message).toBe("sudo requests need a Linux node");
+    expect(sudoRefused.message).toBe("sudo requests are not turned on for this node");
     // A false value is no change and works.
     expect(await status(settle(winInstances.update(inst.id, { sshRequests: false, sudoRequests: false })))).toBe("ok");
   });
 
+  test("sudo requests are refused with the text of the gate, on start and on update", async () => {
+    const reason = "sudo requests need the claude-rc-elevate service; install it with install.ps1 -Sudo";
+    const winInstances = make({
+      sshEnv: () => ({ CLAUDE_RC_SSH_TOKEN: "t" }),
+      sudoGate: { refusal: () => Promise.resolve(reason) },
+    });
+    const started = await rejectionOf(winInstances.start({ path: P1, settings: { sudoRequests: true } }), HttpError);
+    expect(started.status).toBe(400);
+    expect(started.message).toBe(reason);
+    expect(procs.length).toBe(0);
+    const inst = await winInstances.start({ path: P1 });
+    const updated = await rejectionOf(winInstances.update(inst.id, { sudoRequests: true }), HttpError);
+    expect(updated.message).toBe(reason);
+  });
+
+  test("when the gate agrees, a sudo-only instance starts with a token that allows sudo only", async () => {
+    const allows: unknown[] = [];
+    const seen: (Record<string, string> | undefined)[] = [];
+    const winInstances = make(
+      {
+        sshEnv: (id, allow) => {
+          allows.push(allow);
+          return { CLAUDE_RC_SSH_TOKEN: `${id}-tok` };
+        },
+        sudoGate: { refusal: () => Promise.resolve(undefined) },
+      },
+      {
+        spawn: (cmd, args, item) => {
+          seen.push(item.env);
+          const fakeProc: FakeProc = {
+            pid: nextPid++,
+            exited: new Promise<number>(() => {}),
+            cmd,
+            args,
+            cwd: item.cwd,
+            logFile: item.logFile,
+            exit: () => {},
+          };
+          procs.push(fakeProc);
+          return fakeProc;
+        },
+      },
+    );
+    const inst = await winInstances.start({ path: P1, settings: { sudoRequests: true } });
+    expect(inst.settings?.sudoRequests).toBe(true);
+    expect(allows).toEqual([{ ssh: false, sudo: true }]);
+    expect(seen[0]).toEqual({ CLAUDE_RC_SSH_TOKEN: `${inst.id}-tok` });
+  });
+
   test("with an SSH link the setting works and each start gets the variables of the instance", async () => {
     const seen: (Record<string, string> | undefined)[] = [];
+    const allows: unknown[] = [];
     let tokenNumber = 0;
     const refusal: { text?: string } = {};
     const winInstances = make(
       {
-        sshEnv: (id) => ({ CLAUDE_RC_SSH_CONTROL: "PIPE", CLAUDE_RC_SSH_TOKEN: `${id}-${++tokenNumber}` }),
+        sshEnv: (id, allow) => {
+          allows.push(allow);
+          return { CLAUDE_RC_SSH_CONTROL: "PIPE", CLAUDE_RC_SSH_TOKEN: `${id}-${++tokenNumber}` };
+        },
         sshRefusal: () => Promise.resolve(refusal.text),
       },
       {
@@ -1093,6 +1216,8 @@ describe("instance settings", () => {
     );
     const inst = await winInstances.start({ path: P1, settings: { sshRequests: true } });
     expect(seen[0]).toEqual({ CLAUDE_RC_SSH_CONTROL: "PIPE", CLAUDE_RC_SSH_TOKEN: `${inst.id}-1` });
+    // The token says what the instance may ask for.
+    expect(allows[0]).toEqual({ ssh: true, sudo: false });
     await winInstances.restart(inst.id);
     expect(seen.at(-1)?.CLAUDE_RC_SSH_TOKEN).toBe(`${inst.id}-2`);
     // An instance without the setting gets no variables.
@@ -1118,11 +1243,22 @@ describe("instance settings", () => {
     expect(await status(settle(winInstances.update(inst.id, { createSession: false })))).toBe("ok");
   });
 
+  test("a taskkill error from a child that ended on its own does not undo the change", async () => {
+    const winInstances = make({}, { killTree: endsThenFails });
+    const inst = await winInstances.start({ path: P1 });
+    const updateResult = await settle(winInstances.update(inst.id, { createSession: false }));
+    expect(updateResult.instance.settings?.createSession).toBe(false);
+    expect((await fileRecord()).createSession).toBe(false);
+    expect(procs).toHaveLength(2);
+  });
+
   test("when the old process cannot be ended, the old record comes back and it is 409 settings_failed", async () => {
     const winInstances = make();
     const inst = await winInstances.start({ path: P1 });
     killError = new Error("access denied");
-    const err = await errOf(settle(winInstances.update(inst.id, { createSession: false })));
+    const update = winInstances.update(inst.id, { createSession: false });
+    await endGrace();
+    const err = await errOf(settle(update));
     expect(err.status).toBe(409);
     expect(err.extra).toMatchObject({ code: "settings_failed" });
     expect(err.message).toContain("access denied");
@@ -1134,6 +1270,7 @@ describe("instance settings", () => {
       sudoRequests: false,
     });
     expect(procs).toHaveLength(1); // the old process runs on
+    expect(sleeps).toHaveLength(0); // the grace wait ended
     killError = null;
     expect(await status(settle(winInstances.update(inst.id, { createSession: false })))).toBe("ok");
   });
@@ -1219,7 +1356,9 @@ describe("instance settings", () => {
     expect(await status(winInstances.restart("0".repeat(12)))).toBe(404);
     const inst = await winInstances.start({ path: P1 });
     killError = new Error("access denied");
-    expect(await status(winInstances.restart(inst.id))).toBe(500);
+    const restart = status(winInstances.restart(inst.id));
+    await endGrace();
+    expect(await restart).toBe(500);
     killError = null;
     await winInstances.restart(inst.id);
     expect(procs).toHaveLength(2);

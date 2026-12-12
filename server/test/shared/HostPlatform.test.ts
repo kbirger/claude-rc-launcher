@@ -33,6 +33,13 @@ test("win32 has no file modes and no procfs", () => {
   expect(host.sshHostKeyFile).toBe("C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub");
 });
 
+test("sudo requests work on linux and win32 nodes, not on darwin", () => {
+  expect(HostPlatform.of("linux").sudoRequests).toBe(true);
+  expect(HostPlatform.of("win32").sudoRequests).toBe(true);
+  expect(HostPlatform.of("darwin").sudoRequests).toBe(false);
+  expect(HostPlatform.of("win32").with({ procfs: false }).sudoRequests).toBe(true);
+});
+
 test("darwin keeps file modes and has no procfs", () => {
   const host = HostPlatform.of("darwin");
   expect([host.fileModes, host.procfs, host.fdPath, host.managedSettingsPath]).toEqual([

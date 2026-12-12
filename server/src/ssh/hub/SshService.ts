@@ -317,7 +317,7 @@ export class SshService {
 
     try {
       const reply = await this.nodeCall(hostId, "POST", "/reset");
-      // A Windows node answers 501 to the grant routes: it has nothing to reset.
+      // A Windows node with SSH turned off answers 501 to the grant routes: it has nothing to reset.
       if (reply.status === 501) return;
       if (!isOk(reply.status)) throw new Error(errorText(reply.body, reply.status));
       await this.pushTargets(hostId);

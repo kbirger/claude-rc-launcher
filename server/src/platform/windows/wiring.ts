@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { bunRunner, run, runAsync } from "../../shared/runner";
 import { GrantAgent, SSH_SKILL, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
 import type { GrantAgentFactory, NodeSshOptions, SkillUser } from "../../ssh";
+import { SUDO_SKILL_DIR, sudoSkill } from "../../sudo";
 import { windowsClientLookup } from "./clients";
 import { readCommandLine } from "./commandline";
 import { definitionStatus } from "./definition";
@@ -35,7 +36,10 @@ const errorLog = (line: string): void => {
 /** The deployer of the skill when the caller gives none. */
 function skillDeployer(options: NodeSshOptions, log: (line: string) => void) {
   const skillText = options.skillContent ?? (() => SSH_SKILL);
-  return (user: SkillUser) => ensureSkill(user, { run: bunRunner, log, content: skillText() });
+  return (user: SkillUser, dir?: string) =>
+    dir === SUDO_SKILL_DIR
+      ? ensureSkill(user, { run: bunRunner, log, content: sudoSkill("windows"), dir })
+      : ensureSkill(user, { run: bunRunner, log, content: skillText() });
 }
 
 /** The parts of this machine for the SSH wiring. A value in `options` wins. Creating them touches nothing. */

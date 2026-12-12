@@ -19,6 +19,17 @@ const MAX_LINE = 16 * 1024;
 const MAX_PENDING = 4;
 /** A new connection must send a valid line in this time. */
 const FIRST_LINE_MS = 5000;
+/** The helper's limit of 5632 bytes is 7510 characters in base64url. The helper checks the exact size. */
+const MAX_NONCE = 7600;
+
+const SSH_OFF = { ok: false, error: "SSH requests are off for this instance" };
+const SUDO_OFF = { ok: false, error: "sudo requests are off for this instance" };
+
+/** Which kinds of request an instance may send. */
+export interface ControlAllow {
+  ssh: boolean;
+  sudo: boolean;
+}
 
 export interface WinSshControlOptions {
   transport: AgentTransport;
@@ -29,6 +40,15 @@ export interface WinSshControlOptions {
     minutes?: number;
     reason?: string;
   }) => Promise<AccessResult>;
+  /**
+   * A sudo request. `onLink` gets the sign-in link when the hub sends it. `signal` aborts when the client of the pipe
+   * goes away before the answer. Without it, every sudo line gets the sudo-off error.
+   */
+  sudo?: (
+    input: { instanceId: string; nonce: string; reason?: string },
+    onLink: (url: string) => void,
+    signal: AbortSignal,
+  ) => Promise<{ token: string }>;
 }
 
 interface State {
@@ -38,9 +58,24 @@ interface State {
   buffer: string;
   chain: Promise<void>;
   closed: boolean;
+  /** Aborts when the client goes away. A waiting sudo request ends then. */
+  abort: AbortController;
 }
 
-type Handler = (instanceId: string, message: Record<string, unknown>) => Promise<Record<string, unknown>>;
+/** The instance of a token and what it may ask for. */
+interface Caller {
+  instanceId: string;
+  allow: ControlAllow;
+}
+
+/** What a handler can do besides its answer: write a line before it, end the connection after it, notice a disconnect. */
+interface Reply {
+  write: (line: Record<string, unknown>) => void;
+  endAfterAnswer: () => void;
+  signal: AbortSignal;
+}
+
+type Handler = (caller: Caller, message: Record<string, unknown>, reply: Reply) => Promise<Record<string, unknown>>;
 
 const same = (left: string, right: string): boolean => {
   const first = Buffer.from(left);
@@ -65,9 +100,20 @@ function requestFields(
   return { targetId, ...(minutes === undefined ? {} : { minutes }), ...(reason === undefined ? {} : { reason }) };
 }
 
+/** The fields of a `sudo` line that the broker takes, or the reason that the line is wrong. */
+function sudoFields(message: Record<string, unknown>): { nonce: string; reason?: string } | string {
+  const { nonce, reason } = message;
+  if (typeof nonce !== "string" || nonce === "") return "nonce is required";
+  if (nonce.length > MAX_NONCE) return "request is too long";
+  if (!isOptionalText(reason)) return "reason must be text";
+  return { nonce, ...(reason === undefined ? {} : { reason }) };
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 export class WinSshControl {
   private readonly options: WinSshControlOptions;
-  private readonly tokens = new Map<string, string>();
+  private readonly tokens = new Map<string, Caller>();
   private stopListener: (() => Promise<void>) | undefined;
   private pipe = "";
 
@@ -96,23 +142,28 @@ export class WinSshControl {
     return this.pipe;
   }
 
-  /** Makes a new token for an instance and forgets an older one of that instance. */
-  register(instanceId: string): string {
+  /** Makes a new token for an instance, with what it may ask for, and forgets an older one of that instance. */
+  register(instanceId: string, allow: ControlAllow): string {
     this.unregister(instanceId);
     const token = randomBytes(24).toString("hex");
-    this.tokens.set(token, instanceId);
+    this.tokens.set(token, { instanceId, allow: { ...allow } });
     return token;
   }
 
-  unregister(instanceId: string): void {
-    for (const [token, id] of this.tokens) if (id === instanceId) this.tokens.delete(token);
+  /** Sets what the token of an instance may ask for from now on. The instance keeps its token. */
+  update(instanceId: string, allow: ControlAllow): void {
+    for (const caller of this.tokens.values()) if (caller.instanceId === instanceId) caller.allow = { ...allow };
   }
 
-  /** The instance of a token, or undefined. The compare takes the same time for any wrong token of the same length. */
-  private lookup(token: unknown): string | undefined {
+  unregister(instanceId: string): void {
+    for (const [token, caller] of this.tokens) if (caller.instanceId === instanceId) this.tokens.delete(token);
+  }
+
+  /** The caller of a token, or undefined. The compare takes the same time for any wrong token of the same length. */
+  private lookup(token: unknown): Caller | undefined {
     if (typeof token !== "string") return undefined;
-    let found: string | undefined;
-    for (const [known, id] of this.tokens) if (same(known, token)) found = id;
+    let found: Caller | undefined;
+    for (const [known, caller] of this.tokens) if (same(known, token)) found = caller;
     return found;
   }
 
@@ -124,12 +175,14 @@ export class WinSshControl {
       buffer: "",
       chain: Promise.resolve(),
       closed: false,
+      abort: new AbortController(),
     };
 
     const refuse = () => {
       clearTimeout(state.timer);
       state.closed = true;
       state.buffer = "";
+      state.abort.abort();
       raw.end();
     };
 
@@ -139,6 +192,7 @@ export class WinSshControl {
       close: () => {
         clearTimeout(state.timer);
         state.closed = true;
+        state.abort.abort();
       },
       data: (chunk) => {
         if (state.closed) return;
@@ -185,10 +239,9 @@ export class WinSshControl {
     state.chain = state.chain.then(async () => {
       try {
         // A line that waited is checked again: the connection can be closed and the token can be gone by now.
-        const instanceId = state.closed ? undefined : this.lookup(token);
-        if (instanceId === undefined) return;
-        const answer = await this.answer(instanceId, message);
-        if (!state.closed) raw.write(Buffer.from(`${JSON.stringify(answer)}\n`));
+        const caller = state.closed ? undefined : this.lookup(token);
+        if (caller === undefined) return;
+        await this.answerLine(raw, state, caller, message);
       } finally {
         state.pending -= 1;
       }
@@ -197,24 +250,82 @@ export class WinSshControl {
     return true;
   }
 
-  private async answer(instanceId: string, message: Record<string, unknown>): Promise<Record<string, unknown>> {
+  /** Answers one line. A handler can write a line before its answer and end the connection after it. */
+  private async answerLine(
+    raw: RawConnection,
+    state: State,
+    caller: Caller,
+    message: Record<string, unknown>,
+  ): Promise<void> {
+    const send = (line: Record<string, unknown>) => {
+      if (!state.closed) raw.write(Buffer.from(`${JSON.stringify(line)}\n`));
+    };
+
+    // An object, so that the check below sees the change that the handler makes.
+    const ending = { after: false };
+    const reply: Reply = {
+      write: send,
+      endAfterAnswer: () => {
+        ending.after = true;
+      },
+      signal: state.abort.signal,
+    };
+    send(await this.answer(caller, message, reply));
+    if (!ending.after || state.closed) return;
+    // The lines that wait behind this one get no answer: the connection ends.
+    state.closed = true;
+    raw.end();
+  }
+
+  private async answer(
+    caller: Caller,
+    message: Record<string, unknown>,
+    reply: Reply,
+  ): Promise<Record<string, unknown>> {
     try {
       const op = String(message.op);
       if (!Object.prototype.hasOwnProperty.call(this.handlers, op)) return { ok: false, error: "unknown op" };
 
-      return await this.handlers[op](instanceId, message);
+      return await this.handlers[op](caller, message, reply);
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      return { ok: false, error: messageOf(error) };
     }
   }
 
   private readonly handlers: Record<string, Handler> = {
-    targets: () => Promise.resolve({ ok: true, targets: this.options.targets() }),
-    request: async (instanceId, message) => {
+    targets: (caller) => {
+      if (!caller.allow.ssh) return Promise.resolve(SSH_OFF);
+      return Promise.resolve({ ok: true, targets: this.options.targets() });
+    },
+    request: async (caller, message) => {
+      if (!caller.allow.ssh) return SSH_OFF;
       const fields = requestFields(message);
       if (typeof fields === "string") return { ok: false, error: fields };
-      const result = await this.options.request({ instanceId, ...fields });
+      const result = await this.options.request({ instanceId: caller.instanceId, ...fields });
       return { ok: true, ...result };
+    },
+    sudo: async (caller, message, reply) => {
+      const sudo = this.options.sudo;
+      if (!caller.allow.sudo || !sudo) return SUDO_OFF;
+      const fields = sudoFields(message);
+      if (typeof fields === "string") return { ok: false, error: fields };
+
+      // Two lines: the link when the hub sends it, then the token or the error. Then the connection ends.
+      reply.endAfterAnswer();
+
+      try {
+        // The instance id comes from the token. A field of that name in the message is ignored.
+        const { token } = await sudo(
+          { instanceId: caller.instanceId, ...fields },
+          (link) => {
+            reply.write({ ok: true, link });
+          },
+          reply.signal,
+        );
+        return { ok: true, token };
+      } catch (error) {
+        return { ok: false, error: messageOf(error) };
+      }
     },
   };
 }

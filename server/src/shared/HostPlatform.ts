@@ -17,13 +17,21 @@ export interface HostFacts {
   readonly managedSettingsPath?: string;
   /** The public Ed25519 host key of sshd on this machine. */
   readonly sshHostKeyFile: string;
+  /** Sessions can ask to run one command as root or SYSTEM (claude-rc sudo). True on linux and win32. */
+  readonly sudoRequests: boolean;
 }
 
 const MANAGED_PATH_LINUX = "/etc/claude-code/managed-settings.json";
 
 function factsOf(name: NodeJS.Platform): HostFacts {
   if (name === "win32") {
-    return { name, fileModes: false, procfs: false, sshHostKeyFile: "C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub" };
+    return {
+      name,
+      fileModes: false,
+      procfs: false,
+      sshHostKeyFile: "C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub",
+      sudoRequests: true,
+    };
   }
 
   const sshHostKeyFile = "/etc/ssh/ssh_host_ed25519_key.pub";
@@ -36,10 +44,11 @@ function factsOf(name: NodeJS.Platform): HostFacts {
       fdPath: (fd) => readlink(`/proc/self/fd/${fd}`),
       managedSettingsPath: MANAGED_PATH_LINUX,
       sshHostKeyFile,
+      sudoRequests: true,
     };
   }
 
-  return { name, fileModes: true, procfs: false, sshHostKeyFile };
+  return { name, fileModes: true, procfs: false, sshHostKeyFile, sudoRequests: false };
 }
 
 /** Why a user other than root can write a folder with these facts, or "" when only root can. */
@@ -75,6 +84,7 @@ export class HostPlatform implements HostFacts {
   readonly fdPath?: (fd: number) => Promise<string>;
   readonly managedSettingsPath?: string;
   readonly sshHostKeyFile: string;
+  readonly sudoRequests: boolean;
   readonly paths: PathRules;
 
   private constructor(facts: HostFacts) {
@@ -84,6 +94,7 @@ export class HostPlatform implements HostFacts {
     if (facts.fdPath !== undefined) this.fdPath = facts.fdPath;
     if (facts.managedSettingsPath !== undefined) this.managedSettingsPath = facts.managedSettingsPath;
     this.sshHostKeyFile = facts.sshHostKeyFile;
+    this.sudoRequests = facts.sudoRequests;
     this.paths = PathRules.for(facts.name);
   }
 
@@ -94,6 +105,7 @@ export class HostPlatform implements HostFacts {
       fileModes: this.fileModes,
       procfs: this.procfs,
       sshHostKeyFile: this.sshHostKeyFile,
+      sudoRequests: this.sudoRequests,
       ...(this.fdPath !== undefined ? { fdPath: this.fdPath } : {}),
       ...(this.managedSettingsPath !== undefined ? { managedSettingsPath: this.managedSettingsPath } : {}),
     };
@@ -120,7 +132,7 @@ export class HostPlatform implements HostFacts {
 
   /**
    * Throws unless `dir` and every folder above it, up to /, are owned by root with no group or other write bit. This is
-   * the rule of the helper (`rootOnly` in elevate/paths.go). The sticky bit does not excuse a writable folder. It checks
+   * the rule of the helper (`PosixPathRule.check` in elevate/internal/platform/linuxhost/paths_linux.go). The sticky bit does not excuse a writable folder. It checks
    * the real path, so a link into a writable folder fails. The agent and the authentik setup both use it. Without file
    * modes (win32) there is nothing to check.
    */

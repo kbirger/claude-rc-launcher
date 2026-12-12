@@ -3,7 +3,8 @@ import type { InstanceSettings as ContractInstanceSettings, SpawnMode } from "#c
 export type { SpawnMode };
 /**
  * The settings of an instance on this node: every field is known. `sshRequests` says whether a session of the instance
- * may ask the hub for SSH access, `sudoRequests` whether it may ask to run one command as root. Both need a Linux node.
+ * may ask the hub for SSH access, `sudoRequests` whether it may ask to run one command as root. Sudo requests need a Linux node or a Windows node with the elevate
+ * service.
  */
 export type InstanceSettings = Required<ContractInstanceSettings>;
 export type SettingsPatch = Partial<InstanceSettings>;
@@ -146,14 +147,14 @@ export const SETTINGS_HELP: SettingsHelp = {
         },
       ],
       limits:
-        "A change restarts a running instance and checks that it stays up. A paused instance only saves the change. This needs a Linux node.",
+        "A change restarts a running instance and checks that it stays up. A paused instance only saves the change. This needs a Linux node, or a Windows node with the elevate service (install.ps1 -Sudo).",
     },
   ],
 };
 
 /**
  * The help of a node. It offers the SSH setting only when SSH requests work on the node, and the sudo setting only
- * when sudo requests work there (a Linux node).
+ * when sudo requests work there (a Linux node, or a Windows node).
  */
 export function settingsHelpFor(sshUsable: boolean, sudoUsable: boolean): SettingsHelp {
   if (sshUsable && sudoUsable) return SETTINGS_HELP;

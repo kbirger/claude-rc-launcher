@@ -65,7 +65,9 @@ interface Vector {
   requestJson: string;
   valid: boolean;
 }
-const VECTORS = JSON.parse(readFileSync(join(import.meta.dir, "../../../elevate/testdata/vectors.json"), "utf8")) as {
+const VECTORS = JSON.parse(
+  readFileSync(join(import.meta.dir, "../../../elevate/internal/request/testdata/vectors.json"), "utf8"),
+) as {
   now: number;
   vectors: Vector[];
 };
@@ -204,6 +206,88 @@ describe.skipIf(!python)(python ? "sudo expressions" : "sudo expressions (skippe
     expect(String(steps[0].result)).toContain("INVALID REQUEST");
     expect(steps[1].result).toBe("invalid");
     expect(steps[2]).toEqual({ result: false, refused: false, modified: false });
+  });
+
+  describe("a version 2 request (Windows)", () => {
+    const GIT = String.raw`C:\Program Files\Git\cmd\git.exe`;
+    // The key of the request version. A computed key, because the lint refuses a one-letter property name.
+    const VERSION = "v";
+    const v2 = {
+      [VERSION]: 2,
+      node: "node1",
+      user: String.raw`KIR\bob`,
+      runas: "SYSTEM",
+      cwd: String.raw`C:\Windows\System32`,
+      prog: GIT,
+      cmdline: `"${GIT}" status`,
+      rand: "AAAAAAAAAAAAAAAAAAAAAA",
+      exp: VECTORS.now + 300,
+    };
+    const nonceOfObject = (request: Record<string, unknown>) => nonceOf(JSON.stringify(request));
+    const showOf = (request: Record<string, unknown>) =>
+      String(runSteps(nonceOfObject(request), [{ name: "show" }]).steps[0].result);
+
+    test("show, check and validate accept it", () => {
+      const nonce = nonceOfObject(v2);
+      const [show, check, validate] = runSteps(nonce, [
+        { name: "show" },
+        { name: "check" },
+        { name: "validate", shown: fingerprint(nonce) },
+      ]).steps;
+      expect(String(show.result)).not.toContain("INVALID");
+      expect(check.result).toBe(fingerprint(nonce));
+      expect(validate).toEqual({ result: true, refused: false, modified: false });
+    });
+
+    test("show names SYSTEM, the program and the exact command line", () => {
+      const html = showOf(v2);
+      expect(html).toContain("<strong>Run as:</strong> <code>SYSTEM (administrator)</code>");
+      expect(html).toContain(`<strong>Program:</strong> <code>${GIT}</code>`);
+      expect(html).toContain(`<strong>Command line:</strong> <code>&quot;${GIT}&quot; status</code>`);
+      expect(html).toContain(String.raw`<strong>Folder:</strong> <code>C:\Windows\System32</code>`);
+      expect(html).toContain(String.raw`<strong>Asked by:</strong> <code>KIR\bob</code>`);
+      expect(html).not.toContain("<strong>Command:</strong>");
+    });
+
+    test("a command line over 256 bytes shows as numbered lines with its size and SHA-256", () => {
+      const cmdline = `"${GIT}" commit -m "${"a".repeat(260)}"`;
+      const html = showOf({ ...v2, cmdline });
+      const sha = createHash("sha256").update(cmdline).digest("hex");
+      expect(html).toContain("<strong>Command line:</strong> <code><em>below</em></code>");
+      expect(html).toContain(
+        `<strong>Command line, in full:</strong> 1 line, ${Buffer.byteLength(cmdline)} bytes, SHA-256 <code>${sha}</code>`,
+      );
+      expect(html).toContain(`   1  &quot;${GIT}&quot; commit`);
+    });
+
+    test("non-ASCII characters of the command line show as marked escapes", () => {
+      const html = showOf({ ...v2, cmdline: `"${GIT}" log --grep=é${String.fromCodePoint(0x202e)}` });
+      expect(html).toContain("--grep=<mark>\\u00e9</mark><mark>\\u202e</mark>");
+    });
+
+    const v1 = JSON.parse(defined(valid[0]).requestJson) as Record<string, unknown>;
+    const refused: [string, Record<string, unknown>][] = [
+      ["a version 2 request with argv", { ...v2, argv: ["x"] }],
+      ["version 2 keys with v 1", { ...v2, [VERSION]: 1 }],
+      ["version 1 keys with v 2", { ...v1, [VERSION]: 2 }],
+      ["a run-as user other than SYSTEM", { ...v2, runas: "kir" }],
+      ["an empty command line", { ...v2, cmdline: "" }],
+      ["a program that is not a string", { ...v2, prog: ["x"] }],
+    ];
+
+    for (const [name, request] of refused) {
+      test(`${name} is refused by all three`, () => {
+        const nonce = nonceOfObject(request);
+        const [show, check, validate] = runSteps(nonce, [
+          { name: "show" },
+          { name: "check" },
+          { name: "validate", shown: fingerprint(nonce) },
+        ]).steps;
+        expect(String(show.result)).toContain("INVALID REQUEST");
+        expect(check.result).toBe("invalid");
+        expect(validate.result).toBe(false);
+      });
+    }
   });
 
   test("a nonce that is not a request is refused and shown as invalid", () => {

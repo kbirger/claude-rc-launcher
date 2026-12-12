@@ -28,7 +28,7 @@ import type { SshManagedVariables, SshNodeVariables } from "./handlers/node";
 // `authorized_keys` list of an account, so the owner needs no SSH key of their own. These routes also work on a
 // Windows node. An install into another key file of a Linux target first checks that sshd reads it (ManagedKeyInstaller).
 
-/** The routes of a node that has no SSH grants (a Windows node): every route answers 501. */
+/** The routes of a node that has no SSH grants (a Windows node with SSH turned off): every route answers 501. */
 export function unsupportedSshApi(): Hono {
   const app = new Hono();
   app.all("*", noSshGrants);

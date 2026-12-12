@@ -34,6 +34,7 @@ import type { ClaudeRun } from "../../sessions";
 import { HttpError } from "../../shared/HttpError";
 import { resolveWithinRoots } from "../../shared/paths";
 import type { Runner } from "../../shared/runner";
+import type { ElevateServiceStatus } from "../../sudo";
 import { winRunner } from "./background";
 import { treeMemory } from "./memory";
 import type { WinProcess } from "./memory";
@@ -58,11 +59,14 @@ export interface WinInstanceOptions {
   serviceIsAdmin?: boolean;
   /**
    * The variables of an instance that has `sshRequests` on: the control pipe and the token. Called at each start of the
-   * process, so a restart gets a new token. Without it the node refuses the setting.
+   * process, so a restart gets a new token. `allow` says which kinds of request the token may send. Without it the node
+   * refuses the setting.
    */
-  sshEnv?: (instanceId: string) => Record<string, string>;
+  sshEnv?: (instanceId: string, allow: { ssh: boolean; sudo: boolean }) => Record<string, string>;
   /** A plain reason when the SSH client of the node is not usable. Checked when a change turns the setting on. */
   sshRefusal?: () => Promise<string | undefined>;
+  /** Whether sudo requests can work now: the control pipe is open and the elevate service runs. Without it the node refuses the setting. */
+  sudoGate?: ElevateServiceStatus;
 }
 
 export interface Spawned {
@@ -96,6 +100,8 @@ export interface WinDeps {
 
 const ID_RE = /^[0-9a-f]{12}$/;
 const MAX_LOG_READ = 256 * 1024;
+/** How long a process may take to end after taskkill reported an error. */
+const KILL_GRACE_MS = 5_000;
 /** The text that a server writes when a terminal `claude remote-control` already serves its folder. */
 const REFUSED_TEXT = "already served";
 
@@ -132,9 +138,26 @@ interface SettingsFailure {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** Sudo requests exist on Linux nodes only. */
-function refuseSudoRequests(patch: SettingsPatch | undefined): void {
-  if (patch?.sudoRequests === true) throw new HttpError(400, "sudo requests need a Linux node");
+/**
+ * Sudo requests need the control pipe (`sshEnv`) and a gate that agrees: the pipe is open and the elevate service runs.
+ */
+async function refuseSudoRequests(
+  patch: SettingsPatch | undefined,
+  options: Pick<WinInstanceOptions, "sshEnv" | "sudoGate">,
+): Promise<void> {
+  if (patch?.sudoRequests !== true) return;
+  if (!options.sshEnv || !options.sudoGate) throw new HttpError(400, "sudo requests are not turned on for this node");
+  const reason = await options.sudoGate.refusal();
+  if (reason) throw new HttpError(400, reason);
+}
+
+/** The checks of both settings that use the control pipe. */
+async function refuseControlRequests(
+  patch: SettingsPatch | undefined,
+  options: Pick<WinInstanceOptions, "sshEnv" | "sshRefusal" | "sudoGate">,
+): Promise<void> {
+  await refuseSshRequests(patch, options);
+  await refuseSudoRequests(patch, options);
 }
 
 /** A node with no SSH wiring (`sshEnv` is not set) refuses the setting, and so does a node with no usable SSH client. */
@@ -142,7 +165,6 @@ async function refuseSshRequests(
   patch: SettingsPatch | undefined,
   options: Pick<WinInstanceOptions, "sshEnv" | "sshRefusal">,
 ): Promise<void> {
-  refuseSudoRequests(patch);
   if (patch?.sshRequests !== true) return;
   if (!options.sshEnv) throw new HttpError(400, "SSH requests are not turned on for this node");
   const reason = await options.sshRefusal?.();
@@ -157,6 +179,8 @@ interface StateRecord {
   admin: unknown;
   createSession: unknown;
   spawnMode: unknown;
+  sshRequests: unknown;
+  sudoRequests: unknown;
 }
 
 /** The list of records in the parsed state file. Anything else is an empty list. */
@@ -186,18 +210,23 @@ function parseStateRecord(item: unknown): StateRecord | undefined {
     admin: Reflect.get(item, "admin"),
     createSession: Reflect.get(item, "createSession"),
     spawnMode: Reflect.get(item, "spawnMode"),
+    sshRequests: Reflect.get(item, "sshRequests"),
+    sudoRequests: Reflect.get(item, "sudoRequests"),
   };
 }
 
-/** The settings of a restored instance: what the record holds, and the node defaults for what it lacks. */
+/**
+ * The settings of a restored instance: what the record holds, and the node defaults for what it lacks. SSH and sudo
+ * requests stay on only when the record says true: anything else is off.
+ */
 function restoredSettings(record: StateRecord, defaults: InstanceSettings): InstanceSettings {
   const { createSession, spawnMode } = record;
 
   return {
     createSession: typeof createSession === "boolean" ? createSession : defaults.createSession,
     spawnMode: spawnMode === "same-dir" || spawnMode === "worktree" ? spawnMode : defaults.spawnMode,
-    sshRequests: false,
-    sudoRequests: false,
+    sshRequests: record.sshRequests === true,
+    sudoRequests: record.sudoRequests === true,
   };
 }
 
@@ -350,6 +379,8 @@ export class WinInstances implements Instances {
         ...(entry.admin ? { admin: true } : {}),
         createSession: entry.settings.createSession,
         spawnMode: entry.settings.spawnMode,
+        sshRequests: entry.settings.sshRequests,
+        sudoRequests: entry.settings.sudoRequests,
       })),
     };
     await mkdir(this.o.instanceDir, { recursive: true });
@@ -369,13 +400,20 @@ export class WinInstances implements Instances {
     const spawn = this.o.serviceIsAdmin && !entryBase.admin ? spawnRestricted : spawnPlain;
     if (!spawn) throw new Error("this node cannot start a restricted process");
     const args = ["remote-control", "--name", entryBase.name, ...argsWith(this.o.claudeRcArgs, entryBase.settings)];
-    const env = entryBase.settings.sshRequests ? this.o.sshEnv?.(entryBase.id) : undefined;
+    const env = this.controlEnv(entryBase);
 
     return spawn(this.o.claudeBin, args, {
       cwd: entryBase.path,
       logFile: this.logFile(entryBase.id),
       ...(env ? { env } : {}),
     });
+  }
+
+  /** The control pipe variables of an instance with SSH or sudo requests on. Undefined for any other instance. */
+  private controlEnv(entryBase: EntryBase): Record<string, string> | undefined {
+    const { sshRequests, sudoRequests } = entryBase.settings;
+    if (!sshRequests && !sudoRequests) return undefined;
+    return this.o.sshEnv?.(entryBase.id, { ssh: sshRequests, sudo: sudoRequests });
   }
 
   private wait(entry: Entry): Promise<void> {
@@ -509,7 +547,7 @@ export class WinInstances implements Instances {
   }): Promise<EntryBase> {
     if (input.name !== undefined && !isValidName(input.name)) throw new HttpError(400, "invalid name");
     if (input.settings !== undefined && !isValidPatch(input.settings)) throw new HttpError(400, "invalid settings");
-    await refuseSshRequests(input.settings, this.o);
+    await refuseControlRequests(input.settings, this.o);
     const real = await this.deps.resolvePath(input.path, this.o.roots);
     const admin = this.checkUser(input.user);
     // The operator list gives the defaults. The check uses the value that the process really gets.
@@ -641,7 +679,7 @@ export class WinInstances implements Instances {
 
       if (entry.proc) {
         try {
-          await this.deps.killTree(entry.proc.pid);
+          await this.endTree(entry.proc);
         } catch (err) {
           entry.stopping = false; // still running: the supervisor goes on
           throw new HttpError(500, `failed to stop ${id}: ${messageOf(err)}`);
@@ -662,6 +700,22 @@ export class WinInstances implements Instances {
   }
 
   /**
+   * Ends a process and its children. taskkill /T also reports an error when a child ended on its own during the kill,
+   * so after an error the process itself decides: if it ends within the grace time, the kill worked.
+   */
+  private async endTree(proc: Spawned): Promise<void> {
+    try {
+      await this.deps.killTree(proc.pid);
+    } catch (err) {
+      const ended = await Promise.race([
+        proc.exited.then(() => true),
+        this.deps.sleep(KILL_GRACE_MS).then(() => false),
+      ]);
+      if (!ended) throw err;
+    }
+  }
+
+  /**
    * Ends the process tree and lets the supervisor start a new process at once, with the settings of the entry.
    * Resolves when the supervisor has tried that start. Does nothing for an entry that stops.
    */
@@ -677,7 +731,7 @@ export class WinInstances implements Instances {
       entry.done = this.supervise(entry);
     } else if (entry.proc) {
       try {
-        await this.deps.killTree(entry.proc.pid);
+        await this.endTree(entry.proc);
       } catch (err) {
         entry.skipWait = false;
         entry.onStart = undefined;
@@ -763,7 +817,7 @@ export class WinInstances implements Instances {
   /** The change of one instance. The caller holds the change lock and the in-flight mark of the id. */
   private async changeSettings(id: string, patch: SettingsPatch): Promise<UpdateResult> {
     if (!isValidPatch(patch)) throw new HttpError(400, "invalid settings");
-    await refuseSshRequests(patch, this.o);
+    await refuseControlRequests(patch, this.o);
     const entry = this.requireEntry(id);
     const previous: InstanceSettings = { ...entry.settings };
     const next: InstanceSettings = { ...previous, ...definedFields(patch) };

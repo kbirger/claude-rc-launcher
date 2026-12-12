@@ -25,6 +25,7 @@ interface Report {
   from: string;
   to?: string;
   clients: { path: string; status: string; from?: string; to?: string; error?: string }[];
+  helper?: { status: string; error?: string };
   error?: string;
 }
 interface Host {
@@ -317,6 +318,16 @@ describe("updateAll", () => {
     expect(outcome.row("beta")).toContain("failed (/opt/bin/claude-rc: permission denied)");
     expect(outcome.error?.code).toBe(1);
     expect(outcome.error?.message).toBe("2 of 4 machines were not updated");
+  });
+
+  test("a failed sudo helper makes the row failed even when the service updated", async () => {
+    const helper = { status: "failed", error: "Update the sudo helper by hand" };
+    const outcome = await run(ALL, {
+      ...GOOD,
+      alpha: { update: { ...restarting("1.0.0", "2.0.0", []), helper }, versions: ["2.0.0"] },
+    });
+    expect(outcome.row("alpha")).toContain("failed (sudo helper: Update the sudo helper by hand)");
+    expect(outcome.error?.code).toBe(1);
   });
 
   test("the hub (local) is updated after every remote host, even when it is listed first", async () => {

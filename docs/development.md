@@ -15,12 +15,21 @@ bun run build                   # web build, embed, bun build --compile -> dist/
 ```
 
 The sudo helper is a small Go program in `elevate/`. Go builds it, and the Go version is pinned in
-`elevate/go.mod`. You only need Go to work on the helper. To check it, run these two commands in `elevate/`:
+`elevate/go.mod`. You only need Go to work on the helper. To check it, run these commands in `elevate/`:
 
 ```sh
 go vet ./...
 go test ./...
+golangci-lint run ./...
+GOOS=windows go vet ./...
+GOOS=windows golangci-lint run ./...
 ```
+
+The lint needs golangci-lint 2.15.0 or later, because older releases cannot read the Go version of `elevate/go.mod`.
+If you use qlty, it has a copy at `~/.qlty/cache/tools/golangci-lint/`. The Windows tests run only on Windows. On
+Linux, the two `GOOS=windows` commands check that the Windows files and their tests compile and pass the lint. The CI
+`windows` job runs the Windows tests and the lint on Windows. [Sudo helper layout](#sudo-helper-layout) tells where the
+code of the helper is.
 
 An end-to-end test checks the whole sudo approval chain. It starts authentik and an Ubuntu node in Docker, runs the
 real authentik setup, approves requests in headless Chromium with a virtual passkey, and runs the tickets with the
@@ -135,6 +144,47 @@ If you change the Go version in `elevate/go.mod`, change it in `.qlty/qlty.toml`
 The server code in `server/src/` is grouped by feature. The code that runs only on Linux is in
 `server/src/platform/linux/`, and the code that runs only on Windows is in `server/src/platform/windows/`. The rules
 for folders, file names and imports are in [server/CLAUDE.md](../server/CLAUDE.md). `bun run lint` checks these rules.
+
+## Sudo helper layout
+
+The sudo helper in `elevate/` is one Go module with these packages:
+
+| Package                       | What it holds                                                                                                 |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `elevate` (main)              | `main.go`: the modes and request mode. `wiring_linux.go` and `wiring_windows.go`: the parts of each platform. |
+| `internal/request`            | The canonical JSON form, the request of each version, its checks, its audit line and the test vectors.        |
+| `internal/ticket`             | The ticket checks 1 to 8 of the design, for both request versions.                                            |
+| `internal/ticket/tickettest`  | Test helpers that sign tickets. Only tests import it.                                                         |
+| `internal/usedstore`          | The store of the used ticket numbers, under a file lock.                                                      |
+| `internal/config`             | The config file, its owner check, the admin SIDs, the caller and the fixed paths.                             |
+| `internal/approval`           | The run step of both platforms: check, prepare, claim, audit, run.                                            |
+| `internal/cli`                | The usage text and the error print of the modes.                                                              |
+| `internal/platform/linuxhost` | The Linux run mode, its path rule, its parts and its request builder.                                         |
+| `internal/platform/winhost`   | The Windows service, its pipe, its run step, its parts and its request builder.                               |
+| `internal/wintest`            | Test helpers that the Windows tests of several packages share. Only tests import it.                          |
+
+These rules hold, and the lint (`elevate/.golangci.yml`) checks them:
+
+- A core package (request, ticket, usedstore, config, approval, cli) never imports `internal/platform`.
+- `linuxhost` never imports `winhost`, and `winhost` never imports `linuxhost`.
+- Only test files import `tickettest` and `wintest`.
+- Only `wiring_linux.go`, `wiring_windows.go` and tests build or name a part that reaches the machine: `LinuxFileSystem`,
+  `SyslogAudit`, `StartApproved`, `Win32FileSystem`, `EventLogAudit` and `JobObjectLauncher`.
+- The limits are those of the TypeScript lint: complexity 7 (10 in tests), 60 lines for each function (no limit in
+  tests), 4 parameters, and names of two characters or more. There is no warning cap, and each `nolint` comment needs
+  a reason.
+
+To add a part that reaches the machine, do these steps:
+
+1. Put an interface for the part in the package that uses it. Name the interface for what the code calls.
+2. Put the type that implements it in the platform package, `linuxhost` or `winhost`. Export only the type and the
+   fields that the wiring sets.
+3. Build the type in `wiring_linux.go` or `wiring_windows.go`, and give it to the part that uses it.
+4. Add the name of the type to the `forbidigo` pattern in `elevate/.golangci.yml`.
+5. In tests, give a fake that implements the interface.
+
+If you move a Go file, also check `server/test/sudo/node/skill.test.ts` and `server/test/authentik/expressions.test.ts`.
+They read files of the helper by their paths.
 
 ## Run from a checkout
 

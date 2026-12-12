@@ -102,6 +102,17 @@ describe("update tracker", () => {
     expect(harness.entry("b").warning).toBe("authentik: failed");
     expect(harness.entry("c").warning).toBeUndefined();
   });
+  test("a failed sudo helper in the report sets a warning, and joins an authentik failure", async () => {
+    const harness = await setup(() => Promise.resolve(undefined));
+    for (const item of ["a", "b"]) await harness.tracker.begin(item, "kir", "1.0.0");
+    await harness.tracker.finish("a", rep("up-to-date", { helper: { status: "failed", error: "no rights" } }));
+    await harness.tracker.finish(
+      "b",
+      rep("up-to-date", { helper: { status: "failed" }, authentik: { status: "failed", error: "x" } }),
+    );
+    expect(harness.entry("a").warning).toBe("sudo helper: no rights");
+    expect(harness.entry("b").warning).toBe("sudo helper: failed; authentik: x");
+  });
   test("a restarting report with an authentik failure settles with the warning", async () => {
     const harness = await setup(() => Promise.resolve("1.1.0"));
     await harness.tracker.begin("nas", "kir", "1.0.0");

@@ -28,7 +28,7 @@ The owner wants this because the hub faces the network and runs many sessions. T
 - The ticket does not bind the contents of files. If the owner approves `bash ./install.sh`, the command runs with whatever `install.sh` holds when it starts. The owner decided this on 2026-12-02 (argument list only).
 - Hardening of claude-rc and authentik is out of scope (owner's decision, 2026-12-02). The known gaps are in "Known limits".
 - No rules that allow some commands without approval.
-- No Windows node support. Windows has no sudo.
+- No Windows node support. Windows has no sudo. The Windows design is in `2026-12-04-windows-sudo-design.md`.
 - No change to the SSH delegation.
 
 ## Anti-goals

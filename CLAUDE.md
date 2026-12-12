@@ -16,7 +16,7 @@ Area-specific guidance is in `server/CLAUDE.md`, `web/CLAUDE.md` and `.claude/ru
   - `bun run typecheck`
   - `bun run lint`
   - `bun run --cwd web check`: svelte-check.
-- Go builds the sudo helper in `elevate/`. Run `go vet ./...` and `go test ./...` in that folder. Go is not needed for the rest of the project.
+- Go builds the sudo helper in `elevate/`. Run `go vet ./...`, `go test ./...` and `golangci-lint run ./...` (version 2.15.0) in that folder. Run `GOOS=windows go vet ./...` and `GOOS=windows golangci-lint run ./...` too, for the Windows files. Go is not needed for the rest of the project. The layout of the helper is in `docs/development.md#sudo-helper-layout`.
 - Run the app from a checkout: `bun run dev:local` (watch mode) or `bun run start:local`. They read `.local-data/config.toml`, which Git ignores. See `docs/configuration.md#run-from-a-checkout`.
 - `bun run dev` and `bun run start` need a real config. `bun run --cwd web dev` starts the Vite dev server for the UI.
 - Build:

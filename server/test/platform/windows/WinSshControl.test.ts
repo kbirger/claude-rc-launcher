@@ -3,6 +3,7 @@ import { connect } from "node:net";
 import { sshRequest, sshTargets } from "../../../../cli/src/sshcmd";
 import { newPipeName, pipeTransport } from "../../../src/platform/windows/pipe";
 import { WinSshControl } from "../../../src/platform/windows/WinSshControl";
+import type { WinSshControlOptions } from "../../../src/platform/windows/WinSshControl";
 import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/GrantAgent";
 import { defined, rejectsWith } from "../../support";
 
@@ -32,6 +33,10 @@ function fakeTransport() {
     });
     handlers.push(handler);
     return {
+      /** The client goes away. */
+      close: () => {
+        handler.close?.();
+      },
       send: (text: string) => {
         handler.data(new Uint8Array(Buffer.from(text)));
       },
@@ -61,11 +66,15 @@ const make = (calls: { instanceId: string; targetId: string }[] = []) => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
+/** What an instance may ask for. */
+const SSH_ONLY = { ssh: true, sudo: false };
+const SUDO_ONLY = { ssh: false, sudo: true };
+
 describe("WinSshControl", () => {
   test("a known token gets an answer", async () => {
     const { control, open } = make();
     await control.start();
-    const token = control.register("a");
+    const token = control.register("a", SSH_ONLY);
     const conn = open();
     conn.send(JSON.stringify({ op: "targets", token }) + "\n");
     await tick();
@@ -76,7 +85,7 @@ describe("WinSshControl", () => {
   test("an unknown token closes the connection with no answer", async () => {
     const { control, open } = make();
     await control.start();
-    control.register("a");
+    control.register("a", SSH_ONLY);
     const conn = open();
     conn.send(JSON.stringify({ op: "targets", token: "nope" }) + "\n");
     await tick();
@@ -100,8 +109,8 @@ describe("WinSshControl", () => {
   test("the instance comes from the token, and instance B cannot use the id of A", async () => {
     const { control, open, calls } = make();
     await control.start();
-    control.register("a");
-    const tokenB = control.register("b");
+    control.register("a", SSH_ONLY);
+    const tokenB = control.register("b", SSH_ONLY);
     const conn = open();
     conn.send(JSON.stringify({ op: "request", targetId: "nas", instanceId: "a", token: tokenB }) + "\n");
     await tick();
@@ -111,8 +120,8 @@ describe("WinSshControl", () => {
   test("unregister and a new register invalidate the old token, and stop clears all", async () => {
     const { control, open } = make();
     await control.start();
-    const old = control.register("a");
-    const fresh = control.register("a");
+    const old = control.register("a", SSH_ONLY);
+    const fresh = control.register("a", SSH_ONLY);
     let conn = open();
     conn.send(JSON.stringify({ op: "targets", token: old }) + "\n");
     await tick();
@@ -127,7 +136,7 @@ describe("WinSshControl", () => {
   test("a bad request field gives an error answer and keeps the connection", async () => {
     const { control, open } = make();
     await control.start();
-    const token = control.register("a");
+    const token = control.register("a", SSH_ONLY);
     const conn = open();
     conn.send(JSON.stringify({ op: "request", token }) + "\n");
     await tick();
@@ -156,7 +165,7 @@ describe("WinSshControl review fixes", () => {
   test("a queued line does not run after its token is removed", async () => {
     const { control, open, calls, gate } = slow();
     await control.start();
-    const token = control.register("a");
+    const token = control.register("a", SSH_ONLY);
     const conn = open();
     const line = JSON.stringify({ op: "request", targetId: "nas", token }) + "\n";
     conn.send(line + line);
@@ -170,7 +179,7 @@ describe("WinSshControl review fixes", () => {
   test("a bad line after good ones cancels the queued requests", async () => {
     const { control, open, calls, gate } = slow();
     await control.start();
-    const token = control.register("a");
+    const token = control.register("a", SSH_ONLY);
     const conn = open();
     const line = JSON.stringify({ op: "request", targetId: "nas", token }) + "\n";
     conn.send(line + line + "garbage\n");
@@ -185,7 +194,7 @@ describe("WinSshControl review fixes", () => {
   test("more than four waiting lines close the connection", async () => {
     const { control, open } = slow();
     await control.start();
-    const token = control.register("a");
+    const token = control.register("a", SSH_ONLY);
     const conn = open();
     const line = JSON.stringify({ op: "request", targetId: "nas", token }) + "\n";
     conn.send(line.repeat(5));
@@ -205,7 +214,7 @@ describe("WinSshControl review fixes", () => {
       },
     });
     await control.start();
-    const token = control.register("a");
+    const token = control.register("a", SSH_ONLY);
     const bytes = Buffer.from(JSON.stringify({ op: "request", targetId: "nas", reason: "café", token }) + "\n");
     const cut = bytes.indexOf(0xc3) + 1;
     const raw = fake.open();
@@ -213,6 +222,138 @@ describe("WinSshControl review fixes", () => {
     raw.sendBytes(bytes.subarray(cut));
     await tick();
     expect(calls[0].reason).toBe("café");
+  });
+});
+
+describe("WinSshControl sudo", () => {
+  type Sudo = NonNullable<WinSshControlOptions["sudo"]>;
+
+  const makeSudo = (sudo: Sudo) => {
+    const fake = fakeTransport();
+    const control = new WinSshControl({
+      transport: fake.transport,
+      targets: () => [],
+      request: () => Promise.resolve({ socket: "s", config: "c", endsAt: 1 }),
+      sudo,
+    });
+    return { control, open: fake.open };
+  };
+
+  const lines = (text: string) =>
+    text
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as unknown);
+
+  test("an instance without sudo gets the sudo-off error", async () => {
+    const calls: unknown[] = [];
+    const { control, open } = makeSudo((input) => {
+      calls.push(input);
+      return Promise.resolve({ token: "t" });
+    });
+    await control.start();
+    const token = control.register("a", SSH_ONLY);
+    const conn = open();
+    conn.send(JSON.stringify({ op: "sudo", nonce: "n", token }) + "\n");
+    await tick();
+    expect(lines(conn.sent())).toEqual([{ ok: false, error: "sudo requests are off for this instance" }]);
+    expect(calls).toEqual([]);
+  });
+
+  test("an instance with sudo gets the link, then the token, and the connection ends", async () => {
+    const calls: unknown[] = [];
+    const { control, open } = makeSudo((input, onLink) => {
+      calls.push(input);
+      onLink("https://auth.test/x");
+      return Promise.resolve({ token: "tok1" });
+    });
+    await control.start();
+    const token = control.register("a", SUDO_ONLY);
+    const conn = open();
+    conn.send(JSON.stringify({ op: "sudo", nonce: "n1", reason: "why", instanceId: "b", token }) + "\n");
+    await tick();
+    expect(lines(conn.sent())).toEqual([
+      { ok: true, link: "https://auth.test/x" },
+      { ok: true, token: "tok1" },
+    ]);
+    expect(conn.ended()).toBe(true);
+    // The instance comes from the token, never from the line.
+    expect(calls).toEqual([{ instanceId: "a", nonce: "n1", reason: "why" }]);
+  });
+
+  test("a missing nonce is an error answer", async () => {
+    const { control, open } = makeSudo(() => Promise.resolve({ token: "t" }));
+    await control.start();
+    const token = control.register("a", SUDO_ONLY);
+    const conn = open();
+    conn.send(JSON.stringify({ op: "sudo", token }) + "\n");
+    await tick();
+    expect(lines(conn.sent())).toEqual([{ ok: false, error: "nonce is required" }]);
+  });
+
+  test("a client that goes away aborts the waiting request", async () => {
+    let aborted = false;
+    const { control, open } = makeSudo(
+      (_input, _onLink, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            aborted = true;
+            reject(new Error("the client went away"));
+          });
+        }),
+    );
+    await control.start();
+    const token = control.register("a", SUDO_ONLY);
+    const conn = open();
+    conn.send(JSON.stringify({ op: "sudo", nonce: "n", token }) + "\n");
+    await tick();
+    expect(aborted).toBe(false);
+    conn.close();
+    await tick();
+    expect(aborted).toBe(true);
+    expect(conn.sent()).toBe("");
+  });
+
+  test("an instance with only sudo gets the SSH-off error for the SSH ops", async () => {
+    const { control, open } = makeSudo(() => Promise.resolve({ token: "t" }));
+    await control.start();
+    const token = control.register("a", SUDO_ONLY);
+    const conn = open();
+    conn.send(
+      JSON.stringify({ op: "targets", token }) +
+        "\n" +
+        JSON.stringify({ op: "request", targetId: "nas", token }) +
+        "\n",
+    );
+    await tick();
+    const off = { ok: false, error: "SSH requests are off for this instance" };
+    expect(lines(conn.sent())).toEqual([off, off]);
+  });
+
+  test("update narrows what a token may ask for at once", async () => {
+    const { control, open } = makeSudo(() => Promise.resolve({ token: "t" }));
+    await control.start();
+    const token = control.register("a", { ssh: true, sudo: true });
+    control.update("a", SSH_ONLY);
+    const conn = open();
+    conn.send(JSON.stringify({ op: "sudo", nonce: "n", token }) + "\n");
+    await tick();
+    expect(lines(conn.sent())).toEqual([{ ok: false, error: "sudo requests are off for this instance" }]);
+  });
+
+  test("a node with no sudo wiring answers the sudo-off error", async () => {
+    const fake = fakeTransport();
+    const control = new WinSshControl({
+      transport: fake.transport,
+      targets: () => [],
+      request: () => Promise.resolve({ socket: "s", config: "c", endsAt: 1 }),
+    });
+    await control.start();
+    const token = control.register("a", SUDO_ONLY);
+    const conn = fake.open();
+    conn.send(JSON.stringify({ op: "sudo", nonce: "n", token }) + "\n");
+    await tick();
+    expect(lines(conn.sent())).toEqual([{ ok: false, error: "sudo requests are off for this instance" }]);
   });
 });
 
@@ -230,7 +371,7 @@ describe.skipIf(process.platform !== "win32")("WinSshControl on a real pipe with
     const pipe = await control.start();
 
     try {
-      const token = control.register("inst1");
+      const token = control.register("inst1", SSH_ONLY);
       const lines: string[] = [];
       await sshTargets({ control: pipe, token, out: (line) => lines.push(line) });
       expect(lines).toEqual(["nas  root@10.0.0.2"]);

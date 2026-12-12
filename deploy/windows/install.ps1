@@ -47,6 +47,26 @@
     * Starts the service only when config.toml has no placeholders left and has at least one
       [[node_auth.hub_key]] or [[node_auth.secret]]. Otherwise it says what to fill in. Run it again afterwards.
 
+  -Sudo also installs the elevate service, so that sessions can run one command as SYSTEM after the owner approves it
+  (claude-rc sudo). It needs -SudoIssuer, -SudoClientId, -SudoApprover (one or more, separated by commas) and the key:
+  the key of the issuer, or -SudoKeyFile. The key counts only when its fingerprint matches -SudoKeyFingerprint, or
+  when you answer y. -SudoNodeName is the node name in the requests (default: the computer name).
+
+    .\install.ps1 -Sudo -SudoIssuer https://auth.example.com/application/o/claude-rc-sudo/ -SudoClientId <id> `
+      -SudoApprover owner -SudoKeyFingerprint <the fingerprint that the authentik setup printed>
+
+  What -Sudo does, after the steps above:
+    * Gets claude-rc-elevate.exe: -ElevateBinary, else .\..\..\dist\, else the release, and puts it in <InstallDir>\bin.
+      Only SYSTEM and Administrators can write there. The service folder is not used: the service account can change it.
+    * Writes C:\ProgramData\claude-rc-elevate\elevate.json: the node name, the issuer, the client id, the key, the
+      approvers, the session account with its SID, and the folders of the machine PATH that pass the path rule of the
+      helper (claude-rc-elevate filter-path). The folder and the file belong to Administrators. The session account may
+      read them, and nothing else. The used\ folder, where the service records used tickets, names no session account.
+    * Registers the event source claude-rc-elevate and the service claude-rc-elevate (LocalSystem, automatic start),
+      and starts it. A second run changes nothing that is already right.
+  -Uninstall also removes the elevate service, the event source, the helper and elevate.json. It keeps used\, so a new
+  install cannot run a ticket that was already used.
+
   -OpenFirewall adds an inbound rule for the port in config.toml (Private and Domain networks only).
   -NoService only puts the files in place (for tests); it never changes the machine PATH or the registry value Client,
   unless a test key is given with -PathRegistryKey or -ClientRegistryKey. -ClientRegistryKey names another registry key for the client value (tests only).
@@ -75,7 +95,23 @@ param(
   [switch]$NoSshClient,
   [switch]$ClientOnly,
   [switch]$NoService,
-  [switch]$Uninstall
+  [switch]$Uninstall,
+  # Sudo approval: the elevate service. See the description above.
+  [switch]$Sudo,
+  [string]$SudoIssuer,
+  [string]$SudoClientId,
+  [string[]]$SudoApprover,
+  [string]$SudoKeyFingerprint,
+  [string]$SudoKeyFile,
+  [string]$SudoNodeName = $env:COMPUTERNAME,
+  [string]$ElevateBinary,
+  # Only tests give these. The elevate service reads the fixed folder C:\ProgramData\claude-rc-elevate, and it checks
+  # every folder of the PATH again when it starts. With -NoService, a test that names -ElevateServiceName gets the
+  # service and the event source registered under its names, but never started.
+  [string]$ElevateDir = (Join-Path $env:ProgramData 'claude-rc-elevate'),
+  [string]$ElevatePath,
+  [string]$ElevateServiceName = 'claude-rc-elevate',
+  [string]$ElevateEventSource = 'claude-rc-elevate'
 )
 
 Set-StrictMode -Version 2
@@ -244,6 +280,14 @@ function Register-Client([string]$ClientPath) {
   }
 }
 
+# bin is on the machine PATH and holds the elevate helper, so only SYSTEM and Administrators write there, whatever
+# -InstallDir is (even the old service folder, where the service account has Modify rights that bin would inherit).
+function Initialize-ClientDir {
+  New-Item -ItemType Directory -Force -Path $ClientDir | Out-Null
+  & icacls.exe $ClientDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls failed on $ClientDir" }
+}
+
 # The client lives in <InstallDir>\bin. Only administrators can write there, so a program on the PATH cannot be
 # replaced by the service account (which can write only to <InstallDir>\service).
 function Install-ClientAndPath([string]$Source) {
@@ -254,11 +298,7 @@ function Install-ClientAndPath([string]$Source) {
   $hadOldClient = Test-Path -LiteralPath $oldClient
   $dropOldPath = $hadOldClient -or ($InstallDir.TrimEnd('\') -ieq $DefaultInstallDir)
   try {
-    New-Item -ItemType Directory -Force -Path $ClientDir | Out-Null
-    # bin is on the machine PATH, so only SYSTEM and Administrators write there, whatever -InstallDir is (even the old
-    # service folder, where the service account has Modify rights that bin would inherit).
-    & icacls.exe $ClientDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "icacls failed on $ClientDir" }
+    Initialize-ClientDir
     Copy-Item -LiteralPath $Source -Destination "$clientDest.new" -Force
     Move-Item -LiteralPath "$clientDest.new" -Destination $clientDest -Force
     Write-Host "Installed $clientDest"
@@ -402,6 +442,323 @@ function Install-SshClient {
   }
 }
 
+# ---- sudo approval: the elevate service ------------------------------------------------------------------------
+# The elevate service runs one approved command as SYSTEM. Its program lives in bin, which only SYSTEM and
+# Administrators can write, never in the service folder, where the service account has Modify rights.
+$ElevateAsset = 'claude-rc-elevate.exe'
+$ElevateDest = Join-Path $ClientDir 'claude-rc-elevate.exe'
+$ElevateConfig = Join-Path $ElevateDir 'elevate.json'
+$ElevateUsedDir = Join-Path $ElevateDir 'used'
+$EventSourceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$ElevateEventSource"
+$AdminSid = 'S-1-5-32-544'
+$SystemSid = 'S-1-5-18'
+# With -NoService, the elevate service is registered (not started) only when the tests name their own service.
+# Read here: inside a function, $PSBoundParameters holds the parameters of that function.
+$ElevateNamedService = $PSBoundParameters.ContainsKey('ElevateServiceName')
+
+# The approvers: -SudoApprover a,b gives a list, and powershell -File gives one text "a,b". Both work.
+function Get-Approvers { @(@($SudoApprover) | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+
+# The same rules as `claude-rc-launcher elevate install` on Linux. Every value is checked before anything changes.
+function Test-SudoOptions {
+  if (-not $SudoIssuer -or $SudoIssuer -notmatch '^https://[^\s"'',\\/@?#]+(/[^\s"'',\\?#]*)?$') {
+    throw "-SudoIssuer must be an https address without quotes, commas or spaces: '$SudoIssuer'"
+  }
+  if (-not $SudoClientId -or $SudoClientId.Length -gt 128 -or $SudoClientId -notmatch '^[A-Za-z0-9_.-]+$') {
+    throw "-SudoClientId '$SudoClientId' is not valid: use letters, digits and . _ - only, up to 128 characters"
+  }
+  if (-not $SudoNodeName -or $SudoNodeName.Length -gt 64 -or $SudoNodeName -notmatch '^[A-Za-z0-9_.-]+$') {
+    throw "-SudoNodeName '$SudoNodeName' is not valid: use letters, digits and . _ - only, up to 64 characters"
+  }
+  # @(): a function returns one item as a single value, and Windows PowerShell 5.1 under StrictMode has no .Count on it.
+  $approvers = @(Get-Approvers)
+  if ($approvers.Count -eq 0) { throw 'at least one approver is needed: -SudoApprover <authentik user>[,<user>...]' }
+  foreach ($approver in $approvers) {
+    if ($approver.Length -gt 150 -or $approver -notmatch '^[A-Za-z0-9_.@+-]+$') {
+      throw "the approver '$approver' is not valid: use letters, digits and . _ @ + - only, up to 150 characters"
+    }
+  }
+  if ($SudoKeyFingerprint -and $SudoKeyFingerprint.Trim() -notmatch '^[0-9A-Fa-f]{64}$') {
+    throw '-SudoKeyFingerprint must be the 64 hex digits that the authentik setup printed'
+  }
+  if ($SudoKeyFile -and -not (Test-Path -LiteralPath $SudoKeyFile -PathType Leaf)) { throw "the key file $SudoKeyFile does not exist" }
+}
+
+# A member of a JSON object, or $null. Under Set-StrictMode a missing member would stop the script.
+function Get-JsonValue($Object, [string]$Member) {
+  if ($null -eq $Object -or $Object -isnot [pscustomobject]) { return $null }
+  $property = $Object.PSObject.Properties[$Member]
+  if ($property) { return $property.Value }
+  return $null
+}
+
+# A GET over https that refuses a redirect, so the request cannot leave the address that was checked.
+function Get-HttpsJson([string]$Url) {
+  try { $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -MaximumRedirection 0 -ErrorAction Stop }
+  catch { throw "cannot read ${Url}: $($_.Exception.Message)" }
+  if ([int]$response.StatusCode -ne 200) { throw "cannot read ${Url}: the answer is $($response.StatusCode), not 200" }
+  $content = $response.Content
+  if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }
+  try { return ($content | ConvertFrom-Json) } catch { throw "$Url does not answer with JSON" }
+}
+
+# The one EC P-256 signing key of a key list (or of a single key), as on Linux.
+function Select-SudoKey($Document) {
+  $list = Get-JsonValue $Document 'keys'
+  $items = if ($null -ne $list) { @($list) } else { @($Document) }
+  $keys = @($items | Where-Object {
+      $use = Get-JsonValue $_ 'use'
+      (Get-JsonValue $_ 'kty') -ceq 'EC' -and (Get-JsonValue $_ 'crv') -ceq 'P-256' -and ($null -eq $use -or $use -ceq 'sig')
+    })
+  if ($keys.Count -ne 1) {
+    throw "the key list must hold exactly one EC P-256 signing key, and it holds $($keys.Count). The authentik setup makes one dedicated key for sudo approval"
+  }
+  foreach ($member in 'kid', 'x', 'y') {
+    $value = Get-JsonValue $keys[0] $member
+    if ($value -isnot [string] -or $value -notmatch '^[A-Za-z0-9_.-]+$') { throw "the sudo key has no valid $member" }
+  }
+  $keys[0]
+}
+
+# The key of -SudoKeyFile, else the key of the issuer: its discovery document, then the key set that it names.
+function Get-SudoKey {
+  if ($SudoKeyFile) {
+    try { $document = [IO.File]::ReadAllText($SudoKeyFile) | ConvertFrom-Json } catch { throw "the key file $SudoKeyFile is not JSON" }
+    return Select-SudoKey $document
+  }
+  $discoveryUrl = $SudoIssuer.TrimEnd('/') + '/.well-known/openid-configuration'
+  $discovery = Get-HttpsJson $discoveryUrl
+  $claimed = Get-JsonValue $discovery 'issuer'
+  # The helper compares the iss of a ticket with this issuer as text, so a trailing slash must be the same.
+  if ($claimed -cne $SudoIssuer) {
+    throw "the issuer of $discoveryUrl is '$claimed', but -SudoIssuer is '$SudoIssuer'. Pass the issuer exactly as the discovery document gives it"
+  }
+  $authority = ([Uri]$SudoIssuer).Authority
+  $jwks = $null
+  if (-not [Uri]::TryCreate([string](Get-JsonValue $discovery 'jwks_uri'), [UriKind]::Absolute, [ref]$jwks) -or
+      $jwks.Scheme -ne 'https' -or $jwks.UserInfo -or $jwks.Authority -ne $authority) {
+    throw "the jwks_uri of $discoveryUrl is not an https address on $authority"
+  }
+  Select-SudoKey (Get-HttpsJson $jwks.AbsoluteUri)
+}
+
+# The fingerprint that the authentik setup prints: the SHA-256 of the compact JSON of crv, kty, x and y, in hex.
+function Get-KeyFingerprint($Key) {
+  $canonical = '{"crv":"' + $Key.crv + '","kty":"' + $Key.kty + '","x":"' + $Key.x + '","y":"' + $Key.y + '"}'
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical))) -replace '-', '').ToLowerInvariant() }
+  finally { $sha.Dispose() }
+}
+
+# The key counts only with the fingerprint of -SudoKeyFingerprint or a yes of the person, as on Linux.
+function Confirm-SudoKey($Key) {
+  $fingerprint = Get-KeyFingerprint $Key
+  Write-Host "sudo key fingerprint: $fingerprint"
+  if ($SudoKeyFingerprint) {
+    $given = $SudoKeyFingerprint.Trim().ToLowerInvariant()
+    if ($given -ne $fingerprint) { throw "the key fingerprint $fingerprint does not match $given. Nothing was changed." }
+    return
+  }
+  $answer = Read-Host 'Is this the fingerprint that the authentik setup printed? [y/N]'
+  if ($answer.Trim() -ne 'y') { throw 'the key was not confirmed. Nothing was changed.' }
+}
+
+# -ElevateBinary, else dist\claude-rc-elevate.exe of a clone, else the release asset (checked against SHA256SUMS).
+function Get-ElevateSource([string]$TempDir) {
+  $path = $ElevateBinary
+  if (-not $path) {
+    $local = if ($Here) { Join-Path $Here "..\..\dist\$ElevateAsset" } else { '' }
+    $path = if ($local -and (Test-Path -LiteralPath $local)) { (Resolve-Path -LiteralPath $local).Path } else { Get-ReleaseAsset $Release $TempDir $ElevateAsset }
+  }
+  if (-not (Test-Path -LiteralPath $path)) { throw "elevate helper not found: $path" }
+  Assert-Executable $path 'the elevate helper'
+  $path
+}
+
+# The session account as the helper names it (DOMAIN\name, as Windows spells it) and its SID. The ticket names the
+# account in that exact spelling, so a typed .\name or another case would fail only after the owner approved.
+function Get-AccountIdentity([string]$Name) {
+  try { $sid = (New-Object Security.Principal.NTAccount($Name)).Translate([Security.Principal.SecurityIdentifier]) }
+  catch { throw "cannot find the account '$Name': $($_.Exception.Message)" }
+  [pscustomobject]@{ Name = $sid.Translate([Security.Principal.NTAccount]).Value; Sid = $sid.Value }
+}
+
+# The folders of the machine PATH that pass the path rule. The helper applies the rule (filter-path), so the rule
+# exists only in the helper, which checks the same folders again when the service starts.
+function Get-ElevatePath([string]$Helper) {
+  if ($ElevatePath) { return $ElevatePath }
+  $folders = @(Get-PathEntries $PathRegistryKey | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } |
+      Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) })
+  # The helper prints each refused folder on standard error. With the global setting Stop, that text would end the script.
+  $ErrorActionPreference = 'Continue'
+  # The list ends with ';': Windows PowerShell 5.1 quotes an argument with a space, and a final '\' before that quote
+  # would escape it. The helper skips the empty entry.
+  $lines = @(& $Helper 'filter-path' (($folders -join ';') + ';') 2>&1)
+  $code = $LASTEXITCODE
+  $kept = ''
+  foreach ($line in $lines) {
+    if ($line -is [Management.Automation.ErrorRecord]) { Write-Host "  $line" } else { $kept += [string]$line }
+  }
+  if ($code -ne 0 -or -not $kept.Trim()) { throw "the elevate helper kept no folder of the machine PATH (exit $code)" }
+  $kept.Trim()
+}
+
+function ConvertTo-JsonText([string]$Text) {
+  if ($Text -match '[\x00-\x1f]') { throw "a value for elevate.json holds a control character: $Text" }
+  '"' + $Text.Replace('\', '\\').Replace('"', '\"') + '"'
+}
+
+# The text of elevate.json. It is built by hand: Windows PowerShell 5.1 turns a list of one item into a single value.
+function Get-ElevateConfigText($Key, $Identity, [string]$Path) {
+  $approvers = (Get-Approvers | ForEach-Object { ConvertTo-JsonText $_ }) -join ', '
+  $lines = @(
+    '{',
+    "  `"node`": $(ConvertTo-JsonText $SudoNodeName),",
+    "  `"issuer`": $(ConvertTo-JsonText $SudoIssuer),",
+    "  `"clientId`": $(ConvertTo-JsonText $SudoClientId),",
+    "  `"keys`": [{`"kid`": $(ConvertTo-JsonText $Key.kid), `"kty`": `"EC`", `"crv`": `"P-256`", `"x`": $(ConvertTo-JsonText $Key.x), `"y`": $(ConvertTo-JsonText $Key.y)}],",
+    "  `"approvers`": [$approvers],",
+    "  `"path`": $(ConvertTo-JsonText $Path),",
+    "  `"accounts`": [{`"name`": $(ConvertTo-JsonText $Identity.Name), `"sid`": $(ConvertTo-JsonText $Identity.Sid)}]",
+    '}'
+  )
+  ($lines -join "`n") + "`n"
+}
+
+# Owner Administrators, full control for SYSTEM and Administrators, no inherited entry. $ReadSid, when given, may
+# read this one folder or file: the entry is not inherited, so used\ and the files the service writes do not get it.
+function Set-ElevateAcl([string]$Path, [string]$ReadSid) {
+  $isFolder = Test-Path -LiteralPath $Path -PathType Container
+  $acl = if ($isFolder) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
+  $acl.SetAccessRuleProtection($true, $false)
+  $inherit = if ($isFolder) { [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }
+  foreach ($sid in @($SystemSid, $AdminSid)) {
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', $inherit, 'None', 'Allow')))
+  }
+  if ($ReadSid) {
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($ReadSid)), 'ReadAndExecute', 'None', 'None', 'Allow')))
+  }
+  $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($AdminSid)))
+  # .NET, not Set-Acl: Windows PowerShell started from PowerShell 7 (its PSModulePath) cannot load the module of Set-Acl.
+  # In PowerShell 7 (.NET 5 and later), SetAccessControl is an extension method, which PowerShell does not find on the
+  # object, so it is called through its static class there.
+  $item = if ($isFolder) { New-Object IO.DirectoryInfo $Path } else { New-Object IO.FileInfo $Path }
+  if ($item.PSObject.Methods['SetAccessControl']) {
+    $item.SetAccessControl($acl)
+  } else {
+    [IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+  }
+}
+
+# Writes elevate.json when its text changed, then sets the folder, used\ and the file to their access lists.
+function Write-ElevateConfig([string]$Text, [string]$ReadSid) {
+  New-Item -ItemType Directory -Force -Path $ElevateDir | Out-Null
+  Set-ElevateAcl $ElevateDir $ReadSid
+  New-Item -ItemType Directory -Force -Path $ElevateUsedDir | Out-Null
+  Set-ElevateAcl $ElevateUsedDir ''
+  $old = if (Test-Path -LiteralPath $ElevateConfig) { [IO.File]::ReadAllText($ElevateConfig) } else { $null }
+  if ($old -ceq $Text) {
+    Write-Host "Keeping $ElevateConfig (no change)"
+  } else {
+    [IO.File]::WriteAllText("$ElevateConfig.new", $Text, (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath "$ElevateConfig.new" -Destination $ElevateConfig -Force
+    Write-Host "Wrote $ElevateConfig"
+  }
+  Set-ElevateAcl $ElevateConfig $ReadSid
+}
+
+# The event source that the service writes the audit records under. The service refuses to run a command without it.
+function Register-ElevateEventSource {
+  if (-not (Test-Path -LiteralPath $EventSourceKey)) { New-Item -Path $EventSourceKey -Force | Out-Null }
+  New-ItemProperty -LiteralPath $EventSourceKey -Name EventMessageFile -Value '%SystemRoot%\System32\EventCreate.exe' -PropertyType ExpandString -Force | Out-Null
+  New-ItemProperty -LiteralPath $EventSourceKey -Name TypesSupported -Value 7 -PropertyType DWord -Force | Out-Null
+}
+
+# The service runs as LocalSystem and starts with Windows. The program path is quoted: an unquoted path with a space
+# would let Windows start C:\Program.exe instead.
+function Register-ElevateService {
+  $elevateCommand = '"' + $ElevateDest + '" serve'
+  $cim = Get-CimInstance Win32_Service -Filter "Name='$ElevateServiceName'" -ErrorAction SilentlyContinue
+  if (-not $cim) {
+    New-Service -Name $ElevateServiceName -BinaryPathName $elevateCommand -DisplayName 'claude-rc elevate' -StartupType Automatic `
+      -Description 'Runs one command as SYSTEM after the owner approved it (claude-rc sudo).' | Out-Null
+    Write-Host "Registered the service $ElevateServiceName (LocalSystem)"
+    return
+  }
+  if ($cim.StartName -ne 'LocalSystem') {
+    throw "the service $ElevateServiceName runs as $($cim.StartName), not LocalSystem. Run .\install.ps1 -Uninstall, then this script again"
+  }
+  if ($cim.PathName -ne $elevateCommand -or $cim.StartMode -ne 'Auto') {
+    $result = Invoke-CimMethod -InputObject $cim -MethodName Change -Arguments @{ PathName = $elevateCommand; StartMode = 'Automatic' }
+    if ($result.ReturnValue -ne 0) { throw "cannot change the service $ElevateServiceName (error $($result.ReturnValue))" }
+    Write-Host "Updated the service $ElevateServiceName"
+  }
+}
+
+# Stops the elevate service so that its program can be replaced. Returns $true when it was running.
+function Stop-Elevate {
+  $service = Get-Service -Name $ElevateServiceName -ErrorAction SilentlyContinue
+  if (-not $service -or $service.Status -eq 'Stopped') { return $false }
+  Stop-Service -Name $ElevateServiceName -Force
+  $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+  return $true
+}
+
+function Start-Elevate {
+  try {
+    Start-Service -Name $ElevateServiceName
+    (Get-Service -Name $ElevateServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(15))
+    Write-Host "$ElevateServiceName is Running."
+  } catch {
+    Write-Warning "the elevate service did not start. Its reason is in the Application event log, source ${ElevateEventSource}: $($_.Exception.Message)"
+  }
+}
+
+# The steps of -Sudo after the key is confirmed: the helper, elevate.json, the event source and the service.
+# The config text is made first, with the new helper ($Source) for the path rule, so most failures happen while the
+# elevate service still runs. A step that fails after the stop still starts the service again in the finally.
+function Install-Elevate([string]$Source, $Key) {
+  $identity = Get-AccountIdentity $Account
+  $configText = Get-ElevateConfigText $Key $identity (Get-ElevatePath $Source)
+  $register = (-not $NoService) -or $ElevateNamedService
+  [void](Stop-Elevate)
+  try {
+    Initialize-ClientDir
+    if (-not (Test-Path -LiteralPath $ElevateDest) -or (Get-Sha256 $ElevateDest) -ne (Get-Sha256 $Source)) {
+      Copy-Item -LiteralPath $Source -Destination "$ElevateDest.new" -Force
+      Move-Item -LiteralPath "$ElevateDest.new" -Destination $ElevateDest -Force
+      Write-Host "Installed $ElevateDest"
+    }
+    Write-ElevateConfig $configText $identity.Sid
+    if ($register) {
+      Register-ElevateEventSource
+      Register-ElevateService
+    }
+  } finally {
+    if (-not $NoService -and (Get-Service -Name $ElevateServiceName -ErrorAction SilentlyContinue)) { Start-Elevate }
+  }
+}
+
+# -Uninstall: the service, the event source, the helper and elevate.json. used\ stays.
+function Remove-Elevate {
+  if (Get-Service -Name $ElevateServiceName -ErrorAction SilentlyContinue) {
+    [void](Stop-Elevate)
+    & sc.exe delete $ElevateServiceName | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "sc.exe delete $ElevateServiceName failed (exit $LASTEXITCODE)" }
+    Write-Host "Removed the service $ElevateServiceName"
+  }
+  if (Test-Path -LiteralPath $EventSourceKey) {
+    Remove-Item -LiteralPath $EventSourceKey -Recurse -Force
+    Write-Host "Removed the event source $ElevateEventSource"
+  }
+  foreach ($file in @($ElevateDest, $ElevateConfig)) {
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force; Write-Host "Removed $file" }
+  }
+  if (Test-Path -LiteralPath $ElevateUsedDir) {
+    Write-Host "Kept ${ElevateUsedDir}: it holds the used tickets, so a new install cannot run a ticket again. Delete it by hand if you want it gone."
+  }
+}
+
 # ---- -Uninstall -------------------------------------------------------------------------------------------
 if ($Uninstall) {
   if (-not (Test-Admin)) { throw 'run this in an elevated PowerShell (Run as administrator)' }
@@ -427,12 +784,14 @@ if ($Uninstall) {
       Write-Host "Removed $dir from the machine PATH"
     }
   }
+  Remove-Elevate
   Write-Host "Kept: the files in $InstallDir and $ServiceDir, the registry value Client in $ClientRegistryKey, and $DataDir (config, certificate, instance list). Delete them by hand to remove everything."
   return
 }
 
 # ---- checks -----------------------------------------------------------------------------------------------
 if ($ClientOnly -and $NoClient) { throw '-ClientOnly and -NoClient cannot be used together' }
+if ($ClientOnly -and $Sudo) { throw '-ClientOnly and -Sudo cannot be used together: sudo requests need the node' }
 if ($ClientOnly) {
   # Only the client, the PATH and the registry value. The machine PATH needs administrator rights.
   if ($PathRegistryKey -eq $DefaultPathKey -and -not (Test-Admin)) { throw 'run this in an elevated PowerShell (Run as administrator)' }
@@ -470,6 +829,7 @@ if (-not $haveSideFiles) {
     $declared = (Get-Command -Name $inner).Parameters
     foreach ($k in $PSBoundParameters.Keys) {
       if ($declared.ContainsKey($k)) { $forward[$k] = $PSBoundParameters[$k] }
+      elseif ($k -like 'Sudo*' -or $k -like 'Elevate*') { throw "The release $Release has no -$k option. A sudo install needs a newer release" }
       else { Write-Host "The release $Release has no -$k option. It is not used." }
     }
     & $inner @forward
@@ -485,8 +845,13 @@ if ($Account -match '^(NT AUTHORITY\\|NT SERVICE\\)|^(SYSTEM|LOCAL SERVICE|NETWO
 }
 $ShortUser = ($Account -split '\\')[-1]
 if ($Release -and $Release -notmatch $ReleaseTagPattern) { throw "invalid release tag: $Release (for example v1.2.3)" }
+if ($Sudo) {
+  # The elevate folder and its access lists need administrator rights, also with -NoService.
+  if (-not (Test-Admin)) { throw 'run this in an elevated PowerShell (Run as administrator)' }
+  Test-SudoOptions
+}
 
-$temp = Join-Path ([IO.Path]::GetTempPath()) ("$Name-" + [Guid]::NewGuid().ToString('N'))
+$temp =Join-Path ([IO.Path]::GetTempPath()) ("$Name-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
 try {
   # ---- get the files --------------------------------------------------------------------------------------
@@ -508,6 +873,13 @@ try {
     throw "WinSW not found: $WinSW"
   }
   Assert-Executable $WinSW 'WinSW'
+
+  # The sudo key is fetched and confirmed before anything changes: a wrong fingerprint leaves the node as it was.
+  if ($Sudo) {
+    $elevateSource = Get-ElevateSource $temp
+    $sudoKey = Get-SudoKey
+    Confirm-SudoKey $sudoKey
+  }
 
   $template = Join-Path $Here "$Name.xml"
   $example = Join-Path $Here 'node.config.example.toml'
@@ -568,6 +940,13 @@ try {
 
   # ---- the claude-rc client, and the PATH -----------------------------------------------------------------
   if (-not $NoClient) { Install-ClientAndPath $clientSource }
+
+  # ---- sudo approval: the elevate service -----------------------------------------------------------------
+  # A failure here is a warning, as on Linux: the node service must still start again below.
+  if ($Sudo) {
+    try { Install-Elevate $elevateSource $sudoKey }
+    catch { Write-Warning "sudo approval was not set up: $($_.Exception.Message). Fix the cause, then run the same install command again." }
+  }
 
   # ---- the Windows OpenSSH client (for SSH access of sessions) --------------------------------------------
   Install-SshClient

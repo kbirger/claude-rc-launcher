@@ -6,156 +6,137 @@
 //
 // "request" runs as the session user and prints the request to approve. "run"
 // runs as root through a sudoers line, checks the ticket and runs the command.
+// On Windows, "request" prints a version 2 request, and the elevate service
+// runs the command.
 package main
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"strconv"
-	"time"
+
+	"github.com/claude-rc-launcher/elevate/internal/cli"
+	"github.com/claude-rc-launcher/elevate/internal/config"
+	"github.com/claude-rc-launcher/elevate/internal/request"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const (
-	configPath = "/etc/claude-rc/elevate.json"
-	usedDir    = "/var/lib/claude-rc-elevate"
-	usage      = "usage: claude-rc-elevate request [--runas <user>] [--expires <seconds>] -- <argv...>\n" +
-		"       claude-rc-elevate run <token>\n"
+const defaultExpires = 300
 
-	defaultExpires = 300
-)
+// mode is one mode of the helper: it gets the arguments after the mode name and returns the exit code.
+type mode func(args []string, stdout, stderr io.Writer) int
 
-func main() {
-	os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr))
+// requestBuilder returns the canonical request of the platform for the options of request mode.
+type requestBuilder func(cfg config.Config, opts request.Args, rnd string) ([]byte, error)
+
+// app is the helper: the config path of request mode, the request builder of its platform and the modes that only its
+// platform has. Each mode holds its own paths. newApp in wiring_linux.go and wiring_windows.go builds the production app.
+type app struct {
+	configPath   string
+	buildRequest requestBuilder
+	modes        map[string]mode
 }
 
-func cli(args []string, stdout, stderr io.Writer) int {
+func main() {
+	os.Exit(newApp().cli(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func (application app) cli(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, cli.Usage) // nothing more to do when stderr fails
 		return 2
 	}
 	switch args[0] {
 	case "request":
-		return requestMode(args[1:], stdout, stderr)
-	case "run":
-		if len(args) != 2 {
-			fmt.Fprint(stderr, usage)
-			return 2
-		}
-		return runMode(args[1], stderr)
+		return application.requestMode(args[1:], stdout, stderr)
 	case "version", "--version":
-		fmt.Fprintln(stdout, version)
+		_, _ = fmt.Fprintln(stdout, version) // the caller sees an empty answer as a failure
 		return 0
 	}
-	fmt.Fprint(stderr, usage)
+	if run, ok := application.modes[args[0]]; ok {
+		return run(args[1:], stdout, stderr)
+	}
+	_, _ = fmt.Fprint(stderr, cli.Usage) // nothing more to do when stderr fails
 	return 2
 }
 
-func fail(stderr io.Writer, format string, a ...any) int {
-	fmt.Fprintf(stderr, "claude-rc-elevate: "+format+"\n", a...)
-	return 1
+// parseRequestArgs reads the options of request mode. It returns the text to print and false when they are wrong.
+func parseRequestArgs(args []string) (request.Args, string, bool) {
+	opts := request.Args{Expires: defaultExpires}
+	for index := 0; index < len(args); index += 2 {
+		if args[index] == "--" {
+			opts.Argv = args[index+1:]
+			break
+		}
+		if index+1 >= len(args) {
+			return opts, cli.Usage, false
+		}
+		if text, ok := setRequestOption(&opts, args[index], args[index+1]); !ok {
+			return opts, text, false
+		}
+	}
+	if len(opts.Argv) == 0 {
+		return opts, cli.Usage, false
+	}
+	return opts, "", true
+}
+
+// setRequestOption applies one option and its value to opts. It returns the text to print and false when they are
+// wrong.
+func setRequestOption(opts *request.Args, name, value string) (string, bool) {
+	switch name {
+	case "--runas":
+		if value == "" {
+			return cli.Usage, false
+		}
+		opts.Runas = value
+	case "--expires":
+		seconds, ok := parseExpires(value)
+		if !ok {
+			return fmt.Sprintf("claude-rc-elevate: --expires must be a number from 1 to %d\n", request.MaxLifetime), false
+		}
+		opts.Expires = seconds
+	default:
+		return cli.Usage, false
+	}
+	return "", true
+}
+
+// parseExpires reads the value of --expires: a number of seconds from 1 to request.MaxLifetime.
+func parseExpires(value string) (int, bool) {
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds < 1 || seconds > request.MaxLifetime {
+		return 0, false
+	}
+	return seconds, true
 }
 
 // requestMode prints the request for a command. It needs no rights: the
 // config is only read for the node name and the PATH. The request holds no
-// secret and approves nothing; the helper checks it again in run mode.
-func requestMode(args []string, stdout, stderr io.Writer) int {
-	runas := "root"
-	expires := defaultExpires
-	var argv []string
-parse:
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--runas", "--expires":
-			if i+1 >= len(args) {
-				fmt.Fprint(stderr, usage)
-				return 2
-			}
-			if args[i] == "--runas" {
-				runas = args[i+1]
-			} else {
-				n, err := strconv.Atoi(args[i+1])
-				if err != nil || n < 1 || n > maxLifetime {
-					fmt.Fprintf(stderr, "claude-rc-elevate: --expires must be a number from 1 to %d\n", maxLifetime)
-					return 2
-				}
-				expires = n
-			}
-			i++
-		case "--":
-			argv = args[i+1:]
-			break parse
-		default:
-			fmt.Fprint(stderr, usage)
-			return 2
-		}
-	}
-	if len(argv) == 0 || runas == "" {
-		fmt.Fprint(stderr, usage)
+// secret and approves nothing; the ticket check runs again before the command.
+func (application app) requestMode(args []string, stdout, stderr io.Writer) int {
+	opts, text, ok := parseRequestArgs(args)
+	if !ok {
+		_, _ = fmt.Fprint(stderr, text) // nothing more to do when stderr fails
 		return 2
 	}
-
-	// ELEVATE_REQUEST_CONFIG exists for the tests. It has no power: this mode
-	// only prints text, and run mode always reads the fixed path.
-	path := configPath
-	if p := os.Getenv("ELEVATE_REQUEST_CONFIG"); p != "" {
-		path = p
-	}
-	cfg, err := LoadConfig(path)
+	cfg, err := config.LoadConfig(application.configPath)
 	if err != nil {
-		return fail(stderr, "%v", err)
-	}
-	prog, err := resolveProgram(argv[0], cfg.Path)
-	if err != nil {
-		return fail(stderr, "%v", err)
-	}
-	argv = append([]string{prog}, argv[1:]...)
-
-	self, err := user.LookupId(strconv.Itoa(os.Getuid()))
-	if err != nil {
-		return fail(stderr, "cannot find the current user: %v", err)
+		return cli.Fail(stderr, "%v", err)
 	}
 	var rnd [16]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		return fail(stderr, "cannot make a random number: %v", err)
+		return cli.Fail(stderr, "cannot make a random number: %v", err)
 	}
-	req := Request{
-		V:     1,
-		Node:  cfg.Node,
-		User:  self.Username,
-		Runas: runas,
-		// The command always runs in /. The folder of the session is not used: a session can write it.
-		Cwd:  "/",
-		Argv: argv,
-		Rand: base64.RawURLEncoding.EncodeToString(rnd[:]),
-		Exp:  time.Now().Unix() + int64(expires),
-	}
-	if err := req.Validate(time.Now()); err != nil {
-		return fail(stderr, "%v", err)
-	}
-	b, err := EncodeRequest(req)
+	request, err := application.buildRequest(cfg, opts, base64.RawURLEncoding.EncodeToString(rnd[:]))
 	if err != nil {
-		return fail(stderr, "the command is too long: the request is %d bytes, the limit is %d", encodedSize(req), MaxRequestBytes)
+		return cli.Fail(stderr, "%v", err)
 	}
-	fmt.Fprintln(stdout, base64.RawURLEncoding.EncodeToString(b))
+	_, _ = fmt.Fprintln(stdout, base64.RawURLEncoding.EncodeToString(request)) // the caller sees an empty answer as a failure
 	return 0
-}
-
-// encodedSize is the length of the canonical form of r, for the error message.
-func encodedSize(r Request) int {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(r); err != nil {
-		return 0
-	}
-	return buf.Len() - 1
 }

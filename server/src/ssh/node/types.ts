@@ -72,7 +72,7 @@ export interface NodeSshOptions {
 }
 
 export interface NodeSsh {
-  /** The sudo routes. Missing on a node that cannot serve sudo requests (Windows): the routes are not mounted there. */
+  /** The sudo routes. Missing on a node that cannot serve sudo requests: the routes are not mounted there. */
   sudo?: SudoNodeOptions;
   /** The grant routes. Missing on a Windows node that has SSH turned off: the routes answer 501 there. */
   ssh?: SshNodeOptions;

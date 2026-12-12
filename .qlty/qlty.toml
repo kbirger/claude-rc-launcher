@@ -100,6 +100,8 @@ name = "gofmt"
 name = "golangci-lint"
 # The default release cannot read the Go version of elevate/go.mod.
 version = "2.15.0"
+# Run in the module folder: from the repository root, which has no go.mod, the imports of internal/ do not resolve.
+prefix = "elevate"
 drivers = [
   "lint",
 ]

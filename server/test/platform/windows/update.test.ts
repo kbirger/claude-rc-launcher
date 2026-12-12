@@ -4,11 +4,12 @@ import {
   STAY_ACTIVE_SECONDS,
   WIN_ASSET,
   WIN_CLIENT_ASSET,
+  WIN_ELEVATE_ASSET,
   confirmPendingUpdate,
   createWindowsUpdater,
   pendingPath,
 } from "../../../src/platform/windows/update";
-import type { WinUpdateEnv } from "../../../src/platform/windows/update";
+import type { ElevateServiceControl, WinUpdateEnv } from "../../../src/platform/windows/update";
 import { sha256 } from "../../../src/updates/release";
 import { UpdateRefused } from "../../../src/updates/updater";
 import { rejection, defined } from "../../support";
@@ -32,10 +33,46 @@ let failWrite: ((value: string) => boolean) | null;
 let clientRelease: Uint8Array; // what the release server serves for the client asset
 let clientSums: string | null;
 let clientPaths: string[]; // what the client registry lookup returns
+let helperRelease: Uint8Array; // what the release server serves for the elevate helper asset
+let helperSums: string | null;
+let helperFetches: number;
+/** The fake elevate service. `calls` records each stop and each start with the helper content it starts, and the exit. */
+let service: {
+  path: string | undefined;
+  calls: string[];
+  stopError: string | undefined;
+  startFails: (content: string | undefined) => boolean;
+};
+
+const HELPER = "C:\\Program Files\\claude-rc\\bin\\claude-rc-elevate.exe";
+
+function elevateControl(): ElevateServiceControl {
+  return {
+    helperPath: () => Promise.resolve(service.path),
+    stop: () => {
+      service.calls.push("stop");
+      return service.stopError === undefined ? Promise.resolve() : Promise.reject(new Error(service.stopError));
+    },
+    start: () => {
+      const content = dec(files.get(HELPER));
+      service.calls.push(`start ${content}`);
+      return service.startFails(content)
+        ? Promise.reject(new Error("the service did not reach Running in 15 seconds"))
+        : Promise.resolve();
+    },
+    version: (path) => Promise.resolve(versionAnswers.get(dec(files.get(path)) ?? "")),
+  };
+}
 
 function env(over: Partial<WinUpdateEnv> = {}): WinUpdateEnv {
   return {
+    elevate: elevateControl(),
     fetch: ((url: string) => {
+      if (url.endsWith(`/${WIN_ELEVATE_ASSET}`)) {
+        helperFetches++;
+        return Promise.resolve(new Response(helperRelease as unknown as BodyInit));
+      }
+
       if (url.endsWith(`/${WIN_ASSET}`))
         return Promise.resolve(
           assetStatus === 200
@@ -46,7 +83,9 @@ function env(over: Partial<WinUpdateEnv> = {}): WinUpdateEnv {
         return Promise.resolve(new Response(clientRelease as unknown as BodyInit));
       if (url.endsWith("/SHA256SUMS"))
         return Promise.resolve(
-          sums === null ? new Response("nope", { status: 404 }) : new Response(`${sums}${clientSums ?? ""}`),
+          sums === null
+            ? new Response("nope", { status: 404 })
+            : new Response(`${sums}${clientSums ?? ""}${helperSums ?? ""}`),
         );
       return Promise.resolve(new Response("?", { status: 500 }));
     }) as unknown as typeof fetch,
@@ -78,6 +117,7 @@ function env(over: Partial<WinUpdateEnv> = {}): WinUpdateEnv {
     now: () => new Date("2026-11-08T12:00:00Z"),
     scheduleExit: () => {
       exits++;
+      service.calls.push("exit");
     },
     ...over,
   };
@@ -96,6 +136,12 @@ function publishClient(content: string, version: string | null = "0.5.1") {
   versionAnswers.set(content, version ?? undefined);
 }
 
+function publishHelper(content: string, version: string | null = "0.5.1") {
+  helperRelease = enc(content);
+  helperSums = `${sha256(helperRelease)}  ${WIN_ELEVATE_ASSET}\n`;
+  versionAnswers.set(content, version ?? undefined);
+}
+
 beforeEach(() => {
   files = new Map([
     [EXE, enc("OLD")],
@@ -110,6 +156,9 @@ beforeEach(() => {
   publish("NEW");
   publishClient("NEWCLIENT");
   clientPaths = [];
+  publishHelper("NEWHELPER");
+  helperFetches = 0;
+  service = { path: undefined, calls: [], stopError: undefined, startFails: () => false };
 });
 
 const status = async (promise: Promise<unknown>) => {
@@ -706,5 +755,132 @@ describe("windows updater hook safety and edge steps", () => {
     const last = defined(recorder.lines.at(-1));
     expect(last.length).toBe(500);
     expect(last.endsWith("...")).toBe(true);
+  });
+});
+
+describe("elevate helper update", () => {
+  const BY_HAND_HELPER = "Update the sudo helper by hand: run install.ps1 -Sudo in an elevated PowerShell";
+
+  beforeEach(() => {
+    service.path = HELPER;
+    files.set(HELPER, enc("OLDHELPER"));
+    versionAnswers.set("OLDHELPER", "0.5.0");
+  });
+
+  test("stops the service, swaps the helper and starts it, all before the node exits", async () => {
+    const updateReport = await createWindowsUpdater(env()).run();
+    expect(updateReport).toEqual({
+      status: "restarting",
+      from: "0.5.0",
+      to: "0.5.1",
+      clients: [],
+      helper: { status: "updated", from: "0.5.0", to: "0.5.1" },
+    });
+    expect(dec(files.get(HELPER))).toBe("NEWHELPER");
+    expect(dec(files.get(`${HELPER}.prev`))).toBe("OLDHELPER");
+    expect(files.has(`${HELPER}.new`)).toBe(false);
+    expect(service.calls).toEqual(["stop", "start NEWHELPER", "exit"]);
+  });
+
+  /** A failed helper is in the report, and the node binary is still updated (the spec: the helper stays as it was). */
+  const expectNodeUpdatedWithFailedHelper = (
+    updateReport: Awaited<ReturnType<ReturnType<typeof createWindowsUpdater>["run"]>>,
+  ) => {
+    expect(updateReport.status).toBe("restarting");
+    expect(updateReport.helper?.status).toBe("failed");
+    expect(updateReport.helper?.error).toContain(BY_HAND_HELPER);
+    expect(dec(files.get(EXE))).toBe("NEW");
+    expect(exits).toBe(1);
+  };
+
+  test("a helper that does not start is replaced by the old one, which starts again, and the node is updated", async () => {
+    service.startFails = (content) => content === "NEWHELPER";
+    const updateReport = await createWindowsUpdater(env()).run();
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("the new helper did not start");
+    expect(updateReport.helper?.error).toContain("The previous helper runs again");
+    expect(dec(files.get(HELPER))).toBe("OLDHELPER");
+    expect(service.calls).toEqual(["stop", "start NEWHELPER", "stop", "start OLDHELPER", "exit"]);
+  });
+
+  test("without the rights to write the helper, nothing is stopped, the helper stays and the node is updated", async () => {
+    failWrite = (path) => path === `${HELPER}.new`;
+    const updateReport = await createWindowsUpdater(env()).run();
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(service.calls).toEqual(["exit"]);
+    expect(dec(files.get(HELPER))).toBe("OLDHELPER");
+  });
+
+  test("a refused stop leaves the old helper, makes sure the service runs, and the node is updated", async () => {
+    service.stopError = "sc.exe stop claude-rc-elevate: access is denied";
+    const updateReport = await createWindowsUpdater(env()).run();
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("access is denied");
+    expect(service.calls).toEqual(["stop", "start OLDHELPER", "exit"]);
+    expect(dec(files.get(HELPER))).toBe("OLDHELPER");
+    expect(files.has(`${HELPER}.new`)).toBe(false);
+  });
+
+  test("a new helper that does not answer version is not installed and nothing is stopped", async () => {
+    publishHelper("BADHELPER", null);
+    const updateReport = await createWindowsUpdater(env()).run();
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("the new helper did not answer version");
+    expect(service.calls).toEqual(["exit"]);
+    expect(files.has(`${HELPER}.new`)).toBe(false);
+  });
+
+  test("a service manager that cannot be asked is a failed helper, not a failed update", async () => {
+    const updateReport = await createWindowsUpdater(
+      env({
+        elevate: {
+          ...elevateControl(),
+          helperPath: () => Promise.reject(new Error("sc.exe qc claude-rc-elevate failed (exit 5)")),
+        },
+      }),
+    ).run();
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("sc.exe qc claude-rc-elevate failed (exit 5)");
+    expect(helperFetches).toBe(0);
+  });
+
+  test("a failed helper with a current node binary is up to date, with the failed helper in the report", async () => {
+    publish("OLD", "0.5.0");
+    failWrite = (path) => path === `${HELPER}.new`;
+    const updateReport = await createWindowsUpdater(env()).run();
+    expect(updateReport.status).toBe("up-to-date");
+    expect(updateReport.helper?.status).toBe("failed");
+  });
+
+  test("a helper with the release sum is up to date and the service keeps running", async () => {
+    publishHelper("OLDHELPER", "0.5.0");
+    const updateReport = await createWindowsUpdater(env()).run();
+    expect(updateReport.helper).toEqual({ status: "up-to-date" });
+    expect(service.calls).toEqual(["exit"]);
+  });
+
+  test("an updated helper with a current node binary is clients-only", async () => {
+    publish("OLD", "0.5.0");
+    const updateReport = await createWindowsUpdater(env()).run();
+    expect(updateReport.status).toBe("clients-only");
+    expect(updateReport.helper?.status).toBe("updated");
+  });
+
+  test("without the elevate service there is no helper download and no helper in the report", async () => {
+    service.path = undefined;
+    const updateReport = await createWindowsUpdater(env()).run();
+    expect(updateReport.helper).toBeUndefined();
+    expect(helperFetches).toBe(0);
+    expect(service.calls).toEqual(["exit"]);
+  });
+
+  test("a service path that is not the helper is never written", async () => {
+    service.path = "C:\\Windows\\System32\\cmd.exe";
+    const updateReport = await createWindowsUpdater(env()).run();
+    expectNodeUpdatedWithFailedHelper(updateReport);
+    expect(updateReport.helper?.error).toContain("is not named claude-rc-elevate.exe, so it is not touched");
+    expect(helperFetches).toBe(0);
+    expect(files.has("C:\\Windows\\System32\\cmd.exe.new")).toBe(false);
+    expect(service.calls).toEqual(["exit"]);
   });
 });
