@@ -1,0 +1,159 @@
+# Native mobile app: ideas
+
+Date: 2026-12-12. Status: idea only. Nothing is built. This is not a spec.
+
+## Why
+
+Two problems led to this question.
+
+- Notifications are fragile. They are Web Push through the service worker of the web UI. On 2026-12-12 the push messages stopped on the owner's phone. The hub had lost the subscription, and the Notifications switch stayed gray because `change()` waits for `serviceWorker.ready` with no time limit. A force close of the app fixed it.
+- The approvals run code that the hub serves. The SSH unlock and the sudo approval are the most sensitive steps of the product. Today the browser gets the code of these steps from the hub each time. A native app could ship its own approval and crypto code, so that a changed hub cannot change it. At the least, a native app could get better passkey and PRF support than a browser.
+
+The question is whether iOS and Android apps that reuse the SvelteKit UI fix these problems, which framework fits, and what it costs.
+
+## How it works today
+
+This section comes from reading the code and the docs on 2026-12-12.
+
+### The web UI
+
+- The UI is a SvelteKit single-page app. It uses `@sveltejs/adapter-static` with a fallback `index.html` (`web/kit.config.ts`). The hub embeds the build and serves it from its own origin.
+- The browser logs in with an OIDC session cookie, or with the JWT of the authentik proxy outpost (`proxy-jwt`), or with no login in `trusted-network` mode. The CLI uses `Authorization: Bearer <ID token>` on `/cli/api` only. Read [Authentication and authorization architecture](../../auth-architecture.md).
+- Live data comes over SSE streams from the hub, with wire types in `shared/contracts/`.
+
+### Push
+
+- `server/src/push/PushService.ts` holds one VAPID key pair and the subscriptions of the admins, at most 20 devices for each user. It sends with the `web-push` package, TTL 600 seconds, urgency high.
+- The hub pushes only for SSH requests and sudo requests, and a close message when a request ends.
+- `web/src/service-worker.ts` shows the notification. On Android Chrome it has Open and Deny buttons. Safari and iOS show no buttons. Chrome needs a visible notification for each push, so a close message can flash.
+- On iOS, Web Push works only for a web app that was added to the home screen.
+
+### SSH unlock
+
+- The hub makes one Ed25519 key for each target and keeps it locked in `<state_dir>/ssh/keys.json`.
+- With a passkey, the browser asks the passkey for the PRF output of a salt for each target (`web/src/lib/features/ssh/prf.ts`). It sends the 32 bytes to the hub. The hub derives the wrap key with HKDF-SHA256 and opens the key with AES-256-GCM. The other unlock is a passphrase with scrypt. A recovery code (an X25519 key) opens a second copy.
+- The passkey has the hub host name as its relying party ID (`rpId: location.hostname`). If the hub name changes, the passkey stops working.
+- A test on 2026-11-23: a native Android passkey in Chrome gave a PRF secret. A Bitwarden passkey gave none.
+- The hub holds the open key in memory while a grant is active. The hub is trusted with the key during a grant in any design where the hub signs.
+
+### Sudo approval
+
+- The hub redirects the phone to authentik. Authentik shows the command, asks for the passkey and signs an ID token whose nonce is the request. The helper on the node checks that ticket against the pinned key of authentik. The hub never signs. Read [Sudo approval](../../sudo-approval.md).
+- Known pains from `docs/security.md`: the ticket shows `amr: ["pwd"]` also after the passkey, so the helper cannot see that a passkey was used. A failed passkey answer makes the authentik page ask again, which can become a stream of prompts on a phone. A request is at most 5632 bytes, because it travels in the URL.
+- Sudo approval needs authentik. A hub in `trusted-network` mode or with another IdP has no sudo approval.
+
+## What a tampered UI can do today
+
+This matters because it decides how much a native app gains.
+
+- SSH: the browser code chooses the salt, and the hub tells it which salt. A changed UI can show "target A for 10 minutes" and ask the passkey for the salt of target B. One tap then opens a key that the owner did not mean to open. A changed hub can also simply keep a key after a grant ends, because it holds the open key. So for SSH, a native app stops the first attack but not the second.
+- Sudo: the approval page is authentik's page, not the hub's. A changed hub UI cannot change what authentik shows, and a passkey cannot be used on another origin. The helper checks that the ticket holds its own request, so a swapped request gives a useless ticket. The sudo flow already does not trust the hub UI. A native app gains comfort here, and a way to drop authentik, not safety.
+
+## Native push
+
+- Android uses Firebase Cloud Messaging (FCM). iOS uses APNs. Both need credentials that belong to the app: the Firebase project of the app, and the APNs key of the Apple developer account that signs the app.
+- This is the main problem for a self-hosted product. Each user runs their own hub, but the hub cannot send to FCM or APNs without the app's credentials. The known answers:
+  - A push relay that the app maker runs. The hub sends a small message to the relay, and the relay sends through FCM and APNs. Home Assistant's Companion app works like this: the app gives its hub a `push_url` and a token, and the relay limits each user to 150 messages a day. Bitwarden's self-hosted servers use a relay too.
+  - The relay sees who gets a message and when. The message body can be end-to-end encrypted with a key that the app gives its hub at registration, so the relay sees no content. Our messages are already small and hold no secret.
+  - Local push: while the app is open or has a live connection, the hub sends over its own stream. Home Assistant tries this first and falls back to the relay. On iOS a background app cannot keep a socket, so iOS needs the relay.
+  - Android without Google: UnifiedPush (for example with ntfy) lets the hub push with no Google account and no relay. It does not exist on iOS.
+- What native push gives us: delivery that does not depend on a service worker; action buttons on iOS too; a notification that the app can remove without the "flash"; a data message that wakes the app; a notification action that requires the device to be unlocked.
+- A cheaper step before any app: the fix that was proposed on 2026-12-12 (remember the on/off choice on the device, register again at app start, handle `pushsubscriptionchange`, add a time limit to the switch). A second cheap step is an ntfy target in the hub, for people who already run ntfy.
+
+## Passkeys and PRF in an app
+
+This is the part that surprised me. Sources are listed at the end.
+
+- A passkey belongs to a relying party ID, which is a domain. A native app or an embedded web view may use passkeys only for a domain that is linked to the app: on iOS through the Associated Domains entitlement and an `apple-app-site-association` file, on Android through an `assetlinks.json` file with the app's signing key. On iOS, a `WKWebView` can use only passkeys of the app's linked domain.
+- The iOS entitlement is fixed in the signed app. An app from the store cannot be linked to each user's own hub domain. Apple's and Google's servers must also fetch these files from the public internet, so a hub on Tailscale or a home network cannot be linked at all.
+- So the current passkeys, with the hub host name as relying party, cannot be used in a store app. The app needs something else. Three choices:
+  1. A fixed relying party on a public domain that the project owns, for example `passkey.<project domain>`, with both link files on it. Every app install uses this relying party. The domain only serves two static files. It is never asked to sign in. The PRF works through the native APIs: iOS 18 has `ASAuthorizationPublicKeyCredentialPRFAssertionInput`, and Android has Credential Manager with the WebAuthn JSON, which can carry `prf`. Passkeys sync through iCloud Keychain or Google Password Manager. The web UI cannot use these passkeys, because they are not for the hub's domain.
+  2. A key in the secure hardware of the phone, with no passkey: Secure Enclave on iOS, Android Keystore with StrongBox where it exists. The key never leaves the chip, and each use needs Face ID, a fingerprint or the device code. For the SSH unlock, the app does ECDH between this key and a public key of the hub for each target, then HKDF. That gives the same 32 bytes as PRF does today. Both platforms support P-256 ECDH in hardware (Android from API 31). No domain is needed. The key does not sync to a new phone, so the recovery code becomes the way to move to a new phone, or the owner adds the new phone as a second unlock.
+  3. Keep the web UI for the unlock. The app opens the hub page in the system browser (`ASWebAuthenticationSession` or Chrome Custom Tabs), which can use the hub's passkeys like Safari and Chrome do. This gives no gain in trust or PRF.
+- My recommendation is choice 2 for the unlock and for sudo approval. It removes the PRF support problem (Bitwarden, hardware keys, browser versions) and the domain problem. It changes the hub data: an unlock method `device-key` next to `prf` and `passphrase`.
+
+## Sudo with an app key
+
+With choice 2, the phone can sign the sudo approval itself:
+
+1. At setup, the app makes a signing key in secure hardware and shows its public key and fingerprint. The node pins it in `elevate.json`, like it pins the key of authentik today.
+2. The hub carries the request to the app, as today it carries it to authentik.
+3. The app's own code decodes the request and shows the node, the user, the folder and the command. The owner taps Approve, and Face ID or a fingerprint unlocks the key. The app signs the exact request bytes and an expiry.
+4. The helper checks the signature against the pinned key, then the same rules as now (node, user, run-as, expiry, used numbers).
+
+What this changes:
+
+- Sudo approval works without authentik, so it also works in `trusted-network` mode and with other IdPs. The blueprint, the sudo application and the 5632-byte URL limit go away for app users.
+- The node gets proof that the secure key was used, which the authentik ticket cannot show today.
+- No loop of passkey prompts, and the approval can start from the notification.
+- The trust moves from authentik to the app binary. A changed app could sign anything. The app comes from the store with the project's signature, or from a build the owner makes. The hub never serves this code.
+- The helper needs a second ticket type. The authentik path stays for browser users.
+
+## Trust model: bundled code against code from the hub
+
+- An app that loads the UI from the hub (`server.url` in Capacitor) gains nothing. Worse, it gives the hub's pages access to the native plugins, including the secure key. This must not happen.
+- An app that bundles its code runs code that was fixed when the app was built. A changed hub can still send false data: a false target name, a false request, a false salt. So the app must check what it can on its own:
+  - Sudo: the request is the helper's own bytes. The app shows what it signs, and the node rejects a ticket for another request.
+  - SSH: the app keeps its own list of targets and their public keys (trust on first use at setup). It refuses an unlock for a target it does not know, and it shows the target from its own list. The hub still holds the open key during the grant. Only a different design fixes that: for example, an SSH certificate authority whose key lives on the phone, which signs a short certificate for each grant. Dropbear targets do not accept certificates, so that would be an extra mode, not a replacement.
+- Live updates of the bundled code (Capgo, Appflow) must stay off. They would bring back a server that can change the code.
+- App Attest and Play Integrity are not needed. They protect a server from fake apps. Here the risk is the other way round.
+
+## Bundle the whole UI, or only the approver
+
+The UI changes almost daily, and the hub has update buttons for every machine. A store app updates on the store's schedule, and Apple reviews each update. So a full bundled UI brings version skew between the app and the hub, and the API needs a compatibility window.
+
+Two shapes:
+
+- Full app: bundle the whole SvelteKit build. It is already a static SPA, so Capacitor can load it as is. The app calls the hub across origins. The cookie does not work there, so the app needs bearer tokens: an OIDC login with PKCE in the system browser, as the CLI does. The `proxy-jwt` mode does not fit, because the outpost expects its own cookie. `trusted-network` works as is. The hub needs CORS for the app's origin (`capacitor://localhost` on iOS, `https://localhost` on Android).
+- Approver app (my recommendation for a first version): the app bundles only the parts that need trust or native features. These are notifications, the Access requests list, the SSH approve sheet and the sudo approval. Their Svelte components can be shared with `web/`. A Dashboard button opens the hub's own UI in the system browser, with its cookie and its passkeys. These parts change rarely, so version skew is small. The hub API for them gets a version number.
+
+## Frameworks
+
+|                           | Capacitor                                               | Tauri 2 (mobile)                                 | React Native or Flutter | Swift and Kotlin apps |
+| ------------------------- | ------------------------------------------------------- | ------------------------------------------------ | ----------------------- | --------------------- |
+| Reuses the Svelte UI      | Yes, the static build as it is                          | Yes                                              | No, new UI              | No, new UI            |
+| Language for native parts | Swift and Kotlin plugins, TypeScript                    | Rust, plus Swift and Kotlin for mobile plugins   | JavaScript or Dart      | Swift and Kotlin      |
+| Push                      | Official `@capacitor/push-notifications` (FCM and APNs) | Community plugins only                           | Mature                  | Full                  |
+| Passkeys and secure keys  | Community plugins, or a small own plugin                | Own plugin                                       | Libraries exist         | Full, first-hand APIs |
+| Maturity on mobile        | High. Version 8 came on 2025-12-08                      | Mobile stable since late 2024, smaller ecosystem | High                    | Highest               |
+| Fits the team             | Bun and TypeScript only, plus two small plugins         | Adds Rust                                        | Adds a second UI stack  | Two code bases        |
+
+Capacitor fits best. The web UI is already a static SPA, the team writes TypeScript, and the push plugin is official. The secure-key part is small enough to write as an own Capacitor plugin (about 200 lines of Swift and 200 of Kotlin), so the project does not depend on a third-party plugin for its most sensitive code. Tauri's strength is the desktop, which the browser already covers. Its mobile push plugins are community work.
+
+## Costs
+
+- Apple Developer Program: 99 USD a year. Needed for the App Store, TestFlight and APNs. Apple reviews each release. A tool that runs commands as root on your servers should pass review, but expect questions about the login and a demo hub for the reviewer.
+- Google Play: 25 USD once, plus Google's rules for new personal accounts (a closed test with testers for some days before the first release). An APK on GitHub releases, F-Droid or Obtainium also works on Android, with no store.
+- A push relay: a small always-on service, with its own uptime, abuse limits and privacy notes. It could run on a serverless platform. Without a relay, iOS has no background push for self-hosted hubs.
+- A domain, only if passkey choice 1 is used.
+- Release work: a second release train with signing keys, store listings, screenshots and review waits. The CI needs macOS runners for iOS builds.
+- Self-hosted users who do not want the project's store app or relay: on Android they can build the APK with their own Firebase project or use UnifiedPush. On iOS they need their own Apple account and must build and sign the app themselves, and run their own relay or use local push only.
+- Version skew between app and hub, smaller with the approver app.
+
+## Suggested order
+
+1. Fix Web Push in the web UI now. This is needed in any case, because the browser stays.
+2. Add `device-key` as an unlock method and the app-signed sudo ticket in the hub and the helper, behind a flag. They can be tested with a software key in tests.
+3. Build an Android-first Capacitor approver app, delivered as an APK on GitHub releases, with FCM through a small relay and local push over the hub stream.
+4. If it works well, add iOS: Apple account, APNs on the relay, TestFlight.
+
+## Open questions
+
+- Who runs the push relay, and is a per-user daily limit like Home Assistant's acceptable?
+- Is a passkey that syncs (choice 1) worth a project domain, or is a device-bound key with the recovery code enough?
+- Does a sudo approval signed by the app replace authentik for the owner's own use, or is it an extra for hubs without authentik?
+- Is the approver app enough, or does the owner want the whole UI in the app?
+- Does the CA design for SSH (certificates signed on the phone) deserve its own idea document?
+
+## Sources
+
+These were read on 2026-12-12. The claims about Bitwarden's relay, Android Keystore ECDH from API 31, and Play's closed-test rule are from memory and were not checked.
+
+- [passkeys.dev: iOS reference](https://passkeys.dev/docs/reference/ios): passkeys in a `WKWebView` are limited to the app's linked domain.
+- [Android: Authenticate users with WebView](https://developer.android.com/identity/sign-in/credential-manager-webview): WebView passkeys need androidx.webkit 1.12 or newer and Digital Asset Links.
+- [Corbado: native app passkeys](https://www.corbado.com/blog/native-app-passkeys): the association files must be reachable by Apple's and Google's servers.
+- [Apple: ASAuthorizationPublicKeyCredentialPRFAssertionInput](https://developer.apple.com/tutorials/data/documentation/authenticationservices/asauthorizationpublickeycredentialprfassertioninput-swift.struct.md): the native PRF API on iOS.
+- [Home Assistant: push notifications for apps](https://developers.home-assistant.io/docs/api/native-app-integration/notifications): `push_url` relay, 150 messages a day, local push first.
+- [UnifiedPush on F-Droid](https://f-droid.org/2022/12/18/unifiedpush.html): push on Android without Google.
+- [Ionic: Announcing Capacitor 8](https://ionic.io/blog/announcing-capacitor-8).
+- [tauri-plugin-remote-push](https://docs.rs/crate/tauri-plugin-remote-push/latest): an example of Tauri's community push plugins.
