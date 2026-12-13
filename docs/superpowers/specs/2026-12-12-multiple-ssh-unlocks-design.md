@@ -1,6 +1,6 @@
 # More than one SSH unlock
 
-Date: 2026-12-12. Status: design. Decision 1 waits for the owner. Nothing is built.
+Date: 2026-12-12. Status: design. Decision 1 approved by the owner on 2026-12-13. Nothing is built.
 
 This is phase 2 of [the native app idea](../ideas/2026-12-12-native-mobile-app.md#suggested-order). It needs no app.
 
@@ -22,11 +22,11 @@ From `server/src/ssh/hub/SshKeyStore.ts` and `server/src/ssh/hub/wrap.ts`:
 
 ## Decisions
 
-1. **A vault key (waits for the owner).** The hub makes one X25519 vault key pair. Each target key is sealed to the vault public key, in the same way that `sealToRecovery` seals to the recovery key today. Each slot holds its own sealed copy of the vault private key. The recovery code holds one more copy.
+1. **A vault key (approved 2026-12-13).** The hub makes one X25519 vault key pair. Each target key is sealed to the vault public key, in the same way that `sealToRecovery` seals to the recovery key today. Each slot holds its own sealed copy of the vault private key. The recovery code holds one more copy.
 
    What this costs: one unlock now opens the vault, and the vault opens every key. A hub that is compromised while it holds the open vault can open every target key, not only the one of the grant. The hub keeps the open vault private key only for the few lines that open one target key, and zeroes it then. Today the rule "one tap opens one key" holds against a hub that only reads memory. It does not hold against a hub that serves changed code, because that code can ask the passkey for a second salt (the PRF `second` input) in the same tap.
 
-   The other choice keeps the rule: each slot seals each target key with its own salt. Then a new passkey needs about one tap for each two targets on both the old and the new passkey, and a new target waits until each passkey has tapped for it. The owner chooses.
+   The other choice kept the rule: each slot seals each target key with its own salt. Then a new passkey needs about one tap for each two targets on both the old and the new passkey, and a new target waits until each passkey has tapped for it. The owner chose the vault key.
 
 2. **Slot types.** `prf` (a passkey with a credential id) and `passphrase`. At most one `passphrase` slot, so a passphrase unlock needs no slot id and the CLI flow stays the same. At most 10 slots. Each slot has an id, a name that the owner types (for example "Pixel" or "YubiKey"), the time it was added, and the time it was last used.
 
