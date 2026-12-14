@@ -194,21 +194,19 @@ describe("sshTargetAdd: steps", () => {
     });
   });
 
-  test("an empty passphrase stops the command, for the key and for the test", async () => {
-    const first = rig({}, { secrets: [""] });
-    const error = await rejection(first.run(external));
+  test("an empty passphrase stops the test", async () => {
+    const rg = rig({}, { secrets: [""] });
+    const error = await rejection(rg.run(external));
     expect(error.message).toBe(`reading the passphrase failed: no passphrase${DRAFT}`);
-    const second = rig({}, { secrets: ["horse", ""] });
-    const again = await rejection(second.run(external));
-    expect(again.message).toBe(`reading the passphrase failed: no passphrase${DRAFT}`);
-    expect(second.calls).not.toContain(`POST ${TARGET}/test`);
+    expect(rg.calls).toContain(`POST ${TARGET}/key`);
+    expect(rg.calls).not.toContain(`POST ${TARGET}/test`);
   });
 
-  test("the passphrase goes to the hub as base64url", async () => {
-    const rg = rig({}, { secrets: ["pass word", "pass word"] });
+  test("the key gets no body, and the passphrase of the test goes to the hub as base64url", async () => {
+    const rg = rig({}, { secrets: ["pass word"] });
     await rg.run(external);
     const encoded = Buffer.from("pass word", "utf8").toString("base64url");
-    expect(rg.bodies[`POST ${TARGET}/key`]).toEqual({ unlock: { method: "passphrase", secret: encoded } });
+    expect(rg.bodies[`POST ${TARGET}/key`]).toBeUndefined();
     expect(rg.bodies[`POST ${TARGET}/test`]).toEqual({ node: "pi", unlock: { method: "passphrase", secret: encoded } });
   });
 
@@ -287,13 +285,12 @@ describe("sshTargetAdd: steps", () => {
     ]);
   });
 
-  test("a passkey add prints the links and asks for no secret", async () => {
+  test("a passkey add prints the link of the test and asks for no secret", async () => {
     const rg = rig({}, { method: "prf", secrets: [] });
     await rg.run(managed);
     const link = "https://hub.example/settings/ssh?target=nas";
     expect(rg.out).toEqual([
       "target nas created",
-      `open ${link} to unlock with your passkey`,
       `key created (${FP})`,
       "host key pinned",
       "key installed",

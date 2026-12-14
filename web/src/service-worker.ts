@@ -4,7 +4,14 @@
 /// <reference lib="webworker" />
 import { immutable } from "$app/manifest";
 import { version } from "$app/env";
-import { handleClick, parsePush, renewSubscription, showPush, type ClickData } from "#lib/features/push/worker";
+import {
+  handleClick,
+  parsePush,
+  pickWindow,
+  renewSubscription,
+  showPush,
+  type ClickData,
+} from "#lib/features/push/worker";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -87,11 +94,31 @@ self.addEventListener("pushsubscriptionchange", (event) => {
   );
 });
 
+// A tap reuses the open app and sends it to the page of the notification, such as the approval of one request.
+// `navigate` fails for a window that this worker does not control; a new window opens then.
 async function focusOrOpen(url: string) {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-  const known = windows.find((item) => new URL(item.url).pathname === new URL(url, self.location.origin).pathname);
-  if (known) await known.focus();
-  else await self.clients.openWindow(url);
+  const choice = pickWindow(
+    windows.map((item) => item.url),
+    url,
+    self.location.origin,
+  );
+  const client = choice === undefined ? undefined : windows.at(choice.index);
+
+  if (!choice || !client) {
+    await self.clients.openWindow(url);
+    return;
+  }
+
+  const focused = await client.focus();
+  if (!choice.navigate) return;
+
+  try {
+    const moved = await focused.navigate(url);
+    if (!moved) await self.clients.openWindow(url);
+  } catch {
+    await self.clients.openWindow(url);
+  }
 }
 
 const denyCall = (path: string) =>

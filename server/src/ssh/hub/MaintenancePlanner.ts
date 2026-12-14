@@ -4,13 +4,14 @@ import { validSources } from "../provisioner";
 import { hasProvisioner, MAX_NODES, TargetError } from "../TargetStore";
 import type { Target, TargetStore } from "../TargetStore";
 import type { Maintenance, MaintenanceAction } from "./GrantStore";
-import { KeyError } from "./SshKeyStore";
-import type { KeySlot, SshKeyStore } from "./SshKeyStore";
+import { KeyError } from "./KeyError";
+import type { SshKeys } from "./SshKeys";
+import type { KeySlot } from "./storekeys";
 
 export const NO_SSH_PROGRAM = "the hub has no ssh program: install the OpenSSH client on the hub machine";
 
 export interface MaintenancePlannerDeps {
-  keys: SshKeyStore;
+  keys: SshKeys;
   targets: TargetStore;
   /** Whether the host `local` has the grant routes (not on Windows). */
   localReady: () => boolean;

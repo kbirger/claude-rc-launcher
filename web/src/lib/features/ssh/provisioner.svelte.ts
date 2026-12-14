@@ -1,9 +1,8 @@
 import { createMutation, createQuery, type QueryClient } from "@tanstack/svelte-query";
 import { ApiError } from "../../shared/http";
-import { getSalt, type SshStatus, type TargetDetail, type Unlock } from "./api";
+import type { TargetDetail } from "./api";
 import { createProvisionerKeyMutation } from "./mutations";
 import { targetQuery } from "./queries";
-import { makeUnlock } from "./unlock";
 
 // The text of the 409 of the hub for a second key.
 const HAS_PROVISIONER_KEY_TEXT = "the target has a provisioner key already";
@@ -31,8 +30,6 @@ export function provisionerLoadProblem(error: unknown, targetId: string): string
 type ProvisionerKeyOptions = {
   client: QueryClient;
   targetId: string;
-  /** The last status that loaded. A failed refetch keeps it. */
-  status: () => SshStatus;
 };
 
 const createMakeMutation = (client: QueryClient) =>
@@ -49,14 +46,13 @@ const createTargetLoad = (opts: ProvisionerKeyOptions) =>
 /**
  * The state of the card of the link `/settings/ssh?target=<id>&provisioner=1`, which `claude-rc ssh target add --provisioner`
  * prints for an owner with a passkey. ProvisionerKey only draws this. It must run inside a component or an
- * $effect.root. It reads `targetId` once: mount a fresh card for each use. A secret (a passkey output, a passphrase)
- * lives in a local variable of one call, and the passphrase field is cleared when the call ends.
+ * $effect.root. It reads `targetId` once: mount a fresh card for each use. The key needs no unlock: the hub seals it to
+ * the vault.
  */
 export class ProvisionerKeyModel {
   readonly #opts: ProvisionerKeyOptions;
   readonly #make: ReturnType<typeof createMakeMutation>;
   readonly #loaded: ReturnType<typeof createTargetLoad>;
-  passphrase = $state("");
   #busy = $state(false);
   #problem = $state("");
   #fingerprint = $state("");
@@ -104,7 +100,7 @@ export class ProvisionerKeyModel {
     this.#problem = "";
 
     try {
-      const made = await this.#withUnlock((unlock) => this.#make.mutateAsync({ id: this.#opts.targetId, unlock }));
+      const made = await this.#make.mutateAsync(this.#opts.targetId);
       this.#fingerprint = made.fingerprint;
     } catch (error) {
       this.#refused(error);
@@ -119,16 +115,6 @@ export class ProvisionerKeyModel {
     if (error instanceof ApiError && error.status === 409 && error.message === HAS_PROVISIONER_KEY_TEXT)
       this.#existing = true;
     else this.#problem = error instanceof Error ? error.message : "The hub did not make the key.";
-  }
-
-  async #withUnlock<T>(use: (unlock: Unlock) => Promise<T>): Promise<T> {
-    const { targetId, status } = this.#opts;
-
-    try {
-      return await use(await makeUnlock(status(), this.passphrase, () => getSalt(targetId, "provisioner")));
-    } finally {
-      this.passphrase = "";
-    }
   }
 
   #refusalText(): string {

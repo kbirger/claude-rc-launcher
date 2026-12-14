@@ -56,7 +56,10 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function show(canAdmin = true, extra: { sudoResult?: SudoResult; ondismisssudo?: () => void } = {}) {
+function show(
+  canAdmin = true,
+  extra: { sudoResult?: SudoResult; ondismisssudo?: () => void; grantId?: string; ongrantread?: () => void } = {},
+) {
   const client = createQueryClient();
   const target = document.createElement("div");
   document.body.append(target);
@@ -94,6 +97,20 @@ test("Approve opens the approval, and a failed status refetch keeps it", async (
   flushSync();
   expect(client.getQueryState([...SSH_KEY, "status"])?.status).toBe("error");
   expect(text()).toContain("claimed by the session");
+});
+
+test("the link of a notification opens the approval of its pending request, and the page drops the link", async () => {
+  const ongrantread = vi.fn();
+  show(true, { grantId: "g1", ongrantread });
+  await vi.waitFor(() => expect(text()).toContain("claimed by the session"));
+  expect(ongrantread).toHaveBeenCalled();
+});
+
+test("the link of a request that is gone opens nothing, and the page still drops the link", async () => {
+  const ongrantread = vi.fn();
+  show(true, { grantId: "other", ongrantread });
+  await vi.waitFor(() => expect(ongrantread).toHaveBeenCalled());
+  expect(text()).not.toContain("claimed by the session");
 });
 
 test("without SSH setup, the sudo requests show with a link to set it up", async () => {

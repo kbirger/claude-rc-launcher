@@ -417,47 +417,78 @@ describe("sshTargetAdd key file", () => {
 });
 
 describe("sshTargetAdd unlock", () => {
-  test("with the passphrase method the command asks for the passphrase and sends it with the key route", async () => {
-    const rg = rig({}, { method: "passphrase" });
-    await rg.run({ ...external, "no-test": false });
-    const key = rg.calls.find((call) => call.path.endsWith("/key"));
-    expect(key?.body).toEqual({
-      unlock: { method: "passphrase", secret: Buffer.from("correct horse", "utf8").toString("base64url") },
-    });
-    expect(rg.secrets).toHaveLength(2);
-    expect(rg.out.join("\n")).not.toContain("correct horse");
-  });
-
-  test("the test step asks again and sends the new unlock, which may differ from the first", async () => {
+  test("the key route gets no unlock, and only the test step asks for the passphrase", async () => {
     const rg = rig({}, { method: "passphrase" });
     await rg.run(external);
+    const key = rg.calls.find((call) => call.path.endsWith("/key"));
+    expect(key?.body).toBeUndefined();
     const test = rg.calls.find((call) => call.path.endsWith("/test"));
     expect(test?.body).toEqual({
       node: "pi",
-      unlock: { method: "passphrase", secret: Buffer.from("second horse", "utf8").toString("base64url") },
+      unlock: { method: "passphrase", secret: Buffer.from("correct horse", "utf8").toString("base64url") },
     });
-    expect(bodyOf(test).unlock).not.toEqual(bodyOf(rg.calls.find((call) => call.path.endsWith("/key"))).unlock);
+    expect(rg.secrets).toHaveLength(1);
+    expect(rg.out.join("\n")).not.toContain("correct horse");
   });
 
-  test("with the passkey method the command prints the link and polls until the key exists", async () => {
-    let polls = 0;
-    const rg = rig(
-      {
-        "GET /cli/api/ssh/targets/nas": () => {
-          polls += 1;
-          return polls < 3
-            ? { id: "nas", state: "draft" }
-            : { id: "nas", state: "draft", keyFingerprint: FP, hostKey: HOST_KEY };
-        },
-      },
-      { method: "prf" },
-    );
+  test("with --no-test the command asks for no passphrase at all", async () => {
+    const rg = rig({}, { method: "passphrase" });
     await rg.run({ ...external, "no-test": true });
-    expect(rg.out).toContain(`open ${HUB}/settings/ssh?target=nas to unlock with your passkey`);
-    expect(rg.paths()).not.toContain("POST /cli/api/ssh/targets/nas/key");
-    expect(rg.sleeps).toEqual([2000, 2000]);
+    expect(rg.secrets).toEqual([]);
+    expect(rg.out).toContain(`key created (${FP})`);
+  });
+
+  test("with the passkey method the hub makes the key at once and no link is printed for it", async () => {
+    const rg = rig({}, { method: "prf" });
+    await rg.run({ ...external, "no-test": true });
+    expect(rg.paths()).toContain("POST /cli/api/ssh/targets/nas/key");
+    expect(rg.out.join("\n")).not.toContain("/settings/ssh?target=nas");
+    expect(rg.sleeps).toEqual([]);
     expect(rg.out).toContain(`key created (${FP})`);
     expect(rg.secrets).toEqual([]);
+  });
+
+  test("on a vault hub a passphrase slot makes the CLI ask for the passphrase", async () => {
+    const vault = {
+      setUp: true,
+      vaultVersion: 2,
+      slots: [
+        { id: "s1", type: "prf", name: "phone", addedAt: "2026-12-01T00:00:00Z" },
+        { id: "s2", type: "passphrase", name: "laptop", addedAt: "2026-12-02T00:00:00Z" },
+      ],
+    };
+    const rg = rig({ "GET /cli/api/ssh/status": () => vault });
+    await rg.run(external);
+    expect(bodyOf(rg.calls.find((call) => call.path.endsWith("/test"))).unlock).toMatchObject({ method: "passphrase" });
+  });
+
+  test("on a vault hub with only passkeys the test step prints the link", async () => {
+    const vault = {
+      setUp: true,
+      vaultVersion: 2,
+      slots: [{ id: "s1", type: "prf", name: "phone", addedAt: "2026-12-01T00:00:00Z" }],
+    };
+    let ready = false;
+    const rg = rig({
+      "GET /cli/api/ssh/status": () => vault,
+      "GET /cli/api/ssh/targets/nas": () => ({ id: "nas", state: ready ? "ready" : "draft", keyFingerprint: FP }),
+    });
+    await rg.run(external, {
+      runLocal: () => {
+        ready = true;
+        return Promise.resolve({ code: 0, stderr: "" });
+      },
+    });
+    expect(rg.paths()).not.toContain("POST /cli/api/ssh/targets/nas/test");
+    expect(rg.secrets).toEqual([]);
+  });
+
+  test("on a vault hub with no slots the command stops before it makes anything", async () => {
+    const rg = rig({ "GET /cli/api/ssh/status": () => ({ setUp: true, vaultVersion: 2, slots: [] }) });
+    const error = await rejection(rg.run(external));
+    expect(exitCode(error)).toBe(1);
+    expect(error.message).toContain("not set up");
+    expect(rg.paths()).toEqual(["GET /cli/api/ssh/status"]);
   });
 
   test("the command exits 1 when the key does not exist after 10 minutes", async () => {
@@ -490,7 +521,7 @@ describe("sshTargetAdd unlock", () => {
     });
     await run;
     expect(rg.paths()).not.toContain("POST /cli/api/ssh/targets/nas/test");
-    expect(rg.out.filter((line) => line.includes("/settings/ssh?target=nas"))).toHaveLength(2);
+    expect(rg.out.filter((line) => line.includes("/settings/ssh?target=nas"))).toHaveLength(1);
     expect(rg.out.at(-1)).toBe("test passed: nas is ready");
   });
 });

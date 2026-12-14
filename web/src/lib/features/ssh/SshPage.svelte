@@ -4,6 +4,7 @@
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import CheckPasskey from "./CheckPasskey.svelte";
+  import MigrationBanner from "./MigrationBanner.svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import ApproveSheet from "./ApproveSheet.svelte";
   import NodeAccess from "./NodeAccess.svelte";
@@ -13,6 +14,7 @@
   import SetupForm from "./SetupForm.svelte";
   import TargetList from "./TargetList.svelte";
   import TargetWizard from "./TargetWizard.svelte";
+  import UnlockMethods from "./UnlockMethods.svelte";
 
   // The SSH page. The page model chooses the open sheet from the link (`target`, `provisioner`) and the buttons, and
   // which accordion sections are open.
@@ -33,6 +35,11 @@
   const sheet = $derived(model.sheet);
   // A set-up hub shows its content in accordion sections. The setup form keeps its own page.
   const grouped = $derived(!model.holding && query.data?.setUp === true);
+  // A hub on the vault lists its unlock slots. An older hub keeps one method until its keys move to the vault.
+  const vault = $derived(query.data?.vaultVersion === 2);
+  const legacyPasskey = $derived(
+    canAdmin && !vault && query.data?.method === "prf" ? (query.data.credentialId ?? "") : "",
+  );
 </script>
 
 <h2 class="font-heading mb-3 text-lg font-bold">SSH access</h2>
@@ -49,9 +56,18 @@
   {#if grouped && query.data}
     {#if !query.error}
       <p class="text-sm text-muted-foreground">
-        Unlock method: {query.data.method === "prf" ? "passkey" : "passphrase"}. {model.nodeCount}
+        {#if vault}
+          {model.slotCount}
+          {model.slotCount === 1 ? "unlock method" : "unlock methods"}.
+        {:else}
+          Unlock method: {query.data.method === "prf" ? "passkey" : "passphrase"}.
+        {/if}
+        {model.nodeCount}
         {model.nodeCount === 1 ? "node" : "nodes"}.
       </p>
+      {#if query.data.vaultVersion === 1 && canAdmin}
+        <MigrationBanner status={query.data} />
+      {/if}
       {#if model.pending.length > 0}
         <Alert.Root class="mt-3" role="status">
           <Alert.Description class="flex flex-wrap items-center justify-between gap-3">
@@ -65,15 +81,19 @@
       {/if}
     {/if}
     <!-- This block is outside the status branches too, so that a failed refetch keeps the passkey check result. -->
-    {#if (canAdmin && query.data.method === "prf" && query.data.credentialId) || !query.error}
+    {#if legacyPasskey || !query.error}
       <div class="mt-3 grid gap-3">
-        {#if canAdmin && query.data.method === "prf" && query.data.credentialId}
-          <CheckPasskey credentialId={query.data.credentialId} busy={model.busy} />
+        {#if legacyPasskey}
+          <CheckPasskey credentialId={legacyPasskey} busy={model.busy} />
         {/if}
         {#if !query.error}
           <div>
             <Button variant="outline" size="touch" onclick={model.recover}>
-              {query.data.method === "passphrase" ? "Forgot your passphrase? Recover" : "Lost your passkey? Recover"}
+              {#if vault}
+                Lost every unlock method? Recover
+              {:else}
+                {query.data.method === "passphrase" ? "Forgot your passphrase? Recover" : "Lost your passkey? Recover"}
+              {/if}
             </Button>
           </div>
         {/if}
@@ -107,6 +127,14 @@
           <NodeAccess nodes={query.data.nodes} />
         </Accordion.Content>
       </Accordion.Item>
+      {#if vault && canAdmin}
+        <Accordion.Item value="unlock">
+          <Accordion.Trigger>Unlock methods</Accordion.Trigger>
+          <Accordion.Content>
+            <UnlockMethods status={query.data} busy={model.busy} />
+          </Accordion.Content>
+        </Accordion.Item>
+      {/if}
     </Accordion.Root>
   {/if}
 {/if}
@@ -118,7 +146,7 @@
 {/if}
 {#if sheet?.kind === "provisioner" && query.data?.setUp && !model.holding}
   {#key sheet.id}
-    <ProvisionerKey targetId={sheet.id} status={query.data} onclose={model.closeSheet} />
+    <ProvisionerKey targetId={sheet.id} onclose={model.closeSheet} />
   {/key}
 {/if}
 {#if model.recovering && query.data?.setUp && !model.holding}

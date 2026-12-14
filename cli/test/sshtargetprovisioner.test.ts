@@ -160,7 +160,7 @@ describe("add --provisioner", () => {
     const installed = rg.calls.find((call) => call.path.endsWith("/provisioner-installed"));
     expect(installed?.body).toEqual({ script: SCRIPT_PATH });
     const made = rg.calls.find((call) => call.path.endsWith("/provisioner-key"));
-    expect((made?.body as { unlock: { method: string } }).unlock.method).toBe("passphrase");
+    expect(made?.body).toBeUndefined();
     expect(rg.out.join("\n")).toContain(SCRIPT_PATH);
   });
 
@@ -170,7 +170,7 @@ describe("add --provisioner", () => {
     const paths = rg.paths();
     expect(paths.indexOf("POST /targets/nas/test")).toBeLessThan(paths.indexOf("POST /targets/nas/reinstall"));
     expect(paths.at(-1)).toBe("POST /grants/g1/approve");
-    expect(rg.secrets).toHaveLength(4);
+    expect(rg.secrets).toHaveLength(2);
     expect(rg.out.at(-1)).toContain("provisioner works");
   });
 
@@ -216,8 +216,7 @@ describe("add --provisioner", () => {
     expect(error.message).toContain("claude-rc ssh target provisioner nas --identity");
   });
 
-  test("with a passkey it prints the links and waits for the key and for the end of the grant", async () => {
-    let tries = 0;
+  test("with a passkey the hub makes the key at once, and the CLI prints the link and waits for the end of the grant", async () => {
     const rg = rig(
       {
         [`GET ${BASE}/targets/nas`]: () => ({
@@ -230,19 +229,14 @@ describe("add --provisioner", () => {
           port: 22,
           systemType: "linux",
         }),
-        [`GET ${BASE}/targets/nas/provisioner-install`]: () => {
-          tries += 1;
-          if (tries < 3) throw new HubError("the target has no provisioner key", 409, undefined);
-          return { shell: "sh", script: "echo prov\n" };
-        },
       },
       { method: "prf" },
     );
     await rg.add(external);
     const text = rg.out.join("\n");
-    expect(text).toContain("provisioner=1");
+    expect(text).not.toContain("provisioner=1");
     expect(text).toContain("approve");
-    expect(rg.paths()).not.toContain("POST /targets/nas/provisioner-key");
+    expect(rg.paths()).toContain("POST /targets/nas/provisioner-key");
     expect(rg.secrets).toEqual([]);
     expect(rg.paths().at(-1)).toBe("GET /grants");
   });

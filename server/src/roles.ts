@@ -121,12 +121,17 @@ const RULES: Rule[] = [
   ...rows("admin", "GET", [
     "/ssh/targets/:id",
     "/ssh/targets/:id/salt",
+    "/ssh/unlock",
     "/ssh/targets/:id/provision",
     "/ssh/targets/:id/provisioner-install",
   ]),
   ...rows("admin", "POST", [
     "/ssh/setup",
     "/ssh/recovery/begin",
+    "/ssh/unlock/slots/begin",
+    "/ssh/unlock/slots",
+    "/ssh/unlock/rotate",
+    "/ssh/unlock/migrate",
     "/ssh/targets/:id/rewrap",
     "/ssh/targets",
     "/ssh/targets/:id/key",
@@ -144,7 +149,7 @@ const RULES: Rule[] = [
   ]),
   ...rows("admin", "PUT", ["/ssh/nodes/:host"]),
   ...rows("admin", "PATCH", ["/ssh/targets/:id"]),
-  ...rows("admin", "DELETE", ["/ssh/targets/:id", "/ssh/targets/:id/provisioner-key"]),
+  ...rows("admin", "DELETE", ["/ssh/targets/:id", "/ssh/targets/:id/provisioner-key", "/ssh/unlock/slots/:id"]),
   // Sudo approval: listing and refusing the pending requests is for admins, who approve them.
   ...rows("admin", "GET", ["/sudo/requests"]),
   ...rows("admin", "POST", ["/sudo/requests/:id/deny"]),

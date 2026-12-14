@@ -18,11 +18,13 @@ beforeEach(() => {
   statusAnswer = { status: 200, body: { setUp: false, nodes: [] } };
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const answer =
-      init?.method === "POST"
-        ? { status: 200, body: { recoveryCode: CODE } }
-        : String(url) === "/api/ssh/grants"
-          ? { status: 200, body: [] }
-          : statusAnswer;
+      String(url) === "/api/ssh/unlock/slots/begin"
+        ? { status: 200, body: { id: "s1", salt: "c2FsdA" } }
+        : init?.method === "POST"
+          ? { status: 200, body: { recoveryCode: CODE } }
+          : String(url) === "/api/ssh/grants"
+            ? { status: 200, body: [] }
+            : statusAnswer;
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
       headers: { "content-type": "application/json" },
@@ -47,6 +49,13 @@ async function showCode() {
   open.push(() => unmount(mounted));
   await vi.waitFor(() => expect(document.body.textContent).toContain("SSH access setup"));
   document.querySelector<HTMLButtonElement>('[role="radio"][data-value="passphrase"]')!.click();
+  flushSync();
+
+  for (const field of document.querySelectorAll<HTMLInputElement>("input[autocomplete=new-password]")) {
+    field.value = "correct horse battery";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
   flushSync();
   button("Continue").click();
   await vi.waitFor(() => expect(document.body.textContent).toContain(CODE));

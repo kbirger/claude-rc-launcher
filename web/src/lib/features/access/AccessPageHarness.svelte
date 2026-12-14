@@ -9,9 +9,18 @@
     canAdmin,
     sudoResult,
     ondismisssudo,
-  }: { client: QueryClient; canAdmin: boolean; sudoResult?: SudoResult; ondismisssudo?: () => void } = $props();
+    grantId,
+    ongrantread,
+  }: {
+    client: QueryClient;
+    canAdmin: boolean;
+    sudoResult?: SudoResult;
+    ondismisssudo?: () => void;
+    grantId?: string;
+    ongrantread?: () => void;
+  } = $props();
 </script>
 
 <QueryClientProvider {client}>
-  <AccessPage {canAdmin} {sudoResult} {ondismisssudo} />
+  <AccessPage {canAdmin} {sudoResult} {ondismisssudo} {grantId} {ongrantread} />
 </QueryClientProvider>

@@ -247,19 +247,19 @@ test("the install step of a dropbear target says that the router does not limit 
   expect(document.body.textContent).not.toContain("The line limits the key to the source addresses");
 });
 
-test("the wizard resumes at the unlock step for a target with no key", async () => {
-  await resumeAt({});
+test("the wizard resumes at the key step for a target with no key, and the key needs no unlock", async () => {
+  await resumeAt({}, PASSPHRASE);
   expect(document.body.textContent).toContain("Step 2 of 6: Key");
+  expect(document.querySelector('input[type="password"]')).toBeNull();
   expect(button("Create key")).toBeDefined();
   press("Create key");
-  await vi.waitFor(() => expect(prf.unlockWithPasskey).toHaveBeenCalled());
-  expect(prf.unlockWithPasskey).toHaveBeenCalledWith("cred1", "c2FsdA");
   const key = await vi.waitFor(() => {
     const found = posts().find((call) => call.url === "/api/ssh/targets/nas/key");
     expect(found).toBeDefined();
     return found!;
   });
-  expect(key.body).toEqual({ unlock: { method: "prf", secret: "c2VjcmV0" } });
+  expect(key.body).toBeUndefined();
+  expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
 });
 
 test("the wizard never offers the key step when the target has a key", async () => {
@@ -625,25 +625,6 @@ test("the passphrase is not in the DOM or in storage after a call", async () => 
   expect(posts().filter((call) => call.url.endsWith("/test"))).toHaveLength(1);
 });
 
-test("the key call keeps no secret in the mutation cache", async () => {
-  answers["POST /api/ssh/targets/nas/key"] = () => ({ body: { ...KEY_ANSWER, notes: [] } });
-  const client = await resumeAt({}, PASSPHRASE);
-  typeInto('input[type="password"]', PASS);
-  press("Create key");
-  await waitText("Step 3 of 6");
-  const sent = posts().find((call) => call.url.endsWith("/key"))!;
-  expect(sent.body).toEqual({ unlock: { method: "passphrase", secret: Buffer.from(PASS).toString("base64url") } });
-  expect(document.body.innerHTML).not.toContain(PASS);
-  expect(
-    JSON.stringify(
-      client
-        .getMutationCache()
-        .getAll()
-        .map((entry) => entry.state.variables),
-    ),
-  ).not.toContain(Buffer.from(PASS).toString("base64url"));
-});
-
 test("a failed refetch of the target does not move or unmount the step", async () => {
   answers["POST /api/ssh/targets/nas/scan"] = () => ({ body: { keys: [{ line: ED, fingerprint: "SHA256:ed" }] } });
   const client = await resumeAt({ keyFingerprint: "SHA256:key" });
@@ -696,36 +677,6 @@ const checkUsername = () => {
   expect(users[0]!.classList.contains("sr-only")).toBe(true);
 };
 
-test("the first key of the hub asks for a new password, with the rule and a user name field", async () => {
-  await resumeAt({}, { ...PASSPHRASE, hasKeys: false });
-  const field = document.querySelector<HTMLInputElement>('input[type="password"]')!;
-  expect(field.autocomplete).toBe("new-password");
-  expect(field.name).toBe("claude-rc-ssh-passphrase");
-  expect(document.body.textContent).toContain("at least 12 characters");
-  checkUsername();
-});
-
-test("a later key asks for the current password", async () => {
-  await resumeAt({}, { ...PASSPHRASE, hasKeys: true });
-  expect(document.querySelector<HTMLInputElement>('input[type="password"]')!.autocomplete).toBe("current-password");
-  expect(document.body.textContent).not.toContain("at least 12 characters");
-  checkUsername();
-});
-
-test("the first key is not sent with 11 characters and is sent with 12", async () => {
-  answers["POST /api/ssh/targets/nas/key"] = () => ({ body: { ...KEY_ANSWER, notes: [] } });
-  await resumeAt({}, { ...PASSPHRASE, hasKeys: false });
-  typeInto('input[type="password"]', "elevenchars");
-  press("Create key");
-  await waitText("The passphrase needs at least 12 characters.");
-  expect(posts().filter((call) => call.url.endsWith("/key"))).toHaveLength(0);
-  expect(document.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe("elevenchars");
-  typeInto('input[type="password"]', "twelve chars");
-  press("Create key");
-  await waitText("Step 3 of 6");
-  expect(posts().filter((call) => call.url.endsWith("/key"))).toHaveLength(1);
-});
-
 test("the test step asks for the current password even when the status says no key", async () => {
   await toTest({}, { ...PASSPHRASE, hasKeys: false });
   expect(document.querySelector<HTMLInputElement>('input[type="password"]')!.autocomplete).toBe("current-password");
@@ -739,12 +690,6 @@ test("the target form fields keep autocomplete off", () => {
   );
   expect(fields.length).toBeGreaterThan(0);
   for (const field of fields) expect(field.autocomplete).toBe("off");
-});
-
-test("a status without hasKeys asks for the current password and shows no rule", async () => {
-  await resumeAt({}, PASSPHRASE);
-  expect(document.querySelector<HTMLInputElement>('input[type="password"]')!.autocomplete).toBe("current-password");
-  expect(document.body.textContent).not.toContain("at least 12 characters");
 });
 
 test("the wizard of an external target names the provisioner command", async () => {

@@ -2,16 +2,12 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
-import type { SshStatus } from "./api";
-import { UnlockError } from "./prf";
 import ProvisionerKeyHarness from "./ProvisionerKeyHarness.svelte";
 
 const prf = vi.hoisted(() => ({ registerPasskey: vi.fn(), unlockWithPasskey: vi.fn() }));
 vi.mock("./prf", async (importActual) => ({ ...(await importActual<typeof import("./prf")>()), ...prf }));
 
 type Call = { method: string; url: string; body: unknown };
-const PRF: SshStatus = { setUp: true, method: "prf", credentialId: "cred1", pendingRewrap: [], nodes: [] };
-const PASSPHRASE: SshStatus = { setUp: true, method: "passphrase", pendingRewrap: [], nodes: [] };
 const TARGET = {
   id: "nas",
   address: "10.0.0.5",
@@ -59,12 +55,12 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function show(status: SshStatus = PRF) {
+function show() {
   const target = document.createElement("div");
   document.body.append(target);
   const mounted = mount(ProvisionerKeyHarness, {
     target,
-    props: { client: createQueryClient(), targetId: "nas", status, onclose: () => closed++ },
+    props: { client: createQueryClient(), targetId: "nas", onclose: () => closed++ },
   });
   open.push(() => unmount(mounted));
   flushSync();
@@ -75,18 +71,14 @@ const button = (label: string) =>
 const waitText = (text: string) => vi.waitFor(() => expect(document.body.textContent).toContain(text));
 const squash = () => document.body.textContent!.replace(/\s+/g, " ");
 
-test("the card makes the provisioner key with the passkey of the provisioner salt", async () => {
+test("the card makes the provisioner key with no unlock", async () => {
   show();
   await waitText("Make the key");
   button("Make the key").click();
   await waitText("The provisioner key is made.");
-  expect(prf.unlockWithPasskey).toHaveBeenCalledWith("cred1", "cHJvdg");
+  expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
   expect(calls.filter((call) => call.method === "POST")).toEqual([
-    {
-      method: "POST",
-      url: "/api/ssh/targets/nas/provisioner-key",
-      body: { unlock: { method: "prf", secret: "c2VjcmV0" } },
-    },
+    { method: "POST", url: "/api/ssh/targets/nas/provisioner-key", body: undefined },
   ]);
   expect(squash()).toContain("Go back to the command on your own machine.");
   expect(document.body.textContent).toContain("SHA256:prov");
@@ -107,28 +99,15 @@ test("a key that exists already is not an error: the command can use it", async 
   expect(document.querySelector("[role=alert]")).toBeNull();
 });
 
-test("a failed unlock shows the text and keeps the button", async () => {
-  prf.unlockWithPasskey.mockRejectedValue(new Error("The passkey was not used."));
+test("a refusal shows the text and keeps the button", async () => {
+  answers["POST /api/ssh/targets/nas/provisioner-key"] = { status: 409, body: { error: "move the keys first" } };
   show();
   await waitText("Make the key");
   button("Make the key").click();
-  await waitText("The passkey was not used.");
+  await waitText("move the keys first");
   expect(squash()).toContain("Try again, or close this card.");
   expect(button("Make the key").disabled).toBe(false);
-});
-
-test("with a passphrase the card asks for it and clears the field", async () => {
-  show(PASSPHRASE);
-  await waitText("Make the key");
-  const field = document.querySelector<HTMLInputElement>('input[type="password"]')!;
-  field.value = "correct horse battery";
-  field.dispatchEvent(new Event("input", { bubbles: true }));
-  flushSync();
-  button("Make the key").click();
-  await waitText("The provisioner key is made.");
-  const body = calls.find((call) => call.method === "POST")!.body as { unlock: { method: string } };
-  expect(body.unlock.method).toBe("passphrase");
-  expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
+  expect(document.querySelector('input[type="password"]')).toBeNull();
 });
 
 test("a managed target gets no key and a way out", async () => {
@@ -138,29 +117,6 @@ test("a managed target gets no key and a way out", async () => {
   expect(calls.filter((call) => call.method === "POST")).toEqual([]);
   button("Cancel").click();
   expect(closed).toBe(1);
-});
-
-test("a browser without PRF shows the text of the error and keeps the button", async () => {
-  prf.unlockWithPasskey.mockRejectedValue(new UnlockError("This passkey does not return a PRF secret"));
-  show();
-  await waitText("Make the key");
-  button("Make the key").click();
-  await waitText("This passkey does not return a PRF secret");
-  expect(button("Make the key").disabled).toBe(false);
-});
-
-test("a wrong passphrase gives 403 and the card shows the text", async () => {
-  answers["POST /api/ssh/targets/nas/provisioner-key"] = { status: 403, body: { error: "wrong unlock" } };
-  show(PASSPHRASE);
-  await waitText("Make the key");
-  const field = document.querySelector<HTMLInputElement>('input[type="password"]')!;
-  field.value = "wrong wrong wrong";
-  field.dispatchEvent(new Event("input", { bubbles: true }));
-  flushSync();
-  button("Make the key").click();
-  await waitText("wrong unlock");
-  expect(field.value).toBe("");
-  expect(document.body.textContent).not.toContain("The provisioner key is made.");
 });
 
 test.each([
@@ -176,7 +132,7 @@ test.each([
 
 test("a dropbear target gets the button like a linux target", async () => {
   answers["GET /api/ssh/targets/nas"] = { status: 200, body: { ...TARGET, systemType: "dropbear" } };
-  show(PASSPHRASE);
+  show();
   await waitText("Make the key");
   expect(document.body.textContent).not.toContain("not available yet");
 });

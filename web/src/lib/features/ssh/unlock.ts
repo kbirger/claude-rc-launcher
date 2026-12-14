@@ -1,15 +1,36 @@
-import type { SshStatus, TargetSalt, Unlock } from "./api";
-import { toBase64Url, unlockWithPasskey } from "./prf";
+import { getUnlockInfo, type SshStatus, type TargetSalt, type Unlock } from "./api";
+import { toBase64Url, unlockWithAnyPasskey, unlockWithPasskey } from "./prf";
 
-/**
- * Makes a new unlock for one call: a passkey tap with the salt of the key, or the typed passphrase. The secret lives in
- * the return value only. The caller clears its passphrase field when the call ends, whatever the answer.
- */
-export async function makeUnlock(
-  status: SshStatus,
-  passphrase: string,
-  salt: () => Promise<TargetSalt>,
-): Promise<Unlock> {
+/** The unlock methods that a hub offers. `except` leaves out one slot, for the removal of that slot. */
+export function unlockWays(status: SshStatus, except?: string): { passkey: boolean; passphrase: boolean } {
+  if (status.vaultVersion !== 2)
+    return { passkey: status.method === "prf", passphrase: status.method === "passphrase" };
+  const slots = (status.slots ?? []).filter((slot) => slot.id !== except);
+  return {
+    passkey: slots.some((slot) => slot.type === "prf"),
+    passphrase: slots.some((slot) => slot.type === "passphrase"),
+  };
+}
+
+export const passphraseUnlock = (passphrase: string): Unlock => ({
+  method: "passphrase",
+  secret: toBase64Url(new TextEncoder().encode(passphrase)),
+});
+
+/** One tap with any passkey slot but `except`. The answer names the passkey, so the hub finds its slot. */
+async function passkeyUnlock(except?: string): Promise<Unlock> {
+  const { slots } = await getUnlockInfo();
+  const passkeys = slots.flatMap((slot) =>
+    slot.type === "prf" && slot.id !== except && slot.credentialId
+      ? [{ credentialId: slot.credentialId, salt: slot.salt }]
+      : [],
+  );
+  const { credentialId, secret } = await unlockWithAnyPasskey(passkeys);
+  return { method: "prf", secret, credentialId };
+}
+
+/** A hub that has not moved to the vault: one passkey secret for each key, from the salt of that key. */
+async function legacyUnlock(status: SshStatus, passphrase: string, salt: () => Promise<TargetSalt>): Promise<Unlock> {
   if (status.method === "prf") {
     if (!status.credentialId) throw new Error("The hub has no passkey on record.");
     const { salt: value } = await salt();
@@ -17,5 +38,28 @@ export async function makeUnlock(
   }
 
   if (passphrase === "") throw new Error("Type the passphrase.");
-  return { method: "passphrase", secret: toBase64Url(new TextEncoder().encode(passphrase)) };
+  return passphraseUnlock(passphrase);
 }
+
+/**
+ * Makes a new unlock for one call. A typed passphrase is used when the hub has a passphrase slot. Otherwise a passkey
+ * tap with any passkey slot. A hub that has not moved to the vault takes the salt of the key from `salt`. The secret
+ * lives in the return value only. The caller clears its passphrase field when the call ends, whatever the answer.
+ */
+export async function makeUnlock(
+  status: SshStatus,
+  passphrase: string,
+  salt: () => Promise<TargetSalt>,
+  except?: string,
+): Promise<Unlock> {
+  if (status.vaultVersion !== 2) return legacyUnlock(status, passphrase, salt);
+  const ways = unlockWays(status, except);
+  if (passphrase !== "" && ways.passphrase) return passphraseUnlock(passphrase);
+  if (ways.passkey) return passkeyUnlock(except);
+  if (ways.passphrase) throw new Error("Type the passphrase.");
+  throw new Error("No other unlock method is set up.");
+}
+
+/** For a call that needs no salt: a hub on the vault never asks for one. */
+export const noSalt = (): Promise<TargetSalt> =>
+  Promise.reject(new Error("This hub needs its keys moved to the vault."));

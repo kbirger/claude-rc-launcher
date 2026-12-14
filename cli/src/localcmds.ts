@@ -41,9 +41,9 @@ function parseMinutes(text: string | undefined): number | undefined {
   return minutes;
 }
 
-/** `ssh targets` and `ssh request`. They talk to the control socket of the node of this instance and to no hub. */
+/** `ssh targets` and `ssh request`. `ssh target` and `ssh slots` go to the hub instead. These two talk to the control socket of the node of this instance and to no hub. */
 async function sshWithoutHub(context: CommandContext): Promise<number | undefined> {
-  if (context.args[0] === "target") return undefined;
+  if (context.args[0] === "target" || context.args[0] === "slots") return undefined;
   const request = parseSshWords(context.args);
   const socket = sshControl(context);
   const { out } = context.io;

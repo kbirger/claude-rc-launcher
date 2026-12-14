@@ -1,9 +1,18 @@
-import { createPrivateKey, generateKeyPairSync, randomBytes, sign as edSign, timingSafeEqual } from "node:crypto";
+import { generateKeyPairSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { HOST_ID_RE } from "../../shared/hostid";
 import { keyFingerprint, publicKeyBlob, publicKeyLine } from "../agentproto";
 import { CommittedState, isRecord } from "../CommittedState";
+import { KeyError } from "./KeyError";
+import { checkTarget, isStoreKey, PROVISIONER_PREFIX, slotComment, slotKey } from "./storekeys";
+import type { KeySlot } from "./storekeys";
+import { unlockedKey } from "./unlockedKey";
+import type { UnlockedKey } from "./unlockedKey";
 import { deriveWrapKey, openWithRecovery, recoveryPublicKeyOf, seal, sealToRecovery, unseal, WrapError } from "./wrap";
 import type { Sealed } from "./wrap";
+
+export { KeyError } from "./KeyError";
+export type { KeySlot } from "./storekeys";
+export type { UnlockedKey } from "./unlockedKey";
 
 // Encrypted key store for SSH delegation. The hub holds one main Ed25519 key for each target, and an external target
 // can have a second one, the provisioner key (see `KeySlot`). The private key (the 32 byte seed) is never stored in
@@ -22,64 +31,22 @@ const SALT_LEN = 16;
 // write that empty store over the main keys at its next change. The provisioner slot only adds entries that an old
 // binary skips (it keeps the main keys, and drops the provisioner ones on its next write).
 const VERSION = 1;
-// The PKCS8 prefix of an Ed25519 private key. The 32 byte seed follows.
-const ED25519_PKCS8 = Buffer.from("302e020100300506032b657004220420", "hex");
-
-/**
- * The slot of a key. `main` is the key of the delegation (the grants). `provisioner` is an optional second key of an
- * external target, which only the maintenance of the script on the target uses. A slot has its own store key, salt,
- * `aad` and fingerprint, so a copy of one slot never opens in the other.
- */
-export type KeySlot = "main" | "provisioner";
-
-const PROVISIONER_PREFIX = "provisioner:";
-
-/** The key of a slot in the maps of the store, and its `aad`: the target id for `main`, `provisioner:<id>` for the other. */
-const slotKey = (targetId: string, slot: KeySlot): string =>
-  slot === "main" ? targetId : `${PROVISIONER_PREFIX}${targetId}`;
-
-/** The comment of the public line of a slot. */
-const slotComment = (targetId: string, slot: KeySlot): string =>
-  slot === "main" ? `claude-rc:${targetId}` : `claude-rc-provisioner:${targetId}`;
-
-/** True for a store key that is a target id, or `provisioner:` and a target id. */
-const isStoreKey = (key: string): boolean =>
-  HOST_ID_RE.test(key) || (key.startsWith(PROVISIONER_PREFIX) && HOST_ID_RE.test(key.slice(PROVISIONER_PREFIX.length)));
 
 /** A secret that opens a key: the PRF output of the passkey, or the bytes of the passphrase. */
+/** What opens every key of `keys.json` for the migration: the recovery code, the passphrase, or one PRF output for each store key. */
+export type SeedProof = { code: string } | { passphrase: Uint8Array } | { secrets: Map<string, Uint8Array> };
+
+/** The unlock of one key in a passphrase or passkey proof. */
+function proofUnlock(id: string, proof: Exclude<SeedProof, { code: string }>): UnlockSecret {
+  if ("passphrase" in proof) return { method: "passphrase", secret: proof.passphrase };
+  return { method: "prf", secret: proof.secrets.get(id) ?? new Uint8Array() };
+}
+
 export interface UnlockSecret {
   method: "prf" | "passphrase";
   secret: Uint8Array;
-}
-
-/** A key in memory. `destroy` overwrites the private key bytes with zeros, and then `sign` throws. */
-export interface UnlockedKey {
-  fingerprint: string;
-  publicBlob: Uint8Array;
-  sign(data: Uint8Array): Uint8Array;
-  destroy(): void;
-}
-
-/**
- * `wrong-unlock`: the secret does not open the key. `no-key`: no key for the target. `not-set-up`: no unlock method yet.
- * `already-set-up`: `setup` ran before. `wrong-recovery-code`: the recovery code is not the one of this hub, or does not
- * open the key. `needs-rewrap`: a recovery changed the unlock method, and the key is not sealed under the new one yet.
- */
-export class KeyError extends Error {
-  constructor(
-    readonly code:
-      | "wrong-unlock"
-      | "no-key"
-      | "not-set-up"
-      | "bad-recovery-key"
-      | "already-set-up"
-      | "wrong-recovery-code"
-      | "needs-rewrap",
-    message: string,
-  ) {
-    super(message);
-    this.name = "KeyError";
-  }
+  /** The passkey that gave the secret. The vault store finds the unlock slot by it. */
+  credentialId?: string;
 }
 
 interface KeyRecord {
@@ -180,40 +147,6 @@ function parse(parsed: Record<string, unknown>): State {
   return state.method && state.recoveryPublicKey ? state : emptyState();
 }
 
-function privateKeyOf(seed: Uint8Array) {
-  const der = Buffer.concat([ED25519_PKCS8, seed]);
-
-  try {
-    return createPrivateKey({ key: der, format: "der", type: "pkcs8" });
-  } finally {
-    der.fill(0);
-  }
-}
-
-/** The key in memory. `destroy` zeroes the seed. */
-function unlockedKey(seed: Uint8Array, raw: Uint8Array): UnlockedKey {
-  const blob = publicKeyBlob(raw);
-  let destroyed = false;
-
-  return {
-    fingerprint: keyFingerprint(blob),
-    publicBlob: blob,
-    sign(data) {
-      if (destroyed) throw new Error("the key was destroyed");
-      // The key object is made for this call only, so that zeroing the seed really ends the use of the key.
-      return new Uint8Array(edSign(null, data, privateKeyOf(seed)));
-    },
-    destroy() {
-      destroyed = true;
-      seed.fill(0);
-    },
-  };
-}
-
-function checkTarget(targetId: string): void {
-  if (!HOST_ID_RE.test(targetId)) throw new Error("target id is not valid");
-}
-
 export class SshKeyStore {
   private readonly store: CommittedState<State>;
 
@@ -284,6 +217,13 @@ export class SshKeyStore {
       if (input.method === "prf") draft.credentialId = input.credentialId;
       else delete draft.credentialId;
     });
+  }
+
+  /** The salt of each key that opens with the unlock method, by store key. A key that waits for a re-wrap is left out. */
+  keySalts(): { key: string; salt: string }[] {
+    return [...this.state.keys.keys()]
+      .filter((key) => !this.state.pending.has(key))
+      .map((key) => ({ key, salt: this.state.salts.get(key) ?? "" }));
   }
 
   /** The targets that wait for `rewrapWithRecovery` for the key of a slot. */
@@ -475,6 +415,63 @@ export class SshKeyStore {
         draft.pending.delete(id);
       }
     });
+  }
+
+  /** The recovery public key of the setup. */
+  recoveryPublicKey(): string | undefined {
+    return this.state.recoveryPublicKey;
+  }
+
+  /**
+   * Opens every key, for the move to the vault (`migrateVault`). With the recovery code each key opens through its
+   * recovery copy. With a passphrase each key opens under its own salt. With passkey taps, `secrets` holds the PRF
+   * output of each store key. Throws `KeyError` and opens nothing when one key does not open. The caller zeroes the
+   * seeds.
+   */
+  async openSeeds(proof: SeedProof): Promise<Map<string, { seed: Uint8Array; publicKey: string }>> {
+    this.needSetup();
+    const seeds = new Map<string, { seed: Uint8Array; publicKey: string }>();
+
+    try {
+      for (const [id, record] of this.state.keys) {
+        seeds.set(id, { seed: await this.openSeed(id, record, proof), publicKey: record.publicKey });
+      }
+
+      return seeds;
+    } catch (error) {
+      for (const entry of seeds.values()) entry.seed.fill(0);
+      throw error;
+    }
+  }
+
+  private async openSeed(id: string, record: KeyRecord, proof: SeedProof): Promise<Uint8Array> {
+    if ("code" in proof) return this.openRecoveryCopy(id, record, proof.code);
+    if (this.state.pending.has(id))
+      throw new KeyError("needs-rewrap", "a key waits for a re-wrap: use the recovery code");
+    const unlock = proofUnlock(id, proof);
+    this.needMethod(unlock);
+    const wrapKey = await deriveWrapKey(unlock.method, unlock.secret, unb64(this.state.salts.get(id) ?? ""));
+
+    try {
+      return unseal(wrapKey, record.wrapped, id);
+    } catch (error) {
+      if (error instanceof WrapError) throw new KeyError("wrong-unlock", `the unlock does not open the key ${id}`);
+      throw error;
+    } finally {
+      wrapKey.fill(0);
+    }
+  }
+
+  private openRecoveryCopy(id: string, record: KeyRecord, code: string): Uint8Array {
+    if (!this.ownsCode(code)) throw new KeyError("wrong-recovery-code", "the recovery code is not the one of this hub");
+
+    try {
+      return openWithRecovery(code, record.recovery, id);
+    } catch (error) {
+      if (error instanceof WrapError)
+        throw new KeyError("wrong-recovery-code", "the recovery code does not open a key");
+      throw error;
+    }
   }
 
   /** True when the code belongs to this hub: its public key equals the stored one. A code that does not parse is not one. */

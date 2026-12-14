@@ -428,6 +428,44 @@ describe("main: ssh target", () => {
   });
 });
 
+describe("main: ssh slots", () => {
+  const vault = {
+    setUp: true,
+    vaultVersion: 2,
+    slots: [
+      { id: "s1", type: "prf", name: "phone", addedAt: "2026-12-01T10:00:00Z", lastUsedAt: "2026-12-10T08:00:00Z" },
+      { id: "s2", type: "passphrase", name: "laptop", addedAt: "2026-12-02T10:00:00Z" },
+    ],
+  };
+
+  test("it reads the status through the hub and prints one row per slot", async () => {
+    const result = await rig({ answer: vault }).run("ssh", "slots");
+    expect(result.code).toBe(0);
+    expect(result.calls.at(0)?.url).toBe(`${HUB}/cli/api/ssh/status`);
+    const lines = result.out.join("\n").split("\n");
+    expect(lines.at(0)).toMatch(/^NAME\s+TYPE\s+ADDED\s+LAST USED$/);
+    expect(lines.at(1)).toMatch(/^phone\s+passkey\s+2026-12-01\s+2026-12-10$/);
+    expect(lines.at(2)).toMatch(/^laptop\s+passphrase\s+2026-12-02\s+never$/);
+  });
+
+  test("a hub on keys.json says how to move to the vault", async () => {
+    const result = await rig({ answer: { setUp: true, method: "prf" } }).run("ssh", "slots");
+    expect(result.code).toBe(0);
+    expect(result.out.join("\n")).toContain("one passkey");
+    expect(result.out.join("\n")).toContain("Move them to the vault");
+  });
+
+  test("a hub without SSH access exits 1", async () => {
+    const result = await rig({ answer: { setUp: false } }).run("ssh", "slots");
+    expect(result).toMatchObject({ code: 1, err: ["SSH access is not set up on the hub"] });
+  });
+
+  test("an extra word prints the usage, and the command needs a login", async () => {
+    expect(await rig().run("ssh", "slots", "x")).toMatchObject({ code: 1, err: ["usage: claude-rc ssh slots"] });
+    expect(await rig({ signedIn: false }).run("ssh", "slots")).toMatchObject({ code: 2, err: [LOGIN_MESSAGE] });
+  });
+});
+
 describe("main: update through the hub", () => {
   test("update --node goes through the hub with the saved login", async () => {
     const result = await rig({ answer: [] }).run("update", "--node", "alpha");

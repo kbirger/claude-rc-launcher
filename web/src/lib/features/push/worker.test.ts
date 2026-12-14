@@ -3,11 +3,31 @@ import {
   handleClick,
   notificationOptions,
   parsePush,
+  pickWindow,
   renewSubscription,
   safeUrl,
   showPush,
   type RenewDeps,
 } from "./worker";
+
+const ORIGIN = "https://hub.example";
+
+test("pickWindow opens a new window when the app is not open", () => {
+  expect(pickWindow([], "/access?grant=g1", ORIGIN)).toBeUndefined();
+});
+
+test("pickWindow sends the open app on another page to the approval of the request", () => {
+  expect(pickWindow([`${ORIGIN}/`], "/access?grant=g1", ORIGIN)).toEqual({ index: 0, navigate: true });
+});
+
+test("pickWindow prefers a window on the same page, and moves it when the query differs", () => {
+  const windows = [`${ORIGIN}/`, `${ORIGIN}/access`];
+  expect(pickWindow(windows, "/access?grant=g1", ORIGIN)).toEqual({ index: 1, navigate: true });
+  expect(pickWindow([`${ORIGIN}/access?grant=g1`], "/access?grant=g1", ORIGIN)).toEqual({
+    index: 0,
+    navigate: false,
+  });
+});
 
 const message = { title: "SSH", body: "Node wants access", url: "/access", tag: "ssh-g1", grantId: "g1" };
 

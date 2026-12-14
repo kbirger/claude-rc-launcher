@@ -3,7 +3,6 @@ import {
   addTarget,
   approveGrant,
   authorizeTarget,
-  beginRecovery,
   changeTarget,
   createKey,
   createProvisionerKey,
@@ -22,7 +21,6 @@ import {
   rewrapKey,
   scanTarget,
   setNodeAccess,
-  setUpSsh,
   showTarget,
   sshStatus,
   targetSalt,
@@ -33,6 +31,16 @@ import {
   wipeUnlock,
 } from "./handlers/hub";
 import type { SshHubVariables } from "./handlers/hub";
+import {
+  addSlot,
+  beginRecovery,
+  beginSlot,
+  migrateVault,
+  removeSlot,
+  rotateVault,
+  setUpSsh,
+  unlockInfo,
+} from "./handlers/unlock";
 
 // The routes of SSH delegation on the hub, mounted at `/ssh` of the browser API and of the CLI API. They set up the
 // unlock method, manage targets and the access of nodes, install and pin keys, and approve, deny and revoke grants.
@@ -56,6 +64,7 @@ import type { SshHubVariables } from "./handlers/hub";
 export interface SshApiDeps {
   service: SshHubVariables["sshService"];
   keys: SshHubVariables["sshKeys"];
+  unlockSlots: SshHubVariables["sshUnlockSlots"];
   targets: SshHubVariables["sshTargets"];
   grants: SshHubVariables["sshGrants"];
   domain: SshHubVariables["sshDomain"];
@@ -63,6 +72,18 @@ export interface SshApiDeps {
   hostIds: SshHubVariables["sshHostIds"];
   user: SshHubVariables["sshUser"];
   audit: SshHubVariables["sshAudit"];
+}
+
+/** The routes of the setup, the recovery and the unlock slots. */
+function unlockRoutes(hono: Hono<{ Variables: SshHubVariables }>): void {
+  hono.post("/setup", setUpSsh);
+  hono.post("/recovery/begin", beginRecovery);
+  hono.get("/unlock", unlockInfo);
+  hono.post("/unlock/slots/begin", beginSlot);
+  hono.post("/unlock/slots", addSlot);
+  hono.delete("/unlock/slots/:id", removeSlot);
+  hono.post("/unlock/rotate", rotateVault);
+  hono.post("/unlock/migrate", migrateVault);
 }
 
 export function sshApi(deps: SshApiDeps): Hono<{ Variables: SshHubVariables }> {
@@ -73,6 +94,7 @@ export function sshApi(deps: SshApiDeps): Hono<{ Variables: SshHubVariables }> {
   hono.use("*", async (context, next) => {
     context.set("sshService", deps.service);
     context.set("sshKeys", deps.keys);
+    context.set("sshUnlockSlots", deps.unlockSlots);
     context.set("sshTargets", deps.targets);
     context.set("sshGrants", deps.grants);
     context.set("sshDomain", deps.domain);
@@ -85,11 +107,20 @@ export function sshApi(deps: SshApiDeps): Hono<{ Variables: SshHubVariables }> {
   });
   hono.use("*", auditSshWrites);
   hono.use("*", wipeUnlock);
-  for (const path of ["/recovery/*", "/nodes/*", "/targets", "/targets/*", "/grants", "/grants/*"])
+  for (const path of [
+    "/recovery/*",
+    "/unlock",
+    "/unlock/rotate",
+    "/unlock/migrate",
+    "/nodes/*",
+    "/targets",
+    "/targets/*",
+    "/grants",
+    "/grants/*",
+  ])
     hono.use(path, needSetUp);
   hono.get("/status", sshStatus);
-  hono.post("/setup", setUpSsh);
-  hono.post("/recovery/begin", beginRecovery);
+  unlockRoutes(hono);
   hono.put("/nodes/:host", setNodeAccess);
   hono.get("/targets", listTargets);
   hono.post("/targets", addTarget);

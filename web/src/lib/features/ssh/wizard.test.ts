@@ -117,29 +117,14 @@ describe("target wizard model", () => {
     wizard.dispose();
   });
 
-  test("a short passphrase for the first key is refused before any call, and stays typed", async () => {
+  test("a failed key call shows the error and stays on the step", async () => {
     answers["GET /api/ssh/targets/nas"] = () => ({ body: detail() });
-    const wizard = mount("nas", { ...STATUS, hasKeys: false } as SshStatus);
-    await vi.waitFor(() => expect(wizard.model.step).toBe("key"));
-    wizard.model.passphrase = "short";
-    void wizard.model.makeKey();
-    await settled(wizard.model);
-    expect(wizard.model.problem).toMatch(/characters/);
-    expect(wizard.model.passphrase).toBe("short");
-    expect(calls.some((call) => call.method === "POST")).toBe(false);
-    wizard.dispose();
-  });
-
-  test("a failed key call clears the passphrase and stays on the step", async () => {
-    answers["GET /api/ssh/targets/nas"] = () => ({ body: detail() });
-    answers["POST /api/ssh/targets/nas/key"] = () => ({ status: 403, body: { error: "wrong unlock" } });
+    answers["POST /api/ssh/targets/nas/key"] = () => ({ status: 409, body: { error: "move the keys first" } });
     const wizard = mount("nas");
     await vi.waitFor(() => expect(wizard.model.step).toBe("key"));
-    wizard.model.passphrase = PASS;
     void wizard.model.makeKey();
     await settled(wizard.model);
-    expect(wizard.model.problem).toBe("wrong unlock");
-    expect(wizard.model.passphrase).toBe("");
+    expect(wizard.model.problem).toBe("move the keys first");
     expect(wizard.model.step).toBe("key");
     wizard.dispose();
   });

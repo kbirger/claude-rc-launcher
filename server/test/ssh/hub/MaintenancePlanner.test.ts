@@ -4,12 +4,15 @@ import { describe, expect, test } from "bun:test";
 import { HttpError } from "../../../src/shared/HttpError";
 import { MaintenancePlanner, NO_SSH_PROGRAM } from "../../../src/ssh/hub/MaintenancePlanner";
 import type { MaintenancePlannerDeps } from "../../../src/ssh/hub/MaintenancePlanner";
+import { SshKeys } from "../../../src/ssh/hub/SshKeys";
 import { SshKeyStore } from "../../../src/ssh/hub/SshKeyStore";
 import type { UnlockSecret } from "../../../src/ssh/hub/SshKeyStore";
+import { SshVaultStore } from "../../../src/ssh/hub/SshVaultStore";
 import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { TargetError, TargetStore } from "../../../src/ssh/TargetStore";
 import type { Target } from "../../../src/ssh/TargetStore";
 import { defined } from "../../support";
+import { memoryKeys, setUpVault } from "../vaultkeys";
 
 const unlock: UnlockSecret = { method: "passphrase", secret: new TextEncoder().encode("correct horse") };
 const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyHostKeyHostKeyHostKeyHostKeyHostKeyHost";
@@ -25,9 +28,8 @@ interface SetupOptions {
 
 /** A ready target `nas` for node1, with a provisioner installed from the source of `local`, and its planner. */
 async function setup(options: SetupOptions = {}) {
-  const keys = new SshKeyStore();
-  const recovery = newRecovery();
-  await keys.setup({ method: "passphrase", recoveryPublicKey: recovery.publicKey });
+  const keys = memoryKeys();
+  const recovery = { code: await setUpVault(keys, unlock) };
   const targets = new TargetStore();
   await targets.add({
     id: "nas",
@@ -38,14 +40,14 @@ async function setup(options: SetupOptions = {}) {
     nodes: ["node1"],
     ...(options.managed ? { managedHost: "node1" } : {}),
   });
-  await keys.create("nas", unlock);
+  await keys.create("nas");
   if (options.hostKey !== false) await targets.setHostKey("nas", HOST_KEY);
   await targets.setNodeAccess("node1", { enabled: true, sourceAddress: "192.168.1.10" });
   await targets.setNodeAccess("node2", { enabled: true, sourceAddress: "192.168.1.20" });
   await targets.setNodeAccess("local", { enabled: true, sourceAddress: LOCAL_SOURCE });
 
   if (options.provisioner !== false && !options.managed) {
-    const made = await keys.create("nas", unlock, "provisioner");
+    const made = await keys.create("nas", "provisioner");
     await targets.setProvisioner("nas", { fingerprint: made.fingerprint, script: SCRIPT, source: LOCAL_SOURCE });
   }
 
@@ -124,9 +126,16 @@ describe("MaintenancePlanner refusals", () => {
     expect(refusal?.message).toContain("claude-rc ssh target provisioner nas --identity <file>");
   });
 
-  test("a target whose key waits for a re-lock", async () => {
-    const { planner, keys, recovery, target } = await setup();
-    await keys.beginRecovery({ code: recovery.code, method: "passphrase" });
+  test("a target whose key waits for a re-lock on a hub that still uses keys.json", async () => {
+    const { targets, target } = await setup();
+    const legacy = new SshKeyStore();
+    const recovery = newRecovery();
+    await legacy.setup({ method: "passphrase", recoveryPublicKey: recovery.publicKey });
+    await legacy.create("nas", unlock);
+    await legacy.create("nas", unlock, "provisioner");
+    await legacy.beginRecovery({ code: recovery.code, method: "passphrase" });
+    const keys = new SshKeys(legacy, new SshVaultStore(), () => Promise.resolve());
+    const planner = new MaintenancePlanner({ keys, targets, localReady: () => true, hasSsh: () => true });
     expect(refusalOf(() => planner.plan(target(), "install", undefined))).toEqual({
       status: 409,
       message: "this target needs its key to be recovered",

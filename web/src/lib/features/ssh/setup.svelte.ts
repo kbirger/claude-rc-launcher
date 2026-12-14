@@ -1,18 +1,16 @@
 import { createMutation, type QueryClient } from "@tanstack/svelte-query";
-import type { UnlockMethod } from "./api";
+import type { NewSlot, UnlockMethod } from "./api";
 import { setupMutation } from "./mutations";
-import { registerPasskey, toBase64Url, unlockWithPasskey, UnlockError } from "./prf";
+import { UnlockError } from "./prf";
 import { SSH_KEY } from "./queries";
+import { deviceName, passphraseSlot, startPasskeySlot, testPasskeySlot, type UntestedPasskey } from "./slots";
 
 const GROUP_LENGTH = 4;
-const SALT_BYTES = 32;
 
 const squash = (text: string) => text.replace(/[\s-]/g, "").toLowerCase();
 /** True when `typed` is the first group of four characters of the code, without case, spaces or dashes. */
 export const matchesFirstGroup = (typed: string, code: string) =>
   typed.trim() !== "" && squash(typed) === squash(code).slice(0, GROUP_LENGTH);
-
-const randomSalt = () => toBase64Url(crypto.getRandomValues(new Uint8Array(SALT_BYTES)));
 
 type SetupOptions = { client: QueryClient; onholding: (holding: boolean) => void };
 
@@ -23,7 +21,8 @@ const createSetupCall = (client: QueryClient) =>
   );
 
 /**
- * The first-time setup of SSH access: choose the unlock method, register a passkey, then show the recovery code once.
+ * The first-time setup of SSH access: choose the first unlock slot (a new passkey, or a passphrase that is typed twice),
+ * then show the recovery code once.
  * SetupForm only draws this. It must run inside a component or an $effect.root. The code stays in this model and
  * nowhere else: not in a store, a cache, the address or a log. `onholding(true)` comes the moment the hub made the code,
  * and `onholding(false)` at Finish, so that a page can keep the form on screen when the status says the setup is done.
@@ -37,12 +36,15 @@ export class SetupModel {
   #problem = $state("");
   // Set when the passkey cannot be used: the form then offers the passphrase.
   #offerPassphrase = $state(false);
-  // The id of a new passkey whose creation gave no secret. The owner tests it with a separate tap.
-  #untested = $state("");
+  // A new passkey whose creation gave no secret. The owner tests it with a separate tap, which gives the secret.
+  #untested = $state<UntestedPasskey | undefined>();
   #note = $state("");
   #hint = $state(false);
   #recoveryCode = $state("");
   typed = $state("");
+  /** The passphrase of a passphrase slot, typed twice. Both are cleared after each try. */
+  passphrase = $state("");
+  repeat = $state("");
   /** True when the owner typed back the first group of the code, so Finish can run. */
   readonly matches = $derived(matchesFirstGroup(this.typed, this.#recoveryCode));
 
@@ -67,8 +69,9 @@ export class SetupModel {
     return this.#offerPassphrase;
   }
 
+  /** The credential id of a new passkey that waits for its test tap, or "". */
   get untested() {
-    return this.#untested;
+    return this.#untested?.credentialId ?? "";
   }
 
   get note() {
@@ -85,7 +88,7 @@ export class SetupModel {
 
   /** A passkey that waits for its test is dropped when the owner changes the method, so Continue returns. */
   forgetPasskey = () => {
-    this.#untested = "";
+    this.#untested = undefined;
     this.#note = "";
     this.#hint = false;
     this.#problem = "";
@@ -95,17 +98,19 @@ export class SetupModel {
     this.#busy = true;
     this.#problem = "";
     this.#offerPassphrase = false;
-    this.#untested = "";
+    this.#untested = undefined;
     this.#note = "";
     this.#hint = false;
 
     try {
-      if (method === "passphrase") await this.#send({ method });
+      if (method === "passphrase") await this.#beginPassphrase();
       else await this.#beginPasskey();
     } catch (error) {
       this.#fail(error, method);
     } finally {
       this.#busy = false;
+      this.passphrase = "";
+      this.repeat = "";
     }
   };
 
@@ -116,10 +121,9 @@ export class SetupModel {
     this.#offerPassphrase = false;
 
     try {
-      await unlockWithPasskey(this.#untested, randomSalt());
-      const credentialId = this.#untested;
-      await this.#send({ method: "prf", credentialId });
-      this.#untested = "";
+      if (!this.#untested) return;
+      await this.#send(await testPasskeySlot(this.#untested));
+      this.#untested = undefined;
     } catch (error) {
       this.#fail(error, "prf");
       this.#hint = error instanceof UnlockError;
@@ -137,28 +141,33 @@ export class SetupModel {
     await this.#opts.client.invalidateQueries({ queryKey: [...SSH_KEY, "status"] });
   };
 
+  async #beginPassphrase() {
+    if (this.passphrase !== this.repeat) throw new Error("The two passphrases differ.");
+    await this.#send(await passphraseSlot("Passphrase", this.passphrase));
+  }
+
   async #beginPasskey() {
     // The passkey must support PRF, or every later unlock would fail.
-    const { credentialId, prf, proved } = await registerPasskey({});
+    const started = await startPasskeySlot(deviceName());
 
-    if (!prf) {
+    if (started.kind === "no-prf") {
       this.#problem = "This passkey does not support the PRF extension, so it cannot unlock SSH keys.";
       this.#offerPassphrase = true;
       return;
     }
 
-    if (!proved) {
+    if (started.kind === "untested") {
       // Enabled, but no secret came back at creation. The test needs a new tap, so it waits for a button.
       this.#note = "Passkey created.";
-      this.#untested = credentialId;
+      this.#untested = started.pending;
       return;
     }
 
     this.#note = "Passkey created. It returns a PRF secret.";
-    await this.#send({ method: "prf", credentialId });
+    await this.#send(started.slot);
   }
 
-  async #send(body: { method: UnlockMethod; credentialId?: string }) {
+  async #send(body: NewSlot) {
     const answer = await this.#setupCall.mutateAsync(body);
     this.#setupCall.reset();
     this.#recoveryCode = answer.recoveryCode;

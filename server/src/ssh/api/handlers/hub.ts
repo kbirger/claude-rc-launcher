@@ -5,29 +5,23 @@ import { HttpError } from "../../../shared/HttpError";
 import { readObject } from "../../../shared/requests";
 import { GrantError } from "../../hub/GrantStore";
 import type { Grant, GrantStore, Maintenance } from "../../hub/GrantStore";
+import { KeyError } from "../../hub/KeyError";
 import { NodeError } from "../../hub/NodeError";
-import { KeyError } from "../../hub/SshKeyStore";
-import type { SshKeyStore } from "../../hub/SshKeyStore";
+import type { SshKeys } from "../../hub/SshKeys";
 import type { SshService } from "../../hub/SshService";
 import type { ApproveResult, SshTargetService } from "../../hub/SshTargetService";
-import { newRecovery } from "../../hub/wrap";
+import type { SshUnlockService } from "../../hub/SshUnlockService";
 import { HOST_KEY_RE, installNotes, TargetError } from "../../TargetStore";
 import type { Target, TargetStore } from "../../TargetStore";
-import {
-  parseMethod,
-  parseMinutes,
-  parseNewTarget,
-  parseTargetChange,
-  recoveryCode,
-  slotOf,
-  text,
-} from "../hubrequests";
+import { parseMinutes, parseNewTarget, parseTargetChange, slotOf, text } from "../hubrequests";
 import type { UnlockParser } from "../UnlockParser";
 
 /** What the router puts on the context for these handlers. */
 export interface SshHubVariables {
   sshService: SshService;
-  sshKeys: SshKeyStore;
+  sshKeys: SshKeys;
+  /** The unlock slots: setup, add, remove, rotate, recovery, migration. */
+  sshUnlockSlots: SshUnlockService;
   sshTargets: TargetStore;
   sshGrants: GrantStore;
   /** The rules and the locks of targets. */
@@ -109,9 +103,12 @@ function approveAnswer(result: ApproveResult) {
 }
 
 /** The status of the answer to a key error. */
+const FORBIDDEN_KEY_ERRORS = new Set<KeyError["code"]>(["wrong-unlock", "wrong-recovery-code", "no-slot"]);
+const BAD_KEY_ERRORS = new Set<KeyError["code"]>(["bad-recovery-key", "slot-refused"]);
+
 function keyErrorStatus(error: KeyError): 400 | 403 | 409 {
-  if (error.code === "wrong-unlock" || error.code === "wrong-recovery-code") return 403;
-  return error.code === "bad-recovery-key" ? 400 : 409;
+  if (FORBIDDEN_KEY_ERRORS.has(error.code)) return 403;
+  return BAD_KEY_ERRORS.has(error.code) ? 400 : 409;
 }
 
 /** True for an error that carries its own status. */
@@ -162,30 +159,6 @@ export const answerSshError: ErrorHandler = (error, context) => {
 };
 
 export const sshStatus: Route = (context) => context.json(context.var.sshDomain.status());
-
-export const setUpSsh: Route = async (context) => {
-  const body = await readObject(context);
-  const method = parseMethod(body);
-  const settingUp = context.var.sshSettingUp;
-  if (context.var.sshKeys.isSetUp() || settingUp.busy) throw new HttpError(409, "SSH access is set up already");
-  settingUp.busy = true;
-
-  try {
-    const recovery = newRecovery();
-    await context.var.sshKeys.setup({ ...method, recoveryPublicKey: recovery.publicKey });
-    context.header("cache-control", "no-store");
-    return context.json({ recoveryCode: recovery.code });
-  } finally {
-    settingUp.busy = false;
-  }
-};
-
-export const beginRecovery: Route = async (context) => {
-  const body = await readObject(context);
-  const code = recoveryCode(body);
-  const method = parseMethod(body);
-  return context.json(await context.var.sshDomain.beginRecovery({ code, ...method }, context.var.sshUser(context)));
-};
 
 export const setNodeAccess: Route = async (context) => {
   const host = context.req.param("host") ?? "";
@@ -256,22 +229,14 @@ export const targetSalt: Route = async (context) => {
   return context.json(await context.var.sshDomain.salt(target, slot));
 };
 
-export const rewrapKey: Route = async (context) => {
-  const target = needTarget(context);
-  const body = await readObject(context);
-  const code = recoveryCode(body);
-  const secret = context.var.sshUnlock.parse(context, body.unlock);
-  const slot = slotOf(body.key);
-  await context.var.sshDomain.rewrap(target, { code, unlock: secret }, slot, context.var.sshUser(context));
-  return context.body(null, 204);
+/** The re-wrap after a recovery is gone: a recovery opens the vault in one step. */
+export const rewrapKey: Route = () => {
+  throw new HttpError(410, "a recovery needs no re-lock any more: update the client");
 };
 
 export const createKey: Route = async (context) => {
   const target = needTarget(context);
-  const body = await readObject(context);
-  return context.json(
-    await context.var.sshDomain.createKey(target.id, context.var.sshUnlock.parse(context, body.unlock)),
-  );
+  return context.json(await context.var.sshDomain.createKey(target.id));
 };
 
 // The provisioner key: a second key that the hub holds for an external target. It is made like the main key, with
@@ -282,10 +247,7 @@ export const createKey: Route = async (context) => {
 // until the owner replaces it by hand. Both routes hold the lock of the target, so a retire or a PATCH waits (409).
 export const createProvisionerKey: Route = async (context) => {
   const target = needTarget(context);
-  const body = await readObject(context);
-  return context.json(
-    await context.var.sshDomain.createProvisionerKey(target, context.var.sshUnlock.parse(context, body.unlock)),
-  );
+  return context.json(await context.var.sshDomain.createProvisionerKey(target));
 };
 
 export const removeProvisionerKey: Route = async (context) => {

@@ -9,6 +9,9 @@ vi.mock("./prf", async (importActual) => ({ ...(await importActual<typeof import
 import { UnlockError } from "./prf";
 
 const CODE = "ABCD-EFGH-IJKL-MNOP";
+const SALT = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+const PASSPHRASE = "correct horse battery";
+const PASSPHRASE_SLOT = { id: "s1", secret: Buffer.from(PASSPHRASE).toString("base64url") };
 let sent: { url: string; method: string; body: unknown }[] = [];
 const open: Array<() => void> = [];
 
@@ -19,7 +22,12 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     sent.push({ url: String(url), method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const out = method === "POST" ? { recoveryCode: CODE } : { setUp: true, nodes: [] };
+    const begun = String(url).endsWith("/unlock/slots/begin");
+    const out = begun
+      ? { id: "s1", salt: SALT }
+      : method === "POST"
+        ? { recoveryCode: CODE }
+        : { setUp: true, nodes: [] };
     return new Response(JSON.stringify(out), { status: 200, headers: { "content-type": "application/json" } });
   });
 });
@@ -64,7 +72,17 @@ const typeInto = (selector: string, text: string) => {
 };
 
 const waitText = (text: string) => vi.waitFor(() => expect(document.body.textContent).toContain(text));
-const posts = () => sent.filter((item) => item.method === "POST");
+const posts = () => sent.filter((item) => item.method === "POST" && item.url === "/api/ssh/setup");
+
+/** Picks the passphrase and types it twice. */
+const choosePassphrase = (text = PASSPHRASE) => {
+  pick("passphrase");
+  typeInto("input[autocomplete=new-password]", text);
+  const [, second] = document.querySelectorAll<HTMLInputElement>("input[autocomplete=new-password]");
+  second!.value = text;
+  second!.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+};
 
 test("the method is a named radio group, each choice named by its label, the passkey checked first", () => {
   show();
@@ -87,26 +105,29 @@ test("a passkey with no PRF shows the message and offers the passphrase", async 
   press("Continue");
   await waitText("does not support the PRF extension");
   expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
-  expect(sent).toEqual([]);
+  expect(posts()).toEqual([]);
   expect(button("Use a passphrase instead")).toBeDefined();
 
   press("Use a passphrase instead");
+  choosePassphrase();
+  press("Continue");
   await waitText(CODE);
-  expect(posts()[0]!.body).toEqual({ method: "passphrase" });
+  expect(posts()[0]!.body).toEqual(PASSPHRASE_SLOT);
 });
 
 const HINT = "If the phone showed no passkey to pick, wait a few seconds and try again.";
 
 test("a passkey that returns a secret at creation continues at once without a second prompt", async () => {
-  prf.registerPasskey.mockResolvedValue({ credentialId: "cred", prf: true, proved: true });
+  prf.registerPasskey.mockResolvedValue({ credentialId: "cred", prf: true, proved: true, secret: "c2VjcmV0" });
   show();
   pick("prf");
   press("Continue");
   await waitText(CODE);
+  expect(prf.registerPasskey).toHaveBeenCalledWith({ salt: SALT });
   expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
   expect(button("Test your passkey")).toBeUndefined();
   expect(posts()).toHaveLength(1);
-  expect(posts()[0]!).toMatchObject({ url: "/api/ssh/setup", body: { method: "prf", credentialId: "cred" } });
+  expect(posts()[0]!.body).toEqual({ id: "s1", secret: "c2VjcmV0", credentialId: "cred" });
   expect(document.body.textContent).toContain("Passkey created. It returns a PRF secret.");
 });
 
@@ -119,15 +140,12 @@ test("a passkey with PRF enabled but no secret waits for a separate tap before i
   await waitText("Tap to test the passkey you just created.");
   expect(button("Test your passkey")).toBeDefined();
   expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
-  expect(sent).toEqual([]);
+  expect(posts()).toEqual([]);
 
   press("Test your passkey");
   await waitText(CODE);
-  expect(prf.unlockWithPasskey).toHaveBeenCalledTimes(1);
-  const [credential, salt] = prf.unlockWithPasskey.mock.calls[0]!;
-  expect(credential).toBe("cred");
-  expect(salt).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  expect(posts()[0]!).toMatchObject({ url: "/api/ssh/setup", body: { method: "prf", credentialId: "cred" } });
+  expect(prf.unlockWithPasskey.mock.calls).toEqual([["cred", SALT]]);
+  expect(posts()[0]!.body).toEqual({ id: "s1", secret: "c2VjcmV0", credentialId: "cred" });
 });
 
 test("a failed test shows the message and the hint, keeps the button and the passphrase offer", async () => {
@@ -141,7 +159,7 @@ test("a failed test shows the message and the hint, keeps the button and the pas
   press("Test your passkey");
   await waitText("The passkey prompt was cancelled");
   expect(document.body.textContent).toContain(HINT);
-  expect(sent).toEqual([]);
+  expect(posts()).toEqual([]);
   expect(button("Test your passkey")).toBeDefined();
   expect(button("Use a passphrase instead")).toBeDefined();
 
@@ -157,12 +175,12 @@ test("switching to the passphrase after an unproven passkey brings Continue back
   pick("prf");
   press("Continue");
   await waitText("Tap to test the passkey you just created.");
-  pick("passphrase");
+  choosePassphrase();
   expect(button("Test your passkey")).toBeUndefined();
   expect(document.body.textContent).not.toContain("Tap to test the passkey");
   press("Continue");
   await waitText(CODE);
-  expect(posts()[0]!.body).toEqual({ method: "passphrase" });
+  expect(posts()[0]!.body).toEqual(PASSPHRASE_SLOT);
   expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
 });
 
@@ -176,18 +194,33 @@ test("the passphrase offer after a failed test works", async () => {
   press("Test your passkey");
   await waitText("This passkey does not return a PRF secret");
   press("Use a passphrase instead");
+  choosePassphrase();
+  press("Continue");
   await waitText(CODE);
-  expect(posts()[0]!.body).toEqual({ method: "passphrase" });
+  expect(posts()[0]!.body).toEqual(PASSPHRASE_SLOT);
+});
+
+test("a short passphrase or two that differ are refused, and the fields are cleared", async () => {
+  show();
+  choosePassphrase("too short");
+  press("Continue");
+  await waitText("The passphrase needs at least 12 characters.");
+  expect(posts()).toEqual([]);
+  expect(document.querySelector<HTMLInputElement>("input[autocomplete=new-password]")!.value).toBe("");
+  pick("passphrase");
+  typeInto("input[autocomplete=new-password]", PASSPHRASE);
+  press("Continue");
+  await waitText("The two passphrases differ.");
+  expect(posts()).toEqual([]);
 });
 
 test("the recovery code is shown once and the form asks for the first group back", async () => {
-  prf.registerPasskey.mockResolvedValue({ credentialId: "cred", prf: true, proved: true });
+  prf.registerPasskey.mockResolvedValue({ credentialId: "cred", prf: true, proved: true, secret: "c2VjcmV0" });
   show();
   pick("prf");
   press("Continue");
   await waitText(CODE);
   expect(posts()).toHaveLength(1);
-  expect(posts()[0]!).toMatchObject({ url: "/api/ssh/setup", body: { method: "prf", credentialId: "cred" } });
   expect(document.querySelector("code")!.textContent).toBe(CODE);
   expect(document.querySelector("label[for]")!.textContent).toContain("first group");
   expect(document.querySelector('[data-testid="holding"]')!.textContent).toBe("yes");
@@ -195,7 +228,7 @@ test("the recovery code is shown once and the form asks for the first group back
 
 test("the form refuses to finish until the group matches", async () => {
   show();
-  pick("passphrase");
+  choosePassphrase();
   press("Continue");
   await waitText(CODE);
   expect(button("Finish")!.disabled).toBe(true);
@@ -207,7 +240,7 @@ test("the form refuses to finish until the group matches", async () => {
 
 test("the recovery code does not survive Finish", async () => {
   const client = show();
-  pick("passphrase");
+  choosePassphrase();
   press("Continue");
   await waitText(CODE);
   typeInto("input[type=text]", "abcd");

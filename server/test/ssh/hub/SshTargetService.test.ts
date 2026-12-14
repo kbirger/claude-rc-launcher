@@ -2,14 +2,13 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { MANAGED_KEY_FILE } from "../../../src/ssh/constants";
 import { GrantStore } from "../../../src/ssh/hub/GrantStore";
 import { NodeError } from "../../../src/ssh/hub/NodeError";
-import { SshKeyStore } from "../../../src/ssh/hub/SshKeyStore";
 import type { UnlockSecret } from "../../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../../src/ssh/hub/SshService";
-import { MIN_PASSPHRASE, SshTargetService } from "../../../src/ssh/hub/SshTargetService";
+import { SshTargetService } from "../../../src/ssh/hub/SshTargetService";
 import { TargetLocks } from "../../../src/ssh/hub/TargetLocks";
-import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { CONFIRM_NODES_SUFFIX, CONFIRM_NODES_TEXT } from "../../../src/ssh/provisioner";
 import { TargetError, TargetStore } from "../../../src/ssh/TargetStore";
+import { vaultKeys } from "../vaultkeys";
 
 const passphrase = (text: string): UnlockSecret => ({ method: "passphrase", secret: new TextEncoder().encode(text) });
 const GOOD = "correct horse battery";
@@ -22,8 +21,7 @@ interface FakeOptions {
 }
 
 async function setup(options: FakeOptions = {}) {
-  const keys = new SshKeyStore();
-  await keys.setup({ method: "passphrase", recoveryPublicKey: newRecovery().publicKey });
+  const { keys } = await vaultKeys(passphrase(GOOD));
   const targets = new TargetStore();
   const grants = new GrantStore({ audit: () => {}, onEnd: () => {} });
   const authorized: (string[] | undefined)[] = [];
@@ -160,7 +158,7 @@ describe("SshTargetService.changeTarget", () => {
   test("a managed node that does not take the new line keeps the old list and gets the old line back", async () => {
     const { domain, keys, targets, authorized, lines } = await setup({ authorizeFails: new Error("node down") });
     await targets.add({ ...external, id: "t1", port: 22, managedHost: "node1" });
-    await keys.create("t1", passphrase(GOOD));
+    await keys.create("t1");
 
     const error = await refusal(domain.changeTarget("t1", { nodes: ["node2"], by: "ann" }));
     expect(error).toBeInstanceOf(NodeError);
@@ -175,7 +173,7 @@ describe("SshTargetService.changeTarget", () => {
   test("a store that fails after a good install puts the old line back and keeps the store error", async () => {
     const { domain, keys, targets, authorized } = await setup();
     await targets.add({ ...external, id: "t1", port: 22, managedHost: "node1" });
-    await keys.create("t1", passphrase(GOOD));
+    await keys.create("t1");
     const spy = spyOn(targets, "setNodes").mockImplementation(() => Promise.reject(new Error("disk full")));
 
     const error = await refusal(domain.changeTarget("t1", { nodes: ["node2"], by: "ann" }));
@@ -187,13 +185,13 @@ describe("SshTargetService.changeTarget", () => {
   test("a good managed change answers lineUpdated, an external change the new line", async () => {
     const { domain, keys, targets } = await setup();
     await targets.add({ ...external, id: "m1", port: 22, managedHost: "node1" });
-    await keys.create("m1", passphrase(GOOD));
+    await keys.create("m1");
     const managed = await domain.changeTarget("m1", { nodes: ["node1", "node2"], by: "ann" });
     expect(managed).toMatchObject({ kind: "changed", pushed: true, lineUpdated: true });
     expect(managed).not.toHaveProperty("installLine");
 
     await targets.add({ ...external, id: "e1", port: 22 });
-    await keys.create("e1", passphrase(GOOD));
+    await keys.create("e1");
     const outside = await domain.changeTarget("e1", { nodes: ["node2"], by: "ann" });
     expect(outside.kind === "changed" && outside.installLine).toContain('from="10.0.0.2"');
   });
@@ -201,8 +199,8 @@ describe("SshTargetService.changeTarget", () => {
   test("a target with a provisioner asks for a grant, and a list that locks out needs confirm", async () => {
     const { domain, keys, targets, requested } = await setup();
     await targets.add({ ...external, id: "t1", port: 22 });
-    await keys.create("t1", passphrase(GOOD));
-    await keys.create("t1", passphrase(GOOD), "provisioner");
+    await keys.create("t1");
+    await keys.create("t1", "provisioner");
     await targets.setProvisioner("t1", {
       fingerprint: "SHA256:x",
       script: "/home/u/provisioner-t1.sh",
@@ -240,20 +238,5 @@ describe("SshTargetService.recordProvisionerInstall", () => {
     const router = await targets.add({ ...external, id: "r1", port: 22, systemType: "dropbear" });
     const routerError = await refusal(domain.recordProvisionerInstall(router, "/home/u/provisioner-r1.sh", "ann"));
     expect(statusOf(routerError)).toBe(400);
-  });
-});
-
-describe("SshTargetService.checkUnlock", () => {
-  test("without an open key, a short passphrase is refused, and with one, the passphrase must open it", async () => {
-    const { domain, keys, targets } = await setup();
-    const short = await refusal(domain.checkUnlock(passphrase("x".repeat(MIN_PASSPHRASE - 1))));
-    expect(statusOf(short)).toBe(400);
-    await domain.checkUnlock(passphrase("x".repeat(MIN_PASSPHRASE)));
-
-    await targets.add({ ...external, id: "t1", port: 22 });
-    await keys.create("t1", passphrase(GOOD));
-    await domain.checkUnlock(passphrase(GOOD));
-    const wrong = await refusal(domain.checkUnlock(passphrase("another long passphrase")));
-    expect(wrong.name).toBe("KeyError");
   });
 });

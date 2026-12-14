@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { flushSync } from "svelte";
 import { QueryClient } from "@tanstack/svelte-query";
 import { inRoot } from "../../../../test/effect-root.svelte";
-import { createRecoveryModel, slotKey } from "./recovery.svelte";
+import { createRecoveryModel } from "./recovery.svelte";
 
 const prf = vi.hoisted(() => ({ registerPasskey: vi.fn(), unlockWithPasskey: vi.fn() }));
 vi.mock("./prf", async (importActual) => ({ ...(await importActual<typeof import("./prf")>()), ...prf }));
 
 const CODE = "ABCD-EFGH-IJKL-MNOP";
 const PASS = "correct horse battery";
+const SALT = "c2FsdA";
 type Answer = { status?: number; body: unknown };
 let calls: { method: string; url: string; body: unknown }[];
 let answers: Record<string, () => Answer>;
@@ -17,8 +18,8 @@ beforeEach(() => {
   prf.unlockWithPasskey.mockReset();
   calls = [];
   answers = {
-    "POST /api/ssh/recovery/begin": () => ({ body: { targets: ["nas"] } }),
-    "GET /api/ssh/status": () => ({ body: { setUp: true, nodes: [], pendingProvisionerRewrap: ["nas"] } }),
+    "POST /api/ssh/unlock/slots/begin": () => ({ body: { id: "s1", salt: SALT } }),
+    "POST /api/ssh/recovery/begin": () => ({ body: { slot: { id: "s1", type: "passphrase", name: "Passphrase" } } }),
   };
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -38,13 +39,7 @@ function mount() {
   return { model, onclose, dispose };
 }
 
-const passphraseStart = (model: ReturnType<typeof mount>["model"]) => {
-  model.code = ` ${CODE} `;
-  model.choice = "passphrase";
-  model.passphrase = PASS;
-  model.again = PASS;
-  return model.start();
-};
+const begins = () => calls.filter((call) => call.url === "/api/ssh/recovery/begin");
 
 describe("recovery model", () => {
   test("the first step checks the code and the two passphrases before any call", async () => {
@@ -66,75 +61,68 @@ describe("recovery model", () => {
     flow.dispose();
   });
 
-  test("the begin call lists a row for each main and provisioner key, and the re-locks complete it", async () => {
+  test("a passphrase recovery sends the code with the new slot, completes and wipes the secrets", async () => {
     const flow = mount();
-    await passphraseStart(flow.model);
-    expect(calls[0]).toMatchObject({ method: "POST", body: { code: CODE, method: "passphrase" } });
-    expect(flow.model.step).toBe("relock");
-    expect(flow.model.rows.map(slotKey)).toEqual(["main:nas", "provisioner:nas"]);
-    expect(flow.model.complete).toBe(false);
-    for (const row of flow.model.rows) await flow.model.relock(row);
-    const rewraps = calls.filter((call) => call.url.endsWith("/rewrap"));
-    expect(rewraps.map((call) => call.body)).toEqual([
-      { code: CODE, unlock: expect.objectContaining({ method: "passphrase" }) },
-      { code: CODE, unlock: expect.objectContaining({ method: "passphrase" }), key: "provisioner" },
+    flow.model.code = ` ${CODE} `;
+    flow.model.choice = "passphrase";
+    flow.model.passphrase = PASS;
+    flow.model.again = PASS;
+    await flow.model.start();
+    expect(begins().map((call) => call.body)).toEqual([
+      { code: CODE, id: "s1", secret: Buffer.from(PASS).toString("base64url") },
     ]);
-    expect(flow.model.isDone(flow.model.rows[0]!)).toBe(true);
     expect(flow.model.complete).toBe(true);
+    expect([flow.model.code, flow.model.passphrase, flow.model.again]).toEqual(["", "", ""]);
     flow.dispose();
   });
 
-  test("a failed read of the provisioner list blocks complete until Try again works", async () => {
-    answers["POST /api/ssh/recovery/begin"] = () => ({ body: { targets: [] } });
-    answers["GET /api/ssh/status"] = () => ({ status: 500, body: { error: "down" } });
+  test("a 403 on begin reads as a wrong code, and a retry asks the same passkey for a new slot", async () => {
+    prf.registerPasskey.mockResolvedValue({ credentialId: "c1", prf: true, proved: true, secret: "c2VjcmV0" });
+    prf.unlockWithPasskey.mockResolvedValue("c2VjcmV0");
+    answers["POST /api/ssh/recovery/begin"] = () => ({ status: 403, body: { error: "wrong recovery code" } });
     const flow = mount();
-    await passphraseStart(flow.model);
-    expect(flow.model.listProblem).toMatch(/did not give the list/);
-    expect(flow.model.complete).toBe(false);
-    answers["GET /api/ssh/status"] = () => ({ body: { setUp: true, nodes: [] } });
-    await flow.model.retryList();
-    expect(flow.model.listProblem).toBe("");
-    expect(flow.model.complete).toBe(true);
-    flow.dispose();
-  });
-
-  test("a 403 on begin reads as a wrong code", async () => {
-    answers["POST /api/ssh/recovery/begin"] = () => ({ status: 403, body: { error: "nope" } });
-    const flow = mount();
-    await passphraseStart(flow.model);
+    flow.model.code = CODE;
+    await flow.model.start();
     expect(flow.model.problem).toBe("The recovery code does not belong to this hub.");
-    expect(flow.model.step).toBe("code");
+    expect(flow.model.complete).toBe(false);
+    answers["POST /api/ssh/recovery/begin"] = () => ({ body: {} });
+    await flow.model.start();
+    expect(prf.registerPasskey).toHaveBeenCalledTimes(1);
+    expect(prf.unlockWithPasskey).toHaveBeenCalledWith("c1", SALT);
+    expect(begins().at(-1)?.body).toEqual({ code: CODE, id: "s1", secret: "c2VjcmV0", credentialId: "c1" });
+    expect(flow.model.complete).toBe(true);
     flow.dispose();
   });
 
   test("an unproven passkey waits for the test, and usePassphrase drops it", async () => {
-    prf.registerPasskey.mockResolvedValue({ credentialId: "c1", prf: true, proved: false });
+    prf.registerPasskey.mockResolvedValue({ credentialId: "c2", prf: true, proved: false });
     const flow = mount();
     flow.model.code = CODE;
     await flow.model.start();
-    expect(flow.model.untested).toBe("c1");
-    expect(calls).toEqual([]);
+    expect(flow.model.untested).toBe("c2");
+    expect(begins()).toEqual([]);
     flow.model.usePassphrase();
-    expect(flow.model.choice).toBe("passphrase");
     expect(flow.model.untested).toBe("");
+    expect(flow.model.choice).toBe("passphrase");
     flow.dispose();
   });
 
-  test("a tested passkey is sent with its id, and the re-lock taps it with the salt of the key", async () => {
-    prf.registerPasskey.mockResolvedValue({ credentialId: "c1", prf: true, proved: false });
+  test("a tested passkey is sent with the secret for the salt of its slot", async () => {
+    prf.registerPasskey.mockResolvedValue({ credentialId: "c2", prf: true, proved: false });
     prf.unlockWithPasskey.mockResolvedValue("c2VjcmV0");
-    answers["GET /api/ssh/targets/nas/salt"] = () => ({ body: { salt: "c2FsdA" } });
     const flow = mount();
     flow.model.code = CODE;
     await flow.model.start();
     await flow.model.testPasskey();
-    expect(calls[0]).toMatchObject({ body: { code: CODE, method: "prf", credentialId: "c1" } });
-    await flow.model.relock(flow.model.rows[0]!);
-    expect(prf.unlockWithPasskey).toHaveBeenLastCalledWith("c1", "c2FsdA");
+    expect(prf.unlockWithPasskey).toHaveBeenCalledWith("c2", SALT);
+    expect(begins().map((call) => call.body)).toEqual([
+      { code: CODE, id: "s1", secret: "c2VjcmV0", credentialId: "c2" },
+    ]);
+    expect(flow.model.complete).toBe(true);
     flow.dispose();
   });
 
-  test("close wipes the code and the passphrases", async () => {
+  test("close wipes the code and the passphrases", () => {
     const flow = mount();
     flow.model.code = CODE;
     flow.model.passphrase = PASS;

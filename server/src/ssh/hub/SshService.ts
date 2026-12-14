@@ -12,12 +12,15 @@ import { authorizedKeysLine, TargetError } from "../TargetStore";
 import type { Target, TargetStore } from "../TargetStore";
 import { GrantError } from "./GrantStore";
 import type { Grant, GrantStore, Maintenance, MaintenanceAction } from "./GrantStore";
+import { KeyError } from "./KeyError";
 import { runProvisioner } from "./maintenance";
 import type { SshRunner } from "./maintenance";
 import type { MaintenancePlanner } from "./MaintenancePlanner";
 import { NodeError } from "./NodeError";
-import { KeyError } from "./SshKeyStore";
-import type { KeySlot, SshKeyStore, UnlockedKey, UnlockSecret } from "./SshKeyStore";
+import type { SshKeys } from "./SshKeys";
+import type { UnlockSecret } from "./SshKeyStore";
+import type { KeySlot } from "./storekeys";
+import type { UnlockedKey } from "./unlockedKey";
 
 // Hub service for SSH delegation. It joins the key store, the target store and the grant store to the nodes. A node
 // asks for a grant with the `ssh.request` event. An admin approves it with an unlock, and the service then gives the
@@ -56,7 +59,7 @@ export interface HostKeyLine {
 }
 
 export interface SshServiceDeps {
-  keys: SshKeyStore;
+  keys: SshKeys;
   targets: TargetStore;
   grants: GrantStore;
   client: (hostId: string) => HostClient | undefined;
@@ -238,7 +241,8 @@ function stepsOf(work: Maintenance): Step[] {
 /** The error that the approve gives for an error of the open of a key. */
 function openFailure(error: unknown): unknown {
   if (!(error instanceof KeyError)) return error;
-  if (error.code === "wrong-unlock") return new GrantError(403, "the unlock does not open the key");
+  if (error.code === "wrong-unlock" || error.code === "no-slot")
+    return new GrantError(403, "the unlock does not open the key");
   if (error.code === "needs-rewrap") return new TargetError(409, "this target needs its key to be recovered");
   return error;
 }
@@ -406,6 +410,7 @@ export class SshService {
   private async openKeyFor(grant: Grant, unlock: UnlockSecret): Promise<UnlockedKey> {
     const { keys } = this.deps;
     const slot: KeySlot = grant.maintenance ? "provisioner" : "main";
+    const epoch = keys.epoch();
     let key: UnlockedKey;
 
     try {
@@ -418,6 +423,7 @@ export class SshService {
       this.usableTarget(grant);
       if (keys.pendingRewraps(slot).includes(grant.targetId))
         throw new TargetError(409, "this target needs its key to be recovered");
+      if (keys.epoch() !== epoch) throw new TargetError(409, "the unlock methods changed: approve again");
       this.checkStillCurrent(grant);
     } catch (error) {
       key.destroy();

@@ -12,9 +12,10 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import type { SshStatus } from "./api";
   import { hostLabel } from "./hostlabel";
-  import { MIN_PASSPHRASE, PASSPHRASE_NAME } from "./passphrase";
+  import { PASSPHRASE_NAME } from "./passphrase";
   import TargetForm from "./TargetForm.svelte";
   import UsernameHint from "./UsernameHint.svelte";
+  import { unlockWays } from "./unlock";
   import { createTargetWizardModel, WIZARD_STEPS, WIZARD_TITLES } from "./wizard.svelte";
 
   // Adds a target and walks it through the key, the host key, the install and the test. The wizard model holds the
@@ -38,14 +39,18 @@
   const uid = $props.id();
   const wrap = "min-w-0 [overflow-wrap:anywhere]";
   const step = $derived(model.step);
+  const ways = $derived(unlockWays(status));
   const target = $derived(model.target);
   const script = model.script;
 </script>
 
-{#snippet unlockField(isNew: boolean)}
-  {#if status.method === "prf"}
-    <p class="text-sm text-muted-foreground">The passkey asks you to confirm.</p>
-  {:else}
+{#snippet unlockField()}
+  {#if ways.passkey}
+    <p class="text-sm text-muted-foreground">
+      The passkey asks you to confirm.{ways.passphrase ? " Or type the passphrase instead." : ""}
+    </p>
+  {/if}
+  {#if ways.passphrase}
     <div class="grid gap-1">
       <Label for="{uid}-pass">Passphrase</Label>
       <UsernameHint />
@@ -54,16 +59,11 @@
         name={PASSPHRASE_NAME}
         type="password"
         class="h-11"
-        autocomplete={isNew ? "new-password" : "current-password"}
+        autocomplete="current-password"
         autocapitalize="off"
         spellcheck={false}
         bind:value={model.passphrase}
       />
-      {#if isNew}
-        <p class="text-xs text-muted-foreground">
-          Use at least {MIN_PASSPHRASE} characters. A password manager can make and save one.
-        </p>
-      {/if}
     </div>
   {/if}
 {/snippet}
@@ -126,11 +126,8 @@
       {:else}
         {#if step === "key"}
           <p class="text-sm">
-            The hub makes an SSH key for this target and locks it with your {status.method === "prf"
-              ? "passkey"
-              : "passphrase"}.
+            The hub makes an SSH key for this target and locks it in the vault. It needs no unlock now.
           </p>
-          {@render unlockField(status.hasKeys === false)}
         {:else if step === "hostkey"}
           {#if model.external}
             <p class="text-sm">
@@ -239,7 +236,7 @@
           {:else if model.allowed.length > 1}
             {@render nodeSelect("test-node", "Run the test from this node")}
           {/if}
-          {@render unlockField(false)}
+          {@render unlockField()}
           {#if model.testFailure}
             <Alert.Root variant="destructive" role="alert">
               <Alert.Description class="font-mono text-xs {wrap}">{model.testFailure}</Alert.Description>

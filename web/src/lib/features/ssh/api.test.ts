@@ -14,10 +14,25 @@ test("each function calls its route with the right method and path", async () =>
   const table: Array<[() => Promise<unknown>, string, string, unknown?]> = [
     [() => api.getStatus(), "GET", "/api/ssh/status"],
     [
-      () => api.setup({ method: "prf", credentialId: "abc" }),
+      () => api.setup({ id: "s1", secret: "c2VjcmV0", credentialId: "abc" }),
       "POST",
       "/api/ssh/setup",
-      { method: "prf", credentialId: "abc" },
+      { id: "s1", secret: "c2VjcmV0", credentialId: "abc" },
+    ],
+    [() => api.getUnlockInfo(), "GET", "/api/ssh/unlock"],
+    [() => api.beginSlot("prf", "Phone"), "POST", "/api/ssh/unlock/slots/begin", { type: "prf", name: "Phone" }],
+    [
+      () => api.addSlot({ id: "s2", secret: "c2VjcmV0", unlock }),
+      "POST",
+      "/api/ssh/unlock/slots",
+      { id: "s2", secret: "c2VjcmV0", unlock },
+    ],
+    [() => api.removeSlot("s/2", unlock), "DELETE", "/api/ssh/unlock/slots/s%2F2", { unlock }],
+    [
+      () => api.migrateVault({ code: "ABCD", id: "s3", secret: "c2VjcmV0" }),
+      "POST",
+      "/api/ssh/unlock/migrate",
+      { code: "ABCD", id: "s3", secret: "c2VjcmV0" },
     ],
     [
       () => api.putNode("a/b", { enabled: true, sourceAddress: "10.0.0.1" }),
@@ -37,7 +52,8 @@ test("each function calls its route with the right method and path", async () =>
     [() => api.patchTargetNodes("nas", ["a", "b"]), "PATCH", "/api/ssh/targets/nas", { nodes: ["a", "b"] }],
     [() => api.deleteTarget("nas"), "DELETE", "/api/ssh/targets/nas"],
     [() => api.getSalt("nas"), "GET", "/api/ssh/targets/nas/salt"],
-    [() => api.createKey("nas", unlock), "POST", "/api/ssh/targets/nas/key", { unlock }],
+    [() => api.createKey("nas"), "POST", "/api/ssh/targets/nas/key"],
+    [() => api.createProvisionerKey("nas"), "POST", "/api/ssh/targets/nas/provisioner-key"],
     [() => api.scanHostKey("nas", "h"), "POST", "/api/ssh/targets/nas/scan", { node: "h" }],
     [
       () => api.pinHostKey("nas", "ssh-ed25519 AAAA"),
@@ -66,18 +82,11 @@ test("each function calls its route with the right method and path", async () =>
   expect(calls).toHaveLength(table.length);
 });
 
-test("api: beginRecovery and rewrapTarget call their routes with the right bodies", async () => {
-  stub(200, { targets: ["nas"] });
-  await api.beginRecovery({ code: "ABCD-EFGH", method: "prf", credentialId: "cred" });
+test("api: beginRecovery sends the code with the new slot", async () => {
+  stub(200, { slot: { id: "s1" } });
+  await api.beginRecovery({ code: "ABCD-EFGH", id: "s1", secret: "c2VjcmV0", credentialId: "cred" });
   expect([last().init?.method, last().url]).toEqual(["POST", "/api/ssh/recovery/begin"]);
-  expect(sent()).toEqual({ code: "ABCD-EFGH", method: "prf", credentialId: "cred" });
-
-  await api.beginRecovery({ code: "ABCD-EFGH", method: "passphrase" });
-  expect(sent()).toEqual({ code: "ABCD-EFGH", method: "passphrase" });
-
-  await api.rewrapTarget("a/b", { code: "ABCD-EFGH", unlock });
-  expect([last().init?.method, last().url]).toEqual(["POST", "/api/ssh/targets/a%2Fb/rewrap"]);
-  expect(sent()).toEqual({ code: "ABCD-EFGH", unlock });
+  expect(sent()).toEqual({ code: "ABCD-EFGH", id: "s1", secret: "c2VjcmV0", credentialId: "cred" });
 });
 
 test("an error answer throws an ApiError with its status and text", async () => {

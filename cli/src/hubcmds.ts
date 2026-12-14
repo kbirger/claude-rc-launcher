@@ -6,6 +6,7 @@ import { hostAdd, hostRemove, hostRename } from "./hostcmd";
 import { nodeConfig } from "./nodecmd";
 import { nodeSetup } from "./nodesetup";
 import { rejectExtraWords } from "./refusals";
+import { sshSlots } from "./sshslots";
 import {
   sshTargetAdd,
   sshTargetProvisioner,
@@ -17,6 +18,7 @@ import {
 import { readHidden, runProgram } from "./terminal";
 import { updateAll, updateNodes } from "./updateall";
 
+const SSH_SLOTS_USAGE = "usage: claude-rc ssh slots";
 const ALL_SSH_TARGET_USAGES = `${SSH_TARGET_USAGE}\n${SSH_TARGET_UPDATE_USAGE}\n${SSH_TARGET_PROVISIONER_USAGE}`;
 const HOST_USAGE =
   "usage: claude-rc host add <id> --url <https-url> ... | claude-rc host rename <id> <name> | claude-rc host remove <id>";
@@ -79,7 +81,19 @@ const SSH_TARGET_COMMANDS = new Map<string, { run: TargetRunner; usage: string }
   ["add", { run: (context, id) => sshTargetAdd(targetOptions(context, id)), usage: ALL_SSH_TARGET_USAGES }],
 ]);
 
-/** `ssh target add|update|provisioner <id>`. They go through the hub, as the owner, with the saved login. */
+/** `ssh slots`: the unlock slots of the hub. */
+async function sshSlotsCommand({ args, hub, io }: HubContext): Promise<number> {
+  if (args.length > 1) throw new ExitError(SSH_SLOTS_USAGE, 1);
+  await sshSlots(hub, io.out);
+  return 0;
+}
+
+/** `ssh target add|update|provisioner <id>` and `ssh slots`. They go through the hub, as the owner, with the saved login. */
+async function sshCommand(context: HubContext): Promise<number> {
+  return context.args[0] === "slots" ? sshSlotsCommand(context) : sshTargetCommand(context);
+}
+
+/** `ssh target add|update|provisioner <id>`. */
 async function sshTargetCommand(context: HubContext): Promise<number> {
   const [, word, id, ...extra] = context.args;
   const command = SSH_TARGET_COMMANDS.get(word);
@@ -155,7 +169,7 @@ function instanceCommandName(name: string): CommandName | undefined {
 }
 
 const HUB_COMMANDS = new Map<string, HubCommand>([
-  ["ssh", sshTargetCommand],
+  ["ssh", sshCommand],
   ["update", updateThroughHub],
   ["node", nodeCommand],
   ["host", hostCommand],

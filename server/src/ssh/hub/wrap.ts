@@ -124,10 +124,96 @@ function x25519Public(raw: Buffer) {
   return createPublicKey({ key: { kty: "OKP", crv: "X25519", x: b64(raw) }, format: "jwk" });
 }
 
-function recoveryKey(shared: Buffer, ephPub: Buffer, recipientPub: Buffer): Buffer {
-  return Buffer.from(
-    hkdfSync("sha256", shared, Buffer.concat([ephPub, recipientPub]), "claude-rc ssh wrap recovery", KEY_LEN),
-  );
+/** The HKDF info of a seal to the recovery key. */
+export const RECOVERY_INFO = "claude-rc ssh wrap recovery";
+/** The HKDF info of a seal to the vault key. */
+export const VAULT_INFO = "claude-rc ssh vault";
+
+function sharedKey(shared: Buffer, ephPub: Buffer, recipientPub: Buffer, info: string): Buffer {
+  try {
+    return Buffer.from(hkdfSync("sha256", shared, Buffer.concat([ephPub, recipientPub]), info, KEY_LEN));
+  } finally {
+    shared.fill(0);
+  }
+}
+
+/** The X25519 key object of a raw 32 byte private key. Throws `WrapError` for bytes that are not one. */
+function x25519Private(raw: Uint8Array): KeyObject {
+  if (raw.length !== KEY_LEN) throw new WrapError("private key is not valid");
+  // Import the raw private key through PKCS8, which lets Node derive the public half.
+  const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), raw]);
+
+  try {
+    return createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
+  } catch {
+    throw new WrapError("private key is not valid");
+  } finally {
+    pkcs8.fill(0);
+  }
+}
+
+/** A new X25519 key pair. `publicKey` is base64url (32 bytes). `privateKey` is the raw 32 bytes: the caller zeroes them. */
+export function newX25519Pair(): { publicKey: string; privateKey: Uint8Array } {
+  const { priv, pub } = rawKeys(newX25519());
+  return { publicKey: b64(pub), privateKey: new Uint8Array(priv) };
+}
+
+/** The public key (base64url) of a raw X25519 private key. */
+export function x25519PublicOf(privateKey: Uint8Array): string {
+  return b64(rawKeys(x25519Private(privateKey)).pub);
+}
+
+/**
+ * Seals to an X25519 public key with a one-time key pair, HKDF-SHA256 with `info`, and AES-256-GCM. The result is
+ * base64url of: one-time public key (32), IV (12), cipher text and tag. A different `info` gives a value that the
+ * other kind of key cannot open, so a vault seal never opens as a recovery seal.
+ */
+export function sealToX25519(publicKey: string, plain: Uint8Array, aad: string, info: string): string {
+  const recipient = unb64(publicKey);
+  if (recipient.length !== KEY_LEN) throw new WrapError("public key is not valid");
+  const eph = newX25519();
+  const ephPub = rawKeys(eph).pub;
+  let shared: Buffer;
+
+  try {
+    shared = diffieHellman({ privateKey: eph, publicKey: x25519Public(recipient) });
+  } catch {
+    throw new WrapError("public key is not valid");
+  }
+
+  const key = sharedKey(shared, ephPub, recipient, info);
+
+  try {
+    const { iv, ct } = encrypt(key, plain, aad);
+    return b64(Buffer.concat([ephPub, iv, ct]));
+  } finally {
+    key.fill(0);
+  }
+}
+
+/** Opens a value of `sealToX25519` with the raw private key. Throws `WrapError` on a wrong key, `aad` or `info`, or a damaged value. */
+export function openWithX25519(privateKey: Uint8Array, sealed: string, aad: string, info: string): Uint8Array {
+  return openWithKeyObject(x25519Private(privateKey), sealed, aad, info);
+}
+
+function openWithKeyObject(key: KeyObject, sealed: string, aad: string, info: string): Uint8Array {
+  const blob = unb64(sealed);
+  if (blob.length < KEY_LEN + IV_LEN + TAG_LEN) throw new WrapError("sealed value is damaged");
+  const ephPub = blob.subarray(0, KEY_LEN);
+  const iv = blob.subarray(KEY_LEN, KEY_LEN + IV_LEN);
+  const ct = blob.subarray(KEY_LEN + IV_LEN);
+  let wrapKey: Buffer | undefined;
+
+  try {
+    const recipient = rawKeys(key).pub;
+    const shared = diffieHellman({ privateKey: key, publicKey: x25519Public(ephPub) });
+    wrapKey = sharedKey(shared, ephPub, recipient, info);
+    return decrypt(wrapKey, iv, ct, aad);
+  } catch (err) {
+    throw err instanceof WrapError ? err : new WrapError("the key does not open this value");
+  } finally {
+    wrapKey?.fill(0);
+  }
 }
 
 function base32(bytes: Uint8Array): string {
@@ -178,55 +264,40 @@ export function newRecovery(): { publicKey: string; code: string } {
 
 /** Seals to a recovery public key. The result is base64url of: one-time public key (32), IV (12), cipher text and tag. */
 export function sealToRecovery(publicKey: string, plain: Uint8Array, aad: string): string {
-  const recipient = unb64(publicKey);
-  if (recipient.length !== KEY_LEN) throw new WrapError("recovery public key is not valid");
-  const eph = newX25519();
-  const ephPub = rawKeys(eph).pub;
-  const shared = diffieHellman({ privateKey: eph, publicKey: x25519Public(recipient) });
-  const { iv, ct } = encrypt(recoveryKey(shared, ephPub, recipient), plain, aad);
-  return b64(Buffer.concat([ephPub, iv, ct]));
+  try {
+    return sealToX25519(publicKey, plain, aad, RECOVERY_INFO);
+  } catch (err) {
+    throw err instanceof WrapError ? new WrapError("recovery public key is not valid") : err;
+  }
 }
 
 /** The private key of a recovery code. Throws `WrapError` for a code that does not parse. */
-function recoveryPrivateKey(code: string): { key: KeyObject; seed: Buffer } {
+function recoveryPrivateKey(code: string): KeyObject {
   const decoded = unbase32(code.replace(/[\s-]/g, "").toUpperCase());
-  // 32 bytes need 52 base32 characters. The last one carries 4 bits that are padding and are dropped.
-  if (decoded.length < KEY_LEN) throw new WrapError("recovery code is too short");
-  const seed = decoded.subarray(0, KEY_LEN);
-  // Import the raw private key through PKCS8, which lets Node derive the public half.
-  const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), seed]);
 
   try {
-    return { key: createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" }), seed };
-  } catch {
-    throw new WrapError("recovery code is not valid");
+    // 32 bytes need 52 base32 characters. The last one carries 4 bits that are padding and are dropped.
+    if (decoded.length < KEY_LEN) throw new WrapError("recovery code is too short");
+    return x25519Private(decoded.subarray(0, KEY_LEN));
+  } catch (err) {
+    throw err instanceof WrapError && decoded.length >= KEY_LEN ? new WrapError("recovery code is not valid") : err;
   } finally {
-    pkcs8.fill(0);
+    decoded.fill(0);
   }
 }
 
 /** The public key (the text form that `newRecovery` returns) of a recovery code. Throws `WrapError` for a code that does not parse. */
 export function recoveryPublicKeyOf(code: string): string {
-  const { key, seed } = recoveryPrivateKey(code);
-  seed.fill(0);
-  return b64(rawKeys(key).pub);
+  return b64(rawKeys(recoveryPrivateKey(code)).pub);
 }
 
 /** Throws `WrapError` on a bad code (a typo gives another key, so the tag check fails), a changed `aad` or a damaged value. */
 export function openWithRecovery(code: string, sealed: string, aad: string): Uint8Array {
-  const { key, seed } = recoveryPrivateKey(code);
-  seed.fill(0);
-  const blob = unb64(sealed);
-  if (blob.length < KEY_LEN + IV_LEN + TAG_LEN) throw new WrapError("sealed value is damaged");
-  const ephPub = blob.subarray(0, KEY_LEN);
-  const iv = blob.subarray(KEY_LEN, KEY_LEN + IV_LEN);
-  const ct = blob.subarray(KEY_LEN + IV_LEN);
-
   try {
-    const recipient = rawKeys(key).pub;
-    const shared = diffieHellman({ privateKey: key, publicKey: x25519Public(ephPub) });
-    return decrypt(recoveryKey(shared, ephPub, recipient), iv, ct, aad);
+    return openWithKeyObject(recoveryPrivateKey(code), sealed, aad, RECOVERY_INFO);
   } catch (err) {
-    throw err instanceof WrapError ? err : new WrapError("recovery code does not open this value");
+    if (err instanceof WrapError && err.message === "the key does not open this value")
+      throw new WrapError("recovery code does not open this value");
+    throw err;
   }
 }

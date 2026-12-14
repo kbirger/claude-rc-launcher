@@ -47,7 +47,12 @@ A shared secret is the weaker second method for a node. It is long-lived and sym
 SSH delegation lets a session use an SSH key that the hub holds. Read [SSH delegation](ssh-delegation.md) for the setup. These are the security rules:
 
 - The hub makes one Ed25519 key for each target. The private key never leaves the hub process. A node stores no key and no secret that opens one. The host `local` is an exception: read the limits below.
-- The hub stores each key encrypted in `<state_dir>/ssh/keys.json` with mode 600. A passkey with the PRF extension or a passphrase unlocks it. A recovery code, which the hub does not keep, opens a second copy. A recovery with the code chooses a new unlock method, ends every active grant, and needs one re-lock for each target. Without the code, the only way is to delete the SSH folder and add the targets again.
+- The hub stores the keys in a vault, `<state_dir>/ssh/vault.json`, with mode 600. Each key is sealed to the public half of one X25519 vault key. So the hub can make a new key without an unlock, but it cannot open one.
+- The private half of the vault key is sealed once for each unlock method. An unlock method is a passkey with the PRF extension, or one passphrase. A vault has at most 10 methods. Any one of them opens every key, so one passkey tap approves a grant on any target.
+- A recovery code, which the hub does not keep, opens one more copy of the vault key. A recovery with the code makes one new unlock method, removes all the others, and ends every active grant. Without the code, the only way is to delete the SSH folder and add the targets again.
+- Adding a method needs the unlock of a method that exists. Removing a method needs the unlock of another method, and the last method cannot go. Each change writes one audit line with the name of the method, never a secret.
+- A removed method no longer has a copy of the vault key in `vault.json`. A backup of an older `vault.json` still has that copy. If a lost phone or a known passphrase could meet such a backup, rotate the vault: `POST /api/ssh/unlock/rotate` makes a new vault key and seals every key to it. Only the method that unlocks it and the recovery code are kept. The web UI has no button for it. Read [Unlock methods](api.md#unlock-methods).
+- A hub from before the vault keeps its keys in `keys.json`, where each key had its own unlock. It opens those keys for grants, but it makes no new key until the owner moves it to the vault. The move needs the old passkey, the old passphrase, or the recovery code. The recovery code stays the same, and `keys.json` is kept as `keys.v1.json`. Delete that file once the move works, because the old unlock still opens it.
 - Only an `admin` can set up SSH access, add a target, approve a grant, unlock a key or revoke a grant. A `write` user can list the status, the targets and the grants. A `write` user can also turn on Allow SSH requests for an instance, because that is an instance option.
 - Every grant needs a new unlock. The hub holds a key in memory only while a grant is active. A stolen login cannot approve a grant, because the approval needs the unlock too.
 - A grant lasts 60 minutes by default and 480 minutes at most. A grant cannot be extended. A hub restart ends all grants.
@@ -62,7 +67,7 @@ These limits remain:
 
 - A grant gives the full power of the account on the target. A target cannot limit it to read-only.
 - A root session on a node can use the socket of a grant while the grant is active.
-- Sessions on the own host of the hub (the host `local`) run with the trust of the hub. During an active grant, a root session there can read the open key from the memory of the hub and read the unlock in transit. It can also read `keys.json` and `hub-key.pem`. If you allow requests from instances of `local`, you give up the "cannot copy the key" guarantee for root sessions there. On a separate node the guarantee holds.
+- Sessions on the own host of the hub (the host `local`) run with the trust of the hub. During an active grant, a root session there can read the open key from the memory of the hub and read the unlock in transit. It can also read `vault.json` and `hub-key.pem`. If you allow requests from instances of `local`, you give up the "cannot copy the key" guarantee for root sessions there. On a separate node the guarantee holds.
 - If an SSH connection is open when a grant ends, it keeps working.
 - The instance name on a request is a claim of the node, not proof.
 - The hub is a larger target, because it holds the keys. Keep `<state_dir>/ssh` in your backup, and protect it like `hub-key.pem`.
@@ -95,11 +100,11 @@ An old node does not know key files. It writes the line into `authorized_keys`, 
 
 An external target can have a provisioner key. Read [The provisioner key](ssh-delegation.md#the-provisioner-key) for how it works. This section gives the threat model.
 
-The hub stores the provisioner key like the main key. It has its own salt and its own sealed copy. One passkey tap or one passphrase opens one key only. The hub holds the provisioner key in memory only during a maintenance grant. The recovery code opens a recovery copy of it too.
+The hub stores the provisioner key like the main key: it is sealed to the vault. Any unlock method opens it, as it opens the main key. The hub holds the provisioner key in memory only during a maintenance grant. The recovery code opens it through the vault too.
 
 A maintenance grant is a grant that runs one action with the provisioner key. These rules hold for it:
 
-- It needs a new unlock of the provisioner key, from an `admin`. A stolen login cannot approve it.
+- It needs a new unlock, from an `admin`. A stolen login cannot approve it.
 - It lasts 1 minute and ends after its one run. The hub caps the signatures of the grant to the planned runs.
 - A session can never create one, and it never opens the main key.
 - It runs through the node `local`. The provisioner line allows the source address of `local` only.

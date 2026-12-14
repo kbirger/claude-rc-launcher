@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { logToken } from "../../roles";
 import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
-import type { UnlockedKey } from "./SshKeyStore";
+import type { UnlockedKey } from "./unlockedKey";
 
 // Grant state machine for SSH delegation. A grant is a request from a node to use the key of one target for a while.
 // It starts `pending`. An admin approves it with an unlocked key (`active`), or denies it. A grant ends by its own

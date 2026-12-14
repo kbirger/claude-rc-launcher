@@ -14,19 +14,19 @@ These terms are used on this page:
 - An instance is one `claude remote-control` server. Its sessions run on one node.
 - A grant is one approved period of access to one target.
 
-The hub makes one Ed25519 key for each target. It locks the private key with a secret that only you can give. The secret is a passkey or a passphrase. The hub keeps the locked key in `<state_dir>/ssh/keys.json`. The hub keeps the list of targets in `<state_dir>/ssh/targets.json`. Both files have mode 600.
+The hub makes one Ed25519 key for each target. It locks every key in a vault. Only you can open the vault, with one of your unlock methods: a passkey or a passphrase. You can have several passkeys, for example one on each phone. The hub keeps the vault in `<state_dir>/ssh/vault.json`. The hub keeps the list of targets in `<state_dir>/ssh/targets.json`. Both files have mode 600.
 
 The flow has five steps:
 
 1. A session runs `claude-rc ssh request <target>`. The node sends the request to the hub.
 2. The hub shows a pending request on the Access requests page. A badge on the menu counts the pending requests.
-3. You approve the request, and you unlock the key with your passkey or passphrase. Every grant needs a new unlock.
+3. You approve the request, and you unlock with one of your passkeys or your passphrase. Every grant needs a new unlock.
 4. The hub holds the key in memory for the length of the grant. The node opens a socket that has no key. It forwards each sign request to the hub, and the hub signs.
 5. The grant ends. The hub destroys the key in memory, and the node closes the socket.
 
 The node agent holds no key. A root user on a separate node can use the socket during a grant, but cannot copy the key. After the grant ends, the socket is useless.
 
-This guarantee does not hold on the own host of the hub (the host `local`). Sessions there run with the trust of the hub. A root session on that host can read the memory of the hub during a grant, and so the open key and the unlock. It can also read `keys.json` and `hub-key.pem`. When you allow requests from instances of `local`, you give up the "cannot copy" guarantee for root sessions there.
+This guarantee does not hold on the own host of the hub (the host `local`). Sessions there run with the trust of the hub. A root session on that host can read the memory of the hub during a grant, and so the open key and the unlock. It can also read `vault.json` and `hub-key.pem`. When you allow requests from instances of `local`, you give up the "cannot copy" guarantee for root sessions there.
 
 A grant has one of three states: `pending`, `active` and `ended`. A grant ends with one of these reasons: `expired`, `revoked`, `denied`, `node-lost`, `target-disabled` and `hub-restart`. A maintenance grant ends with `done` after its one run. The hub writes one audit line for each step.
 
@@ -43,8 +43,8 @@ Do these setups in order. You do the hub setup once. You do the node, target and
 ### Hub setup
 
 1. Open Settings in the menu, then SSH access. The menu shows the entry only to an admin.
-2. Choose the unlock method. You use it for every grant.
-3. For a passkey, tap Continue. The browser registers the passkey. If the passkey gave no secret yet, tap Test your passkey. If the passkey has no PRF support, the page offers the passphrase.
+2. Choose the first unlock method. You can add more later, under Unlock methods.
+3. For a passkey, tap Continue. The browser registers the passkey. If the passkey gave no secret yet, tap Test your passkey. If the passkey has no PRF support, the page offers the passphrase. For a passphrase, type it twice.
 4. Write down the recovery code that the page shows. The hub shows it once.
 5. Type the first group of four characters of the code, and tap Finish.
 
@@ -82,7 +82,7 @@ An account name has no spaces, quotes, commas or backslashes. It does not start 
 
 The wizard then has these steps:
 
-1. Key. Unlock with your passkey or passphrase. The hub makes the key and locks it at once.
+1. Key. The hub makes the key and locks it in the vault at once. This step needs no unlock.
 2. Host key. For an external target, a node reads the SSH host key of the target. The page shows each fingerprint. Compare it with the one that the target shows, and select "They match". For a managed target, the hub reads the host key from the target node, and asks no question.
 3. Install. For an external target, the page shows one line to add to the `authorized_keys` list of the account. For a managed target, the hub adds the line through the node.
 4. Test. The hub makes a one-minute test grant and asks for a new unlock. A node then runs `ssh` against the target. If the command works, the target becomes `ready`. If it fails, the page shows the error text of `ssh`.
@@ -128,10 +128,10 @@ For a remote managed host, the address is the host name from the URL of that hos
 The command works in this order:
 
 1. It creates the draft target.
-2. It makes the key. For a passphrase, it asks you to type it. For a passkey, it prints a link to the web UI and waits until you unlock there.
+2. It makes the key. This needs no unlock.
 3. It pins the host key. For an external target, it prints the fingerprints and asks `[y/N]`. Pass `--fingerprint SHA256:<value>` to answer in advance.
 4. It installs the key. For an external target, it connects with `--identity` and runs a short script. For a managed target, the hub does the work through the node.
-5. It runs the test grant. This needs a new unlock. The option `--no-test` skips this step.
+5. It runs the test grant. This needs an unlock. If the hub has a passphrase, the command asks you to type it. Else it prints a link to the web UI and waits until you unlock there with a passkey. The option `--no-test` skips this step.
 
 The key of `--identity` stays on the machine that runs the command. It never goes to the hub. The command trusts only the host key that it pinned in step 3.
 
@@ -383,47 +383,64 @@ Tap Deny to refuse a request. Tap Revoke on an active grant to end it at once.
 
 ## Unlock methods
 
-You choose one method at the hub setup. To change it later, run a recovery with the recovery code.
+An unlock method opens the vault, and the vault opens every key. A vault has at most 10 methods: any number of passkeys and at most one passphrase. Any one of them approves a grant on any target. The Unlock methods section of the SSH access page lists them, with the date each was added and last used. `claude-rc ssh slots` prints the same list.
 
-A passkey must support the WebAuthn PRF extension. This extension lets the passkey return a stable secret. The hub uses a different salt for each target, so one unlock opens one key. A test on 2026-11-23 had these results:
+A passkey must support the WebAuthn PRF extension. This extension lets the passkey return a stable secret. A test on 2026-11-23 had these results:
 
 - A native Android passkey in Chrome returned a stable secret.
 - A Bitwarden passkey returned none, so it cannot unlock keys.
 - A hardware key was not tested.
 
-A passphrase works on any device. The hub derives a wrapping key from the passphrase and a salt for each target. All keys use the same passphrase. When you add a second key, the hub first checks your passphrase against an existing key.
+A passphrase works on any device. The hub derives a wrapping key from the passphrase and a salt. A password manager can generate, save and fill the passphrase. It can fill it on the test step, on each approval and on a recovery. It does not fill the recovery code or the target fields. A new passphrase needs at least 12 characters. The hub counts characters, not bytes.
 
-A password manager can generate, save and fill the passphrase. It can fill the passphrase field on the first key and on the test step. It can also fill it on each approval and on a recovery. It does not fill the recovery code or the target fields. A passphrase needs at least 12 characters when you set it. The hub counts characters, not bytes. An older shorter passphrase keeps working until you recover and set a new one.
+When you approve, the page asks for a passkey first: the browser offers each passkey of the vault, and you tap the one you have. If the vault has a passphrase too, a link under the button switches to it. The command line uses the passphrase when the vault has one. Else it prints a link to the page.
 
-With a passkey, the top of the SSH access page has a `Check my passkey` button for admins. A tap asks the passkey for one secret and sends nothing to the hub. A good result proves that the passkey returns a PRF secret now. It does not make sure that the hub keys open.
+Each passkey on the page has a `Check my passkey` button. A tap asks the passkey for one secret and sends nothing to the hub. A good result proves that the passkey returns a PRF secret now.
 
 A wrong unlock fails with `the unlock does not open the key`. No grant is lost. Try again.
 
+### Add or remove an unlock method
+
+1. Open the SSH access page, then Unlock methods.
+2. To add a passkey, tap Add passkey on the device that holds it. The browser registers a new passkey. Tap Test your passkey if the page asks. Then tap Confirm, and unlock with a method that you have already, such as the passphrase or a passkey that this browser can reach.
+3. To add the passphrase, tap Add passphrase, type it twice, and unlock with a passkey.
+4. To remove a method, tap Remove next to it, and unlock with another method. The last method cannot go.
+
+A passkey is tied to the host name of the hub. Add a passkey on each phone that should approve, so that a lost phone does not lock you out.
+
+A removed method has no copy of the vault key in `vault.json` any more. An older backup of `vault.json` still has one. If you fear that a lost phone or a known passphrase could meet such a backup, rotate the vault with `POST /api/ssh/unlock/rotate`. Read [Unlock methods](api.md#unlock-methods). The rotation keeps the method that unlocks it and the recovery code, and removes the others. The page has no button for it.
+
 ### The recovery code
 
-The recovery code is the second way to open the keys. The hub makes it at the setup and shows it once, in groups of four characters. The hub keeps only the public half. It can add a recovery copy of each new key without a secret from you.
+The recovery code is one more way to open the vault. The hub makes it at the setup and shows it once, in groups of four characters. The hub keeps only the public half.
 
-Keep the code away from the hub. Without it and without your unlock method, nobody can open the keys.
+Keep the code away from the hub. Without it and without an unlock method, nobody can open the keys.
 
 ### Recover with the recovery code
 
-Use the recovery code when you lose your passkey or forget your passphrase. A recovery chooses a new unlock method. It keeps the keys, the targets and the lines on the targets.
+Use the recovery code when you have lost every unlock method. A recovery makes one new unlock method and removes all the others. It keeps the keys, the targets and the lines on the targets.
 
-1. Open the SSH access page. Tap Lost your passkey? Recover, or Forgot your passphrase? Recover.
+1. Open the SSH access page. Tap Lost every unlock method? Recover.
 2. Type the recovery code.
 3. Choose the new unlock method. For a passkey, the browser registers it. If the passkey gave no secret yet, tap Test your passkey. If the passkey has no PRF support, the page offers the passphrase.
-4. For a passphrase, type it twice. The two must match, because a typo locks every key under a passphrase that nobody knows.
-5. Tap Continue. The hub switches to the new method and ends every active grant.
-6. Tap Re-lock for each target in the list. A target shows Done when its key is locked under the new method.
-7. When no target is left, the page shows `Recovery is complete.` Tap Close.
+4. For a passphrase, type it twice. The two must match, because a typo locks the vault under a passphrase that nobody knows.
+5. Tap Continue. The hub switches to the new method and ends every active grant. Tap Close.
 
-A recovery ends all active grants, because a lost or stolen phone must not leave grants alive. Every target needs one re-lock. Until you re-lock a target, the hub refuses to approve a grant for it.
-
-If you reload the page before the last re-lock, the page shows a banner that says how many targets wait. Tap its button and start at step 2 again. The hub accepts the recovery code a second time.
-
-A second recovery starts the re-lock again for every target, also for the targets that show Done. For a passkey, it also needs a new passkey registration.
+A recovery ends all active grants, because a lost or stolen phone must not leave grants alive. The keys need no other step. Add your other passkeys again afterwards.
 
 The recovery needs the recovery code. If you lost the code too, you cannot recover. Stop the hub and delete the folder `<state_dir>/ssh`. Start the hub and run the setup again. Then add each target again, and remove the old lines from each target.
+
+### Move from keys.json to the vault
+
+A hub from before the vault keeps one locked key for each target in `<state_dir>/ssh/keys.json`, with one unlock method. It still approves grants with that method. It makes no new key, and it has no list of unlock methods, until you move the keys to the vault.
+
+The SSH access page shows a banner to an admin. Tap Move the keys, and choose how to open the old keys:
+
+- My passkey: one tap for each key, then one more tap that makes the same passkey the first method of the vault.
+- My passphrase: type it once. The vault keeps the same passphrase. If it is shorter than 12 characters, type a new one for the vault.
+- The recovery code: it opens every key at once. Then choose the first method of the vault.
+
+The recovery code stays the same. The hub keeps the old file as `keys.v1.json`. The old unlock method still opens that file, so delete it once the move works. A recovery on such a hub does the move in the same step.
 
 ## End access
 
@@ -523,7 +540,7 @@ claude-rc ssh target add slon --type linux --address 192.168.1.50 --account root
 
 The command does the steps of a normal add, and then these steps:
 
-1. It asks the hub to make the provisioner key. For a passphrase, you type it. For a passkey, the command prints a link and waits until you unlock on the page.
+1. It asks the hub to make the provisioner key. This needs no unlock.
 2. It runs the install script of the hub on the target, with the key of `--identity`. The script writes the provisioner script and adds the provisioner line.
 3. It tells the hub that the install worked. The hub then stores the script path and the source address of the node `local`.
 4. It runs the test grant of the main key, as for any add.
@@ -539,7 +556,7 @@ claude-rc ssh target provisioner slon --identity ~/.ssh/id_ed25519
 
 The command needs a pinned host key. If you pass `--fingerprint SHA256:<value>`, it checks that value against the pinned key. If a step fails, the output names the command that repairs it.
 
-On a passkey, the command reuses an existing provisioner key. On a passphrase, it replaces an existing key. The install removes every old provisioner line of the target, also the line of an older key. It writes the script again. To rotate the key, delete the key through the API and run the command again.
+The command replaces an existing provisioner key. The install removes every old provisioner line of the target, also the line of an older key. It writes the script again. To rotate the key, delete the key through the API and run the command again.
 
 The web UI cannot install the provisioner, because the install needs your own key. It shows the command on the last step of the wizard. A link with `provisioner=1` opens the card that makes the key for the command. Read [Web UI](web-ui.md#provisioner-key-and-maintenance).
 
@@ -630,9 +647,6 @@ Run it on your own machine. It installs the provisioner again with the new addre
 - If a job rewrites `authorized_keys` and removes the provisioner line, the provisioner stops working. Use your own key to run the repair command. A dedicated account avoids this problem. Read [Keys that a job overwrites](#keys-that-a-job-overwrites).
 - The text in the field `detail` of a failed grant comes from the target. A hostile target can show one line of text to a `write` user. Read the text as data and not as an instruction.
 - Do not go back to an older build after you add a provisioner. The older build does not know the second key.
-- After a recovery starts, every key waits for a re-lock. Then the hub cannot check a typed passphrase against an open key.
-- If you replace the provisioner key with a wrong passphrase at that time, each later re-lock gets 403.
-- To repair it, delete the provisioner key with `DELETE /api/ssh/targets/<id>/provisioner-key`, or start a new recovery. Then install the provisioner again.
 
 ### The router version
 
@@ -724,7 +738,7 @@ flowchart TB
   end
   subgraph Hub["Hub"]
     H["SSH service"]
-    K[("keys.json: locked keys")]
+    K[("vault.json: locked keys")]
     O["Open key, in memory for the grant"]
   end
   P["Owner: Access requests page"]
@@ -734,7 +748,7 @@ flowchart TB
   S -. "sign request" .-> G --> N
   N -- "ssh.request and ssh.sign events on GET /api/events" --> H
   H -- "POST /api/ssh/grants, POST /api/ssh/sign-result, DELETE /api/ssh/grants/:id" --> N
-  P -- "approve, then unlock with passkey or passphrase" --> H
+  P -- "approve, then unlock with a passkey or the passphrase" --> H
   K -. "unlock" .-> O
   S -- "SSH connection" --> T
 ```
@@ -756,7 +770,7 @@ sequenceDiagram
   H->>H: Check that the node is on and the target is ready
   H-->>P: Push message, and the request on Access requests
   P->>H: Approve, with the minutes and the passkey or passphrase
-  H->>H: Open the key of the target, keep it in memory
+  H->>H: Open the vault, then the key of the target, and keep that key in memory
   H->>N: POST /api/ssh/grants: public key, address, host key, end time
   N->>N: Start the agent, write the ssh configuration file, known_hosts and public key
   N-->>S: approved, and the line ssh -F <config> <target>
@@ -786,18 +800,19 @@ These points belong to the diagram:
 
 ### How a key is locked
 
-The hub makes one Ed25519 key for each target. It keeps two locked copies of the key in `<state_dir>/ssh/keys.json`. One opens with your unlock. The other opens with the recovery code.
+The hub makes one Ed25519 key for each target and seals it to the public half of the vault key, an X25519 key pair. The private half of the vault key is sealed once for each unlock method, and once to the recovery code. All of it is in `<state_dir>/ssh/vault.json`.
 
 ```mermaid
 flowchart TD
-  PK["Passkey: PRF output"] -- "HKDF-SHA256" --> W["Wrap key, own salt for each target"]
-  PP["Passphrase"] -- "scrypt" --> W
-  W -- "AES-256-GCM" --> KEY["Ed25519 key of the target"]
-  RC["Recovery code: X25519 private key"] -- "ECDH, HKDF, AES-256-GCM" --> KEY
-  PUB["Public half of the recovery key, kept on the hub"] -. "seals the second copy of each new key" .-> KEY
+  PK["Passkey: PRF output, own salt for each method"] -- "HKDF-SHA256" --> W["Wrap key of the method"]
+  PP["Passphrase, own salt"] -- "scrypt" --> W
+  W -- "AES-256-GCM" --> V["Private half of the vault key"]
+  RC["Recovery code: X25519 private key"] -- "ECDH, HKDF, AES-256-GCM" --> V
+  V -- "ECDH, HKDF, AES-256-GCM" --> KEY["Ed25519 key of each target"]
+  PUB["Public half of the vault key, kept on the hub"] -. "seals each new key" .-> KEY
 ```
 
-The hub keeps only the public half of the recovery key. So it can lock the second copy of a new key without any secret. The recovery code itself is never on the hub.
+The hub keeps only the public half of the vault key in the open. So it can lock a new key without any secret, and it cannot open one without an unlock. The recovery code itself is never on the hub. An approval opens the vault for one moment, opens the key of the grant, and wipes the vault key again.
 
 ### A maintenance grant
 
@@ -856,7 +871,8 @@ If a session asks for SSH access, the hub sends a push message to each registere
 - The message holds the target id, the instance name, the minutes and the reason. The reason is cut to 120 characters. If the instance has no name, the message shows the instance id.
 - A test grant sends no message.
 - On Android Chrome, the message has an Open button and a Deny button. Deny refuses the request. There is no Approve button, because the unlock needs a passkey or passphrase on the page.
-- Safari and iOS show no buttons. If you tap the message, it opens the Access requests page.
+- Safari and iOS show no buttons.
+- A tap on the message, or on Open, opens the approval of that request on the Access requests page. If the app is open already, it goes there. A request that was answered in the meantime opens only the list.
 - When a request is approved, denied or expired, the hub sends a close message. The device then removes the notification. The notification can flash for a moment, because Chrome needs each push to show a notification.
 - A hub restart ends all pending requests. It sends no close message, so an old notification can stay on a device.
 
@@ -864,7 +880,7 @@ The hub keeps the devices in `<state_dir>/push/`. Read [Configuration](configura
 
 ## Back up and restore
 
-The files `<state_dir>/ssh/keys.json` and `<state_dir>/ssh/targets.json` hold all the state. The keys in `keys.json` are encrypted, so the backup is safe to keep. To rebuild a hub, restore the folder `<state_dir>/ssh`. Unlock with your passkey on the same host name, or with your passphrase.
+The files `<state_dir>/ssh/vault.json` and `<state_dir>/ssh/targets.json` hold all the state. The keys in `vault.json` are encrypted, so the backup is safe to keep. A backup holds the unlock methods of its day, so a method that you removed later still opens that backup. To rebuild a hub, restore the folder `<state_dir>/ssh`. Unlock with a passkey on the same host name, or with your passphrase.
 
 ## SSH requests on a Windows node
 
@@ -898,8 +914,10 @@ A Windows node can host sessions that ask for access. The steps are the same as 
 - `no answer from the hub`: nobody approved the request in 10 minutes. Ask again, and approve it sooner.
 - `the node has no user switch`: the node cannot run the install script as the account of the target. Install the line by hand.
 - `the unlock does not open the key`: the passphrase or the passkey is wrong. Unlock again.
+- `the unlock methods changed: approve again`: someone added, removed or rotated an unlock method during your approval. Approve again.
+- A new key fails with 409 on a hub from before the vault: move the keys to the vault first. Read [Move from keys.json to the vault](#move-from-keysjson-to-the-vault).
 - `The recovery code does not belong to this hub.` (route text `wrong recovery code`): the code is wrong. Make sure that you type the code of this hub. Each hub has its own code.
-- `this target needs its key to be recovered`: a recovery started, and this target has no re-lock yet. Open the SSH access page, tap the banner button, and tap Re-lock for the target.
+- `this target needs its key to be recovered`: an older build started a recovery, and this target was not re-locked. Run the recovery again with the recovery code: on this build it moves every key to the vault in one step.
 - `no node of this target has access enabled with a source address`: turn on a node of the target on the SSH access page.
 
 Read [Security](security.md#ssh-delegation) for the risks of this feature.

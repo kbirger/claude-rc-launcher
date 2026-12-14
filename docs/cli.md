@@ -145,6 +145,7 @@ The exit codes are: 0 for success, 1 for an error, and 2 for a login that you mu
 | `ssh target add <id> --type <t> --account <user> --node <ids> (--address <host> --identity <file> \| --managed <host id>) [--port <n>] [--key-file <name>] [--fingerprint <f>] [--provisioner] [--no-test]` | Add a target. Needs the `admin` role. |
 | `ssh target update <id> --node <id>[,<id>...] [--yes]` | Replace the nodes of a target. With a provisioner, wait for one approval. Needs the `admin` role. |
 | `ssh target provisioner <id> --identity <file> [--fingerprint <f>] [--no-test]` | Install the provisioner key on an external target, or install it again. Needs the `admin` role. |
+| `ssh slots` | List the unlock methods of the SSH keys: the passkeys and the passphrase. Uses the saved login. |
 
 ### Updates
 
@@ -220,7 +221,7 @@ These flags apply:
 
 When the target has a key file, the command prints `key file: ~/.ssh/<file>` after `target <id> created`. With `--key-file authorized_keys`, and for a `synology` target without `--key-file`, the target has no key file, and the command prints no such line. If the node skipped its sshd check, the command prints a `note:` line after `key installed`.
 
-The command makes the key, pins the host key, installs the key and runs the test. For a passphrase, you type it in the terminal. For a passkey, the command prints a link to the web UI and waits until you unlock there. The key of `--identity` stays on your machine and never goes to the hub. If a step fails, the target stays in `draft` on the hub.
+The command makes the key, pins the host key, installs the key and runs the test. The key needs no unlock, because the hub locks it in the vault at once. The test needs one. If the hub has a passphrase among its unlock methods, you type it in the terminal. Else the command prints a link to the web UI and waits until you unlock there with a passkey. The key of `--identity` stays on your machine and never goes to the hub. If a step fails, the target stays in `draft` on the hub.
 
 To change the nodes of a target, run the command `ssh target update`. It needs the `admin` role:
 
@@ -229,6 +230,16 @@ claude-rc ssh target update slon --node local,pi
 ```
 
 The list replaces the old list, and the command prints it. For a managed target, the hub updates the key line on the machine, and the command says so. If that fails, the old list stays and the command exits with an error. A target without a key has no line, and the command says so. For an external target with a provisioner, read the next section. For an external target without one, the command prints the new key line. Replace the old line that ends with `claude-rc:<id>` with it. A `dropbear` target is an exception. Its line has no address limit, so the command says that the line stays the same. Read [Change the nodes of a target](ssh-delegation.md#change-the-nodes-of-a-target).
+
+### Unlock methods
+
+`ssh slots` lists the unlock methods of the hub, one row for each, with its name, its type, the day it was added and the day it was last used:
+
+```sh
+claude-rc ssh slots
+```
+
+Adding and removing a method happens on the SSH access page, because a passkey needs the browser. On a hub that still keeps its keys in `keys.json`, the command says how to move them to the vault. Read [Unlock methods](ssh-delegation.md#unlock-methods).
 
 ### The provisioner key
 
@@ -248,7 +259,7 @@ claude-rc ssh target provisioner slon --identity ~/.ssh/id_ed25519
 
 - The command needs a pinned host key. `--fingerprint SHA256:<value>` checks that value against the pinned key.
 - The key of `--identity` stays on your machine.
-- With a passphrase, the command replaces an existing provisioner key. With a passkey, it reuses an existing key.
+- The command replaces an existing provisioner key. Making the key needs no unlock.
 - If a step fails, the output names the command that repairs it.
 - The command also repairs a provisioner after a change of the source address of the node `local`.
 - `--no-test` skips the proof. The proof is a maintenance grant that you approve.

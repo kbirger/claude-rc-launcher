@@ -11,6 +11,7 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import type { Grant, Maintenance, SshStatus } from "./api";
   import { createApproveModel, listText as list, maintenanceHeadline as headline } from "./approve.svelte";
+  import { unlockWays } from "./unlock";
 
   // The owner reads one request and approves it. The approve model holds the state. Mount it fresh for each grant: it
   // reads `grant` once. The node cannot prove which instance asked, so the instance is only "claimed by the session".
@@ -32,6 +33,9 @@
     onclose: () => onclose(),
   });
   const uid = $props.id();
+  const ways = $derived(unlockWays(status));
+  // With a passkey and a passphrase, the passkey comes first and a link opens the passphrase field.
+  let typing = $state(false);
   const wrap = "min-w-0 [overflow-wrap:anywhere]";
   const WARNING = "This gives the full power of the account on the target. The target cannot limit it to read-only.";
   const MAINTENANCE_WARNING =
@@ -43,6 +47,13 @@
   };
   const ROUTER_NO_LIMIT = "The router does not limit this key by address. Your approval is the control.";
   const ROUTER_SAME_LINE = "The key line on the router stays the same. Only the list of the router script changes.";
+  // The sheet focuses its title, not the minutes field: a focused field opens the keyboard on a phone, and the
+  // keyboard hides the Approve button.
+  let title = $state<HTMLElement | null>(null);
+  const focusTitle = (event: Event) => {
+    event.preventDefault();
+    title?.focus({ preventScroll: true });
+  };
   const work = model.work;
   const target = $derived(model.target);
   const router = $derived(model.router);
@@ -54,9 +65,11 @@
     if (!value && !model.busy) onclose();
   }}
 >
-  <ResponsiveSheetContent>
+  <ResponsiveSheetContent onOpenAutoFocus={focusTitle}>
     <Sheet.Header>
-      <Sheet.Title>{work ? "Approve SSH maintenance" : "Approve SSH access"}</Sheet.Title>
+      <Sheet.Title bind:ref={title} tabindex={-1} class="outline-none">
+        {work ? "Approve SSH maintenance" : "Approve SSH access"}
+      </Sheet.Title>
       <Sheet.Description class="sr-only">Check the request, unlock, and approve it.</Sheet.Description>
     </Sheet.Header>
     <div class="grid min-w-0 gap-3 px-4">
@@ -154,8 +167,21 @@
       {/if}
       {#if model.finished}
         <!-- The run is over: nothing to unlock. -->
-      {:else if status.method === "prf"}
+      {:else if ways.passkey && !typing}
         <p class="text-sm text-muted-foreground">The passkey asks you to confirm.</p>
+        {#if ways.passphrase}
+          <div>
+            <Button
+              type="button"
+              variant="link"
+              class="h-11 px-0"
+              disabled={model.busy}
+              onclick={() => (typing = true)}
+            >
+              Use the passphrase
+            </Button>
+          </div>
+        {/if}
       {:else}
         <div class="grid gap-1">
           <Label for="{uid}-pass">Passphrase</Label>

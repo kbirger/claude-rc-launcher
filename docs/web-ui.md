@@ -519,16 +519,19 @@ Below the card, under SSH requests, each SSH request shows the target, the node,
 
 An admin opens SSH access from Settings in the menu. Read [SSH delegation](ssh-delegation.md) for the whole setup.
 
-On the first visit, the page asks you to choose an unlock method, a passkey or a passphrase. It then shows the recovery code once. After the setup, the top of the page shows the unlock method, the button Check my passkey and the recovery button. The recovery button is Lost your passkey? Recover. With a passphrase, it is Forgot your passphrase? Recover. Read [SSH delegation](ssh-delegation.md#recover-with-the-recovery-code).
+On the first visit, the page asks you to choose the first unlock method, a passkey or a passphrase. It then shows the recovery code once. After the setup, the top of the page shows how many unlock methods and nodes the hub has, and the button Lost every unlock method? Recover. Read [SSH delegation](ssh-delegation.md#recover-with-the-recovery-code).
 
-Below them are two sections that open and close: Targets and Nodes. The browser remembers which sections you opened or closed. On the first visit, Targets is open and Nodes is closed.
+A hub from before the vault shows its one unlock method there instead, with Check my passkey for a passkey. Its recovery button is Lost your passkey? Recover, or Forgot your passphrase? Recover. An admin also sees a banner with the button Move the keys. It asks how to open the old keys: with the passkey (one tap for each key, and one more), the passphrase, or the recovery code. Read [Move from keys.json to the vault](ssh-delegation.md#move-from-keysjson-to-the-vault).
+
+Below them are sections that open and close: Targets, Nodes, and on the vault Unlock methods. The browser remembers which sections you opened or closed. On the first visit, Targets is open and the others are closed.
 
 - Targets. Each target shows its state: `draft`, `ready` or `disabled`. The buttons are Continue setup, Disable, Enable, Edit nodes and Retire. Edit nodes needs the `admin` role. It lists the nodes with access turned on. After you press Save, an external target without a provisioner shows the new key line with a Copy button. Install it in place of the old line. A `dropbear` target is an exception: its line has no address limit, so the page says that the line stays the same. A managed target gets the new line from the hub. A target with a provisioner waits for your approval. Read [Provisioner key and maintenance](#provisioner-key-and-maintenance). A retire deletes the target. A notice then tells what happened to the key line on the machine.
-  - Add target. This opens a wizard with these steps: the form, the key, the host key, the install and the test. The form has an optional Key file field for a managed target of the type `linux` or `synology`. For `linux`, an empty field gives `authorized_keys.claude-rc`. Type `authorized_keys` to use the main file. For `synology`, an empty field gives `authorized_keys`. On the Test step, the wizard can show a note about the sshd check. Read [SSH delegation](ssh-delegation.md#keys-that-a-job-overwrites).
+  - Add target. This opens a wizard with these steps: the form, the key, the host key, the install and the test. The key step needs no unlock. The form has an optional Key file field for a managed target of the type `linux` or `synology`. For `linux`, an empty field gives `authorized_keys.claude-rc`. Type `authorized_keys` to use the main file. For `synology`, an empty field gives `authorized_keys`. On the Test step, the wizard can show a note about the sshd check. Read [SSH delegation](ssh-delegation.md#keys-that-a-job-overwrites).
 - Nodes. A switch turns SSH access on for a node. Enter the source address that targets see when the node connects.
-A link to a target, for example from the command line, opens Targets. When targets wait for a re-lock, a banner above the sections names how many. Its button opens the recovery flow.
+- Unlock methods. Each passkey and the passphrase has a row with its name, the day it was added and the day it was last used. A passkey row has Check my passkey. Add passkey registers a passkey on this device, asks for a test tap if needed, and then asks you to confirm with a method that you have. Add passphrase asks for the passphrase twice and one passkey tap. Remove asks for an unlock with another method. The last method has no Remove. Read [Unlock methods](ssh-delegation.md#unlock-methods).
+A link to a target, for example from the command line, opens Targets. On a hub from before the vault, a recovery that an older build started can leave targets that wait for a re-lock. A banner then names how many. Its button opens the recovery flow, which moves every key to the vault.
 
-Approve opens a sheet. The sheet shows the node, the instance, the target, the account and a warning about the power of the account. The instance name is a claim of the session. Set the minutes, from 1 to 480, and unlock with your passkey or passphrase.
+Approve opens a sheet. The sheet shows the node, the instance, the target, the account and a warning about the power of the account. The instance name is a claim of the session. Set the minutes, from 1 to 480, and unlock. The sheet asks for a passkey first, and the browser offers every passkey of the vault. If the vault has a passphrase too, Use the passphrase switches to it.
 
 ### Provisioner key and maintenance
 
@@ -542,7 +545,7 @@ A change of nodes, a retire and Reinstall key line start a maintenance request. 
 - On Access requests, a maintenance request has the badge `maintenance` and the action in place of the instance.
 - The approve sheet is titled Approve SSH maintenance. It names the target and the action, and it has no field for the minutes. For a change of nodes, it shows the old and the new list with their addresses.
 - The sheet warns: "It uses the provisioner key, not the key of a session. The change runs as soon as you approve." For a router, it says that the router does not limit the key by address. Your approval is the control.
-- You unlock with your passkey or passphrase, as for any grant. The passkey opens the provisioner key and not the main key.
+- You unlock with a passkey or the passphrase, as for any grant. The hub opens the provisioner key and not the main key.
 - If the run fails, the sheet shows the reason. The hub tries to put the old list back on the machine. If that failed too, the reason says so.
 
 If the new list shares no address with the old list, Edit nodes shows a yes-or-no question. If you can still reach the target another way, answer yes.
@@ -556,11 +559,9 @@ The card has these extra parts:
 
 If the removal failed, a retire notice names both lines that end with `claude-rc:<id>` and `claude-rc-provisioner:<id>`.
 
-A link with `provisioner=1` opens the card that makes the provisioner key. If you use a passkey, the command prints this link.
+A link with `provisioner=1` opens the card that makes the provisioner key. The key needs no unlock.
 
 If a target has a pending maintenance request, the link `/settings/ssh?target=<id>` opens its approve sheet. The command prints this link for a passkey approval. Without such a request, the link opens the wizard.
-
-When a recovery needs a re-lock, a provisioner key is a second row for the target. The hub refuses a maintenance request for the target until you re-lock both keys.
 
 Only an `admin` can use this page.
 

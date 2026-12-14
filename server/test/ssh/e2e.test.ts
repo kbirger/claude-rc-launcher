@@ -27,18 +27,22 @@ import type { Instance } from "../../src/instances/types";
 import { DEFAULT_ROLES } from "../../src/roles";
 import { GrantStore } from "../../src/ssh/hub/GrantStore";
 import { createRunner } from "../../src/ssh/hub/maintenance";
+import { SshKeys } from "../../src/ssh/hub/SshKeys";
 import { SshKeyStore } from "../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../src/ssh/hub/SshService";
-import { newRecovery, openWithRecovery } from "../../src/ssh/hub/wrap";
+import { SshVaultStore } from "../../src/ssh/hub/SshVaultStore";
+import { openWithRecovery, openWithX25519, VAULT_INFO } from "../../src/ssh/hub/wrap";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
 import { fakeLinuxSsh } from "../fakessh";
 import { newNodeBus, onNodeEvent } from "../nodebus";
 import { defined, noSkill } from "../support";
 import { testDriver } from "../testdriver";
+import { setUpVault } from "./vaultkeys";
 
 /** The fields of an answer body that the test reads. */
 interface Answer {
+  id?: string;
   recoveryCode?: string;
   installLine?: string;
   ok?: boolean;
@@ -58,9 +62,10 @@ interface ControlAnswer {
   config?: string;
 }
 
-/** The part of `keys.json` that the test reads. */
-interface KeysFile {
-  keys: Record<string, { recovery: string }>;
+/** The part of `vault.json` that the test reads. */
+interface VaultFile {
+  vaultRecovery: string;
+  keys: Record<string, { sealed: string }>;
 }
 
 const INSTANCE_ID = "0123456789ab";
@@ -323,7 +328,9 @@ describe("SSH delegation with a real sshd", () => {
       };
 
       // Setup, node, target, key, host key pin, install line, test.
-      const setup = await call("POST", "/setup", { method: "passphrase" });
+      const begun = await call("POST", "/unlock/slots/begin", { type: "passphrase", name: "test" });
+      expect(begun.status).toBe(200);
+      const setup = await call("POST", "/setup", { id: defined(begun.body.id), secret: unlock.secret });
       expect(setup.status).toBe(200);
       const recoveryCode = defined(setup.body.recoveryCode);
       expect((await call("PUT", "/nodes/local", { enabled: true, sourceAddress: "127.0.0.1" })).status).toBe(200);
@@ -336,7 +343,7 @@ describe("SSH delegation with a real sshd", () => {
         nodes: ["local"],
       });
       expect(added.status).toBe(201);
-      const key = await call("POST", `/targets/${TARGET}/key`, { unlock });
+      const key = await call("POST", `/targets/${TARGET}/key`);
       expect(key.status).toBe(200);
       expect((await call("POST", `/targets/${TARGET}/pin`, { hostKey })).status).toBe(200);
 
@@ -420,9 +427,10 @@ describe("SSH delegation with a real sshd", () => {
       expect((await grants()).find((item) => item.id === next.id)?.state).toBe("pending");
 
       // No file of the run holds the private key seed in clear.
-      const keysFile = path.join(stateDir, "ssh", "keys.json");
-      const record = (JSON.parse(readFileSync(keysFile, "utf8")) as KeysFile).keys[TARGET];
-      const seed = Buffer.from(openWithRecovery(recoveryCode, record.recovery, TARGET));
+      const vaultFile = path.join(stateDir, "ssh", "vault.json");
+      const vault = JSON.parse(readFileSync(vaultFile, "utf8")) as VaultFile;
+      const vaultPrivate = openWithRecovery(recoveryCode, vault.vaultRecovery, "vault");
+      const seed = Buffer.from(openWithX25519(vaultPrivate, vault.keys[TARGET].sealed, TARGET, VAULT_INFO));
       expect(seed.length).toBe(32);
       const forms = [seed.toString("hex"), seed.toString("base64"), seed.toString("base64url")];
 
@@ -543,7 +551,11 @@ describe("SSH maintenance with a real sshd", () => {
       // The hub side: the stores, the grant store, the host `local` in process, and the service with the real runner.
       const stateDir = path.join(mRoot, "state");
       const sshDir = path.join(mRoot, "run-ssh");
-      const keys = new SshKeyStore(path.join(stateDir, "keys.json"));
+      const keys = new SshKeys(
+        new SshKeyStore(path.join(stateDir, "keys.json")),
+        new SshVaultStore(path.join(stateDir, "vault.json")),
+        () => Promise.resolve(),
+      );
       const targets = new TargetStore(path.join(stateDir, "targets.json"));
       const audit: string[] = [];
       const cfg = {
@@ -603,14 +615,14 @@ describe("SSH maintenance with a real sshd", () => {
 
       try {
         const secret = { method: "passphrase" as const, secret: new TextEncoder().encode(PASSPHRASE) };
-        await keys.setup({ method: "passphrase", recoveryPublicKey: newRecovery().publicKey });
+        await setUpVault(keys, secret);
         await targets.add({ id: TARGET, address: "127.0.0.1", port, account, systemType: "linux", nodes: ["local"] });
         await targets.setNodeAccess("local", { enabled: true, sourceAddress: "127.0.0.1" });
         await targets.setNodeAccess("node2", { enabled: true, sourceAddress: "10.9.9.9" });
         await targets.setHostKey(TARGET, hostKey);
         await targets.setState(TARGET, "ready");
-        const main = await keys.create(TARGET, secret);
-        const provisioner = await keys.create(TARGET, secret, "provisioner");
+        const main = await keys.create(TARGET);
+        const provisioner = await keys.create(TARGET, "provisioner");
 
         // The owner's install: an owner line, the main line, then the install script in the temporary home.
         const ownerLine =
