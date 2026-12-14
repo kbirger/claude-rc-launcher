@@ -1,0 +1,196 @@
+# Sudo tickets signed by a device key
+
+Phase 3 of [the native app idea](../ideas/2026-12-12-native-mobile-app.md). Status: draft, 2026-12-14.
+
+## Intent
+
+Today a sudo approval needs authentik: the helper on the node accepts only an ID token that authentik signed, with
+the request in its nonce. This phase adds a second signer: a P-256 key that lives in the secure hardware of a phone and
+signs the same request after a biometric check. The Android app of phase 4 holds that key. This phase builds and tests
+everything around it with a software key, so the app only has to sign.
+
+What it gains:
+
+- Sudo without authentik: with any IdP, and on a hub in trusted-network mode.
+- Proof on the node that a hardware key and a biometric check approved the request. The authentik ticket says
+  `amr: ["pwd"]` even after a passkey.
+- No passkey prompt loop and no URL size limit. The request no longer travels in an address.
+
+What it does not change: the hub still signs nothing and cannot approve. The authentik path stays as it is, for the
+browser.
+
+## How it works today
+
+- `elevate.json` (root-owned) pins the issuer, the client id, the authentik key (`keys`, a JWK list), the approvers and
+  the run-as users. `claude-rc-launcher elevate install` writes it after the owner confirms the key fingerprint.
+- The helper builds a canonical request (version 1 on Linux, 2 on Windows). The hub sends it to authentik as the
+  `nonce`, authentik shows the command, asks for the passkey and returns an ID token. The hub forwards the token to the
+  node, and the session passes it to the helper.
+- The helper runs checks 1 to 8 (`ticket.Checker`): signature against the pinned key, issuer, audience, expiry,
+  approver, nonce decode, request header (node, user, run-as), request expiry. Then it claims the random number,
+  writes the audit line and runs the command (`approval.Run`).
+
+## Decisions
+
+1. **Each node chooses its signers, in `elevate.json`.** The hub never decides which signer a node accepts. The node
+   is where the ticket is checked, and its file is root-owned, so a changed hub cannot switch a node to a weaker path.
+
+2. **A device ticket has the shape of the authentik ticket.** It is a compact JWS, ES256, with these claims:
+   `iss` = `claude-rc-device`, `aud` = `claude-rc-elevate`, `sub` = the approver name of the device, `nonce` = the
+   canonical request in base64url, `iat`, `exp`. The header `kid` names the device. The helper picks the key by the
+   issuer: the authentik issuer uses `keys`, `claude-rc-device` uses `devices`. Checks 6 to 8, the used numbers, the
+   audit line and the run step stay the same code. The audit line names the device: `approver=kirill device=pixel-9`.
+
+3. **Which signers a node accepts follows from its file.** Only the authentik fields: as today. Only `devices`: no
+   authentik needed. Both: either ticket works. Neither: `elevate install` refuses the file. An explicit `accept` field
+   (device only, or both together) is left out until someone needs it.
+
+4. **Devices are pinned on each node (option A).** There is no root device and no list that the hub carries. A node
+   trusts only keys that sit in its own file. The alternative, one root device that signs a device list, was dropped:
+   a hub can hold back a newer list, so a removed phone could keep working on nodes that never see the removal.
+
+5. **The first device comes from the owner, never from the hub.** It is pinned at install with a fingerprint check, the
+   same way the authentik key is pinned today: `elevate install --device-key <file> --device-fingerprint <hex>` (or
+   `--interactive`). A node that already has authentik can also take its first device through an authentik-approved
+   device change (decision 6). There is no trust on first use through the hub.
+
+6. **Later devices come from the web UI, with one approval for all nodes.** A device change is a signed request of a
+   new kind: add or remove one device, on a list of nodes. Any signer that a node already trusts can approve it, through
+   authentik's page or a trusted device. The hub carries the change to each node. The node's helper checks it like a
+   sudo ticket (trusted signer, own name in the node list, not used before, not expired) and only then writes
+   `elevate.json` itself. The approval shows the device name, the fingerprint and the node list. The owner compares the
+   fingerprint with the one the new phone shows.
+
+7. **A device change lives up to 24 hours.** Offline nodes get it when they come back. A sudo ticket keeps its 5
+   minutes. Both use the same used-number store, which keeps a number until it expires.
+
+8. **Removal is honest about its limit.** A removal travels through the hub like an add, so a changed hub can hold it
+   back from a node. Nothing that the hub carries can fully close that. The docs say so: after a lost phone, the strong
+   step is a removal on the node itself (`elevate devices remove`, as root). A removal that would leave a node with no
+   signer is refused.
+
+9. **Fingerprints are short and the same everywhere.** The fingerprint of a device key is the SHA-256 of its RFC 7638
+   JWK thumbprint input, in hex. The UI, the app and the approval show the first 16 hex characters in four groups, in
+   large type. The installer compares the full value.
+
+## The data
+
+`elevate.json` gains an optional list. The authentik fields become optional together (all or none).
+
+```json
+{
+  "node": "aihub",
+  "issuer": "https://auth.example.com/application/o/claude-rc-sudo/",
+  "clientId": "…",
+  "keys": [{ "kid": "…", "kty": "EC", "crv": "P-256", "x": "…", "y": "…" }],
+  "approvers": ["kirill"],
+  "devices": [
+    {
+      "kid": "d-3f9a…",
+      "name": "Pixel 9",
+      "approver": "kirill",
+      "key": { "kty": "EC", "crv": "P-256", "x": "…", "y": "…" },
+      "addedAt": 1797220000
+    }
+  ],
+  "runAs": ["root"],
+  "path": "…"
+}
+```
+
+- `kid` is `d-` plus the first 16 hex characters of the fingerprint. The helper refuses two devices with one `kid`.
+- A device change request is a new canonical request kind, version 3:
+  `{"v":3,"op":"device-add"|"device-remove","nodes":[…],"device":{kid,name,approver,key},"rand","exp"}`, in the fixed
+  field order and encoding of versions 1 and 2. `exp` is at most 24 hours after it was made. For `device-remove`,
+  `device` holds only `kid`.
+- The hub keeps the enrolled devices in `<state_dir>/sudo/devices.json` (public keys, names, and the last state each
+  node reported). It holds no secret.
+
+## The helper (`elevate/`)
+
+- `internal/config`: the `devices` list, the "at least one signer" rule, the unique `kid` rule, and an atomic write of
+  `elevate.json` (temp file in the same folder, mode and owner as today, rename).
+- `internal/ticket`: `verifySignedClaims` picks the key set by issuer. The device branch checks `aud`, that `sub` is the
+  approver of that device, and the expiry. The rest of `Checker` is shared.
+- `internal/request`: version 3, the device change, with its canonical form and decode.
+- A new subcommand `claude-rc-elevate devices apply <ticket>`. Only root (Linux) or the elevate service (Windows) runs
+  it. It checks the ticket, checks that `nodes` holds this node, claims the number, writes the audit line, then
+  applies the change. It answers `applied`, `already` (an add of a key that is there, a removal of one that is gone) or
+  a refusal.
+- `claude-rc-elevate devices list` prints the signers of the node (authentik issuer, device ids, names, fingerprints)
+  for the status route.
+- `claude-rc-elevate devices remove <kid>`, as root, for the local removal of decision 8.
+
+## Node and hub
+
+- The node's sudo status adds `signers: {authentik: bool, devices: [{kid, name, fingerprint}]}`, read with
+  `devices list`. The hub shows it and uses it to offer the right approval path.
+- `POST /api/sudo/requests/:id/device-ticket` (hub, admin): the app sends the signed ticket of a sudo request. The hub
+  checks only that the request is pending and the ticket is well-formed, then forwards it to the node, exactly like an
+  authentik ticket. The first valid ticket wins. The node refuses a second one.
+- Device changes on the hub: `POST /api/sudo/devices` (begin an add: name, public key, node list; answers the request
+  and the fingerprint), `GET /api/sudo/devices` (the enrolled devices and the state on each node),
+  `DELETE /api/sudo/devices/:kid` (begin a removal). Each change becomes a pending approval of the request, through
+  authentik's page or a trusted device. After the approval the hub sends the ticket to each listed node:
+  `POST /api/sudo/devices/apply` on the node, which runs `devices apply`. The hub retries offline nodes until the
+  ticket expires and records `applied`, `waiting` or `expired` for each.
+- A hub with no `[sudo]` table can still offer sudo when its nodes accept devices.
+- The authentik blueprint gains the version 3 request: its page shows the operation, the device name, the short
+  fingerprint and the node list, and its check refuses a version 3 request with an `exp` over 24 hours.
+
+## Install
+
+- `claude-rc-launcher elevate install`: `--device-key <file>` (a JWK file) with `--device-fingerprint <hex>` or
+  `--interactive`, `--device-name`, and `--device-approver` (default: the only approver). The authentik flags become
+  optional when a device is given.
+- `claude-rc node setup --sudo` and `install-binary.sh --sudo`: `--sudo-device-key`, `--sudo-device-fingerprint`,
+  `--sudo-device-name`. `install.ps1 -Sudo`: `-SudoDeviceKey`, `-SudoDeviceFingerprint`, `-SudoDeviceName`.
+
+## Web UI
+
+- Settings, Sudo devices: the enrolled devices, each with its short fingerprint and a row per node (applied, waiting,
+  expired, or missing on a node that never got it). Add device asks for the name and the public key (pasted JWK in this
+  phase; the app fills it in phase 4) and the nodes. Remove device starts a removal and says that a lost phone should
+  also be removed on each node by hand.
+- The approval of a device change shows its own heading and the warning "This lets the device approve every sudo
+  command on these nodes", with the fingerprint in large type.
+- Access requests: a sudo request on a node that accepts only devices says "Approve on your phone" and has no authentik
+  button.
+
+## A software signer for this phase
+
+`scripts/dev/sudo-device-sign.ts` makes a P-256 key in a file, prints its JWK and fingerprint, and signs a request it
+reads from the hub (`--request <id>`), then posts the ticket. It is for tests and for trying the path before the app
+exists. It is not a release asset, and the docs say that a key in a file gives none of the hardware proof.
+
+## Docs
+
+- `docs/sudo-approval.md`: signers, device tickets, the device change flow, the removal limit, and the diagrams.
+- `docs/security.md`: who the node trusts, what the hub can and cannot do (carry, delay, hold back a removal), the
+  software signer warning.
+- `docs/install.md`, `docs/cli.md`: the new flags. `docs/api.md`: the new routes.
+
+## Tests
+
+- Go: a device ticket that passes; a wrong `kid`, a wrong `aud`, a `sub` that is not the device's approver, an
+  authentik-issued token that names a device `kid`, a device ticket on a node with no devices, an expired one. Version
+  3: canonical form vectors, a node not in the list, `exp` over 24 hours, an add of an existing key (`already`), a
+  removal that would leave no signer, a replay, an atomic write that fails half way (old file stays).
+- Installer: the device flags, the fingerprint mismatch, a file with no signer.
+- Hub: the device-ticket route (pending only, forwarded once), device changes with an offline node that catches up and
+  one that expires.
+- Web: the Sudo devices card, the device change approval, the "approve on your phone" request.
+- Blueprint: version 3 shown and checked.
+
+## Non-goals
+
+- The app, its push relay and its biometric prompt (phase 4).
+- A root device with a signed list (option B), and an explicit `accept` field.
+- SSH certificates (phase 5).
+
+## Open questions
+
+- Should the hub refuse a device change whose node list is not every node with sudo? Partial lists are useful, but a
+  forgotten node keeps an old phone.
+- A node with only devices whose every phone is lost has no signer left. The repair is the install step again, as
+  root. Is that enough, or should the spec keep authentik as a required second signer on such nodes?
