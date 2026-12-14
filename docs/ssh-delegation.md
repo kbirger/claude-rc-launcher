@@ -871,7 +871,8 @@ If a session asks for SSH access, the hub sends a push message to each registere
 - The message holds the target id, the instance name, the minutes and the reason. The reason is cut to 120 characters. If the instance has no name, the message shows the instance id.
 - A test grant sends no message.
 - On Android Chrome, the message has an Open button and a Deny button. Deny refuses the request. There is no Approve button, because the unlock needs a passkey or passphrase on the page.
-- Safari and iOS show no buttons. If you tap the message, it opens the Access requests page.
+- Safari and iOS show no buttons.
+- A tap on the message, or on Open, opens the approval of that request on the Access requests page. If the app is open already, it goes there. A request that was answered in the meantime opens only the list.
 - When a request is approved, denied or expired, the hub sends a close message. The device then removes the notification. The notification can flash for a moment, because Chrome needs each push to show a notification.
 - A hub restart ends all pending requests. It sends no close message, so an old notification can stay on a device.
 
