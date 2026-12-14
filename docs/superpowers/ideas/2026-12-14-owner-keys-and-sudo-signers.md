@@ -1,6 +1,6 @@
 # Owner keys and sudo signers: ideas
 
-Date: 2026-12-14. Status: brainstorming. Nothing here is built. Only the hold-back gap has a decision. The lines marked "Tentative" are where the discussion with the owner stands.
+Date: 2026-12-14. Status: brainstorming. Nothing here is built. Two points have a decision: the hold-back gap and the features of each setup. The lines marked "Tentative" are where the discussion with the owner stands.
 
 This doc collects the discussion about phase 3 of [the native app idea](2026-12-12-native-mobile-app.md#suggested-order): a sudo ticket that a device key signs, next to the authentik ticket. Phase 2 (more than one SSH unlock, a vault key) is merged as #209.
 
@@ -110,9 +110,9 @@ Login already works without authentik. These parts assume authentik for sudo and
 
 Order: an old helper refuses an `elevate.json` without the authentik fields, so each node needs the new helper before such a file is written.
 
-## What each setup can do (with this direction)
+## What each setup can do (accepted 2026-12-14)
 
-"Planned" means the direction of this doc and of the native app idea. It is not built.
+The owner accepted this set of features for each setup on 2026-12-14, including no sudo in setups 1 and 3. "Planned" means the direction of this doc and of the native app idea. It is not built.
 
 | | 1. No OIDC, no app | 2. No OIDC, app | 3. Generic OIDC, no app | 4. authentik, no app |
 |---|---|---|---|---|
