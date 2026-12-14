@@ -33,6 +33,15 @@ const SALT_LEN = 16;
 const VERSION = 1;
 
 /** A secret that opens a key: the PRF output of the passkey, or the bytes of the passphrase. */
+/** What opens every key of `keys.json` for the migration: the recovery code, the passphrase, or one PRF output for each store key. */
+export type SeedProof = { code: string } | { passphrase: Uint8Array } | { secrets: Map<string, Uint8Array> };
+
+/** The unlock of one key in a passphrase or passkey proof. */
+function proofUnlock(id: string, proof: Exclude<SeedProof, { code: string }>): UnlockSecret {
+  if ("passphrase" in proof) return { method: "passphrase", secret: proof.passphrase };
+  return { method: "prf", secret: proof.secrets.get(id) ?? new Uint8Array() };
+}
+
 export interface UnlockSecret {
   method: "prf" | "passphrase";
   secret: Uint8Array;
@@ -399,6 +408,63 @@ export class SshKeyStore {
         draft.pending.delete(id);
       }
     });
+  }
+
+  /** The recovery public key of the setup. */
+  recoveryPublicKey(): string | undefined {
+    return this.state.recoveryPublicKey;
+  }
+
+  /**
+   * Opens every key, for the move to the vault (`migrateVault`). With the recovery code each key opens through its
+   * recovery copy. With a passphrase each key opens under its own salt. With passkey taps, `secrets` holds the PRF
+   * output of each store key. Throws `KeyError` and opens nothing when one key does not open. The caller zeroes the
+   * seeds.
+   */
+  async openSeeds(proof: SeedProof): Promise<Map<string, { seed: Uint8Array; publicKey: string }>> {
+    this.needSetup();
+    const seeds = new Map<string, { seed: Uint8Array; publicKey: string }>();
+
+    try {
+      for (const [id, record] of this.state.keys) {
+        seeds.set(id, { seed: await this.openSeed(id, record, proof), publicKey: record.publicKey });
+      }
+
+      return seeds;
+    } catch (error) {
+      for (const entry of seeds.values()) entry.seed.fill(0);
+      throw error;
+    }
+  }
+
+  private async openSeed(id: string, record: KeyRecord, proof: SeedProof): Promise<Uint8Array> {
+    if ("code" in proof) return this.openRecoveryCopy(id, record, proof.code);
+    if (this.state.pending.has(id))
+      throw new KeyError("needs-rewrap", "a key waits for a re-wrap: use the recovery code");
+    const unlock = proofUnlock(id, proof);
+    this.needMethod(unlock);
+    const wrapKey = await deriveWrapKey(unlock.method, unlock.secret, unb64(this.state.salts.get(id) ?? ""));
+
+    try {
+      return unseal(wrapKey, record.wrapped, id);
+    } catch (error) {
+      if (error instanceof WrapError) throw new KeyError("wrong-unlock", `the unlock does not open the key ${id}`);
+      throw error;
+    } finally {
+      wrapKey.fill(0);
+    }
+  }
+
+  private openRecoveryCopy(id: string, record: KeyRecord, code: string): Uint8Array {
+    if (!this.ownsCode(code)) throw new KeyError("wrong-recovery-code", "the recovery code is not the one of this hub");
+
+    try {
+      return openWithRecovery(code, record.recovery, id);
+    } catch (error) {
+      if (error instanceof WrapError)
+        throw new KeyError("wrong-recovery-code", "the recovery code does not open a key");
+      throw error;
+    }
   }
 
   /** True when the code belongs to this hub: its public key equals the stored one. A code that does not parse is not one. */
