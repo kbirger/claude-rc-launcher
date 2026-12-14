@@ -16,7 +16,8 @@
     <Label class="flex min-h-11 items-center justify-between gap-3">
       <span class="font-medium">Notify this device</span>
       <!-- The switch shows the state that stays: model.on changes only when the change succeeds. -->
-      <Switch bind:checked={() => model.on, (want) => void model.change(want)} disabled={model.busy || model.denied} />
+      <!-- It stays usable while the browser blocks notifications, so that the person can still turn the choice off. -->
+      <Switch bind:checked={() => model.on, (want) => void model.change(want)} disabled={model.busy} />
     </Label>
     <p class="text-sm text-muted-foreground">
       Get a notification on this device when a node asks for SSH or sudo access.
@@ -25,6 +26,10 @@
       <p class="text-sm text-muted-foreground">
         Notifications are blocked for this site. To turn them on, allow notifications for this site in your browser
         settings, then reload this page.
+      </p>
+    {:else if model.blocked}
+      <p class="text-sm text-muted-foreground">
+        This device does not have permission to show notifications. Turn the switch off and on again to allow them.
       </p>
     {/if}
     {#if model.problem}

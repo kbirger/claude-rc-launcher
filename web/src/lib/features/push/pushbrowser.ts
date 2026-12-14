@@ -28,7 +28,27 @@ export class NotificationsNotAllowed extends Error {
   }
 }
 
-const registration = () => navigator.serviceWorker.ready;
+/** How long the app waits for its service worker. `ready` never settles when the worker did not start. */
+export const READY_TIMEOUT_MS = 10_000;
+
+/** The service worker of the app did not start, so the browser cannot subscribe. */
+export class WorkerNotReady extends Error {
+  constructor() {
+    super("The background worker of the app did not start. Close the app completely, open it again, and try again.");
+    this.name = "WorkerNotReady";
+  }
+}
+
+/** The registration of the service worker. Rejects with `WorkerNotReady` when it does not come in time. */
+function registration(): Promise<ServiceWorkerRegistration> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new WorkerNotReady());
+    }, READY_TIMEOUT_MS);
+  });
+  return Promise.race([navigator.serviceWorker.ready, timeout]).finally(() => clearTimeout(timer));
+}
 
 /** The subscription of the browser, or null. */
 export async function currentSubscription(): Promise<PushSubscription | null> {
@@ -55,8 +75,20 @@ export class PushSubscriber {
     return this.#api.subscribe(subscription.toJSON());
   }
 
+  /**
+   * Registers the subscription of the browser (from `currentSubscription`) with the hub, and makes a new one when the browser has none. The caller
+   * checks first that the person chose notifications and the permission is granted: this never asks for it.
+   */
+  async repair(existing: PushSubscription | null): Promise<void> {
+    await (existing ? this.register(existing) : this.#subscribeAndRegister());
+  }
+
   async turnOn() {
     await askPermission();
+    await this.#subscribeAndRegister();
+  }
+
+  async #subscribeAndRegister() {
     const { key } = await this.#api.getKey();
     const item = await registration();
     const subscription = await item.pushManager.subscribe({
