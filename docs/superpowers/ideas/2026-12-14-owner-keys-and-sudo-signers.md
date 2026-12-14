@@ -110,6 +110,26 @@ Login already works without authentik. These parts assume authentik for sudo and
 
 Order: an old helper refuses an `elevate.json` without the authentik fields, so each node needs the new helper before such a file is written.
 
+## What each setup can do (with this direction)
+
+"Planned" means the direction of this doc and of the native app idea. It is not built.
+
+| | 1. No OIDC, no app | 2. No OIDC, app | 3. Generic OIDC, no app | 4. authentik, no app |
+|---|---|---|---|---|
+| Login | None. A trusted address acts as the one `admin` user | As 1. The phone reaches the hub over Tailscale or the LAN | Yes, with several users | Yes, with several users |
+| Roles | Only `admin` | Only `admin` | `read`, `write`, `admin` from a claim | As 3 |
+| CLI | Address check only | As 1 | OIDC login | OIDC login |
+| SSH delegation | Passphrase. A passkey with PRF only over https | As 1, plus the phone key as a vault slot (planned) | Passkey with PRF or passphrase | As 3 |
+| Sudo | None | Device-key tickets (planned) | None | authentik page with the command |
+| Notifications | Web Push only over https | Native push (planned), Web Push over https | Web Push | Web Push |
+
+Notes:
+
+- A browser refuses passkeys on a plain `http` address that is not `localhost`, and Web Push needs an `https` `public_url`. Setups 1 and 2 on plain `http` therefore have neither.
+- Setup 3 has no sudo on purpose. A generic IdP can sign a ticket with the request as its nonce, but its login page does not show the command, so the owner would approve blind. The ticket also cannot show that a passkey was used. authentik works because a custom flow shows the command.
+- The app on top of setup 3 or 4 adds device-key sudo and native push. With setup 4, authentik and the app are two forms of owner key on the same nodes, and either one approves.
+- Sudo is the only feature with a gap in two setups (1 and 3). The app closes it for both. A first-party approval page on the hub could close it for setup 3 without an app, but that page would bring back the trust in the hub UI that the sudo design avoids. Not suggested.
+
 ## Open questions
 
 - Is the two-layer model (identity and owner keys) the frame for phase 3 and later phases?
