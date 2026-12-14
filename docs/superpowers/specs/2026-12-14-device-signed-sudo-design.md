@@ -1,6 +1,8 @@
 # Sudo tickets signed by a device key
 
-Phase 3 of [the native app idea](../ideas/2026-12-12-native-mobile-app.md). Status: draft, 2026-12-14.
+Phase 3 of [the native app idea](../ideas/2026-12-12-native-mobile-app.md). Status: draft, 2026-12-14. Updated the
+same day with the owner's later decisions. The discussion behind them is in
+[Owner keys and sudo signers](../ideas/2026-12-14-owner-keys-and-sudo-signers.md).
 
 ## Intent
 
@@ -18,6 +20,37 @@ What it gains:
 
 What it does not change: the hub still signs nothing and cannot approve. The authentik path stays as it is, for the
 browser.
+
+The frame (tentative, not yet decided by the owner): identity and consent are two layers. Identity (any OIDC provider,
+or trusted-network mode) decides who can use the UI and in which role. It never approves a dangerous action by itself.
+Consent comes from an owner key. authentik's pinned key and a device key are two forms of owner key for sudo, as a
+passkey with PRF and a passphrase are forms of vault slot for SSH. The goal is one consistent surface: "identity needs
+any OIDC provider or none, consent needs an owner key".
+
+## Goals and anti-goals
+
+- One set of signers for all of the owner's nodes. Different signers on different nodes are not a feature. The check
+  on each node is only the safety mechanism, because the hub is not trusted to decide who can approve. Separate sets
+  would matter only with several tenants, which is out of scope.
+- No shell on each node for each new phone. The owner called that impractical. A change starts in the web UI.
+- Anti-goal: a new source of trust. A design that makes the surface harder to explain (one more service whose account
+  or tokens can grant sudo) is a failure even if it works.
+
+## Approaches
+
+The question is where a node learns which devices can approve.
+
+- **A. Each node pins its devices, and changes arrive signed (picked).** Each node keeps the device list in its own
+  `elevate.json`. A change starts in the web UI and is approved once by a signer that the nodes already trust. The hub
+  carries the signed change, and each node checks it before it writes the file. Nothing new is trusted. The cost is the
+  hold-back gap of decision 8.
+- **B. A root key signs the whole list.** Each node pins one or two root keys, and the hub carries a list that a root
+  key signed, with a version number and an expiry. Only a root key can add a signer. Dropped: every change needs the
+  root key, a lost root key means a new pin on each node, and the hub can still hold back a newer list, so it does not
+  close the gap of A.
+- **C. Each node downloads the list from a public URL, such as a gist.** The hub is out of the path, so it can neither
+  add a signer nor hold back a removal. Dropped by the owner: it adds GitHub (the account, its tokens with the `gist`
+  scope, its cache) as one more source of trust that helps only sudo, which works against one consistent surface.
 
 ## How it works today
 
@@ -64,14 +97,38 @@ browser.
 7. **A device change lives up to 24 hours.** Offline nodes get it when they come back. A sudo ticket keeps its 5
    minutes. Both use the same used-number store, which keeps a number until it expires.
 
-8. **Removal is honest about its limit.** A removal travels through the hub like an add, so a changed hub can hold it
-   back from a node. Nothing that the hub carries can fully close that. The docs say so: after a lost phone, the strong
-   step is a removal on the node itself (`elevate devices remove`, as root). A removal that would leave a node with no
-   signer is refused.
+8. **Removal is honest about its limit (owner decision, 2026-12-14: known behavior, not addressed).** A removal
+   travels through the hub like an add, so a changed hub can hold it back from a node. The node reports its list
+   through the hub too, so a changed hub can also show the removal as applied. Nothing that the hub carries can fully
+   close that, and the case needs two compromises at once: a trusted device and the hub. Notifying each node directly
+   would close it, but needs every node on the internet or a change on each node, which the owner does not consider
+   practical. The docs say so: after a lost phone, if the hub may be compromised, the strong step is a removal on the
+   node itself (`elevate devices remove`, as root). A removal that would leave a node with no signer is refused. A
+   node report signed with a node key was considered and is not planned.
 
 9. **Fingerprints are short and the same everywhere.** The fingerprint of a device key is the SHA-256 of its RFC 7638
    JWK thumbprint input, in hex. The UI, the app and the approval show the first 16 hex characters in four groups, in
    large type. The installer compares the full value.
+
+10. **A device change goes to every node with sudo (my call, from the goal of one signer set).** The hub fills the
+    node list with every node that reports sudo. The web UI shows the list but offers no subset. A node set up later
+    pins the current devices at install, from the list that the owner passes (decision 11).
+
+11. **Several signers at setup.** `--device-key` (with its fingerprint) can repeat, next to the authentik flags, so one
+    install pins every current device in one step.
+
+## What each setup can do (accepted by the owner, 2026-12-14)
+
+| | No OIDC, no app | No OIDC, app | Generic OIDC, no app | authentik, no app |
+|---|---|---|---|---|
+| Login and roles | None. A trusted address acts as the one `admin` | As the first | Yes, roles from a claim | Yes, roles from a claim |
+| SSH delegation | Passphrase. Passkey with PRF only over https | As the first, plus the phone key as a vault slot (phase 4) | Passkey with PRF or passphrase | As generic OIDC |
+| Sudo | None | Device tickets | None | authentik page |
+| Notifications | Web Push only over https | Native push (phase 4), Web Push over https | Web Push | Web Push |
+
+Generic OIDC has no sudo on purpose: its login page does not show the command, so the owner would approve blind. A
+first-party approval page on the hub could fill that gap, but would bring back the trust in the hub UI that sudo
+avoids. The app on top of generic OIDC or authentik adds device tickets and native push.
 
 ## The data
 
@@ -185,12 +242,12 @@ exists. It is not a release asset, and the docs say that a key in a file gives n
 ## Non-goals
 
 - The app, its push relay and its biometric prompt (phase 4).
-- A root device with a signed list (option B), and an explicit `accept` field.
+- A root device with a signed list (approach B), a list from a public URL (approach C), and an explicit `accept`
+  field.
+- Different signer sets on different nodes, and several tenants.
 - SSH certificates (phase 5).
 
 ## Open questions
 
-- Should the hub refuse a device change whose node list is not every node with sudo? Partial lists are useful, but a
-  forgotten node keeps an old phone.
 - A node with only devices whose every phone is lost has no signer left. The repair is the install step again, as
   root. Is that enough, or should the spec keep authentik as a required second signer on such nodes?
