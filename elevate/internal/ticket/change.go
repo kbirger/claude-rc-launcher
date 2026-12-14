@@ -55,6 +55,9 @@ func checkChangeTokenLife(claims jwtClaims, now time.Time) error {
 	if !ok {
 		return Refuse("token has no iat")
 	}
+	if iat > now.Unix()+tokenSkew {
+		return Refuse("token iat is in the future")
+	}
 	if now.Unix() > iat+request.MaxChangeLifetime+tokenSkew {
 		return Refuse("token is too old")
 	}

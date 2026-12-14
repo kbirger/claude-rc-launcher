@@ -125,6 +125,38 @@ func TestCheckChangeRefuses(t *testing.T) {
 	}
 }
 
+// The iat window of a change is 86400 seconds back and 30 seconds of skew on both sides.
+func TestCheckChangeIatBoundaries(t *testing.T) {
+	now := tickettest.Now.Unix()
+	cases := []struct {
+		name string
+		iat  int64
+		want string // empty: accepted
+	}{
+		// Past the token rule; the request exp then cannot be both in the future and within 24 hours of this iat.
+		{"24 hours and 29 seconds ago", now - 86400 - 29, "after iat"},
+		{"24 hours and 31 seconds ago", now - 86400 - 31, "token is too old"},
+		{"29 seconds ahead", now + 29, ""},
+		{"31 seconds ahead", now + 31, "token iat is in the future"},
+		{"a day ahead", now + 86000, "token iat is in the future"},
+	}
+	for _, one := range cases {
+		t.Run(one.name, func(t *testing.T) {
+			change := validChange(t)
+			change.Exp = now + 60
+			ticket, cfg, _ := changeCase(t, change)
+			ticket.Claims["iat"] = one.iat
+			_, err := CheckChange(ticket.Token(t), cfg, tickettest.Now)
+			if one.want == "" && err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			if one.want != "" && (err == nil || !strings.Contains(err.Error(), one.want)) {
+				t.Fatalf("got %v, want %q", err, one.want)
+			}
+		})
+	}
+}
+
 func TestCheckChangeKeepsTokenChecks(t *testing.T) {
 	ticket, cfg, _ := changeCase(t, validChange(t))
 	cfg.Keys = nil
@@ -149,8 +181,8 @@ func TestCheckChangeRefusesOtherVersions(t *testing.T) {
 func TestVersionCheckersRefuseAChange(t *testing.T) {
 	ticket, cfg, _ := changeCase(t, validChange(t))
 	token := ticket.Token(t)
-	if _, err := V1Tickets(cfg).Check(token, tickettest.Caller, tickettest.Now); err == nil {
-		t.Error("a version 1 checker accepted a version 3 nonce")
+	if _, err := V1Tickets(cfg).Check(token, tickettest.Caller, tickettest.Now); err == nil || !strings.Contains(err.Error(), "nonce is not a canonical request") {
+		t.Errorf("a version 1 checker: got %v", err)
 	}
 	if _, err := V2Tickets(cfg).Check(token, testCallerV2, tickettest.Now); err == nil || !strings.Contains(err.Error(), "version is not 2") {
 		t.Errorf("a version 2 checker: got %v", err)
