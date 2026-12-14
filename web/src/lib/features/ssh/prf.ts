@@ -60,47 +60,64 @@ function mapPromptError(error: unknown): unknown {
   return error;
 }
 
-/**
- * Makes a passkey for the hub and says whether it supports PRF. `proved` is true when the creation answer already
- * carries a secret, so no second prompt is needed. The salt asked for here is a throw-away: the secret from this call
- * is never returned or kept.
- */
-export async function registerPasskey(options: {
-  rpId?: string;
-}): Promise<{ credentialId: string; prf: boolean; proved: boolean }> {
-  const container = credentials();
-  const rpId = options.rpId ?? location.hostname;
-
-  let created: Credential | null;
+/** Runs one passkey prompt. A cancel becomes an UnlockError, and so does an empty answer. */
+async function prompt(run: () => Promise<Credential | null>): Promise<PublicKeyCredential> {
+  let answer: Credential | null;
 
   try {
-    created = await container.create({
-      publicKey: {
-        rp: { name: "claude-rc", id: rpId },
-        user: { id: randomBytes(16), name: "claude-rc", displayName: "claude-rc" },
-        challenge: randomBytes(32),
-        pubKeyCredParams: [
-          { type: "public-key", alg: -7 },
-          { type: "public-key", alg: -257 },
-        ],
-        authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
-        extensions: { prf: { eval: { first: randomBytes(32) } } } as AuthenticationExtensionsClientInputs,
-      },
-    });
+    answer = await run();
   } catch (error) {
     throw mapPromptError(error);
   }
 
-  if (!created) throw new UnlockError("The passkey prompt was cancelled");
+  if (!answer) throw new UnlockError("The passkey prompt was cancelled");
+  return answer as PublicKeyCredential;
+}
 
-  const credential = created as PublicKeyCredential;
-  return { credentialId: toBase64Url(credential.rawId), ...prfSupport(credential) };
+/** The PRF output of an answer, or undefined. A result of zero bytes is no secret either. */
+function prfSecret(credential: PublicKeyCredential): string | undefined {
+  const first = prfOf(credential)?.results?.first;
+  return first && first.byteLength > 0 ? toBase64Url(first) : undefined;
+}
+
+function creationOptions(rpId: string, salt: string | undefined): CredentialCreationOptions {
+  return {
+    publicKey: {
+      rp: { name: "claude-rc", id: rpId },
+      user: { id: randomBytes(16), name: "claude-rc", displayName: "claude-rc" },
+      challenge: randomBytes(32),
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -257 },
+      ],
+      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+      extensions: {
+        prf: { eval: { first: salt ? fromBase64Url(salt) : randomBytes(32) } },
+      } as AuthenticationExtensionsClientInputs,
+    },
+  };
+}
+
+/**
+ * Makes a passkey for the hub and says whether it supports PRF. `proved` is true when the creation answer already
+ * carries a secret, so no second prompt is needed. With `salt` (the salt of a new unlock slot), a proved answer also
+ * holds `secret`, the PRF output for that salt. Without it, the salt is a throw-away and no secret is returned.
+ */
+export async function registerPasskey(options: {
+  rpId?: string;
+  salt?: string;
+}): Promise<{ credentialId: string; prf: boolean; proved: boolean; secret?: string }> {
+  const container = credentials();
+  const request = creationOptions(options.rpId ?? location.hostname, options.salt);
+  const credential = await prompt(() => container.create(request));
+  const support = prfSupport(credential);
+  const secret = options.salt ? prfSecret(credential) : undefined;
+  return { credentialId: toBase64Url(credential.rawId), ...support, ...(secret ? { secret } : {}) };
 }
 
 /** Asks the passkey for the PRF secret of `salt`. The same salt always gives the same 32 bytes. */
 export async function unlockWithPasskey(credentialId: string, salt: string): Promise<string> {
   const container = credentials();
-
   let got: Credential | null;
 
   try {
@@ -117,8 +134,40 @@ export async function unlockWithPasskey(credentialId: string, salt: string): Pro
     throw mapPromptError(error);
   }
 
-  const first = got ? prfOf(got as PublicKeyCredential)?.results?.first : undefined;
-  // A result of zero bytes is no secret either.
-  if (!first || first.byteLength === 0) throw new UnlockError(PRF_MISSING);
-  return toBase64Url(first);
+  const secret = got ? prfSecret(got as PublicKeyCredential) : undefined;
+  if (!secret) throw new UnlockError(PRF_MISSING);
+  return secret;
+}
+
+/** A passkey slot as the unlock needs it: the passkey and the salt of its slot. */
+export type PasskeySlot = { credentialId: string; salt: string };
+
+function anyPasskeyOptions(slots: PasskeySlot[]): CredentialRequestOptions {
+  const evalByCredential = Object.fromEntries(
+    slots.map((slot) => [slot.credentialId, { first: fromBase64Url(slot.salt) }]),
+  );
+  return {
+    publicKey: {
+      rpId: location.hostname,
+      challenge: randomBytes(32),
+      allowCredentials: slots.map((slot) => ({ type: "public-key" as const, id: fromBase64Url(slot.credentialId) })),
+      userVerification: "required",
+      extensions: { prf: { evalByCredential } } as AuthenticationExtensionsClientInputs,
+    },
+  };
+}
+
+/**
+ * One tap with any passkey of `slots`: the browser offers them all, and the salt of each one goes in
+ * `evalByCredential`. Returns the passkey that answered and its secret. A browser that ignores `evalByCredential`
+ * answers without a result: then a second tap asks that passkey alone with its own salt.
+ */
+export async function unlockWithAnyPasskey(slots: PasskeySlot[]): Promise<{ credentialId: string; secret: string }> {
+  if (slots.length === 0) throw new UnlockError("The hub has no passkey on record");
+  const container = credentials();
+  const credential = await prompt(() => container.get(anyPasskeyOptions(slots)));
+  const credentialId = toBase64Url(credential.rawId);
+  const slot = slots.find((entry) => entry.credentialId === credentialId);
+  if (!slot) throw new UnlockError("This passkey is not one of the unlock methods of the hub");
+  return { credentialId, secret: prfSecret(credential) ?? (await unlockWithPasskey(credentialId, slot.salt)) };
 }

@@ -9,14 +9,36 @@ export type TargetState = "draft" | "ready" | "disabled";
 export type GrantState = "pending" | "active" | "ended";
 export type EndReason = "expired" | "revoked" | "denied" | "node-lost" | "target-disabled" | "hub-restart";
 
-/** An unlock in a request body. `secret` is base64url text. */
-export type Unlock = { method: UnlockMethod; secret: string };
+/** An unlock in a request body. `secret` is base64url text. `credentialId` names the passkey that gave the secret. */
+export type Unlock = { method: UnlockMethod; secret: string; credentialId?: string };
+
+/** An unlock slot of the vault: a passkey or the passphrase. Each one opens every key. */
+export type UnlockSlot = {
+  id: string;
+  type: UnlockMethod;
+  name: string;
+  credentialId?: string;
+  addedAt: string;
+  lastUsedAt?: string;
+};
+/** What a client needs to make an unlock. `legacyKeys`: the keys of a hub that has not moved to the vault yet. */
+export type UnlockInfo = {
+  slots: { id: string; type: UnlockMethod; credentialId?: string; salt: string }[];
+  legacyKeys: { key: string; salt: string }[];
+};
+/** A new slot as the finishing call sends it: the id from `beginSlot`, the secret, and the passkey. */
+export type NewSlot = { id: string; secret: string; credentialId?: string };
+/** How a move to the vault proves the old keys: the recovery code, the passphrase, or the passkey secret of each key. */
+export type SeedProof = { code: string } | { passphrase: string } | { secrets: Record<string, string> };
 
 export type NodeStatus = { host: string; enabled: boolean; sourceAddress: string };
 export type SshStatus = {
   setUp: boolean;
   method?: UnlockMethod;
   credentialId?: string;
+  /** 1: the keys are still in `keys.json`, one unlock for each key. 2: the vault with its unlock slots. */
+  vaultVersion?: 1 | 2;
+  slots?: UnlockSlot[];
   /** Ids of the targets whose key needs one re-lock after a recovery. */
   pendingRewrap: string[];
   /** False when no target has a key yet: the next passphrase is a new one. */
@@ -102,16 +124,29 @@ const grantUrl = (id: string) => `${BASE}/grants/${encodeURIComponent(id)}`;
 
 export const getStatus = () => request<SshStatus>("GET", `${BASE}/status`);
 
-/** Sets up the unlock method. The answer holds the recovery code, which the hub shows only once. */
-export const setup = (body: { method: UnlockMethod; credentialId?: string }) =>
-  request<{ recoveryCode: string }>("POST", `${BASE}/setup`, body);
+/** Sets up the vault with its first slot. The answer holds the recovery code, which the hub shows only once. */
+export const setup = (body: NewSlot) => request<{ recoveryCode: string }>("POST", `${BASE}/setup`, body);
 
 /**
- * Starts a recovery with the recovery code: the hub switches to the new unlock method and answers with the targets
- * that need a re-lock. It also ends every active grant.
+ * A recovery with the recovery code: the new slot becomes the only one, and every key opens with it. It also ends
+ * every active grant. On a hub that has not moved to the vault yet, the recovery is the move.
  */
-export const beginRecovery = (body: { code: string; method: UnlockMethod; credentialId?: string }) =>
-  request<{ targets: string[] }>("POST", `${BASE}/recovery/begin`, body);
+export const beginRecovery = (body: NewSlot & { code: string }) =>
+  request<{ slot: UnlockSlot }>("POST", `${BASE}/recovery/begin`, body);
+
+export const getUnlockInfo = () => request<UnlockInfo>("GET", `${BASE}/unlock`);
+/** The id and the salt of a new slot. The slot is made by the call that finishes it, within five minutes. */
+export const beginSlot = (type: UnlockMethod, name: string) =>
+  request<{ id: string; salt: string }>("POST", `${BASE}/unlock/slots/begin`, { type, name });
+/** Adds a slot. The unlock comes from an existing slot. */
+export const addSlot = (body: NewSlot & { unlock: Unlock }) =>
+  request<{ slot: UnlockSlot; slots: UnlockSlot[] }>("POST", `${BASE}/unlock/slots`, body);
+/** Removes a slot. The unlock comes from another slot. The last slot cannot go. */
+export const removeSlot = (id: string, unlock: Unlock) =>
+  request<{ slots: UnlockSlot[] }>("DELETE", `${BASE}/unlock/slots/${encodeURIComponent(id)}`, { unlock });
+/** Moves `keys.json` to the vault, with its first slot. */
+export const migrateVault = (body: NewSlot & SeedProof) =>
+  request<{ slot: UnlockSlot }>("POST", `${BASE}/unlock/migrate`, body);
 
 export const putNode = (host: string, body: { enabled: boolean; sourceAddress: string }) =>
   request<NodeAccess>("PUT", `${BASE}/nodes/${encodeURIComponent(host)}`, body);
@@ -163,17 +198,15 @@ export const deleteTarget = (id: string, cleanup?: "none") =>
   request<RetireResult | MaintenanceAnswer>("DELETE", `${targetUrl(id)}${cleanup ? "?cleanup=none" : ""}`);
 /** Puts the key line back on the target: the hub answers with a maintenance grant. */
 export const reinstallTarget = (id: string) => request<MaintenanceAnswer>("POST", `${targetUrl(id)}/reinstall`);
-/** Makes the provisioner key of an external target. The answer holds the public part only. */
-export const createProvisionerKey = (id: string, unlock: Unlock) =>
-  request<{ publicLine: string; fingerprint: string }>("POST", `${targetUrl(id)}/provisioner-key`, { unlock });
+/** Makes the provisioner key of an external target. It needs no unlock. The answer holds the public part only. */
+export const createProvisionerKey = (id: string) =>
+  request<{ publicLine: string; fingerprint: string }>("POST", `${targetUrl(id)}/provisioner-key`);
 
 /** The salt of the unlock of one key slot of a target. `provisioner` is the slot that a maintenance grant uses. */
 export const getSalt = (id: string, key: "main" | "provisioner" = "main") =>
   request<TargetSalt>("GET", `${targetUrl(id)}/salt${key === "provisioner" ? "?key=provisioner" : ""}`);
-/** Re-locks the key of one target under the new unlock. The code is the recovery code. */
-export const rewrapTarget = (id: string, body: { code: string; unlock: Unlock; key?: "provisioner" }) =>
-  request<void>("POST", `${targetUrl(id)}/rewrap`, body);
-export const createKey = (id: string, unlock: Unlock) => request<KeyResult>("POST", `${targetUrl(id)}/key`, { unlock });
+/** Makes the key of a target. It needs no unlock: the hub seals the key to the vault. */
+export const createKey = (id: string) => request<KeyResult>("POST", `${targetUrl(id)}/key`);
 export const scanHostKey = (id: string, node: string) =>
   request<{ keys: HostKeyLine[] }>("POST", `${targetUrl(id)}/scan`, { node });
 export const pinHostKey = (id: string, hostKey: string) => request<Target>("POST", `${targetUrl(id)}/pin`, { hostKey });

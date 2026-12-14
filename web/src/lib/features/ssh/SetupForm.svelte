@@ -26,8 +26,8 @@
 
   {#if model.step === "choose"}
     <p class="text-sm text-muted-foreground">
-      The hub keeps one SSH key for each target, locked with a secret that only you can give. Choose how you unlock
-      them.
+      The hub keeps one SSH key for each target, locked in a vault that only you can open. Choose the first way to open
+      it. You can add more passkeys and a passphrase later.
     </p>
     <fieldset class="grid gap-2" disabled={model.busy}>
       <legend class="sr-only">Unlock method</legend>
@@ -54,12 +54,34 @@
           <span class="grid gap-0.5">
             <span class="font-medium">Passphrase</span>
             <span class="text-xs font-normal text-muted-foreground">
-              You type the same passphrase for each unlock. Nothing to register now.
+              You type the same passphrase for each unlock. It needs at least 12 characters.
             </span>
           </span>
         </Label>
       </RadioGroup.Root>
     </fieldset>
+    {#if model.choice === "passphrase"}
+      <div class="grid gap-2">
+        <Label for="{uid}-passphrase">Passphrase</Label>
+        <Input
+          id="{uid}-passphrase"
+          type="password"
+          autocomplete="new-password"
+          class="h-11"
+          disabled={model.busy}
+          bind:value={model.passphrase}
+        />
+        <Label for="{uid}-repeat">The passphrase again</Label>
+        <Input
+          id="{uid}-repeat"
+          type="password"
+          autocomplete="new-password"
+          class="h-11"
+          disabled={model.busy}
+          bind:value={model.repeat}
+        />
+      </div>
+    {/if}
     {#if model.problem}
       <Alert.Root variant="destructive" role="alert">
         <Alert.Description>
@@ -81,8 +103,16 @@
           {model.busy ? "Working..." : "Continue"}
         </Button>
       {/if}
-      {#if model.offerPassphrase}
-        <Button variant="outline" size="touch" disabled={model.busy} onclick={() => model.begin("passphrase")}>
+      {#if model.offerPassphrase && model.choice !== "passphrase"}
+        <Button
+          variant="outline"
+          size="touch"
+          disabled={model.busy}
+          onclick={() => {
+            model.choice = "passphrase";
+            model.forgetPasskey();
+          }}
+        >
           Use a passphrase instead
         </Button>
       {/if}
@@ -90,9 +120,8 @@
   {:else if model.step === "code"}
     <Alert.Root>
       <Alert.Description>
-        This is the recovery code. It opens every key if you lose your {model.choice === "prf"
-          ? "passkey"
-          : "passphrase"}. Write it down and keep it safe. The hub cannot show it again.
+        This is the recovery code. It opens the vault if you lose every passkey and the passphrase. Write it down and
+        keep it safe. The hub cannot show it again.
       </Alert.Description>
     </Alert.Root>
     <code class="block rounded-lg border bg-muted p-3 font-mono text-base tracking-wider break-all select-all">

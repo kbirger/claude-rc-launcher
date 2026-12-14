@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { registerPasskey, unlockWithPasskey, UnlockError } from "./prf";
+import { registerPasskey, unlockWithAnyPasskey, unlockWithPasskey, UnlockError } from "./prf";
 
 // base64url of the bytes 1..32 and of the bytes 101..132
 const SALT = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
@@ -125,4 +125,60 @@ test("a browser without passkeys gives UnlockError for both calls", async () => 
   vi.stubGlobal("isSecureContext", true);
   vi.stubGlobal("navigator", {});
   expect((await registerPasskey({}).catch((error) => error)).message).toBe("This browser cannot use passkeys here");
+});
+
+test("registerPasskey with a slot salt evaluates that salt and returns the proved secret", async () => {
+  create.mockResolvedValue(credential([1], { enabled: true, results: { first: SECRET_BYTES.buffer } }));
+  expect(await registerPasskey({ salt: SALT })).toEqual({
+    credentialId: "AQ",
+    prf: true,
+    proved: true,
+    secret: SECRET,
+  });
+  const { publicKey } = create.mock.calls[0]![0] as Options;
+  const first = (publicKey.extensions as { prf: { eval: { first: Uint8Array } } }).prf.eval.first;
+  expect(Array.from(first)).toEqual(Array.from({ length: 32 }, (_unused, index) => index + 1));
+  create.mockResolvedValue(credential([1], { enabled: true }));
+  expect(await registerPasskey({ salt: SALT })).toEqual({ credentialId: "AQ", prf: true, proved: false });
+});
+
+const OTHER_SALT = "ZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5_gIGCg4Q";
+
+test("unlockWithAnyPasskey offers every passkey with its salt in evalByCredential and names the one that answered", async () => {
+  get.mockResolvedValue(credential([2], { results: { first: SECRET_BYTES.buffer } }));
+  const slots = [
+    { credentialId: "AQ", salt: SALT },
+    { credentialId: "Ag", salt: OTHER_SALT },
+  ];
+  expect(await unlockWithAnyPasskey(slots)).toEqual({ credentialId: "Ag", secret: SECRET });
+  const { publicKey } = get.mock.calls[0]![0] as Options;
+  const allow = publicKey.allowCredentials as { id: Uint8Array }[];
+  expect(allow.map((entry) => Array.from(entry.id))).toEqual([[1], [2]]);
+  const byCredential = (publicKey.extensions as { prf: { evalByCredential: Record<string, { first: Uint8Array }> } })
+    .prf.evalByCredential;
+  expect(Object.keys(byCredential)).toEqual(["AQ", "Ag"]);
+  expect(Array.from(byCredential.Ag!.first)).toEqual(Array.from(SECRET_BYTES));
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+test("unlockWithAnyPasskey asks the passkey that answered again with its salt when the first answer has no result", async () => {
+  get.mockResolvedValueOnce(credential([2], undefined));
+  get.mockResolvedValueOnce(credential([2], { results: { first: SECRET_BYTES.buffer } }));
+  const slots = [
+    { credentialId: "AQ", salt: SALT },
+    { credentialId: "Ag", salt: OTHER_SALT },
+  ];
+  expect(await unlockWithAnyPasskey(slots)).toEqual({ credentialId: "Ag", secret: SECRET });
+  const second = (get.mock.calls[1]![0] as Options).publicKey;
+  expect((second.allowCredentials as { id: Uint8Array }[]).map((entry) => Array.from(entry.id))).toEqual([[2]]);
+  const first = (second.extensions as { prf: { eval: { first: Uint8Array } } }).prf.eval.first;
+  expect(Array.from(first)).toEqual(Array.from(SECRET_BYTES));
+});
+
+test("unlockWithAnyPasskey refuses an empty list and a passkey that is not a slot", async () => {
+  expect((await unlockWithAnyPasskey([]).catch((error) => error)).message).toBe("The hub has no passkey on record");
+  get.mockResolvedValue(credential([9], { results: { first: SECRET_BYTES.buffer } }));
+  const err = await unlockWithAnyPasskey([{ credentialId: "AQ", salt: SALT }]).catch((error) => error);
+  expect(err).toBeInstanceOf(UnlockError);
+  expect(err.message).toBe("This passkey is not one of the unlock methods of the hub");
 });

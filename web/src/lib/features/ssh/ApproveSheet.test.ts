@@ -417,3 +417,32 @@ test("a 409 that says the grant ended before the run finishes the sheet and remo
   expect(buttons("Approve")).toHaveLength(0);
   expect(button("Close")).toBeDefined();
 });
+
+test("a vault with a passkey and a passphrase offers the passkey first and the passphrase behind a link", async () => {
+  const vault: SshStatus = {
+    setUp: true,
+    vaultVersion: 2,
+    slots: [
+      { id: "p1", type: "prf", name: "iPhone", credentialId: "cred1", addedAt: "2026-12-01T00:00:00.000Z" },
+      { id: "w1", type: "passphrase", name: "Passphrase", addedAt: "2026-12-01T00:00:00.000Z" },
+    ],
+    pendingRewrap: [],
+    nodes: [],
+  };
+  show(vault);
+  expect(document.body.textContent).toContain("The passkey asks you to confirm.");
+  expect(document.querySelector('input[type="password"]')).toBeNull();
+  button("Use the passphrase").click();
+  flushSync();
+  const field = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+  field.value = PASS;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  button("Approve").click();
+  await vi.waitFor(() => expect(approves()).toHaveLength(1));
+  expect((approves()[0]!.body as { unlock: unknown }).unlock).toEqual({
+    method: "passphrase",
+    secret: Buffer.from(PASS).toString("base64url"),
+  });
+  expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
+});

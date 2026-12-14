@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import {
+  addSlot,
   approveGrant,
   authorizeManaged,
   beginRecovery,
@@ -8,6 +9,7 @@ import {
   createTarget,
   deleteTarget,
   denyGrant,
+  migrateVault,
   patchTarget,
   patchTargetNodes,
   pinHostKey,
@@ -15,13 +17,14 @@ import {
   putNode,
   revokeGrant,
   reinstallTarget,
-  rewrapTarget,
+  removeSlot,
   scanHostKey,
   setup,
   testTarget,
+  type NewSlot,
   type NewTarget,
+  type SeedProof,
   type Unlock,
-  type UnlockMethod,
 } from "./api";
 import { SSH_KEY } from "./queries";
 
@@ -31,7 +34,7 @@ import { SSH_KEY } from "./queries";
 // owner has typed back a part of the code, because a page that shows the status would otherwise drop the form.
 export const setupMutation = () => ({
   mutationKey: [...SSH_KEY, "setup"] as const,
-  mutationFn: (body: { method: UnlockMethod; credentialId?: string }) => setup(body),
+  mutationFn: (body: NewSlot) => setup(body),
   gcTime: 0,
 });
 
@@ -75,15 +78,13 @@ export const reinstallTargetMutation = (client: QueryClient) => ({
   onSettled: () => refreshTargetsAndGrants(client),
 });
 
-// Like the main key: the unlock is in the variables only for the call.
 export const createProvisionerKeyMutation = (client: QueryClient) => ({
   mutationKey: [...SSH_KEY, "create-provisioner-key"] as const,
-  mutationFn: ({ id, unlock }: { id: string; unlock: Unlock }) => createProvisionerKey(id, unlock),
-  gcTime: 0,
+  mutationFn: (id: string) => createProvisionerKey(id),
   onSettled: () => refreshTargets(client),
 });
 
-// The wizard calls. The two that carry an unlock (`key` and `test`) keep no data: `gcTime: 0` drops the mutation as
+// The wizard calls. The one that carries an unlock (`test`) keeps no data: `gcTime: 0` drops the mutation as
 // soon as nothing watches it, and the caller resets it in a `finally`, so that the secret in the variables lives only
 // for the call. Each call refetches the targets, because the list shows the state of the target.
 const refreshTargets = (client: QueryClient) => client.invalidateQueries({ queryKey: [...SSH_KEY, "targets"] });
@@ -96,8 +97,7 @@ export const createTargetMutation = (client: QueryClient) => ({
 
 export const createKeyMutation = (client: QueryClient) => ({
   mutationKey: [...SSH_KEY, "create-key"] as const,
-  mutationFn: ({ id, unlock }: { id: string; unlock: Unlock }) => createKey(id, unlock),
-  gcTime: 0,
+  mutationFn: (id: string) => createKey(id),
   onSettled: () => refreshTargets(client),
 });
 
@@ -156,22 +156,36 @@ export const revokeGrantMutation = (client: QueryClient) => ({
   onSettled: () => refreshGrants(client),
 });
 
-// The recovery calls carry the recovery code and an unlock, so they keep no data: `gcTime: 0` drops the mutation as
-// soon as nothing watches it, and the caller resets it in a `finally`, so that the secret in the variables lives only
-// for the call. Each call refetches the status, because the status holds the method and the targets that wait.
+// The recovery and slot calls carry a secret: the recovery code, the secret of a new slot or an unlock. They keep no
+// data: `gcTime: 0` drops the mutation as soon as nothing watches it, and the caller resets it in a `finally`, so that
+// the secret in the variables lives only for the call. Each call refetches the status, because the status holds the
+// slots and the version of the store.
 const refreshStatus = (client: QueryClient) => client.invalidateQueries({ queryKey: [...SSH_KEY, "status"] });
 
 export const beginRecoveryMutation = (client: QueryClient) => ({
   mutationKey: [...SSH_KEY, "begin-recovery"] as const,
-  mutationFn: (body: { code: string; method: UnlockMethod; credentialId?: string }) => beginRecovery(body),
+  mutationFn: (body: NewSlot & { code: string }) => beginRecovery(body),
   gcTime: 0,
   onSettled: () => refreshStatus(client),
 });
 
-export const rewrapTargetMutation = (client: QueryClient) => ({
-  mutationKey: [...SSH_KEY, "rewrap-target"] as const,
-  mutationFn: ({ id, code, unlock, key }: { id: string; code: string; unlock: Unlock; key?: "provisioner" }) =>
-    rewrapTarget(id, { code, unlock, ...(key ? { key } : {}) }),
+export const addSlotMutation = (client: QueryClient) => ({
+  mutationKey: [...SSH_KEY, "add-slot"] as const,
+  mutationFn: (body: NewSlot & { unlock: Unlock }) => addSlot(body),
+  gcTime: 0,
+  onSettled: () => refreshStatus(client),
+});
+
+export const removeSlotMutation = (client: QueryClient) => ({
+  mutationKey: [...SSH_KEY, "remove-slot"] as const,
+  mutationFn: ({ id, unlock }: { id: string; unlock: Unlock }) => removeSlot(id, unlock),
+  gcTime: 0,
+  onSettled: () => refreshStatus(client),
+});
+
+export const migrateVaultMutation = (client: QueryClient) => ({
+  mutationKey: [...SSH_KEY, "migrate-vault"] as const,
+  mutationFn: (body: NewSlot & SeedProof) => migrateVault(body),
   gcTime: 0,
   onSettled: () => refreshStatus(client),
 });

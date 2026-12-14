@@ -2,36 +2,17 @@
   import LinesSkeleton from "#lib/components/LinesSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { Input } from "#lib/components/ui/input/index.js";
-  import { Label } from "#lib/components/ui/label/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
   import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
-  import type { SshStatus } from "./api";
-  import { PASSPHRASE_NAME } from "./passphrase";
   import { createProvisionerKeyModel } from "./provisioner.svelte";
-  import UsernameHint from "./UsernameHint.svelte";
 
   // The card of the link `/settings/ssh?target=<id>&provisioner=1`. The CLI cannot tap a passkey, so the owner makes the
   // provisioner key here. The command waits for the key and goes on by itself. Mount it fresh for each use.
-  let {
-    targetId,
-    status,
-    onclose,
-  }: {
-    targetId: string;
-    /** The last status that loaded. A failed refetch keeps it. */
-    status: SshStatus;
-    onclose: () => void;
-  } = $props();
+  let { targetId, onclose }: { targetId: string; onclose: () => void } = $props();
 
-  const model = createProvisionerKeyModel({
-    client: useQueryClient(),
-    targetId: untrack(() => targetId),
-    status: () => status,
-  });
-  const uid = $props.id();
+  const model = createProvisionerKeyModel({ client: useQueryClient(), targetId: untrack(() => targetId) });
   const wrap = "min-w-0 [overflow-wrap:anywhere]";
   const EXISTS = "The hub already holds a provisioner key for this target.";
 </script>
@@ -71,27 +52,8 @@
       {:else}
         <p class="text-sm">
           The hub makes a second key for {targetId}. It changes the key line on the machine later, and only after you
-          approve each change. The hub locks it with your {status.method === "prf" ? "passkey" : "passphrase"}.
+          approve each change. The hub locks it in the vault with the other keys.
         </p>
-        {#if status.method === "prf"}
-          <p class="text-sm text-muted-foreground">The passkey asks you to confirm.</p>
-        {:else}
-          <div class="grid gap-1">
-            <Label for="{uid}-pass">Passphrase</Label>
-            <UsernameHint />
-            <Input
-              id="{uid}-pass"
-              name={PASSPHRASE_NAME}
-              type="password"
-              class="h-11"
-              autocomplete="current-password"
-              autocapitalize="off"
-              spellcheck={false}
-              disabled={model.busy}
-              bind:value={model.passphrase}
-            />
-          </div>
-        {/if}
       {/if}
       {#if model.problem}
         <Alert.Root variant="destructive" role="alert">

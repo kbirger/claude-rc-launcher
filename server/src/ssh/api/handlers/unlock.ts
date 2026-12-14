@@ -10,8 +10,8 @@ import type { SshHubVariables } from "./hub";
 
 type Route = Handler<{ Variables: SshHubVariables }>;
 
-/** `GET /unlock`: the salt of each slot, for a client that makes an unlock. */
-export const unlockInfo: Route = (context) => context.json({ slots: context.var.sshKeys.unlockInfo() });
+/** `GET /unlock`: the salt of each slot, or of each key of `keys.json`, for a client that makes an unlock. */
+export const unlockInfo: Route = (context) => context.json(context.var.sshKeys.unlockInfo());
 
 /** `POST /unlock/slots/begin`: the id and the salt of a new slot. It works before the setup too. */
 export const beginSlot: Route = async (context) => {

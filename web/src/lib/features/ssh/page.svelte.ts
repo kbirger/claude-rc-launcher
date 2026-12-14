@@ -68,6 +68,8 @@ export class SshPageModel {
   // Count each target once: a target with two keys to re-lock is one target.
   readonly pending = $derived(this.#pendingTargets());
   readonly nodeCount = $derived(this.#countNodes());
+  /** The unlock slots of a hub on the vault. */
+  readonly slotCount = $derived(this.#countSlots());
 
   constructor(opts: SshPageOptions) {
     this.#opts = opts;
@@ -138,6 +140,10 @@ export class SshPageModel {
     const data = this.status.data;
     const ids = [...(data?.pendingRewrap ?? []), ...(data?.pendingProvisionerRewrap ?? [])];
     return ids.filter((id, index) => ids.indexOf(id) === index);
+  }
+
+  #countSlots(): number {
+    return this.status.data?.slots?.length ?? 0;
   }
 
   #countNodes(): number {

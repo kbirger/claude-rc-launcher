@@ -219,6 +219,13 @@ export class SshKeyStore {
     });
   }
 
+  /** The salt of each key that opens with the unlock method, by store key. A key that waits for a re-wrap is left out. */
+  keySalts(): { key: string; salt: string }[] {
+    return [...this.state.keys.keys()]
+      .filter((key) => !this.state.pending.has(key))
+      .map((key) => ({ key, salt: this.state.salts.get(key) ?? "" }));
+  }
+
   /** The targets that wait for `rewrapWithRecovery` for the key of a slot. */
   pendingRewraps(slot: KeySlot = "main"): string[] {
     const ids: string[] = [];

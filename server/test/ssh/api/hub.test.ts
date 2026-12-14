@@ -1488,6 +1488,7 @@ describe("unlock slots", () => {
     await call("POST", "/targets/nas/pin", "admin", { hostKey: HOST_KEY });
     await targets.setState("nas", "ready");
     expect((await call("GET", "/status")).body).toMatchObject({ setUp: true, vaultVersion: 1, slots: [] });
+    expect((await call("GET", "/unlock")).body).toMatchObject({ slots: [], legacyKeys: [{ key: "nas" }] });
 
     const grant = await request();
     expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock })).status).toBe(200);
@@ -1956,7 +1957,7 @@ describe("the provisioner key", () => {
     const main = await call("GET", "/targets/nas/salt");
     const other = await call("GET", "/targets/nas/salt?key=provisioner");
     expect(other.status).toBe(200);
-    expect(main.body.salt).toBe(keys.unlockInfo().at(0)?.salt);
+    expect(main.body.salt).toBe(keys.unlockInfo().slots.at(0)?.salt);
     expect(other.body.salt).toBe(main.body.salt);
     expect((await call("GET", "/targets/nas/salt?key=main")).body.salt).toBe(main.body.salt);
     expect((await call("GET", "/targets/nas/salt?key=other")).status).toBe(400);

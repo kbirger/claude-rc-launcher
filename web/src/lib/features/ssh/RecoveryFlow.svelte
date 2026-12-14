@@ -10,11 +10,11 @@
   import { onDestroy } from "svelte";
   import type { SshStatus } from "./api";
   import { MIN_PASSPHRASE, PASSPHRASE_NAME } from "./passphrase";
-  import { createRecoveryModel, slotKey } from "./recovery.svelte";
+  import { createRecoveryModel } from "./recovery.svelte";
   import UsernameHint from "./UsernameHint.svelte";
 
-  // Recovery with the recovery code, after the owner lost the passkey or the passphrase. The recovery model holds the
-  // steps, the code and the passphrase. Both are cleared when the flow closes or unmounts. Mount it fresh each time.
+  // Recovery with the recovery code, after the owner lost every passkey and the passphrase. The recovery model holds
+  // the steps, the code and the passphrase. Both are cleared when the flow closes or unmounts. Mount it fresh each time.
   let { status, onclose }: { status: SshStatus; onclose: () => void } = $props();
 
   const model = createRecoveryModel({ client: useQueryClient(), onclose: () => onclose() });
@@ -55,10 +55,10 @@
       {/if}
       {#if model.step === "code"}
         <p class="text-sm text-muted-foreground">
-          Type the recovery code and choose the new unlock method. This ends every active grant.
-          {#if status.pendingRewrap.length > 0}
-            {status.pendingRewrap.length}
-            {status.pendingRewrap.length === 1 ? "target waits" : "targets wait"} for a re-lock.
+          Type the recovery code and choose the new unlock method. It becomes the only one: every other passkey and the
+          passphrase stop working. This ends every active grant.
+          {#if status.vaultVersion !== 2}
+            The hub also moves its keys to the vault.
           {/if}
         </p>
         <div class="grid gap-1">
@@ -135,51 +135,10 @@
           </div>
         {/if}
       {:else}
-        {#if model.complete}
-          <Alert.Root role="status">
-            <Alert.Description>Recovery is complete.</Alert.Description>
-          </Alert.Root>
-        {:else}
-          <p class="text-sm text-muted-foreground">
-            Each target needs one re-lock with the new unlock method. Tap Re-lock for each one.
-          </p>
-        {/if}
-        <ul class="grid gap-2">
-          {#each model.rows as row (slotKey(row))}
-            <li class="flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-lg border p-3">
-              <span class="font-medium {wrap}">
-                {row.id}
-                {#if row.key === "provisioner"}<span class="block text-xs font-normal text-muted-foreground">
-                    provisioner key
-                  </span>{/if}
-              </span>
-              {#if model.isDone(row)}
-                <span class="text-sm text-muted-foreground">Done</span>
-              {:else}
-                <Button
-                  type="button"
-                  size="touch"
-                  variant="outline"
-                  aria-label={row.key === "main" ? `Re-lock ${row.id}` : `Re-lock the provisioner key of ${row.id}`}
-                  disabled={model.busy}
-                  onclick={() => model.relock(row)}
-                >
-                  {model.working === slotKey(row) ? "Working..." : "Re-lock"}
-                </Button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      {#if model.step === "relock" && model.listProblem}
-        <Alert.Root variant="destructive" role="alert">
-          <Alert.Description class="{wrap} grid gap-2">
-            <span>{model.listProblem}</span>
-            <span>
-              <Button type="button" size="touch" variant="outline" disabled={model.busy} onclick={model.retryList}>
-                Try again
-              </Button>
-            </span>
+        <Alert.Root role="status">
+          <Alert.Description>
+            Recovery is complete. Every key opens with the new unlock method. Add more passkeys on the Unlock methods
+            card.
           </Alert.Description>
         </Alert.Root>
       {/if}
@@ -212,10 +171,8 @@
           </Button>
         {/if}
         <Button type="button" variant="outline" size="touch" disabled={model.busy} onclick={model.close}>Cancel</Button>
-      {:else if model.complete}
-        <Button type="button" size="touch" onclick={model.close}>Close</Button>
       {:else}
-        <Button type="button" variant="outline" size="touch" disabled={model.busy} onclick={model.close}>Close</Button>
+        <Button type="button" size="touch" onclick={model.close}>Close</Button>
       {/if}
     </Sheet.Footer>
   </ResponsiveSheetContent>

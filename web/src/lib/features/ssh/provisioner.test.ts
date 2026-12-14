@@ -3,10 +3,9 @@ import { flushSync } from "svelte";
 import { QueryClient } from "@tanstack/svelte-query";
 import { inRoot } from "../../../../test/effect-root.svelte";
 import { ApiError } from "../../shared/http";
-import type { SshStatus, TargetDetail } from "./api";
+import type { TargetDetail } from "./api";
 import { createProvisionerKeyModel, provisionerLoadProblem, provisionerRefusal } from "./provisioner.svelte";
 
-const STATUS = { setUp: true, method: "passphrase", nodes: [] } as unknown as SshStatus;
 const detail = (extra: Partial<TargetDetail> = {}): TargetDetail => ({
   id: "box",
   address: "a",
@@ -29,7 +28,7 @@ beforeEach(() => {
   posts = [];
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "POST") {
-      posts.push({ url: String(url), body: JSON.parse(String(init.body)) });
+      posts.push({ url: String(url), body: init.body ? JSON.parse(String(init.body)) : undefined });
       return new Response(JSON.stringify(make.body), { status: make.status });
     }
 
@@ -40,9 +39,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function mount() {
   const client = new QueryClient();
-  const { value: model, dispose } = inRoot(() =>
-    createProvisionerKeyModel({ client, targetId: "box", status: () => STATUS }),
-  );
+  const { value: model, dispose } = inRoot(() => createProvisionerKeyModel({ client, targetId: "box" }));
   flushSync();
   return { model, dispose };
 }
@@ -65,15 +62,13 @@ describe("provisioner rules", () => {
 });
 
 describe("provisioner key model", () => {
-  test("a target that can have the key is eligible, and the key is made with the passphrase", async () => {
+  test("a target that can have the key is eligible, and the key is made without an unlock", async () => {
     const card = mount();
     expect(card.model.loading).toBe(true);
     await vi.waitFor(() => expect(card.model.eligible).toBe(true));
-    card.model.passphrase = "pass phrase";
     await card.model.submit();
     expect(card.model.fingerprint).toBe("SHA256:prov");
     expect(card.model.finished).toBe(true);
-    expect(card.model.passphrase).toBe("");
     expect(posts).toHaveLength(1);
     card.dispose();
   });
@@ -82,7 +77,6 @@ describe("provisioner key model", () => {
     make = { status: 409, body: { error: "the target has a provisioner key already" } };
     const card = mount();
     await vi.waitFor(() => expect(card.model.eligible).toBe(true));
-    card.model.passphrase = "pass phrase";
     await card.model.submit();
     expect(card.model.existing).toBe(true);
     expect(card.model.finished).toBe(true);
@@ -90,17 +84,12 @@ describe("provisioner key model", () => {
     card.dispose();
   });
 
-  test("another error shows its text and clears the passphrase, and an empty one sends nothing", async () => {
-    make = { status: 403, body: { error: "wrong unlock" } };
+  test("another error shows its text", async () => {
+    make = { status: 409, body: { error: "the hub keeps its keys in keys.json: move them to the vault first" } };
     const card = mount();
     await vi.waitFor(() => expect(card.model.eligible).toBe(true));
     await card.model.submit();
-    expect(card.model.problem).toBe("Type the passphrase.");
-    expect(posts).toHaveLength(0);
-    card.model.passphrase = "pass phrase";
-    await card.model.submit();
-    expect(card.model.problem).toBe("wrong unlock");
-    expect(card.model.passphrase).toBe("");
+    expect(card.model.problem).toBe("the hub keeps its keys in keys.json: move them to the vault first");
     expect(card.model.finished).toBe(false);
     card.dispose();
   });

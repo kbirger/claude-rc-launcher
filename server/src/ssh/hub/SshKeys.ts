@@ -56,9 +56,13 @@ export class SshKeys {
     return this.version() === 1 ? [] : this.vault.slots();
   }
 
-  unlockInfo(): UnlockSlotSalt[] {
-    if (this.version() === 1) throw needMigration();
-    return this.vault.unlockInfo();
+  /**
+   * What a client needs to make an unlock: the salt of each slot. Version 1 has no slots and gives the salt of each key
+   * of `keys.json` instead, for a move to the vault with one passkey tap per key.
+   */
+  unlockInfo(): { slots: UnlockSlotSalt[]; legacyKeys: { key: string; salt: string }[] } {
+    if (this.version() === 1) return { slots: [], legacyKeys: this.legacy.keySalts() };
+    return { slots: this.vault.unlockInfo(), legacyKeys: [] };
   }
 
   /** The keys that wait for a re-wrap of version 1. Version 2 has none. */

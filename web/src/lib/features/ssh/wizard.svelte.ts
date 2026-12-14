@@ -19,7 +19,6 @@ import {
   scanHostKeyMutation,
   testTargetMutation,
 } from "./mutations";
-import { longEnough, TOO_SHORT } from "./passphrase";
 import { provisionQuery, targetQuery } from "./queries";
 import { makeUnlock } from "./unlock";
 
@@ -209,17 +208,11 @@ export class TargetWizardModel {
 
   makeKey = () =>
     this.#act(async () => {
-      try {
-        const made = await this.#withUnlock(
-          (unlock) => this.#calls.key.mutateAsync({ id: this.#target!.id, unlock }),
-          this.#opts.status().hasKeys === false,
-        );
-        this.#installLine = made.installLine;
-        this.#notes = made.notes;
-        this.#step = "hostkey";
-      } finally {
-        this.#calls.key.reset();
-      }
+      // The hub seals the new key to the vault, so the key needs no unlock.
+      const made = await this.#calls.key.mutateAsync(this.#target!.id);
+      this.#installLine = made.installLine;
+      this.#notes = made.notes;
+      this.#step = "hostkey";
     });
 
   scanKey = () =>
@@ -319,9 +312,8 @@ export class TargetWizardModel {
 
   // A new unlock for one call. The secret is in this call and its caller only. The passphrase field is cleared when
   // the call ends, whatever the answer.
-  async #withUnlock<T>(use: (unlock: Unlock) => Promise<T>, isNew = false): Promise<T> {
+  async #withUnlock<T>(use: (unlock: Unlock) => Promise<T>): Promise<T> {
     const status = this.#opts.status();
-    if (status.method !== "prf" && isNew && !longEnough(this.passphrase)) throw new Error(TOO_SHORT);
 
     try {
       return await use(await makeUnlock(status, this.passphrase, () => getSalt(this.#target!.id)));

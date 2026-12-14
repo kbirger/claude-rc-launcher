@@ -97,7 +97,7 @@ describe("ssh keys over two stores", () => {
     expect(keys.slots()).toEqual([]);
     expect((await failure(keys.create("db"))).code).toBe("needs-migration");
     expect((await failure(keys.rotate(oldPasskey))).code).toBe("needs-migration");
-    expect(() => keys.unlockInfo()).toThrow(KeyError);
+    expect(keys.unlockInfo().legacyKeys.map((entry) => entry.key)).toEqual(["web", "provisioner:web"]);
     (await keys.open("web", oldPasskey)).destroy();
   });
 

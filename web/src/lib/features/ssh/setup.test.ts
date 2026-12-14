@@ -9,12 +9,14 @@ vi.mock("./prf", async (importActual) => ({ ...(await importActual<typeof import
 import { UnlockError } from "./prf";
 
 const CODE = "ABCD-EFGH-IJKL-MNOP";
+const SALT = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
 let posts: unknown[];
 beforeEach(() => {
   prf.registerPasskey.mockReset();
   prf.unlockWithPasskey.mockReset();
   posts = [];
-  vi.stubGlobal("fetch", async (_url: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).endsWith("/unlock/slots/begin")) return new Response(JSON.stringify({ id: "s1", salt: SALT }));
     if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify({ recoveryCode: CODE }), { status: 200 });
   });
@@ -44,8 +46,11 @@ describe("setup model", () => {
   test("the passphrase method shows the code, holds the page, and Finish lets it go and refetches", async () => {
     const form = mount();
     const invalidate = vi.spyOn(form.client, "invalidateQueries");
+    form.model.passphrase = "correct horse battery";
+    form.model.repeat = "correct horse battery";
     await form.model.begin("passphrase");
-    expect(posts).toEqual([{ method: "passphrase" }]);
+    expect(posts).toEqual([{ id: "s1", secret: Buffer.from("correct horse battery").toString("base64url") }]);
+    expect([form.model.passphrase, form.model.repeat]).toEqual(["", ""]);
     expect(form.model.step).toBe("code");
     expect(form.model.recoveryCode).toBe(CODE);
     expect(form.holding).toEqual([true]);
@@ -72,11 +77,11 @@ describe("setup model", () => {
   });
 
   test("a passkey with a proved secret is sent at once", async () => {
-    prf.registerPasskey.mockResolvedValue({ credentialId: "c1", prf: true, proved: true });
+    prf.registerPasskey.mockResolvedValue({ credentialId: "c1", prf: true, proved: true, secret: "c2VjcmV0" });
     const form = mount();
     await form.model.begin("prf");
     expect(form.model.note).toBe("Passkey created. It returns a PRF secret.");
-    expect(posts).toEqual([{ method: "prf", credentialId: "c1" }]);
+    expect(posts).toEqual([{ id: "s1", secret: "c2VjcmV0", credentialId: "c1" }]);
     form.dispose();
   });
 
@@ -93,7 +98,8 @@ describe("setup model", () => {
     expect(form.model.offerPassphrase).toBe(true);
     prf.unlockWithPasskey.mockResolvedValueOnce("c2VjcmV0");
     await form.model.testPasskey();
-    expect(posts).toEqual([{ method: "prf", credentialId: "c2" }]);
+    expect(posts).toEqual([{ id: "s1", secret: "c2VjcmV0", credentialId: "c2" }]);
+    expect(prf.unlockWithPasskey).toHaveBeenLastCalledWith("c2", SALT);
     expect(form.model.untested).toBe("");
     expect(form.model.step).toBe("code");
     form.dispose();
