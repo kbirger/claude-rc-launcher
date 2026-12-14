@@ -191,27 +191,42 @@ While a watch runs, the node reads the tree, and reads it again 5 seconds after 
 
 ## SSH routes
 
-The SSH routes are under `/api/ssh` and `/cli/api/ssh`. A target is a machine that a node reaches with SSH. A grant is a time-limited approval that lets one session use the key of a target. An unlock is the secret that opens a key. Read [SSH delegation](ssh-delegation.md) for what these mean.
+The SSH routes are under `/api/ssh` and `/cli/api/ssh`. A target is a machine that a node reaches with SSH. A grant is a time-limited approval that lets one session use the key of a target. An unlock is the secret of one unlock method, a passkey or the passphrase. It opens the vault, which opens the keys. Read [SSH delegation](ssh-delegation.md) for what these mean.
 
 - If SSH delegation is not built in, the hub has no SSH routes. Each write writes one audit line.
 - A `write` user can read `GET /status`, `GET /targets` and `GET /grants`. Every other route needs the `admin` role.
 - Until `POST /setup` has run, every route except `GET /status` and `POST /setup` answers 409 "SSH access is not set up".
-- An unlock in a body is `{method, secret}`. The `method` is `prf` or `passphrase`, and it must match the method of the hub. The `secret` is base64url text.
-- A bad unlock gets 400. A wrong unlock gets 403. A node that fails or cannot be reached gets 502. A 404 names a target or a grant that does not exist.
+- An unlock in a body is `{method, secret, credentialId?}`. The `method` is `prf` or `passphrase`. The `secret` and the `credentialId` are base64url text. The `credentialId` names the passkey, and only a `prf` unlock may have it. It can stay out when the hub has one passkey only.
+- A hub that still keeps its keys in `keys.json` (version 1) takes only the method of that file, and has no unlock methods. It opens its keys for grants, but it refuses a new key with 409 until the owner moves it to the vault. Read [Unlock methods](#unlock-methods).
+- A bad unlock gets 400. A wrong unlock, or one that matches no unlock method, gets 403. If the unlock methods change while an approve runs, the approve gets 409 "the unlock methods changed: approve again". A node that fails or cannot be reached gets 502. A 404 names a target or a grant that does not exist.
 - No route returns a private key or an unlock. Only `POST /setup` returns the recovery code, and only once.
 - The provisioner key, the maintenance requests and the stale provisioners are in [SSH provisioner routes](#ssh-provisioner-routes). The routes there are not repeated here.
 
 ### Setup and recovery
 
-- `GET /status` has the role `write`. The answer is 200 `{setUp, method?, credentialId?, pendingRewrap, pendingProvisionerRewrap, hasKeys, nodes}`.
+- `GET /status` has the role `write`. The answer is 200 `{setUp, vaultVersion, slots, method?, credentialId?, pendingRewrap, pendingProvisionerRewrap, hasKeys, nodes}`.
+- The `vaultVersion` is 2 for a hub on the vault and 1 for a hub on `keys.json`. The `slots` are the unlock methods of the vault, each `{id, type, name, credentialId?, addedAt, lastUsedAt?}`. The `type` is `prf` or `passphrase`. On a version 1 hub, `method` and `credentialId` are the one unlock method. On the vault, they name the type of the first method and the first passkey, for an older client.
 - The field `nodes` is a list of `{host, enabled, sourceAddress}`, one for each host. The fields `pendingRewrap` and `pendingProvisionerRewrap` are lists of target ids.
-- `POST /setup` has the role `admin`. The body is `{method, credentialId?}`. The `credentialId` is base64url text. A `prf` method needs it, and a `passphrase` method must not have it.
+- `POST /setup` has the role `admin`. The body is a new unlock method, `{id, secret, credentialId?}`, as `POST /unlock/slots/begin` started it. A `prf` method needs `credentialId`, and a `passphrase` method must not have it.
 - If setup has run already, `POST /setup` answers 409. A bad body gets 400. The answer is 200 `{recoveryCode}` with `cache-control: no-store`.
-- `POST /recovery/begin` has the role `admin`. The body is `{code, method, credentialId?}` with the rules of `POST /setup`. The `code` is the recovery code.
-- The answer is 200 `{targets}`, a list of target ids that need a re-wrap. All active grants end with the reason `revoked`. A wrong recovery code gets 403.
+- `POST /recovery/begin` has the role `admin`. The body is `{code, id, secret, credentialId?}`: the recovery code and a new unlock method, with the rules of `POST /setup`.
+- The code opens the vault, and the new method becomes the only one. The answer is 200 `{slot}`. All active grants end with the reason `revoked`. A wrong recovery code gets 403. On a version 1 hub, the recovery moves the keys to the vault in the same step.
 - `PUT /nodes/:host` has the role `admin`. The body is `{enabled, sourceAddress}`. The `enabled` field is a boolean, and `sourceAddress` is text.
 - The answer is 200 `{host, enabled, sourceAddress, pushed}`, with `staleProvisioners` for `local`. If a node did not get its target list, `pushed` is false.
 - An unknown host gets 404. A source address that is not valid gets 400.
+
+### Unlock methods
+
+The hub keeps the keys in a vault: each key is sealed to one vault key. Each unlock method, a passkey or one passphrase, holds its own sealed copy of the vault key. Any one of them opens every key. Read [The vault and its unlock methods](ssh-delegation.md#the-vault-and-its-unlock-methods).
+
+- `GET /unlock` has the role `admin`. The answer is 200 `{slots, legacyKeys}`. The `slots` are `{id, type, credentialId?, salt}`, one for each unlock method. A client needs the salt to make an unlock. On a version 1 hub, `slots` is empty and `legacyKeys` is a list of `{key, salt}`, one for each key of `keys.json`, for the move to the vault.
+- `POST /unlock/slots/begin` has the role `admin`. The body is `{type, name}`. The `type` is `prf` or `passphrase`. The `name` is 1 to 40 characters. The answer is 200 `{id, salt}`. The client makes the secret of the new method with this salt and sends it within 5 minutes. This route works before the setup too.
+- `POST /unlock/slots` has the role `admin`. The body is `{id, secret, credentialId?, unlock}`: the new method and the unlock of a method that exists. The answer is 200 `{slot, slots}`.
+- A vault has at most 10 unlock methods, and one passphrase at most. A passkey that is there already, an unknown or expired `id`, a bad name or a wrong `credentialId` gets 400.
+- `DELETE /unlock/slots/:id` has the role `admin`. The body is `{unlock}`, the unlock of another method. The answer is 200 `{slots}`. The last method cannot go: it gets 409. An unlock of the method itself gets 403.
+- `POST /unlock/rotate` has the role `admin`. The body is `{unlock}`. The hub makes a new vault key and seals every key to it again. The method of the unlock and the recovery code are kept. Every other method is removed, and every active grant ends. The answer is 200 `{slots}`. The web UI has no button for it.
+- `POST /unlock/migrate` has the role `admin`. It moves a version 1 hub to the vault. The body has a new unlock method `{id, secret, credentialId?}` and exactly one proof: `code` (the recovery code), `passphrase` (the passphrase of `keys.json`, base64url) or `secrets` (an object from each key of `legacyKeys` to its passkey secret). The answer is 200 `{slot}`. The recovery code stays the same. The hub renames `keys.json` to `keys.v1.json`.
+- A hub on the vault gets 409 from `POST /unlock/migrate`. A version 1 hub gets 409 from the other routes of this section.
 
 ### Targets
 
@@ -229,12 +244,11 @@ The SSH routes are under `/api/ssh` and `/cli/api/ssh`. A target is a machine th
 - `DELETE /targets/:id` has the role `admin`. The answer is 200 `{id, account, address, port, systemType, managed, line}`. The grants of the target end.
 - The field `line` is `removed`, `not-found`, `failed` or `manual`. It can also have `detail`, `comments` and `script`.
 - A target in a retire or another change gets 409. The other cases are in [Changed routes](#changed-routes).
-- `GET /targets/:id/salt` has the role `admin`. The answer is 200 `{salt, method, credentialId?}`. The client needs the salt to make the unlock of a key.
+- `GET /targets/:id/salt` has the role `admin`. The answer is 200 `{salt, method, credentialId?}`. A version 1 client needs the salt to make the unlock of a key. A client on the vault uses `GET /unlock` instead.
 - The query `key` is `main` or `provisioner`. Another value gets 400. A target in a retire gets 409.
-- `POST /targets/:id/rewrap` has the role `admin`. The body is `{code, unlock, key?}`. It seals a key again after a recovery. The answer is 204.
-- A target that needs no re-wrap gets 409. A wrong recovery code or a wrong unlock gets 403.
-- `POST /targets/:id/key` has the role `admin`. The body is `{unlock}`. It makes the main key. The answer is 200 `{publicLine, fingerprint, installLine, notes}`.
-- A target that has a key, or has no node with a source address, gets 409. A target in a retire or another change gets 409.
+- `POST /targets/:id/rewrap` answers 410 "a recovery needs no re-lock any more: update the client". A recovery opens the vault in one step.
+- `POST /targets/:id/key` has the role `admin`. It has no body: the hub seals the new key to the vault, so it needs no unlock. It makes the main key. The answer is 200 `{publicLine, fingerprint, installLine, notes}`.
+- A target that has a key, or has no node with a source address, gets 409. A target in a retire or another change gets 409. A version 1 hub gets 409 until it moves to the vault.
 - `GET /targets/:id/provision` has the role `admin`. The answer is 200 `{shell, script}`. The script installs the key line on the target. The `shell` is `sh` or `powershell`.
 - A target with no node that has a source address gets 409.
 
@@ -297,8 +311,8 @@ This section lists only the routes and fields of the provisioner key. They are u
 
 ### Routes
 
-- `POST /targets/:id/provisioner-key` with `{unlock}` makes the key. The answer is 200 `{publicLine, fingerprint}`.
-- For a wrong unlock, the answer is 403. That check comes before the 409 for a key that exists already.
+- `POST /targets/:id/provisioner-key` makes the key. It has no body, like the main key. The answer is 200 `{publicLine, fingerprint}`.
+- A key that exists already gets 409. A version 1 hub gets 409 until it moves to the vault.
 - A managed target or a `windows` target gets 400.
 - `DELETE /targets/:id/provisioner-key` removes the key. The answer is 204, or 404 for no key.
 - `GET /targets/:id/provisioner-install` gives the install script, as 200 `{shell: "sh", script}`. A `dropbear` target gets the router version.
@@ -321,7 +335,7 @@ This section lists only the routes and fields of the provisioner key. They are u
 - For `install`, the answer is 200 with the grant. A failed `sources` or `install` run gets 502 with the reason.
 - If another change runs, the approve answers 409.
 - The answer of `PUT /nodes/local` has `staleProvisioners`, a list of target ids. These targets need the repair command.
-- `GET /targets/:id/salt` and `POST /targets/:id/rewrap` take `key`, which is `main` or `provisioner`. Another value gets 400.
+- `GET /targets/:id/salt` takes `key`, which is `main` or `provisioner`. Another value gets 400.
 
 ### Fields
 

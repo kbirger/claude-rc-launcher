@@ -142,3 +142,16 @@ The handlers follow the rule of `CLAUDE.md`: parse, call one `SshTargetService` 
 - Slots for each admin with their own scope. Any slot opens every key, as any unlock does today.
 - A new recovery code. The recovery key stays the one of the first setup.
 - More than one passphrase.
+
+## As built (2026-12-14)
+
+The implementation differs from the text above in these points:
+
+- A version 1 hub opens its keys for grants, but refuses a new key (409, `needs-migration`) until the owner moves it to the vault. It has no slot routes.
+- A recovery on a version 1 hub is the migration with the code: it moves every key to the vault in one step, so no target waits for a re-lock.
+- `POST /targets/:id/rewrap` answers 410.
+- New slots, setup and recovery use `POST /unlock/slots/begin` first. `POST /setup` and `POST /recovery/begin` take `{id, secret, credentialId?}` (plus `code` for a recovery) instead of `{method, ...}`.
+- `POST /unlock/migrate` takes a new slot and exactly one of `code`, `passphrase` or `secrets` (an object from each store key to its PRF output). `GET /unlock` adds `legacyKeys`, the salts of `keys.json`, so the page can tap the passkey once for each key.
+- With a passkey, the migration banner offers both the recovery code and one tap for each key.
+- The web UI has no rotate button. Rotation is `POST /unlock/rotate` only.
+- On a version 2 hub, `GET /status` keeps `method` (the type of the first slot) and `credentialId` (the first passkey) for an old client. The CLI picks the passphrase when a passphrase slot exists, else a passkey on the web page.

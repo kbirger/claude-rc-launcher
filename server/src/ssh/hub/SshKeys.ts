@@ -11,7 +11,7 @@ import type { UnlockedKey } from "./unlockedKey";
 export type VaultVersion = 1 | 2;
 
 const needMigration = (): KeyError =>
-  new KeyError("needs-migration", "move the SSH keys to the vault first: open SSH access and upgrade the unlock");
+  new KeyError("needs-migration", "move the SSH keys to the vault first: open SSH access and tap Move the keys");
 
 export class SshKeys {
   private changes = 0;

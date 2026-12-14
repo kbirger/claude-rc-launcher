@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { MiddlewareHandler } from "hono";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config, HostConfig } from "../../../src/config/parse";
 import { sshService } from "../../../src/dependency-injection/ssh";
