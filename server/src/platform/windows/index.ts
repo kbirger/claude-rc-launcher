@@ -11,6 +11,7 @@ import { createWindowsSsh } from "./ssh";
 import { planSessions } from "./token";
 import { createWindowsUpdater } from "./update";
 import { WinBackground } from "./WinBackground";
+import { WinElevateSigners } from "./WinElevateSigners";
 import { WinElevateStatus } from "./WinElevateStatus";
 import { taskkillTree, WinInstances } from "./WinInstances";
 import { WinSshBridge } from "./WinSshBridge";
@@ -125,6 +126,7 @@ export function windowsDriver(
     dirOwner: () => Promise.resolve(undefined),
     definition: machine.definition,
     run: machine.run,
+    elevateSigners: () => new WinElevateSigners(),
     maintenanceSsh: machine.maintenanceSsh,
   };
 }

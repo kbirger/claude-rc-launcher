@@ -8,6 +8,7 @@ import { createClientVersions, oneUpdater } from "../../updates";
 import type { PlatformDriver } from "../driver";
 import { withDirOwner } from "./asuser";
 import { LinuxBackground } from "./LinuxBackground";
+import { LinuxElevateSigners } from "./LinuxElevateSigners";
 import { LinuxInstances } from "./LinuxInstances";
 import type { LinuxMachine } from "./machine";
 import { resolveDirOwner } from "./owner";
@@ -44,6 +45,7 @@ export function linuxDriver(cfg: Config, machine: LinuxMachine): PlatformDriver 
     ssh: machine.ssh,
     processReader: machine.processReader,
     run,
+    elevateSigners: () => new LinuxElevateSigners({ run, isRoot }),
     maintenanceSsh: machine.maintenanceSsh,
     dirOwner,
     // When the launcher runs as root for a non-root service user, the default identity is that user, not root.
