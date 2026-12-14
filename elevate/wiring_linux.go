@@ -9,8 +9,8 @@ import (
 	"github.com/claude-rc-launcher/elevate/internal/platform/linuxhost"
 )
 
-// newApp builds the helper of a Linux node with the parts that reach the machine. "run" runs as root through a
-// sudoers line.
+// newApp builds the helper of a Linux node with the parts that reach the machine. "run" and "devices" run as root
+// through a sudoers line.
 func newApp() app {
 	paths := config.Paths{Config: "/etc/claude-rc/elevate.json", Used: "/var/lib/claude-rc-elevate"}
 	run := linuxhost.RunMode{
@@ -27,5 +27,10 @@ func newApp() app {
 		LookupCaller: user.Lookup,
 		Now:          time.Now,
 	}
-	return app{configPath: paths.Config, buildRequest: linuxhost.BuildRequest, modes: map[string]mode{"run": run.Command}}
+	devicesMode := linuxhost.DevicesMode{Paths: paths, Audit: linuxhost.SyslogAudit{}, Geteuid: os.Geteuid, Now: time.Now}
+	return app{
+		configPath:   paths.Config,
+		buildRequest: linuxhost.BuildRequest,
+		modes:        map[string]mode{"run": run.Command, "devices": devicesMode.Command},
+	}
 }
