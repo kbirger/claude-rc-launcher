@@ -55,6 +55,11 @@ type verifiedToken struct {
 // verifyToken runs checks 1 to 6 of the design, which do not depend on the
 // request version, and stops at the first failure.
 func verifyToken(token string, cfg config.Config, now time.Time) (verifiedToken, error) {
+	return verifyTokenWith(token, cfg, now, checkTokenLife)
+}
+
+// verifyTokenWith is verifyToken with the rule for check 4 as a parameter: a version 3 change has its own.
+func verifyTokenWith(token string, cfg config.Config, now time.Time, checkLife func(jwtClaims, time.Time) error) (verifiedToken, error) {
 	claims, chosen, err := verifySignedClaims(token, cfg)
 	if err != nil {
 		return verifiedToken{}, err
@@ -62,7 +67,7 @@ func verifyToken(token string, cfg config.Config, now time.Time) (verifiedToken,
 	if err := checkClaimIdentity(claims, cfg, chosen); err != nil {
 		return verifiedToken{}, err
 	}
-	if err := checkTokenLife(claims, now); err != nil {
+	if err := checkLife(claims, now); err != nil {
 		return verifiedToken{}, err
 	}
 

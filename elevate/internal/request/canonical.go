@@ -93,6 +93,11 @@ type Approvable interface {
 // validateRandAndExpiry holds the checks at the end of Validate that both versions share: rand is 16 bytes in
 // base64url, and exp is in the future and at most MaxLifetime seconds ahead of now.
 func validateRandAndExpiry(rand string, exp int64, now time.Time) error {
+	return validateRandAndLife(rand, exp, now, MaxLifetime)
+}
+
+// validateRandAndLife is validateRandAndExpiry for a request that lives up to maxLife seconds.
+func validateRandAndLife(rand string, exp int64, now time.Time, maxLife int64) error {
 	decoded, err := base64.RawURLEncoding.DecodeString(rand)
 	if err != nil || len(decoded) != 16 {
 		return errors.New("rand is not 16 bytes in base64url")
@@ -100,8 +105,8 @@ func validateRandAndExpiry(rand string, exp int64, now time.Time) error {
 	if exp <= now.Unix() {
 		return errors.New("request is expired")
 	}
-	if exp > now.Unix()+MaxLifetime {
-		return fmt.Errorf("exp is more than %d seconds ahead", MaxLifetime)
+	if exp > now.Unix()+maxLife {
+		return fmt.Errorf("exp is more than %d seconds ahead", maxLife)
 	}
 	return nil
 }
