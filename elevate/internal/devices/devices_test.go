@@ -116,7 +116,48 @@ func TestApplyOlderChangeOfPresentDeviceIsRefused(t *testing.T) {
 	phone := newDevice(t, "erin")
 	cfg := mustApply(t, authentikConfig(), addChange(phone, at(200)), Applied)
 	mustRefuse(t, cfg, addChange(phone, at(100)), "a newer change of this device was applied")
-	mustRefuse(t, cfg, removeChange(phone.Kid, at(200)), "a newer change of this device was applied")
+	mustRefuse(t, cfg, removeChange(phone.Kid, at(199)), "a newer change of this device was applied")
+}
+
+func TestApplySameTicketTwiceIsAlready(t *testing.T) {
+	phone := newDevice(t, "erin")
+	add := addChange(phone, at(200))
+	first := mustApply(t, authentikConfig(), add, Applied)
+	if !IsRepeat(first, add) {
+		t.Fatal("the same add is a repeat")
+	}
+	again := mustApply(t, first, add, Already)
+	if len(again.Devices) != 1 || again.Devices[0].ChangedAt != at(200) {
+		t.Fatalf("got %+v", again.Devices)
+	}
+	removal := removeChange(phone.Kid, at(300))
+	removed := mustApply(t, first, removal, Applied)
+	if !IsRepeat(removed, removal) || IsRepeat(first, removal) {
+		t.Fatal("repeat of a removal")
+	}
+	mustApply(t, removed, removal, Already)
+}
+
+func TestApplyTieRemovalWinsAndAddIsRefused(t *testing.T) {
+	phone := newDevice(t, "erin")
+	added := mustApply(t, authentikConfig(), addChange(phone, at(200)), Applied)
+	got := mustApply(t, added, removeChange(phone.Kid, at(200)), Applied)
+	if len(got.Devices) != 0 || len(got.Removed) != 1 {
+		t.Fatalf("got %+v %+v", got.Devices, got.Removed)
+	}
+	mustRefuse(t, got, addChange(phone, at(200)), "a newer change of this device was applied")
+}
+
+func TestApplyRefusesABadKeyBeforeAnything(t *testing.T) {
+	phone := newDevice(t, "erin")
+	bad := addChange(phone, at(200))
+	key := phone.Key
+	key.Y = key.X // not a point of the curve
+	bad.Change.Device.Key = &key
+	mustRefuse(t, authentikConfig(), bad, "the key")
+	mismatch := addChange(phone, at(200))
+	mismatch.Change.Device.Kid = "d-0000000000000000"
+	mustRefuse(t, authentikConfig(), mismatch, "kid")
 }
 
 func TestApplyReAddAfterRemovalWithNewerIat(t *testing.T) {
@@ -188,12 +229,24 @@ func TestRemove(t *testing.T) {
 	cfg := config.Config{Node: "node1", Devices: []config.Device{phone, other}}
 	got, err := Remove(cfg, phone.Kid, testNow)
 	if err != nil || len(got.Devices) != 1 || got.Devices[0].Kid != other.Kid ||
-		len(got.Removed) != 1 || got.Removed[0] != (config.Removed{Kid: phone.Kid, At: testNow.Unix()}) {
+		len(got.Removed) != 1 || got.Removed[0] != (config.Removed{Kid: phone.Kid, At: testNow.Unix() + 30}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	if _, err := Remove(got, other.Kid, testNow); err == nil || !strings.Contains(err.Error(), "the node would have no signer") {
 		t.Fatalf("last signer: %v", err)
 	}
+}
+
+func TestRemoveRecordsTheTokenSkewAndDropsOldEntries(t *testing.T) {
+	phone := newDevice(t, "erin")
+	cfg := authentikConfig(phone)
+	cfg.Removed = []config.Removed{{Kid: "d-old", At: testNow.Unix() - 86401}}
+	got, err := Remove(cfg, phone.Kid, testNow)
+	if err != nil || len(got.Removed) != 1 || got.Removed[0].At != testNow.Unix()+30 {
+		t.Fatalf("got %+v, %v", got.Removed, err)
+	}
+	// An add approved just before, with an iat up to the skew ahead of the clock, is a tie or older: refused.
+	mustRefuse(t, got, addChange(phone, testNow.Unix()+30), "a newer change of this device was applied")
 }
 
 func TestRemoveRefusesAnUnknownKid(t *testing.T) {

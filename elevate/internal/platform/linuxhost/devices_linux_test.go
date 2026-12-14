@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,11 +19,14 @@ import (
 
 // recordingAudit keeps the audit lines, or fails when failWith is set.
 type recordingAudit struct {
+	mutex    sync.Mutex
 	lines    []string
 	failWith error
 }
 
 func (audit *recordingAudit) Write(line string) error {
+	audit.mutex.Lock()
+	defer audit.mutex.Unlock()
 	if audit.failWith != nil {
 		return audit.failWith
 	}
@@ -51,6 +55,7 @@ func newDevicesRig(t *testing.T, euid int) *devicesRig {
 		Audit:   rig.audit,
 		Geteuid: func() int { return euid },
 		Now:     func() time.Time { return tickettest.Now },
+		Save:    config.SaveConfig,
 	}
 	if err := os.Mkdir(rig.mode.Paths.Used, 0o700); err != nil {
 		t.Fatal(err)
@@ -64,6 +69,12 @@ func newDevicesRig(t *testing.T, euid int) *devicesRig {
 // token is a ticket of authentik, made at tickettest.Now, for a change of the device of the rig on node1 with the
 // given rand. The config of the rig pins the key that signs it.
 func (rig *devicesRig) token(t *testing.T, op, rnd string) string {
+	t.Helper()
+	return rig.tokenAt(t, op, rnd, tickettest.Now.Unix())
+}
+
+// tokenAt is token with the given iat.
+func (rig *devicesRig) tokenAt(t *testing.T, op, rnd string, iat int64) string {
 	t.Helper()
 	change := request.Change{
 		V: 3, Op: op, Nodes: []string{"node1"},
@@ -81,6 +92,7 @@ func (rig *devicesRig) token(t *testing.T, op, rnd string) string {
 	nonce := tickettest.B64(encoded)
 	ticket := tickettest.NewCase(t, rig.signer)
 	ticket.Nonce = &nonce
+	ticket.Claims["iat"] = iat
 	return ticket.Token(t)
 }
 
@@ -134,19 +146,71 @@ func TestDevicesApplyRemovalOfAbsentKeyPrintsAlready(t *testing.T) {
 	}
 }
 
-func TestDevicesApplyReplayIsRefused(t *testing.T) {
+func TestDevicesApplySameTicketTwiceIsIdempotent(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	token := rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA")
-	if code, _, stderr := rig.run("apply", token); code != 0 {
+	if code, stdout, stderr := rig.run("apply", token); code != 0 || stdout != "applied\n" {
+		t.Fatalf("first: %d %q %q", code, stdout, stderr)
+	}
+	// A hub that lost the answer sends the same ticket again: the state already matches, so it is answered `already`.
+	code, stdout, stderr := rig.run("apply", token)
+	if code != 0 || stdout != "already\n" || stderr != "" {
+		t.Fatalf("second: %d %q %q", code, stdout, stderr)
+	}
+	if len(rig.audit.lines) != 1 || len(rig.saved(t).Devices) != 1 {
+		t.Fatalf("audit %v", rig.audit.lines)
+	}
+}
+
+func TestDevicesApplyOlderChangeIsRefused(t *testing.T) {
+	rig := newDevicesRig(t, 0)
+	now := tickettest.Now.Unix()
+	if code, _, stderr := rig.run("apply", rig.tokenAt(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA", now)); code != 0 {
 		t.Fatal(stderr)
 	}
-	// The second apply of the same ticket: its iat is not newer than the change that it made.
-	code, stdout, stderr := rig.run("apply", token)
+	code, stdout, stderr := rig.run("apply", rig.tokenAt(t, request.OpDeviceRemove, "BBBBBBBBBBBBBBBBBBBBBB", now-60))
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "a newer change of this device was applied") {
 		t.Fatalf("got %d %q %q", code, stdout, stderr)
 	}
-	if len(rig.audit.lines) != 1 {
-		t.Fatalf("audit %v", rig.audit.lines)
+}
+
+// TestDevicesConcurrentAddAndRemovalKeepsTheRemoval runs an add and a later removal of the same device at the same
+// moment. The lock around load, change and save makes the removal win whatever the order of arrival.
+func TestDevicesConcurrentAddAndRemovalKeepsTheRemoval(t *testing.T) {
+	for round := range 20 {
+		rig := newDevicesRig(t, 0)
+		now := tickettest.Now.Unix()
+		add := rig.tokenAt(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA", now-100)
+		removal := rig.tokenAt(t, request.OpDeviceRemove, "BBBBBBBBBBBBBBBBBBBBBB", now-50)
+		start := make(chan struct{})
+		var group sync.WaitGroup
+		for _, token := range []string{add, removal} {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				<-start
+				rig.run("apply", token)
+			}()
+		}
+		close(start)
+		group.Wait()
+		if got := rig.saved(t); len(got.Devices) != 0 || len(got.Removed) != 1 || got.Removed[0].At != now-50 {
+			t.Fatalf("round %d: saved %+v %+v", round, got.Devices, got.Removed)
+		}
+	}
+}
+
+func TestDevicesApplySaveFailureAfterTheClaim(t *testing.T) {
+	rig := newDevicesRig(t, 0)
+	rig.mode.Save = func(string, config.Config) error { return errors.New("disk full") }
+	token := rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA")
+	code, stdout, stderr := rig.run("apply", token)
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "disk full") || len(rig.saved(t).Devices) != 0 {
+		t.Fatalf("got %d %q %q", code, stdout, stderr)
+	}
+	// The number is used: the same ticket is refused, and the owner approves again.
+	if code, _, stderr := rig.run("apply", token); code != 1 || !strings.Contains(stderr, "already used") {
+		t.Fatalf("retry: %d %q", code, stderr)
 	}
 }
 
@@ -203,7 +267,7 @@ func TestDevicesRemoveWritesAndAudits(t *testing.T) {
 		t.Fatalf("got %d %q %q", code, stdout, stderr)
 	}
 	got := rig.saved(t)
-	if len(got.Devices) != 0 || len(got.Removed) != 1 || got.Removed[0] != (config.Removed{Kid: rig.kid, At: tickettest.Now.Unix()}) {
+	if len(got.Devices) != 0 || len(got.Removed) != 1 || got.Removed[0] != (config.Removed{Kid: rig.kid, At: tickettest.Now.Unix() + 30}) {
 		t.Fatalf("saved %+v %+v", got.Devices, got.Removed)
 	}
 	if last := rig.audit.lines[len(rig.audit.lines)-1]; last != `device-remove-local kid="`+rig.kid+`"` {

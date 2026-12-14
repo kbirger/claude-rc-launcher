@@ -27,7 +27,8 @@ func newApp() app {
 		LookupCaller: user.Lookup,
 		Now:          time.Now,
 	}
-	devicesMode := linuxhost.DevicesMode{Paths: paths, Audit: linuxhost.SyslogAudit{}, Geteuid: os.Geteuid, Now: time.Now}
+	devicesMode := linuxhost.DevicesMode{Paths: paths, Audit: linuxhost.SyslogAudit{}, Geteuid: os.Geteuid, Now: time.Now,
+		Save: config.SaveConfig}
 	return app{
 		configPath:   paths.Config,
 		buildRequest: linuxhost.BuildRequest,

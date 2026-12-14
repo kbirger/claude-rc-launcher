@@ -26,6 +26,11 @@ const (
 // removedKeep is how long a Removed entry stays, in seconds. A change is at most this old when it arrives.
 const removedKeep = request.MaxChangeLifetime
 
+// tokenSkew is the clock skew that CheckChange allows for the iat of a token, in seconds (the same number as in package
+// ticket). A change that was approved just before a removal by hand can carry an iat this far after the clock, so the
+// removal by hand records the time with this margin and that change is not newer than it.
+const tokenSkew = 30
+
 var (
 	errNewerChange = errors.New("a newer change of this device was applied")
 	errNoSigner    = errors.New("the node would have no signer")
@@ -38,8 +43,14 @@ var (
 // time. A removal that would leave no signer is refused. Removed entries older than a day are dropped.
 func Apply(cfg config.Config, checked ticket.CheckedChange, now time.Time) (config.Config, Result, error) {
 	kid := checked.Change.Device.Kid
-	if changedAt, known := lastChange(cfg, kid); known && checked.Iat <= changedAt {
+	if IsRepeat(cfg, checked) {
+		return cfg, Already, nil
+	}
+	if changedAt, known := lastChange(cfg, kid); known && !supersedes(checked, changedAt) {
 		return config.Config{}, "", errNewerChange
+	}
+	if err := checkAddKey(checked.Change); err != nil {
+		return config.Config{}, "", err
 	}
 	next := cfg
 	next.Devices, next.Removed = slices.Clone(cfg.Devices), slices.Clone(cfg.Removed)
@@ -53,10 +64,51 @@ func Apply(cfg config.Config, checked ticket.CheckedChange, now time.Time) (conf
 	if err != nil {
 		return config.Config{}, "", err
 	}
-	next.Removed = slices.DeleteFunc(next.Removed, func(removed config.Removed) bool {
+	return dropOldRemoved(next, now), result, nil
+}
+
+// dropOldRemoved drops the Removed entries that are more than removedKeep seconds before now.
+func dropOldRemoved(cfg config.Config, now time.Time) config.Config {
+	cfg.Removed = slices.DeleteFunc(cfg.Removed, func(removed config.Removed) bool {
 		return removed.At < now.Unix()-removedKeep
 	})
-	return next, result, nil
+	return cfg
+}
+
+// supersedes reports whether the change is newer than the last change of its kid. On a tie a removal wins and an add
+// is refused, so a removal is never undone by an add of the same moment.
+func supersedes(checked ticket.CheckedChange, changedAt int64) bool {
+	return checked.Iat > changedAt || checked.Iat == changedAt && checked.Change.Op == request.OpDeviceRemove
+}
+
+// IsRepeat reports whether cfg already holds exactly this change: the same ticket delivered again, for instance after
+// a lost answer. An add repeats when the device has ChangedAt equal to the iat, a removal when the device is gone and
+// its Removed entry has the iat as At. A repeat needs no claim of the number and changes nothing.
+func IsRepeat(cfg config.Config, checked ticket.CheckedChange) bool {
+	kid := checked.Change.Device.Kid
+	device, present := cfg.FindDevice(kid)
+	if checked.Change.Op == request.OpDeviceAdd {
+		return present && device.ChangedAt == checked.Iat
+	}
+	return !present && slices.Contains(cfg.Removed, config.Removed{Kid: kid, At: checked.Iat})
+}
+
+// checkAddKey refuses an add whose key is missing, is not a point of P-256 or does not give the kid, so the refusal
+// comes before the claim and not from the save.
+func checkAddKey(change request.Change) error {
+	if change.Op != request.OpDeviceAdd {
+		return nil
+	}
+	if change.Device.Key == nil {
+		return errNoKey
+	}
+	if err := config.CheckDeviceKey(*change.Device.Key); err != nil {
+		return err
+	}
+	if config.DeviceID(*change.Device.Key) != change.Device.Kid {
+		return errors.New("the kid is not the ID of the key")
+	}
+	return nil
 }
 
 // lastChange returns the time of the newest change of kid that the config remembers: the ChangedAt of the device or
@@ -120,8 +172,11 @@ func Remove(cfg config.Config, kid string, now time.Time) (config.Config, error)
 	}
 	next := cfg
 	next.Devices, next.Removed = slices.Clone(cfg.Devices), slices.Clone(cfg.Removed)
-	next, _, err := removeDevice(next, kid, now.Unix())
-	return next, err
+	next, _, err := removeDevice(next, kid, now.Unix()+tokenSkew)
+	if err != nil {
+		return config.Config{}, err
+	}
+	return dropOldRemoved(next, now), nil
 }
 
 // Signers is what a node reports as its signers.

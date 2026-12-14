@@ -107,7 +107,7 @@ func checkDevices(devices []Device) error {
 			return fmt.Errorf("config: two devices have the kid %s", device.Kid)
 		}
 		seen[device.Kid] = true
-		if err := checkDeviceKey(device.Key); err != nil {
+		if err := CheckDeviceKey(device.Key); err != nil {
 			return fmt.Errorf("config: device %s: %w", device.Kid, err)
 		}
 		if device.Kid != DeviceID(device.Key) {
@@ -117,8 +117,8 @@ func checkDevices(devices []Device) error {
 	return nil
 }
 
-// checkDeviceKey refuses a key that is not a public P-256 point of two 32-byte coordinates.
-func checkDeviceKey(key DeviceKey) error {
+// CheckDeviceKey refuses a key that is not a public P-256 point of two 32-byte coordinates.
+func CheckDeviceKey(key DeviceKey) error {
 	if key.Crv != "P-256" || key.Kty != "EC" {
 		return errors.New("the key is not P-256")
 	}

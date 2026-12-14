@@ -68,12 +68,12 @@ func TestCheckDeviceKeyRefusesBadKeys(t *testing.T) {
 	}
 	for name, key := range cases {
 		t.Run(name, func(t *testing.T) {
-			if err := checkDeviceKey(key); err == nil {
+			if err := CheckDeviceKey(key); err == nil {
 				t.Fatal("want an error")
 			}
 		})
 	}
-	if err := checkDeviceKey(testKey); err != nil {
+	if err := CheckDeviceKey(testKey); err != nil {
 		t.Fatalf("a good key: %v", err)
 	}
 }
