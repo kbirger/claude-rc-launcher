@@ -3,12 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { HOST_ID_RE } from "../../server/src/shared/hostid";
 import { keyFingerprint } from "../../server/src/ssh/agentproto";
-import {
-  CONFIRM_NODES_SUFFIX,
-  HAS_PROVISIONER_KEY_TEXT,
-  NO_PROVISIONER_KEY_TEXT,
-  parseAnswer,
-} from "../../server/src/ssh/provisioner";
+import { CONFIRM_NODES_SUFFIX, HAS_PROVISIONER_KEY_TEXT, parseAnswer } from "../../server/src/ssh/provisioner";
 import type { Flags } from "./args";
 import { ExitError } from "./creds";
 import { HubError } from "./hub";
@@ -16,6 +11,8 @@ import type { HubClient } from "./hub";
 import { isObject } from "./json";
 import { approveMaintenance, asGrant } from "./sshmaintenance";
 import type { MaintenanceGrant } from "./sshmaintenance";
+import { cliUnlockMethod } from "./sshslots";
+import type { SshStatusView, UnlockMethod } from "./sshslots";
 import { ACCOUNT_RE, ADDRESS_RE, DEFAULT_PORT, parseAddFlags, SSH_TARGET_USAGE } from "./sshtargetargs";
 import type { AddRequest } from "./sshtargetargs";
 
@@ -29,7 +26,7 @@ export const SSH_TARGET_UPDATE_USAGE =
   "usage: claude-rc ssh target update <id> --node <id>[,<id>...] [--yes]\n--yes confirms a new list that allows none of the addresses that work now";
 
 export const SSH_TARGET_PROVISIONER_USAGE =
-  "usage: claude-rc ssh target provisioner <id> --identity <file> [--fingerprint <f>] [--no-test]\nInstalls the provisioner key on an external linux, synology or dropbear target, or installs it again (also after the source address of the node local changed). If the hub holds a provisioner key already and the unlock method is a passkey, the command uses that key (the repair path). With a passphrase it replaces the key";
+  "usage: claude-rc ssh target provisioner <id> --identity <file> [--fingerprint <f>] [--no-test]\nInstalls the provisioner key on an external linux, synology or dropbear target, or installs it again (also after the source address of the node local changed). If the hub holds a provisioner key already, the command replaces it";
 
 interface Unlock {
   method: "prf" | "passphrase";
@@ -69,8 +66,6 @@ const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(res
 
 const PASSPHRASE_PROMPT = "Passphrase for the SSH keys: ";
 
-type UnlockMethod = "prf" | "passphrase";
-
 /** The steps of `ssh target add`, one method each. The failure text of a step says whether the draft target exists. */
 class TargetAdd {
   private created = false;
@@ -103,14 +98,14 @@ class TargetAdd {
     const { flags, out } = this.options;
     const method = await this.readUnlockMethod();
     await this.createTarget();
-    await this.makeKey(method);
+    await this.makeKey();
     this.hostKey = await this.pinHostKey();
     await this.installKey();
     const proof = this.proofContext(method);
 
     if (flags.provisioner) {
       const { account, address, port, keyFile } = this.request;
-      const setUp = { ...proof, options: this.options, keyFile, link: this.link, step: this.step, isAdd: true };
+      const setUp = { ...proof, options: this.options, keyFile, step: this.step, isAdd: true };
       await setUpProvisioner(setUp, { address: address ?? "", account, port, hostKey: this.hostKey });
     }
 
@@ -150,10 +145,11 @@ class TargetAdd {
   /** The unlock method is read before anything is made: a hub without SSH access stops the command at once. */
   private async readUnlockMethod(): Promise<UnlockMethod> {
     const status = await this.step("reading the SSH status", () =>
-      this.options.hub.request<{ setUp?: boolean; method?: UnlockMethod }>("GET", `${BASE}/status`),
+      this.options.hub.request<SshStatusView>("GET", `${BASE}/status`),
     );
-    if (!status.setUp || !status.method) throw new ExitError("SSH access is not set up on the hub", 1);
-    return status.method;
+    const method = cliUnlockMethod(status);
+    if (!method) throw new ExitError("SSH access is not set up on the hub", 1);
+    return method;
   }
 
   private async createTarget(): Promise<void> {
@@ -177,22 +173,12 @@ class TargetAdd {
     if (made.keyFile !== undefined) this.options.out(`key file: ~/.ssh/${made.keyFile}`);
   }
 
-  /** The key of the target: the hub makes it with the passphrase, or the owner makes it on the web page. */
-  private async makeKey(method: UnlockMethod): Promise<void> {
-    const { out, hub } = this.options;
-
-    if (method === "passphrase") {
-      const unlock = await this.readUnlock();
-      const made = await this.step("creating the key", () =>
-        hub.request<{ fingerprint: string }>("POST", `${this.target}/key`, { unlock }),
-      );
-      out(`key created (${made.fingerprint})`);
-      return;
-    }
-
-    out(`open ${this.link} to unlock with your passkey`);
-    const view = await this.step("waiting for the key", () => this.waitFor("the key", (item) => !!item.keyFingerprint));
-    out(`key created (${view.keyFingerprint ?? ""})`);
+  /** The key of the target. The hub seals it to the vault, so it needs no unlock. */
+  private async makeKey(): Promise<void> {
+    const made = await this.step("creating the key", () =>
+      this.options.hub.request<{ fingerprint: string }>("POST", `${this.target}/key`),
+    );
+    this.options.out(`key created (${made.fingerprint})`);
   }
 
   /** Pins the host key of the target and returns its line. */
@@ -383,8 +369,6 @@ interface ProofContext {
 interface SetUpContext extends ProofContext {
   options: Pick<SshTargetAddOptions, "runLocal">;
   keyFile: string;
-  /** The link to the page of the target on the hub. */
-  link: string;
   step: StepRunner;
   /** True in `add`: a failure there also means that the test did not run. */
   isAdd: boolean;
@@ -402,24 +386,20 @@ function repairText(id: string): string {
 
 const PROVISIONER_KEY_REPLACED = "the target has a provisioner key already: it is replaced";
 
-/** Posts the provisioner key. The hub checks the passphrase before it answers 409, so a 409 means that the passphrase is right. */
-async function postProvisionerKey(
-  ctx: SetUpContext,
-  target: string,
-  body: { unlock: Unlock },
-): Promise<{ fingerprint: string }> {
+/** Posts the provisioner key. It needs no unlock: the hub seals it to the vault. */
+async function postProvisionerKey(ctx: SetUpContext, target: string): Promise<{ fingerprint: string }> {
   const { hub, out } = ctx;
   const repair = repairText(ctx.id);
 
   try {
-    return await hub.request<{ fingerprint: string }>("POST", `${target}/provisioner-key`, body);
+    return await hub.request<{ fingerprint: string }>("POST", `${target}/provisioner-key`);
   } catch (error) {
     if (!(error instanceof HubError) || error.status !== 409 || error.message !== HAS_PROVISIONER_KEY_TEXT) throw error;
     out(PROVISIONER_KEY_REPLACED);
     await hub.request("DELETE", `${target}/provisioner-key`);
 
     try {
-      return await hub.request<{ fingerprint: string }>("POST", `${target}/provisioner-key`, body);
+      return await hub.request<{ fingerprint: string }>("POST", `${target}/provisioner-key`);
     } catch (again) {
       throw new Error(
         `${messageOf(again)}. The old provisioner key was removed from the hub and no new key was made. To make one, ${repair}`,
@@ -428,50 +408,10 @@ async function postProvisionerKey(
   }
 }
 
-/** With a passphrase the hub makes the provisioner key here. A key that exists already is replaced. */
+/** The hub makes the provisioner key here. A key that exists already is replaced. */
 async function createProvisionerKey(ctx: SetUpContext, target: string): Promise<void> {
-  const typed = await ctx.step("reading the passphrase", () => ctx.readSecret("Passphrase for the SSH keys: "));
-  if (!typed) throw new ExitError("reading the passphrase failed: no passphrase", 1);
-  const made = await ctx.step("creating the provisioner key", () =>
-    postProvisionerKey(ctx, target, { unlock: unlockOf(typed) }),
-  );
+  const made = await ctx.step("creating the provisioner key", () => postProvisionerKey(ctx, target));
   ctx.out(`provisioner key created (${made.fingerprint})`);
-}
-
-/** The install script, or `undefined` while the key does not exist: its route answers 409 until then. */
-async function readInstallScript(hub: HubClient, target: string): Promise<Script | undefined> {
-  try {
-    return await hub.request<Script>("GET", `${target}/provisioner-install`);
-  } catch (error) {
-    if (error instanceof HubError && error.status === 409 && error.message === NO_PROVISIONER_KEY_TEXT)
-      return undefined;
-    throw error;
-  }
-}
-
-/** With a passkey the owner makes the provisioner key on the web page. This waits for it, and returns the install script. */
-async function waitForProvisionerKey(ctx: SetUpContext, target: string): Promise<Script> {
-  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  let first = true;
-
-  const script = await ctx.step("waiting for the provisioner key", async () => {
-    for (let waited = 0; waited <= POLL_LIMIT_MS; waited += POLL_MS) {
-      const found = await readInstallScript(ctx.hub, target);
-
-      if (found) {
-        if (first) ctx.out("the hub holds a provisioner key already: it is used");
-        return found;
-      }
-
-      if (first) ctx.out(`open ${ctx.link}&provisioner=1 to make the provisioner key with your passkey`);
-      first = false;
-      await sleep(POLL_MS);
-    }
-
-    throw new Error("the provisioner key was not made in 10 minutes");
-  });
-  ctx.out("provisioner key created");
-  return script;
 }
 
 /** Runs the install script on the target through ssh, and returns the path of the script and the info lines. */
@@ -496,10 +436,9 @@ async function runProvisionerScript(
 }
 
 /**
- * The provisioner key and its install on the target, with the key of the owner. The key comes first: with a passphrase
- * the hub makes it here, with a passkey the owner makes it on the web page and this command waits for it. A key that
- * exists already is replaced (a passphrase) or used (a passkey: the repair path, kept on purpose, because a passkey
- * cannot make a second key here without the browser). The install script comes from the hub. Its answer
+ * The provisioner key and its install on the target, with the key of the owner. The key comes first: the hub makes it
+ * and seals it to the vault, so it needs no unlock. A key that exists already is replaced. The install script comes
+ * from the hub. Its answer
  * holds the path of the script, which goes back to the hub. The key of the owner never goes to the hub.
  */
 async function setUpProvisioner(
@@ -522,14 +461,10 @@ async function setUpProvisioner(
     }
   };
 
-  let script: Script | undefined;
-
-  if (ctx.method === "passphrase") await createProvisionerKey(ctx, target);
-  else script = await waitForProvisionerKey(ctx, target);
-
-  const toRun =
-    script ??
-    (await guarded("reading the install script", () => hub.request<Script>("GET", `${target}/provisioner-install`)));
+  await createProvisionerKey(ctx, target);
+  const toRun = await guarded("reading the install script", () =>
+    hub.request<Script>("GET", `${target}/provisioner-install`),
+  );
   const installed = await guarded("installing the provisioner", () => runProvisionerScript(ctx, target, toRun, where));
   await guarded("storing the provisioner", () =>
     hub.request("POST", `${target}/provisioner-installed`, { script: installed.path }),
@@ -630,10 +565,9 @@ export async function sshTargetProvisioner(options: SshTargetAddOptions): Promis
     }
   };
 
-  const status = await step("reading the SSH status", () =>
-    hub.request<{ setUp?: boolean; method?: "prf" | "passphrase" }>("GET", `${BASE}/status`),
-  );
-  if (!status.setUp || !status.method) throw new ExitError("SSH access is not set up on the hub", 1);
+  const status = await step("reading the SSH status", () => hub.request<SshStatusView>("GET", `${BASE}/status`));
+  const method = cliUnlockMethod(status);
+  if (!method) throw new ExitError("SSH access is not set up on the hub", 1);
   const view = await step("reading the target", () => hub.request<ProvisionerView>("GET", target));
   const where = checkProvisionerTarget(id, view);
   checkPinnedFingerprint(where.hostKey, flags.fingerprint);
@@ -642,13 +576,12 @@ export async function sshTargetProvisioner(options: SshTargetAddOptions): Promis
     id,
     hub,
     hubUrl: options.hubUrl,
-    method: status.method,
+    method,
     readSecret: options.readSecret,
     out,
     sleep: options.sleep,
   };
-  const link = `${options.hubUrl.replace(/\/+$/, "")}/settings/ssh?target=${encodeURIComponent(id)}`;
-  await setUpProvisioner({ ...proof, options, keyFile, link, step, isAdd: false }, where);
+  await setUpProvisioner({ ...proof, options, keyFile, step, isAdd: false }, where);
   if (flags["no-test"]) return;
   await proveProvisioner(proof);
 }
@@ -697,8 +630,7 @@ function parseUpdateNodes(id: string, flags: Flags): string[] {
 /** The unlock method is read before the change, so a failure there leaves nothing waiting on the hub. Only a 202 needs it. */
 async function readUpdateMethod(hub: HubClient): Promise<UnlockMethod | undefined> {
   try {
-    const status = await hub.request<{ method?: UnlockMethod }>("GET", `${BASE}/status`);
-    return status.method === "prf" || status.method === "passphrase" ? status.method : undefined;
+    return cliUnlockMethod(await hub.request<SshStatusView>("GET", `${BASE}/status`));
   } catch (error) {
     throw new ExitError(`reading the SSH status failed: ${messageOf(error)}`, 1);
   }

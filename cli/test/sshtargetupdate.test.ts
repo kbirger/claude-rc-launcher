@@ -22,7 +22,7 @@ function rig(reply: unknown, extra: Record<string, () => unknown> = {}, secrets:
     request: (method: string, requestPath: string, body?: unknown) => {
       calls.push({ method, path: requestPath, body });
       if (method === "GET" && requestPath.endsWith("/status") && !(`GET ${requestPath}` in extra))
-        return Promise.resolve({ method: "passphrase" });
+        return Promise.resolve({ setUp: true, method: "passphrase" });
       const extraHandler = extra[`${method} ${requestPath}`] as (() => unknown) | undefined;
 
       if (extraHandler) {
@@ -142,7 +142,10 @@ const STATUS = "GET /cli/api/ssh/status";
 
 describe("sshTargetUpdate with a provisioner", () => {
   test("a 202 asks for the passphrase, approves and prints the result", async () => {
-    const rg = rig({ maintenance: GRANT }, { [STATUS]: () => ({ method: "passphrase" }), [APPROVE]: () => DONE });
+    const rg = rig(
+      { maintenance: GRANT },
+      { [STATUS]: () => ({ setUp: true, method: "passphrase" }), [APPROVE]: () => DONE },
+    );
     await rg.run({ node: "pi" });
     const approve = rg.calls.find((call) => `${call.method} ${call.path}` === APPROVE);
     expect(approve?.body).toEqual({
@@ -157,7 +160,10 @@ describe("sshTargetUpdate with a provisioner", () => {
 
   test("an approved change of a dropbear target says that the key line stays the same", async () => {
     const done = { ...DONE, target: { id: "nas", nodes: ["pi"], systemType: "dropbear" } };
-    const rg = rig({ maintenance: GRANT }, { [STATUS]: () => ({ method: "passphrase" }), [APPROVE]: () => done });
+    const rg = rig(
+      { maintenance: GRANT },
+      { [STATUS]: () => ({ setUp: true, method: "passphrase" }), [APPROVE]: () => done },
+    );
     await rg.run({ node: "pi" });
     expect(rg.out.at(-1)).toBe(
       "the key line on the router stays the same, because Dropbear does not limit a key by address",
@@ -170,7 +176,7 @@ describe("sshTargetUpdate with a provisioner", () => {
     const rg = rig(
       { maintenance: GRANT },
       {
-        [STATUS]: () => ({ method: "prf" }),
+        [STATUS]: () => ({ setUp: true, method: "prf" }),
         "GET /cli/api/ssh/grants": () => {
           polls += 1;
           return [polls < 3 ? { ...GRANT, state: "active" } : DONE];
@@ -189,7 +195,7 @@ describe("sshTargetUpdate with a provisioner", () => {
     const rg = rig(
       { maintenance: GRANT },
       {
-        [STATUS]: () => ({ method: "prf" }),
+        [STATUS]: () => ({ setUp: true, method: "prf" }),
         "GET /cli/api/ssh/grants": () => {
           polls += 1;
           return [polls < 2 ? { ...GRANT, state: "active" } : { ...DONE, target: undefined }];
@@ -215,7 +221,10 @@ describe("sshTargetUpdate with a provisioner", () => {
   });
 
   test("--yes sends confirm true", async () => {
-    const rg = rig({ maintenance: GRANT }, { [STATUS]: () => ({ method: "passphrase" }), [APPROVE]: () => DONE });
+    const rg = rig(
+      { maintenance: GRANT },
+      { [STATUS]: () => ({ setUp: true, method: "passphrase" }), [APPROVE]: () => DONE },
+    );
     await rg.run({ node: "pi", yes: true });
     expect(rg.calls.find((call) => call.method === "PATCH")?.body).toEqual({ nodes: ["pi"], confirm: true });
   });
@@ -230,7 +239,7 @@ describe("sshTargetUpdate with a provisioner", () => {
     const rg = rig(
       { maintenance: GRANT },
       {
-        [STATUS]: () => ({ method: "passphrase" }),
+        [STATUS]: () => ({ setUp: true, method: "passphrase" }),
         [APPROVE]: () => {
           throw new HubError(
             "the key line on the machine was not updated, so the node list is as it was: ssh exited with 255",
@@ -254,7 +263,7 @@ describe("sshTargetUpdate with a provisioner", () => {
     };
     const rg = rig(
       { maintenance: GRANT },
-      { [STATUS]: () => ({ method: "prf" }), "GET /cli/api/ssh/grants": () => [failed] },
+      { [STATUS]: () => ({ setUp: true, method: "prf" }), "GET /cli/api/ssh/grants": () => [failed] },
     );
     const error = await rejection(rg.run({ node: "pi" }));
     expect(exitCode(error)).toBe(1);
@@ -265,7 +274,7 @@ describe("sshTargetUpdate with a provisioner", () => {
     const denied = { ...GRANT, state: "ended", endReason: "denied" };
     const rg = rig(
       { maintenance: GRANT },
-      { [STATUS]: () => ({ method: "prf" }), "GET /cli/api/ssh/grants": () => [denied] },
+      { [STATUS]: () => ({ setUp: true, method: "prf" }), "GET /cli/api/ssh/grants": () => [denied] },
     );
     const error = await rejection(rg.run({ node: "pi" }));
     expect(exitCode(error)).toBe(1);

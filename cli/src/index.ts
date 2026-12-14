@@ -71,6 +71,7 @@ Commands:
                                      (not dropbear: its line has no address limit and stays the same)
   ssh target provisioner <id> --identity <file> [--fingerprint f] [--no-test]
                                      install the provisioner key on an external target, or install it again
+  ssh slots                          list the unlock methods (passkeys and passphrase) of the SSH keys
   node update [--binary file] [--release tag]
                                      update this node's server binary and restart it
   node config --listen <addr> [--names <a,b>] [--port n] [--name n] [--roots /a,/b] [--output file|-] [--force]

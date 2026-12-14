@@ -28,7 +28,7 @@ function rig(routes: Record<string, () => unknown>) {
   const out: string[] = [];
 
   const base: Partial<Record<string, () => unknown>> = {
-    [STATUS]: () => ({ method: "passphrase" }),
+    [STATUS]: () => ({ setUp: true, method: "passphrase" }),
     ...routes,
   };
 
