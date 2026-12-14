@@ -127,6 +127,15 @@ The question is where a node learns which devices can approve.
 11. **Several signers at setup.** `--device-key` (with its fingerprint) can repeat, next to the authentik flags, so one
     install pins every current device in one step.
 
+12. **A newer change of a device wins, in any order of delivery (my call, proposed 2026-12-14).** The hub queues
+    changes and can deliver them in any order. Without a rule, a changed hub could hold an add and a later removal of
+    the same key for an offline node, then deliver the removal first (answer `already`) and the add after it, so the
+    removed phone comes back. So each change carries the time it was made (its `iat`), and the node keeps, for each
+    `kid`, the time of the newest change it applied, removals included, in `elevate.json` (`changedAt` on a device, and a
+    short list of removed `kid`s with their time, kept for 24 hours after the removal). The node refuses a change of a
+    `kid` that is not newer than what it already has. Re-adding a removed phone later works, because the new add is
+    newer.
+
 ## What each setup can do (accepted by the owner, 2026-12-14)
 
 | | No OIDC, no app | No OIDC, app | Generic OIDC, no app | authentik, no app |
