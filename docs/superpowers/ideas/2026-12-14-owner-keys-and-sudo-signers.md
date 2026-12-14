@@ -1,6 +1,6 @@
 # Owner keys and sudo signers: ideas
 
-Date: 2026-12-14. Status: brainstorming. Nothing here is decided or built. The lines marked "Tentative" are where the discussion with the owner stands.
+Date: 2026-12-14. Status: brainstorming. Nothing here is built. Only the hold-back gap has a decision. The lines marked "Tentative" are where the discussion with the owner stands.
 
 This doc collects the discussion about phase 3 of [the native app idea](2026-12-12-native-mobile-app.md#suggested-order): a sudo ticket that a device key signs, next to the authentik ticket. Phase 2 (more than one SSH unlock, a vault key) is merged as #209.
 
@@ -86,7 +86,9 @@ Remaining points: a party that can block the node's traffic to GitHub keeps an o
 
 Tentative: dropped. It adds GitHub as one more source of trust with its own rules, and it helps only sudo. That works against the goal of one consistent surface.
 
-## The hold-back gap (tentative: accepted)
+## The hold-back gap (decided 2026-12-14: known behavior)
+
+The owner decided on 2026-12-14 to document this gap as known behavior and not to address it for now. This includes the false "removed" report below. The user docs must state it, and must tell the owner to remove a lost signer on the node itself with the CLI when the hub may be compromised.
 
 With hub-carried changes, a changed hub can keep a removal away from a node. The removed signer then stays trusted on that node.
 
@@ -94,7 +96,7 @@ Notifying each node directly would close the gap, but it needs every node on the
 
 The gap matters only in a narrow case: a signer that the nodes already trusted is compromised, the owner knows it and removes it, and the hub is compromised too. It needs two compromises at once. A lost phone still needs its own lock and biometrics to sign. If the owner knows about both compromises, the owner removes the signer on the node itself with the CLI.
 
-One weak point in "the owner knows": the node reports its list through the hub, so a changed hub can also show "removed" in the web UI. An idea to close this: each node signs its report with a node key that the owner's devices pin, so the hub cannot fake the result. Not discussed yet.
+One weak point in "the owner knows": the node reports its list through the hub, so a changed hub can also show "removed" in the web UI. An idea to close this: each node signs its report with a node key that the owner's devices pin, so the hub cannot fake the result. Not planned: the owner chose to leave the gap as known behavior.
 
 ## Making authentik optional for sudo
 
@@ -112,5 +114,4 @@ Order: an old helper refuses an `elevate.json` without the authentik fields, so 
 
 - Is the two-layer model (identity and owner keys) the frame for phase 3 and later phases?
 - Does an approval signed by the app replace authentik for the owner's own use, or is it an extra for hubs without authentik? The current suggestion is to keep both.
-- Is the signed node report (see the hold-back gap) worth building?
 - How long does a change ticket live, and what does the web UI show for a node that never confirms?
