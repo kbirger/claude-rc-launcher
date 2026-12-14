@@ -199,7 +199,8 @@ avoids. The app on top of generic OIDC or authentik adds device tickets and nati
 
 - `claude-rc-launcher elevate install`: `--device-key <file>` (a JWK file) with `--device-fingerprint <hex>` or
   `--interactive`, `--device-name`, and `--device-approver` (default: the only approver). The authentik flags become
-  optional when a device is given.
+  optional when a device is given. The device flags repeat as a group (decision 11): the nth `--device-fingerprint`,
+  `--device-name` and `--device-approver` belong to the nth `--device-key` (my call).
 - `claude-rc node setup --sudo` and `install-binary.sh --sudo`: `--sudo-device-key`, `--sudo-device-fingerprint`,
   `--sudo-device-name`. `install.ps1 -Sudo`: `-SudoDeviceKey`, `-SudoDeviceFingerprint`, `-SudoDeviceName`.
 
