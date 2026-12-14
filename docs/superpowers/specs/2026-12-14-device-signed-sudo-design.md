@@ -250,5 +250,11 @@ exists. It is not a release asset, and the docs say that a key in a file gives n
 
 ## Open questions
 
-- A node with only devices whose every phone is lost has no signer left. The repair is the install step again, as
-  root. Is that enough, or should the spec keep authentik as a required second signer on such nodes?
+- None at the moment, apart from the token life question below while it is open.
+
+## Settled after the builder check
+
+- **Device-only nodes are allowed.** The accepted setup table has sudo by device tickets in "No OIDC, app", so a node
+  can have devices and no authentik fields. authentik is not a required second signer. If every phone of such a node
+  is lost, the node has no signer that can approve. The repair is the install step again, as root, with the new
+  phone's key. The docs say so, next to the removal limit of decision 8.
