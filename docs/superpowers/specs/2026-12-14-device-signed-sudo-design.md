@@ -97,6 +97,16 @@ The question is where a node learns which devices can approve.
 7. **A device change lives up to 24 hours.** Offline nodes get it when they come back. A sudo ticket keeps its 5
    minutes. Both use the same used-number store, which keeps a number until it expires.
 
+   authentik's ID token expires after 5 minutes (`access_token_validity: "minutes=5"` in
+   `server/src/authentik/sudo.ts`), and check 4 refuses a token 30 seconds after its `exp`. So for a version 3 request
+   only, the helper skips check 4 and checks instead that the token `iat` is at most 24 hours ago (with the same 30
+   seconds of skew) and that the request `exp` is in the future and at most 24 hours after `iat` (owner decision,
+   2026-12-14, option a). authentik's blueprint already refuses a version 3 request with an `exp` over 24 hours, so
+   authentik signs the window itself. Sudo tickets (versions 1 and 2) keep every current check. A copy of the token can
+   only deliver the same approved change, and each node applies it once. The other options were to raise the token
+   life of the sudo application to 24 hours (a live authentik change on every hub), or to let authentik-approved
+   changes reach only online nodes.
+
 8. **Removal is honest about its limit (owner decision, 2026-12-14: known behavior, not addressed).** A removal
    travels through the hub like an add, so a changed hub can hold it back from a node. The node reports its list
    through the hub too, so a changed hub can also show the removal as applied. Nothing that the hub carries can fully
@@ -224,12 +234,15 @@ exists. It is not a release asset, and the docs say that a key in a file gives n
 ## Docs
 
 - `docs/sudo-approval.md`: signers, device tickets, the device change flow, the removal limit, and the diagrams.
-- `docs/security.md`: who the node trusts, what the hub can and cannot do (carry, delay, hold back a removal), the
+- `docs/security.md`: who the node trusts, the 24-hour token rule of version 3 (decision 7), what the hub can and cannot do (carry, delay, hold back a removal), the
   software signer warning.
 - `docs/install.md`, `docs/cli.md`: the new flags. `docs/api.md`: the new routes.
 
 ## Tests
 
+- Go, token life of decision 7: an authentik-approved version 3 change applied 6 hours after its token `exp` passes;
+  one whose `iat` is over 24 hours ago, or whose request `exp` is past or over 24 hours after `iat`, is refused; a
+  version 1 or 2 ticket after its token `exp` is still refused.
 - Go: a device ticket that passes; a wrong `kid`, a wrong `aud`, a `sub` that is not the device's approver, an
   authentik-issued token that names a device `kid`, a device ticket on a node with no devices, an expired one. Version
   3: canonical form vectors, a node not in the list, `exp` over 24 hours, an add of an existing key (`already`), a
@@ -250,7 +263,7 @@ exists. It is not a release asset, and the docs say that a key in a file gives n
 
 ## Open questions
 
-- None at the moment, apart from the token life question below while it is open.
+- None at the moment.
 
 ## Settled after the builder check
 
