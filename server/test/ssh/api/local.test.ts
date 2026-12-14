@@ -28,6 +28,7 @@ const user = { sub: "u1", name: "Ann", username: "kir", role: "admin" as const }
 
 /** The fields of an answer body that these tests read. */
 interface Answer {
+  id?: string;
   state?: string;
   nodes?: unknown;
   host?: string;
@@ -180,13 +181,20 @@ async function saveReadyTarget(file: string): Promise<void> {
 /** The grants that the hub lists. */
 const grantsOf = async (hub: Booted) => JSON.parse((await hub.request("GET", "/grants")).text) as Grant[];
 
+/** Sets SSH up with one passphrase slot that `unlock` opens. */
+async function setUp(hub: Booted) {
+  const begun = await hub.call("POST", "/unlock/slots/begin", { type: "passphrase", name: "test" });
+  expect(begun.status).toBe(200);
+  expect((await hub.call("POST", "/setup", { id: begun.body.id, secret: unlock.secret })).status).toBe(200);
+}
+
 /** Sets SSH up and gives the ready target `nas` (see `boot`) its key. */
 async function prepare(hub: Booted) {
   const { call } = hub;
-  expect((await call("POST", "/setup", { method: "passphrase" })).status).toBe(200);
+  await setUp(hub);
   expect((await call("PUT", "/nodes/local", { enabled: true, sourceAddress: "10.9.9.9" })).status).toBe(200);
   expect((await call("GET", "/targets/nas")).body.state).toBe("ready");
-  expect((await call("POST", "/targets/nas/key", { unlock })).status).toBe(200);
+  expect((await call("POST", "/targets/nas/key")).status).toBe(200);
 }
 
 /** Sends lines to a control socket and returns the first answer. It answers when the request settles. */
@@ -378,7 +386,7 @@ describe("SSH for the hub-local host", () => {
   test("PUT /ssh/nodes/local is accepted and pushes the targets to the local broker", async () => {
     const hub = await boot({ readyTarget: true });
     await until(() => existsSync(hub.controlSocket), "control socket");
-    expect((await hub.call("POST", "/setup", { method: "passphrase" })).status).toBe(200);
+    await setUp(hub);
     const put = await hub.call("PUT", "/nodes/local", { enabled: true, sourceAddress: "10.9.9.9" });
     expect(put.status).toBe(200);
     expect(put.body).toEqual({
@@ -397,7 +405,7 @@ describe("SSH for the hub-local host", () => {
 
   test("a target can list local in nodes", async () => {
     const hub = await boot();
-    expect((await hub.call("POST", "/setup", { method: "passphrase" })).status).toBe(200);
+    await setUp(hub);
     const added = await hub.call("POST", "/targets", {
       id: "web",
       account: "deploy",

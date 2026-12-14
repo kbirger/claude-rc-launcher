@@ -19,20 +19,21 @@ import type { SystemType, Target, TargetState, TargetStore } from "../TargetStor
 import { GrantError } from "./GrantStore";
 import type { Grant, GrantStore, Maintenance } from "./GrantStore";
 import { NodeError } from "./NodeError";
-import type { KeySlot, SshKeyStore, UnlockSecret } from "./SshKeyStore";
+import type { SshKeys } from "./SshKeys";
+import type { UnlockSecret } from "./SshKeyStore";
 import { errorKind } from "./SshService";
 import type { MaintenanceCommit, SshService } from "./SshService";
+import type { KeySlot } from "./storekeys";
 import type { TargetLocks } from "./TargetLocks";
 
 const DEFAULT_PORT = 22;
-/** A passphrase that is set (not typed to unlock) needs at least this many characters (code points). */
-export const MIN_PASSPHRASE = 12;
+export { MIN_PASSPHRASE } from "./SshUnlockService";
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export interface SshTargetServiceDeps {
   service: SshService;
-  keys: SshKeyStore;
+  keys: SshKeys;
   targets: TargetStore;
   grants: GrantStore;
   locks: TargetLocks;
@@ -157,22 +158,6 @@ export class SshTargetService {
     return target.managedHost === undefined && hasProvisioner(target) && this.hasKey(target.id, "provisioner");
   }
 
-  /**
-   * A passphrase is shared by all keys, so a typo would seal a key under a passphrase that no one knows: check it
-   * against a key that is open (any target, any slot). Without one, only the length is checked. A passkey makes
-   * another secret for each salt, so there is nothing to check against.
-   */
-  async checkUnlock(unlock: UnlockSecret): Promise<void> {
-    if (unlock.method !== "passphrase") return;
-    const other = this.deps.targets
-      .list()
-      .flatMap((item) => (["main", "provisioner"] as const).map((slot) => ({ id: item.id, slot })))
-      .find((item) => this.hasOpenKey(item.id, item.slot));
-
-    if (other) (await this.deps.keys.open(other.id, unlock, other.slot)).destroy();
-    else needLongPassphrase(unlock);
-  }
-
   /** The state of SSH access for `GET /status`. */
   status() {
     const { keys, targets } = this.deps;
@@ -186,25 +171,13 @@ export class SshTargetService {
       setUp: keys.isSetUp(),
       ...(method ? { method } : {}),
       ...(credentialId ? { credentialId } : {}),
+      vaultVersion: keys.version(),
+      slots: keys.slots(),
       pendingRewrap: keys.pendingRewraps(),
       pendingProvisionerRewrap: keys.pendingRewraps("provisioner"),
       hasKeys: targets.list().some((item) => this.hasOpenKey(item.id)),
       nodes,
     };
-  }
-
-  /** Starts a recovery. A recovery follows a lost or stolen unlock: a grant that it approved must not outlive it. */
-  async beginRecovery(
-    input: { code: string; method: "prf" | "passphrase"; credentialId?: string },
-    by: string,
-  ): Promise<{ targets: string[] }> {
-    const { keys, grants } = this.deps;
-    const { targets: pending } = await keys.beginRecovery(input);
-    grants.endWhere((grant) => grant.state === "active", "revoked");
-    this.deps.audit(
-      `audit ssh recovery user=${logToken(by)} method=${input.method} targets=${pending.length} provisioner=${keys.pendingRewraps("provisioner").length}`,
-    );
-    return { targets: pending };
   }
 
   /** Sets the SSH access of a node and tells it. */
@@ -377,26 +350,8 @@ export class SshTargetService {
     };
   }
 
-  /** Seals a key again after a recovery. */
-  async rewrap(
-    target: Target,
-    { code, unlock }: { code: string; unlock: UnlockSecret },
-    slot: KeySlot,
-    by: string,
-  ): Promise<void> {
-    if (!this.deps.keys.pendingRewraps(slot).includes(target.id))
-      throw new TargetError(409, "this target does not need a re-wrap");
-    // A typed passphrase is checked against a key that is open already, so a typo cannot seal this key under it.
-    // The re-wrap itself is safe against a retire: it fails when the key is gone, and writes nothing then.
-    await this.checkUnlock(unlock);
-    await this.deps.keys.rewrapWithRecovery(target.id, code, unlock, slot);
-    this.deps.audit(
-      `audit ssh rewrap user=${logToken(by)} target=${logToken(target.id)}${slot === "main" ? "" : ` key=${slot}`}`,
-    );
-  }
-
   /** Makes the main key. */
-  async createKey(id: string, unlock: UnlockSecret) {
+  async createKey(id: string) {
     // The lock keeps a retire from deleting the target between the checks and the write of the key. The target is read
     // again under the lock: a retire can run while the body arrives.
     return this.deps.locks.run("edit", id, async () => {
@@ -406,8 +361,7 @@ export class SshTargetService {
       if (sources.length === 0)
         throw new TargetError(409, "no node of this target has access enabled with a source address");
 
-      await this.checkUnlock(unlock);
-      const made = await this.deps.keys.create(target.id, unlock);
+      const made = await this.deps.keys.create(target.id);
       await this.deps.targets.setKeyFingerprint(target.id, made.fingerprint);
       return {
         publicLine: made.publicLine,
@@ -419,17 +373,14 @@ export class SshTargetService {
   }
 
   /** Makes the provisioner key. `target` is the target as it was before the body was read. */
-  async createProvisionerKey(target: Target, unlock: UnlockSecret): Promise<KeyMade> {
+  async createProvisionerKey(target: Target): Promise<KeyMade> {
     needProvisionerTarget(target);
 
     return this.deps.locks.run("edit", target.id, async () => {
       // A retire can run while the body arrives: read the target again under the lock.
       needProvisionerTarget(this.need(target.id));
-      // The unlock is checked first: a 409 must never hide a wrong passphrase, because the CLI replaces a key that
-      // exists, and a replace with a typo would remove the working key.
-      await this.checkUnlock(unlock);
       if (this.hasKey(target.id, "provisioner")) throw new TargetError(409, HAS_PROVISIONER_KEY_TEXT);
-      const made = await this.deps.keys.create(target.id, unlock, "provisioner");
+      const made = await this.deps.keys.create(target.id, "provisioner");
       return { publicLine: made.publicLine, fingerprint: made.fingerprint };
     });
   }
@@ -439,7 +390,7 @@ export class SshTargetService {
     await this.deps.locks.run("edit", target.id, async () => {
       if (!this.hasKey(target.id, "provisioner") && !hasProvisioner(target))
         throw new TargetError(404, NO_PROVISIONER_KEY_TEXT);
-      await this.deps.keys.removeSlot(target.id, "provisioner");
+      await this.deps.keys.removeKey(target.id, "provisioner");
       await this.deps.targets.setProvisioner(target.id, undefined);
       this.deps.audit(`audit ssh target=${logToken(target.id)} provisioner key removed user=${logToken(by)}`);
     });
@@ -785,15 +736,6 @@ function uninstallRemoval(target: Target, grant: Grant, failure: { error: unknow
     line: "failed",
     detail: `${why}. The key lines stay on the machine: remove the lines that end with claude-rc:${target.id} and claude-rc-provisioner:${target.id}`,
   };
-}
-
-/** A passphrase that is set (not typed to unlock) needs at least MIN_PASSPHRASE characters. The text is never echoed. */
-function needLongPassphrase(unlock: UnlockSecret): void {
-  if (unlock.method !== "passphrase") return;
-  // The decoder drops a leading byte order mark (U+FEFF), so it is not counted. The web counts the same way.
-  let count = 0;
-  for (const _point of new TextDecoder().decode(unlock.secret)) count++;
-  if (count < MIN_PASSPHRASE) throw new TargetError(400, `the passphrase needs at least ${MIN_PASSPHRASE} characters`);
 }
 
 /**

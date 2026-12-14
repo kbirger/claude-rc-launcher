@@ -1,5 +1,5 @@
-import type { MiddlewareHandler } from "hono";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import type { MiddlewareHandler } from "hono";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config, HostConfig } from "../../../src/config/parse";
 import { sshService } from "../../../src/dependency-injection/ssh";
@@ -8,8 +8,10 @@ import { HostRegistry } from "../../../src/hosts/HostRegistry";
 import { requiredRole } from "../../../src/roles";
 import { MANAGED_KEY_FILE } from "../../../src/ssh/constants";
 import { GrantStore } from "../../../src/ssh/hub/GrantStore";
+import { SshKeys } from "../../../src/ssh/hub/SshKeys";
 import { SshKeyStore } from "../../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../../src/ssh/hub/SshService";
+import { SshVaultStore } from "../../../src/ssh/hub/SshVaultStore";
 import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { installNotes, TargetStore } from "../../../src/ssh/TargetStore";
 import { noMaintenanceSsh } from "../../fakemachine";
@@ -17,6 +19,7 @@ import { fakeTimers } from "../../faketimers";
 import { defined } from "../../support";
 import { testHubApp } from "../../wiring";
 import { fakeRunner } from "../hub/fakerunner";
+import { memoryKeys, setUpVault } from "../vaultkeys";
 
 const cfg = {
   mode: "hub",
@@ -39,6 +42,7 @@ const SECRET = Buffer.from("correct horse").toString("base64url");
 const WRONG = Buffer.from("wrong").toString("base64url");
 const unlock = { method: "passphrase", secret: SECRET };
 const wrongUnlock = { method: "passphrase", secret: WRONG };
+const PASSKEY = { method: "prf", secret: Buffer.alloc(32, 4).toString("base64url"), credentialId: "c1" };
 const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyHostKeyHostKeyHostKeyHostKeyHostKeyHost";
 
 /** A strategy that takes the role from the header `x-role`. */
@@ -125,6 +129,15 @@ const hostConfig = (id: string, address: string): HostConfig => ({
 /** A string field of a body. */
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
+/** A call to the API, as `setup` makes it. */
+type ApiCall = (method: string, path: string, role?: string, body?: unknown) => Promise<{ status: number; body: Body }>;
+
+/** Begins a slot and gives the body that finishes it, with `extra` added. */
+async function newSlot(call: ApiCall, type = "passphrase", secret = SECRET, extra: Record<string, unknown> = {}) {
+  const begun = await call("POST", "/unlock/slots/begin", "admin", { type, name: type });
+  return { id: str(begun.body.id), secret, ...extra };
+}
+
 const flush = async () => {
   for (let round = 0; round < 6; round++) await new Promise((resolve) => setImmediate(resolve));
 };
@@ -139,6 +152,10 @@ afterEach(() => {
 
 interface SetupOptions {
   setUp?: boolean;
+  /** The first slot: the passphrase `SECRET` by default, or the passkey `PASSKEY`. */
+  firstSlot?: "passphrase" | "passkey";
+  /** Keys made by the test, used as they are. */
+  keys?: SshKeys;
   replies?: Record<string, { status: number; body?: unknown } | Error>;
   replies2?: Record<string, { status: number; body?: unknown } | Error>;
   /** The hub host `local` with SSH wiring, a fake ssh runner and the replies of `local`. For the provisioner. */
@@ -165,6 +182,18 @@ const localSshDeps = (
       }
     : {};
 
+/** The keys of `setup`: the keys of the test, or keys in memory with the first slot of `options`. */
+async function setupKeys(options: SetupOptions): Promise<{ keys: SshKeys; recovery: { code: string } }> {
+  if (options.keys) return { keys: options.keys, recovery: { code: "" } };
+  const keys = memoryKeys();
+  if (options.setUp === false) return { keys, recovery: { code: "" } };
+  const first =
+    options.firstSlot === "passkey"
+      ? { method: "prf" as const, secret: Buffer.from(PASSKEY.secret, "base64url"), credentialId: PASSKEY.credentialId }
+      : { method: "passphrase" as const, secret: Buffer.from(SECRET, "base64url") };
+  return { keys, recovery: { code: await setUpVault(keys, first) } };
+}
+
 async function setup(options: SetupOptions = {}) {
   const timers = fakeTimers(1_000_000);
   const node1 = fakeNode(options.replies);
@@ -179,9 +208,7 @@ async function setup(options: SetupOptions = {}) {
     node2,
     ...(options.local ? { local } : {}),
   };
-  const keys = new SshKeyStore();
-  const recovery = newRecovery();
-  if (options.setUp !== false) await keys.setup({ method: "passphrase", recoveryPublicKey: recovery.publicKey });
+  const { keys, recovery } = await setupKeys(options);
   const targets = new TargetStore();
   const hook: { service?: SshService } = {};
   const grants = new GrantStore({
@@ -260,7 +287,7 @@ async function setup(options: SetupOptions = {}) {
       systemType: "linux",
       nodes: ["node1"],
     });
-    expect((await call("POST", `/targets/${id}/key`, "admin", { unlock })).status).toBe(200);
+    expect((await call("POST", `/targets/${id}/key`)).status).toBe(200);
     expect((await call("POST", `/targets/${id}/pin`, "admin", { hostKey: HOST_KEY })).status).toBe(200);
     await targets.setState(id, "ready");
   };
@@ -292,9 +319,9 @@ async function setup(options: SetupOptions = {}) {
       systemType,
       nodes: nodeList,
     });
-    expect((await call("POST", `/targets/${id}/key`, "admin", { unlock })).status).toBe(200);
+    expect((await call("POST", `/targets/${id}/key`)).status).toBe(200);
     expect((await call("POST", `/targets/${id}/pin`, "admin", { hostKey: HOST_KEY })).status).toBe(200);
-    expect((await call("POST", `/targets/${id}/provisioner-key`, "admin", { unlock })).status).toBe(200);
+    expect((await call("POST", `/targets/${id}/provisioner-key`)).status).toBe(200);
     const installed = await call("POST", `/targets/${id}/provisioner-installed`, "admin", {
       script:
         systemType === "dropbear"
@@ -336,6 +363,12 @@ const ROLES: [string, string, "write" | "admin"][] = [
   ["POST", "/ssh/setup", "admin"],
   ["POST", "/ssh/recovery/begin", "admin"],
   ["POST", "/ssh/targets/:id/rewrap", "admin"],
+  ["GET", "/ssh/unlock", "admin"],
+  ["POST", "/ssh/unlock/slots/begin", "admin"],
+  ["POST", "/ssh/unlock/slots", "admin"],
+  ["DELETE", "/ssh/unlock/slots/:id", "admin"],
+  ["POST", "/ssh/unlock/rotate", "admin"],
+  ["POST", "/ssh/unlock/migrate", "admin"],
   ["PUT", "/ssh/nodes/:host", "admin"],
   ["POST", "/ssh/targets", "admin"],
   ["GET", "/ssh/targets/:id", "admin"],
@@ -385,8 +418,8 @@ describe("roles", () => {
     expect((await call("GET", "/targets", "write")).status).toBe(200);
     expect((await call("GET", "/status", "write")).status).toBe(200);
     expect((await call("GET", "/targets/nas", "write")).status).toBe(403);
-    expect((await call("POST", "/targets/nas/provisioner-key", "write", { unlock })).status).toBe(403);
-    expect((await call("POST", "/targets/nas/provisioner-key", "read", { unlock })).status).toBe(403);
+    expect((await call("POST", "/targets/nas/provisioner-key", "write")).status).toBe(403);
+    expect((await call("POST", "/targets/nas/provisioner-key", "read")).status).toBe(403);
   });
 
   test("the same routes answer under /cli/api/ssh", async () => {
@@ -394,8 +427,8 @@ describe("roles", () => {
     const status = await cliCall("GET", "/status", "write");
     expect(status.status).toBe(200);
     expect(status.body.setUp).toBe(false);
-    expect((await cliCall("POST", "/setup", "write", { method: "passphrase" })).status).toBe(403);
-    const made = await cliCall("POST", "/setup", "admin", { method: "passphrase" });
+    expect((await cliCall("POST", "/unlock/slots/begin", "write", { type: "passphrase", name: "x" })).status).toBe(403);
+    const made = await cliCall("POST", "/setup", "admin", await newSlot(cliCall));
     expect(made.status).toBe(200);
     expect(typeof made.body.recoveryCode).toBe("string");
     expect((await cliCall("GET", "/targets", "admin")).status).toBe(200);
@@ -420,7 +453,9 @@ describe("setup", () => {
       ["POST", "/grants/x/approve"],
       ["GET", "/targets/nas/salt"],
       ["POST", "/recovery/begin"],
-      ["POST", "/targets/nas/rewrap"],
+      ["GET", "/unlock"],
+      ["POST", "/unlock/rotate"],
+      ["POST", "/unlock/migrate"],
     ] as const) {
       const answer = await call(method, path, "admin", {});
       expect([method, path, answer.status, answer.body.error]).toEqual([method, path, 409, "SSH access is not set up"]);
@@ -429,17 +464,23 @@ describe("setup", () => {
 
   test("POST /setup returns a recovery code once and a second call gives 409", async () => {
     const { call, keys } = await setup({ setUp: false });
-    expect((await call("POST", "/setup", "admin", { method: "prf" })).status).toBe(400);
-    expect((await call("POST", "/setup", "admin", { method: "nope" })).status).toBe(400);
+    const passkey = await newSlot(call, "prf", Buffer.alloc(32, 1).toString("base64url"));
+    // A passkey slot needs its credential id, and an unknown slot id is refused.
+    expect((await call("POST", "/setup", "admin", passkey)).status).toBe(400);
+    expect((await call("POST", "/setup", "admin", { ...passkey, id: "nope", credentialId: "Y3JlZA" })).status).toBe(
+      400,
+    );
+    expect((await call("POST", "/unlock/slots/begin", "admin", { type: "nope", name: "x" })).status).toBe(400);
     expect(keys.isSetUp()).toBe(false);
-    const first = await call("POST", "/setup", "admin", { method: "prf", credentialId: "Y3JlZA" });
+    const first = await call("POST", "/setup", "admin", { ...passkey, credentialId: "Y3JlZA" });
     expect(first.status).toBe(200);
     expect(first.body.recoveryCode).toMatch(/^[A-Z2-7]{4}(-[A-Z2-7]{1,4})+$/);
-    const second = await call("POST", "/setup", "admin", { method: "passphrase" });
+    const second = await call("POST", "/setup", "admin", await newSlot(call));
     expect(second.status).toBe(409);
     expect(second.text).not.toContain(first.body.recoveryCode);
     const status = await call("GET", "/status");
-    expect(status.body).toMatchObject({ setUp: true, method: "prf", credentialId: "Y3JlZA" });
+    expect(status.body).toMatchObject({ setUp: true, method: "prf", credentialId: "Y3JlZA", vaultVersion: 2 });
+    expect(status.body.slots).toMatchObject([{ id: passkey.id, type: "prf", name: "prf", credentialId: "Y3JlZA" }]);
     expect(status.text).not.toContain(first.body.recoveryCode);
   });
 
@@ -565,13 +606,13 @@ describe("targets", () => {
       nodes: ["node1"],
     });
     // No node has access yet: 409, and no key is made.
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock })).status).toBe(409);
+    expect((await call("POST", "/targets/nas/key")).status).toBe(409);
     expect(() => keys.publicLine("nas")).toThrow();
     await call("PUT", "/nodes/node1", "admin", { enabled: true, sourceAddress: "192.168.1.10" });
     const salt = await call("GET", "/targets/nas/salt");
     expect(salt.body).toMatchObject({ method: "passphrase" });
     expect(typeof salt.body.salt).toBe("string");
-    const made = await call("POST", "/targets/nas/key", "admin", { unlock });
+    const made = await call("POST", "/targets/nas/key");
     expect(made.status).toBe(200);
     expect(str(made.body.installLine)).toBe(`from="192.168.1.10",restrict ${str(made.body.publicLine)}`);
     // The same for a dropbear target: no from=, the four flags (a ruling of the owner).
@@ -582,7 +623,7 @@ describe("targets", () => {
       systemType: "dropbear",
       nodes: ["node1"],
     });
-    const router = await call("POST", "/targets/rt/key", "admin", { unlock });
+    const router = await call("POST", "/targets/rt/key");
     expect(str(router.body.installLine)).toBe(
       `no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ${str(router.body.publicLine)}`,
     );
@@ -592,13 +633,8 @@ describe("targets", () => {
     expect(made.body.publicLine).toMatch(/^ssh-ed25519 \S+ claude-rc:nas$/);
     expect(made.body.fingerprint).toMatch(/^SHA256:/);
     expect(targets.get("nas")?.keyFingerprint).toBe(made.body.fingerprint);
-    expect(made.text).not.toContain(SECRET);
     // A second key for the same target is refused.
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock })).status).toBe(409);
-    // An unlock of another method is a 400.
-    expect(
-      (await call("POST", "/targets/nas/key", "admin", { unlock: { method: "prf", secret: SECRET } })).status,
-    ).toBe(400);
+    expect((await call("POST", "/targets/nas/key")).status).toBe(409);
   });
 
   test("POST /targets/:id/key answers with the notes of the system type", async () => {
@@ -611,7 +647,7 @@ describe("targets", () => {
       nodes: ["node1"],
     });
     await call("PUT", "/nodes/node1", "admin", { enabled: true, sourceAddress: "192.168.1.10" });
-    const made = await call("POST", "/targets/nas/key", "admin", { unlock });
+    const made = await call("POST", "/targets/nas/key");
     expect(made.status).toBe(200);
     expect(made.body.notes).toEqual(installNotes("synology"));
   });
@@ -631,57 +667,23 @@ describe("targets", () => {
     expect(got.body.notes).toEqual(installNotes("windows"));
   });
 
-  test("POST /targets/:id/key with a prf hub makes a second key with another secret", async () => {
-    const { call, keys } = await setup({ setUp: false });
-    await call("POST", "/setup", "admin", { method: "prf", credentialId: "Y3JlZA" });
-    await call("PUT", "/nodes/node1", "admin", { enabled: true, sourceAddress: "192.168.1.10" });
-
-    for (const id of ["nas", "web"])
-      await call("POST", "/targets", "admin", {
-        id,
-        address: "10.0.0.5",
-        account: "root",
-        systemType: "linux",
-        nodes: ["node1"],
-      });
-
-    // Each target has a salt of its own, so each target has its own passkey secret.
-    const one = { method: "prf", secret: Buffer.alloc(32, 1).toString("base64url") };
-    const two = { method: "prf", secret: Buffer.alloc(32, 2).toString("base64url") };
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock: one })).status).toBe(200);
-    expect((await call("POST", "/targets/web/key", "admin", { unlock: two })).status).toBe(200);
+  test("POST /targets/:id/key needs no unlock, and the keys of all targets open with the one slot", async () => {
+    const { call, keys, readyTarget, request } = await setup();
+    await readyTarget("nas");
+    await readyTarget("web");
     expect(keys.publicLine("web")).toContain("claude-rc:web");
+    const grant = await request("web");
+    expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock, minutes: 5 })).status).toBe(200);
   });
 
   test("two setups at once, one for each mount, give one 200 and one 409", async () => {
     const { call, cliCall, keys } = await setup({ setUp: false });
     const answers = await Promise.all([
-      call("POST", "/setup", "admin", { method: "passphrase" }),
-      cliCall("POST", "/setup", "admin", { method: "passphrase" }),
+      call("POST", "/setup", "admin", await newSlot(call)),
+      cliCall("POST", "/setup", "admin", await newSlot(call)),
     ]);
     expect(answers.map((item) => item.status).sort()).toEqual([200, 409]);
     expect(keys.isSetUp()).toBe(true);
-  });
-
-  test("POST /targets/:id/key with a wrong unlock gives 403 and creates no key", async () => {
-    const { call, targets, keys } = await setup();
-    await call("PUT", "/nodes/node1", "admin", { enabled: true, sourceAddress: "192.168.1.10" });
-
-    for (const id of ["nas", "web"])
-      await call("POST", "/targets", "admin", {
-        id,
-        address: "10.0.0.5",
-        account: "root",
-        systemType: "linux",
-        nodes: ["node1"],
-      });
-
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock })).status).toBe(200);
-    const refused = await call("POST", "/targets/web/key", "admin", { unlock: wrongUnlock });
-    expect(refused.status).toBe(403);
-    expect(() => keys.publicLine("web")).toThrow();
-    expect(targets.get("web")?.keyFingerprint).toBeUndefined();
-    expect((await call("POST", "/targets/web/key", "admin", { unlock })).status).toBe(200);
   });
 
   test("PATCH /targets/:id to disabled ends its active grants", async () => {
@@ -751,12 +753,12 @@ describe("targets", () => {
     await call("PUT", "/nodes/node1", "admin", { enabled: true, sourceAddress: "192.168.1.10" });
     const body = { id: "nas", address: "10.0.0.5", account: "root", systemType: "linux", nodes: ["node1"] };
     await call("POST", "/targets", "admin", body);
-    await call("POST", "/targets/nas/key", "admin", { unlock });
+    await call("POST", "/targets/nas/key");
     const first = keys.publicLine("nas");
     expect((await call("DELETE", "/targets/nas")).status).toBe(200);
     expect(() => keys.publicLine("nas")).toThrow();
     await call("POST", "/targets", "admin", body);
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock })).status).toBe(200);
+    expect((await call("POST", "/targets/nas/key")).status).toBe(200);
     expect(keys.publicLine("nas")).not.toBe(first);
   });
 
@@ -774,7 +776,7 @@ describe("targets", () => {
         nodes: ["node1"],
         managedHost: "node2",
       });
-      await ctx.call("POST", "/targets/self/key", "admin", { unlock });
+      await ctx.call("POST", "/targets/self/key");
       await ctx.targets.setState("self", "ready");
       return ctx;
     };
@@ -1026,7 +1028,7 @@ describe("host key and install", () => {
       nodes: ["node1"],
       managedHost: "node2",
     });
-    await call("POST", "/targets/self/key", "admin", { unlock });
+    await call("POST", "/targets/self/key");
     expect((await call("POST", "/targets/self/authorize")).status).toBe(200);
     expect(node2.paths()).toContain("POST /api/ssh/authorize");
   });
@@ -1046,7 +1048,7 @@ describe("host key and install", () => {
       nodes: ["node1"],
       managedHost: "node2",
     });
-    await call("POST", "/targets/self/key", "admin", { unlock });
+    await call("POST", "/targets/self/key");
     const refused = await call("POST", "/targets/self/authorize");
     expect(refused.status).toBe(502);
     expect(refused.text).toContain("update the node first");
@@ -1069,7 +1071,7 @@ describe("host key and install", () => {
         nodes: ["node1"],
         managedHost: "node2",
       });
-      await call("POST", "/targets/self/key", "admin", { unlock });
+      await call("POST", "/targets/self/key");
       const answer = await call("POST", "/targets/self/authorize");
       expect(answer.status).toBe(200);
       expect(answer.body).toEqual({ ok: true, sshdCheck });
@@ -1086,7 +1088,7 @@ describe("host key and install", () => {
       managedHost: "node2",
       keyFile: "authorized_keys",
     });
-    await call("POST", "/targets/plain/key", "admin", { unlock });
+    await call("POST", "/targets/plain/key");
     const plain = await call("POST", "/targets/plain/authorize");
     expect(plain.status).toBe(200);
     expect(plain.body).toEqual({ ok: true });
@@ -1212,20 +1214,22 @@ describe("grants", () => {
 describe("audit", () => {
   test("every write route writes an audit line with the user", async () => {
     const { call } = await setup({ setUp: false });
+    const slot = await newSlot(call);
     logs.length = 0;
     const writes: [string, string, unknown][] = [
-      ["POST", "/setup", { method: "passphrase" }],
+      ["POST", "/setup", slot],
       ["PUT", "/nodes/node1", { enabled: true, sourceAddress: "192.168.1.10" }],
       ["POST", "/targets", { id: "nas", address: "10.0.0.5", account: "root", systemType: "linux", nodes: ["node1"] }],
-      ["POST", "/targets/nas/key", { unlock }],
+      ["POST", "/targets/nas/key", undefined],
       ["POST", "/targets/nas/pin", { hostKey: HOST_KEY }],
       ["POST", "/targets/nas/scan", { node: "node1" }],
-      ["POST", "/targets/nas/key", { unlock: wrongUnlock }],
+      ["POST", "/targets/nas/key", undefined],
       ["PATCH", "/targets/nas", { state: "draft" }],
       ["POST", "/grants/nope/approve", { unlock }],
       ["POST", "/grants/nope/deny", {}],
       ["POST", "/grants/nope/revoke", {}],
       ["DELETE", "/targets/nas", undefined],
+      ["POST", "/unlock/slots/begin", { type: "prf", name: "phone" }],
     ];
 
     for (const [method, path, body] of writes) await call(method, path, "admin", body);
@@ -1246,9 +1250,13 @@ describe("audit", () => {
 
 describe("recovery", () => {
   const next = { method: "prf" as const, secret: Buffer.from("new passkey output").toString("base64url") };
-  const begin = (recovery: { code: string }) => ({ code: recovery.code, method: "prf", credentialId: "cred2" });
+  /** The body of a recovery with `code` and a new passkey slot. */
+  const begin = async (call: ApiCall, code: string) => ({
+    code,
+    ...(await newSlot(call, "prf", next.secret, { credentialId: "cred2" })),
+  });
 
-  test("POST /recovery/begin gives 403 for a wrong code and 200 with the pending targets for the right one", async () => {
+  test("POST /recovery/begin gives 403 for a wrong code, and the right one makes the new slot the only one", async () => {
     const { call, readyTarget, recovery, keys, targets } = await setup();
     await readyTarget();
     await targets.add({
@@ -1259,26 +1267,24 @@ describe("recovery", () => {
       systemType: "linux",
       nodes: ["node1"],
     });
-    expect((await call("POST", "/targets/web/key", "admin", { unlock })).status).toBe(200);
+    expect((await call("POST", "/targets/web/key")).status).toBe(200);
 
-    const wrong = await call("POST", "/recovery/begin", "admin", begin(newRecovery()));
+    const wrong = await call("POST", "/recovery/begin", "admin", await begin(call, newRecovery().code));
     expect(wrong.status).toBe(403);
     expect(wrong.body.error).toBe("wrong recovery code");
     expect(keys.method()).toBe("passphrase");
 
-    expect((await call("POST", "/recovery/begin", "admin", { ...begin(recovery), method: "x" })).status).toBe(400);
-    expect((await call("POST", "/recovery/begin", "admin", { code: recovery.code, method: "prf" })).status).toBe(400);
-    expect((await call("POST", "/recovery/begin", "admin", { method: "prf", credentialId: "c" })).status).toBe(400);
-    expect(
-      (await call("POST", "/recovery/begin", "admin", { code: recovery.code, method: "passphrase", credentialId: "c" }))
-        .status,
-    ).toBe(400);
+    const body = await begin(call, recovery.code);
+    expect((await call("POST", "/recovery/begin", "admin", { ...body, credentialId: undefined })).status).toBe(400);
+    expect((await call("POST", "/recovery/begin", "admin", { ...body, code: undefined })).status).toBe(400);
+    expect((await call("POST", "/recovery/begin", "admin", { ...body, id: "nope" })).status).toBe(400);
 
-    const right = await call("POST", "/recovery/begin", "admin", begin(recovery));
+    const right = await call("POST", "/recovery/begin", "admin", body);
     expect(right.status).toBe(200);
-    expect([...(right.body.targets as string[])].sort()).toEqual(["nas", "web"]);
+    expect(right.body.slot).toMatchObject({ id: body.id, type: "prf", credentialId: "cred2" });
+    expect(keys.slots().map((slot) => slot.id)).toEqual([body.id]);
     expect(keys.method()).toBe("prf");
-    expect(keys.credentialId()).toBe("cred2");
+    expect(keys.hasKey("nas") && keys.hasKey("web")).toBe(true);
   });
 
   test("recovery begin ends the active grants and a wrong code ends nothing", async () => {
@@ -1288,87 +1294,52 @@ describe("recovery", () => {
     expect((await call("POST", `/grants/${active.id}/approve`, "admin", { unlock })).status).toBe(200);
     const pending = await request("nas", "req-pending");
 
-    expect((await call("POST", "/recovery/begin", "admin", begin(newRecovery()))).status).toBe(403);
+    expect((await call("POST", "/recovery/begin", "admin", await begin(call, newRecovery().code))).status).toBe(403);
     expect(grants.get(active.id)?.state).toBe("active");
 
-    expect((await call("POST", "/recovery/begin", "admin", begin(recovery))).status).toBe(200);
+    expect((await call("POST", "/recovery/begin", "admin", await begin(call, recovery.code))).status).toBe(200);
     expect(grants.get(active.id)?.state).toBe("ended");
     expect(grants.get(active.id)?.endReason).toBe("revoked");
     expect(grants.get(pending.id)?.state).toBe("pending");
   });
 
-  test("POST /targets/:id/rewrap re-wraps one target and the new unlock then approves a grant", async () => {
-    const { call, readyTarget, request, recovery, grants, keys } = await setup();
+  test("after a recovery the new unlock approves and the old one is refused", async () => {
+    const { call, readyTarget, request, recovery, grants } = await setup();
     await readyTarget();
-    await call("POST", "/recovery/begin", "admin", begin(recovery));
+    await call("POST", "/recovery/begin", "admin", await begin(call, recovery.code));
     const grant = await request();
 
-    const done = await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: next });
-    expect(done.status).toBe(204);
-    expect(keys.pendingRewraps()).toEqual([]);
-    expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock: next })).status).toBe(200);
-    expect(grants.get(grant.id)?.state).toBe("active");
-
-    const again = await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: next });
-    expect(again.status).toBe(409);
-    expect(again.body.error).toBe("this target does not need a re-wrap");
-  });
-
-  test("POST /targets/:id/rewrap with a wrong code gives 403 and the target stays pending", async () => {
-    const { call, readyTarget, recovery, keys } = await setup();
-    await readyTarget();
-    await call("POST", "/recovery/begin", "admin", begin(recovery));
-    const refused = await call("POST", "/targets/nas/rewrap", "admin", { code: newRecovery().code, unlock: next });
-    expect(refused.status).toBe(403);
-    expect(keys.pendingRewraps()).toEqual(["nas"]);
-    // The method of the unlock must be the new one of the hub.
-    const old = await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock });
-    expect(old.status).toBe(400);
-    expect((await call("POST", "/targets/nas/rewrap", "admin", { unlock: next })).status).toBe(400);
-    expect((await call("POST", "/targets/nope/rewrap", "admin", { code: recovery.code, unlock: next })).status).toBe(
-      404,
-    );
-    expect(keys.pendingRewraps()).toEqual(["nas"]);
-  });
-
-  test("approve for a pending target gives 409 with the recovery text and holds no key", async () => {
-    const { call, readyTarget, request, recovery, grants, node1 } = await setup();
-    await readyTarget();
-    const grant = await request();
-    await call("POST", "/recovery/begin", "admin", begin(recovery));
-    node1.calls.length = 0;
-    const refused = await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock: next });
-    expect(refused.status).toBe(409);
-    expect(refused.body.error).toBe("this target needs its key to be recovered");
+    expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock })).status).toBe(403);
     expect(grants.get(grant.id)?.state).toBe("pending");
-    expect(node1.calls).toEqual([]);
-
-    const tested = await call("POST", "/targets/nas/test", "admin", { node: "node1", unlock: next });
-    expect(tested.status).toBe(409);
-    expect(tested.body.error).toBe("this target needs its key to be recovered");
-    expect(grants.list().filter((item) => item.state === "active")).toEqual([]);
-    expect(grants.list().filter((item) => item.test && item.state === "pending")).toEqual([]);
-    expect(node1.calls).toEqual([]);
+    const approved = await call("POST", `/grants/${grant.id}/approve`, "admin", {
+      unlock: { ...next, credentialId: "cred2" },
+    });
+    expect(approved.status).toBe(200);
+    expect(grants.get(grant.id)?.state).toBe("active");
   });
 
-  test("GET /status lists the pending targets", async () => {
+  test("POST /targets/:id/rewrap answers 410, as a recovery re-locks nothing", async () => {
     const { call, readyTarget, recovery } = await setup();
     await readyTarget();
-    expect((await call("GET", "/status")).body.pendingRewrap).toEqual([]);
-    await call("POST", "/recovery/begin", "admin", begin(recovery));
-    expect((await call("GET", "/status", "write")).body.pendingRewrap).toEqual(["nas"]);
-    await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: next });
-    expect((await call("GET", "/status")).body.pendingRewrap).toEqual([]);
+    const gone = await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: next });
+    expect(gone.status).toBe(410);
+    expect(gone.body.error).toBe("a recovery needs no re-lock any more: update the client");
+  });
+
+  test("GET /status lists no pending targets after a recovery", async () => {
+    const { call, readyTarget, recovery } = await setup();
+    await readyTarget();
+    await call("POST", "/recovery/begin", "admin", await begin(call, recovery.code));
+    const status = await call("GET", "/status", "write");
+    expect(status.body).toMatchObject({ pendingRewrap: [], pendingProvisionerRewrap: [], hasKeys: true });
   });
 
   test("the recovery routes need the admin role", async () => {
     const { call, readyTarget, recovery, keys } = await setup();
     await readyTarget();
+    const body = await begin(call, recovery.code);
 
-    for (const role of ["write", "read"]) {
-      expect((await call("POST", "/recovery/begin", role, begin(recovery))).status).toBe(403);
-      expect((await call("POST", "/targets/nas/rewrap", role, { code: recovery.code, unlock: next })).status).toBe(403);
-    }
+    for (const role of ["write", "read"]) expect((await call("POST", "/recovery/begin", role, body)).status).toBe(403);
 
     expect(keys.method()).toBe("passphrase");
   });
@@ -1376,31 +1347,24 @@ describe("recovery", () => {
   test("the audit lines for the recovery routes never hold the code", async () => {
     const { call, readyTarget, recovery } = await setup();
     await readyTarget();
+    const body = await begin(call, recovery.code);
+    const wrong = await begin(call, newRecovery().code);
     logs.length = 0;
-    await call("POST", "/recovery/begin", "admin", begin(recovery));
-    await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: next });
-    await call("POST", "/targets/nas/rewrap", "admin", { code: newRecovery().code, unlock: next });
+    await call("POST", "/recovery/begin", "admin", wrong);
+    await call("POST", "/recovery/begin", "admin", body);
     const text = logs.join("\n");
     expect(text).not.toContain(recovery.code);
     expect(text).not.toContain(recovery.code.replaceAll("-", ""));
     expect(text).not.toContain(next.secret);
-    expect(logs).toContain("audit ssh recovery user=ann method=prf targets=1 provisioner=0");
-    expect(logs).toContain("audit ssh rewrap user=ann target=nas");
-    expect(logs.filter((line) => line.startsWith("audit user=ann role=admin ssh POST /api/ssh/"))).toHaveLength(3);
+    expect(logs).toContain(`audit ssh recovery user=ann slot=${body.id} type=prf name=prf`);
+    expect(logs.filter((line) => line.startsWith("audit user=ann role=admin ssh POST /api/ssh/"))).toHaveLength(2);
   });
 });
 
 describe("unlock bytes", () => {
   test("the routes zero the bytes of the unlock after use", async () => {
-    const { call, keys, service, readyTarget, request } = await setup();
+    const { call, service, readyTarget, request } = await setup();
     const seen: Uint8Array[] = [];
-    const realCreate = keys.create.bind(keys);
-
-    keys.create = (targetId, secret) => {
-      seen.push(secret.secret);
-      return realCreate(targetId, secret);
-    };
-
     const realApprove = service.approve.bind(service);
 
     service.approve = (grantId, by, secret, minutes) => {
@@ -1411,150 +1375,198 @@ describe("unlock bytes", () => {
     await readyTarget();
     const grant = await request();
     expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock })).status).toBe(200);
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(1);
 
     for (const bytes of seen) {
       expect(bytes.length).toBeGreaterThan(0);
       expect(bytes.every((byte) => byte === 0)).toBe(true);
     }
   });
+
+  test("the slot routes zero the bytes of the new secret and of the unlock", async () => {
+    const { call, keys } = await setup();
+    const seen: Uint8Array[] = [];
+    const realAdd = keys.addSlot.bind(keys);
+
+    keys.addSlot = (input) => {
+      seen.push(input.slot.secret, input.unlock.secret);
+      return realAdd(input);
+    };
+
+    const slot = await newSlot(call, "prf", Buffer.alloc(32, 3).toString("base64url"), { credentialId: "cred2" });
+    expect((await call("POST", "/unlock/slots", "admin", { ...slot, unlock })).status).toBe(200);
+    expect(seen).toHaveLength(2);
+    for (const bytes of seen) expect(bytes.length > 0 && bytes.every((byte) => byte === 0)).toBe(true);
+  });
 });
 
-describe("passphrase length", () => {
-  const pass = (text: string) => ({ method: "passphrase", secret: Buffer.from(text).toString("base64url") });
-  const NEEDS = "the passphrase needs at least 12 characters";
+describe("unlock slots", () => {
+  const phone = { method: "prf", secret: Buffer.alloc(32, 7).toString("base64url"), credentialId: "phone" };
 
-  const addTarget = async (call: Awaited<ReturnType<typeof setup>>["call"], id: string) => {
+  const addPhone = async (call: ApiCall) => {
+    const slot = await newSlot(call, "prf", phone.secret, { credentialId: phone.credentialId });
+    return { slot, answer: await call("POST", "/unlock/slots", "admin", { ...slot, unlock }) };
+  };
+
+  test("GET /unlock gives the salt of each slot, and a new slot approves a grant", async () => {
+    const { call, readyTarget, request, grants } = await setup();
+    await readyTarget();
+    const before = await call("GET", "/unlock");
+    expect(before.body.slots).toMatchObject([{ type: "passphrase" }]);
+    expect(typeof (before.body.slots as { salt: unknown }[])[0]?.salt).toBe("string");
+
+    const wrongSlot = await newSlot(call, "prf", phone.secret, { credentialId: "x" });
+    expect((await call("POST", "/unlock/slots", "admin", { ...wrongSlot, unlock: wrongUnlock })).status).toBe(403);
+    const { slot, answer } = await addPhone(call);
+    expect(answer.status).toBe(200);
+    expect(answer.body.slot).toMatchObject({ id: slot.id, type: "prf", credentialId: "phone" });
+    expect(answer.body.slots).toHaveLength(2);
+    expect(answer.body.slots).toEqual((await call("GET", "/status")).body.slots);
+    expect(JSON.stringify(answer.body)).not.toContain("salt");
+
+    const grant = await request();
+    expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock: phone })).status).toBe(200);
+    expect(grants.get(grant.id)?.state).toBe("active");
+    expect(logs).toContain(`audit ssh slot added user=ann slot=${slot.id} type=prf name=prf`);
+  });
+
+  test("DELETE /unlock/slots/:id needs another slot, and the last slot stays", async () => {
+    const { call, keys } = await setup();
+    const { slot } = await addPhone(call);
+    const first = defined(keys.slots().at(0)).id;
+    expect((await call("DELETE", `/unlock/slots/${slot.id}`, "admin", { unlock: phone })).status).toBe(403);
+    expect((await call("DELETE", "/unlock/slots/nope", "admin", { unlock })).status).toBe(403);
+    const removed = await call("DELETE", `/unlock/slots/${slot.id}`, "admin", { unlock });
+    expect(removed.status).toBe(200);
+    expect(removed.body.slots).toMatchObject([{ id: first }]);
+    expect((await call("DELETE", `/unlock/slots/${first}`, "admin", { unlock })).status).toBe(409);
+  });
+
+  test("POST /unlock/rotate keeps the slot that unlocked, keeps the keys and ends the active grants", async () => {
+    const { call, keys, readyTarget, request, grants } = await setup();
+    await readyTarget();
+    await addPhone(call);
+    const line = keys.publicLine("nas");
+    const active = await request("nas", "r1");
+    expect((await call("POST", `/grants/${active.id}/approve`, "admin", { unlock })).status).toBe(200);
+
+    expect((await call("POST", "/unlock/rotate", "admin", { unlock: wrongUnlock })).status).toBe(403);
+    expect(grants.get(active.id)?.state).toBe("active");
+    const rotated = await call("POST", "/unlock/rotate", "admin", { unlock: phone });
+    expect(rotated.status).toBe(200);
+    expect(rotated.body.slots).toMatchObject([{ type: "prf", credentialId: "phone" }]);
+    expect(grants.get(active.id)?.endReason).toBe("revoked");
+    expect(keys.publicLine("nas")).toBe(line);
+
+    const next = await request("nas", "r2");
+    expect((await call("POST", `/grants/${next.id}/approve`, "admin", { unlock })).status).toBe(403);
+    expect((await call("POST", `/grants/${next.id}/approve`, "admin", { unlock: phone })).status).toBe(200);
+  });
+
+  test("a hub with keys.json opens its keys, refuses a new key, and moves to the vault with POST /unlock/migrate", async () => {
+    const legacy = new SshKeyStore();
+    const recovery = newRecovery();
+    const old = { method: "passphrase" as const, secret: Buffer.from(SECRET, "base64url") };
+    await legacy.setup({ method: "passphrase", recoveryPublicKey: recovery.publicKey });
+    await legacy.create("nas", old);
+    const retired: string[] = [];
+    const keys = new SshKeys(legacy, new SshVaultStore(), () => {
+      retired.push("keys.json");
+      return Promise.resolve();
+    });
+    const { call, targets, request, grants } = await setup({ keys });
+    const line = keys.publicLine("nas");
     await call("PUT", "/nodes/node1", "admin", { enabled: true, sourceAddress: "192.168.1.10" });
     await call("POST", "/targets", "admin", {
-      id,
+      id: "nas",
       address: "10.0.0.5",
       account: "root",
       systemType: "linux",
       nodes: ["node1"],
     });
-  };
+    await targets.setKeyFingerprint("nas", "SHA256:x");
+    await call("POST", "/targets/nas/pin", "admin", { hostKey: HOST_KEY });
+    await targets.setState("nas", "ready");
+    expect((await call("GET", "/status")).body).toMatchObject({ setUp: true, vaultVersion: 1, slots: [] });
 
-  test("the first key refuses 11 characters and accepts 12, and the answer and the log never hold the text", async () => {
-    const { call, keys } = await setup();
-    await addTarget(call, "nas");
-    const short = await call("POST", "/targets/nas/key", "admin", { unlock: pass("elevenchars") });
+    const grant = await request();
+    expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock })).status).toBe(200);
+    expect(grants.get(grant.id)?.state).toBe("active");
+    await call("POST", "/targets", "admin", {
+      id: "web",
+      address: "10.0.0.6",
+      account: "root",
+      systemType: "linux",
+      nodes: ["node1"],
+    });
+    const refused = await call("POST", "/targets/web/key");
+    expect(refused.status).toBe(409);
+
+    const slot = await newSlot(call, "prf", phone.secret, { credentialId: phone.credentialId });
+    expect((await call("POST", "/unlock/migrate", "admin", { ...slot, passphrase: WRONG })).status).toBe(403);
+    expect(
+      (await call("POST", "/unlock/migrate", "admin", { ...slot, passphrase: SECRET, code: recovery.code })).status,
+    ).toBe(400);
+    expect(retired).toEqual([]);
+    const moved = await call("POST", "/unlock/migrate", "admin", { ...slot, passphrase: SECRET });
+    expect(moved.status).toBe(200);
+    expect(moved.body.slot).toMatchObject({ id: slot.id, type: "prf" });
+    expect(retired).toEqual(["keys.json"]);
+    expect((await call("GET", "/status")).body).toMatchObject({ vaultVersion: 2 });
+    expect(keys.publicLine("nas")).toBe(line);
+    expect((await call("POST", "/targets/web/key")).status).toBe(200);
+    const after = await request("nas", "r2");
+    expect((await call("POST", `/grants/${after.id}/approve`, "admin", { unlock: phone })).status).toBe(200);
+  });
+});
+
+describe("passphrase length", () => {
+  const encode = (text: string) => Buffer.from(text).toString("base64url");
+  const pass = (text: string) => ({ method: "passphrase", secret: encode(text) });
+  const NEEDS = "the passphrase needs at least 12 characters";
+
+  test("a passphrase slot at setup refuses 11 characters and accepts 12, and no answer or log holds the text", async () => {
+    const { call, keys } = await setup({ setUp: false });
+    const short = await call("POST", "/setup", "admin", await newSlot(call, "passphrase", encode("elevenchars")));
     expect(short.status).toBe(400);
     expect(short.body.error).toBe(NEEDS);
     expect(short.text).not.toContain("elevenchars");
     expect(logs.join("\n")).not.toContain("elevenchars");
-    expect(() => keys.publicLine("nas")).toThrow();
-    const long = await call("POST", "/targets/nas/key", "admin", { unlock: pass("twelve chars") });
+    expect(keys.isSetUp()).toBe(false);
+    const long = await call("POST", "/setup", "admin", await newSlot(call, "passphrase", encode("twelve chars")));
     expect(long.status).toBe(200);
     expect(long.text).not.toContain("twelve chars");
     expect(logs.join("\n")).not.toContain("twelve chars");
   });
 
-  test("the length counts characters, not bytes", async () => {
-    const { call } = await setup();
-    await addTarget(call, "nas");
+  test("the length counts characters, not bytes, and a leading byte order mark is not counted", async () => {
+    const { call } = await setup({ setUp: false });
     const emoji = "\u{1F600}";
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock: pass(emoji.repeat(11)) })).status).toBe(400);
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock: pass(emoji.repeat(12)) })).status).toBe(200);
-    const accent = "é";
-    await call("POST", "/targets", "admin", {
-      id: "web",
-      address: "10.0.0.6",
-      account: "root",
-      systemType: "linux",
-      nodes: ["node1"],
-    });
-    // A second key must match the first one, so the accented text is wrong there, not too short.
-    expect((await call("POST", "/targets/web/key", "admin", { unlock: pass(accent.repeat(12)) })).status).toBe(403);
+    const tooShort = [emoji.repeat(11), "\uFEFFelevenchars"];
+    for (const text of tooShort)
+      expect((await call("POST", "/setup", "admin", await newSlot(call, "passphrase", encode(text)))).status).toBe(400);
+    expect(
+      (await call("POST", "/setup", "admin", await newSlot(call, "passphrase", encode(emoji.repeat(12))))).status,
+    ).toBe(200);
   });
 
-  test("a later key and an approval accept a short passphrase that the existing keys use", async () => {
-    const { call, keys, targets } = await setup();
-    await addTarget(call, "nas");
-    await keys.create("nas", { method: "passphrase", secret: new TextEncoder().encode("abcd") });
-    await targets.setKeyFingerprint("nas", "SHA256:x");
-    await call("POST", "/targets", "admin", {
-      id: "web",
-      address: "10.0.0.6",
-      account: "root",
-      systemType: "linux",
-      nodes: ["node1"],
-    });
-    const second = await call("POST", "/targets/web/key", "admin", { unlock: pass("abcd") });
-    expect(second.status).toBe(200);
+  test("a new passphrase slot and a recovery to a passphrase need 12 characters too", async () => {
+    const { call, keys, recovery } = await setup({ firstSlot: "passkey" });
+    const short = await newSlot(call, "passphrase", encode("elevenchars"));
+    expect((await call("POST", "/unlock/slots", "admin", { ...short, unlock: PASSKEY })).status).toBe(400);
+    const recovered = await call("POST", "/recovery/begin", "admin", { code: recovery.code, ...short });
+    expect(recovered.status).toBe(400);
+    expect(recovered.body.error).toBe(NEEDS);
+    expect(keys.slots().map((slot) => slot.type)).toEqual(["prf"]);
   });
 
-  test("an approval accepts a 4 character passphrase", async () => {
-    const { call, keys, targets, request, grants } = await setup();
-    await addTarget(call, "nas");
-    await keys.create("nas", { method: "passphrase", secret: new TextEncoder().encode("abcd") });
-    await targets.setKeyFingerprint("nas", "SHA256:x");
-    await call("POST", "/targets/nas/pin", "admin", { hostKey: HOST_KEY });
-    await targets.setState("nas", "ready");
+  test("an approval accepts the 4 character passphrase of a slot that is older than the rule", async () => {
+    const { call, keys, readyTarget, request, grants } = await setup({ setUp: false });
+    await setUpVault(keys, { method: "passphrase", secret: new TextEncoder().encode("abcd") });
+    await readyTarget();
     const grant = await request();
     expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock: pass("abcd") })).status).toBe(200);
     expect(grants.get(grant.id)?.state).toBe("active");
-  });
-
-  test("a rewrap with a passphrase needs 12 characters", async () => {
-    const { call, readyTarget, recovery } = await setup();
-    await readyTarget();
-    const begin = (method: string) => ({
-      code: recovery.code,
-      method,
-      ...(method === "prf" ? { credentialId: "c" } : {}),
-    });
-    expect((await call("POST", "/recovery/begin", "admin", begin("passphrase"))).status).toBe(200);
-    const short = await call("POST", "/targets/nas/rewrap", "admin", {
-      code: recovery.code,
-      unlock: pass("elevenchars"),
-    });
-    expect(short.status).toBe(400);
-    expect(short.body.error).toBe(NEEDS);
-    expect(short.text).not.toContain("elevenchars");
-    expect(logs.join("\n")).not.toContain("elevenchars");
-    expect(
-      (await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: pass("twelve chars") }))
-        .status,
-    ).toBe(204);
-  });
-
-  test("with every other key pending a re-wrap, status says no keys and a short passphrase on a new key is refused", async () => {
-    const { call, readyTarget, recovery } = await setup();
-    await readyTarget();
-    expect((await call("GET", "/status")).body.hasKeys).toBe(true);
-    await call("POST", "/recovery/begin", "admin", { code: recovery.code, method: "passphrase" });
-    expect((await call("GET", "/status")).body.hasKeys).toBe(false);
-    await call("POST", "/targets", "admin", {
-      id: "web",
-      address: "10.0.0.6",
-      account: "root",
-      systemType: "linux",
-      nodes: ["node1"],
-    });
-    const short = await call("POST", "/targets/web/key", "admin", { unlock: pass("elevenchars") });
-    expect(short.status).toBe(400);
-    expect(short.body.error).toBe(NEEDS);
-    expect((await call("POST", "/targets/web/key", "admin", { unlock: pass("twelve chars") })).status).toBe(200);
-  });
-
-  test("a rewrap refuses a short passphrase even when the old passphrase was short", async () => {
-    const { call, keys, targets, recovery } = await setup();
-    await addTarget(call, "nas");
-    await keys.create("nas", { method: "passphrase", secret: new TextEncoder().encode("abcd") });
-    await targets.setKeyFingerprint("nas", "SHA256:x");
-    await call("POST", "/recovery/begin", "admin", { code: recovery.code, method: "passphrase" });
-    const short = await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: pass("abcd") });
-    expect(short.status).toBe(400);
-    expect(short.body.error).toBe(NEEDS);
-    expect(keys.pendingRewraps()).toEqual(["nas"]);
-  });
-
-  test("a leading byte order mark is not counted, as the hub decodes it away", async () => {
-    const { call } = await setup();
-    await addTarget(call, "nas");
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock: pass("\uFEFFelevenchars") })).status).toBe(400);
-    expect((await call("POST", "/targets/nas/key", "admin", { unlock: pass("\uFEFFtwelve chars") })).status).toBe(200);
   });
 
   test("GET /status tells whether a key exists", async () => {
@@ -1588,7 +1600,7 @@ describe("PATCH /targets/:id changes the nodes", () => {
       ...(kind === "managed" ? { managedHost: "node2" } : { address: "10.0.0.5" }),
     });
     expect(created.status).toBe(201);
-    expect((await ctx.call("POST", `/targets/${id}/key`, "admin", { unlock })).status).toBe(200);
+    expect((await ctx.call("POST", `/targets/${id}/key`)).status).toBe(200);
     await ctx.targets.setState(id, "ready");
     ctx.node1.calls.length = 0;
     ctx.node2.calls.length = 0;
@@ -1882,7 +1894,6 @@ describe("PATCH /targets/:id changes the nodes", () => {
 });
 
 describe("the provisioner key", () => {
-  const next = { method: "prf" as const, secret: Buffer.from("new passkey output").toString("base64url") };
   const external = (id: string, systemType = "linux") => ({
     id,
     address: "10.0.0.5",
@@ -1895,19 +1906,16 @@ describe("the provisioner key", () => {
   test("POST /targets/:id/provisioner-key makes a key with its own line and fingerprint", async () => {
     const { call, readyTarget, keys, targets, grants, request, node1 } = await setup();
     await readyTarget();
-    const made = await call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
+    const made = await call("POST", "/targets/nas/provisioner-key");
     expect(made.status).toBe(200);
     expect(made.body.publicLine).toMatch(/^ssh-ed25519 \S+ claude-rc-provisioner:nas$/);
     expect(made.body.fingerprint).not.toBe(targets.get("nas")?.keyFingerprint);
     expect(Object.keys(made.body).sort()).toEqual(["fingerprint", "publicLine"]);
     expect(keys.publicLine("nas", "provisioner")).toBe(defined(made.body.publicLine));
     expect(keys.publicLine("nas")).toContain("claude-rc:nas");
-    expect((await call("POST", "/targets/nas/provisioner-key", "admin", { unlock })).status).toBe(409);
-    // A wrong passphrase gives 403 and not 409, and the key stays.
-    const wrongOne = await call("POST", "/targets/nas/provisioner-key", "admin", { unlock: wrongUnlock });
-    expect(wrongOne.status).toBe(403);
+    expect((await call("POST", "/targets/nas/provisioner-key")).status).toBe(409);
     expect(keys.publicLine("nas", "provisioner")).toBe(defined(made.body.publicLine));
-    expect((await call("POST", "/targets/nope/provisioner-key", "admin", { unlock })).status).toBe(404);
+    expect((await call("POST", "/targets/nope/provisioner-key")).status).toBe(404);
 
     // A grant is made with the main key only: the provisioner key never signs for a grant.
     const grant = await request();
@@ -1927,95 +1935,40 @@ describe("the provisioner key", () => {
     await call("POST", "/targets", "admin", external("win", "windows"));
 
     for (const id of ["man", "win"]) {
-      const refused = await call("POST", `/targets/${id}/provisioner-key`, "admin", { unlock });
+      const refused = await call("POST", `/targets/${id}/provisioner-key`);
       expect(refused.status).toBe(400);
       expect(refused.text).not.toContain(SECRET);
       expect(() => keys.publicLine(id, "provisioner")).toThrow();
     }
   });
 
-  test("provisioner-key checks a passphrase against an existing key", async () => {
-    const { call, readyTarget, keys } = await setup();
-    await readyTarget();
+  test("provisioner-key needs no unlock, also for a target without a main key", async () => {
+    const { call, keys } = await setup();
     await call("POST", "/targets", "admin", external("web"));
-    const refused = await call("POST", "/targets/web/provisioner-key", "admin", { unlock: wrongUnlock });
-    expect(refused.status).toBe(403);
-    expect(refused.text).not.toContain(WRONG);
-    expect(() => keys.publicLine("web", "provisioner")).toThrow();
-    expect((await call("POST", "/targets/web/provisioner-key", "admin", { unlock })).status).toBe(200);
-    // The provisioner key counts as a key to check against, too.
-    expect((await call("POST", "/targets/web/provisioner-key", "admin", { unlock })).status).toBe(409);
+    expect((await call("POST", "/targets/web/provisioner-key")).status).toBe(200);
+    expect(keys.publicLine("web", "provisioner")).toContain("claude-rc-provisioner:web");
+    expect((await call("POST", "/targets/web/provisioner-key")).status).toBe(409);
   });
 
-  test("provisioner-key needs a long passphrase when no key exists to check against", async () => {
-    const { call } = await setup();
-    await call("POST", "/targets", "admin", external("web"));
-    const short = { method: "passphrase", secret: Buffer.from("short").toString("base64url") };
-    expect((await call("POST", "/targets/web/provisioner-key", "admin", { unlock: short })).status).toBe(400);
-    expect((await call("POST", "/targets/web/provisioner-key", "admin", {})).status).toBe(400);
-  });
-
-  test("salt with key=provisioner gives the provisioner salt", async () => {
+  test("salt gives the salt of the first slot for any key of a set up vault, for an older client", async () => {
     const { call, readyTarget, keys } = await setup();
     await readyTarget();
     const main = await call("GET", "/targets/nas/salt");
     const other = await call("GET", "/targets/nas/salt?key=provisioner");
     expect(other.status).toBe(200);
-    expect(other.body.salt).toBe(await keys.saltFor("nas", "provisioner"));
-    expect(other.body.salt).not.toBe(main.body.salt);
-    expect(main.body.salt).toBe(await keys.saltFor("nas"));
+    expect(main.body.salt).toBe(keys.unlockInfo().at(0)?.salt);
+    expect(other.body.salt).toBe(main.body.salt);
     expect((await call("GET", "/targets/nas/salt?key=main")).body.salt).toBe(main.body.salt);
     expect((await call("GET", "/targets/nas/salt?key=other")).status).toBe(400);
-  });
-
-  test("status lists pendingProvisionerRewrap after a recovery, and rewrap with key clears only that slot", async () => {
-    const { call, readyTarget, recovery, keys } = await setup();
-    await readyTarget();
-    await call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
-    expect((await call("GET", "/status", "write")).body.pendingProvisionerRewrap).toEqual([]);
-    await call("POST", "/recovery/begin", "admin", { code: recovery.code, method: "prf", credentialId: "c2" });
-    const status = await call("GET", "/status", "write");
-    expect(status.body.pendingRewrap).toEqual(["nas"]);
-    expect(status.body.pendingProvisionerRewrap).toEqual(["nas"]);
-
-    const done = await call("POST", "/targets/nas/rewrap", "admin", {
-      code: recovery.code,
-      unlock: next,
-      key: "provisioner",
-    });
-    expect(done.status).toBe(204);
-    expect(keys.pendingRewraps()).toEqual(["nas"]);
-    expect(keys.pendingRewraps("provisioner")).toEqual([]);
-    const again = await call("POST", "/targets/nas/rewrap", "admin", {
-      code: recovery.code,
-      unlock: next,
-      key: "provisioner",
-    });
-    expect(again.status).toBe(409);
-    expect(
-      (await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: next, key: "x" })).status,
-    ).toBe(400);
-    expect((await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: next })).status).toBe(
-      204,
-    );
-    expect(keys.pendingRewraps()).toEqual([]);
   });
 
   test("a retire deletes both keys", async () => {
     const { call, readyTarget, keys } = await setup();
     await readyTarget();
-    await call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
+    await call("POST", "/targets/nas/provisioner-key");
     expect((await call("DELETE", "/targets/nas")).status).toBe(200);
     expect(() => keys.publicLine("nas")).toThrow();
     expect(() => keys.publicLine("nas", "provisioner")).toThrow();
-  });
-
-  test("the audit line of a recovery counts the provisioner keys", async () => {
-    const { call, readyTarget, recovery } = await setup();
-    await readyTarget();
-    await call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
-    await call("POST", "/recovery/begin", "admin", { code: recovery.code, method: "prf", credentialId: "c2" });
-    expect(logs).toContain("audit ssh recovery user=ann method=prf targets=1 provisioner=1");
   });
 
   test("salt with key=provisioner gives 400 for a managed and a windows target", async () => {
@@ -2025,32 +1978,6 @@ describe("the provisioner key", () => {
     for (const id of ["man", "win"])
       expect((await call("GET", `/targets/${id}/salt?key=provisioner`)).status).toBe(400);
     expect((await call("GET", "/targets/man/salt")).status).toBe(200);
-  });
-
-  test("a passphrase re-lock of the provisioner key is checked against a key that is open", async () => {
-    const { call, readyTarget, recovery, keys } = await setup();
-    await readyTarget();
-    await call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
-    await call("POST", "/recovery/begin", "admin", { code: recovery.code, method: "passphrase" });
-    const good = { method: "passphrase", secret: Buffer.from("the new passphrase").toString("base64url") };
-    const typo = { method: "passphrase", secret: Buffer.from("the new passphrasf").toString("base64url") };
-    expect((await call("POST", "/targets/nas/rewrap", "admin", { code: recovery.code, unlock: good })).status).toBe(
-      204,
-    );
-    const refused = await call("POST", "/targets/nas/rewrap", "admin", {
-      code: recovery.code,
-      unlock: typo,
-      key: "provisioner",
-    });
-    expect(refused.status).toBe(403);
-    expect(keys.pendingRewraps("provisioner")).toEqual(["nas"]);
-    const done = await call("POST", "/targets/nas/rewrap", "admin", {
-      code: recovery.code,
-      unlock: good,
-      key: "provisioner",
-    });
-    expect(done.status).toBe(204);
-    expect(keys.pendingRewraps("provisioner")).toEqual([]);
   });
 
   /** Holds the next call of a key store method until `release` runs. */
@@ -2082,10 +2009,10 @@ describe("the provisioner key", () => {
     const { call, readyTarget, keys } = await setup();
     await readyTarget();
     const held = gate(keys, "create");
-    const first = call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
+    const first = call("POST", "/targets/nas/provisioner-key");
     await held.reached;
     expect((await call("DELETE", "/targets/nas")).status).toBe(409);
-    expect((await call("POST", "/targets/nas/provisioner-key", "admin", { unlock })).status).toBe(409);
+    expect((await call("POST", "/targets/nas/provisioner-key")).status).toBe(409);
     expect((await call("DELETE", "/targets/nas/provisioner-key")).status).toBe(409);
     held.release();
     expect((await first).status).toBe(200);
@@ -2100,7 +2027,7 @@ describe("the provisioner key", () => {
     const held = gate(keys, "remove");
     const retire = call("DELETE", "/targets/nas");
     await held.reached;
-    expect((await call("POST", "/targets/nas/provisioner-key", "admin", { unlock })).status).toBe(409);
+    expect((await call("POST", "/targets/nas/provisioner-key")).status).toBe(409);
     expect((await call("DELETE", "/targets/nas/provisioner-key")).status).toBe(409);
     expect((await call("GET", "/targets/nas/salt?key=provisioner")).status).toBe(409);
     held.release();
@@ -2113,9 +2040,9 @@ describe("the provisioner key", () => {
     await call("PUT", "/nodes/node1", "admin", { enabled: true, sourceAddress: "192.168.1.10" });
     await call("POST", "/targets", "admin", external("web"));
     const held = gate(keys, "create");
-    const first = call("POST", "/targets/web/key", "admin", { unlock });
+    const first = call("POST", "/targets/web/key");
     await held.reached;
-    expect((await call("POST", "/targets/web/key", "admin", { unlock })).status).toBe(409);
+    expect((await call("POST", "/targets/web/key")).status).toBe(409);
     expect((await call("DELETE", "/targets/web")).status).toBe(409);
     held.release();
     expect((await first).status).toBe(200);
@@ -2128,9 +2055,8 @@ describe("the provisioner key", () => {
     expect((await call("DELETE", "/targets/nope/provisioner-key")).status).toBe(404);
     expect((await call("DELETE", "/targets/nas/provisioner-key")).status).toBe(404);
 
-    await call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
+    await call("POST", "/targets/nas/provisioner-key");
     await targets.setProvisioner("nas", { fingerprint: "SHA256:x", script: "/usr/local/bin/p", source: "10.0.0.2" });
-    await keys.saltFor("nas", "provisioner");
     expect((await call("DELETE", "/targets/nas/provisioner-key")).status).toBe(204);
     expect(() => keys.publicLine("nas", "provisioner")).toThrow();
     expect(targets.get("nas")?.provisionerScript).toBeUndefined();
@@ -2139,9 +2065,9 @@ describe("the provisioner key", () => {
       (await keys.open("nas", { method: "passphrase", secret: new TextEncoder().encode("correct horse") })).fingerprint,
     ).toBe(targets.get("nas")?.keyFingerprint ?? "");
     // The store holds no trace of the slot, so a new key can be made.
-    expect((await call("POST", "/targets/nas/provisioner-key", "admin", { unlock })).status).toBe(200);
+    expect((await call("POST", "/targets/nas/provisioner-key")).status).toBe(200);
     expect(
-      await keys.removeSlot("nas", "main").then(
+      await keys.removeKey("nas", "main").then(
         () => "ok",
         () => "refused",
       ),
@@ -2199,9 +2125,9 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const bare = await call("GET", "/targets/bare/provisioner-install");
     expect(bare.status).toBe(409);
     expect(bare.text).toContain("no key");
-    await call("POST", "/targets/bare/key", "admin", { unlock });
+    await call("POST", "/targets/bare/key");
     expect((await call("GET", "/targets/bare/provisioner-install")).text).toContain("no provisioner key");
-    await call("POST", "/targets/bare/provisioner-key", "admin", { unlock });
+    await call("POST", "/targets/bare/provisioner-key");
     await targets.setNodeAccess("local", { enabled: false, sourceAddress: "" });
     expect((await call("GET", "/targets/bare/provisioner-install")).text).toContain(
       "turn on SSH access for the node local with a source address",
@@ -2225,11 +2151,11 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       systemType: "linux",
       nodes: ["node1"],
     });
-    await call("POST", "/targets/nas/key", "admin", { unlock });
+    await call("POST", "/targets/nas/key");
     expect((await call("POST", "/targets/nas/provisioner-installed", "admin", { script: SCRIPT_PATH })).status).toBe(
       409,
     );
-    const made = await call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
+    const made = await call("POST", "/targets/nas/provisioner-key");
     const stored = await call("POST", "/targets/nas/provisioner-installed", "admin", {
       script: SCRIPT_PATH,
       fingerprint: "SHA256:forged",
@@ -2274,9 +2200,9 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       systemType: "linux",
       nodes: ["node1"],
     });
-    await call("POST", "/targets/nas/key", "admin", { unlock });
+    await call("POST", "/targets/nas/key");
     await call("POST", "/targets/nas/pin", "admin", { hostKey: HOST_KEY });
-    await call("POST", "/targets/nas/provisioner-key", "admin", { unlock });
+    await call("POST", "/targets/nas/provisioner-key");
     expect((await call("GET", "/targets/nas/provisioner-install")).status).toBe(200);
     // The owner runs both install scripts with `--identity`, then the hub stores the path.
     expect((await call("POST", "/targets/nas/provisioner-installed", "admin", { script: SCRIPT_PATH })).status).toBe(
@@ -2597,8 +2523,8 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     expect(made.targets.get("nas")).toBeUndefined();
   });
 
-  test("a retire while the body of a key route arrives leaves no orphan key", async () => {
-    const { app, call, keys } = await setup({ local: {} });
+  test("a key route and a retire at the same time leave no orphan key", async () => {
+    const { call, keys } = await setup({ local: {} });
     await call("PUT", "/nodes/node1", "admin", { enabled: true, sourceAddress: "192.168.1.10" });
     await call("PUT", "/nodes/local", "admin", { enabled: true, sourceAddress: LOCAL_SOURCE });
 
@@ -2613,30 +2539,15 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
         systemType: "linux",
         nodes: ["node1"],
       });
-      if (route === "provisioner-key") await call("POST", `/targets/${id}/key`, "admin", { unlock });
-
-      let finish: () => void = () => {};
-
-      const gate = new Promise<void>((resolve) => (finish = resolve));
-      const body = new ReadableStream<Uint8Array>({
-        async start(controller) {
-          await gate;
-          controller.enqueue(new TextEncoder().encode(JSON.stringify({ unlock })));
-          controller.close();
-        },
-      });
-      const pending = app.request(`/api/ssh/targets/${id}/${route}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-role": "admin" },
-        body,
-        duplex: "half",
-      } as RequestInit);
-      await Bun.sleep(20);
-      expect((await call("DELETE", `/targets/${id}`)).status).toBe(200);
-      finish();
-      const answer = await pending;
-      expect(answer.status, route).toBe(404);
-      expect(() => keys.publicLine(id, route === "key" ? "main" : "provisioner")).toThrow();
+      if (route === "provisioner-key") await call("POST", `/targets/${id}/key`);
+      const [made, retired] = await Promise.all([
+        call("POST", `/targets/${id}/${route}`),
+        call("DELETE", `/targets/${id}`),
+      ]);
+      // The two take turns: the retire removes the new key, finds the key route busy (409), or runs first.
+      expect([200, 404], route).toContain(made.status);
+      expect([200, 409], route).toContain(retired.status);
+      if (retired.status === 200) expect(() => keys.publicLine(id, route === "key" ? "main" : "provisioner")).toThrow();
     }
   });
 
@@ -2651,8 +2562,8 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       nodes: ["node1"],
       systemType: "dropbear",
     });
-    await call("POST", "/targets/rt/key", "admin", { unlock });
-    await call("POST", "/targets/rt/provisioner-key", "admin", { unlock });
+    await call("POST", "/targets/rt/key");
+    await call("POST", "/targets/rt/provisioner-key");
     const found = await call("GET", "/targets/rt/provisioner-install");
     expect(found.status).toBe(200);
     expect(found.body.shell).toBe("sh");
@@ -2674,8 +2585,8 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       nodes: ["node1"],
       systemType: "dropbear",
     });
-    await call("POST", "/targets/rt/key", "admin", { unlock });
-    await call("POST", "/targets/rt/provisioner-key", "admin", { unlock });
+    await call("POST", "/targets/rt/key");
+    await call("POST", "/targets/rt/provisioner-key");
 
     for (const script of ["/home/u/.claude-rc/provisioner-rt.sh", "/tmp/jffs/scripts/claude-rc-provisioner-rt.sh"]) {
       expect((await call("POST", "/targets/rt/provisioner-installed", "admin", { script })).status, script).toBe(400);
@@ -2696,11 +2607,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
       call("POST", "/targets", "admin", { id, address: "10.0.0.5", account: "u", nodes: ["node1"], systemType });
     await add("bare", "linux");
     // A provisioner key without the main key: there is no main line for the script to switch.
-    await keys.create(
-      "bare",
-      { method: "passphrase", secret: new TextEncoder().encode("correct horse") },
-      "provisioner",
-    );
+    await keys.create("bare", "provisioner");
     const bare = await call("POST", "/targets/bare/provisioner-installed", "admin", {
       script: "/home/u/.claude-rc/provisioner-bare.sh",
     });
@@ -2753,7 +2660,7 @@ describe("the provisioner routes: add, change of nodes and retire", () => {
     const { call, provisionerTarget, keys, grants, runner } = await setup({ local: {} });
     await provisionerTarget();
     const started = await call("PATCH", "/targets/nas", "admin", { nodes: ["node2"] });
-    await keys.removeSlot("nas", "provisioner");
+    await keys.removeKey("nas", "provisioner");
     const approved = await approveCall(call, str(defined(started.body.maintenance).id));
     expect(approved.status).toBe(409);
     expect(approved.body.error).toBe("this target has no provisioner");

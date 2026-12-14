@@ -14,12 +14,22 @@ const needMigration = (): KeyError =>
   new KeyError("needs-migration", "move the SSH keys to the vault first: open SSH access and upgrade the unlock");
 
 export class SshKeys {
+  private changes = 0;
+
   constructor(
     private readonly legacy: SshKeyStore,
     private readonly vault: SshVaultStore,
     /** Renames `keys.json` after a migration, so that nothing reads it again. */
     private readonly retireLegacy: () => Promise<void>,
   ) {}
+
+  /**
+   * A count of the changes that take an unlock away: a removed slot, a rotation, a recovery, a migration. An approve
+   * reads it before and after the open of a key, so that a slot that went away meanwhile does not start a grant.
+   */
+  epoch(): number {
+    return this.changes;
+  }
 
   /** 1 while `keys.json` holds the keys, 2 otherwise. */
   version(): VaultVersion {
@@ -102,6 +112,11 @@ export class SshKeys {
     return this.vault.beginSlot(type, name);
   }
 
+  /** The type, name and salt of a slot that `beginSlot` gave out. Throws `KeyError` `no-slot` after 5 minutes. */
+  pendingSlot(id: string): { type: UnlockSlotType; name: string; salt: string } {
+    return this.vault.pendingSlot(id);
+  }
+
   /** The first setup. It makes the vault, so a new hub never has `keys.json`. */
   async setup(input: { slot: NewSlot; recoveryPublicKey: string }): Promise<void> {
     if (this.legacy.isSetUp()) throw new KeyError("already-set-up", "SSH access is set up already");
@@ -115,11 +130,13 @@ export class SshKeys {
 
   async removeSlot(id: string, unlock: UnlockSecret): Promise<void> {
     if (this.version() === 1) throw needMigration();
+    this.changes++;
     await this.vault.removeSlot(id, unlock);
   }
 
   async rotate(unlock: UnlockSecret): Promise<void> {
     if (this.version() === 1) throw needMigration();
+    this.changes++;
     await this.vault.rotate(unlock);
   }
 
@@ -131,6 +148,7 @@ export class SshKeys {
 
   /** A recovery with the code. On version 1 it is the migration with the code, so nothing waits for a re-wrap. */
   async recover(input: { code: string; slot: NewSlot }): Promise<UnlockSlotInfo> {
+    this.changes++;
     if (this.version() === 2) return this.vault.recover(input);
     return this.migrate({ code: input.code }, input.slot);
   }
@@ -141,6 +159,7 @@ export class SshKeys {
    */
   async migrate(proof: SeedProof, slot: NewSlot): Promise<UnlockSlotInfo> {
     if (this.version() === 2) throw new KeyError("already-set-up", "the keys are in the vault already");
+    this.changes++;
     const recoveryPublicKey = this.legacy.recoveryPublicKey() ?? "";
     const seeds = await this.legacy.openSeeds(proof);
 

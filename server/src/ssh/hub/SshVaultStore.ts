@@ -173,7 +173,8 @@ function findSlot(slots: UnlockSlot[], unlock: UnlockSecret): UnlockSlot {
 
 function checkName(name: string): string {
   const trimmed = name.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_NAME) throw new Error("the slot name is not valid");
+  if (trimmed.length === 0 || trimmed.length > MAX_NAME)
+    throw new KeyError("slot-refused", "the slot name is not valid");
   return trimmed;
 }
 
@@ -494,7 +495,7 @@ export class SshVaultStore {
   pendingSlot(id: string): { type: UnlockSlotType; name: string; salt: string } {
     this.dropExpired();
     const found = this.pending.get(id);
-    if (!found) throw new KeyError("no-slot", "the new slot expired or is not known");
+    if (!found) throw new KeyError("slot-refused", "the new slot expired or is not known");
     return { type: found.type, name: found.name, salt: found.salt };
   }
 
@@ -529,9 +530,10 @@ export class SshVaultStore {
   /** A slot of a pending id, with a copy of the vault private key sealed under the slot's secret. */
   private async makeSlot(input: NewSlot, privateKey: Uint8Array, slots: UnlockSlot[]): Promise<UnlockSlot> {
     const pending = this.pendingSlot(input.id);
-    if (pending.type === "prf" && !input.credentialId) throw new Error("a passkey needs a credential id");
+    if (pending.type === "prf" && !input.credentialId)
+      throw new KeyError("slot-refused", "a passkey needs a credential id");
     if (pending.type === "passphrase" && input.credentialId !== undefined)
-      throw new Error("a passphrase has no credential id");
+      throw new KeyError("slot-refused", "a passphrase has no credential id");
     const wrapKey = await deriveWrapKey(pending.type, input.secret, unb64(pending.salt));
 
     try {

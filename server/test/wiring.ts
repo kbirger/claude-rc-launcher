@@ -49,7 +49,7 @@ import { bunRunner } from "../src/shared/runner";
 import type { Runner } from "../src/shared/runner";
 import type { Timers } from "../src/shared/timers";
 import type { GrantStore } from "../src/ssh/hub/GrantStore";
-import type { SshKeyStore } from "../src/ssh/hub/SshKeyStore";
+import type { SshKeys } from "../src/ssh/hub/SshKeys";
 import type { SshService } from "../src/ssh/hub/SshService";
 import type { SshManagedRoutes, SshNodeOptions } from "../src/ssh/node/types";
 import type { TargetStore } from "../src/ssh/TargetStore";
@@ -250,7 +250,7 @@ export interface HubAppDeps {
   watchTimers?: Timers;
   beatLoop?: HubParts["beatLoop"];
   push?: PushService;
-  ssh?: { service: SshService; keys: SshKeyStore; targets: TargetStore; grants: GrantStore; local?: boolean };
+  ssh?: { service: SshService; keys: SshKeys; targets: TargetStore; grants: GrantStore; local?: boolean };
   sudo?: SudoService;
 }
 

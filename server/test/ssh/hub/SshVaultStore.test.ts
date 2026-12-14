@@ -235,7 +235,7 @@ describe("unlock slots", () => {
     const { id } = store.beginSlot("prf", "Late");
     clock += 5 * 60_000;
     const error = await failure(store.addSlot({ slot: { id, ...secretOf(passkey(9)) }, unlock: passkey(7) }));
-    expect(error.code).toBe("no-slot");
+    expect(error.code).toBe("slot-refused");
   });
 
   test("a bad slot name is refused", () => {

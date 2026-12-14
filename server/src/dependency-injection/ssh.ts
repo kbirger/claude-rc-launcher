@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { rename } from "node:fs/promises";
 import path from "node:path";
 import type { Config } from "../config/parse";
 import { onError } from "../fallbacks";
@@ -19,10 +20,13 @@ import { GrantStore } from "../ssh/hub/GrantStore";
 import type { SshRunner } from "../ssh/hub/maintenance";
 import { MaintenancePlanner } from "../ssh/hub/MaintenancePlanner";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "../ssh/hub/notify";
+import { SshKeys } from "../ssh/hub/SshKeys";
 import { SshKeyStore } from "../ssh/hub/SshKeyStore";
 import { SshService } from "../ssh/hub/SshService";
 import type { SshServiceDeps } from "../ssh/hub/SshService";
 import { SshTargetService } from "../ssh/hub/SshTargetService";
+import { SshUnlockService } from "../ssh/hub/SshUnlockService";
+import { SshVaultStore } from "../ssh/hub/SshVaultStore";
 import { TargetLocks } from "../ssh/hub/TargetLocks";
 import { TargetStore } from "../ssh/TargetStore";
 import { audit } from "./audit";
@@ -77,7 +81,7 @@ export interface ServiceWiring extends LocalSshParts {
 /** SSH delegation. `stop` ends every grant, because the grant store holds unlocked keys. */
 export interface HubSsh {
   service: SshService;
-  keys: SshKeyStore;
+  keys: SshKeys;
   targets: TargetStore;
   grants: GrantStore;
   /** True when the hub host `local` has SSH wiring. Without it `local` is not a host of the SSH routes. */
@@ -133,10 +137,26 @@ export function sshService(deps: SshServiceWiring, replace: Partial<Pick<SshServ
   return new SshService({ ...rest, planner });
 }
 
+/**
+ * The keys over `keys.json` (version 1) and `vault.json` (version 2). A hub that stopped between the write of the vault
+ * and the rename of `keys.json` has both: the vault wins, and the rename runs now.
+ */
+function sshKeys(sshDir: string): SshKeys {
+  const legacyFile = path.join(sshDir, "keys.json");
+  const legacy = new SshKeyStore(legacyFile);
+  const vault = new SshVaultStore(path.join(sshDir, "vault.json"));
+  const retire = () => rename(legacyFile, path.join(sshDir, "keys.v1.json"));
+  if (legacy.isSetUp() && vault.isSetUp())
+    retire().catch((error: unknown) => {
+      audit(`audit ssh keys.json rename failed=${logToken(String(error))}`);
+    });
+  return new SshKeys(legacy, vault, retire);
+}
+
 export function createHubSsh(wiring: ServiceWiring): HubSsh {
   const { cfg, hosts, push, localSsh, lister } = wiring;
   const sshDir = path.join(cfg.stateDir, "ssh");
-  const keys = new SshKeyStore(path.join(sshDir, "keys.json"));
+  const keys = sshKeys(sshDir);
   const targets = new TargetStore(path.join(sshDir, "targets.json"));
   // The grant store ends grants through the service, and the service needs the store: the hook is set right after both
   // exist. No grant can end before that, because a grant starts only from a request of a node.
@@ -206,5 +226,7 @@ export function sshHubRouter({ ssh, registry, user }: SshRouterDeps) {
     audit,
   });
 
-  return sshApi({ service, keys, targets, grants, domain, unlock: new UnlockParser(keys), hostIds, user, audit });
+  const unlockSlots = new SshUnlockService({ keys, grants, audit });
+  const unlock = new UnlockParser(keys);
+  return sshApi({ service, keys, unlockSlots, targets, grants, domain, unlock, hostIds, user, audit });
 }

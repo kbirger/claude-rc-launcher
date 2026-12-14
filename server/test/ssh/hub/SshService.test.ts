@@ -9,15 +9,15 @@ import { GrantError, GrantStore } from "../../../src/ssh/hub/GrantStore";
 import type { Grant } from "../../../src/ssh/hub/GrantStore";
 import type { SshRunner } from "../../../src/ssh/hub/maintenance";
 import { NodeError } from "../../../src/ssh/hub/NodeError";
-import { SshKeyStore } from "../../../src/ssh/hub/SshKeyStore";
+import type { SshKeys } from "../../../src/ssh/hub/SshKeys";
 import type { UnlockSecret } from "../../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../../src/ssh/hub/SshService";
-import { newRecovery } from "../../../src/ssh/hub/wrap";
 import { TargetError, TargetStore } from "../../../src/ssh/TargetStore";
 import type { Target } from "../../../src/ssh/TargetStore";
 import { noMaintenanceSsh } from "../../fakemachine";
 import { fakeTimers } from "../../faketimers";
 import { rejection } from "../../support";
+import { memoryKeys, setUpVault } from "../vaultkeys";
 import { fakeRunner } from "./fakerunner";
 
 const unlock: UnlockSecret = { method: "passphrase", secret: new TextEncoder().encode("correct horse") };
@@ -72,10 +72,9 @@ async function setup(
   const timers = fakeTimers(1_000_000);
   const audit: string[] = [];
   const nodes = options.nodes ?? { node1: fakeNode() };
-  const keys = new SshKeyStore();
-  const recovery = newRecovery();
-  await keys.setup({ method: "passphrase", recoveryPublicKey: recovery.publicKey });
-  await keys.create("nas", unlock);
+  const keys = memoryKeys();
+  const recovery = { code: await setUpVault(keys, unlock) };
+  await keys.create("nas");
   const targets = new TargetStore();
   await targets.add({
     id: "nas",
@@ -667,7 +666,7 @@ describe("SshService managed targets", () => {
       nodes: ["node1"],
       managedHost: "pve",
     });
-    await ctx.keys.create("pve", unlock);
+    await ctx.keys.create("pve");
     return { ...ctx, host };
   }
 
@@ -716,7 +715,7 @@ describe("SshService managed targets", () => {
       managedHost: "pve",
       keyFile: "authorized_keys2",
     });
-    await keys.create("alt", unlock);
+    await keys.create("alt");
     await service.authorizeManaged("alt");
     expect(host.calls[2].json).toMatchObject({ account: "root", keyFile: "authorized_keys2" });
     expect(await service.deauthorizeManaged("alt")).toEqual({ line: "removed" });
@@ -736,7 +735,7 @@ describe("SshService managed targets", () => {
         managedHost: "pve",
         keyFile: "authorized_keys2",
       });
-      await ctx.keys.create("alt", unlock);
+      await ctx.keys.create("alt");
       const error = await ctx.service.authorizeManaged("alt").then(
         () => undefined,
         (caught: unknown) => caught,
@@ -807,7 +806,7 @@ describe("SshService managed targets", () => {
         managedHost: "pve",
         keyFile: "authorized_keys",
       });
-      await ctx.keys.create("alt", unlock);
+      await ctx.keys.create("alt");
       expect(await ctx.service.authorizeManaged("alt")).toEqual({});
       expect(ctx.host.paths()).toEqual(["POST /api/ssh/authorize"]);
     });
@@ -850,7 +849,7 @@ describe("SshService managed targets", () => {
         managedHost: "pve",
         ...(target.keyFile !== undefined ? { keyFile: target.keyFile } : {}),
       });
-      await ctx.keys.create("alt", unlock);
+      await ctx.keys.create("alt");
       return ctx.service.authorizeManaged("alt");
     }
 
@@ -1016,11 +1015,11 @@ describe("SshService approve races", () => {
     expect(result.ctx.node.paths()).not.toContain("POST /api/ssh/grants");
   });
 
-  test("a recovery begin during the derive gives 409, holds no key and leaves no active grant", async () => {
+  test("a rotation of the vault during the derive gives 409, holds no key and leaves no active grant", async () => {
     const result = await race(async (ctx) => {
-      await ctx.keys.beginRecovery({ code: ctx.recovery.code, method: "passphrase" });
+      await ctx.keys.rotate(unlock);
     });
-    expectRefused(result, "this target needs its key to be recovered");
+    expectRefused(result, "the unlock methods changed: approve again");
   });
 
   test("a revoke while POST /grants is in flight sends DELETE after the POST", async () => {
@@ -1135,9 +1134,8 @@ async function maintenanceSetup(
       "POST /api/ssh/grants": { status: 200, body: { socket: "/run/rc-ssh/maintenance/g.sock", config: CONFIG } },
     });
   const nodes: Partial<Record<string, ReturnType<typeof fakeNode>>> = { local, node1: fakeNode(), node2: fakeNode() };
-  const keys = new SshKeyStore();
-  const recovery = newRecovery();
-  await keys.setup({ method: "passphrase", recoveryPublicKey: recovery.publicKey });
+  const keys = memoryKeys();
+  const recovery = { code: await setUpVault(keys, unlock) };
   const targets = new TargetStore();
   await targets.add({
     id: "nas",
@@ -1148,7 +1146,7 @@ async function maintenanceSetup(
     nodes: ["node1"],
     ...(options.managed ? { managedHost: "node1" } : {}),
   });
-  await keys.create("nas", unlock);
+  await keys.create("nas");
   await targets.setHostKey("nas", HOST_KEY);
   await targets.setState("nas", options.state ?? "ready");
   await targets.setNodeAccess("node1", { enabled: true, sourceAddress: "192.168.1.10" });
@@ -1156,7 +1154,7 @@ async function maintenanceSetup(
   await targets.setNodeAccess("local", { enabled: true, sourceAddress: LOCAL_SOURCE });
 
   if (options.provisioner !== false && !options.managed) {
-    const made = await keys.create("nas", unlock, "provisioner");
+    const made = await keys.create("nas", "provisioner");
     await targets.setProvisioner("nas", { fingerprint: made.fingerprint, script: SCRIPT, source: LOCAL_SOURCE });
   }
 
@@ -1516,12 +1514,12 @@ describe("SshService maintenance", () => {
 });
 
 describe("SshService maintenance commit, changed and the sign cap", () => {
-  const blobOf = (keys: SshKeyStore) =>
+  const blobOf = (keys: SshKeys) =>
     new Uint8Array(Buffer.from(keys.publicLine("nas", "provisioner").split(" ")[1] ?? "", "base64"));
 
   /** Each run signs once through the grant store, as ssh does through the agent of the grant. */
   function signingRunner(
-    box: { grants?: GrantStore; keys?: SshKeyStore; signed: number },
+    box: { grants?: GrantStore; keys?: SshKeys; signed: number },
     inner: ReturnType<typeof fakeRunner>,
   ): ReturnType<typeof fakeRunner> {
     const runner: SshRunner = (...args) => {
@@ -1545,7 +1543,7 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
   }
 
   async function signingSetup(replies: Parameters<typeof fakeRunner>[0] = {}) {
-    const box: { grants?: GrantStore; keys?: SshKeyStore; signed: number } = { signed: 0 };
+    const box: { grants?: GrantStore; keys?: SshKeys; signed: number } = { signed: 0 };
     const inner = fakeRunner(replies);
     // The main line is on the target with the old list.
     inner.setPresent(true, "192.168.1.10");
