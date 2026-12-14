@@ -107,6 +107,25 @@ export async function handleClick(
   await deps.open(safeUrl(data.url));
 }
 
+/**
+ * Which open window shows the page of a tapped notification: the index into `windowUrls`, and whether that window
+ * must go to `url` first. A window on the same page wins, then any window of the app, so that a tap reuses the app
+ * that is open instead of bringing it to the front on another page. `undefined` means: open a new window.
+ */
+export function pickWindow(
+  windowUrls: string[],
+  url: string,
+  origin: string,
+): { index: number; navigate: boolean } | undefined {
+  const wanted = new URL(url, origin);
+  const urls = windowUrls.map((item) => new URL(item, origin));
+  const samePage = urls.findIndex((item) => item.pathname === wanted.pathname);
+  const index = samePage === -1 ? (urls.length > 0 ? 0 : -1) : samePage;
+  if (index === -1) return undefined;
+  const current = urls.at(index);
+  return { index, navigate: current?.pathname !== wanted.pathname || current.search !== wanted.search };
+}
+
 /** The part of the service worker registration that `showPush` needs. */
 export type RegistrationLike = {
   showNotification: (title: string, options?: NotificationOptions) => Promise<void>;

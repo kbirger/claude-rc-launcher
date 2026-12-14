@@ -10,10 +10,15 @@
 
   // `?sudo=<code>`: the hub's sudo callback sent the browser back here with the result of the approval.
   const sudo = $derived(sudoResult(page.url.searchParams.get("sudo")));
+  // `?grant=<id>`: a tap on the notification of an SSH request. The approval opens, then the link goes, so that a
+  // reload does not open it again.
+  const grantId = $derived(page.url.searchParams.get("grant") ?? undefined);
 </script>
 
 <AccessPage
   canAdmin={shell.can("admin")}
   sudoResult={sudo}
   ondismisssudo={() => goto(resolve("/access"), { replaceState: true })}
+  {grantId}
+  ongrantread={() => goto(resolve("/access"), { replaceState: true })}
 />

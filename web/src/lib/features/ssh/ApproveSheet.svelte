@@ -47,6 +47,13 @@
   };
   const ROUTER_NO_LIMIT = "The router does not limit this key by address. Your approval is the control.";
   const ROUTER_SAME_LINE = "The key line on the router stays the same. Only the list of the router script changes.";
+  // The sheet focuses its title, not the minutes field: a focused field opens the keyboard on a phone, and the
+  // keyboard hides the Approve button.
+  let title = $state<HTMLElement | null>(null);
+  const focusTitle = (event: Event) => {
+    event.preventDefault();
+    title?.focus({ preventScroll: true });
+  };
   const work = model.work;
   const target = $derived(model.target);
   const router = $derived(model.router);
@@ -58,9 +65,11 @@
     if (!value && !model.busy) onclose();
   }}
 >
-  <ResponsiveSheetContent>
+  <ResponsiveSheetContent onOpenAutoFocus={focusTitle}>
     <Sheet.Header>
-      <Sheet.Title>{work ? "Approve SSH maintenance" : "Approve SSH access"}</Sheet.Title>
+      <Sheet.Title bind:ref={title} tabindex={-1} class="outline-none">
+        {work ? "Approve SSH maintenance" : "Approve SSH access"}
+      </Sheet.Title>
       <Sheet.Description class="sr-only">Check the request, unlock, and approve it.</Sheet.Description>
     </Sheet.Header>
     <div class="grid min-w-0 gap-3 px-4">

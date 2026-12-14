@@ -115,6 +115,14 @@ test("ApproveSheet shows the warning text exactly", async () => {
   expect(document.querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe("45");
 });
 
+test("the sheet focuses its title and no field, so that no keyboard hides the Approve button", async () => {
+  show();
+  const title = document.querySelector('[data-slot="sheet-title"]');
+  expect(title?.textContent).toContain("Approve SSH access");
+  await vi.waitFor(() => expect(document.activeElement).toBe(title));
+  expect(document.activeElement?.tagName).not.toBe("INPUT");
+});
+
 test("ApproveSheet sends the unlock with the approval", async () => {
   show();
   await vi.waitFor(() => expect(document.body.textContent).toContain("10.0.0.5"));
