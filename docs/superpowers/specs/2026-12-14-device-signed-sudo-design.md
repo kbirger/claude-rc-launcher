@@ -1,6 +1,6 @@
 # Sudo tickets signed by a device key
 
-Phase 3 of [the native app idea](../ideas/2026-12-12-native-mobile-app.md). Status: draft, 2026-12-14. Updated the
+Phase 3 of [the native app idea](../ideas/2026-12-12-native-mobile-app.md). Status: approved by the owner on 2026-12-14, with option (a) and decision 12. Nothing is built. Updated the
 same day with the owner's later decisions. The discussion behind them is in
 [Owner keys and sudo signers](../ideas/2026-12-14-owner-keys-and-sudo-signers.md).
 
