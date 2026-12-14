@@ -54,11 +54,39 @@ func (ops DeviceOps) locked(body func() error) error {
 		return fmt.Errorf("cannot open the lock of the config: %w", err)
 	}
 	defer func() { _ = file.Close() }() // closing the file also releases the lock
-	var overlapped windows.Overlapped
-	if err := windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &overlapped); err != nil {
-		return fmt.Errorf("cannot lock the config: %w", err)
+	if err := lockExclusive(windows.Handle(file.Fd())); err != nil {
+		return err
 	}
 	return body()
+}
+
+// lockRetry is how long to wait between two tries to lock the file, and lockWait is how long to try in all. They are
+// variables so a test can shorten them.
+var (
+	lockRetry = 100 * time.Millisecond
+	lockWait  = 10 * time.Second
+)
+
+// errLocked is the error of a config file that another process holds for longer than lockWait.
+var errLocked = errors.New("elevate.json is locked by another process")
+
+// lockExclusive takes the exclusive lock of the file. It does not wait for ever: it tries every lockRetry for lockWait.
+func lockExclusive(handle windows.Handle) error {
+	deadline := time.Now().Add(lockWait)
+	for {
+		var overlapped windows.Overlapped
+		err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &overlapped)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			return fmt.Errorf("cannot lock the config: %w", err)
+		}
+		if !time.Now().Before(deadline) {
+			return errLocked
+		}
+		time.Sleep(lockRetry)
+	}
 }
 
 // Apply applies a device change ticket.
@@ -144,7 +172,7 @@ func answerApply(conn pipeWriter, line []byte, ops DeviceOps) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(conn, map[string]string{"result": string(result)})
+	return writeJSON(conn, applyAnswer{OK: true, Result: string(result)})
 }
 
 // answerList answers the signers of the node.
@@ -156,7 +184,19 @@ func answerList(conn pipeWriter, line []byte, ops DeviceOps) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(conn, signers)
+	return writeJSON(conn, listAnswer{OK: true, Signers: signers})
+}
+
+// applyAnswer is the answer to devices-apply: {"ok":true,"result":"applied"} or {"ok":true,"result":"already"}.
+type applyAnswer struct {
+	OK     bool   `json:"ok"`
+	Result string `json:"result"`
+}
+
+// listAnswer is the answer to devices-list: {"ok":true,"signers":{"authentik":...,"devices":[...]}}.
+type listAnswer struct {
+	OK      bool            `json:"ok"`
+	Signers devices.Signers `json:"signers"`
 }
 
 // strictObject decodes line into target and refuses unknown keys and anything after the object.
@@ -180,6 +220,9 @@ func parseApplyMessage(line []byte) (string, error) {
 	if err := strictObject(line, &message); err != nil {
 		return "", err
 	}
+	if message.Op != opApply {
+		return "", fmt.Errorf("message: unknown op %q", message.Op)
+	}
 	if message.Ticket == nil {
 		return "", errors.New("message: ticket is required")
 	}
@@ -190,7 +233,13 @@ func parseListMessage(line []byte) error {
 	var message struct {
 		Op string `json:"op"`
 	}
-	return strictObject(line, &message)
+	if err := strictObject(line, &message); err != nil {
+		return err
+	}
+	if message.Op != opList {
+		return fmt.Errorf("message: unknown op %q", message.Op)
+	}
+	return nil
 }
 
 // writeJSON sends value as one line.

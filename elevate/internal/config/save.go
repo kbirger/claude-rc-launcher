@@ -39,11 +39,19 @@ func saveConfigWith(path string, cfg Config, rename func(oldPath, newPath string
 	if err != nil {
 		return err
 	}
-	if err := rename(tempPath, path); err != nil {
+	if err := replaceFile(tempPath, path, existing, rename); err != nil {
 		_ = os.Remove(tempPath)
 		return fmt.Errorf(configError, err)
 	}
 	return syncFolder(filepath.Dir(path))
+}
+
+// replaceFile gives the temp file the access of the old file, then renames it over the old file.
+func replaceFile(tempPath, path string, existing os.FileInfo, rename func(oldPath, newPath string) error) error {
+	if err := copyAccess(path, tempPath, existing); err != nil {
+		return err
+	}
+	return rename(tempPath, path)
 }
 
 // writeTempConfig writes data to a new file in dir, with the mode and the owner of the existing file, and syncs it. It

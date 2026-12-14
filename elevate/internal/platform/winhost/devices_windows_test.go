@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,13 +12,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/approval"
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/devices"
 	"github.com/claude-rc-launcher/elevate/internal/request"
+	"github.com/claude-rc-launcher/elevate/internal/ticket"
 	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
+	"github.com/claude-rc-launcher/elevate/internal/usedstore"
+	"github.com/claude-rc-launcher/elevate/internal/wintest"
+	"golang.org/x/sys/windows"
 )
 
-const deviceRand = "AAAAAAAAAAAAAAAAAAAAAA"
+const (
+	deviceRand    = "AAAAAAAAAAAAAAAAAAAAAA"
+	appliedAnswer = `{"ok":true,"result":"applied"}`
+)
 
 // deviceAudit keeps the audit lines.
 type deviceAudit struct {
@@ -113,10 +122,10 @@ func (rig *deviceRig) sendApply(t *testing.T, token string) string {
 func TestPipeDevicesApplyAnswersAppliedThenAlready(t *testing.T) {
 	rig := newDeviceRig(t)
 	token := rig.addToken(t)
-	if got := rig.sendApply(t, token); got != `{"result":"applied"}` {
+	if got := rig.sendApply(t, token); got != appliedAnswer {
 		t.Fatalf("first answer = %q", got)
 	}
-	if got := rig.sendApply(t, token); got != `{"result":"already"}` {
+	if got := rig.sendApply(t, token); got != `{"ok":true,"result":"already"}` {
 		t.Fatalf("second answer = %q", got)
 	}
 	if lines := rig.audit.all(); len(lines) != 1 || !strings.HasPrefix(lines[0], "device-change op=device-add kid=") {
@@ -128,22 +137,23 @@ func TestPipeDevicesApplyAnswersTheErrorOfABadTicket(t *testing.T) {
 	rig := newDeviceRig(t)
 	got := rig.sendApply(t, "not-a-ticket")
 	var answer map[string]any
-	if err := json.Unmarshal([]byte(got), &answer); err != nil || answer["error"] == nil || answer["result"] != nil {
+	if err := json.Unmarshal([]byte(got), &answer); err != nil || answer["error"] == nil || answer["ok"] != false || answer["result"] != nil {
 		t.Fatalf("answer = %q, %v", got, err)
 	}
 }
 
 func TestPipeDevicesListAnswersTheSigners(t *testing.T) {
 	rig := newDeviceRig(t)
-	if got := rig.sendApply(t, rig.addToken(t)); got != `{"result":"applied"}` {
+	if got := rig.sendApply(t, rig.addToken(t)); got != appliedAnswer {
 		t.Fatalf("apply = %q", got)
 	}
-	var signers devices.Signers
-	if err := json.Unmarshal([]byte(rig.send(t, `{"op":"devices-list"}`)), &signers); err != nil {
+	var answer listAnswer
+	if err := json.Unmarshal([]byte(rig.send(t, `{"op":"devices-list"}`)), &answer); err != nil {
 		t.Fatal(err)
 	}
-	if !signers.Authentik || len(signers.Devices) != 1 || signers.Devices[0].Kid != rig.device.Kid {
-		t.Fatalf("signers = %+v", signers)
+	signers := answer.Signers
+	if !answer.OK || !signers.Authentik || len(signers.Devices) != 1 || signers.Devices[0].Kid != rig.device.Kid {
+		t.Fatalf("answer = %+v", answer)
 	}
 }
 
@@ -153,6 +163,8 @@ func TestPipeRefusesAnUnknownOpAndAMalformedDeviceLine(t *testing.T) {
 		`{"op":"devices-drop"}`:                         `unknown op \"devices-drop\"`,
 		`{"op":7}`:                                      "op must be a string",
 		`{"op":"devices-list","extra":1}`:               "message: ",
+		`{"op":"devices-list","OP":"devices-apply"}`:    `unknown op \"devices-apply\"`,
+		`{"op":"devices-apply","OP":"devices-list"}`:    `unknown op \"devices-list\"`,
 		`{"op":"devices-apply"}`:                        "ticket is required",
 		`{"op":"devices-apply","ticket":"t","extra":1}`: "message: ",
 	} {
@@ -188,7 +200,7 @@ func runAdmin(admin DevicesAdmin, args ...string) (int, string, string) {
 
 func TestDevicesCommandsNeedAnAdministrator(t *testing.T) {
 	rig := newDeviceRig(t)
-	if got := rig.sendApply(t, rig.addToken(t)); got != `{"result":"applied"}` {
+	if got := rig.sendApply(t, rig.addToken(t)); got != appliedAnswer {
 		t.Fatalf("apply = %q", got)
 	}
 	for _, args := range [][]string{{"list"}, {"remove", rig.device.Kid}} {
@@ -204,7 +216,7 @@ func TestDevicesCommandsNeedAnAdministrator(t *testing.T) {
 
 func TestDevicesListAndRemoveForAnAdministrator(t *testing.T) {
 	rig := newDeviceRig(t)
-	if got := rig.sendApply(t, rig.addToken(t)); got != `{"result":"applied"}` {
+	if got := rig.sendApply(t, rig.addToken(t)); got != appliedAnswer {
 		t.Fatalf("apply = %q", got)
 	}
 	code, stdout, stderr := runAdmin(rig.admin(true), "list")
@@ -262,5 +274,108 @@ func TestDeviceOpsSerialiseConcurrentCalls(t *testing.T) {
 	}
 	if applied != 1 || len(rig.audit.all()) != 1 {
 		t.Fatalf("applied %d times, audit %v", applied, rig.audit.all())
+	}
+}
+
+// A lock that another handle holds for longer than lockWait ends the operation with a clear error, and the mutex of
+// the process is free again after it.
+func TestDeviceOpsGiveUpOnALockThatIsHeld(t *testing.T) {
+	rig := newDeviceRig(t)
+	holder, err := os.OpenFile(filepath.Join(filepath.Dir(rig.ops.Paths.Config), lockName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Close() }()
+	if err := lockExclusive(windows.Handle(holder.Fd())); err != nil {
+		t.Fatal(err)
+	}
+	oldRetry, oldWait := lockRetry, lockWait
+	lockRetry, lockWait = 10*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { lockRetry, lockWait = oldRetry, oldWait })
+	start := time.Now()
+	if _, err := rig.ops.List(); !errors.Is(err, errLocked) || err.Error() != "elevate.json is locked by another process" {
+		t.Fatalf("err = %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 150*time.Millisecond || elapsed > 5*time.Second {
+		t.Fatalf("gave up after %v", elapsed)
+	}
+	_ = holder.Close() // releases the lock
+	if _, err := rig.ops.List(); err != nil {
+		t.Fatalf("after the release: %v", err)
+	}
+}
+
+// freshRunPipe serves the run step through ops.freshRun with a ticket checker that is built from stale, and returns the
+// run setup (for its requests and audit) and the pipe.
+func freshRunPipe(t *testing.T, ops DeviceOps, stale config.Config) (*runSetup, string) {
+	t.Helper()
+	setup := newRunSetup(t)
+	deps := runDeps{
+		approval: approval.Approval[request.RequestV2]{
+			Tickets: ticket.V2Tickets(stale),
+			Used:    usedstore.UsedStore{Dir: t.TempDir()},
+			Audit:   setup,
+			Now:     func() time.Time { return tickettest.Now },
+		},
+		accounts: setup.cfg.Accounts,
+		rule:     machineRule,
+		launcher: machineLauncher(setup.cfg.Path),
+	}
+	name := testPipe()
+	startServer(t, name, ops.freshRun(deps))
+	return setup, name
+}
+
+// sendRun sends a run message to the pipe and returns the decoded answer line.
+func sendRun(t *testing.T, name, token string) map[string]any {
+	t.Helper()
+	out, _ := outputFile(t)
+	line, err := json.Marshal(map[string]any{"ticket": token, "stdout": uint64(out), "stderr": uint64(out)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := mustDial(t, name)
+	clientWrite(t, client, append(line, '\n'))
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(clientReadAll(client)), &answer); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	return answer
+}
+
+// The service built its checker from the config as it was at the start. A key that the config holds now, after a change
+// of the signers, must still be accepted by the run step, and a key that it dropped refused.
+func TestFreshRunChecksTicketsAgainstTheConfigAsItIsNow(t *testing.T) {
+	dir := t.TempDir()
+	ops := DeviceOps{Paths: config.Paths{Config: filepath.Join(dir, "elevate.json"), Used: filepath.Join(dir, "used")},
+		Audit: &deviceAudit{}, Now: func() time.Time { return tickettest.Now }}
+	later := tickettest.NewKey(t)
+	laterConfig := tickettest.Config(t, later)
+	laterConfig.Accounts = []config.Account{{Name: testAccount, SID: wintest.CurrentSid(t).String()}}
+	if err := config.SaveConfig(ops.Paths.Config, laterConfig); err != nil {
+		t.Fatal(err)
+	}
+	// The stale config is the one of the run setup, which another key signs.
+	staleSetup := newRunSetup(t)
+	setup, name := freshRunPipe(t, ops, staleSetup.cfg)
+	req := setup.request(t, exitZero)
+	laterTicket := tickettest.NewCase(t, later)
+	nonce := tickettest.B64(tickettest.MustEncodeV2(t, req))
+	laterTicket.Nonce = &nonce
+	if answer := sendRun(t, name, laterTicket.Token(t)); answer["ok"] != true || answer["exit"] != float64(0) {
+		t.Fatalf(answerIs, answer)
+	}
+	// The key of the stale config is not in the config now, so its ticket is refused.
+	wantError(t, sendRun(t, name, setup.ticket(t, setup.request(t, exitZero))), "ticket")
+}
+
+func TestFreshRunSendsAConfigErrorToTheClient(t *testing.T) {
+	dir := t.TempDir() // no elevate.json in it
+	ops := DeviceOps{Paths: config.Paths{Config: filepath.Join(dir, "elevate.json"), Used: filepath.Join(dir, "used")},
+		Audit: &deviceAudit{}, Now: func() time.Time { return tickettest.Now }}
+	setup, name := freshRunPipe(t, ops, newRunSetup(t).cfg)
+	answer := sendRun(t, name, setup.ticket(t, setup.request(t, exitZero)))
+	if answer["ok"] != false || answer["error"] == "" || answer["error"] == nil {
+		t.Fatalf(answerIs, answer)
 	}
 }
