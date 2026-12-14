@@ -3,12 +3,18 @@ import {
   deriveWrapKey,
   joinAndWipe,
   newRecovery,
+  newX25519Pair,
   openWithRecovery,
+  openWithX25519,
+  RECOVERY_INFO,
   recoveryPublicKeyOf,
   seal,
   sealToRecovery,
+  sealToX25519,
   unseal,
+  VAULT_INFO,
   WrapError,
+  x25519PublicOf,
 } from "../../../src/ssh/hub/wrap";
 
 const plain = new TextEncoder().encode("private key bytes");
@@ -85,6 +91,49 @@ describe("sshwrap", () => {
     expect(() => recoveryPublicKeyOf("")).toThrow(WrapError);
     expect(() => recoveryPublicKeyOf("1!!!")).toThrow(WrapError);
     expect(() => recoveryPublicKeyOf(code.slice(0, 20))).toThrow(WrapError);
+  });
+});
+
+describe("x25519 seals", () => {
+  // Made by the recovery code of the release before the general seals. It must still open.
+  const fixed = {
+    code: "D46X-A3O4-JA25-SQ4T-E2LG-C67F-QLVF-QP4L-MB5Q-MCZX-VHB3-KV6J-OK3A",
+    publicKey: "cLvYBaoL3j7zqTt4AQVrz9N44m5VC4xKDKfzwG1QTGk",
+    sealed: "TDK19kUMesvkUqibEcvm7we1aiyhKUjm6ppmiKBwQmL1xwEp7R7v2ve4kGt5N5Xrc0xkbLxu4qpBkzzGudNDG7r-eVx2bl-JhupHpA",
+  };
+
+  test("a round trip opens with the private key", () => {
+    const pair = newX25519Pair();
+    const sealed = sealToX25519(pair.publicKey, plain, "web", VAULT_INFO);
+    expect(openWithX25519(pair.privateKey, sealed, "web", VAULT_INFO)).toEqual(plain);
+    expect(x25519PublicOf(pair.privateKey)).toBe(pair.publicKey);
+  });
+
+  test("a wrong aad, key, info or a damaged value throws WrapError", () => {
+    const pair = newX25519Pair();
+    const sealed = sealToX25519(pair.publicKey, plain, "web", VAULT_INFO);
+    expect(() => openWithX25519(pair.privateKey, sealed, "other", VAULT_INFO)).toThrow(WrapError);
+    expect(() => openWithX25519(newX25519Pair().privateKey, sealed, "web", VAULT_INFO)).toThrow(WrapError);
+    expect(() => openWithX25519(pair.privateKey, sealed, "web", RECOVERY_INFO)).toThrow(WrapError);
+    expect(() => openWithX25519(pair.privateKey, sealed.slice(0, 40), "web", VAULT_INFO)).toThrow(WrapError);
+    expect(() => openWithX25519(new Uint8Array(5), sealed, "web", VAULT_INFO)).toThrow(WrapError);
+  });
+
+  test("a bad public key throws WrapError", () => {
+    expect(() => sealToX25519("short", plain, "web", VAULT_INFO)).toThrow(WrapError);
+  });
+
+  test("a recovery value of the older code still opens", () => {
+    expect(new TextDecoder().decode(openWithRecovery(fixed.code, fixed.sealed, "web"))).toBe("fixed seed bytes");
+    expect(recoveryPublicKeyOf(fixed.code)).toBe(fixed.publicKey);
+  });
+
+  test("a recovery seal is a vault seal with the recovery info", () => {
+    const { publicKey, code } = newRecovery();
+    const sealed = sealToRecovery(publicKey, plain, "web");
+    const raw = sealToX25519(publicKey, plain, "web", RECOVERY_INFO);
+    expect(openWithRecovery(code, raw, "web")).toEqual(plain);
+    expect(openWithRecovery(code, sealed, "web")).toEqual(plain);
   });
 });
 
