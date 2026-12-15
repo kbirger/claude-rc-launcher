@@ -133,6 +133,12 @@ export class SudoChangeService {
   private readonly random: () => string;
   private timer: unknown;
   private stopped = true;
+  /** True once `start()` has read the store and restored the cache. */
+  private ready = false;
+  private readonly gateOpener = { open: () => {} };
+  private readonly gate = new Promise<void>((resolve) => {
+    this.gateOpener.open = resolve;
+  });
 
   constructor(private readonly deps: SudoChangeDeps) {
     this.now = deps.now ?? Date.now;
@@ -159,8 +165,26 @@ export class SudoChangeService {
       this.note(`store failed=${logToken(String(error))}`);
     }
 
+    // Also after a failed load: the host events that waited run now.
+    this.markReady();
     await this.refreshSigners();
     this.schedule();
+  }
+
+  /** Opens the gate of the host events. Called once `start()` has read the store and restored the cache. */
+  private markReady(): void {
+    this.ready = true;
+    this.gateOpener.open();
+  }
+
+  /**
+   * Runs the work of a host event once `start()` has loaded the store, so that no save comes before the load and no
+   * restore overwrites the work. After the start it runs at once, in the same turn.
+   */
+  private afterStart(work: () => Promise<void> | void): Promise<void> {
+    if (this.ready) return Promise.resolve(work());
+
+    return this.gate.then(work);
   }
 
   stop(): void {
@@ -173,12 +197,14 @@ export class SudoChangeService {
   listen(bus: Pick<HubBus, "subscribe">): () => void {
     const offs = [
       bus.subscribe("host.online", ({ host }) => {
-        this.onHostOnline(host).catch((error: unknown) => {
+        this.afterStart(() => this.onHostOnline(host)).catch((error: unknown) => {
           this.note(`host online host=${logToken(host)} failed=${logToken(String(error))}`);
         });
       }),
       bus.subscribe("host.removed", ({ host }) => {
-        void this.cache.forget(host);
+        this.afterStart(() => this.cache.forget(host)).catch((error: unknown) => {
+          this.note(`host removed host=${logToken(host)} failed=${logToken(String(error))}`);
+        });
       }),
     ];
 

@@ -731,6 +731,105 @@ describe("SudoChangeService store and stop", () => {
   });
 });
 
+/** A store whose `load` waits for `release`, and that records a save that came before the load ended. */
+class SlowLoadStore extends TrackedStore {
+  loadDone = false;
+  readonly earlySaves: string[] = [];
+  private readonly opener = { open: () => {} };
+  private readonly gate = new Promise<void>((resolve) => {
+    this.opener.open = resolve;
+  });
+
+  release(): void {
+    this.opener.open();
+  }
+
+  override async load(): Promise<void> {
+    await this.gate;
+    await super.load();
+    this.loadDone = true;
+  }
+
+  override saveSigners(signers: Record<string, SignerSummary>): Promise<void> {
+    if (!this.loadDone) this.earlySaves.push(Object.keys(signers).join(","));
+
+    return super.saveSigners(signers);
+  }
+}
+
+describe("SudoChangeService start order", () => {
+  /** A service that listens at once and starts later: the store load is held until `release`. */
+  async function slowRig(nodes: Record<string, FakeNode>) {
+    const folder = await mkdtemp(path.join(tmpdir(), "sudo-changes-"));
+    const store = new SlowLoadStore(path.join(folder, "sudo"), () => NOW);
+    const bus = testHubBus();
+    const audit: string[] = [];
+
+    const service = new SudoChangeService({
+      store,
+      client: (host) => (host in nodes ? fakeClient(host, nodes, []) : undefined),
+      hostIds: () => Object.keys(nodes),
+      approvals: { addChange: () => {}, endChange: () => {} },
+      audit: (line) => void audit.push(line),
+      now: () => NOW,
+      timers: { setTimeout: () => ({}), clearTimeout: () => {} },
+    });
+
+    const off = service.listen(bus);
+    rigs.push({
+      folder,
+      teardown: async () => {
+        off();
+        service.stop();
+        store.release();
+        await store.settle();
+      },
+    });
+
+    return { service, store, bus, audit };
+  }
+
+  const settleTicks = async () => {
+    for (let index = 0; index < 5; index++) await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  test("a host that comes online before the load ended is refreshed and saved after it", async () => {
+    const rig = await slowRig({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
+    rig.bus.publish("host.online", { host: "pi" });
+    await settleTicks();
+
+    expect(rig.store.earlySaves).toEqual([]);
+    expect(rig.service.signers()).toEqual({});
+
+    rig.store.release();
+    await rig.service.start();
+    await rig.store.settle();
+
+    expect(rig.store.earlySaves).toEqual([]);
+    expect(rig.audit.filter((line) => line.includes("write failed"))).toEqual([]);
+    expect(rig.service.signers().pi?.node).toBe("pi");
+    expect(Object.keys(rig.store.signers())).toEqual(["pi"]);
+  });
+
+  test("a host removed before the load ended leaves the cache and the store after it", async () => {
+    const nodes: Record<string, FakeNode> = { pi: { signers: { node: "pi", authentik: true, devices: [] } } };
+    const rig = await slowRig(nodes);
+    rig.bus.publish("host.removed", { host: "pi" });
+    await settleTicks();
+
+    expect(rig.store.earlySaves).toEqual([]);
+
+    delete nodes.pi;
+    rig.store.release();
+    await rig.service.start();
+    await rig.store.settle();
+
+    expect(rig.store.earlySaves).toEqual([]);
+    expect(rig.audit.filter((line) => line.includes("write failed"))).toEqual([]);
+    expect(rig.service.signers()).toEqual({});
+  });
+});
+
 describe("SudoChangeService overview", () => {
   test("gives the devices, the changes without their ticket and the signers without their time", async () => {
     const rig = await setup({
