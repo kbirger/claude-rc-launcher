@@ -1,7 +1,7 @@
 # Android approver app
 
-Phase 4 of [the native app idea](../ideas/2026-12-12-native-mobile-app.md#suggested-order). Status: design, waiting for
-the owner's review. Nothing is built.
+Phase 4 of [the native app idea](../ideas/2026-12-12-native-mobile-app.md#suggested-order). Status: approved by the owner on
+2026-12-15. Nothing is built.
 
 This phase builds on phase 3 ([device-signed sudo](2026-12-14-device-signed-sudo-design.md), spec in PR 215, code on
 `claude/project-thread-c64ds0`). Phase 3 is still being hardened, so every place where this spec depends on its formats
