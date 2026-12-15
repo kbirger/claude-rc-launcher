@@ -70,6 +70,7 @@
     "dompurify": "^3.4.17",
     "markdown-it": "^15.0.3",
     "tailwind-merge": "^3.7.0",
-    "tailwind-variants": "^3.3.0"
+    "tailwind-variants": "^3.3.0",
+    "uqr": "0.1.3"
   }
 }

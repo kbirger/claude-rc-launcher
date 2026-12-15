@@ -10,14 +10,14 @@ test("a non-admin has Settings with Appearance only", () => {
   expect(shape(false)).toEqual(["Sessions", "Instances", "Nodes", "Updates", ["Settings", ["Appearance"]]]);
 });
 
-test("an admin has the three settings views", () => {
+test("an admin has the four settings views", () => {
   expect(shape(true)).toEqual([
     "Sessions",
     "Instances",
     "Nodes",
     "Updates",
     "Access requests",
-    ["Settings", ["Appearance", "Notifications", "SSH access"]],
+    ["Settings", ["Appearance", "Notifications", "SSH access", "Phone app"]],
   ]);
 });
 

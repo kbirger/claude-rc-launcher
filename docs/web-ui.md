@@ -32,7 +32,7 @@ All cards in a row have the same height, and the buttons of each card are on its
 
 The bar at the bottom has three buttons: Sessions, the Menu button in the middle, and Instances. The menu opens a sheet with these entries: Sessions, Instances, Nodes, Updates, Access requests (for an admin only), the Settings group, a link to the GitHub repository, and Log out with your name.
 
-Settings opens and closes a group with three entries: Appearance, Notifications and SSH access. Only an admin sees Notifications and SSH access. The group is open when one of its pages shows. In the sidebar that is collapsed to icons, Settings opens Appearance.
+Settings opens and closes a group with four entries: Appearance, Notifications, SSH access and Phone app. Only an admin sees Notifications, SSH access and Phone app. The group is open when one of its pages shows. In the sidebar that is collapsed to icons, Settings opens Appearance.
 
 <img src="images/screens/menu.png" alt="The menu sheet" width="300">
 
@@ -528,7 +528,7 @@ Below them are sections that open and close: Targets, Nodes, and on the vault Un
 - Targets. Each target shows its state: `draft`, `ready` or `disabled`. The buttons are Continue setup, Disable, Enable, Edit nodes and Retire. Edit nodes needs the `admin` role. It lists the nodes with access turned on. After you press Save, an external target without a provisioner shows the new key line with a Copy button. Install it in place of the old line. A `dropbear` target is an exception: its line has no address limit, so the page says that the line stays the same. A managed target gets the new line from the hub. A target with a provisioner waits for your approval. Read [Provisioner key and maintenance](#provisioner-key-and-maintenance). A retire deletes the target. A notice then tells what happened to the key line on the machine.
   - Add target. This opens a wizard with these steps: the form, the key, the host key, the install and the test. The key step needs no unlock. The form has an optional Key file field for a managed target of the type `linux` or `synology`. For `linux`, an empty field gives `authorized_keys.claude-rc`. Type `authorized_keys` to use the main file. For `synology`, an empty field gives `authorized_keys`. On the Test step, the wizard can show a note about the sshd check. Read [SSH delegation](ssh-delegation.md#keys-that-a-job-overwrites).
 - Nodes. A switch turns SSH access on for a node. Enter the source address that targets see when the node connects.
-- Unlock methods. Each passkey and the passphrase has a row with its name, the day it was added and the day it was last used. A passkey row has Check my passkey. Add passkey registers a passkey on this device, asks for a test tap if needed, and then asks you to confirm with a method that you have. Add passphrase asks for the passphrase twice and one passkey tap. Remove asks for an unlock with another method. The last method has no Remove. Read [Unlock methods](ssh-delegation.md#unlock-methods).
+- Unlock methods. Each passkey and the passphrase has a row with its name, the day it was added and the day it was last used. A passkey row has Check my passkey. Add passkey registers a passkey on this device, asks for a test tap if needed, and then asks you to confirm with a method that you have. Add passphrase asks for the passphrase twice and one passkey tap. Remove asks for an unlock with another method. The last method has no Remove, and neither has the last passkey or passphrase while a phone app is left. A phone app has a row too. A phone that asks to join shows with its name, its code and a Confirm button: check that the phone shows the same code, then confirm with a method that you have. The list looks for waiting phones every 5 seconds. Read [Unlock methods](ssh-delegation.md#unlock-methods).
 A link to a target, for example from the command line, opens Targets. On a hub from before the vault, a recovery that an older build started can leave targets that wait for a re-lock. A banner then names how many. Its button opens the recovery flow, which moves every key to the vault.
 
 Approve opens a sheet. The sheet shows the node, the instance, the target, the account and a warning about the power of the account. The instance name is a claim of the session. Set the minutes, from 1 to 480, and unlock. The sheet asks for a passkey first, and the browser offers every passkey of the vault. If the vault has a passphrase too, Use the passphrase switches to it.
@@ -564,6 +564,10 @@ A link with `provisioner=1` opens the card that makes the provisioner key. The k
 If a target has a pending maintenance request, the link `/settings/ssh?target=<id>` opens its approve sheet. The command prints this link for a passkey approval. Without such a request, the link opens the wizard.
 
 Only an `admin` can use this page.
+
+## Phone app
+
+Open Phone app from Settings in the menu. The page links the latest release, where the Android app is published, and shows the address of the hub as a QR code for the app to scan. The app logs in through the client of the `claude-rc` command. `claude-rc-launcher authentik setup` adds the redirect that it needs. With another identity provider, add the redirect URI that the page shows to that client. After the login, confirm the phone under SSH access, Unlock methods.
 
 ## Notifications
 
