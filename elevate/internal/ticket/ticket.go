@@ -49,16 +49,25 @@ type verifiedToken struct {
 	nonce   []byte
 	iat     int64
 	subject string
+	device  string // the kid of the device that signed, empty for authentik
 }
 
 // verifyToken runs checks 1 to 6 of the design, which do not depend on the
 // request version, and stops at the first failure.
 func verifyToken(token string, cfg config.Config, now time.Time) (verifiedToken, error) {
-	claims, err := verifySignedClaims(token, cfg)
+	return verifyTokenWith(token, cfg, now, checkTokenLife)
+}
+
+// verifyTokenWith is verifyToken with the rule for check 4 as a parameter: a version 3 change has its own.
+func verifyTokenWith(token string, cfg config.Config, now time.Time, checkLife func(jwtClaims, time.Time) error) (verifiedToken, error) {
+	claims, chosen, err := verifySignedClaims(token, cfg)
 	if err != nil {
 		return verifiedToken{}, err
 	}
-	if err := checkClaims(claims, cfg, now); err != nil {
+	if err := checkClaimIdentity(claims, cfg, chosen); err != nil {
+		return verifiedToken{}, err
+	}
+	if err := checkLife(claims, now); err != nil {
 		return verifiedToken{}, err
 	}
 
@@ -71,28 +80,33 @@ func verifyToken(token string, cfg config.Config, now time.Time) (verifiedToken,
 	if !ok {
 		return verifiedToken{}, Refuse("token has no iat")
 	}
-	return verifiedToken{nonce: nonce, iat: iat, subject: claims.Sub}, nil
+	return verifiedToken{nonce: nonce, iat: iat, subject: claims.Sub, device: chosen.device}, nil
 }
 
-// checkClaims runs checks 3 to 5 of the design, in that order.
-func checkClaims(claims jwtClaims, cfg config.Config, now time.Time) error {
-	// 3. Issuer and audience.
-	if claims.Iss != cfg.Issuer {
-		return Refuse("issuer is not %s", cfg.Issuer)
-	}
-	if !audienceIs(claims.Aud, cfg.ClientID) {
-		return Refuse("audience is not %s", cfg.ClientID)
-	}
-
-	// 4. Token exp, with a skew.
-	exp, ok := claimInt(claims.Exp)
-	if !ok || now.Unix() > exp+tokenSkew {
-		return Refuse("token is expired")
+// checkClaimIdentity runs the checks 3 and 5 of the design for the signer that verified the token: the issuer, the
+// audience and the approver. It does not check the token life (check 4, checkTokenLife), so that a ticket with its own
+// life rule can reuse it.
+//
+// An authentik token has the issuer and client ID of the config, and a subject in the approvers list. A device
+// token has the device audience, and the approver of the device that signed it as its subject.
+func checkClaimIdentity(claims jwtClaims, cfg config.Config, chosen signer) error {
+	// 3. Issuer and audience. The issuer chose the signer, so it is only the audience that can differ here.
+	if want := chosen.audience(cfg); !audienceIs(claims.Aud, want) {
+		return Refuse("audience is not %s", want)
 	}
 
 	// 5. Approver.
-	if claims.Sub == "" || !slices.Contains(cfg.Approvers, claims.Sub) {
+	if !chosen.allowsSubject(claims.Sub, cfg) {
 		return Refuse("subject is not an approver")
+	}
+	return nil
+}
+
+// checkTokenLife is check 4: the token exp, with a skew.
+func checkTokenLife(claims jwtClaims, now time.Time) error {
+	exp, ok := claimInt(claims.Exp)
+	if !ok || now.Unix() > exp+tokenSkew {
+		return Refuse("token is expired")
 	}
 	return nil
 }
@@ -114,6 +128,7 @@ type Checker[R request.Approvable] struct {
 type Approved[R request.Approvable] struct {
 	Request R
 	Subject string
+	Device  string // the kid of the device that signed the ticket, empty for authentik
 }
 
 // Check runs checks 1 to 8 in the order of the design and stops at the first failure. The error text starts with
@@ -133,7 +148,7 @@ func (checker Checker[R]) Check(token string, caller config.Caller, now time.Tim
 	if err := checkRequestExpiry(request, verified.iat, now); err != nil {
 		return Approved[R]{}, err
 	}
-	return Approved[R]{Request: request, Subject: verified.subject}, nil
+	return Approved[R]{Request: request, Subject: verified.subject, Device: verified.device}, nil
 }
 
 // decodeNonce reads the request of the nonce in the canonical form of this version.
@@ -183,45 +198,46 @@ func checkRequestExpiry(req request.Approvable, iat int64, now time.Time) error 
 	return nil
 }
 
-// verifySignedClaims runs checks 1 and 2: the header (exactly ES256 and a
-// pinned key id) and the signature. It returns the signed claims.
-func verifySignedClaims(token string, cfg config.Config) (jwtClaims, error) {
+// verifySignedClaims runs checks 1 and 2: the header (exactly ES256 and a pinned key id) and the signature. The
+// claims are decoded before the key is chosen, but they are not trusted: only the iss claim is read, to choose the key
+// set (pickSigner), and the signature then has to verify with a key of that set. It returns the claims, which are
+// signed now, and the signer that verified them.
+func verifySignedClaims(token string, cfg config.Config) (jwtClaims, signer, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return jwtClaims{}, Refuse("token does not have three parts")
+		return jwtClaims{}, signer{}, Refuse("token does not have three parts")
 	}
-	jwk, err := pinnedKey(parts[0], cfg.Keys)
+	hdr, err := checkedHeader(parts[0])
 	if err != nil {
-		return jwtClaims{}, err
-	}
-	if err := verifySignature(jwk, parts); err != nil {
-		return jwtClaims{}, err
+		return jwtClaims{}, signer{}, err
 	}
 	var claims jwtClaims
 	if err := decodePart(parts[1], &claims); err != nil {
-		return jwtClaims{}, Refuse("claims are not valid")
+		return jwtClaims{}, signer{}, Refuse("claims are not valid")
 	}
-	return claims, nil
+	chosen, err := pickSigner(hdr.Kid, claims.Iss, cfg)
+	if err != nil {
+		return jwtClaims{}, signer{}, err
+	}
+	if err := verifySignature(chosen.key, parts); err != nil {
+		return jwtClaims{}, signer{}, err
+	}
+	return claims, chosen, nil
 }
 
-// pinnedKey runs check 1 on the header part: exactly ES256, no crit, and a key id that the config pins. It returns
-// the pinned key.
-func pinnedKey(headerPart string, keys []config.JWK) (config.JWK, error) {
+// checkedHeader runs check 1 on the header part: exactly ES256 and no crit. The key id is checked by pickSigner.
+func checkedHeader(headerPart string) (jwtHeader, error) {
 	var hdr jwtHeader
 	if err := decodePart(headerPart, &hdr); err != nil {
-		return config.JWK{}, Refuse("header is not valid")
+		return jwtHeader{}, Refuse("header is not valid")
 	}
 	if hdr.Alg != "ES256" {
-		return config.JWK{}, Refuse("algorithm is not ES256")
+		return jwtHeader{}, Refuse("algorithm is not ES256")
 	}
 	if len(hdr.Crit) != 0 {
-		return config.JWK{}, Refuse("header is not accepted: it has crit")
+		return jwtHeader{}, Refuse("header is not accepted: it has crit")
 	}
-	jwk, ok := findKey(keys, hdr.Kid)
-	if !ok {
-		return config.JWK{}, Refuse("key id is not pinned")
-	}
-	return jwk, nil
+	return hdr, nil
 }
 
 // verifySignature runs check 2: the signature of the three token parts, from the raw 64-byte r||s.

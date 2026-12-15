@@ -43,6 +43,16 @@ type Approval[R request.Approvable] struct {
 	Now     func() time.Time
 }
 
+// auditLine is the audit line of the request, with the kid of the device that signed the ticket when there is one.
+// The device comes last, after the fields of the request, which are the same for both signers.
+func auditLine[R request.Approvable](checked ticket.Approved[R]) string {
+	line := checked.Request.AuditLine(checked.Subject)
+	if checked.Device != "" {
+		line += " device=" + checked.Device
+	}
+	return line
+}
+
 // Run is the run step of both platforms, in the order of the design: check the ticket, prepare, claim the number,
 // write the audit line, run. It stops at the first failure. Nothing runs, and nothing is logged as approved, before
 // the number is claimed, and nothing runs without its audit line.
@@ -62,7 +72,7 @@ func Run[R request.Approvable, P any](core Approval[R], host CommandHost[R, P], 
 	if err := core.Used.Claim(head.Rand, head.Exp, core.Now()); err != nil {
 		return Outcome{}, err
 	}
-	if err := core.Audit.Write(checked.Request.AuditLine(checked.Subject)); err != nil {
+	if err := core.Audit.Write(auditLine(checked)); err != nil {
 		return Outcome{}, err
 	}
 	return host.Run(prepared)

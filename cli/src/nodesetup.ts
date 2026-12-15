@@ -187,7 +187,7 @@ export async function obtainBinary(
 }
 
 const SETUP_USAGE =
-  "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--interactive] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file> [--sudo-fix-sudoers]]";
+  "usage: claude-rc node setup --listen <address> [--hub <url>] [--name <n>] [--id <id>] [--port <n>] [--names <a,b>] [--roots </a,/b>] [--service-user <user>] [--url <https-url>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--interactive] [--sudo --sudo-user <u>... [--sudo-issuer <url> --sudo-client-id <id> --sudo-approver <u>... --sudo-key-fingerprint <hex>|--sudo-key-file <file>] [--sudo-device-key <file> --sudo-device-fingerprint <hex> [--sudo-device-name <text>]]... [--sudo-fix-sudoers]]";
 
 /** What the checks of `node setup` found out. Nothing on the machine has changed when this exists. */
 interface SetupPlan {
@@ -598,7 +598,15 @@ const shellWord = (word: string): string =>
 const ELEVATE_TIMEOUT_S = 60;
 
 const SUDO_VALUE_FLAGS = ["sudo-issuer", "sudo-client-id", "sudo-key-fingerprint", "sudo-key-file"] as const;
-const SUDO_LIST_FLAGS = ["sudo-user", "sudo-approver"] as const;
+const SUDO_LIST_FLAGS = [
+  "sudo-user",
+  "sudo-approver",
+  "sudo-device-key",
+  "sudo-device-fingerprint",
+  "sudo-device-name",
+] as const;
+/** The flags of the authentik signer. They mean nothing without `--sudo-issuer`. */
+const SUDO_AUTHENTIK_FLAGS = ["sudo-client-id", "sudo-approver", "sudo-key-fingerprint", "sudo-key-file"] as const;
 
 /** A `--sudo-*` flag without `--sudo` is a mistake: it would be ignored. */
 function checkNoSudoFlags(flags: Flags): void {
@@ -610,20 +618,92 @@ function checkNoSudoFlags(flags: Flags): void {
   if (flags["sudo-fix-sudoers"]) throw new ExitError("--sudo-fix-sudoers needs --sudo", 1);
 }
 
-/** The values that `--sudo` needs, in the order of the usage text. */
-function requireSudoValues(flags: Flags): { issuer: string; clientId: string; users: string[]; approvers: string[] } {
-  const issuer = flags["sudo-issuer"];
-  const clientId = flags["sudo-client-id"];
-  const users = flags["sudo-user"] ?? [];
-  const approvers = flags["sudo-approver"] ?? [];
+/** The authentik signer of `--sudo`: all of its values, or none of them. */
+interface SudoAuthentik {
+  issuer: string;
+  clientId: string;
+  approvers: string[];
+}
 
-  if (issuer === undefined)
-    throw new ExitError("--sudo needs --sudo-issuer: the issuer address of the sudo application", 1);
+/** True when `--sudo-issuer` is missing, but a flag that needs it is given. */
+const hasStrayAuthentikFlag = (flags: Flags): boolean =>
+  SUDO_AUTHENTIK_FLAGS.some((name) => {
+    const value = flags[name];
+    return Array.isArray(value) ? value.length > 0 : value !== undefined;
+  });
+
+/**
+ * The values that `--sudo` needs, in the order of the usage text. The authentik signer is the issuer, the client id and
+ * the approvers; without it, a device signer is needed.
+ */
+function requireSudoValues(flags: Flags): { authentik?: SudoAuthentik; users: string[] } {
+  const signer = requireIssuerAndClientId(flags);
+  const users = flags["sudo-user"] ?? [];
+  if (users.length === 0) throw new ExitError("--sudo needs --sudo-user: a user whose sessions may use sudo", 1);
+  if (!signer) return { users };
+  const approvers = flags["sudo-approver"] ?? [];
+  if (approvers.length === 0) throw new ExitError("--sudo needs --sudo-approver: an authentik user who can approve", 1);
+  return { authentik: { ...signer, approvers }, users };
+}
+
+/** The issuer and the client id, or `undefined` for a node with devices only (a device and no authentik flag). */
+function requireIssuerAndClientId(flags: Flags): { issuer: string; clientId: string } | undefined {
+  const { "sudo-issuer": issuer, "sudo-client-id": clientId } = flags;
+
+  if (issuer === undefined) {
+    if ((flags["sudo-device-key"]?.length ?? 0) > 0 && !hasStrayAuthentikFlag(flags)) return undefined;
+
+    throw new ExitError(
+      "--sudo needs --sudo-issuer: the issuer address of the sudo application (or --sudo-device-key: a device signer)",
+      1,
+    );
+  }
+
   if (clientId === undefined)
     throw new ExitError("--sudo needs --sudo-client-id: the client id of the sudo application", 1);
-  if (users.length === 0) throw new ExitError("--sudo needs --sudo-user: a user whose sessions may use sudo", 1);
-  if (approvers.length === 0) throw new ExitError("--sudo needs --sudo-approver: an authentik user who can approve", 1);
-  return { issuer, clientId, users, approvers };
+  return { issuer, clientId };
+}
+
+/**
+ * The arguments of the devices, in the order of the flags: the nth fingerprint and name belong to the nth key. The
+ * install of a node has no terminal, so every key needs its fingerprint. A name is given for each key or for none.
+ */
+function deviceArgs(flags: Flags): string[] {
+  const keys = flags["sudo-device-key"] ?? [];
+  const fingerprints = flags["sudo-device-fingerprint"] ?? [];
+  const names = flags["sudo-device-name"] ?? [];
+
+  requireDeviceGroup("sudo-device-fingerprint", fingerprints.length, keys.length);
+  requireDeviceGroup("sudo-device-name", names.length, keys.length);
+
+  if (keys.length > 0 && fingerprints.length === 0) {
+    throw new ExitError(
+      "--sudo-device-key needs --sudo-device-fingerprint for each key: the full fingerprint of the device",
+      1,
+    );
+  }
+
+  return keys.flatMap((keyFile, index) => {
+    const name = names.at(index);
+
+    return [
+      "--device-key",
+      keyFile,
+      "--device-fingerprint",
+      fingerprints.at(index) ?? "",
+      ...(name === undefined ? [] : ["--device-name", name]),
+    ];
+  });
+}
+
+/** A flag of the device group is given once for each key, or not at all. */
+function requireDeviceGroup(flag: string, count: number, keyCount: number): void {
+  if (count === 0) return;
+  if (keyCount === 0) throw new ExitError(`--${flag} needs --sudo-device-key`, 1);
+
+  if (count !== keyCount) {
+    throw new ExitError(`--${flag} must be given once for each --sudo-device-key (${keyCount}), not ${count} times`, 1);
+  }
 }
 
 /** Exactly one of the fingerprint and the key file must be given. */
@@ -646,21 +726,28 @@ export function sudoElevateArgs(flags: Flags): string[] | undefined {
     return undefined;
   }
 
-  const { issuer, clientId, users, approvers } = requireSudoValues(flags);
-  checkKeyChoice(flags);
-  const fingerprint = flags["sudo-key-fingerprint"];
+  const devices = deviceArgs(flags);
+  const { authentik, users } = requireSudoValues(flags);
+  if (authentik) checkKeyChoice(flags);
 
   return [
     "elevate",
     "install",
-    "--issuer",
-    issuer,
-    "--client-id",
-    clientId,
+    ...(authentik ? ["--issuer", authentik.issuer, "--client-id", authentik.clientId] : []),
     ...users.flatMap((user) => ["--user", user]),
-    ...approvers.flatMap((approver) => ["--approver", approver]),
-    ...(fingerprint === undefined ? ["--key-file", flags["sudo-key-file"] ?? ""] : ["--key-fingerprint", fingerprint]),
+    ...(authentik ? authentikArgs(flags, authentik) : []),
+    ...devices,
     ...(flags["sudo-fix-sudoers"] ? ["--fix-sudoers"] : []),
+  ];
+}
+
+/** The approvers and the key of the authentik signer. */
+function authentikArgs(flags: Flags, authentik: SudoAuthentik): string[] {
+  const fingerprint = flags["sudo-key-fingerprint"];
+
+  return [
+    ...authentik.approvers.flatMap((approver) => ["--approver", approver]),
+    ...(fingerprint === undefined ? ["--key-file", flags["sudo-key-file"] ?? ""] : ["--key-fingerprint", fingerprint]),
   ];
 }
 

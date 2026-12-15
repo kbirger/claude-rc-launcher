@@ -9,6 +9,7 @@ import type { Timers } from "../../shared/timers";
 import { sudoCloseMessage, sudoRequestMessage } from "./notify";
 import { SudoPending } from "./SudoPending";
 import type { PendingSudo, SudoEntry } from "./SudoPending";
+import { isTicketForm, NOT_A_TICKET, ticketNonce } from "./ticket";
 
 // Hub service for sudo approval. A node tells the hub about a request with the `sudo.request` event. The service
 // builds the authentik link (the request is the OIDC nonce), gives the link to the node, and sends one push. When the
@@ -29,6 +30,11 @@ export const UNKNOWN = "unknown or finished request";
 export const SIGN_IN_FAILED = "the sign-in failed";
 export const GONE = "the requester is gone";
 export const NO_TICKET = "the node did not take the ticket";
+export const NOT_FOR_THIS_REQUEST = "the ticket is not for this request";
+export const NO_AUTHENTIK = "authentik is not set up";
+const NOT_READY = "This sudo request has ended or is not ready yet.";
+/** The page of the app where the owner approves with a device. */
+const ACCESS_PAGE = "/access";
 
 /** `authorizationCodeGrant` of openid-client, narrowed to what the service needs. Tests give a fake. */
 export type SudoExchange = (
@@ -38,18 +44,37 @@ export type SudoExchange = (
 ) => Promise<{ id_token?: string }>;
 
 export interface SudoServiceDeps {
-  /** Without it, sudo is off and every request is refused. */
+  /** authentik's page. Without it and without `accessLink`, sudo is off and every request is refused. */
   oidc?: {
     /** `<public_url>/sudo/callback`. */
     redirectUri: string;
     discover: () => Promise<client.Configuration>;
     exchange: SudoExchange;
   };
+  /**
+   * `<public_url>/access`: the link that a node gets when the hub has no authentik. The owner then approves with a
+   * device ticket on that page.
+   */
+  accessLink?: string;
+  /** True when the node takes only device tickets (its helper has no authentik). Missing: no node is device-only. */
+  deviceOnly?: (hostId: string) => boolean;
+  /**
+   * True when the node's helper has at least one device signer. Without authentik, a request of a node that has none
+   * is refused at once, because no ticket could approve it. Missing: no node takes device tickets.
+   */
+  acceptsDevices?: (hostId: string) => boolean;
   /** The client of a node: the in-process one for `local`. `undefined` when the node is not known. */
   client: (hostId: string) => HostClient | undefined;
   /** The names for the push. A failure or a slow answer gives the ids. */
   names: (nodeId: string, instanceId: string) => Promise<{ node: string; instance: string }>;
   push: (message: PushMessage) => unknown;
+  /** Takes the ID token of an approved device change (`SudoChangeService.approve`). Missing: no change is approved. */
+  approveChange?: (id: string, ticket: string) => Promise<CallbackResult>;
+  /**
+   * A change entry ended here without an approval (a failed sign-in, no link, its expiry): the change service ends the
+   * change with the reason (`SudoChangeService.approvalEnded`).
+   */
+  onChangeEnded?: (id: string, reason: string) => void;
   audit: (line: string) => void;
   now?: () => number;
   timers?: Timers;
@@ -57,6 +82,27 @@ export interface SudoServiceDeps {
 }
 
 type PostResult = "ok" | "gone" | "failed";
+
+export type CallbackResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * A request of `GET /api/sudo/requests`: `deviceOnly` when its node takes only device tickets. `nonce` is the canonical
+ * request in base64url, which a device signs. It is not a secret: the phone must show the command anyway, and admins
+ * already get it inside the authentik link.
+ */
+export type SudoRequestView = PendingSudo & { nonce: string; deviceOnly: boolean };
+
+/** Where `/sudo/open/:id` sends the browser, or why it cannot. */
+export type OpenResult = { link: string } | { status: 404 | 409; error: string };
+
+/** A device change that waits for approval on authentik's page. */
+export interface ChangeEntry {
+  id: string;
+  /** The canonical version 3 request in base64url. */
+  nonce: string;
+  /** The end of the change, in seconds. */
+  exp: number;
+}
 
 /** Reads only `exp` (seconds) of the request: base64url, then JSON. `undefined` when it is not a number. */
 function expOf(nonce: string): number | undefined {
@@ -99,6 +145,21 @@ function readRequestFields(data: Record<string, unknown>, nowSeconds: number): S
   return { instanceId, nonce, exp, ...(reason ? { reason } : {}) };
 }
 
+/** True for a sudo request of the node. A device change belongs to no node. */
+function isRequestOf(entry: SudoEntry, hostId: string): boolean {
+  return !entry.change && entry.pending.nodeId === hostId;
+}
+
+/**
+ * How an entry ends. `reject: false`: the node already knows, so it gets no reject. `quiet`: the change service already
+ * knows that a change entry ended, so it is not told.
+ */
+interface EndOptions {
+  reject?: boolean;
+  by?: string;
+  quiet?: boolean;
+}
+
 /** The name of an error, for an audit line. The message stays out of the line. */
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "error";
@@ -138,7 +199,7 @@ export class SudoService {
     if (!isObject(data) || typeof data.instanceId !== "string") return;
     const { instanceId } = data;
     this.endWhere(
-      (entry) => entry.pending.nodeId === hostId && entry.pending.instanceId === instanceId,
+      (entry) => isRequestOf(entry, hostId) && entry.pending.instanceId === instanceId,
       "the instance stopped sudo requests",
     );
   }
@@ -159,6 +220,25 @@ export class SudoService {
     return this.pending.list();
   }
 
+  /** The requests of `list`, each with its nonce and marked when its node takes only device tickets. */
+  requests(): SudoRequestView[] {
+    const deviceOnly = this.deps.deviceOnly ?? (() => false);
+
+    return this.list().map((pending) => ({
+      ...pending,
+      nonce: this.pending.get(pending.id)?.nonce ?? "",
+      deviceOnly: deviceOnly(pending.nodeId),
+    }));
+  }
+
+  /** The target of `/sudo/open/:id`: the authentik link. Without authentik there is no page to open. */
+  open(id: string): OpenResult {
+    if (!this.deps.oidc) return { status: 409, error: NO_AUTHENTIK };
+    const link = this.link(id);
+
+    return link === undefined ? { status: 404, error: NOT_READY } : { link };
+  }
+
   /** The authentik link of a pending request, for the redirect of the push. `undefined` when it is unknown or not ready. */
   link(id: string): string | undefined {
     const entry = this.pending.get(id);
@@ -168,7 +248,46 @@ export class SudoService {
 
   /** The node lost its stream: it cannot get a ticket any more. */
   onNodeOffline(hostId: string): void {
-    this.endWhere((entry) => entry.pending.nodeId === hostId, "the node went offline");
+    this.endWhere((entry) => isRequestOf(entry, hostId), "the node went offline");
+  }
+
+  /**
+   * A device change waits for approval: authentik's page can approve it like a sudo request, through `/sudo/open/:id`
+   * and the callback. Its ID token goes to `approveChange`, not to a node. It has no push: the owner began it on the
+   * page. Without authentik, or for an id that is taken, nothing happens.
+   */
+  addChange(change: ChangeEntry): void {
+    const { oidc } = this.deps;
+    if (!oidc || this.pending.get(change.id)) return;
+
+    const entry: SudoEntry = {
+      pending: {
+        id: change.id,
+        nodeId: "",
+        requestId: change.id,
+        instanceId: "",
+        createdAt: this.now(),
+        expiresAt: change.exp * 1000,
+        link: "",
+      },
+      codeVerifier: client.randomPKCECodeVerifier(),
+      nonce: change.nonce,
+      pushed: false,
+      claimed: false,
+      change: true,
+    };
+    this.pending.add(entry);
+    this.endAtExpiry(entry, "the change expired");
+    this.note(`new change id=${logToken(change.id)}`);
+    void this.makeLink(entry, oidc).then((link) => {
+      if (link !== undefined && this.pending.get(change.id)) entry.pending.link = link;
+    });
+  }
+
+  /** A device change was approved, refused or expired in the change service: its entry ends with that reason. */
+  endChange(id: string, reason = "the change ended"): void {
+    const entry = this.pending.get(id);
+    if (entry?.change) void this.end(entry, reason, { quiet: true });
   }
 
   /** Takes the `sudo.` events of the nodes and the end of a node from the hub bus. The result ends the subscriptions. */
@@ -199,7 +318,8 @@ export class SudoService {
   /** The owner refuses a request. False when it is unknown, finished, or an approval already works on it. */
   async deny(id: string, by: string): Promise<boolean> {
     const entry = this.pending.get(id);
-    if (!entry || entry.claimed) return false;
+    // A device change is refused through the change service, which ends its entry here.
+    if (!entry || entry.claimed || entry.change) return false;
     await this.end(entry, "the owner refused", { by });
     return true;
   }
@@ -221,7 +341,34 @@ export class SudoService {
     }
 
     if (!this.pending.get(claim.state)) return { ok: false, error: UNKNOWN };
-    return this.giveTicket(entry, token);
+    return entry.change ? this.giveChangeTicket(entry, token) : this.giveTicket(entry, token);
+  }
+
+  /**
+   * A trusted device signed a ticket for a pending request: it goes to the node exactly like an ID token of authentik.
+   * The hub checks the form of the ticket and that its `nonce` is the request; the helper checks the signature. The
+   * first valid ticket wins: the claim comes with no await after the checks, so a second one finds no request.
+   */
+  deviceTicket(id: string, ticket: string): Promise<CallbackResult> {
+    if (!isTicketForm(ticket)) return Promise.resolve({ ok: false, error: NOT_A_TICKET });
+    const entry = this.pending.get(id);
+    if (!entry || entry.change || entry.claimed || entry.pending.link === "")
+      return Promise.resolve({ ok: false, error: UNKNOWN });
+    if (ticketNonce(ticket) !== entry.nonce) return Promise.resolve({ ok: false, error: NOT_FOR_THIS_REQUEST });
+    entry.claimed = true;
+    this.note(`device ticket id=${logToken(id)} node=${logToken(entry.pending.nodeId)}`);
+
+    return this.giveTicket(entry, ticket);
+  }
+
+  /** Gives the ID token of a device change to the change service, which stores it and carries it to the nodes. */
+  private async giveChangeTicket(entry: SudoEntry, token: string): Promise<CallbackResult> {
+    const approve = this.deps.approveChange;
+    const result: CallbackResult = approve ? await approve(entry.pending.id, token) : { ok: false, error: NOT_SET_UP };
+    // The change service ends the entry itself on an approval. A refusal ends the change there too.
+    await (result.ok ? this.end(entry, "approved", { quiet: true }) : this.end(entry, result.error));
+
+    return result;
   }
 
   /**
@@ -281,7 +428,8 @@ export class SudoService {
 
   /** The hub stops: every entry is rejected, so that no session waits for a hub that is gone. */
   stop(): void {
-    this.endWhere(() => true, "the hub restarted");
+    // A device change stays pending in its store: the next start gives it to this service again.
+    this.endWhere(() => true, "the hub restarted", { quiet: true });
   }
 
   private async onRequest(hostId: string, data: unknown): Promise<void> {
@@ -291,10 +439,11 @@ export class SudoService {
     }
 
     const requestId = data.requestId;
-    const { oidc } = this.deps;
 
-    if (!oidc) {
-      await this.refuse(hostId, requestId, NOT_SET_UP);
+    const refusal = this.refusalFor(hostId);
+
+    if (refusal !== undefined) {
+      await this.refuse(hostId, requestId, refusal);
       return;
     }
 
@@ -307,7 +456,20 @@ export class SudoService {
 
     if (this.pending.find(hostId, requestId)) return;
     const entry = this.addEntry(hostId, requestId, fields);
-    await this.prepare(entry, oidc);
+    await this.prepare(entry);
+  }
+
+  /**
+   * Why a request of a node cannot be approved, or undefined when it can: on authentik's page, or with a device on
+   * Access requests when the node has a device signer.
+   */
+  private refusalFor(hostId: string): string | undefined {
+    if (this.deps.oidc) return undefined;
+    if (this.deps.accessLink === undefined) return NOT_SET_UP;
+
+    return this.deps.acceptsDevices?.(hostId)
+      ? undefined
+      : `node ${hostId} accepts no device tickets and the hub has no authentik`;
   }
 
   /** Adds a request to the list and starts its expiry timer. */
@@ -331,38 +493,59 @@ export class SudoService {
       claimed: false,
     };
     this.pending.add(entry);
-    entry.timer = this.timers.setTimeout(
-      () => {
-        void this.end(entry, "the request expired");
-      },
-      Math.max(0, entry.pending.expiresAt - this.now()),
-    );
+    this.endAtExpiry(entry, "the request expired");
     this.note(`new id=${logToken(id)} node=${logToken(hostId)} instance=${logToken(fields.instanceId)}`);
     return entry;
   }
 
-  /** Makes the link, gives it to the node, then sends the push. Each step checks that the entry still exists. */
-  private async prepare(entry: SudoEntry, oidc: NonNullable<SudoServiceDeps["oidc"]>): Promise<void> {
-    const { pending } = entry;
-    let link: string;
+  /** Starts the timer that ends an entry at its expiry. */
+  private endAtExpiry(entry: SudoEntry, reason: string): void {
+    entry.timer = this.timers.setTimeout(
+      () => {
+        void this.end(entry, reason);
+      },
+      Math.max(0, entry.pending.expiresAt - this.now()),
+    );
+  }
 
+  /** The authentik link of an entry: the state is its id, the nonce its request. `undefined` ends the entry. */
+  private async makeLink(entry: SudoEntry, oidc: NonNullable<SudoServiceDeps["oidc"]>): Promise<string | undefined> {
     try {
       const config = await oidc.discover();
-      link = client.buildAuthorizationUrl(config, {
+      return client.buildAuthorizationUrl(config, {
         redirect_uri: oidc.redirectUri,
         scope: "openid",
-        state: pending.id,
+        state: entry.pending.id,
         nonce: entry.nonce,
         code_challenge: await client.calculatePKCECodeChallenge(entry.codeVerifier),
         code_challenge_method: "S256",
       }).href;
     } catch (error) {
-      this.note(`link id=${logToken(pending.id)} failed=${logToken(errorName(error))}`);
+      this.note(`link id=${logToken(entry.pending.id)} failed=${logToken(errorName(error))}`);
       await this.end(entry, "the sign-in link could not be made");
-      return;
+      return undefined;
     }
+  }
 
-    if (!this.pending.get(pending.id)) return;
+  /** The link that the node prints: authentik's page, or else Access requests, where a device approves. */
+  private linkFor(entry: SudoEntry): Promise<string | undefined> {
+    const { oidc } = this.deps;
+
+    return oidc ? this.makeLink(entry, oidc) : Promise.resolve(this.deps.accessLink);
+  }
+
+  /** The push of a new request. Without authentik, `/sudo/open` has nothing to open: it goes to Access requests. */
+  private requestMessage(pending: PendingSudo, names: { node: string; instance: string }): PushMessage {
+    const message = sudoRequestMessage(pending, names.node, names.instance);
+
+    return this.deps.oidc ? message : { ...message, url: ACCESS_PAGE };
+  }
+
+  /** Makes the link, gives it to the node, then sends the push. Each step checks that the entry still exists. */
+  private async prepare(entry: SudoEntry): Promise<void> {
+    const { pending } = entry;
+    const link = await this.linkFor(entry);
+    if (link === undefined || !this.pending.get(pending.id)) return;
     pending.link = link;
     const result = await this.post(pending, "link", { url: link });
     if (!this.pending.get(pending.id)) return;
@@ -377,7 +560,7 @@ export class SudoService {
     const names = await this.lookupNames(pending);
     if (!this.pending.get(pending.id)) return;
     entry.pushed = true;
-    this.send(sudoRequestMessage(pending, names.node, names.instance));
+    this.send(this.requestMessage(pending, names));
   }
 
   private async lookupNames(pending: PendingSudo): Promise<{ node: string; instance: string }> {
@@ -398,15 +581,16 @@ export class SudoService {
     }
   }
 
-  private endWhere(test: (entry: SudoEntry) => boolean, reason: string): void {
-    for (const entry of this.pending.where(test)) void this.end(entry, reason);
+  private endWhere(test: (entry: SudoEntry) => boolean, reason: string, options: EndOptions = {}): void {
+    for (const entry of this.pending.where(test)) void this.end(entry, reason, options);
   }
 
   /**
    * Ends an entry: it leaves the store at once, the node gets the reason (unless it already knows), the push closes
-   * and one audit line is written. The calls to the node and the push never throw.
+   * and one audit line is written. A device change has no node: the change service gets the reason instead (unless it
+   * already knows). The calls to the node and the push never throw.
    */
-  private async end(entry: SudoEntry, reason: string, options: { reject?: boolean; by?: string } = {}): Promise<void> {
+  private async end(entry: SudoEntry, reason: string, options: EndOptions = {}): Promise<void> {
     const { pending } = entry;
     if (!this.pending.remove(pending.id)) return;
     this.timers.clearTimeout(entry.timer);
@@ -415,6 +599,19 @@ export class SudoService {
       `end id=${logToken(pending.id)} node=${logToken(pending.nodeId)} instance=${logToken(pending.instanceId)} reason=${logToken(reason)}${by}`,
     );
     if (entry.pushed) this.send(sudoCloseMessage(pending));
+    await (entry.change ? this.tellChangeService(entry, reason, options) : this.tellNode(entry, reason, options));
+  }
+
+  /** The change service learns that a change entry ended, unless it ended the entry itself. */
+  private tellChangeService(entry: SudoEntry, reason: string, options: EndOptions): Promise<void> {
+    if (!options.quiet) this.deps.onChangeEnded?.(entry.pending.id, reason);
+
+    return Promise.resolve();
+  }
+
+  /** The node gets the reason of the end, unless it already knows. */
+  private async tellNode(entry: SudoEntry, reason: string, options: EndOptions): Promise<void> {
+    const { pending } = entry;
     if (options.reject === false) return;
     const result = await this.post(pending, "reject", { reason });
     if (result === "failed") this.note(`reject failed id=${logToken(pending.id)} node=${logToken(pending.nodeId)}`);

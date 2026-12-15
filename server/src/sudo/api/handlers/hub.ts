@@ -1,5 +1,6 @@
 import type { Context, Handler } from "hono";
 import { HttpError } from "../../../shared/HttpError";
+import { readObject } from "../../../shared/requests";
 import { GONE, NO_TICKET, NOT_SET_UP, SIGN_IN_FAILED, UNKNOWN } from "../../hub/SudoService";
 import type { SudoService } from "../../hub/SudoService";
 
@@ -28,6 +29,13 @@ const RESULT_CODES: Record<string, string> = {
   [NO_TICKET]: "no-ticket",
 };
 
+/** The status of each error of a device ticket. Others are 400: the ticket is not a signed token or not for the request. */
+const TICKET_STATUS: Record<string, 409 | 410 | 502> = {
+  [UNKNOWN]: 409,
+  [GONE]: 410,
+  [NO_TICKET]: 502,
+};
+
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
 /** Escapes a value for HTML text and attributes. */
@@ -37,13 +45,31 @@ const page = (message: string): string =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
   `<title>Sudo approval</title></head><body><p>${escapeHtml(message)}</p></body></html>`;
 
-export const listRequests: Route = (context) => context.json(context.var.sudoService?.list() ?? []);
+export const listRequests: Route = (context) => context.json(context.var.sudoService?.requests() ?? []);
 
 export const denyRequest: Route = async (context) => {
   const service = context.var.sudoService;
   if (!service) throw new HttpError(404, NOT_SET_UP);
   if (!(await service.deny(context.req.param("id") ?? "", context.var.sudoUser(context))))
     throw new HttpError(404, "unknown or finished request");
+
+  return context.body(null, 204);
+};
+
+/** The `ticket` string of a JSON body. */
+export async function ticketOf(context: Context): Promise<string> {
+  const { ticket } = await readObject(context);
+  if (typeof ticket !== "string") throw new HttpError(400, "ticket must be a string");
+
+  return ticket;
+}
+
+/** A trusted device approved a request: its ticket goes to the node. The first valid ticket wins. */
+export const deviceTicket: Route = async (context) => {
+  const service = context.var.sudoService;
+  if (!service) throw new HttpError(404, NOT_SET_UP);
+  const result = await service.deviceTicket(context.req.param("id") ?? "", await ticketOf(context));
+  if (!result.ok) throw new HttpError(TICKET_STATUS[result.error] ?? 400, result.error);
 
   return context.body(null, 204);
 };
@@ -64,10 +90,10 @@ export const signInCallback: PageRoute = async (context) => {
 export const openRequest: PageRoute = (context) => {
   const service = context.var.sudoPageService;
   if (!service) return context.html(page(NOT_SET_UP), 404);
-  const link = service.link(context.req.param("id") ?? "");
-  if (!link) return context.html(page("This sudo request has ended or is not ready yet."), 404);
+  const result = service.open(context.req.param("id") ?? "");
+  if ("error" in result) return context.html(page(result.error), result.status);
   context.header("Cache-Control", "no-store");
   context.header("Referrer-Policy", "no-referrer");
 
-  return context.redirect(link, 302);
+  return context.redirect(result.link, 302);
 };

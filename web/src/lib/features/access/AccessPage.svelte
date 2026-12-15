@@ -6,6 +6,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { ApproveSheet, GrantList, grantsQuery, statusQuery, type Grant } from "../ssh";
   import { SudoRequestList, type SudoResult } from "../sudo";
+  import { PendingChanges } from "../sudo/devices";
   import { pendingGrant } from "./link";
 
   // The requests that wait for the owner: sudo (admin only) and SSH, with the active SSH grants. A sudo request needs no
@@ -54,6 +55,7 @@
 {/if}
 {#if canAdmin}
   <SudoRequestList />
+  <PendingChanges />
 {/if}
 {#if status.error}
   <Alert.Root variant="destructive">

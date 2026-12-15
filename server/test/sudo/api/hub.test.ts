@@ -36,10 +36,26 @@ const byHeader: UserAuthStrategy = {
 interface Fake {
   callbacks: string[];
   denies: { id: string; by: string }[];
+  tickets: { id: string; ticket: string }[];
 }
 
-function setup(options: { result?: { ok: true } | { ok: false; error: string }; links?: Record<string, string> } = {}) {
-  const fake: Fake = { callbacks: [], denies: [] };
+/** The answer of the fake `deviceTicket` for each ticket. Others are ok. */
+const TICKET_ERRORS: Record<string, string> = {
+  "not.a.ticket": "the ticket is not a signed token",
+  "other.request.ticket": "the ticket is not for this request",
+  "late.ticket.x": "unknown or finished request",
+  "gone.ticket.x": "the requester is gone",
+  "refused.ticket.x": "the node did not take the ticket",
+};
+
+function setup(
+  options: {
+    result?: { ok: true } | { ok: false; error: string };
+    links?: Record<string, string>;
+    noAuthentik?: boolean;
+  } = {},
+) {
+  const fake: Fake = { callbacks: [], denies: [], tickets: [] };
   const pending = [
     {
       id: "r1",
@@ -55,7 +71,17 @@ function setup(options: { result?: { ok: true } | { ok: false; error: string }; 
   const service = {
     listen: () => () => {},
     list: () => pending,
-    link: (id: string) => options.links?.[id],
+    requests: () => pending.map((entry) => ({ ...entry, nonce: "NONCE", deviceOnly: true })),
+    open: (id: string) => {
+      if (options.noAuthentik) return { status: 409, error: "authentik is not set up" };
+      const link = options.links?.[id];
+      return link ? { link } : { status: 404, error: "This sudo request has ended or is not ready yet." };
+    },
+    deviceTicket: (id: string, ticket: string) => {
+      fake.tickets.push({ id, ticket });
+      const error = TICKET_ERRORS[ticket];
+      return Promise.resolve(error ? { ok: false, error } : { ok: true });
+    },
     deny: (id: string, by: string) => {
       fake.denies.push({ id, by });
       return Promise.resolve(id === "r1");
@@ -164,6 +190,14 @@ describe("GET /sudo/open/:id", () => {
     for (const role of ["read", "write"]) expect((await app.request("/sudo/open/r1", as(role))).status).toBe(403);
   });
 
+  test("a hub without authentik answers 409 with the reason", async () => {
+    const { app } = setup({ noAuthentik: true });
+    const res = await app.request("/sudo/open/r1", as("admin"));
+    expect(res.status).toBe(409);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toContain("authentik is not set up");
+  });
+
   test("without a sudo service it answers 404 with the reason", async () => {
     const { bare } = setup();
     const res = await bare.request("/sudo/open/r1", as("admin"));
@@ -215,5 +249,71 @@ describe("/api/sudo/requests", () => {
     const deny = await bare.request("/api/sudo/requests/r1/deny", post("admin"));
     expect(deny.status).toBe(404);
     expect(((await deny.json()) as { error: string }).error).toBe("sudo approval is not set up on the hub");
+  });
+
+  test("each request says whether its node takes only device tickets", async () => {
+    const { app } = setup();
+    const body = (await (await app.request("/api/sudo/requests", as("admin"))).json()) as Record<string, unknown>[];
+    expect(body[0]?.deviceOnly).toBe(true);
+    // The nonce is the request that a device signs; admins already see it inside the authentik link.
+    expect(body[0]?.nonce).toBe("NONCE");
+  });
+});
+
+describe("POST /api/sudo/requests/:id/device-ticket", () => {
+  const send = (role: string, body: unknown, prefix = "/api") => ({
+    ...post(role),
+    body: JSON.stringify(body),
+    url: `${prefix}/sudo/requests/r1/device-ticket`,
+  });
+
+  const call = (app: ReturnType<typeof setup>["app"], role: string, body: unknown, prefix?: string) => {
+    const { url, ...init } = send(role, body, prefix);
+    return app.request(url, init);
+  };
+
+  test("an admin's ticket goes to the service once and gives 204", async () => {
+    const { app, fake } = setup();
+    expect((await call(app, "admin", { ticket: "a.b.c" })).status).toBe(204);
+    expect(fake.tickets).toEqual([{ id: "r1", ticket: "a.b.c" }]);
+  });
+
+  test("the CLI API has the route too", async () => {
+    const { app } = setup();
+    expect((await call(app, "admin", { ticket: "a.b.c" }, "/cli/api")).status).toBe(204);
+  });
+
+  test.each([
+    ["not.a.ticket", 400, "the ticket is not a signed token"],
+    ["other.request.ticket", 400, "the ticket is not for this request"],
+    ["late.ticket.x", 409, "unknown or finished request"],
+    ["gone.ticket.x", 410, "the requester is gone"],
+    ["refused.ticket.x", 502, "the node did not take the ticket"],
+  ])("the ticket %p gives %p", async (ticket, status, error) => {
+    const { app } = setup();
+    const res = await call(app, "admin", { ticket });
+    expect(res.status).toBe(status);
+    expect(((await res.json()) as { error: string }).error).toBe(error);
+  });
+
+  test("a body without a ticket string gives 400 and calls nothing", async () => {
+    const { app, fake } = setup();
+
+    for (const body of [{}, { ticket: 5 }, []]) expect((await call(app, "admin", body)).status).toBe(400);
+
+    expect(fake.tickets).toEqual([]);
+  });
+
+  test("read and write users get 403", async () => {
+    const { app, fake } = setup();
+
+    for (const role of ["read", "write"]) expect((await call(app, role, { ticket: "a.b.c" })).status).toBe(403);
+
+    expect(fake.tickets).toEqual([]);
+  });
+
+  test("without a sudo service it gives 404", async () => {
+    const { bare } = setup();
+    expect((await call(bare, "admin", { ticket: "a.b.c" })).status).toBe(404);
   });
 });

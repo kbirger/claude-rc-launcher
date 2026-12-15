@@ -34,4 +34,6 @@ export interface WindowsMachine {
   definition: () => DefinitionStatus | undefined;
   /** Runs `ssh` for a maintenance grant. A Windows node runs no hub, but the driver has one part list. */
   maintenanceSsh: SshRunner;
+  /** Whether the config of the elevate service is there. It reads the file system. */
+  elevateConfigPresent: () => boolean;
 }

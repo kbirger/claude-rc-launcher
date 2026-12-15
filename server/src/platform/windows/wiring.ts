@@ -18,6 +18,7 @@ import { runIcacls } from "./sshfiles";
 import { restrictedSpawn, serviceAdminState } from "./token";
 import { windowsTrust } from "./trust";
 import { windowsUpdateEnv } from "./update";
+import { filePresent, WIN_ELEVATE_CONFIG } from "./WinElevateSigners";
 import { bunSpawn } from "./WinInstances";
 import { WinProcessReader } from "./WinProcessReader";
 
@@ -74,5 +75,6 @@ export function windowsMachine(): WindowsMachine {
     processReader: windowsProcessReader,
     definition: () => definitionStatus({ exePath: process.execPath, readFile: (path) => readFileSync(path, "utf8") }),
     maintenanceSsh: createMaintenanceSsh(),
+    elevateConfigPresent: () => filePresent(WIN_ELEVATE_CONFIG),
   };
 }

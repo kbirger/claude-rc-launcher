@@ -17,7 +17,7 @@ test("an admin has the four settings views", () => {
     "Nodes",
     "Updates",
     "Access requests",
-    ["Settings", ["Appearance", "Notifications", "SSH access", "Phone app"]],
+    ["Settings", ["Appearance", "Notifications", "SSH access", "Sudo devices", "Phone app"]],
   ]);
 });
 

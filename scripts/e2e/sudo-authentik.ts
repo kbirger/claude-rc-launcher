@@ -371,10 +371,8 @@ const testNode = {
       config,
       elevateConfigText({
         node: NODE_NAME,
-        issuer: sudo.issuer,
-        clientId: sudo.clientId,
+        authentik: { issuer: sudo.issuer, clientId: sudo.clientId, approvers: [OWNER] },
         key: sudo.jwk,
-        approvers: [OWNER],
         runAs: ["root"],
       }),
     );

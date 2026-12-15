@@ -39,7 +39,12 @@
     <span class="text-muted-foreground">{timeLeft}</span>
   </div>
   <div class="flex flex-wrap gap-2">
-    <Button size="touch" externalHref={item.link} target="_blank" rel="noopener noreferrer">Open</Button>
+    {#if item.deviceOnly}
+      <!-- The node takes only device tickets: authentik cannot approve here. -->
+      <span class="self-center text-sm font-medium">Approve on your phone</span>
+    {:else}
+      <Button size="touch" externalHref={item.link} target="_blank" rel="noopener noreferrer">Open</Button>
+    {/if}
     <Button variant="outline" size="touch" disabled={denying} onclick={() => ondeny(item.id)}>Deny</Button>
   </div>
 </li>
