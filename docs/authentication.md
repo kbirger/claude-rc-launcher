@@ -136,7 +136,8 @@ on `/cli/api`, and a CLI token does not work on `/api`. `user_auth.allowed_users
 hub does not store any CLI session. The identity provider decides how long a token lives and can revoke a login.
 
 In Authentik, create an OAuth2/OpenID provider for the CLI. Set the client type to **Public**. Add a redirect
-URI in regular expression mode: `^http://127\.0\.0\.1:\d+/callback$`. Allow the scopes `openid`, `email`,
+URI in regular expression mode: `^http://127\.0\.0\.1:\d+/callback$`. For the Android phone app, add a second
+redirect URI in strict mode: `io.github.kbirger.clauderc:/oauth` (`claude-rc-launcher authentik setup` adds both). Allow the scopes `openid`, `email`,
 `profile` and `offline_access`. Select the grant types "Authorization Code" and "Refresh Token" (a provider
 created through the API has none, and then every login fails with `invalid_request`). Select a signing key, because
 the hub accepts only RS256, ES256 and EdDSA. Keep the ID token lifetime short. This works the same in `oidc` and `proxy-jwt`
@@ -147,7 +148,7 @@ on every `/cli/api` route.
 The CLI client has these requirements in any provider:
 
 1. The client is public. It has no secret. It uses PKCE (S256).
-2. The redirect URI is `http://127.0.0.1:<port>/callback`, and the port changes at every login. The provider must accept any port on `127.0.0.1`, for example with a regular expression.
+2. The redirect URI is `http://127.0.0.1:<port>/callback`, and the port changes at every login. The provider must accept any port on `127.0.0.1`, for example with a regular expression. The Android phone app logs in through the same client with the exact redirect URI `io.github.kbirger.clauderc:/oauth`. Add it if you use the app.
 3. The provider allows the grant types "authorization code" and "refresh token".
 4. The provider allows the scopes `openid`, `email`, `profile` and `offline_access`. It also allows the role scope, if you set one.
 5. The ID token is signed with RS256, ES256 or EdDSA, and its audience is the `client_id`.

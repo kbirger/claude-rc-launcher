@@ -182,11 +182,15 @@ describe("/cli", () => {
     expect(seen[0]).toBe(seen[1]);
   });
 
-  test("GET /cli/config is open and returns only issuer and client_id", async () => {
+  test("GET /cli/config is open and returns only issuer, client_id and the approver flags", async () => {
     const harness = await setup();
     const response = await harness.call("GET", "/cli/config", undefined, {});
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ issuer: ISS, client_id: AUD });
+    expect(await response.json()).toEqual({
+      issuer: ISS,
+      client_id: AUD,
+      approver: { api: 1, sshDevice: true, sudoDevices: false },
+    });
   });
 
   test("every /cli/api route needs a token (401 without one), and unknown /cli paths are 404", async () => {

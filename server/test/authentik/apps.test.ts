@@ -40,8 +40,11 @@ describe("ensureApplications", () => {
     await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
     const cli = post(harness, "/api/v3/providers/oauth2/", 1);
     expect(cli.client_type).toBe("public");
-    const [entry] = cli.redirect_uris as { matching_mode: string; url: string }[];
+    const [entry, app, ...rest] = cli.redirect_uris as { matching_mode: string; url: string }[];
     expect(entry.matching_mode).toBe("regex");
+    // The phone app's private-use redirect comes after the loopback one, and matches exactly.
+    expect(app).toEqual({ matching_mode: "strict", url: "io.github.kbirger.clauderc:/oauth" });
+    expect(rest).toEqual([]);
     const re = new RegExp(entry.url);
     expect(re.test("http://127.0.0.1:41234/callback")).toBe(true);
     expect(re.test("http://evil.example/callback")).toBe(false);

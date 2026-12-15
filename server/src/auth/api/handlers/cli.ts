@@ -8,9 +8,20 @@ export interface CliConfigVariables {
   cliLogin: CliLogin;
 }
 
+/**
+ * What this hub offers the phone app. `api` is the version of the app's routes. `sshDevice`: the vault takes `device`
+ * slots. `sudoDevices`: the routes of device-signed sudo tickets exist (phase 3).
+ */
+const APPROVER = { api: 1, sshDevice: true, sudoDevices: false } as const;
+
 export const cliConfig: Handler<{ Variables: CliConfigVariables }> = (context) => {
   const login = context.var.cliLogin;
-  if ("trustedNetwork" in login) return context.json({ login: "trusted-network" });
+  if ("trustedNetwork" in login) return context.json({ login: "trusted-network", approver: APPROVER });
   const { issuer, clientId, roleScope } = login;
-  return context.json({ issuer, client_id: clientId, ...(roleScope ? { role_scope: roleScope } : {}) });
+  return context.json({
+    issuer,
+    client_id: clientId,
+    ...(roleScope ? { role_scope: roleScope } : {}),
+    approver: APPROVER,
+  });
 };

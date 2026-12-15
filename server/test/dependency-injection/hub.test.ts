@@ -117,7 +117,10 @@ test("a trusted-network hub says so at the start and admits a trusted peer as ad
     // The CLI logs in to nothing and passes the same gate, with no token.
     const host = { host: "127.0.0.1:8080" };
     const config = await parts.app.request("http://127.0.0.1:8080/cli/config", { headers: host });
-    expect(await config.json()).toEqual({ login: "trusted-network" });
+    expect(await config.json()).toEqual({
+      login: "trusted-network",
+      approver: { api: 1, sshDevice: true, sudoDevices: false },
+    });
     const cliMe = await parts.app.request("http://127.0.0.1:8080/cli/api/me", { headers: host });
     expect(await cliMe.json()).toMatchObject({ sub: "trusted-network", role: "admin" });
     const forwarded = await parts.app.request("http://127.0.0.1:8080/cli/api/me", {
