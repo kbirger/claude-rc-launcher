@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { HostClient, HubBus } from "../../hosts";
 import { logToken } from "../../roles";
-import { isObject } from "../../shared/requests";
 import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
 import {
@@ -15,9 +14,12 @@ import {
 } from "./change";
 import type { AddedDevice, ChangeOp, ChangeRequest, DeviceKey, RemovedDevice } from "./change";
 import { ChangeDelivery } from "./ChangeDelivery";
+import { publicChange } from "./changeView";
+import type { DeviceOverview } from "./changeView";
 import { SignerCache } from "./SignerCache";
 import type { SignerSummary } from "./SignerCache";
 import type { ChangeRecord, EnrolledDevice, NodeChangeState, SudoDeviceStore } from "./SudoDeviceStore";
+import { isTicketForm, NOT_A_TICKET, ticketNonce } from "./ticket";
 
 // Hub service for device changes: add or remove one sudo device on every node with sudo (spec decisions 6, 7, 10).
 // The hub makes the version 3 request, gets it approved (authentik's page through SudoService, or a trusted device),
@@ -73,12 +75,11 @@ export interface AddInput {
 }
 
 export const UNKNOWN_CHANGE = "unknown or finished change";
-const NOT_A_TICKET = "the ticket is not a signed token";
-const NOT_FOR_THIS_CHANGE = "the ticket is not for this change";
+/** The refusals of a begin that are about the state of the hub, not about the input. */
+export const CHANGE_WAITS = "a change of this device waits for approval";
+export const NO_SUDO_NODES = "no node has sudo set up";
+export const NOT_FOR_THIS_CHANGE = "the ticket is not for this change";
 const UNSENDABLE = "the name has a character that cannot be sent";
-/** A ticket is a compact JWS: three base64url parts with dots. The node checks the rest. */
-const TICKET_FORM = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-const MAX_TICKET = 16_384;
 const KID_FORM = /^d-[0-9a-f]{16}$/;
 /** How often the hub retries the waiting nodes and ends the changes that are over. */
 const RETRY_MS = 60_000;
@@ -102,19 +103,6 @@ function checkedKey(key: KeyInput): DeviceKey {
 function checkText(label: string, value: string): void {
   if (value === "") throw new ChangeRefused(`the ${label} is empty`);
   if (!sendableText(value)) throw new ChangeRefused(UNSENDABLE);
-}
-
-/**
- * The `nonce` claim of a ticket, read without a check of the signature: the nodes check that. The hub reads it only to
- * tie a ticket to its change, so that a ticket of another request cannot mark a change approved.
- */
-function ticketNonce(ticket: string): unknown {
-  try {
-    const payload: unknown = JSON.parse(Buffer.from(ticket.split(".")[1] ?? "", "base64url").toString("utf8"));
-    return isObject(payload) ? payload.nonce : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 const isWaiting = (state: NodeChangeState | undefined) => state === "waiting";
@@ -225,6 +213,19 @@ export class SudoChangeService {
   }
 
   /**
+   * What the Sudo devices page shows: the enrolled devices, every change without its ticket, and the signers of each
+   * host (`null`: the host has no sudo; a host that never answered is missing).
+   */
+  overview(): DeviceOverview {
+    const nodes: DeviceOverview["nodes"] = {};
+
+    for (const [hostId, summary] of Object.entries(this.signers()))
+      nodes[hostId] = summary && { authentik: summary.authentik, devices: summary.devices, node: summary.node };
+
+    return { devices: this.devices(), changes: this.changes().map(publicChange), nodes };
+  }
+
+  /**
    * Begins an add of a device on every node with sudo. Throws ChangeRefused. An enrolled device can be added again: a
    * node that missed the first add gets it, and a node that has it answers `already`.
    */
@@ -270,7 +271,7 @@ export class SudoChangeService {
 
   /** Why a ticket cannot approve a change, or undefined when it can. */
   private approvalError(record: ChangeRecord | undefined, ticket: string): string | undefined {
-    if (ticket.length > MAX_TICKET || !TICKET_FORM.test(ticket)) return NOT_A_TICKET;
+    if (!isTicketForm(ticket)) return NOT_A_TICKET;
     if (record?.state !== "pending" || this.over(record)) return UNKNOWN_CHANGE;
 
     return ticketNonce(ticket) === record.nonce ? undefined : NOT_FOR_THIS_CHANGE;
@@ -318,8 +319,7 @@ export class SudoChangeService {
     by: string;
   }): Promise<ChangeRecord> {
     const { op, device, createdAt, by } = draft;
-    if (this.pending().some((record) => record.device.kid === device.kid))
-      throw new ChangeRefused("a change of this device waits for approval");
+    if (this.pending().some((record) => record.device.kid === device.kid)) throw new ChangeRefused(CHANGE_WAITS);
     const hosts = this.nodeMap();
     const exp = Math.floor(createdAt / 1000) + MAX_CHANGE_LIFE_SECONDS;
     const nodes = Object.values(hosts);
@@ -349,7 +349,7 @@ export class SudoChangeService {
   /** The host id and node name of each host with sudo, by node name. Every node with sudo gets the change. */
   private nodeMap(): Record<string, string> {
     const hosts = this.cache.sudoHosts().sort((left, right) => left.node.localeCompare(right.node));
-    if (hosts.length === 0) throw new ChangeRefused("no node has sudo set up");
+    if (hosts.length === 0) throw new ChangeRefused(NO_SUDO_NODES);
     const map: Record<string, string> = {};
     const seen = new Set<string>();
 

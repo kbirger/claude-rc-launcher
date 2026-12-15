@@ -9,6 +9,7 @@ import type { Timers } from "../../shared/timers";
 import { sudoCloseMessage, sudoRequestMessage } from "./notify";
 import { SudoPending } from "./SudoPending";
 import type { PendingSudo, SudoEntry } from "./SudoPending";
+import { isTicketForm, NOT_A_TICKET, ticketNonce } from "./ticket";
 
 // Hub service for sudo approval. A node tells the hub about a request with the `sudo.request` event. The service
 // builds the authentik link (the request is the OIDC nonce), gives the link to the node, and sends one push. When the
@@ -29,6 +30,11 @@ export const UNKNOWN = "unknown or finished request";
 export const SIGN_IN_FAILED = "the sign-in failed";
 export const GONE = "the requester is gone";
 export const NO_TICKET = "the node did not take the ticket";
+export const NOT_FOR_THIS_REQUEST = "the ticket is not for this request";
+export const NO_AUTHENTIK = "authentik is not set up";
+const NOT_READY = "This sudo request has ended or is not ready yet.";
+/** The page of the app where the owner approves with a device. */
+const ACCESS_PAGE = "/access";
 
 /** `authorizationCodeGrant` of openid-client, narrowed to what the service needs. Tests give a fake. */
 export type SudoExchange = (
@@ -38,13 +44,20 @@ export type SudoExchange = (
 ) => Promise<{ id_token?: string }>;
 
 export interface SudoServiceDeps {
-  /** Without it, sudo is off and every request is refused. */
+  /** authentik's page. Without it and without `accessLink`, sudo is off and every request is refused. */
   oidc?: {
     /** `<public_url>/sudo/callback`. */
     redirectUri: string;
     discover: () => Promise<client.Configuration>;
     exchange: SudoExchange;
   };
+  /**
+   * `<public_url>/access`: the link that a node gets when the hub has no authentik. The owner then approves with a
+   * device ticket on that page.
+   */
+  accessLink?: string;
+  /** True when the node takes only device tickets (its helper has no authentik). Missing: no node is device-only. */
+  deviceOnly?: (hostId: string) => boolean;
   /** The client of a node: the in-process one for `local`. `undefined` when the node is not known. */
   client: (hostId: string) => HostClient | undefined;
   /** The names for the push. A failure or a slow answer gives the ids. */
@@ -66,6 +79,12 @@ export interface SudoServiceDeps {
 type PostResult = "ok" | "gone" | "failed";
 
 export type CallbackResult = { ok: true } | { ok: false; error: string };
+
+/** A request of `GET /api/sudo/requests`: `deviceOnly` when its node takes only device tickets. */
+export type SudoRequestView = PendingSudo & { deviceOnly: boolean };
+
+/** Where `/sudo/open/:id` sends the browser, or why it cannot. */
+export type OpenResult = { link: string } | { status: 404 | 409; error: string };
 
 /** A device change that waits for approval on authentik's page. */
 export interface ChangeEntry {
@@ -192,6 +211,21 @@ export class SudoService {
     return this.pending.list();
   }
 
+  /** The requests of `list`, each marked when its node takes only device tickets. */
+  requests(): SudoRequestView[] {
+    const deviceOnly = this.deps.deviceOnly ?? (() => false);
+
+    return this.list().map((pending) => ({ ...pending, deviceOnly: deviceOnly(pending.nodeId) }));
+  }
+
+  /** The target of `/sudo/open/:id`: the authentik link. Without authentik there is no page to open. */
+  open(id: string): OpenResult {
+    if (!this.deps.oidc) return { status: 409, error: NO_AUTHENTIK };
+    const link = this.link(id);
+
+    return link === undefined ? { status: 404, error: NOT_READY } : { link };
+  }
+
   /** The authentik link of a pending request, for the redirect of the push. `undefined` when it is unknown or not ready. */
   link(id: string): string | undefined {
     const entry = this.pending.get(id);
@@ -297,6 +331,22 @@ export class SudoService {
     return entry.change ? this.giveChangeTicket(entry, token) : this.giveTicket(entry, token);
   }
 
+  /**
+   * A trusted device signed a ticket for a pending request: it goes to the node exactly like an ID token of authentik.
+   * The hub checks the form of the ticket and that its `nonce` is the request; the helper checks the signature. The
+   * first valid ticket wins: the claim comes with no await after the checks, so a second one finds no request.
+   */
+  deviceTicket(id: string, ticket: string): Promise<CallbackResult> {
+    if (!isTicketForm(ticket)) return Promise.resolve({ ok: false, error: NOT_A_TICKET });
+    const entry = this.pending.get(id);
+    if (!entry || entry.change || entry.claimed) return Promise.resolve({ ok: false, error: UNKNOWN });
+    if (ticketNonce(ticket) !== entry.nonce) return Promise.resolve({ ok: false, error: NOT_FOR_THIS_REQUEST });
+    entry.claimed = true;
+    this.note(`device ticket id=${logToken(id)} node=${logToken(entry.pending.nodeId)}`);
+
+    return this.giveTicket(entry, ticket);
+  }
+
   /** Gives the ID token of a device change to the change service, which stores it and carries it to the nodes. */
   private async giveChangeTicket(entry: SudoEntry, token: string): Promise<CallbackResult> {
     const approve = this.deps.approveChange;
@@ -375,9 +425,8 @@ export class SudoService {
     }
 
     const requestId = data.requestId;
-    const { oidc } = this.deps;
 
-    if (!oidc) {
+    if (!this.takesRequests()) {
       await this.refuse(hostId, requestId, NOT_SET_UP);
       return;
     }
@@ -391,7 +440,12 @@ export class SudoService {
 
     if (this.pending.find(hostId, requestId)) return;
     const entry = this.addEntry(hostId, requestId, fields);
-    await this.prepare(entry, oidc);
+    await this.prepare(entry);
+  }
+
+  /** True when an owner can approve a request: on authentik's page, or with a device on Access requests. */
+  private takesRequests(): boolean {
+    return this.deps.oidc !== undefined || this.deps.accessLink !== undefined;
   }
 
   /** Adds a request to the list and starts its expiry timer. */
@@ -449,10 +503,24 @@ export class SudoService {
     }
   }
 
+  /** The link that the node prints: authentik's page, or else Access requests, where a device approves. */
+  private linkFor(entry: SudoEntry): Promise<string | undefined> {
+    const { oidc } = this.deps;
+
+    return oidc ? this.makeLink(entry, oidc) : Promise.resolve(this.deps.accessLink);
+  }
+
+  /** The push of a new request. Without authentik, `/sudo/open` has nothing to open: it goes to Access requests. */
+  private requestMessage(pending: PendingSudo, names: { node: string; instance: string }): PushMessage {
+    const message = sudoRequestMessage(pending, names.node, names.instance);
+
+    return this.deps.oidc ? message : { ...message, url: ACCESS_PAGE };
+  }
+
   /** Makes the link, gives it to the node, then sends the push. Each step checks that the entry still exists. */
-  private async prepare(entry: SudoEntry, oidc: NonNullable<SudoServiceDeps["oidc"]>): Promise<void> {
+  private async prepare(entry: SudoEntry): Promise<void> {
     const { pending } = entry;
-    const link = await this.makeLink(entry, oidc);
+    const link = await this.linkFor(entry);
     if (link === undefined || !this.pending.get(pending.id)) return;
     pending.link = link;
     const result = await this.post(pending, "link", { url: link });
@@ -468,7 +536,7 @@ export class SudoService {
     const names = await this.lookupNames(pending);
     if (!this.pending.get(pending.id)) return;
     entry.pushed = true;
-    this.send(sudoRequestMessage(pending, names.node, names.instance));
+    this.send(this.requestMessage(pending, names));
   }
 
   private async lookupNames(pending: PendingSudo): Promise<{ node: string; instance: string }> {

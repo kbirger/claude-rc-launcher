@@ -29,6 +29,8 @@ function setup(
     status?: (path: string) => number;
     exchange?: SudoExchange;
     changeResult?: { ok: true } | { ok: false; error: string };
+    accessLink?: string;
+    deviceOnly?: (hostId: string) => boolean;
   } = {},
 ) {
   let now = NOW;
@@ -79,6 +81,8 @@ function setup(
               }),
           },
         }),
+    ...(options.accessLink ? { accessLink: options.accessLink } : {}),
+    ...(options.deviceOnly ? { deviceOnly: options.deviceOnly } : {}),
     client: (hostId) => (hostId === "gone" ? undefined : clientFor(hostId)),
     names: () => Promise.resolve({ node: "nas", instance: "work" }),
     approveChange: (id, ticket) => {
@@ -574,5 +578,186 @@ describe("SudoService device changes", () => {
     await rig.flush();
 
     expect(new URL(rig.service.link("id1") ?? "").searchParams.get("nonce")).toBe(goodNonce());
+  });
+});
+
+const ACCESS = "https://rc.example.com/access";
+
+/** A ticket in the form of a signed token whose payload names a request. The hub checks no signature. */
+const deviceTicket = (nonce: unknown, signature = "c2ln"): string =>
+  `eyJhbGciOiJFUzI1NiJ9.${Buffer.from(JSON.stringify({ nonce, sub: "phone" })).toString("base64url")}.${signature}`;
+
+describe("SudoService without authentik", () => {
+  test("accepts a request, gives the node the Access requests link and pushes to that page", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request({ reason: "install" });
+
+    expect(rig.rejects()).toEqual([]);
+    expect(rig.calls).toEqual([
+      { node: "n1", method: "POST", path: "/api/sudo/requests/r1/link", json: { url: ACCESS } },
+    ]);
+    expect(rig.service.list()).toHaveLength(1);
+    expect(rig.service.list()[0]).toMatchObject({ id: "id1", nodeId: "n1", requestId: "r1", link: ACCESS });
+    expect(rig.pushes).toHaveLength(1);
+    expect(rig.pushes[0]).toMatchObject({ title: "Sudo approval requested", url: "/access", tag: "sudo-id1" });
+  });
+
+  test("still refuses a request that is not valid", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request({ nonce: nonceFor(NOW / 1000 + 601) });
+    expect(rig.rejects().map((call) => call.json)).toEqual([{ reason: "the request is not valid" }]);
+  });
+
+  test("open answers that authentik is not set up", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request();
+    expect(rig.service.open("id1")).toEqual({ status: 409, error: "authentik is not set up" });
+  });
+
+  test("a callback finds nothing", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request();
+    const result = await rig.service.callback(new URL(`${REDIRECT}?state=id1&code=c`));
+    expect(result).toEqual({ ok: false, error: "unknown or finished request" });
+    expect(rig.service.list()).toHaveLength(1);
+  });
+});
+
+describe("SudoService open", () => {
+  test("gives the authentik link of a ready request, and 404 for an unknown one", async () => {
+    const rig = setup();
+    await rig.request();
+    const link = rig.service.link("id1");
+    expect(link).toBeTruthy();
+    expect(rig.service.open("id1")).toEqual({ link: link ?? "" });
+    expect(rig.service.open("nope")).toEqual({
+      status: 404,
+      error: "This sudo request has ended or is not ready yet.",
+    });
+  });
+});
+
+describe("SudoService requests", () => {
+  test("marks the requests of a node that takes only device tickets", async () => {
+    const rig = setup({ deviceOnly: (hostId) => hostId === "pi" });
+    await rig.request();
+    rig.service.onNodeEvent("pi", "sudo.request", { requestId: "r2", instanceId: "i2", nonce: goodNonce() });
+    await rig.flush();
+
+    expect(rig.service.requests().map((entry) => [entry.nodeId, entry.deviceOnly])).toEqual([
+      ["n1", false],
+      ["pi", true],
+    ]);
+  });
+
+  test("without the signer facts no request is device-only", async () => {
+    const rig = setup();
+    await rig.request();
+    expect(rig.service.requests().map((entry) => entry.deviceOnly)).toEqual([false]);
+  });
+});
+
+describe("SudoService device ticket", () => {
+  const tickets = (rig: ReturnType<typeof setup>) => rig.calls.filter((call) => call.path.endsWith("/ticket"));
+
+  test("forwards the ticket to the node like an authentik ticket and ends the request", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request();
+    const ticket = deviceTicket(goodNonce());
+
+    expect(await rig.service.deviceTicket("id1", ticket)).toEqual({ ok: true });
+    expect(tickets(rig)).toEqual([
+      { node: "n1", method: "POST", path: "/api/sudo/requests/r1/ticket", json: { token: ticket } },
+    ]);
+    expect(rig.service.list()).toEqual([]);
+    expect(rig.rejects()).toEqual([]);
+    expect(rig.pushes.at(-1)).toMatchObject({ tag: "sudo-id1", close: true });
+    expect(rig.audit.join("\n")).not.toContain(ticket);
+  });
+
+  test("works on a hub with authentik too", async () => {
+    const rig = setup();
+    await rig.request();
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({ ok: true });
+    expect(tickets(rig)).toHaveLength(1);
+  });
+
+  test("the first valid ticket wins: two at once forward exactly once", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request();
+    const results = await Promise.all([
+      rig.service.deviceTicket("id1", deviceTicket(goodNonce(), "b25l")),
+      rig.service.deviceTicket("id1", deviceTicket(goodNonce(), "dHdv")),
+    ]);
+
+    expect(results).toEqual([{ ok: true }, { ok: false, error: "unknown or finished request" }]);
+    expect(tickets(rig)).toHaveLength(1);
+  });
+
+  test("a ticket for another request is refused, forwards nothing and keeps the request", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request();
+
+    for (const ticket of [
+      deviceTicket(nonceFor(NOW / 1000 + 200)),
+      deviceTicket(undefined),
+      `eyJhbGciOiJFUzI1NiJ9.${Buffer.from("not json").toString("base64url")}.c2ln`,
+    ])
+      expect(await rig.service.deviceTicket("id1", ticket)).toEqual({
+        ok: false,
+        error: "the ticket is not for this request",
+      });
+
+    expect(tickets(rig)).toEqual([]);
+    expect(rig.service.list()).toHaveLength(1);
+    // The request still takes the right ticket.
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({ ok: true });
+  });
+
+  test("a ticket that is not a signed token is refused", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request();
+
+    for (const ticket of ["", "a.b", "a.b.c.d", "a.b!.c", `a.${"b".repeat(16_384)}.c`])
+      expect(await rig.service.deviceTicket("id1", ticket)).toEqual({
+        ok: false,
+        error: "the ticket is not a signed token",
+      });
+
+    expect(tickets(rig)).toEqual([]);
+  });
+
+  test("an unknown request, a finished one and a device change are not pending", async () => {
+    const rig = setup();
+    await rig.request();
+    await rig.service.deny("id1", "ann");
+    rig.service.addChange({ id: "c1", nonce: goodNonce(), exp: NOW / 1000 + 300 });
+    await rig.flush();
+    const ticket = deviceTicket(goodNonce());
+
+    for (const id of ["nope", "id1", "c1"])
+      expect(await rig.service.deviceTicket(id, ticket)).toEqual({ ok: false, error: "unknown or finished request" });
+
+    expect(tickets(rig)).toEqual([]);
+  });
+
+  test("a request whose requester is gone answers so", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS, status: (path) => (path.endsWith("/ticket") ? 404 : 204) });
+    await rig.request();
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({
+      ok: false,
+      error: "the requester is gone",
+    });
+    expect(rig.service.list()).toEqual([]);
+  });
+
+  test("a node that does not take the ticket ends the request with a reject", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS, status: (path) => (path.endsWith("/ticket") ? 400 : 204) });
+    await rig.request();
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({
+      ok: false,
+      error: "the node did not take the ticket",
+    });
+    expect(rig.rejects().map((call) => call.json)).toEqual([{ reason: "the node did not take the ticket" }]);
   });
 });

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HostClient } from "../../../src/hosts";
-import { canonicalChange, deviceId, fingerprint } from "../../../src/sudo/hub/change";
+import { canonicalChange, deviceId, fingerprint, shortFingerprint } from "../../../src/sudo/hub/change";
 import type { ChangeRequest } from "../../../src/sudo/hub/change";
 import type { SignerSummary } from "../../../src/sudo/hub/SignerCache";
 import { ChangeRefused, SudoChangeService } from "../../../src/sudo/hub/SudoChangeService";
@@ -727,5 +727,35 @@ describe("SudoChangeService store and stop", () => {
     expect(rig.bus.open("host.online")).toBe(0);
     expect(rig.bus.open("host.removed")).toBe(0);
     expect(rig.timers.every((handle) => handle.cleared)).toBe(true);
+  });
+});
+
+describe("SudoChangeService overview", () => {
+  test("gives the devices, the changes without their ticket and the signers without their time", async () => {
+    const rig = await setup({
+      local: { signers: { node: "aihub", authentik: false, devices: [{}] } },
+      pi: { signers: "none" },
+    });
+    const record = await rig.service.beginAdd(addInput, "ann");
+    const ticket = ticketFor(record);
+    await rig.approve(record, ticket);
+
+    const overview = rig.service.overview();
+    expect(JSON.stringify(overview)).not.toContain(ticket);
+    expect(overview.changes).toHaveLength(1);
+    expect(overview.changes[0]).not.toHaveProperty("ticket");
+    expect(overview.changes[0]).toMatchObject({ id: record.id, state: "approved", fingerprint: fingerprint(KEY) });
+    expect(overview.changes[0]?.shortFingerprint).toBe(shortFingerprint(fingerprint(KEY)));
+    expect(overview.devices.map((device) => device.kid)).toEqual([KID]);
+    expect(overview.nodes).toEqual({ local: { authentik: false, devices: 1, node: "aihub" }, pi: null });
+  });
+
+  test("a removal has no fingerprint", async () => {
+    const rig = await setup({ local: { signers: { node: "aihub", authentik: true, devices: [] } } });
+    await rig.service.beginRemove(KID, "ann");
+
+    const [change] = rig.service.overview().changes;
+    expect(change).toMatchObject({ op: "device-remove", device: { kid: KID } });
+    expect(change).not.toHaveProperty("fingerprint");
   });
 });

@@ -14,9 +14,17 @@ import { audit } from "./audit";
 import { sshHostClient } from "./ssh";
 import type { ServiceWiring } from "./ssh";
 
-/** Sudo approval. It needs the `[sudo]` table and `public_url` for the redirect. Without them every request is refused. */
+/**
+ * Sudo approval on authentik's page. It needs the `[sudo]` table and `public_url` for the redirect. Without them a hub
+ * with `public_url` still takes device tickets (`sudoAccessLink`), and a hub with neither refuses every request.
+ */
 export function sudoEnabled(cfg: Config): boolean {
   return cfg.sudo !== undefined && cfg.publicUrl !== "";
+}
+
+/** The page where the owner approves a request with a device: `<public_url>/access`. None without `public_url`. */
+export function sudoAccessLink(cfg: Config): Pick<ConstructorParameters<typeof SudoService>[0], "accessLink"> {
+  return cfg.publicUrl === "" ? {} : { accessLink: `${cfg.publicUrl.replace(/\/+$/, "")}/access` };
 }
 
 function sudoOidcOptions(cfg: Config): Pick<ConstructorParameters<typeof SudoService>[0], "oidc"> {
@@ -73,6 +81,9 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
   });
   const service: SudoService = new SudoService({
     ...sudoOidcOptions(cfg),
+    ...sudoAccessLink(cfg),
+    // A node whose helper has no authentik takes only device tickets. An unknown node is not marked.
+    deviceOnly: (hostId) => changes.signers()[hostId]?.authentik === false,
     client,
     names: sudoNames(cfg, hosts, lister),
     push: (message) => push.send(message),

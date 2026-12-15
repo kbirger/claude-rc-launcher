@@ -1,12 +1,17 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
-import { denyRequest, listRequests, openRequest, signInCallback } from "./handlers/hub";
+import { addDevice, changeTicket, denyChange, listDevices, removeDevice } from "./handlers/devices";
+import type { SudoDevicesVariables } from "./handlers/devices";
+import { denyRequest, deviceTicket, listRequests, openRequest, signInCallback } from "./handlers/hub";
 import type { SudoPageVariables, SudoVariables } from "./handlers/hub";
 
 // The routes of sudo approval on the hub. They only parse a request, call the service and map the result.
 // - `sudoApi` is mounted at `/sudo` of the browser API and of the CLI API: `GET /requests` lists the pending requests
-//   (no verifier, and the nonce only inside the `link` that Open uses, never shown as text) and
-//   `POST /requests/:id/deny` refuses one. Both need the admin role (`roles.ts`).
+//   (no verifier, and the nonce only inside the `link` that Open uses, never shown as text; `deviceOnly` when the node
+//   takes only device tickets), `POST /requests/:id/deny` refuses one and `POST /requests/:id/device-ticket` carries
+//   the ticket of a trusted device to the node. `/devices` holds the device changes: `GET /devices`,
+//   `POST /devices` (begin an add), `DELETE /devices/:kid` (begin a removal), and `POST /devices/changes/:id/
+//   device-ticket` and `/deny`. They all need the admin role (`roles.ts`).
 // - `sudoPages` is mounted at `/sudo` of the app root. `GET /callback` is where authentik sends the browser back. It has
 //   no hub login, like `/auth`: the state of the request is the proof. It redirects to Access requests with a result code. `GET /open/:id` is the target of the push. It
 //   needs the hub login and the admin role, and redirects to the authentik link of the request.
@@ -14,8 +19,12 @@ import type { SudoPageVariables, SudoVariables } from "./handlers/hub";
 
 export interface SudoApiOptions {
   service?: SudoVariables["sudoService"];
+  /** The device changes. Without them the `/devices` routes answer 404. */
+  changes?: SudoDevicesVariables["sudoChanges"];
   user: SudoVariables["sudoUser"];
 }
+
+type SudoApiVariables = SudoVariables & SudoDevicesVariables;
 
 export interface SudoPagesOptions {
   service?: SudoPageVariables["sudoPageService"];
@@ -23,16 +32,23 @@ export interface SudoPagesOptions {
   guards: [MiddlewareHandler, MiddlewareHandler];
 }
 
-export function sudoApi(options: SudoApiOptions): Hono<{ Variables: SudoVariables }> {
-  const app = new Hono<{ Variables: SudoVariables }>();
+export function sudoApi(options: SudoApiOptions): Hono<{ Variables: SudoApiVariables }> {
+  const app = new Hono<{ Variables: SudoApiVariables }>();
 
   app.use("*", async (context, next) => {
     context.set("sudoService", options.service);
+    context.set("sudoChanges", options.changes);
     context.set("sudoUser", options.user);
     await next();
   });
   app.get("/requests", listRequests);
   app.post("/requests/:id/deny", denyRequest);
+  app.post("/requests/:id/device-ticket", deviceTicket);
+  app.get("/devices", listDevices);
+  app.post("/devices", addDevice);
+  app.delete("/devices/:kid", removeDevice);
+  app.post("/devices/changes/:id/device-ticket", changeTicket);
+  app.post("/devices/changes/:id/deny", denyChange);
 
   return app;
 }

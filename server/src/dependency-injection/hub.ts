@@ -543,6 +543,7 @@ function hubApp(loaded: LoadedHub, parts: Assembled): Hono {
     instancesEvents: instancesEvents({ store: instances, watched: instanceFeed.viewers.watched, ...keepalive }),
     ssh: hubSsh && sshHubRouter({ ssh: hubSsh, registry: hosts, user: userNameOf }),
     sudo: parts.hubSudo?.service,
+    sudoChanges: parts.hubSudo?.changes,
     processTreeEvents: processTreeRoute({ trees: parts.processTrees, hosts, ...keepalive }),
     userName: userNameOf,
   });
