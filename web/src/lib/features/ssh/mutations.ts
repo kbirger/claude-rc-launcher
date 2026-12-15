@@ -4,6 +4,7 @@ import {
   approveGrant,
   authorizeManaged,
   beginRecovery,
+  confirmPhone,
   createKey,
   createProvisionerKey,
   createTarget,
@@ -174,6 +175,14 @@ export const addSlotMutation = (client: QueryClient) => ({
   mutationFn: (body: NewSlot & { unlock: Unlock }) => addSlot(body),
   gcTime: 0,
   onSettled: () => refreshStatus(client),
+});
+
+// A confirmed phone leaves the list of waiting phones and joins the slots of the status.
+export const confirmPhoneMutation = (client: QueryClient) => ({
+  mutationKey: [...SSH_KEY, "confirm-phone"] as const,
+  mutationFn: ({ id, unlock }: { id: string; unlock: Unlock }) => confirmPhone(id, unlock),
+  gcTime: 0,
+  onSettled: () => Promise.all([refreshStatus(client), client.invalidateQueries({ queryKey: [...SSH_KEY, "unlock"] })]),
 });
 
 export const removeSlotMutation = (client: QueryClient) => ({

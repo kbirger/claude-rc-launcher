@@ -2,7 +2,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
-import type { SshStatus, UnlockSlotType } from "./api";
+import type { PendingPhone, SshStatus, UnlockSlotType } from "./api";
 import UnlockMethodsHarness from "./UnlockMethodsHarness.svelte";
 
 const prf = vi.hoisted(() => ({ registerPasskey: vi.fn(), unlockWithPasskey: vi.fn(), unlockWithAnyPasskey: vi.fn() }));
@@ -30,8 +30,12 @@ const PASS = "correct horse battery";
 let calls: Call[];
 const open: Array<() => void> = [];
 
+/** The phones that `GET /api/ssh/unlock` lists as waiting. */
+let waiting: PendingPhone[];
+
 beforeEach(() => {
   calls = [];
+  waiting = [];
   prf.registerPasskey.mockReset();
   prf.unlockWithPasskey.mockReset();
   prf.unlockWithAnyPasskey.mockReset();
@@ -43,7 +47,11 @@ beforeEach(() => {
     const body = path.endsWith("/unlock/slots/begin")
       ? { id: "s9", salt: "c2FsdA" }
       : path === "/api/ssh/unlock"
-        ? { slots: [{ id: "p1", type: "prf", credentialId: "c1", salt: "cDE" }], legacyKeys: [] }
+        ? {
+            slots: [{ id: "p1", type: "prf", credentialId: "c1", salt: "cDE" }],
+            legacyKeys: [],
+            pendingPhones: waiting,
+          }
         : { slots: [] };
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   });
@@ -102,6 +110,33 @@ test("a phone app slot is listed as a phone app, with no passkey check", () => {
   expect(row?.textContent).toContain("Phone app");
   expect(row?.textContent).not.toContain("Passphrase");
   expect(row?.textContent).not.toContain("Check my passkey");
+});
+
+test("a waiting phone shows its code, and Confirm adds it with a passkey tap", async () => {
+  waiting = [{ id: "s5", name: "Pixel app", code: "042917", expiresAt: "2026-12-15T10:10:00.000Z" }];
+  show(status([PHONE]));
+  await vi.waitFor(() => expect(document.querySelector('[data-phone-row="s5"]')?.textContent).toContain("042917"));
+  press("Confirm Pixel app");
+  await waitText("Check that Pixel app shows the code 042917");
+  press("Cancel");
+  expect(posts("/confirm")).toEqual([]);
+
+  press("Confirm Pixel app");
+  press("Add the phone");
+  await waitText("Pixel app is added.");
+  expect(posts("/confirm")).toEqual([
+    {
+      method: "POST",
+      url: "/api/ssh/unlock/slots/s5/confirm",
+      body: { unlock: { method: "prf", secret: "b2xk", credentialId: "c1" } },
+    },
+  ]);
+});
+
+test("the last passkey or passphrase cannot be removed while a phone app stays", () => {
+  show(status([PASSPHRASE, slot("d1", "device", "Pixel app")]));
+  expect(button("Remove Passphrase")!.disabled).toBe(true);
+  expect(button("Remove Pixel app")!.disabled).toBe(false);
 });
 
 test("a new passkey takes a tap to make it and a tap with an existing passkey to add it", async () => {
