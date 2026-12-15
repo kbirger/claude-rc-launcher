@@ -1,6 +1,6 @@
 # Sudo approval
 
-Sudo approval lets a Claude Code session run one command with full rights on its node, with your approval. On a Linux node the command runs as root. On a Windows node it runs as `SYSTEM`. You approve each command on your phone, with a passkey, after you read the exact command.
+Sudo approval lets a Claude Code session run one command with full rights on its node, with your approval. On a Linux node the command runs as root. On a Windows node it runs as `SYSTEM`. You approve each command after you read the exact command. You approve on the authentik page with a passkey, or with a device key: a key on a phone that the node trusts.
 
 Without it, a session has no rights of its own. With it, the session still has no rights. It can only ask, and each approval runs one command once.
 
@@ -15,9 +15,11 @@ These terms are used on this page:
 - An instance is one `claude remote-control` server. Its sessions run on one node.
 - The helper is `claude-rc-elevate`, a small Go program on the node. It builds a request, checks a ticket and runs the command.
 - A request is the exact command, in a fixed text form, with the node, the user, the folder and an end time.
-- A ticket is the answer of authentik: an ID token that authentik signs and that holds the request.
+- A ticket is a signed token that holds the request. Authentik signs an ID token, or a device signs a device ticket.
+- A signer is a key that the node trusts to sign tickets. The node knows its signers from its own configuration file, `elevate.json`. Read [Signers](#signers).
+- A device is a phone, or a key in a file for tests, whose public key the node pins as a signer.
 
-The flow has six steps:
+The flow with authentik has six steps:
 
 1. A session runs `claude-rc sudo -- <command>`. The helper turns the command into a request.
 2. The node sends the request to the hub. The hub sends you a push message, and the request shows on the Access requests page.
@@ -26,11 +28,50 @@ The flow has six steps:
 5. The helper checks the ticket against the public key of authentik that is pinned on the node. It also checks that the ticket was not used before.
 6. The helper runs the command. On Linux, sudo starts the helper as root. On Windows, the elevate service, which runs as `SYSTEM`, starts the command.
 
+With a device, steps 3 and 4 change. The device reads the request from the hub, shows the command, and signs a device ticket after a check of the owner. The device sends the ticket to the hub, and the hub carries it to the session. Steps 5 and 6 are the same.
+
 The hub never signs anything in this flow. It cannot make, change or reuse a ticket. Read [Sudo approval](security.md#sudo-approval) for the guarantee and the limits.
+
+## Signers
+
+Each node decides which signers it accepts. The list is in its `elevate.json`, which only root (or an administrator on Windows) can write. The hub never chooses a signer for a node.
+
+| `elevate.json` holds | The node accepts |
+|---|---|
+| The authentik fields only | Tickets from authentik, as before |
+| Devices only | Device tickets only. The node needs no authentik. |
+| Both | Either kind of ticket |
+| Neither | Nothing. The helper refuses such a file. |
+
+The authentik fields are `issuer`, `clientId`, `keys` and `approvers`. They are all there or all absent. A file with only some of them is refused.
+
+A device has these fields in `elevate.json`:
+
+- `kid`: the device id. It is `d-` and the first 16 hex characters of the fingerprint.
+- `name`: a name that you choose, for example `Pixel 9`.
+- `approver`: the name that the device signs as. The audit line shows it.
+- `key`: the public key, an EC P-256 JWK.
+- `addedAt` and `changedAt`: the time of the add and the time of the newest change of this device, in seconds.
+
+The file also has a list `removed` of `{kid, at}`. It names each device that a change removed, with the time of that change. The helper keeps an entry for 24 hours (86400 seconds). Read [The order of changes](#the-order-of-changes).
+
+The fingerprint of a device key is the SHA-256 of its RFC 7638 thumbprint input (`{"crv":…,"kty":"EC","x":…,"y":…}`), in lowercase hex. The web UI, the phone and the approval page show the first 16 hex characters in four groups of four, in large type. The installer compares all 64 characters.
+
+A device ticket has the shape of the authentik ticket. It is a compact JWS, signed with ES256, with these claims:
+
+- `iss` is `claude-rc-device`, and `aud` is `claude-rc-elevate`.
+- `sub` is the approver of the device. The helper refuses a ticket whose `sub` is not the approver of that device.
+- `nonce` is the request in base64url, as for authentik.
+- `iat` and `exp` are the times of the ticket.
+- The header `kid` names the device.
+
+The helper picks the key by the issuer. The authentik issuer uses only the authentik key. `claude-rc-device` uses only the devices. An authentik token whose header names a device is refused. After the signature, the checks are the same for both kinds. The audit line of a device ticket adds `device=<kid>` after `approver=<name>`.
 
 ## Set up
 
-Do these setups in order. You need the `admin` role for the authentik setup and for the approvals. You need the `write` role for the instance setting.
+Do these setups in order. You need the `admin` role for the authentik setup, for the devices and for the approvals. You need the `write` role for the instance setting.
+
+A node needs at least one signer: authentik, a device, or both. Skip the authentik setup if the nodes use devices only.
 
 ### Authentik
 
@@ -61,6 +102,26 @@ Run `install.ps1 -Sudo` in an elevated PowerShell, with the same three values. I
 ```
 
 Read [Sudo approval on Windows](install.md#sudo-approval-on-windows) for every parameter and the access lists.
+
+### The first device
+
+The first device of a node comes from you at the install, never from the hub. Get the public key of the device as a JWK file, and its full fingerprint from the device itself. Then give both to the install step, next to the authentik values or without them:
+
+```sh
+sudo claude-rc-launcher elevate install \
+  --user alice \
+  --device-key pixel.jwk --device-fingerprint <64 hex characters> --device-name "Pixel 9"
+```
+
+```powershell
+.\install.ps1 -Sudo -SudoDeviceKey pixel.jwk -SudoDeviceFingerprint <64 hex characters> -SudoDeviceName "Pixel 9"
+```
+
+The device flags repeat as a group, so one install can pin every current device. A node that has authentik can also get its first device through a device change that you approve on the authentik page. Read [Device changes](#device-changes). Read [The sudo node files](install.md#the-sudo-node-files) for every device flag.
+
+A hub without authentik can still carry device tickets. It needs `public_url` in its configuration, because the node gets the link `<public_url>/access` for the request. A hub without authentik and without `public_url` refuses every sudo request.
+
+For tests, `scripts/dev/sudo-device-sign.ts` makes a key in a file and signs with it. Read [A software signer for tests](cli.md#a-software-signer-for-tests).
 
 ### The instance
 
@@ -106,7 +167,69 @@ On both systems, the command gets no input: stdin is closed. Read [Run one comma
 
 To refuse, tap Deny on the Access requests page or in the notification. A request that nobody answers ends after 5 minutes.
 
+On a node that accepts only devices, the request row on Access requests shows "Approve on your phone" and has no Open button. Approve the request on the device. The device sends its ticket to the hub with `POST /api/sudo/requests/:id/device-ticket`. The first valid ticket wins. On a node that accepts both, you can use either way.
+
 Read [Access requests](web-ui.md#access-requests) for the page.
+
+## Device changes
+
+A device change adds one device to every node, or removes one device from every node. You start it in the web UI, and a signer that the nodes already trust approves it once. The hub carries the approved change to each node. The helper on each node checks it like a ticket and only then writes `elevate.json` itself. The hub never writes the file.
+
+### Add or remove a device
+
+1. Open Settings, then Sudo devices. Read [Sudo devices](web-ui.md#sudo-devices).
+2. To add, press Add device, enter a name and paste the public key (a JWK). The sheet shows the short fingerprint in large type. Compare it with the fingerprint that the new phone shows. To remove, press Remove on the card of the device.
+3. The hub makes a change request for every node that reports sudo. The web UI shows the list of nodes, but it offers no subset. A node that you set up later gets the current devices from its install flags.
+4. The change waits on Access requests, with the warning "This lets the device approve every sudo command on these nodes" for an add. Approve it on the authentik page (Open), or with a device that the nodes already trust. A new device cannot approve its own add.
+5. The hub sends the approved change to each node with `POST /api/sudo/devices/apply`. The node runs `claude-rc-elevate devices apply <ticket>` and answers `applied`, `already` or a refusal.
+
+The hub records a state for each node: `applied`, `already`, `waiting`, `expired` or the refusal. It tries a `waiting` node again every 60 seconds, and at once when the node comes back online. It does not try a refusal again. A node that stays offline until the change ends shows `expired`. You can start the same add again later. A node that has the device answers `already`.
+
+The hub keeps the enrolled devices and the changes in `<state_dir>/sudo/devices.json`. The file holds public keys, names and states, and no secret. The hub keeps a finished change for 7 days after its end time.
+
+An added device enters the device list of the hub after the first node answers `applied` or `already`. A removed device leaves the list as soon as you approve the removal. The node states of the change show how far it got.
+
+### The 24-hour window
+
+A device change lives up to 24 hours, so an offline node gets it when it comes back. A sudo request keeps its 5 minutes.
+
+Authentik signs an ID token that ends after 5 minutes. For a change request only (version 3), the helper does not check the end time of the token. It checks these points instead:
+
+- The token `iat` is at most 24 hours ago, with 30 seconds of clock skew, and not in the future.
+- The `exp` of the request is in the future and at most 24 hours after the token `iat`.
+
+The authentik page refuses a change request whose `exp` is more than 24 hours ahead, so authentik signs the window itself. A sudo ticket (version 1 or 2) keeps every check, also the end time of the token. A copy of a change token can only deliver the same approved change, and each node applies it once.
+
+### The order of changes
+
+The hub can deliver changes in any order. So the node keeps, for each device id, the `iat` of the newest change that it applied: `changedAt` on a device, and `at` in the list `removed`. The node refuses a change of a device that is not newer, with `a newer change of this device was applied`. On a tie, a removal wins.
+
+An example: you add a phone, and later you remove it. A node is offline for both. If the removal arrives first, the node records it. The older add arrives after it and is refused, so the removed phone does not come back. A later add of the same phone works, because it is newer.
+
+These answers are not errors:
+
+- An add of a key that is there answers `already`.
+- A removal of a device that is not there answers `already`, and the node records the removal.
+- The same ticket a second time, for example after a lost answer, answers `already` and changes nothing.
+
+A removal that would leave the node with no signer is refused with `the node would have no signer`.
+
+### A lost phone
+
+A removal travels through the hub like an add. A compromised hub can hold a removal back from a node. The node reports its device list through the hub too, so a compromised hub can also show the removal as `applied`. This is known behavior. It needs two compromises at once: a device and the hub.
+
+If the hub can be compromised, remove a lost phone on each node by hand too. Find the device id with `devices list`, then remove it, as root on Linux:
+
+```sh
+sudo /usr/local/libexec/claude-rc-elevate devices list
+sudo /usr/local/libexec/claude-rc-elevate devices remove d-3f9a0c1b2d4e5f60
+```
+
+On Windows, run the same commands with `claude-rc-elevate.exe` in the `bin` folder, in an elevated PowerShell. A removal by hand writes an audit line `device-remove-local kid=...`. It also refuses to remove the last signer.
+
+### A node with devices only
+
+A node can have devices and no authentik. If every phone of such a node is lost, no signer can approve a change, and the last device cannot be removed. Pin the new phone first: run the install step again as root (or as an administrator on Windows) with the key of the new phone. The install keeps the devices that are there. Then remove the lost phone by hand with `devices remove`.
 
 ## Architecture
 
@@ -114,7 +237,7 @@ This section shows the parts of sudo approval and how one approval moves between
 
 ### Parts
 
-The session and the node use the same control channel as [SSH delegation](ssh-delegation.md#architecture). The hub carries the request to authentik and the ticket back. The trust is between authentik and the helper: the helper trusts only the key of authentik that is pinned in its configuration file.
+The session and the node use the same control channel as [SSH delegation](ssh-delegation.md#architecture). The hub carries the request to the signer and the ticket back. The trust is between the signers and the helper: the helper trusts only the authentik key and the device keys that are pinned in its configuration file.
 
 ```mermaid
 flowchart TB
@@ -123,13 +246,15 @@ flowchart TB
     C["Control channel of the instance"]
     N["Node service"]
     E["Helper claude-rc-elevate"]
-    F[("elevate.json: pinned key, approvers, users")]
+    F[("elevate.json: authentik key, devices, approvers, users")]
   end
   subgraph Hub["Hub"]
     H["Sudo service"]
+    D[("sudo/devices.json: enrolled devices, changes")]
   end
-  P["Owner: phone or browser"]
+  P["Owner: browser"]
   A["authentik: sudo application, passkey"]
+  M["Device: phone with a device key"]
 
   S -- "request, then wait" --> C --> N
   N -- "sudo.request event on GET /api/events" --> H
@@ -137,9 +262,50 @@ flowchart TB
   H -- "push message" --> P
   P -- "approve with passkey" --> A
   A -- "ticket: ID token signed by authentik" --> H
+  M -- "device ticket: signed by the device key" --> H
+  H -- "POST /api/sudo/devices/apply: approved change" --> N
+  N -- "claude-rc-elevate devices apply" --> E
+  H --- D
   S -- "ticket" --> E
   F -. "checks against" .-> E
+  E -. "writes devices" .-> F
 ```
+
+### One device change
+
+The diagram shows an add on one node. A removal takes the same path.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant O as Owner, web UI
+  participant H as Hub
+  participant T as Trusted signer: device or authentik
+  participant N as Node
+  participant E as Helper, as root
+  O->>H: POST /api/sudo/devices: name, public key
+  H->>H: Ask each node for its signers. Make a version 3 request for every node with sudo
+  H-->>O: The change, with the short fingerprint
+  O->>O: Compare the fingerprint with the new phone
+  T->>H: GET /api/sudo/devices: the change and its nonce
+  T->>T: Show the device name, the fingerprint and the nodes. Sign
+  T->>H: POST /api/sudo/devices/changes/:id/device-ticket
+  H->>N: POST /api/sudo/devices/apply, with the ticket
+  N->>E: claude-rc-elevate devices apply <ticket>
+  E->>E: Check the signer, the node list, the 24-hour window and the order
+  E->>E: Claim the random number, write the audit line, write elevate.json
+  E-->>N: applied, already or a refusal
+  N-->>H: The answer
+  H->>H: Record the state of the node. Retry offline nodes until the end time
+```
+
+These points belong to the diagram:
+
+- In step 2, the hub fills the node list with the node names that the nodes report. A node name that two hosts report stops the change.
+- With authentik, steps 5 to 7 are the authentik page instead: Open on Access requests, then the passkey. The hub gets the ticket at `/sudo/callback`.
+- In step 11, the helper checks the ticket in this order, then applies the change in memory, claims the number, writes the audit line and saves. A save that fails after the claim leaves the number used. The node shows a refusal, and you approve the change again.
+- The helper writes `elevate.json` atomically: a temporary file in the same folder, then a rename. A crash leaves the old file whole.
+- The audit line is `device-change op=<op> kid=<kid> name=<name> nodes=<nodes> approver=<sub>`. Only an add has `name`. The line ends with `device=<kid>` when a device approved the change. The texts are in JSON quotes, so a name cannot fake another field.
 
 ### One approval on Linux
 
@@ -239,20 +405,33 @@ The helper writes the request as JSON in a fixed order, with no spaces, and then
 
 The request can be at most 5632 bytes, because it travels in the address of the authentik page.
 
+A device change is version 3. It has the same fixed order and encoding:
+
+| Field | Version 3 (device change) |
+|---|---|
+| `v` | `3` |
+| `op` | `device-add` or `device-remove` |
+| `nodes` | The node names of every node with sudo, with no duplicate |
+| `device` | For an add: `{"kid","name","approver","key":{"crv","kty","x","y"}}` in this order. For a removal: `{"kid"}` only. |
+| `rand` | 16 random bytes |
+| `exp` | The end time, at most 24 hours after the request was made |
+
+The helper of each node accepts a change only if its own node name is in `nodes`. For an add, `kid` must be the id of `key`, and the key must be a point on P-256.
+
 The helper accepts a ticket only if all of these are true:
 
-- The signature is ES256 and matches the pinned public key and its key id.
-- The issuer and the client id are the values of `elevate.json`.
-- The user who approved (`sub`) is in the list of approvers.
+- The signature is ES256 and matches a pinned public key and its key id: the authentik key for the authentik issuer, a device key for `claude-rc-device`.
+- For authentik, the issuer and the client id are the values of `elevate.json`, and the user who approved (`sub`) is in the list of approvers.
+- For a device, the audience is `claude-rc-elevate`, and `sub` is the approver of that device.
 - The request in the ticket has the right version, and names this node, the calling user and an allowed run-as user.
-- The request and the ticket have not expired. The helper allows 30 seconds of clock skew.
-- The random number of the request was not used before. The helper keeps the used numbers until they expire.
+- The request and the ticket have not expired. The helper allows 30 seconds of clock skew. A version 3 change uses the rule of [The 24-hour window](#the-24-hour-window) instead.
+- The random number of the request was not used before. The helper keeps the used numbers until they expire. Sudo tickets and device changes share this list.
 
 The helper writes its audit line before it runs the command. On Linux the line goes to syslog. On Windows it goes to the Application log, source `claude-rc-elevate`. If it cannot write the line, it does not run the command.
 
 ### The authentik blueprint
 
-The authentik page that shows the command is part of the sudo flow. Its fields and its check run as small Python expressions in authentik. These expressions must read the request versions that the nodes send. Version 2 came with Windows sudo.
+The authentik page that shows the command is part of the sudo flow. Its fields and its check run as small Python expressions in authentik. These expressions must read the request versions that the nodes send. Version 2 came with Windows sudo. Version 3 came with device changes. For version 3, the page shows Add device or Remove device, the device id and the node list, one node on each line. An add also shows the device name, the approver, the short fingerprint and the warning "This lets the device approve every sudo command on these nodes". The check refuses a version 3 request whose `exp` is more than 24 hours ahead, and any other `op`.
 
 ```mermaid
 flowchart LR
@@ -264,7 +443,7 @@ flowchart LR
 
 The update agent writes the blueprint only on the host that has the `[authentik_blueprint]` table in its configuration file. It keeps the old file as `/var/lib/claude-rc-launcher/authentik/sudo.yaml.prev`. It reads the flow back for up to 90 seconds to make sure that authentik applied it. It reports a hand edit in authentik, but it does not repair it. Read [Keep the sudo objects in step with the release](authentication.md#keep-the-sudo-objects-in-step-with-the-release).
 
-If the blueprint is older than a node, authentik refuses the request of that node with `INVALID REQUEST`. Update the authentik host first.
+If the blueprint is older than a node, authentik refuses the request of that node with `INVALID REQUEST`. Update the authentik host first. A blueprint from before device changes also refuses every version 3 request.
 
 ### Linux node and Windows node
 
@@ -275,6 +454,8 @@ If the blueprint is older than a node, authentik refuses the request of that nod
 | Control channel | The control socket of the instance | The shared control pipe, with the token of the instance |
 | Helper | `/usr/local/libexec/claude-rc-elevate` | `bin\claude-rc-elevate.exe` in the install folder |
 | Configuration file | `/etc/claude-rc/elevate.json` | `C:\ProgramData\claude-rc-elevate\elevate.json` |
+| Device changes | `claude-rc-elevate devices apply`, run by the node service as root | The pipe operation `devices-apply` of the elevate service |
+| List and remove by hand | `devices list` and `devices remove <kid>`, as root | The same, in an elevated PowerShell |
 | Used tickets | `/var/lib/claude-rc-elevate/` | `C:\ProgramData\claude-rc-elevate\used\` |
 | Audit | syslog | Application log, source `claude-rc-elevate` |
 | Path rule | Root must own the program, the folder and every folder above them, and no other user can write them | `SYSTEM`, Administrators or TrustedInstaller must own the program, and no other account can write it |
@@ -289,6 +470,14 @@ If the blueprint is older than a node, authentik refuses the request of that nod
 - The ticket does not bind the contents of a file. Use `--script` on Linux to put a whole script into the request.
 - The instance name on a request is a claim, not proof. On Windows, all sessions run as one account. A session can read the token of another instance and ask in its name.
 - The hub cannot make a ticket, but a compromised hub has other ways to root on a node. Read [Sudo approval](security.md#sudo-approval) for all limits.
+- A compromised hub can hold back the removal of a device from a node, and show it as applied. Read [A lost phone](#a-lost-phone).
+- On Linux, the node service must run as root to apply a device change. If it does not, the hub shows the refusal `the node service does not run as root`, and the node reports no signers.
+
+## Move to device signers, and back
+
+A helper from before device signers reads `elevate.json` strictly. It refuses a file with the fields `devices` or `removed`, so it refuses every ticket. Update every node before you add a device. An update of the launcher also installs the helper of the same release. Read [Updates](updates.md).
+
+After a device was added to a node, a rollback of the helper alone breaks sudo on that node. An update to an older release installs the old helper too. Keep a copy of `elevate.json` from before the first device. To roll back, put that copy back, then install the old helper. On Linux, the copy must belong to root with mode 644.
 
 ## Troubleshooting
 
@@ -298,5 +487,15 @@ If the blueprint is older than a node, authentik refuses the request of that nod
 - `this user may not run the sudo helper`: the sudoers file has no line for the user. Run `elevate install` again with `--user <name>`.
 - `INVALID REQUEST` on the authentik page: the blueprint in authentik is older than the node. Update the launcher on the authentik host.
 - `the owner refused` or `the request expired`: ask again.
+- `node <id> accepts no device tickets and the hub has no authentik`: the hub has no authentik, and the node has no device. Pin a device on the node.
+- `INVALID REQUEST` on the authentik page for a device change: the blueprint in authentik is from before device changes. Update the launcher on the authentik host.
+
+A node state of a device change on the Sudo devices page can show a refusal of the helper:
+
+- `a newer change of this device was applied`: the node has a newer change of this device. Read [The order of changes](#the-order-of-changes).
+- `the node would have no signer`: the change removes the last signer of the node. Pin another device first.
+- `node is not in the change`: the node name in `elevate.json` is not in the change. A node that you set up after the change started needs a new change.
+- `token is too old`: the change was approved more than 24 hours ago. Start it again.
+- `the node service does not run as root`: run the node service as root, or remove the device by hand.
 
 The skill `sudo-access` lists every message of `claude-rc sudo`.

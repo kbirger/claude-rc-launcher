@@ -113,7 +113,7 @@ sudo claude-rc-launcher sshd-dropin install
 Sudo approval lets a session run one command as root after the owner approves that exact command on the phone. Read [Sudo approval](security.md#sudo-approval) for the guarantee and the limits. A node needs four files for it. All belong to root:
 
 - `/usr/local/libexec/claude-rc-elevate` (mode 755) is the helper. It is a small Go program that sudo starts.
-- `/etc/claude-rc/elevate.json` (mode 644) holds the node name, the issuer, the client id, the public key of the sudo application, the approvers, the run-as users and the fixed `PATH`. It holds no secret.
+- `/etc/claude-rc/elevate.json` (mode 644) holds the node name, the signers, the run-as users and the fixed `PATH`. The signers are the authentik values (the issuer, the client id, the public key of the sudo application and the approvers), the device keys, or both. It holds no secret. Read [Signers](sudo-approval.md#signers).
 - `/var/lib/claude-rc-elevate/` (mode 700) holds the list of used numbers.
 - `/etc/sudoers.d/claude-rc-elevate` (mode 440) has one line for each session user.
 
@@ -138,6 +138,25 @@ sudo claude-rc-launcher elevate install \
 - `--helper <file>` takes the helper from a file. The helper runs as root, so the file must be a regular file (not a link), owned by root, and not writable by group or others. If it is not, copy it first with `sudo install -o root -m 755 <file> <dir>` and pass the copy. The command does not check a `--helper` file against a release. It prints `helper sha256: <hex>` so that you can compare it.
 - The command gets the public key from the issuer directly over https. It reads `/.well-known/openid-configuration`. The `issuer` of that document must equal `--issuer` exactly, because the helper compares `iss` as text. Then it reads the `jwks_uri` on the same host. It accepts exactly one EC P-256 signing key with a plain key id and 32-byte coordinates. `--key-file <path>` takes the key from a file instead. The file holds a JWK set or one JWK.
 - The command prints `sudo key fingerprint: <sha256>`. Compare it with the line that the authentik setup script printed. Pass the value with `--key-fingerprint`, or add `--interactive` and answer the question. Without one of the two, the command stops and writes nothing.
+
+The command can also pin device keys as signers, next to authentik or without it:
+
+```sh
+sudo claude-rc-launcher elevate install \
+  --user alice \
+  --device-key pixel.jwk --device-fingerprint <64 hex characters> --device-name "Pixel 9" \
+  --device-key spare.jwk --device-fingerprint <64 hex characters> --device-name "Spare phone"
+```
+
+- `--device-key <file>` names a file with the public key of a device: one EC P-256 JWK. A file with a private key is refused. Repeat the flag for more devices.
+- `--device-fingerprint <hex>` is the full fingerprint of the key, 64 hex characters, as the device shows it. The command prints `device <name> fingerprint: <hex>` and compares the two. A mismatch stops the command before it writes anything. Without the flag, `--interactive` asks `Is this the fingerprint of the device <name>? [y/N]`. Without either, the command stops.
+- `--device-name <text>` names the device. The default is the device id, `d-` and the first 16 hex characters of the fingerprint.
+- `--device-approver <name>` is the name that the device signs as. The default is the only `--approver`, when there is exactly one. Otherwise the default is the device name.
+- The device flags repeat as a group. The nth `--device-fingerprint`, `--device-name` and `--device-approver` belong to the nth `--device-key`. Give a flag once for each key, or not at all. A key that is given twice stops the command.
+
+The authentik flags (`--issuer`, `--client-id`, `--approver`, and `--key-fingerprint` or `--key-file`) are all given or all left out. Without them, the node has devices only, and it needs at least one `--device-key`. A command with neither stops and writes nothing.
+
+A second install keeps the devices and the list `removed` of the old `elevate.json`. It prints `keeping device <name> <kid>` for each one. A device of the flags with the id of a kept device replaces its name and approver, and keeps its old `addedAt`. The authentik values come from the flags only. A second install without the authentik flags removes authentik from the node, so give them again to keep it. If the old file cannot be read, the command stops and changes nothing.
 
 The names are checked before anything is written. A session user and a run-as user must match `^[a-z_][a-z0-9_-]*[$]?$` and have at most 32 characters. The helper reads users from `/etc/passwd` and `/etc/group` only, because the release build uses no C library. A user from LDAP or sssd cannot be a session user or a run-as user.
 
@@ -164,7 +183,7 @@ sudo claude-rc-launcher elevate status
 sudo claude-rc-launcher elevate remove
 ```
 
-`status` prints each file with its mode and owner, the node name, the key id and whether `visudo -c` passes. It exits with 1 when a file is missing or wrong. `remove` deletes the sudoers file, then the configuration, then the helper. It keeps `/var/lib/claude-rc-elevate`. The folder holds no secret, and it keeps the list of used numbers, so a remove and a new install within the life of a ticket cannot replay a used ticket. Delete the folder by hand if you want it gone.
+`status` prints each file with its mode and owner, the node name, the authentik key id and whether `visudo -c` passes. To list the devices, run `sudo /usr/local/libexec/claude-rc-elevate devices list`. It prints the signers as JSON. It exits with 1 when a file is missing or wrong. `remove` deletes the sudoers file, then the configuration, then the helper. It keeps `/var/lib/claude-rc-elevate`. The folder holds no secret, and it keeps the list of used numbers, so a remove and a new install within the life of a ticket cannot replay a used ticket. Delete the folder by hand if you want it gone.
 
 ### Authentik and sudo flags of the install script
 
@@ -197,7 +216,10 @@ sudo deploy/install-binary.sh --service --node \
 ```
 
 - `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. They pass to `claude-rc-launcher elevate install`. A missing value stops the script with exit code 2.
-- A `--sudo-*` flag without `--sudo` is an error. A hub refuses `--sudo-issuer`, `--sudo-client-id` and the two key flags, because it takes them from the setup output.
+- `--sudo-device-key <file>`, `--sudo-device-fingerprint <hex>` and `--sudo-device-name <text>` pin a device. They pass to `elevate install` as `--device-key`, `--device-fingerprint` and `--device-name`. Repeat the group for each device. The script asks no question here, so each key needs its fingerprint. A name is given for each key or for none.
+- With a device and none of the authentik values, the node has devices only. Then `--sudo` needs only `--sudo-user` and the device flags.
+- The script has no flag for the approver of a device. The default of `elevate install` applies. To choose it, run `elevate install` with `--device-approver` instead.
+- A `--sudo-*` flag without `--sudo` is an error. A hub refuses `--sudo-issuer`, `--sudo-client-id` and the two key flags, because it takes them from the setup output. A hub takes the device flags, next to the authentik values of the setup. On a hub, `--sudo` still needs `--authentik-url`. For a hub host with devices only, run `elevate install` yourself.
 - `--sudo-fix-sudoers` passes `--fix-sudoers` to `elevate install`, on a hub and on a node. See [The sudo node files](#the-sudo-node-files).
 
 Add `--interactive` to answer questions instead. On a hub, the script asks `Set up authentik now? [y/N]`, then the address of authentik, the address of the hub, the admin user and the token. It reads the token without an echo. Then it asks `Set up sudo approval for sessions? [y/N]`. On a node, it asks `Set up sudo approval on this node? [y/N]` and the sudo values. When `/etc/sudoers` does not read `/etc/sudoers.d`, both ask whether to add the include line. A flag that you gave is not asked again. Without a terminal, the script stops with `--interactive needs a terminal`.
@@ -338,12 +360,24 @@ Sudo approval lets a session run one command as `SYSTEM` after the owner approve
 - A release zip that has no `-Sudo` option stops the install with `A sudo install needs a newer release`.
 - `-Sudo` cannot be used with `-ClientOnly`.
 
+`-SudoDeviceKey` pins device keys as signers, next to authentik or without it:
+
+```powershell
+.\install.ps1 -Sudo -SudoDeviceKey pixel.jwk,spare.jwk -SudoDeviceFingerprint <hex>,<hex> -SudoDeviceName "Pixel 9","Spare phone"
+```
+
+- `-SudoDeviceKey` takes one or more JWK files, separated by commas. A file with a private key is refused.
+- The nth `-SudoDeviceFingerprint` (64 hex digits) and the nth `-SudoDeviceName` belong to the nth key. Give one for each key, or none. Without fingerprints, the installer prints each fingerprint and asks you to confirm each device.
+- The name defaults to the device id. The approver of a device is the only `-SudoApprover`, when there is exactly one. Otherwise it is the device name. The installer has no parameter for it.
+- Without `-SudoIssuer`, `-SudoClientId`, `-SudoApprover` and a key, the node has devices only.
+- A second run keeps the devices and the list `removed` of the old `elevate.json`, as on Linux. The authentik values come from the parameters only.
+
 The installer writes these parts:
 
 - `bin\claude-rc-elevate.exe` is the helper. It is a small Go program. Only `SYSTEM` and Administrators can write `bin`, and the service account cannot change it.
-- `C:\ProgramData\claude-rc-elevate\elevate.json` holds the node name, the issuer, the client id, the public key, the approvers, the session account and the fixed `PATH`. It holds no secret. The folder and the file belong to Administrators. `SYSTEM` and Administrators have full control. The session account can read the folder and the file, and nothing more.
+- `C:\ProgramData\claude-rc-elevate\elevate.json` holds the node name, the signers (the authentik values, the device keys, or both), the session account and the fixed `PATH`. It holds no secret. The folder and the file belong to Administrators. `SYSTEM` and Administrators have full control. The session account can read the folder and the file, and nothing more.
 - `C:\ProgramData\claude-rc-elevate\used\` holds the list of used tickets. Only `SYSTEM` and Administrators can open it.
-- The service `claude-rc-elevate` runs the helper as `LocalSystem` and starts with Windows. It listens on the named pipe `\\.\pipe\claude-rc-elevate`.
+- The service `claude-rc-elevate` runs the helper as `LocalSystem` and starts with Windows. It listens on the named pipe `\\.\pipe\claude-rc-elevate`. The node service uses the same pipe to apply a device change and to list the signers. In an elevated PowerShell, `bin\claude-rc-elevate.exe devices list` and `devices remove <kid>` list the signers and remove a device by hand.
 - The event source `claude-rc-elevate` in the Application log. The helper writes one audit record for each command there, and it refuses to run a command when it cannot write the record.
 
 The fixed `PATH` holds the folders of the machine `PATH` that the helper accepts. The helper refuses a folder if an account other than `SYSTEM`, Administrators or TrustedInstaller can write it or a folder above it. The installer prints each folder that it skips and the reason. If no folder is left, it stops.
