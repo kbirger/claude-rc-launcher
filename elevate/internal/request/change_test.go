@@ -134,8 +134,18 @@ func TestChangeRefuses(t *testing.T) {
 		{"add without name", func(change *Change) { change.Device.Name = "" }, "name"},
 		{"add without approver", func(change *Change) { change.Device.Approver = "" }, "approver"},
 		{"add without key", func(change *Change) { change.Device.Key = nil }, "key"},
-		{"add with a P-384 key", func(change *Change) { key := *change.Device.Key; key.Crv = "P-384"; change.Device.Key = &key; change.Device.Kid = config.DeviceID(key) }, "P-256"},
-		{"add with a short x", func(change *Change) { key := *change.Device.Key; key.X = "AQ"; change.Device.Key = &key; change.Device.Kid = config.DeviceID(key) }, "x"},
+		{"add with a P-384 key", func(change *Change) {
+			key := *change.Device.Key
+			key.Crv = "P-384"
+			change.Device.Key = &key
+			change.Device.Kid = config.DeviceID(key)
+		}, "P-256"},
+		{"add with a short x", func(change *Change) {
+			key := *change.Device.Key
+			key.X = "AQ"
+			change.Device.Key = &key
+			change.Device.Kid = config.DeviceID(key)
+		}, "x"},
 		{"bad rand", func(change *Change) { change.Rand = "AAAA" }, "rand"},
 		{"expired", func(change *Change) { change.Exp = testNow.Unix() }, "expired"},
 		{"over 24 hours", func(change *Change) { change.Exp = testNow.Unix() + MaxChangeLifetime + 1 }, "ahead"},

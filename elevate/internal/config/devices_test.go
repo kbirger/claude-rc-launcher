@@ -52,9 +52,15 @@ func TestHasAuthentik(t *testing.T) {
 	if (Config{Devices: []Device{{}}}).HasAuthentik() {
 		t.Fatal("a config with only devices has no authentik")
 	}
-	full := Config{Issuer: "https://auth.test/", ClientID: "rc", Keys: []JWK{{Kid: "k1"}}}
+	full := Config{Issuer: "https://auth.test/", ClientID: "rc", Keys: []JWK{{Kid: "k1"}}, Approvers: []string{"kir"}}
 	if !full.HasAuthentik() {
 		t.Fatal("a config with all authentik fields has authentik")
+	}
+	// Without an approver no authentik token can pass, so authentik is no signer of the node.
+	noApprovers := full
+	noApprovers.Approvers = nil
+	if noApprovers.HasAuthentik() {
+		t.Fatal("a config with no approvers has no authentik")
 	}
 }
 

@@ -69,7 +69,7 @@ func TestParseConfigRefusesBadSigners(t *testing.T) {
 }
 
 func TestParseConfigAuthentikAndDevicesTogether(t *testing.T) {
-	data := `{"node":"n","issuer":"https://auth.test/","clientId":"rc",` +
+	data := `{"node":"n","issuer":"https://auth.test/","clientId":"rc","approvers":["kir"],` +
 		`"keys":[{"kid":"k1","kty":"EC","crv":"P-256","x":"AA","y":"AA"}],"devices":[` + deviceJSON(DeviceID(testKey)) + `]}`
 	cfg, err := parseConfig([]byte(data))
 	if err != nil || !cfg.HasAuthentik() || len(cfg.Devices) != 1 {

@@ -73,7 +73,7 @@ func TestDeviceTicketRefuses(t *testing.T) {
 		{"expired", func(ticket *tickettest.Case, _ *config.Config) { ticket.Claims["exp"] = tickettest.Now.Unix() - 31 }, signerExpired},
 		{"authentik issuer with a device kid", func(ticket *tickettest.Case, cfg *config.Config) {
 			ticket.Claims["iss"] = tickettest.Issuer
-			cfg.Issuer, cfg.ClientID = tickettest.Issuer, tickettest.ClientID
+			cfg.Issuer, cfg.ClientID, cfg.Approvers = tickettest.Issuer, tickettest.ClientID, []string{"alice"}
 			cfg.Keys = []config.JWK{{Kid: "k1", Kty: "EC", Crv: "P-256", X: "x", Y: "y"}}
 		}, notPinned},
 		{"unknown issuer", func(ticket *tickettest.Case, _ *config.Config) { ticket.Claims["iss"] = "someone" }, "issuer is not accepted"},

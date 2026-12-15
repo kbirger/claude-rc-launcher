@@ -20,7 +20,7 @@ func at(offset int64) int64 { return testNow.Unix() - 5000 + offset }
 // authentikConfig is a config with the authentik signer and the given devices.
 func authentikConfig(devices ...config.Device) config.Config {
 	return config.Config{
-		Node: "node1", Issuer: tickettest.Issuer, ClientID: tickettest.ClientID,
+		Node: "node1", Issuer: tickettest.Issuer, ClientID: tickettest.ClientID, Approvers: []string{"alice"},
 		Keys: []config.JWK{{Kid: "k1", Kty: "EC", Crv: "P-256", X: "x", Y: "y"}}, Devices: devices,
 	}
 }

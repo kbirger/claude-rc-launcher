@@ -67,9 +67,10 @@ func ShortFingerprint(fingerprint string) string {
 	return strings.Join(groups, " ")
 }
 
-// HasAuthentik reports whether the config holds the authentik signer.
+// HasAuthentik reports whether the config holds the authentik signer: its fields and at least one approver, because
+// without an approver no authentik token can pass.
 func (cfg Config) HasAuthentik() bool {
-	return cfg.Issuer != "" && cfg.ClientID != "" && len(cfg.Keys) > 0
+	return cfg.Issuer != "" && cfg.ClientID != "" && len(cfg.Keys) > 0 && len(cfg.Approvers) > 0
 }
 
 // FindDevice returns the device with the kid.
