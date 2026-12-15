@@ -22,6 +22,10 @@ export async function fingerprintOf(key: DeviceKey): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(publicMembers(key)))));
 }
 
+/** The text when the browser cannot make the fingerprint. */
+export const NO_FINGERPRINT =
+  "This browser cannot compute the fingerprint (it needs a secure page, https). Open the hub over https to add a device.";
+
 export type ParsedKey = { key: DeviceKey } | { error: string };
 
 /** The four public members, in the canonical order. Any other member (a private `d`, a `kid`) is dropped. */
@@ -58,31 +62,46 @@ export function parseDeviceKey(text: string): ParsedKey {
 
 export type NodeRow = { host: string; name: string; text: string };
 
-const stateText = (state: NodeChangeState | undefined) => {
-  if (state === undefined) return "missing";
+const changeText = (state: NodeChangeState) => {
   if (typeof state === "object") return `refused: ${state.refused}`;
 
   return state === "already" ? "applied" : state;
 };
 
+const isUnfinished = (change: NodeChangeState | undefined): change is NodeChangeState =>
+  change !== undefined && change !== "applied" && change !== "already";
+
 /**
- * One row for each node with sudo: what the newest add of the device did there. A node that no add reached is
- * "missing". A node name is the one that the add change recorded, else the host id.
+ * What one node has of a device. The node's own list of device ids is the truth when it is known: a kid in it is
+ * `applied`. A change of the device that is not done on the node (waiting, expired, refused) tells why. Without a list
+ * a finished change still says `applied`; with no change either, the state is `unknown`, and with a list that lacks
+ * the kid it is `missing`.
+ */
+function nodeText(kids: string[] | undefined, kid: string, change: NodeChangeState | undefined): string {
+  if (kids?.includes(kid)) return "applied";
+  if (isUnfinished(change)) return changeText(change);
+  if (kids) return "missing";
+
+  return change === undefined ? "unknown" : "applied";
+}
+
+/**
+ * One row for each node with sudo. The change state comes from the newest add of the device that names the node,
+ * through the node name that the change recorded.
  */
 export function nodeRows(device: EnrolledDevice, overview: DeviceOverview, hostName: (id: string) => string) {
-  const adds = overview.changes
+  const latest = overview.changes
     .filter((change) => change.op === "device-add" && change.device.kid === device.kid)
-    .toSorted((first, second) => second.createdAt - first.createdAt);
-  const latest = adds[0];
+    .toSorted((first, second) => second.createdAt - first.createdAt)[0];
   const names = Object.fromEntries(Object.entries(latest?.hosts ?? {}).map(([name, host]) => [host, name]));
 
-  return Object.entries(overview.nodes)
-    .filter(([, signers]) => signers !== null)
-    .map(([host]): NodeRow => {
-      const name = names[host];
+  return Object.entries(overview.nodes).flatMap(([host, signers]): NodeRow[] => {
+    if (signers === null) return [];
+    const name = names[host];
+    const change = name === undefined ? undefined : latest?.perNode[name];
 
-      return { host, name: hostName(host), text: stateText(name === undefined ? undefined : latest?.perNode[name]) };
-    });
+    return [{ host, name: hostName(host), text: nodeText(signers.kids, device.kid, change) }];
+  });
 }
 
 /** The changes that wait for the approval of the owner. */
@@ -99,18 +118,25 @@ export const hasOpenChange = (overview: DeviceOverview | undefined) =>
   );
 
 /** The fingerprint that follows a key, or "" while there is none. A newer key drops the answer of an older one. */
-function followFingerprint(getKey: () => DeviceKey | undefined): () => string {
+function followFingerprint(getKey: () => DeviceKey | undefined) {
   let fingerprint = $state("");
+  let failure = $state("");
 
   $effect(() => {
     const current = getKey();
     let stale = false;
     fingerprint = "";
+    failure = "";
 
     if (current) {
-      void fingerprintOf(current).then((full) => {
-        if (!stale) fingerprint = full;
-      });
+      fingerprintOf(current)
+        .then((full) => {
+          if (!stale) fingerprint = full;
+        })
+        .catch(() => {
+          // A page on plain HTTP has no `crypto.subtle`: without the fingerprint the owner cannot compare, so no send.
+          if (!stale) failure = NO_FINGERPRINT;
+        });
     }
 
     return () => {
@@ -118,7 +144,14 @@ function followFingerprint(getKey: () => DeviceKey | undefined): () => string {
     };
   });
 
-  return () => fingerprint;
+  return {
+    get full() {
+      return fingerprint;
+    },
+    get failure() {
+      return failure;
+    },
+  };
 }
 
 /** The state of the Add device sheet: the name, the pasted key, its fingerprint, and the send. */
@@ -158,15 +191,15 @@ export function createAddDeviceModel(options: { client: QueryClient; onadded: ()
       keyText = value;
     },
     get keyError() {
-      return parsed && "error" in parsed ? parsed.error : "";
+      return parsed && "error" in parsed ? parsed.error : fingerprintOfKey.failure;
     },
     get shortFingerprint() {
-      const full = fingerprintOfKey();
+      const full = fingerprintOfKey.full;
 
       return full === "" ? "" : shortOf(full);
     },
     get ready() {
-      return key !== undefined && fingerprintOfKey() !== "" && name.trim() !== "";
+      return key !== undefined && fingerprintOfKey.full !== "" && name.trim() !== "";
     },
     get busy() {
       return add.isPending;

@@ -41,7 +41,7 @@ export type DeviceChange = {
 };
 
 /** The signers that a host last reported. `null`: the host has no sudo. A host that never answered is missing. */
-export type NodeSigners = { authentik: boolean; devices: number; node: string };
+export type NodeSigners = { authentik: boolean; devices: number; node: string; kids?: string[] };
 
 export type DeviceOverview = {
   devices: EnrolledDevice[];

@@ -9,7 +9,7 @@ import type { ChangeRecord, EnrolledDevice } from "./SudoDeviceStore";
 export type PublicChange = Omit<ChangeRecord, "ticket"> & { fingerprint?: string; shortFingerprint?: string };
 
 /** The signers of a host without the time it was seen. */
-export type NodeSigners = Pick<SignerSummary, "authentik" | "devices" | "node">;
+export type NodeSigners = Pick<SignerSummary, "authentik" | "devices" | "kids" | "node">;
 
 /** `GET /api/sudo/devices`. */
 export interface DeviceOverview {

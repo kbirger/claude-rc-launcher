@@ -41,9 +41,9 @@ beforeEach(() => {
     ],
     changes: [ADD],
     nodes: {
-      h1: { authentik: true, devices: 1, node: "box" },
+      h1: { authentik: true, devices: 1, kids: ["d-1"], node: "box" },
       h2: { authentik: false, devices: 1, node: "nas" },
-      h3: { authentik: true, devices: 0, node: "new" },
+      h3: { authentik: true, devices: 0, kids: [], node: "new" },
       h4: null,
     },
   };
@@ -107,9 +107,33 @@ test("a device lists its short fingerprint and one row for each node with sudo",
   expect(text()).toContain("missing");
 });
 
-test("nodeRows marks a node that no add reached as missing", () => {
+test("nodeRows shows a change that is not done on a node, and the kids of the node otherwise", () => {
   const rows = nodeRows(overview.devices[0]!, overview, (id) => id);
   expect(rows.map((row) => row.text)).toEqual(["applied", "refused: bad key", "missing"]);
+});
+
+test("a device with no add change is judged by the kids that each node reported", () => {
+  const device = { ...overview.devices[0]!, kid: "d-9" };
+  const bare: DeviceOverview = {
+    devices: [device],
+    changes: [],
+    nodes: {
+      has: { authentik: true, devices: 1, kids: ["d-9"], node: "has" },
+      lacks: { authentik: true, devices: 1, kids: ["d-2"], node: "lacks" },
+      older: { authentik: true, devices: 1, node: "older" },
+      none: null,
+    },
+  };
+  expect(nodeRows(device, bare, (id) => id).map((row) => row.text)).toEqual(["applied", "missing", "unknown"]);
+});
+
+test("a waiting change shows as waiting while the node lacks the kid", () => {
+  const waiting: DeviceOverview = {
+    ...overview,
+    changes: [{ ...ADD, state: "pending", perNode: { box: "waiting", nas: "waiting" } }],
+    nodes: { h1: { authentik: true, devices: 0, kids: [], node: "box" } },
+  };
+  expect(nodeRows(overview.devices[0]!, waiting, (id) => id).map((row) => row.text)).toEqual(["waiting"]);
 });
 
 test("a non-admin sees nothing and reads nothing", async () => {
@@ -130,15 +154,29 @@ test("Add device shows the fingerprint in large type before it sends, then posts
   const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
   area.value = JSON.stringify(KEY);
   area.dispatchEvent(new Event("input", { bubbles: true }));
-  await vi.waitFor(() =>
-    expect(document.querySelector("[data-fingerprint]")?.textContent).toMatch(/^[0-9a-f]{4}( [0-9a-f]{4}){3}$/),
-  );
+  // The vector key of the Go helper and the server: its short fingerprint is fixed.
+  await vi.waitFor(() => expect(document.querySelector("[data-fingerprint]")?.textContent).toBe("a0a2 32c2 f194 a535"));
   expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
   button("Send for approval").click();
   await vi.waitFor(() => expect(calls.some((call) => call.startsWith("POST /api/sudo/devices "))).toBe(true));
   const post = calls.find((call) => call.startsWith("POST"))!;
   expect(post).toContain('"name":"Tablet"');
   expect(post).toContain('"x":"f83OJ3D2');
+});
+
+test("a browser that cannot hash shows why and cannot send", async () => {
+  vi.spyOn(crypto.subtle, "digest").mockRejectedValue(new Error("no subtle"));
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Pixel"));
+  button("Add device").click();
+  await vi.waitFor(() => expect(document.querySelector("textarea")).not.toBeNull());
+  const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  area.value = JSON.stringify(KEY);
+  area.dispatchEvent(new Event("input", { bubbles: true }));
+  await vi.waitFor(() => expect(text()).toContain("cannot compute the fingerprint"));
+  expect(document.querySelector("[data-fingerprint]")).toBeNull();
+  expect(button("Send for approval").disabled).toBe(true);
+  vi.restoreAllMocks();
 });
 
 test("a bad key shows its problem and cannot be sent", async () => {

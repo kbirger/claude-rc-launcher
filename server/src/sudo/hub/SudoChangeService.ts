@@ -222,7 +222,12 @@ export class SudoChangeService {
     const nodes: DeviceOverview["nodes"] = {};
 
     for (const [hostId, summary] of Object.entries(this.signers()))
-      nodes[hostId] = summary && { authentik: summary.authentik, devices: summary.devices, node: summary.node };
+      nodes[hostId] = summary && {
+        authentik: summary.authentik,
+        devices: summary.devices,
+        ...(summary.kids ? { kids: summary.kids } : {}),
+        node: summary.node,
+      };
 
     return { devices: this.devices(), changes: this.changes().map(publicChange), nodes };
   }

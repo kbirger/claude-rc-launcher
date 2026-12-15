@@ -5,6 +5,8 @@ import { isObject } from "../../shared/requests";
 export interface SignerSummary {
   authentik: boolean;
   devices: number;
+  /** The ids of the devices that the node reported, never their keys. Missing in an entry that an older hub stored: unknown. */
+  kids?: string[];
   node: string;
   /** When the host last gave this answer, in milliseconds. */
   seenAt: number;
@@ -28,7 +30,11 @@ function summaryOf(body: unknown, seenAt: number): SignerSummary | undefined {
   if (typeof node !== "string" || node === "" || typeof authentik !== "boolean" || !Array.isArray(devices))
     return undefined;
 
-  return { authentik, devices: devices.length, node, seenAt };
+  const kids = devices.flatMap((device: unknown) =>
+    isObject(device) && typeof device.kid === "string" ? [device.kid] : [],
+  );
+
+  return { authentik, devices: devices.length, kids, node, seenAt };
 }
 
 /**

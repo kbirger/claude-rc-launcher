@@ -222,12 +222,13 @@ async function refusalOf(promise: Promise<unknown>): Promise<string | undefined>
 describe("SudoChangeService signers", () => {
   test("caches each host: its node name and counts, or null when it has no sudo", async () => {
     const rig = await setup({
-      local: { signers: { node: "aihub", authentik: true, devices: [{}] } },
+      local: { signers: { node: "aihub", authentik: true, devices: [{ kid: "d-1", key: "never kept" }, {}] } },
       pi: { signers: "none" },
     });
 
+    // Only the ids of the devices are kept, never a key.
     expect(rig.service.signers()).toEqual({
-      local: { authentik: true, devices: 1, node: "aihub", seenAt: NOW },
+      local: { authentik: true, devices: 2, kids: ["d-1"], node: "aihub", seenAt: NOW },
       pi: null,
     });
   });
@@ -244,7 +245,7 @@ describe("SudoChangeService signers", () => {
     const again = await setup(nodes, first.dir);
     const change = await again.service.beginAdd(addInput, "alice");
 
-    expect(again.service.signers().pi).toEqual({ authentik: true, devices: 0, node: "pi", seenAt: NOW });
+    expect(again.service.signers().pi).toEqual({ authentik: true, devices: 0, kids: [], node: "pi", seenAt: NOW });
     expect(change.nodes).toEqual(["aihub", "pi"]);
     expect(change.perNode).toEqual({ local: "waiting", pi: "waiting" });
   });
@@ -274,7 +275,7 @@ describe("SudoChangeService signers", () => {
     rig.bus.publish("host.online", { host: "pi" });
     await rig.flush();
 
-    expect(rig.service.signers()).toEqual({ pi: { authentik: false, devices: 0, node: "pi", seenAt: NOW } });
+    expect(rig.service.signers()).toEqual({ pi: { authentik: false, devices: 0, kids: [], node: "pi", seenAt: NOW } });
   });
 
   test("a removed host leaves the cache", async () => {
@@ -733,7 +734,7 @@ describe("SudoChangeService store and stop", () => {
 describe("SudoChangeService overview", () => {
   test("gives the devices, the changes without their ticket and the signers without their time", async () => {
     const rig = await setup({
-      local: { signers: { node: "aihub", authentik: false, devices: [{}] } },
+      local: { signers: { node: "aihub", authentik: false, devices: [{ kid: "d-1" }] } },
       pi: { signers: "none" },
     });
     const record = await rig.service.beginAdd(addInput, "ann");
@@ -753,7 +754,7 @@ describe("SudoChangeService overview", () => {
     });
     expect(overview.changes[0]?.shortFingerprint).toBe(shortFingerprint(fingerprint(KEY)));
     expect(overview.devices.map((device) => device.kid)).toEqual([KID]);
-    expect(overview.nodes).toEqual({ local: { authentik: false, devices: 1, node: "aihub" }, pi: null });
+    expect(overview.nodes).toEqual({ local: { authentik: false, devices: 1, kids: ["d-1"], node: "aihub" }, pi: null });
   });
 
   test("a ticket for an id that the hub does not know is an unknown change", async () => {
