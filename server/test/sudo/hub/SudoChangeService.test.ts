@@ -1027,18 +1027,29 @@ describe("SudoChangeService overview", () => {
     expect(overview.pinned.map((device) => device.kid)).toEqual([KID]);
   });
 
-  test("refuses a removal that would leave a node with no signer (409), and only then", async () => {
+  test("refuses a removal (409) when every node would be left with no signer", async () => {
     const only = { kid: KID, name: "Pixel", approver: "alice", fingerprint: "f" };
     const rig = await setup({
       pi: { signers: { node: "pi", authentik: false, devices: [only] } },
-      win: { signers: { node: "win", authentik: true, devices: [only] } },
+      win: { signers: { node: "win", authentik: false, devices: [only] } },
     });
     const failure = await failureOf(rig.service.beginRemove(KID, "alice"));
 
     expect(failure).toBeInstanceOf(ChangeRefused);
     expect((failure as ChangeRefused).conflict).toBe(true);
-    expect(failure?.message).toBe("the removal would leave pi with no signer");
+    expect(failure?.message).toBe("the removal would leave pi, win with no signer");
     expect(rig.service.changes()).toEqual([]);
+  });
+
+  test("a removal begins on every node when only some nodes would be left with no signer", async () => {
+    // A lost phone must still be revoked on the other nodes. The stranded node refuses the removal itself.
+    const only = { kid: KID, name: "Pixel", approver: "alice", fingerprint: "f" };
+    const rig = await setup({
+      pi: { signers: { node: "pi", authentik: false, devices: [only] } },
+      win: { signers: { node: "win", authentik: true, devices: [only] } },
+    });
+
+    expect((await rig.service.beginRemove(KID, "alice")).nodes).toEqual(["pi", "win"]);
   });
 
   test("a removal is not refused when the node has another signer or its device ids are unknown", async () => {

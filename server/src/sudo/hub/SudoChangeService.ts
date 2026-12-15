@@ -298,12 +298,14 @@ export class SudoChangeService {
 
   /**
    * Begins a removal of a device from every node with sudo. Throws ChangeRefused; a `conflict` one when the cache
-   * shows that the device is the last signer of a node, which would refuse the removal for good.
+   * shows that the device is the last signer of every node, so that every node would refuse the removal for good.
+   * When only some nodes would have no signer, the removal still begins: a lost phone must leave the other nodes, and
+   * a stranded node refuses the removal itself.
    */
   beginRemove(kid: string, by: string): Promise<ChangeRecord> {
     const createdAt = this.now();
     if (!KID_FORM.test(kid)) return Promise.reject(new ChangeRefused("not a device id"));
-    const stranded = this.lastSignerOf(kid);
+    const stranded = this.strandedEverywhere(kid);
     if (stranded.length > 0)
       return Promise.reject(new ChangeRefused(`the removal would leave ${stranded.join(", ")} with no signer`, true));
 
@@ -311,11 +313,15 @@ export class SudoChangeService {
   }
 
   /**
-   * The node names whose only signer is `kid`, as the nodes last reported: no authentik, and `kid` is their only
-   * device. A node whose device ids are unknown (a summary that an older hub stored) is not judged: it decides itself.
+   * The node names whose only signer is `kid`, when that holds for every node with sudo; else none. A node's only
+   * signer is `kid` when it reported no authentik and `kid` as its only device. A node whose device ids are unknown (a
+   * summary that an older hub stored) is not judged: it decides itself, so the removal begins.
    */
-  private lastSignerOf(kid: string): string[] {
-    return Object.values(this.cache.signers()).flatMap((summary) => (isOnlySigner(summary, kid) ? [summary.node] : []));
+  private strandedEverywhere(kid: string): string[] {
+    const targets = Object.values(this.cache.signers()).filter((summary) => summary !== null);
+    const stranded = targets.flatMap((summary) => (isOnlySigner(summary, kid) ? [summary.node] : []));
+
+    return stranded.length === targets.length ? stranded : [];
   }
 
   /**

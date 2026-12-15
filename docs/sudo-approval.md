@@ -187,7 +187,7 @@ The hub records a state for each node: `applied`, `already`, `waiting`, `expired
 
 The window of a change counts from when the change began, not from the approval. A change that waited 20 hours for approval has 4 hours left to reach the nodes.
 
-The hub refuses a removal at once, with 409, when a node reported no authentik and the device as its only device: that node would refuse the removal for good. Pin another device on that node first.
+The hub refuses a removal at once, with 409, only when every node with sudo reported no authentik and the device as its only device. If only some nodes are in that state, the removal begins on every node. Each of those nodes refuses it for good with `the node would have no signer`, and the other nodes remove the device. A lost phone that is the only signer of a node therefore stays on that node. To remove it there, run the install step again as root on the node with another device or with authentik, then remove the phone by hand. Read [A node with devices only](#a-node-with-devices-only). Or remove the host from the hub.
 
 ### Devices pinned on a node
 
@@ -488,7 +488,7 @@ If the blueprint is older than a node, authentik refuses the request of that nod
 - The instance name on a request is a claim, not proof. On Windows, all sessions run as one account. A session can read the token of another instance and ask in its name.
 - The hub cannot make a ticket, but a compromised hub has other ways to root on a node. Read [Sudo approval](security.md#sudo-approval) for all limits.
 - A compromised hub can hold back the removal of a device from a node, and show it as applied. Read [A lost phone](#a-lost-phone).
-- On Linux, the node service must run as root to apply a device change. If it does not, the hub shows the refusal `the node service does not run as root`, and the node reports no signers.
+- On Linux, the node service must run as root to apply a device change. If it does not, the node reports no signers, so later changes leave it out. A change that already includes the node gets the error `the node service does not run as root`. That error is not a refusal, so the node stays `waiting` and shows `expired` when the change ends.
 
 ## Move to device signers, and back
 
@@ -512,9 +512,8 @@ After a device was added to a node, a rollback of the helper alone breaks sudo o
 A node state of a device change on the Sudo devices page can show a refusal of the helper:
 
 - `a newer change of this device was applied`: the node has a newer change of this device. Read [The order of changes](#the-order-of-changes).
-- `the node would have no signer`: the change removes the last signer of the node. Pin another device first.
+- `the node would have no signer`: the change removes the last signer of the node. If the device is still in your hand, pin another device on the node first and start the removal again. If the device is lost, read [A node with devices only](#a-node-with-devices-only).
 - `node is not in the change`: the node name in `elevate.json` is not in the change. A node that you set up after the change started needs a new change.
 - `token is too old`: the change was approved more than 24 hours ago. Start it again.
-- `the node service does not run as root`: run the node service as root, or remove the device by hand.
 
 The skill `sudo-access` lists every message of `claude-rc sudo`.
