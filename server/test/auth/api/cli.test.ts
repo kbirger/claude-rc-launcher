@@ -22,6 +22,10 @@ describe("cliConfigRoute", () => {
       approver: APPROVER,
     });
     const bare = new Hono().route("/", cliConfigRoute({ issuer: "https://i/", clientId: "c" }));
-    expect(await (await bare.request("/")).json()).toEqual({ issuer: "https://i/", client_id: "c", approver: APPROVER });
+    expect(await (await bare.request("/")).json()).toEqual({
+      issuer: "https://i/",
+      client_id: "c",
+      approver: APPROVER,
+    });
   });
 });
