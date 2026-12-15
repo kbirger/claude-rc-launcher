@@ -68,6 +68,8 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.biometric)
+            implementation(libs.fragment)
+            implementation(libs.browser)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.appauth)
             implementation(libs.unifiedpush.connector)

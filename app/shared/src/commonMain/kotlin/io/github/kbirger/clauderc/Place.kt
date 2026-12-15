@@ -1,0 +1,74 @@
+package io.github.kbirger.clauderc
+
+import io.github.kbirger.clauderc.screens.PhoneCheck
+import io.github.kbirger.clauderc.screens.checkPhone
+import io.github.kbirger.clauderc.settings.HubSettings
+import kotlinx.io.IOException
+
+/** Where the app is. */
+sealed interface Place {
+    data object Loading : Place
+
+    data object Connect : Place
+
+    data class Setup(
+        val settings: HubSettings,
+        val slotGone: Boolean = false,
+    ) : Place
+
+    data class KeysGone(
+        val settings: HubSettings,
+    ) : Place
+
+    data class Main(
+        val settings: HubSettings,
+    ) : Place
+
+    data class Failed(
+        val message: String,
+    ) : Place
+}
+
+/**
+ * Where the app starts: Connect before a hub is saved; otherwise the start check of decision 14 picks Setup, "keys
+ * gone" or the main screens. Push registers at each start, so a new endpoint reaches the hub.
+ */
+suspend fun startPlace(
+    deps: AppDeps,
+    connected: HubSettings? = null,
+): Place {
+    val settings = connected ?: deps.savedHub() ?: return Place.Connect
+    val client = deps.clientFor(settings)
+    return try {
+        runCatching { deps.startPush(client) }
+        placeAfter(checkPhone(client, deps.keys, deps.phone), settings)
+    } catch (failure: IllegalStateException) {
+        Place.Failed(failure.message.orEmpty())
+    } catch (offline: IOException) {
+        Place.Failed("Cannot reach ${settings.hub}: ${offline.message}")
+    }
+}
+
+private fun placeAfter(
+    check: PhoneCheck,
+    settings: HubSettings,
+): Place =
+    when (check) {
+        PhoneCheck.NotJoined -> Place.Setup(settings)
+        PhoneCheck.SlotGone -> Place.Setup(settings, slotGone = true)
+        PhoneCheck.KeysGone -> Place.KeysGone(settings)
+        PhoneCheck.Ok -> Place.Main(settings)
+    }
+
+/** After "keys gone": deletes what is left of the keys and the slot, and goes to Setup. */
+suspend fun forgetKeys(
+    deps: AppDeps,
+    settings: HubSettings,
+): Place {
+    deps.keys.remove()
+    deps.phone.forgetSlot()
+    return Place.Setup(settings)
+}
+
+/** The text of a place that is only a message: loading, or a failure at the start. */
+fun messageOf(place: Place): String = (place as? Place.Failed)?.message ?: "Loading"
