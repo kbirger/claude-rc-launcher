@@ -348,6 +348,10 @@ has merged.
 - **Application id (2026-12-15).** `io.github.kbirger.clauderc`, with the redirect scheme `io.github.kbirger.clauderc:/oauth`.
   It follows the reverse-domain rule on the GitHub Pages domain that the owner controls. It cannot change after the
   first release without a new install.
+- **Device PIN (2026-12-15).** Accepted for approvals, as in decision 15.
+- **APK signing key (2026-12-15).** The keystore lives in the GitHub Actions secrets, and CI signs the release APK. The
+  owner keeps an offline backup in Bitwarden, because GitHub never gives a secret back and a lost key means every user
+  installs the app again. Play App Signing is added only if the app is ever listed on Play.
 
 ## Non-goals
 
@@ -360,8 +364,6 @@ has merged.
 
 ## Open questions
 
-- Who keeps the APK signing key: only the repository secrets, or also an offline copy with the owner? A lost key means
-  every user installs the app again.
 - Only if the push spike shows it is needed: a Firebase project owned by the project, with its config in the release
   secrets.
 
