@@ -495,7 +495,7 @@ describe("install.ps1 -Sudo (text checks)", () => {
 
   test("a failed elevate install is a warning, so the node service still starts again", () => {
     expect(script).toMatch(
-      /try \{ Install-Elevate \$elevateSource \$sudoKey \$sudoDevices \}\s*catch \{ Write-Warning "sudo approval was not set up/,
+      /try \{ Install-Elevate \$elevateSource \$sudoKey \$sudoState \}\s*catch \{ Write-Warning "sudo approval was not set up/,
     );
   });
 
@@ -525,7 +525,7 @@ describe("install.ps1 -Sudo (text checks)", () => {
     expect(body).toMatch(
       /if \(\$null -ne \$Key\) \{[\s\S]*" {2}`"issuer`"[\s\S]*" {2}`"approvers`"[\s\S]*\}\s*\$entries/,
     );
-    expect(body).toContain('`"addedAt`": $($_.Now), `"changedAt`": $($_.Now)');
+    expect(body).toContain('`"addedAt`": $($_.AddedAt), `"changedAt`": $($_.ChangedAt)');
   });
 
   test("the authentik values come together: any of them demands all of them", () => {

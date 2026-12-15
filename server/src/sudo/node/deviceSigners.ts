@@ -189,3 +189,91 @@ export async function pinDevices(
     changedAt: context.nowSeconds,
   }));
 }
+
+/** A removed device that the file remembers, so a late older add of it does not bring it back. */
+export interface RemovedDevice {
+  kid: string;
+  at: number;
+}
+
+/** The device state that a reinstall keeps: the devices of the file, and its `removed` list. */
+export interface DeviceState {
+  devices: PinnedDevice[];
+  removed: RemovedDevice[];
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+const allText = (...values: unknown[]): boolean => values.every(isText);
+
+/** The device of an existing file, or `undefined` when its shape is wrong. */
+function existingDevice(value: unknown): PinnedDevice | undefined {
+  if (!isRecord(value)) return undefined;
+  const { kid, name, approver, addedAt, changedAt } = value;
+  const key = existingKey(value.key);
+  if (!key || !isCount(addedAt) || !isCount(changedAt)) return undefined;
+  if (!allText(kid, name, approver)) return undefined;
+  return { kid: kid as string, name: name as string, approver: approver as string, key, addedAt, changedAt };
+}
+
+/** The key of an existing device, or `undefined` when its shape is wrong. */
+function existingKey(value: unknown): DeviceKey | undefined {
+  if (!isRecord(value) || value.crv !== "P-256" || value.kty !== "EC") return undefined;
+  if (!isText(value.x) || !isText(value.y)) return undefined;
+  // eslint-disable-next-line id-length -- x and y are the member names of an EC JWK
+  return publicKeyOf({ crv: "P-256", kty: "EC", x: value.x, y: value.y });
+}
+
+/** The removed marker of an existing file, or `undefined` when its shape is wrong. */
+function existingRemoved(value: unknown): RemovedDevice | undefined {
+  if (!isRecord(value) || !isText(value.kid) || !isCount(value.at)) return undefined;
+  return { kid: value.kid, at: value.at };
+}
+
+/** Reads each item of a list with `read`. Another shape in the list is an error. */
+function readList<T>(list: unknown, read: (value: unknown) => T | undefined, path: string): T[] {
+  if (list === undefined) return [];
+  const items = Array.isArray(list) ? list.map(read) : [undefined];
+  if (items.some((item) => item === undefined))
+    throw new ElevateError(unreadable(path, "a device list has a wrong shape"));
+  return items as T[];
+}
+
+const unreadable = (path: string, why: string): string =>
+  `${path} exists and cannot be read: ${why}. Nothing was changed.`;
+
+/**
+ * The state of a reinstall (ruling R26). The devices and the `removed` list of an existing elevate.json stay. A device
+ * of the flags is added, and one with the kid of an existing device replaces it: the new name and approver count, the
+ * old `addedAt` stays and `changedAt` is the install time. A file that cannot be read stops the install.
+ */
+export function mergeDeviceState(
+  existing: Uint8Array | undefined,
+  added: PinnedDevice[],
+  context: { path: string; nowSeconds: number; out: (line: string) => void },
+): DeviceState {
+  if (existing === undefined) return { devices: added, removed: [] };
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(existing));
+  } catch (error) {
+    throw new ElevateError(unreadable(context.path, (error as Error).message));
+  }
+
+  if (!isRecord(parsed)) throw new ElevateError(unreadable(context.path, "it is not a JSON object"));
+  const kept = readList(parsed.devices, existingDevice, context.path);
+  const removed = readList(parsed.removed, existingRemoved, context.path);
+  const devices = kept.map((device) => replacement(device, added, context.nowSeconds) ?? device);
+
+  for (const device of kept) context.out(`keeping device ${device.name} ${device.kid}`);
+  for (const device of added.filter((item) => !kept.some((old) => old.kid === item.kid))) devices.push(device);
+  return { devices, removed };
+}
+
+/** The device of the flags with the kid of `old`, with the old `addedAt` and the install time as `changedAt`. */
+function replacement(old: PinnedDevice, added: PinnedDevice[], nowSeconds: number): PinnedDevice | undefined {
+  const device = added.find((item) => item.kid === old.kid);
+  return device && { ...device, addedAt: old.addedAt, changedAt: nowSeconds };
+}

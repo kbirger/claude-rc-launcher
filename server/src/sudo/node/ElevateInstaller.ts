@@ -3,8 +3,8 @@ import type { Jwk } from "../../authentik";
 import { VERSION } from "../../shared/version";
 import { downloadAsset, RELEASE_TAG_RE, sha256 } from "../../updates";
 import { publicKeyOf } from "../devicekey";
-import { pinDevices, requireDeviceValues } from "./deviceSigners";
-import type { DeviceInstallInput, PinnedDevice } from "./deviceSigners";
+import { mergeDeviceState, pinDevices, requireDeviceValues } from "./deviceSigners";
+import type { DeviceInstallInput, DeviceState, PinnedDevice, RemovedDevice } from "./deviceSigners";
 import { approveSudoers, ElevatePreflight, readsSudoersDir, SUDOERS_PATH, visudoDetail } from "./ElevatePreflight";
 import { ElevateError } from "./errors";
 
@@ -340,13 +340,24 @@ export class ElevateInstaller {
     checked: CheckedElevateOptions,
     options: ElevateInstallOptions,
     ui: ElevateUi,
-  ): Promise<PinnedDevice[]> {
-    return pinDevices(checked.devices, {
+  ): Promise<DeviceState> {
+    const nowSeconds = Math.floor(this.now() / 1000);
+
+    const pinned = await pinDevices(checked.devices, {
       readFile: (path) => this.machine.readFile(path),
       authentikApprovers: checked.authentik?.approvers ?? [],
       interactive: options.interactive,
-      nowSeconds: Math.floor(this.now() / 1000),
+      nowSeconds,
       ui,
+    });
+
+    const existing = await this.machine.readFile(ELEVATE_CONFIG_PATH);
+    return mergeDeviceState(existing, pinned, {
+      path: ELEVATE_CONFIG_PATH,
+      nowSeconds,
+      out: (line) => {
+        ui.out(line);
+      },
     });
   }
 
@@ -367,11 +378,11 @@ export class ElevateInstaller {
     const helper = await this.getHelper(options.helperFile);
     ui.out(`helper sha256: ${sha256(helper)}`);
     const key = await this.confirmedAuthentikKey(checked, options, ui);
-    const devices = await this.confirmedDevices(checked, options, ui);
+    const state = await this.confirmedDevices(checked, options, ui);
 
     const backup = await preflight.addInclude(plan);
     if (backup) ui.out(`added "${plan.line}" to /etc/sudoers (the old file is kept as ${backup})`);
-    const config = elevateConfigText({ ...checked, ...(key ? { key } : {}), devices });
+    const config = elevateConfigText({ ...checked, ...(key ? { key } : {}), ...state });
     return this.write(helper, config, sudoersText(checked.users));
   }
 
@@ -635,6 +646,8 @@ export interface ElevateConfigValues {
   authentik?: AuthentikSigner;
   key?: Jwk;
   devices?: PinnedDevice[];
+  /** The removed devices that the file remembers. */
+  removed?: RemovedDevice[];
   runAs: string[];
 }
 
@@ -653,9 +666,13 @@ function authentikConfig(values: ElevateConfigValues): Record<string, unknown> {
 }
 
 /** The devices of the file. Empty without a device. The members of a key are in the order crv, kty, x, y. */
-function devicesConfig(devices: PinnedDevice[] | undefined): Record<string, unknown> {
-  if (!devices?.length) return {};
-  return { devices: devices.map((device) => ({ ...device, key: publicKeyOf(device.key) })) };
+function devicesConfig(values: ElevateConfigValues): Record<string, unknown> {
+  const { devices, removed } = values;
+
+  return {
+    ...(devices?.length ? { devices: devices.map((device) => ({ ...device, key: publicKeyOf(device.key) })) } : {}),
+    ...(removed?.length ? { removed } : {}),
+  };
 }
 
 /** The text of /etc/claude-rc/elevate.json. Its keys are the ones of the Go `Config` in elevate/internal/config/config.go. */
@@ -663,7 +680,7 @@ export function elevateConfigText(values: ElevateConfigValues): string {
   const config = {
     node: values.node,
     ...authentikConfig(values),
-    ...devicesConfig(values.devices),
+    ...devicesConfig(values),
     runAs: values.runAs,
     path: ELEVATE_FIXED_PATH,
   };

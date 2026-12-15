@@ -625,8 +625,10 @@ function ConvertFrom-Coordinate($Value) {
 
 # The public key of a device file: one JWK. A private member, another curve or a point off the curve is an error.
 function Read-DeviceKey([string]$File) {
-  try { $jwk = [IO.File]::ReadAllText($File) | ConvertFrom-Json } catch { throw "the device key file $File is not JSON" }
-  if ($jwk -isnot [pscustomobject]) { throw "the device key file $File must hold one JWK" }
+  $text = [IO.File]::ReadAllText($File)
+  try { $jwk = $text | ConvertFrom-Json } catch { throw "the device key file $File is not JSON" }
+  # PowerShell 7 unrolls a list of one object, so the text decides: it must be one JSON object.
+  if ($jwk -isnot [pscustomobject] -or $text.TrimStart() -notmatch '^\{') { throw "the device key file $File must hold one JWK" }
   if ($jwk.PSObject.Properties['d']) { throw "the device key file $File holds a private key. Pass the public key only" }
   if ((Get-JsonValue $jwk 'kty') -cne 'EC' -or (Get-JsonValue $jwk 'crv') -cne 'P-256') { throw "the device key in $File must be an EC public key on P-256" }
   $x = ConvertFrom-Coordinate (Get-JsonValue $jwk 'x')
@@ -651,7 +653,8 @@ function Get-SudoDevices {
   $keys = @(Get-DeviceValues $SudoDeviceKey)
   $fingerprints = @(Get-DeviceValues $SudoDeviceFingerprint)
   $names = @(Get-DeviceValues $SudoDeviceName)
-  $approvers = if ($SudoIssuer) { @(Get-Approvers) } else { @() }
+  # @(if ...) keeps a list: a value that an if branch gives is not wrapped, so one approver would be a string and none $null.
+  $approvers = @(if ($SudoIssuer) { Get-Approvers })
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
   $devices = @()
   for ($index = 0; $index -lt $keys.Count; $index++) {
@@ -661,7 +664,7 @@ function Get-SudoDevices {
     if (@($devices | Where-Object { $_.Kid -eq $kid }).Count -gt 0) { throw "the device key $kid was given twice" }
     $name = if ($names.Count -gt 0) { $names[$index] } else { $kid }
     $approver = if ($approvers.Count -eq 1) { $approvers[0] } else { $name }
-    $devices += [pscustomobject]@{ Kid = $kid; Name = $name; Approver = $approver; Key = $key; Fingerprint = $fingerprint; Now = $now }
+    $devices += [pscustomobject]@{ Kid = $kid; Name = $name; Approver = $approver; Key = $key; Fingerprint = $fingerprint; AddedAt = $now; ChangedAt = $now }
   }
   for ($index = 0; $index -lt $devices.Count; $index++) {
     $device = $devices[$index]
@@ -675,6 +678,55 @@ function Get-SudoDevices {
     if ($answer.Trim() -ne 'y') { throw "the device $($device.Name) was not confirmed. Nothing was changed." }
   }
   , $devices
+}
+
+# A device of an elevate.json that is there, in the shape of Get-SudoDevices, or $null when its shape is wrong.
+function ConvertFrom-ExistingDevice($Entry) {
+  $key = Get-JsonValue $Entry 'key'
+  foreach ($member in 'kid', 'name', 'approver') { if ((Get-JsonValue $Entry $member) -isnot [string]) { return $null } }
+  foreach ($member in 'crv', 'kty', 'x', 'y') { if ((Get-JsonValue $key $member) -isnot [string]) { return $null } }
+  foreach ($member in 'addedAt', 'changedAt') { if ((Get-JsonValue $Entry $member) -isnot [ValueType]) { return $null } }
+  [pscustomobject]@{
+    Kid = $Entry.kid; Name = $Entry.name; Approver = $Entry.approver
+    Key = [pscustomobject]@{ crv = $key.crv; kty = $key.kty; x = $key.x; y = $key.y }
+    AddedAt = [long]$Entry.addedAt; ChangedAt = [long]$Entry.changedAt
+  }
+}
+
+# The state that the install writes (ruling R26): the devices and the removed list of an elevate.json that is there
+# stay. A device of the flags is added, and one with the kid of a kept device replaces it: the new name and approver
+# count, the old addedAt stays and changedAt is now. A file that cannot be read stops the install, before any change.
+function Merge-ElevateState($Added) {
+  $kept = @()
+  $removed = @()
+  if (Test-Path -LiteralPath $ElevateConfig) {
+    try { $old = [IO.File]::ReadAllText($ElevateConfig) | ConvertFrom-Json } catch { $old = $null }
+    if ($old -isnot [pscustomobject]) { throw "$ElevateConfig exists and cannot be read. Nothing was changed." }
+    foreach ($entry in @(Get-JsonValue $old 'devices')) {
+      if ($null -eq $entry) { continue }
+      $device = ConvertFrom-ExistingDevice $entry
+      if ($null -eq $device) { throw "$ElevateConfig exists and cannot be read: a device has a wrong shape. Nothing was changed." }
+      $kept += $device
+    }
+    foreach ($mark in @(Get-JsonValue $old 'removed')) {
+      if ($null -eq $mark) { continue }
+      $at = Get-JsonValue $mark 'at'
+      if ((Get-JsonValue $mark 'kid') -isnot [string] -or $at -isnot [ValueType]) { throw "$ElevateConfig exists and cannot be read: a removed entry has a wrong shape. Nothing was changed." }
+      $removed += [pscustomobject]@{ Kid = $mark.kid; At = [long]$at }
+    }
+  }
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $devices = @()
+  foreach ($device in $kept) {
+    Write-Host "keeping device $($device.Name) $($device.Kid)"
+    $same = @(@($Added) | Where-Object { $null -ne $_ -and $_.Kid -eq $device.Kid })
+    if ($same.Count -gt 0) { $device = [pscustomobject]@{ Kid = $device.Kid; Name = $same[0].Name; Approver = $same[0].Approver; Key = $same[0].Key; AddedAt = $device.AddedAt; ChangedAt = $now } }
+    $devices += $device
+  }
+  foreach ($device in @($Added)) {
+    if ($null -ne $device -and @($kept | Where-Object { $_.Kid -eq $device.Kid }).Count -eq 0) { $devices += $device }
+  }
+  [pscustomobject]@{ Devices = $devices; Removed = $removed }
 }
 
 # -ElevateBinary, else dist\claude-rc-elevate.exe of a clone, else the release asset (checked against SHA256SUMS).
@@ -724,7 +776,7 @@ function ConvertTo-JsonText([string]$Text) {
 
 # The text of elevate.json. It is built by hand: Windows PowerShell 5.1 turns a list of one item into a single value.
 # $Key is the authentik key, or $null for a node with devices only. $Devices are the pinned devices (can be empty).
-function Get-ElevateConfigText($Key, $Devices, $Identity, [string]$Path) {
+function Get-ElevateConfigText($Key, $Devices, $Removed, $Identity, [string]$Path) {
   $lines = @('{', "  `"node`": $(ConvertTo-JsonText $SudoNodeName),")
   if ($null -ne $Key) {
     $approvers = (Get-Approvers | ForEach-Object { ConvertTo-JsonText $_ }) -join ', '
@@ -736,9 +788,11 @@ function Get-ElevateConfigText($Key, $Devices, $Identity, [string]$Path) {
     )
   }
   $entries = @(@($Devices) | Where-Object { $null -ne $_ } | ForEach-Object {
-      "{`"kid`": $(ConvertTo-JsonText $_.Kid), `"name`": $(ConvertTo-JsonText $_.Name), `"approver`": $(ConvertTo-JsonText $_.Approver), `"key`": {`"crv`": `"P-256`", `"kty`": `"EC`", `"x`": $(ConvertTo-JsonText $_.Key.x), `"y`": $(ConvertTo-JsonText $_.Key.y)}, `"addedAt`": $($_.Now), `"changedAt`": $($_.Now)}"
+      "{`"kid`": $(ConvertTo-JsonText $_.Kid), `"name`": $(ConvertTo-JsonText $_.Name), `"approver`": $(ConvertTo-JsonText $_.Approver), `"key`": {`"crv`": `"P-256`", `"kty`": `"EC`", `"x`": $(ConvertTo-JsonText $_.Key.x), `"y`": $(ConvertTo-JsonText $_.Key.y)}, `"addedAt`": $($_.AddedAt), `"changedAt`": $($_.ChangedAt)}"
     })
   if ($entries.Count -gt 0) { $lines += "  `"devices`": [$($entries -join ', ')]," }
+  $marks = @(@($Removed) | Where-Object { $null -ne $_ } | ForEach-Object { "{`"kid`": $(ConvertTo-JsonText $_.Kid), `"at`": $($_.At)}" })
+  if ($marks.Count -gt 0) { $lines += "  `"removed`": [$($marks -join ', ')]," }
   $lines += @(
     "  `"path`": $(ConvertTo-JsonText $Path),",
     "  `"accounts`": [{`"name`": $(ConvertTo-JsonText $Identity.Name), `"sid`": $(ConvertTo-JsonText $Identity.Sid)}]",
@@ -839,9 +893,9 @@ function Start-Elevate {
 # The steps of -Sudo after the key is confirmed: the helper, elevate.json, the event source and the service.
 # The config text is made first, with the new helper ($Source) for the path rule, so most failures happen while the
 # elevate service still runs. A step that fails after the stop still starts the service again in the finally.
-function Install-Elevate([string]$Source, $Key, $Devices) {
+function Install-Elevate([string]$Source, $Key, $State) {
   $identity = Get-AccountIdentity $Account
-  $configText = Get-ElevateConfigText $Key $Devices $identity (Get-ElevatePath $Source)
+  $configText = Get-ElevateConfigText $Key $State.Devices $State.Removed $identity (Get-ElevatePath $Source)
   $register = (-not $NoService) -or $ElevateNamedService
   [void](Stop-Elevate)
   try {
@@ -1006,6 +1060,8 @@ try {
     }
     # The devices are read and confirmed here too, so a wrong fingerprint leaves the node as it was.
     $sudoDevices = Get-SudoDevices
+    # The devices and the removed list of an elevate.json that is there stay (ruling R26).
+    $sudoState = Merge-ElevateState $sudoDevices
   }
 
   $template = Join-Path $Here "$Name.xml"
@@ -1071,7 +1127,7 @@ try {
   # ---- sudo approval: the elevate service -----------------------------------------------------------------
   # A failure here is a warning, as on Linux: the node service must still start again below.
   if ($Sudo) {
-    try { Install-Elevate $elevateSource $sudoKey $sudoDevices }
+    try { Install-Elevate $elevateSource $sudoKey $sudoState }
     catch { Write-Warning "sudo approval was not set up: $($_.Exception.Message). Fix the cause, then run the same install command again." }
   }
 

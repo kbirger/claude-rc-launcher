@@ -1,0 +1,166 @@
+/* eslint-disable id-length -- x and y are the member names of an EC JWK */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { jwkFingerprint } from "../src/authentik/sudo";
+
+// The device functions of deploy/windows/install.ps1, run with pwsh under Set-StrictMode -Version 2 (the mode of the
+// script). They only load the function definitions: the installer itself never runs. The tests are skipped when pwsh
+// is not installed. They found that `$x = if (...) { @(...) }` unrolls a list, which fails under StrictMode.
+const SCRIPT = resolve(import.meta.dir, "../../deploy/windows/install.ps1");
+const PWSH = Bun.which("pwsh");
+
+const DRIVER = String.raw`
+param([string]$Dir, [string]$Script)
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw 'install.ps1 does not parse' }
+$names = 'Get-JsonValue', 'Get-KeyFingerprint', 'ConvertFrom-Coordinate', 'Read-DeviceKey', 'Get-DeviceValues', 'Get-Approvers',
+  'Get-SudoDevices', 'ConvertTo-JsonText', 'Get-ElevateConfigText', 'ConvertFrom-ExistingDevice', 'Merge-ElevateState',
+  'Test-AuthentikGiven', 'Test-DeviceOptions', 'Test-SudoOptions', 'Test-AuthentikOptions'
+$found = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $node.Name }, $true)
+foreach ($function in $found) { . ([scriptblock]::Create($function.Extent.Text)) }
+
+$SudoIssuer = $null; $SudoClientId = $null; $SudoApprover = $null; $SudoKeyFingerprint = $null; $SudoKeyFile = $null
+$SudoNodeName = 'n1'; $SudoDeviceKey = @(); $SudoDeviceFingerprint = @(); $SudoDeviceName = @()
+$ElevateConfig = Join-Path $Dir 'elevate.json'
+$identity = [pscustomobject]@{ Name = 'D'; Sid = 'S-1' }
+
+function Show([string]$Label, [scriptblock]$Body) {
+  try { $result = & $Body } catch { $result = 'ERROR: ' + $_.Exception.Message }
+  [Console]::Out.WriteLine('@@' + $Label + '@@' + [regex]::Replace([string]$result, '\s*\r?\n\s*', ' '))
+}
+function Config($Key, $Added) {
+  $state = Merge-ElevateState $Added
+  Get-ElevateConfigText $Key $state.Devices $state.Removed $identity 'C:\x'
+}
+function Fingerprint([string]$File) { Get-KeyFingerprint (Read-DeviceKey $File) }
+
+Show 'device-only' {
+  $script:SudoDeviceKey = @((Join-Path $Dir 'phone.json')); $script:SudoDeviceFingerprint = @(Fingerprint $SudoDeviceKey[0])
+  $script:SudoDeviceName = @('Phone')
+  Test-SudoOptions
+  Config $null (Get-SudoDevices)
+}
+$SudoDeviceName = @()
+Show 'one-approver' {
+  $script:SudoIssuer = 'https://a.example/'; $script:SudoClientId = 'c'; $script:SudoApprover = 'boss'
+  (Get-SudoDevices)[0].Approver
+}
+Show 'two-approvers' {
+  $script:SudoApprover = 'boss,kim'
+  (Get-SudoDevices)[0].Approver
+}
+$SudoIssuer = $null; $SudoClientId = $null; $SudoApprover = $null
+Show 'array-file' {
+  $script:SudoDeviceKey = @((Join-Path $Dir 'array.json')); $script:SudoDeviceFingerprint = @()
+  Read-DeviceKey $SudoDeviceKey[0]
+}
+$SudoDeviceKey = @((Join-Path $Dir 'phone.json')); $SudoDeviceFingerprint = @(Fingerprint $SudoDeviceKey[0])
+$added = Get-SudoDevices
+[IO.File]::WriteAllText($ElevateConfig, [IO.File]::ReadAllText((Join-Path $Dir 'existing.json')))
+Show 'reinstall' { Config $null $added }
+[IO.File]::WriteAllText($ElevateConfig, [IO.File]::ReadAllText((Join-Path $Dir 'same-kid.json')))
+Show 'replace' { Config $null $added }
+[IO.File]::WriteAllText($ElevateConfig, '{nope')
+Show 'unreadable' { Config $null $added }
+`;
+
+describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2)", () => {
+  let dir: string;
+  const results = new Map<string, string>();
+
+  const jwk = () => generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  const entry = (key: ReturnType<typeof jwk>, name: string) => ({
+    kid: `d-${jwkFingerprint({ crv: "P-256", kty: "EC", x: String(key.x), y: String(key.y) }).slice(0, 16)}`,
+    name,
+    approver: "old",
+    key: { crv: "P-256", kty: "EC", x: key.x, y: key.y },
+    addedAt: 1_700_000_000,
+    changedAt: 1_700_000_000,
+  });
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "windevices-"));
+    const phone = jwk();
+    const tablet = jwk();
+    await writeFile(join(dir, "phone.json"), JSON.stringify(phone));
+    await writeFile(join(dir, "array.json"), JSON.stringify([phone]));
+    const removed = [{ kid: "d-0123456789abcdef", at: 1_700_000_001 }];
+    await writeFile(
+      join(dir, "existing.json"),
+      JSON.stringify({ node: "n1", devices: [entry(tablet, "Tablet")], removed }),
+    );
+    await writeFile(
+      join(dir, "same-kid.json"),
+      JSON.stringify({ node: "n1", devices: [entry(phone, "Old name")], removed }),
+    );
+    await writeFile(join(dir, "driver.ps1"), DRIVER);
+    const run = Bun.spawnSync([PWSH ?? "pwsh", "-NoProfile", "-File", join(dir, "driver.ps1"), dir, SCRIPT]);
+    const output = `${run.stdout.toString()}${run.stderr.toString()}`;
+    expect(run.exitCode, output).toBe(0);
+    results.clear();
+
+    for (const line of output.split("\n")) {
+      const match = /^@@([\w-]+)@@(.*)$/.exec(line.trim());
+      if (match) results.set(match[1], match[2]);
+    }
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const config = (label: string) => JSON.parse(results.get(label) ?? "null") as Record<string, unknown>;
+
+  test("a node with devices only gets devices and no authentik member, with no list unrolled", () => {
+    const device = config("device-only");
+    expect(device.issuer).toBeUndefined();
+    expect(device.keys).toBeUndefined();
+    expect(device.devices).toHaveLength(1);
+    expect(device).toMatchObject({ devices: [{ name: "Phone", approver: "Phone" }] });
+  });
+
+  test("one authentik approver is the default approver, and two give the device name", () => {
+    expect(results.get("one-approver")).toBe("boss");
+    expect(results.get("two-approvers")).toMatch(/^d-[0-9a-f]{16}$/);
+  });
+
+  test("a key file that holds a list of one JWK is refused", () => {
+    expect(results.get("array-file")).toContain("must hold one JWK");
+  });
+
+  test("a reinstall keeps the devices and the removed list, and adds the device of the flags", () => {
+    const kept = config("reinstall") as { devices: { name: string }[]; removed: { kid: string; at: number }[] };
+    expect(kept.devices).toHaveLength(2);
+    expect(kept.devices[0]?.name).toBe("Tablet");
+    expect(kept.devices[1]?.name).toMatch(/^d-/);
+    expect(kept.removed).toEqual([{ kid: "d-0123456789abcdef", at: 1_700_000_001 }]);
+  });
+
+  test("a flag device with a kept kid replaces it and keeps the old addedAt", () => {
+    const replaced = config("replace") as { devices: { name: string; addedAt: number; changedAt: number }[] };
+    expect(replaced.devices).toHaveLength(1);
+    expect(replaced.devices[0]?.addedAt).toBe(1_700_000_000);
+    expect(replaced.devices[0]?.changedAt).toBeGreaterThan(1_700_000_000);
+    expect(replaced.devices[0]?.name).toMatch(/^d-/);
+  });
+
+  test("a file that cannot be read stops the install", () => {
+    expect(results.get("unreadable")).toContain("cannot be read");
+  });
+});
+
+// The same guard without pwsh: an `if` that gives `@(...)` unrolls it, and under StrictMode `.Count` then fails.
+test("the device functions of install.ps1 never assign an if that gives a @() list", async () => {
+  const script = await readFile(SCRIPT, "utf8");
+  const devices = script.slice(
+    script.indexOf("function Get-SudoDevices"),
+    script.indexOf("function Get-ElevateSource"),
+  );
+  expect(devices.length).toBeGreaterThan(500);
+  expect(devices).not.toMatch(/=\s*if \([^)]*\)\s*\{\s*@\(/);
+});

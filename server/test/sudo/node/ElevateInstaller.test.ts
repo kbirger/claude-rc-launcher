@@ -1075,3 +1075,78 @@ describe("the Go helper reads the device files of the installer", () => {
     120_000,
   );
 });
+
+// Ruling R26: a reinstall keeps the devices and the removed list of the file that is there.
+describe("ElevateInstaller.install, a reinstall", () => {
+  const phone = makeKey("a");
+  const OLD_AT = 1_700_000_000;
+  const NOW_S = 1_800_000_000;
+
+  const jwk = (device: Parameters<typeof jwkFingerprint>[0]): Uint8Array =>
+    new TextEncoder().encode(JSON.stringify({ kty: device.kty, crv: device.crv, x: device.x, y: device.y }));
+
+  const entry = (device: Parameters<typeof jwkFingerprint>[0], name: string) => ({
+    kid: `d-${jwkFingerprint(device).slice(0, 16)}`,
+    name,
+    approver: "old-approver",
+    key: { crv: device.crv, kty: device.kty, x: device.x, y: device.y },
+    addedAt: OLD_AT,
+    changedAt: OLD_AT,
+  });
+
+  const present = (existing: string | object) => {
+    const made = setup();
+    made.machine.local.set("/tmp/phone.json", jwk(phone));
+    made.machine.files.set(ELEVATE_CONFIG_PATH, {
+      data: new TextEncoder().encode(typeof existing === "string" ? existing : JSON.stringify(existing)),
+      mode: 0o644,
+    });
+    return { ...made, installer: new ElevateInstaller(made.machine, { version: "dev", now: () => NOW_S * 1000 }) };
+  };
+
+  const written = (machine: FakeElevate) =>
+    JSON.parse(text(machine.files.get(ELEVATE_CONFIG_PATH)?.data)) as {
+      devices: { kid: string; name: string; approver: string; addedAt: number; changedAt: number }[];
+      removed?: { kid: string; at: number }[];
+    };
+
+  test("keeps the devices and the removed list, and says so", async () => {
+    const other = makeKey("b");
+    const removed = [{ kid: "d-0123456789abcdef", at: OLD_AT }];
+    const { machine, installer, ui, out } = present({ node: "node-1", devices: [entry(other, "Tablet")], removed });
+    await installer.install(options(), ui);
+    const config = written(machine);
+    expect(config.devices.map((device) => device.name)).toEqual(["Tablet"]);
+    expect(config.removed).toEqual(removed);
+    expect(out).toContain(`keeping device Tablet ${entry(other, "Tablet").kid}`);
+  });
+
+  test("a flag device is added next to the kept ones", async () => {
+    const other = makeKey("b");
+    const { machine, installer, ui } = present({ node: "node-1", devices: [entry(other, "Tablet")] });
+    const devices = [{ keyFile: "/tmp/phone.json", fingerprint: jwkFingerprint(phone), name: "Phone" }];
+    await installer.install(options({ devices }), ui);
+    expect(written(machine).devices.map((device) => device.name)).toEqual(["Tablet", "Phone"]);
+  });
+
+  test("a flag device with the kid of a kept device replaces it: new name, old addedAt, changedAt is now", async () => {
+    const { machine, installer, ui } = present({ node: "node-1", devices: [entry(phone, "Old name")] });
+    const devices = [
+      { keyFile: "/tmp/phone.json", fingerprint: jwkFingerprint(phone), name: "New name", approver: "kim" },
+    ];
+    await installer.install(options({ devices }), ui);
+    const [device] = written(machine).devices;
+    expect(written(machine).devices).toHaveLength(1);
+    expect(device).toMatchObject({ name: "New name", approver: "kim", addedAt: OLD_AT, changedAt: NOW_S });
+  });
+
+  test("an existing file that cannot be read stops the install and keeps the file", async () => {
+    for (const bad of ["{nope", JSON.stringify({ node: "n", devices: [{ kid: "x" }] }), "[]"]) {
+      const { machine, installer, ui } = present(bad);
+      const error = await failure(installer.install(options(), ui));
+      expect(error.message).toContain("cannot be read");
+      expect(text(machine.files.get(ELEVATE_CONFIG_PATH)?.data)).toBe(bad);
+      expect(machine.files.size).toBe(1);
+    }
+  });
+});
