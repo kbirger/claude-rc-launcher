@@ -19,10 +19,22 @@ export function isTicketForm(ticket: string): boolean {
  * tie a ticket to its request or change, so that a ticket of another request cannot end one.
  */
 export function ticketNonce(ticket: string): unknown {
+  return ticketParts(ticket).claims.nonce;
+}
+
+/** The header and the claims of a ticket as objects, with no check of the signature. A part that is no object is `{}`. */
+export function ticketParts(ticket: string): { header: Record<string, unknown>; claims: Record<string, unknown> } {
+  const [header, claims] = ticket.split(".");
+
+  return { header: partOf(header), claims: partOf(claims) };
+}
+
+function partOf(part: string | undefined): Record<string, unknown> {
   try {
-    const payload: unknown = JSON.parse(Buffer.from(ticket.split(".")[1] ?? "", "base64url").toString("utf8"));
-    return isObject(payload) ? payload.nonce : undefined;
+    const value: unknown = JSON.parse(Buffer.from(part ?? "", "base64url").toString("utf8"));
+
+    return isObject(value) ? value : {};
   } catch {
-    return undefined;
+    return {};
   }
 }

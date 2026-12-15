@@ -86,7 +86,7 @@ export const removeDevice: Route = (context) =>
 /** A trusted device approved a change: 204; 404 for an unknown change, 409 when it is not pending, 400 for a bad ticket. */
 export const changeTicket: Route = async (context) => {
   const changes = changesOf(context);
-  const result = await changes.approve(context.req.param("id") ?? "", await ticketOf(context));
+  const result = await changes.approve(context.req.param("id") ?? "", await ticketOf(context), "device");
   if (!result.ok) throw new HttpError(APPROVAL_STATUS[result.error] ?? 400, result.error);
 
   return context.body(null, 204);

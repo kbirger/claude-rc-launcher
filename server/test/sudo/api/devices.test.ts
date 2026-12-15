@@ -84,12 +84,13 @@ const APPROVE_ERRORS: Partial<Record<string, string>> = {
   "late.b.c": UNKNOWN_CHANGE,
   "nope.b.c": NO_SUCH_CHANGE,
   "x.y": NOT_A_TICKET,
+  "nokey.b.c": "no node trusts the key d-0000000000000000",
 };
 
 interface Fake {
   adds: { input: AddInput; by: string }[];
   removes: { kid: string; by: string }[];
-  approvals: { id: string; ticket: string }[];
+  approvals: { id: string; ticket: string; source?: string }[];
   denies: { id: string; by: string }[];
 }
 
@@ -117,8 +118,8 @@ function fakeChanges(fake: Fake): SudoChangeService {
         ? Promise.resolve(storedChange("device-remove"))
         : Promise.reject(new ChangeRefused("not a device id"));
     },
-    approve: (id: string, ticket: string) => {
-      fake.approvals.push({ id, ticket });
+    approve: (id: string, ticket: string, source?: string) => {
+      fake.approvals.push({ id, ticket, source });
       if (ticket === "a.b.c") return Promise.resolve({ ok: true });
       const error = APPROVE_ERRORS[ticket] ?? NOT_FOR_THIS_CHANGE;
 
@@ -297,7 +298,15 @@ describe("POST /api/sudo/devices/changes/:id/device-ticket", () => {
   test("approves the change with the ticket: 204", async () => {
     const { app, fake } = setup();
     expect((await app.request(url, send("POST", "admin", { ticket: "a.b.c" }))).status).toBe(204);
-    expect(fake.approvals).toEqual([{ id: "c1", ticket: "a.b.c" }]);
+    // The route carries a device ticket: the service judges its key.
+    expect(fake.approvals).toEqual([{ id: "c1", ticket: "a.b.c", source: "device" }]);
+  });
+
+  test("a ticket of a key that no node trusts gives 400 with the reason", async () => {
+    const { app } = setup();
+    const res = await app.request(url, send("POST", "admin", { ticket: "nokey.b.c" }));
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toBe("no node trusts the key d-0000000000000000");
   });
 
   test.each([

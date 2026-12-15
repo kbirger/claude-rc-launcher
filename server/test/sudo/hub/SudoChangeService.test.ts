@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HostClient } from "../../../src/hosts";
-import { canonicalChange, deviceId, fingerprint, shortFingerprint } from "../../../src/sudo/hub/change";
-import type { ChangeRequest } from "../../../src/sudo/hub/change";
+import { canonicalChange, deviceId, fingerprint, publicKeyOf, shortFingerprint } from "../../../src/sudo/hub/change";
+import type { ChangeRequest, DeviceKey } from "../../../src/sudo/hub/change";
 import type { SignerSummary } from "../../../src/sudo/hub/SignerCache";
 import { ChangeRefused, SudoChangeService } from "../../../src/sudo/hub/SudoChangeService";
 import { SudoDeviceStore } from "../../../src/sudo/hub/SudoDeviceStore";
@@ -664,6 +665,25 @@ describe("SudoChangeService approval", () => {
       error: "the ticket is not a signed token",
     });
     expect(rig.store.change(change.id)?.state).toBe("pending");
+  });
+
+  test("a device ticket of a key that no node trusts is refused and the change stays pending", async () => {
+    const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
+    const change = await rig.service.beginAdd(addInput, "alice");
+    const stranger = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const kid = deviceId(publicKeyOf(stranger.publicKey.export({ format: "jwk" }) as unknown as DeviceKey));
+    const header = Buffer.from(JSON.stringify({ alg: "ES256", kid })).toString("base64url");
+    const body = Buffer.from(JSON.stringify({ nonce: change.nonce, sub: "alice" })).toString("base64url");
+    const ticket = `${header}.${body}.c2ln`;
+
+    expect(await rig.service.approve(change.id, ticket, "device")).toEqual({
+      ok: false,
+      error: `no node trusts the key ${kid}`,
+    });
+    expect(rig.store.change(change.id)).toMatchObject({ state: "pending", perNode: { pi: "waiting" } });
+    expect(rig.ended).toEqual([]);
+    // The same ticket from authentik's path is not judged by device kids.
+    expect(await rig.service.approve(change.id, ticket)).toEqual({ ok: true });
   });
 
   test("a ticket for another change is refused and changes nothing", async () => {

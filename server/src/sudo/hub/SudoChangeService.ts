@@ -14,6 +14,7 @@ import {
 } from "./change";
 import type { AddedDevice, ChangeOp, ChangeRequest, DeviceKey, RemovedDevice } from "./change";
 import { ChangeDelivery } from "./ChangeDelivery";
+import { ChangeTicketCheck } from "./ChangeTicketCheck";
 import { publicChange } from "./changeView";
 import type { DeviceOverview } from "./changeView";
 import { SignerCache } from "./SignerCache";
@@ -126,6 +127,7 @@ function stateText(state: NodeChangeState): string {
 export class SudoChangeService {
   private readonly cache: SignerCache;
   private readonly delivery: ChangeDelivery;
+  private readonly ticketCheck: ChangeTicketCheck;
   private readonly inFlight = new Set<string>();
   private readonly now: () => number;
   private readonly timers: Timers;
@@ -148,6 +150,10 @@ export class SudoChangeService {
       now: this.now,
     });
     this.delivery = new ChangeDelivery(deps.client);
+    this.ticketCheck = new ChangeTicketCheck({
+      device: (kid) => this.devices().find((device) => device.kid === kid),
+      summary: (hostId) => this.cache.signers()[hostId],
+    });
     this.timers = deps.timers ?? systemTimers;
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     this.random = deps.random ?? (() => randomBytes(16).toString("base64url"));
@@ -284,10 +290,12 @@ export class SudoChangeService {
    * A signer approved a pending change: the ticket is stored and goes to every node. The hub checks the form of the
    * ticket and that its `nonce` is the request of this change; the nodes check the signature. A finished change, a
    * second approval or a ticket of another request is refused and changes nothing. The delivery runs on its own.
+   * A `device` ticket also needs a key that the hub or a target node knows (`ChangeTicketCheck`), because a node
+   * refuses an unknown key for good. An authentik ticket is the ID token of authentik: no device key.
    */
-  async approve(id: string, ticket: string): Promise<ApproveResult> {
+  async approve(id: string, ticket: string, source: "authentik" | "device" = "authentik"): Promise<ApproveResult> {
     const record = this.deps.store.change(id);
-    const error = this.approvalError(record, ticket);
+    const error = this.approvalError(record, ticket, source);
     if (error !== undefined || !record) return { ok: false, error: error ?? UNKNOWN_CHANGE };
     // No await between the check and the new state, so that only one approval takes the change.
     const saved = this.deps.store.saveChange({ ...record, state: "approved", ticket });
@@ -303,12 +311,13 @@ export class SudoChangeService {
   }
 
   /** Why a ticket cannot approve a change, or undefined when it can. */
-  private approvalError(record: ChangeRecord | undefined, ticket: string): string | undefined {
+  private approvalError(record: ChangeRecord | undefined, ticket: string, source: string): string | undefined {
     if (!isTicketForm(ticket)) return NOT_A_TICKET;
     if (!record) return NO_SUCH_CHANGE;
     if (record.state !== "pending" || this.over(record)) return UNKNOWN_CHANGE;
+    if (ticketNonce(ticket) !== record.nonce) return NOT_FOR_THIS_CHANGE;
 
-    return ticketNonce(ticket) === record.nonce ? undefined : NOT_FOR_THIS_CHANGE;
+    return source === "device" ? this.ticketCheck.error(record, ticket) : undefined;
   }
 
   /** The owner refuses a pending change. False when it is unknown or not pending. */
