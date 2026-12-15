@@ -1,6 +1,8 @@
 package io.github.kbirger.clauderc
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -38,7 +40,15 @@ class MainActivity : FragmentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val deps = AndroidAppDeps(this) { login -> launchLogin(login) }
-        setContent { App(deps, openGrantId.value) }
+        val crash = mutableStateOf(CrashLog.take(this))
+        setContent {
+            val trace = crash.value
+            if (trace != null) {
+                CrashReport(trace, onCopy = { copy(trace) }, onClose = { crash.value = null })
+            } else {
+                App(deps, openGrantId.value)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -51,6 +61,10 @@ class MainActivity : FragmentActivity() {
         loginResult = result
         loginLauncher.launch(login)
         return result.await()
+    }
+
+    private fun copy(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Crash", text))
     }
 
     private fun grantOf(intent: Intent?): String? =
