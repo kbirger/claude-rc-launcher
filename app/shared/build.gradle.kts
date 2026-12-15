@@ -64,14 +64,19 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.coroutines.core)
             implementation(libs.serialization.json)
+            implementation(libs.ktor.client.core)
         }
         androidMain.dependencies {
             implementation(libs.biometric)
+            implementation(libs.ktor.client.okhttp)
+            implementation(libs.appauth)
         }
         commonTest {
             kotlin.srcDir(generateVectors)
             dependencies {
                 implementation(kotlin("test"))
+                implementation(libs.ktor.client.mock)
+                implementation(libs.coroutines.test)
             }
         }
     }

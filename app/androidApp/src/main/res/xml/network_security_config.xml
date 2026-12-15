@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app talks to the hub over https only. User-added certificate authorities are not trusted. -->
+<!--
+  User-added certificate authorities are not trusted.
+
+  Clear text: a hub in trusted-network mode is reached on the LAN or Tailscale, often by a plain http address. Android
+  can allow clear text only for domains named here at build time, not for the address that the owner types, so the
+  config allows it and the app enforces the rule itself: it talks only to the hub address that the owner typed, and
+  uses an http address only after the owner read the warning (PlainHttp in connect/HubAddress.kt). The login runs in a
+  Custom Tab, and AppAuth refuses an identity provider that is not https.
+-->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

@@ -45,6 +45,8 @@ fun ConnectScreen(
                 when (val parsed = parseHubAddress(address)) {
                     is HubAddress.Valid -> onConnect(parsed.origin)
                     is HubAddress.Invalid -> problem = parsed.reason
+                    // The Connect screen of task 12 asks the owner to confirm the warning before it goes on.
+                    is HubAddress.PlainHttp -> problem = PLAIN_HTTP_WARNING
                 }
             },
             modifier = Modifier.fillMaxWidth(),

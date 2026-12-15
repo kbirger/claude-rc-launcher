@@ -17,8 +17,13 @@ class HubAddressTest {
     }
 
     @Test
-    fun plainHttpAPathAndAnEmptyAddressAreRefused() {
-        assertIs<HubAddress.Invalid>(parseHubAddress("http://rc.example.com"))
+    fun plainHttpIsKeptApartForTheWarning() {
+        assertEquals(HubAddress.PlainHttp("http://192.168.1.5:8080"), parseHubAddress("http://192.168.1.5:8080/"))
+        assertIs<HubAddress.Invalid>(parseHubAddress("http://rc.example.com/x"))
+    }
+
+    @Test
+    fun aPathAndAnEmptyAddressAreRefused() {
         assertIs<HubAddress.Invalid>(parseHubAddress("https://rc.example.com/settings"))
         assertIs<HubAddress.Invalid>(parseHubAddress("   "))
         assertIs<HubAddress.Invalid>(parseHubAddress("https://user@rc.example.com"))

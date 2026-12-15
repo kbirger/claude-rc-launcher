@@ -22,3 +22,12 @@ interface LoginBrowser {
         refreshToken: String,
     ): LoginTokens
 }
+
+/** The scopes of the CLI's login. The hub can name one more scope that carries the role claim. */
+const val LOGIN_SCOPE = "openid email profile offline_access"
+
+/** The app's private-use redirect (RFC 8252), which `authentik setup` adds to the CLI provider. */
+const val APP_REDIRECT = "io.github.kbirger.clauderc:/oauth"
+
+/** The scope of a login with these settings. */
+fun LoginSettings.scope(): String = listOfNotNull(LOGIN_SCOPE, roleScope).joinToString(" ")

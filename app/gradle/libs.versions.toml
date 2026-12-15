@@ -6,6 +6,9 @@ compose = "1.10.3"
 compose-material3 = "1.10.0-alpha05"
 activity-compose = "1.11.0"
 biometric = "1.4.0"
+# Ktor 3.4 is the first release built for Kotlin 2.3.0.
+ktor = "3.4.0"
+appauth = "0.11.1"
 coroutines = "1.10.2"
 # kotlinx.serialization 1.10 is the release for Kotlin 2.3.0; 1.11 needs Kotlin 2.3.20.
 serialization = "1.10.0"
@@ -13,6 +16,11 @@ ktlint-plugin = "13.1.0"
 detekt = "1.23.8"
 
 [libraries]
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+appauth = { module = "net.openid:appauth", version.ref = "appauth" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }

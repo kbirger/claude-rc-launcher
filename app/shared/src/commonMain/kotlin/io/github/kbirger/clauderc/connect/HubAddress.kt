@@ -7,6 +7,14 @@ sealed interface HubAddress {
         val origin: String,
     ) : HubAddress
 
+    /**
+     * A plain `http` address. Only a hub in trusted-network mode on the LAN or Tailscale needs one. The app uses
+     * it only after the owner reads [PLAIN_HTTP_WARNING], and talks plain http to this address and no other.
+     */
+    data class PlainHttp(
+        val origin: String,
+    ) : HubAddress
+
     data class Invalid(
         val reason: String,
     ) : HubAddress
@@ -14,17 +22,24 @@ sealed interface HubAddress {
 
 private val HOST_RE = Regex("^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
+/** What the app shows before it uses a plain `http` hub address. */
+const val PLAIN_HTTP_WARNING =
+    "This address is not encrypted. Anyone on the network between this phone and the hub can read and change " +
+        "what the app sends, the vault unlock included. Use it only on a network you trust, such as your home " +
+        "LAN or Tailscale."
+
 /**
  * Reads the hub address that the owner typed or scanned from the web's Phone app page. A bare host gets `https://`.
- * Only https is accepted, because the app sends tokens and secrets to the hub.
+ * A plain `http://` address is kept apart, because the app sends tokens and secrets to the hub.
  */
 fun parseHubAddress(text: String): HubAddress {
     val trimmed = text.trim().trimEnd('/')
-    val host = trimmed.removePrefix("https://")
+    val plain = trimmed.startsWith("http://")
+    val host = trimmed.removePrefix("https://").removePrefix("http://")
     return when {
         trimmed.isEmpty() -> HubAddress.Invalid("Type the hub address.")
-        trimmed.startsWith("http://") -> HubAddress.Invalid("The hub address must start with https://.")
         !HOST_RE.matches(host) -> HubAddress.Invalid("This is not a hub address.")
+        plain -> HubAddress.PlainHttp("http://$host")
         else -> HubAddress.Valid("https://$host")
     }
 }
