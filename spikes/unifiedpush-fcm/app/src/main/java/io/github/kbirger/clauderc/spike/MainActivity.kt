@@ -23,8 +23,8 @@ class MainActivity : Activity() {
         status = TextView(this).apply { setTextIsSelectable(true) }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 64, 32, 32)
-            addView(TextView(this@MainActivity).apply { text = "Build 2" })
+            setPadding(32, 200, 32, 200)
+            addView(TextView(this@MainActivity).apply { text = "Build 3" })
             addView(button("Register with the embedded FCM distributor") { register() })
             addView(button("Share the subscription") { share() })
             addView(button("Refresh") { refresh() })
