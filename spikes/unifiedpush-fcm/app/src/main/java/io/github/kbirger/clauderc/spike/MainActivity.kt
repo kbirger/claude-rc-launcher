@@ -24,6 +24,7 @@ class MainActivity : Activity() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 64, 32, 32)
+            addView(TextView(this@MainActivity).apply { text = "Build 2" })
             addView(button("Register with the embedded FCM distributor") { register() })
             addView(button("Share the subscription") { share() })
             addView(button("Refresh") { refresh() })
@@ -33,9 +34,22 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            refresh()
+            ticker.postDelayed(this, 2000)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        refresh()
+        ticker.post(tick)
+    }
+
+    override fun onPause() {
+        ticker.removeCallbacks(tick)
+        super.onPause()
     }
 
     private fun button(label: String, action: () -> Unit) =
@@ -45,11 +59,16 @@ class MainActivity : Activity() {
         }
 
     private fun register() {
-        val others = UnifiedPush.getDistributors(this).filter { it != packageName }
-        SpikeStore.log(this, "other distributors: $others")
-        UnifiedPush.saveDistributor(this, packageName)
-        UnifiedPush.register(this, vapid = VAPID_PUBLIC_KEY)
-        SpikeStore.log(this, "register sent")
+        SpikeStore.log(this, "register tapped")
+        try {
+            val all = UnifiedPush.getDistributors(this)
+            SpikeStore.log(this, "distributors: $all (this app is $packageName)")
+            UnifiedPush.saveDistributor(this, packageName)
+            UnifiedPush.register(this, vapid = VAPID_PUBLIC_KEY)
+            SpikeStore.log(this, "register sent, saved distributor: ${UnifiedPush.getSavedDistributor(this)}")
+        } catch (error: Exception) {
+            SpikeStore.log(this, "register threw: $error")
+        }
         refresh()
     }
 
