@@ -9,6 +9,9 @@ biometric = "1.4.0"
 # Ktor 3.4 is the first release built for Kotlin 2.3.0.
 ktor = "3.4.0"
 appauth = "0.11.1"
+# The versions that the push spike of 2026-12-15 proved on a phone.
+unifiedpush-connector = "3.3.6"
+unifiedpush-fcm = "3.1.0"
 coroutines = "1.10.2"
 # kotlinx.serialization 1.10 is the release for Kotlin 2.3.0; 1.11 needs Kotlin 2.3.20.
 serialization = "1.10.0"
@@ -20,6 +23,8 @@ ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpush-connector" }
+unifiedpush-fcm = { module = "org.unifiedpush.android:embedded-fcm-distributor", version.ref = "unifiedpush-fcm" }
 appauth = { module = "net.openid:appauth", version.ref = "appauth" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }

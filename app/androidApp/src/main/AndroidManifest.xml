@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
@@ -11,11 +12,28 @@
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Gets the endpoint and the messages of the UnifiedPush distributor, also with the app closed. -->
+        <service
+            android:name="io.github.kbirger.clauderc.push.AppPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- The embedded FCM distributor declares its own receivers in its library manifest. -->
+
+        <!-- Deny from a notification, which needs no unlock and works with the app closed. -->
+        <receiver
+            android:name="io.github.kbirger.clauderc.push.DenyReceiver"
+            android:exported="false" />
     </application>
 </manifest>

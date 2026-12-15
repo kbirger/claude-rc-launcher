@@ -70,6 +70,8 @@ kotlin {
             implementation(libs.biometric)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.appauth)
+            implementation(libs.unifiedpush.connector)
+            implementation(libs.unifiedpush.fcm)
         }
         commonTest {
             kotlin.srcDir(generateVectors)
