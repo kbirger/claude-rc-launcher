@@ -40,16 +40,32 @@ What it does not change:
 
 ## Approaches
 
-The question is how much of the UI the app holds and where its code comes from.
+Two questions: how much of the UI the app holds, and what it is built with.
 
-- **A. Approver app with bundled code (picked).** The app bundles a small Svelte UI for the requests list and the
-  approve sheets, plus two small native plugins. Everything else opens the hub in the system browser. The bundled
-  parts change rarely, so the app and the hub drift little.
-- **B. The whole web UI, bundled.** Capacitor can load the current static build as it is. Dropped for now: the UI
-  changes almost daily, so every hub update would need an app update, and the cookie login does not work across
-  origins, so every page would need the bearer path.
-- **C. The hub's pages in a web view (`server.url`).** Dropped: the hub's code would reach the native plugins, which
-  hold the keys. This is the one thing the app must never do.
+Scope:
+
+- **Approver only (picked).** The app holds the requests list, the approve sheets, setup and settings. Everything else
+  opens the hub in the system browser. These parts change rarely, so the app and the hub drift little.
+- **The whole web UI.** Dropped: the UI changes almost daily, so every hub update would need an app update.
+- **The hub's pages in a web view.** Dropped: the hub's code would sit next to the keys. The app must never do this.
+
+Stack (owner decision, 2026-12-15):
+
+- **Kotlin Multiplatform with Compose Multiplatform (picked).** The request decoder, the ticket builder, the API
+  client and the screens are shared Kotlin. Only the keys, push and the login browser are per platform, and those are
+  native in every option. Compose for iOS has been stable since Compose Multiplatform 1.8.0 (May 2025), so phase 6 adds
+  Swift for the keys and push, and no new UI. There is no web view and no JavaScript bridge between the screens and
+  the keys.
+- **Capacitor (first draft of this spec).** Dropped: its gain was reuse of the Svelte UI, but the builder check moved
+  the login, the token store, push, the notification Deny and both keys into Kotlin anyway. What was left to reuse was
+  about five small screens, at the cost of a web view, Node 22 next to Bun, CSRF `Origin` workarounds and Vite aliases
+  into `web/`.
+- **Kotlin and Jetpack Compose now, SwiftUI later.** Simplest for Android alone, but phase 6 would rewrite the screens,
+  the decoder and the ticket builder in Swift.
+- **Flutter.** Cross-platform, but adds Dart, and the keys and push still go through platform channels.
+
+The cost of the pick: the decoder and the ticket builder are Kotlin, not shared TypeScript with the hub. The Go test
+vectors keep them in step (decision 11).
 
 ## How it works today
 
@@ -68,9 +84,10 @@ The question is how much of the UI the app holds and where its code comes from.
 
 ## Decisions
 
-1. **Capacitor 8, Android only, minimum Android 11 (API 30).** Capacitor 8 itself needs API 24, but API 30 gives
-   `setUserAuthenticationParameters` for a key that needs a biometric or the device PIN for each use. Phones older than
-   Android 11 are out (my call).
+1. **Kotlin Multiplatform and Compose Multiplatform, Android target only in this phase, minimum Android 11 (API 30).**
+   API 30 gives `setUserAuthenticationParameters` for a key that needs a biometric or the device PIN for each use.
+   Phones older than Android 11 are out (my call). The project is laid out for an iOS target (a `commonMain` with the
+   shared code, `androidMain` with the platform code), but no iOS code is written now.
 
 2. **Two hardware keys, made by the app.** Both live in Android Keystore, in StrongBox when the phone has it, else in
    the TEE. Neither can leave the chip.
@@ -134,13 +151,12 @@ The question is how much of the UI the app holds and where its code comes from.
    private-use redirect `io.github.kbirger.clauderc:/oauth` (RFC 8252). It calls `/cli/api` with the ID token. On a hub
    in trusted-network mode it needs no login, because `/cli/api` uses the address gate. So the app adds no new login
    path to the hub.
-   - The login, the token store and the refresh live in Kotlin (AppAuth-Android), not in the web view, so that Deny
-     from a notification works while the web view is not running (decision 9). The refresh token is encrypted with a
-     third Keystore key that needs no biometric. The web view asks the plugin for a current ID token.
-   - Every call goes through native HTTP (`CapacitorHttp` from the web view, the same client in Kotlin), sends no
-     `Origin` header, and sends `content-type: application/json` on every write, `DELETE` included. The hub's CSRF
-     check refuses any `Origin` other than `public_url`, and a web view `fetch` would send `https://localhost`. So the
-     hub needs no CORS and no change to that check.
+   - The login uses AppAuth-Android in `androidMain`. The token store and the refresh are shared code behind a small
+     platform interface. The refresh token is encrypted with a third Keystore key that needs no biometric. Deny from a
+     notification uses the same client while the app's screens are closed (decision 9).
+   - The API client is Ktor in `commonMain`. It sends no `Origin` header, and sends `content-type: application/json` on
+     every write, `DELETE` included. The hub's CSRF check refuses any `Origin` other than `public_url`, so this matters.
+     The hub needs no CORS, because there is no browser origin.
    - authentik: `claude-rc-launcher authentik setup` adds the redirect to the CLI provider, after the loopback one.
      Redirects are compared in order, so an existing hub shows drift until setup runs again.
    - Other IdPs: the owner adds the redirect once. `docs/authentication.md` says how.
@@ -186,18 +202,19 @@ The question is how much of the UI the app holds and where its code comes from.
     For SSH it shows the grant from the hub's list, and says plainly that the hub decides which key the unlock opens
     (the vault model of phase 2).
 
-11. **The ticket is built in TypeScript and signed natively (phase 3).** The JavaScript side builds the JWS header
-    (`alg` ES256, `kid`) and claims (`iss` `claude-rc-device`, `aud` `claude-rc-elevate`, `sub`, `nonce`, `iat`, `exp`)
-    with the same module as the phase 3 software signer (`scripts/dev/sudo-device-sign.ts`, not pushed yet), so both
-    make identical tickets. The lifetime follows the version: a sudo ticket (versions 1 and 2) keeps the 5-minute rule
-    and `exp` within the request's `exp`; a device change (version 3) follows the 24-hour `iat` window of phase 3
-    decision 7. The native plugin gets only the bytes of the signing input, shows the biometric prompt, signs, and
-    returns the signature in JWS form (raw `r || s`, 64 bytes, converted from DER). `sub` is the approver stored at
+11. **The ticket is built in shared Kotlin and signed by the platform key (phase 3).** `commonMain` builds the JWS
+    header (`alg` ES256, `kid`) and claims (`iss` `claude-rc-device`, `aud` `claude-rc-elevate`, `sub`, `nonce`, `iat`,
+    `exp`), and decodes canonical requests v1, v2 and v3. Both are tested against the Go vectors in
+    `elevate/internal/request/testdata/` (read by the Kotlin tests from the repo), and against tickets that the phase 3
+    software signer (`scripts/dev/sudo-device-sign.ts`, not pushed yet) makes for a fixed key and time, so the app, the
+    script and the helper agree byte for byte. The lifetime follows the version: a sudo ticket (versions 1 and 2) keeps
+    the 5-minute rule and `exp` within the request's `exp`; a device change (version 3) follows the 24-hour `iat` window
+    of phase 3 decision 7. The platform key gets only the bytes of the signing input, shows the biometric prompt, signs,
+    and returns the signature in JWS form (raw `r || s`, 64 bytes, converted from DER). `sub` is the approver stored at
     decision 5.
 
-12. **Fixed code.** No `server.url`, no live update plugin (Capgo, Appflow), a content security policy that allows only
-    the app's own files, and no web page from the hub inside the app. Dashboard opens the hub in a Custom Tab, where the
-    owner's cookie and passkeys work as in Chrome.
+12. **Fixed code.** The app loads no remote code and has no web view. Dashboard opens the hub in a Custom Tab, where
+    the owner's cookie and passkeys work as in Chrome, outside the app's process.
 
 13. **Distribution: a signed APK on GitHub releases.** The release workflow gets an Android job that builds a release
     APK, signs it with a project key kept in the repository secrets, and attaches it with its SHA-256 next to
@@ -240,28 +257,33 @@ The question is how much of the UI the app holds and where its code comes from.
 ## The app
 
 ```
-app/                      Capacitor project (new workspace)
-  src/                    SvelteKit, adapter-static, the approver screens
-  android/                the Android project that Capacitor makes, plus the two plugins
-  capacitor.config.ts
+app/                      Kotlin Multiplatform project, Gradle with the wrapper checked in
+  shared/
+    src/commonMain/       screens (Compose Multiplatform), API client (Ktor), request decoder, ticket builder,
+                          fingerprint, token store, the interfaces of the platform parts
+    src/commonTest/       decoder and ticket tests against the Go vectors and the signer script's tickets
+    src/androidMain/      Keystore keys, BiometricPrompt, AppAuth login, UnifiedPush, notifications
+  androidApp/             the Android application module: manifest, activity, network security config
 ```
 
-- **UI.** A SvelteKit static build in `app/`, with the same shadcn-svelte components. It imports them from
-  `web/src/lib/components/ui/` through a Vite alias rather than copying them, and follows `web/CLAUDE.md`. The
-  components import `#lib/utils.js` and `~icons/lucide/*`, so `app/` needs the same aliases, unplugin-icons, the
-  Tailwind sources, and one copy of Svelte and bits-ui (resolved from `web/`). `app/` has its own ESLint config that
-  reuses the rules of `web/eslint.config.js` (`id-length`, `no-restricted-html-elements`, complexity).
-- **Shared TypeScript.** The canonical request decoder, the ticket builder and the fingerprint move to a runtime module,
-  `shared/sudo/`, that the hub, the phase 3 signer script and the app all import. It uses WebCrypto with an async API,
-  because `server/src/sudo/devicekey.ts` uses `node:crypto`, which does not run in a web view. `shared/contracts/`
-  stays type-only. `CLAUDE.md` gets one line saying that `shared/sudo/` is runtime code that must run in Bun and in a
-  browser, and the root and `app/` tsconfigs include it. The decoder is tested against the Go vectors in
-  `elevate/internal/request/testdata/`, so the app and the helper agree byte for byte.
-- **Toolchain.** The rest of the project still needs only Bun. Building the app needs, in addition, Node 22 or later
-  (the Capacitor 8 CLI), JDK 21 and the Android SDK. `app/` is its own package with its own `test`, `lint`, `check`
-  and `build` scripts. The root `bun run test`, `typecheck` and `lint` run the `app/` TypeScript and Svelte checks,
-  which need only Bun. The Gradle build and the Kotlin tests run in a separate CI job, and on demand locally.
-  `CLAUDE.md` and `docs/development.md` say so.
+- **UI.** Compose Multiplatform with Material 3, themed close to the web UI's colours and type. The screens are
+  simple lists and sheets, so no component library beyond Material is needed. The web UI's shadcn-svelte rules do not
+  apply to `app/`.
+- **Platform interfaces** in `commonMain`, with Android implementations in `androidMain` (and iOS ones in phase 6):
+  - `DeviceKeys`: `create`, `publicKey`, `sign(bytes, prompt)`, `slotSecret(prompt)`, `remove`, `info` (StrongBox or
+    TEE).
+  - `PushChannel`: wraps the UnifiedPush connector and the embedded FCM distributor: `register(vapidKey)`,
+    `unregister`, a flow of new endpoints and messages. The Android side posts the notifications itself, so a message
+    shows when the app is closed.
+  - `LoginBrowser`: the OIDC login in a Custom Tab (AppAuth-Android).
+  - `SecureStore`: the encrypted token and settings store.
+- **No third-party code near the keys.** Keystore, BiometricPrompt and the JWS assembly are written in the repo. Ktor,
+  kotlinx.serialization, AppAuth-Android and the UnifiedPush libraries are the only outside dependencies.
+- **Toolchain.** The rest of the project still needs only Bun. Building or testing the app needs JDK 21 and the
+  Android SDK, and Gradle comes from the checked-in wrapper. The root `bun run test`, `typecheck` and `lint` do not
+  touch `app/`. A separate CI job runs `./gradlew check` (unit tests, ktlint and detekt with rules in the spirit of
+  `CLAUDE.md`: names of two characters or more, low complexity) and builds the debug APK when `app/`, the Go vectors
+  or the signer script change. `CLAUDE.md` gets an `app/` line under Commands, and `docs/development.md` a section.
 - **Screens.**
   - Connect: the hub address, typed or scanned from a QR code on the web UI's new Phone app card, then the login.
   - Set up this phone (decision 6).
@@ -269,12 +291,6 @@ app/                      Capacitor project (new workspace)
   - Approve sheets: sudo, SSH (with the minutes choice of the web sheet), device change.
   - This phone: the name, the short fingerprint, the slot, the notification state with a Test button, Remove this
     phone, Dashboard.
-- **Plugins**, written in the repo, not taken from third parties, because they hold the keys:
-  - `DeviceKeys` (Kotlin): `create`, `publicKey`, `sign(bytes, prompt)`, `slotSecret(prompt)`, `remove`, `info`
-    (StrongBox or TEE). About 250 lines.
-  - `Push` (Kotlin): wraps the UnifiedPush connector and the embedded FCM distributor: `register(vapidKey)`,
-    `unregister`, and events for a new endpoint and for a message. It posts the notifications itself, so a message
-    shows when the web view is not running.
 
 ## Hub and web UI
 
@@ -296,22 +312,21 @@ app/                      Capacitor project (new workspace)
 
 These are the points where a change in the phase 3 hardening means rework here. The plan lists them again.
 
-| What the app uses                                                                                           | Where it comes from                                | Effect of a change                                                      |
-| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------- |
-| Device ticket claims and header (`iss`, `aud`, `sub`, `nonce`, `iat`, `exp`, `kid`, ES256)                  | phase 3 decision 2                                 | The shared ticket builder changes. The app follows when the module does |
-| `kid` and fingerprint (`d-` + 16 hex of the SHA-256 of `{crv,kty,x,y}`)                                     | phase 3 decision 9, `server/src/sudo/devicekey.ts` | Shared module                                                           |
-| Canonical requests v1, v2, v3 and their vectors                                                             | `elevate/internal/request`                         | The decoder's vector tests fail first                                   |
-| `GET /sudo/requests` with `nonce` and `deviceOnly`                                                          | phase 3 hub routes                                 | The requests screen                                                     |
-| `POST /sudo/requests/:id/device-ticket`                                                                     | phase 3                                            | The sudo approve sheet                                                  |
-| `POST /sudo/devices`, `DELETE /sudo/devices/:kid`, the change list and `/devices/changes/:id/device-ticket` | phase 3                                            | The setup and removal screens                                           |
-| The `approver` field of `POST /sudo/devices` and the signers listed by `GET /sudo/devices`                  | phase 3 device routes                              | The approver choice and the ticket `sub`                                |
-| The software signer `scripts/dev/sudo-device-sign.ts` (not pushed yet)                                      | phase 3 task 12                                    | The shared ticket builder is cut from it                                |
-| Version 3 lifetime: the 24-hour `iat` window                                                                | phase 3 decision 7                                 | The change ticket's `iat` and `exp`                                     |
-| The change ticket that the hub now checks before it queues it                                               | phase 3 hardening                                  | None if the ticket format stays                                         |
+| What the app uses                                                                                           | Where it comes from                                | Effect of a change                                     |
+| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------ |
+| Device ticket claims and header (`iss`, `aud`, `sub`, `nonce`, `iat`, `exp`, `kid`, ES256)                  | phase 3 decision 2                                 | The Kotlin ticket builder and its tests change         |
+| `kid` and fingerprint (`d-` + 16 hex of the SHA-256 of `{crv,kty,x,y}`)                                     | phase 3 decision 9, `server/src/sudo/devicekey.ts` | The Kotlin fingerprint and its test                    |
+| Canonical requests v1, v2, v3 and their vectors                                                             | `elevate/internal/request`                         | The decoder's vector tests fail first                  |
+| `GET /sudo/requests` with `nonce` and `deviceOnly`                                                          | phase 3 hub routes                                 | The requests screen                                    |
+| `POST /sudo/requests/:id/device-ticket`                                                                     | phase 3                                            | The sudo approve sheet                                 |
+| `POST /sudo/devices`, `DELETE /sudo/devices/:kid`, the change list and `/devices/changes/:id/device-ticket` | phase 3                                            | The setup and removal screens                          |
+| The `approver` field of `POST /sudo/devices` and the signers listed by `GET /sudo/devices`                  | phase 3 device routes                              | The approver choice and the ticket `sub`               |
+| The software signer `scripts/dev/sudo-device-sign.ts` (not pushed yet)                                      | phase 3 task 12                                    | Its tickets are the golden tests of the Kotlin builder |
+| Version 3 lifetime: the 24-hour `iat` window                                                                | phase 3 decision 7                                 | The change ticket's `iat` and `exp`                    |
+| The change ticket that the hub now checks before it queues it                                               | phase 3 hardening                                  | None if the ticket format stays                        |
 
-The app and its plugins do not depend on phase 3 at all. The vault slot, login and push parts depend only on `main`. So
-the plan can build the app shell, the plugins, the push spike and the SSH slot first, and the sudo screens once phase 3
-has merged.
+The app shell, its platform parts, the vault slot, login and push depend only on `main`. So the plan can build them and
+the push spike first, and the sudo screens once phase 3 has merged.
 
 ## Docs
 
@@ -325,19 +340,19 @@ has merged.
 
 ## Tests
 
-- Shared module: the decoder against every Go vector; a ticket from the builder verified with the public key;
-  fingerprint and `kid` of a fixed key.
+- `commonTest`: the decoder against every Go vector; the builder's ticket for a fixed key and time equals the signer
+  script's, and verifies with the public key; fingerprint and `kid` of a fixed key.
 - Hub, vault reader: a file with an unknown slot type loads, lists it as `unknown`, and writes it back unchanged; a file
   with `vaultPublicKey` and only unknown slots counts as set up, and `POST /ssh/setup` refuses it.
 - Hub: the `device` slot (open, wrong secret, a secret that is not 32 bytes, limit of 10, `method` in `/ssh/status`
   never `device`); pending phones (expiry after 10 minutes, at most 3, a confirm with a wrong unlock leaves nothing,
   the pending secret zeroed after confirm and on expiry, a confirm of an unknown id); the last non-device slot cannot
   be removed; the push and close of a device change; the `approver` flags in both `/cli/config` answers.
-- App (Vitest): the approve sheets show the decoded request and never a hub summary; control and bidi characters show
+- App (Compose UI tests in `commonTest`): the approve sheets show the decoded request and never a hub summary; control and bidi characters show
   escaped; a version 3 request shows the warning and the fingerprint computed from the `nonce`; an old hub without
   `approver` shows the update message; `sudoDevices: false` hides the sudo step; a missing slot offers to join again.
-- Plugins: Kotlin unit tests for the DER to raw conversion, the key specs (per-use auth,
-  `setInvalidatedByBiometricEnrollment(false)`) and the native Deny call (no `Origin`, JSON content type); an
+- Platform parts: unit tests for the DER to raw conversion, the key specs (per-use auth,
+  `setInvalidatedByBiometricEnrollment(false)`) and the API client (no `Origin`, JSON content type on every write); an
   instrumented test on an emulator that signs and verifies (the emulator has no StrongBox, so `info` says TEE).
 - End to end, by hand on the owner's phone, recorded in the code PR: set up the phone; confirm the slot on the web;
   approve an SSH grant with the phone; add the phone as a sudo signer through authentik; approve `claude-rc sudo -- id`
@@ -372,6 +387,7 @@ has merged.
 A review against the code of `main` and of the phase 3 branch found 16 points. All are folded in above: the clash with
 the existing pending slots and the zeroed request secrets (decision 4), the downgrade that could lose the vault
 (decision 16), the `device` wrap path and `method` for old clients (decision 3), the push without the command
-(decision 9), Deny with no web view and the CSRF `Origin` check (decision 7), the explicit approver (decision 5), the
-runtime shared module and the toolchain (The app), the version 3 details and escaped output (decisions 10 and 11),
-capability flags (decision 13), removal limits and lost keys (decision 14), and the Keystore flag (decision 15).
+(decision 9), Deny with the app closed and the CSRF `Origin` check (decision 7), the explicit approver (decision 5), the
+toolchain (The app), the version 3 details and escaped output (decisions 10 and 11),
+capability flags (decision 13), removal limits and lost keys (decision 14), and the Keystore flag (decision 15). The
+switch from Capacitor to Kotlin Multiplatform afterwards made the web view, CORS and shared TypeScript points moot.
