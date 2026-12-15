@@ -29,7 +29,7 @@ type DevicesMode struct {
 
 // Command runs "devices apply <ticket>", "devices list" or "devices remove <kid>". Success prints one line for apply
 // ("applied" or "already") and for remove ("removed"), and the JSON of the signers for list. Errors go to stderr with
-// exit code 1.
+// exit code 1, or exitRefused when apply refuses the ticket for good.
 func (mode DevicesMode) Command(args []string, stdout, stderr io.Writer) int {
 	if mode.Geteuid() != 0 {
 		return cli.Fail(stderr, "devices: needs root")
@@ -59,6 +59,10 @@ func (mode DevicesMode) Command(args []string, stdout, stderr io.Writer) int {
 // the claim inside it takes no lock twice.
 const lockName = ".elevate.lock"
 
+// exitRefused is the exit code of "devices apply" when the ticket is refused for good (devices.IsRefusal): the node
+// service tells the hub so, and the hub stops sending it. Exit code 1 is any other failure, which the hub retries.
+const exitRefused = 3
+
 // locked runs body with the exclusive lock of the config. The lock ends when body returns.
 func (mode DevicesMode) locked(stderr io.Writer, body func() int) int {
 	file, err := os.OpenFile(filepath.Join(filepath.Dir(mode.Paths.Config), lockName), os.O_CREATE|os.O_RDWR, 0o600)
@@ -85,6 +89,10 @@ func (mode DevicesMode) store() devices.Store {
 // applyLocked applies the ticket and prints `applied` or `already`.
 func (mode DevicesMode) applyLocked(token string, stdout, stderr io.Writer) int {
 	result, err := mode.store().Apply(token)
+	if err != nil && devices.IsRefusal(err) {
+		cli.Fail(stderr, "%v", err)
+		return exitRefused
+	}
 	if err != nil {
 		return cli.Fail(stderr, "%v", err)
 	}

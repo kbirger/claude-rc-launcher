@@ -13,9 +13,10 @@ const newConfigMode os.FileMode = 0o644
 
 // SaveConfig writes cfg to path so that a reader sees the old file or the new one, never a part of one. It writes a
 // temp file in the same folder, syncs it, renames it over the config and syncs the folder. The new file keeps the mode
-// of the old file (0644 for a new file) and, on Linux when the process is root, its owner and group.
+// of the old file (0644 for a new file) and, on Linux when the process is root, its owner and group. On Windows the
+// rename tries again for a short time while another process holds the config open (renameConfig).
 func SaveConfig(path string, cfg Config) error {
-	return saveConfigWith(path, cfg, os.Rename)
+	return saveConfigWith(path, cfg, renameConfig)
 }
 
 // saveConfigWith is SaveConfig with the rename as a parameter, so a test can make it fail.

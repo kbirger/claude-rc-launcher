@@ -1,11 +1,30 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+// renameWait is how long a save tries the rename in all while another process holds the config open.
+const renameWait = 5 * time.Second
+
+// renameConfig renames the temp file over the config. A process that can read elevate.json, such as a session, can hold
+// it open without delete sharing; the rename then fails with a sharing violation or access denied until it closes the
+// file. The rename tries again for up to renameWait. After that the save fails, and the hub sends the change again.
+func renameConfig(oldPath, newPath string) error {
+	retry := renameRetry{rename: os.Rename, retryable: isSharingError, sleep: time.Sleep, wait: renameWait}
+	return retry.run(oldPath, newPath)
+}
+
+// isSharingError reports whether err is the error of a file that another process holds open.
+func isSharingError(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) ||
+		errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+}
 
 // copyOwner does nothing on Windows: the owner and the access list are copied by copyAccess, after the temp file is
 // closed, because they are set by path.

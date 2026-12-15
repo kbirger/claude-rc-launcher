@@ -1,8 +1,10 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -65,6 +67,49 @@ func grantRead(t *testing.T, path, sid string) {
 	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, merged, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIsSharingErrorKnowsTheErrorsOfAFileThatIsOpen(t *testing.T) {
+	for _, err := range []error{windows.ERROR_SHARING_VIOLATION, windows.ERROR_ACCESS_DENIED, windows.ERROR_LOCK_VIOLATION} {
+		if !isSharingError(&os.LinkError{Op: "rename", Old: "a", New: "b", Err: err}) {
+			t.Fatalf("%v must be retried", err)
+		}
+	}
+	if isSharingError(&os.LinkError{Op: "rename", Old: "a", New: "b", Err: windows.ERROR_FILE_NOT_FOUND}) {
+		t.Fatal("a missing file must not be retried")
+	}
+}
+
+// A reader that holds elevate.json open without delete sharing, as a session can, makes the rename fail. The save
+// tries again and works once the reader closes the file.
+func TestSaveConfigWaitsForAReaderThatHoldsTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "elevate.json")
+	cfg, err := parseConfig([]byte(ownedConfigJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveConfig(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		_ = windows.CloseHandle(handle)
+	}()
+	cfg.Node = "next"
+	if err := SaveConfig(path, cfg); err != nil {
+		t.Fatalf("the save did not wait for the reader: %v", err)
+	}
+	if got, err := LoadConfig(path); err != nil || got.Node != "next" {
+		t.Fatalf("saved %+v, %v", got, err)
 	}
 }
 

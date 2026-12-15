@@ -22,6 +22,11 @@ func copyOwner(file *os.File, existing os.FileInfo) error {
 	return nil
 }
 
+// renameConfig is a plain rename on Linux: an open file does not stop a rename over it.
+func renameConfig(oldPath, newPath string) error {
+	return os.Rename(oldPath, newPath)
+}
+
 // copyAccess does nothing on Linux: the mode and the owner were copied to the file already.
 func copyAccess(_, _ string, _ os.FileInfo) error {
 	return nil

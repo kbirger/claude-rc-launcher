@@ -162,17 +162,29 @@ func handleDeviceOp(conn pipeWriter, rawOp json.RawMessage, line []byte, ops Dev
 	}
 }
 
-// answerApply applies the ticket of the line and answers {"result":"applied"} or {"result":"already"}.
+// answerApply applies the ticket of the line and answers {"ok":true,"result":"applied"} or {"ok":true,"result":
+// "already"}. A final refusal of the ticket is {"ok":false,"error":text,"refused":true}; any other error goes back to
+// the pipe, which answers {"ok":false,"error":text}, and the hub sends the ticket again later.
 func answerApply(conn pipeWriter, line []byte, ops DeviceOps) error {
 	token, err := parseApplyMessage(line)
 	if err != nil {
 		return err
 	}
 	result, err := ops.Apply(token)
+	if err != nil && devices.IsRefusal(err) {
+		return writeJSON(conn, refusalAnswer{OK: false, Error: err.Error(), Refused: true})
+	}
 	if err != nil {
 		return err
 	}
 	return writeJSON(conn, applyAnswer{OK: true, Result: string(result)})
+}
+
+// refusalAnswer is the answer to devices-apply when the ticket is refused for good.
+type refusalAnswer struct {
+	OK      bool   `json:"ok"`
+	Error   string `json:"error"`
+	Refused bool   `json:"refused"`
 }
 
 // answerList answers the signers of the node.

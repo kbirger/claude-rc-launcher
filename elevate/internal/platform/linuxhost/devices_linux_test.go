@@ -169,7 +169,7 @@ func TestDevicesApplyOlderChangeIsRefused(t *testing.T) {
 		t.Fatal(stderr)
 	}
 	code, stdout, stderr := rig.run("apply", rig.tokenAt(t, request.OpDeviceRemove, "BBBBBBBBBBBBBBBBBBBBBB", now-60))
-	if code != 1 || stdout != "" || !strings.Contains(stderr, "a newer change of this device was applied") {
+	if code != exitRefused || stdout != "" || !strings.Contains(stderr, "a newer change of this device was applied") {
 		t.Fatalf("got %d %q %q", code, stdout, stderr)
 	}
 }
@@ -200,7 +200,7 @@ func TestDevicesConcurrentAddAndRemovalKeepsTheRemoval(t *testing.T) {
 	}
 }
 
-func TestDevicesApplySaveFailureAfterTheClaim(t *testing.T) {
+func TestDevicesApplySaveFailureLeavesTheTicketUnclaimed(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	rig.mode.Save = func(string, config.Config) error { return errors.New("disk full") }
 	token := rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA")
@@ -208,21 +208,26 @@ func TestDevicesApplySaveFailureAfterTheClaim(t *testing.T) {
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "disk full") || len(rig.saved(t).Devices) != 0 {
 		t.Fatalf("got %d %q %q", code, stdout, stderr)
 	}
-	// The number is used: the same ticket is refused, and the owner approves again.
-	if code, _, stderr := rig.run("apply", token); code != 1 || !strings.Contains(stderr, "already used") {
-		t.Fatalf("retry: %d %q", code, stderr)
+	// A failed save is not a refusal (exit 1, not exitRefused), and the number is not used: the hub sends the same
+	// ticket again, and it applies.
+	rig.mode.Save = config.SaveConfig
+	if code, stdout, stderr := rig.run("apply", token); code != 0 || stdout != "applied\n" {
+		t.Fatalf("retry: %d %q %q", code, stdout, stderr)
 	}
 }
 
-func TestDevicesApplyUsedNumberIsRefused(t *testing.T) {
+// TestDevicesApplyUsedNumberAfterTheSave is the state that an older helper left: it claimed the number, then its save
+// failed. The change is saved now; the claim after the save fails, which is not a refusal, and a retry is `already`.
+func TestDevicesApplyUsedNumberAfterTheSave(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	rig.claim(t, "AAAAAAAAAAAAAAAAAAAAAA")
-	code, stdout, stderr := rig.run("apply", rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA"))
+	token := rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA")
+	code, stdout, stderr := rig.run("apply", token)
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "already used") {
 		t.Fatalf("got %d %q %q", code, stdout, stderr)
 	}
-	if len(rig.audit.lines) != 0 || len(rig.saved(t).Devices) != 0 {
-		t.Fatal("a refused ticket changed something")
+	if code, stdout, _ := rig.run("apply", token); code != 0 || stdout != "already\n" {
+		t.Fatalf("retry: %d %q", code, stdout)
 	}
 }
 
@@ -295,7 +300,7 @@ func TestDevicesApplyAuditFailureLeavesTheConfig(t *testing.T) {
 func TestDevicesApplyBadTokenIsRefused(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	code, stdout, stderr := rig.run("apply", "not-a-token")
-	if code != 1 || stdout != "" || stderr == "" || len(rig.audit.lines) != 0 {
+	if code != exitRefused || stdout != "" || stderr == "" || len(rig.audit.lines) != 0 {
 		t.Fatalf("got %d %q %q", code, stdout, stderr)
 	}
 }

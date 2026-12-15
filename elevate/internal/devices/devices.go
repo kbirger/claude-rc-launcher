@@ -1,6 +1,6 @@
 // Package devices applies the changes of the pinned device signers of a node: an approved version 3 change, the local
-// removal by root, and the list of signers. The functions are pure: they take a config and return the new one. The
-// modes of each platform load, claim the ticket number, write the audit line and save.
+// removal by root, and the list of signers. The functions are pure: they take a config and return the new one. Store
+// loads, writes the audit line, saves and claims the ticket number, with the parts that each platform gives.
 package devices
 
 import (

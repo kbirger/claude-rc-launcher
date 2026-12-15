@@ -140,6 +140,26 @@ func TestPipeDevicesApplyAnswersTheErrorOfABadTicket(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &answer); err != nil || answer["error"] == nil || answer["ok"] != false || answer["result"] != nil {
 		t.Fatalf("answer = %q, %v", got, err)
 	}
+	// A refusal of the ticket itself is final: the answer says so, so the hub does not send it again.
+	if answer["refused"] != true {
+		t.Fatalf("answer = %q, want refused true", got)
+	}
+}
+
+func TestPipeDevicesApplyAnswersAnErrorThatIsNotARefusalWithoutTheMark(t *testing.T) {
+	rig := newDeviceRig(t)
+	token := rig.addToken(t)
+	if err := os.Remove(rig.ops.Paths.Config); err != nil {
+		t.Fatal(err)
+	}
+	got := rig.sendApply(t, token)
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(got), &answer); err != nil || answer["ok"] != false || answer["error"] == nil {
+		t.Fatalf("answer = %q, %v", got, err)
+	}
+	if _, marked := answer["refused"]; marked {
+		t.Fatalf("answer = %q: a missing config is not a refusal of the ticket", got)
+	}
 }
 
 func TestPipeDevicesListAnswersTheSigners(t *testing.T) {
