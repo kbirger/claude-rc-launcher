@@ -18,8 +18,13 @@ type Key = ReturnType<typeof makeKey>;
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
 /** A device ticket as a phone makes it. `claims` and `kid` override the right values. */
-function ticketOf(key: Key, claims: Record<string, unknown> = {}, kid = key.kid): string {
-  const header = encode({ alg: "ES256", kid });
+function ticketOf(
+  key: Key,
+  claims: Record<string, unknown> = {},
+  kid = key.kid,
+  headerMembers: Record<string, unknown> = {},
+): string {
+  const header = encode({ alg: "ES256", kid, ...headerMembers });
   const body = encode({ iss: "claude-rc-device", aud: "claude-rc-elevate", sub: "alice", nonce: "n", ...claims });
   const signature = sign("sha256", Buffer.from(`${header}.${body}`), {
     key: key.privateKey,
@@ -100,6 +105,29 @@ describe("ChangeTicketCheck", () => {
       `the ticket is not for the approver of device ${key.kid}`,
     );
     expect(check.error(change, ticketOf(key, { aud: "x" }))).toBe(
+      `the ticket is not for the approver of device ${key.kid}`,
+    );
+  });
+
+  test("a header that is not exactly ES256 without crit is refused, enrolled or not, even with a valid signature", () => {
+    const key = makeKey();
+    const check = checkOf([enrolled(key)], { local: summary([key.kid]) });
+    const strange = checkOf([], { local: summary([key.kid]) });
+
+    for (const headerMembers of [{ alg: "none" }, { alg: "HS256" }, { alg: "es256" }, { crit: ["exp"] }]) {
+      const ticket = ticketOf(key, {}, key.kid, headerMembers);
+
+      expect(check.error(change, ticket)).toBe("the ticket is not signed with ES256 (and no crit)");
+      expect(strange.error(change, ticket)).toBe("the ticket is not signed with ES256 (and no crit)");
+    }
+  });
+
+  test("aud may be the audience or a list of exactly it, like the node takes it", () => {
+    const key = makeKey();
+    const check = checkOf([enrolled(key)], {});
+
+    expect(check.error(change, ticketOf(key, { aud: ["claude-rc-elevate"] }))).toBeUndefined();
+    expect(check.error(change, ticketOf(key, { aud: ["claude-rc-elevate", "x"] }))).toBe(
       `the ticket is not for the approver of device ${key.kid}`,
     );
   });

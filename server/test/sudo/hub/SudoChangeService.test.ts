@@ -686,6 +686,27 @@ describe("SudoChangeService approval", () => {
     expect(await rig.service.approve(change.id, ticket)).toEqual({ ok: true });
   });
 
+  test("a device ticket with a bad signature from an enrolled device is refused and the change stays pending", async () => {
+    const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
+    const device = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const key = publicKeyOf(device.publicKey.export({ format: "jwk" }) as unknown as DeviceKey);
+    const enroll = await rig.service.beginAdd({ ...addInput, key }, "alice");
+    await rig.approve(enroll);
+    expect(rig.service.devices().map((entry) => entry.kid)).toEqual([deviceId(key)]);
+    const removal = await rig.service.beginRemove(deviceId(key), "alice");
+    // The signature is not the device's.
+    const ticket = ticketFor(removal).replace(
+      /^[^.]+/,
+      Buffer.from(JSON.stringify({ alg: "ES256", kid: deviceId(key) })).toString("base64url"),
+    );
+
+    expect(await rig.service.approve(removal.id, ticket, "device")).toEqual({
+      ok: false,
+      error: `the ticket signature does not match device ${deviceId(key)}`,
+    });
+    expect(rig.store.change(removal.id)?.state).toBe("pending");
+  });
+
   test("a ticket for another change is refused and changes nothing", async () => {
     const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
     const add = await rig.service.beginAdd(addInput, "alice");

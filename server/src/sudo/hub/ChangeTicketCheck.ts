@@ -16,6 +16,19 @@ export interface ChangeTicketCheckDeps {
 
 const DEVICE_ISSUER = "claude-rc-device";
 const DEVICE_AUDIENCE = "claude-rc-elevate";
+export const NOT_ES256 = "the ticket is not signed with ES256 (and no crit)";
+
+/** True for the algorithm ES256 exactly and no `crit` member with content. */
+function isPlainEs256(header: Record<string, unknown>): boolean {
+  if (header.alg !== "ES256") return false;
+
+  return Array.isArray(header.crit) ? header.crit.length === 0 : !("crit" in header);
+}
+
+/** The audience as the node takes it: the string, or a list with exactly that one element. */
+function audienceIs(aud: unknown): boolean {
+  return Array.isArray(aud) ? aud.length === 1 && aud[0] === DEVICE_AUDIENCE : aud === DEVICE_AUDIENCE;
+}
 
 export class ChangeTicketCheck {
   constructor(private readonly deps: ChangeTicketCheckDeps) {}
@@ -24,6 +37,8 @@ export class ChangeTicketCheck {
   error(change: Pick<ChangeRecord, "hosts">, ticket: string): string | undefined {
     const { header } = ticketParts(ticket);
     const { kid } = header;
+    // The node takes exactly ES256 and no crit (elevate/internal/ticket/ticket.go): it refuses anything else for good.
+    if (!isPlainEs256(header)) return NOT_ES256;
     if (typeof kid !== "string" || kid === "") return "the ticket names no key";
     const device = this.deps.device(kid);
     if (device) return deviceError(device, ticket);
@@ -46,7 +61,7 @@ export class ChangeTicketCheck {
 function deviceError(device: EnrolledDevice, ticket: string): string | undefined {
   if (!signatureHolds(device, ticket)) return `the ticket signature does not match device ${device.kid}`;
   const { claims } = ticketParts(ticket);
-  const right = claims.iss === DEVICE_ISSUER && claims.aud === DEVICE_AUDIENCE && claims.sub === device.approver;
+  const right = claims.iss === DEVICE_ISSUER && audienceIs(claims.aud) && claims.sub === device.approver;
 
   return right ? undefined : `the ticket is not for the approver of device ${device.kid}`;
 }
