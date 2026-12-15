@@ -13,6 +13,10 @@ export type SudoRequest = {
   createdAt: number;
   expiresAt: number;
   link: string;
+  /** The canonical request in base64url, the value that a device signs. A device change has an entry here too, with an empty `nodeId`. */
+  nonce: string;
+  /** The node takes only device tickets: authentik cannot approve there. */
+  deviceOnly: boolean;
 };
 
 export const listSudoRequests = () => request<SudoRequest[]>("GET", "/api/sudo/requests");

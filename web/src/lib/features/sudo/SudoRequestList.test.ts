@@ -16,6 +16,8 @@ const REQUEST: SudoRequest = {
   createdAt: NOW,
   expiresAt: NOW + 4 * 60_000 + 30_000,
   link: LINK,
+  nonce: "bm9uY2U",
+  deviceOnly: false,
 };
 
 let calls: string[];
@@ -120,4 +122,21 @@ test("Deny calls the route once and the row goes away", async () => {
   flushSync();
   await vi.waitFor(() => expect(rows().length).toBe(0));
   expect(calls.filter((item) => item === "POST /api/sudo/requests/s1/deny").length).toBe(1);
+});
+
+test("a request of a device-only node says to approve on the phone and has no authentik button", async () => {
+  list = [{ ...REQUEST, deviceOnly: true }];
+  show();
+  await vi.waitFor(() => expect(rows().length).toBe(1));
+  expect(rows()[0]!.textContent).toContain("Approve on your phone");
+  expect([...rows()[0]!.querySelectorAll("a")].some((item) => item.textContent?.trim() === "Open")).toBe(false);
+  expect(deny()).toBeDefined();
+});
+
+test("an entry of a device change is not a sudo request", async () => {
+  list = [{ ...REQUEST, id: "c9", nodeId: "" }];
+  show();
+  await vi.waitFor(() => expect(calls).toContain("GET /api/sudo/requests"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(rows().length).toBe(0);
 });

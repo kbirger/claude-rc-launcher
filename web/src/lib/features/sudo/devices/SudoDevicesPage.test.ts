@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+import { flushSync, mount, unmount } from "svelte";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { createQueryClient } from "#lib/shared/query";
+import type { DeviceChange, DeviceKey, DeviceOverview } from "./api";
+import { nodeRows, parseDeviceKey } from "./devices.svelte";
+import SudoDevicesPageHarness from "./SudoDevicesPageHarness.svelte";
+
+const KEY: DeviceKey = JSON.parse(
+  '{"crv":"P-256","kty":"EC","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}',
+);
+const ADD: DeviceChange = {
+  id: "c1",
+  op: "device-add",
+  device: { kid: "d-1", name: "Pixel", approver: "owner", key: { ...KEY, crv: "P-256", kty: "EC" } },
+  nodes: ["box", "nas"],
+  hosts: { box: "h1", nas: "h2" },
+  nonce: "n",
+  exp: 9_999_999_999,
+  createdAt: 5,
+  by: "owner",
+  state: "approved",
+  perNode: { box: "applied", nas: { refused: "bad key" } },
+};
+let overview: DeviceOverview;
+let calls: string[];
+const open: Array<() => void> = [];
+
+beforeEach(() => {
+  calls = [];
+  overview = {
+    devices: [
+      {
+        kid: "d-1",
+        name: "Pixel",
+        approver: "owner",
+        key: ADD.device.key!,
+        fingerprint: "abcd1234ef567890aa",
+        addedAt: 1,
+      },
+    ],
+    changes: [ADD],
+    nodes: {
+      h1: { authentik: true, devices: 1, node: "box" },
+      h2: { authentik: false, devices: 1, node: "nas" },
+      h3: { authentik: true, devices: 0, node: "new" },
+      h4: null,
+    },
+  };
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(url);
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${path}${init?.body ? ` ${String(init.body)}` : ""}`);
+    const json = { headers: { "content-type": "application/json" } };
+    const answers: Record<string, [number, unknown]> = {
+      "GET /api/sudo/devices": [200, overview],
+      "POST /api/sudo/devices": [201, { ...ADD, state: "pending" }],
+      "DELETE /api/sudo/devices/d-1": [201, { ...ADD, op: "device-remove" }],
+      "GET /api/hosts": [
+        200,
+        [
+          { id: "h1", name: "Box", status: "ok" },
+          { id: "h2", name: "NAS", status: "ok" },
+          { id: "h3", name: "New", status: "ok" },
+        ],
+      ],
+    };
+    const [status, body] = answers[`${method} ${path}`] ?? [404, {}];
+
+    return new Response(JSON.stringify(body), { status, ...json });
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const close of open.splice(0)) close();
+  document.body.innerHTML = "";
+});
+
+function show(canAdmin = true) {
+  const target = document.createElement("div");
+  document.body.append(target);
+  const mounted = mount(SudoDevicesPageHarness, { target, props: { client: createQueryClient(), canAdmin } });
+  open.push(() => unmount(mounted));
+  flushSync();
+}
+
+const text = () => document.body.textContent!;
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label)!;
+
+test("parseDeviceKey keeps the four members and refuses other keys", () => {
+  const withPrivate = { ...KEY, ...JSON.parse('{"d":"secret","kid":"extra"}') };
+  const withoutY = Object.fromEntries(Object.entries(KEY).filter(([name]) => name !== "y"));
+  expect(parseDeviceKey(JSON.stringify(withPrivate))).toEqual({ key: KEY });
+  expect("error" in parseDeviceKey("nope")).toBe(true);
+  expect("error" in parseDeviceKey(JSON.stringify({ ...KEY, crv: "P-384" }))).toBe(true);
+  expect(parseDeviceKey(JSON.stringify(withoutY))).toEqual({ error: 'The key needs the members "y".' });
+});
+
+test("a device lists its short fingerprint and one row for each node with sudo", async () => {
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Pixel"));
+  await vi.waitFor(() => expect(text()).toContain("abcd 1234 ef56 7890"));
+  expect(text()).toContain("Box");
+  expect(text()).toContain("applied");
+  expect(text()).toContain("refused: bad key");
+  expect(text()).toContain("missing");
+});
+
+test("nodeRows marks a node that no add reached as missing", () => {
+  const rows = nodeRows(overview.devices[0]!, overview, (id) => id);
+  expect(rows.map((row) => row.text)).toEqual(["applied", "refused: bad key", "missing"]);
+});
+
+test("a non-admin sees nothing and reads nothing", async () => {
+  show(false);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(calls).toEqual([]);
+  expect(text()).not.toContain("Pixel");
+});
+
+test("Add device shows the fingerprint in large type before it sends, then posts", async () => {
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Pixel"));
+  button("Add device").click();
+  await vi.waitFor(() => expect(document.querySelector("textarea")).not.toBeNull());
+  const name = document.querySelector<HTMLInputElement>("input[name=device-name]")!;
+  name.value = "Tablet";
+  name.dispatchEvent(new Event("input", { bubbles: true }));
+  const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  area.value = JSON.stringify(KEY);
+  area.dispatchEvent(new Event("input", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-fingerprint]")?.textContent).toMatch(/^[0-9a-f]{4}( [0-9a-f]{4}){3}$/),
+  );
+  expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
+  button("Send for approval").click();
+  await vi.waitFor(() => expect(calls.some((call) => call.startsWith("POST /api/sudo/devices "))).toBe(true));
+  const post = calls.find((call) => call.startsWith("POST"))!;
+  expect(post).toContain('"name":"Tablet"');
+  expect(post).toContain('"x":"f83OJ3D2');
+});
+
+test("a bad key shows its problem and cannot be sent", async () => {
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Pixel"));
+  button("Add device").click();
+  await vi.waitFor(() => expect(document.querySelector("textarea")).not.toBeNull());
+  const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  area.value = "{";
+  area.dispatchEvent(new Event("input", { bubbles: true }));
+  await vi.waitFor(() => expect(text()).toContain("The key is not JSON."));
+  expect(button("Send for approval").disabled).toBe(true);
+});
+
+test("Remove asks first and says to remove a lost phone on each node by hand", async () => {
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Pixel"));
+  button("Remove").click();
+  await vi.waitFor(() => expect(text()).toContain("on each node by hand"));
+  expect(calls.some((call) => call.startsWith("DELETE"))).toBe(false);
+  button("Remove device").click();
+  await vi.waitFor(() => expect(calls).toContain("DELETE /api/sudo/devices/d-1"));
+});
