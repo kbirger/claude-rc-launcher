@@ -65,6 +65,9 @@ kotlin {
             implementation(libs.coroutines.core)
             implementation(libs.serialization.json)
         }
+        androidMain.dependencies {
+            implementation(libs.biometric)
+        }
         commonTest {
             kotlin.srcDir(generateVectors)
             dependencies {
