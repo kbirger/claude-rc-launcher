@@ -158,12 +158,14 @@ The guarantee:
 - Each approval needs a new passkey tap or a new signature of the device. No approval is cached.
 - A ticket works only for one node, one session user and one run-as user. It is useless after one run or after its expiry.
 - The helper on the node checks the signature against a public key that is pinned in `elevate.json`. The authentik key comes from authentik directly, and the operator confirms its fingerprint at the install. A device key comes from the owner at the install, with its full fingerprint, or from a device change that a trusted signer approved.
+- On Linux, the sudoers file allows only `claude-rc-elevate run *` for the listed session users. The `request` mode needs no sudo. A command runs without a root claude-rc service. The node service needs root only to apply a device change and to read the signer list.
+- On Windows, the service `claude-rc-elevate` runs as `LocalSystem`. It runs a command only for the session account of `elevate.json`, and it finds the account from the pipe, not from the request.
 
 ### Who the node trusts
 
 Each node trusts only the signers in its own `elevate.json`: the authentik key, the device keys, or both. Only root (or an administrator on Windows) can write the file. The hub never decides which signer a node accepts. A changed hub therefore cannot move a node to a weaker signer.
 
-The first device of a node comes from the owner at the install, never from the hub. There is no trust on first use through the hub. A later device comes through a device change. A signer that the node already trusts must approve it, and the approval names the device, its fingerprint and the nodes. The helper on the node checks the change and writes `elevate.json` itself.
+The first device of a node comes from the owner at the install, never from the hub alone. A node that has authentik can also get its first device through a device change that the owner approves on the authentik page. There is no trust on first use through the hub. A later device comes through a device change. A signer that the node already trusts must approve it, and the approval names the device, its fingerprint and the nodes. The helper on the node checks the change and writes `elevate.json` itself.
 
 A device change (request version 3) lives up to 24 hours, so an offline node can get it later. The authentik ID token ends after 5 minutes. For version 3 only, the helper skips the end time of the token. It checks instead that the token `iat` is at most 24 hours ago (with 30 seconds of skew) and that the request `exp` is in the future and at most 24 hours after `iat`. The authentik page refuses a change with a longer life. A sudo ticket (version 1 or 2) keeps every check. A copy of a change token can only deliver the same approved change, and each node applies it once. The node also refuses a change of a device that is not newer than the last change of that device that it applied, so an old add cannot undo a later removal.
 
@@ -176,13 +178,11 @@ The hub carries each change, so it can:
 - Hold back a removal from a node. The removed device then keeps working on that node.
 - Show a removal as applied on a node that never got it, because the node reports its device list through the hub.
 
-The hub cannot add a signer to a node without an approval of a trusted signer, and it cannot change a change after the approval. The last two points above need two compromises at once: a device and the hub. This is known behavior. After a lost phone, if the hub can be compromised, remove the phone on each node by hand with `claude-rc-elevate devices remove <kid>`. Read [A lost phone](sudo-approval.md#a-lost-phone).
+The hub cannot add a signer to a node without an approval of a trusted signer, and it cannot change a change after the approval. The last two points do harm only when a device is lost too, so they need two failures at once: a lost device and a compromised hub. This is known behavior. After a lost phone, if the hub can be compromised, remove the phone on each node by hand with `claude-rc-elevate devices remove <kid>`. Read [A lost phone](sudo-approval.md#a-lost-phone).
 
 A node with devices only has no authentik to fall back on. If every phone of such a node is lost, run the install step again on the node, as root, with the key of a new phone.
 
 `scripts/dev/sudo-device-sign.ts` is a software signer for tests. Its key is in a file, so it gives none of the hardware proof of a phone: no secure hardware and no biometric check. Anyone who can read the file can approve. Do not pin such a key on a node that you use.
-- On Linux, the sudoers file allows only `claude-rc-elevate run *` for the listed session users. The `request` mode needs no sudo. No claude-rc service needs root for this feature.
-- On Windows, the service `claude-rc-elevate` runs as `LocalSystem`. It runs a command only for the session account of `elevate.json`, and it finds the account from the pipe, not from the request.
 
 ### Limits of sudo approval
 

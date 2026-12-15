@@ -469,20 +469,22 @@ claude-rc node setup --hub https://rc.example.com --listen 192.168.1.111 --name 
   --sudo-user dev --sudo-approver alex --sudo-key-fingerprint <hex>
 ```
 
-- `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. A missing value stops the command before anything changes. A `--sudo-*` flag without `--sudo` also stops it.
+- With authentik, `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. A missing value stops the command before anything changes. A `--sudo-*` flag without `--sudo` also stops it.
 - `--sudo-user` and `--sudo-approver` can be repeated.
-- `--sudo-device-key <file>`, `--sudo-device-fingerprint <hex>` and `--sudo-device-name <text>` pin a device as a signer. They pass to `elevate install` as `--device-key`, `--device-fingerprint` and `--device-name`. Repeat the group for each device: the nth fingerprint and name belong to the nth key. Each key needs its full fingerprint, because the install asks no question here. A name is given for each key or for none.
+- `--sudo-device-key <file>`, `--sudo-device-fingerprint <hex>` and `--sudo-device-name <text>` pin a device as a signer. They pass to `elevate install` as `--device-key`, `--device-fingerprint` and `--device-name`. Repeat the group for each device: the nth fingerprint and name belong to the nth key. Each key needs its full fingerprint, because the install asks no question here. Give a name for each key or for none.
 - With a device and none of the authentik flags, the node has devices only. Then `--sudo` needs only `--sudo-user` and the device flags. Read [Signers](sudo-approval.md#signers).
+- `--sudo-fix-sudoers` passes `--fix-sudoers` to `elevate install`. If `/etc/sudoers` does not read `/etc/sudoers.d`, the install then adds the include line and keeps a backup. Without it, the install stops on such a machine. See [The sudo node files](install.md#the-sudo-node-files).
+- Add `--interactive` to answer questions instead. The command asks `Set up sudo approval on this node? [y/N]`. After a yes, it asks for the issuer, the client id, the session users, the approvers and the key fingerprint. Empty fingerprint means it asks for a key file. Then it asks whether the install may add the include line of `/etc/sudoers.d`. A flag that you gave is not asked again. Without a terminal, the command stops with `--interactive needs a terminal`.
+- The command runs `sudo timeout -k 5 60 /usr/local/bin/claude-rc-launcher elevate install ...` after the sshd drop-in and before it starts the service. The flags pass through unchanged.
+- If this step fails, the command prints a warning that ends with `Run later: sudo /usr/local/bin/claude-rc-launcher elevate install ...` and goes on. An older launcher binary has no `elevate` command, so the time limit stops it. If the machine has no `timeout` command, the command skips the step and warns.
+
+A node with one device and no authentik:
 
 ```sh
 claude-rc node setup --hub https://rc.example.com --listen 192.168.1.111 --name nas \
   --sudo --sudo-user dev \
   --sudo-device-key pixel.jwk --sudo-device-fingerprint <64 hex characters> --sudo-device-name "Pixel 9"
 ```
-- `--sudo-fix-sudoers` passes `--fix-sudoers` to `elevate install`. If `/etc/sudoers` does not read `/etc/sudoers.d`, the install then adds the include line and keeps a backup. Without it, the install stops on such a machine. See [The sudo node files](install.md#the-sudo-node-files).
-- Add `--interactive` to answer questions instead. The command asks `Set up sudo approval on this node? [y/N]`. After a yes, it asks for the issuer, the client id, the session users, the approvers and the key fingerprint. Empty fingerprint means it asks for a key file. Then it asks whether the install may add the include line of `/etc/sudoers.d`. A flag that you gave is not asked again. Without a terminal, the command stops with `--interactive needs a terminal`.
-- The command runs `sudo timeout -k 5 60 /usr/local/bin/claude-rc-launcher elevate install ...` after the sshd drop-in and before it starts the service. The flags pass through unchanged.
-- If this step fails, the command prints a warning that ends with `Run later: sudo /usr/local/bin/claude-rc-launcher elevate install ...` and goes on. An older launcher binary has no `elevate` command, so the time limit stops it. If the machine has no `timeout` command, the command skips the step and warns.
 
 ## The sshd drop-in
 

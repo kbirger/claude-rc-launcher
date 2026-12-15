@@ -148,11 +148,11 @@ sudo claude-rc-launcher elevate install \
   --device-key spare.jwk --device-fingerprint <64 hex characters> --device-name "Spare phone"
 ```
 
-- `--device-key <file>` names a file with the public key of a device: one EC P-256 JWK. A file with a private key is refused. Repeat the flag for more devices.
+- `--device-key <file>` names a file with the public key of a device: one EC P-256 JWK. The command refuses a file with a private key. Repeat the flag for more devices.
 - `--device-fingerprint <hex>` is the full fingerprint of the key, 64 hex characters, as the device shows it. The command prints `device <name> fingerprint: <hex>` and compares the two. A mismatch stops the command before it writes anything. Without the flag, `--interactive` asks `Is this the fingerprint of the device <name>? [y/N]`. Without either, the command stops.
 - `--device-name <text>` names the device. The default is the device id, `d-` and the first 16 hex characters of the fingerprint.
 - `--device-approver <name>` is the name that the device signs as. The default is the only `--approver`, when there is exactly one. Otherwise the default is the device name.
-- The device flags repeat as a group. The nth `--device-fingerprint`, `--device-name` and `--device-approver` belong to the nth `--device-key`. Give a flag once for each key, or not at all. A key that is given twice stops the command.
+- The device flags repeat as a group. The nth `--device-fingerprint`, `--device-name` and `--device-approver` belong to the nth `--device-key`. Give a flag once for each key, or not at all. If you give the same key twice, the command stops.
 
 The authentik flags (`--issuer`, `--client-id`, `--approver`, and `--key-fingerprint` or `--key-file`) are all given or all left out. Without them, the node has devices only, and it needs at least one `--device-key`. A command with neither stops and writes nothing.
 
@@ -183,7 +183,7 @@ sudo claude-rc-launcher elevate status
 sudo claude-rc-launcher elevate remove
 ```
 
-`status` prints each file with its mode and owner, the node name, the authentik key id and whether `visudo -c` passes. To list the devices, run `sudo /usr/local/libexec/claude-rc-elevate devices list`. It prints the signers as JSON. It exits with 1 when a file is missing or wrong. `remove` deletes the sudoers file, then the configuration, then the helper. It keeps `/var/lib/claude-rc-elevate`. The folder holds no secret, and it keeps the list of used numbers, so a remove and a new install within the life of a ticket cannot replay a used ticket. Delete the folder by hand if you want it gone.
+`status` prints each file with its mode and owner, the node name, the authentik key id, a line `device id: <kid>` for each device and whether `visudo -c` passes. It exits with 1 when a file is missing or wrong. It also works on a node with devices only. To see the names and fingerprints of the devices, run `sudo /usr/local/libexec/claude-rc-elevate devices list`. It prints the signers as JSON. `remove` deletes the sudoers file, then the configuration, then the helper. It keeps `/var/lib/claude-rc-elevate`. The folder holds no secret, and it keeps the list of used numbers, so a remove and a new install within the life of a ticket cannot replay a used ticket. Delete the folder by hand if you want it gone.
 
 ### Authentik and sudo flags of the install script
 
@@ -215,8 +215,8 @@ sudo deploy/install-binary.sh --service --node \
   --sudo-user alice --sudo-approver alex --sudo-key-fingerprint <hex>
 ```
 
-- `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. They pass to `claude-rc-launcher elevate install`. A missing value stops the script with exit code 2.
-- `--sudo-device-key <file>`, `--sudo-device-fingerprint <hex>` and `--sudo-device-name <text>` pin a device. They pass to `elevate install` as `--device-key`, `--device-fingerprint` and `--device-name`. Repeat the group for each device. The script asks no question here, so each key needs its fingerprint. A name is given for each key or for none.
+- With authentik, `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. They pass to `claude-rc-launcher elevate install`. A missing value stops the script with exit code 2.
+- `--sudo-device-key <file>`, `--sudo-device-fingerprint <hex>` and `--sudo-device-name <text>` pin a device. They pass to `elevate install` as `--device-key`, `--device-fingerprint` and `--device-name`. Repeat the group for each device. The script asks no question here, so each key needs its fingerprint. Give a name for each key or for none.
 - With a device and none of the authentik values, the node has devices only. Then `--sudo` needs only `--sudo-user` and the device flags.
 - The script has no flag for the approver of a device. The default of `elevate install` applies. To choose it, run `elevate install` with `--device-approver` instead.
 - A `--sudo-*` flag without `--sudo` is an error. A hub refuses `--sudo-issuer`, `--sudo-client-id` and the two key flags, because it takes them from the setup output. A hub takes the device flags, next to the authentik values of the setup. On a hub, `--sudo` still needs `--authentik-url`. For a hub host with devices only, run `elevate install` yourself.
@@ -366,7 +366,7 @@ Sudo approval lets a session run one command as `SYSTEM` after the owner approve
 .\install.ps1 -Sudo -SudoDeviceKey pixel.jwk,spare.jwk -SudoDeviceFingerprint <hex>,<hex> -SudoDeviceName "Pixel 9","Spare phone"
 ```
 
-- `-SudoDeviceKey` takes one or more JWK files, separated by commas. A file with a private key is refused.
+- `-SudoDeviceKey` takes one or more JWK files, separated by commas. The installer refuses a file with a private key.
 - The nth `-SudoDeviceFingerprint` (64 hex digits) and the nth `-SudoDeviceName` belong to the nth key. Give one for each key, or none. Without fingerprints, the installer prints each fingerprint and asks you to confirm each device.
 - The name defaults to the device id. The approver of a device is the only `-SudoApprover`, when there is exactly one. Otherwise it is the device name. The installer has no parameter for it.
 - Without `-SudoIssuer`, `-SudoClientId`, `-SudoApprover` and a key, the node has devices only.

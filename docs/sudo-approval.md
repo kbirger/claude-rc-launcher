@@ -43,7 +43,7 @@ Each node decides which signers it accepts. The list is in its `elevate.json`, w
 | Both | Either kind of ticket |
 | Neither | Nothing. The helper refuses such a file. |
 
-The authentik fields are `issuer`, `clientId`, `keys` and `approvers`. They are all there or all absent. A file with only some of them is refused.
+The authentik fields are `issuer`, `clientId`, `keys` and `approvers`. They are all there or all absent. The helper refuses a file with only some of them.
 
 A device has these fields in `elevate.json`:
 
@@ -65,7 +65,7 @@ A device ticket has the shape of the authentik ticket. It is a compact JWS, sign
 - `iat` and `exp` are the times of the ticket.
 - The header `kid` names the device.
 
-The helper picks the key by the issuer. The authentik issuer uses only the authentik key. `claude-rc-device` uses only the devices. An authentik token whose header names a device is refused. After the signature, the checks are the same for both kinds. The audit line of a device ticket adds `device=<kid>` after `approver=<name>`.
+The helper picks the key by the issuer. The authentik issuer uses only the authentik key. `claude-rc-device` uses only the devices. The helper refuses an authentik token whose header names a device. After the signature, the checks are the same for both kinds. The audit line of a device ticket adds `device=<kid>` after `approver=<name>`.
 
 ## Set up
 
@@ -204,7 +204,7 @@ The authentik page refuses a change request whose `exp` is more than 24 hours ah
 
 The hub can deliver changes in any order. So the node keeps, for each device id, the `iat` of the newest change that it applied: `changedAt` on a device, and `at` in the list `removed`. The node refuses a change of a device that is not newer, with `a newer change of this device was applied`. On a tie, a removal wins.
 
-An example: you add a phone, and later you remove it. A node is offline for both. If the removal arrives first, the node records it. The older add arrives after it and is refused, so the removed phone does not come back. A later add of the same phone works, because it is newer.
+An example: you add a phone, and later you remove it. A node is offline for both. If the removal arrives first, the node records it. The older add arrives after it, and the node refuses it, so the removed phone does not come back. A later add of the same phone works, because it is newer.
 
 These answers are not errors:
 
@@ -212,13 +212,13 @@ These answers are not errors:
 - A removal of a device that is not there answers `already`, and the node records the removal.
 - The same ticket a second time, for example after a lost answer, answers `already` and changes nothing.
 
-A removal that would leave the node with no signer is refused with `the node would have no signer`.
+The node refuses a removal that would leave it with no signer, with `the node would have no signer`.
 
 ### A lost phone
 
 A removal travels through the hub like an add. A compromised hub can hold a removal back from a node. The node reports its device list through the hub too, so a compromised hub can also show the removal as `applied`. This is known behavior. It needs two compromises at once: a device and the hub.
 
-If the hub can be compromised, remove a lost phone on each node by hand too. Find the device id with `devices list`, then remove it, as root on Linux:
+If the hub can be compromised, remove a lost phone on each node by hand too. Find the device id with `devices list` (or in the output of `claude-rc-launcher elevate status`), then remove it, as root on Linux:
 
 ```sh
 sudo /usr/local/libexec/claude-rc-elevate devices list
@@ -282,7 +282,7 @@ sequenceDiagram
   participant H as Hub
   participant T as Trusted signer: device or authentik
   participant N as Node
-  participant E as Helper, as root
+  participant E as Helper (root, or the SYSTEM service on Windows)
   O->>H: POST /api/sudo/devices: name, public key
   H->>H: Ask each node for its signers. Make a version 3 request for every node with sudo
   H-->>O: The change, with the short fingerprint
@@ -291,7 +291,7 @@ sequenceDiagram
   T->>T: Show the device name, the fingerprint and the nodes. Sign
   T->>H: POST /api/sudo/devices/changes/:id/device-ticket
   H->>N: POST /api/sudo/devices/apply, with the ticket
-  N->>E: claude-rc-elevate devices apply <ticket>
+  N->>E: claude-rc-elevate devices apply, with the ticket
   E->>E: Check the signer, the node list, the 24-hour window and the order
   E->>E: Claim the random number, write the audit line, write elevate.json
   E-->>N: applied, already or a refusal
