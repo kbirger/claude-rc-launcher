@@ -343,6 +343,12 @@ has merged.
   approve an SSH grant with the phone; add the phone as a sudo signer through authentik; approve `claude-rc sudo -- id`
   on kirhub with the phone; a notification with the app closed; Deny from the notification; remove the phone.
 
+## Settled with the owner
+
+- **Application id (2026-12-15).** `io.github.kbirger.clauderc`, with the redirect scheme `io.github.kbirger.clauderc:/oauth`.
+  It follows the reverse-domain rule on the GitHub Pages domain that the owner controls. It cannot change after the
+  first release without a new install.
+
 ## Non-goals
 
 - iOS (phase 6) and SSH certificates (phase 5).
@@ -355,8 +361,6 @@ has merged.
 ## Open questions
 
 - Decision 15: accept the device PIN, or a biometric only?
-- The application id `io.github.kbirger.clauderc` and its redirect scheme. They cannot change after the first release
-  without a new install.
 - Who keeps the APK signing key: only the repository secrets, or also an offline copy with the owner? A lost key means
   every user installs the app again.
 - Only if the push spike shows it is needed: a Firebase project owned by the project, with its config in the release
