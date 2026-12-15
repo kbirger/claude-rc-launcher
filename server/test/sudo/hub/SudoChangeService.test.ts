@@ -5,6 +5,7 @@ import path from "node:path";
 import type { HostClient } from "../../../src/hosts";
 import { canonicalChange, deviceId, fingerprint } from "../../../src/sudo/hub/change";
 import type { ChangeRequest } from "../../../src/sudo/hub/change";
+import type { SignerSummary } from "../../../src/sudo/hub/SignerCache";
 import { ChangeRefused, SudoChangeService } from "../../../src/sudo/hub/SudoChangeService";
 import { SudoDeviceStore } from "../../../src/sudo/hub/SudoDeviceStore";
 import type { ChangeRecord, EnrolledDevice } from "../../../src/sudo/hub/SudoDeviceStore";
@@ -12,7 +13,14 @@ import { testHubBus } from "../../hubbus";
 
 const NOW = 1_800_000_000_000;
 const DAY_MS = 86_400_000;
-const TICKET = "aaa.bbb.ccc";
+
+/** A ticket in the form of a signed token whose payload names the request of a change. The hub checks no signature. */
+function ticketFor(record: { nonce: string }, signature = "c2ln"): string {
+  const payload = Buffer.from(JSON.stringify({ nonce: record.nonce, sub: "alice" })).toString("base64url");
+
+  return `eyJhbGciOiJFUzI1NiJ9.${payload}.${signature}`;
+}
+
 const KEY = {
   crv: "P-256",
   kty: "EC",
@@ -28,6 +36,8 @@ interface FakeNode {
   signers?: { node: string; authentik: boolean; devices: unknown[] } | "none";
   apply?: { result: "applied" | "already" } | { error: string };
   applyStatus?: number;
+  /** The answer to an apply waits for this. */
+  hold?: Promise<unknown>;
   offline?: boolean;
 }
 
@@ -52,6 +62,10 @@ class TrackedStore extends SudoDeviceStore {
 
   override removeDevice(kid: string): Promise<void> {
     return this.track(super.removeDevice(kid));
+  }
+
+  override saveSigners(signers: Record<string, SignerSummary>): Promise<void> {
+    return this.track(super.saveSigners(signers));
   }
 
   /** Waits until no write is open, also the writes that the work of a finished write began. */
@@ -98,21 +112,24 @@ function fakeClient(host: string, nodes: Record<string, FakeNode>, calls: Call[]
         );
       }
 
-      return Promise.resolve({ status: node.applyStatus ?? 200, body: node.apply ?? { result: "applied" } });
+      const answer = { status: node.applyStatus ?? 200, body: node.apply ?? { result: "applied" } };
+
+      return node.hold ? node.hold.then(() => answer) : Promise.resolve(answer);
     },
     stream: () => Promise.reject(new Error("no stream")),
   };
 }
 
-async function setup(nodes: Record<string, FakeNode>) {
-  const folder = await mkdtemp(path.join(tmpdir(), "sudo-changes-"));
+/** A started service on fake nodes. `storeDir`: the folder of an earlier rig, for a restart. */
+async function setup(nodes: Record<string, FakeNode>, storeDir?: string) {
+  const folder = storeDir ? path.dirname(storeDir) : await mkdtemp(path.join(tmpdir(), "sudo-changes-"));
   let now = NOW;
   const calls: Call[] = [];
   const audit: string[] = [];
   const added: { id: string; nonce: string; exp: number }[] = [];
   const ended: string[] = [];
   const timers: { fn: () => void; at: number; cleared: boolean }[] = [];
-  const dir = path.join(folder, "sudo");
+  const dir = storeDir ?? path.join(folder, "sudo");
   const store = new TrackedStore(dir, () => now);
   const bus = testHubBus();
   let counter = 0;
@@ -141,8 +158,10 @@ async function setup(nodes: Record<string, FakeNode>) {
     random: () => "AAAAAAAAAAAAAAAAAAAAAA",
   });
 
+  /** Lets the work in the background run, until its writes landed. */
   const flush = async () => {
     for (let index = 0; index < 5; index++) await new Promise((resolve) => setImmediate(resolve));
+    await store.settle();
   };
 
   const advance = async (ms: number) => {
@@ -169,7 +188,14 @@ async function setup(nodes: Record<string, FakeNode>) {
   });
   const applies = () => calls.filter((call) => call.path === "/api/sudo/devices/apply");
 
-  return { service, store, bus, calls, audit, added, ended, timers, advance, flush, off, applies, dir };
+  /** Approves a change with a ticket for it, and waits for the delivery, which runs on its own. */
+  const approve = async (record: ChangeRecord, ticket = ticketFor(record)) => {
+    const result = await service.approve(record.id, ticket);
+    await flush();
+    return result;
+  };
+
+  return { service, store, bus, calls, audit, added, ended, timers, advance, flush, off, applies, dir, approve };
 }
 
 const addInput = { name: "Pixel", approver: "alice", key: KEY };
@@ -197,7 +223,41 @@ describe("SudoChangeService signers", () => {
       pi: { signers: "none" },
     });
 
-    expect(rig.service.signers()).toEqual({ local: { authentik: true, devices: 1, node: "aihub" }, pi: null });
+    expect(rig.service.signers()).toEqual({
+      local: { authentik: true, devices: 1, node: "aihub", seenAt: NOW },
+      pi: null,
+    });
+  });
+
+  test("a restart keeps the last signers, so an offline node still gets a new change", async () => {
+    const nodes: Record<string, FakeNode> = {
+      local: { signers: { node: "aihub", authentik: true, devices: [] } },
+      pi: { signers: { node: "pi", authentik: true, devices: [] } },
+    };
+    const first = await setup(nodes);
+    await first.flush();
+    first.service.stop();
+    nodes.pi.offline = true;
+    const again = await setup(nodes, first.dir);
+    const change = await again.service.beginAdd(addInput, "alice");
+
+    expect(again.service.signers().pi).toEqual({ authentik: true, devices: 0, node: "pi", seenAt: NOW });
+    expect(change.nodes).toEqual(["aihub", "pi"]);
+    expect(change.perNode).toEqual({ local: "waiting", pi: "waiting" });
+  });
+
+  test("a host that answers 404 later leaves the change list, also after a restart", async () => {
+    const nodes: Record<string, FakeNode> = { pi: { signers: { node: "pi", authentik: true, devices: [] } } };
+    const first = await setup(nodes);
+    nodes.pi.signers = "none";
+    first.bus.publish("host.online", { host: "pi" });
+    await first.flush();
+    first.service.stop();
+    nodes.pi.offline = true;
+    const again = await setup(nodes, first.dir);
+
+    expect(again.service.signers()).toEqual({});
+    expect(await refusalOf(again.service.beginAdd(addInput, "alice"))).toBe("no node has sudo set up");
   });
 
   test("an unreachable host keeps no entry, and gets one when it comes online", async () => {
@@ -211,7 +271,7 @@ describe("SudoChangeService signers", () => {
     rig.bus.publish("host.online", { host: "pi" });
     await rig.flush();
 
-    expect(rig.service.signers()).toEqual({ pi: { authentik: false, devices: 0, node: "pi" } });
+    expect(rig.service.signers()).toEqual({ pi: { authentik: false, devices: 0, node: "pi", seenAt: NOW } });
   });
 
   test("a removed host leaves the cache", async () => {
@@ -298,13 +358,34 @@ describe("SudoChangeService beginAdd", () => {
     expect(await refusalOf(rig.service.beginAdd({ ...addInput, name: "" }, "alice"))).toBe("the name is empty");
   });
 
-  test("refuses a second change of a device while one waits, and an add of an enrolled device", async () => {
+  test("refuses a second change of a device while one waits", async () => {
     const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
-    const first = await rig.service.beginAdd(addInput, "alice");
+    await rig.service.beginAdd(addInput, "alice");
 
     expect(await refusalOf(rig.service.beginRemove(KID, "alice"))).toBe("a change of this device waits for approval");
-    await rig.service.approve(first.id, TICKET);
-    expect(await refusalOf(rig.service.beginAdd(addInput, "alice"))).toBe("the device is already enrolled");
+    expect(await refusalOf(rig.service.beginAdd(addInput, "alice"))).toBe("a change of this device waits for approval");
+  });
+
+  test("an enrolled device can be added again: a node that missed it gets it, the others answer already", async () => {
+    const nodes: Record<string, FakeNode> = {
+      one: { signers: { node: "one", authentik: true, devices: [] } },
+      two: { signers: { node: "two", authentik: true, devices: [] } },
+    };
+    const rig = await setup(nodes);
+    const first = await rig.service.beginAdd(addInput, "alice");
+    nodes.two.offline = true;
+    await rig.approve(first);
+    for (let hours = 0; hours <= 24; hours++) await rig.advance(3_600_000);
+    expect(rig.store.change(first.id)?.perNode).toEqual({ one: "applied", two: "expired" });
+    expect(rig.service.devices().map((device) => device.kid)).toEqual([KID]);
+
+    nodes.two.offline = false;
+    nodes.one.apply = { result: "already" };
+    const again = await rig.service.beginAdd(addInput, "alice");
+    await rig.approve(again);
+
+    expect(rig.store.change(again.id)?.perNode).toEqual({ one: "already", two: "applied" });
+    expect(rig.service.devices().map((device) => device.kid)).toEqual([KID]);
   });
 
   test("a restart gives the pending changes to the approval path again", async () => {
@@ -342,14 +423,14 @@ describe("SudoChangeService delivery", () => {
     });
     const change = await rig.service.beginAdd(addInput, "alice");
 
-    expect(await rig.service.approve(change.id, TICKET)).toEqual({ ok: true });
+    expect(await rig.approve(change)).toEqual({ ok: true });
     expect(rig.applies().map((call) => [call.host, call.json])).toEqual([
-      ["local", { ticket: TICKET }],
-      ["kir", { ticket: TICKET }],
+      ["local", { ticket: ticketFor(change) }],
+      ["kir", { ticket: ticketFor(change) }],
     ]);
     expect(rig.store.change(change.id)).toMatchObject({
       state: "approved",
-      ticket: TICKET,
+      ticket: ticketFor(change),
       perNode: { local: "applied", kir: "already" },
     });
     expect(rig.service.devices()).toEqual([
@@ -366,7 +447,7 @@ describe("SudoChangeService delivery", () => {
     const rig = await setup(nodes);
     const change = await rig.service.beginAdd(addInput, "alice");
     nodes.pi.offline = true;
-    await rig.service.approve(change.id, TICKET);
+    await rig.approve(change);
 
     expect(rig.store.change(change.id)?.perNode).toEqual({ local: "applied", pi: "waiting" });
 
@@ -382,7 +463,7 @@ describe("SudoChangeService delivery", () => {
     const rig = await setup(nodes);
     const change = await rig.service.beginAdd(addInput, "alice");
     nodes.pi.offline = true;
-    await rig.service.approve(change.id, TICKET);
+    await rig.approve(change);
     nodes.pi.offline = false;
     await rig.advance(60_000);
 
@@ -394,9 +475,9 @@ describe("SudoChangeService delivery", () => {
     const rig = await setup(nodes);
     const change = await rig.service.beginAdd(addInput, "alice");
     nodes.pi.offline = true;
-    await rig.service.approve(change.id, TICKET);
+    await rig.approve(change);
 
-    for (let minutes = 0; minutes < 24 * 60 + 1; minutes += 60) await rig.advance(3_600_000);
+    for (let hours = 0; hours <= 24; hours++) await rig.advance(3_600_000);
 
     expect(rig.store.change(change.id)?.perNode).toEqual({ pi: "expired" });
     expect(rig.service.devices()).toEqual([]);
@@ -408,13 +489,32 @@ describe("SudoChangeService delivery", () => {
     expect(rig.applies().length).toBe(before);
   });
 
+  test("a delivery under way at the end of the change is not marked expired, and its late answer counts", async () => {
+    let release = () => {};
+
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] }, hold } });
+    const change = await rig.service.beginAdd(addInput, "alice");
+    await rig.approve(change);
+    for (let hours = 0; hours <= 24; hours++) await rig.advance(3_600_000);
+    expect(rig.store.change(change.id)?.perNode).toEqual({ pi: "waiting" });
+
+    release();
+    await rig.flush();
+
+    expect(rig.store.change(change.id)?.perNode).toEqual({ pi: "applied" });
+    expect(rig.service.devices().map((device) => device.kid)).toEqual([KID]);
+  });
+
   test("a refusal is recorded and not retried", async () => {
     const nodes: Record<string, FakeNode> = {
       pi: { signers: { node: "pi", authentik: true, devices: [] }, apply: { error: "ticket expired" } },
     };
     const rig = await setup(nodes);
     const change = await rig.service.beginAdd(addInput, "alice");
-    await rig.service.approve(change.id, TICKET);
+    await rig.approve(change);
 
     expect(rig.store.change(change.id)?.perNode).toEqual({ pi: { refused: "ticket expired" } });
     expect(rig.service.devices()).toEqual([]);
@@ -433,7 +533,7 @@ describe("SudoChangeService delivery", () => {
       },
     });
     const change = await rig.service.beginAdd(addInput, "alice");
-    await rig.service.approve(change.id, TICKET);
+    await rig.approve(change);
 
     expect(rig.store.change(change.id)?.perNode).toEqual({ pi: { refused: "ticket must be a signed token" } });
   });
@@ -442,12 +542,12 @@ describe("SudoChangeService delivery", () => {
     const nodes: Record<string, FakeNode> = { pi: { signers: { node: "pi", authentik: true, devices: [] } } };
     const rig = await setup(nodes);
     const add = await rig.service.beginAdd(addInput, "alice");
-    await rig.service.approve(add.id, TICKET);
+    await rig.approve(add);
     const removal = await rig.service.beginRemove(KID, "alice");
     nodes.pi.offline = true;
 
     expect(removal).toMatchObject({ op: "device-remove", device: { kid: KID }, nodes: ["pi"] });
-    await rig.service.approve(removal.id, "ddd.eee.fff");
+    await rig.approve(removal);
     expect(rig.service.devices()).toEqual([]);
     expect(rig.store.change(removal.id)?.perNode).toEqual({ pi: "waiting" });
   });
@@ -468,7 +568,7 @@ describe("SudoChangeService approval", () => {
     expect(rig.store.change(change.id)?.state).toBe("denied");
     expect(rig.ended).toEqual([change.id]);
     expect(rig.service.pending()).toEqual([]);
-    expect(await rig.service.approve(change.id, TICKET)).toEqual({ ok: false, error: "unknown or finished change" });
+    expect(await rig.approve(change)).toEqual({ ok: false, error: "unknown or finished change" });
     expect(await rig.service.deny(change.id, "alice")).toBe(false);
     expect(rig.applies()).toEqual([]);
   });
@@ -476,13 +576,13 @@ describe("SudoChangeService approval", () => {
   test("a second approval of a finished change is refused", async () => {
     const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
     const change = await rig.service.beginAdd(addInput, "alice");
-    await rig.service.approve(change.id, TICKET);
+    await rig.approve(change);
 
-    expect(await rig.service.approve(change.id, "ggg.hhh.iii")).toEqual({
+    expect(await rig.approve(change, ticketFor(change, "b3RoZXI"))).toEqual({
       ok: false,
       error: "unknown or finished change",
     });
-    expect(rig.store.change(change.id)?.ticket).toBe(TICKET);
+    expect(rig.store.change(change.id)?.ticket).toBe(ticketFor(change));
     expect(rig.applies()).toHaveLength(1);
   });
 
@@ -497,6 +597,45 @@ describe("SudoChangeService approval", () => {
     expect(rig.store.change(change.id)?.state).toBe("pending");
   });
 
+  test("a ticket for another change is refused and changes nothing", async () => {
+    const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
+    const add = await rig.service.beginAdd(addInput, "alice");
+    await rig.approve(add);
+    const removal = await rig.service.beginRemove(KID, "alice");
+    const noNonce = `eyJhbGciOiJFUzI1NiJ9.${Buffer.from("{}").toString("base64url")}.c2ln`;
+    const notJson = "eyJhbGciOiJFUzI1NiJ9.bm90IGpzb24.c2ln";
+
+    for (const ticket of [ticketFor(add), noNonce, notJson]) {
+      expect(await rig.approve(removal, ticket)).toEqual({ ok: false, error: "the ticket is not for this change" });
+    }
+
+    expect(rig.store.change(removal.id)).toMatchObject({ state: "pending", perNode: { pi: "waiting" } });
+    expect(rig.store.change(removal.id)?.ticket).toBeUndefined();
+    expect(rig.service.devices().map((device) => device.kid)).toEqual([KID]);
+    expect(rig.ended).toEqual([add.id]);
+    expect(rig.applies()).toHaveLength(1);
+  });
+
+  test("an approval entry that ended without an approval ends the change, so a new one can begin", async () => {
+    const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
+    const change = await rig.service.beginAdd(addInput, "alice");
+    await rig.service.approvalEnded(change.id, "the sign-in failed");
+
+    expect(rig.store.change(change.id)).toMatchObject({ state: "denied", reason: "the sign-in failed" });
+    expect(rig.ended).toEqual([]);
+    expect(await rig.approve(change)).toEqual({ ok: false, error: "unknown or finished change" });
+    expect((await rig.service.beginAdd(addInput, "alice")).state).toBe("pending");
+  });
+
+  test("the end of an approval entry does not touch a change that is no longer pending", async () => {
+    const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
+    const change = await rig.service.beginAdd(addInput, "alice");
+    await rig.approve(change);
+    await rig.service.approvalEnded(change.id, "the hub restarted");
+
+    expect(rig.store.change(change.id)?.state).toBe("approved");
+  });
+
   test("a pending change expires at its end", async () => {
     const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
     const change = await rig.service.beginAdd(addInput, "alice");
@@ -504,7 +643,7 @@ describe("SudoChangeService approval", () => {
 
     expect(rig.store.change(change.id)?.state).toBe("expired");
     expect(rig.ended).toEqual([change.id]);
-    expect(await rig.service.approve(change.id, TICKET)).toEqual({ ok: false, error: "unknown or finished change" });
+    expect(await rig.approve(change)).toEqual({ ok: false, error: "unknown or finished change" });
   });
 
   test("a change can still be approved just before its end", async () => {
@@ -512,7 +651,7 @@ describe("SudoChangeService approval", () => {
     const change = await rig.service.beginAdd(addInput, "alice");
     await rig.advance(DAY_MS - 1);
 
-    expect(await rig.service.approve(change.id, TICKET)).toEqual({ ok: true });
+    expect(await rig.approve(change)).toEqual({ ok: true });
   });
 });
 
@@ -520,7 +659,7 @@ describe("SudoChangeService store and stop", () => {
   test("the store holds no field named like a secret", async () => {
     const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
     const change = await rig.service.beginAdd(addInput, "alice");
-    await rig.service.approve(change.id, TICKET);
+    await rig.approve(change);
     const keys: string[] = [];
 
     const walk = (value: unknown): void => {

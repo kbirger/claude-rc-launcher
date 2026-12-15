@@ -6,6 +6,15 @@ export interface SignerSummary {
   authentik: boolean;
   devices: number;
   node: string;
+  /** When the host last gave this answer, in milliseconds. */
+  seenAt: number;
+}
+
+export interface SignerCacheDeps {
+  client: (hostId: string) => HostClient | undefined;
+  /** Keeps the summaries of the hosts with sudo, so that a restart still knows a node that is offline. Never rejects. */
+  save: (summaries: Record<string, SignerSummary>) => Promise<void>;
+  now: () => number;
 }
 
 /** `GET /api/sudo/signers` of a node. The answer has the node name, authentik and the devices. */
@@ -13,24 +22,30 @@ const SIGNERS_PATH = "/api/sudo/signers";
 const SIGNERS_TIMEOUT_MS = 10_000;
 
 /** Reads the summary of an answer, or undefined when the shape is wrong. */
-function summaryOf(body: unknown): SignerSummary | undefined {
+function summaryOf(body: unknown, seenAt: number): SignerSummary | undefined {
   if (!isObject(body)) return undefined;
   const { node, authentik, devices } = body;
   if (typeof node !== "string" || node === "" || typeof authentik !== "boolean" || !Array.isArray(devices))
     return undefined;
 
-  return { authentik, devices: devices.length, node };
+  return { authentik, devices: devices.length, node, seenAt };
 }
 
 /**
  * The signers of each host, as its node last reported them. `null`: the node answered that it has no sudo (404). A
- * host that did not answer keeps what it had, or has no entry. The hub never decides trust from this: it only picks the
- * nodes of a change and the approval paths to offer.
+ * host that does not answer keeps its last summary, also over a restart of the hub (decision 10: a node with sudo gets
+ * every change, and an offline node gets it when it comes back). The hub never decides trust from this: it only picks
+ * the nodes of a change and the approval paths to offer.
  */
 export class SignerCache {
   private readonly entries = new Map<string, SignerSummary | null>();
 
-  constructor(private readonly client: (hostId: string) => HostClient | undefined) {}
+  constructor(private readonly deps: SignerCacheDeps) {}
+
+  /** The summaries of the last run, read from the store at start. */
+  restore(summaries: Record<string, SignerSummary>): void {
+    for (const [hostId, summary] of Object.entries(summaries)) this.entries.set(hostId, { ...summary });
+  }
 
   /** Asks every host again. It never rejects. */
   async refresh(hostIds: string[]): Promise<void> {
@@ -39,21 +54,22 @@ export class SignerCache {
 
   /** Asks one host. It never rejects. */
   async refreshHost(hostId: string): Promise<void> {
-    const node = this.client(hostId);
+    const node = this.deps.client(hostId);
     if (!node) return;
+    let entry: SignerSummary | null | undefined;
 
     try {
       const reply = await node.call("GET", SIGNERS_PATH, { timeoutMs: SIGNERS_TIMEOUT_MS });
-      if (reply.status === 404) this.entries.set(hostId, null);
-      const summary = reply.status === 200 ? summaryOf(reply.body) : undefined;
-      if (summary) this.entries.set(hostId, summary);
+      entry = reply.status === 404 ? null : summaryOf(reply.status === 200 ? reply.body : undefined, this.deps.now());
     } catch {
       // Unreachable: the host keeps what it had.
     }
+
+    if (entry !== undefined) await this.set(hostId, entry);
   }
 
-  forget(hostId: string): void {
-    this.entries.delete(hostId);
+  async forget(hostId: string): Promise<void> {
+    if (this.entries.delete(hostId)) await this.deps.save(this.withSudo());
   }
 
   /** Each host that answered: its summary, or null when it has no sudo. */
@@ -64,5 +80,14 @@ export class SignerCache {
   /** The hosts with sudo and their node names. */
   sudoHosts(): { hostId: string; node: string }[] {
     return [...this.entries].flatMap(([hostId, summary]) => (summary ? [{ hostId, node: summary.node }] : []));
+  }
+
+  private async set(hostId: string, entry: SignerSummary | null): Promise<void> {
+    this.entries.set(hostId, entry);
+    await this.deps.save(this.withSudo());
+  }
+
+  private withSudo(): Record<string, SignerSummary> {
+    return Object.fromEntries([...this.entries].flatMap(([hostId, summary]) => (summary ? [[hostId, summary]] : [])));
   }
 }

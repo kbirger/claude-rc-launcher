@@ -3,6 +3,7 @@ import path from "node:path";
 import { writeAtomic } from "../../shared/atomicwrite";
 import { HostPlatform } from "../../shared/HostPlatform";
 import type { AddedDevice, ChangeOp, DeviceKey, RemovedDevice } from "./change";
+import type { SignerSummary } from "./SignerCache";
 
 /** A device that the hub knows as enrolled. Only public values: the key is the public key. */
 export interface EnrolledDevice {
@@ -41,6 +42,8 @@ export interface ChangeRecord {
   /** The admin who began the change. */
   by: string;
   state: ChangeState;
+  /** Why a change ended without its approval, for example a failed sign-in. */
+  reason?: string;
   ticket?: string;
   perNode: Record<string, NodeChangeState>;
 }
@@ -48,6 +51,8 @@ export interface ChangeRecord {
 interface StoreFile {
   devices: EnrolledDevice[];
   changes: ChangeRecord[];
+  /** The last signers that each host with sudo reported, so that a node offline at a restart still gets changes. */
+  signers: Record<string, SignerSummary>;
 }
 
 const FILE_NAME = "devices.json";
@@ -61,7 +66,7 @@ function parseFile(text: string, file: string): StoreFile {
     const parsed = JSON.parse(text) as Partial<StoreFile>;
     if (!Array.isArray(parsed.devices) || !Array.isArray(parsed.changes)) throw new Error("devices or changes missing");
 
-    return { devices: parsed.devices, changes: parsed.changes };
+    return { devices: parsed.devices, changes: parsed.changes, signers: parsed.signers ?? {} };
   } catch (error) {
     throw new Error(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
@@ -73,7 +78,7 @@ function parseFile(text: string, file: string): StoreFile {
  * after the other. After a failed load the store writes nothing, so that it never replaces a file it could not read.
  */
 export class SudoDeviceStore {
-  private data: StoreFile = { devices: [], changes: [] };
+  private data: StoreFile = { devices: [], changes: [], signers: {} };
   private loaded = false;
   private chain: Promise<unknown> = Promise.resolve();
 
@@ -128,6 +133,18 @@ export class SudoDeviceStore {
   /** Adds a device, or replaces the device with the same kid. */
   saveDevice(device: EnrolledDevice): Promise<void> {
     this.data.devices = [...this.data.devices.filter((entry) => entry.kid !== device.kid), copy(device)];
+
+    return this.persist();
+  }
+
+  /** The last signers of each host with sudo. */
+  signers(): Record<string, SignerSummary> {
+    return copy(this.data.signers);
+  }
+
+  /** Replaces the last signers of the hosts with sudo. */
+  saveSigners(signers: Record<string, SignerSummary>): Promise<void> {
+    this.data.signers = copy(signers);
 
     return this.persist();
   }

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { HostClient, HubBus } from "../../hosts";
 import { logToken } from "../../roles";
+import { isObject } from "../../shared/requests";
 import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
 import {
@@ -41,13 +42,14 @@ export interface ChangeApproval {
 export interface SudoChangeDeps {
   store: Pick<
     SudoDeviceStore,
-    "load" | "devices" | "changes" | "change" | "saveChange" | "saveDevice" | "removeDevice"
+    "load" | "devices" | "changes" | "change" | "saveChange" | "saveDevice" | "removeDevice" | "signers" | "saveSigners"
   >;
   /** The client of a host: the in-process one for `local`. `undefined` when the host is not known. */
   client: (hostId: string) => HostClient | undefined;
   /** Every host id of the hub, `local` included. */
   hostIds: () => string[];
-  approvals: { addChange(entry: ChangeApproval): void; endChange(id: string): void };
+  /** The authentik path of the approvals. `endChange` ends the entry of a change that ended here, with the reason. */
+  approvals: { addChange(entry: ChangeApproval): void; endChange(id: string, reason: string): void };
   audit: (line: string) => void;
   now?: () => number;
   timers?: Timers;
@@ -72,6 +74,7 @@ export interface AddInput {
 
 export const UNKNOWN_CHANGE = "unknown or finished change";
 const NOT_A_TICKET = "the ticket is not a signed token";
+const NOT_FOR_THIS_CHANGE = "the ticket is not for this change";
 const UNSENDABLE = "the name has a character that cannot be sent";
 /** A ticket is a compact JWS: three base64url parts with dots. The node checks the rest. */
 const TICKET_FORM = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
@@ -101,7 +104,26 @@ function checkText(label: string, value: string): void {
   if (!sendableText(value)) throw new ChangeRefused(UNSENDABLE);
 }
 
+/**
+ * The `nonce` claim of a ticket, read without a check of the signature: the nodes check that. The hub reads it only to
+ * tie a ticket to its change, so that a ticket of another request cannot mark a change approved.
+ */
+function ticketNonce(ticket: string): unknown {
+  try {
+    const payload: unknown = JSON.parse(Buffer.from(ticket.split(".")[1] ?? "", "base64url").toString("utf8"));
+    return isObject(payload) ? payload.nonce : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const isWaiting = (state: NodeChangeState | undefined) => state === "waiting";
+const isTaken = (state: NodeChangeState) => state === "applied" || state === "already";
+
+/** True when an answer of a node replaces its state: a waiting node takes any answer, an expired one a late success. */
+function replaces(current: NodeChangeState | undefined, next: NodeChangeState): boolean {
+  return isWaiting(current) || (current === "expired" && isTaken(next));
+}
 
 function waitingHosts(record: ChangeRecord): string[] {
   return Object.entries(record.perNode).flatMap(([hostId, state]) => (isWaiting(state) ? [hostId] : []));
@@ -123,9 +145,13 @@ export class SudoChangeService {
   private stopped = true;
 
   constructor(private readonly deps: SudoChangeDeps) {
-    this.cache = new SignerCache(deps.client);
-    this.delivery = new ChangeDelivery(deps.client);
     this.now = deps.now ?? Date.now;
+    this.cache = new SignerCache({
+      client: deps.client,
+      save: (summaries) => this.saveSigners(summaries),
+      now: this.now,
+    });
+    this.delivery = new ChangeDelivery(deps.client);
     this.timers = deps.timers ?? systemTimers;
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     this.random = deps.random ?? (() => randomBytes(16).toString("base64url"));
@@ -137,6 +163,7 @@ export class SudoChangeService {
 
     try {
       await this.deps.store.load();
+      this.cache.restore(this.deps.store.signers());
       this.registerPending();
     } catch (error) {
       this.note(`store failed=${logToken(String(error))}`);
@@ -161,7 +188,7 @@ export class SudoChangeService {
         });
       }),
       bus.subscribe("host.removed", ({ host }) => {
-        this.cache.forget(host);
+        void this.cache.forget(host);
       }),
     ];
 
@@ -197,15 +224,16 @@ export class SudoChangeService {
     return this.changes().filter((record) => record.state === "pending");
   }
 
-  /** Begins an add of a device on every node with sudo. Throws ChangeRefused. */
+  /**
+   * Begins an add of a device on every node with sudo. Throws ChangeRefused. An enrolled device can be added again: a
+   * node that missed the first add gets it, and a node that has it answers `already`.
+   */
   async beginAdd(input: AddInput, by: string): Promise<ChangeRecord> {
     const createdAt = this.now();
     checkText("name", input.name);
     checkText("approver", input.approver);
     const key = checkedKey(input.key);
-    const kid = deviceId(key);
-    if (this.devices().some((device) => device.kid === kid)) throw new ChangeRefused("the device is already enrolled");
-    const device: AddedDevice = { kid, name: input.name, approver: input.approver, key };
+    const device: AddedDevice = { kid: deviceId(key), name: input.name, approver: input.approver, key };
 
     return this.begin({ op: "device-add", device, createdAt, by });
   }
@@ -219,32 +247,58 @@ export class SudoChangeService {
   }
 
   /**
-   * A signer approved a pending change: the ticket is stored and goes to every node. The hub checks only the form of
-   * the ticket. A finished change, or a second approval, is refused.
+   * A signer approved a pending change: the ticket is stored and goes to every node. The hub checks the form of the
+   * ticket and that its `nonce` is the request of this change; the nodes check the signature. A finished change, a
+   * second approval or a ticket of another request is refused and changes nothing. The delivery runs on its own.
    */
   async approve(id: string, ticket: string): Promise<ApproveResult> {
-    if (ticket.length > MAX_TICKET || !TICKET_FORM.test(ticket)) return { ok: false, error: NOT_A_TICKET };
     const record = this.deps.store.change(id);
-    if (record?.state !== "pending" || this.over(record)) return { ok: false, error: UNKNOWN_CHANGE };
+    const error = this.approvalError(record, ticket);
+    if (error !== undefined || !record) return { ok: false, error: error ?? UNKNOWN_CHANGE };
     // No await between the check and the new state, so that only one approval takes the change.
     const saved = this.deps.store.saveChange({ ...record, state: "approved", ticket });
-    this.deps.approvals.endChange(id);
+    this.deps.approvals.endChange(id, "approved");
     this.note(`change approved id=${logToken(id)} op=${record.op} kid=${logToken(record.device.kid)}`);
     await saved;
     if (record.op === "device-remove") await this.deps.store.removeDevice(record.device.kid);
-    await this.deliver(id);
+    this.deliver(id).catch((error: unknown) => {
+      this.note(`change delivery failed id=${logToken(id)} failed=${logToken(String(error))}`);
+    });
 
     return { ok: true };
   }
 
+  /** Why a ticket cannot approve a change, or undefined when it can. */
+  private approvalError(record: ChangeRecord | undefined, ticket: string): string | undefined {
+    if (ticket.length > MAX_TICKET || !TICKET_FORM.test(ticket)) return NOT_A_TICKET;
+    if (record?.state !== "pending" || this.over(record)) return UNKNOWN_CHANGE;
+
+    return ticketNonce(ticket) === record.nonce ? undefined : NOT_FOR_THIS_CHANGE;
+  }
+
   /** The owner refuses a pending change. False when it is unknown or not pending. */
   async deny(id: string, by: string): Promise<boolean> {
+    const reason = "the owner refused";
+    if (!(await this.endPending(id, reason))) return false;
+    this.deps.approvals.endChange(id, reason);
+    this.note(`change denied id=${logToken(id)} by=${logToken(by)}`);
+
+    return true;
+  }
+
+  /**
+   * The authentik entry of a change ended without an approval, for example after a failed sign-in. The change ends as
+   * denied with that reason (expired when it is over), so that the owner can begin a new change of the device at once.
+   */
+  async approvalEnded(id: string, reason: string): Promise<void> {
+    if (await this.endPending(id, reason)) this.note(`change ended id=${logToken(id)} reason=${logToken(reason)}`);
+  }
+
+  /** Ends a pending change with a reason. False when it is unknown or not pending. */
+  private async endPending(id: string, reason: string): Promise<boolean> {
     const record = this.deps.store.change(id);
     if (record?.state !== "pending") return false;
-    const saved = this.deps.store.saveChange({ ...record, state: "denied" });
-    this.deps.approvals.endChange(id);
-    this.note(`change denied id=${logToken(id)} by=${logToken(by)}`);
-    await saved;
+    await this.deps.store.saveChange({ ...record, state: this.over(record) ? "expired" : "denied", reason });
 
     return true;
   }
@@ -328,12 +382,21 @@ export class SudoChangeService {
 
   private async recordState(id: string, hostId: string, state: NodeChangeState): Promise<void> {
     const record = this.deps.store.change(id);
-    if (!record || !isWaiting(record.perNode[hostId])) return;
+    if (!record || !replaces(record.perNode[hostId], state)) return;
     record.perNode[hostId] = state;
     const saved = this.deps.store.saveChange(record);
     this.note(`change node id=${logToken(id)} host=${logToken(hostId)} state=${logToken(stateText(state))}`);
     await saved;
-    if (record.op === "device-add" && (state === "applied" || state === "already")) await this.enroll(record);
+    if (record.op === "device-add" && isTaken(state)) await this.enroll(record);
+  }
+
+  /** Keeps the signers of the hosts with sudo in the store. A failed write is audited. */
+  private async saveSigners(summaries: Record<string, SignerSummary>): Promise<void> {
+    try {
+      await this.deps.store.saveSigners(summaries);
+    } catch (error) {
+      this.note(`signers write failed=${logToken(String(error))}`);
+    }
   }
 
   /** The device of an add enters the list, unless it is there or a newer removal of it was approved. */
@@ -376,7 +439,7 @@ export class SudoChangeService {
   /** Ends the changes that are over, retries the waiting nodes, then waits for the next turn. */
   private async tick(): Promise<void> {
     try {
-      for (const record of this.changes()) if (this.over(record)) await this.expire(record);
+      for (const record of this.changes()) if (this.over(record)) await this.expire(record.id);
       await Promise.all(this.changes().map((record) => this.deliver(record.id)));
     } catch (error) {
       this.note(`retry failed=${logToken(String(error))}`);
@@ -385,19 +448,25 @@ export class SudoChangeService {
     }
   }
 
-  /** A pending change ends as expired. An approved one marks each node that still waits as expired. */
-  private async expire(record: ChangeRecord): Promise<void> {
-    if (record.state === "pending") {
-      const saved = this.deps.store.saveChange({ ...record, state: "expired" });
-      this.deps.approvals.endChange(record.id);
-      this.note(`change expired id=${logToken(record.id)}`);
-      await saved;
+  /**
+   * A pending change ends as expired. An approved one marks each node that still waits as expired, except a node whose
+   * delivery is under way: its answer comes first, and the next turn marks it if it still waits.
+   */
+  private async expire(id: string): Promise<void> {
+    const reason = "the change expired";
+
+    if (await this.endPending(id, reason)) {
+      this.deps.approvals.endChange(id, reason);
+      this.note(`change expired id=${logToken(id)}`);
       return;
     }
 
-    const waiting = record.state === "approved" ? waitingHosts(record) : [];
-    if (waiting.length === 0) return;
-    for (const hostId of waiting) record.perNode[hostId] = "expired";
+    // Read again: an answer may have come in since the list of this turn was made.
+    const record = this.deps.store.change(id);
+    const waiting = record?.state === "approved" ? waitingHosts(record) : [];
+    const idle = waiting.filter((hostId) => !this.inFlight.has(`${id} ${hostId}`));
+    if (!record || idle.length === 0) return;
+    for (const hostId of idle) record.perNode[hostId] = "expired";
     await this.deps.store.saveChange(record);
   }
 

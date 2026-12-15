@@ -33,6 +33,7 @@ function setup(
 ) {
   let now = NOW;
   const approvedChanges: { id: string; ticket: string }[] = [];
+  const endedChanges: { id: string; reason: string }[] = [];
   const calls: Call[] = [];
   const pushes: PushMessage[] = [];
   const audit: string[] = [];
@@ -84,6 +85,7 @@ function setup(
       approvedChanges.push({ id, ticket });
       return Promise.resolve(options.changeResult ?? { ok: true });
     },
+    onChangeEnded: (id, reason) => void endedChanges.push({ id, reason }),
     push: (message) => {
       pushes.push(message);
     },
@@ -129,7 +131,7 @@ function setup(
 
   const rejects = () => calls.filter((call) => call.path.endsWith("/reject"));
 
-  return { service, calls, pushes, audit, advance, flush, request, rejects, exchanges, approvedChanges };
+  return { service, calls, pushes, audit, advance, flush, request, rejects, exchanges, approvedChanges, endedChanges };
 }
 
 describe("SudoService request", () => {
@@ -500,6 +502,8 @@ describe("SudoService device changes", () => {
     expect(rig.approvedChanges).toEqual([{ id: "c1", ticket: "ID-TOKEN" }]);
     expect(rig.calls).toEqual([]);
     expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.endedChanges).toEqual([]);
+    expect(rig.audit.at(-1)).toContain("reason=approved");
   });
 
   test("a refusal of the change service is the answer of the callback", async () => {
@@ -512,6 +516,18 @@ describe("SudoService device changes", () => {
     expect(rig.calls).toEqual([]);
   });
 
+  test("a failed sign-in ends the change in the change service, with no call to a node", async () => {
+    const rig = await withChange({ exchange: () => Promise.reject(new Error("bad code")) });
+
+    expect(await rig.service.callback(new URL(`${REDIRECT}?state=c1&code=c`))).toEqual({
+      ok: false,
+      error: "the sign-in failed",
+    });
+    expect(rig.endedChanges).toEqual([{ id: "c1", reason: "the sign-in failed" }]);
+    expect(rig.approvedChanges).toEqual([]);
+    expect(rig.calls).toEqual([]);
+  });
+
   test("a change entry lives until the end of the change, not for the 10 minutes of a request", async () => {
     const rig = await withChange();
     await rig.advance(3_600_000);
@@ -519,26 +535,30 @@ describe("SudoService device changes", () => {
 
     await rig.advance(86_400_000);
     expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.endedChanges).toEqual([{ id: "c1", reason: "the change expired" }]);
     expect(rig.calls).toEqual([]);
   });
 
-  test("a node going offline or away does not end a change, and endChange does", async () => {
+  test("a node going offline or away does not end a change, and endChange does with its reason", async () => {
     const rig = await withChange();
     rig.service.onNodeOffline("");
     rig.service.onNodeOffline("n1");
     expect(rig.service.link("c1")).toBeDefined();
 
-    rig.service.endChange("c1");
+    rig.service.endChange("c1", "the owner refused");
     expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.audit.at(-1)).toContain('reason="the owner refused"');
+    expect(rig.endedChanges).toEqual([]);
   });
 
-  test("stop ends a change entry without a call to a node", async () => {
+  test("stop ends a change entry without a call to a node, and the change stays pending", async () => {
     const rig = await withChange();
     rig.service.stop();
     await rig.flush();
 
     expect(rig.service.link("c1")).toBeUndefined();
     expect(rig.calls).toEqual([]);
+    expect(rig.endedChanges).toEqual([]);
   });
 
   test("without authentik a change gets no entry", async () => {

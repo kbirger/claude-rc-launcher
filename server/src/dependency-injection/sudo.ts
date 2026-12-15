@@ -55,7 +55,7 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
   const local = localSsh.sudo ? localHostClient(sudoLocalRouter(localSsh.sudo, onError)) : undefined;
   const client = (hostId: string) => sshHostClient(hostId, local, (id) => hosts.get(id)?.client);
 
-  // The two services know each other only through these two closures: a change waits for authentik's page in the
+  // The two services know each other only through these closures: a change waits for authentik's page in the
   // sudo service, and the sudo service gives the ID token of a change back to the change service.
   const changes: SudoChangeService = new SudoChangeService({
     store: new SudoDeviceStore(path.join(cfg.stateDir, "sudo")),
@@ -65,8 +65,8 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
       addChange: (entry) => {
         service.addChange(entry);
       },
-      endChange: (id) => {
-        service.endChange(id);
+      endChange: (id, reason) => {
+        service.endChange(id, reason);
       },
     },
     audit,
@@ -77,6 +77,9 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
     names: sudoNames(cfg, hosts, lister),
     push: (message) => push.send(message),
     approveChange: (id, ticket) => changes.approve(id, ticket),
+    onChangeEnded: (id, reason) => {
+      void changes.approvalEnded(id, reason);
+    },
     audit,
   });
 

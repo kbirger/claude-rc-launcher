@@ -52,6 +52,11 @@ export interface SudoServiceDeps {
   push: (message: PushMessage) => unknown;
   /** Takes the ID token of an approved device change (`SudoChangeService.approve`). Missing: no change is approved. */
   approveChange?: (id: string, ticket: string) => Promise<CallbackResult>;
+  /**
+   * A change entry ended here without an approval (a failed sign-in, no link, its expiry): the change service ends the
+   * change with the reason (`SudoChangeService.approvalEnded`).
+   */
+  onChangeEnded?: (id: string, reason: string) => void;
   audit: (line: string) => void;
   now?: () => number;
   timers?: Timers;
@@ -117,9 +122,14 @@ function isRequestOf(entry: SudoEntry, hostId: string): boolean {
   return !entry.change && entry.pending.nodeId === hostId;
 }
 
-/** True when the end of an entry tells its node. A device change has no node that waits for an answer. */
-function needsReject(entry: SudoEntry, options: { reject?: boolean }): boolean {
-  return options.reject !== false && !entry.change;
+/**
+ * How an entry ends. `reject: false`: the node already knows, so it gets no reject. `quiet`: the change service already
+ * knows that a change entry ended, so it is not told.
+ */
+interface EndOptions {
+  reject?: boolean;
+  by?: string;
+  quiet?: boolean;
 }
 
 /** The name of an error, for an audit line. The message stays out of the line. */
@@ -227,10 +237,10 @@ export class SudoService {
     });
   }
 
-  /** A device change was approved, refused or expired in the change service: its entry ends. */
-  endChange(id: string): void {
+  /** A device change was approved, refused or expired in the change service: its entry ends with that reason. */
+  endChange(id: string, reason = "the change ended"): void {
     const entry = this.pending.get(id);
-    if (entry?.change) void this.end(entry, "the change ended");
+    if (entry?.change) void this.end(entry, reason, { quiet: true });
   }
 
   /** Takes the `sudo.` events of the nodes and the end of a node from the hub bus. The result ends the subscriptions. */
@@ -291,7 +301,8 @@ export class SudoService {
   private async giveChangeTicket(entry: SudoEntry, token: string): Promise<CallbackResult> {
     const approve = this.deps.approveChange;
     const result: CallbackResult = approve ? await approve(entry.pending.id, token) : { ok: false, error: NOT_SET_UP };
-    await this.end(entry, result.ok ? "approved" : result.error);
+    // The change service ends the entry itself on an approval. A refusal ends the change there too.
+    await (result.ok ? this.end(entry, "approved", { quiet: true }) : this.end(entry, result.error));
 
     return result;
   }
@@ -353,7 +364,8 @@ export class SudoService {
 
   /** The hub stops: every entry is rejected, so that no session waits for a hub that is gone. */
   stop(): void {
-    this.endWhere(() => true, "the hub restarted");
+    // A device change stays pending in its store: the next start gives it to this service again.
+    this.endWhere(() => true, "the hub restarted", { quiet: true });
   }
 
   private async onRequest(hostId: string, data: unknown): Promise<void> {
@@ -477,15 +489,16 @@ export class SudoService {
     }
   }
 
-  private endWhere(test: (entry: SudoEntry) => boolean, reason: string): void {
-    for (const entry of this.pending.where(test)) void this.end(entry, reason);
+  private endWhere(test: (entry: SudoEntry) => boolean, reason: string, options: EndOptions = {}): void {
+    for (const entry of this.pending.where(test)) void this.end(entry, reason, options);
   }
 
   /**
    * Ends an entry: it leaves the store at once, the node gets the reason (unless it already knows), the push closes
-   * and one audit line is written. The calls to the node and the push never throw.
+   * and one audit line is written. A device change has no node: the change service gets the reason instead (unless it
+   * already knows). The calls to the node and the push never throw.
    */
-  private async end(entry: SudoEntry, reason: string, options: { reject?: boolean; by?: string } = {}): Promise<void> {
+  private async end(entry: SudoEntry, reason: string, options: EndOptions = {}): Promise<void> {
     const { pending } = entry;
     if (!this.pending.remove(pending.id)) return;
     this.timers.clearTimeout(entry.timer);
@@ -494,7 +507,20 @@ export class SudoService {
       `end id=${logToken(pending.id)} node=${logToken(pending.nodeId)} instance=${logToken(pending.instanceId)} reason=${logToken(reason)}${by}`,
     );
     if (entry.pushed) this.send(sudoCloseMessage(pending));
-    if (!needsReject(entry, options)) return;
+    await (entry.change ? this.tellChangeService(entry, reason, options) : this.tellNode(entry, reason, options));
+  }
+
+  /** The change service learns that a change entry ended, unless it ended the entry itself. */
+  private tellChangeService(entry: SudoEntry, reason: string, options: EndOptions): Promise<void> {
+    if (!options.quiet) this.deps.onChangeEnded?.(entry.pending.id, reason);
+
+    return Promise.resolve();
+  }
+
+  /** The node gets the reason of the end, unless it already knows. */
+  private async tellNode(entry: SudoEntry, reason: string, options: EndOptions): Promise<void> {
+    const { pending } = entry;
+    if (options.reject === false) return;
     const result = await this.post(pending, "reject", { reason });
     if (result === "failed") this.note(`reject failed id=${logToken(pending.id)} node=${logToken(pending.nodeId)}`);
   }
