@@ -24,7 +24,7 @@ import type { Sealed } from "./wrap";
 
 // The vault store of SSH delegation (`<state_dir>/ssh/vault.json`, mode 600). The hub has one X25519 vault key pair.
 // Each target key (main and provisioner) is sealed to the vault public key, so a new key needs no unlock. Each unlock
-// slot (a passkey with PRF, or the one passphrase) holds its own copy of the vault private key, sealed under the wrap
+// slot (a passkey with PRF, the one passphrase, or a phone app's device secret) holds its own copy of the vault private key, sealed under the wrap
 // key of the slot's secret and the slot's own salt. The recovery code opens one more copy. The open vault private key
 // lives only inside one call and is zeroed before the call returns. The design is in
 // `docs/superpowers/specs/2026-12-12-multiple-ssh-unlocks-design.md`.
@@ -43,7 +43,11 @@ const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64ur
 const unb64 = (text: string): Buffer => Buffer.from(text, "base64url");
 const slotAad = (id: string): string => `vault:${id}`;
 
-export type UnlockSlotType = "prf" | "passphrase";
+/** `device` is a phone app that holds a random 32 byte secret in its key store. */
+export type UnlockSlotType = "prf" | "passphrase" | "device";
+
+/** The length of the secret of a `device` slot. */
+export const DEVICE_SECRET_LEN = 32;
 
 /** One unlock slot of the file. */
 export interface UnlockSlot {
@@ -125,7 +129,8 @@ function isSealed(value: unknown): value is Sealed {
 
 function hasSlotFields(value: Record<string, unknown>): boolean {
   const { id, type, name, salt, wrapped, addedAt } = value;
-  const typed = type === "passphrase" || (type === "prf" && typeof value.credentialId === "string");
+  const typed =
+    type === "passphrase" || type === "device" || (type === "prf" && typeof value.credentialId === "string");
   return typed && [id, name, salt, addedAt].every((field) => typeof field === "string") && isSealed(wrapped);
 }
 
@@ -146,7 +151,7 @@ function readSlot(value: unknown): UnlockSlot | undefined {
   };
 }
 
-const KNOWN_TYPES: readonly unknown[] = ["prf", "passphrase"] satisfies UnlockSlotType[];
+const KNOWN_TYPES: readonly unknown[] = ["prf", "passphrase", "device"] satisfies UnlockSlotType[];
 
 /** A slot whose type is text that this release does not know. A damaged slot of a known type is dropped instead. */
 function readOther(value: unknown): OtherSlot | undefined {
@@ -182,18 +187,32 @@ function parse(parsed: Record<string, unknown>): State {
   return { vaultPublicKey, vaultRecovery, recoveryPublicKey, slots, others, keys: readKeys(parsed.keys) };
 }
 
-/** The slot that an unlock names: the passphrase slot, or the passkey slot of the credential. */
-function findSlot(slots: UnlockSlot[], unlock: UnlockSecret): UnlockSlot {
+/** The passkey slot of the credential. An old client sends no credential id: with one passkey slot, that slot is meant. */
+function findPasskey(slots: UnlockSlot[], credentialId: string | undefined): UnlockSlot | undefined {
   const passkeys = slots.filter((slot) => slot.type === "prf");
+  if (credentialId === undefined && passkeys.length === 1) return passkeys[0];
+  return passkeys.find((slot) => slot.credentialId === credentialId);
+}
+
+/** The slot that an unlock names: the passphrase slot, the device slot of the id, or the passkey slot of the credential. */
+function findSlot(slots: UnlockSlot[], unlock: UnlockSecret): UnlockSlot {
   const found =
     unlock.method === "passphrase"
       ? slots.find((slot) => slot.type === "passphrase")
-      : // An old client sends no credential id. With one passkey slot, that slot is meant.
-        unlock.credentialId === undefined && passkeys.length === 1
-        ? passkeys[0]
-        : passkeys.find((slot) => slot.credentialId === unlock.credentialId);
+      : unlock.method === "device"
+        ? slots.find((slot) => slot.type === "device" && slot.id === unlock.slotId)
+        : findPasskey(slots, unlock.credentialId);
   if (!found) throw new KeyError("no-slot", "no unlock slot matches this unlock");
   return found;
+}
+
+/** A passkey needs its credential id, the other types have none, and a device secret has exactly 32 bytes. */
+function checkSlotInput(type: UnlockSlotType, input: NewSlot): void {
+  if (type === "prf" && !input.credentialId) throw new KeyError("slot-refused", "a passkey needs a credential id");
+  if (type !== "prf" && input.credentialId !== undefined)
+    throw new KeyError("slot-refused", "only a passkey has a credential id");
+  if (type === "device" && input.secret.length !== DEVICE_SECRET_LEN)
+    throw new KeyError("slot-refused", "a device secret has 32 bytes");
 }
 
 function checkName(name: string): string {
@@ -566,10 +585,7 @@ export class SshVaultStore {
   /** A slot of a pending id, with a copy of the vault private key sealed under the slot's secret. */
   private async makeSlot(input: NewSlot, privateKey: Uint8Array, slots: UnlockSlot[], others = 0): Promise<UnlockSlot> {
     const pending = this.pendingSlot(input.id);
-    if (pending.type === "prf" && !input.credentialId)
-      throw new KeyError("slot-refused", "a passkey needs a credential id");
-    if (pending.type === "passphrase" && input.credentialId !== undefined)
-      throw new KeyError("slot-refused", "a passphrase has no credential id");
+    checkSlotInput(pending.type, input);
     const wrapKey = await deriveWrapKey(pending.type, input.secret, unb64(pending.salt));
 
     try {

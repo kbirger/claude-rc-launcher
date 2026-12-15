@@ -4,19 +4,19 @@ import { isObject } from "../../shared/requests";
 import type { SeedProof } from "../hub/SshKeyStore";
 import type { NewSlot, UnlockSlotType } from "../hub/SshVaultStore";
 import { isStoreKey } from "../hub/storekeys";
-import { B64URL_RE, MAX_SECRET_CHARS, recoveryCode } from "./hubrequests";
+import { B64URL_RE, MAX_SECRET_CHARS, MAX_SLOT_ID, recoveryCode } from "./hubrequests";
 import type { UnlockParser } from "./UnlockParser";
 
 // The parsers of the bodies of the unlock slot routes. Every secret goes through `UnlockParser.secret`, so it is
 // zeroed when the request ends.
 
-const MAX_SLOT_ID = 40;
 const MAX_KEYS = 400;
 
 /** The body of `POST /unlock/slots/begin`: `{ type, name }`. */
 export function parseSlotBegin(body: Record<string, unknown>): { type: UnlockSlotType; name: string } {
   const { type, name } = body;
-  if (type !== "prf" && type !== "passphrase") throw new HttpError(400, "type must be prf or passphrase");
+  if (type !== "prf" && type !== "passphrase" && type !== "device")
+    throw new HttpError(400, "type must be prf, passphrase or device");
   if (typeof name !== "string") throw new HttpError(400, "name is required");
   return { type, name };
 }

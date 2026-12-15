@@ -2,14 +2,14 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
-import type { SshStatus } from "./api";
+import type { SshStatus, UnlockSlotType } from "./api";
 import UnlockMethodsHarness from "./UnlockMethodsHarness.svelte";
 
 const prf = vi.hoisted(() => ({ registerPasskey: vi.fn(), unlockWithPasskey: vi.fn(), unlockWithAnyPasskey: vi.fn() }));
 vi.mock("./prf", async (importActual) => ({ ...(await importActual<typeof import("./prf")>()), ...prf }));
 
 type Call = { method: string; url: string; body: unknown };
-const slot = (id: string, type: "prf" | "passphrase", name: string, credentialId?: string) => ({
+const slot = (id: string, type: UnlockSlotType, name: string, credentialId?: string) => ({
   id,
   type,
   name,
@@ -93,6 +93,15 @@ test("each slot has a row, with a passkey check for a passkey, and the last slot
   expect(button("Check my passkey")).toBeDefined();
   expect(button("Remove iPhone")!.disabled).toBe(true);
   expect(button("Add passphrase")).toBeDefined();
+});
+
+test("a phone app slot is listed as a phone app, with no passkey check", () => {
+  show(status([PHONE, slot("d1", "device", "Pixel app")]));
+  const row = document.querySelector('[data-slot-row="d1"]');
+  expect(row?.textContent).toContain("Pixel app");
+  expect(row?.textContent).toContain("Phone app");
+  expect(row?.textContent).not.toContain("Passphrase");
+  expect(row?.textContent).not.toContain("Check my passkey");
 });
 
 test("a new passkey takes a tap to make it and a tap with an existing passkey to add it", async () => {

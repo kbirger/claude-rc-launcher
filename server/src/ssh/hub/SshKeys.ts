@@ -47,10 +47,16 @@ export class SshKeys {
     return this.vault.isSetUp() || this.legacy.isSetUp();
   }
 
-  /** The unlock method of version 1, or the type of the first slot. For an older client. */
-  method(): UnlockSlotType | undefined {
+  /**
+   * The unlock method of version 1, or the type of the first slot that is not a phone app. For an older client, which
+   * knows only a passkey and a passphrase.
+   */
+  method(): Exclude<UnlockSlotType, "device"> | undefined {
     if (this.version() === 1) return this.legacy.method();
-    return this.vault.slots()[0]?.type;
+    return this.vault
+      .slots()
+      .map((slot) => slot.type)
+      .find((type): type is Exclude<UnlockSlotType, "device"> => type !== "device");
   }
 
   /** The passkey of version 1, or of the first passkey slot. For an older client. */

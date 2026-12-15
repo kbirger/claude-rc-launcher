@@ -3,6 +3,7 @@ import { TargetError } from "../TargetStore";
 import type { GrantStore } from "./GrantStore";
 import type { SshKeys } from "./SshKeys";
 import type { SeedProof, UnlockSecret } from "./SshKeyStore";
+import { DEVICE_SECRET_LEN } from "./SshVaultStore";
 import type { NewSlot, UnlockSlotInfo, UnlockSlotType } from "./SshVaultStore";
 import { newRecovery } from "./wrap";
 
@@ -16,8 +17,13 @@ export interface SshUnlockServiceDeps {
   audit: (line: string) => void;
 }
 
-/** A passphrase that is set needs at least MIN_PASSPHRASE characters. The text is never echoed. */
-export function needLongPassphrase(type: UnlockSlotType, secret: Uint8Array): void {
+/**
+ * The secret of a new slot: a passphrase needs at least MIN_PASSPHRASE characters, and a device secret has exactly
+ * DEVICE_SECRET_LEN bytes. The text is never echoed.
+ */
+export function needValidSecret(type: UnlockSlotType, secret: Uint8Array): void {
+  if (type === "device" && secret.length !== DEVICE_SECRET_LEN)
+    throw new TargetError(400, `a device secret has ${DEVICE_SECRET_LEN} bytes`);
   if (type !== "passphrase") return;
   // The decoder drops a leading byte order mark (U+FEFF), so it is not counted. The web counts the same way.
   let count = 0;
@@ -88,9 +94,9 @@ export class SshUnlockService {
     return made;
   }
 
-  /** The length rule of a new passphrase slot, by the type that `beginSlot` gave the slot. */
+  /** The length rule of a new passphrase or device slot, by the type that `beginSlot` gave the slot. */
   private needLong(slot: NewSlot): void {
-    needLongPassphrase(this.deps.keys.pendingSlot(slot.id).type, slot.secret);
+    needValidSecret(this.deps.keys.pendingSlot(slot.id).type, slot.secret);
   }
 
   private endGrants(): void {

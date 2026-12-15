@@ -43,10 +43,13 @@ function proofUnlock(id: string, proof: Exclude<SeedProof, { code: string }>): U
 }
 
 export interface UnlockSecret {
-  method: "prf" | "passphrase";
+  /** `device` is the 32 byte secret of a phone app. Only the vault (version 2) knows it. */
+  method: "prf" | "passphrase" | "device";
   secret: Uint8Array;
   /** The passkey that gave the secret. The vault store finds the unlock slot by it. */
   credentialId?: string;
+  /** The slot of a `device` unlock. The vault store finds the slot by it. */
+  slotId?: string;
 }
 
 interface KeyRecord {

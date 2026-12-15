@@ -42,14 +42,20 @@ const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64url");
 const unb64 = (text: string): Buffer => Buffer.from(text, "base64url");
 
-/** Turns a secret into a 32 byte wrap key. `prf` is HKDF-SHA256 (the secret is already random). `passphrase` is scrypt. */
+/** The HKDF info of each unlock method whose secret is already random. A different info keeps one method's secret from opening another's slot. */
+const HKDF_INFO = { prf: "claude-rc ssh wrap prf", device: "claude-rc ssh wrap device" } as const;
+
+/**
+ * Turns a secret into a 32 byte wrap key. `prf` (a passkey) and `device` (the random secret of a phone app) are
+ * HKDF-SHA256, because the secret is already random. `passphrase` is scrypt.
+ */
 export async function deriveWrapKey(
-  method: "prf" | "passphrase",
+  method: "prf" | "passphrase" | "device",
   secret: Uint8Array,
   salt: Uint8Array,
 ): Promise<Uint8Array> {
-  if (method === "prf") {
-    return new Uint8Array(hkdfSync("sha256", secret, salt, "claude-rc ssh wrap prf", KEY_LEN));
+  if (method !== "passphrase") {
+    return new Uint8Array(hkdfSync("sha256", secret, salt, HKDF_INFO[method], KEY_LEN));
   }
 
   const key = await new Promise<Buffer>((resolve, reject) => {

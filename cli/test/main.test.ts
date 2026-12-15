@@ -435,6 +435,7 @@ describe("main: ssh slots", () => {
     slots: [
       { id: "s1", type: "prf", name: "phone", addedAt: "2026-12-01T10:00:00Z", lastUsedAt: "2026-12-10T08:00:00Z" },
       { id: "s2", type: "passphrase", name: "laptop", addedAt: "2026-12-02T10:00:00Z" },
+      { id: "s3", type: "device", name: "pixel", addedAt: "2026-12-03T10:00:00Z" },
     ],
   };
 
@@ -446,6 +447,7 @@ describe("main: ssh slots", () => {
     expect(lines.at(0)).toMatch(/^NAME\s+TYPE\s+ADDED\s+LAST USED$/);
     expect(lines.at(1)).toMatch(/^phone\s+passkey\s+2026-12-01\s+2026-12-10$/);
     expect(lines.at(2)).toMatch(/^laptop\s+passphrase\s+2026-12-02\s+never$/);
+    expect(lines.at(3)).toMatch(/^pixel\s+phone app\s+2026-12-03\s+never$/);
   });
 
   test("a hub on keys.json says how to move to the vault", async () => {

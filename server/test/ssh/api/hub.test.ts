@@ -1430,6 +1430,38 @@ describe("unlock slots", () => {
     expect(logs).toContain(`audit ssh slot added user=ann slot=${slot.id} type=prf name=prf`);
   });
 
+  test("a device slot takes a 32 byte secret and approves a grant with its slot id", async () => {
+    const { call, readyTarget, request, grants } = await setup();
+    await readyTarget();
+    const bytes = (length: number) => Buffer.alloc(length, 5).toString("base64url");
+
+    for (const length of [31, 33]) {
+      const short = await newSlot(call, "device", bytes(length));
+      expect((await call("POST", "/unlock/slots", "admin", { ...short, unlock })).status).toBe(400);
+    }
+
+    const slot = await newSlot(call, "device", bytes(32));
+    const answer = await call("POST", "/unlock/slots", "admin", { ...slot, unlock });
+    expect(answer.status).toBe(200);
+    expect(answer.body.slot).toMatchObject({ id: slot.id, type: "device", name: "device" });
+    expect((await call("GET", "/status")).body.method).toBe("passphrase");
+
+    const device = { method: "device", secret: bytes(32), slotId: slot.id };
+    const grant = await request();
+    const refused = [
+      { ...device, slotId: undefined },
+      { ...device, secret: bytes(31) },
+      { ...device, secret: bytes(33) },
+      { ...device, credentialId: "phone" },
+      { ...unlock, slotId: slot.id },
+    ];
+    for (const body of refused)
+      expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock: body })).status).toBe(400);
+    expect((await call("POST", `/grants/${grant.id}/approve`, "admin", { unlock: device })).status).toBe(200);
+    expect(grants.get(grant.id)?.state).toBe("active");
+    expect(logs).toContain(`audit ssh slot added user=ann slot=${slot.id} type=device name=device`);
+  });
+
   test("DELETE /unlock/slots/:id needs another slot, and the last slot stays", async () => {
     const { call, keys } = await setup();
     const { slot } = await addPhone(call);

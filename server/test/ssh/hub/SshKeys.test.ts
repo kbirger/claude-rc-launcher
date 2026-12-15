@@ -10,9 +10,12 @@ import type { UnlockSecret } from "../../../src/ssh/hub/SshKeyStore";
 import { SshVaultStore } from "../../../src/ssh/hub/SshVaultStore";
 import { deriveWrapKey, newRecovery } from "../../../src/ssh/hub/wrap";
 
-const oldPasskey: UnlockSecret = { method: "prf", secret: new Uint8Array(32).fill(7) };
+const oldPasskey = { method: "prf", secret: new Uint8Array(32).fill(7) } satisfies UnlockSecret;
 const newPasskey: UnlockSecret = { method: "prf", secret: new Uint8Array(32).fill(5), credentialId: "cred" };
-const phrase: UnlockSecret = { method: "passphrase", secret: new TextEncoder().encode("an old passphrase") };
+const phrase = {
+  method: "passphrase",
+  secret: new TextEncoder().encode("an old passphrase"),
+} satisfies UnlockSecret;
 const data = new TextEncoder().encode("data");
 let dir: string;
 let keysFile: string;
@@ -35,7 +38,7 @@ function build(): SshKeys {
 }
 
 /** A version 1 hub with the keys `web` and `provisioner:web` under `unlock`. */
-async function legacyHub(unlock: UnlockSecret): Promise<Map<string, Uint8Array>> {
+async function legacyHub(unlock: UnlockSecret & { method: "prf" | "passphrase" }): Promise<Map<string, Uint8Array>> {
   const legacy = new SshKeyStore(keysFile);
   await legacy.setup({
     method: unlock.method,
@@ -88,6 +91,19 @@ describe("ssh keys over two stores", () => {
     expect(existsSync(keysFile)).toBe(false);
     expect(keys.method()).toBe("prf");
     expect(keys.credentialId()).toBe("cred");
+  });
+
+  test("the method for an older client skips a device slot", async () => {
+    const keys = build();
+    const device = { method: "device", secret: new Uint8Array(32).fill(3) } satisfies UnlockSecret;
+    const first = keys.beginSlot("device", "Phone");
+    await keys.setup({ slot: { id: first.id, secret: device.secret }, recoveryPublicKey: recovery.publicKey });
+    expect(keys.method()).toBeUndefined();
+
+    const second = keys.beginSlot("passphrase", "Backup");
+    await keys.addSlot({ slot: { id: second.id, secret: phrase.secret }, unlock: { ...device, slotId: first.id } });
+    expect(keys.slots().map((slot) => slot.type)).toEqual(["device", "passphrase"]);
+    expect(keys.method()).toBe("passphrase");
   });
 
   test("version 1 opens keys but makes none and has no slots", async () => {

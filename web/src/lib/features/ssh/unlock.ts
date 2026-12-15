@@ -1,5 +1,12 @@
-import { getUnlockInfo, type SshStatus, type TargetSalt, type Unlock } from "./api";
+import { getUnlockInfo, type SshStatus, type TargetSalt, type Unlock, type UnlockSlotType } from "./api";
 import { toBase64Url, unlockWithAnyPasskey, unlockWithPasskey } from "./prf";
+
+/** The name of each type of unlock slot, as the list of unlock methods shows it. */
+export const SLOT_TYPE_LABEL: Record<UnlockSlotType, string> = {
+  prf: "Passkey",
+  passphrase: "Passphrase",
+  device: "Phone app",
+};
 
 /** The unlock methods that a hub offers. `except` leaves out one slot, for the removal of that slot. */
 export function unlockWays(status: SshStatus, except?: string): { passkey: boolean; passphrase: boolean } {

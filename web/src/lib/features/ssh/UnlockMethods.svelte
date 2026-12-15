@@ -8,6 +8,7 @@
   import type { SshStatus } from "./api";
   import CheckPasskey from "./CheckPasskey.svelte";
   import { PASSPHRASE_NAME } from "./passphrase";
+  import { SLOT_TYPE_LABEL } from "./unlock";
   import { createUnlockMethodsModel } from "./unlockmethods.svelte";
   import UsernameHint from "./UsernameHint.svelte";
 
@@ -59,9 +60,7 @@
         <Item.Content class="min-w-0 flex-1">
           <Item.Title class={wrap}>{slot.name}</Item.Title>
           <Item.Description>
-            {slot.type === "prf" ? "Passkey" : "Passphrase"}, added {when(slot.addedAt)}, last used {when(
-              slot.lastUsedAt,
-            )}
+            {SLOT_TYPE_LABEL[slot.type]}, added {when(slot.addedAt)}, last used {when(slot.lastUsedAt)}
           </Item.Description>
           {#if slot.type === "prf" && slot.credentialId}
             <CheckPasskey credentialId={slot.credentialId} busy={busy || model.busy} />
