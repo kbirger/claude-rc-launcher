@@ -218,7 +218,7 @@ The question is how much of the UI the app holds and where its code comes from.
     - Removing the screen lock wipes keys that need user auth. The app then shows "This phone's keys are gone" and the
       setup again.
 
-15. **Biometric or device PIN (my call, open to the owner).** Each key use accepts a strong biometric or the device
+15. **Biometric or device PIN (owner decision, 2026-12-15: the PIN is fine).** Each key use accepts a strong biometric or the device
     PIN (`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`). Without the PIN, a broken sensor locks the owner out. With the PIN, a
     person who knows it and holds the unlocked phone can approve. The keys are made with
     `setInvalidatedByBiometricEnrollment(false)`, because Android's default would wipe them when a fingerprint is
@@ -360,7 +360,6 @@ has merged.
 
 ## Open questions
 
-- Decision 15: accept the device PIN, or a biometric only?
 - Who keeps the APK signing key: only the repository secrets, or also an offline copy with the owner? A lost key means
   every user installs the app again.
 - Only if the push spike shows it is needed: a Firebase project owned by the project, with its config in the release
