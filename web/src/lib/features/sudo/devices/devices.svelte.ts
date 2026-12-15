@@ -87,20 +87,17 @@ function nodeText(kids: string[] | undefined, kid: string, change: NodeChangeSta
 
 /**
  * One row for each node with sudo. The change state comes from the newest add of the device that names the node,
- * through the node name that the change recorded.
+ * by host id, which is also how `overview.nodes` is keyed.
  */
 export function nodeRows(device: EnrolledDevice, overview: DeviceOverview, hostName: (id: string) => string) {
   const latest = overview.changes
     .filter((change) => change.op === "device-add" && change.device.kid === device.kid)
     .toSorted((first, second) => second.createdAt - first.createdAt)[0];
-  const names = Object.fromEntries(Object.entries(latest?.hosts ?? {}).map(([name, host]) => [host, name]));
 
   return Object.entries(overview.nodes).flatMap(([host, signers]): NodeRow[] => {
     if (signers === null) return [];
-    const name = names[host];
-    const change = name === undefined ? undefined : latest?.perNode[name];
 
-    return [{ host, name: hostName(host), text: nodeText(signers.kids, device.kid, change) }];
+    return [{ host, name: hostName(host), text: nodeText(signers.kids, device.kid, latest?.perNode[host]) }];
   });
 }
 

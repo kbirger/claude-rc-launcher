@@ -25,7 +25,7 @@ export type DeviceChange = {
   device: { kid: string; name?: string; approver?: string; key?: DeviceKey };
   /** The node names of the change. */
   nodes: string[];
-  /** The node names to their host ids on the hub. */
+  /** Each host id on the hub to its node name. */
   hosts: Record<string, string>;
   nonce: string;
   /** The end of the change, in seconds. */
@@ -34,6 +34,7 @@ export type DeviceChange = {
   by: string;
   state: "pending" | "approved" | "denied" | "expired";
   reason?: string;
+  /** The state of each host id. */
   perNode: Record<string, NodeChangeState>;
   /** An add also has the fingerprint of its key, in full and in four groups of four. */
   fingerprint?: string;

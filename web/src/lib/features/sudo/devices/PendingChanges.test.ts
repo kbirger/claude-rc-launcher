@@ -15,7 +15,7 @@ const CHANGE: DeviceChange = {
     key: JSON.parse(`{"crv":"P-256","kty":"EC","x":"a","y":"b"}`),
   },
   nodes: ["box", "nas"],
-  hosts: { box: "h1", nas: "h2" },
+  hosts: { h1: "box", h2: "nas" },
   nonce: "n",
   exp: 9_999_999_999,
   createdAt: 5,

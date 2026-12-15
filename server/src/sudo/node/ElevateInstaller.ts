@@ -142,6 +142,8 @@ export interface ElevateStatus {
   files: FileStatus[];
   node?: string;
   keyIds?: string[];
+  /** The ids of the enrolled devices in elevate.json. */
+  deviceIds?: string[];
   /** Why elevate.json could not be read, when it exists. */
   configError?: string;
   visudo: "ok" | "failed" | "skipped";
@@ -163,6 +165,14 @@ export interface ElevateInstallerOptions {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The kid of each entry of a list in elevate.json. A value that is no list gives none. */
+const kidsOf = (list: unknown): string[] =>
+  Array.isArray(list) ? list.map((item) => (isRecord(item) ? String(item.kid) : "?")) : [];
+
+/** elevate.json is readable with a node name and a key list, a device list, or both. */
+const isReadableConfig = (parsed: unknown): parsed is Record<string, unknown> & { node: string } =>
+  isRecord(parsed) && typeof parsed.node === "string" && (Array.isArray(parsed.keys) || Array.isArray(parsed.devices));
 
 const unique = (items: string[]): string[] => [...new Set(items)];
 
@@ -455,12 +465,13 @@ export class ElevateInstaller {
     try {
       const parsed: unknown = JSON.parse(new TextDecoder().decode(data));
 
-      if (!isRecord(parsed) || typeof parsed.node !== "string" || !Array.isArray(parsed.keys)) {
-        throw new Error("it has no node name or no key list");
+      if (!isReadableConfig(parsed)) {
+        throw new Error("it has no node name, and no key list or device list");
       }
 
       status.node = parsed.node;
-      status.keyIds = parsed.keys.map((item) => (isRecord(item) ? String(item.kid) : "?"));
+      status.keyIds = kidsOf(parsed.keys);
+      status.deviceIds = kidsOf(parsed.devices);
     } catch (error) {
       status.configError = `${ELEVATE_CONFIG_PATH} cannot be read: ${error instanceof Error ? error.message : String(error)}`;
       status.ok = false;

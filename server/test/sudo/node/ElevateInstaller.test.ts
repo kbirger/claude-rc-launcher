@@ -774,6 +774,31 @@ describe("ElevateInstaller.status", () => {
     expect(status.configError).toBeDefined();
     expect(status.ok).toBe(false);
   });
+
+  async function statusWithConfig(content: unknown) {
+    const { machine, installer, ui } = setup();
+    await installer.install(options(), ui);
+    const config = machine.files.get(ELEVATE_CONFIG_PATH);
+    if (config) config.data = new TextEncoder().encode(JSON.stringify(content));
+
+    return installer.status();
+  }
+
+  test("a device-only config is read: the node name and the device ids, and no key ids", async () => {
+    const status = await statusWithConfig({ node: "box", devices: [{ kid: "d-1" }, { kid: "d-2" }] });
+    expect(status.configError).toBeUndefined();
+    expect(status.node).toBe("box");
+    expect(status.keyIds).toEqual([]);
+    expect(status.deviceIds).toEqual(["d-1", "d-2"]);
+    expect(status.ok).toBe(true);
+  });
+
+  test("a config with neither keys nor devices cannot be read", async () => {
+    const status = await statusWithConfig({ node: "box", runAs: ["root"] });
+    expect(status.node).toBeUndefined();
+    expect(status.configError).toContain("cannot be read");
+    expect(status.ok).toBe(false);
+  });
 });
 
 // The file that the installer writes must be one that the helper accepts. This runs the Go LoadConfig of elevate/ on a

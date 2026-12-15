@@ -14,13 +14,13 @@ const ADD: DeviceChange = {
   op: "device-add",
   device: { kid: "d-1", name: "Pixel", approver: "owner", key: { ...KEY, crv: "P-256", kty: "EC" } },
   nodes: ["box", "nas"],
-  hosts: { box: "h1", nas: "h2" },
+  hosts: { h1: "box", h2: "nas" },
   nonce: "n",
   exp: 9_999_999_999,
   createdAt: 5,
   by: "owner",
   state: "approved",
-  perNode: { box: "applied", nas: { refused: "bad key" } },
+  perNode: { h1: "applied", h2: { refused: "bad key" } },
 };
 let overview: DeviceOverview;
 let calls: string[];
@@ -130,8 +130,25 @@ test("a device with no add change is judged by the kids that each node reported"
 test("a waiting change shows as waiting while the node lacks the kid", () => {
   const waiting: DeviceOverview = {
     ...overview,
-    changes: [{ ...ADD, state: "pending", perNode: { box: "waiting", nas: "waiting" } }],
+    changes: [{ ...ADD, state: "pending", perNode: { h1: "waiting", h2: "waiting" } }],
     nodes: { h1: { authentik: true, devices: 0, kids: [], node: "box" } },
+  };
+  expect(nodeRows(overview.devices[0]!, waiting, (id) => id).map((row) => row.text)).toEqual(["waiting"]);
+});
+
+test("a waiting add shows as waiting on a node whose host id differs from its node name", () => {
+  const waiting: DeviceOverview = {
+    ...overview,
+    changes: [
+      {
+        ...ADD,
+        state: "approved",
+        nodes: ["pixel-node"],
+        hosts: { "host-7": "pixel-node" },
+        perNode: { "host-7": "waiting" },
+      },
+    ],
+    nodes: { "host-7": { authentik: false, devices: 0, kids: [], node: "pixel-node" } },
   };
   expect(nodeRows(overview.devices[0]!, waiting, (id) => id).map((row) => row.text)).toEqual(["waiting"]);
 });

@@ -37,7 +37,7 @@ const CHANGE = {
     key: JSON.parse(`{"crv":"P-256","kty":"EC","x":"a","y":"b"}`),
   },
   nodes: ["box"],
-  hosts: { box: "node1" },
+  hosts: { node1: "box" },
   nonce: "n",
   exp: 9_999_999_999,
   createdAt: 1,

@@ -23,8 +23,8 @@ export type NodeChangeState = "waiting" | "applied" | "already" | "expired" | { 
 export type ChangeState = "pending" | "approved" | "denied" | "expired";
 
 /**
- * A device change and its delivery. `nodes` holds the node names of the request, `hosts` the host id of the hub for
- * each of them, and `perNode` the state of each host id. The ticket is a signed public value: whoever holds it can only
+ * A device change and its delivery. `nodes` holds the node names of the request, `hosts` maps each host id to its
+ * node name, and `perNode` holds the state of each host id. The ticket is a signed public value: whoever holds it can only
  * deliver this same change, which each node applies once. The store holds no secret.
  */
 export interface ChangeRecord {

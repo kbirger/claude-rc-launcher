@@ -133,12 +133,20 @@ async function remove(deps: ElevateCommandDeps): Promise<number> {
 async function status(deps: ElevateCommandDeps): Promise<number> {
   const result: ElevateStatus = await deps.installer.status();
   for (const file of result.files) deps.out(fileLine(file));
-  if (result.node !== undefined) deps.out(`node: ${result.node}`);
-  for (const id of result.keyIds ?? []) deps.out(`key id: ${id}`);
-  if (result.configError) deps.out(result.configError);
+  for (const line of configLines(result)) deps.out(line);
   deps.out(`visudo -c: ${skippedNeedsRoot(result.visudo)}`);
   deps.out(`/etc/sudoers reads /etc/sudoers.d: ${skippedNeedsRoot(result.sudoersDir)}`);
   return result.ok ? 0 : 1;
+}
+
+/** The lines of `status` about elevate.json: the node name, the key ids, the device ids and the read error. */
+function configLines(result: ElevateStatus): string[] {
+  return [
+    ...(result.node === undefined ? [] : [`node: ${result.node}`]),
+    ...(result.keyIds ?? []).map((id) => `key id: ${id}`),
+    ...(result.deviceIds ?? []).map((id) => `device id: ${id}`),
+    ...(result.configError ? [result.configError] : []),
+  ];
 }
 
 /** The line of `status` for one file: its mode and owner, with the expected mode and the wrong type when they differ. */
