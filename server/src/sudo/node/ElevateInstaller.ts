@@ -2,6 +2,9 @@ import { jwkFingerprint } from "../../authentik";
 import type { Jwk } from "../../authentik";
 import { VERSION } from "../../shared/version";
 import { downloadAsset, RELEASE_TAG_RE, sha256 } from "../../updates";
+import { publicKeyOf } from "../devicekey";
+import { pinDevices, requireDeviceValues } from "./deviceSigners";
+import type { DeviceInstallInput, PinnedDevice } from "./deviceSigners";
 import { approveSudoers, ElevatePreflight, readsSudoersDir, SUDOERS_PATH, visudoDetail } from "./ElevatePreflight";
 import { ElevateError } from "./errors";
 
@@ -91,12 +94,15 @@ export interface ElevateMachine {
 export { ElevateError };
 
 export interface ElevateInstallOptions {
-  issuer: string;
-  clientId: string;
+  /** The authentik signer: `issuer`, `clientId` and `approvers` come together, or none of them does. */
+  issuer?: string;
+  clientId?: string;
   /** The session users. Each gets one line in the sudoers file. */
   users: string[];
   /** The authentik usernames that can approve. */
-  approvers: string[];
+  approvers?: string[];
+  /** The device signers to pin. At least one signer (authentik or a device) is needed. */
+  devices?: DeviceInstallInput[];
   /** Default: the hostname. */
   nodeName?: string;
   /** The users that a command can run as. Default: `root`. */
@@ -151,6 +157,8 @@ export interface ElevateStatus {
 export interface ElevateInstallerOptions {
   /** The version of the launcher. Default: the version of this build. */
   version?: string;
+  /** The clock, in milliseconds. It dates the devices that the install pins. Default: `Date.now`. */
+  now?: () => number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -192,19 +200,67 @@ const EXPECTED_FILES: [string, number, "file" | "dir"][] = [
   [ELEVATE_SUDOERS_PATH, SUDOERS_MODE, "file"],
 ];
 
-interface CheckedElevateOptions {
+/** The authentik signer: all three values, or none. */
+interface AuthentikSigner {
   issuer: string;
   clientId: string;
+  approvers: string[];
+}
+
+interface CheckedElevateOptions {
+  authentik?: AuthentikSigner;
+  devices: DeviceInstallInput[];
   node: string;
   users: string[];
-  approvers: string[];
   runAs: string[];
 }
 
-function requireSomeEntries(users: string[], approvers: string[], runAs: string[]): void {
+function requireSomeEntries(users: string[], runAs: string[]): void {
   if (users.length === 0) throw new ElevateError("at least one session user is needed");
-  if (approvers.length === 0) throw new ElevateError("at least one approver is needed");
   if (runAs.length === 0) throw new ElevateError("at least one run-as user is needed");
+}
+
+/** True when any value of the authentik signer is given. */
+const authentikGiven = (options: ElevateInstallOptions): boolean =>
+  options.issuer !== undefined || options.clientId !== undefined || (options.approvers?.length ?? 0) > 0;
+
+/** Without authentik values, the install needs a device, and no authentik key option may be left over. */
+function requireDeviceSigner(options: ElevateInstallOptions): void {
+  if (options.keyFile !== undefined || options.keyFingerprint !== undefined) {
+    throw new ElevateError("a key file or key fingerprint needs the authentik issuer (--issuer)");
+  }
+
+  if (!options.devices?.length) {
+    throw new ElevateError("at least one signer is needed: the authentik values (--issuer) or a device (--device-key)");
+  }
+}
+
+/**
+ * The authentik signer of the options, or `undefined` when none of its values is given. The values come together:
+ * a part of them is an error. Without authentik, a device is the signer, so one of the two is needed.
+ */
+function authentikOf(options: ElevateInstallOptions): AuthentikSigner | undefined {
+  if (!authentikGiven(options)) {
+    requireDeviceSigner(options);
+    return undefined;
+  }
+
+  const approvers = unique(options.approvers ?? []);
+  const { issuer, clientId } = options;
+  if (issuer === undefined) throw new ElevateError("the authentik values need an issuer (--issuer)");
+  if (clientId === undefined) throw new ElevateError("the authentik values need a client id (--client-id)");
+  if (approvers.length === 0) throw new ElevateError("at least one approver is needed");
+  return { issuer: requireIssuer(issuer), clientId, approvers };
+}
+
+/** The session users and the run-as users, checked. */
+function checkedAccounts(options: ElevateInstallOptions): { users: string[]; runAs: string[] } {
+  const users = unique(options.users);
+  const runAs = unique(options.runAs ?? ["root"]);
+  requireSomeEntries(users, runAs);
+  for (const name of users) requireAccount(name, "session user");
+  for (const name of runAs) requireAccount(name, "run-as user");
+  return { users, runAs };
 }
 
 function requireApprovers(approvers: string[]): void {
@@ -224,6 +280,12 @@ function requireWord(value: string, label: string, max: number): void {
       `the ${label} ${JSON.stringify(value)} is not valid: use letters, digits and . _ - only, up to ${max} characters`,
     );
   }
+}
+
+/** The values of authentik that go into elevate.json. */
+function requireAuthentik(authentik: AuthentikSigner): void {
+  requireApprovers(authentik.approvers);
+  requireWord(authentik.clientId, "client id", 128);
 }
 
 /** The key of the issuer counts only with the fingerprint of the option or a yes of the person. */
@@ -249,12 +311,43 @@ async function confirmKey(fingerprint: string, options: ElevateInstallOptions, u
 /** Writes, removes and checks the node files. */
 export class ElevateInstaller {
   private readonly version: string;
+  private readonly now: () => number;
 
   constructor(
     private readonly machine: ElevateMachine,
     options: ElevateInstallerOptions = {},
   ) {
     this.version = options.version ?? VERSION;
+    this.now = options.now ?? Date.now;
+  }
+
+  /** The key of the issuer, fetched and confirmed. `undefined` when authentik is not a signer. */
+  private async confirmedAuthentikKey(
+    checked: CheckedElevateOptions,
+    options: ElevateInstallOptions,
+    ui: ElevateUi,
+  ): Promise<Jwk | undefined> {
+    if (!checked.authentik) return undefined;
+    const key = await this.getKey(checked.authentik.issuer, options.keyFile);
+    const fingerprint = jwkFingerprint(key);
+    ui.out(`sudo key fingerprint: ${fingerprint}`);
+    await confirmKey(fingerprint, options, ui);
+    return key;
+  }
+
+  /** The devices of the install, read and confirmed one by one. A failure stops before any write. */
+  private async confirmedDevices(
+    checked: CheckedElevateOptions,
+    options: ElevateInstallOptions,
+    ui: ElevateUi,
+  ): Promise<PinnedDevice[]> {
+    return pinDevices(checked.devices, {
+      readFile: (path) => this.machine.readFile(path),
+      authentikApprovers: checked.authentik?.approvers ?? [],
+      interactive: options.interactive,
+      nowSeconds: Math.floor(this.now() / 1000),
+      ui,
+    });
   }
 
   /**
@@ -273,14 +366,12 @@ export class ElevateInstaller {
     await approveSudoers(plan, options, ui);
     const helper = await this.getHelper(options.helperFile);
     ui.out(`helper sha256: ${sha256(helper)}`);
-    const key = await this.getKey(checked.issuer, options.keyFile);
-    const fingerprint = jwkFingerprint(key);
-    ui.out(`sudo key fingerprint: ${fingerprint}`);
-    await confirmKey(fingerprint, options, ui);
+    const key = await this.confirmedAuthentikKey(checked, options, ui);
+    const devices = await this.confirmedDevices(checked, options, ui);
 
     const backup = await preflight.addInclude(plan);
     if (backup) ui.out(`added "${plan.line}" to /etc/sudoers (the old file is kept as ${backup})`);
-    const config = elevateConfigText({ ...checked, key });
+    const config = elevateConfigText({ ...checked, ...(key ? { key } : {}), devices });
     return this.write(helper, config, sudoersText(checked.users));
   }
 
@@ -373,20 +464,16 @@ export class ElevateInstaller {
 
   /** Checks every value that goes into a file. Nothing is read or written before this passes. */
   private checkOptions(options: ElevateInstallOptions): CheckedElevateOptions {
-    const users = unique(options.users);
-    const approvers = unique(options.approvers);
-    const runAs = unique(options.runAs ?? ["root"]);
-    requireSomeEntries(users, approvers, runAs);
-
-    for (const name of users) requireAccount(name, "session user");
-    for (const name of runAs) requireAccount(name, "run-as user");
-    requireApprovers(approvers);
+    const { users, runAs } = checkedAccounts(options);
+    const authentik = authentikOf(options);
+    if (authentik) requireAuthentik(authentik);
+    const devices = options.devices ?? [];
+    requireDeviceValues(devices);
 
     const node = options.nodeName ?? this.machine.hostname();
     requireWord(node, "node name", 64);
-    requireWord(options.clientId, "client id", 128);
 
-    return { issuer: requireIssuer(options.issuer), clientId: options.clientId, node, users, approvers, runAs };
+    return { ...(authentik ? { authentik } : {}), devices, node, users, runAs };
   }
 
   /**
@@ -544,23 +631,39 @@ export class ElevateInstaller {
 /** The values of the node configuration. The installer checks them before it calls `elevateConfigText`. */
 export interface ElevateConfigValues {
   node: string;
-  issuer: string;
-  clientId: string;
-  key: Jwk;
-  approvers: string[];
+  /** The authentik signer: `authentik`, `key` and `devices` give at least one signer. */
+  authentik?: AuthentikSigner;
+  key?: Jwk;
+  devices?: PinnedDevice[];
   runAs: string[];
+}
+
+/** The authentik part of the file: issuer, client id, key and approvers. Empty without authentik. */
+function authentikConfig(values: ElevateConfigValues): Record<string, unknown> {
+  const { authentik, key } = values;
+  if (!authentik || !key) return {};
+
+  return {
+    issuer: authentik.issuer,
+    clientId: authentik.clientId,
+    // eslint-disable-next-line id-length -- x and y are the member names of an EC JWK
+    keys: [{ kid: key.kid, kty: key.kty, crv: key.crv, x: key.x, y: key.y }],
+    approvers: authentik.approvers,
+  };
+}
+
+/** The devices of the file. Empty without a device. The members of a key are in the order crv, kty, x, y. */
+function devicesConfig(devices: PinnedDevice[] | undefined): Record<string, unknown> {
+  if (!devices?.length) return {};
+  return { devices: devices.map((device) => ({ ...device, key: publicKeyOf(device.key) })) };
 }
 
 /** The text of /etc/claude-rc/elevate.json. Its keys are the ones of the Go `Config` in elevate/internal/config/config.go. */
 export function elevateConfigText(values: ElevateConfigValues): string {
-  const { key } = values;
   const config = {
     node: values.node,
-    issuer: values.issuer,
-    clientId: values.clientId,
-    // eslint-disable-next-line id-length -- x and y are the member names of an EC JWK
-    keys: [{ kid: key.kid, kty: key.kty, crv: key.crv, x: key.x, y: key.y }],
-    approvers: values.approvers,
+    ...authentikConfig(values),
+    ...devicesConfig(values.devices),
     runAs: values.runAs,
     path: ELEVATE_FIXED_PATH,
   };

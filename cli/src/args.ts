@@ -49,6 +49,10 @@ export interface Flags {
   "sudo-approver"?: string[];
   "sudo-key-fingerprint"?: string;
   "sudo-key-file"?: string;
+  /** The device signers: the nth fingerprint and name belong to the nth key. */
+  "sudo-device-key"?: string[];
+  "sudo-device-fingerprint"?: string[];
+  "sudo-device-name"?: string[];
   "sudo-fix-sudoers"?: boolean;
   help?: boolean;
   version?: boolean;
@@ -103,6 +107,9 @@ const CLI_OPTIONS = {
   "sudo-approver": { type: "string", multiple: true },
   "sudo-key-fingerprint": { type: "string" },
   "sudo-key-file": { type: "string" },
+  "sudo-device-key": { type: "string", multiple: true },
+  "sudo-device-fingerprint": { type: "string", multiple: true },
+  "sudo-device-name": { type: "string", multiple: true },
   "sudo-fix-sudoers": { type: "boolean" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean" },

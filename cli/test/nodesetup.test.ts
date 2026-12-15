@@ -531,6 +531,83 @@ describe("nodeSetup", () => {
       expect(sudoCalls(world).some((call) => call.includes("elevate"))).toBe(false);
     });
 
+    describe("device signers", () => {
+      const FP_A = "a".repeat(64);
+      const FP_B = "b".repeat(64);
+      const authentikOnly = Object.fromEntries(
+        Object.entries(sudoFlags).filter(([name]) => !name.startsWith("sudo-issuer") && name !== "sudo-client-id"),
+      );
+      const deviceOnly = {
+        sudo: true,
+        "sudo-user": ["alice"],
+        "sudo-device-key": ["/root/phone.jwk"],
+        "sudo-device-fingerprint": [FP_A],
+      };
+
+      test("devices alone give --device-key and --device-fingerprint, and no authentik flag", async () => {
+        const { sys, world } = fake();
+        await run(sys, fakeHub().hub, { ...deviceOnly, "sudo-device-name": ["Phone"] });
+        expect(sudoCalls(world)).toContain(
+          `${ELEVATE} --user alice --device-key /root/phone.jwk --device-fingerprint ${FP_A} --device-name Phone`,
+        );
+      });
+
+      test("authentik and two devices: each device keeps its own fingerprint and name", async () => {
+        const { sys, world } = fake();
+        await run(sys, fakeHub().hub, {
+          ...sudoFlags,
+          "sudo-device-key": ["/root/a.jwk", "/root/b.jwk"],
+          "sudo-device-fingerprint": [FP_A, FP_B],
+          "sudo-device-name": ["Phone", "Tablet"],
+        });
+        expect(sudoCalls(world)).toContain(
+          `${ELEVATE} --issuer ${issuer} --client-id abc --user alice --user bob --approver kir --key-fingerprint ab12` +
+            ` --device-key /root/a.jwk --device-fingerprint ${FP_A} --device-name Phone` +
+            ` --device-key /root/b.jwk --device-fingerprint ${FP_B} --device-name Tablet`,
+        );
+      });
+
+      test("a device flag count that does not match the keys stops before anything is installed", async () => {
+        const { sys, world } = fake();
+        const failure = await fails(
+          run(sys, fakeHub().hub, { ...deviceOnly, "sudo-device-name": ["Phone", "Tablet"] }),
+        );
+        expect(failure?.message).toContain("--sudo-device-name");
+        const missing = await fails(run(sys, fakeHub().hub, { ...deviceOnly, "sudo-device-fingerprint": [] }));
+        expect(missing?.message).toContain("--sudo-device-fingerprint");
+        expect(sudoCalls(world)).toEqual([]);
+      });
+
+      test("authentik flags given partly stop, also next to a device", async () => {
+        const { sys, world } = fake();
+        const failure = await fails(run(sys, fakeHub().hub, { ...deviceOnly, ...authentikOnly }));
+        expect(failure?.message).toContain("--sudo needs --sudo-issuer");
+        expect(sudoCalls(world)).toEqual([]);
+      });
+
+      test("no issuer and no device stops, and the message names both", async () => {
+        const { sys } = fake();
+        const failure = await fails(run(sys, fakeHub().hub, { sudo: true, "sudo-user": ["alice"] }));
+        expect(failure?.message).toContain("--sudo-issuer");
+        expect(failure?.message).toContain("--sudo-device-key");
+      });
+
+      test("a --sudo-device-* flag without --sudo stops", async () => {
+        const { sys, world } = fake();
+        const failure = await fails(run(sys, fakeHub().hub, { "sudo-device-key": ["/k"] }));
+        expect(failure?.message).toContain("--sudo-device-key needs --sudo");
+        expect(sudoCalls(world)).toEqual([]);
+      });
+
+      test("a --sudo-device-name without a key stops", async () => {
+        const { sys } = fake();
+        const failure = await fails(
+          run(sys, fakeHub().hub, { sudo: true, "sudo-user": ["alice"], "sudo-device-name": ["x"] }),
+        );
+        expect(failure?.message).toContain("--sudo-device-name needs --sudo-device-key");
+      });
+    });
+
     test("a missing value stops before anything is installed", async () => {
       for (const missing of ["sudo-issuer", "sudo-client-id", "sudo-user", "sudo-approver"]) {
         const { sys, world } = fake();

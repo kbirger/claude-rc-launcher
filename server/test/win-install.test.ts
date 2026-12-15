@@ -495,8 +495,42 @@ describe("install.ps1 -Sudo (text checks)", () => {
 
   test("a failed elevate install is a warning, so the node service still starts again", () => {
     expect(script).toMatch(
-      /try \{ Install-Elevate \$elevateSource \$sudoKey \}\s*catch \{ Write-Warning "sudo approval was not set up/,
+      /try \{ Install-Elevate \$elevateSource \$sudoKey \$sudoDevices \}\s*catch \{ Write-Warning "sudo approval was not set up/,
     );
+  });
+
+  // PowerShell exists only on Windows runners. These checks read the text, as the other checks of this block do.
+  // The device functions were also run once by hand with pwsh on Linux (see the report of task 10).
+  test("the device flags are lists, and the devices are read and confirmed before anything changes", () => {
+    expect(script).toMatch(/\[string\[\]\]\$SudoDeviceKey/);
+    expect(script).toMatch(/\[string\[\]\]\$SudoDeviceFingerprint/);
+    expect(script).toMatch(/\[string\[\]\]\$SudoDeviceName/);
+    const flow = script.slice(script.indexOf("$elevateSource = Get-ElevateSource"));
+    expect(flow.indexOf("$sudoDevices = Get-SudoDevices")).toBeGreaterThan(0);
+    expect(flow.indexOf("$sudoDevices = Get-SudoDevices")).toBeLessThan(flow.indexOf("Install-ClientAndPath"));
+  });
+
+  test("a device key file never holds a private key, a wrong fingerprint stops, and the id comes from the fingerprint", () => {
+    expect(script).toContain("$jwk.PSObject.Properties['d']");
+    expect(script).toContain("holds a private key. Pass the public key only");
+    expect(script).toContain("does not match $given. Nothing was changed.");
+    expect(script).toContain("'d-' + $fingerprint.Substring(0, 16)");
+  });
+
+  test("a node with devices only has no issuer, keys or approvers in elevate.json", () => {
+    const body = script.slice(
+      script.indexOf("function Get-ElevateConfigText"),
+      script.indexOf("# Owner Administrators"),
+    );
+    expect(body).toMatch(
+      /if \(\$null -ne \$Key\) \{[\s\S]*" {2}`"issuer`"[\s\S]*" {2}`"approvers`"[\s\S]*\}\s*\$entries/,
+    );
+    expect(body).toContain('`"addedAt`": $($_.Now), `"changedAt`": $($_.Now)');
+  });
+
+  test("the authentik values come together: any of them demands all of them", () => {
+    expect(script).toContain("function Test-AuthentikGiven");
+    expect(script).toMatch(/\(Test-AuthentikGiven\) -or @\(Get-DeviceValues \$SudoDeviceKey\)\.Count -eq 0/);
   });
 
   test("-Uninstall removes the elevate parts and keeps the used tickets", () => {

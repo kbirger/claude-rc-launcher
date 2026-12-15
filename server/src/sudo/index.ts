@@ -24,6 +24,7 @@ export {
   elevateConfigText,
   sudoersText,
 } from "./node/ElevateInstaller";
+export type { DeviceInstallInput } from "./node/deviceSigners";
 export type {
   ElevateConfigValues,
   ElevateInstallOptions,

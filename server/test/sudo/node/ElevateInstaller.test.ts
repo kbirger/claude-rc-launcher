@@ -142,10 +142,8 @@ describe("ElevateInstaller.install", () => {
     await installer.install(options({ users: ["alice", "bob_2"] }), ui);
     const config = elevateConfigText({
       node: "node-1",
-      issuer: ISSUER,
-      clientId: "sudo-client",
+      authentik: { issuer: ISSUER, clientId: "sudo-client", approvers: ["boss"] },
       key: { kid: "kid-a", kty: "EC", crv: "P-256", x: key.x, y: key.y },
-      approvers: ["boss"],
       runAs: ["root"],
     });
     expect(text(machine.files.get(ELEVATE_CONFIG_PATH)?.data)).toBe(config);
@@ -813,6 +811,266 @@ describe("the Go helper reads the file of the installer", () => {
         rmSync(folder, { recursive: true, force: true });
       }
       // `go test` compiles the module first, which takes far longer than the default 5 seconds on a cold runner.
+    },
+    120_000,
+  );
+});
+
+// Device signers: the owner pins phone keys at install time, next to authentik or instead of it.
+describe("ElevateInstaller.install, device signers", () => {
+  const phone = makeKey("ignored-a");
+  const tablet = makeKey("ignored-b");
+  const NOW_MS = 1_800_000_000_000;
+  const NOW_S = 1_800_000_000;
+
+  const jwkText = (device: { crv: string; kty: string; x: string; y: string }): string =>
+    JSON.stringify({ kty: device.kty, crv: device.crv, x: device.x, y: device.y });
+
+  function deviceSetup(): Setup {
+    const made = setup();
+    made.machine.local.set("/tmp/phone.json", new TextEncoder().encode(jwkText(phone)));
+    made.machine.local.set("/tmp/tablet.json", new TextEncoder().encode(jwkText(tablet)));
+    return { ...made, installer: new ElevateInstaller(made.machine, { version: "dev", now: () => NOW_MS }) };
+  }
+
+  const deviceOnly = (extra: Partial<ElevateInstallOptions> = {}): ElevateInstallOptions => ({
+    users: ["alice"],
+    helperFile: "/tmp/helper",
+    devices: [{ keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone), name: "Phone" }],
+    ...extra,
+  });
+
+  const configOf = (machine: FakeElevate): Record<string, unknown> =>
+    JSON.parse(text(machine.files.get(ELEVATE_CONFIG_PATH)?.data)) as Record<string, unknown>;
+
+  test("a device-only install writes devices and no issuer, client id, keys or approvers", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    await installer.install(deviceOnly(), ui);
+    const config = configOf(machine);
+    expect(config).toEqual({
+      node: "node-1",
+      devices: [
+        {
+          kid: `d-${fingerprintOf(phone).slice(0, 16)}`,
+          name: "Phone",
+          approver: "Phone",
+          key: { crv: "P-256", kty: "EC", x: phone.x, y: phone.y },
+          addedAt: NOW_S,
+          changedAt: NOW_S,
+        },
+      ],
+      runAs: ["root"],
+      path: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    });
+    expect(machine.fetched).toEqual([]);
+    expect(machine.files.has(ELEVATE_SUDOERS_PATH)).toBe(true);
+  });
+
+  test("with authentik and two devices, the approver defaults to the only authentik approver", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    const devices = [
+      { keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone), name: "Phone" },
+      { keyFile: "/tmp/tablet.json", fingerprint: fingerprintOf(tablet), name: "Tablet", approver: "kim" },
+    ];
+    await installer.install(options({ devices }), ui);
+    const config = configOf(machine) as { issuer: string; keys: unknown[]; approvers: string[]; devices: Device[] };
+    expect(config.issuer).toBe(ISSUER);
+    expect(config.keys).toHaveLength(1);
+    expect(config.approvers).toEqual(["boss"]);
+    expect(config.devices.map((device) => [device.name, device.approver])).toEqual([
+      ["Phone", "boss"],
+      ["Tablet", "kim"],
+    ]);
+  });
+
+  test("with several authentik approvers, the approver defaults to the device name", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    const devices = [{ keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone), name: "Phone" }];
+    await installer.install(options({ approvers: ["boss", "kim"], devices }), ui);
+    expect((configOf(machine) as { devices: Device[] }).devices[0]?.approver).toBe("Phone");
+  });
+
+  test("the approver without a name defaults to the device id", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    const devices = [{ keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone) }];
+    await installer.install(deviceOnly({ devices }), ui);
+    const [device] = (configOf(machine) as { devices: Device[] }).devices;
+    expect(device.name).toBe(device.kid);
+    expect(device.approver).toBe(device.kid);
+  });
+
+  test("a fingerprint that does not match stops before any write, and the message names the device", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    const devices = [
+      { keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone), name: "Phone" },
+      { keyFile: "/tmp/tablet.json", fingerprint: fingerprintOf(phone), name: "Tablet" },
+    ];
+    const error = await failure(installer.install(deviceOnly({ devices }), ui));
+    expect(error.message).toContain("does not match");
+    expect(error.message).toContain("Tablet");
+    expect(machine.paths()).toEqual([]);
+    expect(machine.log).toEqual([]);
+  });
+
+  test("without a fingerprint and without --interactive, the install stops", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    const devices = [{ keyFile: "/tmp/phone.json", name: "Phone" }];
+    const error = await failure(installer.install(deviceOnly({ devices }), ui));
+    expect(error.message).toContain("--device-fingerprint");
+    expect(machine.paths()).toEqual([]);
+  });
+
+  test("--interactive prints the fingerprint of the device and asks; y goes on, n stops", async () => {
+    const yes = deviceSetup();
+    yes.answer.value = "y";
+    const devices = [{ keyFile: "/tmp/phone.json", name: "Phone" }];
+    await yes.installer.install(deviceOnly({ devices, interactive: true }), yes.ui);
+    expect(yes.out).toContain(`device Phone fingerprint: ${fingerprintOf(phone)}`);
+    expect(yes.asked).toHaveLength(1);
+    expect(yes.machine.files.has(ELEVATE_CONFIG_PATH)).toBe(true);
+
+    const no = deviceSetup();
+    no.answer.value = "n";
+    const error = await failure(no.installer.install(deviceOnly({ devices, interactive: true }), no.ui));
+    expect(error.message).toContain("was not confirmed");
+    expect(no.machine.paths()).toEqual([]);
+  });
+
+  test("a key file with a private member d is refused, and nothing is written", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    machine.local.set("/tmp/phone.json", new TextEncoder().encode(JSON.stringify({ ...phone, d: "secret" })));
+    const error = await failure(installer.install(deviceOnly(), ui));
+    expect(error.message).toContain("private key");
+    expect(error.message).not.toContain("secret");
+    expect(machine.paths()).toEqual([]);
+  });
+
+  test.each([
+    ["a missing file", () => undefined, "cannot read"],
+    ["not JSON", () => "{nope", "is not JSON"],
+    ["an RSA key", () => JSON.stringify(makeRsaKey()), "P-256"],
+    ["a bad coordinate", () => JSON.stringify({ kty: "EC", crv: "P-256", x: "AA", y: "AA" }), "base64url"],
+  ])("a device key file that is %s is refused", async (_label, content, message) => {
+    const { machine, installer, ui } = deviceSetup();
+    const data = content();
+    if (data === undefined) machine.local.delete("/tmp/phone.json");
+    else machine.local.set("/tmp/phone.json", new TextEncoder().encode(data));
+    const error = await failure(installer.install(deviceOnly(), ui));
+    expect(error.message).toContain(message);
+    expect(machine.paths()).toEqual([]);
+  });
+
+  test("a point that is not on the curve is refused", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    const off = { kty: "EC", crv: "P-256", x: phone.x, y: phone.x };
+    machine.local.set("/tmp/phone.json", new TextEncoder().encode(JSON.stringify(off)));
+    const error = await failure(installer.install(deviceOnly({ devices: [{ keyFile: "/tmp/phone.json" }] }), ui));
+    expect(error.message).toContain("not on the P-256 curve");
+  });
+
+  test("the same key twice, a bad name and a bad approver are refused before any write", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    const twice = [
+      { keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone), name: "A" },
+      { keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone), name: "B" },
+    ];
+    expect((await failure(installer.install(deviceOnly({ devices: twice }), ui))).message).toContain("twice");
+    const named = [{ keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone), name: "Ph\none" }];
+    expect((await failure(installer.install(deviceOnly({ devices: named }), ui))).message).toContain("device name");
+    const approver = [{ keyFile: "/tmp/phone.json", fingerprint: fingerprintOf(phone), approver: "a b" }];
+    expect((await failure(installer.install(deviceOnly({ devices: approver }), ui))).message).toContain("approver");
+    expect(machine.paths()).toEqual([]);
+  });
+
+  test("authentik values given partly stop, and so does an install without any signer", async () => {
+    const { machine, installer, ui } = deviceSetup();
+    const cases: [Partial<ElevateInstallOptions>, string][] = [
+      [{ issuer: ISSUER }, "client id"],
+      [{ clientId: "sudo-client" }, "issuer"],
+      [{ issuer: ISSUER, clientId: "sudo-client" }, "approver"],
+      [{ approvers: ["boss"] }, "issuer"],
+      [{ keyFile: KEY_FILE }, "issuer"],
+      [{ devices: [] }, "signer"],
+    ];
+
+    for (const [extra, message] of cases) {
+      const error = await failure(installer.install({ users: ["alice"], helperFile: "/tmp/helper", ...extra }, ui));
+      expect(error.message).toContain(message);
+    }
+
+    expect(machine.paths()).toEqual([]);
+  });
+});
+
+interface Device {
+  kid: string;
+  name: string;
+  approver: string;
+}
+
+function fingerprintOf(device: Parameters<typeof jwkFingerprint>[0]): string {
+  return jwkFingerprint(device);
+}
+
+describe("the Go helper reads the device files of the installer", () => {
+  test.skipIf(GO === undefined)(
+    "LoadConfig accepts a file with devices only, and a file with authentik and two devices",
+    async () => {
+      const phone = makeKey("a");
+      const tablet = makeKey("b");
+      const made = setup();
+      const jwk = (device: { crv: string; kty: string; x: string; y: string }): Uint8Array =>
+        new TextEncoder().encode(JSON.stringify({ kty: device.kty, crv: device.crv, x: device.x, y: device.y }));
+      made.machine.local.set("/tmp/phone.json", jwk(phone));
+      made.machine.local.set("/tmp/tablet.json", jwk(tablet));
+      const devices = [
+        { keyFile: "/tmp/phone.json", fingerprint: jwkFingerprint(phone), name: "Phone" },
+        { keyFile: "/tmp/tablet.json", fingerprint: jwkFingerprint(tablet), name: "Tablet" },
+      ];
+      await made.installer.install(options({ devices }), made.ui);
+      const withAuthentik = made.machine.files.get(ELEVATE_CONFIG_PATH)?.data ?? new Uint8Array();
+
+      const only = setup();
+      only.machine.local.set("/tmp/phone.json", jwk(phone));
+      await only.installer.install(
+        { users: ["alice"], helperFile: "/tmp/helper", devices: [devices[0] ?? { keyFile: "" }] },
+        only.ui,
+      );
+      const devicesOnly = only.machine.files.get(ELEVATE_CONFIG_PATH)?.data ?? new Uint8Array();
+
+      const folder = mkdtempSync(join(tmpdir(), "elevate-device-config-"));
+
+      try {
+        const bothFile = join(folder, "both.json");
+        const onlyFile = join(folder, "only.json");
+        writeFileSync(bothFile, withAuthentik);
+        writeFileSync(onlyFile, devicesOnly);
+        chmodSync(bothFile, 0o644);
+        chmodSync(onlyFile, 0o644);
+
+        const run = Bun.spawnSync(
+          [
+            GO ?? "go",
+            "test",
+            "-count=1",
+            "-run",
+            "TestLoadConfigOfTheInstallerWithDevices|TestLoadConfigOfTheInstallerDevicesOnly",
+            "-v",
+            "./...",
+          ],
+          {
+            cwd: join(import.meta.dir, "../../../../elevate"),
+            env: { ...process.env, ELEVATE_DEVICE_CONFIG_FILE: bothFile, ELEVATE_DEVICE_ONLY_CONFIG_FILE: onlyFile },
+          },
+        );
+
+        const output = `${run.stdout.toString()}${run.stderr.toString()}`;
+        expect(output).toContain("--- PASS: TestLoadConfigOfTheInstallerWithDevices");
+        expect(output).toContain("--- PASS: TestLoadConfigOfTheInstallerDevicesOnly");
+        expect(run.exitCode).toBe(0);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
     },
     120_000,
   );
