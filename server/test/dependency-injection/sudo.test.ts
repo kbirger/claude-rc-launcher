@@ -23,34 +23,66 @@ describe("sudoAccessLink", () => {
   });
 });
 
-describe("createHubSudo", () => {
-  test("a hub with no [sudo] table accepts a request and gives the node the /access link", async () => {
-    const calls: { path: string; json: unknown }[] = [];
-    const node: HostClient = {
-      call: (_method, path, options) => {
-        calls.push({ path, json: options?.json });
-        return Promise.resolve({ status: 204, body: null });
-      },
-      stream: () => Promise.reject(new Error("no stream")),
-    };
-    const hosts = {
-      get: (id: string) => (id === "pi" ? { client: node, host: { id: "pi", name: "pi" } } : undefined),
-      list: () => [],
-    } as Partial<HostRegistry> as HostRegistry;
-    const wiring = {
-      cfg: { name: "hub", publicUrl: "https://h.example", stateDir: "/nonexistent/sudo-wiring" },
-      hosts,
-      push: { send: () => Promise.resolve() },
-      lister: { list: () => Promise.resolve([]) },
-      localSsh: {},
-    } as unknown as ServiceWiring;
-    const { service } = createHubSudo(wiring);
+/** A hub with no `[sudo]` table and one node `pi`, whose signers answer has the given devices. */
+function hubWithNode(devices: unknown[]) {
+  const calls: { path: string; json: unknown }[] = [];
+  const node: HostClient = {
+    call: (_method, path, options) => {
+      if (path === "/api/sudo/signers")
+        return Promise.resolve({ status: 200, body: { node: "pi", authentik: false, devices } });
+      calls.push({ path, json: options?.json });
+      return Promise.resolve({ status: 204, body: null });
+    },
+    stream: () => Promise.reject(new Error("no stream")),
+  };
+  const hosts = {
+    get: (id: string) => (id === "pi" ? { client: node, host: { id: "pi", name: "pi" } } : undefined),
+    list: () => [{ host: { id: "pi", name: "pi" } }],
+  } as Partial<HostRegistry> as HostRegistry;
+  const wiring = {
+    cfg: { name: "hub", publicUrl: "https://h.example", stateDir: "/nonexistent/sudo-wiring" },
+    hosts,
+    push: { send: () => Promise.resolve() },
+    lister: { list: () => Promise.resolve([]) },
+    localSsh: {},
+  } as unknown as ServiceWiring;
 
-    service.onNodeEvent("pi", "sudo.request", { requestId: "r1", instanceId: "i1", nonce: nonce() });
-    for (let index = 0; index < 5; index++) await new Promise((resolve) => setImmediate(resolve));
+  return { calls, sudo: createHubSudo(wiring) };
+}
+
+const settle = async () => {
+  for (let index = 0; index < 5; index++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+describe("createHubSudo", () => {
+  test("a hub with no [sudo] table accepts a request of a node with a device and gives the /access link", async () => {
+    const { calls, sudo } = hubWithNode([{ kid: "d-0123456789abcdef", name: "Pixel", fingerprint: "ab" }]);
+    await sudo.changes.refreshSigners();
+
+    sudo.service.onNodeEvent("pi", "sudo.request", { requestId: "r1", instanceId: "i1", nonce: nonce() });
+    await settle();
 
     expect(calls).toEqual([{ path: "/api/sudo/requests/r1/link", json: { url: "https://h.example/access" } }]);
-    expect(service.requests()).toMatchObject([{ nodeId: "pi", link: "https://h.example/access", deviceOnly: false }]);
-    service.stop();
+    expect(sudo.service.requests()).toMatchObject([
+      { nodeId: "pi", link: "https://h.example/access", deviceOnly: true },
+    ]);
+    sudo.stop();
+  });
+
+  test("it refuses at once a request of a node without a device", async () => {
+    const { calls, sudo } = hubWithNode([]);
+    await sudo.changes.refreshSigners();
+
+    sudo.service.onNodeEvent("pi", "sudo.request", { requestId: "r1", instanceId: "i1", nonce: nonce() });
+    await settle();
+
+    expect(calls).toEqual([
+      {
+        path: "/api/sudo/requests/r1/reject",
+        json: { reason: "node pi accepts no device tickets and the hub has no authentik" },
+      },
+    ]);
+    expect(sudo.service.requests()).toEqual([]);
+    sudo.stop();
   });
 });

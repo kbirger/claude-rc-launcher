@@ -7,8 +7,8 @@ import type { SudoPageVariables, SudoVariables } from "./handlers/hub";
 
 // The routes of sudo approval on the hub. They only parse a request, call the service and map the result.
 // - `sudoApi` is mounted at `/sudo` of the browser API and of the CLI API: `GET /requests` lists the pending requests
-//   (no verifier, and the nonce only inside the `link` that Open uses, never shown as text; `deviceOnly` when the node
-//   takes only device tickets), `POST /requests/:id/deny` refuses one and `POST /requests/:id/device-ticket` carries
+//   (no verifier; `nonce` is the canonical request that a device signs, which is no secret: the phone shows the
+//   command, and the authentik link holds the same value; `deviceOnly` when the node takes only device tickets), `POST /requests/:id/deny` refuses one and `POST /requests/:id/device-ticket` carries
 //   the ticket of a trusted device to the node. `/devices` holds the device changes: `GET /devices`,
 //   `POST /devices` (begin an add), `DELETE /devices/:kid` (begin a removal), and `POST /devices/changes/:id/
 //   device-ticket` and `/deny`. They all need the admin role (`roles.ts`).

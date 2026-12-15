@@ -8,6 +8,7 @@ import {
   CHANGE_WAITS,
   ChangeRefused,
   NO_SUDO_NODES,
+  NO_SUCH_CHANGE,
   NOT_FOR_THIS_CHANGE,
   UNKNOWN_CHANGE,
 } from "../../../src/sudo/hub/SudoChangeService";
@@ -79,7 +80,11 @@ const ADD_REFUSALS: Partial<Record<string, string>> = {
 };
 
 /** The error of the fake `approve` for each ticket. Others are for another change. */
-const APPROVE_ERRORS: Partial<Record<string, string>> = { "late.b.c": UNKNOWN_CHANGE, "x.y": NOT_A_TICKET };
+const APPROVE_ERRORS: Partial<Record<string, string>> = {
+  "late.b.c": UNKNOWN_CHANGE,
+  "nope.b.c": NO_SUCH_CHANGE,
+  "x.y": NOT_A_TICKET,
+};
 
 interface Fake {
   adds: { input: AddInput; by: string }[];
@@ -205,7 +210,7 @@ describe("GET /api/sudo/devices", () => {
     expect(text).not.toContain(TICKET);
     expect(JSON.parse(text)).toMatchObject({
       devices: [],
-      changes: [{ id: "c1", fingerprint: fingerprint(KEY) }],
+      changes: [{ id: "c1", nonce: "N", fingerprint: fingerprint(KEY) }],
       nodes: { local: { authentik: false, devices: 1, node: "aihub" }, pi: null },
     });
   });
@@ -220,7 +225,8 @@ describe("POST /api/sudo/devices", () => {
     );
     expect(res.status).toBe(201);
     const body = (await res.json()) as Record<string, unknown>;
-    expect(body).toMatchObject({ id: "c1", op: "device-add", state: "pending" });
+    // The nonce is the request that a device signs to approve the change.
+    expect(body).toMatchObject({ id: "c1", op: "device-add", state: "pending", nonce: "N" });
     expect(body.fingerprint).toBe(fingerprint(KEY));
     expect(body.shortFingerprint).toBe(shortFingerprint(fingerprint(KEY)));
     expect(body).not.toHaveProperty("ticket");
@@ -272,7 +278,7 @@ describe("DELETE /api/sudo/devices/:kid", () => {
     const res = await app.request(`/api/sudo/devices/${KID}`, send("DELETE", "admin"));
     expect(res.status).toBe(201);
     const body = (await res.json()) as Record<string, unknown>;
-    expect(body).toMatchObject({ id: "c1", op: "device-remove", device: { kid: KID } });
+    expect(body).toMatchObject({ id: "c1", op: "device-remove", device: { kid: KID }, nonce: "N" });
     expect(body).not.toHaveProperty("ticket");
     expect(fake.removes).toEqual([{ kid: KID, by: "ann" }]);
   });
@@ -296,6 +302,7 @@ describe("POST /api/sudo/devices/changes/:id/device-ticket", () => {
 
   test.each([
     ["late.b.c", 409, UNKNOWN_CHANGE],
+    ["nope.b.c", 404, NO_SUCH_CHANGE],
     ["x.y", 400, NOT_A_TICKET],
     ["other.b.c", 400, NOT_FOR_THIS_CHANGE],
   ])("the ticket %p gives %p", async (ticket, status, error) => {

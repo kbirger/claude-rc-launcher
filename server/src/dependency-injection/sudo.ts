@@ -84,6 +84,8 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
     ...sudoAccessLink(cfg),
     // A node whose helper has no authentik takes only device tickets. An unknown node is not marked.
     deviceOnly: (hostId) => changes.signers()[hostId]?.authentik === false,
+    // Without authentik, a node with no device signer could never take a ticket: its requests are refused at once.
+    acceptsDevices: (hostId) => (changes.signers()[hostId]?.devices ?? 0) > 0,
     client,
     names: sudoNames(cfg, hosts, lister),
     push: (message) => push.send(message),

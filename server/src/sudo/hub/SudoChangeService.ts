@@ -75,6 +75,8 @@ export interface AddInput {
 }
 
 export const UNKNOWN_CHANGE = "unknown or finished change";
+/** An approval for an id that the hub has no change of. */
+export const NO_SUCH_CHANGE = "unknown change";
 /** The refusals of a begin that are about the state of the hub, not about the input. */
 export const CHANGE_WAITS = "a change of this device waits for approval";
 export const NO_SUDO_NODES = "no node has sudo set up";
@@ -272,7 +274,8 @@ export class SudoChangeService {
   /** Why a ticket cannot approve a change, or undefined when it can. */
   private approvalError(record: ChangeRecord | undefined, ticket: string): string | undefined {
     if (!isTicketForm(ticket)) return NOT_A_TICKET;
-    if (record?.state !== "pending" || this.over(record)) return UNKNOWN_CHANGE;
+    if (!record) return NO_SUCH_CHANGE;
+    if (record.state !== "pending" || this.over(record)) return UNKNOWN_CHANGE;
 
     return ticketNonce(ticket) === record.nonce ? undefined : NOT_FOR_THIS_CHANGE;
   }

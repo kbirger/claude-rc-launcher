@@ -2,7 +2,13 @@ import type { Context, Handler } from "hono";
 import { HttpError } from "../../../shared/HttpError";
 import { isObject, readObject } from "../../../shared/requests";
 import { publicChange } from "../../hub/changeView";
-import { CHANGE_WAITS, ChangeRefused, NO_SUDO_NODES, UNKNOWN_CHANGE } from "../../hub/SudoChangeService";
+import {
+  CHANGE_WAITS,
+  ChangeRefused,
+  NO_SUCH_CHANGE,
+  NO_SUDO_NODES,
+  UNKNOWN_CHANGE,
+} from "../../hub/SudoChangeService";
 import type { AddInput, SudoChangeService } from "../../hub/SudoChangeService";
 import type { ChangeRecord } from "../../hub/SudoDeviceStore";
 import { NOT_SET_UP } from "../../hub/SudoService";
@@ -24,6 +30,12 @@ type Route = Handler<{ Variables: SudoDevicesVariables }>;
 const REFUSAL_STATUS: Record<string, 409 | 422> = {
   [CHANGE_WAITS]: 409,
   [NO_SUDO_NODES]: 422,
+};
+
+/** The status of an approval that is not about the ticket. Others are 400: the ticket is wrong. */
+const APPROVAL_STATUS: Record<string, 404 | 409> = {
+  [NO_SUCH_CHANGE]: 404,
+  [UNKNOWN_CHANGE]: 409,
 };
 
 function changesOf(context: { var: SudoDevicesVariables }): SudoChangeService {
@@ -71,11 +83,11 @@ export const addDevice: Route = async (context) => {
 export const removeDevice: Route = (context) =>
   begun(context, changesOf(context).beginRemove(context.req.param("kid") ?? "", context.var.sudoUser(context)));
 
-/** A trusted device approved a change: 204, 409 when the change is not pending, 400 for a ticket it cannot take. */
+/** A trusted device approved a change: 204; 404 for an unknown change, 409 when it is not pending, 400 for a bad ticket. */
 export const changeTicket: Route = async (context) => {
   const changes = changesOf(context);
   const result = await changes.approve(context.req.param("id") ?? "", await ticketOf(context));
-  if (!result.ok) throw new HttpError(result.error === UNKNOWN_CHANGE ? 409 : 400, result.error);
+  if (!result.ok) throw new HttpError(APPROVAL_STATUS[result.error] ?? 400, result.error);
 
   return context.body(null, 204);
 };

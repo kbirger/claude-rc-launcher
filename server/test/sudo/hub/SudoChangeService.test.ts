@@ -744,10 +744,24 @@ describe("SudoChangeService overview", () => {
     expect(JSON.stringify(overview)).not.toContain(ticket);
     expect(overview.changes).toHaveLength(1);
     expect(overview.changes[0]).not.toHaveProperty("ticket");
-    expect(overview.changes[0]).toMatchObject({ id: record.id, state: "approved", fingerprint: fingerprint(KEY) });
+    // The nonce is the request that a device signs: it stays in the change.
+    expect(overview.changes[0]).toMatchObject({
+      id: record.id,
+      nonce: record.nonce,
+      state: "approved",
+      fingerprint: fingerprint(KEY),
+    });
     expect(overview.changes[0]?.shortFingerprint).toBe(shortFingerprint(fingerprint(KEY)));
     expect(overview.devices.map((device) => device.kid)).toEqual([KID]);
     expect(overview.nodes).toEqual({ local: { authentik: false, devices: 1, node: "aihub" }, pi: null });
+  });
+
+  test("a ticket for an id that the hub does not know is an unknown change", async () => {
+    const rig = await setup({ local: { signers: { node: "aihub", authentik: true, devices: [] } } });
+    expect(await rig.service.approve("nope", ticketFor({ nonce: "N" }))).toEqual({
+      ok: false,
+      error: "unknown change",
+    });
   });
 
   test("a removal has no fingerprint", async () => {

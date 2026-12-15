@@ -71,7 +71,7 @@ function setup(
   const service = {
     listen: () => () => {},
     list: () => pending,
-    requests: () => pending.map((entry) => ({ ...entry, deviceOnly: true })),
+    requests: () => pending.map((entry) => ({ ...entry, nonce: "NONCE", deviceOnly: true })),
     open: (id: string) => {
       if (options.noAuthentik) return { status: 409, error: "authentik is not set up" };
       const link = options.links?.[id];
@@ -255,6 +255,8 @@ describe("/api/sudo/requests", () => {
     const { app } = setup();
     const body = (await (await app.request("/api/sudo/requests", as("admin"))).json()) as Record<string, unknown>[];
     expect(body[0]?.deviceOnly).toBe(true);
+    // The nonce is the request that a device signs; admins already see it inside the authentik link.
+    expect(body[0]?.nonce).toBe("NONCE");
   });
 });
 

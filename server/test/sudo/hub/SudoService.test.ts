@@ -31,6 +31,7 @@ function setup(
     changeResult?: { ok: true } | { ok: false; error: string };
     accessLink?: string;
     deviceOnly?: (hostId: string) => boolean;
+    acceptsDevices?: (hostId: string) => boolean;
   } = {},
 ) {
   let now = NOW;
@@ -83,6 +84,7 @@ function setup(
         }),
     ...(options.accessLink ? { accessLink: options.accessLink } : {}),
     ...(options.deviceOnly ? { deviceOnly: options.deviceOnly } : {}),
+    ...(options.acceptsDevices ? { acceptsDevices: options.acceptsDevices } : {}),
     client: (hostId) => (hostId === "gone" ? undefined : clientFor(hostId)),
     names: () => Promise.resolve({ node: "nas", instance: "work" }),
     approveChange: (id, ticket) => {
@@ -582,6 +584,8 @@ describe("SudoService device changes", () => {
 });
 
 const ACCESS = "https://rc.example.com/access";
+/** A hub without authentik whose nodes take device tickets. */
+const DEVICE_HUB = { off: true, accessLink: ACCESS, acceptsDevices: () => true };
 
 /** A ticket in the form of a signed token whose payload names a request. The hub checks no signature. */
 const deviceTicket = (nonce: unknown, signature = "c2ln"): string =>
@@ -589,7 +593,7 @@ const deviceTicket = (nonce: unknown, signature = "c2ln"): string =>
 
 describe("SudoService without authentik", () => {
   test("accepts a request, gives the node the Access requests link and pushes to that page", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS });
+    const rig = setup({ ...DEVICE_HUB });
     await rig.request({ reason: "install" });
 
     expect(rig.rejects()).toEqual([]);
@@ -602,20 +606,47 @@ describe("SudoService without authentik", () => {
     expect(rig.pushes[0]).toMatchObject({ title: "Sudo approval requested", url: "/access", tag: "sudo-id1" });
   });
 
-  test("still refuses a request that is not valid", async () => {
+  test("refuses at once a request of a node that takes no device ticket", async () => {
+    const rig = setup({ ...DEVICE_HUB, acceptsDevices: (hostId) => hostId !== "n1" });
+    await rig.request();
+
+    expect(rig.rejects().map((call) => call.json)).toEqual([
+      { reason: "node n1 accepts no device tickets and the hub has no authentik" },
+    ]);
+    expect(rig.calls).toHaveLength(1);
+    expect(rig.service.list()).toEqual([]);
+    expect(rig.pushes).toEqual([]);
+  });
+
+  test("without the signer facts a request is refused too", async () => {
     const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request();
+    expect(rig.rejects().map((call) => call.json)).toEqual([
+      { reason: "node n1 accepts no device tickets and the hub has no authentik" },
+    ]);
+  });
+
+  test("with authentik the device facts do not matter", async () => {
+    const rig = setup({ acceptsDevices: () => false });
+    await rig.request();
+    expect(rig.rejects()).toEqual([]);
+    expect(rig.service.list()).toHaveLength(1);
+  });
+
+  test("still refuses a request that is not valid", async () => {
+    const rig = setup({ ...DEVICE_HUB });
     await rig.request({ nonce: nonceFor(NOW / 1000 + 601) });
     expect(rig.rejects().map((call) => call.json)).toEqual([{ reason: "the request is not valid" }]);
   });
 
   test("open answers that authentik is not set up", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS });
+    const rig = setup({ ...DEVICE_HUB });
     await rig.request();
     expect(rig.service.open("id1")).toEqual({ status: 409, error: "authentik is not set up" });
   });
 
   test("a callback finds nothing", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS });
+    const rig = setup({ ...DEVICE_HUB });
     await rig.request();
     const result = await rig.service.callback(new URL(`${REDIRECT}?state=id1&code=c`));
     expect(result).toEqual({ ok: false, error: "unknown or finished request" });
@@ -650,6 +681,14 @@ describe("SudoService requests", () => {
     ]);
   });
 
+  test("each request carries its nonce, which a device signs, with and without authentik", async () => {
+    for (const options of [{}, DEVICE_HUB]) {
+      const rig = setup(options);
+      await rig.request();
+      expect(rig.service.requests().map((entry) => entry.nonce)).toEqual([goodNonce()]);
+    }
+  });
+
   test("without the signer facts no request is device-only", async () => {
     const rig = setup();
     await rig.request();
@@ -661,7 +700,7 @@ describe("SudoService device ticket", () => {
   const tickets = (rig: ReturnType<typeof setup>) => rig.calls.filter((call) => call.path.endsWith("/ticket"));
 
   test("forwards the ticket to the node like an authentik ticket and ends the request", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS });
+    const rig = setup({ ...DEVICE_HUB });
     await rig.request();
     const ticket = deviceTicket(goodNonce());
 
@@ -675,6 +714,19 @@ describe("SudoService device ticket", () => {
     expect(rig.audit.join("\n")).not.toContain(ticket);
   });
 
+  test("a request whose link is not ready yet takes no ticket", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    rig.service.onNodeEvent("n1", "sudo.request", { requestId: "r1", instanceId: "i1", nonce: goodNonce() });
+
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({
+      ok: false,
+      error: "unknown or finished request",
+    });
+    await rig.flush();
+    expect(tickets(rig)).toEqual([]);
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({ ok: true });
+  });
+
   test("works on a hub with authentik too", async () => {
     const rig = setup();
     await rig.request();
@@ -683,7 +735,7 @@ describe("SudoService device ticket", () => {
   });
 
   test("the first valid ticket wins: two at once forward exactly once", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS });
+    const rig = setup({ ...DEVICE_HUB });
     await rig.request();
     const results = await Promise.all([
       rig.service.deviceTicket("id1", deviceTicket(goodNonce(), "b25l")),
@@ -695,7 +747,7 @@ describe("SudoService device ticket", () => {
   });
 
   test("a ticket for another request is refused, forwards nothing and keeps the request", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS });
+    const rig = setup({ ...DEVICE_HUB });
     await rig.request();
 
     for (const ticket of [
@@ -715,7 +767,7 @@ describe("SudoService device ticket", () => {
   });
 
   test("a ticket that is not a signed token is refused", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS });
+    const rig = setup({ ...DEVICE_HUB });
     await rig.request();
 
     for (const ticket of ["", "a.b", "a.b.c.d", "a.b!.c", `a.${"b".repeat(16_384)}.c`])
@@ -742,7 +794,7 @@ describe("SudoService device ticket", () => {
   });
 
   test("a request whose requester is gone answers so", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS, status: (path) => (path.endsWith("/ticket") ? 404 : 204) });
+    const rig = setup({ ...DEVICE_HUB, status: (path) => (path.endsWith("/ticket") ? 404 : 204) });
     await rig.request();
     expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({
       ok: false,
@@ -752,7 +804,7 @@ describe("SudoService device ticket", () => {
   });
 
   test("a node that does not take the ticket ends the request with a reject", async () => {
-    const rig = setup({ off: true, accessLink: ACCESS, status: (path) => (path.endsWith("/ticket") ? 400 : 204) });
+    const rig = setup({ ...DEVICE_HUB, status: (path) => (path.endsWith("/ticket") ? 400 : 204) });
     await rig.request();
     expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({
       ok: false,

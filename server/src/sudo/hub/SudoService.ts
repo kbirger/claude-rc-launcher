@@ -58,6 +58,11 @@ export interface SudoServiceDeps {
   accessLink?: string;
   /** True when the node takes only device tickets (its helper has no authentik). Missing: no node is device-only. */
   deviceOnly?: (hostId: string) => boolean;
+  /**
+   * True when the node's helper has at least one device signer. Without authentik, a request of a node that has none
+   * is refused at once, because no ticket could approve it. Missing: no node takes device tickets.
+   */
+  acceptsDevices?: (hostId: string) => boolean;
   /** The client of a node: the in-process one for `local`. `undefined` when the node is not known. */
   client: (hostId: string) => HostClient | undefined;
   /** The names for the push. A failure or a slow answer gives the ids. */
@@ -80,8 +85,12 @@ type PostResult = "ok" | "gone" | "failed";
 
 export type CallbackResult = { ok: true } | { ok: false; error: string };
 
-/** A request of `GET /api/sudo/requests`: `deviceOnly` when its node takes only device tickets. */
-export type SudoRequestView = PendingSudo & { deviceOnly: boolean };
+/**
+ * A request of `GET /api/sudo/requests`: `deviceOnly` when its node takes only device tickets. `nonce` is the canonical
+ * request in base64url, which a device signs. It is not a secret: the phone must show the command anyway, and admins
+ * already get it inside the authentik link.
+ */
+export type SudoRequestView = PendingSudo & { nonce: string; deviceOnly: boolean };
 
 /** Where `/sudo/open/:id` sends the browser, or why it cannot. */
 export type OpenResult = { link: string } | { status: 404 | 409; error: string };
@@ -211,11 +220,15 @@ export class SudoService {
     return this.pending.list();
   }
 
-  /** The requests of `list`, each marked when its node takes only device tickets. */
+  /** The requests of `list`, each with its nonce and marked when its node takes only device tickets. */
   requests(): SudoRequestView[] {
     const deviceOnly = this.deps.deviceOnly ?? (() => false);
 
-    return this.list().map((pending) => ({ ...pending, deviceOnly: deviceOnly(pending.nodeId) }));
+    return this.list().map((pending) => ({
+      ...pending,
+      nonce: this.pending.get(pending.id)?.nonce ?? "",
+      deviceOnly: deviceOnly(pending.nodeId),
+    }));
   }
 
   /** The target of `/sudo/open/:id`: the authentik link. Without authentik there is no page to open. */
@@ -339,7 +352,8 @@ export class SudoService {
   deviceTicket(id: string, ticket: string): Promise<CallbackResult> {
     if (!isTicketForm(ticket)) return Promise.resolve({ ok: false, error: NOT_A_TICKET });
     const entry = this.pending.get(id);
-    if (!entry || entry.change || entry.claimed) return Promise.resolve({ ok: false, error: UNKNOWN });
+    if (!entry || entry.change || entry.claimed || entry.pending.link === "")
+      return Promise.resolve({ ok: false, error: UNKNOWN });
     if (ticketNonce(ticket) !== entry.nonce) return Promise.resolve({ ok: false, error: NOT_FOR_THIS_REQUEST });
     entry.claimed = true;
     this.note(`device ticket id=${logToken(id)} node=${logToken(entry.pending.nodeId)}`);
@@ -426,8 +440,10 @@ export class SudoService {
 
     const requestId = data.requestId;
 
-    if (!this.takesRequests()) {
-      await this.refuse(hostId, requestId, NOT_SET_UP);
+    const refusal = this.refusalFor(hostId);
+
+    if (refusal !== undefined) {
+      await this.refuse(hostId, requestId, refusal);
       return;
     }
 
@@ -443,9 +459,17 @@ export class SudoService {
     await this.prepare(entry);
   }
 
-  /** True when an owner can approve a request: on authentik's page, or with a device on Access requests. */
-  private takesRequests(): boolean {
-    return this.deps.oidc !== undefined || this.deps.accessLink !== undefined;
+  /**
+   * Why a request of a node cannot be approved, or undefined when it can: on authentik's page, or with a device on
+   * Access requests when the node has a device signer.
+   */
+  private refusalFor(hostId: string): string | undefined {
+    if (this.deps.oidc) return undefined;
+    if (this.deps.accessLink === undefined) return NOT_SET_UP;
+
+    return this.deps.acceptsDevices?.(hostId)
+      ? undefined
+      : `node ${hostId} accepts no device tickets and the hub has no authentik`;
   }
 
   /** Adds a request to the list and starts its expiry timer. */
