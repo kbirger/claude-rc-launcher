@@ -204,8 +204,8 @@ The SSH routes are under `/api/ssh` and `/cli/api/ssh`. A target is a machine th
 
 ### Setup and recovery
 
-- `GET /status` has the role `write`. The answer is 200 `{setUp, vaultVersion, slots, method?, credentialId?, pendingRewrap, pendingProvisionerRewrap, hasKeys, nodes}`.
-- The `vaultVersion` is 2 for a hub on the vault and 1 for a hub on `keys.json`. The `slots` are the unlock methods of the vault, each `{id, type, name, credentialId?, addedAt, lastUsedAt?}`. The `type` is `prf` or `passphrase`. On a version 1 hub, `method` and `credentialId` are the one unlock method. On the vault, they name the type of the first method and the first passkey, for an older client.
+- `GET /status` has the role `write`. The answer is 200 `{setUp, vaultVersion, slots, otherSlots, method?, credentialId?, pendingRewrap, pendingProvisionerRewrap, hasKeys, nodes}`.
+- The `vaultVersion` is 2 for a hub on the vault and 1 for a hub on `keys.json`. The `slots` are the unlock methods of the vault, each `{id, type, name, credentialId?, addedAt, lastUsedAt?}`. The `type` is `prf` or `passphrase`. The `otherSlots` are unlock methods of a type that this release does not know, such as those that a later release added, each `{id, name}`. The hub keeps them in the file, never opens with them, and counts them toward the limit of 10. `DELETE /unlock/slots/:id` removes one, and a rotation or a recovery removes them all. On a version 1 hub, `method` and `credentialId` are the one unlock method. On the vault, they name the type of the first method and the first passkey, for an older client.
 - The field `nodes` is a list of `{host, enabled, sourceAddress}`, one for each host. The fields `pendingRewrap` and `pendingProvisionerRewrap` are lists of target ids.
 - `POST /setup` has the role `admin`. The body is a new unlock method, `{id, secret, credentialId?}`, as `POST /unlock/slots/begin` started it. A `prf` method needs `credentialId`, and a `passphrase` method must not have it.
 - If setup has run already, `POST /setup` answers 409. A bad body gets 400. The answer is 200 `{recoveryCode}` with `cache-control: no-store`.

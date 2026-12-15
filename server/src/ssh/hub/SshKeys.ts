@@ -1,6 +1,13 @@
 import { KeyError } from "./KeyError";
 import type { SeedProof, SshKeyStore, UnlockSecret } from "./SshKeyStore";
-import type { NewSlot, SshVaultStore, UnlockSlotInfo, UnlockSlotSalt, UnlockSlotType } from "./SshVaultStore";
+import type {
+  NewSlot,
+  OtherSlotInfo,
+  SshVaultStore,
+  UnlockSlotInfo,
+  UnlockSlotSalt,
+  UnlockSlotType,
+} from "./SshVaultStore";
 import type { KeySlot } from "./storekeys";
 import type { UnlockedKey } from "./unlockedKey";
 
@@ -54,6 +61,11 @@ export class SshKeys {
 
   slots(): UnlockSlotInfo[] {
     return this.version() === 1 ? [] : this.vault.slots();
+  }
+
+  /** The slots of types that this release does not know, such as those of a later release. */
+  otherSlots(): OtherSlotInfo[] {
+    return this.version() === 1 ? [] : this.vault.otherSlots();
   }
 
   /**

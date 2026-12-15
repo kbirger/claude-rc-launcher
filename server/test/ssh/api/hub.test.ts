@@ -439,7 +439,7 @@ describe("setup", () => {
   test("GET /status before setup says not set up", async () => {
     const { call } = await setup({ setUp: false });
     const status = await call("GET", "/status");
-    expect(status).toMatchObject({ status: 200, body: { setUp: false } });
+    expect(status).toMatchObject({ status: 200, body: { setUp: false, otherSlots: [] } });
     expect(status.body.nodes).toEqual([
       { host: "node1", enabled: false, sourceAddress: "" },
       { host: "node2", enabled: false, sourceAddress: "" },

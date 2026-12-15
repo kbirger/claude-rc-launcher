@@ -297,3 +297,72 @@ describe("unlock slots", () => {
     expect((await failure(store.check(passphrase("wrong passphrase!")))).code).toBe("wrong-unlock");
   });
 });
+
+describe("slots of a type that this release does not know", () => {
+  const future = {
+    id: "sfuture",
+    type: "future",
+    name: "Phone",
+    salt: "AAAA",
+    wrapped: { iv: "a", ct: "b" },
+    extra: 1,
+  };
+
+  /** Writes the slot list of the file as a later release could. */
+  async function withSlots(slots: (slots: unknown[]) => unknown[]): Promise<void> {
+    const parsed = JSON.parse(await readFile(file, "utf8")) as { slots: unknown[] };
+    parsed.slots = slots(parsed.slots);
+    await writeFile(file, JSON.stringify(parsed));
+  }
+
+  test("a slot of an unknown type is kept unchanged across a write, and listed apart", async () => {
+    const store = await ready();
+    await store.create("web");
+    await withSlots((slots) => [...slots, future]);
+
+    const reread = newStore();
+    expect(reread.slots().map((slot) => slot.id)).toHaveLength(1);
+    expect(reread.otherSlots()).toEqual([{ id: "sfuture", name: "Phone" }]);
+    await reread.create("db");
+    await signs(reread, "web", passkey(7));
+
+    const saved = JSON.parse(await readFile(file, "utf8")) as { slots: unknown[] };
+    expect(saved.slots).toContainEqual(future);
+  });
+
+  test("a vault with only unknown slots is set up, and setup refuses to overwrite it", async () => {
+    const store = await ready();
+    await store.create("web");
+    await withSlots(() => [future]);
+
+    const reread = newStore();
+    expect(reread.isSetUp()).toBe(true);
+    const { id } = reread.beginSlot("prf", "Pixel");
+    const refused = reread.setup({ slot: { id, ...secretOf(passkey(8)) }, recoveryPublicKey: recovery.publicKey });
+    expect((await failure(refused)).code).toBe("already-set-up");
+    expect((await failure(reread.open("web", passkey(7)))).code).toBe("no-slot");
+  });
+
+  test("unknown slots count toward the limit, can be removed, and go with a rotation or a recovery", async () => {
+    await ready();
+    await withSlots((slots) => [
+      ...slots,
+      ...Array.from({ length: 9 }, (_unused, index) => ({ ...future, id: `sf${index}` })),
+    ]);
+    const reread = newStore();
+    expect((await failure(addSlot(reread, passphrase("a long passphrase"), passkey(7)))).message).toBe(
+      "too many unlock slots",
+    );
+
+    await reread.removeSlot("sf0", passkey(7));
+    expect(reread.otherSlots()).toHaveLength(8);
+    await reread.rotate(passkey(7));
+    expect(reread.otherSlots()).toEqual([]);
+
+    await withSlots((slots) => [...slots, future]);
+    const again = newStore();
+    const { id } = again.beginSlot("prf", "New");
+    await again.recover({ code: recovery.code, slot: { id, ...secretOf(passkey(9)) } });
+    expect(again.otherSlots()).toEqual([]);
+  });
+});

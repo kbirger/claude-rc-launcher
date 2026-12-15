@@ -173,6 +173,7 @@ export class SshTargetService {
       ...(credentialId ? { credentialId } : {}),
       vaultVersion: keys.version(),
       slots: keys.slots(),
+      otherSlots: keys.otherSlots(),
       pendingRewrap: keys.pendingRewraps(),
       pendingProvisionerRewrap: keys.pendingRewraps("provisioner"),
       hasKeys: targets.list().some((item) => this.hasOpenKey(item.id)),
