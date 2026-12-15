@@ -3,7 +3,15 @@ import { createPublicKey, verify } from "node:crypto";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { NO_HARDWARE_NOTICE, generateKey, keygen, loadKey, ticketFor } from "../../../scripts/dev/sudo-device-sign";
+import {
+  NO_HARDWARE_NOTICE,
+  generateKey,
+  keygen,
+  loadKey,
+  pickChange,
+  pickRequest,
+  ticketFor,
+} from "../../../scripts/dev/sudo-device-sign";
 import { deviceId, fingerprint, shortFingerprint } from "../../src/sudo/hub/change";
 
 const NONCE = "eyJ2IjoyLCJub25jZSI6InRlc3QifQ";
@@ -77,6 +85,33 @@ describe("sudo-device-sign", () => {
     writeFileSync(file, JSON.stringify({ kty: "EC", crv: "P-256", x: "a", y: "b" }));
 
     expect(() => loadKey(file)).toThrow(/private/);
+  });
+
+  test("a pending change is found in the device list with its nonce", () => {
+    const changes = [
+      { id: "c-done", nonce: "old", state: "approved" },
+      { id: "c-1", nonce: "nonce-1", state: "pending" },
+    ];
+
+    expect(pickChange(changes, "c-1")).toEqual({ id: "c-1", nonce: "nonce-1" });
+  });
+
+  test("a change that is not pending, or missing, is refused", () => {
+    const changes = [{ id: "c-done", nonce: "old", state: "approved" }];
+
+    expect(() => pickChange(changes, "c-done")).toThrow(/not pending.*approved/);
+    expect(() => pickChange(changes, "c-none")).toThrow(/no change c-none/);
+  });
+
+  test("a request is found with its nonce, and a change id is refused as a request", () => {
+    const entries = [
+      { id: "r-1", nodeId: "node-a", nonce: "nonce-r" },
+      { id: "c-1", nodeId: "", nonce: "nonce-c" },
+    ];
+
+    expect(pickRequest(entries, "r-1")).toEqual({ id: "r-1", nonce: "nonce-r" });
+    expect(() => pickRequest(entries, "c-1")).toThrow(/no sudo request c-1/);
+    expect(() => pickRequest(entries, "r-none")).toThrow(/no sudo request r-none/);
   });
 
   test("the notice says that a key in a file gives no hardware proof", () => {

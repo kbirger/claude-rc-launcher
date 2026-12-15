@@ -108,6 +108,42 @@ interface PendingItem {
   nonce: string;
 }
 
+/** An entry of `GET /sudo/requests`. A pending device change has `nodeId` "" (and is there only with authentik). */
+interface RequestEntry extends PendingItem {
+  nodeId: string;
+}
+
+/** An entry of `changes` in `GET /sudo/devices`, which holds every change, with or without authentik. */
+interface ChangeEntry extends PendingItem {
+  state: string;
+}
+
+/** The sudo request with the id: an entry with a node. A change id is no request. */
+export function pickRequest(entries: RequestEntry[], id: string): PendingItem {
+  const found = entries.find((entry) => entry.id === id && entry.nodeId !== "");
+  if (!found) throw new ExitError(`no sudo request ${id} is pending`, 1);
+
+  return { id: found.id, nonce: found.nonce };
+}
+
+/** The pending device change with the id. A change of another state, or an unknown one, is refused. */
+export function pickChange(entries: ChangeEntry[], id: string): PendingItem {
+  const found = entries.find((entry) => entry.id === id);
+  if (!found) throw new ExitError(`no change ${id}`, 1);
+  if (found.state !== "pending") throw new ExitError(`change ${id} is not pending (it is ${found.state})`, 1);
+
+  return { id: found.id, nonce: found.nonce };
+}
+
+/** Reads the right list of the hub and picks the request or change in it. */
+async function lookup(client: ReturnType<typeof hubClient>, route: string, id: string): Promise<PendingItem> {
+  if (route === "requests")
+    return pickRequest(await client.request<RequestEntry[]>("GET", "/cli/api/sudo/requests"), id);
+  const overview = await client.request<{ changes: ChangeEntry[] }>("GET", "/cli/api/sudo/devices");
+
+  return pickChange(overview.changes, id);
+}
+
 /** The hub client with the saved login of `claude-rc`. */
 function openHub(hubUrl: string): ReturnType<typeof hubClient> {
   const file = credsPath();
@@ -135,9 +171,7 @@ export async function approve(options: {
 }): Promise<void> {
   const { privateJwk } = loadKey(options.keyFile);
   const client = openHub(options.hub);
-  const items = await client.request<PendingItem[]>("GET", "/cli/api/sudo/requests");
-  const item = items.find((entry) => entry.id === options.id);
-  if (!item) throw new ExitError(`no pending request or change ${options.id}`, 1);
+  const item = await lookup(client, options.route, options.id);
   const ticket = ticketFor({
     privateJwk,
     nonce: item.nonce,
