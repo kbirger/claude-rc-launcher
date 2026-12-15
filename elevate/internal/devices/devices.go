@@ -179,8 +179,10 @@ func Remove(cfg config.Config, kid string, now time.Time) (config.Config, error)
 	return dropOldRemoved(next, now), nil
 }
 
-// Signers is what a node reports as its signers.
+// Signers is what a node reports as its signers. Node is the node name of elevate.json: the hub puts it in the node
+// list of a change, because a ticket works only on the node that it names.
 type Signers struct {
+	Node      string         `json:"node"`
 	Authentik bool           `json:"authentik"`
 	Issuer    string         `json:"issuer,omitempty"`
 	Devices   []ListedDevice `json:"devices"`
@@ -196,7 +198,7 @@ type ListedDevice struct {
 
 // List returns the signers of cfg. Devices is an empty list, not null, when there is none.
 func List(cfg config.Config) Signers {
-	signers := Signers{Authentik: cfg.HasAuthentik(), Devices: make([]ListedDevice, 0, len(cfg.Devices))}
+	signers := Signers{Node: cfg.Node, Authentik: cfg.HasAuthentik(), Devices: make([]ListedDevice, 0, len(cfg.Devices))}
 	if signers.Authentik {
 		signers.Issuer = cfg.Issuer
 	}

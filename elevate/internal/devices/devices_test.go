@@ -198,7 +198,7 @@ func TestApplyDropsOldRemovedEntries(t *testing.T) {
 func TestList(t *testing.T) {
 	phone := newDevice(t, "erin")
 	signers := List(authentikConfig(phone))
-	if !signers.Authentik || signers.Issuer != tickettest.Issuer || len(signers.Devices) != 1 {
+	if signers.Node != "node1" || !signers.Authentik || signers.Issuer != tickettest.Issuer || len(signers.Devices) != 1 {
 		t.Fatalf("got %+v", signers)
 	}
 	want := ListedDevice{Kid: phone.Kid, Name: "test device", Approver: "erin", Fingerprint: config.Fingerprint(phone.Key)}
@@ -213,13 +213,13 @@ func TestListJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"authentik":false,"devices":[{"kid":"` + phone.Kid + `","name":"test device","approver":"erin","fingerprint":"` +
+	want := `{"node":"node1","authentik":false,"devices":[{"kid":"` + phone.Kid + `","name":"test device","approver":"erin","fingerprint":"` +
 		config.Fingerprint(phone.Key) + `"}]}`
 	if string(only) != want {
 		t.Fatalf("got %s, want %s", only, want)
 	}
 	empty, _ := json.Marshal(List(authentikConfig()))
-	if !strings.HasPrefix(string(empty), `{"authentik":true,"issuer":"`+tickettest.Issuer+`","devices":[]}`) {
+	if !strings.HasPrefix(string(empty), `{"node":"node1","authentik":true,"issuer":"`+tickettest.Issuer+`","devices":[]}`) {
 		t.Fatalf("got %s", empty)
 	}
 }

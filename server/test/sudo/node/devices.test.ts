@@ -18,6 +18,7 @@ const auth: MiddlewareHandler = async (context, next) => {
 
 const headers = { authorization: "Bearer ok", "content-type": "application/json" };
 const list: SignerList = {
+  node: "pi",
   authentik: true,
   devices: [{ kid: "k1", name: "Phone", approver: "alice", fingerprint: "SHA256:abc" }],
 };

@@ -251,7 +251,7 @@ func TestDevicesUsage(t *testing.T) {
 func TestDevicesList(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	code, stdout, stderr := rig.run("list")
-	want := `{"authentik":true,"issuer":"` + tickettest.Issuer + `","devices":[]}` + "\n"
+	want := `{"node":"node1","authentik":true,"issuer":"` + tickettest.Issuer + `","devices":[]}` + "\n"
 	if code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("got %d %q %q", code, stdout, stderr)
 	}

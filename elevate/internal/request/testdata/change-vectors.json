@@ -34,5 +34,28 @@
     },
     "canonical": "{\"v\":3,\"op\":\"device-remove\",\"nodes\":[\"node1\"],\"device\":{\"kid\":\"d-90e14ac6325d3aa2\"},\"rand\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"exp\":1800003600}",
     "nonce": "eyJ2IjozLCJvcCI6ImRldmljZS1yZW1vdmUiLCJub2RlcyI6WyJub2RlMSJdLCJkZXZpY2UiOnsia2lkIjoiZC05MGUxNGFjNjMyNWQzYWEyIn0sInJhbmQiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwiZXhwIjoxODAwMDAzNjAwfQ"
+  },
+  {
+    "name": "add with non-ASCII name",
+    "change": {
+      "v": 3,
+      "op": "device-add",
+      "nodes": ["node1"],
+      "device": {
+        "kid": "d-90e14ac6325d3aa2",
+        "name": "Kirill’s Pixel Café",
+        "approver": "alice",
+        "key": {
+          "crv": "P-256",
+          "kty": "EC",
+          "x": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "y": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"
+        }
+      },
+      "rand": "AAAAAAAAAAAAAAAAAAAAAA",
+      "exp": 1800003600
+    },
+    "canonical": "{\"v\":3,\"op\":\"device-add\",\"nodes\":[\"node1\"],\"device\":{\"kid\":\"d-90e14ac6325d3aa2\",\"name\":\"Kirill’s Pixel\\u2028Café\",\"approver\":\"alice\",\"key\":{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"y\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\"}},\"rand\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"exp\":1800003600}",
+    "nonce": "eyJ2IjozLCJvcCI6ImRldmljZS1hZGQiLCJub2RlcyI6WyJub2RlMSJdLCJkZXZpY2UiOnsia2lkIjoiZC05MGUxNGFjNjMyNWQzYWEyIiwibmFtZSI6IktpcmlsbOKAmXMgUGl4ZWxcdTIwMjhDYWbDqSIsImFwcHJvdmVyIjoiYWxpY2UiLCJrZXkiOnsiY3J2IjoiUC0yNTYiLCJrdHkiOiJFQyIsIngiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUVCQVFFIiwieSI6IkFnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0kifX0sInJhbmQiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwiZXhwIjoxODAwMDAzNjAwfQ"
   }
 ]

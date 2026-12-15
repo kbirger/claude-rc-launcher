@@ -6,8 +6,12 @@ export interface SignerDevice {
   fingerprint: string;
 }
 
-/** The signers of this node: whether authentik signs, and the devices. */
+/**
+ * The signers of this node: whether authentik signs, and the devices. `node` is the node name of `elevate.json`: the
+ * hub puts it in the node list of a device change, because a ticket works only on the node that it names.
+ */
 export interface SignerList {
+  node: string;
   authentik: boolean;
   devices: SignerDevice[];
 }
@@ -35,15 +39,19 @@ function deviceOf(value: unknown): SignerDevice | undefined {
   return { kid, name, approver, fingerprint } as SignerDevice;
 }
 
+function isNodeName(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
 /** Reads the list of an answer of the helper or the service. Other fields, such as `issuer`, are left out. */
 export function signerListOf(value: unknown): SignerList | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { authentik, devices } = value as Record<string, unknown>;
-  if (typeof authentik !== "boolean" || !Array.isArray(devices)) return undefined;
+  const { node, authentik, devices } = value as Record<string, unknown>;
+  if (!isNodeName(node) || typeof authentik !== "boolean" || !Array.isArray(devices)) return undefined;
   const parsed = devices.map(deviceOf);
   if (parsed.some((device) => device === undefined)) return undefined;
 
-  return { authentik, devices: parsed as SignerDevice[] };
+  return { node, authentik, devices: parsed as SignerDevice[] };
 }
 
 /** `applied` or `already`, else undefined. */

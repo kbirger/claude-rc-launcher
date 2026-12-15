@@ -52,6 +52,7 @@ describe("LinuxElevateSigners", () => {
 
   test("list parses the JSON line and drops the issuer", async () => {
     const line = JSON.stringify({
+      node: "aihub",
       authentik: true,
       issuer: "https://auth.example",
       devices: [{ kid: "k1", name: "Phone", approver: "alice", fingerprint: "SHA256:abc" }],
@@ -59,6 +60,7 @@ describe("LinuxElevateSigners", () => {
     const { calls, signers } = setup(ok(`${line}\n`));
 
     expect(await signers.list()).toEqual({
+      node: "aihub",
       authentik: true,
       devices: [{ kid: "k1", name: "Phone", approver: "alice", fingerprint: "SHA256:abc" }],
     });
@@ -77,5 +79,8 @@ describe("LinuxElevateSigners", () => {
     expect(await setup(new Error("boom")).signers.list()).toBeUndefined();
     expect(await setup(ok("not json")).signers.list()).toBeUndefined();
     expect(await setup(ok('{"authentik":true}')).signers.list()).toBeUndefined();
+    // A helper from before the node name is in the list: the hub cannot name the node in a change.
+    expect(await setup(ok('{"authentik":true,"devices":[]}')).signers.list()).toBeUndefined();
+    expect(await setup(ok('{"node":"","authentik":true,"devices":[]}')).signers.list()).toBeUndefined();
   });
 });

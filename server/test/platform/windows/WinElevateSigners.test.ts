@@ -43,9 +43,12 @@ describe("WinElevateSigners", () => {
   });
 
   test("list sends devices-list and drops the issuer", async () => {
-    const { sent, signers } = setup({ ok: true, signers: { authentik: false, issuer: "x", devices: [device] } });
+    const { sent, signers } = setup({
+      ok: true,
+      signers: { node: "win", authentik: false, issuer: "x", devices: [device] },
+    });
 
-    expect(await signers.list()).toEqual({ authentik: false, devices: [device] });
+    expect(await signers.list()).toEqual({ node: "win", authentik: false, devices: [device] });
     expect(sent).toEqual([{ op: "devices-list" }]);
   });
 

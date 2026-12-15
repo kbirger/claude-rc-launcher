@@ -152,7 +152,8 @@ func TestPipeDevicesListAnswersTheSigners(t *testing.T) {
 		t.Fatal(err)
 	}
 	signers := answer.Signers
-	if !answer.OK || !signers.Authentik || len(signers.Devices) != 1 || signers.Devices[0].Kid != rig.device.Kid {
+	if !answer.OK || signers.Node != "node1" || !signers.Authentik || len(signers.Devices) != 1 ||
+		signers.Devices[0].Kid != rig.device.Kid {
 		t.Fatalf("answer = %+v", answer)
 	}
 }
