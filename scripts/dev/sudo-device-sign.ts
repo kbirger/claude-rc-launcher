@@ -88,14 +88,19 @@ export function ticketFor(input: TicketInput): string {
 
 /** Makes a key and writes its private JWK to the file, with mode 600. It refuses to overwrite a file. */
 export function keygen(file: string): string[] {
-  if (existsSync(file)) throw new ExitError(`${file} exists: it will not be overwritten`, 1);
+  const publicFile = `${file}.pub.json`;
+  for (const target of [file, publicFile])
+    if (existsSync(target)) throw new ExitError(`${target} exists: it will not be overwritten`, 1);
   const pair = generateKey();
   writeFileSync(file, JSON.stringify(pair.privateJwk, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   chmodSync(file, 0o600);
+  writeFileSync(publicFile, JSON.stringify(pair.publicKey, null, 2) + "\n", { mode: 0o644, flag: "wx" });
+  chmodSync(publicFile, 0o644);
   const full = fingerprint(pair.publicKey);
 
   return [
     `public key: ${JSON.stringify(pair.publicKey)}`,
+    `public key file: ${publicFile}`,
     `fingerprint: ${full}`,
     `short fingerprint: ${shortFingerprint(full)}`,
     `device id: ${deviceId(pair.publicKey)}`,

@@ -324,7 +324,7 @@ bun scripts/dev/sudo-device-sign.ts sign --key device.jwk --hub https://rc.examp
 bun scripts/dev/sudo-device-sign.ts sign-change --key device.jwk --hub https://rc.example.com --change <id> --approver <name>
 ```
 
-- `keygen <file>` writes a new private key to the file, with mode 600. It refuses a file that exists. It prints the public JWK, the full fingerprint and the short fingerprint. Give the public JWK to `elevate install --device-key` or paste it in Add device.
+- `keygen <file>` writes a new private key to the file, with mode 600. It refuses a file that exists. It also writes the public JWK to `<file>.pub.json` (mode 644, and it refuses to overwrite). It prints the public JWK, the path of that file, the full fingerprint and the short fingerprint. Give the public file to `elevate install --device-key` or paste its content in Add device.
 - `sign` reads the request from `GET /cli/api/sudo/requests`, signs a device ticket for it and sends the ticket to the hub.
 - `sign-change` does the same for a device change. It reads the change from `GET /cli/api/sudo/devices`.
 - `--approver` must be the approver of the device on the node. Otherwise the helper refuses the ticket.

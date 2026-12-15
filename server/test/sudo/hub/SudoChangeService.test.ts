@@ -580,6 +580,33 @@ describe("SudoChangeService delivery", () => {
     expect(rig.store.change(change.id)?.perNode).toEqual({ pi: { refused: "ticket must be a signed token" } });
   });
 
+  test("the signers of a node are read again after it applied a change", async () => {
+    const nodes: Record<string, FakeNode> = { pi: { signers: { node: "pi", authentik: true, devices: [] } } };
+    const rig = await setup(nodes);
+    const add = await rig.service.beginAdd(addInput, "alice");
+    // The node now holds the device, as it does after it applied the add.
+    nodes.pi.signers = { node: "pi", authentik: true, devices: [{ kid: KID }] };
+    await rig.approve(add);
+
+    expect(rig.service.overview().nodes.pi).toMatchObject({ devices: 1, kids: [KID] });
+
+    const removal = await rig.service.beginRemove(KID, "alice");
+    nodes.pi.signers = { node: "pi", authentik: true, devices: [] };
+    await rig.approve(removal);
+
+    expect(rig.service.overview().nodes.pi).toMatchObject({ devices: 0, kids: [] });
+  });
+
+  test("a failed read of the signers does not change the result of a delivery", async () => {
+    const nodes: Record<string, FakeNode> = { pi: { signers: { node: "pi", authentik: true, devices: [] } } };
+    const rig = await setup(nodes);
+    const add = await rig.service.beginAdd(addInput, "alice");
+    nodes.pi.signers = "none";
+    await rig.approve(add);
+
+    expect(rig.store.change(add.id)?.perNode).toEqual({ pi: "applied" });
+  });
+
   test("an approved removal takes the device out at once", async () => {
     const nodes: Record<string, FakeNode> = { pi: { signers: { node: "pi", authentik: true, devices: [] } } };
     const rig = await setup(nodes);

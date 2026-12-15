@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createPublicKey, verify } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -77,6 +77,27 @@ describe("sudo-device-sign", () => {
     expect(lines.join("\n")).toContain(deviceId(pair.publicKey));
     expect(() => keygen(file)).toThrow(/exists/);
     expect(readFileSync(file, "utf8")).toBe(JSON.stringify(stored, null, 2) + "\n");
+  });
+
+  test("keygen also writes the public key to <file>.pub.json, mode 644, and prints its path", () => {
+    const file = scratchFile("device.jwk");
+    const lines = keygen(file);
+    const publicFile = `${file}.pub.json`;
+    const published = JSON.parse(readFileSync(publicFile, "utf8")) as Record<string, string>;
+
+    expect(published).toEqual({ ...loadKey(file).publicKey });
+    expect(Object.keys(published).sort()).toEqual(["crv", "kty", "x", "y"]);
+    expect(statSync(publicFile).mode & 0o777).toBe(0o644);
+    expect(lines.join("\n")).toContain(publicFile);
+  });
+
+  test("keygen refuses when the public key file exists, and writes no private key", () => {
+    const file = scratchFile("device.jwk");
+    writeFileSync(`${file}.pub.json`, "keep");
+
+    expect(() => keygen(file)).toThrow(/exists/);
+    expect(existsSync(file)).toBe(false);
+    expect(readFileSync(`${file}.pub.json`, "utf8")).toBe("keep");
   });
 
   test("loadKey refuses a file that is no P-256 private key", () => {

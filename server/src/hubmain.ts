@@ -13,8 +13,9 @@ export { stepWriter } from "./dependency-injection/updates";
 
 function announceSudo(cfg: Config): void {
   if (sudoEnabled(cfg)) console.log("sudo approval: enabled");
-  else if (cfg.sudo) console.warn("sudo approval: off (public_url is empty, so there is no redirect address)");
-  else console.log("sudo approval: off (no [sudo] table in the configuration)");
+  else if (cfg.sudo)
+    console.warn("sudo approval: devices only (public_url is empty, so there is no redirect address for authentik)");
+  else console.log("sudo approval: devices only (no [sudo] table in the configuration, so no authentik)");
 }
 
 function announceListening(port: number | undefined, { cfg, hosts }: LoadedHub, { cli }: HubParts): void {

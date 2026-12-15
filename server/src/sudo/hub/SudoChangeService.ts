@@ -422,6 +422,16 @@ export class SudoChangeService {
     this.note(`change node id=${logToken(id)} host=${logToken(hostId)} state=${logToken(stateText(state))}`);
     await saved;
     if (record.op === "device-add" && isTaken(state)) await this.enroll(record);
+    if (isTaken(state)) await this.refreshSignersOf(hostId);
+  }
+
+  /** The node holds a changed device list now: the cached kids and count follow. A failure is logged only. */
+  private async refreshSignersOf(hostId: string): Promise<void> {
+    try {
+      await this.cache.refreshHost(hostId);
+    } catch (error) {
+      this.note(`signers refresh failed host=${logToken(hostId)} failed=${logToken(String(error))}`);
+    }
   }
 
   /** Keeps the signers of the hosts with sudo in the store. A failed write is audited. */
