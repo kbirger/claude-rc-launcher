@@ -31,8 +31,10 @@ class MainActivity : FragmentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashRecorder.install(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        CrashRecorder.showLast(this)
         openGrantId.value = grantOf(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
