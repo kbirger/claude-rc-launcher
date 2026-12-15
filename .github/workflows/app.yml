@@ -20,6 +20,7 @@ on:
 permissions:
   contents: read
 
+# The ubuntu runner has the Android SDK (ANDROID_HOME), and the Android Gradle plugin adds the packages it needs.
 jobs:
   app:
     runs-on: ubuntu-latest
@@ -32,7 +33,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
       - name: Check
         run: ./gradlew --no-daemon check
