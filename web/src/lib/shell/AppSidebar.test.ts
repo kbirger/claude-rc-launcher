@@ -186,7 +186,7 @@ const hrefs = () =>
       .map((link) => [link.textContent!.trim(), link.getAttribute("href")]),
   );
 
-test("Settings is closed on another page, and a click shows the three views", () => {
+test("Settings is closed on another page, and a click shows the four views", () => {
   show("admin");
   expect(settings().getAttribute("aria-expanded")).toBe("false");
   expect(hrefs()).toEqual({});
@@ -197,6 +197,7 @@ test("Settings is closed on another page, and a click shows the three views", ()
     Appearance: "/settings/appearance",
     Notifications: "/settings/notifications",
     "SSH access": "/settings/ssh",
+    "Phone app": "/settings/phone-app",
   });
 });
 
