@@ -42,9 +42,16 @@ export class SignerCache {
 
   constructor(private readonly deps: SignerCacheDeps) {}
 
-  /** The summaries of the last run, read from the store at start. */
-  restore(summaries: Record<string, SignerSummary>): void {
-    for (const [hostId, summary] of Object.entries(summaries)) this.entries.set(hostId, { ...summary });
+  /**
+   * The summaries of the last run, read from the store at start. A host that is no longer configured (it left while
+   * the hub was stopped) is dropped and the store is written again, so that no change names a node that is gone.
+   */
+  async restore(summaries: Record<string, SignerSummary>, hostIds: string[]): Promise<void> {
+    const known = new Set(hostIds);
+    const entries = Object.entries(summaries);
+
+    for (const [hostId, summary] of entries) if (known.has(hostId)) this.entries.set(hostId, { ...summary });
+    if (entries.some(([hostId]) => !known.has(hostId))) await this.deps.save(this.withSudo());
   }
 
   /** Asks every host again. It never rejects. */
@@ -82,7 +89,9 @@ export class SignerCache {
     return [...this.entries].flatMap(([hostId, summary]) => (summary ? [{ hostId, node: summary.node }] : []));
   }
 
+  /** Keeps an answer. A host that was removed while its answer was on the way has no client: it stays out. */
   private async set(hostId: string, entry: SignerSummary | null): Promise<void> {
+    if (!this.deps.client(hostId)) return;
     this.entries.set(hostId, entry);
     await this.deps.save(this.withSudo());
   }

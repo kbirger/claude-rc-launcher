@@ -38,6 +38,8 @@ interface FakeNode {
   applyStatus?: number;
   /** The answer to an apply waits for this. */
   hold?: Promise<unknown>;
+  /** The answer to a signers call waits for this. */
+  signersHold?: Promise<unknown>;
   offline?: boolean;
 }
 
@@ -105,11 +107,12 @@ function fakeClient(host: string, nodes: Record<string, FakeNode>, calls: Call[]
       if (node.offline) return Promise.reject(new Error("unreachable"));
 
       if (callPath === "/api/sudo/signers") {
-        return Promise.resolve(
+        const answer =
           node.signers === "none" || !node.signers
             ? { status: 404, body: { error: "no signers" } }
-            : { status: 200, body: node.signers },
-        );
+            : { status: 200, body: node.signers };
+
+        return node.signersHold ? node.signersHold.then(() => answer) : Promise.resolve(answer);
       }
 
       const answer = { status: node.applyStatus ?? 200, body: node.apply ?? { result: "applied" } };
@@ -279,6 +282,44 @@ describe("SudoChangeService signers", () => {
     rig.bus.publish("host.removed", { host: "pi" });
 
     expect(rig.service.signers()).toEqual({});
+  });
+
+  test("a refresh under way when its host is removed does not bring the host back", async () => {
+    let release = () => {};
+
+    const nodes: Record<string, FakeNode> = { pi: { signers: { node: "pi", authentik: true, devices: [] } } };
+    const rig = await setup(nodes);
+    nodes.pi.signersHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    rig.bus.publish("host.online", { host: "pi" });
+    await rig.flush();
+    // The host leaves the configuration (its client is gone) while its answer is on the way.
+    delete nodes.pi;
+    rig.bus.publish("host.removed", { host: "pi" });
+    release();
+    await rig.flush();
+
+    expect(rig.service.signers()).toEqual({});
+  });
+
+  test("a stored host that is no longer configured is dropped at start", async () => {
+    const nodes: Record<string, FakeNode> = {
+      local: { signers: { node: "aihub", authentik: true, devices: [] } },
+      old: { signers: { node: "old", authentik: true, devices: [] } },
+    };
+    const first = await setup(nodes);
+    await first.flush();
+    first.service.stop();
+    delete nodes.old;
+    const again = await setup(nodes, first.dir);
+    await again.flush();
+    const change = await again.service.beginAdd(addInput, "alice");
+    const file = JSON.parse(await readFile(path.join(first.dir, "devices.json"), "utf8")) as { signers: object };
+
+    expect(change.nodes).toEqual(["aihub"]);
+    expect(Object.keys(again.service.signers())).toEqual(["local"]);
+    expect(Object.keys(file.signers)).toEqual(["local"]);
   });
 });
 

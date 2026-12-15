@@ -163,7 +163,7 @@ export class SudoChangeService {
 
     try {
       await this.deps.store.load();
-      this.cache.restore(this.deps.store.signers());
+      await this.cache.restore(this.deps.store.signers(), this.deps.hostIds());
       this.registerPending();
     } catch (error) {
       this.note(`store failed=${logToken(String(error))}`);
