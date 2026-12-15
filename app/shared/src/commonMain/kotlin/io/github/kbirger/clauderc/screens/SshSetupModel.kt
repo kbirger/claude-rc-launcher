@@ -63,6 +63,11 @@ class SshSetupModel(
     private val current = MutableStateFlow<SetupState>(SetupState.Checking)
     val state: StateFlow<SetupState> = current.asStateFlow()
 
+    /** Shows [problem], for a failure that the steps do not expect. */
+    fun showFailure(problem: String) {
+        current.value = SetupState.Failed(problem)
+    }
+
     suspend fun check() {
         val status = guarded { sshStatus(client) } ?: return
         current.value =

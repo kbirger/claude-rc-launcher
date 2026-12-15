@@ -3,6 +3,7 @@ package io.github.kbirger.clauderc
 import io.github.kbirger.clauderc.screens.PhoneCheck
 import io.github.kbirger.clauderc.screens.checkPhone
 import io.github.kbirger.clauderc.settings.HubSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.io.IOException
 
 /** Where the app is. */
@@ -68,6 +69,28 @@ suspend fun forgetKeys(
     deps.keys.remove()
     deps.phone.forgetSlot()
     return Place.Setup(settings)
+}
+
+/** The text of a failure that no step expected, shown in place of a crash so the owner can report it. */
+fun unexpectedMessage(error: Throwable): String =
+    "Something went wrong (${error::class.simpleName}): ${error.message.orEmpty()}"
+
+/**
+ * Runs [step], the last guard before Compose: an exception that escapes a coroutine of a screen closes the app. A
+ * failure that no step expected goes to [onFailure] as text, so the owner sees it and can report it.
+ */
+@Suppress("TooGenericExceptionCaught")
+suspend fun guardUnexpected(
+    onFailure: (String) -> Unit,
+    step: suspend () -> Unit,
+) {
+    try {
+        step()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        onFailure(unexpectedMessage(error))
+    }
 }
 
 /** The text of a place that is only a message: loading, or a failure at the start. */

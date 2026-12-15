@@ -41,6 +41,11 @@ class ConnectModel(
     private val current = MutableStateFlow<ConnectState>(ConnectState.Typing())
     val state: StateFlow<ConnectState> = current.asStateFlow()
 
+    /** Shows [problem] on the address form, for a failure that the steps do not expect. */
+    fun showFailure(problem: String) {
+        current.value = ConnectState.Typing(problem)
+    }
+
     suspend fun submit(text: String) {
         when (val address = parseHubAddress(text)) {
             is HubAddress.Invalid -> current.value = ConnectState.Typing(address.reason)
