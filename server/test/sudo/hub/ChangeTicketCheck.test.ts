@@ -114,7 +114,14 @@ describe("ChangeTicketCheck", () => {
     const check = checkOf([enrolled(key)], { local: summary([key.kid]) });
     const strange = checkOf([], { local: summary([key.kid]) });
 
-    for (const headerMembers of [{ alg: "none" }, { alg: "HS256" }, { alg: "es256" }, { crit: ["exp"] }]) {
+    // A `crit` member of any value is refused, also an empty list: the node refuses every header with `crit`.
+    for (const headerMembers of [
+      { alg: "none" },
+      { alg: "HS256" },
+      { alg: "es256" },
+      { crit: ["exp"] },
+      { crit: [] },
+    ]) {
       const ticket = ticketOf(key, {}, key.kid, headerMembers);
 
       expect(check.error(change, ticket)).toBe("the ticket is not signed with ES256 (and no crit)");

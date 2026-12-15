@@ -181,9 +181,26 @@ A device change adds one device to every node, or removes one device from every 
 2. To add, press Add device, enter a name and paste the public key (a JWK). The sheet shows the short fingerprint in large type. Compare it with the fingerprint that the new phone shows. To remove, press Remove on the card of the device.
 3. The hub makes a change request for every node that reports sudo. The web UI shows the list of nodes, but it offers no subset. A node that you set up later gets the current devices from its install flags.
 4. The change waits on Access requests, with the warning "This lets the device approve every sudo command on these nodes" for an add. Approve it on the authentik page (Open), or with a device that the nodes already trust. A new device cannot approve its own add.
-5. The hub sends the approved change to each node with `POST /api/sudo/devices/apply`. The node runs `claude-rc-elevate devices apply <ticket>` and answers `applied`, `already` or a refusal.
+5. The hub sends the approved change to each node with `POST /api/sudo/devices/apply`. The node runs `claude-rc-elevate devices apply <ticket>` and answers `applied`, `already`, a refusal, or an error that may pass.
 
-The hub records a state for each node: `applied`, `already`, `waiting`, `expired` or the refusal. It tries a `waiting` node again every 60 seconds, and at once when the node comes back online. It does not try a refusal again. A node that stays offline until the change ends shows `expired`. You can start the same add again later. A node that has the device answers `already`.
+The hub records a state for each node: `applied`, `already`, `waiting`, `expired` or the refusal. It tries a `waiting` node again every 60 seconds, and at once when the node comes back online. It does not try a refusal again. A refusal is final: the check of the ticket failed, or the node decided against the change (for example `a newer change of this device was applied` or `the node would have no signer`). Any other error leaves the node `waiting`, for example a timeout, a locked `elevate.json` or a save that failed. The node does not use up the ticket in that case, so the next try applies it. A node that stays offline until the change ends shows `expired`. You can start the same add again later. A node that has the device answers `already`.
+
+The window of a change counts from when the change began, not from the approval. A change that waited 20 hours for approval has 4 hours left to reach the nodes.
+
+The hub refuses a removal at once, with 409, when a node reported no authentik and the device as its only device: that node would refuse the removal for good. Pin another device on that node first.
+
+### Devices pinned on a node
+
+The Sudo devices page also shows the devices that nodes report and the hub has not enrolled, with the note "Pinned on the node". Such a device was pinned when the node was installed, or its removal was approved and no node applied it, so the hub dropped it from its own list. The card names the nodes that hold the device. Remove works as for an enrolled device. The hub has no key of such a device, so it can only check the device id of a ticket that the device signs: each node checks the signature.
+
+### A mixed fleet
+
+Each node accepts only the signers of its own `elevate.json`. In a fleet where some nodes have authentik and some have devices only, the hub sends a change to every node with sudo:
+
+- An approval on the authentik page works on the nodes with authentik. A node with devices only refuses it for good.
+- A device approval works on the nodes that have that device. A node without the device refuses it for good.
+
+So approve a change with a signer that every node of the change trusts. The node states of the change show which nodes refused it.
 
 The hub keeps the enrolled devices and the changes in `<state_dir>/sudo/devices.json`. The file holds public keys, names and states, and no secret. The hub keeps a finished change for 7 days after its end time.
 
@@ -216,7 +233,7 @@ The node refuses a removal that would leave it with no signer, with `the node wo
 
 ### A lost phone
 
-A removal travels through the hub like an add. A compromised hub can hold a removal back from a node. The node reports its device list through the hub too, so a compromised hub can also show the removal as `applied`. This is known behavior. It needs two compromises at once: a device and the hub.
+A removal travels through the hub like an add. A compromised hub can hold a removal back from a node. The node reports its device list through the hub too, so a compromised hub can also show the removal as `applied`. This is known behavior. It does harm only when a device is lost too, so it needs two failures at once: a lost device and a compromised hub.
 
 If the hub can be compromised, remove a lost phone on each node by hand too. Find the device id with `devices list` (or in the output of `claude-rc-launcher elevate status`), then remove it, as root on Linux:
 
@@ -339,7 +356,7 @@ sequenceDiagram
   H->>N: POST /api/sudo/requests/:id/ticket
   N-->>S: The ticket
   S->>S: Check that the nonce of the ticket is the own request
-  S->>E: sudo -n claude-rc-elevate run <ticket>, now as root
+  S->>E: sudo -n claude-rc-elevate run with the ticket, now as root
   E->>E: Check the ticket, the paths and the used tickets, write the syslog line
   E->>E: Switch to the run-as user, then run the command
 ```
@@ -476,6 +493,8 @@ If the blueprint is older than a node, authentik refuses the request of that nod
 ## Move to device signers, and back
 
 A helper from before device signers reads `elevate.json` strictly. It refuses a file with the fields `devices` or `removed`, so it refuses every ticket. Update every node before you add a device. An update of the launcher also installs the helper of the same release. Read [Updates](updates.md).
+
+A node with a helper or a Windows service from before this release cannot list its signers. The hub of this release shows such a node as "no sudo" until you update the node.
 
 After a device was added to a node, a rollback of the helper alone breaks sudo on that node. An update to an older release installs the old helper too. Keep a copy of `elevate.json` from before the first device. To roll back, put that copy back, then install the old helper. On Linux, the copy must belong to root with mode 644.
 

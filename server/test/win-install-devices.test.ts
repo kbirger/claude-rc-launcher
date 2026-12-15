@@ -75,6 +75,11 @@ foreach ($name in 'bad-coordinate', 'bad-kid', 'dup-kid', 'fraction', 'boolean',
 }
 [IO.File]::WriteAllText($ElevateConfig, [IO.File]::ReadAllText((Join-Path $Dir 'removed-flag.json')))
 Show 'removed-flag' { Config $null $added }
+function Warnings { @(Config $null $added 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object { $_.Message }) -join ';' }
+[IO.File]::WriteAllText($ElevateConfig, [IO.File]::ReadAllText((Join-Path $Dir 'authentik.json')))
+Show 'authentik-dropped' { Warnings }
+[IO.File]::WriteAllText($ElevateConfig, [IO.File]::ReadAllText((Join-Path $Dir 'existing.json')))
+Show 'no-authentik' { Warnings }
 `;
 
 describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2)", () => {
@@ -114,6 +119,7 @@ describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2
       "dup-kid": { devices: [good, { ...good, name: "Again" }] },
       fraction: { devices: [{ ...good, addedAt: 1.5 }] },
       "removed-flag": { devices: [], removed: [...removed, { kid: entry(phone, "x").kid, at: 1_700_000_002 }] },
+      authentik: { node: "n1", issuer: "https://a.example/", clientId: "c", approvers: ["boss"], devices: [good] },
     };
 
     for (const [name, content] of Object.entries(files))
@@ -183,6 +189,13 @@ describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2
       expect(results.get(label)).toContain("cannot be read");
     },
   );
+
+  test("a reinstall without the authentik flags over a file with authentik warns that authentik goes", () => {
+    expect(results.get("authentik-dropped")).toBe(
+      "authentik is removed from this node; pass the authentik flags to keep it",
+    );
+    expect(results.get("no-authentik")).toBe("");
+  });
 
   test("a flag device is no longer removed: its marker goes and the others stay", () => {
     const state = config("removed-flag") as { removed: { kid: string; at: number }[] };

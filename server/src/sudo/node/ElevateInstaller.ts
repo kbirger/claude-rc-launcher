@@ -3,7 +3,7 @@ import type { Jwk } from "../../authentik";
 import { VERSION } from "../../shared/version";
 import { downloadAsset, RELEASE_TAG_RE, sha256 } from "../../updates";
 import { publicKeyOf } from "../devicekey";
-import { mergeDeviceState, pinDevices, requireDeviceValues } from "./deviceSigners";
+import { authentikDropWarning, mergeDeviceState, pinDevices, requireDeviceValues } from "./deviceSigners";
 import type { DeviceInstallInput, DeviceState, PinnedDevice, RemovedDevice } from "./deviceSigners";
 import { approveSudoers, ElevatePreflight, readsSudoersDir, SUDOERS_PATH, visudoDetail } from "./ElevatePreflight";
 import { ElevateError } from "./errors";
@@ -362,6 +362,8 @@ export class ElevateInstaller {
     });
 
     const existing = await this.machine.readFile(ELEVATE_CONFIG_PATH);
+    const dropped = authentikDropWarning(existing, checked.authentik !== undefined);
+    if (dropped) ui.out(dropped);
     return mergeDeviceState(existing, pinned, {
       path: ELEVATE_CONFIG_PATH,
       nowSeconds,

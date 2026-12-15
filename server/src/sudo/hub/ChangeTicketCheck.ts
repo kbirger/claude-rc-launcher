@@ -18,11 +18,10 @@ const DEVICE_ISSUER = "claude-rc-device";
 const DEVICE_AUDIENCE = "claude-rc-elevate";
 export const NOT_ES256 = "the ticket is not signed with ES256 (and no crit)";
 
-/** True for the algorithm ES256 exactly and no `crit` member with content. */
+/** True for the algorithm ES256 exactly and no `crit` member at all. */
 function isPlainEs256(header: Record<string, unknown>): boolean {
-  if (header.alg !== "ES256") return false;
-
-  return Array.isArray(header.crit) ? header.crit.length === 0 : !("crit" in header);
+  // The node refuses a header with a `crit` member of any value, also an empty list.
+  return header.alg === "ES256" && !("crit" in header);
 }
 
 /** The audience as the node takes it: the string, or a list with exactly that one element. */

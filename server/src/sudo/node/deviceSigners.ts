@@ -250,6 +250,28 @@ const unreadable = (path: string, why: string): string =>
  * of the flags is added, and one with the kid of an existing device replaces it: the new name and approver count, the
  * old `addedAt` stays and `changedAt` is the install time. A file that cannot be read stops the install.
  */
+/** The warning of a reinstall without the authentik values over a file that had authentik. */
+export const AUTHENTIK_DROPPED = "warning: authentik is removed from this node; pass the authentik flags to keep it";
+
+/**
+ * The warning line when the file that is there has the authentik signer (an issuer) and the install gives no authentik
+ * values, so the new file drops authentik; otherwise undefined. A file that cannot be read gives no warning: the
+ * device merge reports it.
+ */
+export function authentikDropWarning(existing: Uint8Array | undefined, authentikGiven: boolean): string | undefined {
+  if (existing === undefined || authentikGiven) return undefined;
+
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(existing));
+
+    return isRecord(parsed) && typeof parsed.issuer === "string" && parsed.issuer !== ""
+      ? AUTHENTIK_DROPPED
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function mergeDeviceState(
   existing: Uint8Array | undefined,
   added: PinnedDevice[],

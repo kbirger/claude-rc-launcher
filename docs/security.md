@@ -199,6 +199,7 @@ These limits remain:
 - The helper refuses a program or a folder that another user can write. On Linux, root must own the program, the folder and every folder above them. On Windows, `SYSTEM`, Administrators or TrustedInstaller must own the program. A program that is safe by this rule can still do harm with the arguments of the request. The page shows them, and the owner decides.
 - A root user on a node can change the local syslog, so the audit line of the helper is not proof against root. On Windows, an administrator can clear the Application log.
 - On a Windows node, all sessions run as one account. A session can read the token of another instance and ask in its name. So the instance name on the Access requests page and in the push message is a claim, not proof.
+- On a Windows node, a process that can read `elevate.json`, such as a session, can delay a device change, also the removal of a lost phone, while it holds the file open. The helper tries the save again for 5 seconds. After that the node answers an error that may pass, the ticket stays unused, and the hub sends it again every minute until the change ends. To be sure, remove a lost phone by hand on such a node.
 - A user from LDAP or sssd cannot be a session user or a run-as user, because the helper reads `/etc/passwd` and `/etc/group` only.
 
 ## All security notes

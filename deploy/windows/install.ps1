@@ -714,6 +714,11 @@ function Merge-ElevateState($Added) {
   if (Test-Path -LiteralPath $ElevateConfig) {
     try { $old = [IO.File]::ReadAllText($ElevateConfig) | ConvertFrom-Json } catch { $old = $null }
     if ($old -isnot [pscustomobject]) { throw "$ElevateConfig exists and cannot be read. Nothing was changed." }
+    # The new file has authentik only from the flags: say so when the file that is there had it.
+    $oldIssuer = Get-JsonValue $old 'issuer'
+    if ($oldIssuer -is [string] -and $oldIssuer -ne '' -and -not (Test-AuthentikGiven)) {
+      Write-Warning 'authentik is removed from this node; pass the authentik flags to keep it'
+    }
     foreach ($entry in @(Get-JsonValue $old 'devices')) {
       if ($null -eq $entry) { continue }
       $device = ConvertFrom-ExistingDevice $entry

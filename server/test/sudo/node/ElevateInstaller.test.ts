@@ -15,6 +15,7 @@ import {
   sudoersText,
 } from "../../../src/sudo";
 import type { ElevateInstallOptions } from "../../../src/sudo";
+import { AUTHENTIK_DROPPED } from "../../../src/sudo/node/deviceSigners";
 import { FakeElevate, makeKey, makeRsaKey, sha256Hex, text } from "./fakeelevate";
 
 const ISSUER = "https://auth.example.com/application/o/claude-rc-sudo/";
@@ -1144,6 +1145,32 @@ describe("ElevateInstaller.install, a reinstall", () => {
     expect(config.devices.map((device) => device.name)).toEqual(["Tablet"]);
     expect(config.removed).toEqual(removed);
     expect(out).toContain(`keeping device Tablet ${entry(other, "Tablet").kid}`);
+  });
+
+  test("warns when the file had authentik and the install gets no authentik values", async () => {
+    const other = makeKey("b");
+    const { installer, ui, out } = present({
+      node: "node-1",
+      issuer: ISSUER,
+      clientId: "sudo-client",
+      approvers: ["boss"],
+      devices: [entry(other, "Tablet")],
+    });
+    const devices = [{ keyFile: "/tmp/phone.json", fingerprint: jwkFingerprint(phone), name: "Phone" }];
+    await installer.install({ users: ["alice"], helperFile: "/tmp/helper", devices }, ui);
+    expect(out).toContain(AUTHENTIK_DROPPED);
+  });
+
+  test("gives no authentik warning when the install keeps authentik, or the file had none", async () => {
+    const other = makeKey("b");
+    const kept = present({ node: "node-1", issuer: ISSUER, devices: [entry(other, "Tablet")] });
+    await kept.installer.install(options(), kept.ui);
+    expect(kept.out).not.toContain(AUTHENTIK_DROPPED);
+
+    const none = present({ node: "node-1", devices: [entry(other, "Tablet")] });
+    const devices = [{ keyFile: "/tmp/phone.json", fingerprint: jwkFingerprint(phone), name: "Phone" }];
+    await none.installer.install({ users: ["alice"], helperFile: "/tmp/helper", devices }, none.ui);
+    expect(none.out).not.toContain(AUTHENTIK_DROPPED);
   });
 
   test("a flag device is added next to the kept ones", async () => {
