@@ -208,6 +208,34 @@ test("a bad key shows its problem and cannot be sent", async () => {
   expect(button("Send for approval").disabled).toBe(true);
 });
 
+test("a device pinned on a node shows as a card with a note, its nodes and Remove", async () => {
+  overview.pinned = [
+    {
+      kid: "d-00000000000000aa",
+      name: "Old phone",
+      approver: "owner",
+      fingerprint: "1122334455667788ff",
+      hosts: ["h1"],
+    },
+  ];
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Old phone"));
+  const card = document.querySelector<HTMLElement>('[data-pinned="d-00000000000000aa"]')!;
+  expect(card.textContent).toContain("Pinned on the node");
+  expect(card.textContent).toContain("1122 3344 5566 7788");
+  expect(card.textContent).toContain("Box");
+  [...card.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Remove")!.click();
+  await vi.waitFor(() => expect(text()).toContain("Remove Old phone?"));
+  button("Remove device").click();
+  await vi.waitFor(() => expect(calls).toContain("DELETE /api/sudo/devices/d-00000000000000aa"));
+});
+
+test("a hub without the pinned list shows the enrolled devices only", async () => {
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Pixel"));
+  expect(document.querySelector("[data-pinned]")).toBeNull();
+});
+
 test("Remove asks first and says to remove a lost phone on each node by hand", async () => {
   show();
   await vi.waitFor(() => expect(text()).toContain("Pixel"));

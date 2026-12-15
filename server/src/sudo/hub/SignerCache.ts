@@ -1,12 +1,22 @@
 import type { HostClient } from "../../hosts";
 import { isObject } from "../../shared/requests";
 
+/** One device that a node reported: its id, name, approver and key fingerprint, never the key. */
+export interface ReportedDevice {
+  kid: string;
+  name: string;
+  approver: string;
+  fingerprint: string;
+}
+
 /** What the hub knows of the signers of one host. `node` is the node name of its `elevate.json`. */
 export interface SignerSummary {
   authentik: boolean;
   devices: number;
   /** The ids of the devices that the node reported, never their keys. Missing in an entry that an older hub stored: unknown. */
   kids?: string[];
+  /** The devices that the node reported with all four fields. Missing in an entry that an older hub stored. */
+  reported?: ReportedDevice[];
   node: string;
   /** When the host last gave this answer, in milliseconds. */
   seenAt: number;
@@ -34,7 +44,16 @@ function summaryOf(body: unknown, seenAt: number): SignerSummary | undefined {
     isObject(device) && typeof device.kid === "string" ? [device.kid] : [],
   );
 
-  return { authentik, devices: devices.length, kids, node, seenAt };
+  return { authentik, devices: devices.length, kids, reported: devices.flatMap(reportedOf), node, seenAt };
+}
+
+/** The device of an answer with its four fields, never more; none when a field is missing. */
+function reportedOf(device: unknown): ReportedDevice[] {
+  if (!isObject(device)) return [];
+  const { kid, name, approver, fingerprint } = device;
+  if (![kid, name, approver, fingerprint].every((field) => typeof field === "string")) return [];
+
+  return [{ kid, name, approver, fingerprint } as ReportedDevice];
 }
 
 /**

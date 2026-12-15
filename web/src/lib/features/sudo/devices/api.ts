@@ -44,8 +44,16 @@ export type DeviceChange = {
 /** The signers that a host last reported. `null`: the host has no sudo. A host that never answered is missing. */
 export type NodeSigners = { authentik: boolean; devices: number; node: string; kids?: string[] };
 
+/**
+ * A device that nodes report and the hub has not enrolled: pinned at the install of a node, or one whose removal no
+ * node applied. `hosts` are the host ids that report it. The hub has no key of it.
+ */
+export type PinnedDevice = { kid: string; name: string; approver: string; fingerprint: string; hosts: string[] };
+
 export type DeviceOverview = {
   devices: EnrolledDevice[];
+  /** Missing from a hub before the list of pinned devices. */
+  pinned?: PinnedDevice[];
   changes: DeviceChange[];
   nodes: Record<string, NodeSigners | null>;
 };

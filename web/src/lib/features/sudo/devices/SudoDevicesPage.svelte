@@ -1,6 +1,7 @@
 <script lang="ts">
   import RowsSkeleton from "#lib/components/RowsSkeleton.svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
+  import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import { resolve } from "$app/paths";
@@ -8,9 +9,9 @@
   import ConfirmDialog, { type Ask } from "../../../shared/ui/ConfirmDialog.svelte";
   import { hostsQuery } from "../../hosts";
   import AddDeviceSheet from "./AddDeviceSheet.svelte";
-  import { hasOpenChange, nodeRows, pendingChanges, shortOf } from "./devices.svelte";
+  import { hasOpenChange, nodeRows, pendingChanges, pinnedDevices, pinnedNodeNames, shortOf } from "./devices.svelte";
   import { DEVICES_POLL_MS, devicesQuery, removeDeviceMutation } from "./queries";
-  import type { EnrolledDevice } from "./api";
+  import type { EnrolledDevice, PinnedDevice } from "./api";
 
   // The Sudo devices page (admin only): the phones that can approve sudo commands, what each node did with them, and
   // the add and remove of a device. A change waits for approval on the Access requests page.
@@ -34,7 +35,9 @@
   const REMOVE_BODY =
     "A trusted device approves the removal before the nodes drop the phone. If the hub may be compromised, also remove a lost phone on each node by hand: a changed hub can hold a removal back from a node.";
 
-  function confirmRemove(device: EnrolledDevice) {
+  const pinned = $derived(pinnedDevices(devices.data));
+
+  function confirmRemove(device: Pick<EnrolledDevice | PinnedDevice, "kid" | "name">) {
     ask = {
       title: `Remove ${device.name}?`,
       body: REMOVE_BODY,
@@ -82,7 +85,7 @@
   {#if devices.isPending}
     <RowsSkeleton label="Loading devices..." />
   {:else if devices.data}
-    {#if devices.data.devices.length === 0}
+    {#if devices.data.devices.length === 0 && pinned.length === 0}
       <p class="text-sm text-muted-foreground">No device is added yet.</p>
     {/if}
     <ul class="grid gap-2">
@@ -99,6 +102,43 @@
                   <li class="flex min-w-0 justify-between gap-3">
                     <span class="min-w-0 [overflow-wrap:anywhere]">{row.name}</span>
                     <span class="text-muted-foreground">{row.text}</span>
+                  </li>
+                {/each}
+              </ul>
+              <div>
+                <Button
+                  variant="outline"
+                  size="touch"
+                  disabled={remove.isPending}
+                  onclick={() => confirmRemove(device)}
+                >
+                  Remove
+                </Button>
+              </div>
+            </Card.Content>
+          </Card.Root>
+        </li>
+      {/each}
+      {#each pinned as device (device.kid)}
+        <li data-pinned={device.kid}>
+          <Card.Root size="sm">
+            <Card.Header>
+              <Card.Title class="flex flex-wrap items-center gap-2">
+                {device.name}
+                <Badge variant="secondary">Pinned on the node</Badge>
+              </Card.Title>
+              <Card.Description class="font-mono">{shortOf(device.fingerprint)}</Card.Description>
+            </Card.Header>
+            <Card.Content class="grid gap-2">
+              <p class="text-sm text-muted-foreground">
+                The hub did not add this device: it was pinned when the node was installed, or a removal did not reach
+                the node. Remove sends a removal to every node with sudo.
+              </p>
+              <ul class="grid gap-1 text-sm">
+                {#each pinnedNodeNames(device, hostName) as row (row.host)}
+                  <li class="flex min-w-0 justify-between gap-3">
+                    <span class="min-w-0 [overflow-wrap:anywhere]">{row.name}</span>
+                    <span class="text-muted-foreground">pinned</span>
                   </li>
                 {/each}
               </ul>

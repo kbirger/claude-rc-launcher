@@ -45,11 +45,11 @@ function changesOf(context: { var: SudoDevicesVariables }): SudoChangeService {
   return changes;
 }
 
-/** A refusal of a begin becomes its status; any other failure stays a server error. */
+/** A refusal of a begin becomes its status (409 for a conflict with the nodes); any other failure stays a server error. */
 function refusal(error: unknown): unknown {
   if (!(error instanceof ChangeRefused)) return error;
 
-  return new HttpError(REFUSAL_STATUS[error.message] ?? 400, error.message);
+  return new HttpError(error.conflict ? 409 : (REFUSAL_STATUS[error.message] ?? 400), error.message);
 }
 
 /** A begun change: 201 with the change, without its ticket. */

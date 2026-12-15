@@ -63,7 +63,15 @@ describe("SignerCache kids", () => {
     });
     await cache.refreshHost("h1");
 
-    expect(cache.signers().h1).toEqual({ authentik: true, devices: 2, kids: ["d-1"], node: "aihub", seenAt: 5 });
+    expect(cache.signers().h1).toEqual({
+      authentik: true,
+      devices: 2,
+      kids: ["d-1"],
+      // The name, approver and fingerprint of a device with all four fields: the Sudo devices page shows them.
+      reported: [{ kid: "d-1", name: "Pixel", approver: "ann", fingerprint: "ab" }],
+      node: "aihub",
+      seenAt: 5,
+    });
     expect(JSON.stringify(saved)).not.toContain("secret");
     expect(saved.at(-1)?.h1.kids).toEqual(["d-1"]);
   });

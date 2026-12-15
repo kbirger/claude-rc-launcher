@@ -51,6 +51,8 @@ const KEY = {
   y: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
 } as const;
 const KID = deviceId(KEY);
+/** The kid that the fake `beginRemove` refuses as the last signer of a node. */
+const LAST_KID = "d-00000000000000aa";
 const TICKET = "eyJ0.c2VjcmV0LXRpY2tldA.c2ln";
 
 /** A stored change that holds its ticket, so that a route that gives it out must leave the ticket behind. */
@@ -99,6 +101,7 @@ function fakeChanges(fake: Fake): SudoChangeService {
     listen: () => () => {},
     overview: () => ({
       devices: [],
+      pinned: [],
       changes: [publicChange(storedChange("device-add"))],
       nodes: { local: { authentik: false, devices: 1, node: "aihub" }, pi: null },
     }),
@@ -113,6 +116,8 @@ function fakeChanges(fake: Fake): SudoChangeService {
     },
     beginRemove: (kid: string, by: string) => {
       fake.removes.push({ kid, by });
+
+      if (kid === LAST_KID) return Promise.reject(new ChangeRefused("the removal would leave pi with no signer", true));
 
       return kid === KID
         ? Promise.resolve(storedChange("device-remove"))
@@ -282,6 +287,13 @@ describe("DELETE /api/sudo/devices/:kid", () => {
     expect(body).toMatchObject({ id: "c1", op: "device-remove", device: { kid: KID }, nonce: "N" });
     expect(body).not.toHaveProperty("ticket");
     expect(fake.removes).toEqual([{ kid: KID, by: "ann" }]);
+  });
+
+  test("a removal that would leave a node with no signer gives 409 with the reason", async () => {
+    const { app } = setup();
+    const res = await app.request(`/api/sudo/devices/${LAST_KID}`, send("DELETE", "admin"));
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toBe("the removal would leave pi with no signer");
   });
 
   test("a kid that is not a device id gives 400", async () => {

@@ -1,5 +1,5 @@
 import { createMutation, type QueryClient } from "@tanstack/svelte-query";
-import type { DeviceChange, DeviceKey, DeviceOverview, EnrolledDevice, NodeChangeState } from "./api";
+import type { DeviceChange, DeviceKey, DeviceOverview, EnrolledDevice, NodeChangeState, PinnedDevice } from "./api";
 import { addDeviceMutation } from "./queries";
 
 /** The warning of a change that adds a device. It is the whole consequence, so the owner reads it before approving. */
@@ -100,6 +100,14 @@ export function nodeRows(device: EnrolledDevice, overview: DeviceOverview, hostN
     return [{ host, name: hostName(host), text: nodeText(signers.kids, device.kid, latest?.perNode[host]) }];
   });
 }
+
+/** The devices pinned on nodes that the hub has not enrolled; none from a hub without the list. */
+export const pinnedDevices = (overview: DeviceOverview | undefined): PinnedDevice[] =>
+  Array.isArray(overview?.pinned) ? overview.pinned : [];
+
+/** The names of the nodes that report a pinned device. */
+export const pinnedNodeNames = (device: PinnedDevice, hostName: (id: string) => string) =>
+  device.hosts.map((host) => ({ host, name: hostName(host) }));
 
 /** The changes that wait for the approval of the owner. */
 export const pendingChanges = (overview: DeviceOverview | undefined): DeviceChange[] =>

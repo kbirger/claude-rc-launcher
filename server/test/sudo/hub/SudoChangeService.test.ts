@@ -234,7 +234,7 @@ describe("SudoChangeService signers", () => {
 
     // Only the ids of the devices are kept, never a key.
     expect(rig.service.signers()).toEqual({
-      local: { authentik: true, devices: 2, kids: ["d-1"], node: "aihub", seenAt: NOW },
+      local: { authentik: true, devices: 2, kids: ["d-1"], reported: [], node: "aihub", seenAt: NOW },
       pi: null,
     });
   });
@@ -251,7 +251,14 @@ describe("SudoChangeService signers", () => {
     const again = await setup(nodes, first.dir);
     const change = await again.service.beginAdd(addInput, "alice");
 
-    expect(again.service.signers().pi).toEqual({ authentik: true, devices: 0, kids: [], node: "pi", seenAt: NOW });
+    expect(again.service.signers().pi).toEqual({
+      authentik: true,
+      devices: 0,
+      kids: [],
+      reported: [],
+      node: "pi",
+      seenAt: NOW,
+    });
     expect(change.nodes).toEqual(["aihub", "pi"]);
     expect(change.perNode).toEqual({ local: "waiting", pi: "waiting" });
   });
@@ -294,7 +301,9 @@ describe("SudoChangeService signers", () => {
     rig.bus.publish("host.online", { host: "pi" });
     await rig.flush();
 
-    expect(rig.service.signers()).toEqual({ pi: { authentik: false, devices: 0, kids: [], node: "pi", seenAt: NOW } });
+    expect(rig.service.signers()).toEqual({
+      pi: { authentik: false, devices: 0, kids: [], reported: [], node: "pi", seenAt: NOW },
+    });
   });
 
   test("a removed host leaves the cache", async () => {
@@ -965,6 +974,93 @@ describe("SudoChangeService overview", () => {
       ok: false,
       error: "unknown change",
     });
+  });
+
+  test("lists the devices that nodes report but the hub has not enrolled as pinned on the node", async () => {
+    const pinned = { kid: "d-00000000000000aa", name: "Old phone", approver: "ann", fingerprint: "ab".repeat(32) };
+    const rig = await setup({
+      local: { signers: { node: "aihub", authentik: true, devices: [pinned, { kid: KID, name: "Pixel" }] } },
+      pi: { signers: { node: "pi", authentik: true, devices: [{ ...pinned, name: "Old phone on pi" }] } },
+      win: { signers: { node: "win", authentik: true, devices: [] } },
+    });
+    const record = await rig.service.beginAdd(addInput, "ann");
+    await rig.approve(record);
+
+    const overview = rig.service.overview();
+    // The enrolled device is not listed again; the pinned one is listed once, with each node that holds it.
+    expect(overview.devices.map((device) => device.kid)).toEqual([KID]);
+    expect(overview.pinned).toEqual([
+      {
+        kid: pinned.kid,
+        name: "Old phone",
+        approver: "ann",
+        fingerprint: pinned.fingerprint,
+        hosts: ["local", "pi"],
+      },
+    ]);
+    // The node summary keeps the names, never a key, and the overview of the nodes stays as it was.
+    expect(JSON.stringify(rig.service.signers())).not.toContain('"key"');
+    expect(overview.nodes.pi).toEqual({ authentik: true, devices: 1, kids: [pinned.kid], node: "pi" });
+  });
+
+  test("a device whose removal every node refused is listed as pinned again", async () => {
+    const nodes: Record<string, FakeNode> = {
+      pi: {
+        signers: {
+          node: "pi",
+          authentik: true,
+          devices: [{ kid: KID, name: "Pixel", approver: "alice", fingerprint: "f" }],
+        },
+        apply: { error: "ticket: request is expired", refused: true },
+      },
+    };
+    const rig = await setup(nodes);
+    const add = await rig.service.beginAdd(addInput, "alice");
+    nodes.pi.apply = { result: "already" };
+    await rig.approve(add);
+    nodes.pi.apply = { error: "ticket: request is expired", refused: true };
+    const removal = await rig.service.beginRemove(KID, "alice");
+    await rig.approve(removal);
+
+    const overview = rig.service.overview();
+    expect(overview.devices).toEqual([]);
+    expect(overview.pinned.map((device) => device.kid)).toEqual([KID]);
+  });
+
+  test("refuses a removal that would leave a node with no signer (409), and only then", async () => {
+    const only = { kid: KID, name: "Pixel", approver: "alice", fingerprint: "f" };
+    const rig = await setup({
+      pi: { signers: { node: "pi", authentik: false, devices: [only] } },
+      win: { signers: { node: "win", authentik: true, devices: [only] } },
+    });
+    const failure = await failureOf(rig.service.beginRemove(KID, "alice"));
+
+    expect(failure).toBeInstanceOf(ChangeRefused);
+    expect((failure as ChangeRefused).conflict).toBe(true);
+    expect(failure?.message).toBe("the removal would leave pi with no signer");
+    expect(rig.service.changes()).toEqual([]);
+  });
+
+  test("a removal is not refused when the node has another signer or its device ids are unknown", async () => {
+    const one = { kid: KID, name: "Pixel", approver: "alice", fingerprint: "f" };
+    const two = { kid: "d-00000000000000aa", name: "Old", approver: "alice", fingerprint: "e" };
+    const rig = await setup({
+      pi: { signers: { node: "pi", authentik: false, devices: [one, two] } },
+      win: { signers: { node: "win", authentik: false, devices: [two] } },
+    });
+    expect((await rig.service.beginRemove(KID, "alice")).nodes).toEqual(["pi", "win"]);
+  });
+
+  test("a removal is not refused for a node whose device ids an older hub did not store", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "sudo-changes-"));
+    const dir = path.join(folder, "sudo");
+    const seed = new SudoDeviceStore(dir, () => NOW);
+    await seed.load();
+    await seed.saveSigners({ pi: { authentik: false, devices: 1, node: "pi", seenAt: NOW } });
+    // The node is offline, so the hub keeps the stored summary, which has no kids: it cannot judge, the node decides.
+    const rig = await setup({ pi: { offline: true } }, dir);
+
+    expect((await rig.service.beginRemove(KID, "alice")).nodes).toEqual(["pi"]);
   });
 
   test("a removal has no fingerprint", async () => {

@@ -15,7 +15,7 @@ import {
 import type { AddedDevice, ChangeOp, ChangeRequest, DeviceKey, RemovedDevice } from "./change";
 import { ChangeDelivery } from "./ChangeDelivery";
 import { ChangeTicketCheck } from "./ChangeTicketCheck";
-import { publicChange } from "./changeView";
+import { pinnedDevices, publicChange } from "./changeView";
 import type { DeviceOverview } from "./changeView";
 import { SignerCache } from "./SignerCache";
 import type { SignerSummary } from "./SignerCache";
@@ -30,6 +30,14 @@ import { isTicketForm, NOT_A_TICKET, ticketNonce } from "./ticket";
 /** A refusal of a change that the caller made. The message is for the owner. */
 export class ChangeRefused extends Error {
   override name = "ChangeRefused";
+
+  /** `conflict`: the state of the nodes refuses the change, not the input (it would leave a node with no signer). */
+  constructor(
+    message: string,
+    readonly conflict = false,
+  ) {
+    super(message);
+  }
 }
 
 export type ApproveResult = { ok: true } | { ok: false; error: string };
@@ -118,6 +126,13 @@ function replaces(current: NodeChangeState | undefined, next: NodeChangeState): 
 
 function waitingHosts(record: ChangeRecord): string[] {
   return Object.entries(record.perNode).flatMap(([hostId, state]) => (isWaiting(state) ? [hostId] : []));
+}
+
+/** True when `kid` is the only signer of the node, as the node last reported: no authentik, no other device id. */
+function isOnlySigner(summary: SignerSummary | null, kid: string): summary is SignerSummary {
+  if (!summary || summary.authentik || !summary.kids) return false;
+
+  return summary.kids.length > 0 && summary.kids.every((each) => each === kid);
 }
 
 function stateText(state: NodeChangeState): string {
@@ -247,21 +262,24 @@ export class SudoChangeService {
   }
 
   /**
-   * What the Sudo devices page shows: the enrolled devices, every change without its ticket, and the signers of each
-   * host (`null`: the host has no sudo; a host that never answered is missing).
+   * What the Sudo devices page shows: the enrolled devices, the devices that nodes report and the hub has not enrolled
+   * (`pinned`), every change without its ticket, and the signers of each host (`null`: the host has no sudo; a host
+   * that never answered is missing).
    */
   overview(): DeviceOverview {
+    const signers = this.signers();
     const nodes: DeviceOverview["nodes"] = {};
 
-    for (const [hostId, summary] of Object.entries(this.signers()))
+    for (const [hostId, summary] of Object.entries(signers))
       nodes[hostId] = summary && {
         authentik: summary.authentik,
         devices: summary.devices,
         ...(summary.kids ? { kids: summary.kids } : {}),
         node: summary.node,
       };
+    const devices = this.devices();
 
-    return { devices: this.devices(), changes: this.changes().map(publicChange), nodes };
+    return { devices, pinned: pinnedDevices(devices, signers), changes: this.changes().map(publicChange), nodes };
   }
 
   /**
@@ -278,12 +296,26 @@ export class SudoChangeService {
     return this.begin({ op: "device-add", device, createdAt, by });
   }
 
-  /** Begins a removal of a device from every node with sudo. Throws ChangeRefused. */
+  /**
+   * Begins a removal of a device from every node with sudo. Throws ChangeRefused; a `conflict` one when the cache
+   * shows that the device is the last signer of a node, which would refuse the removal for good.
+   */
   beginRemove(kid: string, by: string): Promise<ChangeRecord> {
     const createdAt = this.now();
     if (!KID_FORM.test(kid)) return Promise.reject(new ChangeRefused("not a device id"));
+    const stranded = this.lastSignerOf(kid);
+    if (stranded.length > 0)
+      return Promise.reject(new ChangeRefused(`the removal would leave ${stranded.join(", ")} with no signer`, true));
 
     return this.begin({ op: "device-remove", device: { kid }, createdAt, by });
+  }
+
+  /**
+   * The node names whose only signer is `kid`, as the nodes last reported: no authentik, and `kid` is their only
+   * device. A node whose device ids are unknown (a summary that an older hub stored) is not judged: it decides itself.
+   */
+  private lastSignerOf(kid: string): string[] {
+    return Object.values(this.cache.signers()).flatMap((summary) => (isOnlySigner(summary, kid) ? [summary.node] : []));
   }
 
   /**
