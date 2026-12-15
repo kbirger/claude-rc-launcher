@@ -199,6 +199,11 @@ They read files of the helper by their paths.
 The platform parts (`DeviceKeys`, `PushChannel`, `LoginBrowser`, `SecureStore`) are interfaces in `commonMain`. The
 Android side implements them in `androidMain`, and iOS will add its own.
 
+The app decodes the requests that it signs in `shared` (package `request`), and its tests run against the vectors of
+the Go helper in `elevate/internal/request/testdata/`. The `generateVectors` Gradle task turns those JSON files into
+Kotlin string constants for `commonTest`, so a change to a vector file is a change to the app's tests too. Until phase 3
+merges, the device change vectors are a copy in `app/shared/src/commonTest/vectors/`.
+
 The rest of the project needs only Bun, and `bun run test`, `typecheck` and `lint` do not touch `app/`. To build or
 test the app you need JDK 21 and the Android SDK (set `ANDROID_HOME`). Gradle comes from the wrapper:
 
