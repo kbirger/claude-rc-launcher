@@ -1,6 +1,8 @@
 import { logToken } from "../../roles";
 import { TargetError } from "../TargetStore";
 import type { GrantStore } from "./GrantStore";
+import { PHONE_WAIT_MS } from "./PendingPhones";
+import type { PendingPhone, PendingPhones } from "./PendingPhones";
 import type { SshKeys } from "./SshKeys";
 import type { SeedProof, UnlockSecret } from "./SshKeyStore";
 import { DEVICE_SECRET_LEN } from "./SshVaultStore";
@@ -13,6 +15,8 @@ export const MIN_PASSPHRASE = 12;
 export interface SshUnlockServiceDeps {
   keys: SshKeys;
   grants: Pick<GrantStore, "endWhere">;
+  /** The phones that wait for the owner to confirm them. */
+  phones: PendingPhones;
   /** Where the audit lines go. */
   audit: (line: string) => void;
 }
@@ -61,6 +65,36 @@ export class SshUnlockService {
   async addSlot(input: { slot: NewSlot; unlock: UnlockSecret }, by: string): Promise<UnlockSlotInfo> {
     this.needLong(input.slot);
     const made = await this.deps.keys.addSlot(input);
+    this.deps.audit(`audit ssh slot added user=${logToken(by)} ${slotText(made)}`);
+    return made;
+  }
+
+  /** What a client needs to make an unlock, with the phones that wait (`admin` only, through `GET /unlock`). */
+  unlockInfo(): ReturnType<SshKeys["unlockInfo"]> & { pendingPhones: PendingPhone[] } {
+    return { ...this.deps.keys.unlockInfo(), pendingPhones: this.deps.phones.list() };
+  }
+
+  /**
+   * A phone asks to join the vault with its device secret. It waits 10 minutes for the owner, who compares the code
+   * and confirms with an existing slot. A hub that is not set up, or still on `keys.json`, refuses.
+   */
+  pendPhone(name: string, secret: Uint8Array, by: string): { id: string; code: string } {
+    if (!this.deps.keys.isSetUp()) throw new TargetError(409, "SSH access is not set up");
+    if (this.deps.keys.version() === 1) throw new TargetError(409, "Move the keys to the vault first");
+    needValidSecret("device", secret);
+    this.deps.phones.needRoom();
+    const { id } = this.deps.keys.beginSlot("device", name, PHONE_WAIT_MS);
+    const pending = this.deps.keys.pendingSlot(id);
+    const code = this.deps.phones.add(id, pending.name, secret);
+    this.deps.audit(`audit ssh slot pending user=${logToken(by)} ${slotText({ id, ...pending })}`);
+    return { id, code };
+  }
+
+  /** The owner confirms a waiting phone with an existing slot. A wrong unlock leaves the phone waiting. */
+  async confirmPhone(id: string, unlock: UnlockSecret, by: string): Promise<UnlockSlotInfo> {
+    const secret = this.deps.phones.secretOf(id);
+    const made = await this.deps.keys.addSlot({ slot: { id, secret }, unlock });
+    this.deps.phones.remove(id);
     this.deps.audit(`audit ssh slot added user=${logToken(by)} ${slotText(made)}`);
     return made;
   }

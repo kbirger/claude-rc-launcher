@@ -130,8 +130,8 @@ export class SshKeys {
     await (this.version() === 1 ? this.legacy.remove(targetId) : this.vault.remove(targetId));
   }
 
-  beginSlot(type: UnlockSlotType, name: string): { id: string; salt: string } {
-    return this.vault.beginSlot(type, name);
+  beginSlot(type: UnlockSlotType, name: string, lifetimeMs?: number): { id: string; salt: string } {
+    return this.vault.beginSlot(type, name, lifetimeMs);
   }
 
   /** The type, name and salt of a slot that `beginSlot` gave out. Throws `KeyError` `no-slot` after 5 minutes. */

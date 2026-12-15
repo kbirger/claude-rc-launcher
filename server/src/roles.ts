@@ -130,6 +130,8 @@ const RULES: Rule[] = [
     "/ssh/recovery/begin",
     "/ssh/unlock/slots/begin",
     "/ssh/unlock/slots",
+    "/ssh/unlock/slots/pending",
+    "/ssh/unlock/slots/:id/confirm",
     "/ssh/unlock/rotate",
     "/ssh/unlock/migrate",
     "/ssh/targets/:id/rewrap",

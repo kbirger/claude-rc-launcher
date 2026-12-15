@@ -21,6 +21,12 @@ export function parseSlotBegin(body: Record<string, unknown>): { type: UnlockSlo
   return { type, name };
 }
 
+/** The name of a phone that asks to join the vault, in `{name, secret}`. The vault store checks its length. */
+export function phoneName(body: Record<string, unknown>): string {
+  if (typeof body.name !== "string") throw new HttpError(400, "name is required");
+  return body.name;
+}
+
 function slotId(value: unknown): string {
   if (typeof value !== "string" || !B64URL_RE.test(value) || value.length > MAX_SLOT_ID)
     throw new HttpError(400, "id is not a slot id");

@@ -241,6 +241,13 @@ function openSlot(wrapKey: Uint8Array, slot: UnlockSlot): Uint8Array {
   }
 }
 
+/** Refuses to remove the last passkey or passphrase slot while others (such as phone apps) are left. */
+function needBrowserWay(slots: UnlockSlot[], removed: string): void {
+  const browser = slots.filter((slot) => slot.type !== "device");
+  if (browser.length === 1 && browser[0]?.id === removed)
+    throw new KeyError("last-slot", "the last passkey or passphrase cannot be removed");
+}
+
 /** At most 10 slots (unknown ones included), one passphrase, and each passkey once. */
 function checkLimits(slots: UnlockSlot[], added: UnlockSlot, others = 0): void {
   if (slots.length + others >= MAX_SLOTS) throw new KeyError("slot-refused", "too many unlock slots");
@@ -334,14 +341,14 @@ export class SshVaultStore {
   }
 
   /**
-   * Gives out the id and the salt of a new slot. The slot is kept in memory for 5 minutes, until a finishing step
-   * (`addSlot`, `setup`, `recover` or a migration) uses it. It works before the setup too.
+   * Gives out the id and the salt of a new slot. The slot is kept in memory for 5 minutes (or `lifetimeMs`), until a
+   * finishing step (`addSlot`, `setup`, `recover` or a migration) uses it. It works before the setup too.
    */
-  beginSlot(type: UnlockSlotType, name: string): { id: string; salt: string } {
+  beginSlot(type: UnlockSlotType, name: string, lifetimeMs = PENDING_MS): { id: string; salt: string } {
     this.dropExpired();
     const id = `s${randomBytes(6).toString("base64url")}`;
     const salt = b64(randomBytes(SALT_LEN));
-    this.pending.set(id, { type, name: checkName(name), salt, expiresAt: this.now() + PENDING_MS });
+    this.pending.set(id, { type, name: checkName(name), salt, expiresAt: this.now() + lifetimeMs });
     return { id, salt };
   }
 
@@ -427,17 +434,22 @@ export class SshVaultStore {
     return this.slotInfo(made.id);
   }
 
-  /** Removes a slot, of a known type or not. The unlock must come from another slot. The last slot stays. */
+  /**
+   * Removes a slot, of a known type or not. The unlock must come from another slot. The last slot stays, and so does
+   * the last passkey or passphrase, so that the browser always keeps a way in.
+   */
   async removeSlot(id: string, unlock: UnlockSecret): Promise<void> {
     const all = [...this.state.slots, ...this.state.others];
     if (!all.some((slot) => slot.id === id)) throw new KeyError("no-slot", "no such unlock slot");
     if (all.length === 1) throw new KeyError("last-slot", "the last unlock slot cannot be removed");
+    needBrowserWay(this.state.slots, id);
     const used = await this.withVault(unlock, (vault) => vault.slot.id);
     if (used === id) throw new KeyError("wrong-unlock", "unlock with another slot to remove this one");
 
     await this.mutate((draft) => {
       if (draft.slots.length + draft.others.length === 1)
         throw new KeyError("last-slot", "the last unlock slot cannot be removed");
+      needBrowserWay(draft.slots, id);
       draft.slots = draft.slots.filter((slot) => slot.id !== id);
       draft.others = draft.others.filter((slot) => slot.id !== id);
     });
