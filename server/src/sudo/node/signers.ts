@@ -16,16 +16,39 @@ export interface SignerList {
   devices: SignerDevice[];
 }
 
-/** The answer to a device change: it was made now (`applied`), or it was in place already (`already`). */
-export type ApplyOutcome = { result: "applied" | "already" } | { error: string };
+/**
+ * The answer to a device change: it was made now (`applied`), or it was in place already (`already`). An error with
+ * `refused: true` is a final refusal of the ticket by the helper (its check failed, or the node decided against the
+ * change); the hub records it. Any other error may pass (a timeout, a locked or unsaved config), and the hub sends the
+ * ticket again.
+ */
+export type ApplyOutcome = { result: "applied" | "already" } | { error: string; refused?: true };
+
+/**
+ * What a node can say of its signers: the list; `none`, the node has no sudo (no helper, no config, not root, or a
+ * helper from before the device signers); or `unavailable`, the helper cannot answer now (a timeout, a lock, a service
+ * that restarts). The hub drops a node from the changes only on `none`.
+ */
+export type SignerListing =
+  { kind: "signers"; list: SignerList } | { kind: "none"; reason: string } | { kind: "unavailable"; reason: string };
+
+/** The reason of a helper whose list has no node name, or that has no devices mode. */
+export const OLD_HELPER = "the elevate helper is from before the device signers";
+
+/** The listing of an answer: its signers, or `none` when the shape is that of an older helper. */
+export function signerListingOf(value: unknown): SignerListing {
+  const list = signerListOf(value);
+
+  return list ? { kind: "signers", list } : { kind: "none", reason: OLD_HELPER };
+}
 
 /**
  * The signers of a node, kept by the elevate helper. The platform folders implement it: a Linux node runs the helper,
  * a Windows node asks the elevate service.
  */
 export interface ElevateSigners {
-  /** The signers, or undefined when the helper is missing or not set up. */
-  list(): Promise<SignerList | undefined>;
+  /** The signers, or why there are none. */
+  list(): Promise<SignerListing>;
   /** Applies a device change that a signed ticket carries. */
   apply(ticket: string): Promise<ApplyOutcome>;
 }

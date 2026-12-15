@@ -4,7 +4,7 @@ import type { NodeSsh, NodeSshOptions } from "../../src/ssh/node/types";
 import type { ElevateSigners, SudoNodeOptions } from "../../src/sudo";
 
 const signers: ElevateSigners = {
-  list: () => Promise.resolve(undefined),
+  list: () => Promise.resolve({ kind: "none", reason: "not set up" }),
   apply: () => Promise.resolve({ result: "applied" }),
 };
 const options = {} as NodeSshOptions;

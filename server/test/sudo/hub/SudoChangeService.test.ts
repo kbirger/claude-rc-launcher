@@ -34,8 +34,8 @@ const KID = deviceId(KEY);
 
 /** How a fake node answers. `offline`: every call fails like a lost connection. */
 interface FakeNode {
-  signers?: { node: string; authentik: boolean; devices: unknown[] } | "none";
-  apply?: { result: "applied" | "already" } | { error: string };
+  signers?: { node: string; authentik: boolean; devices: unknown[] } | "none" | "unavailable";
+  apply?: { result: "applied" | "already" } | { error: string; refused?: true };
   applyStatus?: number;
   /** The answer to an apply waits for this. */
   hold?: Promise<unknown>;
@@ -100,6 +100,14 @@ afterEach(async () => {
   }
 });
 
+/** The answer of `GET /api/sudo/signers`: 404 for no sudo, 503 for a helper that cannot answer now. */
+function signersAnswer(signers: FakeNode["signers"]): { status: number; body: unknown } {
+  if (signers === "unavailable") return { status: 503, body: { error: "elevate.json is locked" } };
+  if (signers === "none" || !signers) return { status: 404, body: { error: "no signers" } };
+
+  return { status: 200, body: signers };
+}
+
 function fakeClient(host: string, nodes: Record<string, FakeNode>, calls: Call[]): HostClient {
   return {
     call: (method, callPath, options) => {
@@ -108,10 +116,7 @@ function fakeClient(host: string, nodes: Record<string, FakeNode>, calls: Call[]
       if (node.offline) return Promise.reject(new Error("unreachable"));
 
       if (callPath === "/api/sudo/signers") {
-        const answer =
-          node.signers === "none" || !node.signers
-            ? { status: 404, body: { error: "no signers" } }
-            : { status: 200, body: node.signers };
+        const answer = signersAnswer(node.signers);
 
         return node.signersHold ? node.signersHold.then(() => answer) : Promise.resolve(answer);
       }
@@ -263,6 +268,19 @@ describe("SudoChangeService signers", () => {
 
     expect(again.service.signers()).toEqual({});
     expect(await refusalOf(again.service.beginAdd(addInput, "alice"))).toBe("no node has sudo set up");
+  });
+
+  test("a host whose helper cannot answer now (503) keeps its last signers and stays in a removal", async () => {
+    const nodes: Record<string, FakeNode> = {
+      pi: { signers: { node: "pi", authentik: true, devices: [{ kid: KID }] } },
+    };
+    const rig = await setup(nodes);
+    nodes.pi.signers = "unavailable";
+    rig.bus.publish("host.online", { host: "pi" });
+    await rig.flush();
+
+    expect(rig.service.signers().pi).toMatchObject({ node: "pi", kids: [KID] });
+    expect((await rig.service.beginRemove(KID, "alice")).nodes).toEqual(["pi"]);
   });
 
   test("an unreachable host keeps no entry, and gets one when it comes online", async () => {
@@ -551,9 +569,26 @@ describe("SudoChangeService delivery", () => {
     expect(rig.service.devices().map((device) => device.kid)).toEqual([KID]);
   });
 
+  test("an error that is not a refusal of the ticket leaves the node waiting, and the next turn sends it again", async () => {
+    const nodes: Record<string, FakeNode> = {
+      pi: { signers: { node: "pi", authentik: true, devices: [] }, apply: { error: "elevate.json is locked" } },
+    };
+    const rig = await setup(nodes);
+    const change = await rig.service.beginAdd(addInput, "alice");
+    await rig.approve(change);
+
+    expect(rig.store.change(change.id)?.perNode).toEqual({ pi: "waiting" });
+
+    nodes.pi.apply = { result: "applied" };
+    await rig.advance(60_000);
+
+    expect(rig.applies()).toHaveLength(2);
+    expect(rig.store.change(change.id)?.perNode).toEqual({ pi: "applied" });
+  });
+
   test("a refusal is recorded and not retried", async () => {
     const nodes: Record<string, FakeNode> = {
-      pi: { signers: { node: "pi", authentik: true, devices: [] }, apply: { error: "ticket expired" } },
+      pi: { signers: { node: "pi", authentik: true, devices: [] }, apply: { error: "ticket expired", refused: true } },
     };
     const rig = await setup(nodes);
     const change = await rig.service.beginAdd(addInput, "alice");

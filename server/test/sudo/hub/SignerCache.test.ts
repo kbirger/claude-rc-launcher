@@ -19,6 +19,41 @@ function rig(body: unknown) {
   return { cache, saved };
 }
 
+describe("SignerCache answers", () => {
+  function sequence(replies: ({ status: number; body: unknown } | Error)[]) {
+    const client = {
+      call: () => {
+        const reply = replies.shift();
+
+        return reply instanceof Error || !reply ? Promise.reject(reply ?? new Error("none")) : Promise.resolve(reply);
+      },
+    } as unknown as HostClient;
+
+    return new SignerCache({ client: () => client, save: () => Promise.resolve(), now: () => 5 });
+  }
+
+  const listed = { status: 200, body: { node: "pi", authentik: false, devices: [{ kid: "d-1" }] } };
+
+  test("a 503 (the helper cannot answer now) and a lost connection keep the last summary", async () => {
+    const cache = sequence([listed, { status: 503, body: { error: "locked" } }, new Error("unreachable")]);
+    await cache.refreshHost("pi");
+    await cache.refreshHost("pi");
+    await cache.refreshHost("pi");
+
+    expect(cache.signers().pi).toMatchObject({ node: "pi", kids: ["d-1"] });
+    expect(cache.sudoHosts()).toEqual([{ hostId: "pi", node: "pi" }]);
+  });
+
+  test("only a 404 (no sudo on the node) drops the host from the sudo hosts", async () => {
+    const cache = sequence([listed, { status: 404, body: { error: "no sudo" } }]);
+    await cache.refreshHost("pi");
+    await cache.refreshHost("pi");
+
+    expect(cache.signers().pi).toBeNull();
+    expect(cache.sudoHosts()).toEqual([]);
+  });
+});
+
 describe("SignerCache kids", () => {
   test("keeps the ids of the reported devices, never their keys, and saves them", async () => {
     const { cache, saved } = rig({

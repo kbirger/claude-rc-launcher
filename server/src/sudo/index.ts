@@ -11,8 +11,8 @@ export { SudoBroker } from "./node/SudoBroker";
 export type { SudoRequestInput } from "./node/SudoBroker";
 export { SUDO_SKILL, SUDO_SKILL_DIR, sudoSkill } from "./node/skill";
 export type { ElevateServiceStatus, SudoNodeOptions } from "./node/types";
-export { applyResultOf, signerListOf } from "./node/signers";
-export type { ApplyOutcome, ElevateSigners, SignerDevice, SignerList } from "./node/signers";
+export { applyResultOf, OLD_HELPER, signerListingOf, signerListOf } from "./node/signers";
+export type { ApplyOutcome, ElevateSigners, SignerDevice, SignerList, SignerListing } from "./node/signers";
 export {
   ELEVATE_CONFIG_PATH,
   ELEVATE_FIXED_PATH,

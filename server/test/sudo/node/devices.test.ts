@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../../../src/config/parse";
 import type { Instances } from "../../../src/instances/types";
-import type { ApplyOutcome, ElevateSigners, SignerList } from "../../../src/sudo";
+import type { ApplyOutcome, ElevateSigners, SignerList, SignerListing } from "../../../src/sudo";
 import { SudoBroker } from "../../../src/sudo/node/SudoBroker";
 import { newNodeBus } from "../../nodebus";
 import { testNodeApp } from "../../wiring";
@@ -44,10 +44,10 @@ function setup(signers: ElevateSigners | undefined) {
   };
 }
 
-function fake(outcome: ApplyOutcome, listed: SignerList | null = list) {
+function fake(outcome: ApplyOutcome, listed: SignerListing = { kind: "signers", list }) {
   const tickets: string[] = [];
   const signers: ElevateSigners = {
-    list: () => Promise.resolve(listed ?? undefined),
+    list: () => Promise.resolve(listed),
     apply: (ticket) => {
       tickets.push(ticket);
       return Promise.resolve(outcome);
@@ -65,9 +65,29 @@ describe("sudo node routes for signers", () => {
     expect(await response.json()).toEqual(list);
   });
 
-  test("GET /signers gives 404 when the list is undefined or the node has no signers", async () => {
-    expect((await setup(fake({ result: "applied" }, null).signers).get()).status).toBe(404);
+  test("GET /signers gives 404 when the node has no sudo or no signers", async () => {
+    const none = await setup(
+      fake({ result: "applied" }, { kind: "none", reason: "the helper is not set up" }).signers,
+    ).get();
+
+    expect(none.status).toBe(404);
+    expect(await none.json()).toEqual({ error: "the helper is not set up" });
     expect((await setup(undefined).get()).status).toBe(404);
+  });
+
+  test("GET /signers gives 503 when the helper cannot answer now", async () => {
+    const listed: SignerListing = { kind: "unavailable", reason: "elevate.json is locked by another process" };
+    const response = await setup(fake({ result: "applied" }, listed).signers).get();
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "elevate.json is locked by another process" });
+  });
+
+  test("POST /devices/apply passes the mark of a final refusal", async () => {
+    const response = await setup(fake({ error: "ticket: expired", refused: true }).signers).apply({ ticket: "a.b.c" });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ error: "ticket: expired", refused: true });
   });
 
   test("POST /devices/apply gives the outcome, also an error, with status 200", async () => {

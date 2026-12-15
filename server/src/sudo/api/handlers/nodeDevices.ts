@@ -21,11 +21,14 @@ function signersOf(context: { var: SudoSignersVariables }): ElevateSigners {
   return signers;
 }
 
-export const getSigners: Route = async (context) => {
-  const list = await signersOf(context).list();
-  if (!list) throw new HttpError(404, "the elevate helper is missing, not set up, or the node service is not root");
+/** The status of a listing without signers: 404, the node has no sudo; 503, the helper cannot answer now. */
+const NO_LIST_STATUS = { none: 404, unavailable: 503 } as const;
 
-  return context.json(list);
+export const getSigners: Route = async (context) => {
+  const listing = await signersOf(context).list();
+  if (listing.kind !== "signers") throw new HttpError(NO_LIST_STATUS[listing.kind], listing.reason);
+
+  return context.json(listing.list);
 };
 
 export const applyDevices: Route = async (context) => {
@@ -35,6 +38,6 @@ export const applyDevices: Route = async (context) => {
   if (typeof ticket !== "string" || ticket.length > MAX_TICKET || !TICKET_FORM.test(ticket))
     throw new HttpError(400, "ticket must be a signed token of at most 16384 characters");
 
-  // An error of the helper is still a 200: the hub records it.
+  // An error of the helper is still a 200. The hub records it when it has `refused: true`, and tries again otherwise.
   return context.json(await signers.apply(ticket));
 };

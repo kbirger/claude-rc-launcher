@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { LinuxElevateSigners } from "../../../src/platform/linux/LinuxElevateSigners";
 import type { RunResult } from "../../../src/shared/runner";
-import { ELEVATE_HELPER_PATH } from "../../../src/sudo";
+import { ELEVATE_CONFIG_PATH, ELEVATE_HELPER_PATH } from "../../../src/sudo";
 
-function setup(answer: RunResult | Error, root = true) {
+function setup(answer: RunResult | Error, options: { root?: boolean; missing?: string[] } = {}) {
   const calls: { cmd: string; args: string[] }[] = [];
 
   const run = (cmd: string, args: string[]) => {
@@ -12,7 +12,10 @@ function setup(answer: RunResult | Error, root = true) {
     return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
   };
 
-  return { calls, signers: new LinuxElevateSigners({ run, isRoot: () => root }) };
+  const missing = new Set(options.missing ?? []);
+  const parts = { run, isRoot: () => options.root ?? true, exists: (path: string) => !missing.has(path) };
+
+  return { calls, signers: new LinuxElevateSigners(parts) };
 }
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "" });
@@ -29,10 +32,16 @@ describe("LinuxElevateSigners", () => {
     expect(await setup(ok("already\n")).signers.apply("t")).toEqual({ result: "already" });
   });
 
-  test("apply gives the trimmed stderr of a failing helper", async () => {
-    const { signers } = setup({ code: 1, stdout: "", stderr: "ticket: expired\n" });
+  test("apply gives the trimmed stderr of a failing helper, which the hub tries again", async () => {
+    const { signers } = setup({ code: 1, stdout: "", stderr: "elevate.json is locked\n" });
 
-    expect(await signers.apply("t")).toEqual({ error: "ticket: expired" });
+    expect(await signers.apply("t")).toEqual({ error: "elevate.json is locked" });
+  });
+
+  test("apply marks a final refusal of the helper (exit 3)", async () => {
+    const { signers } = setup({ code: 3, stdout: "", stderr: "claude-rc-elevate: ticket: request is expired\n" });
+
+    expect(await signers.apply("t")).toEqual({ error: "claude-rc-elevate: ticket: request is expired", refused: true });
   });
 
   test("apply refuses an answer that is not applied or already", async () => {
@@ -40,7 +49,7 @@ describe("LinuxElevateSigners", () => {
   });
 
   test("apply says so when the service does not run as root, and runs nothing", async () => {
-    const { calls, signers } = setup(ok("applied\n"), false);
+    const { calls, signers } = setup(ok("applied\n"), { root: false });
 
     expect(await signers.apply("t")).toEqual({ error: "the node service does not run as root" });
     expect(calls).toEqual([]);
@@ -60,27 +69,49 @@ describe("LinuxElevateSigners", () => {
     const { calls, signers } = setup(ok(`${line}\n`));
 
     expect(await signers.list()).toEqual({
-      node: "aihub",
-      authentik: true,
-      devices: [{ kid: "k1", name: "Phone", approver: "alice", fingerprint: "SHA256:abc" }],
+      kind: "signers",
+      list: {
+        node: "aihub",
+        authentik: true,
+        devices: [{ kid: "k1", name: "Phone", approver: "alice", fingerprint: "SHA256:abc" }],
+      },
     });
     expect(calls).toEqual([{ cmd: ELEVATE_HELPER_PATH, args: ["devices", "list"] }]);
   });
 
-  test("list runs nothing and gives undefined when the service does not run as root", async () => {
-    const { calls, signers } = setup(ok('{"authentik":true,"devices":[]}'), false);
+  test("list runs nothing and gives none when the service does not run as root", async () => {
+    const { calls, signers } = setup(ok('{"authentik":true,"devices":[]}'), { root: false });
 
-    expect(await signers.list()).toBeUndefined();
+    expect((await signers.list()).kind).toBe("none");
     expect(calls).toEqual([]);
   });
 
-  test("list gives undefined when the helper fails, is missing or answers garbage", async () => {
-    expect(await setup({ code: 127, stdout: "", stderr: "not found" }).signers.list()).toBeUndefined();
-    expect(await setup(new Error("boom")).signers.list()).toBeUndefined();
-    expect(await setup(ok("not json")).signers.list()).toBeUndefined();
-    expect(await setup(ok('{"authentik":true}')).signers.list()).toBeUndefined();
+  test("list gives none, and runs nothing, when the helper or its config is missing", async () => {
+    for (const missing of [ELEVATE_HELPER_PATH, ELEVATE_CONFIG_PATH]) {
+      const { calls, signers } = setup(ok(""), { missing: [missing] });
+
+      expect((await signers.list()).kind).toBe("none");
+      expect(calls).toEqual([]);
+    }
+  });
+
+  test("list gives none for a helper from before the device signers", async () => {
+    // A helper without the devices mode prints its usage with exit 2.
+    expect((await setup({ code: 2, stdout: "", stderr: "usage" }).signers.list()).kind).toBe("none");
     // A helper from before the node name is in the list: the hub cannot name the node in a change.
-    expect(await setup(ok('{"authentik":true,"devices":[]}')).signers.list()).toBeUndefined();
-    expect(await setup(ok('{"node":"","authentik":true,"devices":[]}')).signers.list()).toBeUndefined();
+    expect((await setup(ok('{"authentik":true,"devices":[]}')).signers.list()).kind).toBe("none");
+    expect((await setup(ok('{"node":"","authentik":true,"devices":[]}')).signers.list()).kind).toBe("none");
+  });
+
+  test("list gives unavailable when the helper cannot answer now", async () => {
+    const locked = await setup({ code: 1, stdout: "", stderr: "cannot lock the config\n" }).signers.list();
+
+    expect(locked).toEqual({ kind: "unavailable", reason: "cannot lock the config" });
+    expect((await setup({ code: 137, stdout: "", stderr: "", timedOut: true }).signers.list()).kind).toBe(
+      "unavailable",
+    );
+    expect((await setup({ code: 127, stdout: "", stderr: "EAGAIN" }).signers.list()).kind).toBe("unavailable");
+    expect((await setup(new Error("boom")).signers.list()).kind).toBe("unavailable");
+    expect((await setup(ok("not json")).signers.list()).kind).toBe("unavailable");
   });
 });

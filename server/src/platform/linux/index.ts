@@ -45,7 +45,7 @@ export function linuxDriver(cfg: Config, machine: LinuxMachine): PlatformDriver 
     ssh: machine.ssh,
     processReader: machine.processReader,
     run,
-    elevateSigners: () => new LinuxElevateSigners({ run, isRoot }),
+    elevateSigners: () => new LinuxElevateSigners({ run, isRoot, exists: updateEnv.exists }),
     maintenanceSsh: machine.maintenanceSsh,
     dirOwner,
     // When the launcher runs as root for a non-root service user, the default identity is that user, not root.

@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newPipeName } from "../../../src/platform/windows/pipe";
-import { elevatePipeCall, WinElevateSigners } from "../../../src/platform/windows/WinElevateSigners";
+import { elevatePipeCall, filePresent, WinElevateSigners } from "../../../src/platform/windows/WinElevateSigners";
 import { rejectsWith } from "../../support";
 
-function setup(answer: object | Error) {
+function setup(answer: object | Error, configPresent = true) {
   const sent: unknown[] = [];
 
   const call = (request: unknown) => {
@@ -17,7 +17,7 @@ function setup(answer: object | Error) {
     return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
   };
 
-  return { sent, signers: new WinElevateSigners(call) };
+  return { sent, signers: new WinElevateSigners(call, () => configPresent) };
 }
 
 const device = { kid: "k1", name: "Phone", approver: "alice", fingerprint: "SHA256:abc" };
@@ -31,8 +31,17 @@ describe("WinElevateSigners", () => {
     expect(await setup({ ok: true, result: "already" }).signers.apply("t")).toEqual({ result: "already" });
   });
 
-  test("apply gives the error of the service", async () => {
-    expect(await setup({ ok: false, error: "ticket expired" }).signers.apply("t")).toEqual({ error: "ticket expired" });
+  test("apply gives the error of the service, which the hub tries again", async () => {
+    expect(await setup({ ok: false, error: "elevate.json is locked" }).signers.apply("t")).toEqual({
+      error: "elevate.json is locked",
+    });
+  });
+
+  test("apply marks a final refusal of the service", async () => {
+    expect(await setup({ ok: false, error: "ticket: expired", refused: true }).signers.apply("t")).toEqual({
+      error: "ticket: expired",
+      refused: true,
+    });
   });
 
   test("apply refuses an unknown answer and gives a pipe failure as an error", async () => {
@@ -48,14 +57,54 @@ describe("WinElevateSigners", () => {
       signers: { node: "win", authentik: false, issuer: "x", devices: [device] },
     });
 
-    expect(await signers.list()).toEqual({ node: "win", authentik: false, devices: [device] });
+    expect(await signers.list()).toEqual({
+      kind: "signers",
+      list: { node: "win", authentik: false, devices: [device] },
+    });
     expect(sent).toEqual([{ op: "devices-list" }]);
   });
 
-  test("list gives undefined on a refusal, a pipe failure or a bad shape", async () => {
-    expect(await setup({ ok: false, error: "no" }).signers.list()).toBeUndefined();
-    expect(await setup(new Error("no pipe")).signers.list()).toBeUndefined();
-    expect(await setup({ ok: true, signers: { authentik: "yes" } }).signers.list()).toBeUndefined();
+  test("list gives none, and asks nothing, when elevate.json is not there", async () => {
+    const { sent, signers } = setup({ ok: true, signers: { node: "win", authentik: true, devices: [] } }, false);
+
+    expect((await signers.list()).kind).toBe("none");
+    expect(sent).toEqual([]);
+  });
+
+  test("list gives none for a service from before the device signers", async () => {
+    // An older service reads the line as a run request and refuses the unknown key.
+    const old = { ok: false, error: 'message: json: unknown field "op"' };
+
+    expect((await setup(old).signers.list()).kind).toBe("none");
+    expect((await setup({ ok: true, signers: { authentik: true, devices: [] } }).signers.list()).kind).toBe("none");
+  });
+
+  test("list gives unavailable when the service cannot answer now", async () => {
+    // The service is stopped or restarts: the pipe is missing while elevate.json is there.
+    expect(await setup(new Error("connect ENOENT")).signers.list()).toEqual({
+      kind: "unavailable",
+      reason: "connect ENOENT",
+    });
+    expect(await setup({ ok: false, error: "elevate.json is locked by another process" }).signers.list()).toEqual({
+      kind: "unavailable",
+      reason: "elevate.json is locked by another process",
+    });
+    expect((await setup({ ok: true, signers: "x" }).signers.list()).kind).toBe("none");
+  });
+});
+
+describe("filePresent", () => {
+  test("is false only for a file that is surely missing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "present-"));
+
+    try {
+      writeFileSync(join(dir, "elevate.json"), "{}");
+      expect(filePresent(join(dir, "elevate.json"))).toBe(true);
+      expect(filePresent(join(dir, "missing.json"))).toBe(false);
+      expect(filePresent(join(dir, "elevate.json", "below"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
