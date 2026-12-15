@@ -24,6 +24,17 @@ import kotlin.coroutines.resumeWithException
 class LoginCancelled : IllegalStateException("The login was closed")
 
 /**
+ * AppAuth's error, as an [IllegalStateException] that the screens show. AppAuth's own [AuthorizationException] is a
+ * checked exception that no screen catches, so one reaching a screen closed the app.
+ */
+class LoginFailed(
+    cause: AuthorizationException,
+) : IllegalStateException("The login failed: ${cause.reason()}", cause)
+
+private fun AuthorizationException.reason(): String =
+    listOfNotNull(error, errorDescription).joinToString(": ").ifEmpty { message ?: "AppAuth error $type/$code" }
+
+/**
  * The login of the CLI's public OIDC client in a Custom Tab, through AppAuth: PKCE (AppAuth's default) and the app's
  * private-use redirect. [launch] starts the AppAuth intent from the activity and gives back the result's data, or null
  * when the owner closed the tab.
@@ -43,7 +54,7 @@ class AppAuthLoginBrowser(
         val result = launch(service.getAuthorizationRequestIntent(request)) ?: throw LoginCancelled()
         val response =
             AuthorizationResponse.fromIntent(result)
-                ?: throw AuthorizationException.fromIntent(result) ?: LoginCancelled()
+                ?: throw AuthorizationException.fromIntent(result)?.let(::LoginFailed) ?: LoginCancelled()
         return exchange(response.createTokenExchangeRequest())
     }
 
@@ -60,11 +71,12 @@ class AppAuthLoginBrowser(
                 .build()
         return try {
             exchange(request)
-        } catch (error: AuthorizationException) {
+        } catch (failed: LoginFailed) {
+            val error = failed.cause as AuthorizationException
             if (error == AuthorizationException.TokenRequestErrors.INVALID_GRANT) {
                 throw RefreshRefused(error.errorDescription ?: "The login expired", error)
             }
-            throw error
+            throw failed
         }
     }
 
@@ -76,7 +88,7 @@ class AppAuthLoginBrowser(
                 ) {
                     continuation.resume(config)
                 } else {
-                    continuation.resumeWithException(error ?: LoginCancelled())
+                    continuation.resumeWithException(error?.let(::LoginFailed) ?: LoginCancelled())
                 }
             }
         }
@@ -89,7 +101,7 @@ class AppAuthLoginBrowser(
                     continuation.resume(LoginTokens(idToken = idToken, refreshToken = response.refreshToken))
                 } else {
                     continuation.resumeWithException(
-                        error ?: IllegalStateException("The identity provider sent no ID token"),
+                        error?.let(::LoginFailed) ?: IllegalStateException("The identity provider sent no ID token"),
                     )
                 }
             }
