@@ -21,7 +21,7 @@ def sudo_request(http_request):
         device = req["device"]
         if req["op"] not in ("device-add", "device-remove") or not isinstance(device, dict):
             raise ValueError("no valid device change")
-        if not isinstance(req["nodes"], list) or not req["nodes"] or not strings(req["nodes"]):
+        if not isinstance(req["nodes"], list) or not req["nodes"] or not strings(req["nodes"]) or len(set(req["nodes"])) != len(req["nodes"]):
             raise ValueError("no valid device change")
         if req["op"] == "device-remove":
             valid = set(device.keys()) == {"kid"} and strings([device["kid"]])
@@ -30,6 +30,14 @@ def sudo_request(http_request):
             valid = (set(device.keys()) == {"kid", "name", "approver", "key"} and strings([device["kid"], device["name"], device["approver"]])
                      and isinstance(key, dict) and set(key.keys()) == {"crv", "kty", "x", "y"}
                      and key["crv"] == "P-256" and key["kty"] == "EC" and strings([key["x"], key["y"]]))
+            # x and y are 32 bytes in base64url without padding, which is 43 characters. The device id is "d-" and the
+            # first 16 hex characters of the SHA-256 of the key thumbprint, so it cannot name another key.
+            alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            if valid:
+                valid = all(len(key[name]) == 43 and all(char in alphabet for char in key[name]) for name in ("x", "y"))
+            if valid:
+                thumbprint = json.dumps({"crv": key["crv"], "kty": key["kty"], "x": key["x"], "y": key["y"]}, separators=(",", ":"))
+                valid = device["kid"] == "d-" + hashlib.sha256(thumbprint.encode()).hexdigest()[:16]
         if not valid:
             raise ValueError("no valid device change")
     longest = 86400 if req["v"] == 3 else 600

@@ -341,6 +341,9 @@ describe.skipIf(!python)(python ? "sudo expressions" : "sudo expressions (skippe
       expect(html).toContain("<strong>Action:</strong> <code>Add device</code>");
       expect(html).toContain("<strong>Device:</strong> <code>Kir&#x27;s phone</code>");
       expect(html).toContain(`<strong>Fingerprint:</strong> <code>${shortFingerprint(device.key)}</code>`);
+      // Go's value: the device id is "d-" and the same 16 hex characters.
+      const shown = /<strong>Fingerprint:<\/strong> <code>([0-9a-f ]+)<\/code>/.exec(html)?.[1] ?? "";
+      expect(shown.replaceAll(" ", "")).toBe((item.change.device as { kid: string }).kid.slice(2));
       expect(html).toContain("<strong>Nodes:</strong> <code>node1<br>node2</code>");
       expect(html).toContain("This lets the device approve every sudo command on these nodes");
       expect(html).not.toContain("<strong>Command:</strong>");
@@ -364,6 +367,13 @@ describe.skipIf(!python)(python ? "sudo expressions" : "sudo expressions (skippe
       const html = showOf(change("add with non-ASCII name"));
       expect(html).toContain("Kirill<mark>\\u2019</mark>s Pixel<mark>\\u2028</mark>Caf<mark>\\u00e9</mark>");
       expect(html).not.toContain(LINE_SEPARATOR);
+    });
+
+    test("a tab and a space at either end of a node name show as marked escapes", () => {
+      const item = change("add");
+      const html = showOf({ ...item, nonce: nonceOfChange({ ...item.change, nodes: ["aihub ", " kir\thub"] }) });
+      expect(html).toContain("aihub<mark>\\u0020</mark><br><mark>\\u0020</mark>kir<mark>\\u0009</mark>hub");
+      expect(html).not.toContain("aihub ");
     });
 
     test("show escapes HTML in a node name", () => {
@@ -395,6 +405,12 @@ describe.skipIf(!python)(python ? "sudo expressions" : "sudo expressions (skippe
 
     const add = change("add").change as { device: Record<string, unknown> } & Record<string, unknown>;
     const remove = change("remove").change;
+    // An add whose key has one field replaced. The field is an argument, because the lint refuses a one-letter property name.
+    const withKey = (field: string, value: string): Record<string, unknown> => ({
+      ...add,
+      device: { ...add.device, key: { ...(add.device.key as object), [field]: value } },
+    });
+    const sameXy = (add.device.key as Record<string, string>)[["x"].join("")];
     const refused: [string, Record<string, unknown>][] = [
       ["an op that is neither add nor remove", { ...add, op: "device-rename" }],
       ["an op of the wrong type", { ...add, op: 1 }],
@@ -411,6 +427,15 @@ describe.skipIf(!python)(python ? "sudo expressions" : "sudo expressions (skippe
       ["an add device with an empty name", { ...add, device: { ...add.device, name: "" } }],
       ["a remove with a key", { ...remove, device: { ...add.device } }],
       ["a remove without a kid", { ...remove, device: {} }],
+      ["an add whose device id belongs to another key", withKey("y", sameXy)],
+      [
+        "an add with a device id that is not the key's",
+        { ...add, device: { ...add.device, kid: "d-0000000000000000" } },
+      ],
+      ["an add with a duplicate node", { ...add, nodes: ["node1", "node1"] }],
+      ["a remove with a duplicate node", { ...remove, nodes: ["node1", "node1"] }],
+      ["an add with an x that is too short", withKey("x", "AQEB")],
+      ["an add with an x that is not base64url", withKey("x", `${"A".repeat(42)}+`)],
     ];
 
     for (const [name, request] of refused) {

@@ -21,7 +21,7 @@ def sudo_request(http_request):
         device = req["device"]
         if req["op"] not in ("device-add", "device-remove") or not isinstance(device, dict):
             raise ValueError("no valid device change")
-        if not isinstance(req["nodes"], list) or not req["nodes"] or not strings(req["nodes"]):
+        if not isinstance(req["nodes"], list) or not req["nodes"] or not strings(req["nodes"]) or len(set(req["nodes"])) != len(req["nodes"]):
             raise ValueError("no valid device change")
         if req["op"] == "device-remove":
             valid = set(device.keys()) == {"kid"} and strings([device["kid"]])
@@ -30,6 +30,14 @@ def sudo_request(http_request):
             valid = (set(device.keys()) == {"kid", "name", "approver", "key"} and strings([device["kid"], device["name"], device["approver"]])
                      and isinstance(key, dict) and set(key.keys()) == {"crv", "kty", "x", "y"}
                      and key["crv"] == "P-256" and key["kty"] == "EC" and strings([key["x"], key["y"]]))
+            # x and y are 32 bytes in base64url without padding, which is 43 characters. The device id is "d-" and the
+            # first 16 hex characters of the SHA-256 of the key thumbprint, so it cannot name another key.
+            alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            if valid:
+                valid = all(len(key[name]) == 43 and all(char in alphabet for char in key[name]) for name in ("x", "y"))
+            if valid:
+                thumbprint = json.dumps({"crv": key["crv"], "kty": key["kty"], "x": key["x"], "y": key["y"]}, separators=(",", ":"))
+                valid = device["kid"] == "d-" + hashlib.sha256(thumbprint.encode()).hexdigest()[:16]
         if not valid:
             raise ValueError("no valid device change")
     longest = 86400 if req["v"] == 3 else 600
@@ -76,14 +84,23 @@ asked = [] if req["v"] == 3 else [("Node", html.escape(str(req["node"]))), ("Ask
 warning = ""
 if req["v"] == 3:
     # A device change. The nodes are listed one per line, and the name shows as marked escapes if it is not plain.
+    def marked(text):
+        # A tab, and a space at either end, show as marked escapes too, so "aihub " differs from "aihub".
+        out = []
+        for index, ch in enumerate(text):
+            if ch == "\t" or (ch == " " and index in (0, len(text) - 1)):
+                out.append("<mark>\\u%04x</mark>" % ord(ch))
+            else:
+                out.append(visible(ch))
+        return "".join(out)
     device = req["device"]
-    nodes = "<br>".join(visible(node) for node in req["nodes"])
+    nodes = "<br>".join(marked(node) for node in req["nodes"])
     if req["op"] == "device-add":
-        rows = [("Action", "Add device"), ("Device", visible(device["name"])), ("Device id", visible(device["kid"])),
-                ("Approver", visible(device["approver"])), ("Fingerprint", short_fingerprint(device["key"])), ("Nodes", nodes)]
+        rows = [("Action", "Add device"), ("Device", marked(device["name"])), ("Device id", marked(device["kid"])),
+                ("Approver", marked(device["approver"])), ("Fingerprint", short_fingerprint(device["key"])), ("Nodes", nodes)]
         warning = "<p><strong>This lets the device approve every sudo command on these nodes</strong></p>"
     else:
-        rows = [("Action", "Remove device"), ("Device id", visible(device["kid"])), ("Nodes", nodes)]
+        rows = [("Action", "Remove device"), ("Device id", marked(device["kid"])), ("Nodes", nodes)]
     blocks = []
 elif req["v"] == 1:
     argv = req["argv"]
