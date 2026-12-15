@@ -53,6 +53,8 @@ import type { SshKeys } from "../src/ssh/hub/SshKeys";
 import type { SshService } from "../src/ssh/hub/SshService";
 import type { SshManagedRoutes, SshNodeOptions } from "../src/ssh/node/types";
 import type { TargetStore } from "../src/ssh/TargetStore";
+import { SudoChangeService } from "../src/sudo/hub/SudoChangeService";
+import { SudoDeviceStore } from "../src/sudo/hub/SudoDeviceStore";
 import type { SudoService } from "../src/sudo/hub/SudoService";
 import type { SudoNodeOptions } from "../src/sudo/node/types";
 import type { ClientVersionsLookup, DefinitionStatus, Updater } from "../src/updates";
@@ -252,6 +254,19 @@ export interface HubAppDeps {
   push?: PushService;
   ssh?: { service: SshService; keys: SshKeys; targets: TargetStore; grants: GrantStore; local?: boolean };
   sudo?: SudoService;
+  /** The device changes of the hub's sudo. Without it, a service with no hosts whose store is never read. */
+  sudoChanges?: SudoChangeService;
+}
+
+/** A change service that knows no host: every change is refused and nothing is written. */
+function idleSudoChanges(): SudoChangeService {
+  return new SudoChangeService({
+    store: new SudoDeviceStore("/nonexistent/test-hub/sudo"),
+    client: () => undefined,
+    hostIds: () => [],
+    approvals: { addChange: () => {}, endChange: () => {} },
+    audit: () => {},
+  });
 }
 
 const nothing = () => {};
@@ -264,7 +279,12 @@ function testServices(options: HubAppDeps): Partial<HubParts> {
     push,
     localSsh: { instances, sshUsable, start: () => Promise.resolve(), stop: () => Promise.resolve() },
     hubSsh: ssh && { ...ssh, stop: nothing },
-    hubSudo: sudo && { service: sudo, stop: nothing },
+    hubSudo: sudo && {
+      service: sudo,
+      changes: options.sudoChanges ?? idleSudoChanges(),
+      start: () => Promise.resolve(),
+      stop: nothing,
+    },
     watchers: undefined,
   };
 }

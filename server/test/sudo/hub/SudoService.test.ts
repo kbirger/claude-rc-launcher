@@ -23,8 +23,16 @@ interface Call {
   json: unknown;
 }
 
-function setup(options: { off?: boolean; status?: (path: string) => number; exchange?: SudoExchange } = {}) {
+function setup(
+  options: {
+    off?: boolean;
+    status?: (path: string) => number;
+    exchange?: SudoExchange;
+    changeResult?: { ok: true } | { ok: false; error: string };
+  } = {},
+) {
   let now = NOW;
+  const approvedChanges: { id: string; ticket: string }[] = [];
   const calls: Call[] = [];
   const pushes: PushMessage[] = [];
   const audit: string[] = [];
@@ -72,6 +80,10 @@ function setup(options: { off?: boolean; status?: (path: string) => number; exch
         }),
     client: (hostId) => (hostId === "gone" ? undefined : clientFor(hostId)),
     names: () => Promise.resolve({ node: "nas", instance: "work" }),
+    approveChange: (id, ticket) => {
+      approvedChanges.push({ id, ticket });
+      return Promise.resolve(options.changeResult ?? { ok: true });
+    },
     push: (message) => {
       pushes.push(message);
     },
@@ -117,7 +129,7 @@ function setup(options: { off?: boolean; status?: (path: string) => number; exch
 
   const rejects = () => calls.filter((call) => call.path.endsWith("/reject"));
 
-  return { service, calls, pushes, audit, advance, flush, request, rejects, exchanges };
+  return { service, calls, pushes, audit, advance, flush, request, rejects, exchanges, approvedChanges };
 }
 
 describe("SudoService request", () => {
@@ -454,5 +466,93 @@ describe("SudoService.listen", () => {
     await rig.flush();
 
     expect(rig.service.list()).toEqual([]);
+  });
+});
+
+describe("SudoService device changes", () => {
+  const CHANGE_NONCE = "eyJ2IjozfQ";
+  const CHANGE_EXP = NOW / 1000 + 86_400;
+
+  async function withChange(options: Parameters<typeof setup>[0] = {}) {
+    const rig = setup(options);
+    rig.service.addChange({ id: "c1", nonce: CHANGE_NONCE, exp: CHANGE_EXP });
+    await rig.flush();
+    return rig;
+  }
+
+  test("a change gets an authentik link with its nonce, and no node call and no push", async () => {
+    const rig = await withChange();
+    const link = new URL(rig.service.link("c1") ?? "");
+
+    expect(link.searchParams.get("state")).toBe("c1");
+    expect(link.searchParams.get("nonce")).toBe(CHANGE_NONCE);
+    expect(rig.calls).toEqual([]);
+    expect(rig.pushes).toEqual([]);
+    expect(rig.service.list()).toEqual([]);
+  });
+
+  test("the callback gives the ID token to the change service, not to a node", async () => {
+    const rig = await withChange();
+    const result = await rig.service.callback(new URL(`${REDIRECT}?state=c1&code=c`));
+
+    expect(result).toEqual({ ok: true });
+    expect(rig.exchanges[0]?.nonce).toBe(CHANGE_NONCE);
+    expect(rig.approvedChanges).toEqual([{ id: "c1", ticket: "ID-TOKEN" }]);
+    expect(rig.calls).toEqual([]);
+    expect(rig.service.link("c1")).toBeUndefined();
+  });
+
+  test("a refusal of the change service is the answer of the callback", async () => {
+    const rig = await withChange({ changeResult: { ok: false, error: "unknown or finished change" } });
+
+    expect(await rig.service.callback(new URL(`${REDIRECT}?state=c1&code=c`))).toEqual({
+      ok: false,
+      error: "unknown or finished change",
+    });
+    expect(rig.calls).toEqual([]);
+  });
+
+  test("a change entry lives until the end of the change, not for the 10 minutes of a request", async () => {
+    const rig = await withChange();
+    await rig.advance(3_600_000);
+    expect(rig.service.link("c1")).toBeDefined();
+
+    await rig.advance(86_400_000);
+    expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.calls).toEqual([]);
+  });
+
+  test("a node going offline or away does not end a change, and endChange does", async () => {
+    const rig = await withChange();
+    rig.service.onNodeOffline("");
+    rig.service.onNodeOffline("n1");
+    expect(rig.service.link("c1")).toBeDefined();
+
+    rig.service.endChange("c1");
+    expect(rig.service.link("c1")).toBeUndefined();
+  });
+
+  test("stop ends a change entry without a call to a node", async () => {
+    const rig = await withChange();
+    rig.service.stop();
+    await rig.flush();
+
+    expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.calls).toEqual([]);
+  });
+
+  test("without authentik a change gets no entry", async () => {
+    const rig = await withChange({ off: true });
+
+    expect(rig.service.link("c1")).toBeUndefined();
+  });
+
+  test("an id that a request already has is not taken", async () => {
+    const rig = setup();
+    await rig.request();
+    rig.service.addChange({ id: "id1", nonce: CHANGE_NONCE, exp: CHANGE_EXP });
+    await rig.flush();
+
+    expect(new URL(rig.service.link("id1") ?? "").searchParams.get("nonce")).toBe(goodNonce());
   });
 });

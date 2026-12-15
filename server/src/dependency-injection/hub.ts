@@ -328,6 +328,7 @@ function busConsumers(parts: WatcherInput): () => void {
     trees: processTrees,
     ssh: hubSsh?.service,
     sudo: hubSudo?.service,
+    sudoChanges: hubSudo?.changes,
   });
 
   return () => {
@@ -366,7 +367,7 @@ export interface HubLifecycleParts {
   daemonRefresh: () => Promise<unknown>;
   announceLocal: () => void;
   hubSsh: { stop(): void } | undefined;
-  hubSudo: { stop(): void } | undefined;
+  hubSudo: { start(): Promise<void>; stop(): void } | undefined;
   offRecord: () => void;
   offBus: () => void;
   stopping: { abort(): void };
@@ -382,6 +383,7 @@ const START_ORDER = [
   "watchers",
   "releaseLookup",
   "localSsh",
+  "hubSudo",
   "daemonRefresh",
   "announceLocal",
 ] as const;
@@ -433,7 +435,11 @@ export function hubLifecycle(parts: HubLifecycleParts) {
       },
       announceLocal: { start: parts.announceLocal },
       hubSsh: stopOf(parts.hubSsh),
-      hubSudo: stopOf(parts.hubSudo),
+      hubSudo: {
+        // The start does not wait for the nodes to answer: an offline node is asked again when it comes online.
+        start: () => void parts.hubSudo?.start().catch(() => {}),
+        ...stopOf(parts.hubSudo),
+      },
       offRecord: { stop: parts.offRecord },
       offBus: { stop: parts.offBus },
       stopping: {

@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { Config } from "../config/parse";
 import { onError } from "../fallbacks";
 import type { HostRegistry } from "../hosts/HostRegistry";
@@ -6,6 +7,8 @@ import { LOCAL_HOST } from "../shared/hostid";
 import { localHostClient } from "../ssh/api/local";
 import { sudoLocalRouter } from "../sudo/api/local";
 import { sudoDiscover, sudoExchange } from "../sudo/hub/openid";
+import { SudoChangeService } from "../sudo/hub/SudoChangeService";
+import { SudoDeviceStore } from "../sudo/hub/SudoDeviceStore";
 import { SudoService } from "../sudo/hub/SudoService";
 import { audit } from "./audit";
 import { sshHostClient } from "./ssh";
@@ -40,24 +43,49 @@ function sudoNames(cfg: Config, hosts: HostRegistry, lister: NodeInstanceLister)
 
 export interface HubSudo {
   service: SudoService;
+  /** The enrolled devices and the device changes. */
+  changes: SudoChangeService;
+  /** Reads the device store, asks the nodes for their signers and starts the retries of the device changes. */
+  start: () => Promise<void>;
   stop: () => void;
 }
 
 export function createHubSudo(wiring: ServiceWiring): HubSudo {
   const { cfg, hosts, push, localSsh, lister } = wiring;
   const local = localSsh.sudo ? localHostClient(sudoLocalRouter(localSsh.sudo, onError)) : undefined;
+  const client = (hostId: string) => sshHostClient(hostId, local, (id) => hosts.get(id)?.client);
 
-  const service = new SudoService({
+  // The two services know each other only through these two closures: a change waits for authentik's page in the
+  // sudo service, and the sudo service gives the ID token of a change back to the change service.
+  const changes: SudoChangeService = new SudoChangeService({
+    store: new SudoDeviceStore(path.join(cfg.stateDir, "sudo")),
+    client,
+    hostIds: () => [LOCAL_HOST, ...hosts.list().map((entry) => entry.host.id)],
+    approvals: {
+      addChange: (entry) => {
+        service.addChange(entry);
+      },
+      endChange: (id) => {
+        service.endChange(id);
+      },
+    },
+    audit,
+  });
+  const service: SudoService = new SudoService({
     ...sudoOidcOptions(cfg),
-    client: (hostId) => sshHostClient(hostId, local, (id) => hosts.get(id)?.client),
+    client,
     names: sudoNames(cfg, hosts, lister),
     push: (message) => push.send(message),
+    approveChange: (id, ticket) => changes.approve(id, ticket),
     audit,
   });
 
   return {
     service,
+    changes,
+    start: () => changes.start(),
     stop: () => {
+      changes.stop();
       // Every waiting request is rejected, so that no session waits for a hub that is gone.
       service.stop();
     },
