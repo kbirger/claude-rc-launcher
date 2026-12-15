@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.kbirger.clauderc.guardUnexpected
 import io.github.kbirger.clauderc.screens.ConnectModel
 import io.github.kbirger.clauderc.screens.ConnectState
 import kotlinx.coroutines.launch
@@ -37,11 +38,14 @@ fun ConnectScreen(
             is ConnectState.ConfirmPlainHttp ->
                 PlainHttpWarning(
                     origin = shown.origin,
-                    onAccept = { scope.launch { model.acceptPlainHttp() } },
+                    onAccept = { scope.launch { guardUnexpected(model::showFailure) { model.acceptPlainHttp() } } },
                     onBack = model::back,
                 )
             ConnectState.Working -> CircularProgressIndicator()
-            is ConnectState.Typing -> AddressForm(shown.problem) { typed -> scope.launch { model.submit(typed) } }
+            is ConnectState.Typing ->
+                AddressForm(
+                    shown.problem,
+                ) { typed -> scope.launch { guardUnexpected(model::showFailure) { model.submit(typed) } } }
             is ConnectState.Connected -> Text("Connected to ${shown.settings.hub}")
         }
     }

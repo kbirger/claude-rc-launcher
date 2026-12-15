@@ -36,10 +36,13 @@ fun App(
 ) {
     var place by remember { mutableStateOf<Place>(Place.Loading) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(deps) { place = startPlace(deps) }
+    val go: (suspend () -> Place) -> Unit = { next ->
+        scope.launch { guardUnexpected({ place = Place.Failed(it) }) { place = next() } }
+    }
+    LaunchedEffect(deps) { go { startPlace(deps) } }
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
-            PlaceContent(place, deps, openGrantId) { next -> scope.launch { place = next() } }
+            PlaceContent(place, deps, openGrantId, go)
         }
     }
 }
@@ -58,7 +61,7 @@ private fun PlaceContent(
         is Place.Setup -> Setup(deps, place, modifier) { go { Place.Main(place.settings) } }
         is Place.KeysGone -> KeysGone(modifier) { go { forgetKeys(deps, place.settings) } }
         is Place.Main -> MainScreen(deps, place.settings, openGrantId, modifier)
-        else -> Text(messageOf(place), modifier = modifier.padding(24.dp))
+        else -> LoadingOrFailed(place, modifier) { go { startPlace(deps) } }
     }
 }
 
@@ -83,6 +86,21 @@ private fun Setup(
 ) {
     val model = remember(place) { SshSetupModel(deps.clientFor(place.settings), deps.keys, deps.phone) }
     SetupScreen(model, deps.deviceName(), place.slotGone, onJoined, modifier)
+}
+
+/** "Loading", or a failure with a way to start again. */
+@Composable
+private fun LoadingOrFailed(
+    place: Place,
+    modifier: Modifier,
+    onTryAgain: () -> Unit,
+) {
+    Column(modifier = modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(messageOf(place))
+        if (place is Place.Failed) {
+            Button(onClick = onTryAgain) { Text("Try again") }
+        }
+    }
 }
 
 @Composable

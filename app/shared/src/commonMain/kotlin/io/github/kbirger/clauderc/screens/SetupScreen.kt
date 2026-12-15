@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import io.github.kbirger.clauderc.guardUnexpected
 import io.github.kbirger.clauderc.platform.KeyPrompt
 import kotlinx.coroutines.launch
 
@@ -39,7 +40,7 @@ fun SetupScreen(
 ) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(model) { model.check() }
+    LaunchedEffect(model) { guardUnexpected(model::showFailure) { model.check() } }
     LaunchedEffect(state) { if (state == SetupState.Joined) onJoined() }
     Column(modifier = modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Set up this phone", style = MaterialTheme.typography.headlineSmall)
@@ -51,7 +52,7 @@ fun SetupScreen(
                 JoinForm(
                     defaultName,
                     expired = shown == SetupState.Expired,
-                ) { name -> scope.launch { model.join(name, JOIN_PROMPT) } }
+                ) { name -> scope.launch { guardUnexpected(model::showFailure) { model.join(name, JOIN_PROMPT) } } }
             is SetupState.Waiting -> WaitingForConfirm(shown.code)
             else -> Text(setupText(shown))
         }

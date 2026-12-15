@@ -17,11 +17,34 @@ import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.GrantTypeValues
 import net.openid.appauth.ResponseTypeValues
 import net.openid.appauth.TokenRequest
+import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** The owner closed the login tab. */
 class LoginCancelled : IllegalStateException("The login was closed")
+
+/** The identity provider or AppAuth refused the login. The message names the error, so the owner can report it. */
+class LoginFailed(
+    error: AuthorizationException,
+) : IllegalStateException("The login failed: ${describe(error)}", error)
+
+private fun describe(error: AuthorizationException): String =
+    listOfNotNull(error.error, error.errorDescription ?: error.cause?.message)
+        .joinToString(": ")
+        .ifEmpty { "AppAuth error ${error.type}/${error.code}" }
+
+/** AppAuth's error as one of the app's: a closed tab, a network failure, or a refused login. */
+private fun appError(error: AuthorizationException): Exception =
+    when (error) {
+        AuthorizationException.GeneralErrors.USER_CANCELED_AUTH_FLOW,
+        AuthorizationException.GeneralErrors.PROGRAM_CANCELED_AUTH_FLOW,
+        -> LoginCancelled()
+        AuthorizationException.GeneralErrors.NETWORK_ERROR,
+        AuthorizationException.GeneralErrors.SERVER_ERROR,
+        -> IOException(describe(error), error)
+        else -> LoginFailed(error)
+    }
 
 /**
  * The login of the CLI's public OIDC client in a Custom Tab, through AppAuth: PKCE (AppAuth's default) and the app's
@@ -43,8 +66,12 @@ class AppAuthLoginBrowser(
         val result = launch(service.getAuthorizationRequestIntent(request)) ?: throw LoginCancelled()
         val response =
             AuthorizationResponse.fromIntent(result)
-                ?: throw AuthorizationException.fromIntent(result) ?: LoginCancelled()
-        return exchange(response.createTokenExchangeRequest())
+                ?: throw AuthorizationException.fromIntent(result)?.let(::appError) ?: LoginCancelled()
+        return try {
+            exchange(response.createTokenExchangeRequest())
+        } catch (error: AuthorizationException) {
+            throw appError(error)
+        }
     }
 
     override suspend fun refresh(
@@ -61,10 +88,11 @@ class AppAuthLoginBrowser(
         return try {
             exchange(request)
         } catch (error: AuthorizationException) {
-            if (error == AuthorizationException.TokenRequestErrors.INVALID_GRANT) {
-                throw RefreshRefused(error.errorDescription ?: "The login expired", error)
+            throw if (error == AuthorizationException.TokenRequestErrors.INVALID_GRANT) {
+                RefreshRefused(error.errorDescription ?: "The login expired", error)
+            } else {
+                appError(error)
             }
-            throw error
         }
     }
 
@@ -76,7 +104,7 @@ class AppAuthLoginBrowser(
                 ) {
                     continuation.resume(config)
                 } else {
-                    continuation.resumeWithException(error ?: LoginCancelled())
+                    continuation.resumeWithException(error?.let(::appError) ?: LoginCancelled())
                 }
             }
         }

@@ -11,6 +11,7 @@ import io.github.kbirger.clauderc.ssh.SshGrant
 import io.github.kbirger.clauderc.ssh.approveGrant
 import io.github.kbirger.clauderc.ssh.pendingGrants
 import io.github.kbirger.clauderc.ssh.unlockInfo
+import io.github.kbirger.clauderc.unexpectedMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +65,9 @@ class RequestsModel(
                 RequestsState.Failed(failure.message.orEmpty())
             } catch (offline: IOException) {
                 RequestsState.Failed(offline.message.orEmpty())
+            } catch (unreadable: IllegalArgumentException) {
+                // An answer the app cannot read, such as a hub of another version, must not stop the app.
+                RequestsState.Failed(unexpectedMessage(unreadable))
             }
     }
 

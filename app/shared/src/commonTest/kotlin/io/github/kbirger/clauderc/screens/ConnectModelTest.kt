@@ -4,6 +4,7 @@ import io.github.kbirger.clauderc.api.Approver
 import io.github.kbirger.clauderc.api.HubConfig
 import io.github.kbirger.clauderc.api.HubLogin
 import io.github.kbirger.clauderc.api.HubTooOld
+import io.github.kbirger.clauderc.guardUnexpected
 import io.github.kbirger.clauderc.settings.HubSettings
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -15,13 +16,16 @@ private class Recorder {
     val fetched = mutableListOf<String>()
     val saved = mutableListOf<HubSettings>()
 
-    fun steps(config: (String) -> HubConfig = { TRUSTED }): ConnectSteps =
+    fun steps(
+        config: (String) -> HubConfig = { TRUSTED },
+        logIn: suspend (HubSettings) -> Unit = {},
+    ): ConnectSteps =
         ConnectSteps(
             fetchConfig = { hub ->
                 fetched += hub
                 config(hub)
             },
-            logIn = {},
+            logIn = logIn,
             save = { saved += it },
         )
 }
@@ -58,5 +62,17 @@ class ConnectModelTest {
             assertEquals(ConnectState.Typing(HubTooOld().message), model.state.value)
             model.submit("https://rc.example.com/path")
             assertEquals(ConnectState.Typing("This is not a hub address."), model.state.value)
+        }
+
+    @Test
+    fun aFailureThatNoStepExpectsShowsAsAProblemAndDoesNotCrash() =
+        runTest {
+            val model =
+                ConnectModel(Recorder().steps(logIn = { throw UnsupportedOperationException("id token check") }))
+            guardUnexpected(model::showFailure) { model.submit("rc.example.com") }
+            assertEquals(
+                ConnectState.Typing("Something went wrong (UnsupportedOperationException): id token check"),
+                model.state.value,
+            )
         }
 }

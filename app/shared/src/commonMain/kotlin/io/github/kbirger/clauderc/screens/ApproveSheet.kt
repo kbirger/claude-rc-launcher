@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.kbirger.clauderc.guardUnexpected
 import io.github.kbirger.clauderc.platform.KeyPrompt
 import io.github.kbirger.clauderc.ssh.SshGrant
 import kotlinx.coroutines.launch
@@ -57,9 +58,11 @@ fun ApproveSheet(
         Button(
             onClick = {
                 scope.launch {
-                    when (val result = model.approve(grant, minutes, APPROVE_PROMPT)) {
-                        is ApproveResult.Failed -> problem = result.message
-                        else -> onClose(result)
+                    guardUnexpected({ problem = it }) {
+                        when (val result = model.approve(grant, minutes, APPROVE_PROMPT)) {
+                            is ApproveResult.Failed -> problem = result.message
+                            else -> onClose(result)
+                        }
                     }
                 }
             },
