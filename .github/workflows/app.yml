@@ -1,0 +1,45 @@
+name: Android app
+
+# Builds and checks the Android approver app in app/: unit tests, ktlint and detekt (`./gradlew check`), then the
+# debug APK. It runs when the app or the Go request vectors that its decoder is tested against change. Task 13 of
+# the app plan adds the signer script of phase 3 here. The rest of the project needs only Bun and does not run this.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "elevate/internal/request/testdata/**"
+      - ".github/workflows/app.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "elevate/internal/request/testdata/**"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check
+        run: ./gradlew --no-daemon check
+      - name: Debug APK
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+          if-no-files-found: error

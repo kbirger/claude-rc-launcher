@@ -186,6 +186,32 @@ To add a part that reaches the machine, do these steps:
 If you move a Go file, also check `server/test/sudo/node/skill.test.ts` and `server/test/authentik/expressions.test.ts`.
 They read files of the helper by their paths.
 
+## Android app
+
+`app/` holds the Android approver app, a Kotlin Multiplatform project. The design is in
+`docs/superpowers/specs/2026-12-15-android-approver-app-design.md`.
+
+| Module       | What it holds                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| `shared`     | The screens (Compose Multiplatform), the logic, and the interfaces of the platform parts in `commonMain`. |
+| `androidApp` | The Android application: manifest, activity and network security config.                               |
+
+The platform parts (`DeviceKeys`, `PushChannel`, `LoginBrowser`, `SecureStore`) are interfaces in `commonMain`. The
+Android side implements them in `androidMain`, and iOS will add its own.
+
+The rest of the project needs only Bun, and `bun run test`, `typecheck` and `lint` do not touch `app/`. To build or
+test the app you need JDK 21 and the Android SDK (set `ANDROID_HOME`). Gradle comes from the wrapper:
+
+```sh
+cd app
+./gradlew check          # unit tests, ktlint and detekt (rules in app/detekt.yml)
+./gradlew assembleDebug  # androidApp/build/outputs/apk/debug/androidApp-debug.apk
+```
+
+The `Android app` workflow (`.github/workflows/app.yml`) runs both when `app/` or the Go request vectors change, and
+uploads the debug APK. Each CI build signs it with a new debug key, so uninstall the old build before you install a new
+one. From target API 35 the app draws edge to edge: keep screen content inside the safe drawing insets.
+
 ## Run from a checkout
 
 To run on Linux or Windows without touching `/etc`, put your `config.toml` and its secret files in `.local-data/` (Git ignores it). Then run `bun run dev:local` (watch mode) or `bun run start:local`. Read [Configuration](configuration.md#run-from-a-checkout).
