@@ -1149,4 +1149,44 @@ describe("ElevateInstaller.install, a reinstall", () => {
       expect(machine.files.size).toBe(1);
     }
   });
+
+  test("a kept device is checked like the helper does: key, kid and times", async () => {
+    const other = makeKey("b");
+    const good = entry(other, "Tablet");
+    const bad = [
+      { ...good, key: { ...good.key, x: "AA" } },
+      { ...good, key: { ...good.key, y: good.key.x } },
+      { ...good, key: { ...good.key, crv: "P-384" } },
+      { ...good, kid: "d-0000000000000000" },
+      { ...good, addedAt: 1.5 },
+      { ...good, changedAt: -1 },
+    ];
+
+    for (const device of bad) {
+      const { machine, installer, ui } = present({ node: "node-1", devices: [device] });
+      const error = await failure(installer.install(options(), ui));
+      expect(error.message).toContain("cannot be read");
+      expect(machine.files.size).toBe(1);
+    }
+  });
+
+  test("two kept devices with the same kid stop the install", async () => {
+    const good = entry(makeKey("b"), "Tablet");
+    const { machine, installer, ui } = present({ node: "node-1", devices: [good, { ...good, name: "Again" }] });
+    const error = await failure(installer.install(options(), ui));
+    expect(error.message).toContain("same kid");
+    expect(machine.files.size).toBe(1);
+  });
+
+  test("a flag device is no longer removed: its removed marker goes, the others stay", async () => {
+    const mine = entry(phone, "Old name");
+    const removed = [
+      { kid: mine.kid, at: OLD_AT },
+      { kid: "d-0123456789abcdef", at: OLD_AT },
+    ];
+    const { machine, installer, ui } = present({ node: "node-1", devices: [], removed });
+    const devices = [{ keyFile: "/tmp/phone.json", fingerprint: jwkFingerprint(phone), name: "Phone" }];
+    await installer.install(options({ devices }), ui);
+    expect(written(machine).removed).toEqual([{ kid: "d-0123456789abcdef", at: OLD_AT }]);
+  });
 });

@@ -21,6 +21,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$
 if ($errors.Count) { throw 'install.ps1 does not parse' }
 $names = 'Get-JsonValue', 'Get-KeyFingerprint', 'ConvertFrom-Coordinate', 'Read-DeviceKey', 'Get-DeviceValues', 'Get-Approvers',
   'Get-SudoDevices', 'ConvertTo-JsonText', 'Get-ElevateConfigText', 'ConvertFrom-ExistingDevice', 'Merge-ElevateState',
+  'Get-DeviceKeyOfJwk', 'Test-Seconds',
   'Test-AuthentikGiven', 'Test-DeviceOptions', 'Test-SudoOptions', 'Test-AuthentikOptions'
 $found = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $node.Name }, $true)
 foreach ($function in $found) { . ([scriptblock]::Create($function.Extent.Text)) }
@@ -68,6 +69,12 @@ Show 'reinstall' { Config $null $added }
 Show 'replace' { Config $null $added }
 [IO.File]::WriteAllText($ElevateConfig, '{nope')
 Show 'unreadable' { Config $null $added }
+foreach ($name in 'bad-coordinate', 'bad-kid', 'dup-kid', 'fraction', 'boolean', 'bad-curve') {
+  [IO.File]::WriteAllText($ElevateConfig, [IO.File]::ReadAllText((Join-Path $Dir ($name + '.json'))))
+  Show $name { Config $null $added }
+}
+[IO.File]::WriteAllText($ElevateConfig, [IO.File]::ReadAllText((Join-Path $Dir 'removed-flag.json')))
+Show 'removed-flag' { Config $null $added }
 `;
 
 describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2)", () => {
@@ -98,6 +105,23 @@ describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2
     await writeFile(
       join(dir, "same-kid.json"),
       JSON.stringify({ node: "n1", devices: [entry(phone, "Old name")], removed }),
+    );
+    const good = entry(tablet, "Tablet");
+    const files: Record<string, unknown> = {
+      "bad-coordinate": { devices: [{ ...good, key: { ...good.key, x: "AA" } }] },
+      "bad-curve": { devices: [{ ...good, key: { ...good.key, crv: "P-384" } }] },
+      "bad-kid": { devices: [{ ...good, kid: "d-0000000000000000" }] },
+      "dup-kid": { devices: [good, { ...good, name: "Again" }] },
+      fraction: { devices: [{ ...good, addedAt: 1.5 }] },
+      "removed-flag": { devices: [], removed: [...removed, { kid: entry(phone, "x").kid, at: 1_700_000_002 }] },
+    };
+
+    for (const [name, content] of Object.entries(files))
+      await writeFile(join(dir, `${name}.json`), JSON.stringify(content));
+    // JSON.stringify cannot make a boolean time on purpose here, so the file is written as text.
+    await writeFile(
+      join(dir, "boolean.json"),
+      JSON.stringify({ devices: [{ ...good, addedAt: 0 }] }).replace('"addedAt":0', '"addedAt":true'),
     );
     await writeFile(join(dir, "driver.ps1"), DRIVER);
     const run = Bun.spawnSync([PWSH ?? "pwsh", "-NoProfile", "-File", join(dir, "driver.ps1"), dir, SCRIPT]);
@@ -151,6 +175,18 @@ describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2
 
   test("a file that cannot be read stops the install", () => {
     expect(results.get("unreadable")).toContain("cannot be read");
+  });
+
+  test.each(["bad-coordinate", "bad-curve", "bad-kid", "dup-kid", "fraction", "boolean"])(
+    "a kept device that the helper would refuse (%s) stops the install",
+    (label) => {
+      expect(results.get(label)).toContain("cannot be read");
+    },
+  );
+
+  test("a flag device is no longer removed: its marker goes and the others stay", () => {
+    const state = config("removed-flag") as { removed: { kid: string; at: number }[] };
+    expect(state.removed).toEqual([{ kid: "d-0123456789abcdef", at: 1_700_000_001 }]);
   });
 });
 

@@ -203,7 +203,8 @@ export interface DeviceState {
 }
 
 const isText = (value: unknown): value is string => typeof value === "string";
-const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+/** A time in seconds: a whole number that is not negative. */
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
 
 const allText = (...values: unknown[]): boolean => values.every(isText);
 
@@ -213,16 +214,17 @@ function existingDevice(value: unknown): PinnedDevice | undefined {
   const { kid, name, approver, addedAt, changedAt } = value;
   const key = existingKey(value.key);
   if (!key || !isCount(addedAt) || !isCount(changedAt)) return undefined;
-  if (!allText(kid, name, approver)) return undefined;
-  return { kid: kid as string, name: name as string, approver: approver as string, key, addedAt, changedAt };
+  if (!allText(kid, name, approver) || kid !== deviceId(key)) return undefined;
+  return { kid: kid, name: name as string, approver: approver as string, key, addedAt, changedAt };
 }
 
-/** The key of an existing device, or `undefined` when its shape is wrong. */
+/** The key of an existing device, checked like the key of a flag: P-256, 32-byte coordinates, on the curve. */
 function existingKey(value: unknown): DeviceKey | undefined {
-  if (!isRecord(value) || value.crv !== "P-256" || value.kty !== "EC") return undefined;
-  if (!isText(value.x) || !isText(value.y)) return undefined;
-  // eslint-disable-next-line id-length -- x and y are the member names of an EC JWK
-  return publicKeyOf({ crv: "P-256", kty: "EC", x: value.x, y: value.y });
+  try {
+    return publicKeyOfJwk(value, "the file");
+  } catch {
+    return undefined;
+  }
 }
 
 /** The removed marker of an existing file, or `undefined` when its shape is wrong. */
@@ -264,7 +266,15 @@ export function mergeDeviceState(
 
   if (!isRecord(parsed)) throw new ElevateError(unreadable(context.path, "it is not a JSON object"));
   const kept = readList(parsed.devices, existingDevice, context.path);
-  const removed = readList(parsed.removed, existingRemoved, context.path);
+
+  if (new Set(kept.map((device) => device.kid)).size !== kept.length) {
+    throw new ElevateError(unreadable(context.path, "two devices have the same kid"));
+  }
+
+  // A device of the flags is not removed any more: its marker goes, as the helper does when it adds a device.
+  const removed = readList(parsed.removed, existingRemoved, context.path).filter(
+    (mark) => !added.some((item) => item.kid === mark.kid),
+  );
   const devices = kept.map((device) => replacement(device, added, context.nowSeconds) ?? device);
 
   for (const device of kept) context.out(`keeping device ${device.name} ${device.kid}`);

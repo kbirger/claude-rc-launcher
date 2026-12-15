@@ -629,6 +629,13 @@ function Read-DeviceKey([string]$File) {
   try { $jwk = $text | ConvertFrom-Json } catch { throw "the device key file $File is not JSON" }
   # PowerShell 7 unrolls a list of one object, so the text decides: it must be one JSON object.
   if ($jwk -isnot [pscustomobject] -or $text.TrimStart() -notmatch '^\{') { throw "the device key file $File must hold one JWK" }
+  Get-DeviceKeyOfJwk $jwk $File
+}
+
+# The public key of a parsed JWK, for a file of the flags and for a device that elevate.json holds. A private member,
+# another curve, a bad coordinate or a point off the curve is an error.
+function Get-DeviceKeyOfJwk($Jwk, [string]$File) {
+  $jwk = $Jwk
   if ($jwk.PSObject.Properties['d']) { throw "the device key file $File holds a private key. Pass the public key only" }
   if ((Get-JsonValue $jwk 'kty') -cne 'EC' -or (Get-JsonValue $jwk 'crv') -cne 'P-256') { throw "the device key in $File must be an EC public key on P-256" }
   $x = ConvertFrom-Coordinate (Get-JsonValue $jwk 'x')
@@ -682,16 +689,21 @@ function Get-SudoDevices {
 
 # A device of an elevate.json that is there, in the shape of Get-SudoDevices, or $null when its shape is wrong.
 function ConvertFrom-ExistingDevice($Entry) {
-  $key = Get-JsonValue $Entry 'key'
   foreach ($member in 'kid', 'name', 'approver') { if ((Get-JsonValue $Entry $member) -isnot [string]) { return $null } }
-  foreach ($member in 'crv', 'kty', 'x', 'y') { if ((Get-JsonValue $key $member) -isnot [string]) { return $null } }
-  foreach ($member in 'addedAt', 'changedAt') { if ((Get-JsonValue $Entry $member) -isnot [ValueType]) { return $null } }
+  foreach ($member in 'addedAt', 'changedAt') { if (-not (Test-Seconds (Get-JsonValue $Entry $member))) { return $null } }
+  # The key gets the check of a key of the flags, and the kid must be the id of the key, as the helper demands.
+  $jwk = Get-JsonValue $Entry 'key'
+  if ($jwk -isnot [pscustomobject]) { return $null }
+  try { $key = Get-DeviceKeyOfJwk $jwk 'the file' } catch { return $null }
+  if ($Entry.kid -cne ('d-' + (Get-KeyFingerprint $key).Substring(0, 16))) { return $null }
   [pscustomobject]@{
-    Kid = $Entry.kid; Name = $Entry.name; Approver = $Entry.approver
-    Key = [pscustomobject]@{ crv = $key.crv; kty = $key.kty; x = $key.x; y = $key.y }
+    Kid = $Entry.kid; Name = $Entry.name; Approver = $Entry.approver; Key = $key
     AddedAt = [long]$Entry.addedAt; ChangedAt = [long]$Entry.changedAt
   }
 }
+
+# A time in seconds: a whole number that is not negative. A boolean or a fraction is not one.
+function Test-Seconds($Value) { ($Value -is [int] -or $Value -is [long]) -and $Value -ge 0 }
 
 # The state that the install writes (ruling R26): the devices and the removed list of an elevate.json that is there
 # stay. A device of the flags is added, and one with the kid of a kept device replaces it: the new name and approver
@@ -706,15 +718,18 @@ function Merge-ElevateState($Added) {
       if ($null -eq $entry) { continue }
       $device = ConvertFrom-ExistingDevice $entry
       if ($null -eq $device) { throw "$ElevateConfig exists and cannot be read: a device has a wrong shape. Nothing was changed." }
+      if (@($kept | Where-Object { $_.Kid -eq $device.Kid }).Count -gt 0) { throw "$ElevateConfig exists and cannot be read: two devices have the same kid. Nothing was changed." }
       $kept += $device
     }
     foreach ($mark in @(Get-JsonValue $old 'removed')) {
       if ($null -eq $mark) { continue }
       $at = Get-JsonValue $mark 'at'
-      if ((Get-JsonValue $mark 'kid') -isnot [string] -or $at -isnot [ValueType]) { throw "$ElevateConfig exists and cannot be read: a removed entry has a wrong shape. Nothing was changed." }
+      if ((Get-JsonValue $mark 'kid') -isnot [string] -or -not (Test-Seconds $at)) { throw "$ElevateConfig exists and cannot be read: a removed entry has a wrong shape. Nothing was changed." }
       $removed += [pscustomobject]@{ Kid = $mark.kid; At = [long]$at }
     }
   }
+  # A device of the flags is not removed any more: its marker goes, as the helper does when it adds a device.
+  $removed = @($removed | Where-Object { $mark = $_; @(@($Added) | Where-Object { $null -ne $_ -and $_.Kid -eq $mark.Kid }).Count -eq 0 })
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
   $devices = @()
   foreach ($device in $kept) {
