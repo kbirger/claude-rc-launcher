@@ -290,6 +290,149 @@ describe.skipIf(!python)(python ? "sudo expressions" : "sudo expressions (skippe
     }
   });
 
+  describe("a version 3 request (device change)", () => {
+    interface ChangeVector {
+      name: string;
+      change: Record<string, unknown>;
+      canonical: string;
+      nonce: string;
+    }
+    const CHANGES = JSON.parse(
+      readFileSync(join(import.meta.dir, "../../../elevate/internal/request/testdata/change-vectors.json"), "utf8"),
+    ) as ChangeVector[];
+    const change = (name: string) => defined(CHANGES.find((item) => item.name === name));
+    // The vectors expire one hour after this moment.
+    const NOW = 1_800_000_000;
+    const VERSION = "v";
+    const showOf = (item: ChangeVector) => String(runSteps(item.nonce, [{ name: "show" }], NOW).steps[0].result);
+
+    /** Short form of the fingerprint of the key: the first 16 hex characters of the SHA-256, in four groups. */
+    const shortFingerprint = (key: Record<string, string>) => {
+      // Written as text, in the order and without spaces that the nodes use.
+      const thumbprint = `{"crv":"${key.crv}","kty":"${key.kty}","x":"${key.x}","y":"${key.y}"}`;
+      const hex = createHash("sha256").update(thumbprint).digest("hex").slice(0, 16);
+      return hex.match(/.{4}/g)?.join(" ") ?? "";
+    };
+
+    const nonceOfChange = (request: Record<string, unknown>) => nonceOf(JSON.stringify(request));
+
+    test("the vectors hold an add, a remove and a non-ASCII name", () => {
+      expect(CHANGES.map((item) => item.name)).toEqual(["add", "remove", "add with non-ASCII name"]);
+      for (const item of CHANGES) expect(item.nonce).toBe(nonceOf(item.canonical));
+    });
+
+    for (const item of CHANGES) {
+      test(`${item.name}: show, check and validate accept it`, () => {
+        const [show, check, validate] = runSteps(
+          item.nonce,
+          [{ name: "show" }, { name: "check" }, { name: "validate", shown: fingerprint(item.nonce) }],
+          NOW,
+        ).steps;
+        expect(String(show.result)).not.toContain("INVALID");
+        expect(check.result).toBe(fingerprint(item.nonce));
+        expect(validate).toEqual({ result: true, refused: false, modified: false });
+      });
+    }
+
+    test("an add shows the action, the name, the short fingerprint, the nodes one per line and the warning", () => {
+      const item = change("add");
+      const html = showOf(item);
+      const device = item.change.device as { key: Record<string, string> };
+      expect(html).toContain("<strong>Action:</strong> <code>Add device</code>");
+      expect(html).toContain("<strong>Device:</strong> <code>Kir&#x27;s phone</code>");
+      expect(html).toContain(`<strong>Fingerprint:</strong> <code>${shortFingerprint(device.key)}</code>`);
+      expect(html).toContain("<strong>Nodes:</strong> <code>node1<br>node2</code>");
+      expect(html).toContain("This lets the device approve every sudo command on these nodes");
+      expect(html).not.toContain("<strong>Command:</strong>");
+    });
+
+    test("the short fingerprint is 16 hex characters in four groups", () => {
+      expect(showOf(change("add"))).toMatch(
+        /<strong>Fingerprint:<\/strong> <code>([0-9a-f]{4} ){3}[0-9a-f]{4}<\/code>/,
+      );
+    });
+
+    test("a remove shows the action, the device id and the node, and no warning", () => {
+      const html = showOf(change("remove"));
+      expect(html).toContain("<strong>Action:</strong> <code>Remove device</code>");
+      expect(html).toContain("<strong>Device id:</strong> <code>d-90e14ac6325d3aa2</code>");
+      expect(html).toContain("<strong>Nodes:</strong> <code>node1</code>");
+      expect(html).not.toContain("approve every sudo command");
+    });
+
+    test("a non-ASCII device name shows as marked escapes", () => {
+      const html = showOf(change("add with non-ASCII name"));
+      expect(html).toContain("Kirill<mark>\\u2019</mark>s Pixel<mark>\\u2028</mark>Caf<mark>\\u00e9</mark>");
+      expect(html).not.toContain(LINE_SEPARATOR);
+    });
+
+    test("show escapes HTML in a node name", () => {
+      const item = change("add");
+      const html = showOf({ ...item, nonce: nonceOfChange({ ...item.change, nodes: ["<h1>x</h1>"] }) });
+      expect(html).not.toContain("<h1>");
+      expect(html).toContain("&lt;h1&gt;x&lt;/h1&gt;");
+    });
+
+    test("a version 3 request that expires in 86400 seconds is accepted, and in 86401 it is refused", () => {
+      const item = change("add");
+      const at = (seconds: number) =>
+        runSteps(nonceOfChange({ ...item.change, exp: NOW + seconds }), [{ name: "check" }], NOW).steps[0].result;
+      expect(at(86400)).not.toBe("invalid");
+      expect(at(86401)).toBe("invalid");
+    });
+
+    test("a version 1 request still expires after 600 seconds", () => {
+      const base = JSON.parse(defined(valid[0]).requestJson) as Record<string, unknown>;
+      const at = (seconds: number) =>
+        runSteps(nonceOf(JSON.stringify({ ...base, exp: VECTORS.now + seconds })), [{ name: "check" }]).steps[0].result;
+      expect(at(600)).not.toBe("invalid");
+      expect(at(601)).toBe("invalid");
+    });
+
+    test("an expired change is refused", () => {
+      expect(runSteps(change("add").nonce, [{ name: "check" }], NOW + 3601).steps[0].result).toBe("invalid");
+    });
+
+    const add = change("add").change as { device: Record<string, unknown> } & Record<string, unknown>;
+    const remove = change("remove").change;
+    const refused: [string, Record<string, unknown>][] = [
+      ["an op that is neither add nor remove", { ...add, op: "device-rename" }],
+      ["an op of the wrong type", { ...add, op: 1 }],
+      ["an add with an extra field", { ...add, argv: ["x"] }],
+      ["an add without a device", { ...add, device: undefined }],
+      ["an add without nodes", { ...add, nodes: [] }],
+      ["nodes that are not strings", { ...add, nodes: [1] }],
+      ["an add device without a key", { ...add, device: { ...add.device, key: undefined } }],
+      [
+        "an add device with another curve",
+        { ...add, device: { ...add.device, key: { ...(add.device.key as object), crv: "P-384" } } },
+      ],
+      ["an add device with an extra field", { ...add, device: { ...add.device, extra: "x" } }],
+      ["an add device with an empty name", { ...add, device: { ...add.device, name: "" } }],
+      ["a remove with a key", { ...remove, device: { ...add.device } }],
+      ["a remove without a kid", { ...remove, device: {} }],
+    ];
+
+    for (const [name, request] of refused) {
+      test(`${name} is refused by all three`, () => {
+        const nonce = nonceOfChange(request);
+        const [show, check, validate] = runSteps(
+          nonce,
+          [{ name: "show" }, { name: "check" }, { name: "validate", shown: fingerprint(nonce) }],
+          NOW,
+        ).steps;
+        expect(String(show.result)).toContain("INVALID REQUEST");
+        expect(check.result).toBe("invalid");
+        expect(validate.result).toBe(false);
+      });
+    }
+
+    test("version 3 keys with v 1 are refused", () => {
+      const nonce = nonceOfChange({ ...add, [VERSION]: 1 });
+      expect(runSteps(nonce, [{ name: "check" }], NOW).steps[0].result).toBe("invalid");
+    });
+  });
+
   test("a nonce that is not a request is refused and shown as invalid", () => {
     const nonce = Buffer.from("<script>alert(1)</script>").toString("base64url");
     const { steps } = runSteps(nonce, [{ name: "show" }, { name: "validate", shown: fingerprint(nonce) }]);

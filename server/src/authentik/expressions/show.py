@@ -8,14 +8,32 @@ def sudo_request(http_request):
     req = json.loads(base64.urlsafe_b64decode(nonce + "=" * (-len(nonce) % 4)))
     # Version 1 (Linux) has argv. Version 2 (Windows) has prog and cmdline, and runs as SYSTEM.
     common = {"v", "node", "user", "runas", "cwd", "rand", "exp"}
-    keys = {1: common | {"argv"}, 2: common | {"prog", "cmdline"}}
+    # Version 3 changes the device keys of the nodes. It has no command, and it may live for 24 hours.
+    keys = {1: common | {"argv"}, 2: common | {"prog", "cmdline"}, 3: {"v", "op", "nodes", "device", "rand", "exp"}}
     if not isinstance(req, dict) or type(req.get("v")) is not int or set(req.keys()) != keys.get(req["v"]):
         raise ValueError("wrong fields")
     if req["v"] == 1 and (not isinstance(req["argv"], list) or not req["argv"] or not all(isinstance(a, str) for a in req["argv"])):
         raise ValueError("no valid command")
     if req["v"] == 2 and (req["runas"] != "SYSTEM" or not all(isinstance(req[k], str) and req[k] for k in ("prog", "cmdline"))):
         raise ValueError("no valid command")
-    if not isinstance(req["exp"], int) or req["exp"] < time.time() or req["exp"] > time.time() + 600:
+    if req["v"] == 3:
+        strings = lambda values: all(isinstance(value, str) and value for value in values)
+        device = req["device"]
+        if req["op"] not in ("device-add", "device-remove") or not isinstance(device, dict):
+            raise ValueError("no valid device change")
+        if not isinstance(req["nodes"], list) or not req["nodes"] or not strings(req["nodes"]):
+            raise ValueError("no valid device change")
+        if req["op"] == "device-remove":
+            valid = set(device.keys()) == {"kid"} and strings([device["kid"]])
+        else:
+            key = device.get("key")
+            valid = (set(device.keys()) == {"kid", "name", "approver", "key"} and strings([device["kid"], device["name"], device["approver"]])
+                     and isinstance(key, dict) and set(key.keys()) == {"crv", "kty", "x", "y"}
+                     and key["crv"] == "P-256" and key["kty"] == "EC" and strings([key["x"], key["y"]]))
+        if not valid:
+            raise ValueError("no valid device change")
+    longest = 86400 if req["v"] == 3 else 600
+    if not isinstance(req["exp"], int) or req["exp"] < time.time() or req["exp"] > time.time() + longest:
         raise ValueError("expired or too long")
     return nonce, req
 def fingerprint(nonce):
@@ -48,8 +66,26 @@ def block(title, text):
             "<pre style=\"white-space: pre; overflow-x: auto; max-height: 60vh\">%s</pre>"
             % (html.escape(title), len(lines), "" if len(lines) == 1 else "s", len(data), hashlib.sha256(data).hexdigest(), numbered))
 left = int(req["exp"] - time.time())
-asked = [("Node", html.escape(str(req["node"]))), ("Asked by", html.escape(str(req["user"])))]
-if req["v"] == 1:
+def short_fingerprint(key):
+    # The first 16 hex characters of the SHA-256 of the key thumbprint, in four groups. The thumbprint is
+    # {"crv","kty","x","y"} in that order without spaces, as the nodes and the app compute it.
+    thumbprint = json.dumps({"crv": key["crv"], "kty": key["kty"], "x": key["x"], "y": key["y"]}, separators=(",", ":"))
+    digest = hashlib.sha256(thumbprint.encode()).hexdigest()[:16]
+    return " ".join(digest[n:n + 4] for n in range(0, 16, 4))
+asked = [] if req["v"] == 3 else [("Node", html.escape(str(req["node"]))), ("Asked by", html.escape(str(req["user"])))]
+warning = ""
+if req["v"] == 3:
+    # A device change. The nodes are listed one per line, and the name shows as marked escapes if it is not plain.
+    device = req["device"]
+    nodes = "<br>".join(visible(node) for node in req["nodes"])
+    if req["op"] == "device-add":
+        rows = [("Action", "Add device"), ("Device", visible(device["name"])), ("Device id", visible(device["kid"])),
+                ("Approver", visible(device["approver"])), ("Fingerprint", short_fingerprint(device["key"])), ("Nodes", nodes)]
+        warning = "<p><strong>This lets the device approve every sudo command on these nodes</strong></p>"
+    else:
+        rows = [("Action", "Remove device"), ("Device id", visible(device["kid"])), ("Nodes", nodes)]
+    blocks = []
+elif req["v"] == 1:
     argv = req["argv"]
     words = []
     for i, arg in enumerate(argv):
@@ -67,4 +103,4 @@ else:
     blocks = [block("Command line, in full", cmdline)] if is_block(cmdline) else []
 rows.append(("Expires in", "%d s" % left))
 page = "".join("<p><strong>%s:</strong> <code>%s</code></p>" % (html.escape(k), v) for k, v in rows)
-return page + "".join(blocks)
+return page + warning + "".join(blocks)
