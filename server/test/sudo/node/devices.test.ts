@@ -77,7 +77,7 @@ describe("sudo node routes for signers", () => {
     expect(await response.json()).toEqual({ result: "applied" });
     expect(applied.tickets).toEqual(["a.b.c"]);
 
-    const failed = await setup(fake({ error: "ticket expired" }).signers).apply({ ticket: "t" });
+    const failed = await setup(fake({ error: "ticket expired" }).signers).apply({ ticket: "a.b.c" });
     expect(failed.status).toBe(200);
     expect(await failed.json()).toEqual({ error: "ticket expired" });
   });
@@ -89,6 +89,11 @@ describe("sudo node routes for signers", () => {
     expect((await node.apply({})).status).toBe(400);
     expect((await node.apply({ ticket: "" })).status).toBe(400);
     expect((await node.apply({ ticket: 5 })).status).toBe(400);
+    expect((await node.apply({ ticket: "no-dots" })).status).toBe(400);
+    expect((await node.apply({ ticket: "a.b" })).status).toBe(400);
+    expect((await node.apply({ ticket: "a.b.c d" })).status).toBe(400);
+    expect((await node.apply({ ticket: "a.b.c\n--flag" })).status).toBe(400);
+    expect((await node.apply({ ticket: `a.b.${"c".repeat(16_384)}` })).status).toBe(400);
     expect(tickets).toEqual([]);
   });
 

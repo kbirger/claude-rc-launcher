@@ -65,6 +65,13 @@ describe("LinuxElevateSigners", () => {
     expect(calls).toEqual([{ cmd: ELEVATE_HELPER_PATH, args: ["devices", "list"] }]);
   });
 
+  test("list runs nothing and gives undefined when the service does not run as root", async () => {
+    const { calls, signers } = setup(ok('{"authentik":true,"devices":[]}'), false);
+
+    expect(await signers.list()).toBeUndefined();
+    expect(calls).toEqual([]);
+  });
+
   test("list gives undefined when the helper fails, is missing or answers garbage", async () => {
     expect(await setup({ code: 127, stdout: "", stderr: "not found" }).signers.list()).toBeUndefined();
     expect(await setup(new Error("boom")).signers.list()).toBeUndefined();

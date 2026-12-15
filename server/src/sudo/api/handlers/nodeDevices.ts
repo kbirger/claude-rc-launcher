@@ -10,6 +10,10 @@ export interface SudoSignersVariables {
 
 type Route = Handler<{ Variables: SudoSignersVariables }>;
 
+/** A ticket is a compact JWS: three base64url parts with dots. The helper checks the rest. */
+const TICKET_FORM = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const MAX_TICKET = 16_384;
+
 function signersOf(context: { var: SudoSignersVariables }): ElevateSigners {
   const signers = context.var.sudoSigners;
   if (!signers) throw new HttpError(404, "this node has no signers");
@@ -19,7 +23,7 @@ function signersOf(context: { var: SudoSignersVariables }): ElevateSigners {
 
 export const getSigners: Route = async (context) => {
   const list = await signersOf(context).list();
-  if (!list) throw new HttpError(404, "the elevate helper is missing or not set up");
+  if (!list) throw new HttpError(404, "the elevate helper is missing, not set up, or the node service is not root");
 
   return context.json(list);
 };
@@ -27,8 +31,10 @@ export const getSigners: Route = async (context) => {
 export const applyDevices: Route = async (context) => {
   const signers = signersOf(context);
   const body = await readObject(context);
-  if (typeof body.ticket !== "string" || body.ticket === "") throw new HttpError(400, "ticket must be a text");
+  const { ticket } = body;
+  if (typeof ticket !== "string" || ticket.length > MAX_TICKET || !TICKET_FORM.test(ticket))
+    throw new HttpError(400, "ticket must be a signed token of at most 16384 characters");
 
   // An error of the helper is still a 200: the hub records it.
-  return context.json(await signers.apply(body.ticket));
+  return context.json(await signers.apply(ticket));
 };

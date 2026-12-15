@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newPipeName } from "../../../src/platform/windows/pipe";
 import { elevatePipeCall, WinElevateSigners } from "../../../src/platform/windows/WinElevateSigners";
 import { rejectsWith } from "../../support";
 
@@ -66,10 +67,10 @@ describe("elevatePipeCall", () => {
     folder = undefined;
   });
 
-  // A unix socket stands in for the named pipe: the client only needs a path that node:net can connect to.
+  // The client only needs a path that node:net can connect to: a named pipe on Windows, a unix socket elsewhere.
   async function listen(reply: (line: string) => string | undefined): Promise<string> {
     folder = mkdtempSync(join(tmpdir(), "pipe-"));
-    const path = join(folder, "sock");
+    const path = process.platform === "win32" ? newPipeName("elevate-test") : join(folder, "sock");
     server = createServer((socket) => {
       socket.on("data", (chunk) => {
         const answer = reply(chunk.toString());
@@ -88,7 +89,8 @@ describe("elevatePipeCall", () => {
   });
 
   test("rejects when the pipe is missing, closes without an answer or answers garbage", async () => {
-    await rejectsWith(elevatePipeCall(join(tmpdir(), "no-such-pipe-here"))({ op: "x" }));
+    const missing = process.platform === "win32" ? newPipeName("elevate-test") : join(tmpdir(), "no-such-pipe-here");
+    await rejectsWith(elevatePipeCall(missing)({ op: "x" }));
     const silent = await listen(() => "");
     await rejectsWith(elevatePipeCall(silent)({ op: "x" }), "no answer");
   });

@@ -9,6 +9,9 @@ export class LinuxElevateSigners implements ElevateSigners {
   constructor(private readonly parts: { run: Runner; isRoot: () => boolean }) {}
 
   async list(): Promise<SignerList | undefined> {
+    // The helper reads root files. A service that is not root cannot list, and the route says so.
+    if (!this.parts.isRoot()) return undefined;
+
     try {
       const result = await this.parts.run(ELEVATE_HELPER_PATH, ["devices", "list"], { timeoutMs: HELPER_TIMEOUT_MS });
       return result.code === 0 ? signerListOf(JSON.parse(result.stdout.trim())) : undefined;
