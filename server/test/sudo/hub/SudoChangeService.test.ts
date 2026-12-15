@@ -7,6 +7,7 @@ import { canonicalChange, deviceId, fingerprint } from "../../../src/sudo/hub/ch
 import type { ChangeRequest } from "../../../src/sudo/hub/change";
 import { ChangeRefused, SudoChangeService } from "../../../src/sudo/hub/SudoChangeService";
 import { SudoDeviceStore } from "../../../src/sudo/hub/SudoDeviceStore";
+import type { ChangeRecord, EnrolledDevice } from "../../../src/sudo/hub/SudoDeviceStore";
 import { testHubBus } from "../../hubbus";
 
 const NOW = 1_800_000_000_000;
@@ -37,11 +38,49 @@ interface Call {
   json: unknown;
 }
 
-let folder: string | undefined;
+/** A store that keeps each write, so that a test ends only after the last write landed. */
+class TrackedStore extends SudoDeviceStore {
+  readonly writes: Promise<void>[] = [];
+
+  override saveChange(record: ChangeRecord): Promise<void> {
+    return this.track(super.saveChange(record));
+  }
+
+  override saveDevice(device: EnrolledDevice): Promise<void> {
+    return this.track(super.saveDevice(device));
+  }
+
+  override removeDevice(kid: string): Promise<void> {
+    return this.track(super.removeDevice(kid));
+  }
+
+  /** Waits until no write is open, also the writes that the work of a finished write began. */
+  async settle(): Promise<void> {
+    let seen = -1;
+
+    while (seen !== this.writes.length) {
+      seen = this.writes.length;
+      await Promise.allSettled(this.writes);
+      for (let index = 0; index < 5; index++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  private track(write: Promise<void>): Promise<void> {
+    this.writes.push(write);
+
+    return write;
+  }
+}
+
+/** The rigs of the running test: a test can make more than one. */
+const rigs: { folder: string; teardown: () => Promise<void> }[] = [];
 
 afterEach(async () => {
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
+  // A write that is still open after the test must land before its folder goes, or it re-creates the folder.
+  for (const rig of rigs.splice(0)) {
+    await rig.teardown();
+    await rm(rig.folder, { recursive: true, force: true });
+  }
 });
 
 function fakeClient(host: string, nodes: Record<string, FakeNode>, calls: Call[]): HostClient {
@@ -66,7 +105,7 @@ function fakeClient(host: string, nodes: Record<string, FakeNode>, calls: Call[]
 }
 
 async function setup(nodes: Record<string, FakeNode>) {
-  folder = await mkdtemp(path.join(tmpdir(), "sudo-changes-"));
+  const folder = await mkdtemp(path.join(tmpdir(), "sudo-changes-"));
   let now = NOW;
   const calls: Call[] = [];
   const audit: string[] = [];
@@ -74,7 +113,7 @@ async function setup(nodes: Record<string, FakeNode>) {
   const ended: string[] = [];
   const timers: { fn: () => void; at: number; cleared: boolean }[] = [];
   const dir = path.join(folder, "sudo");
-  const store = new SudoDeviceStore(dir, () => now);
+  const store = new TrackedStore(dir, () => now);
   const bus = testHubBus();
   let counter = 0;
 
@@ -120,6 +159,14 @@ async function setup(nodes: Record<string, FakeNode>) {
 
   await service.start();
   const off = service.listen(bus);
+  rigs.push({
+    folder,
+    teardown: async () => {
+      off();
+      service.stop();
+      await store.settle();
+    },
+  });
   const applies = () => calls.filter((call) => call.path === "/api/sudo/devices/apply");
 
   return { service, store, bus, calls, audit, added, ended, timers, advance, flush, off, applies, dir };
