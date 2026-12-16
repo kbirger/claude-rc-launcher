@@ -57,7 +57,7 @@ fun MainScreen(
         if (sheet != null) {
             ApproveSheet(sheet, model, onClose = { open = null }, modifier = content)
         } else {
-            TabContent(tab, deps, settings, model, onOpen = { open = it }, onTab = { tab = it }, modifier = content)
+            TabContent(tab, deps, settings, model, onOpen = { open = it }, modifier = content)
         }
         TabBar(tab) { tab = it }
     }
@@ -71,7 +71,6 @@ private fun TabContent(
     settings: HubSettings,
     model: RequestsModel,
     onOpen: (SshGrant) -> Unit,
-    onTab: (Tab) -> Unit,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -86,7 +85,7 @@ private fun TabContent(
     }
     when (tab) {
         Tab.Requests -> RequestsScreen(model, onOpen = onOpen, onLogIn = logIn, modifier = modifier)
-        Tab.ThisPhone -> ThisPhoneScreen(deps, settings.hub, { onTab(Tab.Dashboard) }, modifier = modifier)
+        Tab.ThisPhone -> ThisPhoneScreen(deps, settings.hub, modifier = modifier)
         Tab.Dashboard -> Unit
     }
 }

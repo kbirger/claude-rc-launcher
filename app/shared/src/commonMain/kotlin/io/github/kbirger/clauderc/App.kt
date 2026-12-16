@@ -1,6 +1,7 @@
 package io.github.kbirger.clauderc
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.kbirger.clauderc.connect.ConnectScreen
@@ -28,6 +30,7 @@ import io.github.kbirger.clauderc.screens.SetupScreen
 import io.github.kbirger.clauderc.screens.SshSetupModel
 import io.github.kbirger.clauderc.settings.HubSettings
 import io.github.kbirger.clauderc.theme.AppTheme
+import io.github.kbirger.clauderc.theme.ClaudeRcMark
 import kotlinx.coroutines.launch
 
 /** The app's screens. Content stays clear of the system bars. [openGrantId] is the grant of a tapped notification. */
@@ -90,6 +93,14 @@ private fun Setup(
     SetupScreen(model, deps.deviceName(), place.slotGone, onJoined, modifier)
 }
 
+/** The start screen while the app checks the phone, like the web app's splash: the mark, centered. */
+@Composable
+private fun LoadingMark() {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ClaudeRcMark(MARK_SIZE) }
+}
+
+private val MARK_SIZE = 128.dp
+
 /** "Loading", or a failure with a way to start again. */
 @Composable
 private fun LoadingOrFailed(
@@ -111,7 +122,7 @@ private fun LoadingOrFailed(
                 Text(place.message)
                 Button(onClick = { go { startPlace(deps) } }) { Text("Try again") }
             }
-            else -> Text(messageOf(place))
+            else -> LoadingMark()
         }
     }
 }

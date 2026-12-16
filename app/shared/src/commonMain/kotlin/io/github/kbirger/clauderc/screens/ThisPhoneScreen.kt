@@ -26,7 +26,6 @@ import io.github.kbirger.clauderc.AppDeps
 fun ThisPhoneScreen(
     deps: AppDeps,
     hub: String,
-    onDashboard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var facts by remember { mutableStateOf(PhoneFacts(null, null, null)) }
@@ -44,6 +43,8 @@ fun ThisPhoneScreen(
         OutlinedButton(onClick = { deps.openInBrowser("$hub/settings/ssh") }, modifier = Modifier.fillMaxWidth()) {
             Text("Remove this phone's unlock on the web")
         }
-        OutlinedButton(onClick = onDashboard, modifier = Modifier.fillMaxWidth()) { Text("Dashboard") }
+        OutlinedButton(onClick = { deps.openInBrowser(hub) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Open the web UI in your browser")
+        }
     }
 }

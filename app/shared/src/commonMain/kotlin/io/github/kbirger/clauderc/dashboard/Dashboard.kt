@@ -43,8 +43,8 @@ private fun schemeAllowed(
 
 /**
  * The hub's web UI inside the app. It keeps its page and its login while the app runs. Back goes back in the page
- * first. [openOutside] gets the links that do not stay, and the "Open in browser" action, for steps that need a
- * passkey: a web view in an app has none.
+ * first. [openOutside] gets the links that do not stay. Passkey steps need the browser: a web view in an app has no
+ * passkeys, so This phone links to the web UI in the browser.
  */
 @Composable
 expect fun HubDashboard(
