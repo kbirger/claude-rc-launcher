@@ -27,7 +27,9 @@
 {#snippet confirmField()}
   {#if ways.passkey}
     <p class="text-sm text-muted-foreground">
-      Confirm with a passkey that you have now.{ways.passphrase ? " Or type the passphrase." : ""}
+      {ways.passphrase
+        ? "To confirm with a passkey, leave the passphrase empty and press the button below. Or type the passphrase."
+        : "Confirm with a passkey that you have now."}
     </p>
   {/if}
   {#if ways.passphrase}
