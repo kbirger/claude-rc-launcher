@@ -9,8 +9,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +47,7 @@ actual fun HubDashboard(
         }
         AndroidView(
             factory = { webView.also { (it.parent as? ViewGroup)?.removeView(it) } },
-            modifier = if (visible) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+            modifier = if (visible) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().height(0.dp),
         )
     }
 }
@@ -66,6 +66,9 @@ private fun hubWebView(
     onHistory: (Boolean) -> Unit,
 ): WebView =
     WebView(context).apply {
+        // Without match_parent the web view measures as tall as its content, and a page sized to the viewport (100vh),
+        // such as authentik's login, grows without end and draws its form screens below.
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         CookieManager.getInstance().setAcceptCookie(true)
