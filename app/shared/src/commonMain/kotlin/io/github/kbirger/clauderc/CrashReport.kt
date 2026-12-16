@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.kbirger.clauderc.theme.AppTheme
 
 /** The trace of the app's last crash, shown at the next start so the owner can copy it and report it. */
 @Composable
@@ -25,7 +26,7 @@ fun CrashReport(
     onCopy: () -> Unit,
     onClose: () -> Unit,
 ) {
-    MaterialTheme {
+    AppTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.safeDrawingPadding().padding(16.dp),

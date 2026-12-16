@@ -26,6 +26,7 @@ import io.github.kbirger.clauderc.screens.KEYS_GONE
 import io.github.kbirger.clauderc.screens.SetupScreen
 import io.github.kbirger.clauderc.screens.SshSetupModel
 import io.github.kbirger.clauderc.settings.HubSettings
+import io.github.kbirger.clauderc.theme.AppTheme
 import kotlinx.coroutines.launch
 
 /** The app's screens. Content stays clear of the system bars. [openGrantId] is the grant of a tapped notification. */
@@ -40,7 +41,7 @@ fun App(
         scope.launch { guardUnexpected({ place = Place.Failed(it) }) { place = next() } }
     }
     LaunchedEffect(deps) { go { startPlace(deps) } }
-    MaterialTheme {
+    AppTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             PlaceContent(place, deps, openGrantId, go)
         }
