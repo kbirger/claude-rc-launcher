@@ -22,7 +22,8 @@ The first Dashboard tab (task 18 of phase 4) showed three problems that this spe
 
 1. The app is a shell for the web UI, and the web UI owns all navigation. The app has no tab bar.
 2. **The hub owns the session** (Arcane's pattern). The app logs in through the hub, gets the hub's own session, and
-   puts it into the web view's cookies. One login, refreshed by the hub. The app no longer uses the CLI client.
+   puts it into the web view's cookies. One login. The app no longer uses the CLI client.
+   The hub stores no session: the app keeps the provider's refresh token and renews through the hub (decision 2).
 3. Every passkey step runs in a Chrome tab (a Custom Tab) and returns to the app. No passkey runs in the web view, so no
    `assetlinks.json` is needed on any site. The web view WebAuthn code and the hub's `assetlinks.json` route from PR 217
    come out again.
@@ -31,13 +32,13 @@ The first Dashboard tab (task 18 of phase 4) showed three problems that this spe
 ## Goals and anti-goals
 
 - One login on the phone, for the web view and the app's own calls alike.
-- Works with any OIDC provider with no change to it, and with trusted-network mode.
+- Works with any OIDC provider that issues refresh tokens, and with trusted-network mode.
 - Each screen is built once, in the web UI.
 - Consent stays native: an approval is signed by the phone's key only after a native prompt that the app draws from
   data it decoded itself. A web page can ask for an approval; it can never give one.
 - Anti-goal: secrets through app links. A link like `io.github.kbirger.clauderc:/...` can be caught by any app, so
   only values that are useless alone travel on one.
-- Anti-goal: a change to the identity provider's settings. The login returns to the hub's existing callback.
+- Anti-goal: new redirect addresses at the identity provider. The login returns to the hub's existing callback.
 
 ## Approaches (login)
 
@@ -68,42 +69,66 @@ sequenceDiagram
   H->>H: allowed_users, role; store a login ticket T for C, 60 s, one use
   H-->>T: 302 to io.github.kbirger.clauderc:/login?ticket=T
   T-->>P: App link with T
-  P->>H: POST /auth/app/redeem {ticket T, verifier V, key}
+  P->>H: POST /auth/app/redeem {ticket T, verifier V}
   H->>H: SHA-256(V) == C, ticket unused and fresh
-  H-->>P: App session
+  H-->>P: Hub session and refresh token
 ```
 
 - The login uses the hub's existing web client and its existing callback, so the provider needs no new redirect address.
   (The CLI client's app redirect that was added by hand on 2026-12-15 can be removed.)
 - The ticket on the app link is useless without the verifier, which never leaves the app. This is the same idea as
   PKCE, between the app and the hub.
+- Redeem returns the hub session and the refresh token (decision 2).
 - `/auth/app/start` refuses a challenge that is not 43 base64url characters. The callback tells an app login from a
   browser login by the state cookie, so a browser login is unchanged.
 - In trusted-network mode there is no login. `/cli/config` already says `trusted-network`, and the app skips this step.
 - `proxy-jwt` mode (the authentik proxy outpost in front of the hub) is not supported by the app: the outpost would ask
   for a login inside the web view. The app says so on its setup screen. (My call; could change later.)
 
-### 2. The app session
+### 2. The app's login: a short hub session and a refresh token (owner, 2026-12-16)
 
-- The hub stores app sessions in a small store (one record per phone: id, user, role, name of the phone, created, last
-  used, public key). This is new: browser sessions are stateless cookies. A stored record lets the owner see and end a
-  phone's login in Settings.
-- At redeem, the app sends the public half of a new Keystore key (P-256, no user check, not the approval key). Each call
-  of the app carries a short proof signed with that key (method, path, time, random id; checked like `Hub-Proof`). A
-  stolen session id is useless without the key. (Choice of mine to keep: it costs one signature per call.)
-- Lifetime: 30 days since last use, configurable (`app_session_days`). `allowed_users` is checked on every call, as
-  today. A role change at the provider reaches the app at its next login, as for a browser cookie; the owner can end the
-  phone's session to force it.
-- The app session is accepted on `/cli/api` (next to the CLI's ID token) and on the new `/app/api` routes below.
+The hub stores no session. The app holds two things:
+
+- **A hub session**: the same signed value as the browser's session cookie (user, role, end time, signed with the hub's
+  session secret), with the same lifetime (`session_ttl_hours`, 12 hours by default).
+- **The identity provider's refresh token** for that login. For an app login (and only then) the hub asks for the
+  `offline_access` scope, and redeem returns the refresh token with the session. The hub keeps no copy.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant P as App
+  participant H as Hub
+  participant A as Identity provider
+  P->>H: POST /auth/app/renew {refresh token}
+  H->>A: Refresh grant (hub's client id and secret)
+  A-->>H: New ID token, new refresh token
+  H->>H: allowed_users, role from the new ID token
+  H-->>P: New hub session, new refresh token
+```
+
+- The app renews when the session is near its end, or after a 401, before it retries. The app cannot renew at the
+  provider by itself, because the web client's secret stays on the hub.
+- authentik replaces the refresh token on every use and ends the whole login if an old one comes back. The app keeps
+  one holder for it (the one `Session` per hub of PR 217) and renews one call at a time, so no two renewals race.
+- The provider stays the authority. Disabling the user, or ending that login at the provider, stops the phone at its next
+  renewal. A role change reaches the phone at the next renewal, within 12 hours.
+- A lost phone: end its login at the provider, and remove it from the vault and the sudo devices as today. The hub has
+  no list of phone logins of its own.
+- The refresh token is stored like today's tokens (`KeystoreSecureStore`). It never goes into the web view.
+- The hub accepts its own session as `Authorization: Bearer <session>` on `/cli/api`, next to the CLI's ID token, so
+  the app's own calls (push endpoint, request polls, approve, deny) use it.
+- Setup: the provider of the web client must allow refresh tokens (in authentik, the `offline_access` scope mapping on
+  the web provider). This is the only change on the provider side; the hub's setup docs and `claude-rc` setup checks
+  must say so.
 
 ### 3. The web view's cookie
 
-- `POST /app/api/web-session` returns a normal browser session (the same signed cookie value as a browser login, with
-  the same lifetime). The app sets it with `CookieManager.setCookie` for the hub's address only (`Secure`, `HttpOnly`,
-  `SameSite=Lax`) before it loads the page.
-- When the page gets a 401, the web UI asks the shell for a new cookie through the bridge (decision 5) instead of
-  starting a browser login. When the app session itself has ended, the app shows its native "Log in again" screen.
-- Logging out in the web UI inside the shell ends the app session too (through the bridge).
+- The app sets the hub session as the web view's session cookie with `CookieManager.setCookie`, for the hub's address
+  only (`Secure`, `HttpOnly`, `SameSite=Lax`), before it loads the page, and again after each renewal. No extra route.
+- When a page call gets a 401, the web UI asks the shell through the bridge (`webSession`, decision 5). The app renews
+  and sets the cookie, and the page retries. If the renewal fails, the app shows its native "Log in again" screen.
+- Logging out in the web UI inside the shell goes through the bridge: the app drops its tokens and clears the cookie.
 
 ### 4. Navigation
 
@@ -130,8 +155,8 @@ sequenceDiagram
 | `phone` | The phone's status: joined vault slot, sudo signer, key in StrongBox or TEE |
 | `join` / `leave` | Starts the existing join or leave flow of phase 4 (the native parts) |
 | `push {on}` | Turns UnifiedPush on or off |
-| `webSession` | Gets a new cookie (decision 3) and answers when it is set |
-| `logout` | Ends the app session and shows the first-run screen |
+| `webSession` | Renews the hub session, sets the cookie (decision 3) and answers when it is set |
+| `logout` | Drops the app's tokens, clears the cookie and shows the first-run screen |
 | `browserStep {url}` | Opens a hub page in a Chrome tab (decision 6) and answers when it returns |
 
 - The bridge never returns a secret or a signature to the page. `approve` signs over data that the app fetched and
@@ -143,7 +168,8 @@ sequenceDiagram
   new phone, adding or removing unlock methods, and authentik's own sudo step. In the shell the web UI routes each of
   them through `browserStep`.
 - The page in the Chrome tab needs a login there, because Chrome's cookies are not the web view's. The app asks
-  `POST /app/api/browser-step {path}` for a one-time link (60 s, one use, bound to the app session and to that path).
+  `POST /cli/api/browser-step {path}` (with its hub session) for a one-time link (60 s, one use, bound to that user and
+  to that path).
   The hub swaps it for a browser cookie limited to that path and its API calls.
 - The page does the whole step itself. The vault's secret (PRF output) goes from the page to the hub, never to the app.
   At the end the page returns to `io.github.kbirger.clauderc:/step?id=<step>&result=done|failed|cancelled`, which is
@@ -153,20 +179,21 @@ sequenceDiagram
 ### 7. Background work stays native
 
 Push, the notification and its Deny action, and the request poll after a notification run without the web view, with
-the app session (decision 2). Approve from a notification opens the web view at the request's page, which calls
+the hub session and its renewal (decision 2). Approve from a notification opens the web view at the request's page, which calls
 `approve` (one path for approvals).
 
 ## Hub and web UI changes
 
-- Hub: `/auth/app/start`, the app branch of `/auth/callback`, `/auth/app/redeem`; the app session store and its proof
-  check; `/app/api/web-session`, `/app/api/browser-step` and its swap route; app sessions accepted on `/cli/api`;
-  Settings API to list and end phone sessions. Remove the `assetlinks.json` route.
+- Hub: `/auth/app/start`, the app branch of `/auth/callback` (with `offline_access`), `/auth/app/redeem`,
+  `/auth/app/renew`; an in-memory store of login tickets and browser-step links (under a minute each); the hub session
+  accepted as a bearer on `/cli/api`; `/cli/api/browser-step` and its swap route. Remove the `assetlinks.json` route.
+  Setup docs and checks: refresh tokens on the web provider.
 - Web UI: bridge detection; in the shell, `Settings > Phone app` (today a QR code to install the app) becomes the This
   phone page, fed by the bridge; push from the bridge, approve with this
-  phone on SSH and sudo requests, passkey steps through `browserStep`, 401 handling through `webSession`, a Phones
-  section in Settings. In a browser nothing changes.
+  phone on SSH and sudo requests, passkey steps through `browserStep`, 401 handling through `webSession`. In a browser
+  nothing changes.
 - App: drop the CLI client login, the tab bar and the native Requests, Dashboard and This phone screens; add the login of
-  decision 1, the session and its proof, the cookie, the bridge, the Chrome-tab steps; remove the web view WebAuthn code.
+  decision 1, the renewal of decision 2, the cookie, the bridge, the Chrome-tab steps; remove the web view WebAuthn code.
   The phase 4 key, join, push and decoder code stays.
 
 ## Security notes
@@ -175,12 +202,13 @@ the app session (decision 2). Approve from a notification opens the web view at 
   acceptable because the bridge carries requests only, every approval shows a native prompt over natively decoded data,
   and the bridge is limited to the hub's origin.
 - App links carry only a login ticket (needs the verifier), or a step id and result.
-- The app session needs its Keystore key for every call.
+- The refresh token is the long-lived secret. It stays in the Keystore-guarded store, never in the web view, and
+  authentik ends the login if a copy is used after the app has renewed.
 
 ## Tests
 
-- Hub: start/callback/redeem (wrong verifier, reused or late ticket, bad challenge, refused user); proof check (wrong
-  key, old time, replayed id); web-session and browser-step (one use, path limit, expiry); session list and end;
+- Hub: start/callback/redeem (wrong verifier, reused or late ticket, bad challenge, refused user); renew (refused
+  user, provider refuses, role change applied); the hub session as a bearer; browser-step (one use, path limit, expiry);
   trusted-network skips the login; browser login unchanged.
 - Web UI: shell detection, app-only controls hidden in a browser, 401 through the bridge.
 - App: the login state machine and redeem with a mock hub; the bridge's origin rule and message parsing; approve shows
@@ -195,7 +223,7 @@ the app session (decision 2). Approve from a notification opens the web view at 
 ## Open questions
 
 - Should the CLI also move to hub-owned sessions later, so that authentik needs one client only?
-- Is 30 days the right default for an app session?
+- Should the app's hub session use a shorter lifetime than the browser's 12 hours, since it renews by itself?
 
 ## Builder check
 
