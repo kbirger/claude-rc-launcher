@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -20,6 +21,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- AppAuth's redirect activity is an AppCompatActivity, and its own manifest gives it no theme, so it takes the
+             app's platform theme and crashes. Give it the AppCompat theme that AppAuth defines for its other activity.
+             AppAuth reaches the app through :shared at run time, so lint does not see the class here. -->
+        <activity
+            android:name="net.openid.appauth.RedirectUriReceiverActivity"
+            android:theme="@style/Theme.AppCompat.Translucent.NoTitleBar"
+            tools:ignore="MissingClass"
+            tools:node="merge" />
 
         <!-- Gets the endpoint and the messages of the UnifiedPush distributor, also with the app closed. -->
         <service
