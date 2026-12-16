@@ -8,6 +8,9 @@ activity-compose = "1.11.0"
 biometric = "1.4.0"
 fragment = "1.9.1"
 browser = "1.9.0"
+# WebAuthn in a web view (WebSettingsCompat.setWebAuthenticationSupport) came in webkit 1.12.
+webkit = "1.18.0"
+credentials = "1.6.0"
 # Ktor 3.4 is the first release built for Kotlin 2.3.0.
 ktor = "3.4.0"
 appauth = "0.11.1"
@@ -30,6 +33,9 @@ unifiedpush-fcm = { module = "org.unifiedpush.android:embedded-fcm-distributor",
 appauth = { module = "net.openid:appauth", version.ref = "appauth" }
 fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 browser = { module = "androidx.browser:browser", version.ref = "browser" }
+webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
+credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
+credentials-play-services = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
