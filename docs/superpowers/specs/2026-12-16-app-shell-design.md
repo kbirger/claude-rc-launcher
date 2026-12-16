@@ -66,11 +66,11 @@ sequenceDiagram
   A-->>T: 302 to the hub's own /auth/callback
   T->>H: GET /auth/callback?code=...
   H->>A: Exchange the code (hub's client)
-  H->>H: allowed_users, role; store a login ticket T for C, 60 s, one use
+  H->>H: allowed_users, role; seal ticket T = encrypt(session, refresh token, C, end time 60 s)
   H-->>T: 302 to io.github.kbirger.clauderc:/login?ticket=T
   T-->>P: App link with T
   P->>H: POST /auth/app/redeem {ticket T, verifier V}
-  H->>H: SHA-256(V) == C, ticket unused and fresh
+  H->>H: open T, SHA-256(V) == C, not past its end time
   H-->>P: Hub session and refresh token
 ```
 
@@ -78,6 +78,9 @@ sequenceDiagram
   (The CLI client's app redirect that was added by hand on 2026-12-15 can be removed.)
 - The ticket on the app link is useless without the verifier, which never leaves the app. This is the same idea as
   PKCE, between the app and the hub.
+- The hub keeps nothing between the steps. The ticket is sealed (AES-GCM, with a key derived from the session secret),
+  so whoever catches the link can neither read it nor use it. It needs no "used once" list: a second redeem needs the
+  verifier too, and gives the same app nothing new.
 - Redeem returns the hub session and the refresh token (decision 2).
 - `/auth/app/start` refuses a challenge that is not 43 base64url characters. The callback tells an app login from a
   browser login by the state cookie, so a browser login is unchanged.
@@ -168,7 +171,7 @@ sequenceDiagram
   new phone, adding or removing unlock methods, and authentik's own sudo step. In the shell the web UI routes each of
   them through `browserStep`.
 - The page in the Chrome tab needs a login there, because Chrome's cookies are not the web view's. The app asks
-  `POST /cli/api/browser-step {path}` (with its hub session) for a one-time link (60 s, one use, bound to that user and
+  `POST /cli/api/browser-step {path}` (with its hub session) for a short link (signed, 60 s, bound to that user and
   to that path).
   The hub swaps it for a browser cookie limited to that path and its API calls.
 - The page does the whole step itself. The vault's secret (PRF output) goes from the page to the hub, never to the app.
@@ -185,7 +188,7 @@ the hub session and its renewal (decision 2). Approve from a notification opens 
 ## Hub and web UI changes
 
 - Hub: `/auth/app/start`, the app branch of `/auth/callback` (with `offline_access`), `/auth/app/redeem`,
-  `/auth/app/renew`; an in-memory store of login tickets and browser-step links (under a minute each); the hub session
+  `/auth/app/renew`; sealed login tickets and signed browser-step links, with no store; the hub session
   accepted as a bearer on `/cli/api`; `/cli/api/browser-step` and its swap route. Remove the `assetlinks.json` route.
   Setup docs and checks: refresh tokens on the web provider.
 - Web UI: bridge detection; in the shell, `Settings > Phone app` (today a QR code to install the app) becomes the This
@@ -207,8 +210,8 @@ the hub session and its renewal (decision 2). Approve from a notification opens 
 
 ## Tests
 
-- Hub: start/callback/redeem (wrong verifier, reused or late ticket, bad challenge, refused user); renew (refused
-  user, provider refuses, role change applied); the hub session as a bearer; browser-step (one use, path limit, expiry);
+- Hub: start/callback/redeem (wrong verifier, late or changed ticket, bad challenge, refused user); renew (refused
+  user, provider refuses, role change applied); the hub session as a bearer; browser-step (path limit, expiry, wrong user);
   trusted-network skips the login; browser login unchanged.
 - Web UI: shell detection, app-only controls hidden in a browser, 401 through the bridge.
 - App: the login state machine and redeem with a mock hub; the bridge's origin rule and message parsing; approve shows
