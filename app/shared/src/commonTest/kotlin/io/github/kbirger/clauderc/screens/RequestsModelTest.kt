@@ -105,6 +105,9 @@ class RequestsModelTest {
         runTest {
             val fake = hub()
             assertEquals(PhoneCheck.NotJoined, checkPhone(fake.client, FakeKeys(made = true), PhoneRecord(MapStore())))
+            val confirmedWhileClosed = PhoneRecord(MapStore()).apply { savePending("s-phone", "Pixel") }
+            assertEquals(PhoneCheck.Ok, checkPhone(fake.client, FakeKeys(made = true), confirmedWhileClosed))
+            assertEquals("s-phone", confirmedWhileClosed.slotId(), "a slot confirmed while the app was away is adopted")
             assertEquals(PhoneCheck.Ok, checkPhone(fake.client, FakeKeys(made = true), joinedPhone()))
             assertEquals(
                 PhoneCheck.KeysGone,

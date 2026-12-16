@@ -21,6 +21,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.io.IOException
 
 internal class MapStore : SecureStore {
     val values = mutableMapOf<String, String>()
@@ -90,6 +91,9 @@ internal class FakeHub(
 ) {
     val calls = mutableListOf<HttpRequestData>()
 
+    /** While true, every call fails as if the phone had no network. */
+    var offline = false
+
     val client =
         HubClient(
             Session("https://rc.example.com", HubLogin.TrustedNetwork, NoBrowser, MapStore()),
@@ -99,6 +103,9 @@ internal class FakeHub(
                     dispatcher?.let { this.dispatcher = it }
                     addHandler { request ->
                         calls += request
+                        if (offline) {
+                            throw IOException("Unable to resolve host")
+                        }
                         val path = request.url.encodedPath.removePrefix("/cli/api")
                         val (status, body) = answers[path] ?: (HttpStatusCode.NotFound to """{"error":"no route"}""")
                         respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))

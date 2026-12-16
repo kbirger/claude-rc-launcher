@@ -7,6 +7,7 @@ import io.github.kbirger.clauderc.platform.DeviceKeys
 import io.github.kbirger.clauderc.platform.KeyPrompt
 import io.github.kbirger.clauderc.platform.KeysGone
 import io.github.kbirger.clauderc.ssh.PendingSlot
+import io.github.kbirger.clauderc.ssh.UnlockInfo
 import io.github.kbirger.clauderc.ssh.pendPhone
 import io.github.kbirger.clauderc.ssh.sshStatus
 import io.github.kbirger.clauderc.ssh.unlockInfo
@@ -50,6 +51,11 @@ sealed interface SetupState {
         val message: String,
     ) : SetupState
 }
+
+/** One poll of the confirm wait: [info] is null when the phone was offline. */
+private class Polled(
+    val info: UnlockInfo?,
+)
 
 /**
  * Makes the phone a slot of the vault: makes the keys (one prompt), pends the slot with the device secret, shows the
@@ -104,15 +110,31 @@ class SshSetupModel(
     private suspend fun waitForConfirm(id: String) {
         while (current.value is SetupState.Waiting) {
             delay(POLL_MILLIS)
-            val info = guarded { unlockInfo(client) } ?: return
-            if (info.slots.any { it.id == id }) {
-                phone.saveSlot(id)
-                current.value = SetupState.Joined
-            } else if (info.pendingPhones.none { it.id == id }) {
-                current.value = SetupState.Expired
-            }
+            // The phone drops its network while the owner confirms in the browser; a failed poll only waits longer.
+            val polled = guarded { Polled(pollUnlockInfo()) } ?: return
+            polled.info?.let { settle(it, id) }
         }
     }
+
+    /** Ends the wait when the hub shows the slot, or when the phone no longer waits there. */
+    private suspend fun settle(
+        info: UnlockInfo,
+        id: String,
+    ) {
+        if (info.slots.any { it.id == id }) {
+            phone.saveSlot(id)
+            current.value = SetupState.Joined
+        } else if (info.pendingPhones.none { it.id == id }) {
+            current.value = SetupState.Expired
+        }
+    }
+
+    private suspend fun pollUnlockInfo(): UnlockInfo? =
+        try {
+            unlockInfo(client)
+        } catch (ignoredOffline: IOException) {
+            null
+        }
 
     /** Runs [step], and turns its failure into the state that the screen shows. */
     private suspend fun <T> guarded(step: suspend () -> T): T? =
