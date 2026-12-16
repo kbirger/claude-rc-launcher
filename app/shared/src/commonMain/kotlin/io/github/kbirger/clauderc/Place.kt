@@ -1,5 +1,6 @@
 package io.github.kbirger.clauderc
 
+import io.github.kbirger.clauderc.auth.LoginNeeded
 import io.github.kbirger.clauderc.screens.PhoneCheck
 import io.github.kbirger.clauderc.screens.checkPhone
 import io.github.kbirger.clauderc.settings.HubSettings
@@ -28,6 +29,11 @@ sealed interface Place {
     data class Failed(
         val message: String,
     ) : Place
+
+    /** The saved login ended and could not be renewed. */
+    data class LoginNeeded(
+        val settings: HubSettings,
+    ) : Place
 }
 
 /**
@@ -43,6 +49,8 @@ suspend fun startPlace(
     return try {
         runCatching { deps.startPush(client) }
         placeAfter(checkPhone(client, deps.keys, deps.phone), settings)
+    } catch (ignoredEnded: LoginNeeded) {
+        Place.LoginNeeded(settings)
     } catch (failure: IllegalStateException) {
         Place.Failed(failure.message.orEmpty())
     } catch (offline: IOException) {

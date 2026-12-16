@@ -10,7 +10,6 @@ import androidx.fragment.app.FragmentActivity
 import io.github.kbirger.clauderc.AppDeps
 import io.github.kbirger.clauderc.api.HubClient
 import io.github.kbirger.clauderc.api.fetchHubConfig
-import io.github.kbirger.clauderc.auth.AppAuthLoginBrowser
 import io.github.kbirger.clauderc.auth.Session
 import io.github.kbirger.clauderc.keys.BiometricKeyUnlocker
 import io.github.kbirger.clauderc.keys.KeystoreDeviceKeys
@@ -30,8 +29,7 @@ class AndroidAppDeps(
     private val activity: FragmentActivity,
     launchLogin: suspend (Intent) -> Intent?,
 ) : AppDeps {
-    private val services = AppServices.of(activity)
-    private val browser = AppAuthLoginBrowser(activity, launchLogin)
+    private val services = AppServices.of(activity).also { it.loginLauncher = launchLogin }
 
     override val keys: DeviceKeys =
         KeystoreDeviceKeys(
@@ -72,5 +70,5 @@ class AndroidAppDeps(
 
     override fun deviceName(): String = Build.MODEL
 
-    private fun session(settings: HubSettings): Session = Session(settings.hub, settings.login, browser, services.store)
+    private fun session(settings: HubSettings): Session = services.session(settings)
 }

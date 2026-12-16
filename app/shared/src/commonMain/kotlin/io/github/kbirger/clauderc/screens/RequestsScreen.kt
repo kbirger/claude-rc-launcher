@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ import kotlinx.coroutines.delay
 fun RequestsScreen(
     model: RequestsModel,
     onOpen: (SshGrant) -> Unit,
+    onLogIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by model.state.collectAsState()
@@ -40,6 +42,7 @@ fun RequestsScreen(
             RequestsState.Loading -> Text("Loading")
             is RequestsState.Failed -> Text(shown.message, color = MaterialTheme.colorScheme.error)
             is RequestsState.Loaded -> GrantList(shown.grants, onOpen)
+            RequestsState.LoginNeeded -> LogInAgain(onLogIn)
         }
     }
 }
@@ -72,3 +75,10 @@ fun grantTitle(grant: SshGrant): String =
     } else {
         "SSH to ${visible(grant.targetId)} from ${visible(grant.nodeId)}"
     }
+
+/** The login ended and the app could not renew it, for example after the identity provider ended the session. */
+@Composable
+fun LogInAgain(onLogIn: () -> Unit) {
+    Text("Your login to the hub ended. Log in again to see and approve requests.")
+    Button(onClick = onLogIn) { Text("Log in") }
+}

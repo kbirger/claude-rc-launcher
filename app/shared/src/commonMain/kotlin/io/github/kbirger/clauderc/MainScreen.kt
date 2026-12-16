@@ -13,6 +13,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -25,6 +26,7 @@ import io.github.kbirger.clauderc.screens.RequestsState
 import io.github.kbirger.clauderc.screens.ThisPhoneScreen
 import io.github.kbirger.clauderc.settings.HubSettings
 import io.github.kbirger.clauderc.ssh.SshGrant
+import kotlinx.coroutines.launch
 
 /**
  * The tabs of a phone that is set up: Requests, Dashboard (the hub's web UI) and This phone, and the approve sheet over
@@ -72,8 +74,18 @@ private fun TabContent(
     onTab: (Tab) -> Unit,
     modifier: Modifier,
 ) {
+    val scope = rememberCoroutineScope()
+    val logIn = {
+        scope.launch {
+            guardUnexpected(model::showFailure) {
+                deps.connectSteps.logIn(settings)
+                model.refresh()
+            }
+        }
+        Unit
+    }
     when (tab) {
-        Tab.Requests -> RequestsScreen(model, onOpen = onOpen, modifier = modifier)
+        Tab.Requests -> RequestsScreen(model, onOpen = onOpen, onLogIn = logIn, modifier = modifier)
         Tab.ThisPhone -> ThisPhoneScreen(deps, settings.hub, { onTab(Tab.Dashboard) }, modifier = modifier)
         Tab.Dashboard -> Unit
     }

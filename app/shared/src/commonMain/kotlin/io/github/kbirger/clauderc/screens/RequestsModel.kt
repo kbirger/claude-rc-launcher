@@ -1,6 +1,7 @@
 package io.github.kbirger.clauderc.screens
 
 import io.github.kbirger.clauderc.api.HubClient
+import io.github.kbirger.clauderc.auth.LoginNeeded
 import io.github.kbirger.clauderc.phone.PhoneRecord
 import io.github.kbirger.clauderc.platform.DeviceKeys
 import io.github.kbirger.clauderc.platform.KeyPrompt
@@ -31,6 +32,9 @@ sealed interface RequestsState {
     data class Failed(
         val message: String,
     ) : RequestsState
+
+    /** The login ended and could not be renewed: the screen offers to log in again. */
+    data object LoginNeeded : RequestsState
 }
 
 /** The answer of the SSH approve sheet. */
@@ -56,11 +60,18 @@ class RequestsModel(
     private val current = MutableStateFlow<RequestsState>(RequestsState.Loading)
     val state: StateFlow<RequestsState> = current.asStateFlow()
 
+    /** Shows [problem] in place of the list, for a failure that the steps do not expect. */
+    fun showFailure(problem: String) {
+        current.value = RequestsState.Failed(problem)
+    }
+
     /** Reads the waiting grants. The screen calls it every [POLL_MILLIS] while it is open. */
     suspend fun refresh() {
         current.value =
             try {
                 RequestsState.Loaded(pendingGrants(client))
+            } catch (ignoredEnded: LoginNeeded) {
+                RequestsState.LoginNeeded
             } catch (failure: IllegalStateException) {
                 RequestsState.Failed(failure.message.orEmpty())
             } catch (offline: IOException) {

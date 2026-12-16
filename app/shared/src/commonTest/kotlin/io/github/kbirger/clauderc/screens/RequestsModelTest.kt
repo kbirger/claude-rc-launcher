@@ -101,6 +101,16 @@ class RequestsModelTest {
         }
 
     @Test
+    fun anEndedLoginOffersToLogInAgain() =
+        runTest {
+            val fake = hub()
+            fake.answers["/ssh/grants"] = HttpStatusCode.Unauthorized to """{"error":"login"}"""
+            val model = RequestsModel(fake.client, FakeKeys(made = true), joinedPhone())
+            model.refresh()
+            assertEquals(RequestsState.LoginNeeded, model.state.value)
+        }
+
+    @Test
     fun theStartCheckFindsAGoneSlotAndGoneKeys() =
         runTest {
             val fake = hub()

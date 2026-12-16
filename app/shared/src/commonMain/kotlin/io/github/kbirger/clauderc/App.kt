@@ -23,6 +23,7 @@ import io.github.kbirger.clauderc.connect.ConnectScreen
 import io.github.kbirger.clauderc.screens.ConnectModel
 import io.github.kbirger.clauderc.screens.ConnectState
 import io.github.kbirger.clauderc.screens.KEYS_GONE
+import io.github.kbirger.clauderc.screens.LogInAgain
 import io.github.kbirger.clauderc.screens.SetupScreen
 import io.github.kbirger.clauderc.screens.SshSetupModel
 import io.github.kbirger.clauderc.settings.HubSettings
@@ -62,7 +63,7 @@ private fun PlaceContent(
         is Place.Setup -> Setup(deps, place, modifier) { go { Place.Main(place.settings) } }
         is Place.KeysGone -> KeysGone(modifier) { go { forgetKeys(deps, place.settings) } }
         is Place.Main -> MainScreen(deps, place.settings, openGrantId, modifier)
-        else -> LoadingOrFailed(place, modifier) { go { startPlace(deps) } }
+        else -> LoadingOrFailed(place, deps, modifier, go)
     }
 }
 
@@ -93,13 +94,24 @@ private fun Setup(
 @Composable
 private fun LoadingOrFailed(
     place: Place,
+    deps: AppDeps,
     modifier: Modifier,
-    onTryAgain: () -> Unit,
+    go: (suspend () -> Place) -> Unit,
 ) {
     Column(modifier = modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(messageOf(place))
-        if (place is Place.Failed) {
-            Button(onClick = onTryAgain) { Text("Try again") }
+        when (place) {
+            is Place.LoginNeeded ->
+                LogInAgain {
+                    go {
+                        deps.connectSteps.logIn(place.settings)
+                        startPlace(deps, place.settings)
+                    }
+                }
+            is Place.Failed -> {
+                Text(place.message)
+                Button(onClick = { go { startPlace(deps) } }) { Text("Try again") }
+            }
+            else -> Text(messageOf(place))
         }
     }
 }
