@@ -214,8 +214,11 @@ cd app
 ```
 
 The `Android app` workflow (`.github/workflows/app.yml`) runs both when `app/` or the Go request vectors change, and
-uploads the debug APK. Each CI build signs it with a new debug key, so uninstall the old build before you install a new
-one. From target API 35 the app draws edge to edge: keep screen content inside the safe drawing insets.
+uploads the debug APK. CI signs it with one test key from the repository secrets `APP_DEBUG_KEYSTORE` (the PKCS12
+keystore in base64, key alias `clauderc-debug`) and `APP_DEBUG_KEYSTORE_PASSWORD`, so a new build installs over the last
+one and keeps the phone's keys. Keep that key out of the repository: anyone with it can sign an update that reads the
+app's data. Without the secrets, for example in a fork, each build gets a new debug key, and you must uninstall the old
+build first. From target API 35 the app draws edge to edge: keep screen content inside the safe drawing insets.
 
 ## Run from a checkout
 

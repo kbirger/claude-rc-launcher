@@ -22,6 +22,17 @@ android {
         manifestPlaceholders["appAuthRedirectScheme"] = "io.github.kbirger.clauderc"
     }
 
+    // CI signs test builds with one key from the repository's secrets (see .github/workflows/app.yml), so a new build
+    // installs over the last one. A local build keeps the usual debug key.
+    System.getenv("APP_DEBUG_KEYSTORE_FILE")?.let { keystorePath ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(keystorePath)
+            storePassword = System.getenv("APP_DEBUG_KEYSTORE_PASSWORD")
+            keyAlias = "clauderc-debug"
+            keyPassword = System.getenv("APP_DEBUG_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildFeatures {
         compose = true
     }
