@@ -18,6 +18,18 @@ export interface ProviderSpec {
   mappings: string[];
 }
 
+/**
+ * The grant types that both clients need: the login, and the refresh token that the CLI and the phone app keep. The
+ * setup adds a missing one and never removes one.
+ */
+export const PROVIDER_GRANTS = ["authorization_code", "refresh_token"];
+
+/** The grant types that [json] lacks. An authentik without the field (before 2026.2) allows every grant. */
+const missingGrants = (json: Json): string[] => {
+  const have: unknown = json.grant_types;
+  return Array.isArray(have) ? PROVIDER_GRANTS.filter((grant) => !have.includes(grant)) : [];
+};
+
 const PROVIDERS = "/api/v3/providers/oauth2/";
 
 /** Whether authentik refused the redirects of a new provider because they are a list. */
@@ -55,7 +67,7 @@ export class ProviderSync {
 
     const have: string[] = json.property_mappings ?? [];
     const missing = this.spec.mappings.filter((mapping) => !have.includes(mapping));
-    const drift = this.driftedRefs(json);
+    const drift = { ...this.driftedRefs(json), ...grantDrift(json) };
 
     if (this.isUpToDate(json, missing, drift)) this.ctx.log(`ok: the provider "${name}" is up to date`);
     else await this.update(json, [...have, ...missing], drift);
@@ -111,6 +123,13 @@ export class ProviderSync {
       signing_key: this.refs.key,
       property_mappings: this.spec.mappings,
       redirect_uris: redirectUris,
+      grant_types: PROVIDER_GRANTS,
     };
   }
+}
+
+/** The grant types to write, when [json] lacks one of {@link PROVIDER_GRANTS}. */
+function grantDrift(json: Json): Json {
+  const missing = missingGrants(json);
+  return missing.length === 0 ? {} : { grant_types: [...(json.grant_types as string[]), ...missing] };
 }
