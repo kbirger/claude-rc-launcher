@@ -157,7 +157,7 @@ sequenceDiagram
 | Message | What the app does |
 |---|---|
 | `hello` | Answers with the bridge version and what the phone can do (key present, push on, Android version) |
-| `approve {kind, id}` | Loads the request from the hub itself, decodes it natively, shows the native approval prompt, signs with the Keystore key after the biometric, sends it to the hub. Answers `done`, `denied` or `failed` |
+| `approve {kind, id}` | `kind` is `ssh`, `sudo` or `device-change` (phase 3). Loads the request from the hub itself, decodes it natively, shows the native approval prompt, signs with the Keystore key after the biometric, sends it to the hub. Answers `done`, `denied` or `failed` |
 | `deny {kind, id}` | Sends the deny, no prompt |
 | `phone` | The phone's status: joined vault slot, sudo signer, key in StrongBox or TEE |
 | `join` / `leave` | Starts the existing join or leave flow of phase 4 (the native parts) |
@@ -181,7 +181,10 @@ sequenceDiagram
 - The page does the whole step itself. The vault's secret (PRF output) goes from the page to the hub, never to the app.
   At the end the page returns to `io.github.kbirger.clauderc:/step?id=<step>&result=done|failed|cancelled`, which is
   useless to anyone else.
-- authentik's own steps (its login, its sudo flow) open as plain Chrome tabs on authentik's site.
+- authentik's own steps (its login, its sudo flow) open as plain Chrome tabs on authentik's site. The sudo flow ends at
+  the hub's `/sudo/callback`, which today redirects to Access requests in the same tab, so in Chrome. For a flow that the
+  shell started, the callback ends instead at `io.github.kbirger.clauderc:/step?id=<step>&result=...` (the result code
+  only), and the app reloads Access requests in the web view.
 
 ### 7. Background work stays native
 
@@ -237,4 +240,9 @@ the hub session and its renewal (decision 2). Approve from a notification opens 
 A first pass against `main` and PR 217 (2026-12-16): the hub's browser login keeps its state and PKCE verifier in a
 state cookie (`OidcLoginFlow`, `/auth/login`, `/auth/callback`), so the app branch fits there; `/cli/api` checks bearer
 ID tokens in `cliBearerAuth`, which gets a second accepted kind; the web push target for both SSH and sudo is `/access`;
-`Settings > Phone app` exists from phase 4 task 6. A full check against the phase 3 branch comes before approval.
+`Settings > Phone app` exists from phase 4 task 6. Against the phase 3 branch (`claude/project-thread-c64ds0`, 2026-12-17): the Access requests rows show "Approve on
+your phone" as plain text for device-only sudo requests and for device changes; in the shell they become Approve buttons
+that call `approve` with kind `sudo` or `device-change`. The authentik "Open" link of a sudo request goes to a Chrome
+tab, and its callback needs the app return above (decision 6). `Settings > Sudo devices` lists signers; in the shell it
+marks this phone. The routes the app signs for (`/sudo/requests/:id/device-ticket`,
+`/sudo/devices/changes/:id/device-ticket`) are unchanged by this spec.
