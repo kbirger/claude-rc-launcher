@@ -83,10 +83,13 @@
 {#if canAdmin}
   <SudoRequestList
     onapprovephone={phone.sudoReady ? (id) => void phone.approve(id, "sudo") : undefined}
+    onopenstep={phone.inShell ? (id) => void phone.openStep(id) : undefined}
     phonebusy={phone.busy}
   />
   <PendingChanges
     onapprovephone={phone.sudoReady ? (id) => void phone.approve(id, "device-change") : undefined}
+    onopenstep={phone.inShell ? (id) => void phone.openStep(id) : undefined}
+    ownKid={phone.kid}
     phonebusy={phone.busy}
   />
 {/if}

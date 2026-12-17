@@ -10,8 +10,17 @@
   // and the list refetches every 5 seconds then. Open goes to the authentik page, where the owner reads the command
   // and signs. This page never shows the link or the command. The node name comes from the hosts query, and each row
   // reads the instance name itself. A row falls back to the id when the name is not known. Inside the app shell, a
-  // phone that is a sudo device approves with its own key (`onapprovephone`).
-  let { onapprovephone, phonebusy = "" }: { onapprovephone?: (id: string) => void; phonebusy?: string } = $props();
+  // phone that is a sudo device approves with its own key (`onapprovephone`), and authentik's page opens in a Chrome tab
+  // (`onopenstep`).
+  let {
+    onapprovephone,
+    onopenstep,
+    phonebusy = "",
+  }: {
+    onapprovephone?: (id: string) => void;
+    onopenstep?: (id: string) => void;
+    phonebusy?: string;
+  } = $props();
 
   const client = useQueryClient();
   const requests = createQuery(() => {
@@ -70,6 +79,7 @@
             denying={deny.isPending}
             ondeny={refuse}
             {onapprovephone}
+            {onopenstep}
             {phonebusy}
           />
         {/each}

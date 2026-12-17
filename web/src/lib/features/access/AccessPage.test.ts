@@ -64,7 +64,7 @@ beforeEach(() => {
         : path === "/api/ssh/grants"
           ? [GRANT]
           : path === "/api/sudo/devices"
-            ? { devices: [], changes: [CHANGE], nodes: {} }
+            ? { devices: [], changes: [CHANGE], nodes: { node1: { authentik: true, devices: 0, node: "box" } } }
             : path === "/api/sudo/requests"
               ? [SUDO]
               : path === "/api/hosts" || path === "/api/ssh/targets" || path.endsWith("/instances")
@@ -226,14 +226,41 @@ describe("inside the app shell", () => {
     expect(document.querySelector("[data-grant] button")?.textContent).not.toContain("this phone");
   });
 
-  test("a phone that is no sudo device keeps the sudo Open link", async () => {
-    remove = fakeBridge({
+  test("a phone that is no sudo device approves with authentik in a Chrome tab, not in the web view", async () => {
+    const bridge = fakeBridge({
       phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: false } },
+      browserStep: { ok: true, value: "done" },
+    });
+    remove = bridge.install();
+    show();
+    const stepButton = (row: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(`${row} button`)].find(
+        (item) => item.textContent?.trim() === "Approve with authentik",
+      );
+    await vi.waitFor(() => expect(stepButton("[data-sudo]")).toBeDefined());
+    expect(document.querySelector("[data-sudo]")!.textContent).not.toContain("Approve with this phone");
+    expect(document.querySelector("[data-sudo] a")).toBeNull();
+    stepButton("[data-sudo]")!.click();
+    await vi.waitFor(() =>
+      expect(bridge.sent.find((message) => message.type === "browserStep")).toMatchObject({ path: "/sudo/open/s1" }),
+    );
+    await vi.waitFor(() => expect(stepButton("[data-change]")?.disabled).toBe(false));
+    stepButton("[data-change]")!.click();
+    await vi.waitFor(() =>
+      expect(bridge.sent.filter((message) => message.type === "browserStep").at(-1)).toMatchObject({
+        path: "/sudo/open/c1",
+      }),
+    );
+  });
+
+  test("the add of this phone says so, and this phone cannot approve it", async () => {
+    remove = fakeBridge({
+      phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: true, kid: "d-1" } },
     }).install();
     show();
-    await vi.waitFor(() => expect(document.querySelector("[data-sudo]")).not.toBeNull());
-    expect(document.querySelector("[data-sudo]")!.textContent).toContain("Open");
-    expect(document.querySelector("[data-sudo]")!.textContent).not.toContain("Approve with this phone");
+    await vi.waitFor(() => expect(document.querySelector("[data-change] [data-own]")).not.toBeNull());
+    expect(document.querySelector("[data-change]")!.textContent).not.toContain("Approve with this phone");
+    expect(document.querySelector("[data-change]")!.textContent).toContain("Approve with authentik");
   });
 
   test("a phone that has not joined keeps the plain Approve", async () => {

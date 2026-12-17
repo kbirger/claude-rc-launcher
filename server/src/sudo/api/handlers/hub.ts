@@ -77,14 +77,15 @@ export const deviceTicket: Route = async (context) => {
 };
 
 /**
- * Where a callback ends: Access requests, or the Android app with the code when the app opened this tab for the step
- * (spec 2026-12-16, decision 6).
+ * Where a callback ends: Access requests with the code, or the Android app when the app opened this tab for the step
+ * (spec 2026-12-16, decision 6). The app knows only the step results `done` and `failed`; the page reloads the
+ * request lists to show the rest.
  */
 function resultPage(context: Context, code: string): string {
   const step = getCookie(context, APP_STEP_COOKIE);
   if (!step) return `/access?sudo=${code}`;
   deleteCookie(context, APP_STEP_COOKIE, { path: "/" });
-  return appStepLink(step, code);
+  return appStepLink(step, code === "approved" ? "done" : "failed");
 }
 
 export const signInCallback: PageRoute = async (context) => {
