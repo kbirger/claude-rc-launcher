@@ -8,13 +8,13 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import ConfirmDialog, { type Ask } from "../../../shared/ui/ConfirmDialog.svelte";
   import { hostsQuery } from "../../hosts";
-  import AddDeviceSheet from "./AddDeviceSheet.svelte";
   import { hasOpenChange, nodeRows, pendingChanges, pinnedDevices, pinnedNodeNames, shortOf } from "./devices.svelte";
   import { DEVICES_POLL_MS, devicesQuery, removeDeviceMutation } from "./queries";
   import type { EnrolledDevice, PinnedDevice } from "./api";
 
   // The Sudo devices page (admin only): the phones that can approve sudo commands, what each node did with them, and
-  // the add and remove of a device. A change waits for approval on the Access requests page.
+  // the remove of a device. A phone is added from the Android app. A change waits for approval on the Access requests
+  // page.
   let { canAdmin }: { canAdmin: boolean } = $props();
 
   const client = useQueryClient();
@@ -28,7 +28,6 @@
   const remove = createMutation(() => removeDeviceMutation(client));
   const hostName = (id: string) => hosts.data?.find((host) => host.id === id)?.name || id;
   const waiting = $derived(pendingChanges(devices.data));
-  let adding = $state(false);
   let ask = $state<Ask | null>(null);
   let problem = $state("");
 
@@ -57,12 +56,13 @@
 </script>
 
 {#if canAdmin}
-  <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-    <h2 class="font-heading text-lg font-bold">Sudo devices</h2>
-    <Button size="touch" onclick={() => (adding = true)}>Add device</Button>
-  </div>
+  <h2 class="mb-3 font-heading text-lg font-bold">Sudo devices</h2>
   <p class="mb-3 text-sm text-muted-foreground">
     Phones that can approve sudo commands, next to authentik. Each node keeps its own list.
+  </p>
+  <p class="mb-3 text-sm text-muted-foreground" data-add-from-app>
+    To add a phone, open the Claude RC app on it and finish the sudo step of Set up this phone. The app makes the key on
+    the phone and sends it here for approval.
   </p>
   {#if devices.error}
     <Alert.Root variant="destructive" class="mb-3">
@@ -157,9 +157,6 @@
         </li>
       {/each}
     </ul>
-  {/if}
-  {#if adding}
-    <AddDeviceSheet onclose={() => (adding = false)} />
   {/if}
   <ConfirmDialog bind:ask />
 {/if}

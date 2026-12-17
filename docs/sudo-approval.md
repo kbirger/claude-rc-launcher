@@ -105,7 +105,7 @@ Read [Sudo approval on Windows](install.md#sudo-approval-on-windows) for every p
 
 ### The first device
 
-The first device of a node comes from you at the install, never from the hub. Get the public key of the device as a JWK file, and its full fingerprint from the device itself. Then give both to the install step, next to the authentik values or without them:
+The first device of a node comes from you at the install, never from the hub. Export the public key of the device from the app as a JWK file, and its full fingerprint from the device itself. Then give both to the install step, next to the authentik values or without them:
 
 ```sh
 sudo claude-rc-launcher elevate install \
@@ -178,7 +178,7 @@ A device change adds one device to every node, or removes one device from every 
 ### Add or remove a device
 
 1. Open Settings, then Sudo devices. Read [Sudo devices](web-ui.md#sudo-devices).
-2. To add, press Add device, enter a name and paste the public key (a JWK). The sheet shows the short fingerprint in large type. Compare it with the fingerprint that the new phone shows. To remove, press Remove on the card of the device.
+2. To add, open the Claude RC app on the phone and finish the sudo step of Set up this phone. The app makes the key in the secure hardware of the phone and sends it with `POST /api/sudo/devices`. The web page has no form and no field for a key. Other signers, such as `scripts/dev/sudo-device-sign.ts`, use the same route. To remove, press Remove on the card of the device.
 3. The hub makes a change request for every node that reports sudo. The web UI shows the list of nodes, but it offers no subset. A node that you set up later gets the current devices from its install flags.
 4. The change waits on Access requests, with the warning "This lets the device approve every sudo command on these nodes" for an add. Approve it on the authentik page (Open), or with a device that the nodes already trust. A new device cannot approve its own add.
 5. The hub sends the approved change to each node with `POST /api/sudo/devices/apply`. The node runs `claude-rc-elevate devices apply <ticket>` and answers `applied`, `already`, a refusal, or an error that may pass.

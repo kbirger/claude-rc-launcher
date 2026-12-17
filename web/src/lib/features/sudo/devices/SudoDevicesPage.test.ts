@@ -3,7 +3,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
 import type { DeviceChange, DeviceKey, DeviceOverview } from "./api";
-import { nodeRows, parseDeviceKey } from "./devices.svelte";
+import { nodeRows } from "./devices.svelte";
 import SudoDevicesPageHarness from "./SudoDevicesPageHarness.svelte";
 
 const KEY: DeviceKey = JSON.parse(
@@ -88,13 +88,20 @@ const text = () => document.body.textContent!;
 const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label)!;
 
-test("parseDeviceKey keeps the four members and refuses other keys", () => {
-  const withPrivate = { ...KEY, ...JSON.parse('{"d":"secret","kid":"extra"}') };
-  const withoutY = Object.fromEntries(Object.entries(KEY).filter(([name]) => name !== "y"));
-  expect(parseDeviceKey(JSON.stringify(withPrivate))).toEqual({ key: KEY });
-  expect("error" in parseDeviceKey("nope")).toBe(true);
-  expect("error" in parseDeviceKey(JSON.stringify({ ...KEY, crv: "P-384" }))).toBe(true);
-  expect(parseDeviceKey(JSON.stringify(withoutY))).toEqual({ error: 'The key needs the members "y".' });
+test("the page tells the owner to add a phone from the app and has no Add button", async () => {
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Pixel"));
+  expect(text()).toContain("open the Claude RC app on it and finish the sudo step of Set up this phone");
+  expect(button("Add device")).toBeUndefined();
+  expect(document.querySelector("textarea")).toBeNull();
+});
+
+test("the empty state shows the same text", async () => {
+  overview.devices = [];
+  overview.changes = [];
+  show();
+  await vi.waitFor(() => expect(text()).toContain("No device is added yet."));
+  expect(text()).toContain("finish the sudo step of Set up this phone");
 });
 
 test("a device lists its short fingerprint and one row for each node with sudo", async () => {
@@ -158,54 +165,6 @@ test("a non-admin sees nothing and reads nothing", async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(calls).toEqual([]);
   expect(text()).not.toContain("Pixel");
-});
-
-test("Add device shows the fingerprint in large type before it sends, then posts", async () => {
-  show();
-  await vi.waitFor(() => expect(text()).toContain("Pixel"));
-  button("Add device").click();
-  await vi.waitFor(() => expect(document.querySelector("textarea")).not.toBeNull());
-  const name = document.querySelector<HTMLInputElement>("input[name=device-name]")!;
-  name.value = "Tablet";
-  name.dispatchEvent(new Event("input", { bubbles: true }));
-  const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
-  area.value = JSON.stringify(KEY);
-  area.dispatchEvent(new Event("input", { bubbles: true }));
-  // The vector key of the Go helper and the server: its short fingerprint is fixed.
-  await vi.waitFor(() => expect(document.querySelector("[data-fingerprint]")?.textContent).toBe("a0a2 32c2 f194 a535"));
-  expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
-  button("Send for approval").click();
-  await vi.waitFor(() => expect(calls.some((call) => call.startsWith("POST /api/sudo/devices "))).toBe(true));
-  const post = calls.find((call) => call.startsWith("POST"))!;
-  expect(post).toContain('"name":"Tablet"');
-  expect(post).toContain('"x":"f83OJ3D2');
-});
-
-test("a browser that cannot hash shows why and cannot send", async () => {
-  vi.spyOn(crypto.subtle, "digest").mockRejectedValue(new Error("no subtle"));
-  show();
-  await vi.waitFor(() => expect(text()).toContain("Pixel"));
-  button("Add device").click();
-  await vi.waitFor(() => expect(document.querySelector("textarea")).not.toBeNull());
-  const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
-  area.value = JSON.stringify(KEY);
-  area.dispatchEvent(new Event("input", { bubbles: true }));
-  await vi.waitFor(() => expect(text()).toContain("cannot compute the fingerprint"));
-  expect(document.querySelector("[data-fingerprint]")).toBeNull();
-  expect(button("Send for approval").disabled).toBe(true);
-  vi.restoreAllMocks();
-});
-
-test("a bad key shows its problem and cannot be sent", async () => {
-  show();
-  await vi.waitFor(() => expect(text()).toContain("Pixel"));
-  button("Add device").click();
-  await vi.waitFor(() => expect(document.querySelector("textarea")).not.toBeNull());
-  const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
-  area.value = "{";
-  area.dispatchEvent(new Event("input", { bubbles: true }));
-  await vi.waitFor(() => expect(text()).toContain("The key is not JSON."));
-  expect(button("Send for approval").disabled).toBe(true);
 });
 
 test("a device pinned on a node shows as a card with a note, its nodes and Remove", async () => {

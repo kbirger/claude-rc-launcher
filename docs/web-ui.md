@@ -582,7 +582,7 @@ Each device has a card with its name and its short fingerprint: the first 16 hex
 - `missing`: the node reported its list, and the device is not in it.
 - `unknown`: the hub has no list from the node and no change of the device for it.
 
-Add device opens a sheet. Enter a name and paste the public key of the device, a JWK. The sheet drops private members of the key. It shows the fingerprint in large type with the text "Fingerprint: it must match the phone". Compare it with the fingerprint on the phone. Send for approval starts the change.
+The page has no Add form. You add a phone from the Android app: open the Claude RC app on the phone and finish the sudo step of Set up this phone. The app makes the key on the phone and sends it to the hub with `POST /api/sudo/devices`. The change then waits for approval. The page shows this hint above the device list, also when the list is empty. Other signers, such as the dev signer script, use the same route. Read [Add or remove a device](sudo-approval.md#add-or-remove-a-device).
 
 Remove on a card asks for a confirmation. The question says to also remove a lost phone on each node by hand if the hub can be compromised, because a compromised hub can hold a removal back. Read [A lost phone](sudo-approval.md#a-lost-phone).
 

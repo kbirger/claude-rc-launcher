@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   NO_HARDWARE_NOTICE,
+  addBodyOf,
+  checkAdded,
   generateKey,
+  loadPublicKey,
   keygen,
   loadKey,
   pickChange,
@@ -133,6 +136,47 @@ describe("sudo-device-sign", () => {
     expect(pickRequest(entries, "r-1")).toEqual({ id: "r-1", nonce: "nonce-r" });
     expect(() => pickRequest(entries, "c-1")).toThrow(/no sudo request c-1/);
     expect(() => pickRequest(entries, "r-none")).toThrow(/no sudo request r-none/);
+  });
+
+  test("the add body from a private key has the four public members and no d", () => {
+    const pair = generateKey();
+    const body = addBodyOf({ key: pair.privateJwk, name: "Test key" });
+
+    expect(body).toEqual({ name: "Test key", key: pair.publicKey });
+    expect(JSON.stringify(body)).not.toContain(pair.privateJwk.d);
+    expect("d" in body.key).toBe(false);
+  });
+
+  test("the add body has the approver only when one is given", () => {
+    const pair = generateKey();
+
+    expect(addBodyOf({ key: pair.publicKey, name: "Test", approver: "kir" }).approver).toBe("kir");
+    expect("approver" in addBodyOf({ key: pair.publicKey, name: "Test" })).toBe(false);
+  });
+
+  test("a public key file loads for the add, and a file that is no P-256 key is refused", () => {
+    const pair = generateKey();
+    const file = scratchFile("pub.json");
+    writeFileSync(file, JSON.stringify(pair.publicKey));
+    const bad = scratchFile("bad.json");
+    writeFileSync(bad, JSON.stringify({ kty: "RSA" }));
+
+    expect(loadPublicKey(file)).toEqual(pair.publicKey);
+    expect(() => loadPublicKey(bad)).toThrow(/not a P-256/);
+  });
+
+  test("the answer of the hub must show the fingerprint of the key", () => {
+    const pair = generateKey();
+    const full = fingerprint(pair.publicKey);
+    const short = shortFingerprint(full);
+
+    expect(checkAdded({ id: "c-1", fingerprint: full, shortFingerprint: short }, pair.publicKey)).toEqual([
+      "change: c-1",
+      `short fingerprint: ${short}`,
+      "next: approve the change in authentik, or run sign-change with an already trusted device",
+    ]);
+    expect(() => checkAdded({ id: "c-1", fingerprint: "00".repeat(32) }, pair.publicKey)).toThrow(/does not match/);
+    expect(checkAdded({ id: "c-2" }, pair.publicKey)[1]).toBe(`short fingerprint: ${short}`);
   });
 
   test("the notice says that a key in a file gives no hardware proof", () => {

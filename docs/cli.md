@@ -320,15 +320,17 @@ Run it with Bun from a checkout:
 
 ```sh
 bun scripts/dev/sudo-device-sign.ts keygen device.jwk
+bun scripts/dev/sudo-device-sign.ts add --key device.jwk --hub https://rc.example.com --name "Test key"
 bun scripts/dev/sudo-device-sign.ts sign --key device.jwk --hub https://rc.example.com --request <id> --approver <name>
 bun scripts/dev/sudo-device-sign.ts sign-change --key device.jwk --hub https://rc.example.com --change <id> --approver <name>
 ```
 
-- `keygen <file>` writes a new private key to the file, with mode 600. It refuses a file that exists. It also writes the public JWK to `<file>.pub.json` (mode 644, and it refuses to overwrite). It prints the public JWK, the path of that file, the full fingerprint and the short fingerprint. Give the public file to `elevate install --device-key` or paste its content in Add device.
+- `keygen <file>` writes a new private key to the file, with mode 600. It refuses a file that exists. It also writes the public JWK to `<file>.pub.json` (mode 644, and it refuses to overwrite). It prints the public JWK, the path of that file, the full fingerprint and the short fingerprint. Give the public file to `elevate install --device-key`, or enroll it on the hub with `add`.
+- `add` sends the public key of the file to the hub with `POST /cli/api/sudo/devices`. The file can be the private key or the `.pub.json` file. The script sends only `crv`, `kty`, `x` and `y`, never `d`. `--name` is the device name. `--approver` is optional: the hub uses the name of your login when it is missing. The script prints the change id, the short fingerprint and the next step. It stops with an error when the fingerprint of the hub does not match the key. Approve the change in authentik, or run `sign-change` with a device that the nodes already trust.
 - `sign` reads the request from `GET /cli/api/sudo/requests`, signs a device ticket for it and sends the ticket to the hub.
 - `sign-change` does the same for a device change. It reads the change from `GET /cli/api/sudo/devices`.
 - `--approver` must be the approver of the device on the node. Otherwise the helper refuses the ticket.
-- `sign` and `sign-change` use the saved login of `claude-rc` for the hub. Run `claude-rc login` first. The login needs the `admin` role.
+- `add`, `sign` and `sign-change` use the saved login of `claude-rc` for the hub. Run `claude-rc login` first. The login needs the `admin` role.
 
 ## Instance settings
 
