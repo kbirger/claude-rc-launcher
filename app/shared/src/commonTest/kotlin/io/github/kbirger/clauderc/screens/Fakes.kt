@@ -9,6 +9,7 @@ import io.github.kbirger.clauderc.device.DeviceKey
 import io.github.kbirger.clauderc.platform.DeviceKeys
 import io.github.kbirger.clauderc.platform.DeviceKeysInfo
 import io.github.kbirger.clauderc.platform.KeyPrompt
+import io.github.kbirger.clauderc.platform.KeyUseCancelled
 import io.github.kbirger.clauderc.platform.KeysGone
 import io.github.kbirger.clauderc.platform.SecureStore
 import io.ktor.client.engine.mock.MockEngine
@@ -39,10 +40,11 @@ internal class MapStore : SecureStore {
     }
 }
 
-/** Keys in memory. [gone] makes every use fail as a wiped Keystore does. */
+/** Keys in memory. [gone] makes every use fail as a wiped Keystore does, [cancel] as an owner who closes the prompt. */
 internal class FakeKeys(
     var made: Boolean = false,
     var gone: Boolean = false,
+    var cancel: Boolean = false,
 ) : DeviceKeys {
     val prompts = mutableListOf<KeyPrompt>()
     val handedOut = mutableListOf<ByteArray>()
@@ -69,6 +71,7 @@ internal class FakeKeys(
 
     private fun secret(prompt: KeyPrompt): ByteArray {
         if (gone) throw KeysGone()
+        if (cancel) throw KeyUseCancelled("closed")
         prompts += prompt
         return ByteArray(32) { 7 }.also { handedOut += it }
     }

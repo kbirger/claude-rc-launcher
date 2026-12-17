@@ -1,8 +1,11 @@
 package io.github.kbirger.clauderc
 
 import io.github.kbirger.clauderc.api.HubClient
+import io.github.kbirger.clauderc.auth.HubSession
+import io.github.kbirger.clauderc.auth.Session
 import io.github.kbirger.clauderc.phone.PhoneRecord
 import io.github.kbirger.clauderc.platform.DeviceKeys
+import io.github.kbirger.clauderc.platform.LoginBrowser
 import io.github.kbirger.clauderc.screens.ConnectSteps
 import io.github.kbirger.clauderc.settings.HubSettings
 
@@ -17,16 +20,34 @@ interface AppDeps {
 
     fun clientFor(settings: HubSettings): HubClient
 
-    /** Registers for push with the hub's VAPID key. The endpoint goes to the hub when it arrives. */
+    /** The one login of [settings] in this process. */
+    fun sessionFor(settings: HubSettings): Session
+
+    /** The browser tab of the login and the passkey steps. */
+    val browser: LoginBrowser
+
+    /** Registers for push with the hub's VAPID key, unless the owner turned it off. The endpoint goes to the hub. */
     suspend fun startPush(client: HubClient)
 
-    /** Whether the owner lets the app show notifications. */
-    fun notificationsAllowed(): Boolean
+    /** Whether the phone shows the hub's notifications: Android allows them and the owner did not turn them off. */
+    suspend fun pushOn(): Boolean
 
-    /** Shows a sample notification, so the owner sees that notifications reach this phone. */
-    fun showTestNotification()
+    /** Turns the notifications on or off. Answers the state after the change. */
+    suspend fun setPush(
+        client: HubClient,
+        on: Boolean,
+    ): Boolean
 
-    /** Opens a page of the hub's web UI in a Custom Tab. The app has no web view. */
+    /** Puts [session] into the web view's cookie for [hub], or removes the hub's cookies for null. */
+    suspend fun putCookie(
+        hub: String,
+        session: HubSession?,
+    )
+
+    /** The Android API level, for the bridge's hello. */
+    val platformVersion: Int
+
+    /** Opens a page of another site in the system browser. */
     fun openInBrowser(url: String)
 
     /** The default name of the phone: its model. */

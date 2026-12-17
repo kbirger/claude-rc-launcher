@@ -26,14 +26,16 @@ import io.github.kbirger.clauderc.screens.ConnectModel
 import io.github.kbirger.clauderc.screens.ConnectState
 import io.github.kbirger.clauderc.screens.KEYS_GONE
 import io.github.kbirger.clauderc.screens.LogInAgain
-import io.github.kbirger.clauderc.screens.SetupScreen
-import io.github.kbirger.clauderc.screens.SshSetupModel
 import io.github.kbirger.clauderc.settings.HubSettings
+import io.github.kbirger.clauderc.shell.ShellScreen
 import io.github.kbirger.clauderc.theme.AppTheme
 import io.github.kbirger.clauderc.theme.ClaudeRcMark
 import kotlinx.coroutines.launch
 
-/** The app's screens. Content stays clear of the system bars. [openGrantId] is the grant of a tapped notification. */
+/**
+ * The app: first run (Connect), the start check, then the shell around the hub's web UI. Content stays clear of the
+ * system bars. [openGrantId] is the grant of a tapped notification, which the shell opens on Access requests.
+ */
 @Composable
 fun App(
     deps: AppDeps,
@@ -63,9 +65,9 @@ private fun PlaceContent(
     val modifier = Modifier.safeDrawingPadding()
     when (place) {
         Place.Connect -> Connect(deps, modifier) { settings -> go { startPlace(deps, settings) } }
-        is Place.Setup -> Setup(deps, place, modifier) { go { Place.Main(place.settings) } }
         is Place.KeysGone -> KeysGone(modifier) { go { forgetKeys(deps, place.settings) } }
-        is Place.Main -> MainScreen(deps, place.settings, openGrantId, modifier)
+        is Place.Shell ->
+            ShellScreen(deps, place.settings, openGrantId, { go { Place.LoginNeeded(place.settings) } }, modifier)
         else -> LoadingOrFailed(place, deps, modifier, go)
     }
 }
@@ -80,17 +82,6 @@ private fun Connect(
     val state by model.state.collectAsState()
     LaunchedEffect(state) { (state as? ConnectState.Connected)?.let { onConnected(it.settings) } }
     ConnectScreen(model, modifier)
-}
-
-@Composable
-private fun Setup(
-    deps: AppDeps,
-    place: Place.Setup,
-    modifier: Modifier,
-    onJoined: () -> Unit,
-) {
-    val model = remember(place) { SshSetupModel(deps.clientFor(place.settings), deps.keys, deps.phone) }
-    SetupScreen(model, deps.deviceName(), place.slotGone, onJoined, modifier)
 }
 
 /** The start screen while the app checks the phone, like the web app's splash: the mark, centered. */

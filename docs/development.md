@@ -205,6 +205,15 @@ The app logs in through the hub (`auth/HubLoginFlow.kt`, spec `2026-12-16-app-sh
 an `App-Proof` for each call with the session key (a Keystore key without a prompt, apart from the approval keys), and
 renews through `/auth/app/renew` one call at a time.
 
+After login the app is a shell around the hub's web UI (package `shell`). `HubShell` is one full-screen web view that
+loads only the hub's own pages; links to other sites open in the system browser. The web UI owns all navigation, and
+the app has no screens of its own apart from setup, the vault join and "log in again". The page reaches the app through
+the bridge object `ClaudeRcApp` (`WebViewCompat.addWebMessageListener`, given to the hub's origin only).
+`shell/BridgeProtocol.kt` holds the messages, and its web side is `web/src/lib/shared/appshell.ts`; change both
+together. `ShellBridge` checks the origin and the main frame again, and `AppShellActions` answers: it loads each request
+from the hub itself before it shows the approval prompt, and no answer holds a secret or a signature. The web view gets
+the hub session as its `session` cookie (`app/WebCookie.kt`) whenever the page asks for `webSession`.
+
 The app decodes the requests that it signs in `shared` (package `request`), and its tests run against the vectors of
 the Go helper in `elevate/internal/request/testdata/`. The `generateVectors` Gradle task turns those JSON files into
 Kotlin string constants for `commonTest`, so a change to a vector file is a change to the app's tests too. Until phase 3

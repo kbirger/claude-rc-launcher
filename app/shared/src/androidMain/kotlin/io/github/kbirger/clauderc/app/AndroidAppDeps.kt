@@ -9,19 +9,20 @@ import androidx.fragment.app.FragmentActivity
 import io.github.kbirger.clauderc.AppDeps
 import io.github.kbirger.clauderc.api.HubClient
 import io.github.kbirger.clauderc.api.fetchHubConfig
+import io.github.kbirger.clauderc.auth.HubSession
 import io.github.kbirger.clauderc.auth.Session
 import io.github.kbirger.clauderc.keys.BiometricKeyUnlocker
 import io.github.kbirger.clauderc.keys.KeystoreDeviceKeys
 import io.github.kbirger.clauderc.phone.PhoneRecord
 import io.github.kbirger.clauderc.platform.DeviceKeys
-import io.github.kbirger.clauderc.push.PushNote
+import io.github.kbirger.clauderc.platform.LoginBrowser
 import io.github.kbirger.clauderc.push.UnifiedPushChannel
-import io.github.kbirger.clauderc.push.showNote
 import io.github.kbirger.clauderc.push.vapidKey
 import io.github.kbirger.clauderc.screens.ConnectSteps
 import io.github.kbirger.clauderc.settings.HubSettings
 
 private const val KEYS_FILE = "clauderc-keys"
+private const val PUSH_OFF = "pushOff"
 
 /** The Android parts of the screens. */
 class AndroidAppDeps(
@@ -48,19 +49,42 @@ class AndroidAppDeps(
 
     override fun clientFor(settings: HubSettings): HubClient = HubClient(session(settings), services.engine)
 
+    override fun sessionFor(settings: HubSettings): Session = session(settings)
+
+    override val browser: LoginBrowser get() = services.browser
+
     override suspend fun startPush(client: HubClient) {
-        UnifiedPushChannel(activity).register(vapidKey(client))
+        if (services.store.read(PUSH_OFF) == null) {
+            UnifiedPushChannel(activity).register(vapidKey(client))
+        }
     }
 
-    override fun notificationsAllowed(): Boolean =
-        activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    override suspend fun pushOn(): Boolean =
+        services.store.read(PUSH_OFF) == null &&
+            activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 
-    override fun showTestNotification() {
-        showNote(
-            activity,
-            PushNote.Show("test", "Test notification", "Notifications from the hub reach this phone.", null),
-        )
+    override suspend fun setPush(
+        client: HubClient,
+        on: Boolean,
+    ): Boolean {
+        if (on) {
+            services.store.delete(PUSH_OFF)
+            startPush(client)
+        } else {
+            services.store.write(PUSH_OFF, "1")
+            UnifiedPushChannel(activity).unregister()
+        }
+        return pushOn()
     }
+
+    override suspend fun putCookie(
+        hub: String,
+        session: HubSession?,
+    ) {
+        putWebCookie(hub, session)
+    }
+
+    override val platformVersion: Int = Build.VERSION.SDK_INT
 
     override fun openInBrowser(url: String) {
         CustomTabsIntent.Builder().build().launchUrl(activity, Uri.parse(url))

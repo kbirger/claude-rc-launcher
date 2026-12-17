@@ -70,6 +70,7 @@ kotlin {
             implementation(libs.biometric)
             implementation(libs.fragment)
             implementation(libs.browser)
+            implementation(libs.webkit)
             implementation(libs.activity.compose)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.unifiedpush.connector)
