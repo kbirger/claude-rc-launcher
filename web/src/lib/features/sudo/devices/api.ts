@@ -59,8 +59,6 @@ export type DeviceOverview = {
 };
 
 export const listDevices = () => request<DeviceOverview>("GET", "/api/sudo/devices");
-export const addDevice = (body: { name: string; approver?: string; key: DeviceKey }) =>
-  request<DeviceChange>("POST", "/api/sudo/devices", body);
 export const removeDevice = (kid: string) =>
   request<DeviceChange>("DELETE", `/api/sudo/devices/${encodeURIComponent(kid)}`);
 export const denyChange = (id: string) =>
