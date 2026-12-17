@@ -107,9 +107,13 @@ export class OidcLoginFlow {
     return refusalOf(this.cfg, user) ?? { kind: "signedIn", session: this.sessionFor(user) };
   }
 
-  /** The value of a session cookie for `user`. `jkt` ties it to a phone key (an app session). */
-  sessionFor(user: User, jkt?: string): string {
-    return JSON.stringify({ user, exp: this.now() + this.sessionTtlS * 1000, ...(jkt ? { jkt } : {}) });
+  /**
+   * The value of a session cookie for `user`. `jkt` ties it to a phone key (an app session). `ttlS` shortens it, for the
+   * browser tab of an app step.
+   */
+  sessionFor(user: User, options: { jkt?: string; ttlS?: number } = {}): string {
+    const { jkt, ttlS = this.sessionTtlS } = options;
+    return JSON.stringify({ user, exp: this.now() + ttlS * 1000, ...(jkt ? { jkt } : {}) });
   }
 
   /** The address of the hub's login callback. */

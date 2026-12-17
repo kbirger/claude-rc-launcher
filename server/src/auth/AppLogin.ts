@@ -124,7 +124,7 @@ export class AppLogin {
     if (!jkt) return { kind: "refused", message: "invalid key" };
     return {
       kind: "granted",
-      grant: { session: this.flow.sessionFor(ticket.user, jkt), refreshToken: ticket.refreshToken },
+      grant: { session: this.flow.sessionFor(ticket.user, { jkt }), refreshToken: ticket.refreshToken },
     };
   }
 
@@ -139,7 +139,7 @@ export class AppLogin {
     if (refusal) return refusal;
     return {
       kind: "granted",
-      grant: { session: this.flow.sessionFor(tokens.user, jkt), refreshToken: tokens.refreshToken },
+      grant: { session: this.flow.sessionFor(tokens.user, { jkt }), refreshToken: tokens.refreshToken },
     };
   }
 

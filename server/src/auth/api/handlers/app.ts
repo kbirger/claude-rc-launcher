@@ -1,7 +1,8 @@
 import type { Context, Handler } from "hono";
-import { setSignedCookie } from "hono/cookie";
+import { setCookie, setSignedCookie } from "hono/cookie";
 import { serializeSigned } from "hono/utils/cookie";
 import type { AppGrant, RedeemOutcome } from "../../AppLogin";
+import { APP_STEP_COOKIE, STEP_SESSION_TTL_S } from "../../BrowserStep";
 import { isSecure, oidcOf, SESSION_COOKIE } from "../../oidc";
 import type { SavedLoginState } from "../../OidcLoginFlow";
 import type { OidcVariables } from "./oidc";
@@ -73,4 +74,21 @@ export const appRenew: Route = async (context) => {
   const outcome = await renewal(context);
   if (outcome.kind === "refused") return context.json({ error: outcome.message }, 401);
   return context.json(await grantBody(context, outcome.grant));
+};
+
+/** `GET /auth/step?t=`: logs the browser tab of an app step in for a few minutes and opens the step's page. */
+export const appStep: Route = async (context) => {
+  const { oidcCfg: cfg, browserSteps } = context.var;
+  const opened = browserSteps?.open(context.req.query("t") ?? "");
+  if (!opened) return context.json({ error: "invalid or late link" }, 400);
+  context.header("Cache-Control", "no-store");
+  context.header("Referrer-Policy", "no-referrer");
+  const options = { path: "/", sameSite: "Lax", secure: isSecure(cfg), maxAge: STEP_SESSION_TTL_S } as const;
+  await setSignedCookie(context, SESSION_COOKIE, opened.session, oidcOf(cfg).sessionSecret, {
+    ...options,
+    httpOnly: true,
+  });
+  // Not HttpOnly: the web page reads it to send the tab back to the app when its step ends.
+  setCookie(context, APP_STEP_COOKIE, opened.id, options);
+  return context.redirect(opened.path, 302);
 };

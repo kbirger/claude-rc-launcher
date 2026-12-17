@@ -189,7 +189,8 @@ sequenceDiagram
 - The page in the Chrome tab needs a login there, because Chrome's cookies are not the web view's. The app asks
   `POST /cli/api/browser-step {path}` (with its hub session) for a short link (signed, 60 s, bound to that user and
   to that path).
-  The hub swaps it for a browser cookie limited to that path and its API calls.
+  The hub swaps it for a normal browser session of 15 minutes (not limited to the path: the step pages call many API
+  routes) and an `app_step` cookie that marks the tab as a step, then opens the path.
 - The page does the whole step itself. The vault's secret (PRF output) goes from the page to the hub, never to the app.
   At the end the page returns to `io.github.kbirger.clauderc:/step?id=<step>&result=done|failed|cancelled`, which is
   useless to anyone else.

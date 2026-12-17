@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
+import { browserStepApi } from "./auth/api/browserstep";
 import { cliConfigRoute } from "./auth/api/cli";
 import type { CliLogin } from "./auth/api/handlers/cli";
 import { csrf } from "./auth/api/handlers/csrf";
 import { browserMeRoute, cliMeRoute } from "./auth/api/handlers/me";
+import type { BrowserStep } from "./auth/BrowserStep";
 import type { UserAuthStrategy } from "./auth/user";
 import type { Config, HostConfig } from "./config/parse";
 import type { NodeSshPart } from "./dependency-injection/node";
@@ -66,6 +68,8 @@ import { pageGuard } from "./web/api/handlers/pageguard";
  */
 export type CliDeps = CliLogin & {
   auth: MiddlewareHandler;
+  /** The browser-tab steps of the Android app. Set when the hub logs the app in. */
+  browserSteps?: BrowserStep;
   makeClient: (hostConfig: HostConfig) => HostClient;
   enrollment: { hubKeys: string[] };
 };
@@ -284,6 +288,7 @@ function mountCli(app: Hono, cli: CliDeps, { cfg, hostAdmin }: HubAppParts, rout
   if (routes.ssh) cliApi.route("/ssh", routes.ssh);
   if (routes.push) cliApi.route("/push", routes.push);
   cliApi.route("/sudo", routes.sudo);
+  if (cli.browserSteps) cliApi.route("/browser-step", browserStepApi(cli.browserSteps));
   cliApi.all("*", notFound);
   app.route("/cli/api", cliApi);
   app.all("/cli/*", notFound);

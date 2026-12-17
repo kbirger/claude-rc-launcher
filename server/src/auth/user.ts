@@ -2,6 +2,7 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { resolveRole } from "../roles";
 import type { RoleSettings, RoleValue } from "../roles";
 import type { AppSessionAuth } from "./AppSessionAuth";
+import type { BrowserStep } from "./BrowserStep";
 
 export interface User {
   sub: string;
@@ -29,6 +30,8 @@ export interface UserAuthStrategy {
   noLogin?: true;
   /** The sessions of the Android app (OIDC mode), which the CLI API also accepts. */
   appSessions?: AppSessionAuth;
+  /** The browser-tab steps of the Android app (OIDC mode). */
+  browserSteps?: BrowserStep;
 }
 
 const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);

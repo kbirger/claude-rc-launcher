@@ -4,6 +4,7 @@ import { oidcUserAuth } from "../auth/api/oidc";
 import { AppLogin } from "../auth/AppLogin";
 import { AppProof } from "../auth/AppProof";
 import { AppSessionAuth } from "../auth/AppSessionAuth";
+import { BrowserStep } from "../auth/BrowserStep";
 import { cliBearerAuth } from "../auth/cli";
 import { createJwtVerifier, remoteKeys } from "../auth/jwt";
 import { createOidcClient } from "../auth/oidc";
@@ -24,7 +25,8 @@ export function oidcLogin(cfg: Config, oidc: OidcClient, now: () => number = Dat
   const flow = new OidcLoginFlow(cfg, oidc, now);
   const appLogin = new AppLogin(cfg, oidc, flow, now);
   const appSessions = new AppSessionAuth(cfg, new AppProof(now), now);
-  return oidcUserAuth({ cfg, flow, appLogin, appSessions, now });
+  const browserSteps = new BrowserStep(cfg, flow, now);
+  return oidcUserAuth({ cfg, flow, appLogin, appSessions, browserSteps, now });
 }
 
 function proxyJwtLogin(settings: ProxyJwtUserAuth, deps: HubDeps): UserAuthStrategy {
@@ -58,7 +60,7 @@ function trustedNetworkCli(userAuth: UserAuthStrategy, { hubKey, makeClient }: A
 
 function buildCliDeps(userAuth: UserAuthStrategy, authDeps: AuthDeps): CliDeps | undefined {
   if (authDeps.cfg.userAuth?.mode === "trusted-network") return trustedNetworkCli(userAuth, authDeps);
-  return withAppSessions(oidcCli(authDeps), userAuth.appSessions, authDeps);
+  return withAppSessions(oidcCli(authDeps), userAuth, authDeps);
 }
 
 /**
@@ -67,16 +69,17 @@ function buildCliDeps(userAuth: UserAuthStrategy, authDeps: AuthDeps): CliDeps |
  */
 function withAppSessions(
   cli: CliDeps | undefined,
-  appSessions: AppSessionAuth | undefined,
+  { appSessions, browserSteps }: UserAuthStrategy,
   { hubKey, makeClient }: AuthDeps,
 ): CliDeps | undefined {
   if (!appSessions || !hubKey) return cli;
   const appAuth = appSessions.middleware();
-  if (!cli) return { hubLogin: true, auth: appAuth, makeClient, enrollment: { hubKeys: [hubKey.publicKey] } };
+  const steps = browserSteps ? { browserSteps } : {};
+  if (!cli) return { hubLogin: true, auth: appAuth, makeClient, enrollment: { hubKeys: [hubKey.publicKey] }, ...steps };
   const cliAuth = cli.auth;
   const auth: MiddlewareHandler = (context, next) =>
     AppSessionAuth.isAppCall(context) ? appAuth(context, next) : cliAuth(context, next);
-  return { ...cli, auth, ...("issuer" in cli ? { appLogin: true as const } : {}) };
+  return { ...cli, auth, ...steps, ...("issuer" in cli ? { appLogin: true as const } : {}) };
 }
 
 /** `[cli_auth.oidc]`: the CLI sends an ID token of its public client. */
