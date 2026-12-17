@@ -52,7 +52,7 @@ test("an error of the app shows as the problem and ends the busy state", async (
   expect(model.busy).toBe(false);
 });
 
-test("adding this phone as a sudo device keeps the fingerprint to compare and reads the state again", async () => {
+test("adding this phone as a sudo device keeps the change and reads the state again", async () => {
   let pending = false;
   const bridge = fakeBridge({
     phone: () => ({ ok: true, value: { ...JOINED, sudoPending: pending, kid: "d-1" } }),
@@ -79,4 +79,27 @@ test("a refused sudo add shows the app's reason", async () => {
   await model.addSudo();
   expect(model.enrolled).toBeUndefined();
   expect(model.problem).toBe("The hub's fingerprint does not match this phone's key");
+});
+
+test("approving the add of this phone opens authentik's page for the change in a Chrome tab", async () => {
+  let signer = false;
+  const bridge = fakeBridge({
+    phone: () => ({ ok: true, value: { ...JOINED, sudoSigner: signer, sudoPending: !signer, kid: "d-1" } }),
+    browserStep: () => ((signer = true), { ok: true, value: "done" }),
+  });
+  const model = new ThisPhoneModel(new AppShell(bridge.port));
+  await model.load();
+  await model.approveAdd("c 1");
+  expect(bridge.sent.find((message) => message.type === "browserStep")).toMatchObject({ path: "/sudo/open/c%201" });
+  expect(model.status?.sudoSigner).toBe(true);
+  expect(model.problem).toBe("");
+});
+
+test("an approval in Chrome that did not finish says so", async () => {
+  const model = new ThisPhoneModel(
+    new AppShell(fakeBridge({ phone: { ok: true, value: JOINED }, browserStep: { ok: true, value: "failed" } }).port),
+  );
+  await model.load();
+  await model.approveAdd("c1");
+  expect(model.problem).toBe("The app could not finish it.");
 });

@@ -5,21 +5,38 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { resolve } from "$app/paths";
-  import type { AppShell } from "../../shared/appshell";
-  import { ThisPhoneModel } from "./thisphone.svelte";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { authentikApproves, DEVICES_KEY, devicesQuery, pendingAddOf } from "../sudo/devices";
+  import { ThisPhoneModel, type ThisPhoneShell } from "./thisphone.svelte";
 
-  // Inside the app shell, the Phone app page is about this phone: whether it approves SSH requests, its
-  // notifications, and the app's login. The app does each step itself; the page only asks and shows the state.
-  let { shell }: { shell: Pick<AppShell, "phone" | "push" | "join" | "leave" | "logout" | "sudoEnroll"> } = $props();
+  // Inside the app shell, the Phone app page is about this phone: whether it approves SSH requests and sudo commands,
+  // its notifications, and the app's login. The app does each step itself; the page only asks and shows the state.
+  // The add of this phone as a sudo device needs one approval: authentik's page in a Chrome tab, or another phone.
+  let { shell }: { shell: ThisPhoneShell } = $props();
 
   // The bridge client does not change while the page is open.
   // svelte-ignore state_referenced_locally
   const model = new ThisPhoneModel(shell);
   const uid = $props.id();
+  const client = useQueryClient();
+  const sudoPending = $derived(model.status?.sudoPending === true || model.enrolled !== undefined);
+  const devices = createQuery(() => ({ ...devicesQuery(), enabled: sudoPending }));
+  const add = $derived(pendingAddOf(devices.data, model.status?.kid));
+  const byAuthentik = $derived(add !== undefined && authentikApproves(add, devices.data?.nodes));
 
   $effect(() => {
     void model.load();
   });
+
+  async function addSudo() {
+    await model.addSudo();
+    await client.invalidateQueries({ queryKey: DEVICES_KEY });
+  }
+
+  async function approveAdd(changeId: string) {
+    await model.approveAdd(changeId);
+    await client.invalidateQueries({ queryKey: DEVICES_KEY });
+  }
 </script>
 
 <Card.Root data-this-phone>
@@ -47,15 +64,31 @@
         <div class="grid gap-2 text-sm" data-phone-sudo>
           {#if status.sudoSigner}
             <p>This phone approves sudo commands too, with the same key.</p>
-          {:else if status.sudoPending || model.enrolled}
-            <p>
-              Adding this phone as a sudo device waits for approval on the
-              <a class="underline" href={resolve("/access")}>Access requests</a> page, by authentik or a phone that already
-              approves sudo.
-            </p>
-            {#if model.enrolled}
-              <p>Check that the approval shows this fingerprint:</p>
-              <p data-fingerprint class="font-mono text-2xl font-bold tracking-wide">{model.enrolled.fingerprint}</p>
+          {:else if sudoPending}
+            {#if add && byAuthentik}
+              <p data-sudo-step="authentik">
+                One more step: approve this phone with your authentik passkey. It opens in Chrome and comes back here.
+              </p>
+              {#if add.shortFingerprint}
+                <p class="text-muted-foreground">Authentik shows this fingerprint. Approve only if it matches:</p>
+                <p data-fingerprint class="font-mono font-semibold">{add.shortFingerprint}</p>
+              {/if}
+              <div>
+                <Button size="touch" disabled={model.busy} onclick={() => void approveAdd(add.id)}>
+                  Approve with authentik
+                </Button>
+              </div>
+            {:else if add}
+              <p data-sudo-step="phone">
+                One more step: approve this phone on
+                <a class="underline" href={resolve("/access")}>Access requests</a> with a phone that already approves sudo.
+              </p>
+            {:else if devices.isPending}
+              <p class="text-muted-foreground">Loading the approval...</p>
+            {:else}
+              <p class="text-muted-foreground">
+                The add is approved. This phone approves sudo once a node takes it, usually within a minute.
+              </p>
             {/if}
           {:else if status.kid}
             <p>
@@ -63,7 +96,7 @@
               already approves sudo.
             </p>
             <div>
-              <Button variant="outline" size="touch" disabled={model.busy} onclick={model.addSudo}>
+              <Button variant="outline" size="touch" disabled={model.busy} onclick={() => void addSudo()}>
                 Approve sudo with this phone
               </Button>
             </div>

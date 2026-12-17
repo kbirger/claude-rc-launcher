@@ -1,4 +1,5 @@
 import type { AppShell, PhoneStatus, StepResult, SudoEnrolled } from "../../shared/appshell";
+import { sudoOpenPath } from "../sudo";
 
 const KEY_STORE: Record<PhoneStatus["keyStore"], string> = {
   strongbox: "in the phone's StrongBox chip",
@@ -12,15 +13,21 @@ const STEP_TEXT: Record<Exclude<StepResult, "done">, string> = {
   failed: "The app could not finish it.",
 };
 
+/** The shell calls of the This phone page. */
+export type ThisPhoneShell = Pick<
+  AppShell,
+  "phone" | "push" | "join" | "leave" | "logout" | "sudoEnroll" | "browserStep"
+>;
+
 /** The This phone page inside the app shell: the phone's state from the bridge, and the actions that the app runs. */
 export class ThisPhoneModel {
   status = $state.raw<PhoneStatus | undefined>(undefined);
   problem = $state("");
   busy = $state(false);
-  /** The add of this phone as a sudo device that this page began, with the fingerprint to compare. */
+  /** The add of this phone as a sudo device that this page began. */
   enrolled = $state.raw<SudoEnrolled | undefined>(undefined);
 
-  constructor(private readonly shell: Pick<AppShell, "phone" | "push" | "join" | "leave" | "logout" | "sudoEnroll">) {}
+  constructor(private readonly shell: ThisPhoneShell) {}
 
   /** Where the phone keeps its key, as a sentence part. */
   get keyText(): string {
@@ -44,12 +51,15 @@ export class ThisPhoneModel {
   join = () => this.#step(() => this.shell.join());
   leave = () => this.#step(() => this.shell.leave());
 
-  /** Asks the hub to add this phone as a sudo device. The add then waits for an approval on Access requests. */
+  /** Asks the hub to add this phone as a sudo device. The add then waits for one approval. */
   addSudo = () =>
     this.#run(async () => {
       this.enrolled = await this.shell.sudoEnroll();
       this.status = await this.shell.phone();
     });
+
+  /** Approves the add [changeId] of this phone on authentik's page, in a Chrome tab (the web view has no passkeys). */
+  approveAdd = (changeId: string) => this.#step(() => this.shell.browserStep(sudoOpenPath(changeId)));
 
   async logout(): Promise<void> {
     await this.#run(() => this.shell.logout());
