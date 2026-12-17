@@ -18,8 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewFeature
 
 /** A web view of the hub. The screen keeps it composed while the tab is hidden, so its page survives a tab change. */
 @Composable
@@ -61,7 +59,6 @@ private fun hubWebView(
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        allowPasskeys(this)
         CookieManager.getInstance().setAcceptCookie(true)
         webViewClient =
             object : WebViewClient() {
@@ -87,14 +84,3 @@ private fun hubWebView(
             }
         loadUrl(site.hub)
     }
-
-// Passkeys (WebAuthn) of the hub and of the login site. Android allows them only for a site whose
-// /.well-known/assetlinks.json names this app and its signing key. A WebView without the feature keeps passkeys off.
-private fun allowPasskeys(webView: WebView) {
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
-        WebSettingsCompat.setWebAuthenticationSupport(
-            webView.settings,
-            WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP,
-        )
-    }
-}

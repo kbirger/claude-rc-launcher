@@ -58,7 +58,6 @@ import type { createReleaseList } from "./updates/releaselist";
 import type { UpdateHistory } from "./updates/UpdateHistory";
 import type { UpdateLog } from "./updates/UpdateLog";
 import type { UpdateRecord } from "./updates/UpdateRecord";
-import { assetLinks } from "./web/api/handlers/assetlinks";
 import { pageGuard } from "./web/api/handlers/pageguard";
 
 /**
@@ -296,8 +295,6 @@ export function createApp(parts: HubAppParts): Hono {
   const app = new Hono();
   trackStreams(app);
   app.get("/healthz", healthz);
-  // Public, so that Android can let the app use the hub's passkeys. Before the page guard.
-  app.get("/.well-known/assetlinks.json", assetLinks);
   if (userAuth.routes) app.route("/auth", userAuth.routes);
   mountSudoPages(app, parts);
   const routes = hubRoutes(parts);

@@ -194,17 +194,6 @@ describe("auth gate", () => {
     const response = await mk().app.request("/healthz");
     expect(response.status).toBe(200);
   });
-  test("the Android asset links are open and name the app's signing key", async () => {
-    const response = await mk().app.request("/.well-known/assetlinks.json");
-    expect(response.status).toBe(200);
-    const [statement] = (await response.json()) as [{ relation: string[]; target: Record<string, unknown> }];
-    expect(statement.relation).toContain("delegate_permission/common.get_login_creds");
-    expect(statement.target).toMatchObject({
-      namespace: "android_app",
-      package_name: "io.github.kbirger.clauderc",
-      sha256_cert_fingerprints: [expect.stringMatching(/^C9:89:17:89:.*:78:40$/)],
-    });
-  });
   test.each([
     ["GET", "/api/hosts/local/instances"],
     ["POST", "/api/hosts/local/instances"],
