@@ -54,6 +54,7 @@ Trust rules:
 | Browser user | Session cookie, signed by the hub, valid 12 hours. The hub sets it after an OIDC login. Built | Hub |
 | Browser user behind a proxy | Signed JWT in a header from the authentik proxy outpost (`proxy-jwt` mode). Built | Hub |
 | CLI user | `Authorization: Bearer <ID token>` of the public CLI client, on `/cli/api` only. Built | Hub |
+| Phone app | The hub session as `Authorization: Bearer`, plus an `App-Proof` JWT signed by the phone's Keystore key, on `/cli/api`. In its web view, the same session as the cookie. Built | Hub |
 | Hub, toward a node | `Authorization: Hub-Proof <jwt>`, signed with the hub Ed25519 key. Built | Node |
 | Hub, toward a node with no IdP | `Authorization: Bearer <shared secret>`. Built. Weaker, for hand-made nodes and for deployments with no IdP | Node |
 

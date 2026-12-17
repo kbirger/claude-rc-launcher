@@ -567,7 +567,7 @@ Only an `admin` can use this page.
 
 ## Phone app
 
-Open Phone app from Settings in the menu. The page links the latest release, where the Android app is published, and shows the address of the hub as a QR code for the app to scan. The app logs in through the client of the `claude-rc` command. `claude-rc-launcher authentik setup` adds the redirect that it needs. With another identity provider, add the redirect URI that the page shows to that client. After the login, confirm the phone under SSH access, Unlock methods.
+Open Phone app from Settings in the menu. The page links the latest release, where the Android app is published, and shows the address of the hub as a QR code for the app to scan. The app logs in through the hub, with the web login's client, so the identity provider needs no redirect for it. Read [Phone app login](authentication.md#phone-app-login). After the login, confirm the phone under SSH access, Unlock methods.
 
 ## Notifications
 
