@@ -243,6 +243,39 @@
 
 - [ ] **Step 1:** With a test build on aihub and kirhub (the owner's yes first), run the end-to-end list of the spec's Tests section on the owner's phone and record the results in the code PR.
 
+### Task 17: Follow the system theme
+
+Added by the owner on 2026-12-15, after the hand test of the SSH half.
+
+**Files:**
+
+- Create: `AppTheme` in `commonMain` with an `expect` color scheme, the Android `actual`, `values/themes.xml` and `values-night/themes.xml` in `androidApp`
+- Modify: `App.kt`, `CrashReport.kt`, `AndroidManifest.xml`
+
+**Interfaces:**
+
+- Produces: every screen in light or dark colors after the system setting, also the window before Compose draws and the system bar icons. On Android 12 and later the colors come from the wallpaper (dynamic color).
+
+- [ ] **Step 1:** A host test that the scheme for dark and light differ in background lightness.
+- [ ] **Step 2:** Implement. Verify (app). Commit `feat(app): follow the system light or dark theme`.
+
+### Task 18: The dashboard inside the app
+
+Added by the owner on 2026-12-15.
+
+**Files:**
+
+- Create: an `expect` `HubDashboard` composable in `commonMain` and its Android `actual` on a `WebView`
+- Modify: `MainScreen.kt` (a third tab, Dashboard), `ThisPhoneScreen.kt` (the Dashboard button opens the tab)
+
+**Interfaces:**
+
+- Produces: the hub's web UI in a `WebView` tab, which keeps its page and cookies while the app runs; Back goes back in the page first; links to other sites and other schemes open in the browser; an "Open in browser" action for steps that need a passkey.
+- Limit: a `WebView` has no passkeys (WebAuthn needs the hub's Digital Asset Links for this app). The login of the web UI works with a password, and passkey steps of the web (adding a passkey, a passkey unlock) must use the browser.
+
+- [ ] **Step 1:** A host test for the rule of which URLs stay in the tab.
+- [ ] **Step 2:** Implement. Verify (app). Commit `feat(app): the dashboard in a tab`.
+
 ## Order and branches
 
-Tasks 1 to 12 depend only on `main` and can start now. Task 2 should reach a release before any hub accepts a `device` slot (decision 16), so ship it in the next release even if the rest waits. Tasks 13 and 14 wait for phase 3 on `main`. Task 15 and 16 come last.
+Tasks 1 to 12 depend only on `main` and can start now. Task 2 should reach a release before any hub accepts a `device` slot (decision 16), so ship it in the next release even if the rest waits. Tasks 13 and 14 wait for phase 3 on `main`. Task 15 and 16 come last. Tasks 17 and 18 depend only on Task 12 and can go before 13.

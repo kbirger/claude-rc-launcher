@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { registerPasskey, unlockWithAnyPasskey, unlockWithPasskey, UnlockError } from "./prf";
+import { PASSKEY_IN_APP, registerPasskey, unlockWithAnyPasskey, unlockWithPasskey, UnlockError } from "./prf";
+import { fakeBridge } from "../../../../test/fakebridge";
 
 // base64url of the bytes 1..32 and of the bytes 101..132
 const SALT = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
@@ -181,4 +182,14 @@ test("unlockWithAnyPasskey refuses an empty list and a passkey that is not a slo
   const err = await unlockWithAnyPasskey([{ credentialId: "AQ", salt: SALT }]).catch((error) => error);
   expect(err).toBeInstanceOf(UnlockError);
   expect(err.message).toBe("This passkey is not one of the unlock methods of the hub");
+});
+
+test("inside the app shell a passkey step says to use the passphrase or Chrome", async () => {
+  const remove = fakeBridge().install();
+
+  try {
+    await expect(unlockWithPasskey("cred", SALT)).rejects.toThrow(PASSKEY_IN_APP);
+  } finally {
+    remove();
+  }
 });

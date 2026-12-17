@@ -196,8 +196,23 @@ They read files of the helper by their paths.
 | `shared`     | The screens (Compose Multiplatform), the logic, and the interfaces of the platform parts in `commonMain`. |
 | `androidApp` | The Android application: manifest, activity and network security config.                               |
 
-The platform parts (`DeviceKeys`, `PushChannel`, `LoginBrowser`, `SecureStore`) are interfaces in `commonMain`. The
-Android side implements them in `androidMain`, and iOS will add its own.
+The platform parts (`DeviceKeys`, `SessionKey`, `PushChannel`, `LoginBrowser`, `SecureStore`) are interfaces in
+`commonMain`. The Android side implements them in `androidMain`, and iOS will add its own.
+
+The app logs in through the hub (`auth/HubLoginFlow.kt`, spec `2026-12-16-app-shell-design.md`): a Custom Tab opens
+`/auth/app/start`, and the hub sends it back to the app link `io.github.kbirger.clauderc:/login?ticket=...`, which
+`MainActivity` hands to `CustomTabLoginBrowser`. `auth/Session.kt` keeps the hub session and the refresh token, signs
+an `App-Proof` for each call with the session key (a Keystore key without a prompt, apart from the approval keys), and
+renews through `/auth/app/renew` one call at a time.
+
+After login the app is a shell around the hub's web UI (package `shell`). `HubShell` is one full-screen web view that
+loads only the hub's own pages; links to other sites open in the system browser. The web UI owns all navigation, and
+the app has no screens of its own apart from setup, the vault join and "log in again". The page reaches the app through
+the bridge object `ClaudeRcApp` (`WebViewCompat.addWebMessageListener`, given to the hub's origin only).
+`shell/BridgeProtocol.kt` holds the messages, and its web side is `web/src/lib/shared/appshell.ts`; change both
+together. `ShellBridge` checks the origin and the main frame again, and `AppShellActions` answers: it loads each request
+from the hub itself before it shows the approval prompt, and no answer holds a secret or a signature. The web view gets
+the hub session as its `session` cookie (`app/WebCookie.kt`) whenever the page asks for `webSession`.
 
 The app decodes the requests that it signs in `shared` (package `request`), and its tests run against the vectors of
 the Go helper in `elevate/internal/request/testdata/`. The `generateVectors` Gradle task turns those JSON files into
@@ -214,8 +229,11 @@ cd app
 ```
 
 The `Android app` workflow (`.github/workflows/app.yml`) runs both when `app/` or the Go request vectors change, and
-uploads the debug APK. Each CI build signs it with a new debug key, so uninstall the old build before you install a new
-one. From target API 35 the app draws edge to edge: keep screen content inside the safe drawing insets.
+uploads the debug APK. CI signs it with one test key from the repository secrets `APP_DEBUG_KEYSTORE` (the PKCS12
+keystore in base64, key alias `clauderc-debug`) and `APP_DEBUG_KEYSTORE_PASSWORD`, so a new build installs over the last
+one and keeps the phone's keys. Keep that key out of the repository: anyone with it can sign an update that reads the
+app's data. Without the secrets, for example in a fork, each build gets a new debug key, and you must uninstall the old
+build first. From target API 35 the app draws edge to edge: keep screen content inside the safe drawing insets.
 
 ## Run from a checkout
 

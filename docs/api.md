@@ -5,7 +5,7 @@ The web UI and the CLI use this API. Every route under `/api` needs a browser se
 The command-line client uses the same handlers under `/cli/api` with `Authorization: Bearer <ID token>`:
 `GET /cli/api/me`, the host routes below, and the host management routes `POST /cli/api/hosts/probe
 {url, server_name?}`, `POST /cli/api/hosts {id, name?, url, server_name?, fingerprint, force?}` and
-`DELETE /cli/api/hosts/:id`. `GET /cli/config` returns `{issuer, client_id}` and, when a role scope is set, `role_scope`. It needs no token. Both its answers (this one and `{login: "trusted-network"}`) also carry `approver: {api, sshDevice, sudoDevices}`, what the hub offers the phone app: the version of its routes, `device` unlock methods, and device-signed sudo tickets.
+`DELETE /cli/api/hosts/:id`. `GET /cli/config` returns `{issuer, client_id}` and, when a role scope is set, `role_scope`. It needs no token. A hub with no CLI client but with the app login answers `{login: "hub"}`. All its answers (also `{login: "trusted-network"}`) carry `approver: {api, sshDevice, sudoDevices}`, what the hub offers the phone app: the version of its routes, `device` unlock methods, and device-signed sudo tickets. `approver.appLogin: true` means the hub logs the phone app in itself (`GET /auth/app/start`, `POST /auth/app/redeem`, `POST /auth/app/renew`, and `POST /cli/api/browser-step` for passkey steps in a browser tab). Read [Phone app login](authentication.md#phone-app-login).
 
 `GET /instances`, `POST /instances {path, name?, user?, addTrust?}` (201), `DELETE /instances/:id`,
 `GET /instances/:id/logs`, `GET /users`, `GET /fs?path=&user=`,

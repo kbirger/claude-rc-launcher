@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's mark (web/static/favicon.svg) without its tile, in the middle 66 dp of the 108 dp adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.13"
+        android:scaleY="0.13"
+        android:translateX="20.7"
+        android:translateY="20.7">
+        <path android:fillColor="#FFFFFF" android:pathData="M187.4,137.0h95.2a47.6,47.6 0,0 1,47.6,47.6v108.8a47.6,47.6 0,0 1,-47.6,47.6h-95.2a47.6,47.6 0,0 1,-47.6,-47.6v-108.8a47.6,47.6 0,0 1,47.6,-47.6zM116.0,198.2h40.8a10.2,10.2 0,0 1,10.2,10.2v61.2a10.2,10.2 0,0 1,-10.2,10.2h-40.8a10.2,10.2 0,0 1,-10.2,-10.2v-61.2a10.2,10.2 0,0 1,10.2,-10.2zM313.2,198.2h40.8a10.2,10.2 0,0 1,10.2,10.2v61.2a10.2,10.2 0,0 1,-10.2,10.2h-40.8a10.2,10.2 0,0 1,-10.2,-10.2v-61.2a10.2,10.2 0,0 1,10.2,-10.2z" />
+        <path
+            android:pathData="M184,332.5V366.5M235,337.6V375M286,332.5V366.5"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="34" />
+        <path
+            android:pathData="M389,171A100,170 0,0 1,389,341M428,149A215,215 0,0 1,428,363"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="20" />
+    </group>
+</vector>

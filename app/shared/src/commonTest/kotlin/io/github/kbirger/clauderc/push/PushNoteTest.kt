@@ -2,10 +2,9 @@ package io.github.kbirger.clauderc.push
 
 import io.github.kbirger.clauderc.api.HubClient
 import io.github.kbirger.clauderc.api.HubLogin
-import io.github.kbirger.clauderc.auth.Session
-import io.github.kbirger.clauderc.platform.LoginBrowser
-import io.github.kbirger.clauderc.platform.LoginSettings
-import io.github.kbirger.clauderc.platform.LoginTokens
+import io.github.kbirger.clauderc.auth.TestTools
+import io.github.kbirger.clauderc.auth.UNUSED_ENGINE
+import io.github.kbirger.clauderc.auth.testSession
 import io.github.kbirger.clauderc.platform.PushEvent
 import io.github.kbirger.clauderc.platform.SecureStore
 import io.ktor.client.engine.mock.MockEngine
@@ -20,15 +19,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-private object NoLogin : LoginBrowser {
-    override suspend fun login(settings: LoginSettings): LoginTokens = error("no login in this test")
-
-    override suspend fun refresh(
-        settings: LoginSettings,
-        refreshToken: String,
-    ): LoginTokens = error("no refresh in this test")
-}
-
 private object NoStore : SecureStore {
     override suspend fun read(name: String): String? = null
 
@@ -42,7 +32,7 @@ private object NoStore : SecureStore {
 
 private fun recordingClient(seen: MutableList<HttpRequestData>): HubClient =
     HubClient(
-        Session("https://rc.example.com", HubLogin.TrustedNetwork, NoLogin, NoStore),
+        testSession(UNUSED_ENGINE, HubLogin.TrustedNetwork, TestTools(NoStore)),
         MockEngine { request ->
             seen += request
             respond("""{"key":"BKey"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))

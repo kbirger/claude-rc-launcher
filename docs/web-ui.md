@@ -590,7 +590,17 @@ A change needs an approval. While one waits, the page says so and links to Acces
 
 ## Phone app
 
-Open Phone app from Settings in the menu. The page links the latest release, where the Android app is published, and shows the address of the hub as a QR code for the app to scan. The app logs in through the client of the `claude-rc` command. `claude-rc-launcher authentik setup` adds the redirect that it needs. With another identity provider, add the redirect URI that the page shows to that client. After the login, confirm the phone under SSH access, Unlock methods.
+Open Phone app from Settings in the menu. The page links the latest release, where the Android app is published, and shows the address of the hub as a QR code for the app to scan. The app logs in through the hub, with the web login's client, so the identity provider needs no redirect for it. Read [Phone app login](authentication.md#phone-app-login). After the login, confirm the phone under SSH access, Unlock methods.
+
+### Inside the phone app
+
+The Android app shows this web UI in a full-screen web view. The web UI finds the app by a bridge object that the app gives only to the hub's own pages, never by the user agent. With no bridge it works exactly as in a browser. Inside the app:
+
+- The Phone app page is This phone: whether the phone approves SSH requests, where its key lives, its notifications switch, Join, Leave, and Log out of the app. The account menu has no Log out.
+- Access requests shows Approve with this phone on a pending SSH request when the phone has joined the vault. The app loads the request itself, shows its own prompt, and signs after the screen lock. Other way opens the usual approval sheet. A notification link goes straight to the phone's prompt.
+- Notifications points to This phone, because the app does not use web push.
+- Passkeys do not work in the web view. SSH access shows Open in Chrome, which opens the same page in a Chrome tab, logged in for 15 minutes. That tab shows a bar with Back to the app. The passphrase still works inside the app.
+- When a call gets 401, the web UI asks the app for a fresh session and tries the call once more. The event streams reopen after each fresh session.
 
 ## Notifications
 

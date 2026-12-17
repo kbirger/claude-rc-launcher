@@ -1,12 +1,11 @@
 package io.github.kbirger.clauderc.api
 
 import io.github.kbirger.clauderc.auth.LoginNeeded
-import io.github.kbirger.clauderc.auth.RefreshRefused
-import io.github.kbirger.clauderc.auth.Session
-import io.github.kbirger.clauderc.platform.LoginBrowser
-import io.github.kbirger.clauderc.platform.LoginSettings
-import io.github.kbirger.clauderc.platform.LoginTokens
-import io.github.kbirger.clauderc.platform.SecureStore
+import io.github.kbirger.clauderc.auth.MemoryStore
+import io.github.kbirger.clauderc.auth.TEST_HUB
+import io.github.kbirger.clauderc.auth.TestTools
+import io.github.kbirger.clauderc.auth.storedGrantOf
+import io.github.kbirger.clauderc.auth.testSession
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -15,52 +14,22 @@ import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-
-private const val HUB = "https://rc.example.com"
-private val OIDC = HubLogin.Oidc(LoginSettings("https://id.example.com", "cli", null))
-
-private class MemoryStore(
-    vararg entries: Pair<String, String>,
-) : SecureStore {
-    val values = mutableMapOf(*entries)
-
-    override suspend fun read(name: String): String? = values[name]
-
-    override suspend fun write(
-        name: String,
-        value: String,
-    ) {
-        values[name] = value
-    }
-
-    override suspend fun delete(name: String) {
-        values.remove(name)
-    }
-}
-
-private class FakeBrowser(
-    private val refreshed: () -> LoginTokens,
-) : LoginBrowser {
-    var refreshes = 0
-
-    override suspend fun login(settings: LoginSettings): LoginTokens = LoginTokens("fresh", "refresh-2")
-
-    override suspend fun refresh(
-        settings: LoginSettings,
-        refreshToken: String,
-    ): LoginTokens {
-        refreshes++
-        return refreshed()
-    }
-}
+import kotlin.test.assertTrue
 
 private val JSON_HEADERS = headersOf(HttpHeaders.ContentType, "application/json")
+private const val RENEW = "/auth/app/renew"
+private const val NEW_GRANT =
+    """{"cookie":{"name":"session","value":"new","secure":true,"maxAge":43200},"refreshToken":"refresh-2"}"""
 
 private fun MockRequestHandleScope.json(
     text: String,
@@ -68,32 +37,36 @@ private fun MockRequestHandleScope.json(
 ): HttpResponseData = respond(text, status, JSON_HEADERS)
 
 private class Hub(
-    login: HubLogin = OIDC,
-    val store: MemoryStore = MemoryStore("idToken" to "old", "refreshToken" to "refresh-1"),
-    refreshed: () -> LoginTokens = { LoginTokens("new", null) },
+    login: HubLogin = HubLogin.Hub,
+    val store: MemoryStore = MemoryStore("appGrant" to storedGrantOf("old")),
+    renewal: MockRequestHandleScope.() -> HttpResponseData = { json(NEW_GRANT) },
     answer: MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
 ) {
     val seen = mutableListOf<HttpRequestData>()
-    val browser = FakeBrowser(refreshed)
-    val client =
-        HubClient(
-            Session(HUB, login, browser, store),
-            MockEngine { request ->
-                seen += request
-                answer(request)
-            },
-        )
+    val renewals get() = seen.count { it.url.encodedPath == RENEW }
+    val engine =
+        MockEngine { request ->
+            seen += request
+            if (request.url.encodedPath == RENEW) renewal() else answer(request)
+        }
+    val client = HubClient(testSession(engine, login, TestTools(store)), engine)
 }
+
+private fun bearerIs(
+    request: HttpRequestData,
+    value: String,
+) = request.headers[HttpHeaders.Authorization] == "Bearer $value"
 
 class HubClientTest {
     @Test
-    fun aCallSendsTheTokenAndNoOrigin() =
+    fun aCallSendsTheSessionAProofAndNoOrigin() =
         runTest {
             val hub = Hub { json("""{"ok":true}""") }
             hub.client.get("/ssh/unlock")
             val request = hub.seen.single()
-            assertEquals("$HUB/cli/api/ssh/unlock", request.url.toString())
+            assertEquals("$TEST_HUB/cli/api/ssh/unlock", request.url.toString())
             assertEquals("Bearer old", request.headers[HttpHeaders.Authorization])
+            assertNotNull(request.headers["App-Proof"])
             assertNull(request.headers[HttpHeaders.Origin])
         }
 
@@ -110,26 +83,40 @@ class HubClientTest {
         }
 
     @Test
-    fun a401RenewsTheLoginOnceAndSendsTheCallAgain() =
+    fun a401RenewsThroughTheHubOnceAndSendsTheCallAgain() =
         runTest {
             val hub =
                 Hub { request ->
-                    if (request.headers[HttpHeaders.Authorization] ==
-                        "Bearer new"
-                    ) {
-                        json("{}")
-                    } else {
-                        json("{}", HttpStatusCode.Unauthorized)
-                    }
+                    if (bearerIs(request, "new")) json("{}") else json("{}", HttpStatusCode.Unauthorized)
                 }
             hub.client.get("/ssh/unlock")
-            assertEquals(1, hub.browser.refreshes)
-            assertEquals(listOf("Bearer old", "Bearer new"), hub.seen.map { it.headers[HttpHeaders.Authorization] })
+            assertEquals(1, hub.renewals)
+            val renewal = hub.seen.single { it.url.encodedPath == RENEW }
+            assertTrue(bearerIs(renewal, "old"), "the renewal carries the last session")
+            assertNotNull(renewal.headers["App-Proof"])
+            assertEquals("""{"refreshToken":"refresh-1"}""", (renewal.body as TextContent).text)
             assertEquals(
-                "refresh-1",
-                hub.store.values["refreshToken"],
-                "a refresh without a new refresh token keeps the old",
+                listOf("old", "old", "new"),
+                hub.seen.map {
+                    it.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")
+                },
             )
+            assertTrue(
+                hub.store.values
+                    .getValue("appGrant")
+                    .contains("refresh-2"),
+            )
+        }
+
+    @Test
+    fun callsThatGet401DuringARenewalWaitForIt() =
+        runTest {
+            val hub =
+                Hub { request ->
+                    if (bearerIs(request, "new")) json("{}") else json("{}", HttpStatusCode.Unauthorized)
+                }
+            listOf(async { hub.client.get("/a") }, async { hub.client.get("/b") }).awaitAll()
+            assertEquals(1, hub.renewals)
         }
 
     @Test
@@ -137,24 +124,35 @@ class HubClientTest {
         runTest {
             val hub = Hub { json("{}", HttpStatusCode.Unauthorized) }
             assertFailsWith<LoginNeeded> { hub.client.get("/ssh/unlock") }
-            assertEquals(2, hub.seen.size)
+            assertEquals(1, hub.renewals)
         }
 
     @Test
-    fun aRefusedRefreshTokenLogsOut() =
+    fun aRefusedRenewalDropsTheLogin() =
         runTest {
             val hub =
-                Hub(refreshed = { throw RefreshRefused("invalid_grant") }) { json("{}", HttpStatusCode.Unauthorized) }
+                Hub(renewal = {
+                    json("""{"error":"invalid_grant"}""", HttpStatusCode.Unauthorized)
+                }) { json("{}", HttpStatusCode.Unauthorized) }
             assertFailsWith<LoginNeeded> { hub.client.get("/ssh/unlock") }
             assertEquals(emptyMap(), hub.store.values)
         }
 
     @Test
-    fun aTrustedNetworkHubGetsNoToken() =
+    fun noStoredLoginMeansLogInAgain() =
+        runTest {
+            val hub = Hub(store = MemoryStore()) { json("{}") }
+            assertFailsWith<LoginNeeded> { hub.client.get("/ssh/unlock") }
+            assertEquals(0, hub.seen.size)
+        }
+
+    @Test
+    fun aTrustedNetworkHubGetsNoSession() =
         runTest {
             val hub = Hub(login = HubLogin.TrustedNetwork, store = MemoryStore()) { json("{}") }
             hub.client.get("/ssh/unlock")
             assertNull(hub.seen.single().headers[HttpHeaders.Authorization])
+            assertNull(hub.seen.single().headers["App-Proof"])
         }
 
     @Test
@@ -163,7 +161,7 @@ class HubClientTest {
             val hub =
                 Hub(login = HubLogin.TrustedNetwork, store = MemoryStore()) { json("{}", HttpStatusCode.Unauthorized) }
             assertFailsWith<LoginNeeded> { hub.client.get("/ssh/unlock") }
-            assertEquals(0, hub.browser.refreshes)
+            assertEquals(0, hub.renewals)
         }
 
     @Test

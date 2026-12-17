@@ -38,8 +38,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Check
         run: ./gradlew --no-daemon check
+      # Test builds are signed with one key from the repository's secrets, so a new build installs over the last one
+      # and keeps the phone's keys. Without the secrets (a fork), Gradle signs with a new debug key.
       - name: Debug APK
-        run: ./gradlew --no-daemon assembleDebug
+        env:
+          APP_DEBUG_KEYSTORE: ${{ secrets.APP_DEBUG_KEYSTORE }}
+          APP_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.APP_DEBUG_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$APP_DEBUG_KEYSTORE" ]; then
+            printf '%s' "$APP_DEBUG_KEYSTORE" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+            export APP_DEBUG_KEYSTORE_FILE="$RUNNER_TEMP/debug.keystore"
+          fi
+          ./gradlew --no-daemon assembleDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: app-debug-apk

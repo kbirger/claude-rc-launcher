@@ -1,5 +1,6 @@
 package io.github.kbirger.clauderc
 
+import io.github.kbirger.clauderc.auth.LoginNeeded
 import io.github.kbirger.clauderc.screens.PhoneCheck
 import io.github.kbirger.clauderc.screens.checkPhone
 import io.github.kbirger.clauderc.settings.HubSettings
@@ -12,27 +13,28 @@ sealed interface Place {
 
     data object Connect : Place
 
-    data class Setup(
-        val settings: HubSettings,
-        val slotGone: Boolean = false,
-    ) : Place
-
     data class KeysGone(
         val settings: HubSettings,
     ) : Place
 
-    data class Main(
+    /** The hub's web UI, full screen, with the bridge. */
+    data class Shell(
         val settings: HubSettings,
     ) : Place
 
     data class Failed(
         val message: String,
     ) : Place
+
+    /** The saved login ended and could not be renewed. */
+    data class LoginNeeded(
+        val settings: HubSettings,
+    ) : Place
 }
 
 /**
- * Where the app starts: Connect before a hub is saved; otherwise the start check of decision 14 picks Setup, "keys
- * gone" or the main screens. Push registers at each start, so a new endpoint reaches the hub.
+ * Where the app starts: Connect before a hub is saved; otherwise "keys gone" or the shell. A slot that the vault lost
+ * is forgotten, so the web UI offers to join again. Push registers at each start, so a new endpoint reaches the hub.
  */
 suspend fun startPlace(
     deps: AppDeps,
@@ -42,7 +44,9 @@ suspend fun startPlace(
     val client = deps.clientFor(settings)
     return try {
         runCatching { deps.startPush(client) }
-        placeAfter(checkPhone(client, deps.keys, deps.phone), settings)
+        placeAfter(checkPhone(client, deps.keys, deps.phone), deps, settings)
+    } catch (ignoredEnded: LoginNeeded) {
+        Place.LoginNeeded(settings)
     } catch (failure: IllegalStateException) {
         Place.Failed(failure.message.orEmpty())
     } catch (offline: IOException) {
@@ -50,25 +54,27 @@ suspend fun startPlace(
     }
 }
 
-private fun placeAfter(
+private suspend fun placeAfter(
     check: PhoneCheck,
+    deps: AppDeps,
     settings: HubSettings,
-): Place =
-    when (check) {
-        PhoneCheck.NotJoined -> Place.Setup(settings)
-        PhoneCheck.SlotGone -> Place.Setup(settings, slotGone = true)
-        PhoneCheck.KeysGone -> Place.KeysGone(settings)
-        PhoneCheck.Ok -> Place.Main(settings)
+): Place {
+    if (check == PhoneCheck.SlotGone) {
+        deps.phone.forgetSlot()
     }
+    return if (check == PhoneCheck.KeysGone) Place.KeysGone(settings) else Place.Shell(settings)
+}
 
-/** After "keys gone": deletes what is left of the keys and the slot, and goes to Setup. */
+/**
+ * After "keys gone": deletes what is left of the keys and the slot, and opens the shell, where the owner joins again.
+ */
 suspend fun forgetKeys(
     deps: AppDeps,
     settings: HubSettings,
 ): Place {
     deps.keys.remove()
     deps.phone.forgetSlot()
-    return Place.Setup(settings)
+    return Place.Shell(settings)
 }
 
 /** The text of a failure that no step expected, shown in place of a crash so the owner can report it. */

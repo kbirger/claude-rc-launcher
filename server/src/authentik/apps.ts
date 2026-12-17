@@ -17,9 +17,6 @@ export interface AppsResult {
 /** The CLI listens on the loopback address with a port that changes at every login. */
 export const CLI_REDIRECT = String.raw`^http://127\.0\.0\.1:\d+/callback$`;
 
-/** The phone app logs in through the CLI provider, with a private-use redirect of its application id (RFC 8252). */
-export const APP_REDIRECT = "io.github.kbirger.clauderc:/oauth";
-
 export async function scopeMappingPk(ctx: Ctx, name: string): Promise<string | undefined> {
   const managed = `goauthentik.io/providers/oauth2/scope-${name}`;
 
@@ -134,7 +131,8 @@ export async function ensureApplications(
       name: settings.webApp.provider,
       kind: "web",
       redirects: [{ matching_mode: "strict", url: `${publicUrl}/auth/callback` }],
-      mappings: await providerMappings(ctx, [], roleMappingPk),
+      // The phone app logs in through the hub with this provider, and keeps a refresh token (spec 2026-12-16).
+      mappings: await providerMappings(ctx, ["offline_access"], roleMappingPk),
     },
     refs,
   ).ensure();
@@ -143,10 +141,7 @@ export async function ensureApplications(
     {
       name: settings.cliApp.provider,
       kind: "cli",
-      redirects: [
-        { matching_mode: "regex", url: CLI_REDIRECT },
-        { matching_mode: "strict", url: APP_REDIRECT },
-      ],
+      redirects: [{ matching_mode: "regex", url: CLI_REDIRECT }],
       mappings: await providerMappings(ctx, ["offline_access"], roleMappingPk),
     },
     refs,

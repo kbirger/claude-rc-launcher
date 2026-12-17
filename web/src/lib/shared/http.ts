@@ -16,9 +16,13 @@ function requestInit(method: string, body: unknown): RequestInit {
   return { method, headers: method === "GET" ? {} : { "Content-Type": "application/json" } };
 }
 
+import { appShell } from "./appshell";
+
 // "/" starts login in oidc mode (redirect to /auth/login) and hands over to the proxy in proxy-jwt mode,
 // where /auth/login does not exist.
+// Inside the app shell the app owns the login: it shows its own "log in again" screen when it cannot renew.
 function signInAgain() {
+  if (appShell()) return;
   const loc: Location | undefined = globalThis.location;
   if (loc) loc.href = "/";
 }
@@ -42,13 +46,28 @@ async function apiErrorOf(res: Response): Promise<ApiError> {
   return new ApiError(res.status, typeof parsed.error === "string" ? parsed.error : fallback, parsed);
 }
 
+/** The answer of one call. Inside the app shell, a 401 asks the app for a fresh session and the call runs once more. */
+async function answerOf(url: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(url, init);
+  const shell = res.status === 401 ? appShell() : undefined;
+  if (!shell) return res;
+
+  try {
+    await shell.renewSession();
+  } catch {
+    return res;
+  }
+
+  return fetch(url, init);
+}
+
 export async function request<Value>(
   method: string,
   url: string,
   body?: unknown,
   onResponse?: (res: Response) => void,
 ): Promise<Value> {
-  const res = await fetch(url, requestInit(method, body));
+  const res = await answerOf(url, requestInit(method, body));
   if (res.status === 401) signInAgain();
   if (!res.ok) throw await apiErrorOf(res);
   onResponse?.(res);

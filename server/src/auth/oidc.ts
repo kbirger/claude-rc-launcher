@@ -10,9 +10,30 @@ import type { User } from "./user";
 
 export type { User };
 
+/** A login that the app keeps: the user and the provider's refresh token. */
+export interface AppTokens {
+  user: User;
+  refreshToken: string;
+}
+
 export interface OidcClient {
-  authorizationUrl(options: { redirectUri: string; state: string; codeVerifier: string }): Promise<string>;
+  /** `offline` asks for a refresh token too (`offline_access`), for a login of the app only. */
+  authorizationUrl(options: {
+    redirectUri: string;
+    state: string;
+    codeVerifier: string;
+    offline?: boolean;
+  }): Promise<string>;
   exchange(options: { redirectUri: string; callbackUrl: URL; state: string; codeVerifier: string }): Promise<User>;
+  /** Like `exchange`, and keeps the refresh token for the app. Throws when the provider gave none. */
+  exchangeForApp?(options: {
+    redirectUri: string;
+    callbackUrl: URL;
+    state: string;
+    codeVerifier: string;
+  }): Promise<AppTokens>;
+  /** Renews an app login with its refresh token. The provider gives a new refresh token. */
+  refresh?(refreshToken: string): Promise<AppTokens>;
   /** URL that ends the identity provider session. Throws if the provider has no end-session endpoint. */
   endSessionUrl?(options: { postLogoutRedirectUri: string }): Promise<string>;
 }
@@ -25,8 +46,10 @@ export function oidcOf(cfg: Config): OidcUserAuth {
 export const SESSION_COOKIE = "session";
 
 /** The scope that the hub asks the identity provider for. */
-export const scopeFor = (roles: RoleSettings): string =>
-  ["openid", "email", "profile", ...(roles.scope ? [roles.scope] : [])].join(" ");
+export const scopeFor = (roles: RoleSettings, offline = false): string =>
+  ["openid", "email", "profile", ...(roles.scope ? [roles.scope] : []), ...(offline ? ["offline_access"] : [])].join(
+    " ",
+  );
 
 export const isSecure = (cfg: Config) => cfg.publicUrl.startsWith("https:");
 
@@ -58,11 +81,11 @@ export function createOidcClient(cfg: Config): OidcClient {
   };
 
   return {
-    async authorizationUrl({ redirectUri, state, codeVerifier }) {
+    async authorizationUrl({ redirectUri, state, codeVerifier, offline }) {
       const config = await getConfig();
       const url = client.buildAuthorizationUrl(config, {
         redirect_uri: redirectUri,
-        scope: scopeFor(rolesFrom(oidcOf(cfg))),
+        scope: scopeFor(rolesFrom(oidcOf(cfg)), offline),
         state,
         code_challenge: await client.calculatePKCECodeChallenge(codeVerifier),
         code_challenge_method: "S256",
@@ -75,18 +98,41 @@ export function createOidcClient(cfg: Config): OidcClient {
         expectedState: state,
         pkceCodeVerifier: codeVerifier,
       });
-      const claims = tokens.claims();
-      if (!claims || typeof claims.sub !== "string" || !claims.sub) throw new Error("ID token missing sub");
-      const user = userFromClaims(claims, rolesFrom(oidcOf(cfg)));
-      if (!user) throw new Error("ID token missing sub");
-
-      return user;
+      return userOfTokens(tokens, cfg);
+    },
+    async exchangeForApp({ callbackUrl, state, codeVerifier }) {
+      const config = await getConfig();
+      const tokens = await client.authorizationCodeGrant(config, callbackUrl, {
+        expectedState: state,
+        pkceCodeVerifier: codeVerifier,
+      });
+      return appTokensOf(tokens, cfg);
+    },
+    async refresh(refreshToken) {
+      const config = await getConfig();
+      return appTokensOf(await client.refreshTokenGrant(config, refreshToken), cfg);
     },
     async endSessionUrl({ postLogoutRedirectUri }) {
       const config = await getConfig();
       return client.buildEndSessionUrl(config, { post_logout_redirect_uri: postLogoutRedirectUri }).href;
     },
   };
+}
+
+/** What both grants answer, as far as the hub reads it. */
+type GrantTokens = Pick<client.TokenEndpointResponse & client.TokenEndpointResponseHelpers, "claims" | "refresh_token">;
+
+function userOfTokens(tokens: GrantTokens, cfg: Config): User {
+  const claims = tokens.claims();
+  if (!claims || typeof claims.sub !== "string" || !claims.sub) throw new Error("ID token missing sub");
+  const user = userFromClaims(claims, rolesFrom(oidcOf(cfg)));
+  if (!user) throw new Error("ID token missing sub");
+  return user;
+}
+
+function appTokensOf(tokens: GrantTokens, cfg: Config): AppTokens {
+  if (!tokens.refresh_token) throw new Error("the identity provider gave no refresh token (allow offline_access)");
+  return { user: userOfTokens(tokens, cfg), refreshToken: tokens.refresh_token };
 }
 
 export function requireUser(cfg: Config, now: () => number = Date.now): MiddlewareHandler {
@@ -129,15 +175,35 @@ async function readSession(
 ): Promise<User | null> {
   const raw = await getSignedCookie(context, oidcOf(cfg).sessionSecret, SESSION_COOKIE);
   if (!raw) return null;
+  return parseSessionValue(raw, now)?.user ?? null;
+}
 
+/** A session read from its signed value. `jkt` is set for a session of the app (tied to a phone key). */
+export interface SessionValue {
+  user: User;
+  exp: number;
+  jkt?: string;
+}
+
+/**
+ * Reads the JSON of a session whose signature was checked. Undefined when it is damaged, or when it has ended and
+ * `allowEnded` is not set (a renewal of the app may read an ended session to learn its phone key).
+ */
+export function parseSessionValue(raw: string, now: () => number, allowEnded = false): SessionValue | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!isObject(parsed) || typeof parsed.exp !== "number" || parsed.exp <= now()) return null;
-    return userFromSessionCookie(parsed.user);
+    if (!isObject(parsed) || !inTime(parsed.exp, now, allowEnded)) return undefined;
+    const user = userFromSessionCookie(parsed.user);
+    if (!user) return undefined;
+    return { user, exp: parsed.exp as number, ...(typeof parsed.jkt === "string" ? { jkt: parsed.jkt } : {}) };
   } catch {
-    return null;
+    return undefined;
   }
 }
+
+/** True for an end time that has not passed, or for any end time when `allowEnded` is set. */
+const inTime = (exp: unknown, now: () => number, allowEnded: boolean): boolean =>
+  typeof exp === "number" && (allowEnded || exp > now());
 
 /** Rebuilds the user from the session cookie, keeping only the fields that have the right type. */
 function userFromSessionCookie(user: unknown): User | null {

@@ -6,7 +6,7 @@
   can allow clear text only for domains named here at build time, not for the address that the owner types, so the
   config allows it and the app enforces the rule itself: it talks only to the hub address that the owner typed, and
   uses an http address only after the owner read the warning (PlainHttp in connect/HubAddress.kt). The login runs in a
-  Custom Tab, and AppAuth refuses an identity provider that is not https.
+  Custom Tab, through the hub.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">

@@ -21,7 +21,7 @@ function show(hubUrl: string) {
   flushSync();
 }
 
-test("the card links the latest release, shows the hub address as a QR code, and names the redirect", () => {
+test("the card links the latest release, shows the hub address as a QR code, and says the login needs no change", () => {
   show(HUB);
   const link = [...document.querySelectorAll("a")].find((item) => item.textContent?.trim() === "Download the app");
   expect(link?.getAttribute("href")).toBe("https://github.com/kbirger/claude-rc-launcher/releases/latest");
@@ -30,7 +30,7 @@ test("the card links the latest release, shows the hub address as a QR code, and
   expect(svg?.getAttribute("aria-label")).toBe(`QR code of ${HUB}`);
   expect(svg?.querySelector("path")?.getAttribute("d")).toBe(qrPath(HUB).path);
   expect(document.querySelector("figcaption")?.textContent).toBe(HUB);
-  expect(document.querySelector("[data-app-redirect]")?.textContent).toBe("io.github.kbirger.clauderc:/oauth");
+  expect(document.querySelector("[data-app-redirect]")).toBeNull();
 });
 
 test("the QR path has one square for each dark module of the code", () => {

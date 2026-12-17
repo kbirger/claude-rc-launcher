@@ -3,11 +3,14 @@
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { resolve } from "$app/paths";
-  import { createQuery } from "@tanstack/svelte-query";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
+  import { appShell } from "../../shared/appshell";
   import { ApproveSheet, GrantList, grantsQuery, statusQuery, type Grant } from "../ssh";
   import { SudoRequestList, type SudoResult } from "../sudo";
   import { PendingChanges } from "../sudo/devices";
   import { pendingGrant } from "./link";
+  import { PhoneApprover } from "./phoneapprove.svelte";
 
   // The requests that wait for the owner: sudo (admin only) and SSH, with the active SSH grants. A sudo request needs no
   // SSH setup. The approval sheet is outside the status branches, so that a failed refetch cannot unmount it.
@@ -32,12 +35,31 @@
   const grants = createQuery(() => ({ ...grantsQuery(), enabled: grantId !== undefined }));
   // The grant as it was when the owner opened its approval.
   let approving = $state.raw<Grant | null>(null);
+  // Inside the app shell, a phone that has joined the vault approves with its own key.
+  const phone = new PhoneApprover(appShell(), useQueryClient());
 
-  // A tap on a notification opens the approval of its request once the list has it. A request that is no longer
-  // pending opens nothing: the list shows how it ended.
   $effect(() => {
-    if (grantId === undefined || !grants.data || !status.data?.setUp) return;
-    approving = pendingGrant(grants.data, grantId) ?? approving;
+    void phone.load();
+  });
+
+  // The link that was read already: a link opens its approval once.
+  let linkRead: string | undefined;
+
+  // A tap on a notification opens the approval of its request once the list has it: on the phone's own prompt when it
+  // can approve, else in the sheet. A request that is no longer pending opens nothing: the list shows how it ended.
+  // The link to act on now: once the list, the setup and the phone's state are known, and only once per link.
+  const linkToRead = (): { id: string; list: Grant[] } | undefined => {
+    const ready = grants.data && status.data?.setUp && phone.loaded;
+    return ready && grantId !== undefined && grantId !== linkRead ? { id: grantId, list: grants.data! } : undefined;
+  };
+
+  $effect(() => {
+    const link = linkToRead();
+    if (!link) return;
+    linkRead = link.id;
+    const pending = pendingGrant(link.list, link.id);
+    if (pending && phone.ready) untrack(() => void phone.approve(pending.id));
+    else approving = pending ?? approving;
     ongrantread?.();
   });
 </script>
@@ -66,7 +88,16 @@
   <RowsSkeleton label="Loading requests..." />
 {:else if status.data?.setUp}
   <h3 class="font-heading mb-2 font-bold">SSH requests</h3>
-  <GrantList onapprove={(grant) => (approving = grant)} />
+  {#if phone.problem}
+    <Alert.Root class="mb-3" variant="destructive" role="alert">
+      <Alert.Description>{phone.problem}</Alert.Description>
+    </Alert.Root>
+  {/if}
+  <GrantList
+    onapprove={(grant) => (approving = grant)}
+    onapprovephone={phone.ready ? (grant) => void phone.approve(grant.id) : undefined}
+    phonebusy={phone.busy}
+  />
 {:else if status.data}
   <p class="text-sm text-muted-foreground">SSH access is not set up.</p>
   <Button variant="outline" size="touch" class="mt-2" href={resolve("/settings/ssh")}>Set up SSH access</Button>

@@ -96,6 +96,25 @@ class SshSetupModelTest {
         }
 
     @Test
+    fun aPollWithoutNetworkKeepsWaiting() =
+        runTest {
+            val fake = hub(dispatcher = StandardTestDispatcher(testScheduler))
+            val store = MapStore()
+            val model = SshSetupModel(fake.client, FakeKeys(), PhoneRecord(store))
+            val job = launch { model.join("Pixel", PROMPT) }
+            runCurrent()
+            fake.offline = true
+            advanceTimeBy(POLL_MILLIS + 1)
+            assertEquals(SetupState.Waiting("123456", "s-phone"), model.state.value, "a failed poll only waits longer")
+            fake.offline = false
+            fake.answers["/ssh/unlock"] = OK to JOINED
+            advanceTimeBy(POLL_MILLIS + 1)
+            job.join()
+            assertEquals(SetupState.Joined, model.state.value)
+            assertEquals("s-phone", PhoneRecord(store).slotId())
+        }
+
+    @Test
     fun theWaitEndsWhenThePhoneIsNoLongerPending() =
         runTest {
             val model = SshSetupModel(hub(unlock = NOBODY_WAITS).client, FakeKeys(made = true), PhoneRecord(MapStore()))

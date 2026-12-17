@@ -1,0 +1,53 @@
+import { expect, test } from "vitest";
+import { AppShell, type PhoneStatus } from "../../shared/appshell";
+import { fakeBridge } from "../../../../test/fakebridge";
+import { ThisPhoneModel } from "./thisphone.svelte";
+
+const JOINED: PhoneStatus = { joined: true, push: true, keyStore: "strongbox", sudoSigner: false };
+const NEW: PhoneStatus = { joined: false, push: false, keyStore: "none", sudoSigner: false };
+
+test("load reads the phone's state and says where its key is", async () => {
+  const model = new ThisPhoneModel(new AppShell(fakeBridge({ phone: { ok: true, value: JOINED } }).port));
+  await model.load();
+  expect(model.status).toEqual(JOINED);
+  expect(model.keyText).toBe("in the phone's StrongBox chip");
+});
+
+test("join asks the app, then reads the state again", async () => {
+  let joined = false;
+  const bridge = fakeBridge({
+    phone: () => ({ ok: true, value: joined ? JOINED : NEW }),
+    join: () => ((joined = true), { ok: true, value: "done" }),
+  });
+  const model = new ThisPhoneModel(new AppShell(bridge.port));
+  await model.load();
+  await model.join();
+  expect(model.status?.joined).toBe(true);
+  expect(model.problem).toBe("");
+  expect(bridge.sent.map((message) => message.type)).toEqual(["phone", "join", "phone"]);
+});
+
+test("a cancelled leave says so", async () => {
+  const model = new ThisPhoneModel(
+    new AppShell(fakeBridge({ phone: { ok: true, value: JOINED }, leave: { ok: true, value: "cancelled" } }).port),
+  );
+  await model.leave();
+  expect(model.problem).toBe("Cancelled.");
+});
+
+test("push shows the state that the app answers", async () => {
+  const model = new ThisPhoneModel(
+    new AppShell(fakeBridge({ phone: { ok: true, value: JOINED }, push: { ok: true, value: true } }).port),
+  );
+  await model.load();
+  await model.setPush(false);
+  expect(model.status?.push).toBe(true);
+  expect(model.problem).toBe("The phone did not change its notifications.");
+});
+
+test("an error of the app shows as the problem and ends the busy state", async () => {
+  const model = new ThisPhoneModel(new AppShell(fakeBridge({ phone: { ok: false, error: "no key store" } }).port));
+  await model.load();
+  expect(model.problem).toBe("no key store");
+  expect(model.busy).toBe(false);
+});

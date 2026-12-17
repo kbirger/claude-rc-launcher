@@ -1,20 +1,26 @@
 import type { Context, Handler } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import type { Config } from "../../../config";
+import type { AppLogin } from "../../AppLogin";
+import type { AppSessionAuth } from "../../AppSessionAuth";
+import type { BrowserStep } from "../../BrowserStep";
 import { isSecure, oidcOf, SESSION_COOKIE } from "../../oidc";
 import { parseSavedState } from "../../OidcLoginFlow";
 import type { OidcLoginFlow } from "../../OidcLoginFlow";
+import { appCallback } from "./app";
+import { STATE_COOKIE, STATE_TTL_S } from "./state";
 
 /** What the router puts on the context for these handlers. */
 export interface OidcVariables {
   oidcCfg: Config;
   oidcFlow: OidcLoginFlow;
+  /** The login of the Android app. Absent, the app routes answer 404. */
+  appLogin?: AppLogin;
+  appSessions?: AppSessionAuth;
+  browserSteps?: BrowserStep;
 }
 
 type Route = Handler<{ Variables: OidcVariables }>;
-
-const STATE_COOKIE = "oidc_state";
-const STATE_TTL_S = 10 * 60;
 
 const LOGIN_UNAVAILABLE_PAGE =
   '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Login unavailable</title><h1>Identity provider unavailable</h1><p>The identity provider could not be reached. Try again in a moment.</p><p><a href="/auth/login">Retry</a></p>';
@@ -40,9 +46,10 @@ export const login: Route = async (context) => {
 
 export const callback: Route = async (context) => {
   const { oidcCfg: cfg, oidcFlow: flow } = context.var;
-  const raw = await getSignedCookie(context, oidcOf(cfg).sessionSecret, STATE_COOKIE);
-  const outcome = await flow.finish(parseSavedState(raw), context.req.query("state"), new URL(context.req.url).search);
+  const saved = parseSavedState(await getSignedCookie(context, oidcOf(cfg).sessionSecret, STATE_COOKIE));
   clearState(context);
+  if (saved?.appChallenge) return appCallback(context, saved);
+  const outcome = await flow.finish(saved, context.req.query("state"), new URL(context.req.url).search);
   if (outcome.kind === "failed") return context.json({ error: outcome.message }, 400);
   if (outcome.kind === "refused") return context.json({ error: outcome.message }, 403);
 

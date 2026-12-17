@@ -29,3 +29,13 @@ test("Updates is active on /updates and /history, and not on /nodes", () => {
   expect(isActive(updates, "/history")).toBe(true);
   expect(isActive(updates, "/nodes")).toBe(false);
 });
+
+test("inside the app shell the phone page is This phone", () => {
+  const labels = (inApp: boolean) =>
+    navItems(true, inApp)
+      .flatMap((entry) => ("children" in entry ? entry.children : [entry]))
+      .map((link) => link.label);
+  expect(labels(false)).toContain("Phone app");
+  expect(labels(true)).toContain("This phone");
+  expect(labels(true)).not.toContain("Phone app");
+});
