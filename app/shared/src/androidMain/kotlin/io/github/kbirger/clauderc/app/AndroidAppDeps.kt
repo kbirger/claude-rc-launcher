@@ -84,6 +84,8 @@ class AndroidAppDeps(
         putWebCookie(hub, session)
     }
 
+    override val nowMs: () -> Long = System::currentTimeMillis
+
     override val platformVersion: Int = Build.VERSION.SDK_INT
 
     override fun openInBrowser(url: String) {

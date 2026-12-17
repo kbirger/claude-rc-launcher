@@ -6,6 +6,10 @@ import io.github.kbirger.clauderc.auth.HubSession
 import io.github.kbirger.clauderc.auth.TestTools
 import io.github.kbirger.clauderc.auth.UNUSED_ENGINE
 import io.github.kbirger.clauderc.auth.testSession
+import io.github.kbirger.clauderc.device.DeviceKey
+import io.github.kbirger.clauderc.device.deviceId
+import io.github.kbirger.clauderc.device.fingerprint
+import io.github.kbirger.clauderc.device.shortFingerprint
 import io.github.kbirger.clauderc.phone.PhoneRecord
 import io.github.kbirger.clauderc.platform.AppLink
 import io.github.kbirger.clauderc.platform.LoginCancelled
@@ -43,6 +47,10 @@ private class NoPlatform : ShellPlatform {
 
     override fun androidVersion(): Int = 35
 
+    override fun deviceName(): String = "Pixel 9"
+
+    override fun nowSeconds(): Long = 1_700_000_000L
+
     override suspend fun join(): String = "cancelled"
 
     override fun loginNeeded() {
@@ -65,7 +73,18 @@ private class Shell(
         )
     val phone = PhoneRecord(MapStore())
     private val session = testSession(UNUSED_ENGINE, HubLogin.TrustedNetwork, TestTools(MapStore()))
-    val actions = AppShellActions(HUB, ShellParts(hub.client, session, keys, phone, browser), NoPlatform())
+    val actions =
+        AppShellActions(
+            HUB,
+            ShellParts(
+                hub.client,
+                session,
+                keys,
+                phone,
+                browser,
+            ),
+            NoPlatform(),
+        )
 }
 
 class AppShellActionsTest {
@@ -74,7 +93,7 @@ class AppShellActionsTest {
         runTest {
             val shell = Shell()
             shell.phone.saveSlot("s-phone")
-            assertEquals("done", shell.actions.approve("g1"))
+            assertEquals("done", shell.actions.approve("ssh", "g1"))
             assertEquals("""{$UNLOCK_JSON,"minutes":30}""", shell.hub.bodyOf("/g1/approve"))
             val prompt = shell.keys.prompts.single()
             assertEquals("SSH to t1 from aihub", prompt.title)
@@ -92,7 +111,7 @@ class AppShellActionsTest {
         runTest {
             val shell = Shell()
             shell.phone.saveSlot("s-phone")
-            shell.actions.approve("g3")
+            shell.actions.approve("ssh", "g3")
             assertEquals("""{$UNLOCK_JSON}""", shell.hub.bodyOf("/g3/approve"))
         }
 
@@ -101,7 +120,7 @@ class AppShellActionsTest {
         runTest {
             val shell = Shell(FakeKeys(made = true, cancel = true))
             shell.phone.saveSlot("s-phone")
-            assertEquals("denied", shell.actions.approve("g1"))
+            assertEquals("denied", shell.actions.approve("ssh", "g1"))
             assertTrue(shell.hub.calls.none { it.url.encodedPath.endsWith("/approve") })
         }
 
@@ -109,9 +128,9 @@ class AppShellActionsTest {
     fun aPhoneWithoutASlotOrARequestThatNoLongerWaitsCannotApprove() =
         runTest {
             val shell = Shell()
-            assertFailsWith<IllegalStateException> { shell.actions.approve("g1") }
+            assertFailsWith<IllegalStateException> { shell.actions.approve("ssh", "g1") }
             shell.phone.saveSlot("s-phone")
-            assertFailsWith<IllegalStateException> { shell.actions.approve("g9") }
+            assertFailsWith<IllegalStateException> { shell.actions.approve("ssh", "g9") }
         }
 
     @Test
@@ -136,9 +155,45 @@ class AppShellActionsTest {
                 shell.actions.phone().toString(),
             )
             assertEquals(
-                """{"joined":false,"push":true,"keyStore":"none","sudoSigner":false}""",
+                """{"joined":false,"push":true,"keyStore":"none","sudoSigner":false,"sudoPending":false}""",
                 Shell(FakeKeys(made = false)).actions.phone().toString(),
             )
+        }
+
+    @Test
+    fun aPhoneThatIsASudoDeviceSaysSoWithItsKid() =
+        runTest {
+            val shell = Shell()
+            val kid = deviceId(DeviceKey("P-256", "EC", "x", "y"))
+            shell.hub.answers["/sudo/devices"] =
+                OK to """{"devices":[{"kid":"$kid","name":"Pixel","approver":"kirill"}],"changes":[]}"""
+            assertEquals(
+                """{"joined":false,"push":true,"keyStore":"tee","sudoSigner":true,"sudoPending":false,"kid":"$kid"}""",
+                shell.actions.phone().toString(),
+            )
+        }
+
+    @Test
+    fun anEnrollUsesThePhonesNameAndAnswersTheShortFingerprint() =
+        runTest {
+            val shell = Shell()
+            val full = fingerprint(DeviceKey("P-256", "EC", "x", "y"))
+            shell.hub.answers["/sudo/devices"] = OK to """{"id":"c1","fingerprint":"$full"}"""
+            val answer = shell.actions.sudoEnroll(null).toString()
+            assertEquals("""{"changeId":"c1","fingerprint":"${shortFingerprint(full)}"}""", answer)
+            assertTrue(shell.hub.bodyOf("/sudo/devices").contains(""""name":"Pixel 9""""))
+        }
+
+    @Test
+    fun aDenyGoesToTheRouteOfItsKindAndAnUnknownKindIsRefused() =
+        runTest {
+            val shell = Shell()
+            shell.hub.answers["/sudo/requests/r1/deny"] = OK to "{}"
+            shell.hub.answers["/sudo/devices/changes/c1/deny"] = OK to "{}"
+            assertEquals("done", shell.actions.deny("sudo", "r1"))
+            assertEquals("done", shell.actions.deny("device-change", "c1"))
+            assertFailsWith<IllegalStateException> { shell.actions.deny("root", "x") }
+            assertFailsWith<IllegalStateException> { shell.actions.approve("root", "x") }
         }
 
     @Test

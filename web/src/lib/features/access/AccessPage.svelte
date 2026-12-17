@@ -75,9 +75,20 @@
     </Alert.Description>
   </Alert.Root>
 {/if}
+{#if phone.problem}
+  <Alert.Root class="mb-3" variant="destructive" role="alert">
+    <Alert.Description>{phone.problem}</Alert.Description>
+  </Alert.Root>
+{/if}
 {#if canAdmin}
-  <SudoRequestList />
-  <PendingChanges />
+  <SudoRequestList
+    onapprovephone={phone.sudoReady ? (id) => void phone.approve(id, "sudo") : undefined}
+    phonebusy={phone.busy}
+  />
+  <PendingChanges
+    onapprovephone={phone.sudoReady ? (id) => void phone.approve(id, "device-change") : undefined}
+    phonebusy={phone.busy}
+  />
 {/if}
 {#if status.error}
   <Alert.Root variant="destructive">
@@ -88,11 +99,6 @@
   <RowsSkeleton label="Loading requests..." />
 {:else if status.data?.setUp}
   <h3 class="font-heading mb-2 font-bold">SSH requests</h3>
-  {#if phone.problem}
-    <Alert.Root class="mb-3" variant="destructive" role="alert">
-      <Alert.Description>{phone.problem}</Alert.Description>
-    </Alert.Root>
-  {/if}
   <GrantList
     onapprove={(grant) => (approving = grant)}
     onapprovephone={phone.ready ? (grant) => void phone.approve(grant.id) : undefined}

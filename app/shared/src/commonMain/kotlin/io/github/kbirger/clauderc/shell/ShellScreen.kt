@@ -54,6 +54,8 @@ fun ShellScreen(
     }
 }
 
+private const val MS_PER_SECOND = 1000L
+
 private fun shellPage(
     deps: AppDeps,
     settings: HubSettings,
@@ -114,6 +116,10 @@ private class Platform(
     override suspend fun setPush(on: Boolean): Boolean = deps.setPush(deps.clientFor(settings), on)
 
     override fun androidVersion(): Int = deps.platformVersion
+
+    override fun deviceName(): String = deps.deviceName()
+
+    override fun nowSeconds(): Long = deps.nowMs() / MS_PER_SECOND
 
     override suspend fun join(): String {
         val ask = CompletableDeferred<String>()

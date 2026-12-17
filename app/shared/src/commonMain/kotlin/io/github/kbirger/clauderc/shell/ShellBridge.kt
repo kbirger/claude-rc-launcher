@@ -5,15 +5,24 @@ import kotlinx.io.IOException
 import kotlinx.serialization.json.JsonElement
 
 /** What the app does for each message of the page. No answer holds a secret or a signature. */
-interface ShellActions {
+interface ShellActions : SessionActions {
     suspend fun hello(): JsonElement
 
     suspend fun phone(): JsonElement
 
-    /** Loads request [requestId] itself, shows the native prompt, and signs. Answers done, denied or failed. */
-    suspend fun approve(requestId: String): String
+    /**
+     * Loads request [requestId] of [kind] (ssh, sudo or device-change) itself, shows the native prompt, and signs.
+     * Answers done, denied or failed.
+     */
+    suspend fun approve(
+        kind: String,
+        requestId: String,
+    ): String
 
-    suspend fun deny(requestId: String): String
+    suspend fun deny(
+        kind: String,
+        requestId: String,
+    ): String
 
     /** Answers done, cancelled or failed. */
     suspend fun join(): String
@@ -23,13 +32,19 @@ interface ShellActions {
     /** Answers the state of the notifications after the change. */
     suspend fun push(on: Boolean): Boolean
 
+    /** Adds this phone as a sudo device. Answers `{changeId, fingerprint}`, the short fingerprint to compare. */
+    suspend fun sudoEnroll(name: String?): JsonElement
+
+    /** Opens hub page [path] in a browser tab for a step. Answers done, cancelled or failed. */
+    suspend fun browserStep(path: String): String
+}
+
+/** The messages about the hub session. */
+interface SessionActions {
     /** Renews the hub session when it ends soon, and puts it into the web view's cookie. */
     suspend fun webSession()
 
     suspend fun logout()
-
-    /** Opens hub page [path] in a browser tab for a step. Answers done, cancelled or failed. */
-    suspend fun browserStep(path: String): String
 }
 
 /**

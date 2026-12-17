@@ -196,6 +196,46 @@ describe("inside the app shell", () => {
     expect(text()).not.toContain("claimed by the session");
   });
 
+  test("a phone that is a sudo device approves a sudo request and a device change with its own key", async () => {
+    const bridge = fakeBridge({
+      phone: { ok: true, value: { joined: false, push: true, keyStore: "tee", sudoSigner: true } },
+      approve: { ok: true, value: "done" },
+    });
+    remove = bridge.install();
+    show();
+    const phoneButton = (row: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(`${row} button`)].find(
+        (item) => item.textContent?.trim() === "Approve with this phone",
+      );
+    await vi.waitFor(() => expect(phoneButton("[data-sudo]")).toBeDefined());
+    phoneButton("[data-sudo]")!.click();
+    await vi.waitFor(() =>
+      expect(bridge.sent.find((message) => message.type === "approve")).toMatchObject({
+        kind: "sudo",
+        requestId: "s1",
+      }),
+    );
+    await vi.waitFor(() => expect(phoneButton("[data-change]")?.disabled).toBe(false));
+    phoneButton("[data-change]")!.click();
+    await vi.waitFor(() =>
+      expect(bridge.sent.filter((message) => message.type === "approve").at(-1)).toMatchObject({
+        kind: "device-change",
+        requestId: "c1",
+      }),
+    );
+    expect(document.querySelector("[data-grant] button")?.textContent).not.toContain("this phone");
+  });
+
+  test("a phone that is no sudo device keeps the sudo Open link", async () => {
+    remove = fakeBridge({
+      phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: false } },
+    }).install();
+    show();
+    await vi.waitFor(() => expect(document.querySelector("[data-sudo]")).not.toBeNull());
+    expect(document.querySelector("[data-sudo]")!.textContent).toContain("Open");
+    expect(document.querySelector("[data-sudo]")!.textContent).not.toContain("Approve with this phone");
+  });
+
   test("a phone that has not joined keeps the plain Approve", async () => {
     remove = fakeBridge({
       phone: { ok: true, value: { joined: false, push: false, keyStore: "none", sudoSigner: false } },

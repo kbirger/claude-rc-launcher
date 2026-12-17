@@ -84,3 +84,12 @@ test("a step tab reads its id from the app_step cookie and returns to the app li
   expect(appStepId("theme=dark")).toBeUndefined();
   expect(appStepReturn("s 1", "done")).toBe("io.github.kbirger.clauderc:/step?id=s%201&result=done");
 });
+
+test("sudoEnroll answers the change and the fingerprint, and refuses an answer without them", async () => {
+  const good = new AppShell(
+    fakeBridge({ sudoEnroll: { ok: true, value: { changeId: "c1", fingerprint: "ab" } } }).port,
+  );
+  expect(await good.sudoEnroll("Pixel")).toEqual({ changeId: "c1", fingerprint: "ab" });
+  const bad = new AppShell(fakeBridge({ sudoEnroll: { ok: true, value: "yes" } }).port);
+  await expect(bad.sudoEnroll()).rejects.toThrow("the app sent no device change");
+});

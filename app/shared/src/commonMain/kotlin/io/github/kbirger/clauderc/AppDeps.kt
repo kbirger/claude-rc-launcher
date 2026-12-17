@@ -44,6 +44,9 @@ interface AppDeps {
         session: HubSession?,
     )
 
+    /** The time now, in milliseconds since 1970. */
+    val nowMs: () -> Long
+
     /** The Android API level, for the bridge's hello. */
     val platformVersion: Int
 

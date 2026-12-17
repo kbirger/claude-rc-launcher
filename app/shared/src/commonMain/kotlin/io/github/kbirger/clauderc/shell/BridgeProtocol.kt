@@ -47,7 +47,7 @@ sealed interface BridgeCall {
         val requestId: String,
     ) : BridgeCall {
         override suspend fun sendTo(actions: ShellActions): JsonElement =
-            JsonPrimitive(actions.approve(sshOnly(kind, requestId)))
+            JsonPrimitive(actions.approve(kind, requestId))
     }
 
     data class Deny(
@@ -55,8 +55,7 @@ sealed interface BridgeCall {
         val kind: String,
         val requestId: String,
     ) : BridgeCall {
-        override suspend fun sendTo(actions: ShellActions): JsonElement =
-            JsonPrimitive(actions.deny(sshOnly(kind, requestId)))
+        override suspend fun sendTo(actions: ShellActions): JsonElement = JsonPrimitive(actions.deny(kind, requestId))
     }
 
     data class Join(
@@ -97,6 +96,14 @@ sealed interface BridgeCall {
         override suspend fun sendTo(actions: ShellActions): JsonElement = JsonPrimitive(actions.browserStep(path))
     }
 
+    /** Adds this phone as a sudo device named [name], or the phone's model name when it is null. */
+    data class SudoEnroll(
+        override val id: Long,
+        val name: String?,
+    ) : BridgeCall {
+        override suspend fun sendTo(actions: ShellActions): JsonElement = actions.sudoEnroll(name)
+    }
+
     /** A type that this app does not know, or one with missing members. */
     data class Unknown(
         override val id: Long,
@@ -105,17 +112,6 @@ sealed interface BridgeCall {
         override suspend fun sendTo(actions: ShellActions): JsonElement =
             error("The app does not know the message \"$type\"")
     }
-}
-
-/** The kinds of approval that this app signs. Sudo and device changes come with phase 3 (app-shell plan, task 9). */
-private const val SSH = "ssh"
-
-private fun sshOnly(
-    kind: String,
-    requestId: String,
-): String {
-    check(kind == SSH) { "This app does not approve $kind requests yet" }
-    return requestId
 }
 
 /** The message in [text], or null when it is not one (no id). */
@@ -148,6 +144,7 @@ private val bodyCalls: Map<String, (Long, String, JsonObject) -> BridgeCall> =
         "deny" to ::requestCall,
         "push" to ::pushCall,
         "browserStep" to ::stepCall,
+        "sudoEnroll" to { id, _, body -> BridgeCall.SudoEnroll(id, body.text("name")) },
     )
 
 private fun callOf(

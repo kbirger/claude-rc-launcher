@@ -41,8 +41,18 @@ export interface PhoneStatus {
   push: boolean;
   /** Where the key lives. */
   keyStore: "strongbox" | "tee" | "software" | "none";
-  /** The phone signs sudo tickets (phase 3). */
+  /** The phone signs sudo tickets (phase 3): the hub has it as an enrolled sudo device. */
   sudoSigner: boolean;
+  /** An add of this phone as a sudo device waits for approval. Missing when the hub has no sudo devices. */
+  sudoPending?: boolean;
+  /** The device id of the phone's key. Missing before the phone has keys. */
+  kid?: string;
+}
+
+/** The add of this phone as a sudo device: the change to approve, and the short fingerprint to compare. */
+export interface SudoEnrolled {
+  changeId: string;
+  fingerprint: string;
 }
 
 type Reply = { id: number; ok: true; value?: unknown } | { id: number; ok: false; error: string };
@@ -132,6 +142,14 @@ export class AppShell {
 
   async deny(kind: ApprovalKind, requestId: string): Promise<"done" | "failed"> {
     return resultOf(await this.call("deny", { kind, requestId }, BRIDGE_TIMEOUTS.session), DENY_RESULTS);
+  }
+
+  /** Asks the hub to add this phone's key as a sudo device. The app checks the hub's fingerprint of the key. */
+  async sudoEnroll(name?: string): Promise<SudoEnrolled> {
+    const value = await this.call("sudoEnroll", name ? { name } : {}, BRIDGE_TIMEOUTS.session);
+    if (!isRecord(value) || typeof value.changeId !== "string" || typeof value.fingerprint !== "string")
+      throw new Error("the app sent no device change");
+    return { changeId: value.changeId, fingerprint: value.fingerprint };
   }
 
   async join(): Promise<StepResult> {

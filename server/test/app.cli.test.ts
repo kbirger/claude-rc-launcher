@@ -189,7 +189,7 @@ describe("/cli", () => {
     expect(await response.json()).toEqual({
       issuer: ISS,
       client_id: AUD,
-      approver: { api: 1, sshDevice: true, sudoDevices: false },
+      approver: { api: 1, sshDevice: true, sudoDevices: true },
     });
   });
 

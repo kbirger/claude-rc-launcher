@@ -5,12 +5,22 @@
 
   // One pending device change of the Access requests page. `link` is the authentik page of the change, or empty when
   // the hub has no authentik: then only a trusted phone can approve it.
+  // Inside the app shell, a phone that is a sudo device approves with its own key (`onapprovephone`).
   let {
     change,
     link,
     denying,
     ondeny,
-  }: { change: DeviceChange; link: string; denying: boolean; ondeny: (id: string) => void } = $props();
+    onapprovephone,
+    phonebusy = "",
+  }: {
+    change: DeviceChange;
+    link: string;
+    denying: boolean;
+    ondeny: (id: string) => void;
+    onapprovephone?: (id: string) => void;
+    phonebusy?: string;
+  } = $props();
 
   const adding = $derived(change.op === "device-add");
   const wrap = "min-w-0 [overflow-wrap:anywhere]";
@@ -34,7 +44,11 @@
     <p class="text-sm text-muted-foreground">{REMOVE_NOTE}</p>
   {/if}
   <div class="flex flex-wrap items-center gap-2">
-    {#if link}
+    {#if onapprovephone}
+      <Button size="touch" disabled={phonebusy !== ""} onclick={() => onapprovephone(change.id)}>
+        {phonebusy === change.id ? "Approving..." : "Approve with this phone"}
+      </Button>
+    {:else if link}
       <Button size="touch" externalHref={link} target="_blank" rel="noopener noreferrer">Open</Button>
     {:else}
       <span class="text-sm font-medium">Approve on your phone</span>

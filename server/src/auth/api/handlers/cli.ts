@@ -17,7 +17,7 @@ export interface CliConfigVariables {
  * What this hub offers the phone app. `api` is the version of the app's routes. `sshDevice`: the vault takes `device`
  * slots. `sudoDevices`: the routes of device-signed sudo tickets exist (phase 3).
  */
-const APPROVER = { api: 1, sshDevice: true, sudoDevices: false } as const;
+const APPROVER = { api: 1, sshDevice: true, sudoDevices: true } as const;
 
 const APPROVER_WITH_LOGIN = { ...APPROVER, appLogin: true } as const;
 

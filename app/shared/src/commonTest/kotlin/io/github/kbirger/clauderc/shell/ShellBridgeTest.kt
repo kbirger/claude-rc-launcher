@@ -19,9 +19,21 @@ private class RecordingActions : ShellActions {
 
     override suspend fun phone(): JsonElement = JsonPrimitive("phone").also { calls += "phone" }
 
-    override suspend fun approve(requestId: String): String = "done".also { calls += "approve $requestId" }
+    override suspend fun approve(
+        kind: String,
+        requestId: String,
+    ): String = "done".also { calls += "approve $kind $requestId" }
 
-    override suspend fun deny(requestId: String): String = "done".also { calls += "deny $requestId" }
+    override suspend fun deny(
+        kind: String,
+        requestId: String,
+    ): String = "done".also { calls += "deny $kind $requestId" }
+
+    override suspend fun sudoEnroll(name: String?): JsonElement =
+        JsonPrimitive("enrolled").also {
+            calls +=
+                "enroll $name"
+        }
 
     override suspend fun join(): String = "done".also { calls += "join" }
 
@@ -55,7 +67,7 @@ class ShellBridgeTest {
         runTest {
             val answer = ask("""{"id":3,"type":"approve","kind":"ssh","requestId":"g1"}""")
             assertEquals("""{"id":3,"ok":true,"value":"done"}""", answer)
-            assertEquals(listOf("approve g1"), actions.calls)
+            assertEquals(listOf("approve ssh g1"), actions.calls)
         }
 
     @Test
@@ -75,8 +87,7 @@ class ShellBridgeTest {
                 """{"id":4,"ok":false,"error":"The app does not know the message \"sign\""}""",
                 ask("""{"id":4,"type":"sign","payload":"x"}"""),
             )
-            val sudo = ask("""{"id":5,"type":"approve","kind":"sudo","requestId":"r1"}""")!!
-            assertTrue(sudo.contains(""""ok":false"""))
+            assertTrue(ask("""{"id":5,"type":"approve","kind":"sudo"}""")!!.contains(""""ok":false"""))
             assertNull(ask("not json"))
             assertNull(ask("""{"type":"hello"}"""))
             assertTrue(actions.calls.isEmpty())
@@ -90,7 +101,22 @@ class ShellBridgeTest {
             ask("""{"id":3,"type":"browserStep","path":"/settings/ssh"}""")
             ask("""{"id":4,"type":"webSession"}""")
             ask("""{"id":5,"type":"deny","kind":"ssh","requestId":"g2"}""")
-            assertEquals(listOf("hello", "push false", "step /settings/ssh", "webSession", "deny g2"), actions.calls)
+            ask("""{"id":6,"type":"approve","kind":"sudo","requestId":"r1"}""")
+            ask("""{"id":7,"type":"sudoEnroll","name":"Pixel"}""")
+            ask("""{"id":8,"type":"sudoEnroll"}""")
+            assertEquals(
+                listOf(
+                    "hello",
+                    "push false",
+                    "step /settings/ssh",
+                    "webSession",
+                    "deny ssh g2",
+                    "approve sudo r1",
+                    "enroll Pixel",
+                    "enroll null",
+                ),
+                actions.calls,
+            )
         }
 
     @Test
