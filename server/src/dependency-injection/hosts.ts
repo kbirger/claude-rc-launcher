@@ -17,6 +17,7 @@ import type { SessionsStore } from "../sessions/SessionsStore";
 import { LOCAL_HOST } from "../shared/hostid";
 import type { Presence } from "../shared/presence";
 import type { SshService } from "../ssh/hub/SshService";
+import type { SudoChangeService } from "../sudo/hub/SudoChangeService";
 import type { SudoService } from "../sudo/hub/SudoService";
 import type { UpdateLog } from "../updates/UpdateLog";
 import type { HubDeps } from "./hub";
@@ -80,6 +81,8 @@ export interface HubConsumers {
   /** Missing when the hub has no SSH delegation or no sudo approval. */
   ssh: SshService | undefined;
   sudo: Pick<SudoService, "listen"> | undefined;
+  /** The device changes of sudo: they refresh the signers of a host and deliver to it when it comes online. */
+  sudoChanges?: Pick<SudoChangeService, "listen"> | undefined;
 }
 
 /** What a fleet is made from: the registry, the update log, the hub bus, and the time and chance of the watchers. */
@@ -142,6 +145,7 @@ export function listenHubConsumers(bus: HubBus, consumers: HubConsumers): () => 
         ]
       : []),
     ...(sudo ? [sudo.listen(bus)] : []),
+    ...(consumers.sudoChanges ? [consumers.sudoChanges.listen(bus)] : []),
   ];
 
   return () => {

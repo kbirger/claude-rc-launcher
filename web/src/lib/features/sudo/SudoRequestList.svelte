@@ -20,7 +20,8 @@
   });
   const hosts = createQuery(() => hostsQuery());
   const deny = createMutation(() => denySudoMutation(client));
-  const list = $derived(Array.isArray(requests.data) ? requests.data : []);
+  // A device change has an entry in the same list, with no node. The Device change block shows it, not this card.
+  const list = $derived(Array.isArray(requests.data) ? requests.data.filter((item) => item.nodeId !== "") : []);
 
   // The time left shows in whole minutes and moves with a clock of its own.
   let now = $state(Date.now());

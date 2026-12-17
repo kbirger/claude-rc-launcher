@@ -6,6 +6,7 @@ import Server from "~icons/tabler/server";
 import ArrowUp from "~icons/tabler/circle-arrow-up";
 import Palette from "~icons/tabler/palette";
 import Key from "~icons/tabler/key";
+import DeviceMobile from "~icons/tabler/device-mobile";
 import Settings from "~icons/tabler/settings";
 import Bell from "~icons/tabler/bell";
 import Inbox from "~icons/tabler/inbox";
@@ -28,6 +29,7 @@ export function navItems(isAdmin: boolean): NavEntry[] {
     settings.push(
       { href: resolve("/settings/notifications"), label: "Notifications", icon: Bell },
       { href: resolve("/settings/ssh"), label: "SSH access", icon: Key },
+      { href: resolve("/settings/sudo-devices"), label: "Sudo devices", icon: DeviceMobile },
     );
   }
 

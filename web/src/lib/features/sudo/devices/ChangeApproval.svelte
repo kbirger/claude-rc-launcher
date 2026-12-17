@@ -1,0 +1,44 @@
+<script lang="ts">
+  import { Button } from "#lib/components/ui/button/index.js";
+  import type { DeviceChange } from "./api";
+  import { ADD_WARNING, REMOVE_NOTE } from "./devices.svelte";
+
+  // One pending device change of the Access requests page. `link` is the authentik page of the change, or empty when
+  // the hub has no authentik: then only a trusted phone can approve it.
+  let {
+    change,
+    link,
+    denying,
+    ondeny,
+  }: { change: DeviceChange; link: string; denying: boolean; ondeny: (id: string) => void } = $props();
+
+  const adding = $derived(change.op === "device-add");
+  const wrap = "min-w-0 [overflow-wrap:anywhere]";
+</script>
+
+<li data-change={change.id} class="grid min-w-0 gap-2 rounded-lg border bg-card p-3">
+  <h4 class="font-heading font-bold">Device change</h4>
+  <div class="grid min-w-0 gap-0.5 text-sm">
+    <span class="{wrap} font-medium">
+      {adding ? "Add" : "Remove"} the device {change.device.name ?? change.device.kid}
+    </span>
+    <span class="text-muted-foreground">Started by {change.by}</span>
+    <span class="{wrap} text-muted-foreground">Nodes: {change.nodes.join(", ")}</span>
+  </div>
+  {#if adding}
+    {#if change.shortFingerprint}
+      <p data-fingerprint class="font-mono text-2xl font-bold tracking-wide">{change.shortFingerprint}</p>
+    {/if}
+    <p role="note" class="text-sm font-semibold text-destructive">{ADD_WARNING}</p>
+  {:else}
+    <p class="text-sm text-muted-foreground">{REMOVE_NOTE}</p>
+  {/if}
+  <div class="flex flex-wrap items-center gap-2">
+    {#if link}
+      <Button size="touch" externalHref={link} target="_blank" rel="noopener noreferrer">Open</Button>
+    {:else}
+      <span class="text-sm font-medium">Approve on your phone</span>
+    {/if}
+    <Button variant="outline" size="touch" disabled={denying} onclick={() => ondeny(change.id)}>Deny</Button>
+  </div>
+</li>

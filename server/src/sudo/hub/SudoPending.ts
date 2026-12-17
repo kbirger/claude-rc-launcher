@@ -23,6 +23,11 @@ export interface SudoEntry {
   /** True while a callback works on the entry: a second callback finds nothing. */
   claimed: boolean;
   timer?: unknown;
+  /**
+   * True for the approval of a device change. It has no node and no instance: its ticket goes to the change service,
+   * it is not in `list`, and a node that goes away does not end it.
+   */
+  change?: boolean;
 }
 
 /** The pending sudo requests, by id. */
@@ -44,17 +49,19 @@ export class SudoPending {
   }
 
   find(nodeId: string, requestId: string): SudoEntry | undefined {
-    return this.where((entry) => entry.pending.nodeId === nodeId && entry.pending.requestId === requestId)[0];
+    return this.where(
+      (entry) => !entry.change && entry.pending.nodeId === nodeId && entry.pending.requestId === requestId,
+    )[0];
   }
 
   where(test: (entry: SudoEntry) => boolean): SudoEntry[] {
     return [...this.entries.values()].filter(test);
   }
 
-  /** The entries that are ready for the owner (the link exists), without the secrets. */
+  /** The sudo requests that are ready for the owner (the link exists), without the secrets. No device change. */
   list(): PendingSudo[] {
     return [...this.entries.values()]
-      .filter((entry) => entry.pending.link !== "")
+      .filter((entry) => entry.pending.link !== "" && !entry.change)
       .map((entry) => ({ ...entry.pending }));
   }
 }

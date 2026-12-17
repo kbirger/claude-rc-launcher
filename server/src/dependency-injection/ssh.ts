@@ -32,7 +32,7 @@ import { TargetStore } from "../ssh/TargetStore";
 import { audit } from "./audit";
 import type { HubDeps } from "./hub";
 import { replaced } from "./replace";
-import { localSsh } from "./sshnode";
+import { localSsh, withSigners } from "./sshnode";
 
 /** The client that the SSH service uses for a host: the in-process one for `local`, the client of the registry for any other id. */
 export function sshHostClient(
@@ -54,7 +54,7 @@ export function localSshParts(
 ): LocalSshParts {
   const ssh = replaced(replace, "localSsh", () =>
     localSsh({
-      nodeSsh: deps.driver.ssh,
+      nodeSsh: withSigners(deps.driver),
       cfg,
       instances,
       // The brokers of `local` publish on the hub bus as a node stream does, with the host `local`.

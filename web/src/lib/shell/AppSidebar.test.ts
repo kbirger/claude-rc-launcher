@@ -197,6 +197,7 @@ test("Settings is closed on another page, and a click shows the three views", ()
     Appearance: "/settings/appearance",
     Notifications: "/settings/notifications",
     "SSH access": "/settings/ssh",
+    "Sudo devices": "/settings/sudo-devices",
   });
 });
 

@@ -295,6 +295,44 @@ A node serves its SSH routes under `/api/ssh`, with bearer token authentication.
 - `POST /deauthorize` takes `{account, systemType, id, key, keyFile?}`. It removes the key line. The answer is 200 `{result}` with `removed` or `not-found`.
 - Both managed routes answer 400 for a bad field or an account with no profile. If the script fails, they answer 500.
 
+## Sudo routes
+
+The sudo routes are under `/api/sudo` and `/cli/api/sudo`. Every route needs the `admin` role. Another role gets 403. Read [Sudo approval](sudo-approval.md) for what they mean.
+
+### Requests
+
+- `GET /requests` answers 200 with the list of pending requests. Each item has `id`, `nodeId`, `requestId`, `instanceId`, `reason?`, `createdAt`, `expiresAt`, `link`, `nonce` and `deviceOnly`. The `nonce` is the request in base64url, which a device signs. It is no secret: the approval page shows the same command. `deviceOnly` is true when the node accepts only device tickets. With authentik, a pending device change is in the list too, with an empty `nodeId`. A hub without sudo answers an empty list.
+- `POST /requests/:id/deny` refuses a request. The answer is 204. An unknown or finished request gets 404.
+- `POST /requests/:id/device-ticket` takes `{ticket}`, a device ticket for the request. The hub checks that the request waits and that the ticket is a signed token for it. Then it sends the ticket to the node, like an authentik ticket. The first valid ticket wins. The answer is 204.
+- A request that is unknown or finished gets 409. A request whose session is gone gets 410. A node that did not take the ticket gets 502. A bad ticket gets 400.
+- On a hub with no sudo, these routes answer 404.
+
+On a hub without authentik, `GET /sudo/open/:id` answers 409 `authentik is not set up`. The node then gets the link `<public_url>/access` for a request. A hub without authentik refuses a request of a node that has no device, with `node <id> accepts no device tickets and the hub has no authentik`.
+
+### Devices
+
+- `GET /devices` answers 200 `{devices, pinned, changes, nodes}`.
+- `devices` lists the enrolled devices, each `{kid, name, approver, key, fingerprint, addedAt}`. `addedAt` is in milliseconds.
+- `pinned` lists the devices that nodes report and the hub has not enrolled, each `{kid, name, approver, fingerprint, hosts}`. Such a device was pinned when the node was installed, or its removal was approved and no node applied it. `hosts` are the host ids of the nodes that report it. The hub has no key of such a device. `DELETE /devices/:kid` removes it like an enrolled device.
+- `changes` lists the device changes, without their tickets. A change has `id`, `op`, `device`, `nodes`, `hosts`, `nonce`, `exp`, `createdAt`, `by`, `state`, `reason?` and `perNode`. An add also has `fingerprint` and `shortFingerprint`. The `state` is `pending`, `approved`, `denied` or `expired`. `perNode` maps a host id to `waiting`, `applied`, `already`, `expired` or `{refused}`. The hub tries a `waiting` node again, every minute until the change ends. A node stays `waiting` also when it answers an error that may pass, such as a timeout or a locked `elevate.json`. Only a final refusal of the ticket becomes `{refused}`, and the hub does not try it again.
+- `nodes` maps a host id to the signers that the node reported, `{authentik, devices, kids?, node}`, or `null` for a node with no sudo. `devices` is the number of devices, `kids` their ids, and `node` the node name of `elevate.json`. A host that never answered is missing. The hub keeps the last answer of each node in its file, so an offline node still shows.
+- `POST /devices` takes `{name, approver?, key}` and begins an add on every node with sudo. The `key` is the public JWK of the device. The `approver` defaults to the login name of the caller. The answer is 201 with the change.
+- A change of the same device that waits gets 409. No node with sudo gets 422. A key that is not a P-256 public key, or a bad name, gets 400.
+- `DELETE /devices/:kid` begins a removal on every node with sudo. The answer is 201 with the change. A `kid` that is not a device id gets 400. The same 409 and 422 apply. A removal that would leave every node with sudo with no signer gets 409 `the removal would leave <nodes> with no signer`: each node reported no authentik and this device as its only device. If only some nodes are in that state, the removal begins, and those nodes refuse it with `the node would have no signer`. Like every request that is not a `GET`, it needs the header `content-type: application/json` (the CSRF rule), also without a body. Without the header the answer is 415.
+- `POST /devices/changes/:id/device-ticket` takes `{ticket}`, a device ticket for the change. The hub stores it and delivers it to every node of the change. The answer is 204. An unknown change gets 404. A change that is not pending gets 409. A ticket that is not for this change gets 400. A ticket of a key that no node trusts gets 400 `no node trusts the key d-...`. The same holds for a ticket with a bad signature, or with a wrong `sub`, `iss` or `aud`, for an enrolled device (`the ticket signature does not match device d-...`). The change stays pending, so the owner can sign again with the right device. The hub trusts a key if it is an enrolled device, or if a target node reports it, or if a target node has not reported its device list. A ticket whose header is not plain ES256 (another `alg`, or any `crit` member) gets 400 `the ticket is not signed with ES256 (and no crit)`, because every node refuses it.
+- `POST /devices/changes/:id/deny` ends a pending change. The answer is 204. An unknown or finished change gets 404.
+- On a hub without device changes, the device routes answer 404.
+
+A change ends 24 hours after it began. The hub keeps a finished change for 7 days after its end time. The file is `<state_dir>/sudo/devices.json`.
+
+### The node sudo routes
+
+A node serves these routes under `/api/sudo`, with bearer token authentication. Only the hub calls them. They have no roles.
+
+- `POST /requests/:id/link`, `POST /requests/:id/ticket` and `POST /requests/:id/reject` carry the link, the ticket or the refusal of a request to the waiting session.
+- `GET /signers` answers 200 `{node, authentik, devices}`. `devices` lists `{kid, name, approver, fingerprint}`. The answer is 404 when the node has no sudo: the helper or its `elevate.json` is missing, the node service on Linux does not run as root, or the helper is from before the device signers. The answer is 503 when the helper cannot answer now, for example after a timeout, while `elevate.json` is locked, or while the Windows elevate service restarts. The hub drops a node from later changes only on 404. On 503, and when the node does not answer, it keeps the last answer.
+- `POST /devices/apply` takes `{ticket}`, the approved ticket of a device change, at most 16384 characters. The node runs `claude-rc-elevate devices apply <ticket>`. The answer is 200 `{result}` with `applied` or `already`. A final refusal of the ticket by the helper is 200 `{error, refused: true}`: the check of the ticket failed, or the node decided against the change (a newer change of the device was applied, or the node would have no signer). Any other failure is 200 `{error}`, and the hub sends the ticket again later. A ticket that is not a signed token gets 400.
+
 ## Push routes
 
 The push routes are under `/api/push` and `/cli/api/push`. They register a device for push notifications about SSH requests. If push is not built in, the hub has no push routes. All three routes need the `admin` role.

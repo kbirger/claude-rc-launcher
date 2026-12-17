@@ -513,6 +513,10 @@ An admin sees the entry Access requests in the menu. A badge on the entry counts
 
 An admin first sees the card Sudo requests, only while a sudo request waits. Each row shows the node, the instance, the reason and the time left. Open goes to the authentik page, where you read the command and approve it. The page never shows the command. After you answer on the authentik page, authentik sends you back to Access requests, which shows the result at the top, for example `Request approved: The command will now run.` Dismiss hides it. Deny ends the request. The notification of a sudo request has the same Open and Deny buttons.
 
+A request of a node that accepts only devices shows "Approve on your phone" in place of Open. Approve it on the device. Read [Signers](sudo-approval.md#signers).
+
+While a device change waits, the card Sudo devices shows it, below the card Sudo requests. Each change has the heading Device change, the device name, the admin who started it and the nodes. An add shows the short fingerprint in large type and the warning "This lets the device approve every sudo command on these nodes". Compare the fingerprint with the phone. A removal says to also remove a lost phone on each node by hand if the hub can be compromised. Open goes to the authentik page, and only shows when the hub has authentik. Without authentik, the change shows "Approve on your phone". Deny ends the change. Read [Device changes](sudo-approval.md#device-changes).
+
 Below the card, under SSH requests, each SSH request shows the target, the node, the instance and the time. A pending request has Approve and Deny buttons. An active grant has a Revoke button. While the page is open, the SSH requests refresh every 5 seconds. The Sudo requests card refreshes every 5 seconds while it shows a request. If SSH access is not set up, the page shows a button that opens the setup.
 
 ## SSH access
@@ -564,6 +568,25 @@ A link with `provisioner=1` opens the card that makes the provisioner key. The k
 If a target has a pending maintenance request, the link `/settings/ssh?target=<id>` opens its approve sheet. The command prints this link for a passkey approval. Without such a request, the link opens the wizard.
 
 Only an `admin` can use this page.
+
+## Sudo devices
+
+An admin opens Sudo devices from Settings in the menu. The page lists the devices that can approve sudo commands, such as phones. Read [Sudo approval](sudo-approval.md#device-changes) for the design.
+
+Each device has a card with its name and its short fingerprint: the first 16 hex characters in four groups. The card has one row for each node with sudo, with the state of the device on that node:
+
+- `applied`: the node reports the device in its list.
+- `waiting`: the hub has not delivered the change yet, for example because the node is offline.
+- `expired`: the change ended before the node got it. Add the device again to reach the node.
+- `refused: <reason>`: the helper of the node refused the change. Read [Troubleshooting](sudo-approval.md#troubleshooting).
+- `missing`: the node reported its list, and the device is not in it.
+- `unknown`: the hub has no list from the node and no change of the device for it.
+
+The page has no Add form. Adding a phone from the Android app comes with an app update that is not out yet. Today you add a device by pinning its key at node setup (`--sudo-device-key` or `--device-key` with a key file). For tests, you can use the dev signer script (`scripts/dev/sudo-device-sign.ts add`). The script sends the key to the hub with `POST /api/sudo/devices`, and the change then waits for approval. The page shows a hint about this above the device list, also when the list is empty. Read [Add or remove a device](sudo-approval.md#add-or-remove-a-device).
+
+Remove on a card asks for a confirmation. The question says to also remove a lost phone on each node by hand if the hub can be compromised, because a compromised hub can hold a removal back. Read [A lost phone](sudo-approval.md#a-lost-phone).
+
+A change needs an approval. While one waits, the page says so and links to Access requests. The page refreshes every 5 seconds while a change waits or is not delivered to every node.
 
 ## Notifications
 

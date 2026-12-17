@@ -49,6 +49,14 @@ func jwkOf(t *testing.T, kid string, key *ecdsa.PrivateKey) config.JWK {
 	return config.JWK{Kid: kid, Kty: "EC", Crv: "P-256", X: B64(point[1:33]), Y: B64(point[33:65])}
 }
 
+// Device is the pinned device entry of key, with the kid of the key, for the approver.
+func Device(t *testing.T, key *ecdsa.PrivateKey, approver string) config.Device {
+	t.Helper()
+	jwk := jwkOf(t, "", key)
+	devKey := config.DeviceKey{Crv: jwk.Crv, Kty: jwk.Kty, X: jwk.X, Y: jwk.Y}
+	return config.Device{Kid: config.DeviceID(devKey), Name: "test device", Approver: approver, Key: devKey}
+}
+
 // Case holds the parts of a token. A test changes parts, then calls Token.
 type Case struct {
 	Key     *ecdsa.PrivateKey
@@ -77,7 +85,7 @@ func NewCase(t *testing.T, key *ecdsa.PrivateKey) *Case {
 		},
 		Request: request.Request{
 			V: 1, Node: "node1", User: "bob", Runas: "root",
-			Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "id"},
+			Cwd: "/", Argv: []string{"/bin/sh", "-c", "id"},
 			Rand: B64(rnd), Exp: Now.Unix() + 300,
 		},
 	}

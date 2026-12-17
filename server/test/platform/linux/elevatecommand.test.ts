@@ -299,3 +299,102 @@ describe("parseElevateInstall", () => {
     expect(parseElevateInstall([...REQUIRED, "--node-name="]).nodeName).toBe("");
   });
 });
+
+describe("parseElevateInstall, device flags", () => {
+  const USERS = ["--user", "alice", "--helper", "/tmp/helper"];
+  const AUTHENTIK = ["--issuer", "https://a.example", "--client-id", "id", "--approver", "boss"];
+  const hex = (digit: string): string => digit.repeat(64);
+
+  test("devices alone are enough: no --issuer, --client-id or --approver", () => {
+    const parsed = parseElevateInstall([...USERS, "--device-key", "/tmp/a.json", "--device-fingerprint", hex("a")]);
+    expect(parsed.devices).toEqual([{ keyFile: "/tmp/a.json", fingerprint: hex("a") }]);
+    expect(parsed.issuer).toBeUndefined();
+    expect(parsed.approvers).toBeUndefined();
+  });
+
+  test("the nth fingerprint, name and approver belong to the nth key", () => {
+    const parsed = parseElevateInstall([
+      ...USERS,
+      ...AUTHENTIK,
+      "--device-key",
+      "/tmp/a.json",
+      "--device-fingerprint",
+      hex("a"),
+      "--device-name",
+      "Phone",
+      "--device-approver",
+      "kim",
+      "--device-key=/tmp/b.json",
+      "--device-fingerprint=" + hex("b"),
+      "--device-name=Tablet",
+      "--device-approver=boss",
+    ]);
+    expect(parsed.issuer).toBe("https://a.example");
+    expect(parsed.devices).toEqual([
+      { keyFile: "/tmp/a.json", fingerprint: hex("a"), name: "Phone", approver: "kim" },
+      { keyFile: "/tmp/b.json", fingerprint: hex("b"), name: "Tablet", approver: "boss" },
+    ]);
+  });
+
+  test("a device flag count that does not match the keys is a usage error", () => {
+    const keys = ["--device-key", "/tmp/a.json", "--device-key", "/tmp/b.json"];
+    expect(() => parseElevateInstall([...USERS, ...keys, "--device-fingerprint", hex("a")])).toThrow(
+      "--device-fingerprint was given 1 time, and --device-key 2",
+    );
+    expect(() =>
+      parseElevateInstall([...USERS, ...keys, "--device-name", "A", "--device-name", "B", "--device-name", "C"]),
+    ).toThrow("--device-name");
+    expect(() => parseElevateInstall([...USERS, ...keys, "--device-approver", "x"])).toThrow("--device-approver");
+  });
+
+  test("a device flag without --device-key is a usage error", () => {
+    expect(() => parseElevateInstall([...USERS, ...AUTHENTIK, "--device-name", "Phone"])).toThrow(
+      "--device-name needs --device-key",
+    );
+  });
+
+  test("authentik flags given partly are a usage error, with or without devices", () => {
+    const device = ["--device-key", "/tmp/a.json"];
+    expect(() => parseElevateInstall([...USERS, ...device, "--issuer", "https://a.example"])).toThrow("--client-id");
+    expect(() => parseElevateInstall([...USERS, ...device, "--client-id", "id"])).toThrow("--issuer");
+    expect(() => parseElevateInstall([...USERS, ...device, "--approver", "boss"])).toThrow("--issuer");
+    expect(() => parseElevateInstall([...USERS, ...device, "--key-file", "/tmp/k.json"])).toThrow("--issuer");
+    expect(() =>
+      parseElevateInstall([...USERS, "--issuer", "https://a.example", "--client-id", "id", ...device]),
+    ).toThrow("--approver");
+  });
+
+  test("without any signer the message names both ways", () => {
+    expect(() => parseElevateInstall(USERS)).toThrow("--issuer");
+    expect(() => parseElevateInstall(USERS)).toThrow("--device-key");
+  });
+
+  test("an install with only devices runs through the command and writes devices without authentik", async () => {
+    const fixture = setup();
+    const phone = makeKey("p");
+    fixture.machine.local.set("/tmp/phone.json", new TextEncoder().encode(JSON.stringify(phone)));
+    const result = await run(
+      [
+        "install",
+        "--user",
+        "alice",
+        "--helper",
+        "/tmp/helper",
+        "--device-key",
+        "/tmp/phone.json",
+        "--device-fingerprint",
+        jwkFingerprint(phone),
+      ],
+      {},
+      fixture,
+    );
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    const config = JSON.parse(new TextDecoder().decode(fixture.machine.files.get(ELEVATE_CONFIG_PATH)?.data)) as Record<
+      string,
+      unknown
+    >;
+    expect(config.issuer).toBeUndefined();
+    expect(config.devices).toHaveLength(1);
+  });
+});

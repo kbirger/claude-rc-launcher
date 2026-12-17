@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
@@ -59,6 +60,17 @@ func TestCheckTicketSkew(t *testing.T) {
 	ticket.Claims["exp"] = tickettest.Now.Unix() - 20
 	if _, err := CheckTicket(ticket.Token(t), tickettest.Config(t, key), tickettest.Caller, tickettest.Now); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The 24-hour token rule is for a version 3 change only: a version 1 ticket 6 minutes after its token exp is refused.
+func TestCheckTicketV1KeepsCheck4(t *testing.T) {
+	key := tickettest.NewKey(t)
+	ticket := tickettest.NewCase(t, key)
+	later := tickettest.Now.Add(300*time.Second + 6*time.Minute)
+	_, err := CheckTicket(ticket.Token(t), tickettest.Config(t, key), tickettest.Caller, later)
+	if err == nil || !strings.Contains(err.Error(), "token is expired") {
+		t.Fatalf("got %v", err)
 	}
 }
 

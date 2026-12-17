@@ -1,4 +1,5 @@
 import type { NodeEventSink } from "../../hosts";
+import type { ElevateSigners } from "./signers";
 import type { SudoBroker } from "./SudoBroker";
 
 /**
@@ -13,4 +14,6 @@ export interface ElevateServiceStatus {
 export interface SudoNodeOptions {
   events: NodeEventSink;
   broker: SudoBroker;
+  /** The signers of the node (the device-signed sudo). Missing: the signer routes answer 404. */
+  signers?: ElevateSigners;
 }

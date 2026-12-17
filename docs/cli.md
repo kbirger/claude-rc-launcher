@@ -127,7 +127,7 @@ The exit codes are: 0 for success, 1 for an error, and 2 for a login that you mu
 | `host add <id> --url <https-url> [--name <n>] [--server-name <n>] [--fingerprint <f>] [--force]` | Pair a node with the hub. |
 | `host rename <id> <name>` | Change the display name of a node. The id stays. |
 | `host remove <id>` | Remove a node that `host add` added. |
-| `node setup --listen <ip> [--hub <url>] [--name <n>] [--roots /a,/b] [--service-user <u>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--sudo --sudo-issuer <url> --sudo-client-id <id> --sudo-user <u>... --sudo-approver <u>... --sudo-key-fingerprint <hex>\|--sudo-key-file <file> [--sudo-fix-sudoers]]` | Run on a new node: install, start and register this machine as a node. `--sudo` also sets up sudo approval. |
+| `node setup --listen <ip> [--hub <url>] [--name <n>] [--roots /a,/b] [--service-user <u>] [--binary <file>] [--release <tag>] [--force] [--no-sshd] [--sudo --sudo-user <u>... [--sudo-issuer <url> --sudo-client-id <id> --sudo-approver <u>... --sudo-key-fingerprint <hex>\|--sudo-key-file <file>] [--sudo-device-key <file> --sudo-device-fingerprint <hex> [--sudo-device-name <text>]]... [--sudo-fix-sudoers]]` | Run on a new node: install, start and register this machine as a node. `--sudo` also sets up sudo approval. |
 | `node config --listen <addr> [--names <a,b>] [--port <n>] [--name <n>] [--roots /a,/b] [--output <file>\|-] [--force]` | Run on a node: write its `config.toml` with the values of the hub. |
 | `node roots list [--config <file>] [--json]` | Run on a node: list its root folders. |
 | `node roots add <dir> [--config <file>] [--no-restart]` | Run on a node: add a root folder and restart the service. |
@@ -310,6 +310,28 @@ The command works in these steps:
 
 All messages from `claude-rc sudo` itself go to stderr, so stdout holds only the output of the command. A refusal prints the reason and exits with code 1. Examples are `the owner refused` and `the request expired`. A refusal of the helper after the approval also exits with code 1. A wrong call exits with code 2 and prints the usage. If the helper file is missing, the command prints `sudo requests are not set up on this node`. In a session that has no `CLAUDE_RC_SSH_CONTROL` variable, it prints `this session has no link to its node: the variable CLAUDE_RC_SSH_CONTROL is not set. ...`. The instance has Allow sudo requests off, or it started before you turned the setting on, so restart it. If the node answers that the setting is off, the command prints `sudo requests are off for this instance`. If the sudoers file has no line for the user, it prints `this user may not run the sudo helper: ask the owner to run claude-rc-launcher elevate install with --user <name>`. The skill `sudo-access` lists every message.
 
+On a node that accepts device tickets, the owner can approve with a device instead of the authentik page. The link then opens Access requests. Read [Signers](sudo-approval.md#signers).
+
+### A software signer for tests
+
+`scripts/dev/sudo-device-sign.ts` stands in for a phone. It is for tests only, and it is not part of a release. Its key is a P-256 private key in a file, so it gives none of the hardware proof of a phone. Anyone who can read the file can approve. The script prints this warning once.
+
+Run it with Bun from a checkout:
+
+```sh
+bun scripts/dev/sudo-device-sign.ts keygen device.jwk
+bun scripts/dev/sudo-device-sign.ts add --key device.jwk --hub https://rc.example.com --name "Test key"
+bun scripts/dev/sudo-device-sign.ts sign --key device.jwk --hub https://rc.example.com --request <id> --approver <name>
+bun scripts/dev/sudo-device-sign.ts sign-change --key device.jwk --hub https://rc.example.com --change <id> --approver <name>
+```
+
+- `keygen <file>` writes a new private key to the file, with mode 600. It refuses a file that exists. It also writes the public JWK to `<file>.pub.json` (mode 644, and it refuses to overwrite). It prints the public JWK, the path of that file, the full fingerprint and the short fingerprint. Give the public file to `elevate install --device-key`, or enroll it on the hub with `add`.
+- `add` sends the public key of the file to the hub with `POST /cli/api/sudo/devices`. The file can be the private key or the `.pub.json` file. The script sends only `crv`, `kty`, `x` and `y`, never `d`. `--name` is the device name. `--approver` is optional: the hub uses the name of your login when it is missing. The script prints the change id, the short fingerprint and the next step. It stops with an error when the fingerprint of the hub does not match the key. Approve the change in authentik, or run `sign-change` with a device that the nodes already trust.
+- `sign` reads the request from `GET /cli/api/sudo/requests`, signs a device ticket for it and sends the ticket to the hub.
+- `sign-change` does the same for a device change. It reads the change from `GET /cli/api/sudo/devices`.
+- `--approver` must be the approver of the device on the node. Otherwise the helper refuses the ticket.
+- `add`, `sign` and `sign-change` use the saved login of `claude-rc` for the hub. Run `claude-rc login` first. The login needs the `admin` role.
+
 ## Instance settings
 
 An instance is one `claude remote-control` server for one folder. Two settings control how that server starts.
@@ -449,12 +471,22 @@ claude-rc node setup --hub https://rc.example.com --listen 192.168.1.111 --name 
   --sudo-user dev --sudo-approver alex --sudo-key-fingerprint <hex>
 ```
 
-- `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. A missing value stops the command before anything changes. A `--sudo-*` flag without `--sudo` also stops it.
+- With authentik, `--sudo` needs `--sudo-issuer`, `--sudo-client-id`, at least one `--sudo-user`, at least one `--sudo-approver`, and one of `--sudo-key-fingerprint` and `--sudo-key-file`. A missing value stops the command before anything changes. A `--sudo-*` flag without `--sudo` also stops it.
 - `--sudo-user` and `--sudo-approver` can be repeated.
+- `--sudo-device-key <file>`, `--sudo-device-fingerprint <hex>` and `--sudo-device-name <text>` pin a device as a signer. They pass to `elevate install` as `--device-key`, `--device-fingerprint` and `--device-name`. Repeat the group for each device: the nth fingerprint and name belong to the nth key. Each key needs its full fingerprint, because the install asks no question here. Give a name for each key or for none.
+- With a device and none of the authentik flags, the node has devices only. Then `--sudo` needs only `--sudo-user` and the device flags. Read [Signers](sudo-approval.md#signers).
 - `--sudo-fix-sudoers` passes `--fix-sudoers` to `elevate install`. If `/etc/sudoers` does not read `/etc/sudoers.d`, the install then adds the include line and keeps a backup. Without it, the install stops on such a machine. See [The sudo node files](install.md#the-sudo-node-files).
 - Add `--interactive` to answer questions instead. The command asks `Set up sudo approval on this node? [y/N]`. After a yes, it asks for the issuer, the client id, the session users, the approvers and the key fingerprint. Empty fingerprint means it asks for a key file. Then it asks whether the install may add the include line of `/etc/sudoers.d`. A flag that you gave is not asked again. Without a terminal, the command stops with `--interactive needs a terminal`.
 - The command runs `sudo timeout -k 5 60 /usr/local/bin/claude-rc-launcher elevate install ...` after the sshd drop-in and before it starts the service. The flags pass through unchanged.
 - If this step fails, the command prints a warning that ends with `Run later: sudo /usr/local/bin/claude-rc-launcher elevate install ...` and goes on. An older launcher binary has no `elevate` command, so the time limit stops it. If the machine has no `timeout` command, the command skips the step and warns.
+
+A node with one device and no authentik:
+
+```sh
+claude-rc node setup --hub https://rc.example.com --listen 192.168.1.111 --name nas \
+  --sudo --sudo-user dev \
+  --sudo-device-key pixel.jwk --sudo-device-fingerprint <64 hex characters> --sudo-device-name "Pixel 9"
+```
 
 ## The sshd drop-in
 
