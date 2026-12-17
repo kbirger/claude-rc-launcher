@@ -1,5 +1,6 @@
 import type { CliDeps } from "../app";
 import { oidcUserAuth } from "../auth/api/oidc";
+import { AppLogin } from "../auth/AppLogin";
 import { cliBearerAuth } from "../auth/cli";
 import { createJwtVerifier, remoteKeys } from "../auth/jwt";
 import { createOidcClient } from "../auth/oidc";
@@ -15,9 +16,10 @@ import { rolesFrom } from "../roles";
 import type { HubDeps } from "./hub";
 import { replaced } from "./replace";
 
-/** The OIDC login of the web page: its flow and its routes. `now` is for tests. */
+/** The OIDC login of the web page and of the Android app: the flows and their routes. `now` is for tests. */
 export function oidcLogin(cfg: Config, oidc: OidcClient, now: () => number = Date.now): UserAuthStrategy {
-  return oidcUserAuth({ cfg, flow: new OidcLoginFlow(cfg, oidc, now), now });
+  const flow = new OidcLoginFlow(cfg, oidc, now);
+  return oidcUserAuth({ cfg, flow, appLogin: new AppLogin(cfg, oidc, flow, now), now });
 }
 
 function proxyJwtLogin(settings: ProxyJwtUserAuth, deps: HubDeps): UserAuthStrategy {

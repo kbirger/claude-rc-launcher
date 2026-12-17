@@ -13,6 +13,8 @@ const DEFAULT_SESSION_TTL_HOURS = 12;
 export interface SavedLoginState {
   state: string;
   codeVerifier: string;
+  /** Set for a login of the app: its PKCE challenge, which the hub binds the login ticket to. */
+  appChallenge?: string;
 }
 
 /** How a login callback ended. `failed` maps to a 400 and `refused` to a 403. */
@@ -25,7 +27,8 @@ export interface LoginStart {
   savedState: string;
 }
 
-function safeEqual(left: string, right: string): boolean {
+/** Compares two texts in constant time. */
+export function safeEqual(left: string, right: string): boolean {
   const ab = Buffer.from(left);
   const bb = Buffer.from(right);
   return ab.length === bb.length && timingSafeEqual(ab, bb);
@@ -33,7 +36,7 @@ function safeEqual(left: string, right: string): boolean {
 
 /** Reads the state cookie. A missing or damaged cookie gives undefined. */
 export function parseSavedState(raw: string | false | undefined): SavedLoginState | undefined {
-  let saved: { state?: unknown; codeVerifier?: unknown } = {};
+  let saved: { state?: unknown; codeVerifier?: unknown; appChallenge?: unknown } = {};
 
   try {
     const parsed: unknown = raw ? JSON.parse(raw) : undefined;
@@ -43,7 +46,16 @@ export function parseSavedState(raw: string | false | undefined): SavedLoginStat
   }
 
   if (typeof saved.state !== "string" || typeof saved.codeVerifier !== "string") return undefined;
-  return { state: saved.state, codeVerifier: saved.codeVerifier };
+  const out: SavedLoginState = { state: saved.state, codeVerifier: saved.codeVerifier };
+  if (typeof saved.appChallenge === "string") out.appChallenge = saved.appChallenge;
+  return out;
+}
+
+/** Why a signed-in user may not sign in: not in `allowed_users`, or no role. Undefined when the user may. */
+export function refusalOf(cfg: Config, user: User): Extract<CallbackOutcome, { kind: "refused" }> | undefined {
+  if (!isAllowed(user, oidcOf(cfg).allowedUsers)) return { kind: "refused", message: "user is not allowed" };
+  if (user.role === "none") return { kind: "refused", message: "access refused" };
+  return undefined;
 }
 
 /** The login steps with the identity provider: start a login, finish it from the callback, and end the session. */
@@ -92,9 +104,17 @@ export class OidcLoginFlow {
     const user = await this.exchange(saved, callbackUrl);
     if (!user) return { kind: "failed", message: "login failed" };
 
-    if (!isAllowed(user, oidcOf(this.cfg).allowedUsers)) return { kind: "refused", message: "user is not allowed" };
-    if (user.role === "none") return { kind: "refused", message: "access refused" };
-    return { kind: "signedIn", session: JSON.stringify({ user, exp: this.now() + this.sessionTtlS * 1000 }) };
+    return refusalOf(this.cfg, user) ?? { kind: "signedIn", session: this.sessionFor(user) };
+  }
+
+  /** The value of a session cookie for `user`. `jkt` ties it to a phone key (an app session). */
+  sessionFor(user: User, jkt?: string): string {
+    return JSON.stringify({ user, exp: this.now() + this.sessionTtlS * 1000, ...(jkt ? { jkt } : {}) });
+  }
+
+  /** The address of the hub's login callback. */
+  get callbackUri(): string {
+    return this.redirectUri;
   }
 
   /**

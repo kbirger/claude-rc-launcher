@@ -1,0 +1,60 @@
+import type { Context, Handler } from "hono";
+import { setSignedCookie } from "hono/cookie";
+import { serializeSigned } from "hono/utils/cookie";
+import type { AppGrant } from "../../AppLogin";
+import { isSecure, oidcOf, SESSION_COOKIE } from "../../oidc";
+import type { SavedLoginState } from "../../OidcLoginFlow";
+import type { OidcVariables } from "./oidc";
+import { STATE_COOKIE, STATE_TTL_S } from "./state";
+
+type Route = Handler<{ Variables: OidcVariables }>;
+type RouteContext = Context<{ Variables: OidcVariables }>;
+
+const str = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** `GET /auth/app/start?challenge=`: the first step of an app login, in the app's browser tab. */
+export const appStart: Route = async (context) => {
+  const { oidcCfg: cfg, appLogin } = context.var;
+  if (!appLogin) return context.json({ error: "not found" }, 404);
+  const start = await appLogin.start(context.req.query("challenge") ?? "");
+  if (start === "bad challenge") return context.json({ error: "bad challenge" }, 400);
+  if (!start) return context.json({ error: "identity provider unavailable" }, 502);
+
+  await setSignedCookie(context, STATE_COOKIE, start.savedState, oidcOf(cfg).sessionSecret, {
+    path: "/auth",
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: isSecure(cfg),
+    maxAge: STATE_TTL_S,
+  });
+  return context.redirect(start.location, 302);
+};
+
+/** The callback of an app login: on to the app's link with the sealed ticket. */
+export async function appCallback(context: RouteContext, saved: SavedLoginState): Promise<Response> {
+  const { appLogin } = context.var;
+  if (!appLogin) return context.json({ error: "not found" }, 404);
+  const outcome = await appLogin.finish(saved, context.req.query("state"), new URL(context.req.url).search);
+  if (outcome.kind === "failed") return context.json({ error: outcome.message }, 400);
+  if (outcome.kind === "refused") return context.json({ error: outcome.message }, 403);
+  return context.redirect(outcome.location, 302);
+}
+
+/** The session cookie of a grant, finished as a browser would get it, and the refresh token. */
+export async function grantBody(context: RouteContext, grant: AppGrant) {
+  const { oidcCfg: cfg, oidcFlow: flow } = context.var;
+  const line = await serializeSigned(SESSION_COOKIE, grant.session, oidcOf(cfg).sessionSecret);
+  const value = line.slice(SESSION_COOKIE.length + 1).split(";")[0];
+  const cookie = { name: SESSION_COOKIE, value, secure: isSecure(cfg), maxAge: flow.sessionTtlS };
+  return { cookie, refreshToken: grant.refreshToken };
+}
+
+/** `POST /auth/app/redeem {ticket, verifier, key}`: the app's session for a ticket. */
+export const appRedeem: Route = async (context) => {
+  const { appLogin } = context.var;
+  if (!appLogin) return context.json({ error: "not found" }, 404);
+  const body: Record<string, unknown> = await context.req.json<Record<string, unknown>>().catch(() => ({}));
+  const outcome = appLogin.redeem(str(body.ticket), str(body.verifier), body.key);
+  if (outcome.kind === "refused") return context.json({ error: outcome.message }, 401);
+  return context.json(await grantBody(context, outcome.grant));
+};
