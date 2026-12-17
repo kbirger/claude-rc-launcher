@@ -192,6 +192,34 @@ describe("ensureApplications", () => {
       "map-1",
     ]);
   });
+  test("both new providers allow the code grant and the refresh token", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+
+    for (const entry of [0, 1]) {
+      expect(post(harness, "/api/v3/providers/oauth2/", entry).grant_types).toEqual([
+        "authorization_code",
+        "refresh_token",
+      ]);
+    }
+  });
+  test("an existing provider without the refresh token grant gets it added and keeps its own grants", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    harness.providers[0].grant_types = ["authorization_code", "device_code"];
+    const { ctx } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(ctx.changes()).toBe(1);
+    expect(harness.providers[0].grant_types).toEqual(["authorization_code", "device_code", "refresh_token"]);
+  });
+  test("an authentik without grant types on its providers gets no grant write", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    Reflect.deleteProperty(harness.providers[0], "grant_types");
+    const { ctx } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(ctx.changes()).toBe(0);
+  });
   test("an existing provider with a changed authorization flow or invalidation flow is set back", async () => {
     const harness = empty();
     await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");

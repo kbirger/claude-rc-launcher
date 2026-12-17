@@ -87,7 +87,7 @@ For the phone app, the web login's provider must:
 - allow the scope `offline_access`;
 - allow the grant type "Refresh Token" as well as "Authorization Code".
 
-`claude-rc-launcher authentik setup` adds the `offline_access` mapping to the web provider. The app does not work in `proxy-jwt` mode, and `GET /cli/config` answers `appLogin: true` in its `approver` part only when the hub can log the app in.
+`claude-rc-launcher authentik setup` adds both to the web provider and to the CLI provider: the `offline_access` mapping, and the grant types "Authorization Code" and "Refresh Token" when the provider lacks them. It never removes a grant type. Run it again on an existing install to add them. The app does not work in `proxy-jwt` mode, and `GET /cli/config` answers `appLogin: true` in its `approver` part only when the hub can log the app in.
 
 ## Roles
 
