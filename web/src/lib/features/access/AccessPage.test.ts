@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
 import { SSH_KEY } from "../ssh/queries";
 import { sudoResult, type SudoResult } from "../sudo/result";
 import AccessPageHarness from "./AccessPageHarness.svelte";
+import { fakeBridge } from "../../../../test/fakebridge";
 
 const GRANT = {
   id: "g1",
@@ -137,4 +138,53 @@ test("a failed sudo result shows as an error", async () => {
     expect(text()).toContain("Request not approved: The requesting session has ended or is missing."),
   );
   expect(document.querySelector('[data-slot="alert"]')?.className).toContain("destructive");
+});
+
+describe("inside the app shell", () => {
+  let remove: () => void = () => {};
+
+  afterEach(() => remove());
+
+  test("a joined phone approves a row with its own key, and the sheet stays the other way", async () => {
+    const bridge = fakeBridge({
+      phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: false } },
+      approve: { ok: true, value: "done" },
+    });
+    remove = bridge.install();
+    show();
+    await vi.waitFor(() => expect(button("Approve with this phone")).toBeDefined());
+    expect(button("Other way")).toBeDefined();
+    button("Approve with this phone")!.click();
+    await vi.waitFor(() => expect(bridge.sent.map((message) => message.type)).toContain("approve"));
+    expect(bridge.sent.find((message) => message.type === "approve")).toMatchObject({ kind: "ssh", requestId: "g1" });
+    expect(text()).not.toContain("claimed by the session");
+  });
+
+  test("a phone that has not joined keeps the plain Approve", async () => {
+    remove = fakeBridge({
+      phone: { ok: true, value: { joined: false, push: false, keyStore: "none", sudoSigner: false } },
+    }).install();
+    show();
+    await vi.waitFor(() => expect(button("Approve")).toBeDefined());
+    expect(button("Approve with this phone")).toBeUndefined();
+  });
+
+  test("the link of a notification goes to the phone's prompt, not the sheet", async () => {
+    const bridge = fakeBridge({
+      phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: false } },
+      approve: { ok: true, value: "denied" },
+    });
+    remove = bridge.install();
+    const ongrantread = vi.fn();
+    show(true, { grantId: "g1", ongrantread });
+    await vi.waitFor(() => expect(ongrantread).toHaveBeenCalled());
+    await vi.waitFor(() => expect(bridge.sent.some((message) => message.type === "approve")).toBe(true));
+    expect(text()).not.toContain("claimed by the session");
+  });
+});
+
+test("in a browser there is no phone button", async () => {
+  show();
+  await vi.waitFor(() => expect(button("Approve")).toBeDefined());
+  expect(button("Approve with this phone")).toBeUndefined();
 });

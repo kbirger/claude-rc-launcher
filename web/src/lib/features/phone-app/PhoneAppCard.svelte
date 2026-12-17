@@ -1,10 +1,10 @@
 <script lang="ts">
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
-  import { APP_REDIRECT, APP_RELEASES_URL } from "./constants";
+  import { APP_RELEASES_URL } from "./constants";
   import { qrPath } from "./qr";
 
-  // The Android app: where to get it, the hub address to scan, and the redirect that the login needs. The page reads
+  // The Android app: where to get it and the hub address to scan. The page reads
   // the hub address from its own origin, which is the address that the phone opens too.
   let { hubUrl }: { hubUrl: string } = $props();
 
@@ -43,10 +43,7 @@
       <figcaption class="font-mono text-sm [overflow-wrap:anywhere]">{hubUrl}</figcaption>
     </figure>
     <p class="text-sm text-muted-foreground">
-      The app logs in through the client of the <code>claude-rc</code> command.
-      <code>claude-rc-launcher authentik setup</code>
-      adds the redirect that it needs. With another identity provider, add this redirect URI to that client:
-      <code class="font-mono [overflow-wrap:anywhere]" data-app-redirect>{APP_REDIRECT}</code>
+      The app logs in through this hub, so the identity provider needs no change for it.
     </p>
   </Card.Content>
 </Card.Root>

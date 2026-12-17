@@ -8,6 +8,7 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import ApproveSheet from "./ApproveSheet.svelte";
   import NodeAccess from "./NodeAccess.svelte";
+  import PasskeyStepBanner from "./PasskeyStepBanner.svelte";
   import { createSshPageModel } from "./page.svelte";
   import ProvisionerKey from "./ProvisionerKey.svelte";
   import RecoveryFlow from "./RecoveryFlow.svelte";
@@ -43,6 +44,7 @@
 </script>
 
 <h2 class="font-heading mb-3 text-lg font-bold">SSH access</h2>
+<PasskeyStepBanner path="/settings/ssh" />
 {#if model.holding || (query.data && !query.data.setUp)}
   <SetupForm bind:holding={model.holding} />
 {:else if query.isPending}

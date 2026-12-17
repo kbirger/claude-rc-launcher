@@ -1,3 +1,5 @@
+import { inAppShell } from "../../shared/appshell";
+
 // Passkey helper for the SSH unlock. The hub wraps the target keys with a secret that only the owner's passkey can
 // produce: the WebAuthn PRF extension turns a salt into 32 stable bytes. The browser sends those bytes to the hub as
 // the unlock. Credential ids, salts and secrets cross this module as base64url strings without padding.
@@ -40,7 +42,13 @@ function prfSupport(credential: PublicKeyCredential): { prf: boolean; proved: bo
   return { prf: proved || extension?.enabled === true, proved };
 }
 
+/** The message for a passkey step inside the app shell, where the web view has no passkeys (spec 2026-12-16, decision 6). */
+export const PASSKEY_IN_APP =
+  "Passkeys do not work inside the app. Use the passphrase, or Open in Chrome on SSH access";
+
 function credentials(): CredentialsContainer {
+  if (inAppShell()) throw new UnlockError(PASSKEY_IN_APP);
+
   if (!globalThis.isSecureContext || !globalThis.navigator?.credentials) {
     throw new UnlockError("This browser cannot use passkeys here");
   }

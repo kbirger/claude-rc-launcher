@@ -17,7 +17,17 @@
   // there, outside the data branches, so that a failed refetch cannot unmount it. Deny and Revoke need no unlock. A
   // failed poll shows the error above the list and keeps the list, so the Revoke buttons stay. Deny and Revoke are off
   // while their call runs, so that a double tap sends one call.
-  let { onapprove }: { onapprove: (grant: Grant) => void } = $props();
+  // Inside the app shell, `onapprovephone` approves with the phone's own key, and the sheet becomes the other way.
+  let {
+    onapprove,
+    onapprovephone,
+    phonebusy = "",
+  }: {
+    onapprove: (grant: Grant) => void;
+    onapprovephone?: ((grant: Grant) => void) | undefined;
+    /** The grant that the phone approves now. */
+    phonebusy?: string;
+  } = $props();
 
   const GRANTS_POLL_MS = 5000;
   const client = useQueryClient();
@@ -115,7 +125,14 @@
           </div>
           {#if grant.state === "pending"}
             <div class="flex flex-wrap gap-2">
-              <Button size="touch" onclick={() => onapprove(grant)}>Approve</Button>
+              {#if onapprovephone}
+                <Button size="touch" disabled={phonebusy !== ""} onclick={() => onapprovephone(grant)}>
+                  {phonebusy === grant.id ? "Approving..." : "Approve with this phone"}
+                </Button>
+                <Button variant="outline" size="touch" onclick={() => onapprove(grant)}>Other way</Button>
+              {:else}
+                <Button size="touch" onclick={() => onapprove(grant)}>Approve</Button>
+              {/if}
               <Button
                 variant="outline"
                 size="touch"

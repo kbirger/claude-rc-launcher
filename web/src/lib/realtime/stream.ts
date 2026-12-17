@@ -1,4 +1,15 @@
+import { appShell } from "../shared/appshell";
+
 type Timer = ReturnType<typeof setTimeout>;
+
+/** The login of the app shell: a closed stream asks it for a fresh session, and each fresh session reopens the stream. */
+export type ShellSession = { renew(): Promise<void>; onRenewed(fn: () => void): () => void };
+
+/** The session of the app shell, or undefined in a browser. */
+function shellSession(): ShellSession | undefined {
+  const shell = appShell();
+  return shell && { renew: () => shell.renewSession(), onRenewed: (fn) => shell.onSessionRenewed(fn) };
+}
 
 /** Whether the tab is hidden, and a way to hear when that changes. */
 export type Visibility = { hidden(): boolean; onChange(fn: () => void): () => void };
@@ -32,11 +43,17 @@ type StreamOptions = {
   visibility?: Visibility;
   hiddenMs?: number;
   log?: { info(...args: unknown[]): void; warn(...args: unknown[]): void };
+  /** Defaults to the app shell's session; null for none. */
+  session?: ShellSession | null;
 };
 
 // readyState of an EventSource that the browser gave up on (a 502 from a proxy while the hub restarts, a 401, a 501).
 // 0 is CONNECTING: the browser retries itself.
 const CLOSED = 2;
+
+/** The session of the options: the app shell's by default, none for null. */
+const sessionOf = (options: StreamOptions): ShellSession | undefined =>
+  options.session === undefined ? shellSession() : (options.session ?? undefined);
 
 /** The timer calls of the options, or those of the platform. */
 const timersOf = (options: StreamOptions) => ({
@@ -54,6 +71,7 @@ class StreamKeeper {
   readonly #clearTimer: (t: Timer) => void;
   readonly #visibility: Visibility;
   readonly #hiddenMs: number;
+  readonly #session: ShellSession | undefined;
   #source: EventSource | undefined;
   #stopped = false;
   #waiting = false;
@@ -74,16 +92,19 @@ class StreamKeeper {
     this.#clearTimer = timers.clear;
     this.#visibility = options.visibility ?? documentVisibility;
     this.#hiddenMs = options.hiddenMs ?? HIDDEN_CLOSE_MS;
+    this.#session = sessionOf(options);
   }
 
   /** Opens the stream and starts to watch the tab. Returns the stop function. */
   start(): () => void {
     const offVisibility = this.#visibility.onChange(this.#onVisibility);
+    const offRenewed = this.#session?.onRenewed(this.#onRenewed) ?? (() => {});
     this.#connect();
 
     return () => {
       this.#stopped = true;
       offVisibility();
+      offRenewed();
       this.#clearReconnect();
       this.#clearHide();
       globalThis.removeEventListener("focus", this.#onFocus);
@@ -111,6 +132,15 @@ class StreamKeeper {
     this.#waiting = false;
     this.#retries = 0;
     if (!this.#stopped) this.#connect();
+  };
+
+  // The app shell has a fresh session: a stream that waits for a retry or a focus opens now.
+  #onRenewed = () => {
+    if (this.#stopped || this.#parked || this.#source?.readyState === 1) return;
+    globalThis.removeEventListener("focus", this.#onFocus);
+    this.#waiting = false;
+    this.#retries = 0;
+    this.#connect();
   };
 
   // Closes the stream and drops the retries and the focus wait. The next visible state opens it again.
@@ -171,6 +201,8 @@ class StreamKeeper {
 
     if (this.#ignoresClose(source)) return;
     this.#log.warn(`[claude-rc] ${name} closed`);
+    // The close can be a 401 from an ended session. In the app shell, a renewal reopens the stream (#onRenewed).
+    this.#session?.renew().catch(() => {});
 
     if (this.#visibility.hidden()) {
       this.#log.info(`[claude-rc] ${name} will reconnect when the tab is visible`);

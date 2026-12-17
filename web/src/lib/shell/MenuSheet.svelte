@@ -17,7 +17,7 @@
   const shell = getShell();
   // Only an admin approves requests and sets up SSH access. The hub refuses everyone else anyway: this hides what would be refused.
   const isAdmin = $derived(shell.can("admin"));
-  const shown = $derived(navItems(isAdmin));
+  const shown = $derived(navItems(isAdmin, shell.inApp));
   const pending = pendingGrants(() => isAdmin);
   // A group is open while one of its views shows. The owner can open and close it.
   const inGroup = $derived(
