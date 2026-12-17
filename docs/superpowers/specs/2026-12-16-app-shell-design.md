@@ -1,6 +1,6 @@
 # The Android app as a shell for the web UI
 
-Status: draft for the owner's review, 2026-12-16. Nothing is built. It changes the
+Status: approved by the owner on 2026-12-17 ("Looks good"), including item 3 of the settled list. Nothing is built. It changes the
 [Android approver app](2026-12-15-android-approver-app-design.md) (phase 4, PR 217) and follows the
 [app shell idea](../ideas/2026-12-16-app-shell.md).
 
@@ -24,8 +24,7 @@ The first Dashboard tab (task 18 of phase 4) showed three problems that this spe
 2. **The hub owns the session** (Arcane's pattern). The app logs in through the hub, gets the hub's own session, and
    puts it into the web view's cookies. One login. The app no longer uses the CLI client.
    The hub stores no session: the app keeps the provider's refresh token and renews through the hub (decision 2).
-3. Every passkey step runs in a Chrome tab (a Custom Tab) and returns to the app (proposed together with item 2, which
-   the owner picked; confirm when approving). No passkey runs in the web view, so no
+3. Every passkey step runs in a Chrome tab (a Custom Tab) and returns to the app. No passkey runs in the web view, so no
    `assetlinks.json` is needed on any site. The web view WebAuthn code and the hub's `assetlinks.json` route from PR 217
    come out again.
 4. Screens are not rebuilt natively (Arcane's apps are fully native; this app is not).
