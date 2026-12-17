@@ -18,8 +18,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-        // AppAuth's redirect activity takes the scheme of the app's private-use redirect.
-        manifestPlaceholders["appAuthRedirectScheme"] = "io.github.kbirger.clauderc"
     }
 
     // CI signs test builds with one key from the repository's secrets (see .github/workflows/app.yml), so a new build

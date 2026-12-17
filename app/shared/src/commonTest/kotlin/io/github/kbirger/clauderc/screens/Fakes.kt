@@ -2,15 +2,14 @@ package io.github.kbirger.clauderc.screens
 
 import io.github.kbirger.clauderc.api.HubClient
 import io.github.kbirger.clauderc.api.HubLogin
-import io.github.kbirger.clauderc.auth.Session
+import io.github.kbirger.clauderc.auth.TestTools
+import io.github.kbirger.clauderc.auth.UNUSED_ENGINE
+import io.github.kbirger.clauderc.auth.testSession
 import io.github.kbirger.clauderc.device.DeviceKey
 import io.github.kbirger.clauderc.platform.DeviceKeys
 import io.github.kbirger.clauderc.platform.DeviceKeysInfo
 import io.github.kbirger.clauderc.platform.KeyPrompt
 import io.github.kbirger.clauderc.platform.KeysGone
-import io.github.kbirger.clauderc.platform.LoginBrowser
-import io.github.kbirger.clauderc.platform.LoginSettings
-import io.github.kbirger.clauderc.platform.LoginTokens
 import io.github.kbirger.clauderc.platform.SecureStore
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -75,15 +74,6 @@ internal class FakeKeys(
     }
 }
 
-private object NoBrowser : LoginBrowser {
-    override suspend fun login(settings: LoginSettings): LoginTokens = error("no login here")
-
-    override suspend fun refresh(
-        settings: LoginSettings,
-        refreshToken: String,
-    ): LoginTokens = error("no refresh here")
-}
-
 /** A hub that answers each path with the JSON of [answers] (path to status and body), and records the calls. */
 internal class FakeHub(
     val answers: MutableMap<String, Pair<HttpStatusCode, String>>,
@@ -96,7 +86,7 @@ internal class FakeHub(
 
     val client =
         HubClient(
-            Session("https://rc.example.com", HubLogin.TrustedNetwork, NoBrowser, MapStore()),
+            testSession(UNUSED_ENGINE, HubLogin.TrustedNetwork, TestTools(MapStore())),
             MockEngine(
                 MockEngineConfig().apply {
                     // The test's dispatcher, so that virtual time also runs the calls.

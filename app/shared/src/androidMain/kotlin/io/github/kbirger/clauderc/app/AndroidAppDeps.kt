@@ -2,7 +2,6 @@ package io.github.kbirger.clauderc.app
 
 import android.app.NotificationManager
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.browser.customtabs.CustomTabsIntent
@@ -24,12 +23,11 @@ import io.github.kbirger.clauderc.settings.HubSettings
 
 private const val KEYS_FILE = "clauderc-keys"
 
-/** The Android parts of the screens. [launchLogin] starts AppAuth's intent and gives back the result's data. */
+/** The Android parts of the screens. */
 class AndroidAppDeps(
     private val activity: FragmentActivity,
-    launchLogin: suspend (Intent) -> Intent?,
 ) : AppDeps {
-    private val services = AppServices.of(activity).also { it.loginLauncher = launchLogin }
+    private val services = AppServices.of(activity).also { it.attach(activity) }
 
     override val keys: DeviceKeys =
         KeystoreDeviceKeys(

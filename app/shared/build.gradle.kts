@@ -72,7 +72,6 @@ kotlin {
             implementation(libs.browser)
             implementation(libs.activity.compose)
             implementation(libs.ktor.client.okhttp)
-            implementation(libs.appauth)
             implementation(libs.unifiedpush.connector)
             implementation(libs.unifiedpush.fcm)
         }

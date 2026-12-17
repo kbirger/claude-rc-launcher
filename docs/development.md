@@ -196,8 +196,14 @@ They read files of the helper by their paths.
 | `shared`     | The screens (Compose Multiplatform), the logic, and the interfaces of the platform parts in `commonMain`. |
 | `androidApp` | The Android application: manifest, activity and network security config.                               |
 
-The platform parts (`DeviceKeys`, `PushChannel`, `LoginBrowser`, `SecureStore`) are interfaces in `commonMain`. The
-Android side implements them in `androidMain`, and iOS will add its own.
+The platform parts (`DeviceKeys`, `SessionKey`, `PushChannel`, `LoginBrowser`, `SecureStore`) are interfaces in
+`commonMain`. The Android side implements them in `androidMain`, and iOS will add its own.
+
+The app logs in through the hub (`auth/HubLoginFlow.kt`, spec `2026-12-16-app-shell-design.md`): a Custom Tab opens
+`/auth/app/start`, and the hub sends it back to the app link `io.github.kbirger.clauderc:/login?ticket=...`, which
+`MainActivity` hands to `CustomTabLoginBrowser`. `auth/Session.kt` keeps the hub session and the refresh token, signs
+an `App-Proof` for each call with the session key (a Keystore key without a prompt, apart from the approval keys), and
+renews through `/auth/app/renew` one call at a time.
 
 The app decodes the requests that it signs in `shared` (package `request`), and its tests run against the vectors of
 the Go helper in `elevate/internal/request/testdata/`. The `generateVectors` Gradle task turns those JSON files into

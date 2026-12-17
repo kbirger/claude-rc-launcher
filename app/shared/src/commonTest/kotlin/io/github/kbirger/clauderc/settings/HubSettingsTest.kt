@@ -1,7 +1,6 @@
 package io.github.kbirger.clauderc.settings
 
 import io.github.kbirger.clauderc.api.HubLogin
-import io.github.kbirger.clauderc.platform.LoginSettings
 import io.github.kbirger.clauderc.platform.SecureStore
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -27,23 +26,24 @@ private class MapStore : SecureStore {
 
 class HubSettingsTest {
     @Test
-    fun anOidcHubComesBackAsItWasSaved() =
+    fun aHubComesBackAsItWasSaved() =
         runTest {
             val settings = HubSettingsStore(MapStore())
-            val oidc = HubSettings("https://rc.example.com", HubLogin.Oidc(LoginSettings("https://id", "cli", "rc")))
+            val oidc = HubSettings("https://rc.example.com", HubLogin.Hub)
             assertNull(settings.load())
             settings.save(oidc)
             assertEquals(oidc, settings.load())
         }
 
     @Test
-    fun aTrustedNetworkHubDropsTheOldLogin() =
+    fun aHubSetUpWithTheCliLoginIsSetUpAgainAndSavingDropsTheOldKeys() =
         runTest {
             val store = MapStore()
+            store.values += mapOf("hub" to "https://a", "issuer" to "https://id", "clientId" to "cli", "idToken" to "t")
             val settings = HubSettingsStore(store)
-            settings.save(HubSettings("https://a", HubLogin.Oidc(LoginSettings("https://id", "cli", null))))
+            assertNull(settings.load())
             settings.save(HubSettings("http://192.168.1.5", HubLogin.TrustedNetwork))
             assertEquals(HubSettings("http://192.168.1.5", HubLogin.TrustedNetwork), settings.load())
-            assertEquals(setOf("hub"), store.values.keys)
+            assertEquals(setOf("hub", "login"), store.values.keys)
         }
 }

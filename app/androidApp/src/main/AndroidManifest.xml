@@ -16,21 +16,21 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The hub sends the browser tab of a login (:/login) or a passkey step (:/step) back to the app. A link
+                 without a host matches by its scheme only, so the activity checks the path. Nothing secret is on these
+                 links: a login ticket opens only with the secret that stays in the app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="io.github.kbirger.clauderc" />
+            </intent-filter>
         </activity>
-
-        <!-- AppAuth's redirect activity is an AppCompatActivity, and its own manifest gives it no theme, so it takes the
-             app's platform theme and crashes. Give it the AppCompat theme that AppAuth defines for its other activity.
-             AppAuth reaches the app through :shared at run time, so lint does not see the class here. -->
-        <activity
-            android:name="net.openid.appauth.RedirectUriReceiverActivity"
-            android:theme="@style/Theme.AppCompat.Translucent.NoTitleBar"
-            tools:ignore="MissingClass"
-            tools:node="merge" />
 
         <!-- Gets the endpoint and the messages of the UnifiedPush distributor, also with the app closed. -->
         <service

@@ -1,7 +1,6 @@
 package io.github.kbirger.clauderc.settings
 
 import io.github.kbirger.clauderc.api.HubLogin
-import io.github.kbirger.clauderc.platform.LoginSettings
 import io.github.kbirger.clauderc.platform.SecureStore
 
 /** The hub that the app is set up with, and how it logs in there. */
@@ -11,9 +10,10 @@ data class HubSettings(
 )
 
 private const val HUB = "hub"
-private const val ISSUER = "issuer"
-private const val CLIENT_ID = "clientId"
-private const val ROLE_SCOPE = "roleScope"
+private const val LOGIN = "login"
+
+// The keys of the CLI client's login, before the app logged in through the hub. `clear` drops them.
+private val OLD_KEYS = listOf("issuer", "clientId", "roleScope", "idToken", "refreshToken")
 
 /** Keeps the hub settings in [store], so that the push service and Deny can reach the hub with the screens closed. */
 class HubSettingsStore(
@@ -22,28 +22,18 @@ class HubSettingsStore(
     suspend fun save(settings: HubSettings) {
         clear()
         store.write(HUB, settings.hub)
-        val login = settings.login as? HubLogin.Oidc ?: return
-        store.write(ISSUER, login.settings.issuer)
-        store.write(CLIENT_ID, login.settings.clientId)
-        login.settings.roleScope?.let { store.write(ROLE_SCOPE, it) }
+        store.write(LOGIN, settings.login.name)
     }
 
-    /** Null before the app was set up with a hub. */
+    /** Null before the app was set up with a hub, and for a hub that was set up with the CLI client's login. */
     suspend fun load(): HubSettings? {
-        val hub = store.read(HUB) ?: return null
-        val issuer = store.read(ISSUER)
-        val clientId = store.read(CLIENT_ID)
-        val login =
-            if (issuer != null && clientId != null) {
-                HubLogin.Oidc(LoginSettings(issuer, clientId, store.read(ROLE_SCOPE)))
-            } else {
-                HubLogin.TrustedNetwork
-            }
-        return HubSettings(hub, login)
+        val hub = store.read(HUB)
+        val login = HubLogin.entries.firstOrNull { it.name == store.read(LOGIN) }
+        return if (hub == null || login == null) null else HubSettings(hub, login)
     }
 
     suspend fun clear() {
-        for (name in listOf(HUB, ISSUER, CLIENT_ID, ROLE_SCOPE)) {
+        for (name in listOf(HUB, LOGIN) + OLD_KEYS) {
             store.delete(name)
         }
     }

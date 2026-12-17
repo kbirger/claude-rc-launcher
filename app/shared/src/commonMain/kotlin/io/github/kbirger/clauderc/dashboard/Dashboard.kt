@@ -2,20 +2,12 @@ package io.github.kbirger.clauderc.dashboard
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import io.github.kbirger.clauderc.api.HubLogin
 import io.github.kbirger.clauderc.settings.HubSettings
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 
-/**
- * The hosts whose pages stay in the dashboard tab: the hub, and the identity provider that its web UI logs in with. The
- * app knows only the issuer of the CLI's client, which is on the same provider as the web's in the usual setup.
- */
-fun dashboardHosts(settings: HubSettings): Set<String> =
-    setOfNotNull(
-        Url(settings.hub).host,
-        (settings.login as? HubLogin.Oidc)?.let { Url(it.settings.issuer).host },
-    )
+/** The hosts whose pages stay in the dashboard tab: the hub. The login runs in a browser tab, not here. */
+fun dashboardHosts(settings: HubSettings): Set<String> = setOf(Url(settings.hub).host)
 
 /**
  * Whether [url] opens in the dashboard tab: an https page of one of [hosts], or a plain http page of the hub when the

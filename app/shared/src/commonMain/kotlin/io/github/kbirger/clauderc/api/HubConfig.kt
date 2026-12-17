@@ -1,6 +1,5 @@
 package io.github.kbirger.clauderc.api
 
-import io.github.kbirger.clauderc.platform.LoginSettings
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -13,15 +12,14 @@ data class Approver(
     val api: Int,
     val sshDevice: Boolean,
     val sudoDevices: Boolean,
+    /** The hub logs the app in itself (the `/auth/app/` routes). */
+    val appLogin: Boolean = false,
 )
 
-/** How the app logs in: the CLI's OIDC client, or no login on a hub in trusted-network mode. */
-sealed interface HubLogin {
-    data class Oidc(
-        val settings: LoginSettings,
-    ) : HubLogin
-
-    data object TrustedNetwork : HubLogin
+/** How the app logs in: through the hub (spec 2026-12-16, decision 1), or no login on a hub in trusted-network mode. */
+enum class HubLogin {
+    Hub,
+    TrustedNetwork,
 }
 
 /** The answer of `GET /cli/config`. */
@@ -33,6 +31,12 @@ data class HubConfig(
 /** The hub answers `/cli/config` without `approver`: it runs a release from before the app. */
 class HubTooOld : IllegalStateException("This hub is too old for the app. Update the hub first.")
 
+/** The hub has a login but cannot log the app in: it is too old, or it runs behind a proxy login (proxy-jwt). */
+class NoAppLogin :
+    IllegalStateException(
+        "This hub cannot log the app in. Update the hub. A hub behind a proxy login does not work with the app.",
+    )
+
 /** `/cli/config` gave no settings: a redirect, an error status or a web page. */
 class NotAHub(
     reason: String,
@@ -42,13 +46,11 @@ class NotAHub(
 /** The first API version of the app's routes. */
 const val APPROVER_API = 1
 
-private val ROLE_SCOPE = Regex("^[\\w.:-]{1,64}$")
-
 /** Reads the JSON of `/cli/config`. A hub without `approver` gives [HubTooOld]. */
 fun parseHubConfig(text: String): HubConfig {
     val body = parseObject(text) ?: throw NotAHub("The hub's /cli/config is not a JSON object")
     val approver = approverOf(body["approver"] as? JsonObject) ?: throw HubTooOld()
-    return HubConfig(loginOf(body), approver)
+    return HubConfig(loginOf(body, approver), approver)
 }
 
 private fun parseObject(text: String): JsonObject? =
@@ -64,19 +66,19 @@ private fun approverOf(member: JsonObject?): Approver? {
         api = api,
         sshDevice = member.flag("sshDevice")?.booleanOrNull == true,
         sudoDevices = member.flag("sudoDevices")?.booleanOrNull == true,
+        appLogin = member.flag("appLogin")?.booleanOrNull == true,
     )
 }
 
-private fun loginOf(body: JsonObject): HubLogin {
-    if (body.text("login") == "trusted-network") {
-        return HubLogin.TrustedNetwork
+private fun loginOf(
+    body: JsonObject,
+    approver: Approver,
+): HubLogin =
+    when {
+        body.text("login") == "trusted-network" -> HubLogin.TrustedNetwork
+        approver.appLogin -> HubLogin.Hub
+        else -> throw NoAppLogin()
     }
-    val issuer = body.text("issuer") ?: throw NotAHub("The hub's /cli/config names no issuer")
-    val clientId = body.text("client_id") ?: throw NotAHub("The hub's /cli/config names no client")
-    // Only a plain token is used, so the value cannot add a scope or break the request (as in the CLI).
-    val roleScope = body.text("role_scope")?.takeIf { ROLE_SCOPE.matches(it) }
-    return HubLogin.Oidc(LoginSettings(issuer, clientId, roleScope))
-}
 
 private fun JsonObject.flag(key: String): JsonPrimitive? = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }
 

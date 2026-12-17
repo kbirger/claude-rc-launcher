@@ -1,7 +1,6 @@
 package io.github.kbirger.clauderc.dashboard
 
 import io.github.kbirger.clauderc.api.HubLogin
-import io.github.kbirger.clauderc.platform.LoginSettings
 import io.github.kbirger.clauderc.settings.HubSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,9 +12,8 @@ private val HOSTS = setOf("rc.example.com", "auth.example.com")
 
 class DashboardTest {
     @Test
-    fun theHubAndItsLoginStayInTheTab() {
-        val oidc = HubLogin.Oidc(LoginSettings("https://auth.example.com/application/o/rc-cli/", "cli", null))
-        assertEquals(HOSTS, dashboardHosts(HubSettings(HUB, oidc)))
+    fun theHubStaysInTheTab() {
+        assertEquals(setOf("rc.example.com"), dashboardHosts(HubSettings(HUB, HubLogin.Hub)))
         assertEquals(setOf("rc.example.com"), dashboardHosts(HubSettings(HUB, HubLogin.TrustedNetwork)))
         assertTrue(staysInDashboard("https://rc.example.com/sessions", HUB, HOSTS))
         assertTrue(staysInDashboard("https://auth.example.com/if/flow/login/", HUB, HOSTS))
