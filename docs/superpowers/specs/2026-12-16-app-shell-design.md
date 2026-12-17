@@ -24,7 +24,8 @@ The first Dashboard tab (task 18 of phase 4) showed three problems that this spe
 2. **The hub owns the session** (Arcane's pattern). The app logs in through the hub, gets the hub's own session, and
    puts it into the web view's cookies. One login. The app no longer uses the CLI client.
    The hub stores no session: the app keeps the provider's refresh token and renews through the hub (decision 2).
-3. Every passkey step runs in a Chrome tab (a Custom Tab) and returns to the app. No passkey runs in the web view, so no
+3. Every passkey step runs in a Chrome tab (a Custom Tab) and returns to the app (proposed together with item 2, which
+   the owner picked; confirm when approving). No passkey runs in the web view, so no
    `assetlinks.json` is needed on any site. The web view WebAuthn code and the hub's `assetlinks.json` route from PR 217
    come out again.
 4. Screens are not rebuilt natively (Arcane's apps are fully native; this app is not).
@@ -130,7 +131,10 @@ sequenceDiagram
 - The app sets the hub session as the web view's session cookie with `CookieManager.setCookie`, for the hub's address
   only (`Secure`, `HttpOnly`, `SameSite=Lax`), before it loads the page, and again after each renewal. No extra route.
 - When a page call gets a 401, the web UI asks the shell through the bridge (`webSession`, decision 5). The app renews
-  and sets the cookie, and the page retries. If the renewal fails, the app shows its native "Log in again" screen.
+  and sets the cookie, and the page retries. If the renewal fails, the app shows its native "Log in again" screen. The
+  hook is `signInAgain()` in `web/src/lib/shared/http.ts`, which today starts a browser login. The live streams
+  (`web/src/lib/realtime/stream.ts`) cannot see a 401, so the shell also renews ahead of the end time, and the web UI
+  restarts its streams after `webSession` answers.
 - Logging out in the web UI inside the shell goes through the bridge: the app drops its tokens and clears the cookie.
 
 ### 4. Navigation
@@ -169,7 +173,7 @@ sequenceDiagram
 
 - In the shell, SSH approvals use the phone's key, not a passkey. Passkeys are needed only for rarer steps: confirming a
   new phone, adding or removing unlock methods, and authentik's own sudo step. In the shell the web UI routes each of
-  them through `browserStep`.
+  them through `browserStep`. A step done with the vault passphrase needs no passkey and stays in the web view.
 - The page in the Chrome tab needs a login there, because Chrome's cookies are not the web view's. The app asks
   `POST /cli/api/browser-step {path}` (with its hub session) for a short link (signed, 60 s, bound to that user and
   to that path).
