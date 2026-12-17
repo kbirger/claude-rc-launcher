@@ -1,4 +1,4 @@
-import type { AppShell, PhoneStatus, StepResult } from "../../shared/appshell";
+import type { AppShell, PhoneStatus, StepResult, SudoEnrolled } from "../../shared/appshell";
 
 const KEY_STORE: Record<PhoneStatus["keyStore"], string> = {
   strongbox: "in the phone's StrongBox chip",
@@ -17,8 +17,10 @@ export class ThisPhoneModel {
   status = $state.raw<PhoneStatus | undefined>(undefined);
   problem = $state("");
   busy = $state(false);
+  /** The add of this phone as a sudo device that this page began, with the fingerprint to compare. */
+  enrolled = $state.raw<SudoEnrolled | undefined>(undefined);
 
-  constructor(private readonly shell: Pick<AppShell, "phone" | "push" | "join" | "leave" | "logout">) {}
+  constructor(private readonly shell: Pick<AppShell, "phone" | "push" | "join" | "leave" | "logout" | "sudoEnroll">) {}
 
   /** Where the phone keeps its key, as a sentence part. */
   get keyText(): string {
@@ -41,6 +43,13 @@ export class ThisPhoneModel {
 
   join = () => this.#step(() => this.shell.join());
   leave = () => this.#step(() => this.shell.leave());
+
+  /** Asks the hub to add this phone as a sudo device. The add then waits for an approval on Access requests. */
+  addSudo = () =>
+    this.#run(async () => {
+      this.enrolled = await this.shell.sudoEnroll();
+      this.status = await this.shell.phone();
+    });
 
   async logout(): Promise<void> {
     await this.#run(() => this.shell.logout());

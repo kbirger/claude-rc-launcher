@@ -51,3 +51,32 @@ test("an error of the app shows as the problem and ends the busy state", async (
   expect(model.problem).toBe("no key store");
   expect(model.busy).toBe(false);
 });
+
+test("adding this phone as a sudo device keeps the fingerprint to compare and reads the state again", async () => {
+  let pending = false;
+  const bridge = fakeBridge({
+    phone: () => ({ ok: true, value: { ...JOINED, sudoPending: pending, kid: "d-1" } }),
+    sudoEnroll: () => ((pending = true), { ok: true, value: { changeId: "c1", fingerprint: "abcd 1234 ef56 7890" } }),
+  });
+  const model = new ThisPhoneModel(new AppShell(bridge.port));
+  await model.load();
+  await model.addSudo();
+  expect(model.enrolled).toEqual({ changeId: "c1", fingerprint: "abcd 1234 ef56 7890" });
+  expect(model.status?.sudoPending).toBe(true);
+  expect(bridge.sent.map((message) => message.type)).toEqual(["phone", "sudoEnroll", "phone"]);
+});
+
+test("a refused sudo add shows the app's reason", async () => {
+  const model = new ThisPhoneModel(
+    new AppShell(
+      fakeBridge({
+        phone: { ok: true, value: JOINED },
+        sudoEnroll: { ok: false, error: "The hub's fingerprint does not match this phone's key" },
+      }).port,
+    ),
+  );
+  await model.load();
+  await model.addSudo();
+  expect(model.enrolled).toBeUndefined();
+  expect(model.problem).toBe("The hub's fingerprint does not match this phone's key");
+});

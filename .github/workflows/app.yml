@@ -1,19 +1,21 @@
 name: Android app
 
 # Builds and checks the Android approver app in app/: unit tests, ktlint and detekt (`./gradlew check`), then the
-# debug APK. It runs when the app or the Go request vectors that its decoder is tested against change. Task 13 of
-# the app plan adds the signer script of phase 3 here. The rest of the project needs only Bun and does not run this.
+# debug APK. It runs when the app, the Go request vectors that its decoder is tested against, or the test signer script
+# that its device tickets match change. The rest of the project needs only Bun and does not run this.
 on:
   push:
     branches: [main]
     paths:
       - "app/**"
       - "elevate/internal/request/testdata/**"
+      - "scripts/dev/sudo-device-sign.ts"
       - ".github/workflows/app.yml"
   pull_request:
     paths:
       - "app/**"
       - "elevate/internal/request/testdata/**"
+      - "scripts/dev/sudo-device-sign.ts"
       - ".github/workflows/app.yml"
   workflow_dispatch:
 

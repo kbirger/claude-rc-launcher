@@ -119,7 +119,7 @@ test("a trusted-network hub says so at the start and admits a trusted peer as ad
     const config = await parts.app.request("http://127.0.0.1:8080/cli/config", { headers: host });
     expect(await config.json()).toEqual({
       login: "trusted-network",
-      approver: { api: 1, sshDevice: true, sudoDevices: false },
+      approver: { api: 1, sshDevice: true, sudoDevices: true },
     });
     const cliMe = await parts.app.request("http://127.0.0.1:8080/cli/api/me", { headers: host });
     expect(await cliMe.json()).toMatchObject({ sub: "trusted-network", role: "admin" });

@@ -45,21 +45,28 @@ internal class FakeKeys(
     var made: Boolean = false,
     var gone: Boolean = false,
     var cancel: Boolean = false,
+    private val key: DeviceKey = DeviceKey("P-256", "EC", "x", "y"),
 ) : DeviceKeys {
     val prompts = mutableListOf<KeyPrompt>()
     val handedOut = mutableListOf<ByteArray>()
+    val signed = mutableListOf<String>()
 
     override suspend fun create(prompt: KeyPrompt): ByteArray = secret(prompt).also { made = true }
 
     override suspend fun publicKey(): DeviceKey? {
         if (gone) throw KeysGone()
-        return if (made) DeviceKey("P-256", "EC", "x", "y") else null
+        return if (made) key else null
     }
 
     override suspend fun sign(
         bytes: ByteArray,
         prompt: KeyPrompt,
-    ): ByteArray = ByteArray(64)
+    ): ByteArray {
+        if (cancel) throw KeyUseCancelled("closed")
+        prompts += prompt
+        signed += bytes.decodeToString()
+        return ByteArray(64) { 1 }
+    }
 
     override suspend fun slotSecret(prompt: KeyPrompt): ByteArray = secret(prompt)
 

@@ -4,7 +4,7 @@ import { cliConfigRoute } from "../../../src/auth/api/cli";
 
 const ISS = "https://auth.example.com/o/cli/";
 const AUD = "cli-client";
-const APPROVER = { api: 1, sshDevice: true, sudoDevices: false };
+const APPROVER = { api: 1, sshDevice: true, sudoDevices: true };
 
 describe("cliConfigRoute", () => {
   test("returns exactly issuer, client_id and the approver flags", async () => {

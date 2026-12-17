@@ -9,6 +9,9 @@
 
   // The device changes that wait for the owner, for the Access requests page (admin only). A change that authentik can
   // approve also has an entry in the sudo requests, with the same id: its link is the Open button.
+  // Inside the app shell, a phone that is a sudo device approves with its own key (`onapprovephone`).
+  let { onapprovephone, phonebusy = "" }: { onapprovephone?: (id: string) => void; phonebusy?: string } = $props();
+
   const client = useQueryClient();
   const devices = createQuery(() => ({
     ...devicesQuery(),
@@ -48,7 +51,14 @@
       {/if}
       <ul class="grid min-w-0 gap-2">
         {#each list as change (change.id)}
-          <ChangeApproval {change} link={linkOf(change.id)} denying={deny.isPending} ondeny={refuse} />
+          <ChangeApproval
+            {change}
+            link={linkOf(change.id)}
+            denying={deny.isPending}
+            ondeny={refuse}
+            {onapprovephone}
+            {phonebusy}
+          />
         {/each}
       </ul>
     </Card.Content>

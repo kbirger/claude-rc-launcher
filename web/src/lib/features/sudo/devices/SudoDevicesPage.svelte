@@ -7,6 +7,7 @@
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import ConfirmDialog, { type Ask } from "../../../shared/ui/ConfirmDialog.svelte";
+  import { appShell } from "../../../shared/appshell";
   import { hostsQuery } from "../../hosts";
   import { hasOpenChange, nodeRows, pendingChanges, pinnedDevices, pinnedNodeNames, shortOf } from "./devices.svelte";
   import { DEVICES_POLL_MS, devicesQuery, removeDeviceMutation } from "./queries";
@@ -29,6 +30,16 @@
   const hostName = (id: string) => hosts.data?.find((host) => host.id === id)?.name || id;
   const waiting = $derived(pendingChanges(devices.data));
   let ask = $state<Ask | null>(null);
+  // Inside the app shell: the device id of this phone's key, to mark its row.
+  const shell = appShell();
+  let thisKid = $state("");
+
+  $effect(() => {
+    shell
+      ?.phone()
+      .then((phone) => (thisKid = phone.kid ?? ""))
+      .catch(() => (thisKid = ""));
+  });
   let problem = $state("");
 
   const REMOVE_BODY =
@@ -61,8 +72,12 @@
     Phones that can approve sudo commands, next to authentik. Each node keeps its own list.
   </p>
   <p class="mb-3 text-sm text-muted-foreground" data-add-from-app>
-    To add a phone, open the Claude RC app on it and finish the sudo step of Set up this phone. The app makes the key on
-    the phone and sends it here for approval.
+    {#if shell}
+      To add this phone, open <a class="underline" href={resolve("/settings/phone-app")}>This phone</a>.
+    {:else}
+      Add a phone from the Claude RC app, on its This phone page. You can also pin a phone's key when you set up sudo on
+      a node.
+    {/if}
   </p>
   {#if devices.error}
     <Alert.Root variant="destructive" class="mb-3">
@@ -93,7 +108,10 @@
         <li data-device={device.kid}>
           <Card.Root size="sm">
             <Card.Header>
-              <Card.Title>{device.name}</Card.Title>
+              <Card.Title class="flex flex-wrap items-center gap-2">
+                {device.name}
+                {#if device.kid === thisKid}<Badge variant="secondary" data-this-phone>This phone</Badge>{/if}
+              </Card.Title>
               <Card.Description class="font-mono">{shortOf(device.fingerprint)}</Card.Description>
             </Card.Header>
             <Card.Content class="grid gap-2">

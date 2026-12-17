@@ -20,6 +20,9 @@ import io.github.kbirger.clauderc.ssh.SshGrant
 import io.github.kbirger.clauderc.ssh.approveGrant
 import io.github.kbirger.clauderc.ssh.pendingGrants
 import io.github.kbirger.clauderc.ssh.unlockInfo
+import io.github.kbirger.clauderc.sudo.SudoSigner
+import io.github.kbirger.clauderc.sudo.SudoStatus
+import io.github.kbirger.clauderc.sudo.TicketRoute
 import io.github.kbirger.clauderc.text.visible
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -50,6 +53,12 @@ interface ShellPlatform {
     suspend fun setPush(on: Boolean): Boolean
 
     fun androidVersion(): Int
+
+    /** The name of the phone, for a new sudo device. */
+    fun deviceName(): String
+
+    /** The time now, in seconds since 1970. */
+    fun nowSeconds(): Long
 
     /** Shows the native join of the vault over the web view. Answers done, cancelled or failed. */
     suspend fun join(): String
@@ -82,10 +91,13 @@ internal fun approvePrompt(grant: SshGrant): KeyPrompt {
 
 /** The shell's answers, with the phase 4 parts: the keys, the join, push and the hub's API. */
 class AppShellActions(
-    private val hub: String,
+    hub: String,
     private val parts: ShellParts,
     private val platform: ShellPlatform,
-) : ShellActions {
+) : ShellActions,
+    SessionActions by AppSessionActions(hub, parts.session, platform) {
+    private val sudo = SudoSigner(parts.client, parts.keys, platform::nowSeconds)
+
     override suspend fun hello(): JsonElement =
         buildJsonObject {
             put("version", BRIDGE_VERSION)
@@ -99,10 +111,24 @@ class AppShellActions(
             put("joined", parts.phone.slotId() != null)
             put("push", platform.pushOn())
             put("keyStore", keyStoreOf(parts.keys))
-            put("sudoSigner", false)
+            val sudo = sudoStatusOf(sudo)
+            put("sudoSigner", sudo?.enrolled == true)
+            sudo?.let { put("sudoPending", it.pendingAdd) }
+            sudo?.kid?.let { put("kid", it) }
         }
 
-    override suspend fun approve(requestId: String): String {
+    override suspend fun approve(
+        kind: String,
+        requestId: String,
+    ): String =
+        when (kind) {
+            SSH -> approveSsh(requestId)
+            SUDO -> sudo.approve(TicketRoute.Request, requestId)
+            DEVICE_CHANGE -> sudo.approve(TicketRoute.Change, requestId)
+            else -> error("This app does not approve $kind requests")
+        }
+
+    private suspend fun approveSsh(requestId: String): String {
         val slotId = parts.phone.slotId() ?: error("This phone has not joined the vault")
         val grant =
             pendingGrants(parts.client).firstOrNull { it.id == requestId } ?: error("This request no longer waits")
@@ -120,9 +146,20 @@ class AppShellActions(
         return DONE
     }
 
-    override suspend fun deny(requestId: String): String {
-        deny(parts.client, PushRequest.SshGrant(requestId))
+    override suspend fun deny(
+        kind: String,
+        requestId: String,
+    ): String {
+        deny(parts.client, pushRequestOf(kind, requestId))
         return DONE
+    }
+
+    override suspend fun sudoEnroll(name: String?): JsonElement {
+        val enrolled = sudo.enroll(name?.takeIf { it.isNotBlank() } ?: platform.deviceName())
+        return buildJsonObject {
+            put("changeId", enrolled.changeId)
+            put("fingerprint", enrolled.shortFingerprint)
+        }
     }
 
     override suspend fun join(): String = platform.join()
@@ -140,23 +177,6 @@ class AppShellActions(
     }
 
     override suspend fun push(on: Boolean): Boolean = platform.setPush(on)
-
-    override suspend fun webSession() {
-        val session =
-            try {
-                parts.session.freshSession(MIN_LEFT_MS)
-            } catch (ended: LoginNeeded) {
-                platform.loginNeeded()
-                throw ended
-            }
-        platform.putCookie(hub, session)
-    }
-
-    override suspend fun logout() {
-        parts.session.logOut()
-        platform.putCookie(hub, null)
-        platform.loginNeeded()
-    }
 
     override suspend fun browserStep(path: String): String {
         val issued = parts.client.post("/browser-step", buildJsonObject { put("path", path) }) as? JsonObject
@@ -184,3 +204,51 @@ private suspend fun keyStoreOf(keys: DeviceKeys): String =
     } catch (ignoredGone: KeysGone) {
         "none"
     }
+
+private const val SSH = "ssh"
+private const val SUDO = "sudo"
+private const val DEVICE_CHANGE = "device-change"
+
+/** The request of a deny by its [kind]. */
+private fun pushRequestOf(
+    kind: String,
+    id: String,
+): PushRequest =
+    when (kind) {
+        SSH -> PushRequest.SshGrant(id)
+        SUDO -> PushRequest.SudoRequest(id)
+        DEVICE_CHANGE -> PushRequest.DeviceChange(id)
+        else -> error("This app does not deny $kind requests")
+    }
+
+/** This phone as a sudo signer, or null when the hub has no sudo devices (an older hub, or no sudo set up). */
+private suspend fun sudoStatusOf(sudo: SudoSigner): SudoStatus? =
+    try {
+        sudo.status()
+    } catch (ignoredNoSudo: IllegalStateException) {
+        null
+    }
+
+/** The hub session of the web view: renewal into the cookie, and the logout. */
+private class AppSessionActions(
+    private val hub: String,
+    private val session: Session,
+    private val platform: ShellPlatform,
+) : SessionActions {
+    override suspend fun webSession() {
+        val fresh =
+            try {
+                session.freshSession(MIN_LEFT_MS)
+            } catch (ended: LoginNeeded) {
+                platform.loginNeeded()
+                throw ended
+            }
+        platform.putCookie(hub, fresh)
+    }
+
+    override suspend fun logout() {
+        session.logOut()
+        platform.putCookie(hub, null)
+        platform.loginNeeded()
+    }
+}

@@ -7,12 +7,11 @@ plugins {
 
 // The decoder tests run against the request vectors of the Go helper, so the app, the hub and the helper agree byte
 // for byte. Common code cannot read files on every platform, so this task puts the JSON files into a Kotlin file of
-// string constants. The change vectors are a copy from the phase 3 branch until it merges (Task 13 of the app plan
-// reads them from elevate/ and deletes the copy).
+// string constants.
 val vectorFiles =
     mapOf(
         "REQUEST_VECTORS" to rootProject.file("../elevate/internal/request/testdata/vectors.json"),
-        "CHANGE_VECTORS" to file("src/commonTest/vectors/change-vectors.json"),
+        "CHANGE_VECTORS" to rootProject.file("../elevate/internal/request/testdata/change-vectors.json"),
     )
 val vectorsDir = layout.buildDirectory.dir("generated/vectors/kotlin")
 

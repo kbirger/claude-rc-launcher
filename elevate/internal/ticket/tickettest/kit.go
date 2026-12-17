@@ -85,7 +85,7 @@ func NewCase(t *testing.T, key *ecdsa.PrivateKey) *Case {
 		},
 		Request: request.Request{
 			V: 1, Node: "node1", User: "bob", Runas: "root",
-			Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "id"},
+			Cwd: "/", Argv: []string{"/bin/sh", "-c", "id"},
 			Rand: B64(rnd), Exp: Now.Unix() + 300,
 		},
 	}
