@@ -78,6 +78,10 @@ export const pinnedNodeNames = (device: PinnedDevice, hostName: (id: string) => 
 export const pendingChanges = (overview: DeviceOverview | undefined): DeviceChange[] =>
   Array.isArray(overview?.changes) ? overview.changes.filter((change) => change.state === "pending") : [];
 
+/** The ids of the pending changes, or undefined while the overview loads. */
+export const pendingChangeIds = (overview: DeviceOverview | undefined): string[] | undefined =>
+  overview === undefined ? undefined : pendingChanges(overview).map((change) => change.id);
+
 /** The changes that are approved but not yet delivered to every node: the page refetches while there is one. */
 export const hasOpenChange = (overview: DeviceOverview | undefined) =>
   Array.isArray(overview?.changes) &&

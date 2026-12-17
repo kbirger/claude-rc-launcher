@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.kbirger.clauderc.connect.ConnectScreen
+import io.github.kbirger.clauderc.push.PushRequest
 import io.github.kbirger.clauderc.screens.ConnectModel
 import io.github.kbirger.clauderc.screens.ConnectState
 import io.github.kbirger.clauderc.screens.KEYS_GONE
@@ -34,12 +35,12 @@ import kotlinx.coroutines.launch
 
 /**
  * The app: first run (Connect), the start check, then the shell around the hub's web UI. Content stays clear of the
- * system bars. [openGrantId] is the grant of a tapped notification, which the shell opens on Access requests.
+ * system bars. [openRequest] is the request of a tapped notification, which the shell opens on Access requests.
  */
 @Composable
 fun App(
     deps: AppDeps,
-    openGrantId: String? = null,
+    openRequest: PushRequest? = null,
 ) {
     var place by remember { mutableStateOf<Place>(Place.Loading) }
     val scope = rememberCoroutineScope()
@@ -49,7 +50,7 @@ fun App(
     LaunchedEffect(deps) { go { startPlace(deps) } }
     AppTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
-            PlaceContent(place, deps, openGrantId, go)
+            PlaceContent(place, deps, openRequest, go)
         }
     }
 }
@@ -59,7 +60,7 @@ fun App(
 private fun PlaceContent(
     place: Place,
     deps: AppDeps,
-    openGrantId: String?,
+    openRequest: PushRequest?,
     go: (suspend () -> Place) -> Unit,
 ) {
     val modifier = Modifier.safeDrawingPadding()
@@ -67,7 +68,7 @@ private fun PlaceContent(
         Place.Connect -> Connect(deps, modifier) { settings -> go { startPlace(deps, settings) } }
         is Place.KeysGone -> KeysGone(modifier) { go { forgetKeys(deps, place.settings) } }
         is Place.Shell ->
-            ShellScreen(deps, place.settings, openGrantId, { go { Place.LoginNeeded(place.settings) } }, modifier)
+            ShellScreen(deps, place.settings, openRequest, { go { Place.LoginNeeded(place.settings) } }, modifier)
         else -> LoadingOrFailed(place, deps, modifier, go)
     }
 }

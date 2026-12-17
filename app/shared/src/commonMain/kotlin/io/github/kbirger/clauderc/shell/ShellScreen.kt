@@ -18,16 +18,24 @@ import androidx.compose.ui.unit.dp
 import io.github.kbirger.clauderc.AppDeps
 import io.github.kbirger.clauderc.auth.HubSession
 import io.github.kbirger.clauderc.auth.LoginNeeded
+import io.github.kbirger.clauderc.push.PushRequest
 import io.github.kbirger.clauderc.screens.SetupScreen
 import io.github.kbirger.clauderc.screens.SshSetupModel
 import io.github.kbirger.clauderc.settings.HubSettings
+import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CompletableDeferred
 
 /** How long the session must still last when the shell loads a page. */
 private const val LOAD_MIN_LEFT_MS = 5 * 60_000L
 
-/** The page of a tapped notification's request, or the start page. */
-fun shellPath(openGrantId: String?): String = openGrantId?.let { "/access?grant=$it" } ?: "/"
+/** The page of a tapped notification's request, or the start page. Access requests opens the phone's approval. */
+fun shellPath(openRequest: PushRequest?): String =
+    when (openRequest) {
+        null -> "/"
+        is PushRequest.SshGrant -> "/access?grant=${openRequest.id.encodeURLParameter()}"
+        is PushRequest.SudoRequest -> "/access?sudo-request=${openRequest.id.encodeURLParameter()}"
+        is PushRequest.DeviceChange -> "/access?change=${openRequest.id.encodeURLParameter()}"
+    }
 
 /**
  * The shell: the hub's web UI full screen, with the bridge to the phone's keys, push and browser tabs. The vault join
@@ -37,7 +45,7 @@ fun shellPath(openGrantId: String?): String = openGrantId?.let { "/access?grant=
 fun ShellScreen(
     deps: AppDeps,
     settings: HubSettings,
-    openGrantId: String?,
+    openRequest: PushRequest?,
     onLoginNeeded: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -49,7 +57,7 @@ fun ShellScreen(
             shellPage(deps, settings, platform)
         }
     Box(modifier = modifier.fillMaxSize()) {
-        HubShell(page, shellPath(openGrantId))
+        HubShell(page, shellPath(openRequest))
         joining?.let { ask -> JoinOverlay(deps, settings, ask) { joining = null } }
     }
 }

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
 import { SSH_KEY } from "../ssh/queries";
 import { sudoResult, type SudoResult } from "../sudo/result";
+import type { SudoLink } from "./link";
 import AccessPageHarness from "./AccessPageHarness.svelte";
 import { fakeBridge } from "../../../../test/fakebridge";
 
@@ -82,7 +83,14 @@ afterEach(() => {
 
 function show(
   canAdmin = true,
-  extra: { sudoResult?: SudoResult; ondismisssudo?: () => void; grantId?: string; ongrantread?: () => void } = {},
+  extra: {
+    sudoResult?: SudoResult;
+    ondismisssudo?: () => void;
+    grantId?: string;
+    ongrantread?: () => void;
+    sudoLink?: SudoLink;
+    onsudolinkread?: () => void;
+  } = {},
 ) {
   const client = createQueryClient();
   const target = document.createElement("div");
@@ -270,6 +278,46 @@ describe("inside the app shell", () => {
     show();
     await vi.waitFor(() => expect(button("Approve")).toBeDefined());
     expect(button("Approve with this phone")).toBeUndefined();
+  });
+
+  test("Approve on a sudo notification goes straight to the phone's own prompt", async () => {
+    const bridge = fakeBridge({
+      phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: true } },
+      approve: { ok: true, value: "done" },
+    });
+    remove = bridge.install();
+    const onsudolinkread = vi.fn();
+    show(true, { sudoLink: { kind: "sudo", id: "s1" }, onsudolinkread });
+    await vi.waitFor(() =>
+      expect(bridge.sent.find((message) => message.type === "approve")).toMatchObject({
+        kind: "sudo",
+        requestId: "s1",
+      }),
+    );
+    expect(onsudolinkread).toHaveBeenCalledTimes(1);
+  });
+
+  test("Approve on a device change notification, on a phone that is no sudo device, opens authentik in Chrome", async () => {
+    const bridge = fakeBridge({
+      phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: false } },
+      browserStep: { ok: true, value: "done" },
+    });
+    remove = bridge.install();
+    show(true, { sudoLink: { kind: "device-change", id: "c1" } });
+    await vi.waitFor(() =>
+      expect(bridge.sent.find((message) => message.type === "browserStep")).toMatchObject({ path: "/sudo/open/c1" }),
+    );
+  });
+
+  test("a sudo link of a request that ended opens nothing, and the link is still read", async () => {
+    const bridge = fakeBridge({
+      phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: true } },
+    });
+    remove = bridge.install();
+    const onsudolinkread = vi.fn();
+    show(true, { sudoLink: { kind: "sudo", id: "gone" }, onsudolinkread });
+    await vi.waitFor(() => expect(onsudolinkread).toHaveBeenCalled());
+    expect(bridge.sent.some((message) => message.type === "approve" || message.type === "browserStep")).toBe(false);
   });
 
   test("the link of a notification goes to the phone's prompt, not the sheet", async () => {
