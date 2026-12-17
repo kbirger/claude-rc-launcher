@@ -1,5 +1,6 @@
 package io.github.kbirger.clauderc.shell
 
+import io.github.kbirger.clauderc.push.PushRequest
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -136,7 +137,9 @@ class ShellBridgeTest {
         val plain = "http://192.168.1.5:8080"
         assertTrue(staysInShell("http://192.168.1.5:8080/instances", plain))
         assertFalse(staysInShell("http://192.168.1.5:9090/", plain))
-        assertEquals("/access?grant=g1", shellPath("g1"))
+        assertEquals("/access?grant=g1", shellPath(PushRequest.SshGrant("g1")))
+        assertEquals("/access?sudo-request=s%201", shellPath(PushRequest.SudoRequest("s 1")))
+        assertEquals("/access?change=c1", shellPath(PushRequest.DeviceChange("c1")))
         assertEquals("/", shellPath(null))
     }
 }

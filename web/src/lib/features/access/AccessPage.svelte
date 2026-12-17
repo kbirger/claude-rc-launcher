@@ -7,9 +7,9 @@
   import { untrack } from "svelte";
   import { appShell } from "../../shared/appshell";
   import { ApproveSheet, GrantList, grantsQuery, statusQuery, type Grant } from "../ssh";
-  import { SudoRequestList, type SudoResult } from "../sudo";
-  import { PendingChanges } from "../sudo/devices";
-  import { pendingGrant } from "./link";
+  import { SudoRequestList, sudoRequestsQuery, type SudoResult } from "../sudo";
+  import { devicesQuery, PendingChanges, pendingChangeIds } from "../sudo/devices";
+  import { pendingGrant, sudoLinkPending, type SudoLink } from "./link";
   import { PhoneApprover } from "./phoneapprove.svelte";
 
   // The requests that wait for the owner: sudo (admin only) and SSH, with the active SSH grants. A sudo request needs no
@@ -20,6 +20,8 @@
     ondismisssudo,
     grantId,
     ongrantread,
+    sudoLink,
+    onsudolinkread,
   }: {
     canAdmin: boolean;
     /** The result of a sudo approval, after the hub's callback sent the browser back here. */
@@ -29,6 +31,10 @@
     grantId?: string | undefined;
     /** Called once the link was read, so that the page can drop it from the address. */
     ongrantread?: () => void;
+    /** The sudo request or device change of a notification that the app opened: the phone approves it at once. */
+    sudoLink?: SudoLink | undefined;
+    /** Called once the sudo link was read. */
+    onsudolinkread?: () => void;
   } = $props();
 
   const status = createQuery(() => statusQuery());
@@ -61,6 +67,28 @@
     if (pending && phone.ready) untrack(() => void phone.approve(pending.id));
     else approving = pending ?? approving;
     ongrantread?.();
+  });
+
+  // The sudo request or device change of a notification's Approve in the app: the phone's own prompt when it is a sudo
+  // device, else authentik's page in a Chrome tab. Once the phone's state and the pending list are known, once per link.
+  const linkedSudo = createQuery(() => ({ ...sudoRequestsQuery(), enabled: canAdmin && sudoLink?.kind === "sudo" }));
+  const linkedChanges = createQuery(() => ({
+    ...devicesQuery(),
+    enabled: canAdmin && sudoLink?.kind === "device-change",
+  }));
+  let sudoLinkRead: string | undefined;
+
+  const pendingIds = (link: SudoLink): string[] | undefined =>
+    link.kind === "sudo" ? linkedSudo.data?.map((item) => item.id) : pendingChangeIds(linkedChanges.data);
+
+  $effect(() => {
+    const link = sudoLink;
+    if (!link || link.id === sudoLinkRead || !phone.loaded) return;
+    const pending = sudoLinkPending(link, pendingIds(link));
+    if (pending === undefined) return;
+    sudoLinkRead = link.id;
+    if (pending) untrack(() => void (phone.sudoReady ? phone.approve(link.id, link.kind) : phone.openStep(link.id)));
+    onsudolinkread?.();
   });
 </script>
 

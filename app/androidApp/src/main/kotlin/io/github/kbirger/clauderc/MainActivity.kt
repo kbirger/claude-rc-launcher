@@ -18,11 +18,12 @@ import io.github.kbirger.clauderc.push.RequestExtras
 
 /**
  * The one activity. It draws edge to edge, and the shared screens keep clear of the system bars. It is a
- * FragmentActivity because the biometric prompt needs one. A tapped notification's grant opens the approve sheet. An
- * app link (`io.github.kbirger.clauderc:/login?...`) ends the browser tab of a login or a passkey step.
+ * FragmentActivity because the biometric prompt needs one. A tapped notification's request opens its approval on
+ * Access requests. An app link (`io.github.kbirger.clauderc:/login?...`) ends the browser tab of a login or a passkey
+ * step.
  */
 class MainActivity : FragmentActivity() {
-    private val openGrantId = mutableStateOf<String?>(null)
+    private val openRequest = mutableStateOf<PushRequest?>(null)
     private val services by lazy { AppServices.of(this) }
 
     // Set when an app link came in since the last resume, so the resume does not count as a closed tab.
@@ -33,7 +34,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        openGrantId.value = grantOf(intent)
+        openRequest.value = RequestExtras.read(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -44,7 +45,7 @@ class MainActivity : FragmentActivity() {
             if (trace != null) {
                 CrashReport(trace, onCopy = { copy(trace) }, onClose = { crash.value = null })
             } else {
-                App(deps, openGrantId.value)
+                App(deps, openRequest.value)
             }
         }
     }
@@ -55,7 +56,7 @@ class MainActivity : FragmentActivity() {
             linkArrived = true
             return
         }
-        openGrantId.value = grantOf(intent)
+        openRequest.value = RequestExtras.read(intent)
     }
 
     override fun onResume() {
@@ -75,11 +76,4 @@ class MainActivity : FragmentActivity() {
     private fun copy(text: String) {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Crash", text))
     }
-
-    private fun grantOf(intent: Intent?): String? =
-        intent
-            ?.let(RequestExtras::read)
-            ?.let {
-                it as? PushRequest.SshGrant
-            }?.id
 }
