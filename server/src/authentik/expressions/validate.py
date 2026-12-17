@@ -17,12 +17,14 @@ def sudo_request(http_request):
     if req["v"] == 2 and (req["runas"] != "SYSTEM" or not all(isinstance(req[k], str) and req[k] for k in ("prog", "cmdline"))):
         raise ValueError("no valid command")
     if req["v"] == 3:
-        strings = lambda values: all(isinstance(value, str) and value for value in values)
+        bad_change = "no valid device change"
+        def strings(values):
+            return all(isinstance(value, str) and value for value in values)
         device = req["device"]
         if req["op"] not in ("device-add", "device-remove") or not isinstance(device, dict):
-            raise ValueError("no valid device change")
+            raise ValueError(bad_change)
         if not isinstance(req["nodes"], list) or not req["nodes"] or not strings(req["nodes"]) or len(set(req["nodes"])) != len(req["nodes"]):
-            raise ValueError("no valid device change")
+            raise ValueError(bad_change)
         if req["op"] == "device-remove":
             valid = set(device.keys()) == {"kid"} and strings([device["kid"]])
         else:
@@ -39,7 +41,7 @@ def sudo_request(http_request):
                 thumbprint = json.dumps({"crv": key["crv"], "kty": key["kty"], "x": key["x"], "y": key["y"]}, separators=(",", ":"))
                 valid = device["kid"] == "d-" + hashlib.sha256(thumbprint.encode()).hexdigest()[:16]
         if not valid:
-            raise ValueError("no valid device change")
+            raise ValueError(bad_change)
     longest = 86400 if req["v"] == 3 else 600
     if not isinstance(req["exp"], int) or req["exp"] < time.time() or req["exp"] > time.time() + longest:
         raise ValueError("expired or too long")

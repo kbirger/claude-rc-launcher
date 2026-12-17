@@ -19,7 +19,10 @@ var changeKey = config.DeviceKey{
 	Y: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
 }
 
-const testRand = "AAAAAAAAAAAAAAAAAAAAAA"
+const (
+	testRand = "AAAAAAAAAAAAAAAAAAAAAA"
+	gotWant  = "got  %s\nwant %s"
+)
 
 // validAdd is a valid device-add change at testNow.
 func validAdd() Change {
@@ -65,27 +68,34 @@ func TestChangeVectors(t *testing.T) {
 	for _, one := range vectors {
 		t.Run(one.Name, func(t *testing.T) {
 			ops[one.Change.Op] = true
-			got, err := EncodeChange(one.Change)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) != one.Canonical {
-				t.Fatalf("got  %s\nwant %s", got, one.Canonical)
-			}
-			if nonce := b64(got); nonce != one.Nonce {
-				t.Fatalf("nonce %s, want %s", nonce, one.Nonce)
-			}
-			back, err := DecodeChange([]byte(one.Canonical))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := back.Validate(testNow); err != nil {
-				t.Fatal(err)
-			}
+			checkChangeVector(t, one)
 		})
 	}
 	if !ops[OpDeviceAdd] || !ops[OpDeviceRemove] {
 		t.Fatalf("the vectors need an add and a removal, got %v", ops)
+	}
+}
+
+// checkChangeVector checks that a vector encodes to its canonical form and nonce, and that the canonical form decodes
+// to a valid change.
+func checkChangeVector(t *testing.T, one changeVector) {
+	t.Helper()
+	got, err := EncodeChange(one.Change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != one.Canonical {
+		t.Fatalf(gotWant, got, one.Canonical)
+	}
+	if nonce := b64(got); nonce != one.Nonce {
+		t.Fatalf("nonce %s, want %s", nonce, one.Nonce)
+	}
+	back, err := DecodeChange([]byte(one.Canonical))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := back.Validate(testNow); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -98,7 +108,7 @@ func TestChangeCanonicalPins(t *testing.T) {
 		`"approver":"alice","key":{"crv":"P-256","kty":"EC","x":%q,"y":%q}},"rand":%q,"exp":1800003600}`,
 		config.DeviceID(changeKey), changeKey.X, changeKey.Y, testRand)
 	if string(add) != wantAdd {
-		t.Fatalf("got  %s\nwant %s", add, wantAdd)
+		t.Fatalf(gotWant, add, wantAdd)
 	}
 	remove, err := EncodeChange(validRemove())
 	if err != nil {
@@ -107,7 +117,7 @@ func TestChangeCanonicalPins(t *testing.T) {
 	wantRemove := fmt.Sprintf(`{"v":3,"op":"device-remove","nodes":["node1"],"device":{"kid":%q},"rand":%q,"exp":1800003600}`,
 		config.DeviceID(changeKey), testRand)
 	if string(remove) != wantRemove {
-		t.Fatalf("got  %s\nwant %s", remove, wantRemove)
+		t.Fatalf(gotWant, remove, wantRemove)
 	}
 }
 
@@ -240,7 +250,7 @@ func TestChangeAuditLine(t *testing.T) {
 	want := fmt.Sprintf(`device-change op=device-add kid="%s" name="Kir's phone" nodes=["node1","node2"] approver="alice"`,
 		config.DeviceID(changeKey))
 	if line != want {
-		t.Fatalf("got  %s\nwant %s", line, want)
+		t.Fatalf(gotWant, line, want)
 	}
 	withDevice := add.AuditLine("alice", "d-abc")
 	if withDevice != want+` device="d-abc"` {
