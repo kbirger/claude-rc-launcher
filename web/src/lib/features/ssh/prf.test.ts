@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { PASSKEY_IN_APP, registerPasskey, unlockWithAnyPasskey, unlockWithPasskey, UnlockError } from "./prf";
+import {
+  PASSKEY_IN_APP_JOINED,
+  PASSKEY_IN_APP_NOT_JOINED,
+  registerPasskey,
+  unlockWithAnyPasskey,
+  unlockWithPasskey,
+  UnlockError,
+} from "./prf";
 import { fakeBridge } from "../../../../test/fakebridge";
 
 // base64url of the bytes 1..32 and of the bytes 101..132
@@ -184,11 +191,35 @@ test("unlockWithAnyPasskey refuses an empty list and a passkey that is not a slo
   expect(err.message).toBe("This passkey is not one of the unlock methods of the hub");
 });
 
-test("inside the app shell a passkey step says to use the passphrase or Chrome", async () => {
-  const remove = fakeBridge().install();
+test("inside the app shell, on a phone that has joined, a passkey step says the phone's key does it", async () => {
+  const remove = fakeBridge({
+    phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: false } },
+  }).install();
 
   try {
-    await expect(unlockWithPasskey("cred", SALT)).rejects.toThrow(PASSKEY_IN_APP);
+    await expect(unlockWithPasskey("cred", SALT)).rejects.toThrow(PASSKEY_IN_APP_JOINED);
+  } finally {
+    remove();
+  }
+});
+
+test("inside the app shell, on a phone that has not joined, a passkey step points to This phone", async () => {
+  const remove = fakeBridge({
+    phone: { ok: true, value: { joined: false, push: true, keyStore: "tee", sudoSigner: false } },
+  }).install();
+
+  try {
+    await expect(registerPasskey({})).rejects.toThrow(PASSKEY_IN_APP_NOT_JOINED);
+  } finally {
+    remove();
+  }
+});
+
+test("inside the app shell, when the phone does not answer, a passkey step says how to set it up", async () => {
+  const remove = fakeBridge({ phone: { ok: false, error: "broken" } }).install();
+
+  try {
+    await expect(unlockWithPasskey("cred", SALT)).rejects.toThrow(PASSKEY_IN_APP_NOT_JOINED);
   } finally {
     remove();
   }
