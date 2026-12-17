@@ -8,6 +8,7 @@
   import { appShell } from "../../shared/appshell";
   import { ApproveSheet, GrantList, grantsQuery, statusQuery, type Grant } from "../ssh";
   import { SudoRequestList, type SudoResult } from "../sudo";
+  import { PendingChanges } from "../sudo/devices";
   import { pendingGrant } from "./link";
   import { PhoneApprover } from "./phoneapprove.svelte";
 
@@ -76,6 +77,7 @@
 {/if}
 {#if canAdmin}
   <SudoRequestList />
+  <PendingChanges />
 {/if}
 {#if status.error}
   <Alert.Root variant="destructive">

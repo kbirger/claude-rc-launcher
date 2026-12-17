@@ -204,7 +204,7 @@ test("the hub stops its parts in the stated order", async () => {
     daemonRefresh: () => Promise.resolve(),
     announceLocal: () => {},
     hubSsh: part("hubSsh"),
-    hubSudo: part("hubSudo"),
+    hubSudo: { start: () => Promise.resolve(), stop: () => void stopped.push("hubSudo") },
     offRecord: () => void stopped.push("offRecord"),
     offBus: () => void stopped.push("offBus"),
     stopping: { abort: () => void stopped.push("stopping") },

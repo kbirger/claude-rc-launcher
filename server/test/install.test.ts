@@ -514,6 +514,97 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh authentik and s
     expect(fake.args("elevate.args")?.slice(-2)).toEqual(["--key-file", "/root/key.jwk"]);
   });
 
+  const deviceFlags = ["--service", "--node", "--sudo", "--sudo-user", "alice"];
+  const FP_PHONE = "a".repeat(64);
+  const FP_TABLET = "b".repeat(64);
+
+  test("--node --sudo with devices only calls elevate install with no authentik flag", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [
+      ...deviceFlags,
+      "--sudo-device-key",
+      "/root/phone.jwk",
+      "--sudo-device-fingerprint",
+      FP_PHONE,
+      "--sudo-device-name",
+      "Phone",
+    ]);
+    expect(outcome.code).toBe(0);
+    expect(fake.args("elevate.args")).toEqual([
+      "install",
+      "--user",
+      "alice",
+      "--device-key",
+      "/root/phone.jwk",
+      "--device-fingerprint",
+      FP_PHONE,
+      "--device-name",
+      "Phone",
+    ]);
+  });
+
+  test("--node --sudo with authentik and two devices passes each device with its own fingerprint", () => {
+    const fake = fakeBinary();
+    const outcome = runFake(fake, [
+      ...nodeFlags,
+      "--sudo-device-key",
+      "/root/a.jwk",
+      "--sudo-device-fingerprint",
+      FP_PHONE,
+      "--sudo-device-key",
+      "/root/b.jwk",
+      "--sudo-device-fingerprint",
+      FP_TABLET,
+    ]);
+    expect(outcome.code).toBe(0);
+    expect(fake.args("elevate.args")?.slice(-8)).toEqual([
+      "--device-key",
+      "/root/a.jwk",
+      "--device-fingerprint",
+      FP_PHONE,
+      "--device-key",
+      "/root/b.jwk",
+      "--device-fingerprint",
+      FP_TABLET,
+    ]);
+    expect(fake.args("elevate.args")).toContain("--key-fingerprint");
+  });
+
+  test("a device flag count that does not match, or a device flag without --sudo, stops with exit 2", () => {
+    const cases: [string[], string][] = [
+      [[...deviceFlags, "--sudo-device-key", "/k"], "--sudo-device-key needs --sudo-device-fingerprint"],
+      [
+        [
+          ...deviceFlags,
+          "--sudo-device-key",
+          "/k",
+          "--sudo-device-fingerprint",
+          FP_PHONE,
+          "--sudo-device-name",
+          "A",
+          "--sudo-device-name",
+          "B",
+        ],
+        "--sudo-device-name",
+      ],
+      [[...deviceFlags, "--sudo-device-fingerprint", FP_PHONE], "--sudo-device-fingerprint needs --sudo-device-key"],
+      [["--service", "--node", "--sudo-device-key", "/k"], "--sudo-device-key needs --sudo"],
+      [
+        [...deviceFlags, "--sudo-issuer", ISSUER, "--sudo-device-key", "/k", "--sudo-device-fingerprint", FP_PHONE],
+        "--sudo needs --sudo-client-id",
+      ],
+      [deviceFlags, "--sudo-issuer"],
+    ];
+
+    for (const [flags, message] of cases) {
+      const fake = fakeBinary();
+      const outcome = runFake(fake, flags);
+      expect(outcome.code).toBe(2);
+      expect(outcome.out).toContain(message);
+      expect(existsSync(fake.dest)).toBe(false);
+    }
+  });
+
   test("a node --sudo with a missing value stops with exit 2 before installing", () => {
     for (const drop of [
       "--sudo-issuer",

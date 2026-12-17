@@ -6,10 +6,10 @@ import Server from "~icons/tabler/server";
 import ArrowUp from "~icons/tabler/circle-arrow-up";
 import Palette from "~icons/tabler/palette";
 import Key from "~icons/tabler/key";
+import DeviceMobile from "~icons/tabler/device-mobile";
 import Settings from "~icons/tabler/settings";
 import Bell from "~icons/tabler/bell";
 import Inbox from "~icons/tabler/inbox";
-import DeviceMobile from "~icons/tabler/device-mobile";
 
 // The pages of the app, for the menu sheet (below 1024px) and the sidebar (from 1024px).
 export type NavLink = { href: ResolvedPathname; label: string; icon: typeof Messages; also?: ResolvedPathname };
@@ -30,6 +30,7 @@ export function navItems(isAdmin: boolean, inApp = false): NavEntry[] {
     settings.push(
       { href: resolve("/settings/notifications"), label: "Notifications", icon: Bell },
       { href: resolve("/settings/ssh"), label: "SSH access", icon: Key },
+      { href: resolve("/settings/sudo-devices"), label: "Sudo devices", icon: DeviceMobile },
       { href: resolve("/settings/phone-app"), label: inApp ? "This phone" : "Phone app", icon: DeviceMobile },
     );
   }

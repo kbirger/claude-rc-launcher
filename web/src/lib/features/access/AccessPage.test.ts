@@ -25,6 +25,27 @@ const SUDO = {
   createdAt: Date.now(),
   expiresAt: Date.now() + 5 * 60_000,
   link: "https://auth.example/authorize",
+  nonce: "bm9uY2U",
+  deviceOnly: false,
+};
+const CHANGE = {
+  id: "c1",
+  op: "device-add",
+  device: {
+    kid: "d-1",
+    name: "Pixel",
+    approver: "owner",
+    key: JSON.parse(`{"crv":"P-256","kty":"EC","x":"a","y":"b"}`),
+  },
+  nodes: ["box"],
+  hosts: { node1: "box" },
+  nonce: "n",
+  exp: 9_999_999_999,
+  createdAt: 1,
+  by: "owner",
+  state: "pending",
+  perNode: {},
+  shortFingerprint: "abcd 1234 ef56 7890",
 };
 
 const open: Array<() => void> = [];
@@ -42,11 +63,13 @@ beforeEach(() => {
         ? status.body
         : path === "/api/ssh/grants"
           ? [GRANT]
-          : path === "/api/sudo/requests"
-            ? [SUDO]
-            : path === "/api/hosts" || path === "/api/ssh/targets" || path.endsWith("/instances")
-              ? []
-              : {};
+          : path === "/api/sudo/devices"
+            ? { devices: [], changes: [CHANGE], nodes: {} }
+            : path === "/api/sudo/requests"
+              ? [SUDO]
+              : path === "/api/hosts" || path === "/api/ssh/targets" || path.endsWith("/instances")
+                ? []
+                : {};
     const code = path === "/api/ssh/status" ? status.code : 200;
     return new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json" } });
   });
@@ -138,6 +161,19 @@ test("a failed sudo result shows as an error", async () => {
     expect(text()).toContain("Request not approved: The requesting session has ended or is missing."),
   );
   expect(document.querySelector('[data-slot="alert"]')?.className).toContain("destructive");
+});
+
+test("an admin sees a pending device change in its own block, a user does not", async () => {
+  show();
+  await vi.waitFor(() => expect(document.querySelector("[data-change]")).not.toBeNull());
+  expect(text()).toContain("This lets the device approve every sudo command on these nodes");
+  expect(document.querySelectorAll("[data-sudo]").length).toBe(1);
+});
+
+test("a user who is not an admin never reads the devices route", async () => {
+  show(false);
+  await vi.waitFor(() => expect(document.querySelector("[data-grant]")).not.toBeNull());
+  expect(calls).not.toContain("/api/sudo/devices");
 });
 
 describe("inside the app shell", () => {

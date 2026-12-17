@@ -48,6 +48,7 @@ import type { sshApi } from "./ssh/api/hub";
 import { adminOnlyPage } from "./sudo/api/handlers/admin";
 import { sudoApi, sudoPages } from "./sudo/api/hub";
 import { sudoNodeApi } from "./sudo/api/node";
+import type { SudoChangeService } from "./sudo/hub/SudoChangeService";
 import type { SudoService } from "./sudo/hub/SudoService";
 import type { SudoNodeOptions } from "./sudo/node/types";
 import { hubEventsRoute } from "./updates/api/handlers/events";
@@ -107,6 +108,8 @@ export interface HubAppParts {
   ssh?: ReturnType<typeof sshApi>;
   /** Sudo approval. The routes are always mounted at `/sudo`; without the service they say sudo is not set up. */
   sudo?: SudoService;
+  /** The device changes of sudo, at `/sudo/devices`. Without them those routes say sudo is not set up. */
+  sudoChanges?: SudoChangeService;
 }
 
 export { onError };
@@ -244,7 +247,7 @@ function hubRoutes(parts: HubAppParts): HubRoutes {
     allSessions: allSessionsApi({ store }),
     ssh: parts.ssh,
     push: push ? pushApi({ push, user: userName }) : undefined,
-    sudo: sudoApi({ service: sudo, user: userName }),
+    sudo: sudoApi({ service: sudo, changes: parts.sudoChanges, user: userName }),
     events: hubEventsRoute(parts.events),
   };
 }

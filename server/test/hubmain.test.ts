@@ -155,9 +155,13 @@ describe("startHub: what it writes to the console", () => {
   test("the sudo line says why sudo approval is off", async () => {
     const sudo = { issuer: "https://idp/application/o/sudo/", clientId: "sudo", clientSecret: "x".repeat(40) };
     const none = await start(hubConfig());
-    expect(none.output.log).toContain("sudo approval: off (no [sudo] table in the configuration)");
+    expect(none.output.log).toContain(
+      "sudo approval: devices only (no [sudo] table in the configuration, so no authentik)",
+    );
     const noUrl = await start(hubConfig({ sudo, publicUrl: "" }));
-    expect(noUrl.output.warn).toContain("sudo approval: off (public_url is empty, so there is no redirect address)");
+    expect(noUrl.output.warn).toContain(
+      "sudo approval: devices only (public_url is empty, so there is no redirect address for authentik)",
+    );
     const on = await start(hubConfig({ sudo }));
     expect(on.output.log).toContain("sudo approval: enabled");
     expect(on.output.warn.filter((line) => line.startsWith("sudo approval"))).toEqual([]);

@@ -51,6 +51,10 @@
   (claude-rc sudo). It needs -SudoIssuer, -SudoClientId, -SudoApprover (one or more, separated by commas) and the key:
   the key of the issuer, or -SudoKeyFile. The key counts only when its fingerprint matches -SudoKeyFingerprint, or
   when you answer y. -SudoNodeName is the node name in the requests (default: the computer name).
+  -SudoDeviceKey <file>[,<file>...] pins the public key (a JWK file) of a phone or another device as a signer, next to
+  authentik or instead of it: without -SudoIssuer, -SudoClientId, -SudoApprover and a key, the node has devices only.
+  The nth -SudoDeviceFingerprint (64 hex digits) and the nth -SudoDeviceName belong to the nth key. Without
+  fingerprints, the install asks for each device. A private key is refused.
 
     .\install.ps1 -Sudo -SudoIssuer https://auth.example.com/application/o/claude-rc-sudo/ -SudoClientId <id> `
       -SudoApprover owner -SudoKeyFingerprint <the fingerprint that the authentik setup printed>
@@ -103,6 +107,10 @@ param(
   [string[]]$SudoApprover,
   [string]$SudoKeyFingerprint,
   [string]$SudoKeyFile,
+  # Device signers: the nth fingerprint and name belong to the nth key file.
+  [string[]]$SudoDeviceKey,
+  [string[]]$SudoDeviceFingerprint,
+  [string[]]$SudoDeviceName,
   [string]$SudoNodeName = $env:COMPUTERNAME,
   [string]$ElevateBinary,
   # Only tests give these. The elevate service reads the fixed folder C:\ProgramData\claude-rc-elevate, and it checks
@@ -460,15 +468,58 @@ $ElevateNamedService = $PSBoundParameters.ContainsKey('ElevateServiceName')
 function Get-Approvers { @(@($SudoApprover) | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 
 # The same rules as `claude-rc-launcher elevate install` on Linux. Every value is checked before anything changes.
+# The device flags as lists. @(): a single value is not a list in Windows PowerShell 5.1.
+function Get-DeviceValues($Values) { @(@($Values) | Where-Object { $null -ne $_ -and "$_" -ne '' }) }
+
+# True when any value of the authentik signer is given. The values come together: a part of them is an error.
+function Test-AuthentikGiven {
+  [bool]($SudoIssuer -or $SudoClientId -or $SudoKeyFingerprint -or $SudoKeyFile -or @(Get-Approvers).Count -gt 0)
+}
+
+# The device flags: the nth fingerprint and name belong to the nth key. A fingerprint list is empty (the install asks
+# for each device) or has one fingerprint for each key. A name list is empty or has one name for each key.
+function Test-DeviceOptions {
+  $keys = @(Get-DeviceValues $SudoDeviceKey)
+  $fingerprints = @(Get-DeviceValues $SudoDeviceFingerprint)
+  $names = @(Get-DeviceValues $SudoDeviceName)
+  if ($keys.Count -eq 0) {
+    if ($fingerprints.Count -gt 0) { throw '-SudoDeviceFingerprint needs -SudoDeviceKey' }
+    if ($names.Count -gt 0) { throw '-SudoDeviceName needs -SudoDeviceKey' }
+    return
+  }
+  if ($fingerprints.Count -ne 0 -and $fingerprints.Count -ne $keys.Count) {
+    throw "-SudoDeviceFingerprint was given $($fingerprints.Count) times and -SudoDeviceKey $($keys.Count): give one fingerprint for each key, or none"
+  }
+  if ($names.Count -ne 0 -and $names.Count -ne $keys.Count) {
+    throw "-SudoDeviceName was given $($names.Count) times and -SudoDeviceKey $($keys.Count): give one name for each key, or none"
+  }
+  foreach ($fingerprint in $fingerprints) {
+    if ($fingerprint.Trim() -notmatch '^[0-9A-Fa-f]{64}$') { throw "-SudoDeviceFingerprint '$fingerprint' must be 64 hex digits" }
+  }
+  foreach ($name in $names) {
+    if ($name.Length -gt 64 -or $name -match '[\x00-\x1f\x7f]') { throw "the device name '$name' is not valid: use 1 to 64 characters without control characters" }
+  }
+  foreach ($file in $keys) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "the device key file $file does not exist" }
+  }
+}
+
 function Test-SudoOptions {
+  if (-not $SudoNodeName -or $SudoNodeName.Length -gt 64 -or $SudoNodeName -notmatch '^[A-Za-z0-9_.-]+$') {
+    throw "-SudoNodeName '$SudoNodeName' is not valid: use letters, digits and . _ - only, up to 64 characters"
+  }
+  Test-DeviceOptions
+  # Without a device, authentik is the signer. With one, the authentik values are all given or none of them is.
+  if ((Test-AuthentikGiven) -or @(Get-DeviceValues $SudoDeviceKey).Count -eq 0) { Test-AuthentikOptions }
+}
+
+# The same rules as `claude-rc-launcher elevate install` for the authentik values.
+function Test-AuthentikOptions {
   if (-not $SudoIssuer -or $SudoIssuer -notmatch '^https://[^\s"'',\\/@?#]+(/[^\s"'',\\?#]*)?$') {
-    throw "-SudoIssuer must be an https address without quotes, commas or spaces: '$SudoIssuer'"
+    throw "-SudoIssuer must be an https address without quotes, commas or spaces: '$SudoIssuer'. Without authentik, give -SudoDeviceKey"
   }
   if (-not $SudoClientId -or $SudoClientId.Length -gt 128 -or $SudoClientId -notmatch '^[A-Za-z0-9_.-]+$') {
     throw "-SudoClientId '$SudoClientId' is not valid: use letters, digits and . _ - only, up to 128 characters"
-  }
-  if (-not $SudoNodeName -or $SudoNodeName.Length -gt 64 -or $SudoNodeName -notmatch '^[A-Za-z0-9_.-]+$') {
-    throw "-SudoNodeName '$SudoNodeName' is not valid: use letters, digits and . _ - only, up to 64 characters"
   }
   # @(): a function returns one item as a single value, and Windows PowerShell 5.1 under StrictMode has no .Count on it.
   $approvers = @(Get-Approvers)
@@ -563,6 +614,141 @@ function Confirm-SudoKey($Key) {
   if ($answer.Trim() -ne 'y') { throw 'the key was not confirmed. Nothing was changed.' }
 }
 
+# A P-256 coordinate: base64url without padding, and exactly 32 bytes. Gives the bytes, or $null.
+function ConvertFrom-Coordinate($Value) {
+  if ($Value -isnot [string] -or $Value -notmatch '^[A-Za-z0-9_-]{43}$') { return $null }
+  $text = $Value.Replace('-', '+').Replace('_', '/') + '='
+  $bytes = [Convert]::FromBase64String($text)
+  if ($bytes.Length -ne 32) { return $null }
+  , $bytes
+}
+
+# The public key of a device file: one JWK. A private member, another curve or a point off the curve is an error.
+function Read-DeviceKey([string]$File) {
+  $text = [IO.File]::ReadAllText($File)
+  try { $jwk = $text | ConvertFrom-Json } catch { throw "the device key file $File is not JSON" }
+  # PowerShell 7 unrolls a list of one object, so the text decides: it must be one JSON object.
+  if ($jwk -isnot [pscustomobject] -or $text.TrimStart() -notmatch '^\{') { throw "the device key file $File must hold one JWK" }
+  Get-DeviceKeyOfJwk $jwk $File
+}
+
+# The public key of a parsed JWK, for a file of the flags and for a device that elevate.json holds. A private member,
+# another curve, a bad coordinate or a point off the curve is an error.
+function Get-DeviceKeyOfJwk($Jwk, [string]$File) {
+  $jwk = $Jwk
+  if ($jwk.PSObject.Properties['d']) { throw "the device key file $File holds a private key. Pass the public key only" }
+  if ((Get-JsonValue $jwk 'kty') -cne 'EC' -or (Get-JsonValue $jwk 'crv') -cne 'P-256') { throw "the device key in $File must be an EC public key on P-256" }
+  $x = ConvertFrom-Coordinate (Get-JsonValue $jwk 'x')
+  $y = ConvertFrom-Coordinate (Get-JsonValue $jwk 'y')
+  if ($null -eq $x -or $null -eq $y) { throw "the x or y value of the device key in $File is not a base64url number of 32 bytes" }
+  try {
+    $point = New-Object Security.Cryptography.ECPoint
+    $point.X = $x
+    $point.Y = $y
+    $parameters = New-Object Security.Cryptography.ECParameters
+    $parameters.Curve = [Security.Cryptography.ECCurve]::CreateFromValue('1.2.840.10045.3.1.7')
+    $parameters.Q = $point
+    $ecdsa = [Security.Cryptography.ECDsa]::Create()
+    try { $ecdsa.ImportParameters($parameters) } finally { $ecdsa.Dispose() }
+  } catch { throw "the device key in $File is not on the P-256 curve" }
+  [pscustomobject]@{ crv = 'P-256'; kty = 'EC'; x = (Get-JsonValue $jwk 'x'); y = (Get-JsonValue $jwk 'y') }
+}
+
+# The devices of -SudoDeviceKey: read, each confirmed with its fingerprint of -SudoDeviceFingerprint or a yes of the
+# person, as on Linux. The approver is the only authentik approver, else the name of the device.
+function Get-SudoDevices {
+  $keys = @(Get-DeviceValues $SudoDeviceKey)
+  $fingerprints = @(Get-DeviceValues $SudoDeviceFingerprint)
+  $names = @(Get-DeviceValues $SudoDeviceName)
+  # @(if ...) keeps a list: a value that an if branch gives is not wrapped, so one approver would be a string and none $null.
+  $approvers = @(if ($SudoIssuer) { Get-Approvers })
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $devices = @()
+  for ($index = 0; $index -lt $keys.Count; $index++) {
+    $key = Read-DeviceKey $keys[$index]
+    $fingerprint = Get-KeyFingerprint $key
+    $kid = 'd-' + $fingerprint.Substring(0, 16)
+    if (@($devices | Where-Object { $_.Kid -eq $kid }).Count -gt 0) { throw "the device key $kid was given twice" }
+    $name = if ($names.Count -gt 0) { $names[$index] } else { $kid }
+    $approver = if ($approvers.Count -eq 1) { $approvers[0] } else { $name }
+    $devices += [pscustomobject]@{ Kid = $kid; Name = $name; Approver = $approver; Key = $key; Fingerprint = $fingerprint; AddedAt = $now; ChangedAt = $now }
+  }
+  for ($index = 0; $index -lt $devices.Count; $index++) {
+    $device = $devices[$index]
+    Write-Host "device $($device.Name) fingerprint: $($device.Fingerprint)"
+    if ($fingerprints.Count -gt 0) {
+      $given = $fingerprints[$index].Trim().ToLowerInvariant()
+      if ($given -ne $device.Fingerprint) { throw "the fingerprint $($device.Fingerprint) of the device $($device.Name) does not match $given. Nothing was changed." }
+      continue
+    }
+    $answer = Read-Host "Is this the fingerprint of the device $($device.Name)? [y/N]"
+    if ($answer.Trim() -ne 'y') { throw "the device $($device.Name) was not confirmed. Nothing was changed." }
+  }
+  , $devices
+}
+
+# A device of an elevate.json that is there, in the shape of Get-SudoDevices, or $null when its shape is wrong.
+function ConvertFrom-ExistingDevice($Entry) {
+  foreach ($member in 'kid', 'name', 'approver') { if ((Get-JsonValue $Entry $member) -isnot [string]) { return $null } }
+  foreach ($member in 'addedAt', 'changedAt') { if (-not (Test-Seconds (Get-JsonValue $Entry $member))) { return $null } }
+  # The key gets the check of a key of the flags, and the kid must be the id of the key, as the helper demands.
+  $jwk = Get-JsonValue $Entry 'key'
+  if ($jwk -isnot [pscustomobject]) { return $null }
+  try { $key = Get-DeviceKeyOfJwk $jwk 'the file' } catch { return $null }
+  if ($Entry.kid -cne ('d-' + (Get-KeyFingerprint $key).Substring(0, 16))) { return $null }
+  [pscustomobject]@{
+    Kid = $Entry.kid; Name = $Entry.name; Approver = $Entry.approver; Key = $key
+    AddedAt = [long]$Entry.addedAt; ChangedAt = [long]$Entry.changedAt
+  }
+}
+
+# A time in seconds: a whole number that is not negative. A boolean or a fraction is not one.
+function Test-Seconds($Value) { ($Value -is [int] -or $Value -is [long]) -and $Value -ge 0 }
+
+# The state that the install writes (ruling R26): the devices and the removed list of an elevate.json that is there
+# stay. A device of the flags is added, and one with the kid of a kept device replaces it: the new name and approver
+# count, the old addedAt stays and changedAt is now. A file that cannot be read stops the install, before any change.
+function Merge-ElevateState($Added) {
+  $kept = @()
+  $removed = @()
+  if (Test-Path -LiteralPath $ElevateConfig) {
+    try { $old = [IO.File]::ReadAllText($ElevateConfig) | ConvertFrom-Json } catch { $old = $null }
+    if ($old -isnot [pscustomobject]) { throw "$ElevateConfig exists and cannot be read. Nothing was changed." }
+    # The new file has authentik only from the flags: say so when the file that is there had it.
+    $oldIssuer = Get-JsonValue $old 'issuer'
+    if ($oldIssuer -is [string] -and $oldIssuer -ne '' -and -not (Test-AuthentikGiven)) {
+      Write-Warning 'authentik is removed from this node; pass the authentik flags to keep it'
+    }
+    foreach ($entry in @(Get-JsonValue $old 'devices')) {
+      if ($null -eq $entry) { continue }
+      $device = ConvertFrom-ExistingDevice $entry
+      if ($null -eq $device) { throw "$ElevateConfig exists and cannot be read: a device has a wrong shape. Nothing was changed." }
+      if (@($kept | Where-Object { $_.Kid -eq $device.Kid }).Count -gt 0) { throw "$ElevateConfig exists and cannot be read: two devices have the same kid. Nothing was changed." }
+      $kept += $device
+    }
+    foreach ($mark in @(Get-JsonValue $old 'removed')) {
+      if ($null -eq $mark) { continue }
+      $at = Get-JsonValue $mark 'at'
+      if ((Get-JsonValue $mark 'kid') -isnot [string] -or -not (Test-Seconds $at)) { throw "$ElevateConfig exists and cannot be read: a removed entry has a wrong shape. Nothing was changed." }
+      $removed += [pscustomobject]@{ Kid = $mark.kid; At = [long]$at }
+    }
+  }
+  # A device of the flags is not removed any more: its marker goes, as the helper does when it adds a device.
+  $removed = @($removed | Where-Object { $mark = $_; @(@($Added) | Where-Object { $null -ne $_ -and $_.Kid -eq $mark.Kid }).Count -eq 0 })
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $devices = @()
+  foreach ($device in $kept) {
+    Write-Host "keeping device $($device.Name) $($device.Kid)"
+    $same = @(@($Added) | Where-Object { $null -ne $_ -and $_.Kid -eq $device.Kid })
+    if ($same.Count -gt 0) { $device = [pscustomobject]@{ Kid = $device.Kid; Name = $same[0].Name; Approver = $same[0].Approver; Key = $same[0].Key; AddedAt = $device.AddedAt; ChangedAt = $now } }
+    $devices += $device
+  }
+  foreach ($device in @($Added)) {
+    if ($null -ne $device -and @($kept | Where-Object { $_.Kid -eq $device.Kid }).Count -eq 0) { $devices += $device }
+  }
+  [pscustomobject]@{ Devices = $devices; Removed = $removed }
+}
+
 # -ElevateBinary, else dist\claude-rc-elevate.exe of a clone, else the release asset (checked against SHA256SUMS).
 function Get-ElevateSource([string]$TempDir) {
   $path = $ElevateBinary
@@ -609,15 +795,25 @@ function ConvertTo-JsonText([string]$Text) {
 }
 
 # The text of elevate.json. It is built by hand: Windows PowerShell 5.1 turns a list of one item into a single value.
-function Get-ElevateConfigText($Key, $Identity, [string]$Path) {
-  $approvers = (Get-Approvers | ForEach-Object { ConvertTo-JsonText $_ }) -join ', '
-  $lines = @(
-    '{',
-    "  `"node`": $(ConvertTo-JsonText $SudoNodeName),",
-    "  `"issuer`": $(ConvertTo-JsonText $SudoIssuer),",
-    "  `"clientId`": $(ConvertTo-JsonText $SudoClientId),",
-    "  `"keys`": [{`"kid`": $(ConvertTo-JsonText $Key.kid), `"kty`": `"EC`", `"crv`": `"P-256`", `"x`": $(ConvertTo-JsonText $Key.x), `"y`": $(ConvertTo-JsonText $Key.y)}],",
-    "  `"approvers`": [$approvers],",
+# $Key is the authentik key, or $null for a node with devices only. $Devices are the pinned devices (can be empty).
+function Get-ElevateConfigText($Key, $Devices, $Removed, $Identity, [string]$Path) {
+  $lines = @('{', "  `"node`": $(ConvertTo-JsonText $SudoNodeName),")
+  if ($null -ne $Key) {
+    $approvers = (Get-Approvers | ForEach-Object { ConvertTo-JsonText $_ }) -join ', '
+    $lines += @(
+      "  `"issuer`": $(ConvertTo-JsonText $SudoIssuer),",
+      "  `"clientId`": $(ConvertTo-JsonText $SudoClientId),",
+      "  `"keys`": [{`"kid`": $(ConvertTo-JsonText $Key.kid), `"kty`": `"EC`", `"crv`": `"P-256`", `"x`": $(ConvertTo-JsonText $Key.x), `"y`": $(ConvertTo-JsonText $Key.y)}],",
+      "  `"approvers`": [$approvers],"
+    )
+  }
+  $entries = @(@($Devices) | Where-Object { $null -ne $_ } | ForEach-Object {
+      "{`"kid`": $(ConvertTo-JsonText $_.Kid), `"name`": $(ConvertTo-JsonText $_.Name), `"approver`": $(ConvertTo-JsonText $_.Approver), `"key`": {`"crv`": `"P-256`", `"kty`": `"EC`", `"x`": $(ConvertTo-JsonText $_.Key.x), `"y`": $(ConvertTo-JsonText $_.Key.y)}, `"addedAt`": $($_.AddedAt), `"changedAt`": $($_.ChangedAt)}"
+    })
+  if ($entries.Count -gt 0) { $lines += "  `"devices`": [$($entries -join ', ')]," }
+  $marks = @(@($Removed) | Where-Object { $null -ne $_ } | ForEach-Object { "{`"kid`": $(ConvertTo-JsonText $_.Kid), `"at`": $($_.At)}" })
+  if ($marks.Count -gt 0) { $lines += "  `"removed`": [$($marks -join ', ')]," }
+  $lines += @(
     "  `"path`": $(ConvertTo-JsonText $Path),",
     "  `"accounts`": [{`"name`": $(ConvertTo-JsonText $Identity.Name), `"sid`": $(ConvertTo-JsonText $Identity.Sid)}]",
     '}'
@@ -717,9 +913,9 @@ function Start-Elevate {
 # The steps of -Sudo after the key is confirmed: the helper, elevate.json, the event source and the service.
 # The config text is made first, with the new helper ($Source) for the path rule, so most failures happen while the
 # elevate service still runs. A step that fails after the stop still starts the service again in the finally.
-function Install-Elevate([string]$Source, $Key) {
+function Install-Elevate([string]$Source, $Key, $State) {
   $identity = Get-AccountIdentity $Account
-  $configText = Get-ElevateConfigText $Key $identity (Get-ElevatePath $Source)
+  $configText = Get-ElevateConfigText $Key $State.Devices $State.Removed $identity (Get-ElevatePath $Source)
   $register = (-not $NoService) -or $ElevateNamedService
   [void](Stop-Elevate)
   try {
@@ -877,8 +1073,15 @@ try {
   # The sudo key is fetched and confirmed before anything changes: a wrong fingerprint leaves the node as it was.
   if ($Sudo) {
     $elevateSource = Get-ElevateSource $temp
-    $sudoKey = Get-SudoKey
-    Confirm-SudoKey $sudoKey
+    $sudoKey = $null
+    if ($SudoIssuer) {
+      $sudoKey = Get-SudoKey
+      Confirm-SudoKey $sudoKey
+    }
+    # The devices are read and confirmed here too, so a wrong fingerprint leaves the node as it was.
+    $sudoDevices = Get-SudoDevices
+    # The devices and the removed list of an elevate.json that is there stay (ruling R26).
+    $sudoState = Merge-ElevateState $sudoDevices
   }
 
   $template = Join-Path $Here "$Name.xml"
@@ -944,7 +1147,7 @@ try {
   # ---- sudo approval: the elevate service -----------------------------------------------------------------
   # A failure here is a warning, as on Linux: the node service must still start again below.
   if ($Sudo) {
-    try { Install-Elevate $elevateSource $sudoKey }
+    try { Install-Elevate $elevateSource $sudoKey $sudoState }
     catch { Write-Warning "sudo approval was not set up: $($_.Exception.Message). Fix the cause, then run the same install command again." }
   }
 

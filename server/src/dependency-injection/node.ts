@@ -23,7 +23,7 @@ import { replaced } from "./replace";
 import { hostRouteObjects } from "./routes";
 import { sessionsParts } from "./sessions";
 import type { SessionsParts } from "./sessions";
-import { mountSshRoutes } from "./sshnode";
+import { mountSshRoutes, withSigners } from "./sshnode";
 
 export interface NodeDeps<Backend extends Instances = Instances> {
   /** The parts that differ by operating system. The entry point of the platform builds it. */
@@ -113,7 +113,7 @@ export async function loadNode(cfg: Config, deps: NodeDeps): Promise<LoadedNode>
 
 /** The SSH routes, the managed target routes and the SSH link of each instance that opted in. */
 function createNodeSsh({ cfg, deps }: LoadedNode, instances: Instances, events: NodeStreamState | undefined): NodeSsh {
-  return deps.driver.ssh({
+  return withSigners(deps.driver)({
     cfg,
     instances,
     // Without an event stream, the SSH wiring still needs somewhere to publish. Nobody reads that bus.

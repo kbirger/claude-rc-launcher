@@ -33,3 +33,34 @@ func expectInstallerConfig(t *testing.T, cfg Config, wantNode string) {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
+
+// TestLoadConfigOfTheInstallerWithDevices reads the file that the TypeScript installer wrote for a node with two
+// devices and authentik. ELEVATE_DEVICE_CONFIG_FILE is set by the TypeScript test; without it the test is skipped.
+func TestLoadConfigOfTheInstallerWithDevices(t *testing.T) {
+	path := os.Getenv("ELEVATE_DEVICE_CONFIG_FILE")
+	if path == "" {
+		t.Skip("ELEVATE_DEVICE_CONFIG_FILE is not set")
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if len(cfg.Devices) != 2 || len(cfg.Keys) != 1 || len(cfg.Approvers) != 1 {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}
+
+// TestLoadConfigOfTheInstallerDevicesOnly reads the file for a node with devices and no authentik.
+func TestLoadConfigOfTheInstallerDevicesOnly(t *testing.T) {
+	path := os.Getenv("ELEVATE_DEVICE_ONLY_CONFIG_FILE")
+	if path == "" {
+		t.Skip("ELEVATE_DEVICE_ONLY_CONFIG_FILE is not set")
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if len(cfg.Devices) != 1 || len(cfg.Keys) != 0 || cfg.Issuer != "" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}

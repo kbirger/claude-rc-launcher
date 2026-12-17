@@ -1,4 +1,4 @@
-import type { ElevateInstallOptions } from "../../sudo";
+import type { DeviceInstallInput, ElevateInstallOptions } from "../../sudo";
 
 /** A wrong flag. The command exits with 2. */
 export class UsageError extends Error {}
@@ -12,7 +12,10 @@ const VALUE_FLAGS: readonly string[] = [
   "--helper",
 ];
 
-const LIST_FLAGS: readonly string[] = ["--user", "--approver", "--runas"];
+const DEVICE_GROUP_FLAGS: readonly string[] = ["--device-fingerprint", "--device-name", "--device-approver"];
+const LIST_FLAGS: readonly string[] = ["--user", "--approver", "--runas", "--device-key", ...DEVICE_GROUP_FLAGS];
+/** The flags that only mean something with an authentik issuer. */
+const AUTHENTIK_FLAGS: readonly string[] = ["--client-id", "--approver", "--key-fingerprint", "--key-file"];
 
 /** The name of a flag, without the value of the `--flag=value` spelling. */
 function flagNameOf(arg: string): string {
@@ -86,15 +89,80 @@ export class ElevateInstallFlags {
   }
 
   private options(): ElevateInstallOptions {
-    const issuer = this.values.get("--issuer");
-    const clientId = this.values.get("--client-id");
+    const devices = this.devices();
+    const authentik = this.authentik(devices.length > 0);
     const users = this.lists.get("--user") ?? [];
-    const approvers = this.lists.get("--approver") ?? [];
-    if (issuer === undefined) throw new UsageError("missing --issuer");
-    if (clientId === undefined) throw new UsageError("missing --client-id");
     if (users.length === 0) throw new UsageError("missing --user");
-    if (approvers.length === 0) throw new UsageError("missing --approver");
-    return { issuer, clientId, users, approvers, interactive: this.interactive, ...this.optionalFields() };
+    const approvers = this.approvers(authentik !== undefined);
+
+    return {
+      ...authentik,
+      ...(approvers.length > 0 ? { approvers } : {}),
+      ...(devices.length > 0 ? { devices } : {}),
+      users,
+      interactive: this.interactive,
+      ...this.optionalFields(),
+    };
+  }
+
+  /** The authentik approvers. The authentik signer needs at least one. */
+  private approvers(hasAuthentik: boolean): string[] {
+    const approvers = this.lists.get("--approver") ?? [];
+    if (hasAuthentik && approvers.length === 0) throw new UsageError("missing --approver");
+    return approvers;
+  }
+
+  /**
+   * The issuer and the client id, or `undefined` when authentik is not a signer. The authentik flags come together:
+   * a flag of them without `--issuer` is an error, and so is `--issuer` without `--client-id`.
+   */
+  private authentik(hasDevices: boolean): { issuer: string; clientId: string } | undefined {
+    const issuer = this.values.get("--issuer");
+
+    if (issuer === undefined) {
+      const stray = AUTHENTIK_FLAGS.find((flag) => this.values.has(flag) || this.lists.has(flag));
+      if (stray) throw new UsageError(`${stray} needs --issuer: the authentik flags come together`);
+      if (!hasDevices) throw new UsageError("missing --issuer (or a device: --device-key)");
+      return undefined;
+    }
+
+    const clientId = this.values.get("--client-id");
+    if (clientId === undefined) throw new UsageError("missing --client-id");
+    return { issuer, clientId };
+  }
+
+  /** The devices. The nth `--device-fingerprint`, `--device-name` and `--device-approver` belong to the nth key. */
+  private devices(): DeviceInstallInput[] {
+    const keys = this.lists.get("--device-key") ?? [];
+
+    for (const flag of DEVICE_GROUP_FLAGS) this.checkGroupCount(flag, keys.length);
+    return keys.map((keyFile, index) => this.deviceAt(keyFile, index));
+  }
+
+  /** A flag of the device group is given once for each key, or not at all. */
+  private checkGroupCount(flag: string, keyCount: number): void {
+    const count = this.lists.get(flag)?.length ?? 0;
+    if (count === 0) return;
+    if (keyCount === 0) throw new UsageError(`${flag} needs --device-key`);
+
+    if (count !== keyCount) {
+      throw new UsageError(
+        `${flag} was given ${count} ${count === 1 ? "time" : "times"}, and --device-key ${keyCount}: give each device all of its flags, or none of them`,
+      );
+    }
+  }
+
+  private deviceAt(keyFile: string, index: number): DeviceInstallInput {
+    const fingerprint = this.lists.get("--device-fingerprint")?.[index];
+    const name = this.lists.get("--device-name")?.[index];
+    const approver = this.lists.get("--device-approver")?.[index];
+
+    return {
+      keyFile,
+      ...(fingerprint === undefined ? {} : { fingerprint }),
+      ...(name === undefined ? {} : { name }),
+      ...(approver === undefined ? {} : { approver }),
+    };
   }
 
   private optionalFields(): Partial<ElevateInstallOptions> {

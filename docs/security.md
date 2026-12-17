@@ -150,30 +150,57 @@ The router version is not yet tested on a real router. Read [Manual test of the 
 
 ## Sudo approval
 
-Sudo approval lets a session on a node run one command as root, or as `SYSTEM` on a Windows node. The owner must approve that exact command on a phone with a passkey. Read [Sudo approval](sudo-approval.md) for the setup, the use and the design.
+Sudo approval lets a session on a node run one command as root, or as `SYSTEM` on a Windows node. The owner must approve that exact command, with a passkey on the authentik page or with a device key on a phone. Read [Sudo approval](sudo-approval.md) for the setup, the use and the design.
 
 The guarantee:
 
 - One approval runs one command, once. The command that runs is the command that the owner read on the approval page. This holds for the argument list, byte for byte.
-- Authentik signs the approval, and the hub does not. The hub carries the request and the answer. It cannot forge, widen or reuse an approval.
-- Each approval needs a new passkey tap. No approval is cached.
+- A signer that the node trusts signs the approval: authentik, or a device. The hub signs nothing. The hub carries the request and the answer. It cannot forge, widen or reuse an approval.
+- Each approval needs a new passkey tap or a new signature of the device. No approval is cached.
 - A ticket works only for one node, one session user and one run-as user. It is useless after one run or after its expiry.
-- The helper on the node checks the signature against a public key that is pinned in `elevate.json`. The key comes from authentik directly, and the operator confirms its fingerprint at the install.
-- On Linux, the sudoers file allows only `claude-rc-elevate run *` for the listed session users. The `request` mode needs no sudo. No claude-rc service needs root for this feature.
+- The helper on the node checks the signature against a public key that is pinned in `elevate.json`. The authentik key comes from authentik directly, and the operator confirms its fingerprint at the install. A device key comes from the owner at the install, with its full fingerprint, or from a device change that a trusted signer approved.
+- On Linux, the sudoers file allows only `claude-rc-elevate run *` for the listed session users. The `request` mode needs no sudo. A command runs without a root claude-rc service. The node service needs root only to apply a device change and to read the signer list.
 - On Windows, the service `claude-rc-elevate` runs as `LocalSystem`. It runs a command only for the session account of `elevate.json`, and it finds the account from the pipe, not from the request.
+
+### Who the node trusts
+
+Each node trusts only the signers in its own `elevate.json`: the authentik key, the device keys, or both. Only root (or an administrator on Windows) can write the file. The hub never decides which signer a node accepts. A changed hub therefore cannot move a node to a weaker signer.
+
+The first device of a node comes from the owner at the install, never from the hub alone. A node that has authentik can also get its first device through a device change that the owner approves on the authentik page. There is no trust on first use through the hub. A later device comes through a device change. A signer that the node already trusts must approve it, and the approval names the device, its fingerprint and the nodes. The helper on the node checks the change and writes `elevate.json` itself.
+
+A device change (request version 3) lives up to 24 hours, so an offline node can get it later. The authentik ID token ends after 5 minutes. For version 3 only, the helper skips the end time of the token. It checks instead that the token `iat` is at most 24 hours ago (with 30 seconds of skew) and that the request `exp` is in the future and at most 24 hours after `iat`. The authentik page refuses a change with a longer life. A sudo ticket (version 1 or 2) keeps every check. A copy of a change token can only deliver the same approved change, and each node applies it once. The node also refuses a change of a device that is not newer than the last change of that device that it applied, so an old add cannot undo a later removal.
+
+### What the hub can do with device changes
+
+The hub carries each change, so it can:
+
+- Carry an approved change to a node, as intended.
+- Delay a change, up to its end time of 24 hours.
+- Hold back a removal from a node. The removed device then keeps working on that node.
+- Show a removal as applied on a node that never got it, because the node reports its device list through the hub.
+
+The hub cannot add a signer to a node without an approval of a trusted signer, and it cannot change a change after the approval. The last two points do harm only when a device is lost too, so they need two failures at once: a lost device and a compromised hub. This is known behavior. After a lost phone, if the hub can be compromised, remove the phone on each node by hand with `claude-rc-elevate devices remove <kid>`. Read [A lost phone](sudo-approval.md#a-lost-phone).
+
+A node with devices only has no authentik to fall back on. If every phone of such a node is lost, run the install step again on the node, as root, with the key of a new phone.
+
+`scripts/dev/sudo-device-sign.ts` is a software signer for tests. Its key is in a file, so it gives none of the hardware proof of a phone: no secure hardware and no biometric check. Anyone who can read the file can approve. Do not pin such a key on a node that you use.
+
+### Limits of sudo approval
 
 These limits remain:
 
 - The hub can still start a session as root on a node whose service runs as root. It can also pick an old release for a remote update. Until those are closed, a compromised hub has other ways to root.
 - On a host where authentik runs next to the hub, an authentik writer token is on that machine. A compromised hub there can control authentik.
 - The ID token shows `amr: ["pwd"]` also after the passkey stage. The helper cannot see from the ticket that a passkey was used. It relies on the flow in authentik.
+- A device ticket proves only that the pinned key signed it. The helper cannot see whether the key is in secure hardware, or whether the device checked the owner first. The owner checks the device at the install, with its fingerprint.
 - When a passkey answer fails, the authentik page asks again by itself. On a phone, this can become a stream of prompts.
 - The ticket does not bind the contents of files. If the owner approves `bash ./install.sh`, the command runs with whatever `install.sh` holds when it starts. `claude-rc sudo --script <file>` avoids this: it puts the whole script into the request, the page shows it as numbered lines, and the node runs that text.
-- A request can be at most 5632 bytes, because it travels in the address of the authentik page. Authentik 2026.8.4 accepts the authorization request only by GET. A longer job must be split into steps that the owner approves one by one.
+- A request can be at most 5632 bytes, because it travels in the address of the authentik page. A device ticket does not use that address, but the helper builds the request with the same limit. Authentik 2026.8.4 accepts the authorization request only by GET. A longer job must be split into steps that the owner approves one by one.
 - The audit line holds an argument of more than 256 bytes as its SHA-256 and its size, not as text. The approval page shows the same SHA-256 under the argument.
 - The helper refuses a program or a folder that another user can write. On Linux, root must own the program, the folder and every folder above them. On Windows, `SYSTEM`, Administrators or TrustedInstaller must own the program. A program that is safe by this rule can still do harm with the arguments of the request. The page shows them, and the owner decides.
 - A root user on a node can change the local syslog, so the audit line of the helper is not proof against root. On Windows, an administrator can clear the Application log.
 - On a Windows node, all sessions run as one account. A session can read the token of another instance and ask in its name. So the instance name on the Access requests page and in the push message is a claim, not proof.
+- On a Windows node, a process that can read `elevate.json`, such as a session, can delay a device change, also the removal of a lost phone, while it holds the file open. The helper tries the save again for 5 seconds. After that the node answers an error that may pass, the ticket stays unused, and the hub sends it again every minute until the change ends. To be sure, remove a lost phone by hand on such a node.
 - A user from LDAP or sssd cannot be a session user or a run-as user, because the helper reads `/etc/passwd` and `/etc/group` only.
 
 ## All security notes

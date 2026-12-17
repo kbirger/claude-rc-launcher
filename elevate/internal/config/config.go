@@ -36,13 +36,15 @@ type Account struct {
 // C:\ProgramData\claude-rc-elevate\elevate.json on Windows. It holds no secret.
 type Config struct {
 	Node      string    `json:"node"`
-	Issuer    string    `json:"issuer"`
-	ClientID  string    `json:"clientId"`
-	Keys      []JWK     `json:"keys"`
-	Approvers []string  `json:"approvers"`
+	Issuer    string    `json:"issuer,omitempty"`
+	ClientID  string    `json:"clientId,omitempty"`
+	Keys      []JWK     `json:"keys,omitempty"`
+	Approvers []string  `json:"approvers,omitempty"`
 	RunAs     []string  `json:"runAs"`
 	Path      string    `json:"path"`
 	Accounts  []Account `json:"accounts,omitempty"`
+	Devices   []Device  `json:"devices,omitempty"`
+	Removed   []Removed `json:"removed,omitempty"`
 }
 
 // LoadConfig reads the configuration file at path. It refuses a file that is
@@ -92,19 +94,13 @@ func parseConfig(data []byte) (Config, error) {
 	return cfg, nil
 }
 
-// checkRequiredFields refuses a configuration without a node, an issuer, a client ID or keys.
+// checkRequiredFields refuses a configuration without a node, or without a valid signer: the authentik fields (all or
+// none) or at least one device.
 func checkRequiredFields(cfg Config) error {
-	switch {
-	case cfg.Node == "":
+	if cfg.Node == "" {
 		return errors.New("config: node is empty")
-	case cfg.Issuer == "":
-		return errors.New("config: issuer is empty")
-	case cfg.ClientID == "":
-		return errors.New("config: clientId is empty")
-	case len(cfg.Keys) == 0:
-		return errors.New("config: keys is empty")
 	}
-	return nil
+	return checkSigners(cfg)
 }
 
 // sidForm is the text form of a SID: S-1, the authority, then one or more sub-authorities.

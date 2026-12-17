@@ -23,8 +23,20 @@ interface Call {
   json: unknown;
 }
 
-function setup(options: { off?: boolean; status?: (path: string) => number; exchange?: SudoExchange } = {}) {
+function setup(
+  options: {
+    off?: boolean;
+    status?: (path: string) => number;
+    exchange?: SudoExchange;
+    changeResult?: { ok: true } | { ok: false; error: string };
+    accessLink?: string;
+    deviceOnly?: (hostId: string) => boolean;
+    acceptsDevices?: (hostId: string) => boolean;
+  } = {},
+) {
   let now = NOW;
+  const approvedChanges: { id: string; ticket: string }[] = [];
+  const endedChanges: { id: string; reason: string }[] = [];
   const calls: Call[] = [];
   const pushes: PushMessage[] = [];
   const audit: string[] = [];
@@ -70,8 +82,16 @@ function setup(options: { off?: boolean; status?: (path: string) => number; exch
               }),
           },
         }),
+    ...(options.accessLink ? { accessLink: options.accessLink } : {}),
+    ...(options.deviceOnly ? { deviceOnly: options.deviceOnly } : {}),
+    ...(options.acceptsDevices ? { acceptsDevices: options.acceptsDevices } : {}),
     client: (hostId) => (hostId === "gone" ? undefined : clientFor(hostId)),
     names: () => Promise.resolve({ node: "nas", instance: "work" }),
+    approveChange: (id, ticket) => {
+      approvedChanges.push({ id, ticket });
+      return Promise.resolve(options.changeResult ?? { ok: true });
+    },
+    onChangeEnded: (id, reason) => void endedChanges.push({ id, reason }),
     push: (message) => {
       pushes.push(message);
     },
@@ -117,7 +137,7 @@ function setup(options: { off?: boolean; status?: (path: string) => number; exch
 
   const rejects = () => calls.filter((call) => call.path.endsWith("/reject"));
 
-  return { service, calls, pushes, audit, advance, flush, request, rejects, exchanges };
+  return { service, calls, pushes, audit, advance, flush, request, rejects, exchanges, approvedChanges, endedChanges };
 }
 
 describe("SudoService request", () => {
@@ -454,5 +474,342 @@ describe("SudoService.listen", () => {
     await rig.flush();
 
     expect(rig.service.list()).toEqual([]);
+  });
+});
+
+describe("SudoService device changes", () => {
+  const CHANGE_NONCE = "eyJ2IjozfQ";
+  const CHANGE_EXP = NOW / 1000 + 86_400;
+
+  async function withChange(options: Parameters<typeof setup>[0] = {}) {
+    const rig = setup(options);
+    rig.service.addChange({ id: "c1", nonce: CHANGE_NONCE, exp: CHANGE_EXP });
+    await rig.flush();
+    return rig;
+  }
+
+  test("a change gets an authentik link with its nonce, and no node call and no push", async () => {
+    const rig = await withChange();
+    const link = new URL(rig.service.link("c1") ?? "");
+
+    expect(link.searchParams.get("state")).toBe("c1");
+    expect(link.searchParams.get("nonce")).toBe(CHANGE_NONCE);
+    expect(rig.calls).toEqual([]);
+    expect(rig.pushes).toEqual([]);
+    expect(rig.service.list()).toEqual([]);
+  });
+
+  test("the callback gives the ID token to the change service, not to a node", async () => {
+    const rig = await withChange();
+    const result = await rig.service.callback(new URL(`${REDIRECT}?state=c1&code=c`));
+
+    expect(result).toEqual({ ok: true });
+    expect(rig.exchanges[0]?.nonce).toBe(CHANGE_NONCE);
+    expect(rig.approvedChanges).toEqual([{ id: "c1", ticket: "ID-TOKEN" }]);
+    expect(rig.calls).toEqual([]);
+    expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.endedChanges).toEqual([]);
+    expect(rig.audit.at(-1)).toContain("reason=approved");
+  });
+
+  test("a refusal of the change service is the answer of the callback", async () => {
+    const rig = await withChange({ changeResult: { ok: false, error: "unknown or finished change" } });
+
+    expect(await rig.service.callback(new URL(`${REDIRECT}?state=c1&code=c`))).toEqual({
+      ok: false,
+      error: "unknown or finished change",
+    });
+    expect(rig.calls).toEqual([]);
+  });
+
+  test("a failed sign-in ends the change in the change service, with no call to a node", async () => {
+    const rig = await withChange({ exchange: () => Promise.reject(new Error("bad code")) });
+
+    expect(await rig.service.callback(new URL(`${REDIRECT}?state=c1&code=c`))).toEqual({
+      ok: false,
+      error: "the sign-in failed",
+    });
+    expect(rig.endedChanges).toEqual([{ id: "c1", reason: "the sign-in failed" }]);
+    expect(rig.approvedChanges).toEqual([]);
+    expect(rig.calls).toEqual([]);
+  });
+
+  test("a change entry lives until the end of the change, not for the 10 minutes of a request", async () => {
+    const rig = await withChange();
+    await rig.advance(3_600_000);
+    expect(rig.service.link("c1")).toBeDefined();
+
+    await rig.advance(86_400_000);
+    expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.endedChanges).toEqual([{ id: "c1", reason: "the change expired" }]);
+    expect(rig.calls).toEqual([]);
+  });
+
+  test("a node going offline or away does not end a change, and endChange does with its reason", async () => {
+    const rig = await withChange();
+    rig.service.onNodeOffline("");
+    rig.service.onNodeOffline("n1");
+    expect(rig.service.link("c1")).toBeDefined();
+
+    rig.service.endChange("c1", "the owner refused");
+    expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.audit.at(-1)).toContain('reason="the owner refused"');
+    expect(rig.endedChanges).toEqual([]);
+  });
+
+  test("stop ends a change entry without a call to a node, and the change stays pending", async () => {
+    const rig = await withChange();
+    rig.service.stop();
+    await rig.flush();
+
+    expect(rig.service.link("c1")).toBeUndefined();
+    expect(rig.calls).toEqual([]);
+    expect(rig.endedChanges).toEqual([]);
+  });
+
+  test("without authentik a change gets no entry", async () => {
+    const rig = await withChange({ off: true });
+
+    expect(rig.service.link("c1")).toBeUndefined();
+  });
+
+  test("an id that a request already has is not taken", async () => {
+    const rig = setup();
+    await rig.request();
+    rig.service.addChange({ id: "id1", nonce: CHANGE_NONCE, exp: CHANGE_EXP });
+    await rig.flush();
+
+    expect(new URL(rig.service.link("id1") ?? "").searchParams.get("nonce")).toBe(goodNonce());
+  });
+});
+
+const ACCESS = "https://rc.example.com/access";
+/** A hub without authentik whose nodes take device tickets. */
+const DEVICE_HUB = { off: true, accessLink: ACCESS, acceptsDevices: () => true };
+
+/** A ticket in the form of a signed token whose payload names a request. The hub checks no signature. */
+const deviceTicket = (nonce: unknown, signature = "c2ln"): string =>
+  `eyJhbGciOiJFUzI1NiJ9.${Buffer.from(JSON.stringify({ nonce, sub: "phone" })).toString("base64url")}.${signature}`;
+
+describe("SudoService without authentik", () => {
+  test("accepts a request, gives the node the Access requests link and pushes to that page", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    await rig.request({ reason: "install" });
+
+    expect(rig.rejects()).toEqual([]);
+    expect(rig.calls).toEqual([
+      { node: "n1", method: "POST", path: "/api/sudo/requests/r1/link", json: { url: ACCESS } },
+    ]);
+    expect(rig.service.list()).toHaveLength(1);
+    expect(rig.service.list()[0]).toMatchObject({ id: "id1", nodeId: "n1", requestId: "r1", link: ACCESS });
+    expect(rig.pushes).toHaveLength(1);
+    expect(rig.pushes[0]).toMatchObject({ title: "Sudo approval requested", url: "/access", tag: "sudo-id1" });
+  });
+
+  test("refuses at once a request of a node that takes no device ticket", async () => {
+    const rig = setup({ ...DEVICE_HUB, acceptsDevices: (hostId) => hostId !== "n1" });
+    await rig.request();
+
+    expect(rig.rejects().map((call) => call.json)).toEqual([
+      { reason: "node n1 accepts no device tickets and the hub has no authentik" },
+    ]);
+    expect(rig.calls).toHaveLength(1);
+    expect(rig.service.list()).toEqual([]);
+    expect(rig.pushes).toEqual([]);
+  });
+
+  test("without the signer facts a request is refused too", async () => {
+    const rig = setup({ off: true, accessLink: ACCESS });
+    await rig.request();
+    expect(rig.rejects().map((call) => call.json)).toEqual([
+      { reason: "node n1 accepts no device tickets and the hub has no authentik" },
+    ]);
+  });
+
+  test("with authentik the device facts do not matter", async () => {
+    const rig = setup({ acceptsDevices: () => false });
+    await rig.request();
+    expect(rig.rejects()).toEqual([]);
+    expect(rig.service.list()).toHaveLength(1);
+  });
+
+  test("still refuses a request that is not valid", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    await rig.request({ nonce: nonceFor(NOW / 1000 + 601) });
+    expect(rig.rejects().map((call) => call.json)).toEqual([{ reason: "the request is not valid" }]);
+  });
+
+  test("open answers that authentik is not set up", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    await rig.request();
+    expect(rig.service.open("id1")).toEqual({ status: 409, error: "authentik is not set up" });
+  });
+
+  test("a callback finds nothing", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    await rig.request();
+    const result = await rig.service.callback(new URL(`${REDIRECT}?state=id1&code=c`));
+    expect(result).toEqual({ ok: false, error: "unknown or finished request" });
+    expect(rig.service.list()).toHaveLength(1);
+  });
+});
+
+describe("SudoService open", () => {
+  test("gives the authentik link of a ready request, and 404 for an unknown one", async () => {
+    const rig = setup();
+    await rig.request();
+    const link = rig.service.link("id1");
+    expect(link).toBeTruthy();
+    expect(rig.service.open("id1")).toEqual({ link: link ?? "" });
+    expect(rig.service.open("nope")).toEqual({
+      status: 404,
+      error: "This sudo request has ended or is not ready yet.",
+    });
+  });
+});
+
+describe("SudoService requests", () => {
+  test("marks the requests of a node that takes only device tickets", async () => {
+    const rig = setup({ deviceOnly: (hostId) => hostId === "pi" });
+    await rig.request();
+    rig.service.onNodeEvent("pi", "sudo.request", { requestId: "r2", instanceId: "i2", nonce: goodNonce() });
+    await rig.flush();
+
+    expect(rig.service.requests().map((entry) => [entry.nodeId, entry.deviceOnly])).toEqual([
+      ["n1", false],
+      ["pi", true],
+    ]);
+  });
+
+  test("each request carries its nonce, which a device signs, with and without authentik", async () => {
+    for (const options of [{}, DEVICE_HUB]) {
+      const rig = setup(options);
+      await rig.request();
+      expect(rig.service.requests().map((entry) => entry.nonce)).toEqual([goodNonce()]);
+    }
+  });
+
+  test("without the signer facts no request is device-only", async () => {
+    const rig = setup();
+    await rig.request();
+    expect(rig.service.requests().map((entry) => entry.deviceOnly)).toEqual([false]);
+  });
+});
+
+describe("SudoService device ticket", () => {
+  const tickets = (rig: ReturnType<typeof setup>) => rig.calls.filter((call) => call.path.endsWith("/ticket"));
+
+  test("forwards the ticket to the node like an authentik ticket and ends the request", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    await rig.request();
+    const ticket = deviceTicket(goodNonce());
+
+    expect(await rig.service.deviceTicket("id1", ticket)).toEqual({ ok: true });
+    expect(tickets(rig)).toEqual([
+      { node: "n1", method: "POST", path: "/api/sudo/requests/r1/ticket", json: { token: ticket } },
+    ]);
+    expect(rig.service.list()).toEqual([]);
+    expect(rig.rejects()).toEqual([]);
+    expect(rig.pushes.at(-1)).toMatchObject({ tag: "sudo-id1", close: true });
+    expect(rig.audit.join("\n")).not.toContain(ticket);
+  });
+
+  test("a request whose link is not ready yet takes no ticket", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    rig.service.onNodeEvent("n1", "sudo.request", { requestId: "r1", instanceId: "i1", nonce: goodNonce() });
+
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({
+      ok: false,
+      error: "unknown or finished request",
+    });
+    await rig.flush();
+    expect(tickets(rig)).toEqual([]);
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({ ok: true });
+  });
+
+  test("works on a hub with authentik too", async () => {
+    const rig = setup();
+    await rig.request();
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({ ok: true });
+    expect(tickets(rig)).toHaveLength(1);
+  });
+
+  test("the first valid ticket wins: two at once forward exactly once", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    await rig.request();
+    const results = await Promise.all([
+      rig.service.deviceTicket("id1", deviceTicket(goodNonce(), "b25l")),
+      rig.service.deviceTicket("id1", deviceTicket(goodNonce(), "dHdv")),
+    ]);
+
+    expect(results).toEqual([{ ok: true }, { ok: false, error: "unknown or finished request" }]);
+    expect(tickets(rig)).toHaveLength(1);
+  });
+
+  test("a ticket for another request is refused, forwards nothing and keeps the request", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    await rig.request();
+
+    for (const ticket of [
+      deviceTicket(nonceFor(NOW / 1000 + 200)),
+      deviceTicket(undefined),
+      `eyJhbGciOiJFUzI1NiJ9.${Buffer.from("not json").toString("base64url")}.c2ln`,
+    ])
+      expect(await rig.service.deviceTicket("id1", ticket)).toEqual({
+        ok: false,
+        error: "the ticket is not for this request",
+      });
+
+    expect(tickets(rig)).toEqual([]);
+    expect(rig.service.list()).toHaveLength(1);
+    // The request still takes the right ticket.
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({ ok: true });
+  });
+
+  test("a ticket that is not a signed token is refused", async () => {
+    const rig = setup({ ...DEVICE_HUB });
+    await rig.request();
+
+    for (const ticket of ["", "a.b", "a.b.c.d", "a.b!.c", `a.${"b".repeat(16_384)}.c`])
+      expect(await rig.service.deviceTicket("id1", ticket)).toEqual({
+        ok: false,
+        error: "the ticket is not a signed token",
+      });
+
+    expect(tickets(rig)).toEqual([]);
+  });
+
+  test("an unknown request, a finished one and a device change are not pending", async () => {
+    const rig = setup();
+    await rig.request();
+    await rig.service.deny("id1", "ann");
+    rig.service.addChange({ id: "c1", nonce: goodNonce(), exp: NOW / 1000 + 300 });
+    await rig.flush();
+    const ticket = deviceTicket(goodNonce());
+
+    for (const id of ["nope", "id1", "c1"])
+      expect(await rig.service.deviceTicket(id, ticket)).toEqual({ ok: false, error: "unknown or finished request" });
+
+    expect(tickets(rig)).toEqual([]);
+  });
+
+  test("a request whose requester is gone answers so", async () => {
+    const rig = setup({ ...DEVICE_HUB, status: (path) => (path.endsWith("/ticket") ? 404 : 204) });
+    await rig.request();
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({
+      ok: false,
+      error: "the requester is gone",
+    });
+    expect(rig.service.list()).toEqual([]);
+  });
+
+  test("a node that does not take the ticket ends the request with a reject", async () => {
+    const rig = setup({ ...DEVICE_HUB, status: (path) => (path.endsWith("/ticket") ? 400 : 204) });
+    await rig.request();
+    expect(await rig.service.deviceTicket("id1", deviceTicket(goodNonce()))).toEqual({
+      ok: false,
+      error: "the node did not take the ticket",
+    });
+    expect(rig.rejects().map((call) => call.json)).toEqual([{ reason: "the node did not take the ticket" }]);
   });
 });

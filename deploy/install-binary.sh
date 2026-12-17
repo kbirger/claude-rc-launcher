@@ -6,6 +6,7 @@
 #       [--authentik-url <url> --public-url <url> [--admin-user <name>]]
 #       [--sudo [--sudo-user <name>]... [--sudo-approver <name>]...
 #           [--sudo-issuer <url> --sudo-client-id <id> (--sudo-key-fingerprint <hex> | --sudo-key-file <path>)]
+#           [--sudo-device-key <file> --sudo-device-fingerprint <hex> [--sudo-device-name <text>]]...
 #           [--sudo-fix-sudoers]]]
 #       [path/to/binary]
 #
@@ -36,6 +37,11 @@
 #   --sudo-approver <name>  an authentik user who can approve (repeatable; a hub defaults to --admin-user)
 #   --sudo-issuer <url>, --sudo-client-id <id>, --sudo-key-fingerprint <hex> or --sudo-key-file <path>
 #                           node only: the values that the authentik setup on the hub printed
+#   --sudo-device-key <file>, --sudo-device-fingerprint <hex>, --sudo-device-name <text>
+#                           pin the public key (a JWK file) of a phone or another device as a signer, next to
+#                           authentik or instead of it (a node with no authentik value has devices only). Repeat
+#                           the group for each device: the nth fingerprint and name belong to the nth key.
+#                           Each key needs its full fingerprint. A name is given for every key or for none.
 #   --sudo-fix-sudoers      if /etc/sudoers does not read /etc/sudoers.d, add the include line (a backup is kept).
 #                           Without it, the elevate install stops on such a host. --interactive asks instead
 #
@@ -90,6 +96,10 @@ SUDO_KEY_FILE=""
 SUDO_FIX=0
 SUDO_USERS=()
 SUDO_APPROVERS=()
+# The device signers. The nth fingerprint and name belong to the nth key.
+SUDO_DEV_KEYS=()
+SUDO_DEV_FPS=()
+SUDO_DEV_NAMES=()
 # The flags that need --service. The first one given is named in the error.
 NEEDS_SERVICE=""
 while [ "$#" -gt 0 ]; do
@@ -103,7 +113,7 @@ while [ "$#" -gt 0 ]; do
     --interactive) INTERACTIVE=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo) SUDO=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo-fix-sudoers) SUDO_FIX=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
-    --authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver)
+    --authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver|--sudo-device-key|--sudo-device-fingerprint|--sudo-device-name)
       { [ "$#" -ge 2 ] && [ "${2#--}" = "$2" ]; } || { echo "error: $arg needs a value" >&2; exit 2; }
       NEEDS_SERVICE=${NEEDS_SERVICE:-$arg}
       case "$arg" in
@@ -116,6 +126,9 @@ while [ "$#" -gt 0 ]; do
         --sudo-key-file) SUDO_KEY_FILE=$2 ;;
         --sudo-user) SUDO_USERS+=("$2") ;;
         --sudo-approver) SUDO_APPROVERS+=("$2") ;;
+        --sudo-device-key) SUDO_DEV_KEYS+=("$2") ;;
+        --sudo-device-fingerprint) SUDO_DEV_FPS+=("$2") ;;
+        --sudo-device-name) SUDO_DEV_NAMES+=("$2") ;;
       esac
       shift ;;
     -*) echo "unknown option: $arg (try --help)" >&2; exit 2 ;;
@@ -174,6 +187,10 @@ sudoers_reads_dir() {
   local file=${SUDOERS_FILE:-/etc/sudoers}
   [ -r "$file" ] && grep -Eq '^[[:space:]]*[#@]includedir[[:space:]]+/etc/sudoers\.d/?[[:space:]]*$' "$file"
 }
+# True when a node was given any value of the authentik signer. A node with a device key and none of them has devices only.
+node_authentik_given() {
+  [ -n "$SUDO_ISSUER$SUDO_CLIENT_ID$SUDO_FP$SUDO_KEY_FILE" ] || [ "${#SUDO_APPROVERS[@]}" -gt 0 ]
+}
 ask_fix_sudoers() {
   [ "$SUDO_FIX" -eq 0 ] || return 0
   sudoers_reads_dir && return 0
@@ -199,14 +216,19 @@ if [ "$INTERACTIVE" -eq 1 ]; then
   else
     if [ "$SUDO" -eq 0 ] && confirm "Set up sudo approval on this node?"; then SUDO=1; fi
     if [ "$SUDO" -eq 1 ]; then
-      [ -n "$SUDO_ISSUER" ] || ask SUDO_ISSUER "Issuer address of the sudo application:"
-      [ -n "$SUDO_CLIENT_ID" ] || ask SUDO_CLIENT_ID "Client id of the sudo application:"
-      if [ -z "$SUDO_FP" ] && [ -z "$SUDO_KEY_FILE" ]; then
-        ask SUDO_FP "Key fingerprint that the authentik setup printed (empty to give a key file):"
-        [ -n "$SUDO_FP" ] || ask SUDO_KEY_FILE "Path of the key file:"
+      # A device key without any authentik value means devices only: the authentik questions are skipped.
+      if [ "${#SUDO_DEV_KEYS[@]}" -eq 0 ] || node_authentik_given; then
+        [ -n "$SUDO_ISSUER" ] || ask SUDO_ISSUER "Issuer address of the sudo application:"
+        [ -n "$SUDO_CLIENT_ID" ] || ask SUDO_CLIENT_ID "Client id of the sudo application:"
+        if [ -z "$SUDO_FP" ] && [ -z "$SUDO_KEY_FILE" ]; then
+          ask SUDO_FP "Key fingerprint that the authentik setup printed (empty to give a key file):"
+          [ -n "$SUDO_FP" ] || ask SUDO_KEY_FILE "Path of the key file:"
+        fi
       fi
       [ "${#SUDO_USERS[@]}" -gt 0 ] || ask_list SUDO_USERS "Session users on this node that may use sudo (names separated by spaces):"
-      [ "${#SUDO_APPROVERS[@]}" -gt 0 ] || ask_list SUDO_APPROVERS "authentik users who can approve (names separated by spaces):"
+      if [ "${#SUDO_DEV_KEYS[@]}" -eq 0 ] || node_authentik_given; then
+        [ "${#SUDO_APPROVERS[@]}" -gt 0 ] || ask_list SUDO_APPROVERS "authentik users who can approve (names separated by spaces):"
+      fi
       ask_fix_sudoers
     fi
   fi
@@ -222,6 +244,23 @@ if [ "$SUDO" -eq 0 ]; then
   [ -z "$SUDO_FP" ] || usage_error "--sudo-key-fingerprint needs --sudo"
   [ -z "$SUDO_KEY_FILE" ] || usage_error "--sudo-key-file needs --sudo"
   [ "$SUDO_FIX" -eq 0 ] || usage_error "--sudo-fix-sudoers needs --sudo"
+  [ "${#SUDO_DEV_KEYS[@]}" -eq 0 ] || usage_error "--sudo-device-key needs --sudo"
+  [ "${#SUDO_DEV_FPS[@]}" -eq 0 ] || usage_error "--sudo-device-fingerprint needs --sudo"
+  [ "${#SUDO_DEV_NAMES[@]}" -eq 0 ] || usage_error "--sudo-device-name needs --sudo"
+fi
+# The nth fingerprint and name belong to the nth key. Each key needs its full fingerprint: elevate install runs
+# without a question here.
+if [ "${#SUDO_DEV_FPS[@]}" -gt 0 ] && [ "${#SUDO_DEV_KEYS[@]}" -eq 0 ]; then
+  usage_error "--sudo-device-fingerprint needs --sudo-device-key"
+fi
+if [ "${#SUDO_DEV_NAMES[@]}" -gt 0 ] && [ "${#SUDO_DEV_KEYS[@]}" -eq 0 ]; then
+  usage_error "--sudo-device-name needs --sudo-device-key"
+fi
+if [ "${#SUDO_DEV_KEYS[@]}" -gt 0 ]; then
+  [ "${#SUDO_DEV_FPS[@]}" -eq "${#SUDO_DEV_KEYS[@]}" ] ||
+    usage_error "--sudo-device-key needs --sudo-device-fingerprint for each key: the full fingerprint of the device"
+  [ "${#SUDO_DEV_NAMES[@]}" -eq 0 ] || [ "${#SUDO_DEV_NAMES[@]}" -eq "${#SUDO_DEV_KEYS[@]}" ] ||
+    usage_error "--sudo-device-name must be given once for each --sudo-device-key, or not at all"
 fi
 if [ "$NODE" -eq 1 ]; then
   [ -z "$AK_URL" ] || usage_error "--authentik-url works on a hub only"
@@ -229,12 +268,17 @@ if [ "$NODE" -eq 1 ]; then
   [ -z "$ADMIN_USER" ] || usage_error "--admin-user works on a hub only"
   [ "$TRUSTED" -eq 0 ] || usage_error "--trusted-network works on a hub only"
   if [ "$SUDO" -eq 1 ]; then
-    [ -n "$SUDO_ISSUER" ] || usage_error "--sudo needs --sudo-issuer: the issuer address of the sudo application"
-    [ -n "$SUDO_CLIENT_ID" ] || usage_error "--sudo needs --sudo-client-id: the client id of the sudo application"
+    # With a device and none of the authentik values, the node has devices only. Otherwise authentik is a signer.
+    if [ "${#SUDO_DEV_KEYS[@]}" -eq 0 ] || node_authentik_given; then
+      [ -n "$SUDO_ISSUER" ] || usage_error "--sudo needs --sudo-issuer: the issuer address of the sudo application (or --sudo-device-key: a device signer)"
+      [ -n "$SUDO_CLIENT_ID" ] || usage_error "--sudo needs --sudo-client-id: the client id of the sudo application"
+    fi
     [ "${#SUDO_USERS[@]}" -gt 0 ] || usage_error "--sudo needs --sudo-user: a user whose sessions may use sudo"
-    [ "${#SUDO_APPROVERS[@]}" -gt 0 ] || usage_error "--sudo needs --sudo-approver: an authentik user who can approve"
-    [ -n "$SUDO_FP" ] || [ -n "$SUDO_KEY_FILE" ] || usage_error "--sudo needs --sudo-key-fingerprint or --sudo-key-file"
-    [ -z "$SUDO_FP" ] || [ -z "$SUDO_KEY_FILE" ] || usage_error "use --sudo-key-fingerprint or --sudo-key-file, not both"
+    if [ -n "$SUDO_ISSUER" ]; then
+      [ "${#SUDO_APPROVERS[@]}" -gt 0 ] || usage_error "--sudo needs --sudo-approver: an authentik user who can approve"
+      [ -n "$SUDO_FP" ] || [ -n "$SUDO_KEY_FILE" ] || usage_error "--sudo needs --sudo-key-fingerprint or --sudo-key-file"
+      [ -z "$SUDO_FP" ] || [ -z "$SUDO_KEY_FILE" ] || usage_error "use --sudo-key-fingerprint or --sudo-key-file, not both"
+    fi
   fi
 else
   if [ "$TRUSTED" -eq 1 ]; then
@@ -402,13 +446,23 @@ AK_STOP_STATE="The binary and the unit are installed. The service was not restar
 quote_args() { local text; text=$(printf '%q ' "$@"); printf '%s' "${text% }"; }
 
 # Runs "elevate install" for the sessions on this host. Arguments: issuer, client id, then the key flag and its value.
+# The three are empty for a node with devices only. The device flags come from --sudo-device-*.
 # A failure is a warning: the install goes on, and the warning names the command to run later.
 run_elevate() {
-  local args=(install --issuer "$1" --client-id "$2")
-  local item code=0 done_note=""
+  local args=(install)
+  local item index code=0 done_note=""
+  [ -z "$1" ] || args+=(--issuer "$1" --client-id "$2")
   for item in "${SUDO_USERS[@]}"; do args+=(--user "$item"); done
-  for item in "${SUDO_APPROVERS[@]}"; do args+=(--approver "$item"); done
-  args+=("$3" "$4")
+  if [ -n "$1" ]; then
+    for item in "${SUDO_APPROVERS[@]}"; do args+=(--approver "$item"); done
+    args+=("$3" "$4")
+  fi
+  if [ "${#SUDO_DEV_KEYS[@]}" -gt 0 ]; then
+    for index in "${!SUDO_DEV_KEYS[@]}"; do
+      args+=(--device-key "${SUDO_DEV_KEYS[$index]}" --device-fingerprint "${SUDO_DEV_FPS[$index]}")
+      [ "${#SUDO_DEV_NAMES[@]}" -eq 0 ] || args+=(--device-name "${SUDO_DEV_NAMES[$index]}")
+    done
+  fi
   [ "$SUDO_FIX" -eq 0 ] || args+=(--fix-sudoers)
   [ "$AK_DONE" -eq 0 ] || done_note=" authentik is already set up."
   if ! command -v timeout >/dev/null 2>&1; then
@@ -462,7 +516,8 @@ if [ -n "$AK_URL" ]; then
 fi
 if [ "$SUDO" -eq 1 ]; then
   if [ "$NODE" -eq 1 ]; then
-    if [ -n "$SUDO_FP" ]; then run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-fingerprint "$SUDO_FP"
+    if [ -z "$SUDO_ISSUER" ]; then run_elevate "" "" "" ""
+    elif [ -n "$SUDO_FP" ]; then run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-fingerprint "$SUDO_FP"
     else run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-file "$SUDO_KEY_FILE"; fi
   elif [ "${#SUDO_USERS[@]}" -gt 0 ]; then
     run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-fingerprint "$SUDO_FP"

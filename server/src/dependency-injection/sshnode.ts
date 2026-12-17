@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import type { PlatformDriver } from "../platform/driver";
 import { KeyedQueue } from "../shared/KeyedQueue";
 import { createLocalSsh } from "../ssh/api/local";
 import type { LocalSsh, LocalSshOptions } from "../ssh/api/local";
@@ -10,6 +11,21 @@ import { PendingSigns } from "../ssh/node/PendingSigns";
 import type { NodeSsh, NodeSshFactory, SshManagedRoutes, SshNodeOptions } from "../ssh/node/types";
 
 const DEFAULT_SIGN_TIMEOUT_MS = 10_000;
+
+/**
+ * The SSH factory of a driver, with the signers of the driver on the sudo routes. A driver without signers gives the
+ * factory back unchanged.
+ */
+export function withSigners(driver: Pick<PlatformDriver, "ssh" | "elevateSigners">): NodeSshFactory {
+  const { elevateSigners } = driver;
+  if (!elevateSigners) return driver.ssh;
+
+  return (options) => {
+    const node = driver.ssh(options);
+
+    return node.sudo ? { ...node, sudo: { ...node.sudo, signers: elevateSigners() } } : node;
+  };
+}
 
 /** The grant routes of a node, on a grant manager of their own. */
 export function sshGrantRouter(options: SshNodeOptions) {

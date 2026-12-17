@@ -25,12 +25,17 @@ func newApp() app {
 		},
 		Now: time.Now,
 	}
+	devicesAdmin := winhost.DevicesAdmin{
+		Ops:     winhost.DeviceOps{Paths: paths, Audit: server.Audit, Now: time.Now},
+		IsAdmin: winhost.IsAdministrator,
+	}
 	return app{
 		configPath:   paths.Config,
 		buildRequest: winhost.WindowsRequests{Files: files}.Build,
 		modes: map[string]mode{
 			"serve":       server.Mode,
 			"filter-path": winhost.PathFilter{Rule: rule}.Mode,
+			"devices":     devicesAdmin.Mode,
 		},
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claude-rc-launcher/elevate/internal/config"
 	"github.com/claude-rc-launcher/elevate/internal/request"
 	"github.com/claude-rc-launcher/elevate/internal/ticket"
 	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
@@ -120,6 +121,37 @@ func TestApprovalRunsTheStepsInOrder(t *testing.T) {
 	}
 	if len(setup.audit.lines) != 1 || !strings.HasPrefix(setup.audit.lines[0], "approved by alice: user=bob runas=root") {
 		t.Fatalf("audit lines %q", setup.audit.lines)
+	}
+}
+
+func TestApprovalAuditLineNamesTheDevice(t *testing.T) {
+	setup := newApprovalSetup(t)
+	key := tickettest.NewKey(t)
+	device := tickettest.Device(t, key, "dora")
+	tokenCase := tickettest.NewCase(t, key)
+	tokenCase.Request.Cwd = "/"
+	tokenCase.Header["kid"] = device.Kid
+	tokenCase.Claims["iss"], tokenCase.Claims["aud"], tokenCase.Claims["sub"] = ticket.DeviceIssuer, ticket.DeviceAudience, "dora"
+	cfg := tickettest.Config(t, tickettest.NewKey(t))
+	cfg.Devices = []config.Device{device}
+	setup.core.Tickets = ticket.V1Tickets(cfg)
+	setup.token = tokenCase.Token(t)
+	if _, err := setup.run(); err != nil {
+		t.Fatal(err)
+	}
+	line := setup.audit.lines[0]
+	if !strings.HasPrefix(line, "approved by dora: user=bob") || !strings.HasSuffix(line, " device="+device.Kid) {
+		t.Fatalf("audit line %q", line)
+	}
+}
+
+func TestApprovalAuditLineOfAuthentikHasNoDevice(t *testing.T) {
+	setup := newApprovalSetup(t)
+	if _, err := setup.run(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(setup.audit.lines[0], "device=") {
+		t.Fatalf("audit line %q", setup.audit.lines[0])
 	}
 }
 

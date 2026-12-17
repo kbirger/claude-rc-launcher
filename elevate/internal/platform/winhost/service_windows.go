@@ -80,7 +80,22 @@ func (server ElevateServer) start(ctx context.Context, ready func()) error {
 		rule:     server.Rule,
 		launcher: server.NewLauncher(cfg.Path),
 	}
-	return serve(ctx, cfg, func(conn *pipeConn, line []byte) error { return handleRun(conn, line, deps) }, ready)
+	ops := DeviceOps{Paths: server.Paths, Audit: server.Audit, Now: server.Now}
+	return serve(ctx, cfg, routeLine(ops.freshRun(deps), ops), ready)
+}
+
+// freshRun is the run step with the ticket checker of the config as it is now. A device change saves the config while
+// the service runs, so a checker built at the start would not know a device that was added after it.
+func (ops DeviceOps) freshRun(deps runDeps) func(*pipeConn, []byte) error {
+	return func(conn *pipeConn, line []byte) error {
+		cfg, err := ops.Config()
+		if err != nil {
+			return err
+		}
+		current := deps
+		current.approval.Tickets = ticket.V2Tickets(cfg)
+		return handleRun(conn, line, current)
+	}
 }
 
 // serveChecks refuses to serve when no session account is configured, when a session could change the
