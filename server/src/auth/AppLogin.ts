@@ -128,6 +128,31 @@ export class AppLogin {
     };
   }
 
+  /**
+   * Renews the app's login: the provider's refresh grant, the same checks as a login, and a new session tied to the
+   * same phone key. `jkt` comes from the app's last session, whose proof the caller has checked.
+   */
+  async renew(jkt: string, refreshToken: string): Promise<RedeemOutcome> {
+    const tokens = await this.refresh(refreshToken);
+    if (!tokens) return { kind: "refused", message: "renewal refused" };
+    const refusal = refusalOf(this.cfg, tokens.user);
+    if (refusal) return refusal;
+    return {
+      kind: "granted",
+      grant: { session: this.flow.sessionFor(tokens.user, jkt), refreshToken: tokens.refreshToken },
+    };
+  }
+
+  private async refresh(refreshToken: string): Promise<AppTokens | undefined> {
+    if (!this.oidc.refresh || !refreshToken) return undefined;
+
+    try {
+      return await this.oidc.refresh(refreshToken);
+    } catch {
+      return undefined;
+    }
+  }
+
   private async exchange(saved: SavedLoginState, callbackSearch: string): Promise<AppTokens | undefined> {
     if (!this.oidc.exchangeForApp) return undefined;
     const callbackUrl = new URL(this.flow.callbackUri);

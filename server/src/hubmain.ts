@@ -23,8 +23,14 @@ function announceListening(port: number | undefined, { cfg, hosts }: LoadedHub, 
   const listed = hosts.list();
   if (listed.length)
     console.log(`hosts: ${listed.map((hostEntry) => `${hostEntry.host.id} (${hostEntry.host.url})`).join(", ")}`);
-  if (cli) console.log("cli login: enabled");
+  announceLogins(cli);
   announceSudo(cfg);
+}
+
+function announceLogins(cli: HubParts["cli"]): void {
+  if (!cli) return;
+  if (!("hubLogin" in cli)) console.log("cli login: enabled");
+  if ("hubLogin" in cli || ("appLogin" in cli && cli.appLogin)) console.log("app login: enabled");
 }
 
 export async function startHub(cfg: Config, deps: HubDeps): Promise<{ port: number; stop(): void }> {

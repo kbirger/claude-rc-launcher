@@ -1,7 +1,7 @@
 import type { Context, Handler } from "hono";
 import { setSignedCookie } from "hono/cookie";
 import { serializeSigned } from "hono/utils/cookie";
-import type { AppGrant } from "../../AppLogin";
+import type { AppGrant, RedeemOutcome } from "../../AppLogin";
 import { isSecure, oidcOf, SESSION_COOKIE } from "../../oidc";
 import type { SavedLoginState } from "../../OidcLoginFlow";
 import type { OidcVariables } from "./oidc";
@@ -55,6 +55,22 @@ export const appRedeem: Route = async (context) => {
   if (!appLogin) return context.json({ error: "not found" }, 404);
   const body: Record<string, unknown> = await context.req.json<Record<string, unknown>>().catch(() => ({}));
   const outcome = appLogin.redeem(str(body.ticket), str(body.verifier), body.key);
+  if (outcome.kind === "refused") return context.json({ error: outcome.message }, 401);
+  return context.json(await grantBody(context, outcome.grant));
+};
+
+/** The renewal of a request: the app's last session with its proof, then the provider's refresh grant. */
+async function renewal(context: RouteContext): Promise<RedeemOutcome> {
+  const { appLogin, appSessions } = context.var;
+  const session = await appSessions?.verify(context, true);
+  if (!appLogin || !session?.jkt) return { kind: "refused", message: "unauthenticated" };
+  const body: Record<string, unknown> = await context.req.json<Record<string, unknown>>().catch(() => ({}));
+  return appLogin.renew(session.jkt, str(body.refreshToken));
+}
+
+/** `POST /auth/app/renew {refreshToken}` with the app's last session and a proof of its phone key. */
+export const appRenew: Route = async (context) => {
+  const outcome = await renewal(context);
   if (outcome.kind === "refused") return context.json({ error: outcome.message }, 401);
   return context.json(await grantBody(context, outcome.grant));
 };

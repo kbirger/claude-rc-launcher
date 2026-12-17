@@ -2,6 +2,7 @@ import type { Context, Handler } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import type { Config } from "../../../config";
 import type { AppLogin } from "../../AppLogin";
+import type { AppSessionAuth } from "../../AppSessionAuth";
 import { isSecure, oidcOf, SESSION_COOKIE } from "../../oidc";
 import { parseSavedState } from "../../OidcLoginFlow";
 import type { OidcLoginFlow } from "../../OidcLoginFlow";
@@ -14,6 +15,7 @@ export interface OidcVariables {
   oidcFlow: OidcLoginFlow;
   /** The login of the Android app. Absent, the app routes answer 404. */
   appLogin?: AppLogin;
+  appSessions?: AppSessionAuth;
 }
 
 type Route = Handler<{ Variables: OidcVariables }>;

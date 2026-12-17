@@ -175,15 +175,35 @@ async function readSession(
 ): Promise<User | null> {
   const raw = await getSignedCookie(context, oidcOf(cfg).sessionSecret, SESSION_COOKIE);
   if (!raw) return null;
+  return parseSessionValue(raw, now)?.user ?? null;
+}
 
+/** A session read from its signed value. `jkt` is set for a session of the app (tied to a phone key). */
+export interface SessionValue {
+  user: User;
+  exp: number;
+  jkt?: string;
+}
+
+/**
+ * Reads the JSON of a session whose signature was checked. Undefined when it is damaged, or when it has ended and
+ * `allowEnded` is not set (a renewal of the app may read an ended session to learn its phone key).
+ */
+export function parseSessionValue(raw: string, now: () => number, allowEnded = false): SessionValue | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!isObject(parsed) || typeof parsed.exp !== "number" || parsed.exp <= now()) return null;
-    return userFromSessionCookie(parsed.user);
+    if (!isObject(parsed) || !inTime(parsed.exp, now, allowEnded)) return undefined;
+    const user = userFromSessionCookie(parsed.user);
+    if (!user) return undefined;
+    return { user, exp: parsed.exp as number, ...(typeof parsed.jkt === "string" ? { jkt: parsed.jkt } : {}) };
   } catch {
-    return null;
+    return undefined;
   }
 }
+
+/** True for an end time that has not passed, or for any end time when `allowEnded` is set. */
+const inTime = (exp: unknown, now: () => number, allowEnded: boolean): boolean =>
+  typeof exp === "number" && (allowEnded || exp > now());
 
 /** Rebuilds the user from the session cookie, keeping only the fields that have the right type. */
 function userFromSessionCookie(user: unknown): User | null {

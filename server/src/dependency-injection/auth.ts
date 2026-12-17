@@ -1,6 +1,9 @@
+import type { MiddlewareHandler } from "hono";
 import type { CliDeps } from "../app";
 import { oidcUserAuth } from "../auth/api/oidc";
 import { AppLogin } from "../auth/AppLogin";
+import { AppProof } from "../auth/AppProof";
+import { AppSessionAuth } from "../auth/AppSessionAuth";
 import { cliBearerAuth } from "../auth/cli";
 import { createJwtVerifier, remoteKeys } from "../auth/jwt";
 import { createOidcClient } from "../auth/oidc";
@@ -19,7 +22,9 @@ import { replaced } from "./replace";
 /** The OIDC login of the web page and of the Android app: the flows and their routes. `now` is for tests. */
 export function oidcLogin(cfg: Config, oidc: OidcClient, now: () => number = Date.now): UserAuthStrategy {
   const flow = new OidcLoginFlow(cfg, oidc, now);
-  return oidcUserAuth({ cfg, flow, appLogin: new AppLogin(cfg, oidc, flow, now), now });
+  const appLogin = new AppLogin(cfg, oidc, flow, now);
+  const appSessions = new AppSessionAuth(cfg, new AppProof(now), now);
+  return oidcUserAuth({ cfg, flow, appLogin, appSessions, now });
 }
 
 function proxyJwtLogin(settings: ProxyJwtUserAuth, deps: HubDeps): UserAuthStrategy {
@@ -53,7 +58,25 @@ function trustedNetworkCli(userAuth: UserAuthStrategy, { hubKey, makeClient }: A
 
 function buildCliDeps(userAuth: UserAuthStrategy, authDeps: AuthDeps): CliDeps | undefined {
   if (authDeps.cfg.userAuth?.mode === "trusted-network") return trustedNetworkCli(userAuth, authDeps);
-  return oidcCli(authDeps);
+  return withAppSessions(oidcCli(authDeps), userAuth.appSessions, authDeps);
+}
+
+/**
+ * The CLI API also takes the sessions of the Android app (a call with an app proof). A hub with no CLI client still
+ * gets the CLI API for the app, with the hub's own login.
+ */
+function withAppSessions(
+  cli: CliDeps | undefined,
+  appSessions: AppSessionAuth | undefined,
+  { hubKey, makeClient }: AuthDeps,
+): CliDeps | undefined {
+  if (!appSessions || !hubKey) return cli;
+  const appAuth = appSessions.middleware();
+  if (!cli) return { hubLogin: true, auth: appAuth, makeClient, enrollment: { hubKeys: [hubKey.publicKey] } };
+  const cliAuth = cli.auth;
+  const auth: MiddlewareHandler = (context, next) =>
+    AppSessionAuth.isAppCall(context) ? appAuth(context, next) : cliAuth(context, next);
+  return { ...cli, auth, ...("issuer" in cli ? { appLogin: true as const } : {}) };
 }
 
 /** `[cli_auth.oidc]`: the CLI sends an ID token of its public client. */

@@ -1,6 +1,7 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { resolveRole } from "../roles";
 import type { RoleSettings, RoleValue } from "../roles";
+import type { AppSessionAuth } from "./AppSessionAuth";
 
 export interface User {
   sub: string;
@@ -26,6 +27,8 @@ export interface UserAuthStrategy {
   logoutUrl?: string;
   /** Nobody logs in (`trusted-network`), so the web page shows no log out. */
   noLogin?: true;
+  /** The sessions of the Android app (OIDC mode), which the CLI API also accepts. */
+  appSessions?: AppSessionAuth;
 }
 
 const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);
