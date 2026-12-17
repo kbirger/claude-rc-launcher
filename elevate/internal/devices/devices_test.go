@@ -12,6 +12,13 @@ import (
 	"github.com/claude-rc-launcher/elevate/internal/ticket/tickettest"
 )
 
+const (
+	gotValue     = "got %+v"
+	gotTwoValues = "got %+v %+v"
+	// newerApplied is the reason when a newer change of the same device is already in the config.
+	newerApplied = "a newer change of this device was applied"
+)
+
 var testNow = tickettest.Now
 
 // at is a time that is a little less than a day before testNow, so Removed entries made at it are not dropped.
@@ -73,7 +80,7 @@ func TestApplyAdd(t *testing.T) {
 	got := mustApply(t, original, addChange(phone, iat), Applied)
 	if len(got.Devices) != 1 || got.Devices[0].Kid != phone.Kid || got.Devices[0].AddedAt != iat || got.Devices[0].ChangedAt != iat ||
 		got.Devices[0].Approver != "erin" || got.Devices[0].Key != phone.Key {
-		t.Fatalf("got %+v", got.Devices)
+		t.Fatalf(gotValue, got.Devices)
 	}
 	if len(original.Devices) != 0 {
 		t.Fatal("Apply changed the config that it was given")
@@ -85,7 +92,7 @@ func TestApplyAddAgainIsAlready(t *testing.T) {
 	first := mustApply(t, authentikConfig(), addChange(phone, at(100)), Applied)
 	got := mustApply(t, first, addChange(phone, at(200)), Already)
 	if len(got.Devices) != 1 || got.Devices[0].ChangedAt != at(200) || got.Devices[0].AddedAt != at(100) {
-		t.Fatalf("got %+v", got.Devices)
+		t.Fatalf(gotValue, got.Devices)
 	}
 }
 
@@ -94,29 +101,29 @@ func TestApplyRemoval(t *testing.T) {
 	cfg := mustApply(t, authentikConfig(), addChange(phone, at(100)), Applied)
 	got := mustApply(t, cfg, removeChange(phone.Kid, at(200)), Applied)
 	if len(got.Devices) != 0 || len(got.Removed) != 1 || got.Removed[0] != (config.Removed{Kid: phone.Kid, At: at(200)}) {
-		t.Fatalf("got %+v %+v", got.Devices, got.Removed)
+		t.Fatalf(gotTwoValues, got.Devices, got.Removed)
 	}
 }
 
 func TestApplyRemovalOfAbsentKeyIsAlready(t *testing.T) {
 	got := mustApply(t, authentikConfig(), removeChange("d-0123456789abcdef", at(200)), Already)
 	if len(got.Removed) != 1 || got.Removed[0] != (config.Removed{Kid: "d-0123456789abcdef", At: at(200)}) {
-		t.Fatalf("got %+v", got.Removed)
+		t.Fatalf(gotValue, got.Removed)
 	}
 }
 
 func TestApplyRemovalBeforeOlderAddRefusesTheAdd(t *testing.T) {
 	phone := newDevice(t, "erin")
 	cfg := mustApply(t, authentikConfig(), removeChange(phone.Kid, at(200)), Already)
-	mustRefuse(t, cfg, addChange(phone, at(100)), "a newer change of this device was applied")
-	mustRefuse(t, cfg, addChange(phone, at(200)), "a newer change of this device was applied")
+	mustRefuse(t, cfg, addChange(phone, at(100)), newerApplied)
+	mustRefuse(t, cfg, addChange(phone, at(200)), newerApplied)
 }
 
 func TestApplyOlderChangeOfPresentDeviceIsRefused(t *testing.T) {
 	phone := newDevice(t, "erin")
 	cfg := mustApply(t, authentikConfig(), addChange(phone, at(200)), Applied)
-	mustRefuse(t, cfg, addChange(phone, at(100)), "a newer change of this device was applied")
-	mustRefuse(t, cfg, removeChange(phone.Kid, at(199)), "a newer change of this device was applied")
+	mustRefuse(t, cfg, addChange(phone, at(100)), newerApplied)
+	mustRefuse(t, cfg, removeChange(phone.Kid, at(199)), newerApplied)
 }
 
 func TestApplySameTicketTwiceIsAlready(t *testing.T) {
@@ -128,7 +135,7 @@ func TestApplySameTicketTwiceIsAlready(t *testing.T) {
 	}
 	again := mustApply(t, first, add, Already)
 	if len(again.Devices) != 1 || again.Devices[0].ChangedAt != at(200) {
-		t.Fatalf("got %+v", again.Devices)
+		t.Fatalf(gotValue, again.Devices)
 	}
 	removal := removeChange(phone.Kid, at(300))
 	removed := mustApply(t, first, removal, Applied)
@@ -143,9 +150,9 @@ func TestApplyTieRemovalWinsAndAddIsRefused(t *testing.T) {
 	added := mustApply(t, authentikConfig(), addChange(phone, at(200)), Applied)
 	got := mustApply(t, added, removeChange(phone.Kid, at(200)), Applied)
 	if len(got.Devices) != 0 || len(got.Removed) != 1 {
-		t.Fatalf("got %+v %+v", got.Devices, got.Removed)
+		t.Fatalf(gotTwoValues, got.Devices, got.Removed)
 	}
-	mustRefuse(t, got, addChange(phone, at(200)), "a newer change of this device was applied")
+	mustRefuse(t, got, addChange(phone, at(200)), newerApplied)
 }
 
 func TestApplyRefusesABadKeyBeforeAnything(t *testing.T) {
@@ -165,7 +172,7 @@ func TestApplyReAddAfterRemovalWithNewerIat(t *testing.T) {
 	cfg := mustApply(t, authentikConfig(), removeChange(phone.Kid, at(200)), Already)
 	got := mustApply(t, cfg, addChange(phone, at(300)), Applied)
 	if len(got.Devices) != 1 || len(got.Removed) != 0 {
-		t.Fatalf("got %+v %+v", got.Devices, got.Removed)
+		t.Fatalf(gotTwoValues, got.Devices, got.Removed)
 	}
 }
 
@@ -177,7 +184,7 @@ func TestApplyLastSignerCannotGo(t *testing.T) {
 	cfg.Devices = append(cfg.Devices, other)
 	got := mustApply(t, cfg, removeChange(phone.Kid, at(200)), Applied)
 	if len(got.Devices) != 1 || got.Devices[0].Kid != other.Kid {
-		t.Fatalf("got %+v", got.Devices)
+		t.Fatalf(gotValue, got.Devices)
 	}
 }
 
@@ -191,7 +198,7 @@ func TestApplyDropsOldRemovedEntries(t *testing.T) {
 	}
 	got := mustApply(t, cfg, addChange(phone, testNow.Unix()-5), Applied)
 	if len(got.Removed) != 2 || got.Removed[0].Kid != "d-edge" || got.Removed[1].Kid != "d-new" {
-		t.Fatalf("got %+v", got.Removed)
+		t.Fatalf(gotValue, got.Removed)
 	}
 }
 
@@ -199,7 +206,7 @@ func TestList(t *testing.T) {
 	phone := newDevice(t, "erin")
 	signers := List(authentikConfig(phone))
 	if signers.Node != "node1" || !signers.Authentik || signers.Issuer != tickettest.Issuer || len(signers.Devices) != 1 {
-		t.Fatalf("got %+v", signers)
+		t.Fatalf(gotValue, signers)
 	}
 	want := ListedDevice{Kid: phone.Kid, Name: "test device", Approver: "erin", Fingerprint: config.Fingerprint(phone.Key)}
 	if signers.Devices[0] != want {
@@ -246,7 +253,7 @@ func TestRemoveRecordsTheTokenSkewAndDropsOldEntries(t *testing.T) {
 		t.Fatalf("got %+v, %v", got.Removed, err)
 	}
 	// An add approved just before, with an iat up to the skew ahead of the clock, is a tie or older: refused.
-	mustRefuse(t, got, addChange(phone, testNow.Unix()+30), "a newer change of this device was applied")
+	mustRefuse(t, got, addChange(phone, testNow.Unix()+30), newerApplied)
 }
 
 func TestRemoveRefusesAnUnknownKid(t *testing.T) {

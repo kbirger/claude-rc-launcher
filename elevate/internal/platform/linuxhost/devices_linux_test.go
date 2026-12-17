@@ -17,6 +17,15 @@ import (
 	"github.com/claude-rc-launcher/elevate/internal/usedstore"
 )
 
+const (
+	// appliedOutput and alreadyOutput are what apply prints for a new change and for one that was applied before.
+	appliedOutput = "applied\n"
+	alreadyOutput = "already\n"
+	// gotResult and gotAudit are the failure messages for the exit code, the output and the audit lines.
+	gotResult = "got %d %q %q"
+	gotAudit  = "audit %v"
+)
+
 // recordingAudit keeps the audit lines, or fails when failWith is set.
 type recordingAudit struct {
 	mutex    sync.Mutex
@@ -123,23 +132,23 @@ func (rig *devicesRig) saved(t *testing.T) config.Config {
 func TestDevicesApplyPrintsAppliedAndSaves(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	code, stdout, stderr := rig.run("apply", rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA"))
-	if code != 0 || stdout != "applied\n" || stderr != "" {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+	if code != 0 || stdout != appliedOutput || stderr != "" {
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 	got := rig.saved(t)
 	if len(got.Devices) != 1 || got.Devices[0].Kid != rig.kid || got.Devices[0].ChangedAt != tickettest.Now.Unix() {
 		t.Fatalf("saved %+v", got.Devices)
 	}
 	if len(rig.audit.lines) != 1 || !strings.HasPrefix(rig.audit.lines[0], "device-change op=device-add kid=\""+rig.kid+"\"") {
-		t.Fatalf("audit %v", rig.audit.lines)
+		t.Fatalf(gotAudit, rig.audit.lines)
 	}
 }
 
 func TestDevicesApplyRemovalOfAbsentKeyPrintsAlready(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	code, stdout, stderr := rig.run("apply", rig.token(t, request.OpDeviceRemove, "AAAAAAAAAAAAAAAAAAAAAA"))
-	if code != 0 || stdout != "already\n" || stderr != "" {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+	if code != 0 || stdout != alreadyOutput || stderr != "" {
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 	if got := rig.saved(t); len(got.Removed) != 1 || got.Removed[0].Kid != rig.kid {
 		t.Fatalf("saved %+v", got.Removed)
@@ -149,16 +158,16 @@ func TestDevicesApplyRemovalOfAbsentKeyPrintsAlready(t *testing.T) {
 func TestDevicesApplySameTicketTwiceIsIdempotent(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	token := rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA")
-	if code, stdout, stderr := rig.run("apply", token); code != 0 || stdout != "applied\n" {
+	if code, stdout, stderr := rig.run("apply", token); code != 0 || stdout != appliedOutput {
 		t.Fatalf("first: %d %q %q", code, stdout, stderr)
 	}
 	// A hub that lost the answer sends the same ticket again: the state already matches, so it is answered `already`.
 	code, stdout, stderr := rig.run("apply", token)
-	if code != 0 || stdout != "already\n" || stderr != "" {
+	if code != 0 || stdout != alreadyOutput || stderr != "" {
 		t.Fatalf("second: %d %q %q", code, stdout, stderr)
 	}
 	if len(rig.audit.lines) != 1 || len(rig.saved(t).Devices) != 1 {
-		t.Fatalf("audit %v", rig.audit.lines)
+		t.Fatalf(gotAudit, rig.audit.lines)
 	}
 }
 
@@ -170,7 +179,7 @@ func TestDevicesApplyOlderChangeIsRefused(t *testing.T) {
 	}
 	code, stdout, stderr := rig.run("apply", rig.tokenAt(t, request.OpDeviceRemove, "BBBBBBBBBBBBBBBBBBBBBB", now-60))
 	if code != exitRefused || stdout != "" || !strings.Contains(stderr, "a newer change of this device was applied") {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 }
 
@@ -206,12 +215,12 @@ func TestDevicesApplySaveFailureLeavesTheTicketUnclaimed(t *testing.T) {
 	token := rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA")
 	code, stdout, stderr := rig.run("apply", token)
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "disk full") || len(rig.saved(t).Devices) != 0 {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 	// A failed save is not a refusal (exit 1, not exitRefused), and the number is not used: the hub sends the same
 	// ticket again, and it applies.
 	rig.mode.Save = config.SaveConfig
-	if code, stdout, stderr := rig.run("apply", token); code != 0 || stdout != "applied\n" {
+	if code, stdout, stderr := rig.run("apply", token); code != 0 || stdout != appliedOutput {
 		t.Fatalf("retry: %d %q %q", code, stdout, stderr)
 	}
 }
@@ -224,9 +233,9 @@ func TestDevicesApplyUsedNumberAfterTheSave(t *testing.T) {
 	token := rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA")
 	code, stdout, stderr := rig.run("apply", token)
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "already used") {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
-	if code, stdout, _ := rig.run("apply", token); code != 0 || stdout != "already\n" {
+	if code, stdout, _ := rig.run("apply", token); code != 0 || stdout != alreadyOutput {
 		t.Fatalf("retry: %d %q", code, stdout)
 	}
 }
@@ -240,7 +249,7 @@ func TestDevicesNeedsRoot(t *testing.T) {
 		}
 	}
 	if len(rig.audit.lines) != 0 {
-		t.Fatalf("audit %v", rig.audit.lines)
+		t.Fatalf(gotAudit, rig.audit.lines)
 	}
 }
 
@@ -258,7 +267,7 @@ func TestDevicesList(t *testing.T) {
 	code, stdout, stderr := rig.run("list")
 	want := `{"node":"node1","authentik":true,"issuer":"` + tickettest.Issuer + `","devices":[]}` + "\n"
 	if code != 0 || stdout != want || stderr != "" {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 }
 
@@ -269,7 +278,7 @@ func TestDevicesRemoveWritesAndAudits(t *testing.T) {
 	}
 	code, stdout, stderr := rig.run("remove", rig.kid)
 	if code != 0 || stdout != "removed\n" || stderr != "" {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 	got := rig.saved(t)
 	if len(got.Devices) != 0 || len(got.Removed) != 1 || got.Removed[0] != (config.Removed{Kid: rig.kid, At: tickettest.Now.Unix() + 30}) {
@@ -284,7 +293,7 @@ func TestDevicesRemoveOfAnUnknownKidIsRefused(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	code, stdout, stderr := rig.run("remove", rig.kid)
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "no device with the kid") || len(rig.audit.lines) != 0 {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 }
 
@@ -293,7 +302,7 @@ func TestDevicesApplyAuditFailureLeavesTheConfig(t *testing.T) {
 	rig.audit.failWith = errors.New("no syslog")
 	code, stdout, stderr := rig.run("apply", rig.token(t, request.OpDeviceAdd, "AAAAAAAAAAAAAAAAAAAAAA"))
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "no syslog") || len(rig.saved(t).Devices) != 0 {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 }
 
@@ -301,6 +310,6 @@ func TestDevicesApplyBadTokenIsRefused(t *testing.T) {
 	rig := newDevicesRig(t, 0)
 	code, stdout, stderr := rig.run("apply", "not-a-token")
 	if code != exitRefused || stdout != "" || stderr == "" || len(rig.audit.lines) != 0 {
-		t.Fatalf("got %d %q %q", code, stdout, stderr)
+		t.Fatalf(gotResult, code, stdout, stderr)
 	}
 }

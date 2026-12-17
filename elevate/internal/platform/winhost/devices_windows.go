@@ -27,6 +27,8 @@ const (
 	opList  = "devices-list"
 	// lockName is the lock file next to the config.
 	lockName = ".elevate.lock"
+	// unknownOp is the error text for a request line with an op that this request does not take.
+	unknownOp = "message: unknown op %q"
 )
 
 // configMutex serialises the device operations of this process. The service serves several clients at once, and a file
@@ -158,7 +160,7 @@ func handleDeviceOp(conn pipeWriter, rawOp json.RawMessage, line []byte, ops Dev
 	case opList:
 		return answerList(conn, line, ops)
 	default:
-		return fmt.Errorf("message: unknown op %q", name)
+		return fmt.Errorf(unknownOp, name)
 	}
 }
 
@@ -233,7 +235,7 @@ func parseApplyMessage(line []byte) (string, error) {
 		return "", err
 	}
 	if message.Op != opApply {
-		return "", fmt.Errorf("message: unknown op %q", message.Op)
+		return "", fmt.Errorf(unknownOp, message.Op)
 	}
 	if message.Ticket == nil {
 		return "", errors.New("message: ticket is required")
@@ -249,7 +251,7 @@ func parseListMessage(line []byte) error {
 		return err
 	}
 	if message.Op != opList {
-		return fmt.Errorf("message: unknown op %q", message.Op)
+		return fmt.Errorf(unknownOp, message.Op)
 	}
 	return nil
 }

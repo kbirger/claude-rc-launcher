@@ -10,6 +10,12 @@ import (
 	"testing"
 )
 
+const (
+	// configFile is the name of the config file in the temporary folder.
+	configFile = "elevate.json"
+	saveFailed = "SaveConfig: %v"
+)
+
 // savedConfig is a valid configuration with a device and a removed entry.
 func savedConfig() Config {
 	return Config{
@@ -24,7 +30,7 @@ func savedConfig() Config {
 // writeOldConfig writes a config with another node name than savedConfig and returns its path.
 func writeOldConfig(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "elevate.json")
+	path := filepath.Join(t.TempDir(), configFile)
 	old := savedConfig()
 	old.Node = "old"
 	if err := SaveConfig(path, old); err != nil {
@@ -34,10 +40,10 @@ func writeOldConfig(t *testing.T) string {
 }
 
 func TestSaveConfigThenLoadGivesTheSameConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "elevate.json")
+	path := filepath.Join(t.TempDir(), configFile)
 	want := savedConfig()
 	if err := SaveConfig(path, want); err != nil {
-		t.Fatalf("SaveConfig: %v", err)
+		t.Fatalf(saveFailed, err)
 	}
 	got, err := LoadConfig(path)
 	if err != nil {
@@ -49,9 +55,9 @@ func TestSaveConfigThenLoadGivesTheSameConfig(t *testing.T) {
 }
 
 func TestSaveConfigWritesMode0644ForANewFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "elevate.json")
+	path := filepath.Join(t.TempDir(), configFile)
 	if err := SaveConfig(path, savedConfig()); err != nil {
-		t.Fatalf("SaveConfig: %v", err)
+		t.Fatalf(saveFailed, err)
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o644 {
@@ -65,7 +71,7 @@ func TestSaveConfigKeepsTheModeOfTheExistingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := SaveConfig(path, savedConfig()); err != nil {
-		t.Fatalf("SaveConfig: %v", err)
+		t.Fatalf(saveFailed, err)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %v, %v", info.Mode(), err)
@@ -89,7 +95,7 @@ func TestSaveConfigAFailingRenameLeavesTheOldFileAndNoTempFile(t *testing.T) {
 }
 
 func TestSaveConfigRefusesAnInvalidConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "elevate.json")
+	path := filepath.Join(t.TempDir(), configFile)
 	if err := SaveConfig(path, Config{Node: "n"}); err == nil {
 		t.Fatal("want an error for a config without a signer")
 	}

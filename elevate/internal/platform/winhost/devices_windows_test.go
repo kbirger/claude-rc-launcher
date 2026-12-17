@@ -26,6 +26,8 @@ import (
 const (
 	deviceRand    = "AAAAAAAAAAAAAAAAAAAAAA"
 	appliedAnswer = `{"ok":true,"result":"applied"}`
+	configName    = "elevate.json"
+	applyGot      = "apply = %q"
 )
 
 // deviceAudit keeps the audit lines.
@@ -67,7 +69,7 @@ func newDeviceRig(t *testing.T) *deviceRig {
 		pipe: testPipe(), runs: make(chan string, 4),
 	}
 	rig.ops = DeviceOps{
-		Paths: config.Paths{Config: filepath.Join(dir, "elevate.json"), Used: filepath.Join(dir, "used")},
+		Paths: config.Paths{Config: filepath.Join(dir, configName), Used: filepath.Join(dir, "used")},
 		Audit: rig.audit,
 		Now:   func() time.Time { return tickettest.Now },
 	}
@@ -165,7 +167,7 @@ func TestPipeDevicesApplyAnswersAnErrorThatIsNotARefusalWithoutTheMark(t *testin
 func TestPipeDevicesListAnswersTheSigners(t *testing.T) {
 	rig := newDeviceRig(t)
 	if got := rig.sendApply(t, rig.addToken(t)); got != appliedAnswer {
-		t.Fatalf("apply = %q", got)
+		t.Fatalf(applyGot, got)
 	}
 	var answer listAnswer
 	if err := json.Unmarshal([]byte(rig.send(t, `{"op":"devices-list"}`)), &answer); err != nil {
@@ -222,7 +224,7 @@ func runAdmin(admin DevicesAdmin, args ...string) (int, string, string) {
 func TestDevicesCommandsNeedAnAdministrator(t *testing.T) {
 	rig := newDeviceRig(t)
 	if got := rig.sendApply(t, rig.addToken(t)); got != appliedAnswer {
-		t.Fatalf("apply = %q", got)
+		t.Fatalf(applyGot, got)
 	}
 	for _, args := range [][]string{{"list"}, {"remove", rig.device.Kid}} {
 		code, stdout, stderr := runAdmin(rig.admin(false), args...)
@@ -238,7 +240,7 @@ func TestDevicesCommandsNeedAnAdministrator(t *testing.T) {
 func TestDevicesListAndRemoveForAnAdministrator(t *testing.T) {
 	rig := newDeviceRig(t)
 	if got := rig.sendApply(t, rig.addToken(t)); got != appliedAnswer {
-		t.Fatalf("apply = %q", got)
+		t.Fatalf(applyGot, got)
 	}
 	code, stdout, stderr := runAdmin(rig.admin(true), "list")
 	if code != 0 || stderr != "" || !strings.Contains(stdout, rig.device.Kid) {
@@ -368,7 +370,7 @@ func sendRun(t *testing.T, name, token string) map[string]any {
 // of the signers, must still be accepted by the run step, and a key that it dropped refused.
 func TestFreshRunChecksTicketsAgainstTheConfigAsItIsNow(t *testing.T) {
 	dir := t.TempDir()
-	ops := DeviceOps{Paths: config.Paths{Config: filepath.Join(dir, "elevate.json"), Used: filepath.Join(dir, "used")},
+	ops := DeviceOps{Paths: config.Paths{Config: filepath.Join(dir, configName), Used: filepath.Join(dir, "used")},
 		Audit: &deviceAudit{}, Now: func() time.Time { return tickettest.Now }}
 	later := tickettest.NewKey(t)
 	laterConfig := tickettest.Config(t, later)
@@ -392,7 +394,7 @@ func TestFreshRunChecksTicketsAgainstTheConfigAsItIsNow(t *testing.T) {
 
 func TestFreshRunSendsAConfigErrorToTheClient(t *testing.T) {
 	dir := t.TempDir() // no elevate.json in it
-	ops := DeviceOps{Paths: config.Paths{Config: filepath.Join(dir, "elevate.json"), Used: filepath.Join(dir, "used")},
+	ops := DeviceOps{Paths: config.Paths{Config: filepath.Join(dir, configName), Used: filepath.Join(dir, "used")},
 		Audit: &deviceAudit{}, Now: func() time.Time { return tickettest.Now }}
 	setup, name := freshRunPipe(t, ops, newRunSetup(t).cfg)
 	answer := sendRun(t, name, setup.ticket(t, setup.request(t, exitZero)))
