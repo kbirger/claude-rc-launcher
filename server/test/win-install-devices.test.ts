@@ -1,5 +1,5 @@
 /* eslint-disable id-length -- x and y are the member names of an EC JWK */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { jwkFingerprint } from "../src/authentik/sudo";
 // is not installed. They found that `$x = if (...) { @(...) }` unrolls a list, which fails under StrictMode.
 const SCRIPT = resolve(import.meta.dir, "../../deploy/windows/install.ps1");
 const PWSH = Bun.which("pwsh");
+const PWSH_TIMEOUT = 30_000;
 
 const DRIVER = String.raw`
 param([string]$Dir, [string]$Script)
@@ -96,7 +97,8 @@ describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2
     changedAt: 1_700_000_000,
   });
 
-  beforeEach(async () => {
+  // pwsh starts slowly on CI runners, so it runs once for the whole file, with a longer limit than one test has.
+  beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "windevices-"));
     const phone = jwk();
     const tablet = jwk();
@@ -139,8 +141,8 @@ describe.skipIf(PWSH === null)("install.ps1 device functions (pwsh, StrictMode 2
       const match = /^@@([\w-]+)@@(.*)$/.exec(line.trim());
       if (match) results.set(match[1], match[2]);
     }
-  });
-  afterEach(async () => {
+  }, PWSH_TIMEOUT);
+  afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
   });
 
