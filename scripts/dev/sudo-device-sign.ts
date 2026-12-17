@@ -3,10 +3,11 @@
  * JWK in a file.
  *
  *   bun scripts/dev/sudo-device-sign.ts keygen <file>
+ *   bun scripts/dev/sudo-device-sign.ts add --key <file> --hub <url> --name <device name> [--approver <name>]
  *   bun scripts/dev/sudo-device-sign.ts sign --key <file> --hub <url> --request <id> --approver <name>
  *   bun scripts/dev/sudo-device-sign.ts sign-change --key <file> --hub <url> --change <id> --approver <name>
  *
- * `sign` and `sign-change` use the login of `claude-rc` (`claude-rc login`), which must be an admin of the hub.
+ * `add`, `sign` and `sign-change` use the login of `claude-rc` (`claude-rc login`), which must be an admin of the hub.
  */
 import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -188,8 +189,67 @@ export async function approve(options: {
   });
 }
 
+/** Reads the public members of a key file: a private JWK or the `.pub.json`. It never keeps `d`. */
+export function loadPublicKey(file: string): DeviceKey {
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<DeviceKey>;
+  if (parsed.kty !== "EC" || parsed.crv !== "P-256" || !parsed.x || !parsed.y)
+    throw new ExitError(`${file} is not a P-256 JWK (it needs kty, crv, x and y)`, 1);
+
+  return publicKeyOf(parsed as DeviceKey);
+}
+
+/** The body of `POST /devices`. Only the four public members of the key go in. The approver is left out when not given. */
+export function addBodyOf(input: { key: DeviceKey; name: string; approver?: string }) {
+  const body: { name: string; approver?: string; key: DeviceKey } = {
+    name: input.name,
+    key: publicKeyOf(input.key),
+  };
+  if (input.approver) body.approver = input.approver;
+
+  return body;
+}
+
+/** The part of the change that the hub answers with. A hub that returns no fingerprint is trusted for the id only. */
+interface AddedChange {
+  id: string;
+  fingerprint?: string;
+  shortFingerprint?: string;
+}
+
+/** Compares the fingerprint of the hub with the one of the key, and returns the lines to print. */
+export function checkAdded(change: AddedChange, key: DeviceKey): string[] {
+  const full = fingerprint(key);
+  const short = shortFingerprint(full);
+  const differs = (answer: string | undefined, expected: string) => answer !== undefined && answer !== expected;
+  if (differs(change.fingerprint, full) || differs(change.shortFingerprint, short))
+    throw new ExitError(
+      `the fingerprint of the hub does not match the key (the key has ${short}). Do not approve change ${change.id}`,
+      1,
+    );
+
+  return [
+    `change: ${change.id}`,
+    `short fingerprint: ${short}`,
+    "next: approve the change in authentik, or run sign-change with an already trusted device",
+  ];
+}
+
+/** Sends the public key to the hub as a device add, and returns the lines to print. */
+export async function enroll(options: { keyFile: string; hub: string; name: string; approver?: string }) {
+  const key = loadPublicKey(options.keyFile);
+  const client = openHub(options.hub);
+  const change = await client.request<AddedChange>(
+    "POST",
+    "/cli/api/sudo/devices",
+    addBodyOf({ key, name: options.name, approver: options.approver }),
+  );
+
+  return checkAdded(change, key);
+}
+
 const USAGE = [
   "usage: sudo-device-sign.ts keygen <file>",
+  "       sudo-device-sign.ts add --key <file> --hub <url> --name <device name> [--approver <name>]",
   "       sudo-device-sign.ts sign --key <file> --hub <url> --request <id> --approver <name>",
   "       sudo-device-sign.ts sign-change --key <file> --hub <url> --change <id> --approver <name>",
 ].join("\n");
@@ -211,12 +271,28 @@ export async function run(argv: string[]): Promise<string[]> {
       request: { type: "string" },
       change: { type: "string" },
       approver: { type: "string" },
+      name: { type: "string" },
     },
   });
   const [command, file] = positionals;
   if (command === "keygen") return keygen(required(file, "file"));
+  if (command === "add")
+    return enroll({
+      keyFile: required(values.key, "key"),
+      hub: required(values.hub, "hub"),
+      name: required(values.name, "name"),
+      approver: values.approver,
+    });
   if (command !== "sign" && command !== "sign-change") throw new ExitError(USAGE, 1);
-  const isChange = command === "sign-change";
+
+  return signCommand(command === "sign-change", values);
+}
+
+/** The `sign` and `sign-change` commands: signs the request or change and posts the ticket. */
+async function signCommand(
+  isChange: boolean,
+  values: { key?: string; hub?: string; request?: string; change?: string; approver?: string },
+): Promise<string[]> {
   const id = required(isChange ? values.change : values.request, isChange ? "change" : "request");
   await approve({
     keyFile: required(values.key, "key"),
