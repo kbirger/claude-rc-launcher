@@ -91,7 +91,7 @@ const button = (label: string) =>
 test("the page tells the owner to add a phone from the app and has no Add button", async () => {
   show();
   await vi.waitFor(() => expect(text()).toContain("Pixel"));
-  expect(text()).toContain("open the Claude RC app on it and finish the sudo step of Set up this phone");
+  expect(text()).toContain("Adding a phone from the Claude RC app comes in an app update that is not out yet.");
   expect(button("Add device")).toBeUndefined();
   expect(document.querySelector("textarea")).toBeNull();
 });
@@ -101,7 +101,7 @@ test("the empty state shows the same text", async () => {
   overview.changes = [];
   show();
   await vi.waitFor(() => expect(text()).toContain("No device is added yet."));
-  expect(text()).toContain("finish the sudo step of Set up this phone");
+  expect(text()).toContain("or use the test signer script.");
 });
 
 test("a device lists its short fingerprint and one row for each node with sudo", async () => {

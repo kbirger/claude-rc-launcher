@@ -61,8 +61,8 @@
     Phones that can approve sudo commands, next to authentik. Each node keeps its own list.
   </p>
   <p class="mb-3 text-sm text-muted-foreground" data-add-from-app>
-    To add a phone, open the Claude RC app on it and finish the sudo step of Set up this phone. The app makes the key on
-    the phone and sends it here for approval.
+    Adding a phone from the Claude RC app comes in an app update that is not out yet. Until then, you can pin a phone's
+    key when you set up sudo on a node, or use the test signer script.
   </p>
   {#if devices.error}
     <Alert.Root variant="destructive" class="mb-3">
