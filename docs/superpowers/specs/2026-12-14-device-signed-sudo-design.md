@@ -136,6 +136,14 @@ The question is where a node learns which devices can approve.
     `kid` that is not newer than what it already has. Re-adding a removed phone later works, because the new add is
     newer.
 
+13. **The app makes the signing key; the web UI takes no pasted key (owner decision, 2026-12-17).** A person does not
+    supply a JWK on the web. The Android app makes its signing key on demand in the phone's secure hardware, where the
+    key cannot leave the phone, and sends the public key with `POST /api/sudo/devices`. The Sudo devices page shows no
+    Add form and says to add a phone from the app. `POST /api/sudo/devices` stays as it is. The app enrolls through
+    it. The software signer of this phase and any later signer that is not the app (for example a hardware key) also
+    enroll through it. So a key of your own is possible only through the API or the CLI. `--device-key` at install
+    also stays. It takes a JWK file that the app exports, to pin a phone at node setup.
+
 ## What each setup can do (accepted by the owner, 2026-12-14)
 
 | | No OIDC, no app | No OIDC, app | Generic OIDC, no app | authentik, no app |
@@ -226,9 +234,9 @@ avoids. The app on top of generic OIDC or authentik adds device tickets and nati
 ## Web UI
 
 - Settings, Sudo devices: the enrolled devices, each with its short fingerprint and a row per node (applied, waiting,
-  expired, or missing on a node that never got it). Add device asks for the name and the public key (pasted JWK in this
-  phase; the app fills it in phase 4) and the nodes. Remove device starts a removal and says that a lost phone should
-  also be removed on each node by hand.
+  expired, or missing on a node that never got it). The page has no form to add a device (decision 13). It tells the owner to
+  add a phone from the Android app, in the sudo step of Set up this phone. The app makes the key and sends it. Remove
+  device starts a removal and says that a lost phone should also be removed on each node by hand.
 - The approval of a device change shows its own heading and the warning "This lets the device approve every sudo
   command on these nodes", with the fingerprint in large type.
 - Access requests: a sudo request on a node that accepts only devices says "Approve on your phone" and has no authentik
