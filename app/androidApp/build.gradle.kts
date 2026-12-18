@@ -55,8 +55,9 @@ android {
         checkDependencies = true
         warningsAsErrors = true
         abortOnError = true
-        // Checks of newer versions depend on the day's releases, not on the change: they would fail a build at random.
-        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        // Checks of newer versions (also of the newest Android API on the machine) depend on the day's releases, not on
+        // the change: they would fail a build at random.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
     }
 }
 

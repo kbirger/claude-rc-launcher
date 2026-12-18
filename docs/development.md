@@ -232,7 +232,7 @@ cd app
 Android Lint checks both modules, and any warning fails `check`. The reports are in
 `androidApp/build/reports/lint-results-debug.html` and `shared/build/reports/lint-results-androidMain.html`. Suppress a
 finding only where it is on purpose, with the reason next to it (`tools:ignore` in XML, `@SuppressLint` in Kotlin). The
-checks for newer dependency versions are off, because they depend on the day's releases.
+checks for newer dependency versions and for the newest target API are off, because they depend on the day's releases.
 
 The `Android app` workflow (`.github/workflows/app.yml`) runs both when `app/` or the Go request vectors change, and
 uploads the debug APK. CI signs it with one test key from the repository secrets `APP_DEBUG_KEYSTORE` (the PKCS12

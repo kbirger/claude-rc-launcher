@@ -59,7 +59,7 @@ kotlin {
         lint {
             warningsAsErrors = true
             abortOnError = true
-            disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+            disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
         }
     }
 
