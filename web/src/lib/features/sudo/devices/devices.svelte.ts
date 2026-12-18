@@ -74,6 +74,15 @@ export const pinnedDevices = (overview: DeviceOverview | undefined): PinnedDevic
 export const pinnedNodeNames = (device: PinnedDevice, hostName: (id: string) => string) =>
   device.hosts.map((host) => ({ host, name: hostName(host) }));
 
+/**
+ * The nodes of a change by the display names of their hosts, which the owner can change on the hub. A change from a
+ * host that the list does not name, or a change from a hub without the host map, shows the node name of the request.
+ */
+export function changeNodeNames(change: DeviceChange, hostName: (id: string) => string | undefined): string[] {
+  const entries = Object.entries(change.hosts ?? {});
+  return entries.length > 0 ? entries.map(([hostId, node]) => hostName(hostId) || node) : change.nodes;
+}
+
 /** The changes that wait for the approval of the owner. */
 export const pendingChanges = (overview: DeviceOverview | undefined): DeviceChange[] =>
   Array.isArray(overview?.changes) ? overview.changes.filter((change) => change.state === "pending") : [];

@@ -78,9 +78,9 @@ private const val STEP_LINK_PATH = "/step"
 /** The title of a grant, with the hub's hidden characters shown as escapes. */
 fun grantTitle(grant: SshGrant): String =
     if (grant.maintenance) {
-        "Maintenance of ${visible(grant.targetId)} from ${visible(grant.nodeId)}"
+        "Maintenance of ${visible(grant.targetId)} from ${visible(grant.nodeName)}"
     } else {
-        "SSH to ${visible(grant.targetId)} from ${visible(grant.nodeId)}"
+        "SSH to ${visible(grant.targetId)} from ${visible(grant.nodeName)}"
     }
 
 /** The approval prompt over what the app read from the hub itself (spec 2026-12-16, decision 5). */

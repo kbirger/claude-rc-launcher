@@ -39,10 +39,17 @@ function sudoOidcOptions(cfg: Config): Pick<ConstructorParameters<typeof SudoSer
   };
 }
 
+/** The display name of a host id: the hub's own name for `local`. An unknown host shows its id. */
+function hostNameOf(cfg: Config, hosts: HostRegistry) {
+  return (hostId: string) => (hostId === LOCAL_HOST ? cfg.name : (hosts.get(hostId)?.host.name ?? hostId));
+}
+
 /** The node and the instance name that a sudo page shows. An unknown node or instance shows its id. */
 function sudoNames(cfg: Config, hosts: HostRegistry, lister: NodeInstanceLister) {
+  const hostName = hostNameOf(cfg, hosts);
+
   return async (nodeId: string, instanceId: string) => {
-    const node = nodeId === LOCAL_HOST ? cfg.name : (hosts.get(nodeId)?.host.name ?? nodeId);
+    const node = hostName(nodeId);
     const list = (await lister.list(nodeId)) ?? [];
 
     return { node, instance: list.find((item) => item.id === instanceId)?.name ?? instanceId };
@@ -78,6 +85,7 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
       },
     },
     push: (message) => push.send(message),
+    hostName: hostNameOf(cfg, hosts),
     audit,
   });
   const service: SudoService = new SudoService({
