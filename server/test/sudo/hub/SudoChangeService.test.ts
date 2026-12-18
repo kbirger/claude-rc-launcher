@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HostClient } from "../../../src/hosts";
+import type { PushMessage } from "../../../src/push";
 import { canonicalChange, deviceId, fingerprint, publicKeyOf, shortFingerprint } from "../../../src/sudo/hub/change";
 import type { ChangeRequest, DeviceKey } from "../../../src/sudo/hub/change";
 import type { SignerSummary } from "../../../src/sudo/hub/SignerCache";
@@ -137,6 +138,7 @@ async function setup(nodes: Record<string, FakeNode>, storeDir?: string) {
   const audit: string[] = [];
   const added: { id: string; nonce: string; exp: number }[] = [];
   const ended: string[] = [];
+  const pushes: PushMessage[] = [];
   const timers: { fn: () => void; at: number; cleared: boolean }[] = [];
   const dir = storeDir ?? path.join(folder, "sudo");
   const store = new TrackedStore(dir, () => now);
@@ -152,6 +154,7 @@ async function setup(nodes: Record<string, FakeNode>, storeDir?: string) {
       endChange: (id) => void ended.push(id),
     },
     audit: (line) => void audit.push(line),
+    push: (message) => void pushes.push(message),
     now: () => now,
     timers: {
       setTimeout: (fn, ms) => {
@@ -204,7 +207,23 @@ async function setup(nodes: Record<string, FakeNode>, storeDir?: string) {
     return result;
   };
 
-  return { service, store, bus, calls, audit, added, ended, timers, advance, flush, off, applies, dir, approve };
+  return {
+    service,
+    store,
+    bus,
+    calls,
+    audit,
+    added,
+    ended,
+    pushes,
+    timers,
+    advance,
+    flush,
+    off,
+    applies,
+    dir,
+    approve,
+  };
 }
 
 const addInput = { name: "Pixel", approver: "alice", key: KEY };
@@ -482,6 +501,51 @@ describe("SudoChangeService beginAdd", () => {
     const long = rig.service.beginAdd({ ...addInput, name: "n".repeat(17_000) }, "alice");
 
     expect(await refusalOf(long)).toBe("the change is too long");
+  });
+});
+
+describe("SudoChangeService push", () => {
+  const nodes = (): Record<string, FakeNode> => ({
+    local: { signers: { node: "aihub", authentik: true, devices: [] } },
+  });
+
+  test("a new add sends one push with the device name, the nodes and the change id, and no key", async () => {
+    const rig = await setup(nodes());
+    const change = await rig.service.beginAdd(addInput, "alice");
+
+    expect(rig.pushes).toEqual([
+      {
+        title: "Sudo device change",
+        body: "Add the sudo device Pixel on aihub",
+        url: "/access",
+        tag: `change-${change.id}`,
+        changeId: change.id,
+      },
+    ]);
+  });
+
+  test("an approval closes the notification of the change", async () => {
+    const rig = await setup(nodes());
+    const change = await rig.service.beginAdd(addInput, "alice");
+    await rig.approve(change);
+
+    expect(rig.pushes.at(-1)).toMatchObject({ tag: `change-${change.id}`, changeId: change.id, close: true });
+  });
+
+  test("a denial closes it once; a second denial sends nothing", async () => {
+    const rig = await setup(nodes());
+    const change = await rig.service.beginAdd(addInput, "alice");
+    await rig.service.deny(change.id, "alice");
+    await rig.service.deny(change.id, "alice");
+
+    expect(rig.pushes.filter((message) => message.close)).toHaveLength(1);
+  });
+
+  test("a removal names an unknown device by its id", async () => {
+    const rig = await setup({ local: { signers: { node: "aihub", authentik: true, devices: [] } } });
+    await rig.service.beginRemove(KID, "alice");
+
+    expect(rig.pushes[0]?.body).toBe(`Remove the sudo device ${KID} on aihub`);
   });
 });
 

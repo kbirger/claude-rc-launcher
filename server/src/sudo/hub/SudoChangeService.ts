@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { HostClient, HubBus } from "../../hosts";
+import type { PushMessage } from "../../push";
 import { logToken } from "../../roles";
 import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
@@ -17,6 +18,7 @@ import { ChangeDelivery } from "./ChangeDelivery";
 import { ChangeTicketCheck } from "./ChangeTicketCheck";
 import { pinnedDevices, publicChange } from "./changeView";
 import type { DeviceOverview } from "./changeView";
+import { changeCloseMessage, changeMessage } from "./notify";
 import { SignerCache } from "./SignerCache";
 import type { SignerSummary } from "./SignerCache";
 import type { ChangeRecord, EnrolledDevice, NodeChangeState, SudoDeviceStore } from "./SudoDeviceStore";
@@ -62,6 +64,8 @@ export interface SudoChangeDeps {
   /** The authentik path of the approvals. `endChange` ends the entry of a change that ended here, with the reason. */
   approvals: { addChange(entry: ChangeApproval): void; endChange(id: string, reason: string): void };
   audit: (line: string) => void;
+  /** Sends a push to the owner's devices. Without it, a change has no notification. */
+  push?: (message: PushMessage) => unknown;
   now?: () => number;
   timers?: Timers;
   newId?: () => string;
@@ -152,6 +156,8 @@ export class SudoChangeService {
   private stopped = true;
   /** True once `start()` has read the store and restored the cache. */
   private ready = false;
+  /** The changes whose push went out, so that their end closes the notification. */
+  private readonly pushed = new Set<string>();
   private readonly gateOpener = { open: () => {} };
   private readonly gate = new Promise<void>((resolve) => {
     this.gateOpener.open = resolve;
@@ -338,6 +344,7 @@ export class SudoChangeService {
     // No await between the check and the new state, so that only one approval takes the change.
     const saved = this.deps.store.saveChange({ ...record, state: "approved", ticket });
     this.deps.approvals.endChange(id, "approved");
+    this.closePush(id);
     this.note(`change approved id=${logToken(id)} op=${record.op} kid=${logToken(record.device.kid)}`);
     await saved;
     if (record.op === "device-remove") await this.deps.store.removeDevice(record.device.kid);
@@ -381,6 +388,7 @@ export class SudoChangeService {
     const record = this.deps.store.change(id);
     if (record?.state !== "pending") return false;
     await this.deps.store.saveChange({ ...record, state: this.over(record) ? "expired" : "denied", reason });
+    this.closePush(id);
 
     return true;
   }
@@ -412,9 +420,38 @@ export class SudoChangeService {
     };
     await this.deps.store.saveChange(record);
     this.deps.approvals.addChange({ id: record.id, nonce, exp });
+    this.sendPush(record);
     this.note(`change begun id=${logToken(record.id)} op=${op} kid=${logToken(device.kid)} by=${logToken(by)}`);
 
     return record;
+  }
+
+  /** The push of a new change. The name of a removed device comes from the enrolled list, else its id. */
+  private sendPush(record: ChangeRecord): void {
+    const { push } = this.deps;
+    if (!push) return;
+    const { device } = record;
+    const name = "name" in device ? device.name : this.devices().find((item) => item.kid === device.kid)?.name;
+    this.pushed.add(record.id);
+    this.safePush(push, changeMessage(record, name ?? device.kid));
+  }
+
+  /** Closes the notification of a change that ended, when its push went out. */
+  private closePush(id: string): void {
+    const { push } = this.deps;
+    if (!push || !this.pushed.delete(id)) return;
+    this.safePush(push, changeCloseMessage(id));
+  }
+
+  /** A push is a hint: a failure is only a log line. */
+  private safePush(push: (message: PushMessage) => unknown, message: PushMessage): void {
+    try {
+      void Promise.resolve(push(message)).catch((error: unknown) => {
+        this.note(`push failed=${logToken(String(error))}`);
+      });
+    } catch (error) {
+      this.note(`push failed=${logToken(String(error))}`);
+    }
   }
 
   /** The version 3 request in base64url, with a new random part. Throws when it is longer than the helper takes. */

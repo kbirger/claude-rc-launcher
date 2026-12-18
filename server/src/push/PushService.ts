@@ -22,6 +22,8 @@ export interface PushMessage {
   tag: string;
   grantId?: string;
   sudoRequestId?: string;
+  /** A pending sudo device change, so that a phone that already approves sudo can approve it. */
+  changeId?: string;
   close?: boolean;
 }
 
