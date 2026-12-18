@@ -1,7 +1,7 @@
 package io.github.kbirger.clauderc.ssh
 
 import io.github.kbirger.clauderc.api.HubClient
-import io.github.kbirger.clauderc.api.HubRefused
+import io.github.kbirger.clauderc.api.hostNames
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -108,22 +108,6 @@ suspend fun pendingGrants(client: HubClient): List<SshGrant> {
     if (grants.isEmpty()) return grants
     val names = hostNames(client)
     return grants.map { grant -> grant.copy(nodeName = names[grant.nodeId] ?: grant.nodeId) }
-}
-
-/** The display name of each host by its id (`GET /hosts`). A refused list gives no names, so the ids show. */
-private suspend fun hostNames(client: HubClient): Map<String, String> {
-    val hosts =
-        try {
-            client.get("/hosts") as? JsonArray
-        } catch (ignoredRefused: HubRefused) {
-            null
-        }
-    return hosts
-        .orEmpty()
-        .mapNotNull { it as? JsonObject }
-        .map { it.text("id") to it.text("name") }
-        .filter { (id, name) -> id.isNotEmpty() && name.isNotEmpty() }
-        .toMap()
 }
 
 /**
