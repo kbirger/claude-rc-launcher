@@ -2,9 +2,9 @@ package io.github.kbirger.clauderc.app
 
 import android.app.NotificationManager
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
 import io.github.kbirger.clauderc.AppDeps
 import io.github.kbirger.clauderc.api.HubClient
@@ -89,7 +89,7 @@ class AndroidAppDeps(
     override val platformVersion: Int = Build.VERSION.SDK_INT
 
     override fun openInBrowser(url: String) {
-        CustomTabsIntent.Builder().build().launchUrl(activity, Uri.parse(url))
+        CustomTabsIntent.Builder().build().launchUrl(activity, url.toUri())
     }
 
     override fun deviceName(): String = Build.MODEL

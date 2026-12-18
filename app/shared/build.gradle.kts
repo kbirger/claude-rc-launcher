@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kmp.library)
+    // Android Lint for the Android code of this module. The app's lint checks it too (`checkDependencies`).
+    alias(libs.plugins.android.lint)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.compose.compiler)
 }
@@ -53,6 +55,12 @@ kotlin {
         compileSdk = 36
         minSdk = 30
         withHostTestBuilder {}
+        // The same Android Lint rules as the app's (androidApp/build.gradle.kts): any warning fails `check`.
+        lint {
+            warningsAsErrors = true
+            abortOnError = true
+            disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        }
     }
 
     sourceSets {

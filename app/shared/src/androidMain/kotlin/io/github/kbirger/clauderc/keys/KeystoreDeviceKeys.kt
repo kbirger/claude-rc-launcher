@@ -11,6 +11,7 @@ import io.github.kbirger.clauderc.platform.DeviceKeys
 import io.github.kbirger.clauderc.platform.DeviceKeysInfo
 import io.github.kbirger.clauderc.platform.KeyPrompt
 import io.github.kbirger.clauderc.platform.KeysGone
+import io.github.kbirger.clauderc.store.commitOrFail
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.SecureRandom
@@ -64,12 +65,12 @@ class KeystoreDeviceKeys(
         val cipher = Cipher.getInstance(AES_GCM).apply { init(Cipher.ENCRYPT_MODE, key<SecretKey>(VAULT_ALIAS)) }
         val opened = unlocker.unlock(BiometricPrompt.CryptoObject(cipher), prompt).cipher ?: cipher
         val sealed = opened.doFinal(secret)
-        store
-            .edit()
-            .putString(SEALED_SECRET, URL_BASE64.encode(sealed))
-            .putString(SEALED_IV, URL_BASE64.encode(opened.iv))
-            .putBoolean(STRONG_BOX, strongBox)
-            .commit()
+        // On disk before the join goes on, or a crash loses the slot.
+        store.commitOrFail("save its key") {
+            putString(SEALED_SECRET, URL_BASE64.encode(sealed))
+            putString(SEALED_IV, URL_BASE64.encode(opened.iv))
+            putBoolean(STRONG_BOX, strongBox)
+        }
     }
 
     override suspend fun publicKey(): DeviceKey? {
@@ -131,7 +132,7 @@ class KeystoreDeviceKeys(
 
     private fun deleteKeys() {
         deleteKeyEntries(keyStore)
-        store.edit().clear().commit()
+        store.commitOrFail("forget its keys") { clear() }
     }
 
     private companion object {

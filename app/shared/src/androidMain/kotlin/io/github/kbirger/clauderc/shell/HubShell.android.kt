@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,16 +37,23 @@ actual fun HubShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var canGoBack by remember { mutableStateOf(false) }
-    val webView = remember(page.hub) { context.shellWebView(page, scope) { canGoBack = it } }
+    // Counts the web views that Android took away (renderer crash or memory): each one gives a new web view.
+    var renderers by remember { mutableIntStateOf(0) }
+    val webView =
+        remember(page.hub, renderers) {
+            context.shellWebView(page, scope, ViewEvents(onHistory = { canGoBack = it }, onGone = { renderers++ }))
+        }
     LaunchedEffect(webView, path) {
         page.beforeLoad()
         webView.loadUrl(page.hub + path)
     }
     BackHandler(enabled = canGoBack) { webView.goBack() }
-    AndroidView(
-        factory = { webView.also { (it.parent as? ViewGroup)?.removeView(it) } },
-        modifier = modifier.fillMaxSize(),
-    )
+    key(webView) {
+        AndroidView(
+            factory = { webView.also { (it.parent as? ViewGroup)?.removeView(it) } },
+            modifier = modifier.fillMaxSize(),
+        )
+    }
 }
 
 // The hub's web UI needs JavaScript and local storage. Pages of other sites never load here (staysInShell).
@@ -51,7 +61,7 @@ actual fun HubShell(
 private fun Context.shellWebView(
     page: ShellPage,
     scope: CoroutineScope,
-    onHistory: (Boolean) -> Unit,
+    events: ViewEvents,
 ): WebView =
     WebView(this).apply {
         // Without match_parent the web view measures as tall as its content, and a page sized to the viewport grows
@@ -61,7 +71,7 @@ private fun Context.shellWebView(
         settings.domStorageEnabled = true
         CookieManager.getInstance().setAcceptCookie(true)
         addBridge(this, page, scope)
-        webViewClient = ShellClient(page, onHistory)
+        webViewClient = ShellClient(page, events)
     }
 
 /**
@@ -90,10 +100,27 @@ private fun addBridge(
 /** The origin as the bridge compares it: no trailing slash. */
 private fun originText(origin: Uri): String = origin.toString().removeSuffix("/")
 
+/** What the web view tells the shell: whether it can go back, and that Android took its renderer away. */
+private class ViewEvents(
+    val onHistory: (Boolean) -> Unit,
+    val onGone: () -> Unit,
+)
+
 private class ShellClient(
     private val page: ShellPage,
-    private val onHistory: (Boolean) -> Unit,
+    private val events: ViewEvents,
 ) : WebViewClient() {
+    /** The renderer crashed or was killed: this web view is dead, so it goes, and the shell makes a new one. */
+    override fun onRenderProcessGone(
+        view: WebView,
+        detail: RenderProcessGoneDetail,
+    ): Boolean {
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.destroy()
+        events.onGone()
+        return true
+    }
+
     override fun shouldOverrideUrlLoading(
         view: WebView,
         request: WebResourceRequest,
@@ -111,6 +138,6 @@ private class ShellClient(
         url: String?,
         isReload: Boolean,
     ) {
-        onHistory(view.canGoBack())
+        events.onHistory(view.canGoBack())
     }
 }

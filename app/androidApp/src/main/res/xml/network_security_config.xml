@@ -8,8 +8,9 @@
   uses an http address only after the owner read the warning (PlainHttp in connect/HubAddress.kt). The login runs in a
   Custom Tab, through the hub.
 -->
-<network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <!-- Lint: clear text on purpose, for the reason above. -->
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

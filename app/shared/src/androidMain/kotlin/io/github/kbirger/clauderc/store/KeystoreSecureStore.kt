@@ -43,11 +43,11 @@ class KeystoreSecureStore(
     ) {
         val cipher = Cipher.getInstance(AES_GCM).apply { init(Cipher.ENCRYPT_MODE, storeKey()) }
         val sealed = cipher.iv + cipher.doFinal(value.encodeToByteArray())
-        preferences.edit().putString(name, URL_BASE64.encode(sealed)).commit()
+        preferences.commitOrFail("save $name") { putString(name, URL_BASE64.encode(sealed)) }
     }
 
     override suspend fun delete(name: String) {
-        preferences.edit().remove(name).commit()
+        preferences.commitOrFail("delete $name") { remove(name) }
     }
 
     private fun storeKey(): SecretKey = keyStore.getKey(STORE_ALIAS, null) as? SecretKey ?: newStoreKey()

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.net.toUri
 import io.github.kbirger.clauderc.platform.APP_SCHEME
 import io.github.kbirger.clauderc.platform.AppLink
 import io.github.kbirger.clauderc.platform.LoginBrowser
@@ -30,7 +31,7 @@ class CustomTabLoginBrowser(
             // From a context that is not an activity, the tab needs a task of its own.
             intent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        intent.launchUrl(opener, Uri.parse(url))
+        intent.launchUrl(opener, url.toUri())
         return result.await() ?: throw LoginCancelled()
     }
 

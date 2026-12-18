@@ -48,6 +48,16 @@ android {
     buildFeatures {
         compose = true
     }
+
+    // Android Lint runs in `check`, over this module and the shared module, and any warning fails the build. Suppress a
+    // finding only where it is on purpose, with the reason next to it.
+    lint {
+        checkDependencies = true
+        warningsAsErrors = true
+        abortOnError = true
+        // Checks of newer versions depend on the day's releases, not on the change: they would fail a build at random.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+    }
 }
 
 dependencies {

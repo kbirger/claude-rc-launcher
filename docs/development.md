@@ -225,9 +225,14 @@ test the app you need JDK 21 and the Android SDK (set `ANDROID_HOME`). Gradle co
 
 ```sh
 cd app
-./gradlew check          # unit tests, ktlint and detekt (rules in app/detekt.yml)
+./gradlew check          # unit tests, ktlint, detekt (rules in app/detekt.yml) and Android Lint
 ./gradlew assembleDebug  # androidApp/build/outputs/apk/debug/androidApp-debug.apk
 ```
+
+Android Lint checks both modules, and any warning fails `check`. The reports are in
+`androidApp/build/reports/lint-results-debug.html` and `shared/build/reports/lint-results-androidMain.html`. Suppress a
+finding only where it is on purpose, with the reason next to it (`tools:ignore` in XML, `@SuppressLint` in Kotlin). The
+checks for newer dependency versions are off, because they depend on the day's releases.
 
 The `Android app` workflow (`.github/workflows/app.yml`) runs both when `app/` or the Go request vectors change, and
 uploads the debug APK. CI signs it with one test key from the repository secrets `APP_DEBUG_KEYSTORE` (the PKCS12
