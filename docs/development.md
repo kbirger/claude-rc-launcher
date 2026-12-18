@@ -236,6 +236,14 @@ one and keeps the phone's keys. Keep that key out of the repository: anyone with
 app's data. Without the secrets, for example in a fork, each build gets a new debug key, and you must uninstall the old
 build first. From target API 35 the app draws edge to edge: keep screen content inside the safe drawing insets.
 
+The `Release` workflow also builds the release APK with `scripts/ci/build-apk.sh`, signs it with the app's release key,
+and publishes it as `claude-rc-app.apk`, inside `SHA256SUMS`. The key comes from the repository secrets
+`ANDROID_KEYSTORE` (the PKCS12 keystore in base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD`. Keep an offline copy of the keystore: a release signed with another key cannot update the app,
+and every user would have to uninstall it and set it up again. Without the secrets, the run prints a notice and the
+release has no app. A test build skips this step: use the debug APK of the `Android app` workflow instead. The version
+name is the release version, and the version code is `major * 1000000 + minor * 1000 + patch`.
+
 ## Run from a checkout
 
 To run on Linux or Windows without touching `/etc`, put your `config.toml` and its secret files in `.local-data/` (Git ignores it). Then run `bun run dev:local` (watch mode) or `bun run start:local`. Read [Configuration](configuration.md#run-from-a-checkout).
@@ -252,7 +260,7 @@ Start the `Release` workflow by hand. It runs only from the `main` branch.
    `gh workflow run release.yml -f dry_run=false`.
 
 The real run tests, builds the Linux server binaries, the command-line client, the Windows node binary and its
-installer zip, adds `SHA256SUMS`, creates the tag, and publishes the release with the notes. `install.ps1` is also
+installer zip, the signed Android APK, adds `SHA256SUMS`, creates the tag, and publishes the release with the notes. `install.ps1` is also
 published as a separate asset, because the one-line Windows install
 (`irm .../releases/latest/download/install.ps1 | iex`) downloads it by that name.
 

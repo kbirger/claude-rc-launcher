@@ -203,6 +203,23 @@ These limits remain:
 - On a Windows node, a process that can read `elevate.json`, such as a session, can delay a device change, also the removal of a lost phone, while it holds the file open. The helper tries the save again for 5 seconds. After that the node answers an error that may pass, the ticket stays unused, and the hub sends it again every minute until the change ends. To be sure, remove a lost phone by hand on such a node.
 - A user from LDAP or sssd cannot be a session user or a run-as user, because the helper reads `/etc/passwd` and `/etc/group` only.
 
+## Phone app
+
+The Android app approves SSH grants and sudo commands with keys that it makes in the phone's Keystore. Read [Android app](android-app.md) for the setup. These are the security rules:
+
+- The app's keys never leave the phone. On a phone with StrongBox they live in that chip, otherwise in the phone's secure hardware. Each signature and each use of the vault secret needs the phone's screen lock: a fingerprint, the face, or the device PIN.
+- The phone joins the vault as one unlock method: a random 32-byte secret that the app keeps under a Keystore key. The owner confirms the join on the web, under SSH access, Unlock methods, with the code that the phone shows. On each approval the app sends the secret to the hub, which opens the vault with it for that one grant. So the hub sees the secret, as it sees a passphrase.
+- For sudo, the phone is a device signer: its public key is pinned on each node, like any device. The app decodes the request itself and shows the node, the user, the run-as user and the command before it signs. It never signs a request that it cannot decode, and it never approves the add of its own key.
+- The app logs in through the hub and holds a hub session and the provider's refresh token. Each call to `/cli/api` carries a proof that the phone key signs, so a copied session does not work without the phone. Read [Phone app login](authentication.md#phone-app-login).
+- The app shows only the hub that it was set up for, and its bridge to the phone's keys answers only that hub's own pages.
+- Notifications come through Google's push service (FCM) with the web push encryption. Google sees when a message arrives and its size, never its content. A message never holds a command or a key.
+- The release APK is signed with the project's release key. Install it only from the project's GitHub releases, and check it against `SHA256SUMS`.
+
+These limits remain:
+
+- A phone that is unlocked and in another person's hands can approve, since the device PIN is enough.
+- Remove a lost phone twice: its unlock method under SSH access, Unlock methods, and its sudo device on Sudo devices. Read [A lost phone](sudo-approval.md#a-lost-phone).
+
 ## All security notes
 
 - The launcher typically runs as **root** (it must write unit files to `/etc/systemd/system`).

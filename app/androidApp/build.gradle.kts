@@ -16,8 +16,9 @@ android {
         applicationId = "io.github.kbirger.clauderc"
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // The release workflow sets both from the release tag (scripts/ci/build-apk.sh).
+        versionCode = System.getenv("APP_VERSION_CODE")?.toInt() ?: 1
+        versionName = System.getenv("APP_VERSION_NAME") ?: "0.1.0"
     }
 
     // CI signs test builds with one key from the repository's secrets (see .github/workflows/app.yml), so a new build
@@ -29,6 +30,19 @@ android {
             keyAlias = "clauderc-debug"
             keyPassword = System.getenv("APP_DEBUG_KEYSTORE_PASSWORD")
         }
+    }
+
+    // The release APK is signed with the app's release key, from the repository's secrets (scripts/ci/build-apk.sh).
+    // Without it, the release build is unsigned and cannot be installed.
+    System.getenv("ANDROID_KEYSTORE_FILE")?.let { keystorePath ->
+        val release =
+            signingConfigs.create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        buildTypes.getByName("release").signingConfig = release
     }
 
     buildFeatures {
