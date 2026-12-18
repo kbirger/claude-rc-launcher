@@ -28,10 +28,12 @@ const CHANGE: DeviceChange = {
 let changes: DeviceChange[];
 let nodes: Record<string, unknown>;
 let calls: string[];
+let hostList: { id: string; name: string; status: string }[] | undefined;
 const open: Array<() => void> = [];
 
 beforeEach(() => {
   calls = [];
+  hostList = undefined;
   changes = [CHANGE];
   nodes = { h1: { authentik: true, devices: 0, node: "box" }, h2: { authentik: false, devices: 1, node: "nas" } };
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -40,6 +42,8 @@ beforeEach(() => {
     const json = { headers: { "content-type": "application/json" } };
     if (path === "/api/sudo/devices" && (init?.method ?? "GET") === "GET")
       return new Response(JSON.stringify({ devices: [], changes, nodes }), { status: 200, ...json });
+
+    if (path === "/api/hosts" && hostList) return new Response(JSON.stringify(hostList), { status: 200, ...json });
 
     if (path === "/api/sudo/devices/changes/c1/deny") {
       changes = [];
@@ -73,6 +77,12 @@ test("a pending add has its own heading, the warning, the big fingerprint and th
   expect(document.querySelector("[data-fingerprint]")?.textContent).toBe("abcd 1234 ef56 7890");
   expect(text()).toContain("box");
   expect(text()).toContain("nas");
+});
+
+test("the nodes show the display names of their hosts, which the owner can change", async () => {
+  hostList = [{ id: "h1", name: "kirstation4", status: "ok" }];
+  show();
+  await vi.waitFor(() => expect(text()).toContain("Nodes: kirstation4, nas"));
 });
 
 test("when a node of the change has authentik, Open goes to the hub page that sends to authentik", async () => {

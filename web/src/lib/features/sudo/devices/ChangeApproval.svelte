@@ -1,8 +1,10 @@
 <script lang="ts">
   import { Button } from "#lib/components/ui/button/index.js";
+  import { createQuery } from "@tanstack/svelte-query";
+  import { hostsQuery } from "../../hosts";
   import type { DeviceChange } from "./api";
   import { sudoOpenPath } from "../result";
-  import { ADD_WARNING, REMOVE_NOTE } from "./devices.svelte";
+  import { ADD_WARNING, REMOVE_NOTE, changeNodeNames } from "./devices.svelte";
 
   // One pending device change of the Access requests page. `authentik`: authentik can approve it, through the hub page
   // `/sudo/open/:id`. Without it, only a phone that already approves sudo can.
@@ -29,6 +31,9 @@
     phonebusy?: string;
   } = $props();
 
+  const hosts = createQuery(() => hostsQuery());
+  const hostName = (id: string) => hosts.data?.find((host) => host.id === id)?.name;
+  const nodeNames = $derived(changeNodeNames(change, hostName).join(", "));
   const adding = $derived(change.op === "device-add");
   const openPath = $derived(sudoOpenPath(change.id));
   const wrap = "min-w-0 [overflow-wrap:anywhere]";
@@ -41,7 +46,7 @@
       {adding ? "Add" : "Remove"} the device {change.device.name ?? change.device.kid}
     </span>
     <span class="text-muted-foreground">Started by {change.by}</span>
-    <span class="{wrap} text-muted-foreground">Nodes: {change.nodes.join(", ")}</span>
+    <span class="{wrap} text-muted-foreground">Nodes: {nodeNames}</span>
   </div>
   {#if own}
     <p data-own class="text-sm font-medium">

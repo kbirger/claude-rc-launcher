@@ -131,7 +131,7 @@ function fakeClient(host: string, nodes: Record<string, FakeNode>, calls: Call[]
 }
 
 /** A started service on fake nodes. `storeDir`: the folder of an earlier rig, for a restart. */
-async function setup(nodes: Record<string, FakeNode>, storeDir?: string) {
+async function setup(nodes: Record<string, FakeNode>, storeDir?: string, hostName?: (hostId: string) => string) {
   const folder = storeDir ? path.dirname(storeDir) : await mkdtemp(path.join(tmpdir(), "sudo-changes-"));
   let now = NOW;
   const calls: Call[] = [];
@@ -155,6 +155,7 @@ async function setup(nodes: Record<string, FakeNode>, storeDir?: string) {
     },
     audit: (line) => void audit.push(line),
     push: (message) => void pushes.push(message),
+    ...(hostName ? { hostName } : {}),
     now: () => now,
     timers: {
       setTimeout: (fn, ms) => {
@@ -546,6 +547,15 @@ describe("SudoChangeService push", () => {
     await rig.service.beginRemove(KID, "alice");
 
     expect(rig.pushes[0]?.body).toBe(`Remove the sudo device ${KID} on aihub`);
+  });
+
+  test("names the nodes by the display names of their hosts, not by their node names", async () => {
+    const names: Record<string, string> = { local: "hub", win: "kirstation4" };
+    const twoNodes = { ...nodes(), win: { signers: { node: "WIN", authentik: true, devices: [] } } };
+    const rig = await setup(twoNodes, undefined, (hostId) => names[hostId] ?? hostId);
+    await rig.service.beginAdd(addInput, "alice");
+
+    expect(rig.pushes[0]?.body).toBe("Add the sudo device Pixel on hub, kirstation4");
   });
 });
 

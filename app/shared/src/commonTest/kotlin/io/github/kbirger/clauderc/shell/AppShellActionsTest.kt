@@ -107,6 +107,16 @@ class AppShellActionsTest {
         }
 
     @Test
+    fun thePromptNamesTheNodeByItsDisplayName() =
+        runTest {
+            val shell = Shell()
+            shell.hub.answers["/hosts"] = OK to """[{"id":"local","name":"hub"},{"id":"aihub","name":"kirstation4"}]"""
+            shell.phone.saveSlot("s-phone")
+            shell.actions.approve("ssh", "g1")
+            assertEquals("SSH to t1 from kirstation4", shell.keys.prompts.single().title)
+        }
+
+    @Test
     fun aMaintenanceGrantHasNoMinutes() =
         runTest {
             val shell = Shell()
@@ -198,7 +208,7 @@ class AppShellActionsTest {
 
     @Test
     fun aGrantsTitleShowsHiddenCharactersAsEscapes() {
-        val grant = SshGrant("g1", "ai\u202ehub", "t\n1", 30, null, maintenance = false)
+        val grant = SshGrant("g1", "aihub", "t\n1", 30, null, maintenance = false, nodeName = "ai\u202ehub")
         assertEquals("SSH to t\\n1 from ai\\u202ehub", grantTitle(grant))
         assertEquals("Maintenance of t from n", grantTitle(SshGrant("g2", "n", "t", 0, null, maintenance = true)))
     }

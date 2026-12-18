@@ -66,6 +66,8 @@ export interface SudoChangeDeps {
   audit: (line: string) => void;
   /** Sends a push to the owner's devices. Without it, a change has no notification. */
   push?: (message: PushMessage) => unknown;
+  /** The display name of a host id, for the push. Without it, the push names the nodes by their node names. */
+  hostName?: (hostId: string) => string;
   now?: () => number;
   timers?: Timers;
   newId?: () => string;
@@ -426,14 +428,18 @@ export class SudoChangeService {
     return record;
   }
 
-  /** The push of a new change. The name of a removed device comes from the enrolled list, else its id. */
+  /**
+   * The push of a new change. The name of a removed device comes from the enrolled list, else its id. The nodes are
+   * named by the display names of their hosts, which the owner can change on the hub.
+   */
   private sendPush(record: ChangeRecord): void {
-    const { push } = this.deps;
+    const { push, hostName } = this.deps;
     if (!push) return;
     const { device } = record;
     const name = "name" in device ? device.name : this.devices().find((item) => item.kid === device.kid)?.name;
+    const nodes = hostName ? Object.keys(record.hosts).map(hostName) : record.nodes;
     this.pushed.add(record.id);
-    this.safePush(push, changeMessage(record, name ?? device.kid));
+    this.safePush(push, changeMessage({ ...record, nodes }, name ?? device.kid));
   }
 
   /** Closes the notification of a change that ended, when its push went out. */
