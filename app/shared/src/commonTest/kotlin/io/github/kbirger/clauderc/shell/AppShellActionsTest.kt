@@ -113,7 +113,8 @@ class AppShellActionsTest {
             shell.hub.answers["/hosts"] = OK to """[{"id":"local","name":"hub"},{"id":"aihub","name":"kirstation4"}]"""
             shell.phone.saveSlot("s-phone")
             shell.actions.approve("ssh", "g1")
-            assertEquals("SSH to t1 from kirstation4", shell.keys.prompts.single().title)
+            val prompt = shell.keys.prompts.single()
+            assertEquals("SSH to t1 from kirstation4", prompt.title)
         }
 
     @Test
