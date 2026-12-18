@@ -20,6 +20,7 @@ import { GrantStore } from "../ssh/hub/GrantStore";
 import type { SshRunner } from "../ssh/hub/maintenance";
 import { MaintenancePlanner } from "../ssh/hub/MaintenancePlanner";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "../ssh/hub/notify";
+import { PendingPhones } from "../ssh/hub/PendingPhones";
 import { SshKeys } from "../ssh/hub/SshKeys";
 import { SshKeyStore } from "../ssh/hub/SshKeyStore";
 import { SshService } from "../ssh/hub/SshService";
@@ -226,7 +227,7 @@ export function sshHubRouter({ ssh, registry, user }: SshRouterDeps) {
     audit,
   });
 
-  const unlockSlots = new SshUnlockService({ keys, grants, audit });
+  const unlockSlots = new SshUnlockService({ keys, grants, phones: new PendingPhones(), audit });
   const unlock = new UnlockParser(keys);
   return sshApi({ service, keys, unlockSlots, targets, grants, domain, unlock, hostIds, user, audit });
 }

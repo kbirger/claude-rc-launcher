@@ -1,6 +1,13 @@
 import { KeyError } from "./KeyError";
 import type { SeedProof, SshKeyStore, UnlockSecret } from "./SshKeyStore";
-import type { NewSlot, SshVaultStore, UnlockSlotInfo, UnlockSlotSalt, UnlockSlotType } from "./SshVaultStore";
+import type {
+  NewSlot,
+  OtherSlotInfo,
+  SshVaultStore,
+  UnlockSlotInfo,
+  UnlockSlotSalt,
+  UnlockSlotType,
+} from "./SshVaultStore";
 import type { KeySlot } from "./storekeys";
 import type { UnlockedKey } from "./unlockedKey";
 
@@ -40,10 +47,16 @@ export class SshKeys {
     return this.vault.isSetUp() || this.legacy.isSetUp();
   }
 
-  /** The unlock method of version 1, or the type of the first slot. For an older client. */
-  method(): UnlockSlotType | undefined {
+  /**
+   * The unlock method of version 1, or the type of the first slot that is not a phone app. For an older client, which
+   * knows only a passkey and a passphrase.
+   */
+  method(): Exclude<UnlockSlotType, "device"> | undefined {
     if (this.version() === 1) return this.legacy.method();
-    return this.vault.slots()[0]?.type;
+    return this.vault
+      .slots()
+      .map((slot) => slot.type)
+      .find((type): type is Exclude<UnlockSlotType, "device"> => type !== "device");
   }
 
   /** The passkey of version 1, or of the first passkey slot. For an older client. */
@@ -54,6 +67,11 @@ export class SshKeys {
 
   slots(): UnlockSlotInfo[] {
     return this.version() === 1 ? [] : this.vault.slots();
+  }
+
+  /** The slots of types that this release does not know, such as those of a later release. */
+  otherSlots(): OtherSlotInfo[] {
+    return this.version() === 1 ? [] : this.vault.otherSlots();
   }
 
   /**
@@ -112,8 +130,8 @@ export class SshKeys {
     await (this.version() === 1 ? this.legacy.remove(targetId) : this.vault.remove(targetId));
   }
 
-  beginSlot(type: UnlockSlotType, name: string): { id: string; salt: string } {
-    return this.vault.beginSlot(type, name);
+  beginSlot(type: UnlockSlotType, name: string, lifetimeMs?: number): { id: string; salt: string } {
+    return this.vault.beginSlot(type, name, lifetimeMs);
   }
 
   /** The type, name and salt of a slot that `beginSlot` gave out. Throws `KeyError` `no-slot` after 5 minutes. */

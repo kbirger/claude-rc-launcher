@@ -131,7 +131,8 @@ export async function ensureApplications(
       name: settings.webApp.provider,
       kind: "web",
       redirects: [{ matching_mode: "strict", url: `${publicUrl}/auth/callback` }],
-      mappings: await providerMappings(ctx, [], roleMappingPk),
+      // The phone app logs in through the hub with this provider, and keeps a refresh token (spec 2026-12-16).
+      mappings: await providerMappings(ctx, ["offline_access"], roleMappingPk),
     },
     refs,
   ).ensure();

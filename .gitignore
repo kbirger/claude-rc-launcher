@@ -9,6 +9,13 @@ server/src/embedded.ts
 # Temporary cycle fixtures of server/test/eslint-layout.test.ts.
 server/src/zzcycle*/
 
+# The Android app's Gradle state and build output.
+/app/.gradle/
+/app/.kotlin/
+/app/build/
+/app/*/build/
+/app/local.properties
+
 # Local run: your config.toml and its secret files (see "Run from a checkout" in the README)
 /.local-data/
 .svelte-kit

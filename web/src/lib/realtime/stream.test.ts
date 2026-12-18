@@ -201,3 +201,36 @@ test("the reconnect and the used-up lines name the stream", () => {
   ]);
   stop();
 });
+
+test("in the app shell a closed stream asks for a fresh session and opens again as soon as it has one", async () => {
+  let renewed: () => void = () => {};
+
+  let renewals = 0;
+  const session = {
+    renew: async () => {
+      renewals++;
+    },
+    onRenewed: (fn: () => void) => {
+      renewed = fn;
+      return () => (renewed = () => {});
+    },
+  };
+  const stop = start({ delays: [5000], session });
+  last().readyState = 2;
+  last().emit("error");
+  expect(renewals).toBe(1);
+  renewed();
+  expect(FakeES.all.length).toBe(2);
+  expect(live().length).toBe(0);
+  stop();
+  renewed();
+  expect(FakeES.all.length).toBe(2);
+});
+
+test("a renewal leaves an open stream alone", () => {
+  let renewed: () => void = () => {};
+
+  start({ session: { renew: async () => {}, onRenewed: (fn) => ((renewed = fn), () => {}) } });
+  renewed();
+  expect(FakeES.all.length).toBe(1);
+});

@@ -41,7 +41,7 @@ describe("sshwrap", () => {
   });
 
   test("the same secret with two salts gives two keys", async () => {
-    for (const method of ["prf", "passphrase"] as const) {
+    for (const method of ["prf", "passphrase", "device"] as const) {
       const first = await deriveWrapKey(method, secret, salt);
       const second = await deriveWrapKey(method, secret, new Uint8Array(16).fill(2));
       expect(first).not.toEqual(second);
@@ -53,6 +53,14 @@ describe("sshwrap", () => {
     const second = await deriveWrapKey("passphrase", secret, salt);
     expect(second.length).toBe(32);
     expect(first).not.toEqual(second);
+  });
+
+  test("device and prf give different keys for the same bytes, so a passkey secret never opens a device slot", async () => {
+    const device = await deriveWrapKey("device", secret, salt);
+    const passkey = await deriveWrapKey("prf", secret, salt);
+    expect(device.length).toBe(32);
+    expect(device).not.toEqual(passkey);
+    expect(() => unseal(passkey, seal(device, plain, "vault:s1"), "vault:s1")).toThrow(WrapError);
   });
 
   test("recovery round trip", () => {

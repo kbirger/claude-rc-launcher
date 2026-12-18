@@ -9,7 +9,19 @@
   // The sudo requests that wait for the owner. An admin sees them. The card shows only while the list is not empty,
   // and the list refetches every 5 seconds then. Open goes to the authentik page, where the owner reads the command
   // and signs. This page never shows the link or the command. The node name comes from the hosts query, and each row
-  // reads the instance name itself. A row falls back to the id when the name is not known.
+  // reads the instance name itself. A row falls back to the id when the name is not known. Inside the app shell, a
+  // phone that is a sudo device approves with its own key (`onapprovephone`), and authentik's page opens in a Chrome tab
+  // (`onopenstep`).
+  let {
+    onapprovephone,
+    onopenstep,
+    phonebusy = "",
+  }: {
+    onapprovephone?: (id: string) => void;
+    onopenstep?: (id: string) => void;
+    phonebusy?: string;
+  } = $props();
+
   const client = useQueryClient();
   const requests = createQuery(() => {
     const base = sudoRequestsQuery();
@@ -60,7 +72,16 @@
       {/if}
       <ul class="grid min-w-0 gap-2">
         {#each list as item (item.id)}
-          <SudoRequestRow {item} nodeName={nodeName(item.nodeId)} {now} denying={deny.isPending} ondeny={refuse} />
+          <SudoRequestRow
+            {item}
+            nodeName={nodeName(item.nodeId)}
+            {now}
+            denying={deny.isPending}
+            ondeny={refuse}
+            {onapprovephone}
+            {onopenstep}
+            {phonebusy}
+          />
         {/each}
       </ul>
     </Card.Content>

@@ -18,3 +18,6 @@ const RESULTS: Record<string, SudoResult> = {
 export function sudoResult(code: string | null | undefined): SudoResult | undefined {
   return typeof code === "string" && Object.hasOwn(RESULTS, code) ? RESULTS[code] : undefined;
 }
+
+/** The hub page that sends a browser to authentik's approval of a sudo request or a device change. */
+export const sudoOpenPath = (id: string) => `/sudo/open/${encodeURIComponent(id)}`;

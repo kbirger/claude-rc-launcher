@@ -1,3 +1,6 @@
+import { appShell } from "../../shared/appshell";
+import type { AppShell } from "../../shared/appshell";
+
 // Passkey helper for the SSH unlock. The hub wraps the target keys with a secret that only the owner's passkey can
 // produce: the WebAuthn PRF extension turns a salt into 32 stable bytes. The browser sends those bytes to the hub as
 // the unlock. Credential ids, salts and secrets cross this module as base64url strings without padding.
@@ -40,7 +43,28 @@ function prfSupport(credential: PublicKeyCredential): { prf: boolean; proved: bo
   return { prf: proved || extension?.enabled === true, proved };
 }
 
-function credentials(): CredentialsContainer {
+// The messages for a passkey step inside the app shell, where the web view has no passkeys (spec 2026-12-16,
+// decision 6). The phone approves with its own key instead.
+/** Inside the app, on a phone that has joined the vault. */
+export const PASSKEY_IN_APP_JOINED =
+  "This phone already approves SSH sign-ins with its own built-in key, so you don't need a passkey here. To add a passkey for a browser, open SSH access in Chrome.";
+/** Inside the app, on a phone that has not joined yet. */
+export const PASSKEY_IN_APP_NOT_JOINED =
+  "In the app, this phone approves SSH sign-ins with its own built-in key instead of a passkey. Set it up on the This phone page. To add a passkey for a browser, open SSH access in Chrome.";
+
+/** The passkey message of the app shell [shell], by whether this phone has joined. */
+export async function passkeyInAppMessage(shell: Pick<AppShell, "phone">): Promise<string> {
+  const joined = await shell
+    .phone()
+    .then((phone) => phone?.joined === true)
+    .catch(() => false);
+  return joined ? PASSKEY_IN_APP_JOINED : PASSKEY_IN_APP_NOT_JOINED;
+}
+
+async function credentials(): Promise<CredentialsContainer> {
+  const shell = appShell();
+  if (shell) throw new UnlockError(await passkeyInAppMessage(shell));
+
   if (!globalThis.isSecureContext || !globalThis.navigator?.credentials) {
     throw new UnlockError("This browser cannot use passkeys here");
   }
@@ -107,7 +131,7 @@ export async function registerPasskey(options: {
   rpId?: string;
   salt?: string;
 }): Promise<{ credentialId: string; prf: boolean; proved: boolean; secret?: string }> {
-  const container = credentials();
+  const container = await credentials();
   const request = creationOptions(options.rpId ?? location.hostname, options.salt);
   const credential = await prompt(() => container.create(request));
   const support = prfSupport(credential);
@@ -117,7 +141,7 @@ export async function registerPasskey(options: {
 
 /** Asks the passkey for the PRF secret of `salt`. The same salt always gives the same 32 bytes. */
 export async function unlockWithPasskey(credentialId: string, salt: string): Promise<string> {
-  const container = credentials();
+  const container = await credentials();
   let got: Credential | null;
 
   try {
@@ -164,7 +188,7 @@ function anyPasskeyOptions(slots: PasskeySlot[]): CredentialRequestOptions {
  */
 export async function unlockWithAnyPasskey(slots: PasskeySlot[]): Promise<{ credentialId: string; secret: string }> {
   if (slots.length === 0) throw new UnlockError("The hub has no passkey on record");
-  const container = credentials();
+  const container = await credentials();
   const credential = await prompt(() => container.get(anyPasskeyOptions(slots)));
   const credentialId = toBase64Url(credential.rawId);
   const slot = slots.find((entry) => entry.credentialId === credentialId);

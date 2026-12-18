@@ -35,7 +35,9 @@ import {
   addSlot,
   beginRecovery,
   beginSlot,
+  confirmPhone,
   migrateVault,
+  pendPhone,
   removeSlot,
   rotateVault,
   setUpSsh,
@@ -81,10 +83,27 @@ function unlockRoutes(hono: Hono<{ Variables: SshHubVariables }>): void {
   hono.get("/unlock", unlockInfo);
   hono.post("/unlock/slots/begin", beginSlot);
   hono.post("/unlock/slots", addSlot);
+  hono.post("/unlock/slots/pending", pendPhone);
+  hono.post("/unlock/slots/:id/confirm", confirmPhone);
   hono.delete("/unlock/slots/:id", removeSlot);
   hono.post("/unlock/rotate", rotateVault);
   hono.post("/unlock/migrate", migrateVault);
 }
+
+/** The paths that answer 409 until `POST /setup` has run. */
+const NEEDS_SETUP = [
+  "/recovery/*",
+  "/unlock",
+  "/unlock/slots/pending",
+  "/unlock/slots/:id/confirm",
+  "/unlock/rotate",
+  "/unlock/migrate",
+  "/nodes/*",
+  "/targets",
+  "/targets/*",
+  "/grants",
+  "/grants/*",
+];
 
 export function sshApi(deps: SshApiDeps): Hono<{ Variables: SshHubVariables }> {
   const hono = new Hono<{ Variables: SshHubVariables }>();
@@ -107,18 +126,7 @@ export function sshApi(deps: SshApiDeps): Hono<{ Variables: SshHubVariables }> {
   });
   hono.use("*", auditSshWrites);
   hono.use("*", wipeUnlock);
-  for (const path of [
-    "/recovery/*",
-    "/unlock",
-    "/unlock/rotate",
-    "/unlock/migrate",
-    "/nodes/*",
-    "/targets",
-    "/targets/*",
-    "/grants",
-    "/grants/*",
-  ])
-    hono.use(path, needSetUp);
+  for (const path of NEEDS_SETUP) hono.use(path, needSetUp);
   hono.get("/status", sshStatus);
   unlockRoutes(hono);
   hono.put("/nodes/:host", setNodeAccess);

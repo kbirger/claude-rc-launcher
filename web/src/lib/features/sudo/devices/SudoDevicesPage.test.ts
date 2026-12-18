@@ -5,6 +5,7 @@ import { createQueryClient } from "#lib/shared/query";
 import type { DeviceChange, DeviceKey, DeviceOverview } from "./api";
 import { nodeRows } from "./devices.svelte";
 import SudoDevicesPageHarness from "./SudoDevicesPageHarness.svelte";
+import { fakeBridge } from "../../../../../test/fakebridge";
 
 const KEY: DeviceKey = JSON.parse(
   '{"crv":"P-256","kty":"EC","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}',
@@ -91,7 +92,7 @@ const button = (label: string) =>
 test("the page tells the owner to add a phone from the app and has no Add button", async () => {
   show();
   await vi.waitFor(() => expect(text()).toContain("Pixel"));
-  expect(text()).toContain("Adding a phone from the Claude RC app comes in an app update that is not out yet.");
+  expect(text()).toContain("Add a phone from the Claude RC app, on its This phone page.");
   expect(button("Add device")).toBeUndefined();
   expect(document.querySelector("textarea")).toBeNull();
 });
@@ -101,7 +102,7 @@ test("the empty state shows the same text", async () => {
   overview.changes = [];
   show();
   await vi.waitFor(() => expect(text()).toContain("No device is added yet."));
-  expect(text()).toContain("or use the test signer script.");
+  expect(text()).toContain("You can also pin a phone's key when you set up sudo");
 });
 
 test("a device lists its short fingerprint and one row for each node with sudo", async () => {
@@ -203,4 +204,18 @@ test("Remove asks first and says to remove a lost phone on each node by hand", a
   expect(calls.some((call) => call.startsWith("DELETE"))).toBe(false);
   button("Remove device").click();
   await vi.waitFor(() => expect(calls).toContain("DELETE /api/sudo/devices/d-1"));
+});
+
+test("inside the app shell, this phone's row is marked and the hint points to This phone", async () => {
+  const remove = fakeBridge({
+    phone: { ok: true, value: { joined: true, push: true, keyStore: "tee", sudoSigner: true, kid: "d-1" } },
+  }).install();
+
+  try {
+    show();
+    await vi.waitFor(() => expect(document.querySelector("[data-device='d-1'] [data-this-phone]")).not.toBeNull());
+    expect(document.querySelector("[data-add-from-app] a")?.getAttribute("href")).toMatch(/\/settings\/phone-app$/);
+  } finally {
+    remove();
+  }
 });

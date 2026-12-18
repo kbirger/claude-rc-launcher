@@ -253,8 +253,8 @@ export class SudoService {
 
   /**
    * A device change waits for approval: authentik's page can approve it like a sudo request, through `/sudo/open/:id`
-   * and the callback. Its ID token goes to `approveChange`, not to a node. It has no push: the owner began it on the
-   * page. Without authentik, or for an id that is taken, nothing happens.
+   * and the callback. Its ID token goes to `approveChange`, not to a node. Its push comes from the change service.
+   * Without authentik, or for an id that is taken, nothing happens.
    */
   addChange(change: ChangeEntry): void {
     const { oidc } = this.deps;

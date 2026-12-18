@@ -1,6 +1,7 @@
-import { createMutation, type QueryClient } from "@tanstack/svelte-query";
-import type { NewSlot, SshStatus, UnlockSlot } from "./api";
-import { addSlotMutation, removeSlotMutation } from "./mutations";
+import { createMutation, createQuery, type QueryClient } from "@tanstack/svelte-query";
+import type { NewSlot, PendingPhone, SshStatus, UnlockSlot } from "./api";
+import { addSlotMutation, confirmPhoneMutation, removeSlotMutation } from "./mutations";
+import { pendingPhonesQuery } from "./queries";
 import { UnlockError } from "./prf";
 import { deviceName, passphraseSlot, startPasskeySlot, testPasskeySlot, type UntestedPasskey } from "./slots";
 import { makeUnlock, noSalt, unlockWays } from "./unlock";
@@ -13,7 +14,8 @@ export type UnlockMethodsStep =
   | { kind: "test-passkey" }
   | { kind: "confirm-add"; name: string }
   | { kind: "new-passphrase" }
-  | { kind: "confirm-remove"; slot: UnlockSlot };
+  | { kind: "confirm-remove"; slot: UnlockSlot }
+  | { kind: "confirm-phone"; phone: PendingPhone };
 
 const createAdd = (client: QueryClient) =>
   createMutation(
@@ -23,6 +25,16 @@ const createAdd = (client: QueryClient) =>
 const createRemove = (client: QueryClient) =>
   createMutation(
     () => removeSlotMutation(client),
+    () => client,
+  );
+const createConfirmPhone = (client: QueryClient) =>
+  createMutation(
+    () => confirmPhoneMutation(client),
+    () => client,
+  );
+const createPhones = (client: QueryClient) =>
+  createQuery(
+    () => pendingPhonesQuery(),
     () => client,
   );
 
@@ -39,6 +51,8 @@ export class UnlockMethodsModel {
   readonly #opts: UnlockMethodsOptions;
   readonly #add: ReturnType<typeof createAdd>;
   readonly #remove: ReturnType<typeof createRemove>;
+  readonly #confirmPhone: ReturnType<typeof createConfirmPhone>;
+  readonly #phones: ReturnType<typeof createPhones>;
   #step = $state<UnlockMethodsStep>({ kind: "list" });
   #busy = $state(false);
   #problem = $state("");
@@ -56,6 +70,23 @@ export class UnlockMethodsModel {
     this.#opts = opts;
     this.#add = createAdd(opts.client);
     this.#remove = createRemove(opts.client);
+    this.#confirmPhone = createConfirmPhone(opts.client);
+    this.#phones = createPhones(opts.client);
+  }
+
+  /** The phone apps that asked to join and wait for a confirm. */
+  get phones(): PendingPhone[] {
+    return this.#phones.data ?? [];
+  }
+
+  /**
+   * True when the slot can go: not the last one, and not the last passkey or passphrase while a phone app stays, so
+   * that the browser keeps a way in.
+   */
+  canRemove(slot: UnlockSlot): boolean {
+    if (this.slots.length === 1) return false;
+    if (slot.type === "device") return true;
+    return this.slots.some((other) => other.id !== slot.id && other.type !== "device");
   }
 
   get step() {
@@ -161,6 +192,21 @@ export class UnlockMethodsModel {
       this.#done(`${step.slot.name} is removed.`);
     });
 
+  startConfirmPhone = (phone: PendingPhone) => {
+    this.#problem = "";
+    this.#step = { kind: "confirm-phone", phone };
+  };
+
+  /** Makes the waiting phone an unlock slot, with an unlock of a method that exists. */
+  confirmPhone = () =>
+    this.#act("The phone was not added.", async () => {
+      const step = this.#step;
+      if (step.kind !== "confirm-phone") return;
+      const unlock = await makeUnlock(this.#opts.status(), this.passphrase, noSalt);
+      await this.#confirmPhone.mutateAsync({ id: step.phone.id, unlock });
+      this.#done(`${step.phone.name} is added. The phone app opens every key.`);
+    });
+
   #done(notice: string) {
     this.#notice = notice;
     this.#step = { kind: "list" };
@@ -184,6 +230,7 @@ export class UnlockMethodsModel {
     } finally {
       this.#add.reset();
       this.#remove.reset();
+      this.#confirmPhone.reset();
       this.#wipe();
       this.#busy = false;
     }

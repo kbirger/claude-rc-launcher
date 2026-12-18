@@ -3,6 +3,7 @@
   import { QueryClientProvider, type QueryClient } from "@tanstack/svelte-query";
   import type { SudoResult } from "../sudo";
   import AccessPage from "./AccessPage.svelte";
+  import type { SudoLink } from "./link";
 
   let {
     client,
@@ -11,6 +12,8 @@
     ondismisssudo,
     grantId,
     ongrantread,
+    sudoLink,
+    onsudolinkread,
   }: {
     client: QueryClient;
     canAdmin: boolean;
@@ -18,9 +21,11 @@
     ondismisssudo?: () => void;
     grantId?: string;
     ongrantread?: () => void;
+    sudoLink?: SudoLink;
+    onsudolinkread?: () => void;
   } = $props();
 </script>
 
 <QueryClientProvider {client}>
-  <AccessPage {canAdmin} {sudoResult} {ondismisssudo} {grantId} {ongrantread} />
+  <AccessPage {canAdmin} {sudoResult} {ondismisssudo} {grantId} {ongrantread} {sudoLink} {onsudolinkread} />
 </QueryClientProvider>

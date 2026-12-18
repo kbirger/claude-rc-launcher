@@ -26,33 +26,20 @@ const CHANGE: DeviceChange = {
   shortFingerprint: "abcd 1234 ef56 7890",
 };
 let changes: DeviceChange[];
-let requests: unknown[];
+let nodes: Record<string, unknown>;
 let calls: string[];
 const open: Array<() => void> = [];
 
 beforeEach(() => {
   calls = [];
   changes = [CHANGE];
-  requests = [
-    {
-      id: "c1",
-      nodeId: "",
-      requestId: "c1",
-      instanceId: "",
-      createdAt: 1,
-      expiresAt: 2,
-      link: "https://auth.example/x",
-      nonce: "n",
-      deviceOnly: false,
-    },
-  ];
+  nodes = { h1: { authentik: true, devices: 0, node: "box" }, h2: { authentik: false, devices: 1, node: "nas" } };
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url);
     calls.push(`${init?.method ?? "GET"} ${path}`);
     const json = { headers: { "content-type": "application/json" } };
     if (path === "/api/sudo/devices" && (init?.method ?? "GET") === "GET")
-      return new Response(JSON.stringify({ devices: [], changes, nodes: {} }), { status: 200, ...json });
-    if (path === "/api/sudo/requests") return new Response(JSON.stringify(requests), { status: 200, ...json });
+      return new Response(JSON.stringify({ devices: [], changes, nodes }), { status: 200, ...json });
 
     if (path === "/api/sudo/devices/changes/c1/deny") {
       changes = [];
@@ -88,20 +75,20 @@ test("a pending add has its own heading, the warning, the big fingerprint and th
   expect(text()).toContain("nas");
 });
 
-test("Open goes to authentik with the link of the change", async () => {
+test("when a node of the change has authentik, Open goes to the hub page that sends to authentik", async () => {
   show();
   await vi.waitFor(() => expect(document.querySelector("[data-change] a")).not.toBeNull());
   const link = document.querySelector("[data-change] a")!;
-  expect(link.getAttribute("href")).toBe("https://auth.example/x");
+  expect(link.getAttribute("href")).toBe("/sudo/open/c1");
   expect(link.getAttribute("target")).toBe("_blank");
 });
 
-test("a hub without authentik shows no Open and says to approve on the phone", async () => {
-  requests = [];
+test("when no node of the change has authentik, there is no Open and a trusted phone approves", async () => {
+  nodes = { h1: { authentik: false, devices: 1, node: "box" }, h2: null };
   show();
   await vi.waitFor(() => expect(document.querySelector("[data-change]")).not.toBeNull());
   expect(document.querySelector("[data-change] a")).toBeNull();
-  expect(text()).toContain("Approve on your phone");
+  expect(text()).toContain("Approve on a phone that already approves sudo");
 });
 
 test("Deny calls the route and the change goes away", async () => {

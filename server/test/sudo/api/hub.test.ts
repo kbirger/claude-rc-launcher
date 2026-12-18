@@ -143,6 +143,20 @@ describe("GET /sudo/callback", () => {
     expect(res.headers.get("location")).toBe(`/access?sudo=${code}`);
   });
 
+  test("a tab that the Android app opened goes back to the app with the step result only", async () => {
+    const { app } = setup();
+    const res = await app.request("/sudo/callback?code=c&state=r1", { headers: { cookie: "app_step=s-1" } });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("io.github.kbirger.clauderc:/step?id=s-1&result=done");
+    expect(res.headers.getSetCookie().some((line) => line.startsWith("app_step=;"))).toBe(true);
+  });
+
+  test("a refused approval in the app's tab goes back to the app as failed", async () => {
+    const { app } = setup({ result: { ok: false, error: "the sign-in failed" } });
+    const res = await app.request("/sudo/callback?code=c&state=r1", { headers: { cookie: "app_step=s-1" } });
+    expect(res.headers.get("location")).toBe("io.github.kbirger.clauderc:/step?id=s-1&result=failed");
+  });
+
   test("never caches and sends no referrer", async () => {
     const { app } = setup();
     const res = await app.request("/sudo/callback?code=c&state=r1");

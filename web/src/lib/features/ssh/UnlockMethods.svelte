@@ -8,6 +8,7 @@
   import type { SshStatus } from "./api";
   import CheckPasskey from "./CheckPasskey.svelte";
   import { PASSPHRASE_NAME } from "./passphrase";
+  import { SLOT_TYPE_LABEL } from "./unlock";
   import { createUnlockMethodsModel } from "./unlockmethods.svelte";
   import UsernameHint from "./UsernameHint.svelte";
 
@@ -26,7 +27,9 @@
 {#snippet confirmField()}
   {#if ways.passkey}
     <p class="text-sm text-muted-foreground">
-      Confirm with a passkey that you have now.{ways.passphrase ? " Or type the passphrase." : ""}
+      {ways.passphrase
+        ? "To confirm with a passkey, leave the passphrase empty and press the button below. Or type the passphrase."
+        : "Confirm with a passkey that you have now."}
     </p>
   {/if}
   {#if ways.passphrase}
@@ -50,8 +53,8 @@
 
 <div class="grid gap-3" data-unlock-methods>
   <p class="text-muted-foreground">
-    Each passkey and the passphrase open every key. Add a passkey on each phone or security key that you use, so the
-    loss of one device does not need the recovery code.
+    Each passkey, the passphrase and each phone app open every key. Add a passkey on each phone or security key that you
+    use, so the loss of one device does not need the recovery code.
   </p>
   <Item.Group class="gap-0 divide-y rounded-lg border">
     {#each model.slots as slot (slot.id)}
@@ -59,9 +62,7 @@
         <Item.Content class="min-w-0 flex-1">
           <Item.Title class={wrap}>{slot.name}</Item.Title>
           <Item.Description>
-            {slot.type === "prf" ? "Passkey" : "Passphrase"}, added {when(slot.addedAt)}, last used {when(
-              slot.lastUsedAt,
-            )}
+            {SLOT_TYPE_LABEL[slot.type]}, added {when(slot.addedAt)}, last used {when(slot.lastUsedAt)}
           </Item.Description>
           {#if slot.type === "prf" && slot.credentialId}
             <CheckPasskey credentialId={slot.credentialId} busy={busy || model.busy} />
@@ -72,10 +73,28 @@
             variant="outline"
             size="touch"
             aria-label="Remove {slot.name}"
-            disabled={model.busy || model.slots.length === 1 || step.kind !== "list"}
+            disabled={model.busy || !model.canRemove(slot) || step.kind !== "list"}
             onclick={() => model.startRemove(slot)}
           >
             Remove
+          </Button>
+        </Item.Actions>
+      </Item.Root>
+    {/each}
+    {#each model.phones as phone (phone.id)}
+      <Item.Root class="flex-wrap" data-phone-row={phone.id}>
+        <Item.Content class="min-w-0 flex-1">
+          <Item.Title class={wrap}>{phone.name}</Item.Title>
+          <Item.Description>Phone app, waits to join. Code {phone.code}</Item.Description>
+        </Item.Content>
+        <Item.Actions>
+          <Button
+            size="touch"
+            aria-label="Confirm {phone.name}"
+            disabled={model.busy || step.kind !== "list"}
+            onclick={() => model.startConfirmPhone(phone)}
+          >
+            Confirm
           </Button>
         </Item.Actions>
       </Item.Root>
@@ -135,6 +154,18 @@
     <div class="flex flex-wrap gap-2">
       <Button size="touch" disabled={model.busy} onclick={model.addPassphrase}>
         {model.busy ? "Working..." : "Add passphrase"}
+      </Button>
+      <Button variant="outline" size="touch" disabled={model.busy} onclick={model.cancel}>Cancel</Button>
+    </div>
+  {:else if step.kind === "confirm-phone"}
+    <p class="text-sm {wrap}">
+      Check that {step.phone.name} shows the code <span class="font-mono font-medium">{step.phone.code}</span>. If it
+      does, confirm with an unlock method that you have. The phone app then opens every key.
+    </p>
+    {@render confirmField()}
+    <div class="flex flex-wrap gap-2">
+      <Button size="touch" disabled={model.busy} onclick={model.confirmPhone}>
+        {model.busy ? "Working..." : "Add the phone"}
       </Button>
       <Button variant="outline" size="touch" disabled={model.busy} onclick={model.cancel}>Cancel</Button>
     </div>

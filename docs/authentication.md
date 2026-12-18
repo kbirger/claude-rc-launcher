@@ -67,6 +67,28 @@ The IdP decides who can sign in. Bind the application in the IdP to the intended
 
 If your IdP cannot limit who signs in to one application, set `user_auth.allowed_users` to a list of usernames or email addresses. The hub checks it on every request. An email that the IdP marks with `email_verified: false` never matches, so that user must match by username.
 
+### Phone app login
+
+The Android phone app logs in through the hub, with the web login's client. It needs no client of its own, and the provider needs no redirect for the app. The design is in `docs/superpowers/specs/2026-12-16-app-shell-design.md`.
+
+1. The app makes a key in the phone's Keystore and a one-time secret. It opens `public_url/auth/app/start?challenge=<hash of the secret>` in a browser tab.
+2. The hub runs the normal login in that tab, and asks also for the scope `offline_access`.
+3. At `/auth/callback` the hub seals the user and the provider's refresh token into a ticket that is valid for 60 seconds. It sends the tab to the app link `io.github.kbirger.clauderc:/login?ticket=...`.
+4. The app sends the ticket, its secret and the public part of its key to `POST /auth/app/redeem`. The hub gives back a session (the same signed value as the browser cookie, valid for `user_auth.session_ttl_hours`) and the refresh token. The session holds the thumbprint of the phone key.
+5. The app puts the session in its web view as the cookie. On `/cli/api` it sends the session as a bearer token, with an `App-Proof` header: a short JWT that the phone key signs for each request. A copied session without the phone key does not work there.
+6. Before the session ends, the app calls `POST /auth/app/renew` with its last session, a proof and the refresh token. The hub uses the refresh token at the provider, checks the user again, and gives back a new session and the new refresh token.
+
+The hub stores nothing for the app. The provider decides how long a login lasts and can revoke it, as with the CLI. If the answer to a renewal is lost on the way, the provider may already have spent the old refresh token, and the app asks the user to log in again.
+
+Steps that need a passkey (such as the vault passkey or a sudo approval in authentik) do not run in the web view. The app asks `POST /cli/api/browser-step` for a link, valid for 60 seconds, and opens it in a browser tab. The link logs the tab in for 15 minutes and opens the page of the step. When the step ends, the tab goes back to the app. Only an admin can ask for such a link.
+
+For the phone app, the web login's provider must:
+
+- allow the scope `offline_access`;
+- allow the grant type "Refresh Token" as well as "Authorization Code".
+
+`claude-rc-launcher authentik setup` adds both to the web provider and to the CLI provider: the `offline_access` mapping, and the grant types "Authorization Code" and "Refresh Token" when the provider lacks them. It never removes a grant type. Run it again on an existing install to add them. The app does not work in `proxy-jwt` mode, and `GET /cli/config` answers `appLogin: true` in its `approver` part only when the hub can log the app in.
+
 ## Roles
 
 A person has one of three roles. The identity provider sets the role through one claim in the login token. The hub
@@ -136,7 +158,8 @@ on `/cli/api`, and a CLI token does not work on `/api`. `user_auth.allowed_users
 hub does not store any CLI session. The identity provider decides how long a token lives and can revoke a login.
 
 In Authentik, create an OAuth2/OpenID provider for the CLI. Set the client type to **Public**. Add a redirect
-URI in regular expression mode: `^http://127\.0\.0\.1:\d+/callback$`. Allow the scopes `openid`, `email`,
+URI in regular expression mode: `^http://127\.0\.0\.1:\d+/callback$`. The phone app does not use this provider
+(read [Phone app login](#phone-app-login)). Allow the scopes `openid`, `email`,
 `profile` and `offline_access`. Select the grant types "Authorization Code" and "Refresh Token" (a provider
 created through the API has none, and then every login fails with `invalid_request`). Select a signing key, because
 the hub accepts only RS256, ES256 and EdDSA. Keep the ID token lifetime short. This works the same in `oidc` and `proxy-jwt`
@@ -382,7 +405,7 @@ Use these steps with another setup, or when you do not want to run the script.
 1. Applications > Providers > Create > **OAuth2/OpenID Provider**.
 2. Client type: **Confidential**. Note the client ID and secret.
 3. Redirect URI (strict): `https://rc.example.com/auth/callback` (i.e. `public_url/auth/callback`).
-4. Scopes: `openid`, `email`, `profile`.
+4. Scopes: `openid`, `email`, `profile`, and `offline_access` if you use the phone app. Grant types: "Authorization Code", and also "Refresh Token" for the phone app.
 5. Create an **Application** using that provider; its slug gives the issuer URL
    `https://<authentik>/application/o/<slug>/` (use this as `user_auth.oidc.issuer`).
 6. **Bind the application to the intended users/groups** (Application > Policy / Group / User

@@ -10,6 +10,8 @@ import type { TargetState } from "../TargetStore";
 
 export const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 export const MAX_SECRET_CHARS = 4096;
+/** The longest id of an unlock slot. */
+export const MAX_SLOT_ID = 40;
 
 /** The key slot of a request: `main` when absent, else `main` or `provisioner`. */
 export function slotOf(value: unknown): KeySlot {

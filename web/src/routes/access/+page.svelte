@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AccessPage } from "#lib/features/access";
+  import { AccessPage, sudoLinkOf } from "#lib/features/access";
   import { sudoResult } from "#lib/features/sudo";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -13,6 +13,8 @@
   // `?grant=<id>`: a tap on the notification of an SSH request. The approval opens, then the link goes, so that a
   // reload does not open it again.
   const grantId = $derived(page.url.searchParams.get("grant") ?? undefined);
+  // `?sudo-request=<id>` or `?change=<id>`: Approve on the app's notification of a sudo request or a device change.
+  const sudoLink = $derived(sudoLinkOf(page.url.searchParams));
 </script>
 
 <AccessPage
@@ -21,4 +23,6 @@
   ondismisssudo={() => goto(resolve("/access"), { replaceState: true })}
   {grantId}
   ongrantread={() => goto(resolve("/access"), { replaceState: true })}
+  {sudoLink}
+  onsudolinkread={() => goto(resolve("/access"), { replaceState: true })}
 />

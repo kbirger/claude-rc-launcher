@@ -186,6 +186,69 @@ To add a part that reaches the machine, do these steps:
 If you move a Go file, also check `server/test/sudo/node/skill.test.ts` and `server/test/authentik/expressions.test.ts`.
 They read files of the helper by their paths.
 
+## Android app
+
+`app/` holds the Android approver app, a Kotlin Multiplatform project. The design is in
+`docs/superpowers/specs/2026-12-15-android-approver-app-design.md`.
+
+| Module       | What it holds                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| `shared`     | The screens (Compose Multiplatform), the logic, and the interfaces of the platform parts in `commonMain`. |
+| `androidApp` | The Android application: manifest, activity and network security config.                               |
+
+The platform parts (`DeviceKeys`, `SessionKey`, `PushChannel`, `LoginBrowser`, `SecureStore`) are interfaces in
+`commonMain`. The Android side implements them in `androidMain`, and iOS will add its own.
+
+The app logs in through the hub (`auth/HubLoginFlow.kt`, spec `2026-12-16-app-shell-design.md`): a Custom Tab opens
+`/auth/app/start`, and the hub sends it back to the app link `io.github.kbirger.clauderc:/login?ticket=...`, which
+`MainActivity` hands to `CustomTabLoginBrowser`. `auth/Session.kt` keeps the hub session and the refresh token, signs
+an `App-Proof` for each call with the session key (a Keystore key without a prompt, apart from the approval keys), and
+renews through `/auth/app/renew` one call at a time.
+
+After login the app is a shell around the hub's web UI (package `shell`). `HubShell` is one full-screen web view that
+loads only the hub's own pages; links to other sites open in the system browser. The web UI owns all navigation, and
+the app has no screens of its own apart from setup, the vault join and "log in again". The page reaches the app through
+the bridge object `ClaudeRcApp` (`WebViewCompat.addWebMessageListener`, given to the hub's origin only).
+`shell/BridgeProtocol.kt` holds the messages, and its web side is `web/src/lib/shared/appshell.ts`; change both
+together. `ShellBridge` checks the origin and the main frame again, and `AppShellActions` answers: it loads each request
+from the hub itself before it shows the approval prompt, and no answer holds a secret or a signature. The web view gets
+the hub session as its `session` cookie (`app/WebCookie.kt`) whenever the page asks for `webSession`.
+
+The app decodes the requests that it signs in `shared` (package `request`), and its tests run against the vectors of
+the Go helper in `elevate/internal/request/testdata/`. The `generateVectors` Gradle task turns those JSON files into
+Kotlin string constants for `commonTest`, so a change to a vector file is a change to the app's tests too. The device
+tickets that the app signs (package `sudo`) have the header and claims of `ticketFor` in
+`scripts/dev/sudo-device-sign.ts`, and `DeviceTicketTest` holds a ticket of that script as its golden value.
+
+The rest of the project needs only Bun, and `bun run test`, `typecheck` and `lint` do not touch `app/`. To build or
+test the app you need JDK 21 and the Android SDK (set `ANDROID_HOME`). Gradle comes from the wrapper:
+
+```sh
+cd app
+./gradlew check          # unit tests, ktlint, detekt (rules in app/detekt.yml) and Android Lint
+./gradlew assembleDebug  # androidApp/build/outputs/apk/debug/androidApp-debug.apk
+```
+
+Android Lint checks both modules, and any warning fails `check`. The reports are in
+`androidApp/build/reports/lint-results-debug.html` and `shared/build/reports/lint-results-androidMain.html`. Suppress a
+finding only where it is on purpose, with the reason next to it (`tools:ignore` in XML, `@SuppressLint` in Kotlin). The
+checks for newer dependency versions and for the newest target API are off, because they depend on the day's releases.
+
+The `Android app` workflow (`.github/workflows/app.yml`) runs both when `app/` or the Go request vectors change, and
+uploads the debug APK. CI signs it with one test key from the repository secrets `APP_DEBUG_KEYSTORE` (the PKCS12
+keystore in base64, key alias `clauderc-debug`) and `APP_DEBUG_KEYSTORE_PASSWORD`, so a new build installs over the last
+one and keeps the phone's keys. Keep that key out of the repository: anyone with it can sign an update that reads the
+app's data. Without the secrets, for example in a fork, each build gets a new debug key, and you must uninstall the old
+build first. From target API 35 the app draws edge to edge: keep screen content inside the safe drawing insets.
+
+The `Release` workflow also builds the release APK with `scripts/ci/build-apk.sh`, signs it with the app's release key,
+and publishes it as `claude-rc-app.apk`, inside `SHA256SUMS`. The key comes from the repository secrets
+`ANDROID_KEYSTORE` (the PKCS12 keystore in base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD`. Keep an offline copy of the keystore: a release signed with another key cannot update the app,
+and every user would have to uninstall it and set it up again. Without the secrets, the run prints a notice and the
+release has no app. A test build skips this step: use the debug APK of the `Android app` workflow instead. The version
+name is the release version, and the version code is `major * 1000000 + minor * 1000 + patch`.
+
 ## Run from a checkout
 
 To run on Linux or Windows without touching `/etc`, put your `config.toml` and its secret files in `.local-data/` (Git ignores it). Then run `bun run dev:local` (watch mode) or `bun run start:local`. Read [Configuration](configuration.md#run-from-a-checkout).
@@ -202,7 +265,7 @@ Start the `Release` workflow by hand. It runs only from the `main` branch.
    `gh workflow run release.yml -f dry_run=false`.
 
 The real run tests, builds the Linux server binaries, the command-line client, the Windows node binary and its
-installer zip, adds `SHA256SUMS`, creates the tag, and publishes the release with the notes. `install.ps1` is also
+installer zip, the signed Android APK, adds `SHA256SUMS`, creates the tag, and publishes the release with the notes. `install.ps1` is also
 published as a separate asset, because the one-line Windows install
 (`irm .../releases/latest/download/install.ps1 | iex`) downloads it by that name.
 

@@ -166,7 +166,7 @@ vectors keep them in step (decision 11).
    - A phone's refresh token gives the full role of its user on `/cli/api`, as the CLI's does. `docs/security.md` says
      so.
 
-8. **Push: UnifiedPush with the embedded FCM distributor, and no relay (to verify first).** FCM accepts standard Web
+8. **Push: UnifiedPush with the embedded FCM distributor, and no relay (verified by the spike of 2026-12-15).** FCM accepts standard Web
    Push (RFC 8030 and 8291) signed with a VAPID key, which is what the hub already sends. The UnifiedPush Android
    library registers the app with FCM under the hub's VAPID public key and returns a Web Push endpoint and keys. The app
    posts them to `/cli/api/push/subscribe`, and `PushService` treats the phone like a browser. The hub needs no Firebase
@@ -379,8 +379,8 @@ the push spike first, and the sudo screens once phase 3 has merged.
 
 ## Open questions
 
-- Only if the push spike shows it is needed: a Firebase project owned by the project, with its config in the release
-  secrets.
+- None. The push spike (`docs/superpowers/spikes/2026-12-15-unifiedpush-fcm.md`) showed that no Firebase project is
+  needed.
 
 ## Builder check (2026-12-15)
 

@@ -7,9 +7,14 @@ import type { HubClient } from "./hub";
 
 export type UnlockMethod = "prf" | "passphrase";
 
+/** `device` is the phone app. The CLI cannot unlock with it. */
+type SlotType = UnlockMethod | "device";
+
+const TYPE_NAME: Record<SlotType, string> = { prf: "passkey", passphrase: "passphrase", device: "phone app" };
+
 export interface SlotView {
   id: string;
-  type: UnlockMethod;
+  type: SlotType;
   name: string;
   addedAt: string;
   lastUsedAt?: string;
@@ -34,7 +39,7 @@ export function cliUnlockMethod(status: SshStatusView): UnlockMethod | undefined
   if (status.vaultVersion !== 2) return status.method;
   const slots = status.slots ?? [];
   if (slots.some((slot) => slot.type === "passphrase")) return "passphrase";
-  return slots.length > 0 ? "prf" : undefined;
+  return slots.some((slot) => slot.type === "prf") ? "prf" : undefined;
 }
 
 const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "never");
@@ -43,12 +48,7 @@ const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "never");
 export function slotsTable(slots: SlotView[]): string {
   return table([
     ["NAME", "TYPE", "ADDED", "LAST USED"],
-    ...slots.map((slot) => [
-      sanitizeLine(slot.name),
-      slot.type === "prf" ? "passkey" : "passphrase",
-      day(slot.addedAt),
-      day(slot.lastUsedAt),
-    ]),
+    ...slots.map((slot) => [sanitizeLine(slot.name), TYPE_NAME[slot.type], day(slot.addedAt), day(slot.lastUsedAt)]),
   ]);
 }
 

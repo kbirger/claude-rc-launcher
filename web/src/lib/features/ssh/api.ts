@@ -4,6 +4,8 @@ import { request } from "../../shared/http";
 // the recovery code of `setup`, which the caller must show once and drop.
 
 export type UnlockMethod = "prf" | "passphrase";
+/** The type of an unlock slot: what the web can unlock with, or `device`, the secret of the phone app. */
+export type UnlockSlotType = UnlockMethod | "device";
 export type SystemType = "linux" | "windows" | "synology" | "dropbear";
 export type TargetState = "draft" | "ready" | "disabled";
 export type GrantState = "pending" | "active" | "ended";
@@ -12,10 +14,10 @@ export type EndReason = "expired" | "revoked" | "denied" | "node-lost" | "target
 /** An unlock in a request body. `secret` is base64url text. `credentialId` names the passkey that gave the secret. */
 export type Unlock = { method: UnlockMethod; secret: string; credentialId?: string };
 
-/** An unlock slot of the vault: a passkey or the passphrase. Each one opens every key. */
+/** An unlock slot of the vault: a passkey, the passphrase or a phone app. Each one opens every key. */
 export type UnlockSlot = {
   id: string;
-  type: UnlockMethod;
+  type: UnlockSlotType;
   name: string;
   credentialId?: string;
   addedAt: string;
@@ -23,9 +25,13 @@ export type UnlockSlot = {
 };
 /** What a client needs to make an unlock. `legacyKeys`: the keys of a hub that has not moved to the vault yet. */
 export type UnlockInfo = {
-  slots: { id: string; type: UnlockMethod; credentialId?: string; salt: string }[];
+  slots: { id: string; type: UnlockSlotType; credentialId?: string; salt: string }[];
   legacyKeys: { key: string; salt: string }[];
+  /** The phones that wait for the owner to confirm them. An older hub has none. */
+  pendingPhones?: PendingPhone[];
 };
+/** A phone app that asked to join the vault. The owner compares the code with the phone, then confirms. */
+export type PendingPhone = { id: string; name: string; code: string; expiresAt: string };
 /** A new slot as the finishing call sends it: the id from `beginSlot`, the secret, and the passkey. */
 export type NewSlot = { id: string; secret: string; credentialId?: string };
 /** How a move to the vault proves the old keys: the recovery code, the passphrase, or the passkey secret of each key. */
@@ -141,6 +147,11 @@ export const beginSlot = (type: UnlockMethod, name: string) =>
 /** Adds a slot. The unlock comes from an existing slot. */
 export const addSlot = (body: NewSlot & { unlock: Unlock }) =>
   request<{ slot: UnlockSlot; slots: UnlockSlot[] }>("POST", `${BASE}/unlock/slots`, body);
+/** Makes a waiting phone an unlock slot. The unlock comes from an existing slot. */
+export const confirmPhone = (id: string, unlock: Unlock) =>
+  request<{ slot: UnlockSlot; slots: UnlockSlot[] }>("POST", `${BASE}/unlock/slots/${encodeURIComponent(id)}/confirm`, {
+    unlock,
+  });
 /** Removes a slot. The unlock comes from another slot. The last slot cannot go. */
 export const removeSlot = (id: string, unlock: Unlock) =>
   request<{ slots: UnlockSlot[] }>("DELETE", `${BASE}/unlock/slots/${encodeURIComponent(id)}`, { unlock });

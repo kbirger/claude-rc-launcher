@@ -1,4 +1,4 @@
-import { getProvision, getStatus, getTarget, listGrants, listTargets } from "./api";
+import { getProvision, getStatus, getTarget, getUnlockInfo, listGrants, listTargets } from "./api";
 
 export const SSH_STALE_MS = 5000;
 export const SSH_KEY = ["ssh"] as const;
@@ -20,6 +20,17 @@ export const targetsQuery = () => ({
 export const grantsQuery = () => ({
   queryKey: [...SSH_KEY, "grants"] as readonly string[],
   queryFn: listGrants,
+  ...live,
+});
+
+/** How often the unlock methods card looks for a phone that waits: the phone waits 10 minutes at most. */
+export const PHONE_POLL_MS = 5000;
+
+// The phones that wait for a confirm, from the admin route of the salts. Polled while the unlock methods card is open.
+export const pendingPhonesQuery = () => ({
+  queryKey: [...SSH_KEY, "unlock"] as readonly string[],
+  queryFn: async () => (await getUnlockInfo()).pendingPhones ?? [],
+  refetchInterval: PHONE_POLL_MS,
   ...live,
 });
 

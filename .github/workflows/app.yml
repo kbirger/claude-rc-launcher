@@ -1,0 +1,59 @@
+name: Android app
+
+# Builds and checks the Android approver app in app/: unit tests, ktlint and detekt (`./gradlew check`), then the
+# debug APK. It runs when the app, the Go request vectors that its decoder is tested against, or the test signer script
+# that its device tickets match change. The rest of the project needs only Bun and does not run this.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "elevate/internal/request/testdata/**"
+      - "scripts/dev/sudo-device-sign.ts"
+      - ".github/workflows/app.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "elevate/internal/request/testdata/**"
+      - "scripts/dev/sudo-device-sign.ts"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The ubuntu runner has the Android SDK (ANDROID_HOME), and the Android Gradle plugin adds the packages it needs.
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Check
+        run: ./gradlew --no-daemon check
+      # Test builds are signed with one key from the repository's secrets, so a new build installs over the last one
+      # and keeps the phone's keys. Without the secrets (a fork), Gradle signs with a new debug key.
+      - name: Debug APK
+        env:
+          APP_DEBUG_KEYSTORE: ${{ secrets.APP_DEBUG_KEYSTORE }}
+          APP_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.APP_DEBUG_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$APP_DEBUG_KEYSTORE" ]; then
+            printf '%s' "$APP_DEBUG_KEYSTORE" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+            export APP_DEBUG_KEYSTORE_FILE="$RUNNER_TEMP/debug.keystore"
+          fi
+          ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-debug-apk
+          path: app/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+          if-no-files-found: error

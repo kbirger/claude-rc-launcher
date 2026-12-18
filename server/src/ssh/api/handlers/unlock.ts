@@ -2,7 +2,7 @@ import type { Handler } from "hono";
 import { HttpError } from "../../../shared/HttpError";
 import { readObject } from "../../../shared/requests";
 import { recoveryCode } from "../hubrequests";
-import { parseNewSlot, parseSeedProof, parseSlotBegin } from "../unlockrequests";
+import { parseNewSlot, parseSeedProof, parseSlotBegin, phoneName } from "../unlockrequests";
 import type { SshHubVariables } from "./hub";
 
 // The handlers of the unlock slots: the setup, the slots, the rotation, the recovery and the move from `keys.json`.
@@ -10,8 +10,28 @@ import type { SshHubVariables } from "./hub";
 
 type Route = Handler<{ Variables: SshHubVariables }>;
 
-/** `GET /unlock`: the salt of each slot, or of each key of `keys.json`, for a client that makes an unlock. */
-export const unlockInfo: Route = (context) => context.json(context.var.sshKeys.unlockInfo());
+/**
+ * `GET /unlock`: the salt of each slot, or of each key of `keys.json`, for a client that makes an unlock, and the phones
+ * that wait for a confirm.
+ */
+export const unlockInfo: Route = (context) => context.json(context.var.sshUnlockSlots.unlockInfo());
+
+/** `POST /unlock/slots/pending`: a phone asks to join the vault. The answer is its slot id and the code to compare. */
+export const pendPhone: Route = async (context) => {
+  const body = await readObject(context);
+  const name = phoneName(body);
+  const secret = context.var.sshUnlock.secret(context, body.secret, "secret");
+  return context.json(context.var.sshUnlockSlots.pendPhone(name, secret, context.var.sshUser(context)));
+};
+
+/** `POST /unlock/slots/:id/confirm`: the owner confirms a waiting phone with an existing slot. */
+export const confirmPhone: Route = async (context) => {
+  const body = await readObject(context);
+  const unlock = context.var.sshUnlock.parse(context, body.unlock);
+  const id = context.req.param("id") ?? "";
+  const made = await context.var.sshUnlockSlots.confirmPhone(id, unlock, context.var.sshUser(context));
+  return context.json({ slot: made, slots: context.var.sshKeys.slots() });
+};
 
 /** `POST /unlock/slots/begin`: the id and the salt of a new slot. It works before the setup too. */
 export const beginSlot: Route = async (context) => {

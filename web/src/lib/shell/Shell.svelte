@@ -24,6 +24,8 @@
   import { startInstanceMutation, type StartArgs } from "../features/instances";
   import { NewDialog, startErrorAction } from "../features/new-instance";
   import PushRepairBanner from "../features/push/PushRepairBanner.svelte";
+  import { inAppShell } from "../shared/appshell";
+  import StepReturnBar from "./StepReturnBar.svelte";
   import { createStartFlow } from "../startflow.svelte";
   import ActionIcon from "../shared/ui/ActionIcon.svelte";
   import BottomNav from "./BottomNav.svelte";
@@ -62,6 +64,9 @@
 
   const client = useQueryClient();
   const meQ = createQuery(meQuery);
+  // Inside the Android app shell the app owns the login and the notifications.
+  const inApp = inAppShell();
+  const logoutUrl = $derived(inApp ? undefined : logoutUrlOf(meQ.data));
   const hostsQ = createQuery(hostsQuery);
   const latestQ = createQuery(latestQuery);
   const updatesQ = createQuery(updatesQuery);
@@ -184,8 +189,9 @@
       return meQ.data ? (meQ.data.role ?? "read") : "";
     },
     get logoutUrl() {
-      return logoutUrlOf(meQ.data);
+      return logoutUrl;
     },
+    inApp,
     // While the user loads, the role is unknown and every control shows. The hub still refuses what the role cannot do.
     can: (need) => can(meQ.data?.role, need, meQ.data !== undefined),
     nodes: {
@@ -250,7 +256,6 @@
           <span class="hidden truncate min-[481px]:inline">{meQ.data?.name ?? ""}</span>
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end" class="w-auto min-w-40">
-          {@const logoutUrl = logoutUrlOf(meQ.data)}
           {#if meQ.data?.name}
             <DropdownMenu.Label class="font-normal">
               {meQ.data.name}{#if meQ.data.role}<span class="ml-1.5 text-muted-foreground">· {meQ.data.role}</span>{/if}
@@ -283,7 +288,10 @@
         <!-- The Updates page shows the whole panel itself. Only an admin can act on an update, so everyone else gets the small
        indicators (the arrow in the host picker, the node list) and no banner. -->
         <!-- Only once the user is known: the push routes need an admin. -->
-        <PushRepairBanner admin={meQ.data !== undefined && can(meQ.data.role, "admin")} />
+        <StepReturnBar />
+        {#if !inApp}
+          <PushRepairBanner admin={meQ.data !== undefined && can(meQ.data.role, "admin")} />
+        {/if}
         {#if page.url.pathname !== "/updates" && can(meQ.data?.role, "admin", meQ.data !== undefined)}
           <UpdateBanner {hosts} updates={updatesQ.data ?? []} latestError={latestQ.isError} />
         {/if}

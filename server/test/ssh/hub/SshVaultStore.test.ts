@@ -297,3 +297,133 @@ describe("unlock slots", () => {
     expect((await failure(store.check(passphrase("wrong passphrase!")))).code).toBe("wrong-unlock");
   });
 });
+
+describe("slots of a type that this release does not know", () => {
+  const future = {
+    id: "sfuture",
+    type: "future",
+    name: "Phone",
+    salt: "AAAA",
+    wrapped: { iv: "a", ct: "b" },
+    extra: 1,
+  };
+
+  /** Writes the slot list of the file as a later release could. */
+  async function withSlots(slots: (slots: unknown[]) => unknown[]): Promise<void> {
+    const parsed = JSON.parse(await readFile(file, "utf8")) as { slots: unknown[] };
+    parsed.slots = slots(parsed.slots);
+    await writeFile(file, JSON.stringify(parsed));
+  }
+
+  test("a slot of an unknown type is kept unchanged across a write, and listed apart", async () => {
+    const store = await ready();
+    await store.create("web");
+    await withSlots((slots) => [...slots, future]);
+
+    const reread = newStore();
+    expect(reread.slots().map((slot) => slot.id)).toHaveLength(1);
+    expect(reread.otherSlots()).toEqual([{ id: "sfuture", name: "Phone" }]);
+    await reread.create("db");
+    await signs(reread, "web", passkey(7));
+
+    const saved = JSON.parse(await readFile(file, "utf8")) as { slots: unknown[] };
+    expect(saved.slots).toContainEqual(future);
+  });
+
+  test("a vault with only unknown slots is set up, and setup refuses to overwrite it", async () => {
+    const store = await ready();
+    await store.create("web");
+    await withSlots(() => [future]);
+
+    const reread = newStore();
+    expect(reread.isSetUp()).toBe(true);
+    const { id } = reread.beginSlot("prf", "Pixel");
+    const refused = reread.setup({ slot: { id, ...secretOf(passkey(8)) }, recoveryPublicKey: recovery.publicKey });
+    expect((await failure(refused)).code).toBe("already-set-up");
+    expect((await failure(reread.open("web", passkey(7)))).code).toBe("no-slot");
+  });
+
+  test("unknown slots count toward the limit, can be removed, and go with a rotation or a recovery", async () => {
+    await ready();
+    await withSlots((slots) => [
+      ...slots,
+      ...Array.from({ length: 9 }, (_unused, index) => ({ ...future, id: `sf${index}` })),
+    ]);
+    const reread = newStore();
+    expect((await failure(addSlot(reread, passphrase("a long passphrase"), passkey(7)))).message).toBe(
+      "too many unlock slots",
+    );
+
+    await reread.removeSlot("sf0", passkey(7));
+    expect(reread.otherSlots()).toHaveLength(8);
+    await reread.rotate(passkey(7));
+    expect(reread.otherSlots()).toEqual([]);
+
+    await withSlots((slots) => [...slots, future]);
+    const again = newStore();
+    const { id } = again.beginSlot("prf", "New");
+    await again.recover({ code: recovery.code, slot: { id, ...secretOf(passkey(9)) } });
+    expect(again.otherSlots()).toEqual([]);
+  });
+});
+
+describe("device slots", () => {
+  const deviceSecret = (fill: number, length = 32) => new Uint8Array(length).fill(fill);
+
+  /** Adds the device slot "Phone" with the secret of `fill`, opened with the passkey `cred7`, and gives its unlock. */
+  async function addDevice(store: SshVaultStore, fill = 9) {
+    const { id } = store.beginSlot("device", "Phone");
+    const made = await store.addSlot({ slot: { id, secret: deviceSecret(fill) }, unlock: passkey(7) });
+    return { method: "device", secret: deviceSecret(fill), slotId: made.id } satisfies UnlockSecret;
+  }
+
+  test("a device slot opens the vault by its slot id, after a read of the file too", async () => {
+    const store = await ready();
+    const { publicLine } = await store.create("web");
+    const device = await addDevice(store);
+    expect(verifies(publicLine, await signs(store, "web", device))).toBe(true);
+
+    const reread = newStore();
+    expect(reread.slots().find((slot) => slot.id === device.slotId)).toEqual({
+      id: device.slotId,
+      type: "device",
+      name: "Phone",
+      addedAt: "2026-12-14T10:00:00.000Z",
+      lastUsedAt: "2026-12-14T10:00:00.000Z",
+    });
+    expect(reread.otherSlots()).toEqual([]);
+    expect(verifies(publicLine, await signs(reread, "web", device))).toBe(true);
+  });
+
+  test("a device secret of 31 or 33 bytes is refused, and so is a credential id", async () => {
+    const store = await ready();
+
+    for (const length of [31, 33]) {
+      const { id } = store.beginSlot("device", "Phone");
+      const refused = store.addSlot({ slot: { id, secret: deviceSecret(9, length) }, unlock: passkey(7) });
+      expect((await failure(refused)).code).toBe("slot-refused");
+    }
+
+    const { id } = store.beginSlot("device", "Phone");
+    const withCredential = store.addSlot({
+      slot: { id, secret: deviceSecret(9), credentialId: "cred9" },
+      unlock: passkey(7),
+    });
+    expect((await failure(withCredential)).code).toBe("slot-refused");
+    expect(store.slots()).toHaveLength(1);
+  });
+
+  test("an unlock opens a device slot only with the device method, its slot id and its secret", async () => {
+    const store = await ready();
+    await store.create("web");
+    const device = await addDevice(store);
+    const passkeySlot = store.slots().find((slot) => slot.type === "prf")?.id;
+
+    const asPasskey = { method: "prf", secret: device.secret, credentialId: device.slotId } satisfies UnlockSecret;
+    expect((await failure(store.open("web", asPasskey))).code).toBe("no-slot");
+    const atPasskeySlot = { ...device, secret: passkey(7).secret, slotId: passkeySlot };
+    expect((await failure(store.open("web", atPasskeySlot))).code).toBe("no-slot");
+    expect((await failure(store.open("web", { ...device, slotId: undefined }))).code).toBe("no-slot");
+    expect((await failure(store.open("web", { ...device, secret: deviceSecret(8) }))).code).toBe("wrong-unlock");
+  });
+});

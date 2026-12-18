@@ -32,7 +32,7 @@ All cards in a row have the same height, and the buttons of each card are on its
 
 The bar at the bottom has three buttons: Sessions, the Menu button in the middle, and Instances. The menu opens a sheet with these entries: Sessions, Instances, Nodes, Updates, Access requests (for an admin only), the Settings group, a link to the GitHub repository, and Log out with your name.
 
-Settings opens and closes a group with three entries: Appearance, Notifications and SSH access. Only an admin sees Notifications and SSH access. The group is open when one of its pages shows. In the sidebar that is collapsed to icons, Settings opens Appearance.
+Settings opens and closes a group with four entries: Appearance, Notifications, SSH access and Phone app. Only an admin sees Notifications, SSH access and Phone app. The group is open when one of its pages shows. In the sidebar that is collapsed to icons, Settings opens Appearance.
 
 <img src="images/screens/menu.png" alt="The menu sheet" width="300">
 
@@ -515,7 +515,7 @@ An admin first sees the card Sudo requests, only while a sudo request waits. Eac
 
 A request of a node that accepts only devices shows "Approve on your phone" in place of Open. Approve it on the device. Read [Signers](sudo-approval.md#signers).
 
-While a device change waits, the card Sudo devices shows it, below the card Sudo requests. Each change has the heading Device change, the device name, the admin who started it and the nodes. An add shows the short fingerprint in large type and the warning "This lets the device approve every sudo command on these nodes". Compare the fingerprint with the phone. A removal says to also remove a lost phone on each node by hand if the hub can be compromised. Open goes to the authentik page, and only shows when the hub has authentik. Without authentik, the change shows "Approve on your phone". Deny ends the change. Read [Device changes](sudo-approval.md#device-changes).
+While a device change waits, the card Sudo devices shows it, below the card Sudo requests. Each change has the heading Device change, the device name, the admin who started it and the nodes. An add shows the short fingerprint in large type and the warning "This lets the device approve every sudo command on these nodes". Compare the fingerprint with the phone. A removal says to also remove a lost phone on each node by hand if the hub can be compromised. Open goes to the authentik page, and only shows when a node of the change reports authentik. Otherwise the change shows "Approve on a phone that already approves sudo". Deny ends the change. Read [Device changes](sudo-approval.md#device-changes).
 
 Below the card, under SSH requests, each SSH request shows the target, the node, the instance and the time. A pending request has Approve and Deny buttons. An active grant has a Revoke button. While the page is open, the SSH requests refresh every 5 seconds. The Sudo requests card refreshes every 5 seconds while it shows a request. If SSH access is not set up, the page shows a button that opens the setup.
 
@@ -532,7 +532,7 @@ Below them are sections that open and close: Targets, Nodes, and on the vault Un
 - Targets. Each target shows its state: `draft`, `ready` or `disabled`. The buttons are Continue setup, Disable, Enable, Edit nodes and Retire. Edit nodes needs the `admin` role. It lists the nodes with access turned on. After you press Save, an external target without a provisioner shows the new key line with a Copy button. Install it in place of the old line. A `dropbear` target is an exception: its line has no address limit, so the page says that the line stays the same. A managed target gets the new line from the hub. A target with a provisioner waits for your approval. Read [Provisioner key and maintenance](#provisioner-key-and-maintenance). A retire deletes the target. A notice then tells what happened to the key line on the machine.
   - Add target. This opens a wizard with these steps: the form, the key, the host key, the install and the test. The key step needs no unlock. The form has an optional Key file field for a managed target of the type `linux` or `synology`. For `linux`, an empty field gives `authorized_keys.claude-rc`. Type `authorized_keys` to use the main file. For `synology`, an empty field gives `authorized_keys`. On the Test step, the wizard can show a note about the sshd check. Read [SSH delegation](ssh-delegation.md#keys-that-a-job-overwrites).
 - Nodes. A switch turns SSH access on for a node. Enter the source address that targets see when the node connects.
-- Unlock methods. Each passkey and the passphrase has a row with its name, the day it was added and the day it was last used. A passkey row has Check my passkey. Add passkey registers a passkey on this device, asks for a test tap if needed, and then asks you to confirm with a method that you have. Add passphrase asks for the passphrase twice and one passkey tap. Remove asks for an unlock with another method. The last method has no Remove. Read [Unlock methods](ssh-delegation.md#unlock-methods).
+- Unlock methods. Each passkey and the passphrase has a row with its name, the day it was added and the day it was last used. A passkey row has Check my passkey. Add passkey registers a passkey on this device, asks for a test tap if needed, and then asks you to confirm with a method that you have. Add passphrase asks for the passphrase twice and one passkey tap. Remove asks for an unlock with another method. The last method has no Remove, and neither has the last passkey or passphrase while a phone app is left. A phone app has a row too. A phone that asks to join shows with its name, its code and a Confirm button: check that the phone shows the same code, then confirm with a method that you have. The list looks for waiting phones every 5 seconds. Read [Unlock methods](ssh-delegation.md#unlock-methods).
 A link to a target, for example from the command line, opens Targets. On a hub from before the vault, a recovery that an older build started can leave targets that wait for a re-lock. A banner then names how many. Its button opens the recovery flow, which moves every key to the vault.
 
 Approve opens a sheet. The sheet shows the node, the instance, the target, the account and a warning about the power of the account. The instance name is a claim of the session. Set the minutes, from 1 to 480, and unlock. The sheet asks for a passkey first, and the browser offers every passkey of the vault. If the vault has a passphrase too, Use the passphrase switches to it.
@@ -582,11 +582,27 @@ Each device has a card with its name and its short fingerprint: the first 16 hex
 - `missing`: the node reported its list, and the device is not in it.
 - `unknown`: the hub has no list from the node and no change of the device for it.
 
-The page has no Add form. Adding a phone from the Android app comes with an app update that is not out yet. Today you add a device by pinning its key at node setup (`--sudo-device-key` or `--device-key` with a key file). For tests, you can use the dev signer script (`scripts/dev/sudo-device-sign.ts add`). The script sends the key to the hub with `POST /api/sudo/devices`, and the change then waits for approval. The page shows a hint about this above the device list, also when the list is empty. Read [Add or remove a device](sudo-approval.md#add-or-remove-a-device).
+The page has no Add form. You add a phone from the Android app: open the Claude RC app on the phone, and on its This phone page press "Approve sudo with this phone". The app makes the key on the phone and sends it to the hub with `POST /api/sudo/devices`. The change then waits for approval. The page shows this hint above the device list, also when the list is empty. Other signers, such as the dev signer script, use the same route. Read [Add or remove a device](sudo-approval.md#add-or-remove-a-device).
 
 Remove on a card asks for a confirmation. The question says to also remove a lost phone on each node by hand if the hub can be compromised, because a compromised hub can hold a removal back. Read [A lost phone](sudo-approval.md#a-lost-phone).
 
 A change needs an approval. While one waits, the page says so and links to Access requests. The page refreshes every 5 seconds while a change waits or is not delivered to every node.
+
+## Phone app
+
+Open Phone app from Settings in the menu. The page links the latest release, where the Android app is published, and shows the address of the hub as a QR code for the app to scan. The app logs in through the hub, with the web login's client, so the identity provider needs no redirect for it. Read [Phone app login](authentication.md#phone-app-login). After the login, confirm the phone under SSH access, Unlock methods.
+
+### Inside the phone app
+
+The Android app shows this web UI in a full-screen web view. The web UI finds the app by a bridge object that the app gives only to the hub's own pages, never by the user agent. With no bridge it works exactly as in a browser. Inside the app:
+
+- The Phone app page is This phone: whether the phone approves SSH requests, where its key lives, its notifications switch, Join, Leave, and Log out of the app. The account menu has no Log out.
+- Access requests shows Approve with this phone on a pending SSH request when the phone has joined the vault. The app loads the request itself, shows its own prompt, and signs after the screen lock. Other way opens the usual approval sheet. A notification link goes straight to the phone's prompt. Approve on the app's notification of a sudo request or a device change does the same (`/access?sudo-request=<id>` or `?change=<id>`): the phone's own prompt when it is a sudo device, otherwise authentik's page in a Chrome tab.
+- This phone also adds the phone as a sudo device: "Approve sudo with this phone", then one more step. When a node has authentik, Approve with authentik opens the authentik page of the add in a Chrome tab and comes back to the app. Otherwise another phone that approves sudo approves the add on Access requests.
+- On Access requests, a sudo request or a device change that the phone cannot sign shows Approve with authentik in place of Open: the authentik page opens in a Chrome tab, logged in for that step, and the tab goes back to the app when it ends. The add of this phone itself says so and has no Approve with this phone.
+- Notifications points to This phone, because the app does not use web push.
+- Passkeys do not work in the web view. SSH access shows Open in Chrome, which opens the same page in a Chrome tab, logged in for 15 minutes. That tab shows a bar with Back to the app. The passphrase still works inside the app.
+- When a call gets 401, the web UI asks the app for a fresh session and tries the call once more. The event streams reopen after each fresh session.
 
 ## Notifications
 

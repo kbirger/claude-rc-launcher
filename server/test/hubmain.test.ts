@@ -170,7 +170,9 @@ describe("startHub: what it writes to the console", () => {
   test("the cli login line shows when cli_auth is set", async () => {
     const cliAuth = { issuer: "https://idp", clientId: "cli", jwksUrl: "https://idp/jwks" };
     expect((await start(hubConfig({ cliAuth }))).output.log).toContain("cli login: enabled");
-    expect((await start(hubConfig())).output.log).not.toContain("cli login: enabled");
+    const withoutCli = (await start(hubConfig())).output.log;
+    expect(withoutCli).not.toContain("cli login: enabled");
+    expect(withoutCli).toContain("app login: enabled");
   });
 
   test("the host line lists each host with its URL, and is left out without hosts", async () => {

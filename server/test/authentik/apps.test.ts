@@ -35,19 +35,25 @@ describe("ensureApplications", () => {
     expect(web.client_type).toBe("confidential");
     expect(web.redirect_uris).toEqual([{ matching_mode: "strict", url: "https://rc.example.com/auth/callback" }]);
   });
+  test("the web provider allows offline_access, for the phone app's login through the hub", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(post(harness, "/api/v3/providers/oauth2/", 0).property_mappings).toContain("managed-offline_access");
+  });
   test("creates the CLI provider as public with a loopback pattern and offline_access", async () => {
     const harness = empty();
     await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
     const cli = post(harness, "/api/v3/providers/oauth2/", 1);
     expect(cli.client_type).toBe("public");
-    const [entry] = cli.redirect_uris as { matching_mode: string; url: string }[];
+    const [entry, ...rest] = cli.redirect_uris as { matching_mode: string; url: string }[];
     expect(entry.matching_mode).toBe("regex");
+    // The phone app logs in through the hub now, so the CLI provider has the loopback redirect only.
+    expect(rest).toEqual([]);
     const re = new RegExp(entry.url);
     expect(re.test("http://127.0.0.1:41234/callback")).toBe(true);
     expect(re.test("http://evil.example/callback")).toBe(false);
     expect(re.test("http://127.0.0.1:41234/callback/../x")).toBe(false);
     expect(cli.property_mappings).toContain("managed-offline_access");
-    expect(post(harness, "/api/v3/providers/oauth2/", 0).property_mappings).not.toContain("managed-offline_access");
   });
   test("both providers use the signing key, the flows, the default scope mappings and the role mapping", async () => {
     const harness = empty();
@@ -182,8 +188,37 @@ describe("ensureApplications", () => {
       "managed-openid",
       "managed-email",
       "managed-profile",
+      "managed-offline_access",
       "map-1",
     ]);
+  });
+  test("both new providers allow the code grant and the refresh token", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+
+    for (const entry of [0, 1]) {
+      expect(post(harness, "/api/v3/providers/oauth2/", entry).grant_types).toEqual([
+        "authorization_code",
+        "refresh_token",
+      ]);
+    }
+  });
+  test("an existing provider without the refresh token grant gets it added and keeps its own grants", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    harness.providers[0].grant_types = ["authorization_code", "device_code"];
+    const { ctx } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(ctx.changes()).toBe(1);
+    expect(harness.providers[0].grant_types).toEqual(["authorization_code", "device_code", "refresh_token"]);
+  });
+  test("an authentik without grant types on its providers gets no grant write", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    Reflect.deleteProperty(harness.providers[0], "grant_types");
+    const { ctx } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(ctx.changes()).toBe(0);
   });
   test("an existing provider with a changed authorization flow or invalidation flow is set back", async () => {
     const harness = empty();

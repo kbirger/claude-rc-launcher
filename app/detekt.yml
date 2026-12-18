@@ -1,0 +1,29 @@
+# Rules on top of detekt's defaults, in the spirit of the repo's CLAUDE.md: names that say what they hold (two
+# characters or more), small functions with low complexity, and no warning that is let through.
+config:
+  validation: true
+  warningsAsErrors: true
+
+complexity:
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 7
+  LongMethod:
+    active: true
+    threshold: 40
+  LongParameterList:
+    active: true
+    functionThreshold: 4
+    constructorThreshold: 6
+    ignoreAnnotated: ["Composable"]
+
+naming:
+  VariableMinLength:
+    active: true
+    minimumVariableNameLength: 2
+  FunctionMinLength:
+    active: true
+    minimumFunctionNameLength: 2
+  FunctionNaming:
+    active: true
+    ignoreAnnotated: ["Composable"]

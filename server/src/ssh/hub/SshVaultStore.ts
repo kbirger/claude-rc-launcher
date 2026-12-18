@@ -24,7 +24,7 @@ import type { Sealed } from "./wrap";
 
 // The vault store of SSH delegation (`<state_dir>/ssh/vault.json`, mode 600). The hub has one X25519 vault key pair.
 // Each target key (main and provisioner) is sealed to the vault public key, so a new key needs no unlock. Each unlock
-// slot (a passkey with PRF, or the one passphrase) holds its own copy of the vault private key, sealed under the wrap
+// slot (a passkey with PRF, the one passphrase, or a phone app's device secret) holds its own copy of the vault private key, sealed under the wrap
 // key of the slot's secret and the slot's own salt. The recovery code opens one more copy. The open vault private key
 // lives only inside one call and is zeroed before the call returns. The design is in
 // `docs/superpowers/specs/2026-12-12-multiple-ssh-unlocks-design.md`.
@@ -43,7 +43,11 @@ const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64ur
 const unb64 = (text: string): Buffer => Buffer.from(text, "base64url");
 const slotAad = (id: string): string => `vault:${id}`;
 
-export type UnlockSlotType = "prf" | "passphrase";
+/** `device` is a phone app that holds a random 32 byte secret in its key store. */
+export type UnlockSlotType = "prf" | "passphrase" | "device";
+
+/** The length of the secret of a `device` slot. */
+export const DEVICE_SECRET_LEN = 32;
 
 /** One unlock slot of the file. */
 export interface UnlockSlot {
@@ -71,6 +75,18 @@ export interface NewSlot {
   credentialId?: string;
 }
 
+/**
+ * A slot of a type that this release does not know, such as one that a later release wrote. It is never opened. It is
+ * written back as it was read, so that a downgrade keeps it, and it counts toward the slot limit.
+ */
+type OtherSlot = Record<string, unknown> & { id: string };
+
+/** An unknown slot as the status shows it. */
+export interface OtherSlotInfo {
+  id: string;
+  name: string;
+}
+
 interface PendingSlot {
   type: UnlockSlotType;
   name: string;
@@ -91,6 +107,8 @@ interface State {
   vaultRecovery?: string;
   recoveryPublicKey?: string;
   slots: UnlockSlot[];
+  /** The slots of unknown types, written back unchanged after the known ones. */
+  others: OtherSlot[];
   keys: Map<string, VaultKeyRecord>;
 }
 
@@ -102,7 +120,7 @@ interface OpenVault {
 }
 
 function emptyState(): State {
-  return { slots: [], keys: new Map() };
+  return { slots: [], others: [], keys: new Map() };
 }
 
 function isSealed(value: unknown): value is Sealed {
@@ -111,7 +129,8 @@ function isSealed(value: unknown): value is Sealed {
 
 function hasSlotFields(value: Record<string, unknown>): boolean {
   const { id, type, name, salt, wrapped, addedAt } = value;
-  const typed = type === "passphrase" || (type === "prf" && typeof value.credentialId === "string");
+  const typed =
+    type === "passphrase" || type === "device" || (type === "prf" && typeof value.credentialId === "string");
   return typed && [id, name, salt, addedAt].every((field) => typeof field === "string") && isSealed(wrapped);
 }
 
@@ -132,6 +151,14 @@ function readSlot(value: unknown): UnlockSlot | undefined {
   };
 }
 
+const KNOWN_TYPES: readonly unknown[] = ["prf", "passphrase", "device"] satisfies UnlockSlotType[];
+
+/** A slot whose type is text that this release does not know. A damaged slot of a known type is dropped instead. */
+function readOther(value: unknown): OtherSlot | undefined {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.type !== "string") return undefined;
+  return KNOWN_TYPES.includes(value.type) ? undefined : (value as OtherSlot);
+}
+
 function readKeys(raw: unknown): Map<string, VaultKeyRecord> {
   const keys = new Map<string, VaultKeyRecord>();
   if (!isRecord(raw)) return keys;
@@ -147,28 +174,45 @@ function readKeys(raw: unknown): Map<string, VaultKeyRecord> {
 
 function parse(parsed: Record<string, unknown>): State {
   const { vaultPublicKey, vaultRecovery, recoveryPublicKey } = parsed;
-  const slots = Array.isArray(parsed.slots) ? parsed.slots.map(readSlot).filter((slot) => slot !== undefined) : [];
+  const raw: unknown[] = Array.isArray(parsed.slots) ? parsed.slots : [];
+  const slots = raw.map(readSlot).filter((slot) => slot !== undefined);
+  const others = raw.map(readOther).filter((slot) => slot !== undefined);
+  // A vault whose slots are all of unknown types is still set up, so that `setup` never overwrites its keys.
   const ready =
     typeof vaultPublicKey === "string" &&
     typeof vaultRecovery === "string" &&
     typeof recoveryPublicKey === "string" &&
-    slots.length > 0;
+    slots.length + others.length > 0;
   if (!ready) return emptyState();
-  return { vaultPublicKey, vaultRecovery, recoveryPublicKey, slots, keys: readKeys(parsed.keys) };
+  return { vaultPublicKey, vaultRecovery, recoveryPublicKey, slots, others, keys: readKeys(parsed.keys) };
 }
 
-/** The slot that an unlock names: the passphrase slot, or the passkey slot of the credential. */
-function findSlot(slots: UnlockSlot[], unlock: UnlockSecret): UnlockSlot {
+/** The passkey slot of the credential. An old client sends no credential id: with one passkey slot, that slot is meant. */
+function findPasskey(slots: UnlockSlot[], credentialId: string | undefined): UnlockSlot | undefined {
   const passkeys = slots.filter((slot) => slot.type === "prf");
+  if (credentialId === undefined && passkeys.length === 1) return passkeys[0];
+  return passkeys.find((slot) => slot.credentialId === credentialId);
+}
+
+/** The slot that an unlock names: the passphrase slot, the device slot of the id, or the passkey slot of the credential. */
+function findSlot(slots: UnlockSlot[], unlock: UnlockSecret): UnlockSlot {
   const found =
     unlock.method === "passphrase"
       ? slots.find((slot) => slot.type === "passphrase")
-      : // An old client sends no credential id. With one passkey slot, that slot is meant.
-        unlock.credentialId === undefined && passkeys.length === 1
-        ? passkeys[0]
-        : passkeys.find((slot) => slot.credentialId === unlock.credentialId);
+      : unlock.method === "device"
+        ? slots.find((slot) => slot.type === "device" && slot.id === unlock.slotId)
+        : findPasskey(slots, unlock.credentialId);
   if (!found) throw new KeyError("no-slot", "no unlock slot matches this unlock");
   return found;
+}
+
+/** A passkey needs its credential id, the other types have none, and a device secret has exactly 32 bytes. */
+function checkSlotInput(type: UnlockSlotType, input: NewSlot): void {
+  if (type === "prf" && !input.credentialId) throw new KeyError("slot-refused", "a passkey needs a credential id");
+  if (type !== "prf" && input.credentialId !== undefined)
+    throw new KeyError("slot-refused", "only a passkey has a credential id");
+  if (type === "device" && input.secret.length !== DEVICE_SECRET_LEN)
+    throw new KeyError("slot-refused", "a device secret has 32 bytes");
 }
 
 function checkName(name: string): string {
@@ -197,9 +241,16 @@ function openSlot(wrapKey: Uint8Array, slot: UnlockSlot): Uint8Array {
   }
 }
 
-/** At most 10 slots, one passphrase, and each passkey once. */
-function checkLimits(slots: UnlockSlot[], added: UnlockSlot): void {
-  if (slots.length >= MAX_SLOTS) throw new KeyError("slot-refused", "too many unlock slots");
+/** Refuses to remove the last passkey or passphrase slot while others (such as phone apps) are left. */
+function needBrowserWay(slots: UnlockSlot[], removed: string): void {
+  const browser = slots.filter((slot) => slot.type !== "device");
+  if (browser.length === 1 && browser[0]?.id === removed)
+    throw new KeyError("last-slot", "the last passkey or passphrase cannot be removed");
+}
+
+/** At most 10 slots (unknown ones included), one passphrase, and each passkey once. */
+function checkLimits(slots: UnlockSlot[], added: UnlockSlot, others = 0): void {
+  if (slots.length + others >= MAX_SLOTS) throw new KeyError("slot-refused", "too many unlock slots");
   if (added.type === "passphrase" && slots.some((slot) => slot.type === "passphrase"))
     throw new KeyError("slot-refused", "there is a passphrase slot already");
   if (added.credentialId !== undefined && slots.some((slot) => slot.credentialId === added.credentialId))
@@ -239,12 +290,12 @@ export class SshVaultStore {
       what: "vault file",
       empty: emptyState,
       parse,
-      copy: (state) => ({ ...state, slots: [...state.slots], keys: new Map(state.keys) }),
+      copy: (state) => ({ ...state, slots: [...state.slots], others: [...state.others], keys: new Map(state.keys) }),
       fields: (state) => ({
         vaultPublicKey: state.vaultPublicKey,
         vaultRecovery: state.vaultRecovery,
         recoveryPublicKey: state.recoveryPublicKey,
-        slots: state.slots,
+        slots: [...state.slots, ...state.others],
         keys: Object.fromEntries(state.keys),
       }),
     });
@@ -270,6 +321,11 @@ export class SshVaultStore {
     }));
   }
 
+  /** The slots of types that this release does not know. They never open the vault. */
+  otherSlots(): OtherSlotInfo[] {
+    return this.state.others.map((slot) => ({ id: slot.id, name: typeof slot.name === "string" ? slot.name : "" }));
+  }
+
   /** The salt of each slot, for a client that makes an unlock. */
   unlockInfo(): UnlockSlotSalt[] {
     return this.state.slots.map(({ id, type, credentialId, salt }) => ({
@@ -285,14 +341,14 @@ export class SshVaultStore {
   }
 
   /**
-   * Gives out the id and the salt of a new slot. The slot is kept in memory for 5 minutes, until a finishing step
-   * (`addSlot`, `setup`, `recover` or a migration) uses it. It works before the setup too.
+   * Gives out the id and the salt of a new slot. The slot is kept in memory for 5 minutes (or `lifetimeMs`), until a
+   * finishing step (`addSlot`, `setup`, `recover` or a migration) uses it. It works before the setup too.
    */
-  beginSlot(type: UnlockSlotType, name: string): { id: string; salt: string } {
+  beginSlot(type: UnlockSlotType, name: string, lifetimeMs = PENDING_MS): { id: string; salt: string } {
     this.dropExpired();
     const id = `s${randomBytes(6).toString("base64url")}`;
     const salt = b64(randomBytes(SALT_LEN));
-    this.pending.set(id, { type, name: checkName(name), salt, expiresAt: this.now() + PENDING_MS });
+    this.pending.set(id, { type, name: checkName(name), salt, expiresAt: this.now() + lifetimeMs });
     return { id, salt };
   }
 
@@ -368,32 +424,41 @@ export class SshVaultStore {
   /** Adds a slot that `beginSlot` gave out. An existing slot unlocks. The new slot must open the vault. */
   async addSlot(input: { slot: NewSlot; unlock: UnlockSecret }): Promise<UnlockSlotInfo> {
     const made = await this.withVault(input.unlock, (vault) =>
-      this.makeSlot(input.slot, vault.privateKey, this.state.slots),
+      this.makeSlot(input.slot, vault.privateKey, this.state.slots, this.state.others.length),
     );
     await this.mutate((draft) => {
-      checkLimits(draft.slots, made);
+      checkLimits(draft.slots, made, draft.others.length);
       draft.slots = [...draft.slots, made];
     });
     this.pending.delete(input.slot.id);
     return this.slotInfo(made.id);
   }
 
-  /** Removes a slot. The unlock must come from another slot. The last slot stays. */
+  /**
+   * Removes a slot, of a known type or not. The unlock must come from another slot. The last slot stays, and so does
+   * the last passkey or passphrase, so that the browser always keeps a way in.
+   */
   async removeSlot(id: string, unlock: UnlockSecret): Promise<void> {
-    if (!this.state.slots.some((slot) => slot.id === id)) throw new KeyError("no-slot", "no such unlock slot");
-    if (this.state.slots.length === 1) throw new KeyError("last-slot", "the last unlock slot cannot be removed");
+    const all = [...this.state.slots, ...this.state.others];
+    if (!all.some((slot) => slot.id === id)) throw new KeyError("no-slot", "no such unlock slot");
+    if (all.length === 1) throw new KeyError("last-slot", "the last unlock slot cannot be removed");
+    needBrowserWay(this.state.slots, id);
     const used = await this.withVault(unlock, (vault) => vault.slot.id);
     if (used === id) throw new KeyError("wrong-unlock", "unlock with another slot to remove this one");
 
     await this.mutate((draft) => {
-      if (draft.slots.length === 1) throw new KeyError("last-slot", "the last unlock slot cannot be removed");
+      if (draft.slots.length + draft.others.length === 1)
+        throw new KeyError("last-slot", "the last unlock slot cannot be removed");
+      needBrowserWay(draft.slots, id);
       draft.slots = draft.slots.filter((slot) => slot.id !== id);
+      draft.others = draft.others.filter((slot) => slot.id !== id);
     });
   }
 
   /**
    * Makes a new vault key. Every target key is sealed to the new vault. The slot that unlocked and the recovery code
-   * get copies of the new vault key. Every other slot is removed, because its secret is not here.
+   * get copies of the new vault key. Every other slot is removed, because its secret is not here. That includes the
+   * slots of unknown types.
    */
   async rotate(unlock: UnlockSecret): Promise<void> {
     await this.withVault(unlock, async (vault) => {
@@ -407,6 +472,7 @@ export class SshVaultStore {
           draft.vaultPublicKey = next.publicKey;
           draft.vaultRecovery = vaultRecovery;
           draft.slots = [kept];
+          draft.others = [];
           draft.keys = keys;
         });
       } finally {
@@ -426,6 +492,7 @@ export class SshVaultStore {
       const made = await this.makeSlot(input.slot, privateKey, []);
       await this.mutate((draft) => {
         draft.slots = [made];
+        draft.others = [];
       });
       this.pending.delete(input.slot.id);
       return this.slotInfo(made.id);
@@ -528,12 +595,9 @@ export class SshVaultStore {
   }
 
   /** A slot of a pending id, with a copy of the vault private key sealed under the slot's secret. */
-  private async makeSlot(input: NewSlot, privateKey: Uint8Array, slots: UnlockSlot[]): Promise<UnlockSlot> {
+  private async makeSlot(input: NewSlot, privateKey: Uint8Array, slots: UnlockSlot[], others = 0): Promise<UnlockSlot> {
     const pending = this.pendingSlot(input.id);
-    if (pending.type === "prf" && !input.credentialId)
-      throw new KeyError("slot-refused", "a passkey needs a credential id");
-    if (pending.type === "passphrase" && input.credentialId !== undefined)
-      throw new KeyError("slot-refused", "a passphrase has no credential id");
+    checkSlotInput(pending.type, input);
     const wrapKey = await deriveWrapKey(pending.type, input.secret, unb64(pending.salt));
 
     try {
@@ -546,7 +610,7 @@ export class SshVaultStore {
         wrapped: wrapVault(privateKey, wrapKey, input.id),
         addedAt: new Date(this.now()).toISOString(),
       };
-      checkLimits(slots, slot);
+      checkLimits(slots, slot, others);
       return slot;
     } finally {
       wrapKey.fill(0);

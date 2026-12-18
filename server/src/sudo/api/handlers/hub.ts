@@ -1,4 +1,6 @@
 import type { Context, Handler } from "hono";
+import { deleteCookie, getCookie } from "hono/cookie";
+import { APP_STEP_COOKIE, appStepLink } from "../../../auth";
 import { HttpError } from "../../../shared/HttpError";
 import { readObject } from "../../../shared/requests";
 import { GONE, NO_TICKET, NOT_SET_UP, SIGN_IN_FAILED, UNKNOWN } from "../../hub/SudoService";
@@ -74,6 +76,18 @@ export const deviceTicket: Route = async (context) => {
   return context.body(null, 204);
 };
 
+/**
+ * Where a callback ends: Access requests with the code, or the Android app when the app opened this tab for the step
+ * (spec 2026-12-16, decision 6). The app knows only the step results `done` and `failed`; the page reloads the
+ * request lists to show the rest.
+ */
+function resultPage(context: Context, code: string): string {
+  const step = getCookie(context, APP_STEP_COOKIE);
+  if (!step) return `/access?sudo=${code}`;
+  deleteCookie(context, APP_STEP_COOKIE, { path: "/" });
+  return appStepLink(step, code === "approved" ? "done" : "failed");
+}
+
 export const signInCallback: PageRoute = async (context) => {
   // The URL holds the code: no cache, and no referrer to any other page.
   context.header("Cache-Control", "no-store");
@@ -84,7 +98,7 @@ export const signInCallback: PageRoute = async (context) => {
   // The link holds a fixed code only: the app chooses the text, so a made-up link cannot show any other text.
   const code = result.ok ? "approved" : (RESULT_CODES[result.error] ?? "failed");
 
-  return context.redirect(`/access?sudo=${code}`, 303);
+  return context.redirect(resultPage(context, code), 303);
 };
 
 export const openRequest: PageRoute = (context) => {

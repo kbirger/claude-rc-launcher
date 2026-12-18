@@ -16,6 +16,7 @@ These pages explain how to install, configure and use Claude RC Launcher. Start 
 - [Multiple hosts](multi-host.md): nodes, pairing, shared secrets, hub keys and key rotation.
 - [SSH delegation](ssh-delegation.md): let a session reach another machine over SSH, with an approval on your phone for each grant. Usage, and the architecture with diagrams, for Linux and Windows nodes.
 - [Sudo approval](sudo-approval.md): let a session run one command as root or `SYSTEM`, with a passkey approval of the exact command. Usage, and the architecture with diagrams, for Linux and Windows nodes.
+- [Android app](android-app.md): install the phone app, set it up, and approve SSH access and sudo commands with the phone's own keys.
 - [Reverse proxy](reverse-proxy.md): nginx and Traefik examples.
 - [Security](security.md): what a login gives, and the security model between the hub and the nodes.
 

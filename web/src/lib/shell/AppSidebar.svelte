@@ -22,7 +22,7 @@
   const shell = getShell();
   const client = useQueryClient();
   const isAdmin = $derived(shell.can("admin"));
-  const shown = $derived(navItems(isAdmin));
+  const shown = $derived(navItems(isAdmin, shell.inApp));
   const pending = pendingGrants(() => isAdmin);
   const sidebar = Sidebar.useSidebar();
   // A group is open while one of its views shows. The owner can open and close it.

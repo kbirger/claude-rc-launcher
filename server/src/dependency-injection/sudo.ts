@@ -77,6 +77,7 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
         service.endChange(id, reason);
       },
     },
+    push: (message) => push.send(message),
     audit,
   });
   const service: SudoService = new SudoService({

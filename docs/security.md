@@ -48,11 +48,12 @@ SSH delegation lets a session use an SSH key that the hub holds. Read [SSH deleg
 
 - The hub makes one Ed25519 key for each target. The private key never leaves the hub process. A node stores no key and no secret that opens one. The host `local` is an exception: read the limits below.
 - The hub stores the keys in a vault, `<state_dir>/ssh/vault.json`, with mode 600. Each key is sealed to the public half of one X25519 vault key. So the hub can make a new key without an unlock, but it cannot open one.
-- The private half of the vault key is sealed once for each unlock method. An unlock method is a passkey with the PRF extension, or one passphrase. A vault has at most 10 methods. Any one of them opens every key, so one passkey tap approves a grant on any target.
+- The private half of the vault key is sealed once for each unlock method. An unlock method is a passkey with the PRF extension, one passphrase, or the phone app (a random 32 byte secret that the app keeps behind the phone's lock; its own HKDF info keeps a passkey secret from opening it). A vault has at most 10 methods. Any one of them opens every key, so one passkey tap approves a grant on any target.
 - A recovery code, which the hub does not keep, opens one more copy of the vault key. A recovery with the code makes one new unlock method, removes all the others, and ends every active grant. Without the code, the only way is to delete the SSH folder and add the targets again.
 - Adding a method needs the unlock of a method that exists. Removing a method needs the unlock of another method, and the last method cannot go. Each change writes one audit line with the name of the method, never a secret.
 - A removed method no longer has a copy of the vault key in `vault.json`. A backup of an older `vault.json` still has that copy. If a lost phone or a known passphrase could meet such a backup, rotate the vault: `POST /api/ssh/unlock/rotate` makes a new vault key and seals every key to it. Only the method that unlocks it and the recovery code are kept. The web UI has no button for it. Read [Unlock methods](api.md#unlock-methods).
 - A hub from before the vault keeps its keys in `keys.json`, where each key had its own unlock. It opens those keys for grants, but it makes no new key until the owner moves it to the vault. The move needs the old passkey, the old passphrase, or the recovery code. The recovery code stays the same, and `keys.json` is kept as `keys.v1.json`. Delete that file once the move works, because the old unlock still opens it.
+- A newer release can add unlock methods of a new type, such as a phone app. An older hub keeps such a method in `vault.json` unchanged and counts it toward the limit of 10, but it never opens the vault with it. The owner can remove it. The hub refuses to set up a vault that has methods, so going back to an older release never wipes the keys. A rotation or a recovery drops the methods that the hub does not know.
 - Only an `admin` can set up SSH access, add a target, approve a grant, unlock a key or revoke a grant. A `write` user can list the status, the targets and the grants. A `write` user can also turn on Allow SSH requests for an instance, because that is an instance option.
 - Every grant needs a new unlock. The hub holds a key in memory only while a grant is active. A stolen login cannot approve a grant, because the approval needs the unlock too.
 - A grant lasts 60 minutes by default and 480 minutes at most. A grant cannot be extended. A hub restart ends all grants.
@@ -201,6 +202,23 @@ These limits remain:
 - On a Windows node, all sessions run as one account. A session can read the token of another instance and ask in its name. So the instance name on the Access requests page and in the push message is a claim, not proof.
 - On a Windows node, a process that can read `elevate.json`, such as a session, can delay a device change, also the removal of a lost phone, while it holds the file open. The helper tries the save again for 5 seconds. After that the node answers an error that may pass, the ticket stays unused, and the hub sends it again every minute until the change ends. To be sure, remove a lost phone by hand on such a node.
 - A user from LDAP or sssd cannot be a session user or a run-as user, because the helper reads `/etc/passwd` and `/etc/group` only.
+
+## Phone app
+
+The Android app approves SSH grants and sudo commands with keys that it makes in the phone's Keystore. Read [Android app](android-app.md) for the setup. These are the security rules:
+
+- The app's keys never leave the phone. On a phone with StrongBox they live in that chip, otherwise in the phone's secure hardware. Each signature and each use of the vault secret needs the phone's screen lock: a fingerprint, the face, or the device PIN.
+- The phone joins the vault as one unlock method: a random 32-byte secret that the app keeps under a Keystore key. The owner confirms the join on the web, under SSH access, Unlock methods, with the code that the phone shows. On each approval the app sends the secret to the hub, which opens the vault with it for that one grant. So the hub sees the secret, as it sees a passphrase.
+- For sudo, the phone is a device signer: its public key is pinned on each node, like any device. The app decodes the request itself and shows the node, the user, the run-as user and the command before it signs. It never signs a request that it cannot decode, and it never approves the add of its own key.
+- The app logs in through the hub and holds a hub session and the provider's refresh token. Each call to `/cli/api` carries a proof that the phone key signs, so a copied session does not work without the phone. Read [Phone app login](authentication.md#phone-app-login).
+- The app shows only the hub that it was set up for, and its bridge to the phone's keys answers only that hub's own pages.
+- Notifications come through Google's push service (FCM) with the web push encryption. Google sees when a message arrives and its size, never its content. A message never holds a command or a key.
+- The release APK is signed with the project's release key. Install it only from the project's GitHub releases, and check it against `SHA256SUMS`.
+
+These limits remain:
+
+- A phone that is unlocked and in another person's hands can approve, since the device PIN is enough.
+- Remove a lost phone twice: its unlock method under SSH access, Unlock methods, and its sudo device on Sudo devices. Read [A lost phone](sudo-approval.md#a-lost-phone).
 
 ## All security notes
 

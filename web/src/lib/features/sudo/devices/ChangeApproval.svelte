@@ -1,18 +1,36 @@
 <script lang="ts">
   import { Button } from "#lib/components/ui/button/index.js";
   import type { DeviceChange } from "./api";
+  import { sudoOpenPath } from "../result";
   import { ADD_WARNING, REMOVE_NOTE } from "./devices.svelte";
 
-  // One pending device change of the Access requests page. `link` is the authentik page of the change, or empty when
-  // the hub has no authentik: then only a trusted phone can approve it.
+  // One pending device change of the Access requests page. `authentik`: authentik can approve it, through the hub page
+  // `/sudo/open/:id`. Without it, only a phone that already approves sudo can.
+  // Inside the app shell, a phone that is a sudo device approves with its own key (`onapprovephone`), and authentik's
+  // page opens in a Chrome tab (`onopenstep`), since the web view has no passkeys. `own` marks the add of this phone,
+  // which this phone cannot approve.
   let {
     change,
-    link,
+    authentik,
     denying,
     ondeny,
-  }: { change: DeviceChange; link: string; denying: boolean; ondeny: (id: string) => void } = $props();
+    onapprovephone,
+    onopenstep,
+    own = false,
+    phonebusy = "",
+  }: {
+    change: DeviceChange;
+    authentik: boolean;
+    denying: boolean;
+    ondeny: (id: string) => void;
+    onapprovephone?: (id: string) => void;
+    onopenstep?: (id: string) => void;
+    own?: boolean;
+    phonebusy?: string;
+  } = $props();
 
   const adding = $derived(change.op === "device-add");
+  const openPath = $derived(sudoOpenPath(change.id));
   const wrap = "min-w-0 [overflow-wrap:anywhere]";
 </script>
 
@@ -25,7 +43,11 @@
     <span class="text-muted-foreground">Started by {change.by}</span>
     <span class="{wrap} text-muted-foreground">Nodes: {change.nodes.join(", ")}</span>
   </div>
-  {#if adding}
+  {#if own}
+    <p data-own class="text-sm font-medium">
+      This is the add of this phone. It needs one approval from somewhere else.
+    </p>
+  {:else if adding}
     {#if change.shortFingerprint}
       <p data-fingerprint class="font-mono text-2xl font-bold tracking-wide">{change.shortFingerprint}</p>
     {/if}
@@ -34,10 +56,18 @@
     <p class="text-sm text-muted-foreground">{REMOVE_NOTE}</p>
   {/if}
   <div class="flex flex-wrap items-center gap-2">
-    {#if link}
-      <Button size="touch" externalHref={link} target="_blank" rel="noopener noreferrer">Open</Button>
+    {#if onapprovephone && !own}
+      <Button size="touch" disabled={phonebusy !== ""} onclick={() => onapprovephone(change.id)}>
+        {phonebusy === change.id ? "Approving..." : "Approve with this phone"}
+      </Button>
+    {:else if authentik && onopenstep}
+      <Button size="touch" disabled={phonebusy !== ""} onclick={() => onopenstep(change.id)}>
+        {phonebusy === change.id ? "Waiting for Chrome..." : "Approve with authentik"}
+      </Button>
+    {:else if authentik}
+      <Button size="touch" externalHref={openPath} target="_blank" rel="noopener noreferrer">Open</Button>
     {:else}
-      <span class="text-sm font-medium">Approve on your phone</span>
+      <span class="text-sm font-medium">Approve on a phone that already approves sudo</span>
     {/if}
     <Button variant="outline" size="touch" disabled={denying} onclick={() => ondeny(change.id)}>Deny</Button>
   </div>

@@ -31,3 +31,30 @@ export function sudoCloseMessage(pending: PendingSudo): PushMessage {
     close: true,
   };
 }
+
+/** The fields of a device change that its push needs. */
+export interface ChangeNote {
+  id: string;
+  op: "device-add" | "device-remove";
+  nodes: string[];
+}
+
+/**
+ * The push message for a new device change: the device name and the nodes. A phone that already approves sudo can
+ * approve it (Approve opens the phone's own prompt, which shows the fingerprint). The key is not in the message.
+ */
+export function changeMessage(change: ChangeNote, deviceName: string): PushMessage {
+  const verb = change.op === "device-add" ? "Add" : "Remove";
+  return {
+    title: "Sudo device change",
+    body: `${verb} the sudo device ${plain(deviceName, 80)} on ${plain(change.nodes.join(", "), 120)}`,
+    url: "/access",
+    tag: `change-${change.id}`,
+    changeId: change.id,
+  };
+}
+
+/** The push message that closes the notification of a device change on every device. */
+export function changeCloseMessage(id: string): PushMessage {
+  return { title: "Sudo device change answered", body: "", url: "/", tag: `change-${id}`, changeId: id, close: true };
+}

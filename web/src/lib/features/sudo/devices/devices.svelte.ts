@@ -9,6 +9,22 @@ export const REMOVE_NOTE =
 /** The four groups of four hex characters that the phone shows. */
 export const shortOf = (full: string) => (full.slice(0, 16).match(/.{1,4}/g) ?? []).join(" ");
 
+/**
+ * Whether authentik can approve [change]: one of its nodes reported authentik. The hub then has authentik too, and its
+ * page `/sudo/open/:id` sends the browser to the approval.
+ */
+export const authentikApproves = (change: DeviceChange, nodes: DeviceOverview["nodes"] | undefined): boolean =>
+  Object.keys(change.hosts).some((host) => nodes?.[host]?.authentik === true);
+
+/** The pending add of device [kid], if there is one. */
+export const pendingAddOf = (
+  overview: DeviceOverview | undefined,
+  kid: string | undefined,
+): DeviceChange | undefined =>
+  kid === undefined
+    ? undefined
+    : pendingChanges(overview).find((change) => change.op === "device-add" && change.device.kid === kid);
+
 export type NodeRow = { host: string; name: string; text: string };
 
 const changeText = (state: NodeChangeState) => {
@@ -61,6 +77,10 @@ export const pinnedNodeNames = (device: PinnedDevice, hostName: (id: string) => 
 /** The changes that wait for the approval of the owner. */
 export const pendingChanges = (overview: DeviceOverview | undefined): DeviceChange[] =>
   Array.isArray(overview?.changes) ? overview.changes.filter((change) => change.state === "pending") : [];
+
+/** The ids of the pending changes, or undefined while the overview loads. */
+export const pendingChangeIds = (overview: DeviceOverview | undefined): string[] | undefined =>
+  overview === undefined ? undefined : pendingChanges(overview).map((change) => change.id);
 
 /** The changes that are approved but not yet delivered to every node: the page refetches while there is one. */
 export const hasOpenChange = (overview: DeviceOverview | undefined) =>

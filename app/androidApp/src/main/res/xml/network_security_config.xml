@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  User-added certificate authorities are not trusted.
+
+  Clear text: a hub in trusted-network mode is reached on the LAN or Tailscale, often by a plain http address. Android
+  can allow clear text only for domains named here at build time, not for the address that the owner types, so the
+  config allows it and the app enforces the rule itself: it talks only to the hub address that the owner typed, and
+  uses an http address only after the owner read the warning (PlainHttp in connect/HubAddress.kt). The login runs in a
+  Custom Tab, through the hub.
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <!-- Lint: clear text on purpose, for the reason above. -->
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
