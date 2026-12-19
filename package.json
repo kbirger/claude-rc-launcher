@@ -22,7 +22,7 @@
     "build": "bun run build:bundle && bun build --compile --define \"BUILD_VERSION=\\\"$(bun scripts/version.ts)\\\"\" server/src/index.ts --outfile dist/claude-rc-launcher"
   },
   "dependencies": {
-    "@hono/bun": "^1.0.1",
+    "@hono/bun": "^1.0.2",
     "@peculiar/x509": "^3.1.0",
     "hono": "^4.13.23",
     "jose": "^6.3.1",
