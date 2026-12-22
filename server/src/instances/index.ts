@@ -10,7 +10,10 @@ export {
   waitSettled,
 } from "./ChangeLock";
 export type { ProbeResult } from "./ChangeLock";
+export { InstanceWriteGuard } from "./InstanceWriteGuard";
 export { OperationGuard } from "./OperationGuard";
+export { RunAsPolicy, runAsPolicyFor, withDefaultCeiling } from "./RunAsPolicy";
+export type { RunAsActor, RunAsCeiling, RunAsCheck } from "./RunAsPolicy";
 export { refreshDaemonUnits } from "./daemonrefresh";
 export type { DirOwner } from "./folders";
 export { repoKind } from "./repokind";

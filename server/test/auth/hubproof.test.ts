@@ -202,6 +202,33 @@ describe("acting user in the proof", () => {
     const jwt = await actStore.run({ sub: "kir", role: "write" }, () => sign(key));
     expect(await verify(jwt, req)).toEqual({ actSub: "kir", actRole: "write" });
   });
+  test("the readable name and the run-as list travel with the stable subject", async () => {
+    const { key, verify } = await setup();
+    const actor = { sub: "8f1c", role: "admin", name: "kir", runAs: ["kirill", "root"] };
+    const jwt = await actStore.run(actor, () => sign(key));
+    expect(await verify(jwt, req)).toEqual({
+      actSub: "8f1c",
+      actRole: "admin",
+      actName: "kir",
+      actRunAs: ["kirill", "root"],
+    });
+  });
+  test("an empty run-as list stays an empty list, so the node allows only its service user", async () => {
+    const { key, verify } = await setup();
+    const jwt = await actStore.run({ sub: "8f1c", role: "write", runAs: [] }, () => sign(key));
+    expect(((await verify(jwt, req)) as { actRunAs?: string[] }).actRunAs).toEqual([]);
+  });
+  test("a run-as value that is not a list counts as an empty list, never as no list", async () => {
+    const { key, verify } = await setup();
+    const jwt = await new SignJWT({ htm: req.method, htu: req.pathAndQuery, bh, jti: "bad-run-as", act_run_as: "root" })
+      .setProtectedHeader({ alg: "EdDSA", kid: key.kid })
+      .setIssuer("claude-rc-hub")
+      .setAudience(AUD)
+      .setIssuedAt(NOW / 1000)
+      .setExpirationTime(NOW / 1000 + 30)
+      .sign(key.privateKey);
+    expect(((await verify(jwt, req)) as { actRunAs?: string[] }).actRunAs).toEqual([]);
+  });
   test("a proof signed outside any request is for the system", async () => {
     const { key, verify } = await setup();
     expect(await verify(await sign(key), req)).toEqual({ actSub: "system", actRole: "system" });

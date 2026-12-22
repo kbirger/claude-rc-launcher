@@ -39,6 +39,7 @@ function cfg(over: Partial<Config> = {}): Config {
     scope: "system",
     unitDir: "/tmp/none",
     serviceUser: "root",
+    allowedRunAs: "any",
     serviceHome: "/root",
     servicePath: "/usr/bin",
     claudeBin: "/root/.local/bin/claude",

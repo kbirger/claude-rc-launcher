@@ -105,7 +105,10 @@ SSH delegation uses two levels. A `write` user can list the status, the targets 
 
 A claim value of `none` refuses the person with 403. A value that is not a role name gives `read`. If the claim is a
 list, the hub uses the highest role in it. A request that names a `user` other than the default `service_user` of
-the node needs `admin`. A hub route that has no policy entry needs `admin`, and a test fails for a new route
+the node needs `admin`. Which accounts that may be is the node's choice: its `instance.allowed_run_as`, and the
+person's run-as list when `user_auth.run_as_claim` is set. `authentik-setup` puts that claim, `clauderc_run_as`, into
+the same scope mapping as the role. It merges the `clauderc_run_as` attribute of the user and of each group: one
+account name or a list. Read [Run-as policy](configuration.md#run-as-policy). A hub route that has no policy entry needs `admin`, and a test fails for a new route
 that has none.
 
 An existing browser session has no role. It acts as `read` until the person signs in again. After an upgrade,

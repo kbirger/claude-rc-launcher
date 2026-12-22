@@ -21,6 +21,11 @@ export interface RoleSettings {
   defaultRole: Role;
   /** Turns claim values of the identity provider into roles. */
   map: Record<string, RoleValue>;
+  /**
+   * Name of the claim with the accounts that the person may run sessions as (`user_auth.run_as_claim`). Unset: the hub
+   * sends no list, and only the role rules and the node ceilings apply.
+   */
+  runAsClaim?: string;
 }
 
 export const DEFAULT_ROLES: RoleSettings = { claim: "clauderc_role", scope: "clauderc", defaultRole: "read", map: {} };
@@ -28,8 +33,25 @@ export const DEFAULT_ROLES: RoleSettings = { claim: "clauderc_role", scope: "cla
 /** The role settings of a hub configuration. A hand-made configuration (a test) can leave them out. */
 export const rolesFrom = (ua?: { roles?: RoleSettings }): RoleSettings => ua?.roles ?? DEFAULT_ROLES;
 
-/** The user and role of the request that the hub is serving. The hub proof carries both to a node. Outside a request the store is empty. */
-export const actStore = new AsyncLocalStorage<{ sub: string; role: string }>();
+/**
+ * The person that a request acts for. `sub` is the stable subject of the identity provider, `name` a readable name for
+ * log lines, and `runAs` the accounts that the person may run sessions as (missing: no list was given).
+ */
+export interface Actor {
+  sub: string;
+  role: string;
+  name?: string;
+  runAs?: readonly string[];
+}
+
+/**
+ * The person of the request in progress. On the hub, `enforceRoles` sets it and the hub proof carries it to a node. On a
+ * node, the check of the hub proof sets it. Outside a request the store is empty.
+ */
+export const actStore = new AsyncLocalStorage<Actor>();
+
+/** The person of the request in progress, or undefined outside a request and for a caller with a shared secret. */
+export const currentActor = (): Actor | undefined => actStore.getStore();
 
 /** A value for a log line: plain names stay as they are. Anything else is quoted and cut, so it cannot add a line or a field. */
 export const logToken = (value: string): string =>
@@ -62,6 +84,23 @@ export function resolveRole(claims: Record<string, unknown>, roleSettings: RoleS
 
   if (best !== undefined) return best;
   return none ? "none" : "read";
+}
+
+/** At most this many accounts of the run-as claim are kept, each at most `RUN_AS_NAME_MAX` characters. */
+export const RUN_AS_MAX = 32;
+const RUN_AS_NAME_MAX = 64;
+
+/**
+ * The accounts of the run-as claim, or undefined when `runAsClaim` is not set. A missing claim gives an empty list: the
+ * person can then use only each node's service user. A value that is not a short text is dropped, and the list is cut
+ * at `RUN_AS_MAX` entries. Dropping only ever allows less.
+ */
+export function resolveRunAs(claims: Record<string, unknown>, roleSettings: RoleSettings): string[] | undefined {
+  if (!roleSettings.runAsClaim) return undefined;
+  const names = claimValues(claims[roleSettings.runAsClaim]).filter(
+    (value): value is string => typeof value === "string" && value.length <= RUN_AS_NAME_MAX,
+  );
+  return [...new Set(names)].slice(0, RUN_AS_MAX);
 }
 
 /** The values of a claim that say something. A claim can be one value or a list. A missing value and an empty text say nothing. */
@@ -231,11 +270,13 @@ async function requestNamesUser(context: Context): Promise<boolean> {
 /**
  * Refuses a request whose user has too low a role. `prefix` is the mount of the app (`/api` or `/cli/api`). A user with
  * no role acts as `read`. A route with no policy row needs admin. A request that names a `user` needs admin. Every refusal
- * writes one audit line with the user and the role. The host routes audit their own writes.
+ * writes one audit line with the user and the role. The host routes audit their own writes. Which accounts the person
+ * may name is the node's check: the hub only carries the person's run-as list there.
  */
 export function enforceRoles(prefix: string): MiddlewareHandler {
   return async (context, next) => {
-    const { role, who } = actorOf(context.get("user" as never) as User | undefined);
+    const user = context.get("user" as never) as User | undefined;
+    const { role, who } = actorOf(user);
     const path = new URL(context.req.url).pathname;
     const error = await refusalOf(context, path.slice(prefix.length) || "/", role);
 
@@ -244,7 +285,7 @@ export function enforceRoles(prefix: string): MiddlewareHandler {
       return context.json({ error }, 403);
     }
 
-    await actStore.run({ sub: who, role }, () => next());
+    await actStore.run(actFor(user, role, who), () => next());
     return undefined;
   };
 }
@@ -252,6 +293,11 @@ export function enforceRoles(prefix: string): MiddlewareHandler {
 /** Who acts, and with what role. A request with no user, or a user with no role, acts as `read`. */
 function actorOf(user: User | undefined): { role: RoleValue; who: string } {
   return { role: user?.role ?? "read", who: user?.username ?? user?.sub ?? "unknown" };
+}
+
+/** The person that the hub proof carries: the stable subject, a readable name, and the run-as list when the IdP gave one. */
+function actFor(user: User | undefined, role: RoleValue, who: string): Actor {
+  return { sub: user?.sub ?? who, role, name: who, ...(user?.runAs ? { runAs: user.runAs } : {}) };
 }
 
 /** Why a request is refused, or `undefined` when its user may make it. `sub` is the path below the mount. */

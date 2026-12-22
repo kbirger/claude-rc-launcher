@@ -1,7 +1,19 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { actStore } from "../roles";
+import type { Actor } from "../roles";
 import { createProofVerifier, ProofError } from "./hubproof";
 import type { ProofActor } from "./hubproof";
+
+/** The person of a hub proof, as the store of the request holds it. A proof from an older hub has no run-as list. */
+function nodeActor(act: ProofActor): Actor {
+  return {
+    sub: act.actSub ?? "unknown",
+    role: act.actRole ?? "unknown",
+    ...(act.actName ? { name: act.actName } : {}),
+    ...(act.actRunAs ? { runAs: act.actRunAs } : {}),
+  };
+}
 
 export interface NodeAuthSettings {
   hubKeys: string[];
@@ -113,7 +125,10 @@ export function nodeAuth(nodeAuthSettings: NodeAuthSettings): MiddlewareHandler 
     if (!match) return deny(context);
     const refusal = match[1] === "Hub-Proof" ? await checkHubProof(context, match[2]) : checkSecret(context, match[2]);
     if (refusal) return refusal;
-    await next();
+    const act = context.get("act" as never) as ProofActor | undefined;
+    // The run-as policy reads the person from the store. A shared secret names no person: only the ceiling applies.
+    if (act) await actStore.run(nodeActor(act), () => next());
+    else await next();
     return undefined;
   };
 }

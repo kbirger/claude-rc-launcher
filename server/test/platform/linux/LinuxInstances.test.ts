@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../../src/config/parse";
 import { instanceId } from "../../../src/instances/naming";
+import { runAsPolicyFor } from "../../../src/instances/RunAsPolicy";
 import type { TrustStore } from "../../../src/instances/types";
 import { renderDaemonUnit } from "../../../src/platform/linux/daemonunit";
 import { LinuxInstances } from "../../../src/platform/linux/LinuxInstances";
@@ -76,6 +77,8 @@ function cfg(over: Partial<Config> = {}): Config {
     scope: "system",
     unitDir: dir,
     serviceUser: "root",
+    // These tests are about the user switch; RunAsPolicy.test.ts and the tests below cover the ceiling.
+    allowedRunAs: "any",
     serviceHome: "/root",
     servicePath: "/usr/bin",
     claudeBin: "/root/.local/bin/claude",
@@ -624,6 +627,48 @@ describe("users", () => {
     const usersInfo = await svc({ serviceUser: "svc" }).users();
     expect(usersInfo.default).toBe("svc");
     expect(usersInfo.users.map((user) => user.name).sort()).toEqual(["alice", "root", "svc"]);
+  });
+});
+
+describe("the run-as policy", () => {
+  /** The instances with this ceiling, and this person list from the hub (undefined: no list). */
+  const withPolicy = (ceiling: Config["allowedRunAs"], runAs?: string[]) =>
+    svc({ allowedRunAs: ceiling }, { runAs: runAsPolicyFor(cfg({ allowedRunAs: ceiling }), () => ({ runAs })) });
+
+  test("a ceiling of only the service user hides the selector", async () => {
+    expect(await withPolicy(["root"]).users()).toEqual({
+      selectable: false,
+      default: "root",
+      users: [{ name: "root" }],
+    });
+  });
+
+  test("an account outside the ceiling is 403 for a start, a folder owner, a trust filter and an identity", async () => {
+    const instanceService = withPolicy(["root"]);
+    const refusals = [
+      rejectionOf(instanceService.start({ path: "/srv/p", user: "alice" }), HttpError),
+      rejectionOf(instanceService.dirOwnerFor("alice"), HttpError),
+      rejectionOf(instanceService.trustFilter("alice"), HttpError),
+      rejectionOf(instanceService.identityFor("alice"), HttpError),
+    ];
+
+    expect((await Promise.all(refusals)).map((error) => error.status)).toEqual([403, 403, 403, 403]);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  test("a ceiling without the service user refuses a default start", async () => {
+    const error = await rejectionOf(withPolicy(["alice"]).start({ path: "/srv/p" }), HttpError);
+    expect([error.status, error.message]).toEqual([403, "run-as not allowed on this node"]);
+  });
+
+  test("the person's list narrows the selector, and the service user stays on it", async () => {
+    expect((await withPolicy("any", []).users()).users).toEqual([{ name: "root" }]);
+    expect((await withPolicy("any", ["alice"]).users()).users).toEqual([{ name: "root" }, { name: "alice" }]);
+  });
+
+  test("an account in the ceiling but not on the person's list is 403", async () => {
+    const error = await rejectionOf(withPolicy("any", []).identityFor("alice"), HttpError);
+    expect([error.status, error.message]).toEqual([403, "run-as not allowed for this person"]);
   });
 });
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PROBE_INTERVAL_MS, SETTLE_MS } from "../../../src/instances/ChangeLock";
 import { instanceId } from "../../../src/instances/naming";
 import { OperationGuard } from "../../../src/instances/OperationGuard";
+import { RunAsPolicy } from "../../../src/instances/RunAsPolicy";
 import type { TrustStore } from "../../../src/instances/types";
 import { RestrictedTokenError } from "../../../src/platform/windows/token";
 import { WinInstances, taskkillTree } from "../../../src/platform/windows/WinInstances";
@@ -49,6 +50,9 @@ const trust: TrustStore = {
     return Promise.resolve();
   },
 };
+
+/** A ceiling with the service account and its `(admin)` entry. */
+const bothEntries = new RunAsPolicy({ ceiling: ["svc", "svc (admin)"], serviceUser: "svc" }, () => undefined);
 
 function opts(over: Partial<WinInstanceOptions> = {}): WinInstanceOptions {
   return {
@@ -569,7 +573,7 @@ describe("restricted sessions", () => {
         return fakeProc;
       };
 
-    return new WinInstances(opts({ serviceIsAdmin: admin }), {
+    return new WinInstances(opts({ serviceIsAdmin: admin, runAs: bothEntries }), {
       spawn: fake("full"),
       ...(withRestricted ? { spawnRestricted: fake("restricted") } : {}),
       killTree: (pid) => {
@@ -635,6 +639,24 @@ describe("restricted sessions", () => {
     const inst = await winInstances.start({ path: P1 });
     expect(inst.user).toBeUndefined();
     expect(via).toEqual(["full"]);
+  });
+
+  test("without the (admin) entry in the ceiling, it is not listed and a start with it is 403", async () => {
+    const winInstances = new WinInstances(opts({ serviceIsAdmin: true }), {
+      spawn: () => {
+        throw new Error("no start expected");
+      },
+      spawnRestricted: () => {
+        throw new Error("no start expected");
+      },
+      killTree: () => Promise.resolve(),
+      resolvePath: resolve,
+      trust,
+      snapshot: noSnapshot,
+    });
+
+    expect(await winInstances.users()).toEqual({ selectable: false, default: "svc", users: [{ name: "svc" }] });
+    expect(await status(winInstances.start({ path: P1, user: "svc (admin)" }))).toBe(403);
   });
 
   test("an administrator service without spawnRestricted throws", () => {

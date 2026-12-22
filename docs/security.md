@@ -29,9 +29,9 @@ These are the rules:
 - A node trusts the public key of the hub, in a `[[node_auth.hub_key]]` row of its configuration.
 - Each request carries `Authorization: Hub-Proof <jwt>`. The proof is valid for 30 seconds. It is bound to one node, one method, one path and one body, and to the fingerprint of the node certificate.
 - The node checks the signature, the certificate fingerprint, the method, the path, the body and the time. It rejects a proof that it saw before.
-- The proof carries the user and the role that the hub acts for. The node writes both to its audit log.
+- The proof carries the user (its stable subject and a readable name) and the role that the hub acts for. The node writes both to its audit log. When the hub sets `user_auth.run_as_claim`, the proof also carries the accounts that the person may run sessions as.
 - The hub pins the certificate of each node, and checks the host name against it. TLS between the hub and a node is mandatory.
-- A node enforces its own `instance.roots`, whatever the hub asks.
+- A node enforces its own `instance.roots` and `instance.allowed_run_as`, whatever the hub asks. Read [Run-as policy](configuration.md#run-as-policy).
 
 The consequences:
 
@@ -39,6 +39,7 @@ The consequences:
 - Only the hub private key can impersonate the hub to a node. Only the node private key can impersonate a node to the hub.
 - The hub has no account at the IdP for the nodes. To cut the hub off from a node, remove the hub key from that node.
 - Anyone who holds the hub private key can forge proofs for every node that trusts the key. This stays true until you replace the `hub_key` row on each node. Read [Rotating the hub key](multi-host.md#rotating-the-hub-key).
+- Such a forger can claim to be any person, so the run-as list of a person does not limit it. The ceiling of each node, `instance.allowed_run_as`, still does: a node whose ceiling leaves out `root` starts no root session for anyone.
 
 A shared secret is the weaker second method for a node. It is long-lived and symmetric, with no revocation and no audit. Use one secret for each node.
 
@@ -189,7 +190,7 @@ A node with devices only has no authentik to fall back on. If every phone of suc
 
 These limits remain:
 
-- The hub can still start a session as root on a node whose service runs as root. It can also pick an old release for a remote update. Until those are closed, a compromised hub has other ways to root.
+- The hub can still start a session as root on a node whose service runs as root and that has no `instance.allowed_run_as`, or whose list (or whose root `service_user`) allows it. It can also pick an old release for a remote update. Until those are closed, a compromised hub has other ways to root.
 - On a host where authentik runs next to the hub, an authentik writer token is on that machine. A compromised hub there can control authentik.
 - The ID token shows `amr: ["pwd"]` also after the passkey stage. The helper cannot see from the ticket that a passkey was used. It relies on the flow in authentik.
 - A device ticket proves only that the pinned key signed it. The helper cannot see whether the key is in secure hardware, or whether the device checked the owner first. The owner checks the device at the install, with its fingerprint.

@@ -650,6 +650,10 @@ describe("node audit with the acting user", () => {
     await post(withAct({ actSub: "kir", actRole: "write" }));
     expect(logged).toContain("audit caller=hub act=kir/write POST /api/instances 201");
   });
+  test("a readable name from a newer hub comes first, with the stable subject after it", async () => {
+    await post(withAct({ actSub: "8f1c", actName: "kir", actRole: "admin" }));
+    expect(logged).toContain("audit caller=hub act=kir(8f1c)/admin POST /api/instances 201");
+  });
   test("an odd name is quoted, so that it cannot add a line", async () => {
     await post(withAct({ actSub: "a\naudit caller=x", actRole: "write" }));
     expect(logged.filter((line) => line.startsWith("audit"))).toEqual([

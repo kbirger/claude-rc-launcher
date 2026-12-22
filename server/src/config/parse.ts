@@ -72,6 +72,11 @@ export interface Config {
   scope: "system" | "user";
   unitDir: string;
   serviceUser: string;
+  /**
+   * `instance.allowed_run_as`: the accounts that the node runs sessions as. Missing in the file: the entry point sets the
+   * default, every account on a Linux node that runs as root or on a Windows node, else only `serviceUser`.
+   */
+  allowedRunAs?: "any" | string[];
   serviceHome: string;
   servicePath: string;
   sshAuthSock?: string;

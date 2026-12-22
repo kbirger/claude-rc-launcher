@@ -12,7 +12,7 @@ import type { JWTPayload } from "jose";
 import { X509Certificate, createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { actStore } from "../roles";
+import { actStore, RUN_AS_MAX } from "../roles";
 
 export interface HubKey {
   privateKey: CryptoKey;
@@ -28,6 +28,10 @@ export interface ProofRequest {
 export interface ProofActor {
   actSub?: string;
   actRole?: string;
+  /** A readable name of the person, for log lines only. */
+  actName?: string;
+  /** The accounts that the person may run sessions as. Missing: the hub gave no list. */
+  actRunAs?: string[];
 }
 const ACT_MAX = 128;
 
@@ -128,6 +132,8 @@ export async function signProof(
     jti: (options.jti ?? crypto.randomUUID.bind(crypto))(),
     act_sub: act.sub.slice(0, ACT_MAX),
     act_role: act.role.slice(0, ACT_MAX),
+    ...(act.name ? { act_name: act.name.slice(0, ACT_MAX) } : {}),
+    ...(act.runAs ? { act_run_as: act.runAs.slice(0, RUN_AS_MAX) } : {}),
   })
     .setProtectedHeader({ alg: "EdDSA", kid: key.kid })
     .setIssuer(ISSUER)
@@ -237,5 +243,22 @@ function actorOf(entry: JWTPayload): ProofActor {
   const str = (value: unknown) => (typeof value === "string" && value ? value.slice(0, ACT_MAX) : undefined);
   const actSub = str(entry.act_sub);
   const actRole = str(entry.act_role);
-  return { ...(actSub ? { actSub } : {}), ...(actRole ? { actRole } : {}) };
+  const actName = str(entry.act_name);
+  const actRunAs = runAsOf(entry.act_run_as);
+  return {
+    ...(actSub ? { actSub } : {}),
+    ...(actRole ? { actRole } : {}),
+    ...(actName ? { actName } : {}),
+    ...(actRunAs ? { actRunAs } : {}),
+  };
+}
+
+/**
+ * The run-as list of a proof. The hub signed it, so a malformed value is a hub bug: it counts as an empty list, which
+ * allows only the service user, never as a missing one, which would allow the whole ceiling.
+ */
+function runAsOf(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string").slice(0, RUN_AS_MAX);
 }

@@ -14,6 +14,7 @@ public_url = "http://localhost:8080"
 [instance]
 # roots = ["/srv/claude/projects"]        # absolute directories users may browse/start in; default [service_home]
 # service_user = "root"
+# allowed_run_as = ["alice"]              # accounts sessions may run as; default: any if running as root, else [service_user]
 # service_home = "/root"
 
 [user_auth]

@@ -1,8 +1,32 @@
 # Run-as policy: which Linux accounts a node runs sessions as, and for whom
 
-Status: draft, for the owner's review. Nothing is built. Step 1 of
-[issue 229](https://github.com/kbirger/claude-rc-launcher/issues/229) (run the hub and nodes without root). Section
-"Default for a node with no list" is a **proposal for the owner to confirm**.
+Status: approved by the owner on 2026-12-22 ("Looks good"). Built in the same pull request. **The default changed after
+approval** (owner, 2026-12-22: "For backwards compatibility we should default to allowing all users until a node starts
+to run as non-root"): a node with no `allowed_run_as` allows every account when its service runs as root, and on
+Windows; otherwise only its service user. So the update breaks nothing, and the section "Default for a node with no
+list" below is superseded. Step 1 of [issue 229](https://github.com/kbirger/claude-rc-launcher/issues/229) (run the hub
+and nodes without root). The open questions were answered with the spec's recommendations: writes only for existing
+instances, and the claim merged from user and group attributes.
+
+### Changes made while building it
+
+- **The hub keeps "naming a user needs admin".** The spec dropped that rule when `run_as_claim` is set. The web UI
+  shows the selector to admins only, and it sends the default user by name when it shows it, which the hub cannot
+  check against the person's list (the hub does not know each node's service user). So the hub carries the list and
+  the node decides; a `write` user still cannot name a user. Opening the selector to `write` users is a later step.
+- **A long run-as claim is cut, not refused.** Over 32 entries, or a name over 64 characters, the extra values are
+  dropped. Dropping only ever allows less.
+- **A run-as value in a proof that is not a list counts as an empty list**, never as "no list", so a hub bug can only
+  narrow.
+- **SSH managed key installs are out of scope.** They use their own account lookup (`accountIdentity`), not the
+  instance user switch. Bringing them under the ceiling is a follow-up.
+- **Windows:** the node never runs as SYSTEM, so the equivalent of "runs as root" is its administrator service with
+  the `<account> (admin)` entry. With no list it keeps both entries. The `(admin)` entry is a name of its own, so a
+  list that should offer it must name it.
+- The default is set by the entry points (`withDefaultCeiling` in `index.ts` and `index.win.ts`), because only they
+  know whether the process runs as root. The config parser leaves the key unset when the file has none.
+- `authentik-setup` always adds the `clauderc_run_as` claim to the mapping (an empty list when no attribute is set).
+  It does not write `run_as_claim` into the hub config: the owner turns the per-person list on by hand.
 
 ## Intent
 

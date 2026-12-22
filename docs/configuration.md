@@ -33,6 +33,7 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `user_auth.default_role` | `read` | Role of a user whose token has no role claim: `read`, `write`, or `admin`. See [Roles](authentication.md#roles) |
 | `user_auth.role_claim` | `clauderc_role` | Name of the claim that carries the role. The value is one text value or a list of text values |
 | `user_auth.role_scope` | `clauderc` | Extra scope that the hub and the CLI ask the provider for. An empty string asks for none |
+| `user_auth.run_as_claim` | unset | Name of the claim with the accounts that each person may run sessions as, for example `clauderc_run_as`. The hub sends the list to the node in its signed request. Unset: no list. Read [Run-as policy](#run-as-policy) |
 | `user_auth.role_map` | none | Optional table that turns claim values into roles, for example `"clauderc-admins" = "admin"`. A value of `none` refuses the person |
 | `user_auth.session_ttl_hours` | `12` | Lifetime of the browser session cookie in hours (`oidc` only). A role change reaches a browser user at the next login |
 | `user_auth.session_secret_file` | required for `oidc` | At least 32 chars: `openssl rand -hex 32` |
@@ -49,6 +50,7 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `instance.scope` | `system` | `system`, or `user` (`systemctl --user`; see "User scope" below; unverified on a real host) |
 | `instance.unit_dir` | `/etc/systemd/system`, or `<service_home>/.config/systemd/user` for user scope | Where unit files are written |
 | `instance.service_user` | `root` | `User=` of generated units |
+| `instance.allowed_run_as` | `["*"]` when the node runs as root, and on Windows; else `[service_user]` | The accounts that the node runs sessions as, or `["*"]` alone for every account it can switch to. Also holds for the service user. Read [Run-as policy](#run-as-policy) |
 | `instance.service_home` | `/root` or `/home/<service_user>` | `HOME` of instances |
 | `instance.service_path` | `<service_home>/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` | `PATH` of instances |
 | `instance.ssh_auth_sock` | unset | Path to an ssh-agent socket. If set, emitted as `Environment=SSH_AUTH_SOCK=...` in every generated unit |
@@ -126,12 +128,42 @@ a parent folder is trusted.
   the folder belongs to the configured `service_user`.
 - The roots do not follow the selected user. They come from `instance.roots`, and the default is `service_home`. If the
   selected user cannot read the folder, the unit fails.
-- The list always has `root`. It also has every account with UID 1000 or higher, a real login shell and an existing home. The configured `service_user` is always listed.
+- The list has the accounts of `instance.allowed_run_as` (read [Run-as policy](#run-as-policy)). With `["*"]` it has
+  `root`, every account with UID 1000 or higher, a real login shell and an existing home, and the configured
+  `service_user`.
 - One folder has one instance, whatever the user. A second start gets a 409 that names the first user.
 - Switching users needs a node that runs as root in system scope. Otherwise the selector is hidden.
 
-**Security:** for now the user list is open. Anyone who can reach the dialog or the API can run Claude as any listed
-user, root included. A restriction, such as an allow list, is future work.
+## Run-as policy
+
+Two lists decide which accounts a node runs sessions as. The node checks both.
+
+1. **The ceiling of the node**, `instance.allowed_run_as`. `["*"]` allows every account that the node can switch to.
+   Without the key, a node keeps the behaviour from before the key existed: a Linux node that runs as root allows every
+   account, a Linux node that does not run as root runs sessions only as its `service_user`, and a Windows node offers
+   its account and, on an administrator service, the `(admin)` entry. A list also holds for the service user: a list
+   without it refuses a default start.
+2. **The list of the person**, when the hub sets `user_auth.run_as_claim`. The identity provider sends each person's
+   accounts in that claim, and the hub copies them into its signed request to the node. The node allows only accounts
+   that are on both lists. The `service_user` is on every person's list. A person whose token has no such claim can
+   use only the service user. Without `run_as_claim` the hub sends no list, and only the ceiling applies.
+
+The checks cover a start, a new folder, a clone, the folder and GitHub repo lists of a named user, and every write
+to an instance that exists, such as a stop, a settings change or a message to a session. A refused account gets a 403:
+`run-as not allowed on this node` (ceiling) or `run-as not allowed for this person` (the person's list). Reads of an
+instance stay open. The user selector shows only the accounts that pass both lists.
+
+Naming a user still needs the `admin` role on the hub. A caller with a shared secret names no person, so only the
+ceiling applies to it.
+
+The ceiling is the only limit that holds if the hub's signing key is stolen: whoever holds the key can claim to be any
+person. To get that protection, set `allowed_run_as` without `root` and use a `service_user` that is not root.
+
+On a Windows node with an administrator service account, the `<account> (admin)` entry is a name of its own. When you
+set `allowed_run_as` there, list it to keep offering it, for example `allowed_run_as = ["alice", "alice (admin)"]`.
+
+SSH delegation does not use this policy yet: a managed key install for an account is limited by the admin role only.
+Read [SSH delegation](ssh-delegation.md).
 
 ## What a generated unit looks like
 

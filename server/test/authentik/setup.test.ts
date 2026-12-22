@@ -9,7 +9,7 @@ import { runSetup as run } from "../../src/authentik/setup";
 import { rejection, defined } from "../support";
 import { fakeAuthentik } from "./fake";
 
-const MAPPING_EXPRESSION = mappingExpression(DEFAULTS.claim);
+const MAPPING_EXPRESSION = mappingExpression(DEFAULTS.claim, DEFAULTS.runAsClaim);
 const MAPPING_NAME = DEFAULTS.mappingName;
 const SCOPE_NAME = DEFAULTS.scope;
 const GROUPS = DEFAULTS.groups;
