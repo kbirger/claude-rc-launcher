@@ -166,7 +166,9 @@ describe("ElevateInstaller.install", () => {
 
   test("an invalid service user is refused before anything is written", async () => {
     const { machine, installer, ui } = setup();
-    await expect(installer.install(options({ serviceUser: "Bad User" }), ui)).rejects.toThrow("service user");
+    const failure = await installer.install(options({ serviceUser: "Bad User" }), ui).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toContain("service user");
     expect(machine.files.has(ELEVATE_SUDOERS_PATH)).toBe(false);
   });
 

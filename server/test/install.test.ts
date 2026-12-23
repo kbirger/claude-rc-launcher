@@ -248,8 +248,8 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh --service --nod
   test("refuses a hub, root, a bad name and a missing account", () => {
     const { bin, env } = account();
     expect(run(["--service", "--user", "kirill", bin], env)).toMatchObject({ code: 2 });
-    expect(run(["--service", "--node", "--user", "kirill", bin], { ...env, USER_PASSWD_LINE: "root:x:0:0::/root:/bin/sh" }))
-      .toMatchObject({ code: 2 });
+    const asRoot = { ...env, USER_PASSWD_LINE: "root:x:0:0::/root:/bin/sh" };
+    expect(run(["--service", "--node", "--user", "kirill", bin], asRoot)).toMatchObject({ code: 2 });
     expect(run(["--service", "--node", "--user", "Bad;Name", bin], env)).toMatchObject({ code: 2 });
     expect(run(["--node", "--user", "kirill", bin], env).out).toContain("requires --service");
   });
