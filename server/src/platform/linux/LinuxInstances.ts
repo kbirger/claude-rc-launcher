@@ -328,8 +328,9 @@ export class LinuxInstances implements Instances {
    * instance is refreshed. It never throws: each failure is one line to `log`.
    */
   async refreshDaemonUnits(log: (line: string) => void): Promise<void> {
-    // The same cases as the user switch: a user-scope node, or a node that is not root, cannot write these units.
-    if (this.cfg.scope !== "system" || !this.isRoot()) return;
+    // A system-scope node that is not root cannot write these units. A user-scope node writes its own unit folder, where
+    // only the daemon unit of its account can be (its instance units have no User= line).
+    if (this.cfg.scope === "system" && !this.isRoot()) return;
     const files = await this.readUnitFolder(log);
     const daemonFiles = files.filter((file) => DAEMON_UNIT_FILE_RE.test(file)).sort();
     if (daemonFiles.length === 0) return;

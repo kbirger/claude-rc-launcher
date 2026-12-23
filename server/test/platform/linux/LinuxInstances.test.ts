@@ -1735,7 +1735,7 @@ describe("refreshDaemonUnits at the start of the node", () => {
     expect(lines[0]).toContain("daemon-reload");
   });
 
-  test("a node that is not root does nothing", async () => {
+  test("a system-scope node that is not root does nothing", async () => {
     await writeFile(join(dir, serviceUnit), older(serviceText));
     await refresher({}, { isRoot: () => false }).refreshDaemonUnits(log);
     expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(older(serviceText));
@@ -1743,11 +1743,18 @@ describe("refreshDaemonUnits at the start of the node", () => {
     expect(lines).toEqual([]);
   });
 
-  test("a user-scope node does nothing", async () => {
-    await writeFile(join(dir, serviceUnit), older(serviceText));
-    await refresher({ scope: "user" }).refreshDaemonUnits(log);
-    expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(older(serviceText));
-    expect(calls).toEqual([]);
+  test("a user-scope node that is not root refreshes its own unit, with systemctl --user", async () => {
+    const userText = renderDaemonUnit({
+      scope: "user",
+      user: "u",
+      home: "/home/u",
+      path: "/usr/bin:/bin",
+      claudeBin: "/usr/bin/claude",
+    });
+    await writeFile(join(dir, serviceUnit), older(userText));
+    await refresher({ scope: "user" }, { isRoot: () => false }).refreshDaemonUnits(log);
+    expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(userText);
+    expect(sysCalls()).toEqual(["--user daemon-reload"]);
     expect(lines).toEqual([]);
   });
 
