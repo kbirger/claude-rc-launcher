@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { jwkFingerprint } from "../../../src/authentik";
 import { parseElevateInstall, runElevateCommand } from "../../../src/platform/linux/elevatecommand";
 import { ElevateInstaller, ELEVATE_CONFIG_PATH, ELEVATE_STATE_DIR, ELEVATE_SUDOERS_PATH } from "../../../src/sudo";
+import type { ComponentResult } from "../../../src/updates";
 import { FakeElevate, makeKey } from "../../sudo/node/fakeelevate";
 
 const key = makeKey("kid-a");
@@ -233,6 +234,48 @@ describe("parseElevateInstall", () => {
   test("--fix-sudoers is read, and it takes no value", () => {
     expect(parseElevateInstall([...INSTALL_ARGS, "--fix-sudoers"]).fixSudoers).toBe(true);
     expect(() => parseElevateInstall([...INSTALL_ARGS, "--fix-sudoers=yes"])).toThrow("unknown argument");
+  });
+
+  describe("update", () => {
+    const runUpdate = async (args: string[], result: ComponentResult = { status: "updated", from: "1", to: "2" }) => {
+      const releases: (string | undefined)[] = [];
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runElevateCommand("update", args, {
+        installer: setup().installer,
+        out: (line) => out.push(line),
+        err: (line) => err.push(line),
+        ask: () => Promise.resolve("n"),
+        platform: "linux",
+        updateHelper: (release) => {
+          releases.push(release);
+          return Promise.resolve(result);
+        },
+      });
+      return { code, out, err, releases };
+    };
+
+    test("runs the helper update of the launcher's release and prints the versions", async () => {
+      const result = await runUpdate([]);
+      expect(result).toEqual({ code: 0, out: ["helper: updated (1 -> 2)"], err: [], releases: [undefined] });
+    });
+
+    test("passes --release in both spellings", async () => {
+      expect((await runUpdate(["--release", "v1.2.3"])).releases).toEqual(["v1.2.3"]);
+      expect((await runUpdate(["--release=v1.2.3"])).releases).toEqual(["v1.2.3"]);
+    });
+
+    test("a failed update exits 1 with its error", async () => {
+      const result = await runUpdate([], { status: "failed", error: "sum mismatch" });
+      expect(result.code).toBe(1);
+      expect(result.err).toEqual(["sum mismatch"]);
+    });
+
+    test("an unknown argument is a usage error", async () => {
+      const result = await runUpdate(["--force"]);
+      expect(result.code).toBe(2);
+      expect(result.releases).toEqual([]);
+    });
   });
 
   test("--service-user is read as one value", () => {

@@ -29,6 +29,7 @@ export function sshRunDir(cfg: Pick<Config, "scope">, proc: RunDirProcess): stri
   if (proc.uid === undefined) throw new Error("user scope needs XDG_RUNTIME_DIR or a uid for the SSH folder");
   return `/run/user/${String(proc.uid)}/${SSH_RUN_NAME}`;
 }
+
 const SSH_CONTROL_KEY = "CLAUDE_RC_SSH_CONTROL";
 /**
  * Which requests the control socket serves: `ssh`, `sudo` or `ssh,sudo`. The socket exists when one of them is on, so

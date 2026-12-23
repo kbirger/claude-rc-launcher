@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { AuthentikBlueprintSettings } from "../../config";
+import { ELEVATE_HELPER_PATH } from "../../sudo";
 import {
   CLIENT,
   downloadAsset,
@@ -15,7 +16,7 @@ import type { Blueprint, BlueprintIo } from "./authentikupdate";
 import { clientsOf } from "./clientsearch";
 import { ClientUpdate } from "./ClientUpdate";
 import { fetchHelper, installHelper } from "./elevateupdate";
-import { binaryVersion, SERVICE_BIN, SERVICE_UNIT, STAY_ACTIVE_SECONDS, watchdogScript } from "./installedservice";
+import { binaryVersion, SERVICE_UNIT, STAY_ACTIVE_SECONDS, watchdogScript } from "./installedservice";
 import type { UpdateEnv } from "./update";
 
 /** The hub waits 180 seconds for an update (`UPDATE_TIMEOUT_MS` in hosts/api/constants.ts). The read-back stops well before. */
@@ -29,6 +30,12 @@ export const readBackLimit = (elapsedMs: number): number =>
   Math.max(READ_BACK_MIN_MS, Math.min(READ_BACK_MAX_MS, HUB_BUDGET_MS - elapsedMs));
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The helper result of a user-scope update: the helper is a root binary. */
+const HELPER_NEEDS_ROOT: ComponentResult = {
+  status: "skipped",
+  detail: "the helper needs root. Run: sudo claude-rc-launcher elevate update",
+};
 
 /** Ends the run with a report of status `failed`. */
 class UpdateFailure extends Error {}
@@ -54,6 +61,11 @@ export class ServiceUpdateRun {
     this.from = env.version;
     this.started = env.blueprintIo?.now() ?? Date.now();
     this.clientUpdate = new ClientUpdate(env, reporter);
+  }
+
+  /** The service binary of the layout. */
+  private get bin(): string {
+    return this.env.layout.bin;
   }
 
   private readonly logLine = (line: string): void => {
@@ -116,8 +128,16 @@ export class ServiceUpdateRun {
     }
   }
 
-  /** The helper of the same release, only on a node where `elevate install` put one. */
+  /**
+   * The helper of the same release, only on a node where `elevate install` put one. A user-scope service does not
+   * choose the bytes of a root binary: it skips the helper, and root updates it with `elevate update`.
+   */
   private async fetchHelperBinary(cpu: "x64" | "arm64"): Promise<Uint8Array | undefined> {
+    if (this.env.layout.scope === "user") {
+      if (this.env.exists(ELEVATE_HELPER_PATH)) this.helper = HELPER_NEEDS_ROOT;
+      return undefined;
+    }
+
     try {
       const helperBinary = await fetchHelper(this.env, cpu, this.release);
       if (helperBinary) this.reporter.log("downloaded claude-rc-elevate; sha256 matches SHA256SUMS");
@@ -212,7 +232,7 @@ export class ServiceUpdateRun {
 
   /** The report of a run that has nothing to do for the service, or undefined when the service must be replaced. */
   private reportIfServiceIsCurrent(service: Uint8Array): UpdateReport | undefined {
-    if (sha256(this.env.readFile(SERVICE_BIN)) !== sha256(service)) return undefined;
+    if (sha256(this.env.readFile(this.bin)) !== sha256(service)) return undefined;
     const clientErrors = this.clientErrors();
     if (clientErrors.length > 0) throw new UpdateFailure(`the client update failed: ${clientErrors.join("; ")}`);
     this.reporter.step({ step: "up-to-date" });
@@ -239,14 +259,14 @@ export class ServiceUpdateRun {
     this.reporter.step({ step: "installing" });
 
     try {
-      installWithBackup(this.env, SERVICE_BIN, service);
+      installWithBackup(this.env, this.bin, service);
     } catch (error) {
       if (error instanceof ReleaseError) throw new UpdateFailure(error.message);
       throw error;
     }
 
-    this.reporter.log(`renamed the old binary to ${path.basename(SERVICE_BIN)}.prev`);
-    const to = binaryVersion(this.env, SERVICE_BIN, "claude-rc-launcher");
+    this.reporter.log(`renamed the old binary to ${path.basename(this.bin)}.prev`);
+    const to = binaryVersion(this.env, this.bin, "claude-rc-launcher");
     if (to === undefined) throw this.rollBack("the new service binary did not answer --version");
     this.reporter.log(`new binary answers ${to}`);
     this.reporter.step({ step: "restarting", to });
@@ -259,7 +279,12 @@ export class ServiceUpdateRun {
 
     try {
       this.env.startWatchdog(
-        watchdogScript({ bin: SERVICE_BIN, unit: SERVICE_UNIT, waitSeconds: STAY_ACTIVE_SECONDS }),
+        watchdogScript({
+          bin: this.bin,
+          unit: SERVICE_UNIT,
+          waitSeconds: STAY_ACTIVE_SECONDS,
+          userScope: this.env.layout.scope === "user",
+        }),
       );
     } catch (error) {
       throw this.rollBack(`the watchdog did not start: ${message(error)}`);
@@ -268,9 +293,9 @@ export class ServiceUpdateRun {
 
   private rollBack(why: string): UpdateFailure {
     return new UpdateFailure(
-      restorePrevious(this.env, SERVICE_BIN)
+      restorePrevious(this.env, this.bin)
         ? `${why}. The previous service binary was restored`
-        : `${why}, and ${SERVICE_BIN}.prev could not be restored`,
+        : `${why}, and ${this.bin}.prev could not be restored`,
     );
   }
 }

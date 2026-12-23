@@ -270,7 +270,9 @@ function authentikOf(options: ElevateInstallOptions): AuthentikSigner | undefine
 }
 
 /** The session users, the run-as users and the service user, checked. */
-function checkedAccounts(options: ElevateInstallOptions): Pick<CheckedElevateOptions, "users" | "runAs" | "serviceUser"> {
+function checkedAccounts(
+  options: ElevateInstallOptions,
+): Pick<CheckedElevateOptions, "users" | "runAs" | "serviceUser"> {
   const users = unique(options.users);
   const runAs = unique(options.runAs ?? ["root"]);
   requireSomeEntries(users, runAs);
@@ -716,11 +718,13 @@ export function elevateConfigText(values: ElevateConfigValues): string {
  */
 export function sudoersText(users: string[], serviceUser?: string): string {
   const lines = users.map((name) => `${name} ALL=(root) NOPASSWD: ${ELEVATE_HELPER_PATH} run *`);
+
   if (serviceUser !== undefined) {
     lines.push(
       `${serviceUser} ALL=(root) NOPASSWD: ${ELEVATE_HELPER_PATH} devices list, ${ELEVATE_HELPER_PATH} devices apply *`,
     );
   }
+
   return `${MARKER}\n${lines.join("\n")}\n`;
 }
 

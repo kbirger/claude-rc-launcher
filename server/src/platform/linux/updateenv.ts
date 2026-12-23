@@ -17,6 +17,7 @@ import { HostPlatform } from "../../shared/HostPlatform";
 import { run, runAsync, SYSTEM_PATH } from "../../shared/runner";
 import { VERSION } from "../../shared/version";
 import type { BlueprintIo } from "./authentikupdate";
+import { serviceLayout } from "./installedservice";
 import { readRegisteredClients } from "./installs";
 import type { UpdateEnv } from "./update";
 
@@ -113,9 +114,50 @@ export function diskBlueprintIo(): BlueprintIo {
   };
 }
 
+/** The parts of PATH inside `home`: the only client copies that a user-scope service can rewrite. */
+function pathInside(pathEnv: string, home: string): string {
+  const prefix = `${home.replace(/\/+$/, "")}/`;
+  return pathEnv
+    .split(":")
+    .filter((part) => part.startsWith(prefix))
+    .join(":");
+}
+
 /**
- * The machine for the service updater. The service runs as root, so commands run without sudo. The watchdog
- * runs in a transient systemd unit, which is not part of the service and so survives its restart.
+ * Where the updater looks for client copies. A system-scope service (root) reads the client registry and looks in the
+ * homes of the service user and of root. A user-scope service rewrites only what its account owns: no registry (its
+ * entries are root installs), only its own home, and only PATH folders inside that home.
+ */
+function clientSearch(cfg: Pick<Config, "serviceHome" | "scope">, readRegistry: () => string[]) {
+  const pathEnv = process.env.PATH ?? process.env.Path ?? "";
+
+  if (cfg.scope === "user") {
+    return { pathEnv: pathInside(pathEnv, cfg.serviceHome), homes: [cfg.serviceHome], registeredClients: () => [] };
+  }
+
+  return { pathEnv, homes: [cfg.serviceHome, "/root"], registeredClients: readRegistry };
+}
+
+/** The command that starts the watchdog: a transient unit of the system manager, or of the user's own manager. */
+function watchdogCommand(scope: "system" | "user", unit: string, script: string): string[] {
+  const manager = scope === "user" ? ["--user"] : [];
+  return [
+    "systemd-run",
+    ...manager,
+    "--collect",
+    "--unit",
+    unit,
+    `--setenv=PATH=${SYSTEM_PATH}`,
+    "/bin/sh",
+    "-c",
+    script,
+  ];
+}
+
+/**
+ * The machine for the service updater. Commands run as the service: root in system scope, the service user in user
+ * scope. The watchdog runs in a transient systemd unit of the same manager as the service, which is not part of the
+ * service and so survives its restart.
  */
 export function linuxUpdateEnv(
   cfg: Pick<Config, "serviceHome" | "scope"> & Partial<Pick<Config, "authentik">>,
@@ -123,6 +165,11 @@ export function linuxUpdateEnv(
 ): UpdateEnv {
   const lstat: Lstat = fs.lstat ?? ((item) => lstatSync(item));
   const warn = fs.warn ?? console.warn;
+  const readRegistry = () =>
+    readRegisteredClients(
+      { readFile: fs.readFile ?? ((item) => readFileSync(item, "utf8")), stat: registryStat(lstat) },
+      warn,
+    );
   return {
     fetch: globalThis.fetch,
     run,
@@ -141,28 +188,16 @@ export function linuxUpdateEnv(
     arch: process.arch,
     execPath: process.execPath,
     version: VERSION,
-    scope: cfg.scope,
+    layout: serviceLayout(cfg.scope, cfg.serviceHome),
     exists: (file) => existsSync(file),
     readFile: (file) => readFileSync(file),
     realpath: (file) => realpathSync(file),
-    pathEnv: process.env.PATH ?? process.env.Path ?? "",
-    registeredClients: () =>
-      readRegisteredClients(
-        {
-          readFile: fs.readFile ?? ((item) => readFileSync(item, "utf8")),
-          stat: registryStat(lstat),
-        },
-        warn,
-      ),
+    ...clientSearch(cfg, readRegistry),
     trustedClient: trustedClientCheck(lstat, warn),
-    homes: [cfg.serviceHome, "/root"],
     ...(cfg.authentik ? { authentik: cfg.authentik, blueprintIo: diskBlueprintIo() } : {}),
     startWatchdog(script) {
       const unit = `claude-rc-update-${Date.now()}`;
-      const runResult = run(
-        ["systemd-run", "--collect", "--unit", unit, `--setenv=PATH=${SYSTEM_PATH}`, "/bin/sh", "-c", script],
-        { timeoutMs: 30_000 },
-      );
+      const runResult = run(watchdogCommand(cfg.scope, unit, script), { timeoutMs: 30_000 });
       if (runResult.code !== 0)
         throw new Error(`systemd-run exit ${runResult.code}${runResult.stderr ? `: ${runResult.stderr.trim()}` : ""}`);
     },

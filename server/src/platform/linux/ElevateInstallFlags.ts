@@ -181,10 +181,12 @@ export class ElevateInstallFlags {
       ...(this.fixSudoers ? { fixSudoers: true } : {}),
       ...(runAs ? { runAs } : {}),
     };
+
     for (const [flag, field] of Object.entries(OPTIONAL_VALUE_FIELDS)) {
       const value = this.values.get(flag);
       if (value !== undefined) fields[field] = value;
     }
+
     return fields;
   }
 }

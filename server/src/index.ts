@@ -11,6 +11,7 @@ import {
   LINUX_CONFIG_DEFAULTS,
   linuxDriver,
   linuxElevateInstaller,
+  linuxHelperUpdate,
   linuxMachine,
   linuxSshdDropin,
   sshdDropinMain,
@@ -47,7 +48,12 @@ if (process.argv[2] === "sshd-dropin") {
 }
 
 if (process.argv[2] === "elevate") {
-  exitWith(await elevateMain(process.argv.slice(3), { installer: linuxElevateInstaller() }));
+  exitWith(
+    await elevateMain(process.argv.slice(3), {
+      installer: linuxElevateInstaller(),
+      updateHelper: linuxHelperUpdate(),
+    }),
+  );
 }
 
 let cfg: Config;

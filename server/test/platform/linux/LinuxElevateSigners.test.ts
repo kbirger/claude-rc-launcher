@@ -59,7 +59,7 @@ describe("LinuxElevateSigners", () => {
     const noLine = { code: 1, stdout: "", stderr: "sudo: a password is required\n" };
     const outcome = await setup(noLine, { root: false }).signers.apply("t");
 
-    expect(outcome).toEqual({ error: expect.stringContaining("elevate install --service-user") });
+    expect("error" in outcome && outcome.error).toContain("elevate install --service-user");
   });
 
   test("a root node never adds the sudoers hint", async () => {
@@ -104,7 +104,8 @@ describe("LinuxElevateSigners", () => {
     const noLine = { code: 1, stdout: "", stderr: "sudo: a password is required\n" };
     const listing = await setup(noLine, { root: false }).signers.list();
 
-    expect(listing).toEqual({ kind: "none", reason: expect.stringContaining("elevate install --service-user") });
+    expect(listing.kind).toBe("none");
+    expect("reason" in listing && listing.reason).toContain("elevate install --service-user");
   });
 
   test("list gives none, and runs nothing, when the helper or its config is missing", async () => {
