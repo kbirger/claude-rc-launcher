@@ -161,8 +161,9 @@ if [ -n "$RUN_USER" ]; then
   [[ "$RUN_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "error: --user $RUN_USER is not a valid account name" >&2; exit 2; }
   USER_LINE=${USER_PASSWD_LINE:-$(getent passwd "$RUN_USER" || true)}
   [ -n "$USER_LINE" ] || { echo "error: there is no account $RUN_USER. Create it first (useradd -m $RUN_USER)" >&2; exit 1; }
-  IFS=: read -r USER_FIELD_NAME USER_FIELD_PASSWORD USER_UID USER_GID USER_FIELD_GECOS USER_HOME USER_FIELD_SHELL <<< "$USER_LINE"
-  unset USER_FIELD_NAME USER_FIELD_PASSWORD USER_FIELD_GECOS USER_FIELD_SHELL
+  USER_UID=$(cut -d: -f3 <<< "$USER_LINE")
+  USER_GID=$(cut -d: -f4 <<< "$USER_LINE")
+  USER_HOME=$(cut -d: -f6 <<< "$USER_LINE")
   [ "$USER_UID" != "0" ] || { echo "error: --user must not be root: leave --user out for a root node" >&2; exit 2; }
   [[ "$USER_HOME" == /* ]] && [ -d "$USER_HOME" ] || { echo "error: the home of $RUN_USER ($USER_HOME) is not a folder" >&2; exit 1; }
   PREFIX="$USER_HOME/.local"
