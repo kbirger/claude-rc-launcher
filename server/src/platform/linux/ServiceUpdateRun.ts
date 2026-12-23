@@ -134,7 +134,7 @@ export class ServiceUpdateRun {
    */
   private async fetchHelperBinary(cpu: "x64" | "arm64"): Promise<Uint8Array | undefined> {
     if (this.env.layout.scope === "user") {
-      if (this.env.exists(ELEVATE_HELPER_PATH)) this.helper = HELPER_NEEDS_ROOT;
+      if (this.env.exists(ELEVATE_HELPER_PATH)) this.skipHelper();
       return undefined;
     }
 
@@ -147,6 +147,12 @@ export class ServiceUpdateRun {
       this.helper = { status: "failed", error: error.message };
       throw new UpdateFailure(error.message);
     }
+  }
+
+  /** The helper result and log line of a user-scope update, which leaves the root helper to `elevate update`. */
+  private skipHelper(): void {
+    this.helper = HELPER_NEEDS_ROOT;
+    this.reporter.log(`claude-rc-elevate: ${HELPER_NEEDS_ROOT.detail ?? "skipped"}`);
   }
 
   /**

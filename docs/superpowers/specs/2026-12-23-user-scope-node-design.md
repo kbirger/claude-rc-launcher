@@ -1,8 +1,31 @@
 # Single-user node: a Linux node that runs under a normal account
 
-Status: draft for the owner's review. This is step 2 of
-[issue 229](https://github.com/kbirger/claude-rc-launcher/issues/229) (run the hub and nodes without root). Step 1, the
-run-as policy, was merged in PR 230. This spec covers the design only. It does not include an implementation plan.
+Status: approved by the owner on 2026-12-23 ("go ahead", with the recommendations), and built in the same pull
+request. This is step 2 of [issue 229](https://github.com/kbirger/claude-rc-launcher/issues/229) (run the hub and
+nodes without root). Step 1, the run-as policy, was merged in PR 230.
+
+### Answers to the open questions
+
+1. Layout A: the launcher is a user unit.
+2. The host of the hand test is still open (kirhub or a VM). The docs keep "not verified on a real host" until then.
+3. No `instances prune-system` command: the old system units are removed by hand, as `docs/install.md` describes.
+
+### Changes made while building it
+
+- **The socket folder follows the scope, not the root check.** A user-scope node uses the runtime folder, a
+  system-scope node `/run/claude-rc-ssh`. So the folder in a unit depends on the config alone. `LinuxMachine` has
+  `sshDir`, and the SSH wiring and the units read the same value.
+- **`StateDirectory=` is not used in the user unit.** Older systemd versions put it under `~/.config`. The installer
+  sets `state_dir` in the config instead. The unit ships as `deploy/claude-rc-launcher.user.service`.
+- **Client copies in user scope:** no client registry (its entries are root installs), only the account's own home,
+  and only PATH folders inside that home, so that the update never fails on a root-owned copy.
+- **`elevate status` does not check the service user's line.** The node's signer listing reports a missing line, with
+  the command that adds it, as "no sudo".
+- **No "helper older than the node" item in the web UI.** The update's helper result is `skipped` with the command,
+  and the update output shows it as a log line. A UI item can follow if the skew turns out to matter.
+- **The installer's root steps run a private copy of the binary.** With `--user`, the installed binary belongs to the
+  account, and root must not run a file that somebody else can change.
+- **`--user` refuses `--interactive`, a hub, root and a bad account name.**
 
 ## Intent
 

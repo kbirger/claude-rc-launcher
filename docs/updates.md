@@ -139,7 +139,7 @@ If the sum of the installed helper equals the sum of the new one, the update doe
 
 A failure of the helper download, of the sum check or of the install gives `failed`. This happens before the agent changes. The installed clients stay. So the helper and the agent of a node always come from the same release. The update never changes `elevate.json` or the sudoers file.
 
-The report of the update has a `helper` entry with the status `up-to-date`, `updated` or `failed`. A helper update without an agent change gives the top-level status `clients-only`, as a client update does.
+The report of the update has a `helper` entry with the status `up-to-date`, `updated` or `failed`, or `skipped` on a single-user node, which cannot write the root helper. A helper update without an agent change gives the top-level status `clients-only`, as a client update does.
 
 If the watchdog puts the old agent back, the new helper stays. A helper therefore works with the agent and the client of the release before it.
 
@@ -197,7 +197,10 @@ the record and the host list again.
 
 Keep these limits in mind:
 
-- A user-scope service answers 409. A Linux machine whose service is not the installed one answers 409 too. The banner
+- A [single-user node](install.md#single-user-node) (user scope) updates `~/.local/bin/claude-rc-launcher` and restarts
+  through its own systemd manager. It skips the sudo helper (`helper` is `skipped`): run
+  `sudo claude-rc-launcher elevate update` after it. A user-scope service that runs from another place, such as a
+  system unit with `User=`, answers 409, as does a Linux machine whose service is not the installed one. The banner
   shows the message. A Windows node updates like any other node.
 - A successful update shows no success message. The banner item disappears and the version text changes.
 - The watchdog can roll back a new hub binary that starts and then fails within its first 30 seconds. The record may

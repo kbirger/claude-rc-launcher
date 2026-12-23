@@ -47,7 +47,7 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `authentik_blueprint.url` | required with `[authentik_blueprint]` | The URL of authentik for the read-back. Must be https. `http://` is only for localhost, 127.0.0.1 and ::1 |
 | `authentik_blueprint.token_file` | required with `[authentik_blueprint]` | Absolute path of the file with the view-only API token that `authentik-setup` made for the updater. The update reads the file, not the start of the agent: a missing or unreadable file shows as a failed authentik part of the update, and the agent still starts and updates. The file must have mode 600. This token cannot write |
 | `instance.roots` | `[service_home]` | Allowed directories; every entry must be absolute. Symlinks resolved; escapes refused |
-| `instance.scope` | `system` | `system`, or `user` (`systemctl --user`; see "User scope" below; unverified on a real host) |
+| `instance.scope` | `system` | `system`, or `user`: a single-user node that runs as `service_user` with `systemctl --user` (see "User scope" below) |
 | `instance.unit_dir` | `/etc/systemd/system`, or `<service_home>/.config/systemd/user` for user scope | Where unit files are written |
 | `instance.service_user` | `root` | `User=` of generated units |
 | `instance.allowed_run_as` | `["*"]` when the node runs as root, and on Windows; else `[service_user]` | The accounts that the node runs sessions as, or `["*"]` alone for every account it can switch to. Also holds for the service user. Read [Run-as policy](#run-as-policy) |
@@ -97,13 +97,25 @@ CSRF checks stay mandatory.
 
 ## User scope (`instance.scope = "user"`)
 
-In user scope generated units omit `User=` (a user manager cannot switch users) and use
-`WantedBy=default.target`. The launcher itself must run as that user, with `loginctl enable-linger <user>`
-and `Environment=XDG_RUNTIME_DIR=/run/user/<uid>` in its own service so `systemctl --user` can reach the
-user bus. **This mode has not been verified on a real host.**
+User scope is the mode of a **single-user node**: the node runs as one ordinary account, starts sessions only as that
+account, and needs no root after the install. `deploy/install-binary.sh --service --node --user <name>` sets it up.
+See [Single-user node](install.md#single-user-node).
+
+- The launcher is a unit of the account's own systemd manager (`~/.config/systemd/user/claude-rc-launcher.service`),
+  with `loginctl enable-linger <user>` so that it starts at boot. The binary is `~/.local/bin/claude-rc-launcher`.
+- Generated session units omit `User=` (a user manager cannot switch users) and use `WantedBy=default.target`.
+- The SSH and sudo control sockets are in `$XDG_RUNTIME_DIR/claude-rc-ssh` (else `/run/user/<uid>/claude-rc-ssh`),
+  not in `/run/claude-rc-ssh`, which only root can make.
+- Sudo approvers: the node runs `devices list` and `devices apply` of the helper through `sudo -n`, with the line that
+  `elevate install --service-user <user>` adds. Without that line the hub shows that the node has no sudo.
+- Self-update replaces `~/.local/bin/claude-rc-launcher` and restarts the unit through the user manager. It skips the
+  sudo helper, which is a root binary: run `sudo claude-rc-launcher elevate update` after the update.
 
 User scope cannot run an instance as another user. The web dialog hides the user selector. The API and the CLI
 reject any `user` other than the configured `service_user` with a 400.
+
+A hub must not run in user scope: its sessions would run as the hub's own account and could read the hub key. The
+hub logs a warning at start when it does. **The single-user node has not been verified on a real host yet.**
 
 ## Trusted folders and the run-as user
 
