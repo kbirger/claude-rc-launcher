@@ -2,10 +2,21 @@ import { ApiError, textOf } from "./ctx";
 import type { Ctx, Json } from "./ctx";
 import type { Settings } from "./settings";
 
+/**
+ * The scope mapping: the role claim from the groups, and the run-as claim from the attribute `runAsClaim` of the user
+ * and of each group, merged. An attribute can be one account name or a list. The hub reads the run-as claim only when
+ * `user_auth.run_as_claim` names it.
+ */
 export const mappingExpression = (
   claim: string,
-): string => `roles = [g.attributes.get("${claim}") for g in request.user.ak_groups.all()]
-return {"${claim}": [r for r in roles if r]}`;
+  runAsClaim: string,
+): string => `groups = list(request.user.ak_groups.all())
+roles = [g.attributes.get("${claim}") for g in groups]
+run_as = []
+for source in [request.user] + groups:
+    value = source.attributes.get("${runAsClaim}") or []
+    run_as += value if isinstance(value, list) else [value]
+return {"${claim}": [r for r in roles if r], "${runAsClaim}": sorted({a for a in run_as if isinstance(a, str) and a})}`;
 
 /** What a policy binding of an application is for, in words. `expected` names what the binding should be. */
 export const describeBinding = (json: Json, expected: string): string =>
@@ -33,7 +44,7 @@ async function findMapping(ctx: Ctx, name: string): Promise<{ mapping?: Json; pa
 
 /** Makes the scope mapping or sets it right. It returns the id of the mapping, which a plan that would make it does not have. */
 async function ensureMapping(ctx: Ctx, settings: Settings): Promise<string | undefined> {
-  const expression = mappingExpression(settings.claim);
+  const expression = mappingExpression(settings.claim, settings.runAsClaim);
   const { mapping, path } = await findMapping(ctx, settings.mappingName);
 
   if (!mapping) {

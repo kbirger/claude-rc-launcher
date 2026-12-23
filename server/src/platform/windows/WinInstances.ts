@@ -16,6 +16,7 @@ import {
   defaultName,
   instanceId,
   isValidName,
+  runAsPolicyFor,
 } from "../../instances";
 import type {
   BackgroundProcess,
@@ -24,6 +25,7 @@ import type {
   InstanceSettings,
   ProbeResult,
   RepoKind,
+  RunAsCheck,
   SettingsPatch,
   SpawnMode,
   TrustStore,
@@ -57,6 +59,11 @@ export interface WinInstanceOptions {
   instanceDir: string;
   /** The service account is an administrator: then it offers a restricted entry (default) and an `(admin)` entry. */
   serviceIsAdmin?: boolean;
+  /**
+   * Which entries the request in progress may run as. The `(admin)` entry is a name of its own, so the ceiling must list
+   * it. Default: the service account only, with no person list.
+   */
+  runAs?: RunAsCheck;
   /**
    * The variables of an instance that has `sshRequests` on: the control pipe and the token. Called at each start of the
    * process, so a restart gets a new token. `allow` says which kinds of request the token may send. Without it the node
@@ -301,21 +308,26 @@ export class WinInstances implements Instances {
 
   private adminName = () => `${this.o.serviceUser} (admin)`;
 
+  private get runAs(): RunAsCheck {
+    return this.o.runAs ?? runAsPolicyFor({ serviceUser: this.o.serviceUser }, () => undefined);
+  }
+
   private stateFile = () => join(this.o.instanceDir, "instances.json");
   private logFile = (id: string) => join(this.o.instanceDir, "logs", `${id}.log`);
 
   /** The one check for a `user` field: the service account, plus `<user> (admin)` on an administrator service. Returns true for the admin entry. */
   private checkUser(user?: string): boolean {
-    if (user === undefined || user === this.o.serviceUser) return false;
-    if (this.o.serviceIsAdmin && user === this.adminName()) return true;
-    throw new HttpError(400, "this host cannot run instances as another user");
+    const admin = this.o.serviceIsAdmin === true && user === this.adminName();
+    if (!admin && user !== undefined && user !== this.o.serviceUser)
+      throw new HttpError(400, "this host cannot run instances as another user");
+    this.runAs.check(user ?? this.o.serviceUser);
+    return admin;
   }
 
   users(): Promise<UsersInfo> {
     const def = this.o.serviceUser;
-    if (this.o.serviceIsAdmin)
-      return Promise.resolve({ selectable: true, default: def, users: [{ name: def }, { name: this.adminName() }] });
-    return Promise.resolve({ selectable: false, default: def, users: [{ name: def }] });
+    const names = (this.o.serviceIsAdmin ? [def, this.adminName()] : [def]).filter((name) => this.runAs.allows(name));
+    return Promise.resolve({ selectable: names.length > 1, default: def, users: names.map((name) => ({ name })) });
   }
 
   dirOwnerFor(user?: string): Promise<undefined> {

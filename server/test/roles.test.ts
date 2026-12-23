@@ -1,5 +1,6 @@
+import { Hono } from "hono";
 import { describe, expect, test } from "bun:test";
-import { atLeast, DEFAULT_ROLES, namesUser, requiredRole, resolveRole } from "../src/roles";
+import { atLeast, currentActor, DEFAULT_ROLES, enforceRoles, namesUser, requiredRole, resolveRole } from "../src/roles";
 import type { RoleSettings } from "../src/roles";
 
 const helper = (over: Partial<RoleSettings> = {}): RoleSettings => ({ ...DEFAULT_ROLES, ...over });
@@ -128,5 +129,32 @@ describe("namesUser", () => {
     expect(namesUser("GET", "/hosts/h1/node")).toBe(false);
     expect(namesUser("GET", "/hosts/h1/instances")).toBe(false);
     expect(namesUser("DELETE", "/hosts/h1/instances/abc")).toBe(false);
+  });
+});
+
+describe("the person of a hub request", () => {
+  /** A hub app whose login gives `user`, with a route that answers the person of the request. */
+  function hubWith(user: Record<string, unknown>) {
+    const hono = new Hono();
+    hono.use("*", async (context, next) => {
+      context.set("user" as never, user as never);
+      await next();
+    });
+    hono.use("/api/*", enforceRoles("/api"));
+    hono.get("/api/hosts", (context) => context.json(currentActor() ?? null));
+    return hono;
+  }
+
+  test("the stable subject, the readable name and the run-as list are held for the request", async () => {
+    const user = { sub: "8f1c", name: "Kir", username: "kir", role: "admin", runAs: ["kirill"] };
+    const response = await hubWith(user).request("/api/hosts");
+
+    expect(await response.json()).toEqual({ sub: "8f1c", role: "admin", name: "kir", runAs: ["kirill"] });
+  });
+
+  test("a person without a run-as claim carries no list", async () => {
+    const response = await hubWith({ sub: "8f1c", name: "Kir", role: "read" }).request("/api/hosts");
+
+    expect(await response.json()).toEqual({ sub: "8f1c", role: "read", name: "8f1c" });
   });
 });

@@ -589,7 +589,15 @@ describe("parseConfig: [user_auth]", () => {
       defaultRole: "write",
       map: { ops: "admin", off: "none", all: "read" },
     });
+    expect(roles({ run_as_claim: "clauderc_run_as" })).toEqual({
+      claim: "clauderc_role",
+      scope: "clauderc",
+      defaultRole: "read",
+      map: {},
+      runAsClaim: "clauderc_run_as",
+    });
     const bad = (record: Record<string, unknown>) => failure(hub({ user_auth: oidcAuth(record) }));
+    expect(bad({ run_as_claim: 5 })).toBe(list("user_auth.run_as_claim must be a non-empty string"));
     expect(bad({ default_role: "none" })).toBe(
       list('user_auth.default_role must be "read", "write" or "admin" (got "none")'),
     );

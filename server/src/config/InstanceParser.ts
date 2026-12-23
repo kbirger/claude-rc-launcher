@@ -1,6 +1,9 @@
 import type { Config, ConfigDefaults } from "./parse";
 import type { Tbl } from "./Tbl";
 
+/** An account name: a Linux login name, or a Windows account (which can hold capitals, spaces and the `(admin)` entry). */
+const ACCOUNT_NAME = /^[\w.$@-][\w.$@ ()-]{0,63}$/u;
+
 /** The fields of `Config` that come from the `[instance]` table. */
 export type InstanceSettings = Pick<
   Config,
@@ -8,6 +11,7 @@ export type InstanceSettings = Pick<
   | "scope"
   | "unitDir"
   | "serviceUser"
+  | "allowedRunAs"
   | "serviceHome"
   | "servicePath"
   | "sshAuthSock"
@@ -31,6 +35,7 @@ export class InstanceParser {
     this.refuseUnsupportedKeys();
     const scope = this.scope();
     const serviceUser = this.table.str("service_user") ?? this.defaults.serviceUser();
+    const allowedRunAs = this.allowedRunAs();
     const serviceHome = this.serviceHome(serviceUser);
     const unitDir = this.unitDir(scope, serviceHome);
     const roots = this.table.strs("roots", { abs: true, nonEmpty: true }) ?? [serviceHome];
@@ -47,6 +52,7 @@ export class InstanceParser {
       scope,
       unitDir,
       serviceUser,
+      ...(allowedRunAs ? { allowedRunAs } : {}),
       serviceHome,
       servicePath,
       sshAuthSock,
@@ -69,6 +75,24 @@ export class InstanceParser {
     const raw = (this.defaults.systemd ? this.table.str("scope") : undefined) ?? "system";
     if (raw !== "system" && raw !== "user") this.table.problems.push(`instance.scope must be "system" or "user"`);
     return raw === "user" ? "user" : "system";
+  }
+
+  /**
+   * `allowed_run_as`: a list of account names, or `["*"]` alone for any account. Missing gives undefined: the entry point
+   * then picks the default, which depends on whether the node runs as root (`withDefaultCeiling`).
+   */
+  private allowedRunAs(): "any" | string[] | undefined {
+    const list = this.table.strs("allowed_run_as", { nonEmpty: true });
+    if (list === undefined) return undefined;
+
+    if (list.includes("*")) {
+      if (list.length > 1) this.table.problems.push(`instance.allowed_run_as: "*" must be the only entry`);
+      return "any";
+    }
+
+    for (const name of list.filter((entry) => !ACCOUNT_NAME.test(entry)))
+      this.table.problems.push(`instance.allowed_run_as has an invalid account name: ${name}`);
+    return list;
   }
 
   private serviceHome(serviceUser: string): string {

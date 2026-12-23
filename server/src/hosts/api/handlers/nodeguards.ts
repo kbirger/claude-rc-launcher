@@ -29,9 +29,14 @@ const needsAudit = (context: Context): boolean =>
 
 /** The text that names the user on whose behalf a hub called, when it calls for a user. */
 function actPartOf(context: Context): string {
-  const act = context.get("act" as never) as { actSub?: string; actRole?: string } | undefined;
-  return act?.actSub ? ` act=${logToken(act.actSub)}/${logToken(act.actRole ?? "unknown")}` : "";
+  const act = context.get("act" as never) as { actSub?: string; actRole?: string; actName?: string } | undefined;
+  if (!act?.actSub) return "";
+  return ` act=${actWho(act.actSub, act.actName)}/${logToken(act.actRole ?? "unknown")}`;
 }
+
+/** The person in an audit line: the readable name with the stable subject, or the subject alone from an older hub. */
+const actWho = (sub: string, name: string | undefined): string =>
+  name && name !== sub ? `${logToken(name)}(${logToken(sub)})` : logToken(sub);
 
 /** Writes one audit line for each write, after it is answered. */
 export const auditNodeWrites: MiddlewareHandler = async (context, next) => {

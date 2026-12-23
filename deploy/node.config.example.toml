@@ -11,6 +11,7 @@ host = "10.0.0.9"                         # bind a PRIVATE interface, not 0.0.0.
 # roots = ["/home/pi/projects"]           # absolute directories the hub may browse/start in; default [service_home]
 # scope = "system"
 # service_user = "root"
+# allowed_run_as = ["alice"]              # accounts sessions may run as; default: any if running as root, else [service_user]
 # service_home = "/root"
 # claude_bin = "/root/.local/bin/claude"
 

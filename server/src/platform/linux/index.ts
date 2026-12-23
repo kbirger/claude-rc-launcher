@@ -1,7 +1,7 @@
 // What index.ts may import from the Linux platform folder. Only index.ts imports this file, so the Windows binary does
 // not contain the Linux driver. Like every file of platform/, it imports a feature only through its index.ts.
 import type { Config } from "../../config";
-import type { DirOwner } from "../../instances";
+import type { DirOwner, RunAsCheck } from "../../instances";
 import { once } from "../../shared/once";
 import { resolveWithinRoots } from "../../shared/paths";
 import { createClientVersions, oneUpdater } from "../../updates";
@@ -22,11 +22,15 @@ export { linuxElevateInstaller, linuxMachine, linuxSshdDropin } from "./wiring";
 
 /**
  * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring, on the parts of
- * `machine`. Building it reads no file and starts no process.
+ * `machine`. `runAs` limits the accounts that a request may run new sessions as. Building it reads no file and starts
+ * no process.
  */
-export function linuxDriver(cfg: Config, machine: LinuxMachine): PlatformDriver {
+export function linuxDriver(cfg: Config, machine: LinuxMachine, runAs: RunAsCheck): PlatformDriver {
   const { run, isRoot, users, trust, updateEnv } = machine;
-  const instances = once("instances", () => new LinuxInstances(cfg, run, resolveWithinRoots, { users, trust, isRoot }));
+  const instances = once(
+    "instances",
+    () => new LinuxInstances(cfg, run, resolveWithinRoots, { users, trust, isRoot, runAs }),
+  );
   // One environment for the updater and the client versions, as the node and the hub had before the driver.
   const clientVersions = once("clientVersions", () =>
     createClientVersions(updateEnv, { clients: () => clientsOf(updateEnv) }),

@@ -1,7 +1,9 @@
 import type { Config } from "../src/config/parse";
+import { runAsPolicyFor } from "../src/instances";
 import type { PlatformDriver } from "../src/platform/driver";
 import { linuxDriver } from "../src/platform/linux";
 import type { LinuxMachine } from "../src/platform/linux";
+import { currentActor } from "../src/roles";
 import { testLinuxMachine } from "./fakemachine";
 
 export { noProcesses } from "./fakemachine";
@@ -17,5 +19,5 @@ export function testDriver(
   overrides: Partial<PlatformDriver> = {},
   machine: Partial<LinuxMachine> = {},
 ): PlatformDriver {
-  return { ...linuxDriver(cfg, testLinuxMachine(machine)), ...overrides };
+  return { ...linuxDriver(cfg, testLinuxMachine(machine), runAsPolicyFor(cfg, currentActor)), ...overrides };
 }

@@ -1,5 +1,5 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
-import { resolveRole } from "../roles";
+import { resolveRole, resolveRunAs } from "../roles";
 import type { RoleSettings, RoleValue } from "../roles";
 import type { AppSessionAuth } from "./AppSessionAuth";
 import type { BrowserStep } from "./BrowserStep";
@@ -10,6 +10,8 @@ export interface User {
   email?: string;
   username?: string;
   role?: RoleValue;
+  /** The accounts that the person may run sessions as, from `user_auth.run_as_claim`. Missing when that is unset. */
+  runAs?: string[];
 }
 
 /** The user that the login middleware stored for this request. */
@@ -56,8 +58,15 @@ export function userFromClaims(claims: Record<string, unknown>, roles?: RoleSett
   const user: User = { sub, name: displayName(str(claims.name), username, email, sub) };
   if (email) user.email = email;
   if (username) user.username = username;
-  if (roles) user.role = resolveRole(claims, roles);
+  if (roles) addAccess(user, claims, roles);
   return user;
+}
+
+/** Adds the role and, when `run_as_claim` is set, the run-as list from the claims. */
+function addAccess(user: User, claims: Record<string, unknown>, roles: RoleSettings): void {
+  user.role = resolveRole(claims, roles);
+  const runAs = resolveRunAs(claims, roles);
+  if (runAs) user.runAs = runAs;
 }
 
 /** `undefined` allows everyone; otherwise the username or email must equal an entry exactly. */

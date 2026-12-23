@@ -25,6 +25,7 @@ import { cloneApi } from "./instances/api/clone";
 import { foldersApi } from "./instances/api/folders";
 import { rescanAfterWrite } from "./instances/api/handlers/rescan";
 import { watchInstancesRoute } from "./instances/api/handlers/watch";
+import { guardInstanceWrites } from "./instances/api/handlers/writeguard";
 import { instancesApi } from "./instances/api/instances";
 import type { Cloner } from "./instances/cloner";
 import type { DirOwner } from "./instances/folders";
@@ -140,6 +141,9 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
   const { sessions: sessionCatalog, sessionIndex: index } = deps;
 
   hono.use("/instances/*", rescanAfterWrite(index, deps.instanceFeed));
+  const writes = guardInstanceWrites(deps.routes.writeGuard);
+  hono.use("/instances/:id", writes);
+  hono.use("/instances/:id/*", writes);
   hono.get("/sessions", localSessionsRoute(index));
   hono.route("/", nodeApi(deps.node));
   const { starter, list, sessionBackground: background, run, editor } = deps.routes;

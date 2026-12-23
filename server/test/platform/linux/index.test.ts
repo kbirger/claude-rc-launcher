@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../../../src/config/parse";
+import { runAsPolicyFor } from "../../../src/instances";
 import { linuxDriver, linuxMachine } from "../../../src/platform/linux";
 import type { LinuxMachine } from "../../../src/platform/linux";
 import { linuxSshParts } from "../../../src/platform/linux/wiring";
@@ -8,6 +9,9 @@ import type { Runner } from "../../../src/shared/runner";
 import type { NodeSshOptions } from "../../../src/ssh";
 import { testLinuxMachine } from "../../fakemachine";
 import { newNodeBus } from "../../nodebus";
+
+/** The run-as policy of `cfg`, with no person: only the ceiling applies. */
+const ceilingOnly = (config: Config) => runAsPolicyFor(config, () => undefined);
 
 const cfg = {
   mode: "node",
@@ -47,7 +51,8 @@ describe("linuxMachine", () => {
 });
 
 describe("linuxDriver", () => {
-  const driverOn = (machine: Partial<LinuxMachine> = {}) => linuxDriver(cfg, testLinuxMachine(machine));
+  const driverOn = (machine: Partial<LinuxMachine> = {}) =>
+    linuxDriver(cfg, testLinuxMachine(machine), ceilingOnly(cfg));
 
   test("a host without procfs, such as macOS, has no background platform", () => {
     expect(driverOn({ host: HostPlatform.of("darwin") }).backgroundPlatform).toBeUndefined();
@@ -86,7 +91,11 @@ describe("linuxDriver", () => {
       return Promise.resolve({ code: 0, stdout: args[0] === "-u" ? "1000\n" : "1001\n", stderr: "" });
     };
 
-    const driver = linuxDriver({ ...cfg, serviceUser: "alice" }, testLinuxMachine({ run, isRoot: () => true }));
+    const driver = linuxDriver(
+      { ...cfg, serviceUser: "alice" },
+      testLinuxMachine({ run, isRoot: () => true }),
+      ceilingOnly({ ...cfg, serviceUser: "alice" }),
+    );
 
     expect(await driver.dirOwner()).toEqual({ uid: 1000, gid: 1001 });
     expect(calls).toEqual([
@@ -111,7 +120,7 @@ describe("linuxDriver", () => {
 
   test("it gives the runners of the machine", () => {
     const machine = testLinuxMachine();
-    const driver = linuxDriver(cfg, machine);
+    const driver = linuxDriver(cfg, machine, ceilingOnly(cfg));
 
     expect([driver.run, driver.maintenanceSsh, driver.ssh]).toEqual([machine.run, machine.maintenanceSsh, machine.ssh]);
   });

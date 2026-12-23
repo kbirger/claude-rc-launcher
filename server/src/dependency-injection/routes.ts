@@ -1,9 +1,11 @@
 import type { Config } from "../config/parse";
+import { InstanceWriteGuard, runAsPolicyFor } from "../instances";
 import type { Instances } from "../instances";
 import type { Cloner } from "../instances/cloner";
 import { InstanceList } from "../instances/InstanceList";
 import { InstanceStarter } from "../instances/InstanceStarter";
 import type { BackgroundLookup } from "../instances/memorylist";
+import { currentActor } from "../roles";
 import type { BackgroundPlatform } from "../sessions";
 import { RuleEditor } from "../sessions/RuleEditor";
 import { SessionBackground } from "../sessions/SessionBackground";
@@ -16,6 +18,8 @@ export interface HostRouteObjects {
   sessionBackground: Pick<SessionBackground, "logged" | "start" | "stop">;
   run: Runner;
   editor: Pick<RuleEditor, "run">;
+  /** Refuses writes to an instance whose account the request in progress may not run as. */
+  writeGuard: Pick<InstanceWriteGuard, "checkWrite">;
 }
 
 export interface HostRouteDeps {
@@ -42,5 +46,6 @@ export function hostRouteObjects(deps: HostRouteDeps): HostRouteObjects {
         console.log(line);
       },
     }),
+    writeGuard: new InstanceWriteGuard(instances, runAsPolicyFor(cfg, currentActor), cfg.serviceUser),
   };
 }

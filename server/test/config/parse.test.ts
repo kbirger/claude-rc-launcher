@@ -104,6 +104,23 @@ describe("parseConfig", () => {
     );
   });
 
+  test("instance.allowed_run_as is left unset when missing, takes a list or * alone, and checks the names", () => {
+    const allowed = (instance: Record<string, unknown>) => parseConfig({ ...base(), instance }, io, linux).allowedRunAs;
+    // Missing: the entry point picks the default, which depends on whether the node runs as root.
+    expect(allowed({})).toBeUndefined();
+    expect(allowed({ allowed_run_as: ["kirill", "root"] })).toEqual(["kirill", "root"]);
+    expect(allowed({ allowed_run_as: ["*"] })).toBe("any");
+    expect(problems({ ...base(), instance: { allowed_run_as: ["*", "root"] } })).toContain(
+      'instance.allowed_run_as: "*" must be the only entry',
+    );
+    expect(problems({ ...base(), instance: { allowed_run_as: ["bad/name"] } })).toContain(
+      "instance.allowed_run_as has an invalid account name: bad/name",
+    );
+    expect(problems({ ...base(), instance: { allowed_run_as: [] } })).toContain(
+      "instance.allowed_run_as must not be empty",
+    );
+  });
+
   test("unknown keys are errors naming the dotted path", () => {
     expect(problems({ ...base(), instance: { rootz: ["/a"] } })).toContain("instance.rootz");
     expect(problems({ ...base(), trust_proxy: true })).toContain("trust_proxy");

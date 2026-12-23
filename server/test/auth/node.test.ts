@@ -8,7 +8,7 @@ import { loadOrCreateHubKey, signProof } from "../../src/auth/hubproof";
 import type { HubKey } from "../../src/auth/hubproof";
 import { generateSecret, hashSecret, nodeAuth } from "../../src/auth/node";
 import type { NodeAuthSettings } from "../../src/auth/node";
-import { actStore } from "../../src/roles";
+import { actStore, currentActor } from "../../src/roles";
 
 const FP = "sha256:" + "ab".repeat(32);
 
@@ -245,5 +245,25 @@ describe("hub proof acting user", () => {
     const jwt = await actStore.run({ sub: "kir", role: "admin" }, () => key.proof("GET", "/x"));
     const response = await hono.request("/x", { headers: { authorization: `Hub-Proof ${jwt}` } });
     expect(await response.json()).toEqual({ act: { actSub: "kir", actRole: "admin" } });
+  });
+
+  test("the node holds the person of the proof for the request, with the run-as list", async () => {
+    const key = await hubKit();
+    const hono = new Hono();
+    hono.use("*", nodeAuth(key.settings()));
+    hono.get("/x", (context) => context.json({ actor: currentActor() ?? null }));
+    const sent = { sub: "8f1c", role: "admin", name: "kir", runAs: ["kirill"] };
+    const jwt = await actStore.run(sent, () => key.proof("GET", "/x"));
+    const response = await hono.request("/x", { headers: { authorization: `Hub-Proof ${jwt}` } });
+    expect(await response.json()).toEqual({ actor: sent });
+  });
+
+  test("a caller with a shared secret names no person, so only the node ceiling applies", async () => {
+    const { secret, sha256 } = generateSecret();
+    const hono = new Hono();
+    hono.use("*", nodeAuth({ hubKeys: [], selfFingerprint: "x", secretHashes: [sha256] }));
+    hono.get("/x", (context) => context.json({ actor: currentActor() ?? null }));
+    const response = await hono.request("/x", { headers: { authorization: `Bearer ${secret}` } });
+    expect(await response.json()).toEqual({ actor: null });
   });
 });

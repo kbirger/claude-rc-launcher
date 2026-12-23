@@ -85,3 +85,25 @@ describe("userFromClaims and roles", () => {
     expect(defined(userFromClaims({ sub: "s", clauderc_role: "none" }, DEFAULT_ROLES)).role).toBe("none");
   });
 });
+
+describe("userFromClaims and the run-as claim", () => {
+  const roles = { ...DEFAULT_ROLES, runAsClaim: "clauderc_run_as" };
+
+  test("the list is read only when run_as_claim is set", () => {
+    expect(defined(userFromClaims({ sub: "s", clauderc_run_as: ["kirill"] }, DEFAULT_ROLES)).runAs).toBeUndefined();
+    expect(defined(userFromClaims({ sub: "s", clauderc_run_as: ["kirill"] }, roles)).runAs).toEqual(["kirill"]);
+  });
+
+  test("one name is a list of one, and a missing claim is an empty list", () => {
+    expect(defined(userFromClaims({ sub: "s", clauderc_run_as: "root" }, roles)).runAs).toEqual(["root"]);
+    expect(defined(userFromClaims({ sub: "s" }, roles)).runAs).toEqual([]);
+  });
+
+  test("values that are not short texts are dropped, repeats too, and the list is cut at 32", () => {
+    const many = Array.from({ length: 40 }, (_unused, index) => `user${index}`);
+    expect(defined(userFromClaims({ sub: "s", clauderc_run_as: [1, "a", "a", "x".repeat(65)] }, roles)).runAs).toEqual([
+      "a",
+    ]);
+    expect(defined(userFromClaims({ sub: "s", clauderc_run_as: many }, roles)).runAs).toHaveLength(32);
+  });
+});

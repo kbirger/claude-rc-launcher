@@ -59,13 +59,14 @@ function readRoleMap(ua: Tbl): Record<string, RoleValue> {
   return map;
 }
 
-/** Reads `role_claim`, `default_role`, `role_scope` and `[role_map]` of `user_auth`, in this order. */
+/** Reads `role_claim`, `default_role`, `role_scope`, `[role_map]` and `run_as_claim` of `user_auth`, in this order. */
 function parseRoles(ua: Tbl): RoleSettings {
   const claim = ua.str("role_claim") ?? DEFAULT_ROLES.claim;
   const defaultRole = readDefaultRole(ua);
   const scope = readRoleScope(ua);
   const map = readRoleMap(ua);
-  return { claim, scope, defaultRole, map };
+  const runAsClaim = ua.str("run_as_claim");
+  return { claim, scope, defaultRole, map, ...(runAsClaim ? { runAsClaim } : {}) };
 }
 
 /** `session_ttl_hours`: a whole number of hours, at least 1. */
@@ -244,6 +245,7 @@ const LOGIN_KEYS = [
   "role_scope",
   "role_map",
   "default_role",
+  "run_as_claim",
   "session_secret_file",
   "session_ttl_hours",
   "oidc",

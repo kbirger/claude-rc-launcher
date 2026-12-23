@@ -3,6 +3,7 @@
 // platform/windows/.
 import { join } from "node:path";
 import type { Config } from "../../config";
+import type { RunAsCheck } from "../../instances";
 import { once } from "../../shared/once";
 import { createClientVersions, oneUpdater } from "../../updates";
 import type { PlatformDriver } from "../driver";
@@ -29,9 +30,10 @@ interface InstanceWiring {
   sshBridge: WinSshBridge;
   instanceDir: string;
   machine: WindowsMachine;
+  runAs: RunAsCheck;
 }
 
-function windowsInstances(cfg: Config, { plan, sshBridge, instanceDir, machine }: InstanceWiring): WinInstances {
+function windowsInstances(cfg: Config, { plan, sshBridge, instanceDir, machine, runAs }: InstanceWiring): WinInstances {
   const elevate = new WinElevateStatus(machine.run);
   return new WinInstances(
     {
@@ -43,6 +45,7 @@ function windowsInstances(cfg: Config, { plan, sshBridge, instanceDir, machine }
       namePrefix: cfg.namePrefix,
       instanceDir,
       serviceIsAdmin: plan.serviceIsAdmin,
+      runAs,
       sshEnv: (id, allow) => {
         if (sshBridge.env) return sshBridge.env(id, allow);
         console.error(
@@ -74,11 +77,11 @@ function windowsInstances(cfg: Config, { plan, sshBridge, instanceDir, machine }
  */
 export function windowsDriver(
   cfg: Config,
-  options: { exitForUpdate(): void; machine: WindowsMachine },
+  options: { exitForUpdate(): void; machine: WindowsMachine; runAs: RunAsCheck },
 ): PlatformDriver<WinInstances> {
   const { node: nodeConfig } = cfg;
   if (!nodeConfig) throw new Error("the configuration has no node section");
-  const { machine } = options;
+  const { machine, runAs } = options;
 
   const plan = planSessions(machine.adminState(), machine.restrictedSpawn);
   console.log(plan.log);
@@ -86,7 +89,7 @@ export function windowsDriver(
   const sshBridge = new WinSshBridge();
 
   const instanceDir = join(nodeConfig.tls.stateDir, "instances");
-  const instances = once("instances", () => windowsInstances(cfg, { plan, sshBridge, instanceDir, machine }));
+  const instances = once("instances", () => windowsInstances(cfg, { plan, sshBridge, instanceDir, machine, runAs }));
 
   const clientVersions = once("clientVersions", () =>
     createClientVersions(machine.clientVersionIo, { clients: machine.clients }),

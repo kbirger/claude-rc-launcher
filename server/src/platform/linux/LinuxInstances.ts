@@ -9,6 +9,7 @@ import {
   isValidPatch,
   REFUSED_EXIT_CODE,
   repoKind,
+  runAsPolicyFor,
   sameSettings,
   settingsFromArgs,
 } from "../../instances";
@@ -19,6 +20,7 @@ import type {
   InstanceSettings,
   ProbeResult,
   RepoKind,
+  RunAsCheck,
   SettingsPatch,
   TrustStore,
   UpdateResult,
@@ -63,6 +65,8 @@ export interface LinuxInstancesDeps {
   memoryReads?: MemoryReads;
   /** One operation at a time for each instance. It remembers the user of a start. */
   guard?: OperationGuard<string>;
+  /** Which accounts the request in progress may run as. Default: the ceiling of `cfg`, with no person list. */
+  runAs?: RunAsCheck;
 }
 
 /** The root check, and whether an instance can run as another user. A user-scope unit has no User= line, so it never can. */
@@ -80,6 +84,7 @@ function resolveDeps(cfg: Config, deps: LinuxInstancesDeps) {
     memoryReads: deps.memoryReads ?? procMemoryReads,
     guard: deps.guard ?? new OperationGuard<string>(),
     repoKind: deps.repoKind ?? repoKind,
+    runAs: deps.runAs ?? runAsPolicyFor(cfg, () => undefined),
     sleep: deps.sleep,
     users: deps.users,
     trust: deps.trust,
@@ -182,6 +187,7 @@ export class LinuxInstances implements Instances {
   private sleep?: (ms: number) => Promise<void>;
   private now: () => number;
   private memoryReads: MemoryReads;
+  private runAs: RunAsCheck;
 
   constructor(
     private cfg: Config,
@@ -199,6 +205,16 @@ export class LinuxInstances implements Instances {
     this.trust = resolved.trust;
     this.isRoot = resolved.isRoot;
     this.canSwitchUser = resolved.canSwitchUser;
+    this.runAs = resolved.runAs;
+  }
+
+  /**
+   * The target of a `user` that a request names (or leaves out, for the service user), after the run-as policy. Every
+   * entry point that runs something new as a user goes through here; an existing instance keeps its own user.
+   */
+  private async requestedTarget(user?: string): Promise<Target> {
+    this.runAs.check(user ?? this.cfg.serviceUser);
+    return this.target(user);
   }
 
   /** The one check for a `user` field: the service user, or (when allowed) a valid passwd user. */
@@ -217,7 +233,7 @@ export class LinuxInstances implements Instances {
 
   /** The home, PATH and uid/gid to run a command as `user` (rejects an unknown user like `start`). */
   async identityFor(user?: string): Promise<Identity> {
-    const target = await this.target(user);
+    const target = await this.requestedTarget(user);
     const base = { home: target.runAs.home, path: target.runAs.path };
     if (target.uid === undefined || target.gid === undefined) return base;
     return switchedIdentity(base, target.uid, target.gid);
@@ -228,7 +244,8 @@ export class LinuxInstances implements Instances {
     if (!this.canSwitchUser) return { selectable: false, default: def, users: [{ name: def }] };
     const names = (await this.userDir.list()).map((systemUser) => systemUser.name);
     if (!names.includes(def)) names.unshift(def);
-    return { selectable: true, default: def, users: names.map((name) => ({ name })) };
+    const allowed = names.filter((name) => this.runAs.allows(name));
+    return { selectable: allowed.length > 1, default: def, users: allowed.map((name) => ({ name })) };
   }
 
   /**
@@ -237,13 +254,13 @@ export class LinuxInstances implements Instances {
    */
   async dirOwnerFor(user?: string): Promise<{ uid: number; gid: number } | undefined> {
     if (user === undefined) return undefined;
-    const target = await this.target(user);
+    const target = await this.requestedTarget(user);
     if (target.isDefault || target.uid === undefined || target.gid === undefined) return undefined;
     return { uid: target.uid, gid: target.gid };
   }
 
   async trustFilter(user?: string): Promise<(absPath: string) => boolean> {
-    const target = await this.target(user);
+    const target = await this.requestedTarget(user);
     return this.trust.checker(target.runAs.home);
   }
 
@@ -260,7 +277,7 @@ export class LinuxInstances implements Instances {
 
   /** Adds `absPath` to the trust list of the run-as user for `user`. A no-op if the folder is already trusted. */
   async trustFolder(user: string | undefined, absPath: string): Promise<void> {
-    const target = await this.target(user);
+    const target = await this.requestedTarget(user);
     const isTrusted = await this.trust.checker(target.runAs.home);
     if (isTrusted(absPath)) return;
     const { uid, gid } = await this.trustIds(target);
@@ -726,7 +743,7 @@ export class LinuxInstances implements Instances {
     };
     // The check uses the value that the unit really gets, so an operator default of worktree is checked too.
     await this.checkWorktree(merged, real);
-    const target = await this.target(input.user);
+    const target = await this.requestedTarget(input.user);
 
     return {
       real,

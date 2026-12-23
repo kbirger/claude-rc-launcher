@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { generateSecret } from "./auth/node";
 import { loadConfigFile, resolveConfigPath } from "./config/file";
 import type { Config } from "./config/parse";
+import { runAsPolicyFor, withDefaultCeiling } from "./instances";
 import { startNode } from "./nodemain";
 import {
   checkServiceAccount,
@@ -15,6 +16,7 @@ import {
   windowsDriver,
 } from "./platform/windows";
 import type { WinInstances } from "./platform/windows";
+import { currentActor } from "./roles";
 import { exitWith } from "./shared/exit";
 import { VERSION } from "./shared/version";
 
@@ -40,9 +42,12 @@ if (process.argv[2] === "gen-secret") {
 let cfg: Config;
 
 try {
-  cfg = loadConfigFile(resolveConfigPath(process.argv, process.env, join(windowsDataDir(), "config.toml")), {
+  const loaded = loadConfigFile(resolveConfigPath(process.argv, process.env, join(windowsDataDir(), "config.toml")), {
     defaults: WINDOWS_CONFIG_DEFAULTS,
   });
+  // The node never runs as SYSTEM: it can only offer its own account and its (admin) entry. Without allowed_run_as, it
+  // keeps both, as before the key existed.
+  cfg = withDefaultCeiling(loaded, "any");
   checkServiceAccount(cfg.serviceUser, userInfo().username);
 } catch (caught) {
   console.error(caught instanceof Error ? caught.message : String(caught));
@@ -60,6 +65,7 @@ const driver = windowsDriver(cfg, {
   // Wait a moment so that the answer to the update request is sent first.
   exitForUpdate: () => void setTimeout(() => void shutdown(UPDATE_EXIT_CODE), 2000),
   machine: windowsMachine(),
+  runAs: runAsPolicyFor(cfg, currentActor),
 });
 let running: Awaited<ReturnType<typeof startNode<WinInstances>>> | undefined;
 let closing = false;

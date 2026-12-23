@@ -4,6 +4,7 @@ import { applyLocal, loadConfigFile, resolveConfigPath } from "./config/file";
 import { ConfigError } from "./config/parse";
 import type { Config } from "./config/parse";
 import { startHub } from "./hubmain";
+import { runAsPolicyFor, withDefaultCeiling } from "./instances";
 import { startNode } from "./nodemain";
 import {
   elevateMain,
@@ -14,6 +15,7 @@ import {
   linuxSshdDropin,
   sshdDropinMain,
 } from "./platform/linux";
+import { currentActor } from "./roles";
 import { runNudgeSend } from "./sessions/nudge";
 import { exitWith } from "./shared/exit";
 import { VERSION } from "./shared/version";
@@ -67,8 +69,11 @@ try {
 let running: { stop(): void };
 
 try {
-  const driver = linuxDriver(cfg, linuxMachine(cfg));
-  running = cfg.mode === "node" ? await startNode(cfg, { driver }) : await startHub(cfg, { driver });
+  const machine = linuxMachine(cfg);
+  // Without allowed_run_as, a root node keeps every account, as before the key existed. A non-root one runs as itself.
+  const runCfg = withDefaultCeiling(cfg, machine.isRoot() ? "any" : [cfg.serviceUser]);
+  const driver = linuxDriver(runCfg, machine, runAsPolicyFor(runCfg, currentActor));
+  running = runCfg.mode === "node" ? await startNode(runCfg, { driver }) : await startHub(runCfg, { driver });
 } catch (caught) {
   console.error(`startup failed: ${(caught as Error).message}`);
   exitWith(1);

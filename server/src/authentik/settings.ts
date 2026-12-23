@@ -5,6 +5,8 @@ export interface AppNames {
 }
 export interface Settings {
   claim: string;
+  /** The claim and the user or group attribute with the accounts that a person may run sessions as. */
+  runAsClaim: string;
   scope: string;
   mappingName: string;
   groups: { name: string; role: string }[];
@@ -36,6 +38,7 @@ export function sudoNames(slug: string) {
 
 export const DEFAULTS: Settings = {
   claim: "clauderc_role",
+  runAsClaim: "clauderc_run_as",
   scope: "clauderc",
   mappingName: "clauderc role",
   groups: [
