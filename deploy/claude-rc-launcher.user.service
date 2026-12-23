@@ -1,0 +1,17 @@
+[Unit]
+Description=Claude RC Launcher node (single-user, user scope)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# A unit of the account's own systemd manager (~/.config/systemd/user). The node runs as that account, starts the
+# sessions as that account only, and updates and restarts itself without root. `loginctl enable-linger <user>` starts
+# the manager at boot. Logs: journalctl --user -u claude-rc-launcher. See docs/install.md#single-user-node.
+# The state folder is state_dir in the config (~/.local/state/claude-rc-launcher), not StateDirectory=.
+ExecStart=%h/.local/bin/claude-rc-launcher --config %h/.config/claude-rc-launcher/config.toml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
