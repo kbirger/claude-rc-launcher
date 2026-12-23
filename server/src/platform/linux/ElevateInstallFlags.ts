@@ -10,7 +10,17 @@ const VALUE_FLAGS: readonly string[] = [
   "--key-fingerprint",
   "--key-file",
   "--helper",
+  "--service-user",
 ];
+
+/** The value flags that fill one optional string field of the options each. */
+const OPTIONAL_VALUE_FIELDS = {
+  "--node-name": "nodeName",
+  "--key-fingerprint": "keyFingerprint",
+  "--key-file": "keyFile",
+  "--helper": "helperFile",
+  "--service-user": "serviceUser",
+} as const satisfies Record<string, keyof ElevateInstallOptions>;
 
 const DEVICE_GROUP_FLAGS: readonly string[] = ["--device-fingerprint", "--device-name", "--device-approver"];
 const LIST_FLAGS: readonly string[] = ["--user", "--approver", "--runas", "--device-key", ...DEVICE_GROUP_FLAGS];
@@ -167,18 +177,14 @@ export class ElevateInstallFlags {
 
   private optionalFields(): Partial<ElevateInstallOptions> {
     const runAs = this.lists.get("--runas");
-    const nodeName = this.values.get("--node-name");
-    const keyFingerprint = this.values.get("--key-fingerprint");
-    const keyFile = this.values.get("--key-file");
-    const helperFile = this.values.get("--helper");
-
-    return {
+    const fields: Partial<ElevateInstallOptions> = {
       ...(this.fixSudoers ? { fixSudoers: true } : {}),
       ...(runAs ? { runAs } : {}),
-      ...(nodeName === undefined ? {} : { nodeName }),
-      ...(keyFingerprint === undefined ? {} : { keyFingerprint }),
-      ...(keyFile === undefined ? {} : { keyFile }),
-      ...(helperFile === undefined ? {} : { helperFile }),
     };
+    for (const [flag, field] of Object.entries(OPTIONAL_VALUE_FIELDS)) {
+      const value = this.values.get(flag);
+      if (value !== undefined) fields[field] = value;
+    }
+    return fields;
   }
 }

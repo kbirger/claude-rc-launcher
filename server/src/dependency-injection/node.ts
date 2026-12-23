@@ -31,8 +31,8 @@ export interface NodeDeps<Backend extends Instances = Instances> {
   limits?: ServeLimits;
   events?: NodeStreamState;
   /**
-   * The top folder for the SSH sockets and grant files. Default: `/run/claude-rc-ssh` on Linux, and the `ssh` folder in
-   * the data folder on Windows. Tests give a temporary folder.
+   * The top folder for the SSH sockets and grant files. Default: `/run/claude-rc-ssh` on Linux (the account's runtime
+   * folder in user scope), and the `ssh` folder in the data folder on Windows. Tests give a temporary folder.
    */
   sshDir?: string;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */

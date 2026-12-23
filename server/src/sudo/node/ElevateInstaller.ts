@@ -107,6 +107,11 @@ export interface ElevateInstallOptions {
   nodeName?: string;
   /** The users that a command can run as. Default: `root`. */
   runAs?: string[];
+  /**
+   * The account of a node service that does not run as root. It gets one more line, for `devices list` and
+   * `devices apply` only, so that the node can list the signers and apply a signed change.
+   */
+  serviceUser?: string;
   keyFingerprint?: string;
   keyFile?: string;
   helperFile?: string;
@@ -223,6 +228,7 @@ interface CheckedElevateOptions {
   node: string;
   users: string[];
   runAs: string[];
+  serviceUser?: string;
 }
 
 function requireSomeEntries(users: string[], runAs: string[]): void {
@@ -263,14 +269,17 @@ function authentikOf(options: ElevateInstallOptions): AuthentikSigner | undefine
   return { issuer: requireIssuer(issuer), clientId, approvers };
 }
 
-/** The session users and the run-as users, checked. */
-function checkedAccounts(options: ElevateInstallOptions): { users: string[]; runAs: string[] } {
+/** The session users, the run-as users and the service user, checked. */
+function checkedAccounts(options: ElevateInstallOptions): Pick<CheckedElevateOptions, "users" | "runAs" | "serviceUser"> {
   const users = unique(options.users);
   const runAs = unique(options.runAs ?? ["root"]);
   requireSomeEntries(users, runAs);
   for (const name of users) requireAccount(name, "session user");
   for (const name of runAs) requireAccount(name, "run-as user");
-  return { users, runAs };
+  const { serviceUser } = options;
+  if (serviceUser === undefined) return { users, runAs };
+  requireAccount(serviceUser, "service user");
+  return { users, runAs, serviceUser };
 }
 
 function requireApprovers(approvers: string[]): void {
@@ -395,7 +404,7 @@ export class ElevateInstaller {
     const backup = await preflight.addInclude(plan);
     if (backup) ui.out(`added "${plan.line}" to /etc/sudoers (the old file is kept as ${backup})`);
     const config = elevateConfigText({ ...checked, ...(key ? { key } : {}), ...state });
-    return this.write(helper, config, sudoersText(checked.users));
+    return this.write(helper, config, sudoersText(checked.users, checked.serviceUser));
   }
 
   /**
@@ -488,7 +497,7 @@ export class ElevateInstaller {
 
   /** Checks every value that goes into a file. Nothing is read or written before this passes. */
   private checkOptions(options: ElevateInstallOptions): CheckedElevateOptions {
-    const { users, runAs } = checkedAccounts(options);
+    const accounts = checkedAccounts(options);
     const authentik = authentikOf(options);
     if (authentik) requireAuthentik(authentik);
     const devices = options.devices ?? [];
@@ -497,7 +506,7 @@ export class ElevateInstaller {
     const node = options.nodeName ?? this.machine.hostname();
     requireWord(node, "node name", 64);
 
-    return { ...(authentik ? { authentik } : {}), devices, node, users, runAs };
+    return { ...(authentik ? { authentik } : {}), devices, node, ...accounts };
   }
 
   /**
@@ -700,9 +709,18 @@ export function elevateConfigText(values: ElevateConfigValues): string {
   return `${JSON.stringify(config, null, 2)}\n`;
 }
 
-/** One line for each session user. The helper checks the ticket, so the line allows only the `run` mode. */
-export function sudoersText(users: string[]): string {
+/**
+ * One line for each session user. The helper checks the ticket, so the line allows only the `run` mode. A node service
+ * that is not root gets one more line, for `devices list` and `devices apply`: `apply` checks the signature of a signer
+ * itself, and `devices remove` stays a step that root takes by hand.
+ */
+export function sudoersText(users: string[], serviceUser?: string): string {
   const lines = users.map((name) => `${name} ALL=(root) NOPASSWD: ${ELEVATE_HELPER_PATH} run *`);
+  if (serviceUser !== undefined) {
+    lines.push(
+      `${serviceUser} ALL=(root) NOPASSWD: ${ELEVATE_HELPER_PATH} devices list, ${ELEVATE_HELPER_PATH} devices apply *`,
+    );
+  }
   return `${MARKER}\n${lines.join("\n")}\n`;
 }
 

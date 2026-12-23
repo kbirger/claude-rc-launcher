@@ -235,6 +235,11 @@ describe("parseElevateInstall", () => {
     expect(() => parseElevateInstall([...INSTALL_ARGS, "--fix-sudoers=yes"])).toThrow("unknown argument");
   });
 
+  test("--service-user is read as one value", () => {
+    expect(parseElevateInstall([...INSTALL_ARGS, "--service-user", "kirill"]).serviceUser).toBe("kirill");
+    expect(parseElevateInstall(INSTALL_ARGS).serviceUser).toBeUndefined();
+  });
+
   const REQUIRED = ["--issuer", "https://a.example", "--client-id", "id", "--user", "alice", "--approver", "boss"];
 
   test("the required flags alone give the options without any optional field", () => {

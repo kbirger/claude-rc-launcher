@@ -9,6 +9,7 @@ import {
   parseUnitUser,
   renderUnit,
   runAsFor,
+  sshRunDir,
   unitName,
 } from "../../../src/platform/linux/unit";
 import { defined } from "../../support";
@@ -56,6 +57,11 @@ describe("sshRequests in a unit", () => {
     expect(renderUnit(cfg(), item, "n", { settings: on }).split("\n")).toContain(line);
     expect(renderUnit(cfg(), item, "n", { settings: off })).not.toContain("CLAUDE_RC_SSH_CONTROL");
     expect(renderUnit(cfg(), item, "n")).not.toContain("CLAUDE_RC_SSH_CONTROL");
+  });
+  test("the line names the folder that the node gives", () => {
+    const unit = renderUnit(cfg(), item, "n", { settings: on, sshDir: "/run/user/1000/claude-rc-ssh" });
+    expect(unit).toContain(`CLAUDE_RC_SSH_CONTROL=/run/user/1000/claude-rc-ssh/${instanceId(item)}/control.sock`);
+    expect(parseUnitSettings(unit)).toEqual(on);
   });
   test("parseUnitSettings reads sshRequests from that line", () => {
     expect(parseUnitSettings(renderUnit(cfg(), item, "n", { settings: on }))).toEqual(on);
@@ -396,5 +402,26 @@ describe("renderUnit checks, in order", () => {
       .filter((line) => line.startsWith("Environment="))
       .map((line) => /^Environment="([A-Z_]+)=/.exec(line)?.[1]);
     expect(keys).toEqual(["HOME", "PATH", "SSH_AUTH_SOCK", "CLAUDE_RC_SSH_CONTROL", "CLAUDE_RC_CONTROL_ALLOW"]);
+  });
+});
+
+describe("sshRunDir", () => {
+  const system = { scope: "system" as const };
+  const user = { scope: "user" as const };
+
+  test("a system-scope node uses /run/claude-rc-ssh, whatever the process", () => {
+    expect(sshRunDir(system, { env: { XDG_RUNTIME_DIR: "/run/user/1000" }, uid: 1000 })).toBe("/run/claude-rc-ssh");
+  });
+  test("a user-scope node uses XDG_RUNTIME_DIR", () => {
+    expect(sshRunDir(user, { env: { XDG_RUNTIME_DIR: "/run/user/1000/" }, uid: 1000 })).toBe(
+      "/run/user/1000/claude-rc-ssh",
+    );
+  });
+  test("without XDG_RUNTIME_DIR, or with a relative one, it uses /run/user/<uid>", () => {
+    expect(sshRunDir(user, { env: {}, uid: 1001 })).toBe("/run/user/1001/claude-rc-ssh");
+    expect(sshRunDir(user, { env: { XDG_RUNTIME_DIR: "run" }, uid: 1001 })).toBe("/run/user/1001/claude-rc-ssh");
+  });
+  test("with neither, it throws", () => {
+    expect(() => sshRunDir(user, { env: {}, uid: undefined })).toThrow("XDG_RUNTIME_DIR");
   });
 });

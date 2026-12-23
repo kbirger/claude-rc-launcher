@@ -26,10 +26,10 @@ export { linuxElevateInstaller, linuxMachine, linuxSshdDropin } from "./wiring";
  * no process.
  */
 export function linuxDriver(cfg: Config, machine: LinuxMachine, runAs: RunAsCheck): PlatformDriver {
-  const { run, isRoot, users, trust, updateEnv } = machine;
+  const { run, isRoot, users, trust, updateEnv, sshDir } = machine;
   const instances = once(
     "instances",
-    () => new LinuxInstances(cfg, run, resolveWithinRoots, { users, trust, isRoot, runAs }),
+    () => new LinuxInstances(cfg, run, resolveWithinRoots, { users, trust, isRoot, runAs, sshDir }),
   );
   // One environment for the updater and the client versions, as the node and the hub had before the driver.
   const clientVersions = once("clientVersions", () =>

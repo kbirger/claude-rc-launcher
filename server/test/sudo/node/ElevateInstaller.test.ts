@@ -153,6 +153,23 @@ describe("ElevateInstaller.install", () => {
     expect(sudoers.startsWith("# Managed by claude-rc-launcher.")).toBe(true);
   });
 
+  test("a service user gets one line for devices list and devices apply only", async () => {
+    const { machine, installer, ui } = setup();
+    machine.addAccounts("kirill");
+    await installer.install(options({ serviceUser: "kirill" }), ui);
+    const lines = text(machine.files.get(ELEVATE_SUDOERS_PATH)?.data).trim().split("\n");
+    expect(lines.at(-1)).toBe(
+      `kirill ALL=(root) NOPASSWD: ${ELEVATE_HELPER_PATH} devices list, ${ELEVATE_HELPER_PATH} devices apply *`,
+    );
+    expect(lines.join("\n")).not.toContain("devices remove");
+  });
+
+  test("an invalid service user is refused before anything is written", async () => {
+    const { machine, installer, ui } = setup();
+    expect(installer.install(options({ serviceUser: "Bad User" }), ui)).rejects.toThrow("service user");
+    expect(machine.files.has(ELEVATE_SUDOERS_PATH)).toBe(false);
+  });
+
   test("the temporary name of the sudoers file holds a dot, so sudo ignores it", async () => {
     const { machine, installer, ui } = setup();
     await installer.install(options(), ui);

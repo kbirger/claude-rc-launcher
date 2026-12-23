@@ -12,7 +12,7 @@ const INSTALL_USAGE =
   "usage: claude-rc-launcher elevate install --user <name>... " +
   "[--issuer <url> --client-id <id> --approver <name>... [--key-fingerprint <hex> | --key-file <path>]] " +
   "[--device-key <file> [--device-fingerprint <hex>] [--device-name <text>] [--device-approver <name>]]... " +
-  "[--node-name <n>] [--runas <user>...] [--helper <file>] [--interactive] [--fix-sudoers] " +
+  "[--node-name <n>] [--runas <user>...] [--service-user <name>] [--helper <file>] [--interactive] [--fix-sudoers] " +
   "(at least one signer: the authentik group or one --device-key)";
 
 export interface ElevateCommandDeps {

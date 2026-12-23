@@ -47,7 +47,10 @@ export interface NodeSshOptions {
   cfg: Config;
   instances: Instances;
   events: NodeEventSink;
-  /** The top folder for SSH files. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
+  /**
+   * The top folder for SSH files. Default: `/run/claude-rc-ssh`, or the account's runtime folder in user scope. Tests
+   * give a temporary folder.
+   */
   dir?: string;
   /** The accounts of the machine. Default: `/etc/passwd`. */
   users?: UserDirectory;

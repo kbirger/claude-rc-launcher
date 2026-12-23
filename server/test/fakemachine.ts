@@ -65,6 +65,7 @@ export function testLinuxMachine(overrides: Partial<LinuxMachine> = {}): LinuxMa
     host: HostPlatform.of("linux"),
     run: noCommands,
     isRoot: () => false,
+    sshDir: "/run/claude-rc-ssh",
     users: noUsers,
     trust: allTrusted,
     updateEnv: refusingUpdateEnv(),
