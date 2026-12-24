@@ -76,9 +76,11 @@ The Android phone app logs in through the hub, with the web login's client. It n
 3. At `/auth/callback` the hub seals the user and the provider's refresh token into a ticket that is valid for 60 seconds. It sends the tab to the app link `io.github.kbirger.clauderc:/login?ticket=...`.
 4. The app sends the ticket, its secret and the public part of its key to `POST /auth/app/redeem`. The hub gives back a session (the same signed value as the browser cookie, valid for `user_auth.session_ttl_hours`) and the refresh token. The session holds the thumbprint of the phone key.
 5. The app puts the session in its web view as the cookie. On `/cli/api` it sends the session as a bearer token, with an `App-Proof` header: a short JWT that the phone key signs for each request. A copied session without the phone key does not work there.
-6. Before the session ends, the app calls `POST /auth/app/renew` with its last session, a proof and the refresh token. The hub uses the refresh token at the provider, checks the user again, and gives back a new session and the new refresh token.
+6. Before the session ends, the app calls `POST /auth/app/renew` with its last session, a proof and the refresh token. The hub uses the refresh token at the provider, checks the user again, and gives back a new session and the refresh token to use next. If the provider sends no new refresh token, the app keeps the old one.
 
 The hub stores nothing for the app. The provider decides how long a login lasts and can revoke it, as with the CLI. If the answer to a renewal is lost on the way, the provider may already have spent the old refresh token, and the app asks the user to log in again.
+
+If the provider refuses the refresh token, the hub answers 401 and the app asks the user to log in again. If the hub cannot reach the provider, or the provider answers with another error, the hub answers 502. The app then keeps its login and can try again. The hub writes the reason of a failed renewal to its log.
 
 Steps that need a passkey (such as the vault passkey or a sudo approval in authentik) do not run in the web view. The app asks `POST /cli/api/browser-step` for a link, valid for 60 seconds, and opens it in a browser tab. The link logs the tab in for 15 minutes and opens the page of the step. When the step ends, the tab goes back to the app. Only an admin can ask for such a link.
 

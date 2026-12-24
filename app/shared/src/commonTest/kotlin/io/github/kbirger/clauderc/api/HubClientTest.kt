@@ -2,6 +2,7 @@ package io.github.kbirger.clauderc.api
 
 import io.github.kbirger.clauderc.auth.LoginNeeded
 import io.github.kbirger.clauderc.auth.MemoryStore
+import io.github.kbirger.clauderc.auth.RenewFailed
 import io.github.kbirger.clauderc.auth.TEST_HUB
 import io.github.kbirger.clauderc.auth.TestTools
 import io.github.kbirger.clauderc.auth.storedGrantOf
@@ -16,8 +17,10 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,7 +42,7 @@ private fun MockRequestHandleScope.json(
 private class Hub(
     login: HubLogin = HubLogin.Hub,
     val store: MemoryStore = MemoryStore("appGrant" to storedGrantOf("old")),
-    renewal: MockRequestHandleScope.() -> HttpResponseData = { json(NEW_GRANT) },
+    renewal: suspend MockRequestHandleScope.() -> HttpResponseData = { json(NEW_GRANT) },
     answer: MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
 ) {
     val seen = mutableListOf<HttpRequestData>()
@@ -136,6 +139,40 @@ class HubClientTest {
                 }) { json("{}", HttpStatusCode.Unauthorized) }
             assertFailsWith<LoginNeeded> { hub.client.get("/ssh/unlock") }
             assertEquals(emptyMap(), hub.store.values)
+        }
+
+    @Test
+    fun aRenewalThatTheProviderDoesNotAnswerKeepsTheLogin() =
+        runTest {
+            val hub =
+                Hub(renewal = {
+                    json("""{"error":"identity provider unavailable"}""", HttpStatusCode.BadGateway)
+                }) { json("{}", HttpStatusCode.Unauthorized) }
+            assertFailsWith<RenewFailed> { hub.client.get("/ssh/unlock") }
+            assertEquals(storedGrantOf("old"), hub.store.values["appGrant"])
+        }
+
+    @Test
+    fun aCallThatIsCancelledDuringARenewalStillSavesTheNewLogin() =
+        runTest {
+            val started = CompletableDeferred<Unit>()
+            val answer = CompletableDeferred<Unit>()
+            val hub =
+                Hub(renewal = {
+                    started.complete(Unit)
+                    answer.await()
+                    json(NEW_GRANT)
+                }) { json("{}", HttpStatusCode.Unauthorized) }
+            val call = launch { hub.client.get("/ssh/unlock") }
+            started.await()
+            call.cancel()
+            answer.complete(Unit)
+            call.join()
+            assertTrue(
+                hub.store.values
+                    .getValue("appGrant")
+                    .contains("refresh-2"),
+            )
         }
 
     @Test
