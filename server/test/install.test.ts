@@ -174,6 +174,25 @@ describe.skipIf(process.platform === "win32")("install-binary.sh --service --nod
     expect(outcome.out).not.toContain("Not enabling");
   });
 
+  test("placeholders in comment lines do not block enabling", () => {
+    const { bin, env } = setup();
+    run(["--service", "--node", bin], env);
+    const file = path.join(env.CONFIG_DIR, "config.toml");
+    const lines = [
+      "# Placeholder values (example.com, replace-with-...) must be replaced",
+      'mode = "node"',
+      "[tls]",
+      'names = ["pi.internal"]',
+      "[[node_auth.secret]]",
+      `sha256 = "${"a".repeat(64)}"`,
+      '  # public_key = "replace-with-the-hub-public-key"',
+    ];
+    writeFileSync(file, lines.join("\n") + "\n");
+    expect(run(["--service", "--node", bin], env).out).not.toContain("Not enabling");
+    writeFileSync(file, [...lines, 'host = "pi.example.com"'].join("\n") + "\n");
+    expect(run(["--service", "--node", bin], env).out).toContain("Not enabling");
+  });
+
   test("a node file with a hub_key row lets it proceed; only node_auth.oidc does not", () => {
     const { bin, env } = setup();
     run(["--service", "--node", bin], env);
@@ -188,6 +207,70 @@ describe.skipIf(process.platform === "win32")("install-binary.sh --service --nod
     );
     const outcome = run(["--service", "--node", bin], env);
     expect(outcome.out).not.toContain("Not enabling");
+  });
+});
+
+/**
+ * The passwd line of the account `kirill` with the home `home`. Its ids are those of the test, so that chown works
+ * without root. A test that runs as root gets ids that are not 0, because --user refuses root.
+ */
+function passwdLine(home: string): string {
+  const own = process.getuid?.() ?? 0;
+  const ids = own === 0 ? "4242:4242" : `${String(own)}:${String(process.getgid?.())}`;
+  return `kirill:x:${ids}::${home}:/bin/bash`;
+}
+
+describe.skipIf(process.platform !== "linux")("install-binary.sh --service --node --user", () => {
+  /** A home for the account, and its passwd line with the uid and gid of the test, so that chown works without root. */
+  function account() {
+    const { dir, bin, env } = setup();
+    const home = path.join(dir, "home");
+    mkdirSync(home);
+    return { bin, home, env: { ...env, USER_PASSWD_LINE: passwdLine(home) } };
+  }
+
+  test("puts the binary, the user unit, the config and the state folder in the account's home", () => {
+    const { bin, home, env } = account();
+    const outcome = run(["--service", "--node", "--user", "kirill", bin], env);
+    expect(outcome.code).toBe(0);
+    const dest = path.join(home, ".local/bin/claude-rc-launcher");
+    expect(mode(dest)).toBe(0o755);
+    const conf = path.join(home, ".config/claude-rc-launcher/config.toml");
+    const unit = readFileSync(path.join(home, ".config/systemd/user/claude-rc-launcher.service"), "utf8");
+    expect(unit).toContain(`ExecStart=${dest} --config ${conf}`);
+    expect(unit).toContain("WantedBy=default.target");
+    expect(unit).not.toContain("User=");
+    expect(mode(conf)).toBe(0o600);
+    const text = readFileSync(conf, "utf8");
+    expect(text).toContain('scope = "user"');
+    expect(text).toContain('service_user = "kirill"');
+    expect(text).toContain(`service_home = "${home}"`);
+    expect(text).toContain(`state_dir = "${home}/.local/state/claude-rc-launcher"`);
+    expect(mode(path.join(home, ".local/state/claude-rc-launcher"))).toBe(0o700);
+    expect(outcome.out).toContain("Would run: loginctl enable-linger kirill");
+    expect(outcome.out).toContain("--service --node --user kirill");
+    // Nothing goes to the system paths of the test.
+    expect(existsSync(path.join(env.SYSTEMD_DIR, "claude-rc-launcher.service"))).toBe(false);
+    expect(existsSync(path.join(env.PREFIX, "bin/claude-rc-launcher"))).toBe(false);
+  });
+
+  test("the config parses in user scope as the account", () => {
+    const { bin, home, env } = account();
+    run(["--service", "--node", "--user", "kirill", bin], env);
+    const conf = readFileSync(path.join(home, ".config/claude-rc-launcher/config.toml"), "utf8");
+    const filled = `${conf}\n[[node_auth.secret]]\nsha256 = "${"a".repeat(64)}"\n`;
+    const cfg = parseConfig(Bun.TOML.parse(filled), { readFile: () => "" }, { defaults: LINUX_CONFIG_DEFAULTS });
+    expect([cfg.scope, cfg.serviceUser, cfg.serviceHome]).toEqual(["user", "kirill", home]);
+    expect(cfg.unitDir).toBe(path.join(home, ".config/systemd/user"));
+  });
+
+  test("refuses a hub, root, a bad name and a missing account", () => {
+    const { bin, env } = account();
+    expect(run(["--service", "--user", "kirill", bin], env)).toMatchObject({ code: 2 });
+    const asRoot = { ...env, USER_PASSWD_LINE: "root:x:0:0::/root:/bin/sh" };
+    expect(run(["--service", "--node", "--user", "kirill", bin], asRoot)).toMatchObject({ code: 2 });
+    expect(run(["--service", "--node", "--user", "Bad;Name", bin], env)).toMatchObject({ code: 2 });
+    expect(run(["--node", "--user", "kirill", bin], env).out).toContain("requires --service");
   });
 });
 
@@ -505,6 +588,16 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh authentik and s
     expect(outcome.code).toBe(2);
     expect(outcome.out).toContain("--sudo-fix-sudoers needs --sudo");
     expect(other.args("elevate.args")).toBeUndefined();
+  });
+
+  test("--node --sudo --user adds the sudoers line of the account, and runs a root-owned copy", () => {
+    const fake = fakeBinary();
+    const home = path.join(fake.work, "home-kirill");
+    mkdirSync(home);
+    const outcome = runFake(fake, [...nodeFlags, "--user", "kirill"], { USER_PASSWD_LINE: passwdLine(home) });
+    expect(outcome.code).toBe(0);
+    expect(fake.args("elevate.args")?.slice(-2)).toEqual(["--service-user", "kirill"]);
+    expect(outcome.out).not.toContain(`${home}/.local/bin/claude-rc-launcher elevate`);
   });
 
   test("--node --sudo with --sudo-key-file passes the file", () => {

@@ -5,7 +5,15 @@ import type { ReleaseIo, Updater, UpdateHooks } from "../../updates";
 import type { BlueprintIo } from "./authentikupdate";
 import { clientsOf, findClients } from "./clientsearch";
 import type { FindClientsInput } from "./clientsearch";
-import { SERVICE_BIN, SERVICE_UNIT, SERVICE_UNIT_PATH, STAY_ACTIVE_SECONDS, watchdogScript } from "./installedservice";
+import {
+  SERVICE_BIN,
+  SERVICE_UNIT,
+  SERVICE_UNIT_PATH,
+  serviceLayout,
+  STAY_ACTIVE_SECONDS,
+  watchdogScript,
+} from "./installedservice";
+import type { ServiceLayout } from "./installedservice";
 import { readBackLimit, ServiceUpdateRun } from "./ServiceUpdateRun";
 
 export {
@@ -15,18 +23,23 @@ export {
   SERVICE_BIN,
   SERVICE_UNIT,
   SERVICE_UNIT_PATH,
+  serviceLayout,
   STAY_ACTIVE_SECONDS,
   watchdogScript,
 };
-export type { FindClientsInput };
+export type { FindClientsInput, ServiceLayout };
 
-/** What the updater needs from the machine. Commands in `run` already run as root, because the service does. */
+/**
+ * What the updater needs from the machine. Commands in `run` run as the service: root in the system layout, the
+ * service user in the user layout.
+ */
 export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered"> {
   platform: string;
   arch: string;
   execPath: string;
   version: string;
-  scope: "system" | "user";
+  /** Where the installed service lives: the system layout, or the user layout of a user-scope node. */
+  layout: ServiceLayout;
   readFile(path: string): Uint8Array;
   /** The client paths in the client registry file (`pathEnv` is the service's own PATH, `homes` the service user's and root's). */
   registeredClients?(): string[];
@@ -43,18 +56,14 @@ export interface UpdateEnv extends ReleaseIo, Omit<FindClientsInput, "registered
 function refuseUnlessInstalled(env: UpdateEnv): void {
   if (env.platform !== "linux")
     throw new UpdateRefused(409, `the update works on Linux with systemd only (this is ${env.platform})`);
-  if (env.scope !== "system")
-    throw new UpdateRefused(409, "the update works for a system-scope service only (this service has scope user)");
+  const { bin, unitPath } = env.layout;
 
-  if (env.execPath !== SERVICE_BIN) {
-    throw new UpdateRefused(
-      409,
-      `this process is not the installed service: it runs from ${env.execPath}, not ${SERVICE_BIN}`,
-    );
+  if (env.execPath !== bin) {
+    throw new UpdateRefused(409, `this process is not the installed service: it runs from ${env.execPath}, not ${bin}`);
   }
 
-  if (!env.exists(SERVICE_UNIT_PATH))
-    throw new UpdateRefused(409, `this process is not the installed service: ${SERVICE_UNIT_PATH} is missing`);
+  if (!env.exists(unitPath))
+    throw new UpdateRefused(409, `this process is not the installed service: ${unitPath} is missing`);
 }
 
 /**

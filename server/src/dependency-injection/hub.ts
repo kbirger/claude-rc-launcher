@@ -78,7 +78,7 @@ export interface HubDeps {
    * Default: real timers.
    */
   watchTimers?: Timers;
-  /** The top folder for the SSH sockets and grant files of the host `local`. Default: `/run/claude-rc-ssh`. Tests give a temporary folder. */
+  /** The top folder for the SSH sockets and grant files of the host `local`. Default: `/run/claude-rc-ssh`, or the account's runtime folder in user scope. Tests give a temporary folder. */
   sshDir?: string;
   /** Puts the `ssh-access` skill into a home. Tests give one, because the default writes into a real home. */
   deploySkill?: NodeSshOptions["deploySkill"];

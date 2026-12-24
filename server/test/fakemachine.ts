@@ -42,7 +42,7 @@ export function refusingUpdateEnv(): UpdateEnv {
     arch: "test",
     execPath: "/nonexistent/claude-rc-launcher",
     version: "0.0.0-test",
-    scope: "user",
+    layout: { scope: "user", bin: "/nonexistent/.local/bin/claude-rc-launcher", unitPath: "/nonexistent/unit" },
     exists: () => false,
     readFile: () => {
       throw new Error("a test reads no update file");
@@ -65,6 +65,7 @@ export function testLinuxMachine(overrides: Partial<LinuxMachine> = {}): LinuxMa
     host: HostPlatform.of("linux"),
     run: noCommands,
     isRoot: () => false,
+    sshDir: "/run/claude-rc-ssh",
     users: noUsers,
     trust: allTrusted,
     updateEnv: refusingUpdateEnv(),

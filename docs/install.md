@@ -183,6 +183,8 @@ sudo claude-rc-launcher elevate status
 sudo claude-rc-launcher elevate remove
 ```
 
+`sudo claude-rc-launcher elevate update [--release <tag>]` puts the helper of a release in place, with the old file kept as `.prev`. Without `--release` it takes the release of the running launcher. The service update does this step itself on a root node. A [single-user node](#single-user-node) skips it, so run this command after its update.
+
 `status` prints each file with its mode and owner, the node name, the authentik key id, a line `device id: <kid>` for each device and whether `visudo -c` passes. It exits with 1 when a file is missing or wrong. It also works on a node with devices only. To see the names and fingerprints of the devices, run `sudo /usr/local/libexec/claude-rc-elevate devices list`. It prints the signers as JSON. `remove` deletes the sudoers file, then the configuration, then the helper. It keeps `/var/lib/claude-rc-elevate`. The folder holds no secret, and it keeps the list of used numbers, so a remove and a new install within the life of a ticket cannot replay a used ticket. Delete the folder by hand if you want it gone.
 
 ### Authentik and sudo flags of the install script
@@ -227,6 +229,43 @@ Add `--interactive` to answer questions instead. On a hub, the script asks `Set 
 `SKIP_SYSTEMCTL=1` does not skip these steps. The tests use a fake binary that records its arguments. The variables `AUTHENTIK_SETUP_TIMEOUT` (default 180) and `ELEVATE_TIMEOUT` (default 60) set the time limits in seconds. An older binary has no `authentik-setup` and no `elevate` command, and it starts the server instead. The time limit stops it, so the install does not hang.
 
 `claude-rc node setup` has the same `--sudo` flags for a node. Read [Command-line client](cli.md#sudo-approval-on-a-new-node).
+
+### Single-user node
+
+A single-user node runs as one ordinary account instead of root. It starts sessions only as that account, so a bug in the node or a compromised session gets that account, not the host. Even a stolen hub key gives only that account on this node. It needs root once, for the install. Use it when one account is enough on the host. A node that runs sessions as several accounts stays a root node, limited by [`allowed_run_as`](configuration.md#run-as-policy).
+
+The account must exist and have a home. The move helps only if the account cannot become root by itself: check that it is not in the `docker`, `lxd` or `sudo` group, and that `sudo -l -U <name>` lists no command without a password that can write files or start containers (for example `tee`, `cp`, `sed` or `docker`).
+
+Put `deploy/claude-rc-launcher.user.service` and `deploy/node.config.example.toml` next to the script, as in the repository. Run the install as root:
+
+```sh
+sudo deploy/install-binary.sh --service --node --user alice [--sudo ...] path/to/claude-rc-launcher
+```
+
+The script:
+
+1. Puts the binary in `~alice/.local/bin`, the unit in `~alice/.config/systemd/user` and the config in `~alice/.config/claude-rc-launcher/config.toml` (mode 600). The config has `scope = "user"`, `service_user = "alice"` and `state_dir = "~alice/.local/state/claude-rc-launcher"`. All of them belong to `alice`.
+2. Runs `loginctl enable-linger alice`, so that the account's systemd manager, and with it the node, starts at boot.
+3. With `--sudo`, runs `elevate install` with `--service-user alice`. That adds one sudoers line, which lets the node run `devices list` and `devices apply` of the helper as root. `devices apply` checks the signature of an existing approver on every change, so the line does not let the account change the approvers by itself. `devices remove` is not on the line.
+4. Installs the sshd drop-in, unless you give `--no-sshd`. The root steps run a private copy of the binary, never the file in the account's home.
+
+After that, fill in the config as for any node and run the same command again to start it. The logs are in `journalctl --user -u claude-rc-launcher` as `alice`, or `sudo journalctl _UID=$(id -u alice) _SYSTEMD_USER_UNIT=claude-rc-launcher.service` as root. Some systemd versions refuse `journalctl --user --machine=alice@`.
+
+What changes compared with a root node:
+
+- The update from the web UI or `claude-rc update` replaces `~/.local/bin/claude-rc-launcher` and restarts the unit through the user manager. It skips the sudo helper. Run `sudo ~alice/.local/bin/claude-rc-launcher elevate update` after it: sudo does not search `~/.local/bin`.
+- The node cannot check the sshd configuration (`sshd -T` needs root), so the web UI shows that the node did not check.
+- Managed SSH keys work for the account only.
+
+To move an existing root node, for example when one account is enough there, run these steps from a terminal on the host, not from a session that the node started with `claude-rc sudo`. Such a command runs inside the launcher service, so step 1 stops it halfway. Plan for root access in a terminal until the end: once the old node stops, `claude-rc sudo` works only from a session that the new node started with sudo requests on.
+
+1. Stop and disable the root service: `sudo systemctl disable --now claude-rc-launcher`.
+2. Run the install with `--user <name>`. Before you start the node, copy the old state folder to the new one, so that the node keeps its TLS key and the pin of the hub stays valid: `sudo cp -a /var/lib/claude-rc-launcher/. ~<name>/.local/state/claude-rc-launcher/` and `sudo chown -R <name>:<name> ~<name>/.local/state/claude-rc-launcher`. Copy the `[[node_auth.*]]` rows, `name`, `port`, `host` and `tls.names` from `/etc/claude-rc-launcher/config.toml` into the new config.
+3. The old session units stay in `/etc/systemd/system`, and the new node does not manage them. Stop and delete them by hand first: `sudo systemctl disable --now claude-rc-<id>.service` and remove the file. The marker on the first line, `# managed-by: claude-rc-launcher`, shows which session units are the launcher's. Delete the old background-session unit `claude-rc-daemon-<name>.service` too. It has no marker, and the old and the new daemon unit each stop the other's daemon when they start. Then start each session again from the web UI: the node writes it as a user unit. A new session cannot start while the old unit of the same folder runs, because Claude serves a folder only once. Turn on its SSH and sudo requests again in its options.
+4. With sudo approval, add the line of the account: `sudo ~<name>/.local/bin/claude-rc-launcher elevate install ... --service-user <name>`, with the same flags as the first install.
+5. Remove the old binary, `sudo rm /usr/local/bin/claude-rc-launcher`, so that a later `sudo claude-rc-launcher elevate update` cannot run the old version. Run that command as `sudo ~<name>/.local/bin/claude-rc-launcher elevate update` from then on.
+
+Active SSH grants end, as on any restart.
 
 ## Windows node
 

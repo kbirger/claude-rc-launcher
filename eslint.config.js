@@ -97,6 +97,7 @@ const REAL_MACHINE = {
     "linuxSshdDropin",
     "clientSshdDropin",
     "linuxElevateInstaller",
+    "linuxHelperUpdate",
     "spawnSshdTool",
     "spawnElevateTool",
     "runScript",

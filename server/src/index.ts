@@ -11,6 +11,7 @@ import {
   LINUX_CONFIG_DEFAULTS,
   linuxDriver,
   linuxElevateInstaller,
+  linuxHelperUpdate,
   linuxMachine,
   linuxSshdDropin,
   sshdDropinMain,
@@ -47,7 +48,12 @@ if (process.argv[2] === "sshd-dropin") {
 }
 
 if (process.argv[2] === "elevate") {
-  exitWith(await elevateMain(process.argv.slice(3), { installer: linuxElevateInstaller() }));
+  exitWith(
+    await elevateMain(process.argv.slice(3), {
+      installer: linuxElevateInstaller(),
+      updateHelper: linuxHelperUpdate(),
+    }),
+  );
 }
 
 let cfg: Config;
@@ -68,11 +74,17 @@ try {
 
 let running: { stop(): void };
 
+// A hub whose sessions run as its own account lets them read the hub key, which signs requests to every node.
+const USER_SCOPE_HUB_WARNING =
+  "warning: this hub runs in user scope, so its sessions run as the hub's own account and can read the hub key, " +
+  "which every node trusts. Run sessions on a separate node instead (see docs/security.md).";
+
 try {
   const machine = linuxMachine(cfg);
   // Without allowed_run_as, a root node keeps every account, as before the key existed. A non-root one runs as itself.
   const runCfg = withDefaultCeiling(cfg, machine.isRoot() ? "any" : [cfg.serviceUser]);
   const driver = linuxDriver(runCfg, machine, runAsPolicyFor(runCfg, currentActor));
+  if (runCfg.mode === "hub" && runCfg.scope === "user") console.warn(USER_SCOPE_HUB_WARNING);
   running = runCfg.mode === "node" ? await startNode(runCfg, { driver }) : await startHub(runCfg, { driver });
 } catch (caught) {
   console.error(`startup failed: ${(caught as Error).message}`);

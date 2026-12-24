@@ -17,10 +17,32 @@ describe("linuxUpdateEnv", () => {
     expect("authentik" in other).toBe(false);
     expect("blueprintIo" in other).toBe(false);
   });
+  test("a user-scope service gets the user layout and looks only in its own home", () => {
+    const savedPath = process.env.PATH;
+    process.env.PATH = "/home/svc/.local/bin:/usr/local/bin:/home/svcx/bin:/usr/bin";
+
+    try {
+      const env = linuxUpdateEnv({ serviceHome: "/home/svc", scope: "user" });
+      expect(env.layout).toEqual({
+        scope: "user",
+        bin: "/home/svc/.local/bin/claude-rc-launcher",
+        unitPath: "/home/svc/.config/systemd/user/claude-rc-launcher.service",
+      });
+      expect(env.homes).toEqual(["/home/svc"]);
+      expect(env.pathEnv).toBe("/home/svc/.local/bin");
+      expect(env.registeredClients?.()).toEqual([]);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  });
   test("fills every field from the process and the configuration", () => {
     const env = linuxUpdateEnv({ serviceHome: "/home/svc", scope: "system" });
     expect(env.homes).toEqual(["/home/svc", "/root"]);
-    expect(env.scope).toBe("system");
+    expect(env.layout).toEqual({
+      scope: "system",
+      bin: "/usr/local/bin/claude-rc-launcher",
+      unitPath: "/etc/systemd/system/claude-rc-launcher.service",
+    });
     expect(env.pathEnv).toBe(process.env.PATH ?? "");
     expect(env.execPath).toBe(process.execPath);
     expect(env.version).toBe(VERSION);

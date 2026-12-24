@@ -7,8 +7,29 @@ import { ExecWordSplitter } from "./ExecWordSplitter";
 
 const MARKER = "# managed-by: claude-rc-launcher path=";
 
-/** The top folder of the node for SSH sockets and grant files. Each instance has a folder of its own in it. */
+/** The top folder of a system-scope node for SSH sockets and grant files. Each instance has a folder of its own in it. */
 export const SSH_RUN_DIR = "/run/claude-rc-ssh";
+const SSH_RUN_NAME = "claude-rc-ssh";
+
+/** What `sshRunDir` reads from the process. */
+export interface RunDirProcess {
+  env: Record<string, string | undefined>;
+  uid: number | undefined;
+}
+
+/**
+ * The top folder for SSH sockets and grant files. A system-scope node uses `/run/claude-rc-ssh`, which only root can
+ * make. A user-scope node runs as its one account, so it uses the runtime folder of that account
+ * (`$XDG_RUNTIME_DIR`, else `/run/user/<uid>`), which the sessions of the same account can enter.
+ */
+export function sshRunDir(cfg: Pick<Config, "scope">, proc: RunDirProcess): string {
+  if (cfg.scope !== "user") return SSH_RUN_DIR;
+  const runtime = proc.env.XDG_RUNTIME_DIR;
+  if (runtime?.startsWith("/")) return `${runtime.replace(/\/+$/, "")}/${SSH_RUN_NAME}`;
+  if (proc.uid === undefined) throw new Error("user scope needs XDG_RUNTIME_DIR or a uid for the SSH folder");
+  return `/run/user/${String(proc.uid)}/${SSH_RUN_NAME}`;
+}
+
 const SSH_CONTROL_KEY = "CLAUDE_RC_SSH_CONTROL";
 /**
  * Which requests the control socket serves: `ssh`, `sudo` or `ssh,sudo`. The socket exists when one of them is on, so
@@ -72,6 +93,8 @@ export interface UnitOptions {
   /** Default: the service user of the config. */
   runAs?: RunAs;
   settings?: InstanceSettings;
+  /** The top folder of the control sockets, as `sshRunDir` gives it. Default: `/run/claude-rc-ssh`. */
+  sshDir?: string;
 }
 
 function checkPath(absPath: string): void {
@@ -107,11 +130,11 @@ function serviceLines(cfg: Config, absPath: string, runAs: RunAs, user: string):
 }
 
 /** The two lines that open the control socket of an instance, when SSH or sudo requests are on. */
-function controlLines(absPath: string, settings: InstanceSettings | undefined): string[] {
+function controlLines(absPath: string, settings: InstanceSettings | undefined, sshDir: string): string[] {
   if (!settings?.sshRequests && !settings?.sudoRequests) return [];
   const allowed = [settings.sshRequests ? "ssh" : "", settings.sudoRequests ? "sudo" : ""].filter(Boolean);
   return [
-    envLine(SSH_CONTROL_KEY, `${SSH_RUN_DIR}/${instanceId(absPath)}/control.sock`),
+    envLine(SSH_CONTROL_KEY, `${sshDir}/${instanceId(absPath)}/control.sock`),
     envLine(CONTROL_ALLOW_KEY, allowed.join(",")),
   ];
 }
@@ -137,7 +160,7 @@ export function renderUnit(cfg: Config, absPath: string, name: string, options: 
 
   return [
     ...serviceLines(cfg, absPath, runAs, user),
-    ...controlLines(absPath, options.settings),
+    ...controlLines(absPath, options.settings, options.sshDir ?? SSH_RUN_DIR),
     execStartLine(cfg, name, runAs, options.settings),
     "StandardOutput=null",
     "StandardError=journal",

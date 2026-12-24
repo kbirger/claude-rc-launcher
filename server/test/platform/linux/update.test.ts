@@ -8,9 +8,10 @@ import {
   createServiceUpdater,
   findClients,
   readBackLimit,
+  serviceLayout,
   watchdogScript,
 } from "../../../src/platform/linux/update";
-import type { UpdateEnv } from "../../../src/platform/linux/update";
+import type { ServiceLayout, UpdateEnv } from "../../../src/platform/linux/update";
 import { sha256 } from "../../../src/updates/release";
 import type { RunResult } from "../../../src/updates/release";
 import { createClientVersions, UpdateRefused } from "../../../src/updates/updater";
@@ -112,6 +113,15 @@ describe("findClients", () => {
   });
 });
 
+/** The installed files of the fake machine: the service and its unit at the layout, and the client copies. */
+function installedFiles(layout: ServiceLayout, service: string, clients: Record<string, string>) {
+  const files = new Map<string, Uint8Array>();
+  files.set(layout.bin, enc(service));
+  files.set(layout.unitPath, enc("[Unit]"));
+  for (const [entry, value] of Object.entries(clients)) files.set(entry, enc(value));
+  return files;
+}
+
 /** A machine in memory. Binaries are text: "service <v>", "client <v>" or "broken". */
 function fakeMachine(
   options: {
@@ -121,13 +131,13 @@ function fakeMachine(
     release?: { service: string; client: string; helper?: string; blueprint?: boolean };
     /** The installed helper: "helper <v>" or "broken". Without it the node has no helper. */
     helper?: string;
+    /** Default: the system layout. */
+    layout?: ServiceLayout;
     overrides?: Partial<UpdateEnv>;
   } = {},
 ) {
-  const files = new Map<string, Uint8Array>();
-  files.set(BIN, enc(options.service ?? "service 1.0.0"));
-  files.set(UNIT_PATH, enc("[Unit]"));
-  for (const [entry, value] of Object.entries(options.clients ?? {})) files.set(entry, enc(value));
+  const layout = options.layout ?? serviceLayout("system", "/root");
+  const files = installedFiles(layout, options.service ?? "service 1.0.0", options.clients ?? {});
   const links = options.links ?? {};
   const rel = options.release ?? { service: "service 2.0.0", client: "client 2.0.0" };
   const assets: Record<string, Uint8Array> = {
@@ -206,9 +216,9 @@ function fakeMachine(
   const env: UpdateEnv = {
     platform: "linux",
     arch: "x64",
-    execPath: BIN,
+    execPath: layout.bin,
     version: "1.0.0",
-    scope: "system",
+    layout,
     pathEnv: "/usr/local/bin:/usr/bin:/bin",
     homes: ["/home/svc", "/root"],
     exists: (file) => files.has(file) || (file in links && files.has(links[file])),
@@ -266,7 +276,7 @@ async function refused(promise: Promise<unknown>): Promise<UpdateRefused> {
 describe("createServiceUpdater refusals", () => {
   const cases: [string, Partial<UpdateEnv>][] = [
     ["execPath is not the installed binary", { execPath: "/home/me/src/server/src/index.ts" }],
-    ["scope is user", { scope: "user" }],
+    ["a user-scope service runs from the system binary", { layout: serviceLayout("user", "/home/svc") }],
     ["platform is not linux", { platform: "darwin" }],
   ];
 
@@ -464,6 +474,48 @@ describe("createServiceUpdater helper", () => {
     expect("helper" in updateReport).toBe(false);
     expect(machine.requested.some((item) => item.endsWith("claude-rc-elevate-linux-x64"))).toBe(false);
     expect(recorder.steps).not.toContain("installing-helper");
+  });
+
+  describe("a user-scope service", () => {
+    const layout = serviceLayout("user", "/home/svc");
+    const userBin = "/home/svc/.local/bin/claude-rc-launcher";
+
+    test("replaces its own binary and restarts through the user manager", async () => {
+      const machine = fakeMachine({ layout });
+      const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+      expect(updateReport.status).toBe("restarting");
+      expect(machine.text(userBin)).toBe("service 2.0.0");
+      expect(machine.text(`${userBin}.prev`)).toBe("service 1.0.0");
+      expect(machine.scripts).toEqual([
+        watchdogScript({ bin: userBin, unit: "claude-rc-launcher", waitSeconds: 30, userScope: true }),
+      ]);
+      expect(machine.scripts[0]).toStartWith('systemctl() { command systemctl --user "$@"; }\n');
+    });
+
+    test("skips the helper, which needs root, and downloads none", async () => {
+      const machine = fakeMachine({
+        layout,
+        helper: "helper 1.0.0",
+        release: { service: "service 2.0.0", client: "client 2.0.0", helper: "helper 2.0.0" },
+      });
+      const updateReport = await createServiceUpdater(machine.env).run("v2.0.0");
+      expect(updateReport.status).toBe("restarting");
+      expect(updateReport.helper).toEqual({
+        status: "skipped",
+        detail: `the helper needs root. Run: sudo ${userBin} elevate update`,
+      });
+      expect(machine.text(HELPER)).toBe("helper 1.0.0");
+      expect(machine.requested.some((item) => item.endsWith("claude-rc-elevate-linux-x64"))).toBe(false);
+    });
+
+    test("without a helper, the report has no helper field", async () => {
+      const updateReport = await createServiceUpdater(fakeMachine({ layout }).env).run("v2.0.0");
+      expect("helper" in updateReport).toBe(false);
+    });
+  });
+
+  test("the system watchdog script has no user manager shim", () => {
+    expect(watchdogScript({ bin: BIN, unit: "claude-rc-launcher", waitSeconds: 30 })).not.toContain("--user");
   });
 
   test("the helper is installed after the clients and before the service", async () => {

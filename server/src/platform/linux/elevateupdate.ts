@@ -22,6 +22,44 @@ export async function fetchHelper(
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** What `elevate update` needs besides the machine. */
+export interface HelperUpdateOptions {
+  /** The release tag. Default: the release of the running launcher (`v<version>`). */
+  release?: string;
+  isRoot: () => boolean;
+  log: (line: string) => void;
+}
+
+/** The CPU of the helper build for `elevate update`, after the checks that it can run here. Throws when it cannot. */
+function helperUpdateCpu(env: UpdateEnv, options: HelperUpdateOptions): "x64" | "arm64" {
+  if (!options.isRoot()) throw new Error("elevate update needs root. Run: sudo claude-rc-launcher elevate update");
+
+  if (!env.exists(ELEVATE_HELPER_PATH)) {
+    throw new Error(`${ELEVATE_HELPER_PATH} is not installed. Run: sudo claude-rc-launcher elevate install`);
+  }
+
+  if (env.arch === "x64" || env.arch === "arm64") return env.arch;
+  throw new Error(`there is no helper build for the CPU architecture ${env.arch}`);
+}
+
+/**
+ * `claude-rc-launcher elevate update`: puts the helper of a release at `ELEVATE_HELPER_PATH`, as the service update
+ * does on a root node. A user-scope node skips the helper in its update, so root runs this after the node updates.
+ * Throws for a caller that is not root, a node without the helper, or a CPU without a helper build.
+ */
+export async function updateHelperFromRelease(env: UpdateEnv, options: HelperUpdateOptions): Promise<ComponentResult> {
+  const cpu = helperUpdateCpu(env, options);
+  const release = options.release ?? `v${env.version}`;
+
+  try {
+    const binary = await downloadAsset(env, `claude-rc-elevate-linux-${cpu}`, release);
+    options.log(`downloaded claude-rc-elevate of ${release}; sha256 matches SHA256SUMS`);
+    return installHelper(env, binary, release, options.log);
+  } catch (error) {
+    return { status: "failed", error: message(error) };
+  }
+}
+
 /** The version `<helper> version` prints (the bare version on one line), or undefined when it does not answer. */
 function helperVersion(env: UpdateEnv, helper: string): string | undefined {
   const runResult = env.run([helper, "version"], { timeoutMs: VERSION_TIMEOUT_MS });

@@ -2,7 +2,7 @@
 # Installs the compiled claude-rc-launcher binary onto the system PATH, optionally sets up the
 # systemd service, and restarts the service if it is running.
 #
-#   sudo deploy/install-binary.sh [--service [--node] [--no-sshd] [--interactive] [--trusted-network [--public-url <url>]]
+#   sudo deploy/install-binary.sh [--service [--node [--user <name>]] [--no-sshd] [--interactive] [--trusted-network [--public-url <url>]]
 #       [--authentik-url <url> --public-url <url> [--admin-user <name>]]
 #       [--sudo [--sudo-user <name>]... [--sudo-approver <name>]...
 #           [--sudo-issuer <url> --sudo-client-id <id> (--sudo-key-fingerprint <hex> | --sudo-key-file <path>)]
@@ -15,6 +15,13 @@
 #
 #   --service   also install the systemd unit and /etc/claude-rc-launcher/config.toml (see below)
 #   --node      with --service: set this host up as a NODE (managed by a hub) instead of a hub
+#   --user <name>  with --service --node: a SINGLE-USER node that runs as the account <name>, not as root. The
+#               binary goes to ~/.local/bin, the unit to ~/.config/systemd/user (a unit of the account's own systemd
+#               manager), the config to ~/.config/claude-rc-launcher (scope = "user") and the node state to
+#               ~/.local/state/claude-rc-launcher, all owned by <name>. It runs loginctl enable-linger <name>, so the
+#               node starts at boot, and with --sudo it adds the sudoers line of the account (elevate install
+#               --service-user). After this, the node needs no root. Sessions run as <name> only.
+#               See docs/install.md#single-user-node
 #   --no-sshd   with --service: do not install the sshd drop-in (see below)
 #   --interactive  with --service: ask for the authentik and sudo values (needs a terminal)
 #   --trusted-network  with --service, hub only: a quick start WITHOUT an identity provider. The new config has
@@ -69,6 +76,8 @@
 # skips the sshd drop-in and prints the command instead), SSHD_DROPIN_TIMEOUT (seconds, default 20:
 # the time limit of the sshd drop-in call; tests set it low), AUTHENTIK_SETUP_TIMEOUT (seconds, default 180)
 # and ELEVATE_TIMEOUT (seconds, default 60): the time limits of the authentik setup and the elevate install.
+# USER_PASSWD_LINE: the passwd line of --user (tests; default: getent passwd <name>). With --user, PREFIX,
+# SYSTEMD_DIR and CONFIG_DIR come from the account's home.
 set -euo pipefail
 
 NAME=claude-rc-launcher
@@ -100,6 +109,8 @@ SUDO_APPROVERS=()
 SUDO_DEV_KEYS=()
 SUDO_DEV_FPS=()
 SUDO_DEV_NAMES=()
+# The account of a single-user node (--user). Empty: the service runs as root.
+RUN_USER=""
 # The flags that need --service. The first one given is named in the error.
 NEEDS_SERVICE=""
 while [ "$#" -gt 0 ]; do
@@ -113,10 +124,11 @@ while [ "$#" -gt 0 ]; do
     --interactive) INTERACTIVE=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo) SUDO=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo-fix-sudoers) SUDO_FIX=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
-    --authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver|--sudo-device-key|--sudo-device-fingerprint|--sudo-device-name)
+    --user|--authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver|--sudo-device-key|--sudo-device-fingerprint|--sudo-device-name)
       { [ "$#" -ge 2 ] && [ "${2#--}" = "$2" ]; } || { echo "error: $arg needs a value" >&2; exit 2; }
       NEEDS_SERVICE=${NEEDS_SERVICE:-$arg}
       case "$arg" in
+        --user) RUN_USER=$2 ;;
         --authentik-url) AK_URL=$2 ;;
         --public-url) PUBLIC_URL=$2 ;;
         --admin-user) ADMIN_USER=$2 ;;
@@ -140,6 +152,45 @@ SRC=${SRC:-"$HERE/../dist/claude-rc-launcher"}
 [ "$NODE" -eq 0 ] || [ "$SERVICE" -eq 1 ] || { echo "error: --node requires --service" >&2; exit 2; }
 [ "$NO_SSHD" -eq 0 ] || [ "$SERVICE" -eq 1 ] || { echo "error: --no-sshd requires --service" >&2; exit 2; }
 [ -z "$NEEDS_SERVICE" ] || [ "$SERVICE" -eq 1 ] || { echo "error: $NEEDS_SERVICE requires --service" >&2; exit 2; }
+[ -z "$RUN_USER" ] || [ "$NODE" -eq 1 ] || { echo "error: --user works on a node only (--node): a hub must not run as the account of its sessions" >&2; exit 2; }
+[ -z "$RUN_USER" ] || [ "$INTERACTIVE" -eq 0 ] || { echo "error: --user cannot be used with --interactive: give the flags" >&2; exit 2; }
+
+# --user: the account, its home and the paths in it. Every file of the node belongs to the account.
+USER_UID=""; USER_GID=""; USER_HOME=""; USER_STATE=""
+if [ -n "$RUN_USER" ]; then
+  [[ "$RUN_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "error: --user $RUN_USER is not a valid account name" >&2; exit 2; }
+  USER_LINE=${USER_PASSWD_LINE:-$(getent passwd "$RUN_USER" || true)}
+  [ -n "$USER_LINE" ] || { echo "error: there is no account $RUN_USER. Create it first (useradd -m $RUN_USER)" >&2; exit 1; }
+  USER_UID=$(cut -d: -f3 <<< "$USER_LINE")
+  USER_GID=$(cut -d: -f4 <<< "$USER_LINE")
+  USER_HOME=$(cut -d: -f6 <<< "$USER_LINE")
+  [ "$USER_UID" != "0" ] || { echo "error: --user must not be root: leave --user out for a root node" >&2; exit 2; }
+  [[ "$USER_HOME" == /* ]] && [ -d "$USER_HOME" ] || { echo "error: the home of $RUN_USER ($USER_HOME) is not a folder" >&2; exit 1; }
+  PREFIX="$USER_HOME/.local"
+  DEST_DIR="$PREFIX/bin"
+  DEST="$DEST_DIR/$NAME"
+  SYSTEMD_DIR="$USER_HOME/.config/systemd/user"
+  CONFIG_DIR="$USER_HOME/.config/$NAME"
+  USER_STATE="$USER_HOME/.local/state/$NAME"
+fi
+# Makes each missing folder of a path below the account's home, owned by the account (mode 700). Existing folders stay
+# as they are.
+make_owned_dir() {
+  local target=$1 part current=$USER_HOME
+  local rest=${target#"$USER_HOME"/}
+  local parts=()
+  IFS=/ read -r -a parts <<< "$rest"
+  for part in "${parts[@]}"; do
+    current="$current/$part"
+    [ -d "$current" ] || install -d -m 700 -o "$USER_UID" -g "$USER_GID" "$current"
+  done
+}
+# Gives a file to the account of --user. Without --user, nothing.
+give_to_user() { [ -z "$RUN_USER" ] || chown "$USER_UID:$USER_GID" "$@"; }
+# systemctl for the service: the account's own manager with --user, else the system manager.
+service_systemctl() {
+  if [ -n "$RUN_USER" ]; then systemctl --user --machine="$RUN_USER@" "$@"; else systemctl "$@"; fi
+}
 
 # The API token of authentik. The script keeps it in a variable and hands it to the authentik-setup call only.
 # It never goes into an argument list. Tracing (set -x) is off while the token is handled.
@@ -319,6 +370,7 @@ if [ "$(uname -s)" = "Linux" ] && [ "$(head -c4 "$SRC" | od -An -c | tr -d ' ')"
   exit 1
 fi
 
+[ -z "$RUN_USER" ] || make_owned_dir "$DEST_DIR"
 if ! mkdir -p "$DEST_DIR" 2>/dev/null || [ ! -w "$DEST_DIR" ]; then
   echo "error: cannot write to $DEST_DIR; run with sudo." >&2
   exit 1
@@ -328,6 +380,7 @@ fi
 TMP=$(mktemp "$DEST_DIR/.$NAME.XXXXXX")
 trap 'rm -f "$TMP"' EXIT
 install -m 755 "$SRC" "$TMP"
+give_to_user "$TMP"
 mv -f "$TMP" "$DEST"
 trap - EXIT
 echo "Installed $DEST"
@@ -349,6 +402,7 @@ fi
 
 # ---- --service ------------------------------------------------------------------------------
 UNIT_SRC="$HERE/$NAME.service"
+[ -z "$RUN_USER" ] || UNIT_SRC="$HERE/$NAME.user.service"
 if [ "$NODE" -eq 1 ]; then CONF_SRC="$HERE/node.config.example.toml"
 elif [ "$TRUSTED" -eq 1 ]; then CONF_SRC="$HERE/config.trusted-network.example.toml"
 else CONF_SRC="$HERE/config.example.toml"; fi
@@ -356,12 +410,14 @@ else CONF_SRC="$HERE/config.example.toml"; fi
 
 # Unit: render with the real binary path, never clobber a different existing unit.
 UNIT_DEST="$SYSTEMD_DIR/$NAME.service"
+[ -z "$RUN_USER" ] || make_owned_dir "$SYSTEMD_DIR"
 mkdir -p "$SYSTEMD_DIR"
 RENDERED=$(mktemp)
 trap 'rm -f "$RENDERED"' EXIT
 sed "s|^ExecStart=.*|ExecStart=$DEST --config $CONFIG_DIR/config.toml|" "$UNIT_SRC" > "$RENDERED"
 if [ ! -e "$UNIT_DEST" ]; then
   install -m 644 "$RENDERED" "$UNIT_DEST"
+  give_to_user "$UNIT_DEST"
   echo "Installed $UNIT_DEST"
 elif cmp -s "$RENDERED" "$UNIT_DEST"; then
   echo "Unit already up to date: $UNIT_DEST"
@@ -387,11 +443,26 @@ set_trusted_public_url() {
 # Config: create once; never touch existing files.
 CONF="$CONFIG_DIR/config.toml"
 SESSION_SECRET_FILE="$CONFIG_DIR/session.secret"
+[ -z "$RUN_USER" ] || make_owned_dir "$CONFIG_DIR"
 mkdir -p "$CONFIG_DIR"
+# --user: the new node config runs in user scope as the account, with its state in the account's home.
+set_user_scope() {
+  sed -i \
+    -e "s|^# scope = \"system\".*|scope = \"user\"|" \
+    -e "s|^# service_user = \"root\".*|service_user = \"$RUN_USER\"|" \
+    -e "s|^# service_home = \"/root\".*|service_home = \"$USER_HOME\"|" \
+    -e "s|^state_dir = .*|state_dir = \"$USER_STATE\"|" \
+    "$CONF"
+  chmod 600 "$CONF"
+  give_to_user "$CONF"
+  make_owned_dir "$USER_STATE"
+  echo "Set scope = \"user\", service_user = \"$RUN_USER\" and state_dir = \"$USER_STATE\" in $CONF (mode 600)"
+}
 if [ ! -e "$CONF" ]; then
   install -m 644 "$CONF_SRC" "$CONF"
   echo "Created $CONF (mode 644, contains no secrets)"
   [ "$TRUSTED" -eq 0 ] || set_trusted_public_url
+  [ -z "$RUN_USER" ] || set_user_scope
 else
   echo "Keeping existing $CONF"
   [ "$TRUSTED" -eq 0 ] || [ -z "$PUBLIC_URL" ] || echo "note: --public-url is not written into an existing $CONF. Set public_url there yourself."
@@ -414,7 +485,27 @@ if [ "$NODE" -eq 0 ] && [ "$IS_TRUSTED" -eq 0 ]; then
   fi
 fi
 
-if [ "$HAVE_SYSTEMCTL" -eq 1 ]; then systemctl daemon-reload; fi
+# --user: linger starts the account's systemd manager at boot, so the node runs without a login.
+if [ -n "$RUN_USER" ]; then
+  if [ "$HAVE_SYSTEMCTL" -eq 1 ]; then
+    loginctl enable-linger "$RUN_USER"
+    echo "Enabled linger for $RUN_USER"
+  else
+    echo "Would run: loginctl enable-linger $RUN_USER"
+  fi
+fi
+
+if [ "$HAVE_SYSTEMCTL" -eq 1 ]; then service_systemctl daemon-reload; fi
+
+# The binary of the root steps below (sshd drop-in, elevate install). With --user, the installed binary belongs to the
+# account, and root must not run a file that somebody else can change: root runs its own copy in a private folder.
+ROOT_BIN=$DEST
+if [ -n "$RUN_USER" ]; then
+  ROOT_TMP_DIR=$(mktemp -d)
+  trap 'rm -f "$RENDERED"; rm -rf "$ROOT_TMP_DIR"' EXIT
+  ROOT_BIN="$ROOT_TMP_DIR/$NAME"
+  install -m 700 "$SRC" "$ROOT_BIN"
+fi
 
 # sshd drop-in: a hub serves managed targets of `local` too, so both roles get it. A failure only warns.
 if [ "$(uname -s)" = "Linux" ]; then
@@ -428,7 +519,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     # An older launcher has no sshd-dropin command and starts the server instead, so the call has a time limit.
     SSHD_LIMIT=${SSHD_DROPIN_TIMEOUT:-20}
     SSHD_CODE=0
-    timeout -k 5 "$SSHD_LIMIT" "$DEST" sshd-dropin install || SSHD_CODE=$?
+    timeout -k 5 "$SSHD_LIMIT" "$ROOT_BIN" sshd-dropin install || SSHD_CODE=$?
     if [ "$SSHD_CODE" -eq 124 ] || [ "$SSHD_CODE" -eq 137 ]; then
       echo "warning: the sshd drop-in step did not end within $SSHD_LIMIT s (an older claude-rc-launcher has no sshd-dropin command and starts the server instead). Run later: sudo $DEST sshd-dropin install" >&2
     elif [ "$SSHD_CODE" -ne 0 ]; then
@@ -464,12 +555,13 @@ run_elevate() {
     done
   fi
   [ "$SUDO_FIX" -eq 0 ] || args+=(--fix-sudoers)
+  [ -z "$RUN_USER" ] || args+=(--service-user "$RUN_USER")
   [ "$AK_DONE" -eq 0 ] || done_note=" authentik is already set up."
   if ! command -v timeout >/dev/null 2>&1; then
     echo "warning: sudo approval was not set up: the timeout command was not found.$done_note Run later: sudo $(quote_args "$DEST" elevate "${args[@]}")" >&2
     return 0
   fi
-  timeout -k 5 "${ELEVATE_TIMEOUT:-60}" "$DEST" elevate "${args[@]}" || code=$?
+  timeout -k 5 "${ELEVATE_TIMEOUT:-60}" "$ROOT_BIN" elevate "${args[@]}" || code=$?
   if [ "$code" -ne 0 ]; then
     echo "warning: sudo approval was not set up (exit code $code; 124 or 137 means it did not end in time, and an older claude-rc-launcher has no elevate command).$done_note Run later: sudo $(quote_args "$DEST" elevate "${args[@]}")" >&2
   fi
@@ -529,7 +621,7 @@ fi
 
 # Readiness: no placeholders left in config.toml, plus the auth material the role needs.
 MISSING=()
-if grep -qE 'example\.com|replace-with' "$CONF"; then MISSING+=("placeholder values in $CONF"); fi
+if grep -vE '^[[:space:]]*#' "$CONF" | grep -qE 'example\.com|replace-with'; then MISSING+=("placeholder values in $CONF"); fi
 if [ "$NODE" -eq 1 ]; then
   if ! grep -qE '^\[\[node_auth\.(hub_key|secret)\]\]' "$CONF"; then
     MISSING+=("a node_auth method in $CONF ([[node_auth.hub_key]] with the hub public key from 'claude-rc node config', or [[node_auth.secret]] with the sha256 from 'claude-rc-launcher gen-secret')")
@@ -545,7 +637,11 @@ if [ "$NODE" -eq 1 ]; then
   echo "Node setup: on first start the node generates its TLS certificate in $STATE_DIR."
   echo "  * certificate to pin on the hub: $STATE_DIR/node-cert.pem (copy it to the hub as the host's ca_file)"
   echo "  * compare the SHA-256 fingerprint with the one logged at start:"
-  echo "      journalctl -u $NAME | grep 'node certificate fingerprint'"
+  if [ -n "$RUN_USER" ]; then
+    echo "      journalctl _UID=$USER_UID _SYSTEMD_USER_UNIT=$NAME.service | grep 'node certificate fingerprint'"
+  else
+    echo "      journalctl -u $NAME | grep 'node certificate fingerprint'"
+  fi
 fi
 
 if [ "$IS_TRUSTED" -eq 1 ]; then
@@ -556,6 +652,7 @@ if [ "$IS_TRUSTED" -eq 1 ]; then
 fi
 
 FLAGS="--service"; [ "$NODE" -eq 0 ] || FLAGS="--service --node"
+[ -z "$RUN_USER" ] || FLAGS="$FLAGS --user $RUN_USER"
 if [ "${#MISSING[@]}" -gt 0 ]; then
   echo
   echo "Not enabling the service yet. Fill in:"
@@ -568,9 +665,9 @@ if [ "$HAVE_SYSTEMCTL" -eq 0 ]; then
   echo "systemctl not found; start $DEST --config $CONF yourself."
   exit 0
 fi
-systemctl enable "$NAME"
+service_systemctl enable "$NAME"
 # enable --now does not restart a running service, so restart explicitly to pick up the new binary.
-systemctl restart "$NAME"
+service_systemctl restart "$NAME"
 
 # Tell the user where to check, using the port/host actually configured (defaults: 8080, all
 # interfaces -> use loopback).

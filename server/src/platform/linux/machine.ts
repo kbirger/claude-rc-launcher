@@ -16,6 +16,8 @@ export interface LinuxMachine {
   /** Runs the commands of the instances and of the owner lookup: `systemctl`, `git` and `id`. */
   run: Runner;
   isRoot: () => boolean;
+  /** The top folder of the SSH and sudo sockets, as `sshRunDir` gives it. The SSH wiring and the units use it. */
+  sshDir: string;
   users: UserDirectory;
   /** The trust lists of the users, in their homes. */
   trust: TrustStore;

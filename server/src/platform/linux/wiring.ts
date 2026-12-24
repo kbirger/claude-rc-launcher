@@ -6,6 +6,8 @@ import { bunRunner } from "../../shared/runner";
 import { GrantAgent, SSH_SKILL, SshdDropin, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
 import type { GrantAgentFactory, NodeSshFactory, NodeSshOptions, SkillUser } from "../../ssh";
 import { ElevateInstaller, SUDO_SKILL, SUDO_SKILL_DIR } from "../../sudo";
+import type { ComponentResult } from "../../updates";
+import { updateHelperFromRelease } from "./elevateupdate";
 import { LinuxElevateMachine, spawnElevateTool } from "./LinuxElevateMachine";
 import { LinuxNodeSsh } from "./LinuxNodeSsh";
 import type { LinuxSshParts } from "./LinuxNodeSsh";
@@ -16,7 +18,7 @@ import { LinuxSshdMachine, spawnSshdTool } from "./LinuxSshdMachine";
 import type { LinuxMachine } from "./machine";
 import { procMemoryReads } from "./memory";
 import { fileTrust } from "./trust";
-import { SSH_RUN_DIR } from "./unit";
+import { sshRunDir } from "./unit";
 import { linuxUpdateEnv } from "./updateenv";
 import { passwdDirectory } from "./users";
 
@@ -43,6 +45,24 @@ export function linuxElevateInstaller(): ElevateInstaller {
 
 const runsAsRoot = (): boolean => process.getuid?.() === 0;
 
+/**
+ * The helper update of `elevate update` on this machine: the helper of a release from GitHub, put in place as root.
+ * It reads no config, so the update parts are those of a system-scope service of root.
+ */
+export function linuxHelperUpdate(): (release: string | undefined) => Promise<ComponentResult> {
+  return (release) =>
+    updateHelperFromRelease(linuxUpdateEnv({ serviceHome: "/root", scope: "system" }), {
+      ...(release === undefined ? {} : { release }),
+      isRoot: runsAsRoot,
+      log: (line) => {
+        console.log(line);
+      },
+    });
+}
+
+/** The SSH socket folder of this process: `/run/claude-rc-ssh`, or the runtime folder of the account in user scope. */
+const processSshDir = (cfg: Config): string => sshRunDir(cfg, { env: process.env, uid: process.getuid?.() });
+
 const errorLog = (line: string): void => {
   console.error(line);
 };
@@ -67,7 +87,7 @@ export function linuxSshParts(options: NodeSshOptions): LinuxSshParts {
   const skillText = skillTextOf(options);
 
   return {
-    dir: options.dir ?? SSH_RUN_DIR,
+    dir: options.dir ?? processSshDir(options.cfg),
     users: options.users ?? passwdDirectory(),
     isRoot: options.isRoot ?? runsAsRoot,
     log,
@@ -89,6 +109,7 @@ export function linuxMachine(cfg: Config, host: HostPlatform = HostPlatform.curr
     host,
     run: bunRunner,
     isRoot: runsAsRoot,
+    sshDir: processSshDir(cfg),
     users: passwdDirectory(),
     trust: fileTrust(),
     updateEnv: linuxUpdateEnv(cfg),

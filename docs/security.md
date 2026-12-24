@@ -40,6 +40,8 @@ The consequences:
 - The hub has no account at the IdP for the nodes. To cut the hub off from a node, remove the hub key from that node.
 - Anyone who holds the hub private key can forge proofs for every node that trusts the key. This stays true until you replace the `hub_key` row on each node. Read [Rotating the hub key](multi-host.md#rotating-the-hub-key).
 - Such a forger can claim to be any person, so the run-as list of a person does not limit it. The ceiling of each node, `instance.allowed_run_as`, still does: a node whose ceiling leaves out `root` starts no root session for anyone.
+- A [single-user node](install.md#single-user-node) runs as one ordinary account. A forger, a bug in the node or a compromised session gets that account on that node, not root. Its sessions run as the node's own account, so they can read the node's TLS key and config and change its binary. That gives no reach beyond the account and the node's own entry on the hub, which already treats what a node sends as the node's word. Sudo approval still runs one approved command as root, as on any node.
+- The hub must not run in user scope: its sessions would read `hub-key.pem` and could then sign requests to every node.
 
 A shared secret is the weaker second method for a node. It is long-lived and symmetric, with no revocation and no audit. Use one secret for each node.
 

@@ -18,7 +18,7 @@ export { LINUX_CONFIG_DEFAULTS } from "./config";
 export { elevateMain } from "./elevatecommand";
 export type { LinuxMachine } from "./machine";
 export { sshdDropinMain } from "./sshdcommand";
-export { linuxElevateInstaller, linuxMachine, linuxSshdDropin } from "./wiring";
+export { linuxElevateInstaller, linuxHelperUpdate, linuxMachine, linuxSshdDropin } from "./wiring";
 
 /**
  * The driver of a Linux node or hub: systemd units, the systemd updater and the Linux SSH wiring, on the parts of
@@ -26,10 +26,10 @@ export { linuxElevateInstaller, linuxMachine, linuxSshdDropin } from "./wiring";
  * no process.
  */
 export function linuxDriver(cfg: Config, machine: LinuxMachine, runAs: RunAsCheck): PlatformDriver {
-  const { run, isRoot, users, trust, updateEnv } = machine;
+  const { run, isRoot, users, trust, updateEnv, sshDir } = machine;
   const instances = once(
     "instances",
-    () => new LinuxInstances(cfg, run, resolveWithinRoots, { users, trust, isRoot, runAs }),
+    () => new LinuxInstances(cfg, run, resolveWithinRoots, { users, trust, isRoot, runAs, sshDir }),
   );
   // One environment for the updater and the client versions, as the node and the hub had before the driver.
   const clientVersions = once("clientVersions", () =>

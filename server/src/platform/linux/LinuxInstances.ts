@@ -36,7 +36,16 @@ import { switchedIdentity } from "./asuser";
 import { daemonUnitName, parseDaemonOrigin, renderDaemonUnit } from "./daemonunit";
 import { instanceMemory, procMemoryReads } from "./memory";
 import type { MemoryReads } from "./memory";
-import { defaultRunAs, parseManaged, parseUnitSettings, parseUnitUser, renderUnit, runAsFor, unitName } from "./unit";
+import {
+  defaultRunAs,
+  parseManaged,
+  parseUnitSettings,
+  parseUnitUser,
+  renderUnit,
+  runAsFor,
+  SSH_RUN_DIR,
+  unitName,
+} from "./unit";
 import type { RunAs } from "./unit";
 import { UnitReplacement } from "./UnitReplacement";
 import type { UnitControl } from "./UnitReplacement";
@@ -67,6 +76,8 @@ export interface LinuxInstancesDeps {
   guard?: OperationGuard<string>;
   /** Which accounts the request in progress may run as. Default: the ceiling of `cfg`, with no person list. */
   runAs?: RunAsCheck;
+  /** The top folder of the control sockets that the units name. Default: `/run/claude-rc-ssh`. */
+  sshDir?: string;
 }
 
 /** The root check, and whether an instance can run as another user. A user-scope unit has no User= line, so it never can. */
@@ -86,6 +97,7 @@ function resolveDeps(cfg: Config, deps: LinuxInstancesDeps) {
     repoKind: deps.repoKind ?? repoKind,
     runAs: deps.runAs ?? runAsPolicyFor(cfg, () => undefined),
     sleep: deps.sleep,
+    sshDir: deps.sshDir ?? SSH_RUN_DIR,
     users: deps.users,
     trust: deps.trust,
     ...userSwitchDeps(cfg, deps),
@@ -188,6 +200,7 @@ export class LinuxInstances implements Instances {
   private now: () => number;
   private memoryReads: MemoryReads;
   private runAs: RunAsCheck;
+  private sshDir: string;
 
   constructor(
     private cfg: Config,
@@ -206,6 +219,7 @@ export class LinuxInstances implements Instances {
     this.isRoot = resolved.isRoot;
     this.canSwitchUser = resolved.canSwitchUser;
     this.runAs = resolved.runAs;
+    this.sshDir = resolved.sshDir;
   }
 
   /**
@@ -314,8 +328,9 @@ export class LinuxInstances implements Instances {
    * instance is refreshed. It never throws: each failure is one line to `log`.
    */
   async refreshDaemonUnits(log: (line: string) => void): Promise<void> {
-    // The same cases as the user switch: a user-scope node, or a node that is not root, cannot write these units.
-    if (this.cfg.scope !== "system" || !this.isRoot()) return;
+    // A system-scope node that is not root cannot write these units. A user-scope node writes its own unit folder, where
+    // only the daemon unit of its account can be (its instance units have no User= line).
+    if (this.cfg.scope === "system" && !this.isRoot()) return;
     const files = await this.readUnitFolder(log);
     const daemonFiles = files.filter((file) => DAEMON_UNIT_FILE_RE.test(file)).sort();
     if (daemonFiles.length === 0) return;
@@ -778,7 +793,7 @@ export class LinuxInstances implements Instances {
   /** Writes the unit file of a new instance and starts the unit. The caller holds the in-flight mark of the id. */
   private async createUnit(plan: StartPlan, addTrust: boolean | undefined): Promise<Instance> {
     const { id, real, name, target, unitUser, settings } = plan;
-    const content = renderUnitOrRefuse(this.cfg, real, name, { runAs: target.runAs, settings });
+    const content = renderUnitOrRefuse(this.cfg, real, name, { runAs: target.runAs, settings, sshDir: this.sshDir });
 
     // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
     if (await this.fileExists(this.file(id))) throw await this.conflict(plan);
@@ -955,6 +970,7 @@ export class LinuxInstances implements Instances {
     const content = renderUnitOrRefuse(this.cfg, managed.path, nameFromUnit(old), {
       runAs: target.runAs,
       settings: next,
+      sshDir: this.sshDir,
     });
     const paused = await this.isPaused(id);
     await new UnitReplacement(this.unitControl(), id, this.file(id)).replace({ content, old, paused, previous });

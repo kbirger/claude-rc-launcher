@@ -32,7 +32,17 @@ describe("linuxSshParts", () => {
     ({ cfg: { scope: "user" } as Config, events: newNodeBus(), ...extra }) as NodeSshOptions;
 
   test("without values it gives the live folder of the machine", () => {
-    expect(linuxSshParts(options({})).dir).toBe("/run/claude-rc-ssh");
+    expect(linuxSshParts(options({ cfg: { scope: "system" } as Config })).dir).toBe("/run/claude-rc-ssh");
+  });
+
+  test("in user scope the folder is in the runtime folder of the account", () => {
+    const runtime = process.env.XDG_RUNTIME_DIR ?? `/run/user/${String(process.getuid?.())}`;
+    expect(linuxSshParts(options({})).dir).toBe(`${runtime.replace(/\/+$/, "")}/claude-rc-ssh`);
+  });
+
+  test("the machine gives the drivers the same folder as the SSH wiring", () => {
+    const config = { ...cfg, scope: "user" } as Config;
+    expect(linuxMachine(config).sshDir).toBe(linuxSshParts(options({ cfg: config })).dir);
   });
 
   test("a given folder and deployer win", () => {

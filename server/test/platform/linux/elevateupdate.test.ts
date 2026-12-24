@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fetchHelper, installHelper } from "../../../src/platform/linux/elevateupdate";
+import { fetchHelper, installHelper, updateHelperFromRelease } from "../../../src/platform/linux/elevateupdate";
 import type { UpdateEnv } from "../../../src/platform/linux/update";
 import type { RunResult } from "../../../src/shared/runner";
 import { ReleaseError, sha256 } from "../../../src/updates";
@@ -180,5 +180,48 @@ describe("installHelper", () => {
     expect(result.status).toBe("failed");
     expect(result.error).toContain("EACCES");
     expect(fake.text(HELPER)).toBe("helper 0.38.0");
+  });
+});
+
+describe("updateHelperFromRelease", () => {
+  const withMachine = (fake: ReturnType<typeof machine>, arch = "x64") =>
+    Object.assign(fake.env, { arch, version: "0.40.0" });
+  const logged: string[] = [];
+  const log = (line: string) => logged.push(line);
+  const asRoot = { isRoot: () => true, log };
+  const failure = async (promise: Promise<unknown>) => (await rejection(promise)).message;
+
+  test("installs the helper of the launcher's own release", async () => {
+    const fake = machine({ installed: "helper 0.39.0" });
+    const result = await updateHelperFromRelease(withMachine(fake), asRoot);
+    expect(result).toEqual({ status: "updated", from: "0.39.0", to: "0.40.0" });
+    expect(fake.requested.every((url) => url.includes("/download/v0.40.0/"))).toBe(true);
+    expect(fake.text(HELPER)).toBe("helper 0.40.0");
+  });
+
+  test("takes the release that the caller names", async () => {
+    const fake = machine({ installed: "helper 0.39.0" });
+    await updateHelperFromRelease(withMachine(fake), { ...asRoot, release: "v0.41.0" });
+    expect(fake.requested.every((url) => url.includes("/download/v0.41.0/"))).toBe(true);
+  });
+
+  test("refuses a caller that is not root, before any download", async () => {
+    const fake = machine({ installed: "helper 0.39.0" });
+    const notRoot = { isRoot: () => false, log };
+    expect(await failure(updateHelperFromRelease(withMachine(fake), notRoot))).toContain("needs root");
+    expect(fake.requested).toEqual([]);
+  });
+
+  test("refuses a node without the helper, and a CPU without a build", async () => {
+    expect(await failure(updateHelperFromRelease(withMachine(machine()), asRoot))).toContain("elevate install");
+    const fake = machine({ installed: "helper 0.39.0" });
+    expect(await failure(updateHelperFromRelease(withMachine(fake, "ia32"), asRoot))).toContain("ia32");
+  });
+
+  test("a sum that does not match is a failed result, and the helper stays", async () => {
+    const fake = machine({ installed: "helper 0.39.0", sumOf: "0".repeat(64) });
+    const result = await updateHelperFromRelease(withMachine(fake), asRoot);
+    expect(result.status).toBe("failed");
+    expect(fake.text(HELPER)).toBe("helper 0.39.0");
   });
 });

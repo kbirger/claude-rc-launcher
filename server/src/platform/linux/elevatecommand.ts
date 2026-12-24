@@ -1,18 +1,19 @@
 import { createInterface } from "node:readline/promises";
 import type { ElevateInstaller, ElevateInstallOptions, ElevateStatus } from "../../sudo";
+import type { ComponentResult } from "../../updates";
 import { ElevateInstallFlags, UsageError } from "./ElevateInstallFlags";
 
-// The `install`, `remove` and `status` words of the sudo node files, as a command: `claude-rc-launcher elevate` on a
-// node. Exit codes: 0 done, 1 an error (or a status that is not ok), 2 a wrong word or a wrong flag.
+// The `install`, `remove`, `status` and `update` words of the sudo node files, as a command: `claude-rc-launcher
+// elevate` on a node. Exit codes: 0 done, 1 an error (or a status that is not ok), 2 a wrong word or a wrong flag.
 
-const WORDS = ["install", "remove", "status"] as const;
+const WORDS = ["install", "remove", "status", "update"] as const;
 type Word = (typeof WORDS)[number];
-const USAGE = "usage: claude-rc-launcher elevate install|remove|status";
+const USAGE = "usage: claude-rc-launcher elevate install|remove|status|update [--release <tag>]";
 const INSTALL_USAGE =
   "usage: claude-rc-launcher elevate install --user <name>... " +
   "[--issuer <url> --client-id <id> --approver <name>... [--key-fingerprint <hex> | --key-file <path>]] " +
   "[--device-key <file> [--device-fingerprint <hex>] [--device-name <text>] [--device-approver <name>]]... " +
-  "[--node-name <n>] [--runas <user>...] [--helper <file>] [--interactive] [--fix-sudoers] " +
+  "[--node-name <n>] [--runas <user>...] [--service-user <name>] [--helper <file>] [--interactive] [--fix-sudoers] " +
   "(at least one signer: the authentik group or one --device-key)";
 
 export interface ElevateCommandDeps {
@@ -22,6 +23,8 @@ export interface ElevateCommandDeps {
   /** Asks one question of `--interactive`. */
   ask: (question: string) => Promise<string>;
   platform: NodeJS.Platform;
+  /** The helper update of `update`, for a release tag (default: the release of the launcher). */
+  updateHelper?: (release: string | undefined) => Promise<ComponentResult>;
 }
 
 const isWord = (word: string | undefined): word is Word => WORDS.includes(word as Word);
@@ -50,9 +53,7 @@ export async function runElevateCommand(
   }
 
   try {
-    if (word === "install") return await install(args, deps);
-    if (word === "remove") return await remove(deps);
-    return await status(deps);
+    return await WORD_RUNS[word](deps, args);
   } catch (error) {
     return reportFailure(error, word, err);
   }
@@ -72,14 +73,15 @@ function reportFailure(error: unknown, word: Word, err: ElevateCommandDeps["err"
 
 /**
  * The entry of `claude-rc-launcher elevate`: runs the word in `argv` and gives the exit code. The caller gives the
- * installer. Each other missing part of `deps` is the real one.
+ * installer and the helper update. Each other missing part of `deps` is the real one.
  */
 export function elevateMain(
   argv: string[],
-  deps: Partial<ElevateCommandDeps> & Pick<ElevateCommandDeps, "installer">,
+  deps: Partial<ElevateCommandDeps> & Pick<ElevateCommandDeps, "installer" | "updateHelper">,
 ): Promise<number> {
   return runElevateCommand(argv[0], argv.slice(1), {
     installer: deps.installer,
+    ...(deps.updateHelper ? { updateHelper: deps.updateHelper } : {}),
     out:
       deps.out ??
       ((line) => {
@@ -111,7 +113,7 @@ async function askOnTerminal(question: string): Promise<string> {
 
 const octal = (mode: number): string => mode.toString(8).padStart(3, "0");
 
-async function install(args: string[], deps: ElevateCommandDeps): Promise<number> {
+async function install(deps: ElevateCommandDeps, args: string[]): Promise<number> {
   const options = parseElevateInstall(args);
   const files = await deps.installer.install(options, { out: deps.out, ask: deps.ask });
   for (const file of files) deps.out(`installed ${file.path} (mode ${octal(file.mode)})`);
@@ -158,3 +160,30 @@ function fileLine(file: ElevateStatus["files"][number]): string {
 }
 
 const skippedNeedsRoot = (check: string): string => (check === "skipped" ? "skipped (needs root)" : check);
+
+/** The tag of `update --release <tag>` (or `--release=<tag>`), or undefined for the release of the launcher. */
+function releaseFlag(args: string[]): string | undefined {
+  if (args.length === 0) return undefined;
+  const [flag, value] = args;
+  if (args.length === 1 && flag.startsWith("--release=")) return flag.slice("--release=".length);
+  if (args.length === 2 && flag === "--release" && value) return value;
+  throw new UsageError(`unknown argument ${flag}`);
+}
+
+async function update(deps: ElevateCommandDeps, args: string[]): Promise<number> {
+  const release = releaseFlag(args);
+  if (!deps.updateHelper) throw new Error("this build has no helper update");
+  const result = await deps.updateHelper(release);
+  const versions = [result.from, result.to].filter(Boolean).join(" -> ");
+  deps.out(`helper: ${result.status}${versions ? ` (${versions})` : ""}`);
+  if (result.error) deps.err(result.error);
+  return result.status === "failed" ? 1 : 0;
+}
+
+/** The run of each word. */
+const WORD_RUNS: Record<Word, (deps: ElevateCommandDeps, args: string[]) => Promise<number>> = {
+  install,
+  remove,
+  status,
+  update,
+};

@@ -48,11 +48,24 @@ describe("LinuxElevateSigners", () => {
     expect(await setup(ok("what\n")).signers.apply("t")).toEqual({ error: "the helper gave an unknown answer" });
   });
 
-  test("apply says so when the service does not run as root, and runs nothing", async () => {
+  test("a node that is not root runs apply through sudo -n", async () => {
     const { calls, signers } = setup(ok("applied\n"), { root: false });
 
-    expect(await signers.apply("t")).toEqual({ error: "the node service does not run as root" });
-    expect(calls).toEqual([]);
+    expect(await signers.apply("a.b.c")).toEqual({ result: "applied" });
+    expect(calls).toEqual([{ cmd: "sudo", args: ["-n", ELEVATE_HELPER_PATH, "devices", "apply", "a.b.c"] }]);
+  });
+
+  test("without the sudoers line, apply names the command that adds it", async () => {
+    const noLine = { code: 1, stdout: "", stderr: "sudo: a password is required\n" };
+    const outcome = await setup(noLine, { root: false }).signers.apply("t");
+
+    expect("error" in outcome && outcome.error).toContain("elevate install --service-user");
+  });
+
+  test("a root node never adds the sudoers hint", async () => {
+    const outcome = await setup({ code: 1, stdout: "", stderr: "a password is required\n" }).signers.apply("t");
+
+    expect(outcome).toEqual({ error: "a password is required" });
   });
 
   test("apply gives a runner failure as an error", async () => {
@@ -79,11 +92,20 @@ describe("LinuxElevateSigners", () => {
     expect(calls).toEqual([{ cmd: ELEVATE_HELPER_PATH, args: ["devices", "list"] }]);
   });
 
-  test("list runs nothing and gives none when the service does not run as root", async () => {
-    const { calls, signers } = setup(ok('{"authentik":true,"devices":[]}'), { root: false });
+  test("a node that is not root runs list through sudo -n", async () => {
+    const line = JSON.stringify({ node: "kirhub", authentik: true, devices: [] });
+    const { calls, signers } = setup(ok(`${line}\n`), { root: false });
 
-    expect((await signers.list()).kind).toBe("none");
-    expect(calls).toEqual([]);
+    expect((await signers.list()).kind).toBe("signers");
+    expect(calls).toEqual([{ cmd: "sudo", args: ["-n", ELEVATE_HELPER_PATH, "devices", "list"] }]);
+  });
+
+  test("without the sudoers line, list gives none with the command that adds it", async () => {
+    const noLine = { code: 1, stdout: "", stderr: "sudo: a password is required\n" };
+    const listing = await setup(noLine, { root: false }).signers.list();
+
+    expect(listing.kind).toBe("none");
+    expect("reason" in listing && listing.reason).toContain("elevate install --service-user");
   });
 
   test("list gives none, and runs nothing, when the helper or its config is missing", async () => {
