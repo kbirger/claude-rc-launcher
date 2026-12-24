@@ -109,7 +109,7 @@ See [Single-user node](install.md#single-user-node).
 - Sudo approvers: the node runs `devices list` and `devices apply` of the helper through `sudo -n`, with the line that
   `elevate install --service-user <user>` adds. Without that line the hub shows that the node has no sudo.
 - Self-update replaces `~/.local/bin/claude-rc-launcher` and restarts the unit through the user manager. It skips the
-  sudo helper, which is a root binary: run `sudo claude-rc-launcher elevate update` after the update.
+  sudo helper, which is a root binary: run `sudo ~<user>/.local/bin/claude-rc-launcher elevate update` after the update.
 
 User scope cannot run an instance as another user. The web dialog hides the user selector. The API and the CLI
 reject any `user` other than the configured `service_user` with a 400.

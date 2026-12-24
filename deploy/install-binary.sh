@@ -621,7 +621,7 @@ fi
 
 # Readiness: no placeholders left in config.toml, plus the auth material the role needs.
 MISSING=()
-if grep -qE 'example\.com|replace-with' "$CONF"; then MISSING+=("placeholder values in $CONF"); fi
+if grep -vE '^[[:space:]]*#' "$CONF" | grep -qE 'example\.com|replace-with'; then MISSING+=("placeholder values in $CONF"); fi
 if [ "$NODE" -eq 1 ]; then
   if ! grep -qE '^\[\[node_auth\.(hub_key|secret)\]\]' "$CONF"; then
     MISSING+=("a node_auth method in $CONF ([[node_auth.hub_key]] with the hub public key from 'claude-rc node config', or [[node_auth.secret]] with the sha256 from 'claude-rc-launcher gen-secret')")
@@ -638,7 +638,7 @@ if [ "$NODE" -eq 1 ]; then
   echo "  * certificate to pin on the hub: $STATE_DIR/node-cert.pem (copy it to the hub as the host's ca_file)"
   echo "  * compare the SHA-256 fingerprint with the one logged at start:"
   if [ -n "$RUN_USER" ]; then
-    echo "      journalctl --user --machine=$RUN_USER@ -u $NAME | grep 'node certificate fingerprint'"
+    echo "      journalctl _UID=$USER_UID _SYSTEMD_USER_UNIT=$NAME.service | grep 'node certificate fingerprint'"
   else
     echo "      journalctl -u $NAME | grep 'node certificate fingerprint'"
   fi

@@ -174,6 +174,25 @@ describe.skipIf(process.platform === "win32")("install-binary.sh --service --nod
     expect(outcome.out).not.toContain("Not enabling");
   });
 
+  test("placeholders in comment lines do not block enabling", () => {
+    const { bin, env } = setup();
+    run(["--service", "--node", bin], env);
+    const file = path.join(env.CONFIG_DIR, "config.toml");
+    const lines = [
+      "# Placeholder values (example.com, replace-with-...) must be replaced",
+      'mode = "node"',
+      "[tls]",
+      'names = ["pi.internal"]',
+      "[[node_auth.secret]]",
+      `sha256 = "${"a".repeat(64)}"`,
+      '  # public_key = "replace-with-the-hub-public-key"',
+    ];
+    writeFileSync(file, lines.join("\n") + "\n");
+    expect(run(["--service", "--node", bin], env).out).not.toContain("Not enabling");
+    writeFileSync(file, [...lines, 'host = "pi.example.com"'].join("\n") + "\n");
+    expect(run(["--service", "--node", bin], env).out).toContain("Not enabling");
+  });
+
   test("a node file with a hub_key row lets it proceed; only node_auth.oidc does not", () => {
     const { bin, env } = setup();
     run(["--service", "--node", bin], env);

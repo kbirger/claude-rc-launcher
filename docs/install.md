@@ -234,7 +234,9 @@ Add `--interactive` to answer questions instead. On a hub, the script asks `Set 
 
 A single-user node runs as one ordinary account instead of root. It starts sessions only as that account, so a bug in the node or a compromised session gets that account, not the host. Even a stolen hub key gives only that account on this node. It needs root once, for the install. Use it when one account is enough on the host. A node that runs sessions as several accounts stays a root node, limited by [`allowed_run_as`](configuration.md#run-as-policy).
 
-The account must exist and have a home. Run the install as root:
+The account must exist and have a home. The move helps only if the account cannot become root by itself: check that it is not in the `docker`, `lxd` or `sudo` group, and that `sudo -l -U <name>` lists no command without a password that can write files or start containers (for example `tee`, `cp`, `sed` or `docker`).
+
+Put `deploy/claude-rc-launcher.user.service` and `deploy/node.config.example.toml` next to the script, as in the repository. Run the install as root:
 
 ```sh
 sudo deploy/install-binary.sh --service --node --user alice [--sudo ...] path/to/claude-rc-launcher
@@ -247,20 +249,21 @@ The script:
 3. With `--sudo`, runs `elevate install` with `--service-user alice`. That adds one sudoers line, which lets the node run `devices list` and `devices apply` of the helper as root. `devices apply` checks the signature of an existing approver on every change, so the line does not let the account change the approvers by itself. `devices remove` is not on the line.
 4. Installs the sshd drop-in, unless you give `--no-sshd`. The root steps run a private copy of the binary, never the file in the account's home.
 
-After that, fill in the config as for any node and run the same command again to start it. The logs are in `journalctl --user --machine=alice@ -u claude-rc-launcher`, or `journalctl --user -u claude-rc-launcher` as `alice`.
+After that, fill in the config as for any node and run the same command again to start it. The logs are in `journalctl --user -u claude-rc-launcher` as `alice`, or `sudo journalctl _UID=$(id -u alice) _SYSTEMD_USER_UNIT=claude-rc-launcher.service` as root. Some systemd versions refuse `journalctl --user --machine=alice@`.
 
 What changes compared with a root node:
 
-- The update from the web UI or `claude-rc update` replaces `~/.local/bin/claude-rc-launcher` and restarts the unit through the user manager. It skips the sudo helper. Run `sudo claude-rc-launcher elevate update` after it.
+- The update from the web UI or `claude-rc update` replaces `~/.local/bin/claude-rc-launcher` and restarts the unit through the user manager. It skips the sudo helper. Run `sudo ~alice/.local/bin/claude-rc-launcher elevate update` after it: sudo does not search `~/.local/bin`.
 - The node cannot check the sshd configuration (`sshd -T` needs root), so the web UI shows that the node did not check.
 - Managed SSH keys work for the account only.
 
-To move an existing root node, for example when one account is enough there:
+To move an existing root node, for example when one account is enough there, run these steps from a terminal on the host, not from a session that the node started with `claude-rc sudo`. Such a command runs inside the launcher service, so step 1 stops it halfway.
 
 1. Stop and disable the root service: `sudo systemctl disable --now claude-rc-launcher`.
-2. Run the install with `--user <name>`. Before you start the node, copy the old state folder to the new one, so that the node keeps its TLS key and the pin of the hub stays valid: `sudo cp -a /var/lib/claude-rc-launcher/. ~<name>/.local/state/claude-rc-launcher/` and `sudo chown -R <name>: ~<name>/.local/state/claude-rc-launcher`. Copy the `[[node_auth.*]]` rows, `name`, `port`, `host` and `tls.names` from `/etc/claude-rc-launcher/config.toml` into the new config.
-3. The old session units stay in `/etc/systemd/system`. Start each session again from the web UI: the node writes it as a user unit. Then delete the old units by hand: `sudo systemctl disable --now claude-rc-<id>.service` and remove the file. The marker on the first line, `# managed-by: claude-rc-launcher`, shows which units are the launcher's.
-4. With sudo approval, add the line of the account: `sudo claude-rc-launcher elevate install ... --service-user <name>`, with the same flags as the first install.
+2. Run the install with `--user <name>`. Before you start the node, copy the old state folder to the new one, so that the node keeps its TLS key and the pin of the hub stays valid: `sudo cp -a /var/lib/claude-rc-launcher/. ~<name>/.local/state/claude-rc-launcher/` and `sudo chown -R <name>:<name> ~<name>/.local/state/claude-rc-launcher`. Copy the `[[node_auth.*]]` rows, `name`, `port`, `host` and `tls.names` from `/etc/claude-rc-launcher/config.toml` into the new config.
+3. The old session units stay in `/etc/systemd/system`. Start each session again from the web UI: the node writes it as a user unit. Then delete the old units by hand: `sudo systemctl disable --now claude-rc-<id>.service` and remove the file. The marker on the first line, `# managed-by: claude-rc-launcher`, shows which units are the launcher's. Delete the old background-session unit `claude-rc-daemon-<name>.service` the same way before you start a background session on the new node: the old and the new daemon unit each stop the other's daemon when they start.
+4. With sudo approval, add the line of the account: `sudo ~<name>/.local/bin/claude-rc-launcher elevate install ... --service-user <name>`, with the same flags as the first install.
+5. Remove the old binary, `sudo rm /usr/local/bin/claude-rc-launcher`, so that a later `sudo claude-rc-launcher elevate update` cannot run the old version. Run that command as `sudo ~<name>/.local/bin/claude-rc-launcher elevate update` from then on.
 
 Active SSH grants end, as on any restart.
 

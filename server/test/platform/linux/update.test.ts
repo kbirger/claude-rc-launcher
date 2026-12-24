@@ -502,7 +502,7 @@ describe("createServiceUpdater helper", () => {
       expect(updateReport.status).toBe("restarting");
       expect(updateReport.helper).toEqual({
         status: "skipped",
-        detail: "the helper needs root. Run: sudo claude-rc-launcher elevate update",
+        detail: `the helper needs root. Run: sudo ${userBin} elevate update`,
       });
       expect(machine.text(HELPER)).toBe("helper 1.0.0");
       expect(machine.requested.some((item) => item.endsWith("claude-rc-elevate-linux-x64"))).toBe(false);

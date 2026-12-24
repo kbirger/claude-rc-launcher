@@ -31,11 +31,14 @@ export const readBackLimit = (elapsedMs: number): number =>
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The helper result of a user-scope update: the helper is a root binary. */
-const HELPER_NEEDS_ROOT: ComponentResult = {
+/**
+ * The helper result of a user-scope update: the helper is a root binary. The command names the full path of the
+ * launcher, because sudo does not search the account's `~/.local/bin`.
+ */
+const helperNeedsRoot = (bin: string): ComponentResult => ({
   status: "skipped",
-  detail: "the helper needs root. Run: sudo claude-rc-launcher elevate update",
-};
+  detail: `the helper needs root. Run: sudo ${bin} elevate update`,
+});
 
 /** Ends the run with a report of status `failed`. */
 class UpdateFailure extends Error {}
@@ -151,8 +154,8 @@ export class ServiceUpdateRun {
 
   /** The helper result and log line of a user-scope update, which leaves the root helper to `elevate update`. */
   private skipHelper(): void {
-    this.helper = HELPER_NEEDS_ROOT;
-    this.reporter.log(`claude-rc-elevate: ${HELPER_NEEDS_ROOT.detail ?? "skipped"}`);
+    this.helper = helperNeedsRoot(this.bin);
+    this.reporter.log(`claude-rc-elevate: ${this.helper.detail ?? "skipped"}`);
   }
 
   /**

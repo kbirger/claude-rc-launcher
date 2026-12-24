@@ -199,7 +199,7 @@ Keep these limits in mind:
 
 - A [single-user node](install.md#single-user-node) (user scope) updates `~/.local/bin/claude-rc-launcher` and restarts
   through its own systemd manager. It skips the sudo helper (`helper` is `skipped`): run
-  `sudo claude-rc-launcher elevate update` after it. A user-scope service that runs from another place, such as a
+  `sudo ~<user>/.local/bin/claude-rc-launcher elevate update` after it (the `detail` names the path). A user-scope service that runs from another place, such as a
   system unit with `User=`, answers 409, as does a Linux machine whose service is not the installed one. The banner
   shows the message. A Windows node updates like any other node.
 - A successful update shows no success message. The banner item disappears and the version text changes.
