@@ -9,8 +9,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -100,9 +102,13 @@ class Session(
             throw LoginNeeded()
         }
         renewing.withLock {
-            val grant = grant() ?: throw LoginNeeded()
-            if (grant.session.value == refused) {
-                save(renewed(grant))
+            // A closing screen cancels its calls. A started renewal still ends, because the provider may have replaced
+            // the refresh token already, and the app must save the new one.
+            withContext(NonCancellable) {
+                val grant = grant() ?: throw LoginNeeded()
+                if (grant.session.value == refused) {
+                    save(renewed(grant))
+                }
             }
         }
     }

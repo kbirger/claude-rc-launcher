@@ -68,7 +68,7 @@ private fun PlaceContent(
         Place.Connect -> Connect(deps, modifier) { settings -> go { startPlace(deps, settings) } }
         is Place.KeysGone -> KeysGone(modifier) { go { forgetKeys(deps, place.settings) } }
         is Place.Shell ->
-            ShellScreen(deps, place.settings, openRequest, { go { Place.LoginNeeded(place.settings) } }, modifier)
+            ShellScreen(deps, place.settings, openRequest, { next -> go { next } }, modifier)
         else -> LoadingOrFailed(place, deps, modifier, go)
     }
 }

@@ -3,7 +3,7 @@ import { createHash, createPublicKey } from "node:crypto";
 import type { Config } from "../config";
 import { isObject } from "../shared/requests";
 import { oidcOf } from "./oidc";
-import type { AppTokens, OidcClient, User } from "./oidc";
+import type { AppTokens, OidcClient, RenewedTokens, User } from "./oidc";
 import { refusalOf, safeEqual } from "./OidcLoginFlow";
 import type { LoginStart, OidcLoginFlow, SavedLoginState } from "./OidcLoginFlow";
 import { seal, unseal } from "./sealing";
@@ -26,6 +26,22 @@ export interface AppGrant {
 }
 
 export type RedeemOutcome = { kind: "refused"; message: string } | { kind: "granted"; grant: AppGrant };
+
+/** `unavailable` says that the provider gave no answer about the login, so the app keeps it and tries again. */
+export type RenewOutcome = RedeemOutcome | { kind: "unavailable"; message: string };
+
+const REFUSED = { kind: "refused", message: "renewal refused" } as const;
+const UNAVAILABLE = { kind: "unavailable", message: "identity provider unavailable" } as const;
+
+/** True when the provider says that the refresh token itself is no longer good. Any other error can pass. */
+const isRefusedToken = (error: unknown): boolean =>
+  error instanceof client.ResponseBodyError && error.error === "invalid_grant";
+
+/** The reason of a failed renewal for the log. The error object itself can hold tokens, so it is never logged. */
+function reasonOf(error: unknown): string {
+  if (error instanceof client.ResponseBodyError) return `${error.error} ${error.error_description ?? ""}`.trim();
+  return error instanceof Error ? error.message : "unknown error";
+}
 
 interface Ticket {
   user: User;
@@ -130,26 +146,28 @@ export class AppLogin {
 
   /**
    * Renews the app's login: the provider's refresh grant, the same checks as a login, and a new session tied to the
-   * same phone key. `jkt` comes from the app's last session, whose proof the caller has checked.
+   * same phone key. `jkt` comes from the app's last session, whose proof the caller has checked. A provider that sends
+   * no new refresh token leaves the old one valid, so the app gets that one back.
    */
-  async renew(jkt: string, refreshToken: string): Promise<RedeemOutcome> {
+  async renew(jkt: string, refreshToken: string): Promise<RenewOutcome> {
     const tokens = await this.refresh(refreshToken);
-    if (!tokens) return { kind: "refused", message: "renewal refused" };
+    if ("kind" in tokens) return tokens;
     const refusal = refusalOf(this.cfg, tokens.user);
     if (refusal) return refusal;
     return {
       kind: "granted",
-      grant: { session: this.flow.sessionFor(tokens.user, { jkt }), refreshToken: tokens.refreshToken },
+      grant: { session: this.flow.sessionFor(tokens.user, { jkt }), refreshToken: tokens.refreshToken ?? refreshToken },
     };
   }
 
-  private async refresh(refreshToken: string): Promise<AppTokens | undefined> {
-    if (!this.oidc.refresh || !refreshToken) return undefined;
+  private async refresh(refreshToken: string): Promise<RenewedTokens | typeof REFUSED | typeof UNAVAILABLE> {
+    if (!this.oidc.refresh || !refreshToken) return REFUSED;
 
     try {
       return await this.oidc.refresh(refreshToken);
-    } catch {
-      return undefined;
+    } catch (caught) {
+      console.error(`The renewal of an app login failed: ${reasonOf(caught)}`);
+      return isRefusedToken(caught) ? REFUSED : UNAVAILABLE;
     }
   }
 

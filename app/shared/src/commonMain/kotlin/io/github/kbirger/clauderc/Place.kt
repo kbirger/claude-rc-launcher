@@ -42,9 +42,21 @@ suspend fun startPlace(
 ): Place {
     val settings = connected ?: deps.savedHub() ?: return Place.Connect
     val client = deps.clientFor(settings)
-    return try {
+    return placeOf(settings) {
         runCatching { deps.startPush(client) }
         placeAfter(checkPhone(client, deps.keys, deps.phone), deps, settings)
+    }
+}
+
+/** The place that [step] gives, or where the app goes when the login ended or the hub does not answer. */
+suspend fun placeOf(
+    settings: HubSettings,
+    step: suspend () -> Place,
+): Place =
+    try {
+        step()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (ignoredEnded: LoginNeeded) {
         Place.LoginNeeded(settings)
     } catch (failure: IllegalStateException) {
@@ -52,7 +64,6 @@ suspend fun startPlace(
     } catch (offline: IOException) {
         Place.Failed("Cannot reach ${settings.hub}: ${offline.message}")
     }
-}
 
 private suspend fun placeAfter(
     check: PhoneCheck,

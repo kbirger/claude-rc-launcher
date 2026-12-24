@@ -1,7 +1,7 @@
 import type { Context, Handler } from "hono";
 import { setCookie, setSignedCookie } from "hono/cookie";
 import { serializeSigned } from "hono/utils/cookie";
-import type { AppGrant, RedeemOutcome } from "../../AppLogin";
+import type { AppGrant, RenewOutcome } from "../../AppLogin";
 import { APP_STEP_COOKIE, STEP_SESSION_TTL_S } from "../../BrowserStep";
 import { isSecure, oidcOf, SESSION_COOKIE } from "../../oidc";
 import type { SavedLoginState } from "../../OidcLoginFlow";
@@ -61,7 +61,7 @@ export const appRedeem: Route = async (context) => {
 };
 
 /** The renewal of a request: the app's last session with its proof, then the provider's refresh grant. */
-async function renewal(context: RouteContext): Promise<RedeemOutcome> {
+async function renewal(context: RouteContext): Promise<RenewOutcome> {
   const { appLogin, appSessions } = context.var;
   const session = await appSessions?.verify(context, true);
   if (!appLogin || !session?.jkt) return { kind: "refused", message: "unauthenticated" };
@@ -72,6 +72,8 @@ async function renewal(context: RouteContext): Promise<RedeemOutcome> {
 /** `POST /auth/app/renew {refreshToken}` with the app's last session and a proof of its phone key. */
 export const appRenew: Route = async (context) => {
   const outcome = await renewal(context);
+  // Not 401: the app drops its login on a 401, and an outage of the provider must not log the phone out.
+  if (outcome.kind === "unavailable") return context.json({ error: outcome.message }, 502);
   if (outcome.kind === "refused") return context.json({ error: outcome.message }, 401);
   return context.json(await grantBody(context, outcome.grant));
 };

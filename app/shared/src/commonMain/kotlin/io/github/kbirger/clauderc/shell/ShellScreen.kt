@@ -16,8 +16,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.kbirger.clauderc.AppDeps
+import io.github.kbirger.clauderc.Place
 import io.github.kbirger.clauderc.auth.HubSession
-import io.github.kbirger.clauderc.auth.LoginNeeded
+import io.github.kbirger.clauderc.placeOf
 import io.github.kbirger.clauderc.push.PushRequest
 import io.github.kbirger.clauderc.screens.SetupScreen
 import io.github.kbirger.clauderc.screens.SshSetupModel
@@ -39,21 +40,22 @@ fun shellPath(openRequest: PushRequest?): String =
 
 /**
  * The shell: the hub's web UI full screen, with the bridge to the phone's keys, push and browser tabs. The vault join
- * shows natively over it, because it makes the keys and shows the code to compare on the web.
+ * shows natively over it, because it makes the keys and shows the code to compare on the web. [onLeave] gets the place
+ * to go to when the login ended or the hub cannot renew it now.
  */
 @Composable
 fun ShellScreen(
     deps: AppDeps,
     settings: HubSettings,
     openRequest: PushRequest?,
-    onLoginNeeded: () -> Unit,
+    onLeave: (Place) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var joining by remember { mutableStateOf<CompletableDeferred<String>?>(null) }
     val page =
         remember(settings) {
             val platform = Platform(deps, settings) { ask -> joining = ask }
-            platform.onLoginNeeded = onLoginNeeded
+            platform.onLeave = onLeave
             shellPage(deps, settings, platform)
         }
     Box(modifier = modifier.fillMaxSize()) {
@@ -75,10 +77,13 @@ private fun shellPage(
         hub = settings.hub,
         bridge = ShellBridge(settings.hub, AppShellActions(settings.hub, parts, platform)),
         beforeLoad = {
-            try {
-                deps.putCookie(settings.hub, session.freshSession(LOAD_MIN_LEFT_MS))
-            } catch (ignoredEnded: LoginNeeded) {
-                platform.loginNeeded()
+            val next =
+                placeOf(settings) {
+                    deps.putCookie(settings.hub, session.freshSession(LOAD_MIN_LEFT_MS))
+                    Place.Shell(settings)
+                }
+            if (next !is Place.Shell) {
+                platform.onLeave(next)
             }
         },
         openOutside = deps::openInBrowser,
@@ -112,7 +117,7 @@ private class Platform(
     private val settings: HubSettings,
     private val showJoin: (CompletableDeferred<String>) -> Unit,
 ) : ShellPlatform {
-    var onLoginNeeded: () -> Unit = {}
+    var onLeave: (Place) -> Unit = {}
 
     override suspend fun putCookie(
         hub: String,
@@ -135,5 +140,5 @@ private class Platform(
         return ask.await()
     }
 
-    override fun loginNeeded() = onLoginNeeded()
+    override fun loginNeeded() = onLeave(Place.LoginNeeded(settings))
 }

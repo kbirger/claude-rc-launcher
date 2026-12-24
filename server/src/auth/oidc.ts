@@ -16,6 +16,12 @@ export interface AppTokens {
   refreshToken: string;
 }
 
+/** A renewed login. The provider can leave the refresh token out, and then the old one stays valid (RFC 6749, 6). */
+export interface RenewedTokens {
+  user: User;
+  refreshToken?: string;
+}
+
 export interface OidcClient {
   /** `offline` asks for a refresh token too (`offline_access`), for a login of the app only. */
   authorizationUrl(options: {
@@ -32,8 +38,8 @@ export interface OidcClient {
     state: string;
     codeVerifier: string;
   }): Promise<AppTokens>;
-  /** Renews an app login with its refresh token. The provider gives a new refresh token. */
-  refresh?(refreshToken: string): Promise<AppTokens>;
+  /** Renews an app login with its refresh token. */
+  refresh?(refreshToken: string): Promise<RenewedTokens>;
   /** URL that ends the identity provider session. Throws if the provider has no end-session endpoint. */
   endSessionUrl?(options: { postLogoutRedirectUri: string }): Promise<string>;
 }
@@ -110,7 +116,8 @@ export function createOidcClient(cfg: Config): OidcClient {
     },
     async refresh(refreshToken) {
       const config = await getConfig();
-      return appTokensOf(await client.refreshTokenGrant(config, refreshToken), cfg);
+      const tokens = await client.refreshTokenGrant(config, refreshToken);
+      return { user: userOfTokens(tokens, cfg), refreshToken: tokens.refresh_token };
     },
     async endSessionUrl({ postLogoutRedirectUri }) {
       const config = await getConfig();

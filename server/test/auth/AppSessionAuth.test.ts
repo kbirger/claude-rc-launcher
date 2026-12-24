@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { SignJWT } from "jose";
-import { describe, expect, test } from "bun:test";
+import { ResponseBodyError } from "openid-client";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import type { KeyObject } from "node:crypto";
 import { APP_PROOF_TYPE } from "../../src/auth/AppProof";
@@ -31,17 +32,26 @@ interface Phone {
 
 const newPhone = (): Phone => generateKeyPairSync("ec", { namedCurve: "P-256" });
 
-function build(options: { cfg?: Config; refreshed?: User } = {}) {
+/** The provider's error answer to a refresh grant. */
+const refusal = (error: string) =>
+  new ResponseBodyError("server responded with an error in the response body", {
+    cause: { error },
+    response: new Response(null, { status: 400 }),
+  });
+
+function build(options: { cfg?: Config; refreshed?: User; refresh?: OidcClient["refresh"] } = {}) {
   const clock = { now: 1_000_000_000 };
   const cfg = options.cfg ?? mkCfg();
   const oidc: OidcClient = {
     authorizationUrl: (urlOptions) => Promise.resolve(`https://idp/authorize?state=${urlOptions.state}`),
     exchange: () => Promise.resolve(admin),
     exchangeForApp: () => Promise.resolve({ user: admin, refreshToken: "refresh-1" }),
-    refresh: (token) =>
-      token === "refresh-1"
-        ? Promise.resolve({ user: options.refreshed ?? admin, refreshToken: "refresh-2" })
-        : Promise.reject(new Error("invalid_grant")),
+    refresh:
+      options.refresh ??
+      ((token) =>
+        token === "refresh-1"
+          ? Promise.resolve({ user: options.refreshed ?? admin, refreshToken: "refresh-2" })
+          : Promise.reject(refusal("invalid_grant"))),
   };
   const ua = oidcLogin(cfg, oidc, () => clock.now);
   const app = new Hono();
@@ -148,6 +158,33 @@ describe("renew", () => {
     expect(renewed.refreshToken).toBe("refresh-2");
     const me = await call(rig.app, renewed.cookie.value, await proof(phone, rig.clock.now));
     expect(((await me.json()) as { user: User }).user.role).toBe("read");
+  });
+
+  test("a provider that sends no new refresh token leaves the app with the old one", async () => {
+    const rig = build({ refresh: () => Promise.resolve({ user: admin }) });
+    const phone = newPhone();
+    const grant = await logIn(rig.app, phone);
+    const response = await renew(rig, phone, grant.cookie.value, grant.refreshToken);
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { refreshToken: string }).refreshToken).toBe("refresh-1");
+  });
+
+  test.each([
+    ["is unreachable", new Error("fetch failed"), 502, "fetch failed"],
+    ["has a fault of its own", refusal("server_error"), 502, "server_error"],
+    ["refuses the refresh token", refusal("invalid_grant"), 401, "invalid_grant"],
+  ])("a provider that %s gives the right status and a log line", async (_name, error, status, reason) => {
+    const log = spyOn(console, "error").mockImplementation(() => undefined);
+
+    try {
+      const rig = build({ refresh: () => Promise.reject(error) });
+      const phone = newPhone();
+      const grant = await logIn(rig.app, phone);
+      expect((await renew(rig, phone, grant.cookie.value, grant.refreshToken)).status).toBe(status);
+      expect(log.mock.calls).toEqual([[`The renewal of an app login failed: ${reason}`]]);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   test("a refresh token without the phone key, or one the provider refuses, gets nothing", async () => {
