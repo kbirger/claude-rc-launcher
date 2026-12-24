@@ -330,6 +330,20 @@ describe("updateAll", () => {
     expect(outcome.error?.code).toBe(1);
   });
 
+  test("a skipped sudo helper prints its detail and leaves the row updated", async () => {
+    const helper = {
+      status: "skipped",
+      detail: "the helper needs root. Run: sudo /home/kir/.local/bin/x elevate update",
+    };
+    const outcome = await run(ALL, {
+      ...GOOD,
+      alpha: { update: { ...restarting("1.0.0", "2.0.0", []), helper }, versions: ["2.0.0"] },
+    });
+    expect(outcome.text).toContain(`alpha: sudo helper not updated: ${helper.detail}`);
+    expect(outcome.row("alpha")).toContain("updated");
+    expect(outcome.error).toBeUndefined();
+  });
+
   test("the hub (local) is updated after every remote host, even when it is listed first", async () => {
     const outcome = await run([host("local"), host("zulu"), host("alpha")], { ...GOOD, zulu: GOOD.alpha });
     const posts = outcome.calls.filter((call) => call.method === "POST").map((call) => call.path);

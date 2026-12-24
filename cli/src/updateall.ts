@@ -121,6 +121,15 @@ function clientFailureOf(clients: ClientResult[], helper?: ComponentResult): str
   return failed.length === 0 ? undefined : `failed (${failed.join("; ")})`;
 }
 
+/**
+ * The line that says the node left its sudo helper as it was, such as a single-user node, which cannot write the
+ * root helper. The row stays `updated`, so this line is the only place that shows it.
+ */
+function skippedHelperLine(id: string, helper?: ComponentResult): string | undefined {
+  if (helper?.status !== "skipped" || !helper.detail) return undefined;
+  return `${id}: sudo helper not updated: ${helper.detail}`;
+}
+
 /** Updates one node through the hub and turns its answer into a row of the result table. */
 class NodeUpdater {
   constructor(
@@ -147,7 +156,14 @@ class NodeUpdater {
     row.before = report.from ?? row.before;
     row.after = row.before;
     row.clients = (report.clients ?? []).map(clientText).join(", ");
+    this.noteSkippedHelper(hostInfo.id, report.helper);
     return this.rowOfReport(hostInfo.id, report, row);
+  }
+
+  /** Prints the line of a skipped sudo helper, when the node skipped it. */
+  private noteSkippedHelper(id: string, helper?: ComponentResult): void {
+    const line = skippedHelperLine(id, helper);
+    if (line) this.out(line);
   }
 
   /** Posts the update. A node that is too old or a failed call is a row status, not an error. */
@@ -487,7 +503,8 @@ function printRows(rows: UpdateRow[], json: boolean, out: (line: string) => void
 
   if (rows.some((updateRow) => updateRow.status === "rolled back" || updateRow.status === "no answer")) {
     out(
-      "For a machine that rolled back or did not answer, read the service log on it: journalctl -u claude-rc-launcher",
+      "For a machine that rolled back or did not answer, read the service log on it: journalctl -u claude-rc-launcher " +
+        "(on a single-user node, journalctl --user -u claude-rc-launcher as its account)",
     );
   }
 }
