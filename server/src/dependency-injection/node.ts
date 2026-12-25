@@ -62,7 +62,7 @@ export type NodeSshPart = Pick<NodeSsh, "instances" | "sshUsable" | "ssh" | "sud
 };
 
 type NodeLifecycle = Lifecycle<
-  "sessionIndex" | "instanceFeed" | "processWatches" | "ssh" | "daemonRefresh" | "streamState" | "bus"
+  "sessionIndex" | "instanceFeed" | "processWatches" | "ssh" | "daemonRefresh" | "updateChecks" | "streamState" | "bus"
 >;
 
 export interface NodeParts extends SessionsParts, NodeInstancesParts {
@@ -159,7 +159,7 @@ function driverParts(loaded: LoadedNode, replace: Partial<NodeParts>): DriverPar
 
 type Started = Pick<
   NodeParts,
-  "instances" | "sessionIndex" | "instanceFeed" | "processWatches" | "sshNode" | "events"
+  "instances" | "sessionIndex" | "instanceFeed" | "processWatches" | "sshNode" | "events" | "update"
 > & {
   /** The node bus. Its end ends each open event stream. */
   bus: Pick<MessageBus<NodeTopics>, "close">;
@@ -171,7 +171,7 @@ type Started = Pick<
  * SSH stop, so that the last SSH messages still go out. Its end ends each open event stream.
  */
 function nodeLifecycle(parts: Started): NodeLifecycle {
-  const { instances, sessionIndex, instanceFeed, processWatches, sshNode, events, bus } = parts;
+  const { instances, sessionIndex, instanceFeed, processWatches, sshNode, events, update, bus } = parts;
   let daemonRefresh: Promise<unknown> = Promise.resolve();
   let sshStopped: Promise<unknown> = Promise.resolve();
 
@@ -208,6 +208,8 @@ function nodeLifecycle(parts: Started): NodeLifecycle {
           daemonRefresh = refreshDaemonUnits(instances);
         },
       },
+      // After a restart, the checks that an update left behind go on.
+      updateChecks: { start: () => update?.background?.start?.(), stop: () => update?.background?.stop?.() },
       streamState: {
         stop: () => {
           events?.stop();
@@ -221,8 +223,8 @@ function nodeLifecycle(parts: Started): NodeLifecycle {
           }),
       },
     },
-    startOrder: ["sessionIndex", "instanceFeed", "ssh", "daemonRefresh"],
-    stopOrder: ["processWatches", "instanceFeed", "sessionIndex", "ssh", "streamState", "bus"],
+    startOrder: ["sessionIndex", "instanceFeed", "ssh", "daemonRefresh", "updateChecks"],
+    stopOrder: ["updateChecks", "processWatches", "instanceFeed", "sessionIndex", "ssh", "streamState", "bus"],
   });
 }
 

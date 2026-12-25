@@ -1,5 +1,5 @@
 import { cutLine } from "./UpdateLog";
-import type { UpdateHooks } from "./updater";
+import type { AuthentikCheck, UpdateHooks } from "./updater";
 
 /** Passes the steps and the lines of an update to the hooks. A hook must never change the outcome of an update. */
 export class UpdateReporter {
@@ -10,6 +10,14 @@ export class UpdateReporter {
       this.hooks.onStep?.(options);
     } catch {
       // a hook must never change the outcome of an update
+    }
+  }
+
+  authentikCheck(result: AuthentikCheck): void {
+    try {
+      this.hooks.onAuthentikCheck?.(result);
+    } catch {
+      // a hook must never change the outcome of a check
     }
   }
 

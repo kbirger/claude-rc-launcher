@@ -33,6 +33,36 @@ const entry = (item: Partial<UpdateEntry> = {}): UpdateEntry => ({
   ...item,
 });
 
+describe("UpdateRecord.finishAuthentikCheck", () => {
+  const waiting = entry({ host: "nas", status: "updated", warning: "authentik: waiting", authentikCheck: "c1" });
+
+  test("a match clears the warning, also in the file, and the browsers get the entry", async () => {
+    const { record, onChange } = await busRecord({ stateDir: dir });
+    await record.set(waiting);
+    const seen: UpdateEntry[] = [];
+    onChange((updateEntry) => seen.push(updateEntry));
+    await record.finishAuthentikCheck("nas", { id: "c1" });
+    const cleared = entry({ host: "nas", status: "updated" });
+    expect(seen).toEqual([cleared]);
+    expect((await UpdateRecord.load({ stateDir: dir })).list()).toEqual([cleared]);
+  });
+
+  test("an error replaces the warning, and the entry no longer waits", async () => {
+    const { record } = await busRecord({ stateDir: dir });
+    await record.set(waiting);
+    await record.finishAuthentikCheck("nas", { id: "c1", error: "boom" });
+    expect(record.list()).toEqual([entry({ host: "nas", status: "updated", warning: "authentik: boom" })]);
+  });
+
+  test("the result of older checks, or of another host, changes nothing", async () => {
+    const { record } = await busRecord({ stateDir: dir });
+    await record.set(waiting);
+    await record.finishAuthentikCheck("nas", { id: "c0" });
+    await record.finishAuthentikCheck("other", { id: "c1" });
+    expect(record.list()).toEqual([waiting]);
+  });
+});
+
 describe("UpdateRecord", () => {
   test("step and stepDetail round-trip while running, reach listeners, and a final status drops them", async () => {
     const { record: updateRecord, onChange } = await busRecord({ stateDir: dir });

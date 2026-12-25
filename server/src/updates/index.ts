@@ -9,6 +9,7 @@ export type { UpdateTracker } from "./tracker";
 export { UpdateReporter } from "./UpdateReporter";
 export { CLIENT, createClientVersions, oneUpdater, parseVersion, UpdateRefused } from "./updater";
 export type {
+  AuthentikCheck,
   ClientLookup,
   ClientResult,
   ClientVersion,

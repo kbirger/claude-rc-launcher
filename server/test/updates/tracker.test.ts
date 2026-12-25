@@ -197,6 +197,17 @@ describe("update tracker", () => {
       expect(harness.entry("local")).toMatchObject({ status, warning: "authentik: x" });
     }
   });
+  test("a pending authentik check goes on the entry, also through the restart of the hub", async () => {
+    const harness = await setup(() => Promise.resolve(undefined));
+    const authentik = { status: "failed", error: "waiting", check: "c1" } as const;
+    await harness.tracker.begin("local", "kir", "1.0.0");
+    await harness.tracker.finish("local", rep("restarting", { authentik }));
+    await harness.record.reconcileHub("1.1.0");
+    expect(harness.entry("local")).toMatchObject({ warning: "authentik: waiting", authentikCheck: "c1" });
+    // Another failure stays after the check, so the check must not clear the warning.
+    await harness.tracker.finish("a", rep("up-to-date", { helper: { status: "failed", error: "y" }, authentik }));
+    expect(harness.entry("a").authentikCheck).toBeUndefined();
+  });
   test("a v-prefixed version matches the same version without it", async () => {
     const harness = await setup(() => Promise.resolve("v1.1.0"));
     await harness.tracker.begin("nas", "kir", "1.0.0");

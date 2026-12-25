@@ -161,6 +161,16 @@ The read-back passes when all of these are true:
 
 The read-back also runs when the file did not change. So it finds a change that somebody made by hand in authentik.
 
+Authentik can also apply the file late, for example when the file watcher of its worker has stopped. Authentik then finds the file in its hourly search. If the only problem at the limit is that authentik still has the old file, the update does not call it a failure of the blueprint:
+
+- The warning says `authentik: waiting for authentik to apply the blueprint`.
+- The agent reads authentik again every 5 minutes, for up to 2 hours. It goes on after its own restart, with the file `/var/lib/claude-rc-launcher/authentik/recheck.json`.
+- When authentik matches the release, the warning goes away by itself.
+- If a later read finds a wrong value or a failed instance, the warning names that problem and the checks end.
+- After 2 hours without the new file, the warning tells you to restart the authentik worker. That brings back its file watcher.
+
+The next update of the machine ends these checks and does its own read-back. If the hub is offline when the checks end, it gets the result at the next connection.
+
 An authentik problem never changes the top-level status of the update, and it never stops the update of the agent. The report has an `authentik` entry with the status `up-to-date`, `updated` or `failed`. A failed entry gives the warning `authentik: <error>`. The Updates page shows it in the error color. The message names the field or the problem. It ends with `run authentik-setup --sudo --apply to repair it`. A refused token (HTTP 401 or 403) fails at once. The agent does not put the old file back, because the new file is a checked release file. The update does not repair authentik itself, because a repair needs more rights than the view token has.
 
 ### The first release with these parts

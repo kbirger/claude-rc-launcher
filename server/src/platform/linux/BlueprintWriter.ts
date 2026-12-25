@@ -45,7 +45,7 @@ export class BlueprintWriter {
   /** Throws BlueprintFailure when the token or the folder cannot be used, or when the file cannot be written. */
   write(yaml: Uint8Array): WrittenBlueprint {
     try {
-      const token = this.readToken();
+      const token = BlueprintWriter.readToken(this.io, this.settings);
       this.checkFolder();
       return { token, wrote: this.putFile(yaml) };
     } catch (error) {
@@ -54,14 +54,16 @@ export class BlueprintWriter {
     }
   }
 
-  /** Read here, not at config load, so that a bad token file shows in this result and does not stop the agent. */
-  private readToken(): string {
-    const { tokenFile } = this.settings;
+  /**
+   * The view token. Read here, not at config load, so that a bad token file shows in the result of the step and does not
+   * stop the agent. Throws BlueprintFailure when the file cannot be used.
+   */
+  static readToken(io: BlueprintIo, { tokenFile }: AuthentikBlueprintSettings): string {
     let token: string;
 
     try {
-      this.io.assertOwnerOnly?.(tokenFile);
-      token = new TextDecoder().decode(this.io.readFile(tokenFile)).trim();
+      io.assertOwnerOnly?.(tokenFile);
+      token = new TextDecoder().decode(io.readFile(tokenFile)).trim();
     } catch (error) {
       throw new BlueprintFailure(`the authentik token file ${tokenFile} cannot be used: ${message(error)}`);
     }

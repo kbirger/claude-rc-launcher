@@ -3,7 +3,7 @@ import type { InstancesEvent, InstancesPayload } from "../instances";
 import type { ProcessesEvent, SessionsEvent, SessionsPayload } from "../sessions";
 import type { TopicMessage } from "../shared/MessageBus";
 import { VERSION } from "../shared/version";
-import type { StepName, UpdateHooks } from "../updates";
+import type { AuthentikCheck, StepName, UpdateHooks } from "../updates";
 import type { NodeBus, NodeSnapshot, NodeTopics } from "./nodeTopics";
 
 export type NodeEvent =
@@ -19,6 +19,8 @@ export type NodeEvent =
   | { type: "sudo.instance-off"; instanceId: string }
   /** The session that asked went away before the answer. The hub ends the entry and closes its push. */
   | { type: "sudo.cancel"; requestId: string }
+  /** The later checks of the authentik blueprint ended. The snapshot holds the last one too. */
+  | ({ type: "authentik.check" } & AuthentikCheck)
   | SessionsEvent
   | ProcessesEvent
   | InstancesEvent;
@@ -30,7 +32,7 @@ interface Line {
 
 /**
  * The state of the node stream that a new hub connection needs: the current update step, the last lines of output and the
- * latest session and instance lists. It follows the bus of the node. Its update hooks publish on that bus.
+ * latest session and instance lists, and the last result of the authentik checks. It follows the bus of the node. Its update hooks publish on that bus.
  */
 export class NodeStreamState {
   /** The bus of the node. The composition root reads it here, so that a test that gives `NodeStreamState` gives the bus too. */
@@ -41,6 +43,7 @@ export class NodeStreamState {
   private buffer: Line[] = [];
   private sessions: SessionsPayload | null = null;
   private instances: InstancesPayload | null = null;
+  private authentikCheck: AuthentikCheck | undefined;
   private current: { step: StepName; to?: string; startedAt: string } | null = null;
 
   /** Subscribes to the bus at once: it must come before every other subscriber, so that its state is current first. */
@@ -60,6 +63,9 @@ export class NodeStreamState {
       },
       onLog: (line) => {
         this.bus.publish("log", { line, at: this.now().toISOString() });
+      },
+      onAuthentikCheck: (result) => {
+        this.bus.publish("authentik.check", result);
       },
     };
   }
@@ -84,6 +90,9 @@ export class NodeStreamState {
       case "step":
         this.rememberStep(message.value);
         return;
+      case "authentik.check":
+        this.authentikCheck = message.value;
+        return;
       default:
         return;
     }
@@ -107,7 +116,13 @@ export class NodeStreamState {
 
   /** The first event of a new hub connection, as the state is now. */
   snapshot(): NodeSnapshot {
-    return { version: VERSION, update: this.snapshotUpdate(), sessions: this.sessions, instances: this.instances };
+    return {
+      version: VERSION,
+      update: this.snapshotUpdate(),
+      sessions: this.sessions,
+      instances: this.instances,
+      ...(this.authentikCheck ? { authentikCheck: this.authentikCheck } : {}),
+    };
   }
 
   snapshotUpdate(): NodeSnapshot["update"] {

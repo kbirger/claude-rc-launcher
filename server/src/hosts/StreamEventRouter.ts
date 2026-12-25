@@ -105,6 +105,12 @@ export class StreamEventRouter {
         this.onHostEvent(data, event);
       },
     ],
+    [
+      "authentik.",
+      (data, event) => {
+        this.onHostEvent(data, event);
+      },
+    ],
   ];
 
   private readonly sink: NodeEventSink;
@@ -129,6 +135,7 @@ export class StreamEventRouter {
     this.deps.publish("online", isStr(snapshot.version) ? { version: snapshot.version.slice(0, MAX_VERSION) } : {});
     this.reportSessions(snapshot.sessions);
     this.reportSnapshotInstances(snapshot);
+    this.reportHostEvent("authentik.check", snapshot.authentikCheck);
   }
 
   // A node of this version sends the field, with null before its first scan. An older node does not send it.
@@ -165,10 +172,13 @@ export class StreamEventRouter {
     this.sink.publish("step", step);
   }
 
-  /** An `ssh.` or `sudo.` event: published only when its name is known and its fields are right. */
   private onHostEvent(data: string, event: string): void {
-    const record = parse(data);
-    const message = record && asHostEvent(event, record);
+    this.reportHostEvent(event, parse(data));
+  }
+
+  /** An `ssh.`, `sudo.` or `authentik.` event: published only when its name is known and its fields are right. */
+  private reportHostEvent(event: string, record: unknown): void {
+    const message = isObject(record) ? asHostEvent(event, record) : undefined;
     if (message) publishMessage(this.sink, message);
   }
 
