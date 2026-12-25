@@ -20,15 +20,17 @@ export const ACCESS_HREF = resolve("/access");
 export const APPEARANCE_HREF = resolve("/settings/appearance");
 
 // The update history is part of Updates (the "All history" link there), so it is not an item. It lights up Updates.
-// Only an admin approves requests, gets notifications and sets up SSH access. The hub refuses everyone else anyway: this hides what would be
+// Only an admin approves requests and sets up SSH access. The hub refuses everyone else anyway: this hides what would be
 // refused.
 // Inside the app shell, the Phone app page is about the phone itself.
 export function navItems(isAdmin: boolean, inApp = false): NavEntry[] {
-  const settings: NavLink[] = [{ href: APPEARANCE_HREF, label: "Appearance", icon: Palette }];
+  const settings: NavLink[] = [
+    { href: APPEARANCE_HREF, label: "Appearance", icon: Palette },
+    { href: resolve("/settings/notifications"), label: "Notifications", icon: Bell },
+  ];
 
   if (isAdmin) {
     settings.push(
-      { href: resolve("/settings/notifications"), label: "Notifications", icon: Bell },
       { href: resolve("/settings/ssh"), label: "SSH access", icon: Key },
       { href: resolve("/settings/sudo-devices"), label: "Sudo devices", icon: DeviceMobile },
       { href: resolve("/settings/phone-app"), label: inApp ? "This phone" : "Phone app", icon: DeviceMobile },

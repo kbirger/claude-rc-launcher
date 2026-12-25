@@ -32,19 +32,22 @@ function show(canAdmin: boolean) {
   return target;
 }
 
-test("an admin with push sees the switch", () => {
-  expect(show(true).textContent).toContain("Notify this device");
+const switchOf = (target: HTMLElement) => target.querySelector('[data-slot="switch"]');
+
+test("an admin sees the switch, and the text names SSH and sudo requests", () => {
+  const target = show(true);
+  expect(switchOf(target)).not.toBeNull();
+  expect(target.textContent).toContain("when a node asks for SSH or sudo access");
+});
+
+test("a user who is not an admin sees the switch, and the text says that only admins get the requests", () => {
+  const target = show(false);
+  expect(switchOf(target)).not.toBeNull();
+  expect(target.textContent).toContain("only admins get SSH and sudo requests");
+  expect(target.textContent).not.toContain("when a node asks");
 });
 
 test("a browser without push says so", () => {
   Reflect.deleteProperty(globalThis, "PushManager");
   expect(show(true).textContent).toContain("This browser cannot receive notifications.");
-});
-
-test("a user who is not an admin gets a message and no call", async () => {
-  const target = show(false);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(target.textContent).toContain("Only an admin can turn on notifications.");
-  expect(target.querySelector('[data-slot="switch"]')).toBeNull();
-  expect(fetched).not.toHaveBeenCalled();
 });

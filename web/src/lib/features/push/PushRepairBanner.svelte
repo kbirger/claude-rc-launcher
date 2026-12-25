@@ -3,15 +3,16 @@
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { repairPush, type PushApi } from "./subscription.svelte";
 
-  // At app start, an admin's device that chose notifications registers its subscription with the hub again, so that a
-  // lost subscription comes back by itself. When the browser blocks the notifications, a banner says so.
-  let { admin, api }: { admin: boolean; api?: PushApi } = $props();
+  // At app start, a device that chose notifications registers its subscription with the hub again, so that a lost
+  // subscription comes back by itself and the hub knows the user's role of now. When the browser blocks the
+  // notifications, a banner says so.
+  let { signedIn, api }: { signedIn: boolean; api?: PushApi } = $props();
 
   let started = false;
   let blocked = $state(false);
 
   $effect(() => {
-    if (!admin || started) return;
+    if (!signedIn || started) return;
     started = true;
     void repairPush(api).then((result) => (blocked = result === "blocked"));
   });
