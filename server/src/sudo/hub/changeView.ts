@@ -1,3 +1,4 @@
+import type { MissingDevice } from "./catchUp";
 import { fingerprint, shortFingerprint } from "./change";
 import type { ReportedDevice, SignerSummary } from "./SignerCache";
 import type { ChangeRecord, EnrolledDevice } from "./SudoDeviceStore";
@@ -24,6 +25,8 @@ export interface DeviceOverview {
   devices: EnrolledDevice[];
   /** The devices that nodes report and the hub has not enrolled. */
   pinned: PinnedDevice[];
+  /** The enrolled devices that nodes with sudo miss, because they got sudo devices after the add. */
+  missing: MissingDevice[];
   changes: PublicChange[];
   nodes: Record<string, NodeSigners | null>;
 }

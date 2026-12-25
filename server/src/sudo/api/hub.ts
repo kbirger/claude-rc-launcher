@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
-import { addDevice, changeTicket, denyChange, listDevices, removeDevice } from "./handlers/devices";
+import { addDevice, catchUpDevice, changeTicket, denyChange, listDevices, removeDevice } from "./handlers/devices";
 import type { SudoDevicesVariables } from "./handlers/devices";
 import { denyRequest, deviceTicket, listRequests, openRequest, signInCallback } from "./handlers/hub";
 import type { SudoPageVariables, SudoVariables } from "./handlers/hub";
@@ -10,7 +10,8 @@ import type { SudoPageVariables, SudoVariables } from "./handlers/hub";
 //   (no verifier; `nonce` is the canonical request that a device signs, which is no secret: the phone shows the
 //   command, and the authentik link holds the same value; `deviceOnly` when the node takes only device tickets), `POST /requests/:id/deny` refuses one and `POST /requests/:id/device-ticket` carries
 //   the ticket of a trusted device to the node. `/devices` holds the device changes: `GET /devices`,
-//   `POST /devices` (begin an add), `DELETE /devices/:kid` (begin a removal), and `POST /devices/changes/:id/
+//   `POST /devices` (begin an add), `DELETE /devices/:kid` (begin a removal), `POST /devices/:kid/catch-up` (add an
+//   enrolled device to the nodes that miss it), and `POST /devices/changes/:id/
 //   device-ticket` and `/deny`. They all need the admin role (`roles.ts`).
 // - `sudoPages` is mounted at `/sudo` of the app root. `GET /callback` is where authentik sends the browser back. It has
 //   no hub login, like `/auth`: the state of the request is the proof. It redirects to Access requests with a result code. `GET /open/:id` is the target of the push. It
@@ -47,6 +48,7 @@ export function sudoApi(options: SudoApiOptions): Hono<{ Variables: SudoApiVaria
   app.get("/devices", listDevices);
   app.post("/devices", addDevice);
   app.delete("/devices/:kid", removeDevice);
+  app.post("/devices/:kid/catch-up", catchUpDevice);
   app.post("/devices/changes/:id/device-ticket", changeTicket);
   app.post("/devices/changes/:id/deny", denyChange);
 

@@ -4,6 +4,7 @@ import type { PushMessage } from "../../push";
 import { logToken } from "../../roles";
 import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
+import { CATCH_UP_BY, missingDevices } from "./catchUp";
 import {
   canonicalChange,
   deviceId,
@@ -55,7 +56,17 @@ export interface ChangeApproval {
 export interface SudoChangeDeps {
   store: Pick<
     SudoDeviceStore,
-    "load" | "devices" | "changes" | "change" | "saveChange" | "saveDevice" | "removeDevice" | "signers" | "saveSigners"
+    | "load"
+    | "devices"
+    | "changes"
+    | "change"
+    | "saveChange"
+    | "saveDevice"
+    | "removeDevice"
+    | "signers"
+    | "saveSigners"
+    | "declined"
+    | "saveDeclined"
   >;
   /** The client of a host: the in-process one for `local`. `undefined` when the host is not known. */
   client: (hostId: string) => HostClient | undefined;
@@ -96,6 +107,8 @@ export const NO_SUCH_CHANGE = "unknown change";
 export const CHANGE_WAITS = "a change of this device waits for approval";
 export const NO_SUDO_NODES = "no node has sudo set up";
 export const NOT_FOR_THIS_CHANGE = "the ticket is not for this change";
+export const NOT_ENROLLED = "the hub has not added this device";
+export const NOTHING_MISSING = "no node that can approve it misses this device";
 const UNSENDABLE = "the name has a character that cannot be sent";
 const KID_FORM = /^d-[0-9a-f]{16}$/;
 /** How often the hub retries the waiting nodes and ends the changes that are over. */
@@ -197,6 +210,7 @@ export class SudoChangeService {
     // Also after a failed load: the host events that waited run now.
     this.markReady();
     await this.refreshSigners();
+    await this.autoCatchUp();
     this.schedule();
   }
 
@@ -286,8 +300,72 @@ export class SudoChangeService {
         node: summary.node,
       };
     const devices = this.devices();
+    const changes = this.changes();
 
-    return { devices, pinned: pinnedDevices(devices, signers), changes: this.changes().map(publicChange), nodes };
+    return {
+      devices,
+      pinned: pinnedDevices(devices, signers),
+      missing: missingDevices({ devices, signers, changes }),
+      changes: changes.map(publicChange),
+      nodes,
+    };
+  }
+
+  /**
+   * Begins an add of an enrolled device for only the nodes that miss it and can approve it (`missingDevices`). The
+   * owner starts it from the Sudo devices page or the phone. Throws ChangeRefused.
+   */
+  beginCatchUp(kid: string, by: string): Promise<ChangeRecord> {
+    const device = this.devices().find((entry) => entry.kid === kid);
+    if (!device) return Promise.reject(new ChangeRefused(NOT_ENROLLED));
+
+    return this.catchUp(device, this.missingOf(kid), by);
+  }
+
+  /** The host ids that miss `kid` and can approve its add. None when no node misses it. */
+  private missingOf(kid: string): string[] {
+    const input = { devices: this.devices(), signers: this.signers(), changes: this.changes() };
+
+    return missingDevices(input).find((entry) => entry.kid === kid)?.hosts ?? [];
+  }
+
+  /** Begins the add of an enrolled device for the hosts `only`. Throws ChangeRefused when there is none. */
+  private catchUp(device: EnrolledDevice, only: string[], by: string): Promise<ChangeRecord> {
+    if (only.length === 0) return Promise.reject(new ChangeRefused(NOTHING_MISSING));
+    const { kid, name, approver, key } = device;
+
+    return this.begin({ op: "device-add", device: { kid, name, approver, key }, createdAt: this.now(), by, only });
+  }
+
+  /**
+   * Begins an add for each enrolled device that nodes miss, for the nodes where the owner has not turned such an add
+   * down. Each add sends its push, and waits for the owner's approval like any other change. It never rejects.
+   */
+  private async autoCatchUp(): Promise<void> {
+    const devices = this.devices();
+    const declined = this.deps.store.declined();
+    const missing = missingDevices({ devices, signers: this.signers(), changes: this.changes() });
+
+    for (const entry of missing) {
+      const device = devices.find((each) => each.kid === entry.kid);
+      const turnedDown = new Set(declined[entry.kid]);
+      const only = entry.hosts.filter((hostId) => !turnedDown.has(hostId));
+      if (!device || only.length === 0) continue;
+      await this.catchUp(device, only, CATCH_UP_BY).catch((error: unknown) => {
+        this.note(`catch-up failed kid=${logToken(entry.kid)} failed=${logToken(String(error))}`);
+      });
+    }
+  }
+
+  /** The owner turned down a catch-up add of the hub: it is not begun again for these hosts. */
+  private async rememberDeclined(record: ChangeRecord | undefined): Promise<void> {
+    if (record?.by !== CATCH_UP_BY) return;
+
+    try {
+      await this.deps.store.saveDeclined(record.device.kid, Object.keys(record.hosts));
+    } catch (error) {
+      this.note(`declined write failed=${logToken(String(error))}`);
+    }
   }
 
   /**
@@ -371,6 +449,7 @@ export class SudoChangeService {
   async deny(id: string, by: string): Promise<boolean> {
     const reason = "the owner refused";
     if (!(await this.endPending(id, reason))) return false;
+    await this.rememberDeclined(this.deps.store.change(id));
     this.deps.approvals.endChange(id, reason);
     this.note(`change denied id=${logToken(id)} by=${logToken(by)}`);
 
@@ -403,15 +482,17 @@ export class SudoChangeService {
     await Promise.all(waitingHosts(record).map((hostId) => this.deliverTo(id, hostId, ticket)));
   }
 
+  /** Begins a change for every node with sudo, or for the host ids `only`. */
   private async begin(draft: {
     op: ChangeOp;
     device: AddedDevice | RemovedDevice;
     createdAt: number;
     by: string;
+    only?: string[];
   }): Promise<ChangeRecord> {
     const { op, device, createdAt, by } = draft;
     if (this.pending().some((record) => record.device.kid === device.kid)) throw new ChangeRefused(CHANGE_WAITS);
-    const hosts = this.nodeMap();
+    const hosts = this.nodeMap(draft.only);
     const exp = Math.floor(createdAt / 1000) + MAX_CHANGE_LIFE_SECONDS;
     const nodes = Object.values(hosts);
     const nonce = this.nonceOf({ op, nodes, device, exp });
@@ -470,9 +551,12 @@ export class SudoChangeService {
     return canonical.toString("base64url");
   }
 
-  /** The host id and node name of each host with sudo, by node name. Every node with sudo gets the change. */
-  private nodeMap(): Record<string, string> {
-    const hosts = this.cache.sudoHosts().sort((left, right) => left.node.localeCompare(right.node));
+  /** The host id and node name of each host with sudo (of `only`, when given), by node name. */
+  private nodeMap(only?: string[]): Record<string, string> {
+    const hosts = this.cache
+      .sudoHosts()
+      .filter(({ hostId }) => !only || only.includes(hostId))
+      .sort((left, right) => left.node.localeCompare(right.node));
     if (hosts.length === 0) throw new ChangeRefused(NO_SUDO_NODES);
     const map: Record<string, string> = {};
     const seen = new Set<string>();
@@ -549,12 +633,14 @@ export class SudoChangeService {
     await this.deps.store.saveDevice({ kid, name, approver, key, fingerprint: fingerprint(key), addedAt: this.now() });
   }
 
+  /** Asks the host for its signers, delivers what waits for it, then begins the catch-up adds that it may need. */
   private async onHostOnline(hostId: string): Promise<void> {
     await this.cache.refreshHost(hostId);
     const ready = this.changes().filter(
       (record) => record.state === "approved" && !this.over(record) && isWaiting(record.perNode[hostId]),
     );
     await Promise.all(ready.map((record) => this.deliverTo(record.id, hostId, record.ticket ?? "")));
+    await this.autoCatchUp();
   }
 
   private registerPending(): void {
@@ -590,6 +676,8 @@ export class SudoChangeService {
     const reason = "the change expired";
 
     if (await this.endPending(id, reason)) {
+      // A catch-up add that nobody answered in its whole life counts as turned down, so that it does not come back.
+      await this.rememberDeclined(this.deps.store.change(id));
       this.deps.approvals.endChange(id, reason);
       this.note(`change expired id=${logToken(id)}`);
       return;

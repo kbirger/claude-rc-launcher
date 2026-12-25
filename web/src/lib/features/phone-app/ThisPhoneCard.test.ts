@@ -21,16 +21,25 @@ const ADD = {
   shortFingerprint: "abcd 1234 ef56 7890",
 };
 const PENDING = { joined: true, push: true, keyStore: "tee", sudoSigner: false, sudoPending: true, kid: "d-1" };
+const SIGNER = { ...PENDING, sudoSigner: true, sudoPending: false };
 let authentik: boolean;
+let changes: unknown[];
+let missing: unknown[];
+let calls: string[];
 const open: Array<() => void> = [];
 
 beforeEach(() => {
   authentik = true;
-  vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
-    const body =
-      String(url) === "/api/sudo/devices"
-        ? { devices: [], changes: [ADD], nodes: { h1: { authentik, devices: 0, node: "box" } } }
-        : {};
+  changes = [ADD];
+  missing = [];
+  calls = [];
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    calls.push(`${init?.method ?? "GET"} ${String(url)}`);
+    const answers: Record<string, unknown> = {
+      "/api/sudo/devices": { devices: [], changes, missing, nodes: { h1: { authentik, devices: 0, node: "box" } } },
+      "/api/hosts": [{ id: "h1", name: "Box", status: "ok" }],
+    };
+    const body = answers[String(url)] ?? {};
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   });
 });
@@ -63,6 +72,30 @@ test("a pending add of this phone has one button that approves it with authentik
   await vi.waitFor(() =>
     expect(bridge.sent.find((message) => message.type === "browserStep")).toMatchObject({ path: "/sudo/open/c1" }),
   );
+});
+
+test("a signer phone that a node misses offers to add itself to that node", async () => {
+  changes = [];
+  missing = [{ kid: "d-1", hosts: ["h1"], unapprovable: [] }];
+  show({ phone: { ok: true, value: SIGNER } });
+  await vi.waitFor(() => expect(button("Add to Box")).toBeDefined());
+  expect(document.querySelector("[data-sudo-missing]")?.textContent).toBe("Box does not trust this phone yet.");
+  button("Add to Box")!.click();
+  await vi.waitFor(() => expect(calls).toContain("POST /api/sudo/devices/d-1/catch-up"));
+});
+
+test("a signer phone with a pending catch-up add shows its approval step", async () => {
+  show({ phone: { ok: true, value: SIGNER } });
+  await vi.waitFor(() => expect(button("Approve with authentik")).toBeDefined());
+  expect(document.body.textContent).toContain("This phone approves sudo commands too");
+});
+
+test("a signer phone that no node misses shows no add button", async () => {
+  changes = [];
+  show({ phone: { ok: true, value: SIGNER } });
+  await vi.waitFor(() => expect(calls).toContain("GET /api/sudo/devices"));
+  expect(document.querySelector("[data-sudo-missing]")).toBeNull();
+  expect(document.querySelectorAll("button").length).toBeGreaterThan(0);
 });
 
 test("without authentik on the nodes, the add goes to Access requests for a trusted phone", async () => {

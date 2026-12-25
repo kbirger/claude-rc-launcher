@@ -1,4 +1,4 @@
-import type { DeviceChange, DeviceOverview, EnrolledDevice, NodeChangeState, PinnedDevice } from "./api";
+import type { DeviceChange, DeviceOverview, EnrolledDevice, MissingDevice, NodeChangeState, PinnedDevice } from "./api";
 
 /** The warning of a change that adds a device. It is the whole consequence, so the owner reads it before approving. */
 export const ADD_WARNING = "This lets the device approve every sudo command on these nodes";
@@ -65,6 +65,13 @@ export function nodeRows(device: EnrolledDevice, overview: DeviceOverview, hostN
     return [{ host, name: hostName(host), text: nodeText(signers.kids, device.kid, latest?.perNode[host]) }];
   });
 }
+
+/** The nodes that miss enrolled device [kid]; none from a hub without the list. */
+export const missingOf = (overview: DeviceOverview | undefined, kid: string | undefined): MissingDevice => {
+  const found = Array.isArray(overview?.missing) ? overview.missing.find((entry) => entry.kid === kid) : undefined;
+
+  return found ?? { kid: kid ?? "", hosts: [], unapprovable: [] };
+};
 
 /** The devices pinned on nodes that the hub has not enrolled; none from a hub without the list. */
 export const pinnedDevices = (overview: DeviceOverview | undefined): PinnedDevice[] =>

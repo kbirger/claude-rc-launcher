@@ -115,6 +115,21 @@ test("a device lists its short fingerprint and one row for each node with sudo",
   expect(text()).toContain("missing");
 });
 
+test("a device that a node misses has a button that adds it to that node", async () => {
+  overview.missing = [{ kid: "d-1", hosts: ["h3"], unapprovable: [] }];
+  show();
+  await vi.waitFor(() => expect(button("Add to New")).toBeDefined());
+  button("Add to New").click();
+  await vi.waitFor(() => expect(calls).toContain("POST /api/sudo/devices/d-1/catch-up"));
+});
+
+test("a node that trusts nothing that could approve the add is named, with no button", async () => {
+  overview.missing = [{ kid: "d-1", hosts: [], unapprovable: ["h3"] }];
+  show();
+  await vi.waitFor(() => expect(document.querySelector("[data-unapprovable]")?.textContent).toContain("New trusts"));
+  expect(document.querySelector("[data-catch-up]")).toBeNull();
+});
+
 test("nodeRows shows a change that is not done on a node, and the kids of the node otherwise", () => {
   const rows = nodeRows(overview.devices[0]!, overview, (id) => id);
   expect(rows.map((row) => row.text)).toEqual(["applied", "refused: bad key", "missing"]);

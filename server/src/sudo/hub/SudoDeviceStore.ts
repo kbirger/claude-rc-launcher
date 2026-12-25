@@ -53,6 +53,8 @@ interface StoreFile {
   changes: ChangeRecord[];
   /** The last signers that each host with sudo reported, so that a node offline at a restart still gets changes. */
   signers: Record<string, SignerSummary>;
+  /** For each device id, the host ids where the owner turned down an add that the hub began by itself (catch-up). */
+  declined: Record<string, string[]>;
 }
 
 const FILE_NAME = "devices.json";
@@ -66,7 +68,9 @@ function parseFile(text: string, file: string): StoreFile {
     const parsed = JSON.parse(text) as Partial<StoreFile>;
     if (!Array.isArray(parsed.devices) || !Array.isArray(parsed.changes)) throw new Error("devices or changes missing");
 
-    return { devices: parsed.devices, changes: parsed.changes, signers: parsed.signers ?? {} };
+    const { devices, changes } = parsed;
+
+    return { devices, changes, signers: parsed.signers ?? {}, declined: parsed.declined ?? {} };
   } catch (error) {
     throw new Error(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
@@ -78,7 +82,7 @@ function parseFile(text: string, file: string): StoreFile {
  * after the other. After a failed load the store writes nothing, so that it never replaces a file it could not read.
  */
 export class SudoDeviceStore {
-  private data: StoreFile = { devices: [], changes: [], signers: {} };
+  private data: StoreFile = { devices: [], changes: [], signers: {}, declined: {} };
   private loaded = false;
   private chain: Promise<unknown> = Promise.resolve();
 
@@ -149,8 +153,23 @@ export class SudoDeviceStore {
     return this.persist();
   }
 
+  /** For each device id, the host ids where the owner turned down a catch-up add of the hub. */
+  declined(): Record<string, string[]> {
+    return copy(this.data.declined);
+  }
+
+  /** Adds host ids to the turned-down catch-up adds of a device. */
+  saveDeclined(kid: string, hostIds: string[]): Promise<void> {
+    const known = this.data.declined[kid] ?? [];
+    this.data.declined[kid] = [...new Set([...known, ...hostIds])];
+
+    return this.persist();
+  }
+
+  /** Removes a device, and forgets the catch-up adds of it that the owner turned down. */
   removeDevice(kid: string): Promise<void> {
     this.data.devices = this.data.devices.filter((entry) => entry.kid !== kid);
+    this.data.declined = Object.fromEntries(Object.entries(this.data.declined).filter(([key]) => key !== kid));
 
     return this.persist();
   }

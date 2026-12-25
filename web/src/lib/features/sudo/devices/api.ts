@@ -50,10 +50,18 @@ export type NodeSigners = { authentik: boolean; devices: number; node: string; k
  */
 export type PinnedDevice = { kid: string; name: string; approver: string; fingerprint: string; hosts: string[] };
 
+/**
+ * An enrolled device that nodes with sudo miss, because they got sudo devices after its add. `hosts` can approve an add
+ * for them (authentik or another device); `unapprovable` trust nothing that could, so only their install can pin it.
+ */
+export type MissingDevice = { kid: string; hosts: string[]; unapprovable: string[] };
+
 export type DeviceOverview = {
   devices: EnrolledDevice[];
   /** Missing from a hub before the list of pinned devices. */
   pinned?: PinnedDevice[];
+  /** Missing from a hub before the catch-up of late nodes. */
+  missing?: MissingDevice[];
   changes: DeviceChange[];
   nodes: Record<string, NodeSigners | null>;
 };
@@ -61,5 +69,8 @@ export type DeviceOverview = {
 export const listDevices = () => request<DeviceOverview>("GET", "/api/sudo/devices");
 export const removeDevice = (kid: string) =>
   request<DeviceChange>("DELETE", `/api/sudo/devices/${encodeURIComponent(kid)}`);
+/** Begins an add of an enrolled device for the nodes that miss it. The add waits for one approval. */
+export const catchUpDevice = (kid: string) =>
+  request<DeviceChange>("POST", `/api/sudo/devices/${encodeURIComponent(kid)}/catch-up`);
 export const denyChange = (id: string) =>
   request<void>("POST", `/api/sudo/devices/changes/${encodeURIComponent(id)}/deny`);

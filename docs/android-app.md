@@ -36,6 +36,7 @@ The phone can also be a device signer for sudo commands. Read [Sudo approval](su
    - Otherwise, approve the add on Access requests with a phone that already approves sudo.
    - Or pin the phone's key when you install a node. Read [The first device](sudo-approval.md#the-first-device).
 4. Once a node takes the add, This phone says that the phone approves sudo commands too.
+5. A node that gets sudo devices later misses the phone. This phone then names it, with a button "Add to <nodes>", and the hub also asks by itself with a push. Approve that add with authentik or another phone that the node trusts. Read [A node that misses a device](sudo-approval.md#a-node-that-misses-a-device).
 
 ## Approve a request
 

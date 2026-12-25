@@ -584,6 +584,8 @@ Each device has a card with its name and its short fingerprint: the first 16 hex
 
 The page has no Add form. You add a phone from the Android app: open the Claude RC app on the phone, and on its This phone page press "Approve sudo with this phone". The app makes the key on the phone and sends it to the hub with `POST /api/sudo/devices`. The change then waits for approval. The page shows this hint above the device list, also when the list is empty. Other signers, such as the dev signer script, use the same route. Read [Add or remove a device](sudo-approval.md#add-or-remove-a-device).
 
+When nodes miss a device because they got sudo devices after its add, the card has a button "Add to <nodes>". It begins an add for those nodes only, which waits for one approval. A node that trusts nothing that could approve the add is named under the rows: pin the phone there with the install options of sudo. Read [A node that misses a device](sudo-approval.md#a-node-that-misses-a-device). In the app, This phone shows the same button for its own phone.
+
 Remove on a card asks for a confirmation. The question says to also remove a lost phone on each node by hand if the hub can be compromised, because a compromised hub can hold a removal back. Read [A lost phone](sudo-approval.md#a-lost-phone).
 
 A change needs an approval. While one waits, the page says so and links to Access requests. The page refreshes every 5 seconds while a change waits or is not delivered to every node.

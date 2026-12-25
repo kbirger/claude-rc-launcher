@@ -122,4 +122,27 @@ describe("SudoDeviceStore", () => {
     expect(await messageOf(store.saveDevice(DEVICE))).toContain("was not read");
     expect(await readFile(file, "utf8")).toBe("{not json");
   });
+
+  test("keeps the turned-down catch-ups of a device across a reload, once per host, until the device goes", async () => {
+    const { store, dir } = await setup();
+    await store.load();
+    await store.saveDevice(DEVICE);
+    await store.saveDeclined(DEVICE.kid, ["win"]);
+    await store.saveDeclined(DEVICE.kid, ["win", "pi"]);
+    const again = new SudoDeviceStore(dir, () => 1_000);
+    await again.load();
+
+    expect(again.declined()).toEqual({ [DEVICE.kid]: ["win", "pi"] });
+    await again.removeDevice(DEVICE.kid);
+    expect(again.declined()).toEqual({});
+  });
+
+  test("a file from before the turned-down catch-ups has none", async () => {
+    const { store, dir, file } = await setup();
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, JSON.stringify({ devices: [], changes: [] }));
+    await store.load();
+
+    expect(store.declined()).toEqual({});
+  });
 });

@@ -7,6 +7,8 @@ import {
   ChangeRefused,
   NO_SUCH_CHANGE,
   NO_SUDO_NODES,
+  NOT_ENROLLED,
+  NOTHING_MISSING,
   UNKNOWN_CHANGE,
 } from "../../hub/SudoChangeService";
 import type { AddInput, SudoChangeService } from "../../hub/SudoChangeService";
@@ -27,9 +29,11 @@ export interface SudoDevicesVariables {
 type Route = Handler<{ Variables: SudoDevicesVariables }>;
 
 /** The status of a refusal that is about the state of the hub. Others are 400: the input is wrong. */
-const REFUSAL_STATUS: Record<string, 409 | 422> = {
+const REFUSAL_STATUS: Record<string, 404 | 409 | 422> = {
   [CHANGE_WAITS]: 409,
   [NO_SUDO_NODES]: 422,
+  [NOT_ENROLLED]: 404,
+  [NOTHING_MISSING]: 409,
 };
 
 /** The status of an approval that is not about the ticket. Others are 400: the ticket is wrong. */
@@ -79,6 +83,10 @@ export const addDevice: Route = async (context) => {
 
   return begun(context, changes.beginAdd(await addInputOf(context, user), user));
 };
+
+/** Begins an add of an enrolled device for the nodes that miss it: 201 with the change. */
+export const catchUpDevice: Route = (context) =>
+  begun(context, changesOf(context).beginCatchUp(context.req.param("kid") ?? "", context.var.sudoUser(context)));
 
 export const removeDevice: Route = (context) =>
   begun(context, changesOf(context).beginRemove(context.req.param("kid") ?? "", context.var.sudoUser(context)));

@@ -179,7 +179,7 @@ A device change adds one device to every node, or removes one device from every 
 
 1. Open Settings, then Sudo devices. Read [Sudo devices](web-ui.md#sudo-devices).
 2. Add a phone from the Android app: on its This phone page, press "Approve sudo with this phone" (the phone must have joined first, which gives it its key). The app sends the public key of its hardware key with `POST /api/sudo/devices` and checks the fingerprint that the hub answers. The add then waits for one approval. When a node of the add has authentik, This phone shows Approve with authentik: it opens the authentik page of the add in a Chrome tab, where you check the fingerprint and approve with your passkey, and the tab comes back to the app. Otherwise approve the add on Access requests with a phone that already approves sudo. You can also pin the key of a device at node setup (`--sudo-device-key` or `--device-key` with a key file). For tests, use the dev signer script (`scripts/dev/sudo-device-sign.ts add`), which sends the key with `POST /api/sudo/devices`. The web page has no form and no field for a key. To remove, press Remove on the card of the device.
-3. The hub makes a change request for every node that reports sudo. The web UI shows the list of nodes, but it offers no subset. A node that you set up later gets the current devices from its install flags.
+3. The hub makes a change request for every node that reports sudo. The web UI shows the list of nodes, but it offers no subset. A node that you set up later gets the current devices from its install flags, or from a new add for that node alone. Read [A node that misses a device](#a-node-that-misses-a-device).
 4. The change waits on Access requests, with the warning "This lets the device approve every sudo command on these nodes" for an add. Approve it on the authentik page (Open, which goes through the hub page `/sudo/open/<change id>`), or with a device that the nodes already trust. Open shows when a node of the change reports authentik. A new device cannot approve its own add. The hub also sends a push message, `Sudo device change`, with the device name and the nodes; it closes when the change ends. In the Android app, its Approve opens the change on Access requests.
 5. The hub sends the approved change to each node with `POST /api/sudo/devices/apply`. The node runs `claude-rc-elevate devices apply <ticket>` and answers `applied`, `already`, a refusal, or an error that may pass.
 
@@ -188,6 +188,18 @@ The hub records a state for each node: `applied`, `already`, `waiting`, `expired
 The window of a change counts from when the change began, not from the approval. A change that waited 20 hours for approval has 4 hours left to reach the nodes.
 
 The hub refuses a removal at once, with 409, only when every node with sudo reported no authentik and the device as its only device. If only some nodes are in that state, the removal begins on every node. Each of those nodes refuses it for good with `the node would have no signer`, and the other nodes remove the device. A lost phone that is the only signer of a node therefore stays on that node. To remove it there, run the install step again as root on the node with another device or with authentik, then remove the phone by hand. Read [A node with devices only](#a-node-with-devices-only). Or remove the host from the hub.
+
+### A node that misses a device
+
+A change names its nodes, and each node checks that it is named. So a node that gets sudo devices after a device was added (a new node, or a node that updated its helper later) never receives that add, and an old approval cannot be sent to it again. The hub finds such a node from the device list that the node reports, and begins a new add of the enrolled device for that node alone:
+
+- The hub begins it by itself when it starts and when a node comes online. The add has `by` set to `hub (catch-up)`, and the push message `Sudo device change` names the device and the node.
+- You approve it once, like any add, with a signer that the node already trusts: authentik, or another device that the node pins. The device of the add cannot approve it, because the node does not trust it yet.
+- If you deny it, or it expires without an answer, the hub does not begin it again for that device and node. The hub keeps that in `devices.json` until the device is removed.
+- You can still begin it yourself: the card of the device on the Sudo devices page, and This phone in the app, show "Add to <nodes>" (`POST /api/sudo/devices/:kid/catch-up`).
+- A node that has no authentik and no other device cannot check any approval. The hub begins nothing for it, and the card names it. Pin the device there with the install step. Read [The first device](#the-first-device).
+
+The hub judges only a node that reported its device list. It leaves out a node that an approved add still waits for, and a device whose change waits for approval.
 
 ### Devices pinned on a node
 
