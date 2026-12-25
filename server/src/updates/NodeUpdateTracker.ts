@@ -63,7 +63,13 @@ const same = (left: string | undefined, right: string | undefined) =>
 
 const toOf = (report: { to?: string | undefined }) => (report.to !== undefined ? { to: report.to } : {});
 
-/** The authentik step of an update may fail without failing the update: it is kept as a warning on the entry. */
+/** The id of the later authentik checks, when they are all that the warning is about. */
+function authentikCheckOf(parts: (ComponentResult | undefined)[]): Partial<UpdateEntry> {
+  const [only, ...others] = parts.filter((part) => part?.status === "failed");
+  // The report of a node is not trusted.
+  return others.length === 0 && typeof only?.check === "string" ? { authentikCheck: only.check } : {};
+}
+
 /** The warning of the record: each optional part of the update that failed (the sudo helper, the authentik blueprint). */
 function warningOf(report: UpdateReport | { status: "failed"; error: string }): Partial<UpdateEntry> {
   const parts: [string, ComponentResult | undefined][] = [
@@ -73,7 +79,8 @@ function warningOf(report: UpdateReport | { status: "failed"; error: string }): 
   const failed = parts
     .filter(([, part]) => part?.status === "failed")
     .map(([name, part]) => `${name}: ${part?.error ?? "failed"}`);
-  return failed.length > 0 ? { warning: failed.join("; ") } : {};
+  if (failed.length === 0) return {};
+  return { warning: failed.join("; "), ...authentikCheckOf(parts.map(([, part]) => part)) };
 }
 
 const logWriteFailure = (message: string) => (error: unknown) => {

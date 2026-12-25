@@ -59,7 +59,7 @@ Version routes (see [Version check and updates in the web UI](updates.md#version
 
 Event route of a node. The hub opens it for each node, with the same authentication as the other node routes.
 
-- `GET /api/events` is a server-sent event stream. The first event is `snapshot` with `{ version, update, sessions, instances }`.
+- `GET /api/events` is a server-sent event stream. The first event is `snapshot` with `{ version, update, sessions, instances }`. After the later checks of the authentik blueprint ended, it also has `authentikCheck` with `{ id, error? }`. The `authentik.check` event has the same data. No `error` means that authentik matches the release.
   `sessions` is the last sessions payload of the node, or `null` before the first scan. The kept
   lines of the current update follow as `log` events, each `{ line, at }`. Then each step of an update sends a `step`
   event, and each line sends a `log` event. A watched process tree sends `processes` events (see

@@ -66,6 +66,26 @@ function contextValues(raw: unknown): { slug: string; adminGroup: string; values
 }
 
 /**
+ * Why authentik does not match the release. `not-applied`: the last apply was good, but of an older file, so authentik
+ * can still catch up by itself. `differs`: somebody must look at it.
+ */
+export interface ReadBackProblem {
+  cause: "not-applied" | "differs";
+  reason: string;
+}
+
+/** A reason when the blueprint instance is missing or did not succeed. */
+function instanceProblem(instance: Json | undefined): string | undefined {
+  if (!instance) return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" does not exist in authentik yet`;
+
+  if (instance.status !== "successful") {
+    return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" has the status ${show(instance.status)}, not "successful"`;
+  }
+
+  return undefined;
+}
+
+/**
  * One poll of authentik, with GET calls only. Every field of `expect.json` is compared with the value of the release,
  * with `{slug}` and `{admin_group}` taken from the context of the blueprint instance. A named object is found by
  * `?key=value` on its list path. An object with a `match` (the stage bindings of the flow and the policy binding of the
@@ -93,10 +113,17 @@ export class ReadBack {
   }
 
   /** `undefined` when authentik holds what the release says. Else the reason. */
-  async problem(): Promise<string | undefined> {
+  async problem(): Promise<ReadBackProblem | undefined> {
     const instance = await this.instance();
-    const instanceProblem = this.instanceProblem(instance);
-    if (instanceProblem !== undefined) return instanceProblem;
+    const unusable = instanceProblem(instance);
+    if (unusable !== undefined) return { cause: "differs", reason: unusable };
+    const otherFile = this.hashProblem(instance);
+    if (otherFile !== undefined) return { cause: "not-applied", reason: otherFile };
+    const reason = await this.objectsProblem(instance);
+    return reason === undefined ? undefined : { cause: "differs", reason };
+  }
+
+  private async objectsProblem(instance: Json | undefined): Promise<string | undefined> {
     const { slug, adminGroup, values } = contextValues(instance?.context);
 
     for (const object of this.expectFile.objects) {
@@ -111,16 +138,10 @@ export class ReadBack {
     return undefined;
   }
 
-  /** A reason when the blueprint instance is missing, did not succeed or applied another file. */
-  private instanceProblem(instance: Json | undefined): string | undefined {
-    if (!instance) return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" does not exist in authentik yet`;
-
-    if (instance.status !== "successful") {
-      return `the blueprint instance "${BLUEPRINT_INSTANCE_NAME}" has the status ${show(instance.status)}, not "successful"`;
-    }
-
-    if (instance.last_applied_hash !== this.yamlHash) {
-      return `the blueprint instance has applied another file: its last applied hash is ${String(instance.last_applied_hash).slice(0, 16)}..., the release file has ${this.yamlHash.slice(0, 16)}...`;
+  /** A reason when the last file that the blueprint instance applied is not the release file. */
+  private hashProblem(instance: Json | undefined): string | undefined {
+    if (instance?.last_applied_hash !== this.yamlHash) {
+      return `the blueprint instance has applied another file: its last applied hash is ${String(instance?.last_applied_hash).slice(0, 16)}..., the release file has ${this.yamlHash.slice(0, 16)}...`;
     }
 
     return undefined;

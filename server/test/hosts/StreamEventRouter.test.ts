@@ -154,6 +154,27 @@ describe("StreamEventRouter", () => {
     expect(all).toEqual([]);
   });
 
+  test("the result of the authentik checks comes as an event, and again in the snapshot of a later connection", () => {
+    const nodeBus = newNodeBus();
+    const state = new NodeStreamState(nodeBus);
+    const { bus, router } = routed();
+    const seen: unknown[] = [];
+    bus.subscribe("node.authentik.check", (value) => seen.push(value));
+    router.handle({ event: "snapshot", data: JSON.stringify(state.snapshot()) });
+    expect(seen).toEqual([]);
+
+    router.handle({ event: "authentik.check", data: JSON.stringify({ id: "c1", error: "boom" }) });
+    state.hooks().onAuthentikCheck({ id: "c2" });
+    router.handle({ event: "snapshot", data: JSON.stringify(state.snapshot()) });
+    router.handle({ event: "snapshot", data: JSON.stringify({ version: "1", authentikCheck: { id: 3 } }) });
+
+    expect(seen).toEqual([
+      { host: "node-a", value: { id: "c1", error: "boom" } },
+      { host: "node-a", value: { id: "c2" } },
+    ]);
+    state.stop();
+  });
+
   test("a wrong type of an optional field drops the event", () => {
     const { all, router } = routed();
 

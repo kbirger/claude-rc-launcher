@@ -4,6 +4,7 @@ import type { HubBus } from "../hosts";
 import { writeAtomic } from "../shared/atomicwrite";
 import { HostPlatform } from "../shared/HostPlatform";
 import { isObject } from "../shared/requests";
+import type { AuthentikCheck } from "./updater";
 import type { UpdateEntry } from "#contracts/hubEvents";
 
 export type { UpdateEntry } from "#contracts/hubEvents";
@@ -88,6 +89,19 @@ export class UpdateRecord {
     });
   }
 
+  /**
+   * The end of the later authentik checks of a host: the warning goes away, or the error replaces it. A result of other
+   * checks than those of the entry changes nothing, so an update that came after them keeps its own warning.
+   */
+  finishAuthentikCheck(host: string, result: AuthentikCheck): Promise<void> {
+    return this.locked(async () => {
+      const cur = this.entries.find((existing) => existing.host === host);
+      if (cur?.authentikCheck !== result.id) return;
+      const { warning: _warning, authentikCheck: _check, ...rest } = cur;
+      await this.apply(result.error === undefined ? rest : { ...rest, warning: `authentik: ${result.error}` });
+    });
+  }
+
   private async apply(updateEntry: UpdateEntry): Promise<void> {
     updateEntry = clean(updateEntry);
     const next = [...this.entries.filter((existing) => existing.host !== updateEntry.host), updateEntry];
@@ -106,7 +120,7 @@ export class UpdateRecord {
 }
 
 const REQUIRED_TEXTS = ["host", "startedAt", "startedBy", "from"] as const;
-const OPTIONAL_TEXTS = ["finishedAt", "to", "error", "step", "stepDetail", "warning"] as const;
+const OPTIONAL_TEXTS = ["finishedAt", "to", "error", "step", "stepDetail", "warning", "authentikCheck"] as const;
 
 function valid(value: unknown): value is UpdateEntry {
   return (
@@ -141,7 +155,7 @@ function stepFields({ status, step, stepDetail }: UpdateEntry): Pick<UpdateEntry
 
 /** Keep only the known fields. A final status drops `step` and `stepDetail`. */
 function clean(updateEntry: UpdateEntry): UpdateEntry {
-  const { host, startedAt, finishedAt, startedBy, from, to, status, error, warning } = updateEntry;
+  const { host, startedAt, finishedAt, startedBy, from, to, status, error, warning, authentikCheck } = updateEntry;
   return {
     host,
     startedAt,
@@ -152,6 +166,7 @@ function clean(updateEntry: UpdateEntry): UpdateEntry {
     status,
     ...(error !== undefined ? { error } : {}),
     ...(warning !== undefined ? { warning } : {}),
+    ...(authentikCheck !== undefined ? { authentikCheck } : {}),
     ...stepFields(updateEntry),
   };
 }

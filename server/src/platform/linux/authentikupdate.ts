@@ -1,7 +1,9 @@
 import type { AuthentikBlueprintSettings } from "../../config";
+import type { Timers } from "../../shared/timers";
 import { downloadAsset, ReleaseError } from "../../updates";
 import type { ComponentResult, ReleaseIo } from "../../updates";
 import { BlueprintPoll } from "./BlueprintPoll";
+import type { PollFailure } from "./BlueprintPoll";
 import { BLUEPRINT_FILE, BLUEPRINT_PREV, BlueprintFailure, BlueprintWriter, blueprintHash } from "./BlueprintWriter";
 import type { WrittenBlueprint } from "./BlueprintWriter";
 
@@ -9,7 +11,7 @@ export { BLUEPRINT_FILE, BLUEPRINT_PREV, blueprintHash };
 export const BLUEPRINT_ASSET = "claude-rc-sudo-blueprint.yaml";
 export const EXPECT_ASSET = "claude-rc-sudo-blueprint.expect.json";
 
-const REPAIR = "run authentik-setup --sudo --apply to repair it";
+export const REPAIR = "run authentik-setup --sudo --apply to repair it";
 
 // ---- expect.json (made by scripts/authentik/blueprint-model.ts; the convention is described at its top) ----
 
@@ -54,6 +56,8 @@ export interface BlueprintIo {
   fetch: typeof fetch;
   sleep(ms: number): Promise<void>;
   now(): number;
+  /** The timers of the later checks. Default: real timers. */
+  timers?: Timers;
 }
 
 export interface Blueprint {
@@ -66,7 +70,15 @@ export interface ApplyOptions {
   log: (line: string) => void;
   /** The most time that the read-back may use. The default is 90 seconds. */
   limitMs?: number;
+  /**
+   * Starts the later checks and gives their id. Called when the file is in place and authentik only did not apply it yet.
+   * Without it, or when it gives no id, that is a failure like the others.
+   */
+  checkLater?: (file: { hash: string; expect: ExpectFile }) => string | undefined;
 }
+
+const WAITING =
+  "waiting for authentik to apply the blueprint. The launcher checks again every 5 minutes, for up to 2 hours";
 
 const DEFAULT_LIMIT_MS = 90_000;
 
@@ -88,13 +100,22 @@ export async function fetchBlueprint(io: ReleaseIo, release: string | undefined)
   return { yaml, expect: file as ExpectFile };
 }
 
+const failed = (why: string): ComponentResult => ({ status: "failed", error: `${why}. ${REPAIR}` });
+
+/** The result of a read-back without a match. When authentik can still catch up by itself, later checks take over. */
+function afterReadBack(failure: PollFailure, checkLater: () => string | undefined): ComponentResult {
+  const check = failure.cause === "not-applied" ? checkLater() : undefined;
+  return check === undefined ? failed(failure.summary) : { status: "failed", error: WAITING, check };
+}
+
 /**
  * Puts the release blueprint into the watched folder and reads authentik back with a view-only token. The file is
  * replaced only by a rename of a dot file in the same folder, so authentik never sees half a file. The old file is
  * kept at `BLUEPRINT_PREV`, outside the folder. The read-back runs also when the file did not change, because it finds a
  * hand edit in authentik. It polls about every 3 seconds (less often when authentik is slow), for at most `limitMs`, until the instance has applied this file,
  * every field of `expect` matches and the safety checks of the sudo flow pass. This function does not throw, and it
- * writes nothing to authentik. The old file is not put back by a failure.
+ * writes nothing to authentik. The old file is not put back by a failure. When authentik only did not apply the file yet,
+ * the result carries the id of the checks that `checkLater` started.
  */
 export async function applyBlueprint(
   io: BlueprintIo,
@@ -102,7 +123,6 @@ export async function applyBlueprint(
   blueprint: Blueprint,
   options: ApplyOptions,
 ): Promise<ComponentResult> {
-  const failed = (why: string): ComponentResult => ({ status: "failed", error: `${why}. ${REPAIR}` });
   let written: WrittenBlueprint;
 
   try {
@@ -112,14 +132,14 @@ export async function applyBlueprint(
     throw error;
   }
 
+  const file = { hash: blueprintHash(blueprint.yaml), expect: blueprint.expect };
   const failure = await new BlueprintPoll(io, {
     settings,
     token: written.token,
-    hash: blueprintHash(blueprint.yaml),
-    expect: blueprint.expect,
+    ...file,
     limitMs: options.limitMs ?? DEFAULT_LIMIT_MS,
   }).run();
-  if (failure !== undefined) return failed(failure);
+  if (failure !== undefined) return afterReadBack(failure, () => options.checkLater?.(file));
   options.log("authentik matches the release");
   return { status: written.wrote ? "updated" : "up-to-date" };
 }

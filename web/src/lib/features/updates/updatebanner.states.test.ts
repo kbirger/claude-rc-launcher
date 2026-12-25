@@ -285,6 +285,13 @@ test("a warning shows for a finished entry with its host name and id", () => {
   ]);
 });
 
+test("a warning that the machine still checks is marked as waiting", () => {
+  const updates = [entry({ host: "n1", warning: "authentik: waiting", authentikCheck: "c1" })];
+  expect(model([hub(), node()], updates)).toEqual([
+    { kind: "warning", host: "node one", warning: "authentik: waiting", id: "n1", waiting: true },
+  ]);
+});
+
 test("a failed entry with a warning gives failed and then warning", () => {
   const updates = [entry({ host: "n1", status: "failed", error: "boom", warning: "careful" })];
   expect(kinds(model([hub(), node()], updates))).toEqual(["failed", "warning"]);
