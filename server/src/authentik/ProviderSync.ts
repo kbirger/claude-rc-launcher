@@ -24,6 +24,19 @@ export interface ProviderSpec {
  */
 export const PROVIDER_GRANTS = ["authorization_code", "refresh_token"];
 
+/**
+ * How long before its end authentik replaces a refresh token at a renewal. The phone app renews about every 12 hours at
+ * most, so a week lets a login go on for as long as the app or the CLI is in use. `seconds=0` would replace the token at
+ * every renewal, and then one lost answer ends the login.
+ */
+const REFRESH_THRESHOLD = "days=7";
+
+/**
+ * What the web form of authentik fills in for a new provider. It is shorter than the time between two renewals, so the
+ * login ends with its first token.
+ */
+const FORM_THRESHOLD = "hours=1";
+
 /** The grant types that [json] lacks. An authentik without the field (before 2026.2) allows every grant. */
 const missingGrants = (json: Json): string[] => {
   const have: unknown = json.grant_types;
@@ -67,7 +80,7 @@ export class ProviderSync {
 
     const have: string[] = json.property_mappings ?? [];
     const missing = this.spec.mappings.filter((mapping) => !have.includes(mapping));
-    const drift = { ...this.driftedRefs(json), ...grantDrift(json) };
+    const drift = { ...this.driftedRefs(json), ...grantDrift(json), ...thresholdDrift(json) };
 
     if (this.isUpToDate(json, missing, drift)) this.ctx.log(`ok: the provider "${name}" is up to date`);
     else await this.update(json, [...have, ...missing], drift);
@@ -124,6 +137,7 @@ export class ProviderSync {
       property_mappings: this.spec.mappings,
       redirect_uris: redirectUris,
       grant_types: PROVIDER_GRANTS,
+      refresh_token_threshold: REFRESH_THRESHOLD,
     };
   }
 }
@@ -132,4 +146,9 @@ export class ProviderSync {
 function grantDrift(json: Json): Json {
   const missing = missingGrants(json);
   return missing.length === 0 ? {} : { grant_types: [...(json.grant_types as string[]), ...missing] };
+}
+
+/** The refresh token threshold to write, when [json] still has the value of the web form. Any other value stays. */
+function thresholdDrift(json: Json): Json {
+  return json.refresh_token_threshold === FORM_THRESHOLD ? { refresh_token_threshold: REFRESH_THRESHOLD } : {};
 }
