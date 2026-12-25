@@ -59,8 +59,8 @@ sudo deploy/install-binary.sh --service [path/to/binary]
 This installs the systemd unit and creates `/etc/claude-rc-launcher/config.toml` (mode 644, no
 secrets) plus `session.secret` (mode 600, freshly generated). It never modifies existing files or
 overwrites a unit you have edited. It only enables and starts the service once `config.toml` has no
-placeholders left and `oidc-client.secret` exists. Otherwise it tells you what to fill in; edit the
-files and run the same command again. (`CONFIG_DIR` overrides the directory.) Add `--node` to set the host
+placeholders left and `oidc-client.secret` exists. Otherwise it tells you what to fill in, with the number and
+text of each line that still has a placeholder (`example.com` or `replace-with-...`). Edit the files and run the same command again. (`CONFIG_DIR` overrides the directory.) Add `--node` to set the host
 up as a node instead (see [Multiple hosts](multi-host.md)).
 
 Or do it by hand:
@@ -338,7 +338,7 @@ The script creates `C:\ProgramData\claude-rc-launcher\config.toml` from `deploy\
 changes an existing `config.toml`. It limits the data folder (it holds the certificate key) to `SYSTEM`, Administrators and
 the service account. WinSW then asks for the account and its password: enter the user that you signed in to `claude` with.
 The service starts when `config.toml` has no placeholders left and has at least one `[[node_auth.hub_key]]` or
-`[[node_auth.secret]]`. Otherwise the script says what to fill in. Edit the file and run the same install command again.
+`[[node_auth.secret]]`. Otherwise the script says what to fill in and lists each line that still has a placeholder. Edit the file and run the same install command again.
 `-OpenFirewall` adds an inbound rule for the port in `config.toml`, for Private and Domain networks only.
 
 ### Older installs

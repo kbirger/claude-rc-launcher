@@ -67,6 +67,40 @@ async function install(extra: string[] = [], over: { binary?: string; shell?: st
   return { out, err, code };
 }
 
+/** Runs only Get-ConfigProblems of install.ps1 on a file. The whole script calls it after it registers a service. */
+async function configProblems(shell: string, lines: string[]): Promise<string[]> {
+  const source = await readFile(SCRIPT, "utf8");
+  const body = defined(/^function Get-ConfigProblems[\s\S]*?^\}/m.exec(source)?.[0]);
+  const config = join(dir, "config.toml");
+  const script = join(dir, "problems.ps1");
+  await writeFile(config, lines.join("\n") + "\n");
+  await writeFile(script, `${body}\nGet-ConfigProblems '${config}'\n`);
+  const subprocess = Bun.spawnSync([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script]);
+  expect(subprocess.stderr.toString()).toBe("");
+  return subprocess.stdout.toString().split(/\r?\n/).filter(Boolean);
+}
+
+describe.skipIf(!windows).each(["powershell.exe", "pwsh.exe"])("install.ps1 Get-ConfigProblems in %s", (shell) => {
+  test("lists each line that still has a placeholder with its number, and leaves comments out", async () => {
+    const problems = await configProblems(shell, [
+      "# public_key = replace-with-comment",
+      'service_user = "__SERVICE_USER__"',
+      "roots = ['C:\\a#b'] # was example.com",
+      '  names = ["a#b", "pi.example.com"]   # the names',
+      "[[node_auth.hub_key]]",
+    ]);
+    expect(problems).toEqual([
+      "replace the placeholder values:",
+      '      line 2: service_user = "__SERVICE_USER__"',
+      '      line 4: names = ["a#b", "pi.example.com"]',
+    ]);
+  });
+
+  test("a finished file has no problems", async () => {
+    expect(await configProblems(shell, ['names = ["pi.internal"] # example.com', "[[node_auth.secret]]"])).toEqual([]);
+  });
+});
+
 describe.skipIf(!windows)("install.ps1 -NoService", () => {
   test("puts the binary, WinSW, the definition and a new config in place", async () => {
     const result = await install(["-Account", "TESTPC\\svcuser"].slice(0, 0));
