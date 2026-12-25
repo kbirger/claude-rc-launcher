@@ -248,6 +248,36 @@ describe("new dialog model", () => {
     expect(mounted.model.trustPrompt).toBeNull();
   });
 
+  test("an untrusted folder asks as soon as it opens, and only the trust start works there", async () => {
+    api.fs = (path) => res(path ? { ...listing(path), trusted: path !== `${HOME}/a` } : roots());
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    expect(mounted.model.trustPrompt).toBeNull();
+    expect(mounted.model.canStartPlain).toBe(true);
+    mounted.model.go(`${HOME}/a`);
+    await tick();
+    expect(mounted.model.trustPrompt).toEqual(trust(`${HOME}/a`));
+    expect(mounted.model.canStartPlain).toBe(false);
+    expect(mounted.model.canCancelTrust).toBe(false);
+    mounted.model.start(true);
+    expect(mounted.started).toEqual([{ path: `${HOME}/a`, name: undefined, user: "dev", addTrust: true }]);
+    mounted.model.go(HOME);
+    await tick();
+    expect(mounted.model.trustPrompt).toBeNull();
+  });
+
+  test("without a user selector the trust question names no user", async () => {
+    api.users = () => res({ selectable: false, default: "dev", users: [{ name: "dev" }] });
+    api.fs = (path) => res({ ...listing(path), trusted: false });
+    const mounted = mount();
+    mounted.model.go(HOME);
+    await tick();
+    expect(mounted.model.trustPrompt).toEqual(trust(HOME, ""));
+    mounted.model.start(true);
+    expect(mounted.started).toEqual([{ path: HOME, name: undefined, user: undefined, addTrust: true }]);
+  });
+
   test("createFolder with a blank name does nothing", async () => {
     const mounted = mount();
     mounted.model.go(HOME);

@@ -98,6 +98,17 @@ export function parseStartRequest(body: unknown): StartRequest {
   };
 }
 
+export interface RestartRequest {
+  addTrust?: boolean;
+}
+
+/** The body of `POST /instances/:id/restart`. Only the known fields are returned. */
+export function parseRestartRequest(body: unknown): RestartRequest {
+  if (!isObject(body)) throw new HttpError(400, "body must be an object");
+  const addTrust = optionalBoolean(body, "addTrust");
+  return addTrust === undefined ? {} : { addTrust };
+}
+
 export interface MkdirRequest {
   parent: string;
   name: string;

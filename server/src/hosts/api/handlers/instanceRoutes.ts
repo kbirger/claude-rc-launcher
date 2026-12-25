@@ -1,6 +1,6 @@
-import { parseMkdirRequest, parseSettingsPatch, parseStartRequest } from "../../../instances";
+import { parseMkdirRequest, parseRestartRequest, parseSettingsPatch, parseStartRequest } from "../../../instances";
 import { HttpError } from "../../../shared/HttpError";
-import { readJson } from "../../../shared/requests";
+import { readJson, readOptionalJson } from "../../../shared/requests";
 import { runAudited } from "../../auditedcall";
 import { UPDATE_TIMEOUT_MS } from "../constants";
 import { forwarded, forwardedJson } from "./remote";
@@ -30,9 +30,11 @@ export function remoteAction(action: "pause" | "resume"): RemoteRoute {
   );
 }
 
-export const remoteRestart = forwarded((context, hostClient) =>
-  hostClient.call("POST", `${instancePath(context)}/restart`, { timeoutMs: UPDATE_TIMEOUT_MS }),
-);
+export const remoteRestart = forwarded(async (context, hostClient) => {
+  const json = parseRestartRequest(await readOptionalJson(context));
+
+  return hostClient.call("POST", `${instancePath(context)}/restart`, { json, timeoutMs: UPDATE_TIMEOUT_MS });
+});
 
 /** A settings change can take about 60 seconds on a node. */
 export const remoteSettings = forwardedJson(async (context, hostClient) => {

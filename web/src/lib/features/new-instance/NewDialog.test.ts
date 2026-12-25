@@ -58,6 +58,16 @@ test("shows a node field for two hosts and none for one", () => {
   expect(nodeField()).toBeNull();
 });
 
+test("an open folder that is not trusted shows Trust and start in place of Start here", async () => {
+  const answer = { path: "/w", parent: null, trusted: false, dirs: [], selectable: false, default: "u", users: [] };
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(answer), { status: 200 }));
+  show({});
+  const buttons = () => [...document.querySelectorAll("button")].map((element) => element.textContent?.trim());
+  await vi.waitFor(() => expect(buttons()).toContain("Trust and start"));
+  expect(buttons()).not.toContain("Start here");
+  expect(document.body.textContent).toMatch(/Claude Code does not yet trust \/w\s+on this node\./);
+});
+
 test("the node field shows the name of the current host", () => {
   show({ host: "nas" });
   expect(nodeField()!.textContent).toContain("Basement NAS");

@@ -374,11 +374,17 @@ describe("instances", () => {
   test("POST restart: 204, bad id 400, no backend support 501", async () => {
     const calls: unknown[][] = [];
     const { app } = mk({
-      restart: (id: string) => {
-        calls.push(["restart", id]);
+      restart: (id: string, addTrust?: boolean) => {
+        calls.push(["restart", id, addTrust]);
         return Promise.resolve();
       },
     });
+    const withBody = (body: string) =>
+      app.request(`/api/hosts/local/instances/${ID}/restart`, { method: "POST", headers: authHeaders(), body });
+    expect((await withBody('{"addTrust":true}')).status).toBe(204);
+    expect((await withBody('{"addTrust":"yes"}')).status).toBe(400);
+    expect((await withBody("{nope")).status).toBe(400);
+    expect(calls.splice(0)).toEqual([["restart", ID, true]]);
     expect(
       (await app.request(`/api/hosts/local/instances/${ID}/restart`, { method: "POST", headers: authHeaders() }))
         .status,
@@ -387,7 +393,7 @@ describe("instances", () => {
       (await app.request("/api/hosts/local/instances/..%2Fx/restart", { method: "POST", headers: authHeaders() }))
         .status,
     ).toBe(400);
-    expect(calls).toEqual([["restart", ID]]);
+    expect(calls).toEqual([["restart", ID, undefined]]);
     const none = mk({ restart: undefined });
     expect(
       (await none.app.request(`/api/hosts/local/instances/${ID}/restart`, { method: "POST", headers: authHeaders() }))

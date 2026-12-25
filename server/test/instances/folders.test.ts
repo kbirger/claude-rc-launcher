@@ -55,9 +55,14 @@ describe("listDirs", () => {
       ["beta", true],
       ["charlie", false],
     ]);
+    // The listed folder says its own trust too: the dialog asks as soon as the folder opens.
+    expect(dirListing.trusted).toBe(false);
+    const inside = await listDirs(join(root, "beta"), roots, false, { trusted: (item) => item.endsWith("beta") });
+    expect(inside.trusted).toBe(true);
   });
   test("without a callback entries have no trusted field", async () => {
     const dirListing = await listDirs(root, roots);
+    expect("trusted" in dirListing).toBe(false);
     for (const dirEntry of dirListing.dirs) expect("trusted" in dirEntry).toBe(false);
   });
   test("root listing carries trusted too", async () => {

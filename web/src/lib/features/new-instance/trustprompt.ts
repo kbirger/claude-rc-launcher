@@ -1,7 +1,8 @@
 import { ApiError } from "../../shared/http";
+import { untrustedPrompt, type TrustPrompt } from "../../shared/untrusted";
 import type { SettingsPatch } from "../instances";
 
-export type TrustPrompt = { path: string; user: string };
+export type { TrustPrompt } from "../../shared/untrusted";
 // What the dialog opens with after a 428: the folder, user, name and settings of that start, and its trust question.
 // The settings are only the ones that start changed from the node defaults.
 export type NewInitial = { path: string; user?: string; name?: string; settings?: SettingsPatch; trust: TrustPrompt };
@@ -22,19 +23,9 @@ export function trustStartArgs(
 
 export type StartErrorAction = { kind: "trust"; prompt: TrustPrompt } | { kind: "error"; message: string };
 
-const textOr = (value: unknown, fallback: string) => (typeof value === "string" ? value : fallback);
-
 // What to do when a start fails. A 428 "untrusted" asks the user about trust for the folder and user the server named.
 export function startErrorAction(response: unknown, fallback: { path: string; user: string }): StartErrorAction {
-  if (response instanceof ApiError && response.status === 428 && response.body?.code === "untrusted") {
-    return {
-      kind: "trust",
-      prompt: {
-        path: textOr(response.body.path, fallback.path),
-        user: textOr(response.body.user, fallback.user),
-      },
-    };
-  }
-
+  const prompt = untrustedPrompt(response, fallback);
+  if (prompt) return { kind: "trust", prompt };
   return { kind: "error", message: response instanceof ApiError ? response.message : "Failed to start" };
 }

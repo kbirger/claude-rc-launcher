@@ -3,10 +3,10 @@ import type { Config } from "../../../config";
 import { HostPlatform } from "../../../shared/HostPlatform";
 import { HttpError } from "../../../shared/HttpError";
 import { INSTANCES_READ_HEADER } from "../../../shared/instancesread";
-import { readJson } from "../../../shared/requests";
+import { readJson, readOptionalJson } from "../../../shared/requests";
 import type { InstanceList } from "../../InstanceList";
 import type { InstanceStarter } from "../../InstanceStarter";
-import { parseSettingsPatch, parseStartRequest } from "../../requests";
+import { parseRestartRequest, parseSettingsPatch, parseStartRequest } from "../../requests";
 import { settingsFromArgs, settingsHelpFor } from "../../settings";
 import type { Instances } from "../../types";
 
@@ -58,7 +58,7 @@ export const stopInstance: Route = async (context) => {
 };
 
 /** A route that calls one optional method of the backend with the id and answers 204. */
-export function instanceAction(method: "pause" | "resume" | "restart"): Route {
+export function instanceAction(method: "pause" | "resume"): Route {
   return async (context) => {
     const id = instanceIdOf(context);
     const backend = context.var.instanceBackend;
@@ -69,6 +69,16 @@ export function instanceAction(method: "pause" | "resume" | "restart"): Route {
     return context.body(null, 204);
   };
 }
+
+export const restartInstance: Route = async (context) => {
+  const id = instanceIdOf(context);
+  const { addTrust } = parseRestartRequest(await readOptionalJson(context));
+  const backend = context.var.instanceBackend;
+  if (!backend.restart) throw new HttpError(501, "restart is not supported on this node");
+  await backend.restart(id, addTrust);
+
+  return context.body(null, 204);
+};
 
 /** The defaults are what a start that names no settings gets: the operator list claude_rc_args decides them. */
 export const instanceSettings: Route = async (context) =>

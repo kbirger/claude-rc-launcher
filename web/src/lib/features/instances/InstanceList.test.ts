@@ -20,6 +20,8 @@ let list: ReturnType<typeof inst>[];
 let stops: string[];
 let pauses: string[];
 let restarts: string[];
+// The 428 body of a restart that does not add trust. Null is a trusted folder.
+let untrusted: unknown;
 let stopHangs: boolean;
 // How often the list and the logs were read.
 let listReads: number;
@@ -44,6 +46,7 @@ function answerWrite(text: string, init: RequestInit): Response | Promise<Respon
 
   if (init.method === "POST" && text.endsWith("/restart")) {
     restarts.push(text);
+    if (untrusted && !init.body) return new Response(JSON.stringify(untrusted), { status: 428 });
     return new Response(null, { status: 204 });
   }
 
@@ -74,6 +77,7 @@ beforeEach(() => {
   stops = [];
   pauses = [];
   restarts = [];
+  untrusted = null;
   stopHangs = false;
   listReads = 0;
   logReads = 0;
@@ -189,6 +193,21 @@ test("Restart asks first and sends one request only after yes", async () => {
   await answer("Restart");
   await until(() => restarts.length === 1);
   expect(restarts[0]).toMatch(/\/instances\/a\/restart$/);
+});
+
+test("a restart in an untrusted folder asks for trust and then restarts with it", async () => {
+  untrusted = { error: "folder is not trusted for bob", code: "untrusted", user: "bob", path: "/work/a" };
+  await show();
+  openMenu();
+  item("Restart")!.click();
+  await until(() => dialogText() !== null);
+  await answer("Restart");
+  await until(() => !!dialogText()?.includes("Trust the folder of alpha?"));
+  expect(dialogText()).toContain("Claude Code does not trust /work/a for bob");
+  expect(restarts.length).toBe(1);
+  await answer("Trust and restart");
+  await until(() => restarts.length === 2);
+  expect(document.body.textContent).not.toContain("folder is not trusted for bob");
 });
 
 test("the Restart text adds a warning when the instance starts with no session", async () => {

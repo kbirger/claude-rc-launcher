@@ -1,15 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, win32 } from "node:path";
+import { isTrustCovered } from "../../instances";
 import type { TrustOwner, TrustStore } from "../../instances";
 import { HttpError } from "../../shared/HttpError";
 import { KeyedQueue } from "../../shared/KeyedQueue";
-import { hasOwn } from "../../shared/requests";
+import { isObject } from "../../shared/requests";
 
 /**
  * Trust on Windows. `claude` keeps it in `<home>\.claude.json` as `projects[<path>].hasTrustDialogAccepted`.
  * It honors one spelling only: forward slashes and the exact case of the real path (tested on Windows,
- * see the spec). `C:\a\b` is looked up as `C:/a/b`. A trusted parent folder covers its children.
+ * see the spec). `C:\a\b` is looked up as `C:/a/b`. What a trusted parent folder covers is in `isTrustCovered`.
  * Every function here uses `win32` path rules, so the code behaves the same on any host.
  */
 
@@ -18,29 +19,9 @@ export function trustKey(absPath: string): string {
   return absPath.replaceAll("\\", "/");
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Whether the entry of this folder itself says that the trust dialog was accepted. */
-function acceptsTrust(projects: Record<string, unknown>, folder: string): boolean {
-  if (!hasOwn(projects, folder)) return false;
-  const project = projects[folder];
-  return isObject(project) && project.hasTrustDialogAccepted === true;
-}
-
-export function isTrustedWin(doc: unknown, absPath: string): boolean {
-  if (!isObject(doc) || !isObject(doc.projects)) return false;
-  const projects = doc.projects;
-  let key = trustKey(absPath);
-
-  for (;;) {
-    if (acceptsTrust(projects, key)) return true;
-    const parent = win32.dirname(key);
-    if (parent === key) return false;
-    key = parent;
-  }
-}
+/** Whether the `.claude.json` document trusts the folder. */
+export const isTrustedWin = (doc: unknown, absPath: string): Promise<boolean> =>
+  isTrustCovered(doc, trustKey(absPath), (path) => win32.dirname(path));
 
 /** Larger than any real `.claude.json`. A bigger file is refused, not read. */
 const MAX_DOC_BYTES = 1024 * 1024;

@@ -28,6 +28,7 @@ import type {
   RunAsCheck,
   SettingsPatch,
   SpawnMode,
+  TrustCheck,
   TrustStore,
   UpdateResult,
   UsersInfo,
@@ -340,7 +341,7 @@ export class WinInstances implements Instances {
     return Promise.resolve(undefined);
   }
 
-  async trustFilter(user?: string): Promise<(absPath: string) => boolean> {
+  async trustFilter(user?: string): Promise<TrustCheck> {
     this.checkUser(user);
     return this.deps.trust.checker(this.o.serviceHome);
   }
@@ -597,7 +598,7 @@ export class WinInstances implements Instances {
   /** Makes sure that the folder is trusted, or throws 428 when it is not and `addTrust` is not set. */
   private async ensureTrusted(base: EntryBase, addTrust: boolean | undefined): Promise<void> {
     const isTrusted = await this.deps.trust.checker(this.o.serviceHome);
-    if (isTrusted(base.path)) return;
+    if (await isTrusted(base.path)) return;
 
     if (!addTrust) {
       throw new HttpError(428, `folder is not trusted for ${this.o.serviceUser}`, {
@@ -659,7 +660,7 @@ export class WinInstances implements Instances {
   async trustInstanceFolder(id: string, absPath: string): Promise<void> {
     const home = await this.claudeHome(id);
     const isTrusted = await this.deps.trust.checker(home.home);
-    if (isTrusted(absPath)) return;
+    if (await isTrusted(absPath)) return;
     await this.deps.trust.add({ home: home.home }, absPath);
   }
 
@@ -763,17 +764,25 @@ export class WinInstances implements Instances {
     }
   }
 
-  async restart(id: string): Promise<void> {
+  async restart(id: string, addTrust?: boolean): Promise<void> {
     this.deps.guard.requireIdle(id);
     const entry = this.requireEntry(id);
     const release = this.deps.guard.begin(id);
 
     try {
-      await this.respawnNow(entry);
-    } catch (err) {
-      throw new HttpError(500, `failed to restart ${id}: ${err instanceof Error ? err.message : String(err)}`);
+      // Before the kill, so that a refused restart leaves the old process alone.
+      await this.ensureTrusted(entry, addTrust);
+      await this.respawnOrFail(entry);
     } finally {
       release();
+    }
+  }
+
+  private async respawnOrFail(entry: Entry): Promise<void> {
+    try {
+      await this.respawnNow(entry);
+    } catch (err) {
+      throw new HttpError(500, `failed to restart ${entry.id}: ${messageOf(err)}`);
     }
   }
 

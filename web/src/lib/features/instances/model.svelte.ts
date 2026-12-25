@@ -1,5 +1,6 @@
 import { createMutation, createQuery, useMutationState, type QueryClient } from "@tanstack/svelte-query";
 import { ApiError } from "../../shared/http";
+import { untrustedPrompt, type TrustPrompt } from "../../shared/untrusted";
 import {
   DEFAULT_SETTINGS,
   type Instance,
@@ -13,6 +14,7 @@ import {
   resumeInstanceMutation,
   stopInstanceMutation,
   updateSettingsMutation,
+  type RestartArgs,
   type SettingsArgs,
   type StartArgs,
 } from "./mutations";
@@ -22,12 +24,14 @@ import { createHostStreamError, createPageClock, createStopErrors } from "./list
 
 type InstancesOptions = { host: string; client: QueryClient; startError?: () => string };
 
+const idOf = (variables: unknown) => (typeof variables === "string" ? variables : (variables as { id: string }).id);
+
 // The ids of the instances with an action of this kind in flight, anywhere (also one that another observer started).
 const pendingIds = (host: string, client: QueryClient, action: string) =>
   useMutationState(
     {
       filters: { mutationKey: ["instances", host, action], status: "pending" },
-      select: (mutation) => mutation.state.variables as string,
+      select: (mutation) => idOf(mutation.state.variables),
     },
     client,
   );
@@ -70,13 +74,7 @@ const createPendingActions = ({ host, client }: InstancesOptions) => ({
   pausing: pendingIds(host, client, "pause"),
   resuming: pendingIds(host, client, "resume"),
   restarting: pendingIds(host, client, "restart"),
-  applying: useMutationState(
-    {
-      filters: { mutationKey: ["instances", host, "settings"], status: "pending" },
-      select: (mutation) => (mutation.state.variables as SettingsArgs).id,
-    },
-    client,
-  ),
+  applying: pendingIds(host, client, "settings"),
 });
 
 const createStarting = ({ host, client }: InstancesOptions) =>
@@ -102,6 +100,11 @@ const createStopFailures = ({ host, client }: InstancesOptions) =>
   );
 
 type Runner = { mutate(id: string, options: { onError: (error: Error) => void }): void };
+
+type RestartOptions = Pick<RestartArgs, "addTrust"> & {
+  /** The node refused the restart because the folder is not trusted. Nothing was stopped. */
+  onUntrusted?: (prompt: TrustPrompt) => void;
+};
 
 /**
  * The state and rules of the instance list for one host. InstanceList only draws this.
@@ -167,9 +170,19 @@ export class InstancesModel {
   }
 
   /** Restarts the server of a running instance. The caller asks the user first. A second call while one runs does nothing. */
-  restart(id: string) {
+  restart(id: string, { addTrust, onUntrusted }: RestartOptions = {}) {
     if (this.#pending.restarting.includes(id)) return;
-    this.#run(this.#actions.restart, id, "Failed to restart");
+    this.#actionError = "";
+    this.#actions.restart.mutate(
+      { id, addTrust },
+      {
+        onError: (error) => {
+          const prompt = onUntrusted ? untrustedPrompt(error, { path: "", user: "" }) : null;
+          if (prompt) onUntrusted?.(prompt);
+          else this.#showActionError(error, "Failed to restart");
+        },
+      },
+    );
   }
 
   /** The caller asks the user first. This hides the old stop messages and starts the stop. */
@@ -180,9 +193,11 @@ export class InstancesModel {
 
   #run(action: Runner, id: string, fallback: string) {
     this.#actionError = "";
-    action.mutate(id, {
-      onError: (error) => (this.#actionError = error instanceof ApiError ? error.message : fallback),
-    });
+    action.mutate(id, { onError: (error) => this.#showActionError(error, fallback) });
+  }
+
+  #showActionError(error: Error, fallback: string) {
+    this.#actionError = error instanceof ApiError ? error.message : fallback;
   }
 
   #mergedRows() {

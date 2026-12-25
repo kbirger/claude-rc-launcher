@@ -121,10 +121,15 @@ hub logs a warning at start when it does. **The single-user node has not been ve
 
 Claude Code asks you to trust a folder the first time you use it. It stores the answer per operating system user in
 that user's `~/.claude.json`, as `projects["<path>"].hasTrustDialogAccepted`. A folder also counts as trusted when
-a parent folder is trusted.
+a parent folder is trusted, but not when a git repository starts between the two. So a repository needs its own entry,
+also below a trusted folder. That entry covers the folders in the repository.
 
-- The node makes sure that the folder is trusted before it starts an instance. An untrusted start never succeeds silently.
-- The web dialog shows untrusted folders in gray with a lock. You can still select one. The dialog asks before it trusts the folder.
+- The node makes sure that the folder is trusted before it starts or restarts an instance. An untrusted start never succeeds silently.
+- The web dialog shows untrusted folders in gray with a lock. You can still open one. The dialog then asks at once, and
+  shows "Trust and start" in place of "Start here". The node writes the entry only after you choose it.
+- If the trust of an instance folder goes away later, "Restart" asks for it: choose "Trust and restart".
+- Claude Code also accepts a git worktree whose main repository is trusted. The node does not check that, so it can ask
+  about such a worktree once.
 - The web dialog shows an icon before each folder name: a plain folder, a git repo with no GitHub remote, or a GitHub repo.
   A repo whose remotes are all elsewhere, such as GitLab, shows the git icon. A worktree or a submodule shows the git icon.
   The node reads only `.git/config` to decide. It ignores a symlinked `.git` or `config`: a symlinked `.git` shows the folder icon and a symlinked `config` shows the git icon. A root folder that is itself a repo always shows the folder icon, because the node does not classify roots. An older node sends no kind, so the dialog shows only the folder icon.

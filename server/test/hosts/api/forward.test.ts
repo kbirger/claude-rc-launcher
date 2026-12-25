@@ -1817,10 +1817,11 @@ describe("instance settings routes", () => {
     const response = await app.request(`/api/hosts/nas/instances/${ID}/restart`, {
       method: "POST",
       headers: JSON_H,
-      body: "{}",
+      body: '{"addTrust":true}',
     });
     expect(response.status).toBe(204);
     expect([calls[0][0], calls[0][1]]).toEqual(["POST", `/api/instances/${ID}/restart`]);
+    expect(JSON.stringify(calls[0])).toContain("addTrust");
   });
   test("the help route forwards, and a node 404 reaches the caller as 404", async () => {
     const calls: NodeCall[] = [];

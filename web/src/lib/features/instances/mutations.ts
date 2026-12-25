@@ -60,8 +60,10 @@ export const updateSettingsMutation = (host: string, client: QueryClient) => ({
   onSettled: () => client.invalidateQueries({ queryKey: ["instances", host] }),
 });
 
+export type RestartArgs = { id: string; addTrust?: boolean };
+
 export const restartInstanceMutation = (host: string, client: QueryClient) => ({
   mutationKey: ["instances", host, "restart"] as const,
-  mutationFn: (id: string) => restartInstance(host, id),
+  mutationFn: (restartArgs: RestartArgs) => restartInstance(host, restartArgs.id, restartArgs.addTrust),
   onSettled: () => client.invalidateQueries({ queryKey: ["instances", host] }),
 });

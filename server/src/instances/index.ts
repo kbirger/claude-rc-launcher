@@ -22,11 +22,14 @@ export {
   parseCloneRequest,
   parseLoginRequest,
   parseMkdirRequest,
+  parseRestartRequest,
   parseSettingsPatch,
   parseStartRequest,
 } from "./requests";
 export { argsWith, settingsFromArgs } from "./settings";
 export type { InstanceSettings, SettingsPatch, SpawnMode } from "./settings";
+export { isTrustCovered } from "./trustcover";
+export type { TrustCheck } from "./trustcover";
 export { defaultName, instanceId, isValidName } from "./naming";
 export type { BackgroundProcess, Instance, Instances, TrustOwner, TrustStore, UpdateResult, UsersInfo } from "./types";
 export { InstanceIndex } from "./InstanceIndex";

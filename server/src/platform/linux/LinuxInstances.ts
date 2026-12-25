@@ -22,6 +22,7 @@ import type {
   RepoKind,
   RunAsCheck,
   SettingsPatch,
+  TrustCheck,
   TrustStore,
   UpdateResult,
   UsersInfo,
@@ -273,7 +274,7 @@ export class LinuxInstances implements Instances {
     return { uid: target.uid, gid: target.gid };
   }
 
-  async trustFilter(user?: string): Promise<(absPath: string) => boolean> {
+  async trustFilter(user?: string): Promise<TrustCheck> {
     const target = await this.requestedTarget(user);
     return this.trust.checker(target.runAs.home);
   }
@@ -293,7 +294,7 @@ export class LinuxInstances implements Instances {
   async trustFolder(user: string | undefined, absPath: string): Promise<void> {
     const target = await this.requestedTarget(user);
     const isTrusted = await this.trust.checker(target.runAs.home);
-    if (isTrusted(absPath)) return;
+    if (await isTrusted(absPath)) return;
     const { uid, gid } = await this.trustIds(target);
     await this.trust.add({ home: target.runAs.home, uid, gid }, absPath);
   }
@@ -302,7 +303,7 @@ export class LinuxInstances implements Instances {
   async trustInstanceFolder(id: string, absPath: string): Promise<void> {
     const home = await this.claudeHome(id);
     const isTrusted = await this.trust.checker(home.home);
-    if (isTrusted(absPath)) return;
+    if (await isTrusted(absPath)) return;
     const target = await this.target(home.user);
     const { uid, gid } = await this.trustIds(target);
     await this.trust.add({ home: home.home, uid, gid }, absPath);
@@ -821,7 +822,7 @@ export class LinuxInstances implements Instances {
   /** Makes sure that the folder is trusted for the user, or throws 428 when it is not and `addTrust` is not set. */
   private async ensureTrusted(target: Target, real: string, addTrust: boolean | undefined): Promise<void> {
     const isTrusted = await this.trust.checker(target.runAs.home);
-    if (isTrusted(real)) return;
+    if (await isTrusted(real)) return;
 
     if (!addTrust) {
       throw new HttpError(428, `folder is not trusted for ${target.runAs.user}`, {
@@ -893,7 +894,13 @@ export class LinuxInstances implements Instances {
     await this.change(id, ["enable", "--now"], "resume");
   }
 
-  async restart(id: string): Promise<void> {
+  /** Checks the trust of the folder of an instance, as `start` does for a new one. */
+  private async ensureInstanceTrusted(id: string, addTrust: boolean | undefined): Promise<void> {
+    const { path, user } = await this.claudeHome(id);
+    await this.ensureTrusted(await this.target(user), path, addTrust);
+  }
+
+  async restart(id: string, addTrust?: boolean): Promise<void> {
     this.guard.requireIdle(id);
     const release = this.guard.begin(id);
 
@@ -901,6 +908,7 @@ export class LinuxInstances implements Instances {
       await this.requireManaged(id);
       // A restart starts a unit that is not running. So a paused instance must be resumed first.
       if (await this.isPaused(id)) throw new HttpError(409, "instance is paused, resume it first");
+      await this.ensureInstanceTrusted(id, addTrust);
       const unit = unitName(id);
       const runResult = await this.sysctl(["restart", unit]);
       if (runResult.code !== 0) throw new HttpError(500, `failed to restart ${unit}: ${runResult.stderr.trim()}`);

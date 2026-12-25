@@ -21,6 +21,11 @@ export async function readJson(context: Context): Promise<unknown> {
   }
 }
 
+/** The JSON body of a route whose body is optional. No body is an empty object. */
+export async function readOptionalJson(context: Context): Promise<unknown> {
+  return (await context.req.text()) === "" ? {} : readJson(context);
+}
+
 export async function readObject(context: Context): Promise<Record<string, unknown>> {
   const body = await readJson(context);
   if (!isObject(body)) throw new HttpError(400, "body must be an object");
