@@ -89,7 +89,11 @@ For the phone app, the web login's provider must:
 - allow the scope `offline_access`;
 - allow the grant type "Refresh Token" as well as "Authorization Code".
 
-`claude-rc-launcher authentik setup` adds both to the web provider and to the CLI provider: the `offline_access` mapping, and the grant types "Authorization Code" and "Refresh Token" when the provider lacks them. It never removes a grant type. Run it again on an existing install to add them. The app does not work in `proxy-jwt` mode, and `GET /cli/config` answers `appLogin: true` in its `approver` part only when the hub can log the app in.
+`claude-rc-launcher authentik setup` adds both to the web provider and to the CLI provider: the `offline_access` mapping, and the grant types "Authorization Code" and "Refresh Token" when the provider lacks them. It never removes a grant type. Run it again on an existing install to add them.
+
+The setup also sets "Refresh Token threshold" to `days=7` on a new provider, and on an existing one that still has `hours=1`, which the web form of authentik fills in. It leaves any other value. With this value, authentik gives a new refresh token when the old one has less than 7 days left, so a phone or a CLI that you use every week stays logged in. With `hours=1`, the login ends with its first refresh token, unless a renewal falls in the last hour. With `seconds=0`, every renewal gives a new token, and one lost answer can end the login. If you set up authentik by hand, set the value yourself.
+
+The app does not work in `proxy-jwt` mode, and `GET /cli/config` answers `appLogin: true` in its `approver` part only when the hub can log the app in.
 
 ## Roles
 
@@ -410,7 +414,7 @@ Use these steps with another setup, or when you do not want to run the script.
 1. Applications > Providers > Create > **OAuth2/OpenID Provider**.
 2. Client type: **Confidential**. Note the client ID and secret.
 3. Redirect URI (strict): `https://rc.example.com/auth/callback` (i.e. `public_url/auth/callback`).
-4. Scopes: `openid`, `email`, `profile`, and `offline_access` if you use the phone app. Grant types: "Authorization Code", and also "Refresh Token" for the phone app.
+4. Scopes: `openid`, `email`, `profile`, and `offline_access` if you use the phone app. Grant types: "Authorization Code", and also "Refresh Token" for the phone app. For the phone app, also set "Refresh Token threshold" to `days=7`.
 5. Create an **Application** using that provider; its slug gives the issuer URL
    `https://<authentik>/application/o/<slug>/` (use this as `user_auth.oidc.issuer`).
 6. **Bind the application to the intended users/groups** (Application > Policy / Group / User

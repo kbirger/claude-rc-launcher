@@ -220,6 +220,26 @@ describe("ensureApplications", () => {
     await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
     expect(ctx.changes()).toBe(0);
   });
+  test("both new providers replace the refresh token in the last week of its life", async () => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+
+    for (const entry of [0, 1]) {
+      expect(post(harness, "/api/v3/providers/oauth2/", entry).refresh_token_threshold).toBe("days=7");
+    }
+  });
+  test.each([
+    ["the value of the web form is raised", "hours=1", "days=7", 1],
+    ["a value that the owner chose stays", "seconds=0", "seconds=0", 0],
+  ])("the refresh token threshold of an existing provider: %s", async (_name, before, after, changes) => {
+    const harness = empty();
+    await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
+    harness.providers[0].refresh_token_threshold = before;
+    const { ctx } = ctxOf(harness);
+    await ensureApplications(ctx, DEFAULTS, PUBLIC, "map-1");
+    expect(ctx.changes()).toBe(changes);
+    expect(harness.providers[0].refresh_token_threshold).toBe(after);
+  });
   test("an existing provider with a changed authorization flow or invalidation flow is set back", async () => {
     const harness = empty();
     await ensureApplications(ctxOf(harness).ctx, DEFAULTS, PUBLIC, "map-1");
